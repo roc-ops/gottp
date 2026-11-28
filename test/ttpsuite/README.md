@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2 and 3: #68, #136, #121, #139, #76, #87, #155, #167):
+Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 126 / skipped-by-issue 68 / design 6 of 200
-gottp repros: pass 208 / skipped-by-issue 2 / design 3 of 213
-source-map parity: same 416 / diverge 0 of 416
-stream snapshots: 209 streamable of 416 cases
+TTP 0.10.1 suite: pass 130 / skipped-by-issue 64 / design 6 of 200
+gottp repros: pass 219 / skipped-by-issue 2 / design 3 of 224
+source-map parity: same 427 / diverge 0 of 427
+stream snapshots: 218 streamable of 427 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -58,6 +58,17 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue60_tail_start_line_starts_own_record` | passes; a `_start_` line after a child group starts its own record (#60) |
 | `issue128_end_line_values_are_saved` | passes; #128 is fixed |
 | `issue128_end_line_values_no_children` | passes; #128 in a group without children |
+| `issue112_group_chain_list_var` | passes; a group `chain=` naming a `<vars>` list written over several lines (#112) |
+| `issue112_group_functions_list_var` | passes; the same for `functions=`, with a trailing comma (#112) |
+| `issue112_group_chain_list_item_with_pipe` | passes; a list item with a `\|` is split into its functions (#112) |
+| `issue112_group_chain_empty_list` | passes; an empty list adds no functions (#112) |
+| `issue112_group_chain_missing_var` | passes; a `chain=` naming no variable is read as the chain itself, an unknown group function that keeps every record (#112) |
+| `issue112_match_chain_list_var` | passes; `chain(c1)` with a one-line list (#112) |
+| `issue112_match_chain_multiline_list_var` | passes; `chain(c1)` with a list written over several lines (#112) |
+| `issue112_match_chain_list_item_with_pipe` | passes; a list item with a `\|` in `chain()` (#112) |
+| `issue112_match_chain_list_args_commas_quotes` | passes; list items whose arguments hold commas, quotes and a `]` (#112) |
+| `issue112_match_chain_empty_list` | passes; `chain()` with an empty list, on one line and over two (#112) |
+| `issue112_match_chain_missing_var` | passes; a `chain()` naming no variable is dropped and the match is kept (#112) |
 | `issue64_default_no_leading_space` | passes; a `default()` variable doesn't capture the space before it (#64) |
 | `issue64_start_end_spacing` | passes; `_start_`/`_end_` lines with extra spaces (#64) |
 | `issue64_default_only_line_and_blank_lines` | passes; a line of only `default()` variables doesn't match blank lines (#64, #162) |
@@ -326,7 +337,6 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #70 | 4 | 1 | Several inline <input load="text"> tags without names: only the first is parsed |
 | #97 | 3 |  | A group macro that returns None loses its in-place changes, and the next chained macro gets None |
 | #110 | 4 |  | Group-specific output= results are merged into the main result instead of added as a separate item |
-| #112 | 4 |  | A chain stored in <vars> as a list is ignored (group chain= and chain()) |
 | #73 | 3 | 1 | Getters: gethostname through set(), and get_date/get_time/getfilename/get_timestamp* missing |
 | #88 | 3 |  | itemize on a child group drops its values, and the path argument is ignored |
 | #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
@@ -351,10 +361,10 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 ## Python macros (design)
 
-23 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 6 of the 23 pass (`test_group_macro_returns_none`, `test_group_macro_returns_true`, `test_group_macro_returns_false`, `test_group_chain_attribute_string_var`, `test_group_chain_attribute_string_inline` and `test_issue_52_answer`).
+23 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 7 of the 23 pass (`test_group_macro_returns_none`, `test_group_macro_returns_true`, `test_group_macro_returns_false`, `test_group_chain_attribute_string_var`, `test_group_chain_attribute_string_inline`, `test_group_chain_attribute_list_multi_func` and `test_issue_52_answer`).
 
 - **5 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, f-strings, `bin()`, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API).
-- The other 12 fail first on a gottp bug and are tracked by that issue: #80 (`validate_yangson`, 4), #97 (a group macro that returns `None` loses its changes, 3), and one each for #64, #67, #68, #112 and #166. `test_misc/test_tail_match_no_group_functions_processing` also contains Python-only macro code that would fail next (a generator expression inside `any()`).
+- The other 11 fail first on a gottp bug and are tracked by that issue: #80 (`validate_yangson`, 4), #97 (a group macro that returns `None` loses its changes, 3), and one each for #64, #67, #68 and #166. `test_misc/test_tail_match_no_group_functions_processing` also contains Python-only macro code that would fail next (a generator expression inside `any()`).
 
 The `python` build tag doesn't help as it stands. `go build -tags python ./...` fails: cgo can't use CPython's type-check macros (`could not determine what C.PyBool_Check refers to` and five more in `internal/macro/python.go`), and `python_init.go` redefines `initPythonEngine`, which `starlark.go` already defines. Even when it builds, these templates would still run as Starlark, because they don't set `language="python"`. Whether TTP-style `<macro>` should run as Python is a policy decision for #60.
 

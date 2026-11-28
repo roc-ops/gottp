@@ -1,0 +1,11 @@
+<template>
+<vars>
+c1 = [
+    "upper",
+    "exclude('X')",
+]
+</vars>
+<group name="g">
+interface {{ interface | chain(c1) }}
+</group>
+</template>

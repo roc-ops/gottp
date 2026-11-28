@@ -1,0 +1,4 @@
+interface Po1
+ vlan 10
+interface Loop0
+ vlan 20

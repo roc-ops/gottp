@@ -1,0 +1,16 @@
+[
+ [
+  {
+   "g": [
+    {
+     "vlan": "10",
+     "interface": "Po1"
+    },
+    {
+     "vlan": "20",
+     "interface": "Loop0"
+    }
+   ]
+  }
+ ]
+]

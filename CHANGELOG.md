@@ -4,6 +4,12 @@ All notable changes to GoTTP will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: a `<vars>` list written over several lines is read (baseline cluster 4, #112)
+- **A list, tuple or dict in `<vars>` can span several lines, as in Python (#112).** gottp read a value over several lines only when it started with `{`, so a chain list written one function per line (`c1 = [` on its own line) became the string `"["`. A group `chain="c1"` or `functions="c1"` then ran the one function `[`, which isn't a group function, and kept every record. A match variable `chain(c1)` ran nothing. Now a value goes on until its brackets close, and brackets inside string literals or after a `#` comment don't count. So `"exclude(']')"` in a list doesn't end it, and a trailing comma is fine. One-line lists already worked.
+- **What a chain list does is unchanged and matches TTP's `extract_chain`:** each item is split on `|`, an empty list adds no functions, a group `chain=` naming no variable is read as the chain itself, and a `chain()` naming no variable is dropped. Each case is pinned by a TTP-recorded repro (`issue112_*`).
+- **The output changes for templates that use a multi-line `<vars>` list,** in each case to what TTP gives: `test_issue_48_answer` now joins the description lines, which the `PHRASE`/`ORPHRASE | joinmatches` chain matches. Because of `joinmatches`, `ParseStream` no longer accepts that template. `test_group_chain_attribute_list` drops the records the chain rejects. A multi-line dict whose string values hold unbalanced braces is also read correctly now.
+- TTP suite: 126 → 130 of 200.
+
 ### Fixed: each record is saved at its own path, as in TTP (baseline cluster 3, #76, #87, #155, #167)
 gottp collected a top group's records and stored them at the group's path at the end of the parse, resolving a dynamic path from the cache as it stood then. Python TTP's `save_curelements` saves each record as it is processed, at the path formed from that record's own values (`form_path`). gottp now does the same, for groups with and without children, and the output changes where the two differed:
 - **A path value with a `.` or a trailing `*` stays one key (#76).** The path is split on `.` before its variables are substituted, and its `*`/`**` formatters are read before too: `saps.{{ sap }}` on `lag-4:1629.*` gives `{"saps": {"lag-4:1629.*": {}}}`, where gottp gave `{"saps": {"lag-4:1629": {}}}`, and `interfaces.{{ interface }}` on `Bundle-Ether801.101` no longer nests `{"Bundle-Ether801": {"101": ...}}`.

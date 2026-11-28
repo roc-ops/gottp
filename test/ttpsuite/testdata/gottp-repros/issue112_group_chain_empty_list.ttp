@@ -1,0 +1,10 @@
+<template>
+<vars>
+c1 = [
+]
+</vars>
+<group name="g" chain="c1">
+interface {{ interface }}
+ vlan {{ vlan }}
+</group>
+</template>

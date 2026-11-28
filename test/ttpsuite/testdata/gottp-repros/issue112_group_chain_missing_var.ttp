@@ -1,0 +1,11 @@
+<template>
+<vars>
+c1 = [
+"del(vlan)"
+]
+</vars>
+<group name="g" chain="c2">
+interface {{ interface }}
+ vlan {{ vlan }}
+</group>
+</template>

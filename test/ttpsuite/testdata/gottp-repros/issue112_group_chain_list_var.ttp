@@ -1,0 +1,12 @@
+<template>
+<vars>
+c1 = [
+"del(vlan)",
+"contains_val(interface, 'Loop')"
+]
+</vars>
+<group name="g" chain="c1">
+interface {{ interface }}
+ vlan {{ vlan }}
+</group>
+</template>

@@ -38,99 +38,105 @@ func (l *Loader) Load(data string, format string) (map[string]interface{}, error
 	}
 }
 
-// LoadPython loads Python-formatted variables
+// LoadPython loads Python-formatted variables. A value whose brackets
+// ({, [ or ( outside string literals) are still open at the end of its line
+// goes on over the next lines until they close, as Python reads it: a dict,
+// a list or a tuple can span several lines.
 func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 	result := make(map[string]interface{})
-	
-	// Split by lines but handle multi-line dictionaries
+
 	lines := strings.Split(data, "\n")
-	
+
 	var currentKey string
 	var currentValue strings.Builder
-	var inDict bool
-	var braceDepth int
-	
+	depth := 0
+
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		
+
 		// Skip empty lines and comments
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		
-		// Check if we're in a multi-line dictionary
-		if inDict {
+
+		// Inside a value spanning several lines: add the line until the
+		// brackets close, then parse the whole value.
+		if depth > 0 {
 			currentValue.WriteString("\n")
 			currentValue.WriteString(line)
-			
-			// Count braces to track dictionary depth
-			for _, char := range line {
-				if char == '{' {
-					braceDepth++
-				} else if char == '}' {
-					braceDepth--
-					if braceDepth == 0 {
-						// End of dictionary
-						inDict = false
-						// Parse the dictionary value
-						dictStr := currentValue.String()
-						parsed, err := l.parsePythonValue(dictStr)
-						if err == nil {
-							result[currentKey] = parsed
-						}
-						currentKey = ""
-						currentValue.Reset()
-						continue
-					}
+			depth += pythonBracketDepth(line)
+			if depth <= 0 {
+				depth = 0
+				if parsed, err := l.parsePythonValue(currentValue.String()); err == nil {
+					result[currentKey] = parsed
 				}
+				currentKey = ""
+				currentValue.Reset()
 			}
 			continue
 		}
-		
+
 		// Try to parse key = value
-		if strings.Contains(line, "=") {
-			parts := strings.SplitN(line, "=", 2)
-			if len(parts) == 2 {
-				key := strings.TrimSpace(parts[0])
-				value := strings.TrimSpace(parts[1])
-				
-				// Check if value starts with { (dictionary)
-				if strings.HasPrefix(value, "{") {
-					// Multi-line dictionary
-					currentKey = key
-					currentValue.WriteString(value)
-					inDict = true
-					braceDepth = strings.Count(value, "{") - strings.Count(value, "}")
-					
-					// Check if dictionary closes on same line
-					if braceDepth == 0 {
-						// Single-line dictionary
-						parsed, err := l.parsePythonValue(value)
-						if err == nil {
-							result[key] = parsed
-						} else {
-							// Fallback to string
-							result[key] = value
-						}
-						inDict = false
-						currentValue.Reset()
-					}
-				} else {
-					// Simple value
-					parsed, err := l.parsePythonValue(value)
-					if err == nil {
-						result[key] = parsed
-					} else {
-						// Remove quotes if present and use as string
-						value = strings.Trim(value, `"'`)
-						result[key] = value
-					}
-				}
-			}
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		key := strings.TrimSpace(parts[0])
+		value := strings.TrimSpace(parts[1])
+
+		if d := pythonBracketDepth(value); d > 0 {
+			// The value goes on over the next lines.
+			currentKey = key
+			currentValue.WriteString(value)
+			depth = d
+			continue
+		}
+
+		parsed, err := l.parsePythonValue(value)
+		switch {
+		case err == nil:
+			result[key] = parsed
+		case strings.HasPrefix(value, "{"):
+			// A dictionary that doesn't parse is kept as its text.
+			result[key] = value
+		default:
+			// Remove quotes if present and use as string
+			result[key] = strings.Trim(value, `"'`)
 		}
 	}
-	
+
 	return result, nil
+}
+
+// pythonBracketDepth returns how many more brackets ({, [ and () s opens
+// than it closes, outside string literals and comments. A string literal
+// is taken to end on its line.
+func pythonBracketDepth(s string) int {
+	depth := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			switch c {
+			case '\\':
+				i++
+			case quote:
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '#':
+			return depth
+		case '{', '[', '(':
+			depth++
+		case '}', ']', ')':
+			depth--
+		}
+	}
+	return depth
 }
 
 // parsePythonValue parses a Python value (dict, list, bool, number, string)
