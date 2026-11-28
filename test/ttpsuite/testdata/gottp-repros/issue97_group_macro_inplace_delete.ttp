@@ -1,0 +1,10 @@
+<template>
+<macro>
+def f(data):
+    data.pop("n")
+    data["k"] = 2
+</macro>
+<group name="g" macro="f">
+i {{ n }}
+</group>
+</template>

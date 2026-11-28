@@ -1,0 +1,14 @@
+<template>
+<macro>
+def f(data):
+    data["sub"] = {"a": [1]}
+    return data
+
+def g(data):
+    data["sub"]["a"].append(2)
+    data["sub"]["b"] = "c"
+</macro>
+<group name="g" macro="f, g">
+i {{ n }}
+</group>
+</template>

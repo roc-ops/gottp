@@ -1,3 +1,6 @@
 {
- "error": "ParseStream: group macro [check_1 check_2] failed: failed to call macro function check_2: unhandled index operation NoneType[string]"
+ "records": [
+  {"group_path":"","src_range":[1,17],"record":{"has_description":false,"interface":"Lo0","is_loopback":true}},
+  {"group_path":"","src_range":[17,75],"record":{"description":"this interface has description","has_description":true,"interface":"Lo1","is_loopback":true}}
+ ]
 }

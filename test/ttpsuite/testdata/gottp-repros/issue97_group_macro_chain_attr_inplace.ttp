@@ -1,0 +1,12 @@
+<template>
+<macro>
+def f(data):
+    data["x"] = 1
+
+def g(data):
+    data["y"] = data["x"]
+</macro>
+<group name="g" chain="macro('f') | macro('g')">
+i {{ n }}
+</group>
+</template>

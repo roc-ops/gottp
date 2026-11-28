@@ -163,8 +163,33 @@ func (e *StarlarkEngine) RegisterMacroSource(source string) error {
 // ExecuteMacroStarlark executes a Starlark macro on already-converted Starlark data
 // This avoids Go↔Starlark conversion overhead when chaining macros
 func (e *StarlarkEngine) ExecuteMacroStarlark(name string, dataVal starlark.Value, ttpContext map[string]interface{}) (starlark.Value, error) {
+	return e.ExecuteMacroStarlarkOn(nil, name, dataVal, ttpContext)
+}
+
+// ExecuteMacroStarlarkOn is ExecuteMacroStarlark on a given thread, so a
+// caller running several macros on one record can reuse one thread (and
+// its call stack) for all of them. A nil thread runs on a new one.
+func (e *StarlarkEngine) ExecuteMacroStarlarkOn(thread *starlark.Thread, name string, dataVal starlark.Value, ttpContext map[string]interface{}) (starlark.Value, error) {
+	if thread == nil {
+		thread = &starlark.Thread{Name: "macro"}
+	}
+	// Fast path: a compiled macro and no context to set (a callable is
+	// cached only once its source was found).
+	if ttpContext == nil {
+		e.mu.RLock()
+		cachedFunc, ok := e.funcCache[name]
+		e.mu.RUnlock()
+		if ok {
+			result, err := starlark.Call(thread, cachedFunc, starlark.Tuple{dataVal}, nil)
+			if err != nil {
+				return nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
+			}
+			return result, nil
+		}
+	}
+
 	e.mu.RLock()
-	
+
 	// Update _ttp_ context if provided
 	if ttpContext != nil {
 		ttpDict := starlark.NewDict(len(ttpContext))
@@ -251,9 +276,6 @@ func (e *StarlarkEngine) ExecuteMacroStarlark(name string, dataVal starlark.Valu
 		e.mu.Unlock()
 	}
 
-	// Create thread for function call (reuse if possible, but thread is lightweight)
-	thread := &starlark.Thread{Name: "macro"}
-	
 	// Call the function with already-converted Starlark data
 	result, err := starlark.Call(thread, callable, starlark.Tuple{dataVal}, nil)
 	if err != nil {
@@ -261,132 +283,6 @@ func (e *StarlarkEngine) ExecuteMacroStarlark(name string, dataVal starlark.Valu
 	}
 
 	return result, nil
-}
-
-// ExecuteMacroStarlarkBatch executes multiple Starlark macros in sequence on the same data
-// This is optimized for chaining macros without recreating threads.
-// A macro returning False stops the chain and the result is starlark.False
-// (drop the data); True keeps the data for the next macro, and any other
-// value replaces it.
-func (e *StarlarkEngine) ExecuteMacroStarlarkBatch(names []string, dataVal starlark.Value, ttpContext map[string]interface{}) (starlark.Value, error) {
-	e.mu.RLock()
-	
-	// Update _ttp_ context once if provided
-	if ttpContext != nil {
-		ttpDict := starlark.NewDict(len(ttpContext))
-		for k, v := range ttpContext {
-			key := starlark.String(k)
-			value := e.goToStarlark(v)
-			ttpDict.SetKey(key, value)
-		}
-		e.predeclared["_ttp_"] = ttpDict
-	}
-	
-	// Pre-load all callables to avoid repeated lookups
-	callables := make([]starlark.Callable, 0, len(names))
-	for _, name := range names {
-		if name == "" {
-			continue
-		}
-		
-		// Try cached function first
-		cachedFunc, hasCache := e.funcCache[name]
-		if hasCache {
-			callables = append(callables, cachedFunc)
-			continue
-		}
-		
-		// Find macro source
-		var source string
-		var found bool
-		
-		if s, ok := e.macros[name]; ok {
-			source = s
-			found = true
-		} else if sourceHash, ok := e.funcToSource[name]; ok {
-			if info, ok := e.sourceCache[sourceHash]; ok {
-				source = info.source
-				found = true
-			}
-		} else if s, ok := e.macros["_source_"]; ok {
-			source = s
-			found = true
-		}
-		
-		if !found {
-			e.mu.RUnlock()
-			return nil, fmt.Errorf("macro %s not found", name)
-		}
-		
-		// Compile and cache
-		thread := &starlark.Thread{Name: "macro"}
-		globals, err := starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, "<macro>", source, e.predeclared)
-		if err != nil {
-			e.mu.RUnlock()
-			return nil, fmt.Errorf("failed to execute Starlark macro %s: %w", name, err)
-		}
-		
-		fn, ok := globals[name]
-		if !ok {
-			e.mu.RUnlock()
-			return nil, fmt.Errorf("function %s not found in macro", name)
-		}
-		
-		callable, ok := fn.(starlark.Callable)
-		if !ok {
-			e.mu.RUnlock()
-			return nil, fmt.Errorf("%s is not callable", name)
-		}
-		
-		// Cache it
-		e.mu.RUnlock()
-		e.mu.Lock()
-		e.funcCache[name] = callable
-		e.mu.Unlock()
-		e.mu.RLock()
-		
-		callables = append(callables, callable)
-	}
-	
-	e.mu.RUnlock()
-	
-	// Reuse thread for all calls
-	thread := &starlark.Thread{Name: "macro"}
-	currentData := dataVal
-	
-	// Track which name index we're on (skip empty names)
-	nameIdx := 0
-	
-	// Execute all macros in sequence
-	for _, callable := range callables {
-		// Find the corresponding name (skip empty ones)
-		for nameIdx < len(names) && names[nameIdx] == "" {
-			nameIdx++
-		}
-		macroName := "unknown"
-		if nameIdx < len(names) {
-			macroName = names[nameIdx]
-			nameIdx++
-		}
-		
-		result, err := starlark.Call(thread, callable, starlark.Tuple{currentData}, nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to call macro function %s: %w", macroName, err)
-		}
-		
-		// Check if result is a bool (filter)
-		if boolVal, ok := result.(starlark.Bool); ok {
-			if !bool(boolVal) {
-				return starlark.False, nil // filtered: the caller drops the data
-			}
-			// Keep original data, continue with next macro
-			continue
-		}
-		
-		currentData = result
-	}
-	
-	return currentData, nil
 }
 
 // ExecuteMacro executes a Starlark macro function

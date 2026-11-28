@@ -1,0 +1,9 @@
+<template>
+<macro>
+def f(data):
+    return data + "!"
+</macro>
+<group name="g" chain="itemize('n') | macro('f')">
+i {{ n }}
+</group>
+</template>

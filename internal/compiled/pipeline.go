@@ -82,12 +82,8 @@ type groupPipeline struct {
 	// itemizes is true when a step itemizes without a path, which makes the
 	// group's result the list of itemized values.
 	itemizes bool
-	// macroLang is the template's macro language, and macroNames every
-	// macro the steps name: when none of them is a Go macro (checked when
-	// the macros run, since ParseOptions.Functions can register one), the
-	// Starlark batch fast path runs them.
-	macroLang  string
-	macroNames []string
+	// macroLang is the template's macro language.
+	macroLang string
 	// varDeps are the variable names the build looked up (default=, a
 	// chain= naming a variable, default values naming a variable). A parse
 	// that passes one of them can't use the template's shared pipeline.
@@ -460,7 +456,6 @@ func (pl *groupPipeline) addMacro(r *Runtime, names []string) {
 	if len(names) == 0 {
 		return
 	}
-	pl.macroNames = append(pl.macroNames, names...)
 	pl.steps = append(pl.steps, groupStep{kind: stepMacro, name: "macro", macros: names})
 }
 
@@ -571,9 +566,16 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 				return nil, false, false, fmt.Errorf("group function %s failed: %w", step.name, err)
 			}
 		case stepMacro:
-			out, ok, err = r.runMacros(pl, step.macros, data)
+			// A macro gets the value itself, which may not be a map: a
+			// macro's result is the next macro's data, whatever its type.
+			var v interface{}
+			v, ok, err = r.runMacros(pl, step.macros, value)
 			if err != nil {
 				return nil, false, false, err
+			}
+			if ok {
+				value = v
+				continue
 			}
 		case stepItemize:
 			v, found := data[step.key]
@@ -611,7 +613,28 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 			value = out
 		}
 	}
+	if _, isMap := value.(map[string]interface{}); !isMap && !itemized {
+		// TTP fails when it saves a group result that is not a dict.
+		return nil, false, false, fmt.Errorf("group macro returned %s, not a dict", macroResultKind(value))
+	}
 	return value, true, itemized, nil
+}
+
+// macroResultKind names the kind of a group macro's result for an error.
+func macroResultKind(v interface{}) string {
+	switch v.(type) {
+	case string:
+		return "a string"
+	case []interface{}:
+		return "a list"
+	case int64, float64:
+		return "a number"
+	case bool:
+		return "a bool"
+	case nil:
+		return "None"
+	}
+	return fmt.Sprintf("%T", v)
 }
 
 // itemizeToPath saves an itemized value at path in the input's results, as
@@ -634,66 +657,114 @@ func (r *Runtime) itemizeToPath(ic *itemizeCtx, path []string, rec map[string]in
 }
 
 // runMacros runs the named macros on one record, as TTP's group macro()
-// does: a name not in the macro registry is skipped, False drops the
-// record, True or None keeps it as it is, and a dict replaces it. Names are
-// looked up in the macro registry directly, never resolved as variables
-// (#147).
-func (r *Runtime) runMacros(pl *groupPipeline, names []string, rec map[string]interface{}) (map[string]interface{}, bool, error) {
-	// All Starlark: chain the macros without converting between Go and
-	// Starlark in between.
-	allStarlark := pl.macroLang == "starlark"
-	for _, name := range pl.macroNames {
-		if !allStarlark {
-			break
-		}
-		allStarlark = !r.macroRegistry.HasGoMacro(name)
-	}
-	if allStarlark {
-		if engine := r.macroRegistry.GetStarlarkEngine(); engine != nil {
-			resultVal, err := engine.ExecuteMacroStarlarkBatch(names, engine.GoToStarlark(rec), nil)
-			if err == nil {
-				// False drops the record (TTP's macro(): res is False).
-				if b, ok := resultVal.(starlark.Bool); ok && !bool(b) {
+// (ttp/group/macro.py) does: a name not in the macro registry is skipped,
+// False drops the record, True or None (or anything equal to True, such as
+// 1) keeps the data as it is, in-place changes included, and any other
+// value replaces the data the next macro gets. Names are looked up in the
+// macro registry directly, never resolved as variables (#147).
+//
+// Starlark macros share one Starlark copy of the data, converted back to Go
+// only after the last of them or before a Go macro, so a macro that changes
+// its argument in place and returns None keeps the change (#97). A Go macro
+// gets the Go map; it may change it in place and return nil to keep it.
+func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}) (interface{}, bool, error) {
+	engine := r.macroRegistry.GetStarlarkEngine()
+	useStarlark := pl.macroLang == "starlark" && engine != nil
+	// sv holds the data as Starlark while Starlark macros run; nil when the
+	// data is the Go value in value.
+	var sv starlark.Value
+	var thread *starlark.Thread // shared by this record's Starlark macros
+	for _, name := range names {
+		if r.macroRegistry.HasGoMacro(name) {
+			if sv != nil {
+				value, sv = engine.StarlarkToGo(sv), nil
+			}
+			res, err := r.macroRegistry.ExecuteMacro("go", name, value, nil)
+			if err != nil {
+				if !macroErrorIsNotFound(err) {
+					return nil, false, fmt.Errorf("macro %s failed: %w", name, err)
+				}
+				continue
+			}
+			switch v := res.(type) {
+			case bool:
+				if !v {
 					return nil, false, nil
 				}
-				// None means "keep the original data" in TTP, not "drop".
-				if resultVal != starlark.None {
-					if m, ok := engine.StarlarkToGo(resultVal).(map[string]interface{}); ok {
-						return m, true, nil
-					}
+			case map[string]interface{}:
+				if v != nil {
+					value = v
 				}
-				return rec, true, nil
 			}
-			if !macroErrorIsNotFound(err) {
-				return nil, false, fmt.Errorf("group macro %v failed: %w", names, err)
+			continue
+		}
+		if useStarlark {
+			arg := sv
+			if arg == nil {
+				arg = engine.GoToStarlark(value)
 			}
-			// A name not found: run them one by one below, skipping it.
+			if thread == nil {
+				thread = &starlark.Thread{Name: "macro"}
+			}
+			res, err := engine.ExecuteMacroStarlarkOn(thread, name, arg, nil)
+			if err != nil {
+				if !macroErrorIsNotFound(err) {
+					return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
+				}
+				// Not found: skipped, as in TTP. sv stays as it was, so a
+				// record no macro ran on is returned as it came.
+				continue
+			}
+			if b, ok := res.(starlark.Bool); ok && !bool(b) {
+				return nil, false, nil
+			}
+			sv = arg
+			if !starlarkKeepsData(res) {
+				sv = res
+			}
+			continue
 		}
-	}
-
-	processed := rec
-	for _, name := range names {
-		var result interface{}
-		var err error
-		if r.macroRegistry.HasGoMacro(name) {
-			result, err = r.macroRegistry.ExecuteMacro("go", name, processed, nil)
-		} else {
-			result, err = r.macroRegistry.ExecuteMacro(pl.macroLang, name, processed, nil)
-		}
+		res, err := r.macroRegistry.ExecuteMacro(pl.macroLang, name, value, nil)
 		if err != nil {
 			if !macroErrorIsNotFound(err) {
 				return nil, false, fmt.Errorf("macro %s failed: %w", name, err)
 			}
 			continue // not found: skipped, as in TTP
 		}
-		switch v := result.(type) {
+		switch v := res.(type) {
+		case nil:
 		case bool:
 			if !v {
 				return nil, false, nil
 			}
 		case map[string]interface{}:
-			processed = v
+			if v != nil {
+				value = v
+			}
+		default:
+			value = v
 		}
 	}
-	return processed, true, nil
+	if sv != nil {
+		value = engine.StarlarkToGo(sv)
+	}
+	return value, true, nil
+}
+
+// starlarkKeepsData reports whether a group macro's result keeps the data
+// it got, as TTP's `res in [True, None]` does: None, True, and the numbers
+// Python counts as equal to True (1 and 1.0).
+func starlarkKeepsData(v starlark.Value) bool {
+	switch x := v.(type) {
+	case starlark.NoneType:
+		return true
+	case starlark.Bool:
+		return bool(x)
+	case starlark.Int:
+		i, ok := x.Int64()
+		return ok && i == 1
+	case starlark.Float:
+		return x == 1
+	}
+	return false
 }

@@ -1,0 +1,13 @@
+<template>
+<macro>
+def f(data):
+    data["x"] = 1
+
+def g(data):
+    data["y"] = 2
+    return True
+</macro>
+<group name="g" macro="f, g">
+i {{ n }}
+</group>
+</template>

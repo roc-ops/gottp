@@ -1,0 +1,14 @@
+<template>
+<macro>
+def f(data):
+    data["x"] = 1
+
+def g(data):
+    d = dict(data)
+    d["y"] = data["x"] + 1
+    return d
+</macro>
+<group name="g" macro="f, g">
+i {{ n }}
+</group>
+</template>

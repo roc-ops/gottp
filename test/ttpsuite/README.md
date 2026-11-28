@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112):
+Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 130 / skipped-by-issue 64 / design 6 of 200
-gottp repros: pass 220 / skipped-by-issue 2 / design 3 of 225
-source-map parity: same 428 / diverge 0 of 428
-stream snapshots: 219 streamable of 428 cases
+TTP 0.10.1 suite: pass 133 / skipped-by-issue 61 / design 6 of 200
+gottp repros: pass 235 / skipped-by-issue 2 / design 3 of 240
+source-map parity: same 443 / diverge 0 of 443
+stream snapshots: 231 streamable of 443 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -70,6 +70,21 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue112_match_chain_list_args_commas_quotes` | passes; list items whose arguments hold commas, quotes and a `]` (#112) |
 | `issue112_match_chain_empty_list` | passes; `chain()` with an empty list, on one line and over two (#112) |
 | `issue112_match_chain_missing_var` | passes; a `chain()` naming no variable is dropped and the match is kept (#112) |
+| `issue97_group_macro_none_keeps_inplace_change` | passes; a group macro that changes `data` in place and returns None keeps the change (#97) |
+| `issue97_group_macro_true_keeps_inplace_change` | passes; the same when it returns True (#97) |
+| `issue97_group_macro_one_is_true` | passes; returning `1` keeps the data, as TTP's `res in [True, None]` does (#97) |
+| `issue97_group_macro_false_drops_record` | passes; returning False drops the record, in-place changes and all (#97) |
+| `issue97_group_macro_new_dict_replaces_record` | passes; a returned dict replaces the record (#97) |
+| `issue97_group_macro_chain_none_then_dict` | passes; with `macro="f, g"`, `g` gets the data `f` changed and returned None for (#97) |
+| `issue97_group_macro_inplace_then_true` | passes; in-place changes from two chained macros, the second returning True (#97) |
+| `issue97_group_macro_missing_then_inplace` | passes; a macro name that isn't defined is skipped, and the next macro still runs (#97) |
+| `issue97_group_macro_string_passed_to_next` | passes; a macro's string result is the next macro's data (#97) |
+| `issue97_group_macro_nested_inplace_change` | passes; an in-place change to a nested dict and list (#97) |
+| `issue97_group_macro_inplace_delete` | passes; an in-place `pop` (#97) |
+| `issue97_group_macro_chain_attr_inplace` | passes; `chain="macro('f') \| macro('g')"`, both changing `data` in place (#97) |
+| `issue97_group_macro_inplace_then_contains` | passes; a group function after the macro sees its in-place change (#97) |
+| `issue97_group_macro_none_parent_and_child` | passes; in-place changes in a parent group's macro and a child group's macro (#97) |
+| `issue97_group_macro_after_itemize` | passes; a macro after `itemize` gets the itemized value (#97) |
 | `issue64_default_no_leading_space` | passes; a `default()` variable doesn't capture the space before it (#64) |
 | `issue64_start_end_spacing` | passes; `_start_`/`_end_` lines with extra spaces (#64) |
 | `issue64_default_only_line_and_blank_lines` | passes; a line of only `default()` variables doesn't match blank lines (#64, #162) |
