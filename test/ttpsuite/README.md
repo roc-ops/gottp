@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 130 / skipped-by-issue 64 / design 6 of 200
-gottp repros: pass 219 / skipped-by-issue 2 / design 3 of 224
-source-map parity: same 427 / diverge 0 of 427
-stream snapshots: 218 streamable of 427 cases
+gottp repros: pass 220 / skipped-by-issue 2 / design 3 of 225
+source-map parity: same 428 / diverge 0 of 428
+stream snapshots: 219 streamable of 428 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -63,6 +63,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue112_group_chain_list_item_with_pipe` | passes; a list item with a `\|` is split into its functions (#112) |
 | `issue112_group_chain_empty_list` | passes; an empty list adds no functions (#112) |
 | `issue112_group_chain_missing_var` | passes; a `chain=` naming no variable is read as the chain itself, an unknown group function that keeps every record (#112) |
+| `issue112_group_chain_list_trailing_comment` | passes; a `# comment` after the closing `]` of a multi-line list is ignored (#112) |
 | `issue112_match_chain_list_var` | passes; `chain(c1)` with a one-line list (#112) |
 | `issue112_match_chain_multiline_list_var` | passes; `chain(c1)` with a list written over several lines (#112) |
 | `issue112_match_chain_list_item_with_pipe` | passes; a list item with a `\|` in `chain()` (#112) |

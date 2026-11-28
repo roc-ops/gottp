@@ -52,10 +52,10 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 	depth := 0
 
 	for _, line := range lines {
-		line = strings.TrimSpace(line)
+		line = stripPythonComment(strings.TrimSpace(line))
 
 		// Skip empty lines and comments
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" {
 			continue
 		}
 
@@ -112,37 +112,54 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 // than it closes, outside string literals and comments. A string literal
 // is taken to end on its line.
 func pythonBracketDepth(s string) int {
-	depth := 0
-	var quote byte
+	depth, _ := scanPythonLine(s)
+	return depth
+}
+
+// stripPythonComment cuts a # comment off s, ignoring a # inside a string
+// literal, as Python does: b = 5  # note is 5.
+func stripPythonComment(s string) string {
+	if _, at := scanPythonLine(s); at >= 0 {
+		return strings.TrimSpace(s[:at])
+	}
+	return s
+}
+
+// scanPythonLine walks s as one line of Python. It returns the bracket depth
+// s adds outside string literals and comments, and the index of the # that
+// starts a comment, or -1. Single, double and triple-quoted literals are
+// skipped; a literal is taken to end on its line.
+func scanPythonLine(s string) (depth, comment int) {
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			switch c {
-			case '\\':
-				i++
-			case quote:
-				quote = 0
-			}
-			continue
-		}
-		switch c {
+		switch c := s[i]; c {
 		case '"', '\'':
-			quote = c
+			delim := string(c)
+			if strings.HasPrefix(s[i:], strings.Repeat(delim, 3)) {
+				delim = strings.Repeat(delim, 3)
+			}
+			i += len(delim)
+			for i < len(s) && !strings.HasPrefix(s[i:], delim) {
+				if s[i] == '\\' {
+					i++
+				}
+				i++
+			}
+			i += len(delim) - 1
 		case '#':
-			return depth
+			return depth, i
 		case '{', '[', '(':
 			depth++
 		case '}', ']', ')':
 			depth--
 		}
 	}
-	return depth
+	return depth, -1
 }
 
 // parsePythonValue parses a Python value (dict, list, bool, number, string)
 func (l *Loader) parsePythonValue(value string) (interface{}, error) {
 	value = strings.TrimSpace(value)
-	
+
 	// Handle Python booleans and None
 	if value == "True" || value == "true" {
 		return true, nil
@@ -153,7 +170,7 @@ func (l *Loader) parsePythonValue(value string) (interface{}, error) {
 	if value == "None" || value == "none" || value == "null" {
 		return nil, nil
 	}
-	
+
 	// Handle dictionaries (convert Python dict syntax to JSON-like)
 	if strings.HasPrefix(value, "{") && strings.HasSuffix(value, "}") {
 		// Convert Python dict to JSON-like format
@@ -168,7 +185,7 @@ func (l *Loader) parsePythonValue(value string) (interface{}, error) {
 		}
 		return nil, fmt.Errorf("failed to parse dictionary")
 	}
-	
+
 	// Handle lists
 	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
 		// Convert Python list to JSON-like format
@@ -182,7 +199,7 @@ func (l *Loader) parsePythonValue(value string) (interface{}, error) {
 		}
 		return nil, fmt.Errorf("failed to parse list")
 	}
-	
+
 	// Try to parse as number
 	if intVal, err := strconv.Atoi(value); err == nil {
 		return intVal, nil
@@ -190,7 +207,7 @@ func (l *Loader) parsePythonValue(value string) (interface{}, error) {
 	if floatVal, err := strconv.ParseFloat(value, 64); err == nil {
 		return floatVal, nil
 	}
-	
+
 	// A string literal: Python TTP evaluates it, so escapes are decoded as
 	// Python does (\\ becomes \, while an unknown escape like \s stays).
 	if v, ok := parsePythonLiteral(value); ok {
@@ -211,13 +228,13 @@ func (l *Loader) pythonDictToJSON(pythonDict string) string {
 	result = strings.ReplaceAll(result, "True", "true")
 	result = strings.ReplaceAll(result, "False", "false")
 	result = strings.ReplaceAll(result, "None", "null")
-	
+
 	// Python allows single quotes for strings, JSON requires double quotes
 	// But we need to be careful not to replace quotes inside strings
 	// Simple approach: replace single quotes with double quotes (works for most cases)
 	// This is a simplified approach - for production, use a proper parser
 	result = strings.ReplaceAll(result, "'", `"`)
-	
+
 	return result
 }
 
@@ -228,10 +245,10 @@ func (l *Loader) pythonListToJSON(pythonList string) string {
 	result = strings.ReplaceAll(result, "True", "true")
 	result = strings.ReplaceAll(result, "False", "false")
 	result = strings.ReplaceAll(result, "None", "null")
-	
+
 	// Replace single quotes with double quotes
 	result = strings.ReplaceAll(result, "'", `"`)
-	
+
 	return result
 }
 
@@ -316,21 +333,21 @@ func (l *Loader) LoadCSV(data string, keyColumn string) (map[string]interface{},
 func (l *Loader) LoadINI(data string) (map[string]interface{}, error) {
 	result := make(map[string]interface{})
 	currentSection := ""
-	
+
 	lines := strings.Split(data, "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
-		
+
 		// Section header
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			currentSection = strings.Trim(line, "[]")
 			result[currentSection] = make(map[string]interface{})
 			continue
 		}
-		
+
 		// Key=value or Key:value (INI format supports both)
 		// Check for : first (more common in INI), then =
 		var parts []string
@@ -339,11 +356,11 @@ func (l *Loader) LoadINI(data string) (map[string]interface{}, error) {
 		} else if strings.Contains(line, "=") {
 			parts = strings.SplitN(line, "=", 2)
 		}
-		
+
 		if len(parts) == 2 {
 			key := strings.TrimSpace(parts[0])
 			value := strings.TrimSpace(parts[1])
-			
+
 			if currentSection != "" {
 				if section, ok := result[currentSection].(map[string]interface{}); ok {
 					section[key] = value
@@ -353,7 +370,7 @@ func (l *Loader) LoadINI(data string) (map[string]interface{}, error) {
 			}
 		}
 	}
-	
+
 	return result, nil
 }
 
@@ -374,4 +391,3 @@ func (l *Loader) LoadFromReader(reader io.Reader, format string) (map[string]int
 	}
 	return l.Load(string(data), format)
 }
-

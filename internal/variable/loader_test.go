@@ -28,6 +28,14 @@ d = {
 e = {
     "re": "x{",
 }
+c5 = [
+    "del(vlan)",
+]  # a comment after the list
+c6 = ["upper"]  # one line
+n = 5 # c
+h = "a # b"  # only the second # starts a comment
+t0 = '''it's ['''
+t1 = ["""del(vlan)""", '''contains_val(interface, 'Loop')''']
 after = "x"
 `
 	want := map[string]interface{}{
@@ -37,6 +45,12 @@ after = "x"
 		"c4":    []interface{}{},
 		"d":     map[string]interface{}{"k": []interface{}{"a", "b"}, "re": `\d{1,3}`},
 		"e":     map[string]interface{}{"re": "x{"},
+		"c5":    []interface{}{"del(vlan)"},
+		"c6":    []interface{}{"upper"},
+		"n":     5,
+		"h":     "a # b",
+		"t0":    "it's [",
+		"t1":    []interface{}{"del(vlan)", "contains_val(interface, 'Loop')"},
 		"after": "x",
 	}
 	got, err := NewLoader().LoadPython(data)
