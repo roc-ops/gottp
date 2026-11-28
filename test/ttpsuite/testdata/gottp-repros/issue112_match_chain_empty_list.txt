@@ -1,0 +1,2 @@
+interface po1
+ vlan 10

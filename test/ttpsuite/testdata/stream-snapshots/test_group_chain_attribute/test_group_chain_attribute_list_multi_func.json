@@ -1,7 +1,6 @@
 {
  "records": [
-  {"group_path":"","src_range":[1,35],"record":{"interface":"Port-Chanel11","vlan":10}},
-  {"group_path":"","src_range":[35,94],"record":{"description":"test loopback0","interface":"Loopback0","vlan":20}},
-  {"group_path":"","src_range":[94,153],"record":{"description":"test loopback1","interface":"Loopback1","vlan":30}}
+  {"group_path":"","src_range":[35,94],"record":{"description":"test loopback0","interface":"Loopback0","set_key":"set_value","test_macro":"DONE","test_macro1":"DONE","test_macro2":"DONE","test_macro3":"DONE","test_macro4":"DONE"}},
+  {"group_path":"","src_range":[94,153],"record":{"description":"test loopback1","interface":"Loopback1","set_key":"set_value","test_macro":"DONE","test_macro1":"DONE","test_macro2":"DONE","test_macro3":"DONE","test_macro4":"DONE"}}
  ]
 }

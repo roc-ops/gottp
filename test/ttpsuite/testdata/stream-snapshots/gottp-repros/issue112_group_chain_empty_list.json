@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,23],"record":{"interface":"Po1","vlan":"10"}},
+  {"group_path":"g","src_range":[23,48],"record":{"interface":"Loop0","vlan":"20"}}
+ ]
+}

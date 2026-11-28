@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,16],"record":{"interface":"a;b[c, \"q\""}}
+ ]
+}

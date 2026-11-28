@@ -1,0 +1,10 @@
+<template>
+<vars>
+c1 = [
+"upper"
+]
+</vars>
+<group name="g">
+interface {{ interface | chain(c2) }}
+</group>
+</template>

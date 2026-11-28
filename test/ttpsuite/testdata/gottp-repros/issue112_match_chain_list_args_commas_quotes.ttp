@@ -1,0 +1,12 @@
+<template>
+<vars>
+c1 = [
+    "replace(',', ';')",
+    'replace("]", "[")',
+    "append(', \"q\"')",
+]
+</vars>
+<group name="g">
+interface {{ interface | chain(c1) }}
+</group>
+</template>

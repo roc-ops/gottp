@@ -40,14 +40,6 @@
    "issue": 92,
    "reason": "to_ip does not accept \"address netmask\""
   },
-  "test_answers_and_docs/test_issue_48_answer": {
-   "issue": 112,
-   "reason": "chain(var) naming a <vars> list is ignored"
-  },
-  "test_answers_and_docs/test_issue_48_answer_more": {
-   "issue": 112,
-   "reason": "chain(var) naming a <vars> list is ignored"
-  },
   "test_answers_and_docs/test_issue_89": {
    "issue": 166,
    "reason": "two default() variables separated by a space: the first captures empty (\"None\") and the second takes the rest"
@@ -105,17 +97,6 @@
   "test_extend_tag/test_extend_tag_within_group_with_non_hierarch_template": {
    "issue": 74,
    "reason": "<extend> inside a <group> is ignored"
-  },
-  "test_group_chain_attribute/test_group_chain_attribute_list": {
-   "issue": 112,
-   "reason": "group chain= naming a <vars> list is ignored"
-  },
-  "test_group_chain_attribute/test_group_chain_attribute_list_multi_func": {
-   "issue": 112,
-   "reason": "group chain= naming a <vars> list is ignored",
-   "also": [
-    113
-   ]
   },
   "test_group_functions/test_child_group_default_referencing_variable": {
    "issue": 70,

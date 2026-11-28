@@ -43,8 +43,6 @@ type ttpTemplateProfile struct {
 // compile difference, not a partition one). The test fails when a listed
 // template starts comparing, so the table can't go stale.
 var profileSkips = map[string]string{
-	"ttpsuite/test_answers_and_docs/test_issue_48_answer":      "#112 chain() naming a <vars> list is ignored, so joinmatches from the chain is lost",
-	"ttpsuite/test_answers_and_docs/test_issue_48_answer_more": "#112 chain() naming a <vars> list is ignored, so joinmatches from the chain is lost",
 	// gottp copies the extended file's lines into the anonymous group; TTP
 	// nests the extended group under it. Results agree, the structure doesn't.
 	"ttpsuite/test_extend_tag/test_extend_tag_from_file_anonymous":                     "extend into an anonymous template inlines the group",
