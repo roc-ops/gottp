@@ -43,10 +43,12 @@ Not supported
   ``jinja2`` template fail the parse (#80 too).
 * An ``<input>`` tag doesn't load files: ``url``, ``extensions`` and
   ``filters`` are ignored (`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
-  `#94 <https://github.com/roc-ops/gottp/issues/94>`_). Pass the text to
+  `#94 <https://github.com/roc-ops/gottp/issues/94>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#input-tags-dont-load-files-246-94>`__). Pass the text to
   ``Parse``.
 * Input ``extract_commands`` is a no-op
-  (`#211 <https://github.com/roc-ops/gottp/issues/211>`_).
+  (`#211 <https://github.com/roc-ops/gottp/issues/211>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#input-extract_commands-is-a-no-op-211>`__).
 * Python macros (``-tags python``) don't build in this release (`#104 <https://github.com/roc-ops/gottp/issues/104>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#python-macros--tags-python-dont-build-104>`__). Starlark is
   the default and runs most TTP macro code.

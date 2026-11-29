@@ -23,6 +23,16 @@ Each of these compiles with a `GetWarnings()` entry ("is a Python TTP function t
 ### Python macros (`-tags python`) don't build (#104)
 - **gottp:** the `python` build tag was meant to run macros in CPython through CGO. It doesn't compile in this release: `initPythonEngine` is defined twice, and cgo can't resolve CPython macros. Starlark is the default, and a `<macro>` without a `language` attribute runs Python macro code as Starlark (see the Starlark entries below). Tracked in #104.
 
+## Inputs
+
+### `<input>` tags don't load files (#246, #94)
+- **gottp:** only an `<input load="text">` tag's own text is used. `url`, `extensions` and `filters` are read but load nothing, whether they name a file or a directory, and so are input parameters in a `load="python"`, `"yaml"` or `"json"` body. No warning is given.
+- **Python TTP 0.10.1:** loads the files (`<input url="/tmp/a.txt"/>` parses `a.txt`). Pass the files' text to `Parse` instead. Tracked in #246 (files, body parameters) and #94 (directories).
+
+### Input `extract_commands` is a no-op (#211)
+- **gottp:** the data is parsed whole.
+- **Python TTP 0.10.1:** keeps only the output of the named commands, found by the device prompt. gottp's regex engine can't express TTP's lookahead. Tracked in #211.
+
 ## Features Requiring External Dependencies
 
 ### GeoIP Lookup
