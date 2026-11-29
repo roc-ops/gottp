@@ -446,6 +446,7 @@ Source maps don't change the parsed data or the YANG validation results.
 
   A group with `output=` saves its records in an item of its own, added to the input's result after the other groups' results, as in Python TTP. The paths of its records, and of its child groups' records, are relative to that item. So with `<group name="a" output="o">` and `<group name="b">`, the input's result is `[{"b": ...}, {"a": ...}]`, and `a[0]` means index 0 of `a` in the second item. Tell the items apart by the path's first key, which is the top group's name. That doesn't work if two top groups have the same name and only one has `output=`: both get paths starting with `a`.
 - **`MatchMapping.Variables`**: map of variable names to their character ranges
+- **`MatchMapping.Template`**: for a template with child `<template>` tags, the name of the child template whose group matched (`CompiledTemplate.TemplateNames`), or the top template's name for a match of a top template's own groups; `ResultPath` is then a path in that template's results for the input. The matches on a line are listed in the order of `TemplateNames`, the top template's own last. It is empty, and left out of the JSON, for a template without child templates.
 
 ### Performance
 

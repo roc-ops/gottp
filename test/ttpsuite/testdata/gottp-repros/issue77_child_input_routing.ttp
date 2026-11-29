@@ -1,0 +1,22 @@
+<template>
+<template name="c1">
+<input name="in1" load="text" groups="a">
+A 5
+B 6
+</input>
+<group name="a">
+A {{ x }}
+</group>
+<group name="b">
+B {{ y }}
+</group>
+</template>
+<template name="c2">
+<group name="b" input="in2">
+B {{ y }}
+</group>
+<group name="c">
+B {{ z }}
+</group>
+</template>
+</template>

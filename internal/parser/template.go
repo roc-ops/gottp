@@ -6,6 +6,7 @@ import (
 	"io"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
@@ -1096,7 +1097,7 @@ func (t *Template) parseElements(elements []xmlElement) error {
 
 		switch tagName {
 		case "template":
-			childTmpl, err := parseChildTemplate(elem)
+			childTmpl, err := parseChildTemplate(elem, len(t.Templates))
 			if err != nil {
 				return err
 			}
@@ -1675,8 +1676,10 @@ func (t *Template) parseVars(elem xmlElement) error {
 	return nil
 }
 
-// parseChildTemplate parses a child template element
-func parseChildTemplate(elem xmlElement) (*Template, error) {
+// parseChildTemplate parses a child template element, the index-th child
+// <template> of its parent. A child without a name attribute is named by
+// its index ("0", "1", ...), as Python TTP's parse_template names it.
+func parseChildTemplate(elem xmlElement, index int) (*Template, error) {
 	// Python TTP builds a nested template as a template of its own, which
 	// expands its own <extend> tags with its own macros.
 	extendWarnings, err := expandExtends(&elem)
@@ -1687,7 +1690,7 @@ func parseChildTemplate(elem xmlElement) (*Template, error) {
 	// directly build the Template struct from the already-parsed xmlElement.
 	childTmpl := &Template{
 		Warnings:      extendWarnings,
-		Name:          "_root_template_",
+		Name:          strconv.Itoa(index),
 		ResultsMethod: "per_input",
 		PathChar:      ".",
 		Vars:          make(map[string]interface{}),

@@ -1,0 +1,24 @@
+<template>
+<template name="pt" results="per_template">
+<input name="one" load="text">
+A 1
+</input>
+<input name="two" load="text">
+A 2
+</input>
+<group name="a*">
+A {{ x }}
+</group>
+</template>
+<template name="pi">
+<input name="one" load="text">
+A 3
+</input>
+<input name="two" load="text">
+A 4
+</input>
+<group name="a*">
+A {{ x }}
+</group>
+</template>
+</template>

@@ -1,0 +1,5 @@
+<template name="ext">
+<group name="e">
+A {{ x }}
+</group>
+</template>

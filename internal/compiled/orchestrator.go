@@ -31,6 +31,7 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	r.parseVars = vars
 	if options != nil {
 		r.parseOptVars = options.Vars
+		r.templateResults = options.TemplateResults
 	}
 
 	// Re-register compile-time macro functions (restore baseline after previous Parse)
@@ -337,11 +338,10 @@ func (r *Runtime) routeTemplate(t int, tops []*compiler.CompiledGroup, groups []
 		}
 		groupLists[in.Name] = append(groupLists[in.Name], groups)
 	}
-	// Data reaching this template from outside it (passed by the caller,
-	// or, in a child template, from a root template's <input> tag) adds
-	// "all" to the input's groups, as TTP's add_input does.
+	// Data passed by the caller adds "all" to the input's groups, as
+	// TTP's add_input does.
 	for _, d := range datums {
-		if (d.passed && !(d.fillsTag && tagged[d.name])) || fromRoot(d, t) {
+		if d.passed && !(d.fillsTag && tagged[d.name]) {
 			groupLists[d.name] = append(groupLists[d.name], []string{"all"})
 		}
 	}
@@ -349,7 +349,7 @@ func (r *Runtime) routeTemplate(t int, tops []*compiler.CompiledGroup, groups []
 	byName := make(map[string][]int)
 	route := make([][]int, len(datums))
 	for di, d := range datums {
-		if !d.passed && !d.tags[t] && !fromRoot(d, t) {
+		if !d.passed && !d.tags[t] {
 			continue
 		}
 		if idx, ok := byName[d.name]; ok {
@@ -378,14 +378,6 @@ func (r *Runtime) routeTemplate(t int, tops []*compiler.CompiledGroup, groups []
 		route[di] = idx
 	}
 	return route
-}
-
-// fromRoot reports whether d is the data of a root template's <input> tag
-// and t a child template. TTP ignores the root's tags when it has child
-// templates, which would drop their data; gottp gives it to every child
-// template, as data passed by the caller (a documented difference).
-func fromRoot(d inputDatum, t int) bool {
-	return t != 0 && !d.passed && d.tags[0]
 }
 
 // isVoidGroup reports whether group has the void attribute (present and
@@ -807,7 +799,7 @@ func (r *Runtime) parseDatumGroupsWithOutputs(groups []*compiler.CompiledGroup, 
 func initSourceMapInputs(sourceMap *SourceMap, datums []inputDatum) {
 	for _, d := range datums {
 		lines := strings.Split(d.data, "\n")
-		inputSourceMap := &InputSourceMap{Lines: make([]*LineMapping, len(lines))}
+		inputSourceMap := &InputSourceMap{Lines: make([]*LineMapping, len(lines)), data: d.data}
 		for i := range lines {
 			inputSourceMap.Lines[i] = &LineMapping{
 				LineNumber: i,

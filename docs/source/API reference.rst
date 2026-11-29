@@ -77,6 +77,7 @@ Parsing
        Lookups         map[string]map[string]interface{}
        Vars            map[string]interface{}
        Functions       *Functions
+       Structure       string // "", StructureList ("list") or StructureDictionary ("dictionary")
    }
 
    type ParseResult struct {
@@ -86,8 +87,42 @@ Parsing
        KeyFields         map[string][]string
    }
 
+   func (ct *CompiledTemplate) HasChildTemplates() bool
+   func (ct *CompiledTemplate) TemplateNames() []string
+
 ``Parse`` returns the results only. Each ``Inputs`` key holds one input, so
 use the Python-compatible API to add several inputs under one name.
+
+A template with child ``<template>`` tags (or several top-level
+``<template>`` tags) gives one result per child template, as Python TTP's
+``result()`` does: ``Parse`` returns a ``[]interface{}`` with one item per
+child, in template order, each that child's results (see
+:doc:`Template Tag/Template Tag`). ``ParseOptions.Structure`` picks the
+shape of TTP's ``result(structure=...)`` for any template:
+
+* ``""`` (the default): a template's results as they are, or the list of its
+  child templates' results. A top template with groups of its own adds its
+  own results as the last item, after the children's, where TTP has none.
+* ``"list"``: a list with one item per template, also for a template without
+  child templates (one item).
+* ``"dictionary"``: a ``map[string]interface{}`` from template name to
+  results. ``TemplateNames`` lists the names: the template's ``name``
+  attribute (``_root_template_`` without one), or each child's ``name``, or
+  its index among the child templates when it has none, then, for a top
+  template with groups of its own, the top template's name, whose results
+  never replace a child's of that name.
+
+``HasChildTemplates`` tells whether ``Parse`` gives one item per child
+template: code written for a template without child templates should
+check it, since the results are an ``interface{}`` either way.
+
+For child templates, ``ParseWithValidation`` prefixes each
+``ValidationResults`` key with the child's name and ``/`` (``"t1/interfaces"``),
+merges the children's ``KeyFields``, and merges their source maps: each
+``MatchMapping`` has the child's name in ``Template`` and a ``ResultPath``
+in that child's results. ``ParseStream`` streams each child template in
+turn, and refuses the template before calling ``fn`` when any child can't
+stream.
 
 Variable precedence is: template ``<vars>`` < the ``vars`` argument <
 ``ParseOptions.Vars``. Runtime ``Lookups`` override ``<lookup>`` tables with the
@@ -195,12 +230,18 @@ Python-compatible API
    func (p *PythonParser) AddVars(vars Vars)
    func (p *PythonParser) Parse() error
    func (p *PythonParser) Result() []interface{}
+   func (p *PythonParser) ResultDictionary() map[string]interface{}
    func (p *PythonParser) ClearInput()
    func (p *PythonParser) ClearResult()
 
 Note the argument order of ``AddInput``: the data comes first, then the input
 name. ``AddInput`` with a name that was already added keeps both inputs, as TTP
-does.
+does. ``AddInput`` adds the data to every template, child templates included,
+as TTP's ``add_input(template_name="_all_")`` does.
+
+``Result`` has one item per template, as TTP's ``result()``: a template with
+child ``<template>`` tags adds one item per child. ``ResultDictionary`` keys
+the same results by template name, as ``result(structure="dictionary")``.
 
 Example
 -------

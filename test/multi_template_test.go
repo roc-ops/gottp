@@ -53,47 +53,23 @@ vlan 200
 		t.Fatalf("Failed to parse: %v", err)
 	}
 
-	jsonData, _ := json.MarshalIndent(result, "", "  ")
-	t.Logf("Result: %s", string(jsonData))
-
-	if result == nil {
-		t.Fatal("Result should not be nil")
+	// Each <template> section is a template of its own, with its own
+	// results, as in Python TTP (#77): one item per template, each holding
+	// that template's per-input results. Recorded from TTP 0.10.1 with
+	// add_input(data, template_name="_all_"); result(structure="dictionary")
+	// keys them "0" and "1".
+	want := `[[{"interfaces":[{"ip":"192.168.1.1","mask":"32","name":"Loopback0"},{"ip":"10.0.0.1","mask":"24","name":"Eth1"}]}],[{"vlans":[{"id":"100","vlan_name":"MANAGEMENT"},{"id":"200","vlan_name":"DATA"}]}]]`
+	if got, _ := json.Marshal(result); string(got) != want {
+		t.Errorf("Parse = %s, want %s", got, want)
 	}
 
-	// The result should contain both interfaces and vlans data
-	// With per_input results method (default), result is a list with one entry per input
-	resultList, ok := result.([]interface{})
-	if !ok {
-		// May be a map if per_template method
-		resultMap, ok := result.(map[string]interface{})
-		if !ok {
-			t.Fatalf("Expected result to be list or map, got %T", result)
-		}
-		// Check for interfaces data
-		if _, exists := resultMap["interfaces"]; !exists {
-			t.Error("Expected 'interfaces' key in result map")
-		}
-		// Check for vlans data
-		if _, exists := resultMap["vlans"]; !exists {
-			t.Error("Expected 'vlans' key in result map")
-		}
-		return
+	dict, err := compiled.Parse(gottp.Inputs{"Default_Input": data}, nil, &gottp.ParseOptions{Structure: gottp.StructureDictionary})
+	if err != nil {
+		t.Fatalf("Failed to parse: %v", err)
 	}
-
-	// For per_input results, check each element
-	found := false
-	for _, item := range resultList {
-		if itemMap, ok := item.(map[string]interface{}); ok {
-			if _, exists := itemMap["interfaces"]; exists {
-				found = true
-			}
-			if _, exists := itemMap["vlans"]; exists {
-				found = true
-			}
-		}
-	}
-	if !found {
-		t.Error("Expected to find 'interfaces' or 'vlans' data in results")
+	wantDict := `{"0":[{"interfaces":[{"ip":"192.168.1.1","mask":"32","name":"Loopback0"},{"ip":"10.0.0.1","mask":"24","name":"Eth1"}]}],"1":[{"vlans":[{"id":"100","vlan_name":"MANAGEMENT"},{"id":"200","vlan_name":"DATA"}]}]}`
+	if got, _ := json.Marshal(dict); string(got) != wantDict {
+		t.Errorf("Parse(Structure: dictionary) = %s, want %s", got, wantDict)
 	}
 }
 

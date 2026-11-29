@@ -22,8 +22,14 @@ var deepdiffParams = []string{"input_before", "input_after", "template_before", 
 // Where TTP logs an error and returns data unchanged (input_before with
 // results="per_template", an unknown mode), gottp fails the parse: the
 // caller asked for a comparison and would otherwise get none, silently.
-// template_before is an error too: it needs the results of another
-// template, and gottp merges child templates into one (#77).
+// template_before compares with the results of the first template of
+// that name parsed before this one (ParseOptions.TemplateResults): an
+// earlier child <template>, or an earlier template of the Python-style
+// API. TTP runs every template's outputs after all of them are parsed, so
+// a later template's results, before its outputs, would do there too;
+// gottp parses a template and runs its outputs together, so naming a
+// template not parsed yet fails the parse (in TTP an unknown name raises
+// UnboundLocalError).
 func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]interface{}) (interface{}, error) {
 	fail := func(format string, a ...interface{}) (interface{}, error) {
 		return nil, fmt.Errorf("output function deepdiff failed: "+format, a...)
@@ -72,7 +78,14 @@ func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]in
 			return fail("input_before: %v", err)
 		}
 	case truthy(params["template_before"]):
-		return fail("template_before=%s is not supported by gottp: it compares with the results of another template, and gottp merges child templates into one result (#77)", call.Repr(params["template_before"]))
+		name := call.Str(params["template_before"])
+		var ok bool
+		if r.templateResults != nil {
+			before, ok = r.templateResults(name)
+		}
+		if !ok {
+			return fail("template_before=%s names no template parsed before this one (gottp compares only with an earlier template's results)", call.Repr(params["template_before"]))
+		}
 	case truthy(params["var_before"]):
 		name := call.Str(params["var_before"])
 		v, ok := vars[name]

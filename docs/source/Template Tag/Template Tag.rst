@@ -104,27 +104,88 @@ In Python TTP, the character that separates path items in group names
 TTP gives ``{"interfaces": {"Loopback0": {}}}``; gottp gives
 ``{"interfaces_Loopback0": {}}``.
 
-Multiple Templates
-------------------
+Child Templates
+---------------
 
-Several ``<template>`` tags can be given in one file:
+A ``<template>`` can hold child ``<template>`` tags, and a file can hold
+several top-level ``<template>`` tags, which are read as the children of one
+template. As in Python TTP, each child is a template of its own and has its
+own results:
 
 .. code-block:: xml
 
-   <template name="template1">
+   <template>
+   <template name="interfaces">
    <group name="interfaces">
    interface {{ interface }}
    </group>
    </template>
 
-   <template name="template2">
+   <template>
    <group name="vlans">
    vlan {{ vlan }}
    </group>
    </template>
+   </template>
 
-In Python TTP each template is processed on its own and has its own result:
-``[[{"interfaces": ...}], [{"vlans": ...}]]``. **gottp merges them into one
-result**, ``[[{"interfaces": ..., "vlans": ...}]]``
-(`#77 <https://github.com/roc-ops/gottp/issues/77>`_). Compile each template
-separately if you need separate results.
+With the data ``interface Gi1`` and ``vlan 10``, ``CompiledTemplate.Parse``
+returns one item per child template, each that child's results (here one
+item per input):
+
+.. code-block:: json
+
+   [[{"interfaces": {"interface": "Gi1"}}], [{"vlans": {"vlan": "10"}}]]
+
+``NewParser().Result()`` gives the same list, as TTP's ``result()`` does.
+``ParseOptions{Structure: "dictionary"}`` and ``NewParser().ResultDictionary()``
+key the results by template name instead, as TTP's
+``result(structure="dictionary")`` does. A child's name is its ``name``
+attribute, or its index among the child templates when it has none:
+
+.. code-block:: json
+
+   {"interfaces": [{"interfaces": {"interface": "Gi1"}}], "1": [{"vlans": {"vlan": "10"}}]}
+
+``CompiledTemplate.TemplateNames()`` lists the names in order. A template
+without child templates is unchanged: ``Parse`` returns its results as they
+are (``Structure: "list"`` wraps them in a one-item list, and
+``"dictionary"`` keys them by the template's ``name``, ``_root_template_``
+when it has none).
+
+Each child template has its own ``<input>``, ``<vars>``, ``<lookup>``,
+``<macro>`` and ``<output>`` tags, and its own ``results`` attribute. They
+don't reach the other children:
+
+* A child sees only its own ``<vars>`` and the variables passed to the parse
+  (``Parse``'s ``vars``, ``ParseOptions.Vars``, ``AddVars``), not the top
+  template's ``<vars>`` or another child's. ``set("name")`` and an
+  output's ``condition=`` read those.
+* A child's lookups and macros are its own; ``ParseOptions.Lookups`` and
+  ``ParseOptions.Functions`` reach every child.
+* An ``<output>`` in a child runs on that child's results only. A
+  ``deepdiff`` output's ``template_before`` names an earlier child template
+  to compare with.
+* Data passed to ``Parse`` (or ``AddInput``) goes to every child template;
+  the top template's ``<input>`` tags' data doesn't, as in TTP. A child's
+  ``<input>`` tags and its groups' ``input=`` route the data within that
+  child only.
+
+An ``<extend>`` of a template that is a named ``<template>`` adds it as a
+child template, as in TTP.
+
+The top template's own tags work differently from Python TTP, which ignores
+them when there are child templates:
+
+* With ``<group>`` tags of its own, the top template's own tags are parsed as
+  a template of their own, with its own ``<input>``, ``<vars>``,
+  ``<lookup>``, ``<macro>`` and ``<output>`` tags: the last item of the
+  results, after every child's, named by the top template's ``name``. TTP
+  drops these records. The children's results stay TTP's, in TTP's
+  positions, and under ``Structure: "dictionary"`` the top template's never
+  replace a child's of the same name. Without groups, its ``<input>``,
+  ``<vars>``, ``<lookup>``, ``<macro>`` and ``<output>`` tags are ignored,
+  as in TTP. ``GetWarnings`` says which applies.
+* A child template's own child templates are part of that child, where TTP
+  drops them.
+
+See :doc:`../Differences from Python TTP`.

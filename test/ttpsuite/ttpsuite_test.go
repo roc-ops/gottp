@@ -27,6 +27,13 @@ type input struct {
 	// Constructor marks data passed as ttp(data=...) rather than add_input().
 	// gottp's Python-style API has only AddInput, so both use it here.
 	Constructor bool `json:"constructor,omitempty"`
+	// TemplateName is add_input's template_name for a repro input
+	// (NAME.inputs.json); empty is TTP's default, "_root_template_". A
+	// template with child <template>s needs "_all_" for its children to
+	// get the data in TTP. gottp's AddInput always adds the data to every
+	// template, which is what "" (with one template) and "_all_" give, so
+	// those are the only values the Go runner accepts (reproInputs).
+	TemplateName string `json:"template_name,omitempty"`
 }
 
 type ttpCase struct {
@@ -35,7 +42,11 @@ type ttpCase struct {
 	Env      map[string]string `json:"env,omitempty"`
 	Template string            `json:"template"`
 	Inputs   []input           `json:"inputs"`
-	Expected interface{}       `json:"expected"`
+	// Structure is the structure argument of TTP's result() for a repro
+	// (NAME.options.json): "" or "list" for Result, "dictionary" for
+	// ResultDictionary.
+	Structure string      `json:"structure,omitempty"`
+	Expected  interface{} `json:"expected"`
 }
 
 // knownFailure is one entry in known_failures.json: either a tracking issue
@@ -75,8 +86,10 @@ func loadCases(t *testing.T) []ttpCase {
 }
 
 // reprosDir holds gottp bug repros: NAME.ttp (template), NAME.txt (the
-// Default_Input data) and NAME.expected.json (Python TTP 0.10.1's result,
-// written by record.py expect). Their cases are named "gottp-repros/NAME".
+// Default_Input data) or NAME.inputs.json, NAME.expected.json (Python TTP
+// 0.10.1's result, written by record.py expect) and, optionally,
+// NAME.options.json ({"structure": "dictionary"}, result()'s structure).
+// Their cases are named "gottp-repros/NAME".
 var reprosDir = filepath.Join("testdata", "gottp-repros")
 
 const reprosPrefix = "gottp-repros/"
@@ -108,6 +121,17 @@ func loadRepros(t *testing.T) []ttpCase {
 			Template: string(tmpl),
 			Inputs:   inputs,
 		}
+		if b, err := os.ReadFile(stem + ".options.json"); err == nil {
+			var opts struct {
+				Structure string `json:"structure"`
+			}
+			if err := json.Unmarshal(b, &opts); err != nil {
+				t.Fatalf("%s.options.json: %v", stem, err)
+			}
+			c.Structure = opts.Structure
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 		if err := json.Unmarshal(exp, &c.Expected); err != nil {
 			t.Fatalf("%s.expected.json: %v", stem, err)
 		}
@@ -135,6 +159,11 @@ func reproInputs(stem string) ([]input, error) {
 		var inputs []input
 		if err := json.Unmarshal(b, &inputs); err != nil {
 			return nil, fmt.Errorf("%s.inputs.json: %w", stem, err)
+		}
+		for _, in := range inputs {
+			if in.TemplateName != "" && in.TemplateName != "_all_" {
+				return nil, fmt.Errorf("%s.inputs.json: template_name %q: the Go runner adds every input to every template, so it supports only \"\" and \"_all_\"", stem, in.TemplateName)
+			}
 		}
 		return inputs, nil
 	} else if !os.IsNotExist(err) {
@@ -227,7 +256,13 @@ func parseCase(c ttpCase) (interface{}, error) {
 	if err := p.Parse(); err != nil {
 		return nil, fmt.Errorf("Parse: %w", err)
 	}
-	return jsonRoundTrip(p.Result())
+	switch c.Structure {
+	case "", "list":
+		return jsonRoundTrip(p.Result())
+	case "dictionary":
+		return jsonRoundTrip(p.ResultDictionary())
+	}
+	return nil, fmt.Errorf("unsupported structure %q", c.Structure)
 }
 
 func jsonRoundTrip(v interface{}) (interface{}, error) {

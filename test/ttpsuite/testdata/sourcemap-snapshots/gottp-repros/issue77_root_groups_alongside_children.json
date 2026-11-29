@@ -1,0 +1,8 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"c","PatternIndex":0,"Variables":{"c":{"StartCol":2,"EndCol":3}},"ResultPath":"c","Template":"t1"},{"StartCol":0,"EndCol":3,"GroupName":"rg","PatternIndex":0,"Variables":{"rg":{"StartCol":2,"EndCol":3}},"ResultPath":"rg","Template":"_root_template_"}]},
+   {"LineNumber":1,"Matched":false,"Matches":[]}
+  ]
+ }
+}

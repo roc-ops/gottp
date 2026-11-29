@@ -12,6 +12,8 @@ type SourceMap struct {
 // InputSourceMap contains source mapping for a single input
 type InputSourceMap struct {
 	Lines []*LineMapping // one entry per input line
+	// data is the input's text, which MergeSourceMap compares.
+	data string
 }
 
 // LineMapping represents the mapping for a single line of input
@@ -29,6 +31,9 @@ type MatchMapping struct {
 	PatternIndex int                  // pattern index within group
 	Variables    map[string]*VarRange // variable name -> character range
 	ResultPath   string               // path in result structure (e.g., "interfaces[0]"); a ".", "*" or "\" inside a key is escaped with "\" (escapePathKey)
+	// Template is the name of the child template whose group matched, for
+	// a template with child templates (MergeSourceMap); "" otherwise.
+	Template string
 }
 
 // VarRange represents the character range for a variable within a match

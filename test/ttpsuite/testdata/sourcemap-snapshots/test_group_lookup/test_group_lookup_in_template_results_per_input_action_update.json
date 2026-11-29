@@ -2,23 +2,23 @@
  "inputs": {
   "Default_Input": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":26,"GroupName":"{{ interface }}","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":26}},"ResultPath":"FastEthernet2\\.13"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":35,"GroupName":"{{ interface }}","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":35}},"ResultPath":"FastEthernet2\\.13"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":36,"GroupName":"{{ interface }}","PatternIndex":2,"Variables":{"subnet":{"StartCol":12,"EndCol":36}},"ResultPath":"FastEthernet2\\.13"}]},
-   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":23,"GroupName":"{{ interface }}","PatternIndex":3,"Variables":{"vrf":{"StartCol":16,"EndCol":23}},"ResultPath":"FastEthernet2\\.13"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":26,"GroupName":"{{ interface }}","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":26}},"ResultPath":"FastEthernet2\\.13","Template":"interfaces"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":35,"GroupName":"{{ interface }}","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":35}},"ResultPath":"FastEthernet2\\.13","Template":"interfaces"}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":36,"GroupName":"{{ interface }}","PatternIndex":2,"Variables":{"subnet":{"StartCol":12,"EndCol":36}},"ResultPath":"FastEthernet2\\.13","Template":"interfaces"}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":23,"GroupName":"{{ interface }}","PatternIndex":3,"Variables":{"vrf":{"StartCol":16,"EndCol":23}},"ResultPath":"FastEthernet2\\.13","Template":"interfaces"}]},
    {"LineNumber":5,"Matched":false,"Matches":[]},
-   {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":29,"GroupName":"{{ interface }}","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":29}},"ResultPath":"GigabitEthernet2\\.13"}]},
-   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":35,"GroupName":"{{ interface }}","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":35}},"ResultPath":"GigabitEthernet2\\.13"}]},
-   {"LineNumber":8,"Matched":true,"Matches":[{"StartCol":0,"EndCol":36,"GroupName":"{{ interface }}","PatternIndex":2,"Variables":{"subnet":{"StartCol":12,"EndCol":36}},"ResultPath":"GigabitEthernet2\\.13"}]},
-   {"LineNumber":9,"Matched":true,"Matches":[{"StartCol":0,"EndCol":21,"GroupName":"{{ interface }}","PatternIndex":3,"Variables":{"vrf":{"StartCol":16,"EndCol":21}},"ResultPath":"GigabitEthernet2\\.13"}]},
+   {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":29,"GroupName":"{{ interface }}","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":29}},"ResultPath":"GigabitEthernet2\\.13","Template":"interfaces"}]},
+   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":35,"GroupName":"{{ interface }}","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":35}},"ResultPath":"GigabitEthernet2\\.13","Template":"interfaces"}]},
+   {"LineNumber":8,"Matched":true,"Matches":[{"StartCol":0,"EndCol":36,"GroupName":"{{ interface }}","PatternIndex":2,"Variables":{"subnet":{"StartCol":12,"EndCol":36}},"ResultPath":"GigabitEthernet2\\.13","Template":"interfaces"}]},
+   {"LineNumber":9,"Matched":true,"Matches":[{"StartCol":0,"EndCol":21,"GroupName":"{{ interface }}","PatternIndex":3,"Variables":{"vrf":{"StartCol":16,"EndCol":21}},"ResultPath":"GigabitEthernet2\\.13","Template":"interfaces"}]},
    {"LineNumber":10,"Matched":false,"Matches":[]},
    {"LineNumber":11,"Matched":false,"Matches":[]}
   ],
   "Default_Input\u00001": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
    {"LineNumber":1,"Matched":false,"Matches":[]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":72,"GroupName":"","PatternIndex":0,"Variables":{"age":{"StartCol":28,"EndCol":30},"interface":{"StartCol":56,"EndCol":72},"ip":{"StartCol":10,"EndCol":20},"mac":{"StartCol":33,"EndCol":47}},"ResultPath":"_anonymous_[0]"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":75,"GroupName":"","PatternIndex":0,"Variables":{"age":{"StartCol":27,"EndCol":30},"interface":{"StartCol":56,"EndCol":75},"ip":{"StartCol":10,"EndCol":20},"mac":{"StartCol":33,"EndCol":47}},"ResultPath":"_anonymous_[1]"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":72,"GroupName":"","PatternIndex":0,"Variables":{"age":{"StartCol":28,"EndCol":30},"interface":{"StartCol":56,"EndCol":72},"ip":{"StartCol":10,"EndCol":20},"mac":{"StartCol":33,"EndCol":47}},"ResultPath":"_anonymous_[0]","Template":"arp"}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":75,"GroupName":"","PatternIndex":0,"Variables":{"age":{"StartCol":27,"EndCol":30},"interface":{"StartCol":56,"EndCol":75},"ip":{"StartCol":10,"EndCol":20},"mac":{"StartCol":33,"EndCol":47}},"ResultPath":"_anonymous_[1]","Template":"arp"}]},
    {"LineNumber":4,"Matched":false,"Matches":[]}
   ]
  }

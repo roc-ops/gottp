@@ -1,0 +1,24 @@
+<template>
+<template name="c1">
+<vars>v1 = "one"</vars>
+<lookup name="L1" load="json">{"1": "c1"}</lookup>
+<macro>
+def m1(data):
+    return data + "M1"
+</macro>
+<group name="a">
+A {{ x | macro("m1") }} {{ y | lookup("L1", add_field="lk") }}
+{{ v | set("v1") }}
+</group>
+<output format="json"/>
+</template>
+<template name="c2">
+<input load="text">
+A 3 1
+</input>
+<group name="a">
+A {{ x | macro("m1") }} {{ y | lookup("L1", add_field="lk") }}
+{{ v | set("v1") }}
+</group>
+</template>
+</template>

@@ -1,0 +1,15 @@
+<template>
+<input load="text">
+A root
+</input>
+<template name="t1">
+<group name="c">
+A {{ c }}
+</group>
+</template>
+<template>
+<group name="d">
+A {{ d }}
+</group>
+</template>
+</template>

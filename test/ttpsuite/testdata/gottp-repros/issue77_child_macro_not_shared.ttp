@@ -1,0 +1,20 @@
+<template>
+<macro>
+def rootm(data):
+    return data + "R"
+</macro>
+<template name="c1">
+<macro>
+def m1(data):
+    return data + "M1"
+</macro>
+<group name="a">
+A {{ x | macro("m1") }}
+</group>
+</template>
+<template name="c2">
+<group name="a">
+A {{ x | macro("m1") | macro("rootm") }}
+</group>
+</template>
+</template>

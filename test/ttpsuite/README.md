@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 170 / skipped-by-issue 24 / design 6 of 200
-gottp repros: pass 680 / skipped-by-issue 1 / design 14 of 695
-source-map parity: same 898 / diverge 0 of 898
-stream snapshots: 556 streamable of 898 cases
+gottp repros: pass 695 / skipped-by-issue 0 / design 15 of 710
+source-map parity: same 913 / diverge 0 of 913
+stream snapshots: 567 streamable of 913 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -34,7 +34,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 
 ## gottp repros
 
-`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s is `NAME.extended` in the same directory: both runners copy those files to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
+`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order, each with an optional `"template_name"` for TTP's `add_input`) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). An optional `NAME.options.json` (`{"structure": "dictionary"}`) gives the `structure` argument of TTP's `result()`, and the Go runner then calls `ResultDictionary()`. A repro of a template with child `<template>`s gives its inputs `"template_name": "_all_"`: TTP's `add_input` adds data to the top template by default, which TTP drops when it has child templates, while gottp's `AddInput` adds it to every template, so the Go runner accepts only `""` and `"_all_"` as `template_name` and fails the repro on any other value. The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s is `NAME.extended` in the same directory: both runners copy those files to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
 
 | Repro | Issue |
 |---|---|
@@ -630,7 +630,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue80_deepdiff_var_before_types` | `var_before` with `type_changes` from `to_int` and `None` (#80) | passes |
 | `issue80_deepdiff_multiline_diff` | a multi-line string's change has DeepDiff's unified `diff` (#80) | passes |
 | `issue80_deepdiff_per_template_input_before` | `input_before` with `results="per_template"` fails the parse; TTP logs an error and returns the results | design |
-| `issue80_deepdiff_template_before` | `template_before` with child templates fails the parse | #77 |
+| `issue80_deepdiff_template_before` | `template_before` compares with an earlier child template's results (#77) | passes |
 | `issue80_jinja2_config_loop` | `format="jinja2"` with a multi-line template: loops, `if`, filters, tests and whitespace control (#80) | passes |
 | `issue80_jinja2_group_output` | a group-specific jinja2 output, with `sort(attribute=...)` and `%` formatting (#80) | passes |
 | `issue80_jinja2_namespace_counts` | `namespace()` counters and `selectattr('down', 'defined')` (#80) | passes |
@@ -675,6 +675,21 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue202_extend_macro_in_group` | `macro=` on an `<extend>` inside a group (#202) | passes |
 | `issue202_extend_macro_defined_after_extend` | the macro block may come after the `<extend>` (#202) | passes |
 | `issue202_extend_macro_from_extended_template_not_used` | a macro an extended template defines isn't used by a later `<extend>`'s `macro=` (#202) | passes |
+| `issue77_named_and_unnamed_children` | each child `<template>` has its own results (#77's repro) | passes |
+| `issue77_children_structure_dictionary` | `result(structure="dictionary")`: an unnamed child is named by its index (#77) | passes |
+| `issue77_same_name_children_dictionary` | two children with one name: the later one's results are kept (#77) | passes |
+| `issue77_sibling_top_level_templates` | several top-level `<template>` tags are child templates (#77) | passes |
+| `issue77_child_own_tags` | a child's `<input>`, `<vars>`, `<lookup>`, `<macro>` and `<output>` are its own (#77) | passes |
+| `issue77_child_macro_not_shared` | a child can't call the top template's or another child's macro (#77) | passes |
+| `issue77_child_results_per_template` | `results="per_template"` on one child only (#77) | passes |
+| `issue77_child_input_routing` | a child's `<input groups=>` and a group's `input=` route within that child (#77) | passes |
+| `issue77_extend_named_template` | an `<extend>` of a named `<template>` adds a child template (#77) | passes |
+| `issue77_extend_named_template_dictionary` | the same with `structure="dictionary"` (#77) | passes |
+| `issue77_root_groups_alongside_children` | the top template's own groups, `<input>` and output are parsed as a template of their own, the last item; the child's results stay TTP's, first | design (TTP drops them) |
+| `issue77_root_input_without_root_groups` | a top template without groups of its own: its `<input>` data reaches no child, as in TTP (#77) | passes |
+| `issue281_child_ignores_root_vars` | a child doesn't see the top template's `<vars>`: `set()` keeps its text and the output's `condition=` fails (#281's repro) | passes |
+| `issue281_child_own_vars` | a child's own `<vars>` win over the top template's (#281) | passes |
+| `issue281_child_ignores_sibling_vars` | a child doesn't see another child's `<vars>` (#281) | passes |
 | `issue274_functions_traverse` | `functions="traverse('x')"` keeps the per-input list level (#274's repro) | passes |
 | `issue274_functions_traverse_two_inputs` | the same with two inputs (#274) | passes |
 | `issue274_functions_traverse_per_template` | the same with `results="per_template"` (#274) | passes |
@@ -772,19 +787,18 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 | Issue | Cases | Also | Title |
 |---|---|---|---|
-| #75 | 5 |  | Group-level lookup= attribute is ignored (replace, add_field, update) |
+| #75 | 5 | 2 | Group-level lookup= attribute is ignored (replace, add_field, update) |
 | #276 | 4 |  | Output function validate_yangson (yangson YANG validation) is not ported |
 | #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
-| #77 | 2 |  | Nested <template> children are merged into one result |
+| #92 | 3 |  | to_ip does not accept "address netmask" |
 | #80 | 2 |  | Missing output features (cerberus `validate`) |
 | #96 | 2 |  | include= on <vars> and on a CSV <lookup> does not load the file |
 | #289 | 2 |  | YAML <vars> and <lookup> with a repeated key fail to load |
-| #92 | 1 |  | to_ip does not accept "address netmask" |
 | #114 | 1 |  | Group validate= attribute is not applied |
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 24 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 1 repro listed by issue is `issue80_deepdiff_template_before` (#77). The table is built from `known_failures.json`; recount it from there when it changes.
+That is 24 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). No repros are listed by issue. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

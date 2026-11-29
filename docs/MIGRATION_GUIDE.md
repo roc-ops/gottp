@@ -1,9 +1,28 @@
 # Migration Guide
 
-This guide covers two things:
+This guide covers three things:
 
+- [Upgrading from v0.1.14](#upgrading-from-v0114) to the next release.
 - [Upgrading to v0.1.14](#upgrading-to-v0114) from an earlier GoTTP release.
 - [Migrating from Python TTP](#migrating-from-python-ttp) to GoTTP.
+
+## Upgrading from v0.1.14
+
+These changes are not released yet; [CHANGELOG.md](../CHANGELOG.md#unreleased) lists them all.
+
+### Templates with child templates
+
+A template with child `<template>` tags (or several top-level `<template>` tags) now gives one result per child template, as Python TTP's `result()` does ([#77](https://github.com/roc-ops/gottp/issues/77)). `CompiledTemplate.Parse` returns a `[]interface{}` with one item per child, in template order, each that child's results; it used to return the children's results merged into one, the shape of a template without child templates. `Parse` returns an `interface{}`, so code written for the old shape still compiles and fails, or reads the wrong data, only when it runs: `result.([]interface{})[0]` is now the first child's results, not the first input's.
+
+- **Find the templates it affects** with `ct.HasChildTemplates()`. It is false for a template without child templates, whose `Parse` result is unchanged.
+- **Pick a shape that doesn't depend on the template** with `ParseOptions.Structure`:
+  - `Structure: "dictionary"` gives a `map[string]interface{}` from template name to results, as TTP's `result(structure="dictionary")`. `ct.TemplateNames()` lists the keys: each child's `name` attribute, or its index (`"0"`, `"1"`, ...) when it has none, and the template's own name for a template without child templates. Use it to read one child's results by name.
+  - `Structure: "list"` gives a `[]interface{}` with one item per template for every template: one item for a template without child templates, one per child otherwise.
+- **A top template with groups of its own** gives its own results as the last item, after the children's (TTP drops them). The children's items are TTP's, at TTP's positions, so code ported from TTP that reads `result[0]` gets the first child's results.
+- **The top template's tags don't reach the children**, as in TTP: a child sees only its own `<vars>`, `<lookup>`, `<macro>` and `<output>` tags, and the top template's `<input>` data is parsed only by the top template's own groups. Data and vars passed to `Parse` reach every child.
+- **`ParseWithValidation`** prefixes each `ValidationResults` key with the child's name and `/` (`"t1/interfaces"`), and a source-map `ResultPath` is a path in the results of the child that `MatchMapping.Template` names.
+
+A compiled template saved by v0.1.14 loads and parses with the new shape; there is no need to compile it again for this change.
 
 ## Upgrading to v0.1.14
 
@@ -99,12 +118,13 @@ parser.ClearInput()
 
 As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. A directory is an error, where TTP loads each file in it ([#296](https://github.com/roc-ops/gottp/issues/296)). `CompileTemplate` takes template text only: use it for template text from an untrusted source, since `AddTemplate` would let that text read any file the process can, and quote it in errors and warnings.
 
-It covers `add_template`, `add_input`, `add_vars`, `parse`, `result()` with no arguments, `clear_input` and `clear_result`. TTP's other entry points and `result()` arguments are not there ([#199](https://github.com/roc-ops/gottp/issues/199)).
+It covers `add_template`, `add_input`, `add_vars`, `parse`, `result()` with no arguments, `result(structure="dictionary")` (`ResultDictionary()`), `clear_input` and `clear_result`. TTP's other entry points and `result()` arguments are not there ([#199](https://github.com/roc-ops/gottp/issues/199)). `AddInput` adds the data to every template, child templates included, as TTP's `add_input(template_name="_all_")` does; TTP's default adds it to the top template only, which it drops when the template has child templates.
 
 ### Result Shape
 
 - `CompiledTemplate.Parse` returns a list with one item per input: `[{"interfaces": [...]}]`. TTP's `result()` wraps that in one more list, one item per template: `[[{"interfaces": [...]}]]`. `PythonParser.Result()` returns TTP's shape.
 - With `<template results="per_template">`, `Parse` returns the merged dict, not a list.
+- A template with child `<template>` tags (or several top-level `<template>` tags) gives one result per child template, as TTP's `result()` does: `Parse` returns `[[{"interfaces": [...]}], [{"vlans": [...]}]]`, one item per child, each that child's results. `ParseOptions{Structure: "dictionary"}` and `PythonParser.ResultDictionary()` key them by template name, as `result(structure="dictionary")` does. Each child has its own inputs, vars, lookups, macros and outputs. With `PythonParser`, the own results of a root template that has groups of its own (which TTP ignores) come after every added template's results, so the templates TTP has keep its positions.
 - Go's `encoding/json` sorts map keys. TTP keeps insertion order.
 
 ### Templates
@@ -118,7 +138,7 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **`{{ _start_ | re(...) }}`** applies the `re()`. TTP ignores it.
 - **`_ttp_` is empty in macros** ([#206](https://github.com/roc-ops/gottp/issues/206)).
 - **Group `lookup` is not supported** ([#75](https://github.com/roc-ops/gottp/issues/75)), nor is output `validate` ([#80](https://github.com/roc-ops/gottp/issues/80)). Output `validate_yangson` and `format="n2g"` fail the parse ([#276](https://github.com/roc-ops/gottp/issues/276), [#277](https://github.com/roc-ops/gottp/issues/277)).
-- **Nested `<template>` children are merged into one result** ([#77](https://github.com/roc-ops/gottp/issues/77)).
+- **A top `<template>` with child templates and groups of its own** has its own tags (its `<input>` tags included) parsed as a template of their own, the last item of the results, after the children's, where TTP ignores them. The children's results are TTP's, in TTP's positions. A child's own child templates are part of that child; TTP drops them ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)). `GetWarnings()` names the case.
 - **`<extend>`** keeps template content that TTP drops while it expands the tag: the template lines after the tag, an `<extend>` right after one that adds no tags, and the `<vars>`, `<input>`, `<lookup>`, `<output>` and `<macro>` tags of a template that an extended template extends ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)).
 - **Short tag names** (`<o>`, `<out>`, `<i>`, `<in>`, `<v>`, `<g>`, `<grp>`) are tags only where their long form would make sense. In a data line (`<i>` inside a group, `{{` in an attribute TTP doesn't read such as `id`, a `<g>` among markup lines such as `<svg>`, other text on the line) or a `<macro>`, `<doc>`, `<input>`, `<vars>` or `<lookup>` body they are template text, as in v0.1.14, and `GetWarnings()` names the line; TTP reads them as tags and fails or gives other results. If the short tags left don't all nest as XML tags, all of them are text. Check `GetWarnings()` for a template with `<i>`, `<g>` or `<o>` in its data lines.
 - **`format="yaml"`** never writes anchors and aliases (`&id001`) for a dict or list that appears twice, as PyYAML does ([#293](https://github.com/roc-ops/gottp/issues/293)); an address from `to_ip`/`to_net` is written as a plain string, where TTP writes a `!!python/object/apply:ipaddress...` tag (pprint: `IPv4Interface(...)`); otherwise its text is PyYAML's.

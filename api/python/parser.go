@@ -22,11 +22,16 @@ type Parser struct {
 	results []interface{}
 }
 
-// parserTemplate is one added template and the pipeline cache its parses
-// share, as a gottp.CompiledTemplate's do.
+// parserTemplate is one template a parse runs and the pipeline cache its
+// parses share, as a gottp.CompiledTemplate's do: an added template, or
+// one child template of an added template with child <template>s.
 type parserTemplate struct {
+	name      string
 	compiled  *compiler.CompiledTemplate
 	pipelines *compiled.PipelineCache
+	// own is set for a root template's own tags, which Python TTP doesn't
+	// parse (compiled.ChildTemplate.Own).
+	own bool
 }
 
 // NewParser creates a new Python-compatible parser
@@ -44,7 +49,11 @@ func NewParser() *Parser {
 // otherwise. It compiles the template as gottp.CompileTemplate does
 // (compiler.CompileText). So template text from an untrusted source can
 // make it read any file the process can (and quote it in errors and
-// warnings): use gottp.CompileTemplate for untrusted text.
+// warnings): use gottp.CompileTemplate for untrusted text. A template with
+// child <template>s adds each child as a template of its own, as Python
+// TTP's add_template does (compiled.ChildTemplates): each gets its own
+// item in Result. A root with groups of its own adds its own tags too,
+// whose results Result gives after every template's.
 func (p *Parser) AddTemplate(template string) error {
 	templateText := template
 	content, found, err := parser.ReadTemplateFile(template)
@@ -65,7 +74,13 @@ func (p *Parser) AddTemplate(template string) error {
 	if err != nil {
 		return err
 	}
-	p.templates = append(p.templates, &parserTemplate{compiled: ct, pipelines: compiled.NewPipelineCache()})
+	if children := compiled.ChildTemplates(ct); children != nil {
+		for _, c := range children {
+			p.templates = append(p.templates, &parserTemplate{name: c.Name, compiled: c.Compiled, pipelines: c.Pipelines, own: c.Own})
+		}
+		return nil
+	}
+	p.templates = append(p.templates, &parserTemplate{name: ct.Name, compiled: ct, pipelines: compiled.NewPipelineCache()})
 	return nil
 }
 
@@ -110,13 +125,25 @@ func (p *Parser) AddVars(vars map[string]interface{}) {
 // Parse parses all inputs with all templates. With results="per_input" a
 // template's result has one item per datum, in Python TTP's order: the
 // template's <input> tags first, then each input name in the order it was
-// first added (compiled.Runtime.ParseInputs).
+// first added (compiled.Runtime.ParseInputs). Every input is parsed by
+// every template, child templates included, as Python TTP's
+// add_input(template_name="_all_") adds it. A template's deepdiff
+// template_before can name a template added (or a child template) before
+// it.
 func (p *Parser) Parse() error {
 	p.results = []interface{}{}
 
-	for _, t := range p.templates {
+	for i, t := range p.templates {
 		runtime := compiled.NewRuntimeWithCache(t.compiled, nil, t.pipelines)
-		result, err := runtime.ParseInputs(p.inputs, p.vars, nil)
+		opts := &compiled.ParseOptions{TemplateResults: func(name string) (interface{}, bool) {
+			for j := 0; j < i; j++ {
+				if p.templates[j].name == name {
+					return p.results[j], true
+				}
+			}
+			return nil, false
+		}}
+		result, err := runtime.ParseInputs(p.inputs, p.vars, opts)
 		if err != nil {
 			return fmt.Errorf("failed to parse with template: %w", err)
 		}
@@ -126,9 +153,50 @@ func (p *Parser) Parse() error {
 	return nil
 }
 
-// Result returns parsing results
+// Result returns parsing results, one item per template: Python TTP's
+// result(), whose structure is "list". A template with child <template>s
+// gives one item per child. The own results of root templates that have
+// groups of their own, which Python TTP doesn't have, come after every
+// other template's, so those keep TTP's positions.
 func (p *Parser) Result() []interface{} {
-	return p.results
+	hasOwn := false
+	for _, t := range p.templates {
+		hasOwn = hasOwn || t.own
+	}
+	if !hasOwn {
+		return p.results
+	}
+	out := make([]interface{}, 0, len(p.results))
+	var own []interface{}
+	for i, r := range p.results {
+		if i < len(p.templates) && p.templates[i].own {
+			own = append(own, r)
+			continue
+		}
+		out = append(out, r)
+	}
+	return append(out, own...)
+}
+
+// ResultDictionary returns parsing results keyed by template name: Python
+// TTP's result(structure="dictionary"). A template's name is its name
+// attribute ("_root_template_" when it has none); a child template without
+// one is named by its index among its parent's child templates ("0", "1",
+// ...). Of two templates with one name the later one's results are kept,
+// as in TTP, except that a root template's own results, which TTP doesn't
+// have, never replace another template's.
+func (p *Parser) ResultDictionary() map[string]interface{} {
+	m := make(map[string]interface{}, len(p.results))
+	for i, r := range p.results {
+		if i >= len(p.templates) {
+			continue
+		}
+		t := p.templates[i]
+		if _, taken := m[t.name]; t.name != "" && !(t.own && taken) {
+			m[t.name] = r
+		}
+	}
+	return m
 }
 
 // ClearInput clears all input data

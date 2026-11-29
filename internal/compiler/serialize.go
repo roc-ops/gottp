@@ -106,13 +106,16 @@ func LoadCompiledTemplateFromBytes(data []byte, format SerializationFormat) (*Co
 
 
 // rebuildProfiles recomputes the indicator profile of every group, including
-// nested groups and child templates' groups.
+// nested groups, child templates' groups and the template's own (Own).
 func (t *CompiledTemplate) rebuildProfiles() {
 	for _, g := range t.Groups {
 		g.RebuildProfile()
 	}
 	for _, child := range t.Templates {
 		child.rebuildProfiles()
+	}
+	if t.Own != nil {
+		t.Own.rebuildProfiles()
 	}
 }
 
