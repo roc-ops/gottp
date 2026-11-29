@@ -147,6 +147,8 @@ var knownTags = []string{
 	"template", "group", "vars", "variables",
 	"input", "output", "lookup", "macro",
 	"doc", "extend", "_root_",
+	// Short names accepted by the element parsers, as in Python TTP.
+	"g", "grp", "v", "i", "in", "o", "out",
 }
 
 // escapeContentBlocks escapes bare < characters that are not part of known TTP

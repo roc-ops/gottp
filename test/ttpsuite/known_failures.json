@@ -153,11 +153,8 @@
    "reason": "template given as a file name is not loaded from TTP_TEMPLATES_DIR"
   },
   "test_output_formatters/test_csv_formatter_with_is_equal": {
-   "issue": 262,
-   "reason": "<out> tags are dropped as text, so the group-specific outputs are not found",
-   "also": [
-    101
-   ]
+   "issue": 101,
+   "reason": "output settings written in the body of <out> are ignored"
   },
   "test_output_formatters/test_jinja2_formatter": {
    "issue": 80,

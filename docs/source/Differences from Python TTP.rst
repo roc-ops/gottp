@@ -185,7 +185,7 @@ Outputs and numbers
 Other open differences
 ----------------------
 
-``<extend vars=...>``, ``include=`` files, short tag names such as ``<out>``,
+``<extend vars=...>``, ``include=`` files,
 YAML formatter text, the group ``validate=`` attribute and more are tracked as
 issues.
 See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#other-open-differences>`__ and the

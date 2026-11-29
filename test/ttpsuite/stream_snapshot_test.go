@@ -113,6 +113,7 @@ func TestStreamSnapshots(t *testing.T) {
 // emits group records only; it never runs outputs, <vars name> or lookups
 // that add data.
 var streamParityExceptions = map[string]string{
+	"test_output_formatters/test_csv_formatter_with_is_equal":       "group-specific <out> transforms the Parse result; streaming emits only the group records",
 	"test_extend_tag/test_extend_tag_from_file_output_filter":       "<output> filters Parse's result",
 	"test_lookups/test_lookup_include_yaml":                         "lookup add_field nests the record in Parse's result",
 	"test_output_formatters/test_csv_formatter_simple":              "<output format=csv> turns Parse's result into text",

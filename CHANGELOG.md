@@ -17,6 +17,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 - **Source maps: matches on a line are listed in the order their records are made.** Records of the groups without `output=` are made first, then those of groups with group-specific outputs, so their matches on a shared line come in that order. A record of a group with `output=`, and a record of its child groups, has a `ResultPath` relative to that group's own item in the input's result ([USER_GUIDE.md](docs/USER_GUIDE.md#source-map-structure)). [#110](https://github.com/roc-ops/gottp/issues/110)
 
+### Fixed
+
+- Recognize the TTP short tag names `<g>`/`<grp>`, `<i>`/`<in>`, `<v>` and `<o>`/`<out>` as aliases for their long names. [#262](https://github.com/roc-ops/gottp/issues/262)
+
 ## [v0.1.14] - 2026-11-29
 
 This release makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely, and many changes alter the results of existing templates. Read the breaking changes below and [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md) ("Upgrading to v0.1.14") before you upgrade, and check `CompiledTemplate.GetWarnings()`. Most entries under Fixed also change results, towards TTP's; Breaking changes lists the ones most likely to change a template that worked. Remaining differences from TTP are in [test/comparison/KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md); TTP-suite compliance is tracked in [test/ttpsuite/README.md](test/ttpsuite/README.md).

@@ -111,13 +111,13 @@ Output Attributes
    Functions
 
 
+The short names ``<o>`` and ``<out>`` are aliases for ``<output>``.
+
 Known differences
 -----------------
 
 These open issues affect outputs:
 
-* the short tag names ``<o>`` and ``<out>`` are not read as outputs
-  (`#262 <https://github.com/roc-ops/gottp/issues/262>`_);
 * ``format="yaml"`` text differs from PyYAML's
   (`#263 <https://github.com/roc-ops/gottp/issues/263>`_);
 * an ``<output>`` with its settings in the tag body is ignored
