@@ -1,0 +1,9 @@
+<macro>
+def m(data):
+    return (data, {"name": "over", "extra": 1})
+def n(data):
+    return (data, {"extra": 2, "more": 3})
+</macro>
+<group name="g">
+interface {{ name | macro('m') | macro('n') }}
+</group>

@@ -1,0 +1,9 @@
+<macro>
+def fan(data):
+    return data.replace("e1", "E1")
+</macro>
+<vars>fan = "zzz"</vars>
+<input name="Default_Input" macro="fan"/>
+<group name="g">
+interface {{ name }}
+</group>

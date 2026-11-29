@@ -136,7 +136,7 @@ func (e *PythonEngine) ExecuteMacro(name string, data interface{}, ttpContext ma
 	}
 
 	if !found {
-		return nil, fmt.Errorf("macro %s not found", name)
+		return nil, notFound(name)
 	}
 
 	// Execute the macro
@@ -197,7 +197,7 @@ func (e *PythonEngine) executePythonMacro(name, source string, data interface{},
 		if pyFunc != nil {
 			C.Py_DECREF(pyFunc)
 		}
-		return nil, fmt.Errorf("function %s not found or not callable", name)
+		return nil, notFound(name)
 	}
 	defer C.Py_DECREF(pyFunc)
 

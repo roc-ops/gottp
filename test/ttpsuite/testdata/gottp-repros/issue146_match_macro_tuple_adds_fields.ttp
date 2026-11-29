@@ -1,0 +1,7 @@
+<macro>
+def m(data):
+    return (data.upper(), {"extra": data + "_x"})
+</macro>
+<group name="g">
+interface {{ name | macro('m') }}
+</group>

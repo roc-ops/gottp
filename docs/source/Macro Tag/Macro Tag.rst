@@ -251,3 +251,25 @@ Native Go macros provide the best performance by avoiding data conversion overhe
 
 **Note:** Native Go macros are only available through programmatic registration. They cannot be defined in templates using the ``<macro>`` tag.
 
+**Where a Go macro can run:** a Go macro takes a map, so it runs where the macro gets a dict:
+
+* group macros (``macro=``, and ``macro()`` in ``chain=`` or ``functions=``);
+* output macros on ``per_template`` results of named groups.
+
+Anywhere else it is a parse error: on ``per_input`` output results, which are a list; on ``per_template`` results when the template has an anonymous group (a ``<group>`` without ``name``), which are also a list; and in match variable and input macros, which get a string. Use a custom function of that scope (``Functions.Output``, ``Functions.Match``, ``Functions.Input``) instead.
+
+Macro Errors
+------------
+
+gottp handles a macro that can't run as Python TTP 0.10.1 does:
+
+* **A name no macro defines** is skipped, and the data is kept. This holds for group, match variable, output and input macros, and in chains.
+* **An error inside a macro** fails the parse, for every kind of macro. The one exception is a match variable macro that raises ``KeyError`` (in Starlark, ``d[k]`` or ``d.pop(k)`` on a missing key): Python TTP's match functions catch a ``KeyError``, log it and keep the value, and gottp keeps the value too.
+* **A name the macro uses but its block never defines** raises ``NameError`` when the macro uses it, as in Python. The block's other macros still load and run. Starlark lacks some Python built-ins even with the ones gottp adds, such as ``hex`` and ``next``, so a macro that calls one fails this way.
+* **A block that doesn't compile** (a syntax error) is skipped with a compile warning, as Python TTP logs a ``SyntaxError`` and skips the block. The other blocks still load.
+* **A block whose top-level code raises** fails the compile, as it fails Python TTP's template load.
+* **A malformed** ``macro()`` **call** fails the compile, as Python TTP raises ``TypeError``. Match variable, input and output ``macro()`` take exactly one name, positional or as ``macro_name=``, so ``macro()``, ``macro('a', 'b')`` and input or output ``macro=""`` and ``macro="a, b"`` are errors. A group ``macro()`` takes any number of names and no keywords.
+* **Macro names are read as written**, never as template variables, so a ``<vars>`` entry or a recorded variable with the same name as a macro doesn't hide it. Only a ``chain`` name (group ``chain="name"`` or match variable ``chain('name')``) is looked up in the template variables, as in Python TTP.
+
+A Starlark tuple a macro returns is a list in the results, as in Python TTP's JSON output. A match variable macro that returns a two-item tuple whose second item is a dict, ``(value, {"field": ...})``, sets the variable to ``value`` and adds the dict's fields to the match.
+

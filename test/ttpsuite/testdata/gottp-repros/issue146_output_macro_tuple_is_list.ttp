@@ -1,0 +1,8 @@
+<macro>
+def m(data):
+    return (1, data)
+</macro>
+<output macro="m"/>
+<group name="g">
+interface {{ name }}
+</group>

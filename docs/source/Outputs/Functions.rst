@@ -85,7 +85,7 @@ Compares results with expected structure loaded from output tag content.
 macro
 -----
 
-``macro="func_name1, func_name2"`` or ``functions="macro('func_name1') | macro('func_name2')"``
+``macro="func_name"`` or ``functions="macro('func_name')"``
 
 Runs a macro defined in a ``<macro>`` tag (or a native Go macro) on the whole results, as Python TTP does:
 
@@ -93,8 +93,10 @@ Runs a macro defined in a ``<macro>`` tag (or a native Go macro) on the whole re
 * Its return value replaces the results, including ``True`` and ``False``. If it returns ``None`` the results are kept, with any change the macro made to them in place.
 * A macro name that isn't defined leaves the results unchanged. A macro that fails is a parse error.
 * The ``macro`` attribute and the ``functions`` attribute run in the order they appear in the tag, before the formatter.
-* ``macro="a, b"`` (and ``macro('a', 'b')``) runs each macro in order, each on the result of the one before. This is a gottp extension: Python TTP 0.10.1 raises ``TypeError`` on it, so for templates that must also run in Python TTP use ``functions="macro('a') | macro('b')"``.
-* A native Go macro takes a map, so it runs on ``per_template`` results only; with ``per_input`` it is an error. Use a custom output function (``Functions.Output``) for the list.
+* It takes one macro name, as Python TTP's ``macro(data, macro_name)`` does, positional or as ``macro_name=``. ``macro=""``, ``macro="a, b"``, ``macro()``, ``macro('a', 'b')`` and any other keyword fail to compile, because Python TTP raises ``TypeError`` on them. To run several macros, chain them: ``functions="macro('a') | macro('b')"``.
+* The name is read as written. A template variable with the same name doesn't replace it.
+* A tuple the macro returns is a list in the results, as in Python TTP's JSON output.
+* A native Go macro takes a map, so it runs only on results that are a map: ``per_template`` results of named groups. It is an error on a list, which is what ``per_input`` results are, and what ``per_template`` results are when the template has an anonymous group (a ``<group>`` without ``name``). Use a custom output function (``Functions.Output``) for a list.
 
 **Example:**
 

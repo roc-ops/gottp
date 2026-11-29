@@ -1,0 +1,8 @@
+{
+ "records": [
+  {"group_path":"r","src_range":[0,22],"record":{"fan":"e1"}},
+  {"group_path":"r","src_range":[22,44],"record":{"fan":"e2"}},
+  {"group_path":"g","src_range":[0,22],"record":{"name":"e1_ran"}},
+  {"group_path":"g","src_range":[22,44],"record":{"name":"e2_ran"}}
+ ]
+}

@@ -256,13 +256,6 @@
    "issue": 80,
    "reason": "output function validate_yangson is not registered"
   },
-  "test_output_functions/test_yangson_validate_metadata_false_validation_successful": {
-   "issue": 146,
-   "also": [
-    80
-   ],
-   "reason": "a tuple returned from the Starlark macro becomes a string; then output function validate_yangson is not registered"
-  },
   "test_output_functions/test_yangson_validate_metadata_false_validation_unsuccessful": {
    "issue": 80,
    "reason": "output function validate_yangson is not registered"

@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #203):
+Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -128,6 +128,40 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue192_added_datum_equal_to_inline_is_dropped` | passes; an added input equal to its `<input load="text">` tag's data is dropped, as TTP's `load_data` drops a datum the input already holds (#192) |
 | `issue192_group_input_runs_in_input_order` | passes; `<group input="Default_Input, x">` parses the `x` tag's data first: a group runs on its inputs in inputs-dict order, not `input=` order (#192) |
 | `issue192_group_input_repeated_name_parses_once` | passes; `input="Default_Input, Default_Input"` parses the input once (#192) |
+| `issue97_group_macro_tuple_passed_to_next_macro` | passes; a tuple passed from one Starlark macro to the next stays a tuple, as in TTP (#97) |
+| `issue146_name_error_only_in_the_macro_that_uses_it` | passes; a name a macro block uses but never defines doesn't stop the block's other macros from running (#146) |
+| `issue146_syntax_error_skips_only_its_block` | passes; a macro block with a syntax error is skipped, and the next block's macros run (#146) |
+| `issue146_match_macro_keyerror_keeps_value` | passes; a match variable macro that raises `KeyError` with the text "route not found" keeps the value: TTP's match functions catch a `KeyError` (#146) |
+| `issue146_match_chain_macro_keyerror_keeps_value` | passes; the same through `chain()` (#146) |
+| `issue146_match_macro_missing_name_keeps_value` | passes; a match variable `macro()` naming no macro keeps the value (#146) |
+| `issue146_group_macro_missing_name_keeps_record` | passes; a group `macro=` naming no macro keeps the record (#146) |
+| `issue146_output_macro_missing_name_keeps_results` | passes; an output `macro=` naming no macro keeps the results (#146) |
+| `issue146_input_macro_missing_name_keeps_text` | passes; an input `macro=` naming no macro keeps the text (#146) |
+| `issue146_group_macro_no_arguments_keeps_record` | passes; a group `functions="macro()"` with no names keeps the record; TTP's group `macro()` takes any number of names (#146) |
+| `issue146_match_macro_macro_name_keyword` | passes; a match variable `macro(macro_name='up')` runs the macro (#146) |
+| `issue146_output_macro_macro_name_keyword` | passes; an output `functions="macro(macro_name='o')"` runs the macro (#146) |
+| `issue146_input_macro_function` | passes; an input `functions="macro('up')"` runs the macro; gottp skipped it (#146) |
+| `issue146_input_macro_false_stops_functions` | passes; an input macro that returns False keeps the text and stops the input's other functions (#146) |
+| `issue146_group_macro_list_of_tuple_pairs` | passes; a group macro returning `[("k", v)]` fills the first record, and later ones are lists in the group's list (#146) |
+| `issue146_group_macro_tuple_of_pairs` | passes; the same for a tuple of pairs (#146) |
+| `issue146_group_macro_tuple_later_record` | passes; a tuple returned for a later record is a list in the group's list (#146) |
+| `issue146_group_macro_nested_tuple_value` | passes; a nested tuple in a record is a nested list (#146) |
+| `issue146_match_macro_tuple_adds_fields` | passes; a match variable macro returning `(value, {"extra": ...})` sets the value and adds the fields (#146) |
+| `issue146_match_macro_tuple_fields_override` | passes; a later macro's fields update an earlier one's, and a field can replace the variable's value (#146) |
+| `issue146_match_macro_tuple_fields_then_filter` | passes; a function after the macro can still drop the match (#146) |
+| `issue146_match_macro_tuple_without_dict_is_list` | passes; a two-item tuple whose second item isn't a dict is the value, as a list (#146) |
+| `issue146_output_macro_tuple_is_list` | passes; an output macro's tuple is a list in the results (#146) |
+| `issue147_group_macro_var_same_name` | passes; `macro="fan"` with `<vars>fan = "zzz"</vars>` runs the macro, on a top group and its child (#147) |
+| `issue147_group_macro_recorded_var_same_name` | passes; the same with a variable `fan` recorded by `record("fan")` (#147) |
+| `issue147_group_chain_macro_var_same_name` | passes; the same for `macro('fan')` in a `<vars>` chain; the chain name itself is a variable, as in TTP (#147) |
+| `issue147_match_macro_var_same_name` | passes; a match variable `macro('fan')` with `<vars>fan = "zzz"</vars>` runs the macro (#147) |
+| `issue147_match_macro_recorded_var_same_name` | passes; the same with a recorded variable `fan` (#147) |
+| `issue147_match_chain_macro_var_same_name` | passes; the same through `chain('c')` (#147) |
+| `issue147_match_macro_var_holding_macro_name` | passes; `macro('mname')` with `<vars>mname = "fan"</vars>` doesn't run `fan`: the name isn't read as a variable (#147) |
+| `issue147_output_macro_var_same_name` | passes; an output `macro="fan"` with a variable `fan` runs the macro (#147) |
+| `issue147_output_functions_macro_var_same_name` | passes; the same for `functions="macro('fan')"` (#147) |
+| `issue147_input_macro_var_same_name` | passes; an input `macro="fan"` with a variable `fan` runs the macro (#147) |
+| `issue147_input_functions_macro_var_same_name` | passes; the same for `functions="macro('fan')"` (#147) |
 | `issue64_default_no_leading_space` | passes; a `default()` variable doesn't capture the space before it (#64) |
 | `issue64_start_end_spacing` | passes; `_start_`/`_end_` lines with extra spaces (#64) |
 | `issue64_default_only_line_and_blank_lines` | passes; a line of only `default()` variables doesn't match blank lines (#64, #162) |

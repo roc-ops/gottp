@@ -1,7 +1,6 @@
 package test
 
 import (
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -104,27 +103,22 @@ func TestOutputMacro_GoMacroPerInputErrors(t *testing.T) {
 	}
 }
 
-// gottp extension: a comma-separated list runs each macro in order.
-// Python TTP 0.10.1 turns macro="a, b" into macro(data, "a", "b"), which
-// raises TypeError.
-func TestOutputMacro_SeveralNamesRunInOrder(t *testing.T) {
+// TTP's output macro() takes one name: macro="a, b" is the call
+// macro(data, "a", "b"), which raises TypeError, and so does
+// macro('a', 'b') (#146). gottp used to run each name in order.
+func TestOutputMacro_SeveralNamesFailToCompile(t *testing.T) {
 	for _, output := range []string{`<output macro="a, b"/>`, `<output functions="macro('a', 'b')"/>`} {
 		template := `<template results="per_template">
 <macro>
 def a(data):
-    data["order"] = ["a"]
     return data
 def b(data):
-    data["order"] = data["order"] + ["b"]
     return data
 </macro>
 ` + outputMacroGroup + output + `</template>`
-		res, err := parseOutputMacro(t, template, nil)
-		if err != nil {
-			t.Fatalf("%s: %v", output, err)
-		}
-		if got := fmt.Sprint(res); !strings.Contains(got, "order:[a b]") {
-			t.Errorf("%s: got %s, want order [a b]", output, got)
+		_, err := gottp.CompileTemplate(template)
+		if err == nil || !strings.Contains(err.Error(), "macro() takes 2 positional arguments but 3 were given") {
+			t.Errorf("%s: got error %v, want TTP's TypeError", output, err)
 		}
 	}
 }

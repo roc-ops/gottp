@@ -1,0 +1,9 @@
+<macro>
+def fan(data):
+    return {'wrapped': data}
+</macro>
+<vars>fan = "zzz"</vars>
+<output functions="macro('fan')"/>
+<group name="g">
+interface {{ name }}
+</group>

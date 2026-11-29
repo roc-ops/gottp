@@ -1174,7 +1174,11 @@ func (r *Runtime) parseGroupStream(
 // calls were read when the template compiled (MatchVariable.Calls), so
 // nothing is parsed per match.
 // Returns an error with message "condition_failed" if a condition function returns false
-func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars map[string]interface{}, matchData map[string]interface{}, varName string) (interface{}, error) {
+//
+// newFields collects the fields a macro adds to the match by returning a
+// (value, dict) tuple; the caller adds them after the variable's value, as
+// TTP's check_matches does.
+func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars map[string]interface{}, matchData map[string]interface{}, varName string, newFields *map[string]interface{}) (interface{}, error) {
 	result := value
 
 	// Pre-allocate kwargs map only if needed (for functions that require vars)
@@ -1189,6 +1193,26 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 		args := c.ResolvedStrs(vars)
 		hasKeywordArgs := len(c.Kwargs) > 0
 		keywordArgs := c.KwargStrs
+
+		if funcName == "macro" && !r.matchFuncOverridden(funcName) {
+			v, keep, fields, err := r.runMatchMacro(result, c, varName)
+			if err != nil {
+				return nil, err
+			}
+			if !keep {
+				return nil, fmt.Errorf("condition_failed")
+			}
+			result = v
+			if len(fields) > 0 {
+				if *newFields == nil {
+					*newFields = make(map[string]interface{}, len(fields))
+				}
+				for k, fv := range fields {
+					(*newFields)[k] = fv
+				}
+			}
+			continue
+		}
 
 		// Get function from registry (checks runtime overrides first)
 		fn, ok := r.getMatchFunc(funcName)
@@ -1424,7 +1448,8 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		if variable.HasJoinMatches {
 			calls = variable.Calls().NoJoin
 		}
-		processedValue, err = r.processFunctions(value, calls, vars, result, variable.Name)
+		var newFields map[string]interface{}
+		processedValue, err = r.processFunctions(value, calls, vars, result, variable.Name, &newFields)
 		if err != nil {
 			// Check if it's a condition failure
 			if strings.Contains(err.Error(), "condition_failed") {
@@ -1445,6 +1470,9 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 			// The set function should have already set the value in result via _match_data
 			// Don't overwrite it with processedValue - set() handles the value setting
 			// Just skip saving processedValue - the value is already set by set()
+			for k, v := range newFields {
+				result[k] = v
+			}
 			varIndex++
 			continue
 		}
@@ -1455,10 +1483,99 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		// The value will be collected during the merging phase
 		// A joinmatches value is stored as is; the assembler joins it.
 		result[variable.Name] = processedValue
+		// Fields a macro added, after the value, as TTP adds them.
+		for k, v := range newFields {
+			result[k] = v
+		}
 		varIndex++
 	}
 
 	return result, raise
+}
+
+// matchFuncOverridden reports whether a parse or compile option replaces
+// the match function name.
+func (r *Runtime) matchFuncOverridden(name string) bool {
+	if r.runtimeFunctions != nil {
+		if _, ok := r.runtimeFunctions.Match[name]; ok {
+			return true
+		}
+	}
+	if r.compileFunctions != nil {
+		if _, ok := r.compileFunctions.Match[name]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// runMatchMacro runs a match variable's macro(name) on value, as Python
+// TTP's match macro() (ttp/match/macro.py) and check_matches do:
+//
+//   - a name no macro block defines is skipped;
+//   - True and None keep the value, False drops the match (keep false);
+//   - a two-item tuple whose second item is a dict gives the value and
+//     fields to add to the match (fields);
+//   - anything else replaces the value (a tuple is a list, #146);
+//   - a KeyError inside the macro keeps the value: check_matches catches
+//     it, finds no method "macro" on the value and logs an error;
+//   - any other error fails the parse (a pyRaise).
+//
+// The name is the call's argument as written: TTP doesn't read it as a
+// template variable (#147).
+func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string) (result interface{}, keep bool, fields map[string]interface{}, err error) {
+	name := strings.TrimSpace(compiler.MacroName(c))
+	if name == "" {
+		return value, true, nil, nil
+	}
+	fail := func(err error) error {
+		return &pyRaise{fmt.Errorf("match variable %q: macro %s failed: %w (Python TTP's parse fails with this exception)", varName, name, err)}
+	}
+	lang := r.macroLanguage()
+	if r.macroRegistry.HasGoMacro(name) {
+		// A Go macro takes a map, and a match value isn't one.
+		fail = func(err error) error {
+			return &pyRaise{fmt.Errorf("match variable %q: macro %s failed: %w", varName, name, err)}
+		}
+	}
+	if lang != "starlark" || r.macroRegistry.HasGoMacro(name) {
+		res, err := r.macroRegistry.ExecuteMacro(lang, name, value, nil)
+		if err != nil {
+			if macroErrorIsNotFound(err) {
+				return value, true, nil, nil
+			}
+			return nil, false, nil, fail(err)
+		}
+		switch v := res.(type) {
+		case nil:
+			return value, true, nil, nil
+		case bool:
+			return value, v, nil, nil
+		}
+		return res, true, nil, nil
+	}
+	engine := r.macroRegistry.GetStarlarkEngine()
+	res, err := engine.ExecuteMacroStarlark(name, engine.GoToStarlark(value), nil)
+	if err != nil {
+		if macroErrorIsNotFound(err) || macro.IsKeyError(err) {
+			return value, true, nil, nil
+		}
+		return nil, false, nil, fail(err)
+	}
+	switch v := res.(type) {
+	case starlark.NoneType:
+		return value, true, nil, nil
+	case starlark.Bool:
+		return value, bool(v), nil, nil
+	case starlark.Tuple:
+		if len(v) == 2 {
+			if d, ok := v[1].(*starlark.Dict); ok {
+				fields, _ := engine.StarlarkToGo(d).(map[string]interface{})
+				return engine.StarlarkToGo(v[0]), true, fields, nil
+			}
+		}
+	}
+	return engine.StarlarkToGo(res), true, nil, nil
 }
 
 // hasIgnoreFunction reports whether v has an ignore function.
@@ -1483,20 +1600,15 @@ func (r *Runtime) matchTypeMethod(value interface{}, c *call.Call) (result inter
 	return pymethod.Call(value, c)
 }
 
-// macroErrorIsNotFound reports whether err represents an unregistered macro
-// name - matching Python TTP's behavior of silently continuing with the
-// original data when a referenced macro doesn't exist - as opposed to a
-// real failure while running a macro that WAS found (a Starlark runtime
-// error, a compile error, etc). Only the former should be swallowed; the
-// latter was previously swallowed too, which meant a macro could fail
-// outright (e.g. a Starlark `del` statement erroring) with no error
-// surfaced and no indication the macro didn't run.
-// See https://github.com/roc-ops/gottp/issues/26.
+// macroErrorIsNotFound reports whether err is the error of running a macro
+// name no macro block defines, which Python TTP skips, as opposed to a real
+// failure of a macro that exists: a runtime error, or a NameError for a name
+// the macro uses but its block never defines (#26, #146). Only the former is
+// swallowed. The macro engines return macro.ErrMacroNotFound for it, so an
+// error that merely mentions "not found" (a KeyError for the key
+// "route not found") is not mistaken for it.
 func macroErrorIsNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(err.Error(), "not found")
+	return errors.Is(err, macro.ErrMacroNotFound)
 }
 
 // processInputFunctions processes input functions for a given input
@@ -1536,6 +1648,17 @@ func (r *Runtime) processInputFunctions(inputName string, data string, vars map[
 	for _, c := range inputConfig.Calls() {
 		// Get function from registry (checks runtime overrides first)
 		fn, ok := r.getInputFunc(c.Name)
+		if !ok && c.Name == "macro" {
+			var stop bool
+			var err error
+			if result, stop, err = r.runInputMacro(compiler.MacroName(c), result); err != nil {
+				return "", err
+			}
+			if stop {
+				return result, nil
+			}
+			continue
+		}
 		if !ok {
 			// Not an input function: skipped, as TTP does (the compiler
 			// warned about the name).
@@ -1551,50 +1674,57 @@ func (r *Runtime) processInputFunctions(inputName string, data string, vars map[
 		result = processed
 	}
 
-	// Process macro attribute (comma-separated macro names)
+	// The macro attribute: TTP reads it as the call macro(value), one name
+	// (the compiler rejects macro="" and macro="a, b", #146).
 	if inputConfig.Macro != "" {
-		macroNames := strings.Split(inputConfig.Macro, ",")
-		for _, macroName := range macroNames {
-			macroName = strings.TrimSpace(macroName)
-			if macroName == "" {
-				continue
-			}
-
-			// Execute macro
-			var macroLang string
-			for _, m := range r.compiled.Macros {
-				macroLang = m.Language
-				break // Use first macro's language
-			}
-			if macroLang == "" {
-				macroLang = "starlark"
-			}
-
-			macroResult, err := r.macroRegistry.ExecuteMacro(macroLang, macroName, result, nil)
-			if err != nil {
-				// Macro not found, continue
-				continue
-			}
-
-			// Handle macro return values
-			if boolResult, ok := macroResult.(bool); ok {
-				if !boolResult {
-					return "", nil // Condition failed, stop processing
-				}
-				// Condition passed, continue with original data
-			} else if macroResult != nil {
-				// Replace data with macro result
-				if strResult, ok := macroResult.(string); ok {
-					result = strResult
-				} else {
-					// Convert to string
-					result = fmt.Sprintf("%v", macroResult)
-				}
-			}
+		var err error
+		if result, _, err = r.runInputMacro(compiler.MacroAttrName(inputConfig.Macro), result); err != nil {
+			return "", err
 		}
 	}
 
 	return result, nil
+}
+
+// runInputMacro runs macro name on an input's text, as Python TTP's input
+// macro() (ttp/input/macro.py) does: a name no macro block defines is
+// skipped, True and None keep the text, and False keeps it but stops the
+// input's other functions (stop). Any other result replaces the text. A
+// macro that fails fails the parse, as in TTP (#146). The name is looked up
+// as written, never as a template variable (#147).
+func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, err error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return data, false, nil
+	}
+	res, err := r.macroRegistry.ExecuteMacro(r.macroLanguage(), name, data, nil)
+	if err != nil {
+		if macroErrorIsNotFound(err) {
+			return data, false, nil
+		}
+		return "", false, fmt.Errorf("input macro %s failed: %w", name, err)
+	}
+	switch v := res.(type) {
+	case nil:
+		return data, false, nil
+	case bool:
+		return data, !v, nil
+	case string:
+		return v, false, nil
+	default:
+		return fmt.Sprintf("%v", v), false, nil
+	}
+}
+
+// macroLanguage is the template's macro language: the first macro block's
+// that names one, else Starlark.
+func (r *Runtime) macroLanguage() string {
+	for _, m := range r.compiled.Macros {
+		if m.Language != "" {
+			return m.Language
+		}
+	}
+	return "starlark"
 }
 
 // processOutputFunctions processes output functions for results.
@@ -1628,17 +1758,11 @@ func (r *Runtime) processOutputFunctions(results interface{}, vars map[string]in
 			fn, ok := r.getOutputFunc(funcName)
 			if !ok {
 				if funcName == "macro" {
-					// Python TTP's macro(data, macro_name). gottp extension:
-					// macro('a', 'b') runs each macro in order (TTP raises
-					// TypeError).
-					names := c.ResolvedStrs(vars)
-					if v, ok := c.Kwarg("macro_name"); ok {
-						names = append(append([]string(nil), names...), call.Str(v))
-					}
-					for _, name := range names {
-						if result, err = r.runOutputMacro(strings.TrimSpace(name), result); err != nil {
-							return nil, false, err
-						}
+					// Python TTP's macro(data, macro_name): one name, as
+					// written (the compiler checked the call, #146; TTP
+					// doesn't read the name as a template variable, #147).
+					if result, err = r.runOutputMacro(strings.TrimSpace(compiler.MacroName(c)), result); err != nil {
+						return nil, false, err
 					}
 					formatted = false
 				}
@@ -1810,18 +1934,11 @@ func (r *Runtime) processOutputFunctions(results interface{}, vars map[string]in
 	return result, formatted, nil
 }
 
-// runOutputMacroAttr runs an output's macro attribute. A comma-separated
-// list runs each macro in order on the result of the one before. This is a
-// gottp extension: Python TTP 0.10.1 turns macro="a, b" into the call
-// macro(data, "a", "b"), which raises TypeError.
+// runOutputMacroAttr runs an output's macro attribute, which Python TTP
+// reads as the call macro(value): one macro name (the compiler rejects
+// macro="" and macro="a, b", which raise TypeError in TTP, #146).
 func (r *Runtime) runOutputMacroAttr(attr string, data interface{}) (interface{}, error) {
-	for _, name := range strings.Split(attr, ",") {
-		var err error
-		if data, err = r.runOutputMacro(strings.TrimSpace(name), data); err != nil {
-			return nil, err
-		}
-	}
-	return data, nil
+	return r.runOutputMacro(strings.TrimSpace(compiler.MacroAttrName(attr)), data)
 }
 
 // runOutputMacro runs macro name on the whole results structure, like
@@ -1833,8 +1950,9 @@ func (r *Runtime) runOutputMacroAttr(attr string, data interface{}) (interface{}
 // mutates its argument in place and returns None keeps the mutation, as it
 // would in Python.
 //
-// A native Go macro takes a map, so it can run on per_template results but
-// not on the per_input list; use a custom output function for that.
+// A native Go macro takes a map, so it can run on per_template results of
+// named groups but not on a list: the per_input results, or per_template
+// results with an anonymous group. Use a custom output function for that.
 func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, error) {
 	if name == "" {
 		return data, nil
@@ -1850,14 +1968,7 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 		return res, nil
 	}
 
-	macroLang := "starlark"
-	for _, m := range r.compiled.Macros {
-		if m.Language != "" {
-			macroLang = m.Language
-			break
-		}
-	}
-
+	macroLang := r.macroLanguage()
 	if macroLang == "starlark" {
 		engine := r.macroRegistry.GetStarlarkEngine()
 		dataVal := engine.GoToStarlark(data)

@@ -1,0 +1,9 @@
+<macro>
+def m(data):
+    if data["name"] == "e2":
+        return ("a", "b")
+    return data
+</macro>
+<group name="g" macro="m">
+interface {{ name }}
+</group>

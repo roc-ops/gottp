@@ -1,30 +1,35 @@
 package macro
 
 import (
+	"errors"
 	"fmt"
-	"regexp"
+	"strings"
 	"sync"
 
+	"go.starlark.net/resolve"
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
 )
+
+// ErrMacroNotFound is the error, wrapped, of running a macro name that no
+// macro block defines. Python TTP skips such a name; every other macro error
+// is a real failure. Test for it with errors.Is (#146).
+var ErrMacroNotFound = errors.New("macro not found")
+
+// notFound returns ErrMacroNotFound for name.
+func notFound(name string) error {
+	return fmt.Errorf("macro %s: %w", name, ErrMacroNotFound)
+}
 
 // StarlarkEngine executes Starlark macros
 type StarlarkEngine struct {
 	predeclared starlark.StringDict
 	mu          sync.RWMutex
-	cache       map[string]*starlark.Program // source hash -> compiled program
-	macros      map[string]string            // macro name -> source code
-	sourceCache map[string]*macroSourceInfo  // source hash -> function names and metadata
-	funcToSource map[string]string           // function name -> source hash (for fast lookup)
-	funcCache   map[string]starlark.Callable // function name -> cached callable (for performance)
-}
-
-// macroSourceInfo stores information about a macro source block
-type macroSourceInfo struct {
-	source      string
-	functionNames []string
-	program     *starlark.Program
+	// globals holds every top-level name of the registered macro blocks, as
+	// Python TTP's macro dict holds every name a block's exec defines; a
+	// later block's name replaces an earlier one's.
+	globals map[string]starlark.Value
+	macros  map[string]string // name -> source, for RegisterMacro
 }
 
 // NewStarlarkEngine creates a new Starlark macro engine
@@ -33,15 +38,103 @@ func NewStarlarkEngine() *StarlarkEngine {
 	// Add _ttp_ dictionary
 	predeclared["_ttp_"] = starlark.NewDict(0)
 	addPythonBuiltins(predeclared) // #203
-	
+
 	return &StarlarkEngine{
-		predeclared:  predeclared,
-		cache:        make(map[string]*starlark.Program),
-		macros:       make(map[string]string),
-		sourceCache:  make(map[string]*macroSourceInfo),
-		funcToSource: make(map[string]string),
-		funcCache:    make(map[string]starlark.Callable),
+		predeclared: predeclared,
+		globals:     make(map[string]starlark.Value),
+		macros:      make(map[string]string),
 	}
+}
+
+// LoadStarlarkSource runs a macro block's source with predeclared and
+// returns its globals, as Python TTP's load_python_exec runs a <macro>
+// block. Python resolves names only when a function runs, so a name the
+// block uses but never defines is bound in predeclared to a value that
+// raises NameError when the macro uses it, and the block's other functions
+// still load. The error is a syntax.Error or resolve.ErrorList for source
+// that doesn't compile (Python TTP's SyntaxError: it logs it and skips the
+// block) and a *starlark.EvalError when the block's top-level code raises
+// (Python TTP's parse fails).
+func LoadStarlarkSource(source string, predeclared starlark.StringDict) (starlark.StringDict, error) {
+	thread := &starlark.Thread{Name: "macro"}
+	globals, err := starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, "<macro>", source, predeclared)
+	var errs resolve.ErrorList
+	if err == nil || !errors.As(err, &errs) {
+		return globals, err
+	}
+	var undefined []string
+	for _, e := range errs {
+		name, ok := strings.CutPrefix(e.Msg, "undefined: ")
+		if !ok {
+			return nil, err
+		}
+		name, _, _ = strings.Cut(name, " ")
+		undefined = append(undefined, name)
+	}
+	for _, name := range undefined {
+		if _, ok := predeclared[name]; !ok {
+			predeclared[name] = undefinedName(name)
+		}
+	}
+	return starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, "<macro>", source, predeclared)
+}
+
+// CheckStarlarkSource loads a Starlark macro block on its own and returns
+// its error, if any (see LoadStarlarkSource): raised reports whether the
+// block's top-level code raised, which fails Python TTP's template load,
+// rather than failing to compile, which TTP logs, skipping the block.
+func CheckStarlarkSource(source string) (raised bool, err error) {
+	predeclared := PythonBuiltins() // round, isinstance, ... (#203)
+	predeclared["_ttp_"] = starlark.NewDict(0)
+	_, err = LoadStarlarkSource(source, predeclared)
+	var ee *starlark.EvalError
+	return errors.As(err, &ee), err
+}
+
+// IsKeyError reports whether err, a macro's error, is Starlark's form of a
+// Python KeyError: a missing dict key read with d[k] or d.pop(k). Python
+// TTP's match variable functions catch a KeyError (ttp.py check_matches).
+func IsKeyError(err error) bool {
+	var ee *starlark.EvalError
+	if !errors.As(err, &ee) {
+		return false
+	}
+	if ee.Msg == "pop: missing key" {
+		return true
+	}
+	return strings.HasPrefix(ee.Msg, "key ") && strings.HasSuffix(ee.Msg, " not in dict")
+}
+
+// undefinedName stands for a name a macro block uses but doesn't define:
+// using it raises Python's NameError.
+type undefinedName string
+
+var (
+	_ starlark.Callable  = undefinedName("")
+	_ starlark.HasAttrs  = undefinedName("")
+	_ starlark.Mapping   = undefinedName("")
+	_ starlark.HasBinary = undefinedName("")
+)
+
+func (u undefinedName) err() error {
+	return fmt.Errorf("NameError: name '%s' is not defined", string(u))
+}
+func (u undefinedName) String() string        { return string(u) }
+func (u undefinedName) Type() string          { return "undefined" }
+func (u undefinedName) Freeze()               {}
+func (u undefinedName) Truth() starlark.Bool  { return starlark.True }
+func (u undefinedName) Hash() (uint32, error) { return 0, u.err() }
+func (u undefinedName) Name() string          { return string(u) }
+func (u undefinedName) CallInternal(*starlark.Thread, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
+	return nil, u.err()
+}
+func (u undefinedName) Attr(string) (starlark.Value, error) { return nil, u.err() }
+func (u undefinedName) AttrNames() []string                 { return nil }
+func (u undefinedName) Get(starlark.Value) (starlark.Value, bool, error) {
+	return nil, false, u.err()
+}
+func (u undefinedName) Binary(syntax.Token, starlark.Value, starlark.Side) (starlark.Value, error) {
+	return nil, u.err()
 }
 
 // RegisterMacro registers a Starlark macro function
@@ -49,115 +142,33 @@ func (e *StarlarkEngine) RegisterMacro(name, source string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	// Parse and compile the Starlark code to validate it
-	thread := &starlark.Thread{Name: "macro"}
-	globals, err := starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, name, source, e.predeclared)
+	globals, err := LoadStarlarkSource(source, e.predeclared)
 	if err != nil {
 		return fmt.Errorf("failed to compile Starlark macro %s: %w", name, err)
 	}
-
-	// Extract function names from source
-	functionNames := e.extractFunctionNames(source)
-	
-	// Note: Starlark doesn't have a separate Compile function that returns a Program
-	// We'll cache the source and compile on execution, but extract function names now
-	// The actual compilation happens in ExecuteMacro using ExecFile
-	var program *starlark.Program
-	// For now, we'll set program to nil and use source-based caching
-	// The cache will store the source, and we'll compile on demand
-	
-	// Create source hash for caching
-	sourceHash := e.hashSource(source)
-	
-	// Store source info
-	e.sourceCache[sourceHash] = &macroSourceInfo{
-		source:        source,
-		functionNames: functionNames,
-		program:       program,
+	if _, ok := globals[name]; !ok && len(globals) > 0 {
+		return fmt.Errorf("function %s not found in macro source", name)
 	}
-	
-	// Map function names to source hash for fast lookup
-	// Also cache the compiled functions for fast execution
-	for _, fnName := range functionNames {
-		e.funcToSource[fnName] = sourceHash
-		// Cache the compiled function for fast execution
-		if fn, ok := globals[fnName]; ok {
-			if callable, ok := fn.(starlark.Callable); ok {
-				e.funcCache[fnName] = callable
-			}
-		}
+	for k, v := range globals {
+		e.globals[k] = v
 	}
-	
-	// Store the source for backward compatibility
 	e.macros[name] = source
-	
-	// Store compiled program in cache
-	e.cache[sourceHash] = program
-	
-	// Verify the function exists in globals
-	if _, ok := globals[name]; !ok && len(functionNames) > 0 {
-		// If name doesn't match, check if it's in the extracted function names
-		found := false
-		for _, fnName := range functionNames {
-			if fnName == name {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Errorf("function %s not found in macro source", name)
-		}
-	}
-
 	return nil
 }
 
-// RegisterMacroSource registers macro source code directly (used when we have the source)
+// RegisterMacroSource registers a macro block: every name it defines can be
+// run as a macro.
 func (e *StarlarkEngine) RegisterMacroSource(source string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	// Validate the source
-	thread := &starlark.Thread{Name: "macro"}
-	globals, err := starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, "<macro>", source, e.predeclared)
+	globals, err := LoadStarlarkSource(source, e.predeclared)
 	if err != nil {
 		return fmt.Errorf("failed to validate Starlark macro source: %w", err)
 	}
-
-	// Extract function names from source
-	functionNames := e.extractFunctionNames(source)
-	
-	// Note: Starlark doesn't have a separate Compile function that returns a Program
-	// We'll cache the source and compile on execution, but extract function names now
-	// The actual compilation happens in ExecuteMacro using ExecFile
-	var program *starlark.Program
-	// For now, we'll set program to nil and use source-based caching
-	// The cache will store the source, and we'll compile on demand
-	
-	// Create source hash for caching
-	sourceHash := e.hashSource(source)
-	
-	// Store source info
-	e.sourceCache[sourceHash] = &macroSourceInfo{
-		source:        source,
-		functionNames: functionNames,
-		program:       program,
+	for k, v := range globals {
+		e.globals[k] = v
 	}
-	
-	// Map function names to source hash for fast lookup
-	for _, fnName := range functionNames {
-		e.funcToSource[fnName] = sourceHash
-	}
-	
-	// Store the source for backward compatibility
-	e.macros["_source_"] = source
-	
-	// Store compiled program in cache
-	e.cache[sourceHash] = program
-	
-	// Store globals for reference
-	_ = globals
-
 	return nil
 }
 
@@ -169,226 +180,39 @@ func (e *StarlarkEngine) ExecuteMacroStarlark(name string, dataVal starlark.Valu
 
 // ExecuteMacroStarlarkOn is ExecuteMacroStarlark on a given thread, so a
 // caller running several macros on one record can reuse one thread (and
-// its call stack) for all of them. A nil thread runs on a new one.
+// its call stack) for all of them. A nil thread runs on a new one. A name
+// no block defines fails with ErrMacroNotFound.
 func (e *StarlarkEngine) ExecuteMacroStarlarkOn(thread *starlark.Thread, name string, dataVal starlark.Value, ttpContext map[string]interface{}) (starlark.Value, error) {
 	if thread == nil {
 		thread = &starlark.Thread{Name: "macro"}
 	}
-	// Fast path: a compiled macro and no context to set (a callable is
-	// cached only once its source was found).
-	if ttpContext == nil {
-		e.mu.RLock()
-		cachedFunc, ok := e.funcCache[name]
-		e.mu.RUnlock()
-		if ok {
-			result, err := starlark.Call(thread, cachedFunc, starlark.Tuple{dataVal}, nil)
-			if err != nil {
-				return nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
-			}
-			return result, nil
-		}
-	}
-
-	e.mu.RLock()
-
-	// Update _ttp_ context if provided
 	if ttpContext != nil {
-		ttpDict := starlark.NewDict(len(ttpContext))
-		for k, v := range ttpContext {
-			key := starlark.String(k)
-			value := e.goToStarlark(v)
-			ttpDict.SetKey(key, value)
-		}
-		e.predeclared["_ttp_"] = ttpDict
+		e.SetTTPContext(ttpContext)
 	}
-	
-	// Find macro source using cached lookup
-	var source string
-	var found bool
-	
-	// First try direct lookup by name
-	if s, ok := e.macros[name]; ok {
-		source = s
-		found = true
-	}
-	
-	// If not found, try function name to source mapping (for source blocks)
-	if !found {
-		if sourceHash, ok := e.funcToSource[name]; ok {
-			if info, ok := e.sourceCache[sourceHash]; ok {
-				source = info.source
-				found = true
-			}
-		}
-	}
-	
-	// Fallback to _source_ lookup
-	if !found {
-		if s, ok := e.macros["_source_"]; ok {
-			source = s
-			found = true
-		}
-	}
-	
-	e.mu.RUnlock()
-	
-	if !found {
-		return nil, fmt.Errorf("macro %s not found", name)
-	}
-
-	// Try to use cached function first (major performance optimization)
 	e.mu.RLock()
-	cachedFunc, hasCache := e.funcCache[name]
+	fn, ok := e.globals[name]
 	e.mu.RUnlock()
-	
-	var callable starlark.Callable
-	var err error
-	
-	if hasCache {
-		// Use cached function - no compilation needed!
-		callable = cachedFunc
-	} else {
-		// Fallback: compile and execute (shouldn't happen if macro was registered properly)
-		thread := &starlark.Thread{Name: "macro"}
-		var globals starlark.StringDict
-		
-		// Execute the macro source (Starlark compiles on-the-fly with ExecFile)
-		globals, err = starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, "<macro>", source, e.predeclared)
-		if err != nil {
-			return nil, fmt.Errorf("failed to execute Starlark macro: %w", err)
-		}
-
-		// Look for the function with the given name
-		fn, ok := globals[name]
-		if !ok {
-			return nil, fmt.Errorf("function %s not found in macro", name)
-		}
-
-		// Get callable
-		var ok2 bool
-		callable, ok2 = fn.(starlark.Callable)
-		if !ok2 {
-			return nil, fmt.Errorf("%s is not callable", name)
-		}
-		
-		// Cache it for next time
-		e.mu.Lock()
-		e.funcCache[name] = callable
-		e.mu.Unlock()
+	if !ok {
+		return nil, notFound(name)
 	}
-
-	// Call the function with already-converted Starlark data
+	callable, ok := fn.(starlark.Callable)
+	if !ok {
+		// Python TTP calls whatever the name holds.
+		return nil, fmt.Errorf("TypeError: '%s' object is not callable", fn.Type())
+	}
 	result, err := starlark.Call(thread, callable, starlark.Tuple{dataVal}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
 	}
-
 	return result, nil
 }
 
 // ExecuteMacro executes a Starlark macro function
 func (e *StarlarkEngine) ExecuteMacro(name string, data interface{}, ttpContext map[string]interface{}) (interface{}, error) {
-	e.mu.RLock()
-	
-	// Update _ttp_ context if provided
-	if ttpContext != nil {
-		ttpDict := starlark.NewDict(len(ttpContext))
-		for k, v := range ttpContext {
-			key := starlark.String(k)
-			value := e.goToStarlark(v)
-			ttpDict.SetKey(key, value)
-		}
-		e.predeclared["_ttp_"] = ttpDict
-	}
-	
-	// Find macro source using cached lookup
-	var source string
-	var found bool
-	
-	// First try direct lookup by name
-	if s, ok := e.macros[name]; ok {
-		source = s
-		found = true
-	}
-	
-	// If not found, try function name to source mapping (for source blocks)
-	if !found {
-		if sourceHash, ok := e.funcToSource[name]; ok {
-			if info, ok := e.sourceCache[sourceHash]; ok {
-				source = info.source
-				found = true
-			}
-		}
-	}
-	
-	// Fallback to _source_ lookup
-	if !found {
-		if s, ok := e.macros["_source_"]; ok {
-			source = s
-			found = true
-		}
-	}
-	
-	e.mu.RUnlock()
-	
-	if !found {
-		return nil, fmt.Errorf("macro %s not found", name)
-	}
-
-	// Try to use cached function first (major performance optimization)
-	e.mu.RLock()
-	cachedFunc, hasCache := e.funcCache[name]
-	e.mu.RUnlock()
-	
-	var callable starlark.Callable
-	var err error
-	
-	if hasCache {
-		// Use cached function - no compilation needed!
-		callable = cachedFunc
-	} else {
-		// Fallback: compile and execute (shouldn't happen if macro was registered properly)
-		thread := &starlark.Thread{Name: "macro"}
-		var globals starlark.StringDict
-		
-		// Execute the macro source (Starlark compiles on-the-fly with ExecFile)
-		globals, err = starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, "<macro>", source, e.predeclared)
-		if err != nil {
-			return nil, fmt.Errorf("failed to execute Starlark macro: %w", err)
-		}
-
-		// Look for the function with the given name
-		fn, ok := globals[name]
-		if !ok {
-			return nil, fmt.Errorf("function %s not found in macro", name)
-		}
-
-		// Get callable
-		var ok2 bool
-		callable, ok2 = fn.(starlark.Callable)
-		if !ok2 {
-			return nil, fmt.Errorf("%s is not callable", name)
-		}
-		
-		// Cache it for next time
-		e.mu.Lock()
-		e.funcCache[name] = callable
-		e.mu.Unlock()
-	}
-
-	// Convert data to Starlark value
-	dataVal := e.goToStarlark(data)
-	
-	// Create thread for function call
-	thread := &starlark.Thread{Name: "macro"}
-	
-	// Call the function
-	result, err := starlark.Call(thread, callable, starlark.Tuple{dataVal}, nil)
+	result, err := e.ExecuteMacroStarlarkOn(nil, name, e.goToStarlark(data), ttpContext)
 	if err != nil {
-		return nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
+		return nil, err
 	}
-
-	// Convert result back to Go value
 	return e.starlarkToGo(result), nil
 }
 
@@ -405,33 +229,6 @@ func (e *StarlarkEngine) SetTTPContext(context map[string]interface{}) {
 		ttpDict.SetKey(key, value)
 	}
 	e.predeclared["_ttp_"] = ttpDict
-}
-
-// extractFunctionNames extracts function names from Starlark source code
-func (e *StarlarkEngine) extractFunctionNames(source string) []string {
-	var functionNames []string
-	
-	// Use regex to find function definitions
-	// Pattern: def function_name( or def function_name (
-	funcPattern := regexp.MustCompile(`\bdef\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(`)
-	matches := funcPattern.FindAllStringSubmatch(source, -1)
-	
-	for _, match := range matches {
-		if len(match) > 1 {
-			functionNames = append(functionNames, match[1])
-		}
-	}
-	
-	return functionNames
-}
-
-// hashSource creates a simple hash of the source code for caching
-func (e *StarlarkEngine) hashSource(source string) string {
-	// Use a simple hash based on source content
-	// In production, you might want to use a proper hash function like SHA256
-	// For now, we'll use the source itself as the key (works for small sources)
-	// This could be improved with crypto/sha256 for better performance with large sources
-	return source
 }
 
 // GoToStarlark converts a Go value to a Starlark value (public for optimization)
@@ -502,6 +299,13 @@ func (e *StarlarkEngine) starlarkToGo(v starlark.Value) interface{} {
 		return float64(val)
 	case starlark.Bool:
 		return bool(val)
+	case starlark.Tuple:
+		// A tuple is a list in Python TTP's JSON results (#146).
+		result := make([]interface{}, len(val))
+		for i, item := range val {
+			result[i] = e.starlarkToGo(item)
+		}
+		return result
 	case *starlark.List:
 		result := make([]interface{}, val.Len())
 		iter := val.Iterate()
@@ -683,4 +487,3 @@ func (r *MacroRegistry) SetTTPContext(context map[string]interface{}) {
 		r.python.SetTTPContext(context)
 	}
 }
-

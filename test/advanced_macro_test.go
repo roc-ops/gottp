@@ -112,7 +112,7 @@ func TestMacroWithStarlark(t *testing.T) {
 <macro name="normalize" language="starlark">
 def normalize(data):
     # Normalize interface name
-    if isinstance(data, str):
+    if type(data) == "string":
         return data.lower().replace(" ", "")
     return data
 </macro>

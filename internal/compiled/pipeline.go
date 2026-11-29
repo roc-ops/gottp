@@ -735,24 +735,17 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 	// sv holds the data as Starlark while Starlark macros run; nil when the
 	// data is the Go value in value.
 	var sv starlark.Value
-	var svFrom string           // the macro that returned sv
 	var thread *starlark.Thread // shared by this record's Starlark macros
-	// toGo turns sv back into Go. A tuple is checked only here: between
-	// Starlark macros it stays a real tuple, as in TTP, but gottp turns a
-	// tuple into its text (#146), which would be saved, or fail, as a string.
-	toGo := func() error {
-		if hasStarlarkTuple(sv) {
-			return fmt.Errorf("group macro %s failed: it returned a tuple, which gottp doesn't support yet as a group macro's result (#146); return a list instead", svFrom)
-		}
+	// toGo turns sv back into Go. Between Starlark macros a tuple stays a
+	// real tuple, as in TTP; in Go it is a list, as in TTP's JSON results,
+	// and is saved like one (#146).
+	toGo := func() {
 		value, sv = engine.StarlarkToGo(sv), nil
-		return nil
 	}
 	for _, name := range names {
 		if r.macroRegistry.HasGoMacro(name) {
 			if sv != nil {
-				if err := toGo(); err != nil {
-					return nil, false, err
-				}
+				toGo()
 			}
 			res, err := r.macroRegistry.ExecuteMacro("go", name, value, nil)
 			if err != nil {
@@ -795,7 +788,7 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 			}
 			sv = arg
 			if !starlarkKeepsData(res) {
-				sv, svFrom = res, name
+				sv = res
 			}
 			continue
 		}
@@ -821,9 +814,7 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 		}
 	}
 	if sv != nil {
-		if err := toGo(); err != nil {
-			return nil, false, err
-		}
+		toGo()
 	}
 	return value, true, nil
 }
@@ -842,22 +833,6 @@ func starlarkKeepsData(v starlark.Value) bool {
 		return ok && i == 1
 	case starlark.Float:
 		return x == 1
-	}
-	return false
-}
-
-// hasStarlarkTuple reports whether v, a group macro's result that is not a
-// dict, is a tuple or a list holding one (at any depth).
-func hasStarlarkTuple(v starlark.Value) bool {
-	switch x := v.(type) {
-	case starlark.Tuple:
-		return true
-	case *starlark.List:
-		for i := 0; i < x.Len(); i++ {
-			if hasStarlarkTuple(x.Index(i)) {
-				return true
-			}
-		}
 	}
 	return false
 }

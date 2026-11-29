@@ -1,0 +1,7 @@
+<macro>
+def m(data):
+    return (data, {"extra": 1})
+</macro>
+<group name="g">
+interface {{ name | macro('m') | equal('e1') }}
+</group>

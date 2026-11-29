@@ -1,0 +1,10 @@
+<macro>
+def m(data):
+    return False
+def up(data):
+    return data.upper()
+</macro>
+<input name="Default_Input" functions="macro('m') | macro('up')"/>
+<group name="g">
+interface {{ name }}
+</group>

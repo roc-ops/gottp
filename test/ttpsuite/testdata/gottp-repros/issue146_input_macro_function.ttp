@@ -1,0 +1,8 @@
+<macro>
+def up(data):
+    return data.replace("e1", "E1")
+</macro>
+<input name="Default_Input" functions="macro('up')"/>
+<group name="g">
+interface {{ name }}
+</group>

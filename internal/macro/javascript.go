@@ -97,7 +97,7 @@ func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContex
 	}
 
 	if !found {
-		return nil, fmt.Errorf("macro %s not found", name)
+		return nil, notFound(name)
 	}
 
 	// Execute the macro source
@@ -109,7 +109,7 @@ func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContex
 	// Get the function
 	fn, ok := goja.AssertFunction(vm.Get(name))
 	if !ok {
-		return nil, fmt.Errorf("function %s not found in macro", name)
+		return nil, notFound(name)
 	}
 
 	// Convert data to JS value

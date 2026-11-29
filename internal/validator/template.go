@@ -11,8 +11,6 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/parser"
-	"go.starlark.net/starlark"
-	"go.starlark.net/syntax"
 )
 
 // Validator validates TTP templates
@@ -286,11 +284,11 @@ func ValidateMacroSource(source, language string) []string {
 	// skipped" behavior) and every function defined in this source block
 	// becomes permanently unavailable with no visible error at all.
 	// See https://github.com/roc-ops/gottp/issues/26.
-	thread := &starlark.Thread{Name: "macro-validation"}
-	predeclared := macro.PythonBuiltins() // round, isinstance, ... (#203)
-	predeclared["_ttp_"] = starlark.NewDict(0)
-	if _, err := starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, "<macro>", source, predeclared); err != nil {
-		warnings = append(warnings, fmt.Sprintf("macro failed to compile as Starlark and will not be available at parse time: %v", err))
+	// A name the block uses but doesn't define is not an error here: as in
+	// Python, using it raises NameError when the macro runs (#146). A block
+	// whose top-level code raises fails the compile (see the compiler).
+	if raised, err := macro.CheckStarlarkSource(source); err != nil && !raised {
+		warnings = append(warnings, fmt.Sprintf("macro failed to compile as Starlark and is skipped, as Python TTP skips a macro block with a SyntaxError; its macros are not available at parse time: %v", err))
 	}
 
 	return warnings

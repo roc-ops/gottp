@@ -1,0 +1,7 @@
+<macro>
+def m(data):
+    return [("k", data["name"])]
+</macro>
+<group name="g" macro="m">
+interface {{ name }}
+</group>

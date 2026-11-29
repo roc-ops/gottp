@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/roc-ops/gottp/internal/call"
+	macroengine "github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/validator"
@@ -431,6 +432,14 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			Attributes: macro.Attributes,
 		}
 		compiled.Macros = append(compiled.Macros, compiledMacro)
+
+		// A block whose top-level code raises fails Python TTP's template
+		// load (load_python_exec catches only SyntaxError).
+		if macro.Language == "" || macro.Language == "starlark" {
+			if raised, err := macroengine.CheckStarlarkSource(macro.Content); raised {
+				return nil, fmt.Errorf("macro: %v; Python TTP fails to load the template with this exception", err)
+			}
+		}
 
 		// Validate macro source for Python-specific syntax that's not compatible with Starlark
 		macroWarnings := validator.ValidateMacroSource(macro.Content, macro.Language)
