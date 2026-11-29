@@ -40,6 +40,12 @@ Not supported
 * Output ``validate``, ``validate_yangson`` and ``deepdiff`` are skipped with
   a warning (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-validate_yangson-and-deepdiff-80>`__).
   For YANG, see :doc:`YANG Validation`.
+* An ``<input>`` tag doesn't load files: ``url``, ``extensions`` and
+  ``filters`` are ignored (`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
+  `#94 <https://github.com/roc-ops/gottp/issues/94>`_). Pass the text to
+  ``Parse``.
+* Input ``extract_commands`` is a no-op
+  (`#211 <https://github.com/roc-ops/gottp/issues/211>`_).
 * Python macros (``-tags python``) don't build in this release (`#104 <https://github.com/roc-ops/gottp/issues/104>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#python-macros--tags-python-dont-build-104>`__). Starlark is
   the default and runs most TTP macro code.
