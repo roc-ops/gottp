@@ -1,190 +1,219 @@
 API Reference
 =============
 
-GoTTP provides two APIs: a Go-idiomatic stateless API and a Python-compatible stateful API.
+This page is a short tour of the public API of ``github.com/roc-ops/gottp``.
+The full reference, with every type and doc comment, is on
+`pkg.go.dev <https://pkg.go.dev/github.com/roc-ops/gottp>`_.
 
-Go-Idiomatic API
-----------------
+GoTTP has two APIs: a stateless one built around ``CompiledTemplate``, and a
+stateful one that mirrors Python TTP's ``ttp`` class.
 
-**CompileTemplate**
-
-Compile a template string into a reusable CompiledTemplate.
-
-.. code-block:: go
-
-   func CompileTemplate(template string) (*CompiledTemplate, error)
-
-**CompiledTemplate.Parse**
-
-Parse input data using the compiled template.
+Compiling templates
+-------------------
 
 .. code-block:: go
 
-   func (ct *CompiledTemplate) Parse(
+   func CompileTemplate(templateText string) (*CompiledTemplate, error)
+   func CompileTemplateWithOptions(templateText string, options *CompileOptions) (*CompiledTemplate, error)
+   func ValidateTemplate(templateStr string) error
+
+   func (ct *CompiledTemplate) GetWarnings() []string
+
+A ``CompiledTemplate`` is immutable and safe for concurrent use.
+``CompileOptions.Functions`` adds custom functions to the compiled template
+(see `Custom functions`_).
+
+A broken function call (an unterminated quote, a positional argument after a
+keyword one, ...) is a compile error. Problems gottp can work around are
+warnings instead: an unknown function name, a ``|`` inside quotes, a Python TTP
+function gottp doesn't support, and so on. Call ``GetWarnings()`` after
+compiling to see them.
+
+Parsing
+-------
+
+.. code-block:: go
+
+   type Inputs map[string]string        // input name -> text
+   type Vars map[string]interface{}
+
+   func (ct *CompiledTemplate) Parse(inputs Inputs, vars Vars, options *ParseOptions) (interface{}, error)
+   func (ct *CompiledTemplate) ParseWithValidation(inputs Inputs, vars Vars, options *ParseOptions) (*ParseResult, error)
+   func (ct *CompiledTemplate) ParseStream(
        inputs Inputs,
        vars map[string]interface{},
-       options *Options,
-   ) (interface{}, error)
-
-**SaveCompiledTemplate**
-
-Save a compiled template to a file.
-
-.. code-block:: go
-
-   func SaveCompiledTemplate(
-       ct *CompiledTemplate,
-       filename string,
-       format string,
+       options *ParseOptions,
+       fn func(record map[string]interface{}, srcRange [2]int, groupPath string) error,
    ) error
 
-Supported formats: "gob", "json", "yaml"
-
-**LoadCompiledTemplate**
-
-Load a compiled template from a file.
-
-.. code-block:: go
-
-   func LoadCompiledTemplate(
-       filename string,
-       format string,
-   ) (*CompiledTemplate, error)
-
-**Types**
-
-.. code-block:: go
-
-   type Inputs map[string]interface{}
-
-   type Options struct {
-       // Options for parsing
+   type ParseOptions struct {
+       YANGModules     *YANGModules
+       EnableSourceMap bool
+       Lookups         map[string]map[string]interface{}
+       Vars            map[string]interface{}
+       Functions       *Functions
    }
 
-Python-Compatible API
----------------------
+   type ParseResult struct {
+       Data              interface{}
+       ValidationResults map[string]*yang.ValidationResult // by group name
+       SourceMap         *SourceMap
+       KeyFields         map[string][]string
+   }
 
-**NewParser**
+``Parse`` returns the results only. Each ``Inputs`` key holds one input, so
+use the Python-compatible API to add several inputs under one name.
 
-Create a new parser instance.
+Variable precedence is: template ``<vars>`` < the ``vars`` argument <
+``ParseOptions.Vars``. Runtime ``Lookups`` override ``<lookup>`` tables with the
+same name.
 
-.. code-block:: go
+``ParseWithValidation`` also fills ``ValidationResults`` (YANG validation of
+groups with a ``yang=`` attribute, when ``YANGModules`` is set) and
+``SourceMap`` (when ``EnableSourceMap`` is true). ``Parse`` never validates
+YANG, even when ``YANGModules`` is set.
 
-   func NewParser() *Parser
-
-**Parser.AddTemplate**
-
-Add a template to the parser.
-
-.. code-block:: go
-
-   func (p *Parser) AddTemplate(template string) error
-
-**Parser.AddInput**
-
-Add input data to the parser.
-
-.. code-block:: go
-
-   func (p *Parser) AddInput(name string, data interface{}) error
-
-**Parser.AddVars**
-
-Add template variables.
+``ParseStream`` calls ``fn`` once per record instead of building the whole
+result, which bounds memory on large inputs. Templates that need the whole
+result (for example ``yang=`` groups when ``YANGModules`` is set) return a
+``*TemplateNotStreamableError`` before ``fn`` is called;
+``errors.Is(err, ErrTemplateNotStreamable)`` matches it. ``WhyNotStreamable(ct)``
+gives the reasons up front.
 
 .. code-block:: go
 
-   func (p *Parser) AddVars(vars map[string]interface{}) error
+   func WhyNotStreamable(c *CompiledTemplate) (streamable bool, reasons []string)
 
-**Parser.Parse**
-
-Parse all added inputs using added templates.
-
-.. code-block:: go
-
-   func (p *Parser) Parse() error
-
-**Parser.Result**
-
-Get parsing results.
+Saving compiled templates
+-------------------------
 
 .. code-block:: go
 
-   func (p *Parser) Result() interface{}
+   func SaveCompiledTemplate(ct *CompiledTemplate, format string) ([]byte, error)
+   func LoadCompiledTemplate(data []byte, format string) (*CompiledTemplate, error)
 
-**Parser.ClearInput**
+   // The same, with a typed format: FormatGob, FormatJSON or FormatYAML.
+   func SaveCompiledTemplateToBytes(ct *CompiledTemplate, format SerializationFormat) ([]byte, error)
+   func LoadCompiledTemplateFromBytes(data []byte, format SerializationFormat) (*CompiledTemplate, error)
 
-Clear all input data.
+``format`` is ``"gob"``, ``"json"`` or ``"yaml"``. These functions work on
+bytes; writing them to a file (or embedding them with ``//go:embed``) is up to
+you. A template saved as YAML loses integers beyond 64 bits.
 
-.. code-block:: go
-
-   func (p *Parser) ClearInput()
-
-**Parser.ClearResult**
-
-Clear parsing results.
-
-.. code-block:: go
-
-   func (p *Parser) ClearResult()
-
-Example Usage
+Lookup tables
 -------------
 
-**Go-Idiomatic API:**
+.. code-block:: go
+
+   func LoadLookupFromJSON(name string, data []byte) (map[string]map[string]interface{}, error)
+   func LoadLookupFromYAML(name string, data []byte) (map[string]map[string]interface{}, error)
+   func LoadLookupFromCSV(name string, data []byte, keyColumn string) (map[string]map[string]interface{}, error)
+   func LoadLookupsFromJSON(data []byte) (map[string]map[string]interface{}, error)
+   func MergeLookups(lookups ...map[string]map[string]interface{}) map[string]map[string]interface{}
+
+Pass the result as ``ParseOptions.Lookups``.
+
+Custom functions
+----------------
+
+.. code-block:: go
+
+   type Functions struct {
+       Match  map[string]MatchFunc
+       Group  map[string]GroupFunc
+       Output map[string]OutputFunc
+       Input  map[string]InputFunc
+       Macro  map[string]MacroFunc
+   }
+
+   type MatchFunc  func(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error)
+   type GroupFunc  func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error)
+   type MacroFunc  func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error)
+   type InputFunc  func(data string, args []string, kwargs map[string]interface{}) (string, bool, error)
+   type OutputFunc func(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error)
+
+Functions in ``CompileOptions.Functions`` are part of the compiled template.
+Functions in ``ParseOptions.Functions`` apply to one call. Precedence is:
+built-in < ``CompileOptions`` < ``ParseOptions``. A ``Macro`` function takes a
+record, so call it from a group (``macro="name"`` or
+``functions="macro('name')"``). A match variable's ``macro("name")`` passes a
+single value, which a ``MacroFunc`` rejects; use a ``MatchFunc`` for that.
+
+``CompiledTemplate.NewRuntime().GetMacroRegistry().RegisterGoMacro(...)`` is an
+older way to add Go macros; use ``Functions.Macro`` instead.
+
+YANG
+----
+
+.. code-block:: go
+
+   type YANGModules struct {
+       Modules map[string]string // name -> module or submodule text
+       Files   []string
+       URLs    []string
+   }
+
+See :doc:`YANG Validation <YANG Validation>`.
+
+Python-compatible API
+---------------------
+
+.. code-block:: go
+
+   func NewParser() *PythonParser
+
+   func (p *PythonParser) AddTemplate(template string) error
+   func (p *PythonParser) AddInput(data, inputName string)
+   func (p *PythonParser) AddVars(vars Vars)
+   func (p *PythonParser) Parse() error
+   func (p *PythonParser) Result() []interface{}
+   func (p *PythonParser) ClearInput()
+   func (p *PythonParser) ClearResult()
+
+Note the argument order of ``AddInput``: the data comes first, then the input
+name. ``AddInput`` with a name that was already added keeps both inputs, as TTP
+does.
+
+Example
+-------
 
 .. code-block:: go
 
    package main
 
    import (
+       "encoding/json"
        "fmt"
+
        "github.com/roc-ops/gottp"
    )
 
+   const template = `<group name="interfaces">
+   interface {{ interface }}
+   </group>`
+
    func main() {
-       template := `<group name="interfaces">interface {{ interface }}</group>`
-       
+       // Stateless API
        compiled, err := gottp.CompileTemplate(template)
        if err != nil {
            panic(err)
        }
-
-       result, err := compiled.Parse(
-           gottp.Inputs{"Default_Input": "interface Loopback0"},
-           nil,
-           nil,
-       )
+       result, err := compiled.Parse(gottp.Inputs{"Default_Input": "interface Loopback0"}, nil, nil)
        if err != nil {
            panic(err)
        }
+       out, _ := json.Marshal(result)
+       fmt.Println(string(out)) // [{"interfaces":{"interface":"Loopback0"}}]
 
-       fmt.Printf("%+v\n", result)
-   }
-
-**Python-Compatible API:**
-
-.. code-block:: go
-
-   package main
-
-   import (
-       "fmt"
-       "github.com/roc-ops/gottp"
-   )
-
-   func main() {
-       template := `<group name="interfaces">interface {{ interface }}</group>`
-       
+       // Python-compatible API
        parser := gottp.NewParser()
-       parser.AddTemplate(template)
-       parser.AddInput("Default_Input", "interface Loopback0")
-       
+       if err := parser.AddTemplate(template); err != nil {
+           panic(err)
+       }
+       parser.AddInput("interface Loopback0", "Default_Input")
        if err := parser.Parse(); err != nil {
            panic(err)
        }
-
-       result := parser.Result()
-       fmt.Printf("%+v\n", result)
+       out, _ = json.Marshal(parser.Result())
+       fmt.Println(string(out)) // [[{"interfaces":{"interface":"Loopback0"}}]]
    }
-

@@ -13,7 +13,9 @@ Here's a simple example that parses interface configuration:
    package main
 
    import (
+       "encoding/json"
        "fmt"
+
        "github.com/roc-ops/gottp"
    )
 
@@ -51,10 +53,13 @@ Here's a simple example that parses interface configuration:
            panic(err)
        }
 
-       fmt.Printf("%+v\n", result)
+       out, _ := json.MarshalIndent(result, "", "  ")
+       fmt.Println(string(out))
    }
 
-Output:
+Output (``json.MarshalIndent`` sorts the keys). ``Parse`` returns one result
+per input; Python TTP's ``result()`` wraps that list once more, one item per
+template:
 
 .. code-block:: json
 
@@ -62,16 +67,16 @@ Output:
      {
        "interfaces": [
          {
+           "description": "Router-id-loopback",
            "interface": "Loopback0",
            "ip": "192.168.0.113",
-           "mask": "24",
-           "description": "Router-id-loopback"
+           "mask": "24"
          },
          {
+           "description": "CPE_Acces_Vlan",
            "interface": "Vlan778",
            "ip": "2002::fd37",
-           "mask": "124",
-           "description": "CPE_Acces_Vlan"
+           "mask": "124"
          }
        ]
      }
@@ -94,6 +99,13 @@ Match functions can transform extracted values:
    
    // ... compile and parse as above
 
+``upper`` and ``strip`` are Python's ``str`` methods, as in TTP. See
+:doc:`Match Variables/Functions`.
+
+Template lines match data lines one to one. An indented template line (here
+`` ip address``) matches only data with exactly the same indent, and a greedy
+capture keeps trailing spaces. See :doc:`Match Variables/Patterns`.
+
 Using Group Functions
 ---------------------
 
@@ -109,7 +121,8 @@ Group functions can filter and process group results:
    </group>
    `
    
-   // Only groups with 'ip' field will be included
+   // Only records that have an 'ip' field are kept.
+   // contains="ip" as an attribute does the same.
 
 Using Inputs and Outputs
 ------------------------
@@ -142,6 +155,9 @@ You can define inputs and outputs in templates:
        panic(err)
    }
 
+``returner="terminal"`` prints the formatted output. ``Parse`` still returns
+the results.
+
 Python-Compatible API
 ---------------------
 
@@ -150,10 +166,14 @@ For easier migration from Python TTP, you can use the stateful API:
 .. code-block:: go
 
    parser := gottp.NewParser()
-   parser.AddTemplate(template)
-   parser.AddInput("Default_Input", data)
-   parser.Parse()
-   result := parser.Result()
+   if err := parser.AddTemplate(template); err != nil {
+       panic(err)
+   }
+   parser.AddInput(data, "Default_Input") // data first, then the input name
+   if err := parser.Parse(); err != nil {
+       panic(err)
+   }
+   result := parser.Result() // []interface{}, one item per template
 
    // Clear for next use
    parser.ClearInput()
@@ -162,22 +182,53 @@ For easier migration from Python TTP, you can use the stateful API:
 Saving and Loading Compiled Templates
 --------------------------------------
 
-Compiled templates can be saved and loaded for faster startup:
+A compiled template can be saved as bytes and loaded later. The format is
+``"gob"``, ``"json"`` or ``"yaml"``:
 
 .. code-block:: go
 
    // Compile and save
-   compiled, _ := gottp.CompileTemplate(template)
-   gottp.SaveCompiledTemplate(compiled, "template.gob", "gob")
+   compiled, err := gottp.CompileTemplate(template)
+   if err != nil {
+       panic(err)
+   }
+   saved, err := gottp.SaveCompiledTemplate(compiled, "gob")
+   if err != nil {
+       panic(err)
+   }
+   if err := os.WriteFile("template.gob", saved, 0o644); err != nil {
+       panic(err)
+   }
 
    // Load later
-   loaded, _ := gottp.LoadCompiledTemplate("template.gob", "gob")
-   result, _ := loaded.Parse(inputs, vars, options)
+   saved, err = os.ReadFile("template.gob")
+   if err != nil {
+       panic(err)
+   }
+   loaded, err := gottp.LoadCompiledTemplate(saved, "gob")
+   if err != nil {
+       panic(err)
+   }
+   result, err := loaded.Parse(gottp.Inputs{"Default_Input": data}, nil, nil)
+
+Checking a template
+-------------------
+
+Problems gottp can work around (an unknown function name, a ``|`` inside
+quotes, a Python TTP function gottp doesn't support) don't stop the compile.
+They are warnings:
+
+.. code-block:: go
+
+   for _, w := range compiled.GetWarnings() {
+       log.Println("template warning:", w)
+   }
 
 Next Steps
 ----------
 
 * Read the :doc:`Overview` for more details
+* See :doc:`Differences from Python TTP` if you are porting TTP templates
 * Check out :doc:`Match Variables/index` for available match functions
 * See :doc:`Groups/index` for group functions
 * Review :doc:`Writing templates/index` for template writing guides
