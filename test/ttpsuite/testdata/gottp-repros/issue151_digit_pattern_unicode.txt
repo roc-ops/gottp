@@ -1,0 +1,4 @@
+id ١٢ x
+id 7 y
+id ５ z
+id ½ q

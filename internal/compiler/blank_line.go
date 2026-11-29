@@ -28,7 +28,8 @@ func regexMatchesBlank(cp *pattern.CompiledPattern) bool {
 	if prefix, _ := cp.Regex.LiteralPrefix(); !isBlankText(prefix) {
 		return false
 	}
-	re, err := syntax.Parse(cp.Regex.String(), syntax.Perl)
+	// Blank lines are ASCII, so the ASCII regexp decides.
+	re, err := syntax.Parse(cp.Regex.ASCII().String(), syntax.Perl)
 	if err != nil {
 		return true
 	}

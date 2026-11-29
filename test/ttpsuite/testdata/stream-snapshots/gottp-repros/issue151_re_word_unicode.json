@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,11],"record":{"v":"café"}},
+  {"group_path":"g","src_range":[11,32],"record":{"v":"日本"}},
+  {"group_path":"g","src_range":[32,43],"record":{"v":"ß_²"}}
+ ]
+}

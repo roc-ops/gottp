@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/pyre"
 )
 
 // registerMoreFunctions registers additional match functions
@@ -501,78 +503,35 @@ func sformat(value interface{}, args []string, kwargs map[string]interface{}) (i
 	return result, nil
 }
 
-// resub performs regex substitution
-// resub performs regex substitution (like Python re.sub)
-// By default, replaces only the FIRST occurrence (matching TTP's behavior)
-// If count > 1, replaces first N occurrences
-// If count = 0 or -1, replaces ALL occurrences
+// resub is TTP's resub(old, new, count=1): Python's re.sub(old, new, data,
+// count=count), with Python's regex and replacement syntax (#151). A count
+// of 0 replaces every match. An invalid regex or replacement is an error,
+// as Python raises one.
 func resub(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	str := fmt.Sprintf("%v", value)
 	if len(args) < 2 {
 		return str, nil
 	}
-
-	pattern := args[0]
-	replacement := args[1]
 	count := 1 // Default: replace only first occurrence (TTP behavior)
 	if len(args) > 2 {
 		if c, err := strconv.Atoi(args[2]); err == nil {
 			count = c
 		}
 	}
+	if count < 0 {
+		// Python's re.sub replaces nothing for a negative count.
+		return str, nil
+	}
+	return pySub(args[0], args[1], str, count)
+}
 
-	// Convert Python-style regex patterns to Go RE2 patterns
-	// Go's regexp (RE2) doesn't support \d, \w, \s, etc. - need to convert
-	pattern = convertPythonRegexToRE2(pattern)
-
-	re, err := regexp.Compile(pattern)
+// pySub is Python's re.sub(pattern, repl, s, count).
+func pySub(pattern, repl, s string, count int) (string, error) {
+	re, err := pyre.Cached(pattern)
 	if err != nil {
-		// Invalid regex - return original value (handle gracefully)
-		return str, nil
+		return s, err
 	}
-
-	// If count is 0 or negative, replace all (Python re.sub behavior)
-	if count <= 0 {
-		return re.ReplaceAllString(str, replacement), nil
-	}
-
-	// If count is 1 (default), replace only the first occurrence
-	// Python's re.sub with count=1 replaces only the first occurrence
-	if count == 1 {
-		// Find first match and replace it
-		loc := re.FindStringIndex(str)
-		if loc == nil {
-			return str, nil
-		}
-		// Replace the first match
-		return str[:loc[0]] + replacement + str[loc[1]:], nil
-	}
-
-	// Replace first N occurrences
-	// Find all matches
-	matches := re.FindAllStringIndex(str, -1)
-	if len(matches) == 0 {
-		return str, nil
-	}
-
-	// Limit to count matches
-	if len(matches) > count {
-		matches = matches[:count]
-	}
-
-	// Replace matches from end to start to preserve indices
-	result := str
-	for i := len(matches) - 1; i >= 0; i-- {
-		match := matches[i]
-		start, end := match[0], match[1]
-		matched := result[start:end]
-		replaced := re.ReplaceAllString(matched, replacement)
-
-		// Replace in result string
-		result = result[:start] + replaced + result[end:]
-	}
-
-	return result, nil
+	return re.Sub(repl, s, count)
 }
 
 // prepend prepends a string to the value
@@ -1211,23 +1170,17 @@ func resuball(value interface{}, args []string, kwargs map[string]interface{}) (
 						if oldList, ok := oldVal.([]interface{}); ok {
 							// Value is a list - replace each item with key
 							for _, item := range oldList {
-								pattern := fmt.Sprintf("%v", item)
-								convertedPattern := convertPythonRegexToRE2(pattern)
-								re, err := regexp.Compile(convertedPattern)
-								if err != nil {
-									continue
+								var err error
+								if result, err = pySub(fmt.Sprintf("%v", item), newKey, result, 0); err != nil {
+									return str, err
 								}
-								result = re.ReplaceAllString(result, newKey)
 							}
 						} else {
 							// Value is a string - replace with key
-							pattern := fmt.Sprintf("%v", oldVal)
-							convertedPattern := convertPythonRegexToRE2(pattern)
-							re, err := regexp.Compile(convertedPattern)
-							if err != nil {
-								continue
+							var err error
+							if result, err = pySub(fmt.Sprintf("%v", oldVal), newKey, result, 0); err != nil {
+								return str, err
 							}
-							result = re.ReplaceAllString(result, newKey)
 						}
 					}
 					return result, nil
@@ -1300,23 +1253,17 @@ func resuball(value interface{}, args []string, kwargs map[string]interface{}) (
 							if oldList, ok := oldVal.([]interface{}); ok {
 								// Value is a list - replace each item with key
 								for _, item := range oldList {
-									pattern := fmt.Sprintf("%v", item)
-									convertedPattern := convertPythonRegexToRE2(pattern)
-									re, err := regexp.Compile(convertedPattern)
-									if err != nil {
-										continue
+									var err error
+									if result, err = pySub(fmt.Sprintf("%v", item), newKey, result, 0); err != nil {
+										return str, err
 									}
-									result = re.ReplaceAllString(result, newKey)
 								}
 							} else {
 								// Value is a string - replace with key
-								pattern := fmt.Sprintf("%v", oldVal)
-								convertedPattern := convertPythonRegexToRE2(pattern)
-								re, err := regexp.Compile(convertedPattern)
-								if err != nil {
-									continue
+								var err error
+								if result, err = pySub(fmt.Sprintf("%v", oldVal), newKey, result, 0); err != nil {
+									return str, err
 								}
-								result = re.ReplaceAllString(result, newKey)
 							}
 						}
 						return result, nil
@@ -1342,50 +1289,13 @@ func resuball(value interface{}, args []string, kwargs map[string]interface{}) (
 	}
 
 	for _, pattern := range patterns {
-		// Convert Python-style regex patterns to Go RE2 patterns
-		convertedPattern := convertPythonRegexToRE2(pattern)
-
-		re, err := regexp.Compile(convertedPattern)
-		if err != nil {
-			// Invalid regex - skip this pattern but continue with others
-			continue
+		var err error
+		if result, err = pySub(pattern, replacement, result, 0); err != nil {
+			return str, err
 		}
-
-		result = re.ReplaceAllString(result, replacement)
 	}
 
 	return result, nil
-}
-
-// convertPythonRegexToRE2 converts Python-style regex patterns to Go RE2 patterns
-// RE2 doesn't support \d, \w, \s, \D, \W, \S - need to convert to character classes
-func convertPythonRegexToRE2(pattern string) string {
-	// First, handle escaped backslashes - if we have \\d, convert to \d
-	// This handles cases where the pattern string has double backslashes
-	// But also handle cases where the pattern already has single backslashes
-	// We need to normalize both cases to single backslashes first
-	pattern = strings.ReplaceAll(pattern, `\\d`, `\d`)
-	pattern = strings.ReplaceAll(pattern, `\\D`, `\D`)
-	pattern = strings.ReplaceAll(pattern, `\\w`, `\w`)
-	pattern = strings.ReplaceAll(pattern, `\\W`, `\W`)
-	pattern = strings.ReplaceAll(pattern, `\\s`, `\s`)
-	pattern = strings.ReplaceAll(pattern, `\\S`, `\S`)
-
-	// Now replace common Python regex shortcuts with RE2 equivalents
-	// \d -> [0-9]
-	pattern = strings.ReplaceAll(pattern, `\d`, `[0-9]`)
-	// \D -> [^0-9]
-	pattern = strings.ReplaceAll(pattern, `\D`, `[^0-9]`)
-	// \w -> [0-9A-Za-z_]
-	pattern = strings.ReplaceAll(pattern, `\w`, `[0-9A-Za-z_]`)
-	// \W -> [^0-9A-Za-z_]
-	pattern = strings.ReplaceAll(pattern, `\W`, `[^0-9A-Za-z_]`)
-	// \s -> [\t\n\f\r ]
-	pattern = strings.ReplaceAll(pattern, `\s`, `[\t\n\f\r ]`)
-	// \S -> [^\t\n\f\r ]
-	pattern = strings.ReplaceAll(pattern, `\S`, `[^\t\n\f\r ]`)
-
-	return pattern
 }
 
 // rlookup performs reverse lookup - finds the key in lookup table that matches the value

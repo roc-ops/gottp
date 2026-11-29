@@ -1,0 +1,4 @@
+<group name="g">
+id {{ v | contains_re("\d") }}
+id2 {{ w | exclude_re("^\w+$") }}
+</group>

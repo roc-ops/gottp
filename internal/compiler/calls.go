@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/pymethod"
+	"github.com/roc-ops/gottp/internal/pyre"
 )
 
 // Function calls are read at compile time with package call, the one call
@@ -276,6 +278,9 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 				return err
 			}
 		}
+		if err := c.regexArgs(scope, cl); err != nil {
+			return err
+		}
 		if scopeNames()[ScopeMatch].known[cl.Name] || matchTypeMethodName(cl.Name) {
 			continue
 		}
@@ -290,6 +295,74 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 		c.checkName(scope, ScopeMatch, "match variable", cl.Name)
 	}
 	v.Calls() // read once, now
+	return nil
+}
+
+// regexArgs checks the regexes a match function takes as arguments, as
+// written (an argument naming a template variable is read when the
+// function runs). A regex Go's RE2 can't express fails the compile, as
+// gottp can't run it (#151). A regex Python rejects too is a warning:
+// TTP's parse fails when the function runs, and so does gottp's.
+func (c *callChecker) regexArgs(scope string, cl *call.Call) error {
+	var regexes []string
+	literal := func(i int) (string, bool) {
+		if i >= len(cl.Args) {
+			return "", false
+		}
+		s, ok := cl.Args[i].(string)
+		if !ok {
+			return "", false
+		}
+		if _, isVar := c.vars[s]; isVar {
+			return "", false
+		}
+		return s, true
+	}
+	repl := ""
+	switch cl.Name {
+	case "contains_re", "exclude_re":
+		if s, ok := literal(0); ok {
+			regexes = append(regexes, s)
+		}
+	case "startswith_re", "notstartswith_re":
+		if s, ok := literal(0); ok {
+			regexes = append(regexes, "^"+s)
+		}
+	case "endswith_re", "notendswith_re":
+		if s, ok := literal(0); ok {
+			regexes = append(regexes, s+"$")
+		}
+	case "resub":
+		if s, ok := literal(0); ok && len(cl.Strs) > 1 {
+			regexes = append(regexes, s)
+			repl = cl.Strs[1]
+		}
+	case "resuball":
+		first := 0
+		if len(cl.Args) > 1 {
+			first = 1
+		}
+		for i := first; i < len(cl.Args); i++ {
+			if s, ok := literal(i); ok {
+				regexes = append(regexes, s)
+			}
+		}
+	}
+	for _, src := range regexes {
+		re, err := pyre.Compile(src)
+		if err == nil && repl != "" {
+			err = re.CheckReplacement(repl)
+		}
+		if err == nil {
+			continue
+		}
+		var rerr *pyre.Error
+		if errors.As(err, &rerr) && !rerr.Unsupported {
+			c.warnings = append(c.warnings, fmt.Sprintf("%s: %s: %v (Python TTP's parse fails when the function runs, and so does gottp's)", scope, cl.Name, err))
+			continue
+		}
+		return fmt.Errorf("%s: %s: %w", scope, cl.Name, err)
+	}
 	return nil
 }
 

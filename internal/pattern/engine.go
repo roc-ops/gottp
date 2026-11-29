@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/pyre"
 )
 
 // Built-in pattern constants
@@ -203,7 +204,9 @@ func CutVariables(cp *CompiledPattern) (indicator string, names []string) {
 
 // CompiledPattern represents a compiled regex pattern with variable information
 type CompiledPattern struct {
-	Regex         *regexp.Regexp
+	// Regex is the line's regex, a Python regex compiled by package
+	// pyre (#151).
+	Regex         *pyre.Regexp
 	Variables     map[string]*MatchVariable
 	VariableOrder []string // Order of variables as they appear in the pattern
 	Original      string
@@ -568,8 +571,8 @@ func (e *Engine) getPatternForVariable(variable *MatchVariable, vars map[string]
 						pattern = patternName
 					}
 				}
-				// The regex is used as written, as re() does: RE2 knows
-				// \d, \s, \w and their negations, inside classes too.
+				// The regex is used as written, as re() does; package
+				// pyre reads it as a Python regex (#151).
 				return pattern
 			}
 		}
@@ -875,7 +878,7 @@ func (e *Engine) CompilePattern(line string, exactSpace, exact bool) (*CompiledP
 		return nil, err
 	}
 
-	compiled, err := regexp.Compile(regexStr)
+	compiled, err := pyre.Compile(regexStr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile regex: %w", err)
 	}

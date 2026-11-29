@@ -1,0 +1,3 @@
+<group name="g">
+a {{ v | re("[\w.-]+") }} {{ w | re("[^\d\s]+") }}
+</group>

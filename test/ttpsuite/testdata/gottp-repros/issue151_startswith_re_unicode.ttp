@@ -1,0 +1,3 @@
+<group name="g">
+id {{ v | startswith_re("\d") | endswith_re("\w") }}
+</group>

@@ -1,11 +1,11 @@
 package compiler
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/roc-ops/gottp/internal/pattern"
+	"github.com/roc-ops/gottp/internal/pyre"
 )
 
 // makeGroup builds a minimal CompiledGroup for testing. patterns are
@@ -89,7 +89,7 @@ func TestAnalyzeStreamability_NoRecordBoundary(t *testing.T) {
 	// CompiledPattern with HasAnchors=false is to construct it directly. This
 	// exercises the rule: no _start_ AND not line-anchored → non-streamable.
 	cp := &pattern.CompiledPattern{
-		Regex: regexp.MustCompile(`(\S+)\s+(\S+)`), // no ^ or $ anchors
+		Regex: pyre.MustCompile(`(\S+)\s+(\S+)`), // no ^ or $ anchors
 		Variables: map[string]*pattern.MatchVariable{
 			"a": {Name: "a"},
 			"b": {Name: "b"},

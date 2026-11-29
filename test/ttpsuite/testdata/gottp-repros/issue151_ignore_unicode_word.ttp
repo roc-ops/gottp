@@ -1,0 +1,3 @@
+<group name="g">
+{{ ignore("\w+") }} {{ v }}
+</group>
