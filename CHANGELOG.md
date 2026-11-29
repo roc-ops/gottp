@@ -13,7 +13,7 @@ All notable changes to GoTTP will be documented in this file.
   - `divmod` (with Python's float algorithm, so `divmod(1, 0.1)` is `(9.0, 0.09999999999999995)`) and `pow` with two or three arguments.
   - Errors are worded as Python's, except argument-count errors, which keep Starlark's wording. `map` and `filter` iterate a string's characters. `pow` of a negative number to a fractional power raises `ValueError`, as Starlark has no complex numbers. No Starlark built-in is replaced.
 - The template validator knows these names too, so it no longer warns that such a block fails to compile.
-- gottp repros: 263 → 269.
+- gottp repros: 272 → 278 (after #201).
 
 ### Fixed: the Python-style API keeps every input it is given, as TTP does (baseline cluster 4, #192, #147 items 3 and 4)
 - **`NewParser().AddInput` with a name already used keeps both inputs (#192).** TTP's `add_input` appends the data to that input (`_template_class.update_input`), and parses each datum. gottp kept inputs in a map by name, so the second call replaced the first and its data was lost. Now the parser keeps every call in order, and the runtime parses a list of inputs (`compiled.Runtime.ParseInputs`):
