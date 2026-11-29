@@ -407,11 +407,12 @@ func sameScalar(a, b interface{}) bool {
 // groupArgs returns a group function call's arguments in the form group
 // functions take them: the positional arguments as strings, then each
 // keyword argument as "key=value" (set's default=, to_int's intlist=).
-// sformat gets its two arguments in the order of its signature,
-// sformat(string, add_field). expand always gets a non-nil list.
+// The functions in groupSignatures get their arguments in the order of
+// their signature instead, keyword arguments bound by name. expand always
+// gets a non-nil list.
 func groupArgs(c *call.Call) []string {
-	if c.Name == "sformat" {
-		return sformatArgs(c)
+	if params, ok := groupSignatures[c.Name]; ok {
+		return bindCallArgs(c, params...)
 	}
 	args := c.ResolvedArgs(nil)
 	if args == nil && c.Name == "expand" {
@@ -430,23 +431,30 @@ func groupPyArgs(c *call.Call) []interface{} {
 	return c.Args
 }
 
-// sformatArgs puts sformat's arguments in the order of its signature,
-// sformat(string, add_field): positional arguments fill the slots in order,
-// and string=/add_field= keyword arguments go to their own slot.
-func sformatArgs(c *call.Call) []string {
-	var slots [2]string
-	var set [2]bool
+// groupSignatures are the parameters (after data) of the group functions
+// whose arguments groupArgs binds as Python does: sformat(string,
+// add_field) and items2dict(key_name, value_name) (#258).
+var groupSignatures = map[string][]string{
+	"sformat":    {"string", "add_field"},
+	"items2dict": {"key_name", "value_name"},
+}
+
+// bindCallArgs puts c's arguments in the order of params: positional
+// arguments fill the slots in order, and a keyword argument goes to the
+// slot of its name. It stops at the first slot without a value.
+func bindCallArgs(c *call.Call, params ...string) []string {
+	slots := make([]string, len(params))
+	set := make([]bool, len(params))
 	for i, a := range c.Strs {
 		if i < len(slots) {
 			slots[i], set[i] = a, true
 		}
 	}
 	for _, kw := range c.Kwargs {
-		switch kw.Key {
-		case "string":
-			slots[0], set[0] = call.Str(kw.Value), true
-		case "add_field":
-			slots[1], set[1] = call.Str(kw.Value), true
+		for i, p := range params {
+			if kw.Key == p {
+				slots[i], set[i] = call.Str(kw.Value), true
+			}
 		}
 	}
 	var args []string
