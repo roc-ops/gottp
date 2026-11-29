@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"hosts","src_range":[0,26],"record":{"host":"R9"}},
+  {"group_path":"hosts","src_range":[0,26],"record":{"host":"R3"}}
+ ]
+}

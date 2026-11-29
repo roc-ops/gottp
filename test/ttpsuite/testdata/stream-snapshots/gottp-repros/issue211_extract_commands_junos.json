@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[50,93],"record":{"description":"uplink","name":"ge-0/0/0"}},
+  {"group_path":"interfaces","src_range":[93,141],"record":{"description":"loopback","name":"lo0"}}
+ ]
+}

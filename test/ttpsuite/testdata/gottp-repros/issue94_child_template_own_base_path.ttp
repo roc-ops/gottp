@@ -1,0 +1,9 @@
+<template base_path="../nosuchdir/">
+<template name="t1" base_path="../gottp-repros/issue94_dir.extended/">
+<input url="r1_show_run.txt"/>
+<group name="hosts.{{ host }}">
+hostname {{ host }}
+interface {{ interface }}
+</group>
+</template>
+</template>

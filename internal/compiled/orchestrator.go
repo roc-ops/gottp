@@ -1,12 +1,14 @@
 package compiled
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/input"
 )
 
 // This file holds the one parse pipeline behind Parse and ParseWithSourceMap,
@@ -70,25 +72,125 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	return vars
 }
 
+// groupInput is one name in a top-level group's input= attribute.
+type groupInput struct {
+	name     string
+	template int // the group's <template> (CompiledGroup.Template)
+}
+
 // groupInputNames returns the names in the template's top-level groups'
 // input= attributes, group by group. TTP adds each to the template's inputs
 // dict at template load, after the <input> tags and before any add_input
 // (_template_class.update_inputs_with_groups, ttp.py:1053), so they take
 // their place in the input order there. A child group's input= is ignored,
 // as TTP ignores it (_group_class extract_input checks self.top).
-func (r *Runtime) groupInputNames() []string {
-	var names []string
+func (r *Runtime) groupInputNames() []groupInput {
+	var names []groupInput
 	for _, group := range r.compiled.Groups {
 		if group.IsNested || group.Input == "" {
 			continue
 		}
 		for _, name := range strings.Split(group.Input, ",") {
 			if name = strings.TrimSpace(name); name != "" {
-				names = append(names, name)
+				names = append(names, groupInput{name, group.Template})
 			}
 		}
 	}
 	return names
+}
+
+// templateBasePath returns the base_path of template t (0 for
+// the root, i for its i-th child <template>; CompiledGroup.Template). A
+// child template parsed on its own (ChildTemplates) is r.compiled. A child
+// without a base_path attribute has its parent's (parseChildTemplate).
+func (r *Runtime) templateBasePath(t int) string {
+	if t > 0 && t <= len(r.compiled.Templates) {
+		return r.compiled.Templates[t-1].BasePath
+	}
+	return r.compiled.BasePath
+}
+
+// inputURLs returns the paths an <input>'s url parameter names. A template
+// saved before URLs existed has only URL, one path.
+func inputURLs(in *compiler.CompiledInput) []string {
+	if len(in.URLs) > 0 || in.URL == "" {
+		return in.URLs
+	}
+	return []string{in.URL}
+}
+
+// fileDatum is a file a template names, read as input data.
+type fileDatum struct {
+	path, data string
+}
+
+// readFiles reads the files paths names (input.ReadTextFile).
+func readFiles(paths []string) ([]fileDatum, error) {
+	out := make([]fileDatum, 0, len(paths))
+	for _, p := range paths {
+		data, err := input.ReadTextFile(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fileDatum{path: p, data: data})
+	}
+	return out, nil
+}
+
+// loadInputURLs reads the files an <input>'s url parameter names, as
+// Python TTP's _input_class.load_data does: each url, after basePath,
+// its template's base_path (joined as text, base_path + url, as TTP joins
+// them), is a file or a directory (input.ListFiles), filtered by the
+// input's extensions and filters. A url that names neither is an error:
+// Python TTP parses the path itself as text data, which no template means.
+func loadInputURLs(in *compiler.CompiledInput, basePath string) ([]fileDatum, error) {
+	var paths []string
+	for _, url := range inputURLs(in) {
+		path := basePath + url
+		files, found, err := input.ListFiles(path, in.Extensions, in.Filters)
+		if err != nil {
+			return nil, fmt.Errorf("<input name=%q> url %q: %w", in.Name, url, err)
+		}
+		if !found {
+			where := fmt.Sprintf("%q", path)
+			if basePath != "" {
+				where = fmt.Sprintf("%q (the template's base_path %q followed by the url, as Python TTP joins them)", path, basePath)
+			}
+			return nil, fmt.Errorf("<input name=%q> url %q: no file or directory at %s; Python TTP would parse the path itself as text data", in.Name, url, where)
+		}
+		paths = append(paths, files...)
+	}
+	files, err := readFiles(paths)
+	if err != nil {
+		return nil, fmt.Errorf("<input name=%q>: %w", in.Name, err)
+	}
+	return files, nil
+}
+
+// loadGroupInput reads the files a top-level group's input= name names,
+// when it names no <input> tag of the group's template: Python TTP loads
+// the template's base_path followed by the name as a file or a directory
+// of files (_template_class.update_inputs_with_groups), with no
+// extensions or filters. A name that is neither, a glob included, loads
+// nothing: it names an input the caller passes data to. So does every
+// name where gottp has no file system.
+func (r *Runtime) loadGroupInput(gi groupInput) ([]fileDatum, error) {
+	for _, in := range r.compiled.Inputs {
+		if in.Template == gi.template && in.Name == gi.name {
+			return nil, nil
+		}
+	}
+	files, found, err := input.ListFiles(r.templateBasePath(gi.template)+gi.name, nil, nil)
+	if errors.Is(err, input.ErrNoFileSystem) || !found {
+		return nil, nil
+	}
+	if err == nil {
+		var datums []fileDatum
+		if datums, err = readFiles(files); err == nil {
+			return datums, nil
+		}
+	}
+	return nil, fmt.Errorf("group input %q: %w", gi.name, err)
 }
 
 // Input is one datum of a named input, as Python TTP's add_input adds it.
@@ -105,6 +207,10 @@ type Input struct {
 // map. For a map of inputs key is name.
 type inputDatum struct {
 	key, name, data string
+	// file is the path of the file data was read from (an <input>'s url,
+	// a group's input=), or "" for text data: TTP's DATANAME, which
+	// getfilename gives, is the path, or "text_data".
+	file string
 	// passed is true for a datum the caller passed (rather than the data
 	// of an <input load="text"> tag). Every <template> parses a passed
 	// datum, as Python TTP adds an input to each child template, and it
@@ -140,13 +246,14 @@ func (r *Runtime) tagTemplates(name, data string) map[int]bool {
 // collectDatums' order with the passed inputs sorted by name (Go maps have
 // no order, so that keeps the result deterministic). Data passed under an
 // <input> tag's name fills that tag (fillsTag): it replaces the tag's
-// load="text" data, and in every <template> with a tag of that name it is
+// load="text" data, or the files its url names (which are then not read),
+// and in every <template> with a tag of that name it is
 // parsed by the tag's groups=. Each <input load="text"> tag whose name was
 // not passed gives its own datum, parsed by its own template only, so two
 // child templates' same-named tags each reach their own groups, and two
 // same-named tags in one template are both parsed (#241). Every input
 // gets a result entry, even one no group reads.
-func (r *Runtime) mapDatums(inputs map[string]string) []inputDatum {
+func (r *Runtime) mapDatums(inputs map[string]string) ([]inputDatum, error) {
 	names := make([]string, 0, len(inputs))
 	for name := range inputs {
 		names = append(names, name)
@@ -162,29 +269,32 @@ func (r *Runtime) mapDatums(inputs map[string]string) []inputDatum {
 // listDatums is the datums of a list of inputs in Python TTP's order (see
 // collectDatums): data passed under an <input load="text"> tag's name is
 // parsed after the tag's data.
-func (r *Runtime) listDatums(inputs []Input) []inputDatum {
+func (r *Runtime) listDatums(inputs []Input) ([]inputDatum, error) {
 	return r.collectDatums(inputs, false)
 }
 
-// collectDatums is the datums of the passed inputs and the template's
-// <input load="text"> tags, in Python TTP's order. A template's inputs dict
-// holds, in insertion order:
+// collectDatums is the datums of the passed inputs, the template's
+// <input> tags and its groups' input= paths, in Python TTP's order. A
+// template's inputs dict holds, in insertion order:
 //   - the template's <input> tags, in template order;
 //   - then each name in a top-level group's input= attribute, group by
 //     group, that isn't a tag (_template_class.update_inputs_with_groups,
 //     ttp.py:1053, which runs at template load, before any add_input);
 //   - then each other input name in the order it was first added.
 //
-// Each input's data lists its <input load="text"> tags' data and then
-// every datum passed under its name, in order, skipping one equal to a
-// datum the input already holds (_template_class.update_input,
-// ttp.py:1024, and _input_class.load_data's "if not d_item in self.data").
-// With fillTags (the map API), a passed name's tags give no data: the
-// passed datum fills them instead. An input with no data is not parsed.
+// Each input's data lists its <input> tags' data (a load="text" tag's
+// text, or the files its url names, loadInputURLs), the files a group's
+// input= names when it names no tag (loadGroupInput), and then every datum
+// passed under its name, in order, skipping one equal to a datum the input
+// already holds (_template_class.update_input, ttp.py:1024, and
+// _input_class.load_data's "if not d_item in self.data"; a file is equal
+// to the same path). With fillTags (the map API), a passed name's tags give
+// no data: the passed datum fills them instead. An input with no data is
+// not parsed.
 //
 // The first datum of a name is keyed by the name and the i-th after it by
 // name+"\x00"+i; the NUL keeps the key apart from real input names.
-func (r *Runtime) collectDatums(inputs []Input, fillTags bool) []inputDatum {
+func (r *Runtime) collectDatums(inputs []Input, fillTags bool) ([]inputDatum, error) {
 	// passed holds each passed datum, by input name.
 	passed := make(map[string]map[string]bool, len(inputs))
 	for i := range inputs {
@@ -193,51 +303,90 @@ func (r *Runtime) collectDatums(inputs []Input, fillTags bool) []inputDatum {
 		}
 		passed[inputs[i].Name][inputs[i].Data] = true
 	}
+	type entry struct {
+		data, file string
+		// tags are the templates whose tags or groups supplied a file.
+		tags map[int]bool
+	}
 	var order []string
-	data := make(map[string][]string)
-	add := func(name string, d *string) {
+	data := make(map[string][]*entry)
+	add := func(name string, e *entry) {
 		if _, ok := data[name]; !ok {
 			order = append(order, name)
 			data[name] = nil
 		}
-		if d == nil {
+		if e == nil {
 			return
 		}
 		for _, have := range data[name] {
-			if have == *d {
+			if have.file == e.file && (e.file != "" || have.data == e.data) {
+				for t := range e.tags {
+					have.tags[t] = true
+				}
 				return
 			}
 		}
-		data[name] = append(data[name], *d)
+		data[name] = append(data[name], e)
+	}
+	addFiles := func(name string, files []fileDatum, template int) {
+		for _, f := range files {
+			add(name, &entry{data: f.data, file: f.path, tags: map[int]bool{template: true}})
+		}
 	}
 	for _, in := range r.compiled.Inputs {
-		if in.Load == "text" && in.Data != "" && !(fillTags && passed[in.Name] != nil) {
-			add(in.Name, &in.Data)
-		} else {
+		filled := fillTags && passed[in.Name] != nil
+		switch {
+		case in.Load == "text" && in.Data != "":
+			// Python TTP's load_data takes a load="text" tag's body as
+			// its data only when there is one; otherwise it loads the
+			// tag's urls.
+			if filled {
+				add(in.Name, nil)
+			} else {
+				add(in.Name, &entry{data: in.Data})
+			}
+		case len(inputURLs(in)) > 0 && !filled:
+			files, err := loadInputURLs(in, r.templateBasePath(in.Template))
+			if err != nil {
+				return nil, err
+			}
+			add(in.Name, nil)
+			addFiles(in.Name, files, in.Template)
+		default:
 			add(in.Name, nil)
 		}
 	}
-	for _, name := range r.groupInputNames() {
-		add(name, nil)
+	for _, gi := range r.groupInputNames() {
+		add(gi.name, nil)
+		files, err := r.loadGroupInput(gi)
+		if err != nil {
+			return nil, err
+		}
+		addFiles(gi.name, files, gi.template)
 	}
 	for i := range inputs {
-		add(inputs[i].Name, &inputs[i].Data)
+		add(inputs[i].Name, &entry{data: inputs[i].Data})
 	}
 	var datums []inputDatum
 	for _, name := range order {
-		for i, d := range data[name] {
+		for i, e := range data[name] {
 			key := name
 			if i > 0 {
 				key = name + "\x00" + strconv.Itoa(i)
 			}
-			datum := inputDatum{key: key, name: name, data: d, passed: passed[name][d], fillsTag: fillTags}
-			if !datum.passed {
-				datum.tags = r.tagTemplates(name, d)
+			datum := inputDatum{key: key, name: name, data: e.data, file: e.file, fillsTag: fillTags}
+			switch {
+			case e.file != "":
+				datum.tags = e.tags
+			case passed[name][e.data]:
+				datum.passed = true
+			default:
+				datum.tags = r.tagTemplates(name, e.data)
 			}
 			datums = append(datums, datum)
 		}
 	}
-	return datums
+	return datums, nil
 }
 
 // hasInputAttr reports whether a top-level group has an input= attribute.
@@ -391,7 +540,7 @@ func isVoidGroup(group *compiler.CompiledGroup) bool {
 // non-nil sourceMap it also fills sourceMap; nothing else about the parse
 // changes.
 func (r *Runtime) parse(inputs map[string]string, vars map[string]interface{}, options *ParseOptions, sourceMap *SourceMap) (interface{}, error) {
-	return r.parseDatums(func(r *Runtime) []inputDatum { return r.mapDatums(inputs) }, vars, options, sourceMap)
+	return r.parseDatums(func(r *Runtime) ([]inputDatum, error) { return r.mapDatums(inputs) }, vars, options, sourceMap)
 }
 
 // ParseInputs is Parse for a list of inputs, which may repeat a name, as
@@ -401,12 +550,12 @@ func (r *Runtime) parse(inputs map[string]string, vars map[string]interface{}, o
 // after the tag's data, where Parse's passed data replaces it. Source maps
 // are not collected: they are keyed by input name.
 func (r *Runtime) ParseInputs(inputs []Input, vars map[string]interface{}, options *ParseOptions) (interface{}, error) {
-	return r.parseDatums(func(r *Runtime) []inputDatum { return r.listDatums(inputs) }, vars, options, nil)
+	return r.parseDatums(func(r *Runtime) ([]inputDatum, error) { return r.listDatums(inputs) }, vars, options, nil)
 }
 
 // parseDatums runs the parse pipeline on the datums datumsOf returns for
 // the parse's private copy of the Runtime.
-func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[string]interface{}, options *ParseOptions, sourceMap *SourceMap) (interface{}, error) {
+func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), vars map[string]interface{}, options *ParseOptions, sourceMap *SourceMap) (interface{}, error) {
 	// Per-parse state lives on a private copy of the Runtime, so repeated and
 	// concurrent calls on one Runtime never share it (#83).
 	run := r.beginParse()
@@ -414,7 +563,10 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 	r = run
 
 	vars = r.applyParseOptions(vars, options)
-	datums := datumsOf(r)
+	datums, err := datumsOf(r)
+	if err != nil {
+		return nil, err
+	}
 	var obs *smObserver
 	if sourceMap != nil {
 		initSourceMapInputs(sourceMap, datums)
@@ -484,7 +636,7 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 			continue
 		}
 		r.usePathResolverFor(d.key)
-		dvars := r.datumVars(vars, d.data)
+		dvars := r.datumVars(vars, d)
 		r.lastDatumVars = dvars
 
 		processedInputData, err := r.processInputFunctions(d.name, d.data, dvars)

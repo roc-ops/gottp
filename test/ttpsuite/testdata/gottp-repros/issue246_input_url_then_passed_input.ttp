@@ -1,0 +1,8 @@
+<input name="configs" url="../gottp-repros/issue246_interfaces.extended" groups="interfaces"/>
+<group name="interfaces">
+interface {{ name }}
+ description {{ description | ORPHRASE }}
+</group>
+<group name="vlans">
+vlan {{ vlan }}
+</group>

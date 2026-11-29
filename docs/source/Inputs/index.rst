@@ -23,13 +23,66 @@ Data passed to ``Parse`` under the same name replaces the tag's text.
 Loading files
 -------------
 
-In this release, gottp doesn't load files for an ``<input>`` tag. An input
-whose ``url`` names a file or a directory loads nothing, and so does one whose
-parameters (``url``, ``extensions``, ``filters``) are in a ``load="python"``,
-``"yaml"`` or ``"json"`` body. Python TTP loads them
-(`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
-`#94 <https://github.com/roc-ops/gottp/issues/94>`_). Read the files in Go and
-pass their text to ``Parse`` instead.
+As in Python TTP, an ``<input>``'s ``url`` names a file, or a directory whose
+files are each an input datum of their own, and ``extensions`` and
+``filters`` pick a directory's files:
+
+.. code-block:: xml
+
+   <input name="configs" url="./configs/" extensions="txt"/>
+
+   <group name="interfaces">
+   interface {{ interface }}
+   </group>
+
+A relative path is relative to the working directory, after the template's
+``base_path`` (see :doc:`../Template Tag/Template Tag`), which is put in front
+of the path as text. A directory's files are read in name order (TTP takes the
+file system's order), and its subdirectories are skipped. With
+``results="per_input"`` (the default) each file gives its own result, and the
+``getfilename`` variable getter gives the file's path. gottp reads files as
+UTF-8, with ``\r\n`` line ends read as ``\n``, as Python does. A ``url`` that
+names no file or directory fails the parse; Python TTP parses the path itself
+as text data. Data passed to ``Parse`` (the map of inputs) under the tag's
+name replaces the files, which are then not read, as it replaces a
+``load="text"`` tag's text.
+
+The parameters can be written in the tag's body instead, read with the
+``load`` attribute's loader: ``python`` (the default, ``name = value`` lines),
+``yaml`` or ``json``. A body parameter overrides an attribute of the same
+name, and ``url``, ``extensions`` and ``filters`` can be lists there:
+
+.. code-block:: xml
+
+   <input name="configs" load="yaml">
+   url:
+     - "./site_a/"
+     - "./site_b/r1.txt"
+   extensions: ["txt", "log"]
+   groups: "interfaces"
+   </input>
+
+A top-level group's ``input=`` that names no ``<input>`` tag is read as a path
+too, after ``base_path``: a file, or each file in a directory (with no
+extension or filter). A name that is neither, such as an input name passed to
+``Parse``, or a glob, loads nothing.
+
+.. code-block:: xml
+
+   <group name="interfaces" input="./configs/r1.txt">
+   interface {{ interface }}
+   </group>
+
+.. warning::
+
+   Template text from an untrusted source is not safe to compile or parse,
+   as in Python TTP: its ``<input url=...>``, group ``input=``,
+   ``<extend template=...>``, ``<vars include=...>`` and
+   ``<lookup include=...>`` read any file the process can, and the file's
+   text can show in the results, errors and warnings.
+   `#283 <https://github.com/roc-ops/gottp/issues/283>`_ tracks an option to
+   turn such reads off. In the browser editor, which has no file system, a
+   ``url`` fails the parse and a group's ``input=`` loads nothing.
 
 Input Attributes
 ----------------
@@ -45,9 +98,9 @@ Input Attributes
    * - ``groups``
      - Comma-separated list of group(s) that should be used to parse input data
    * - ``load``
-     - ``text`` makes the tag's text the input data
+     - ``text`` makes the tag's text the input data; ``python`` (the default), ``yaml`` or ``json`` reads the tag's text as input parameters
    * - ``url``, ``extensions``, ``filters``
-     - Read but not used yet (#246, #94)
+     - The files or directories to read, and which files of a directory to keep
    * - ``functions``, ``macro``, ``extract_commands``
      - Input functions; see :doc:`Functions`
 

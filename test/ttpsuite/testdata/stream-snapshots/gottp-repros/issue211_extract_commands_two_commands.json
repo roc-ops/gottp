@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"brief","src_range":[213,288],"record":{"intf":"Loopback0","ip":"10.0.0.1","method":"NVRAM","ok":"YES","protocol":"up","status":"up"}},
+  {"group_path":"brief","src_range":[288,364],"record":{"intf":"Vlan10","ip":"10.10.0.1","method":"NVRAM","ok":"YES","protocol":"up","status":"up"}},
+  {"group_path":"version","src_range":[23,364],"record":{"version":"15.2(4)E10"}}
+ ]
+}

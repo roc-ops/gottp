@@ -1,0 +1,16 @@
+[
+ [
+  {
+   "interfaces": [
+    {
+     "description": "router id",
+     "name": "Loopback0"
+    },
+    {
+     "description": "uplink",
+     "name": "GigabitEthernet1"
+    }
+   ]
+  }
+ ]
+]

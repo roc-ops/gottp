@@ -2,10 +2,12 @@ package compiled
 
 // SourceMap tracks which parts of input text matched which template patterns
 type SourceMap struct {
-	// Inputs maps an input's name to its source map. When several
-	// <input load="text"> tags share a name (or have none), each tag's
-	// data is an input of its own: the first is keyed by the name, the
-	// i-th after it by the name, a NUL and i ("Default_Input\x001").
+	// Inputs maps an input's name to its source map. When an input has
+	// several datums (<input load="text"> tags that share a name or have
+	// none, or the files an <input>'s url or a group's input= names),
+	// each is an input of its own: the first is keyed by the name, the
+	// i-th after it by the name, a NUL and i ("Default_Input\x001"). An
+	// input's files come in name order.
 	Inputs map[string]*InputSourceMap
 }
 

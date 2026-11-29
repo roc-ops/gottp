@@ -281,9 +281,9 @@ func jsonRoundTrip(v interface{}) (interface{}, error) {
 // the rest of the test, because templates reference assets as ./assets/...,
 // relative to TTP's test/pytest. A copy, in a temporary directory, so an
 // output with returner="file" writes there and not into the repository
-// (record.py does the same). The templates that gottp repros <extend>
-// (testdata/gottp-repros/*.extended) are copied beside it, to
-// ../gottp-repros. It returns the copy's absolute path.
+// (record.py does the same). The files that gottp repros <extend> or read
+// (testdata/gottp-repros/*.extended, files and directories) are copied
+// beside it, to ../gottp-repros. It returns the copy's absolute path.
 func enterPytestDir(t *testing.T) string {
 	t.Helper()
 	src, err := filepath.Abs(filepath.Join("testdata", "pytest"))
@@ -302,11 +302,20 @@ func enterPytestDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	for _, f := range extended {
+		dst := filepath.Join(dir, "gottp-repros", filepath.Base(f))
+		if info, err := os.Stat(f); err == nil && info.IsDir() {
+			// A directory of files a repro's <input url=...>, group
+			// input= or template names.
+			if err := os.CopyFS(dst, os.DirFS(f)); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "gottp-repros", filepath.Base(f)), b, 0o644); err != nil {
+		if err := os.WriteFile(dst, b, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

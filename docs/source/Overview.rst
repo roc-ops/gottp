@@ -71,8 +71,6 @@ GoTTP reads TTP templates and aims to give the same results as Python TTP
 There is no command-line tool and no multiprocessing mode; use goroutines
 instead. All of TTP's returners and most of its output formatters work,
 ``jinja2`` for a subset of Jinja2; ``n2g`` isn't ported (#277). An
-``<input>`` tag doesn't load files yet
-(`#246 <https://github.com/roc-ops/gottp/issues/246>`_); pass the text to
-``Parse``.
+``<input>`` tag's ``url`` and a group's ``input=`` read files, as in TTP.
 
 See :doc:`Differences from Python TTP` for the full summary.

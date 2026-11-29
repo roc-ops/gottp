@@ -1,0 +1,6 @@
+<group name="hosts" input="../gottp-repros/issue94_dir.extended/*.txt">
+hostname {{ host }}
+</group>
+<group name="vlans">
+vlan {{ vlan }}
+</group>

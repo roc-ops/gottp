@@ -1,0 +1,8 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[0,43],"record":{"description":"router id","name":"Loopback0"}},
+  {"group_path":"interfaces","src_range":[43,90],"record":{"description":"uplink","name":"GigabitEthernet1"}},
+  {"group_path":"interfaces","src_range":[8,25],"record":{"name":"Vlan10"}},
+  {"group_path":"vlans","src_range":[0,25],"record":{"vlan":"10"}}
+ ]
+}

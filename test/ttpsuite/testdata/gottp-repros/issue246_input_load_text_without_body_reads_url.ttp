@@ -1,0 +1,5 @@
+<input load="text" url="../gottp-repros/issue246_interfaces.extended"/>
+<group name="interfaces">
+interface {{ name }}
+ description {{ description | ORPHRASE }}
+</group>

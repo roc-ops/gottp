@@ -506,7 +506,10 @@ func (r *Runtime) ParseStream(
 		return err
 	}
 
-	datums := r.mapDatums(inputs)
+	datums, err := r.mapDatums(inputs)
+	if err != nil {
+		return err
+	}
 	// Each datum's variables, kept across its groups (datumVars).
 	dvarsOf := make(map[string]map[string]interface{}, len(datums))
 
@@ -544,7 +547,7 @@ func (r *Runtime) ParseStream(
 			r.usePathResolverFor(d.key)
 			dvars, ok := dvarsOf[d.key]
 			if !ok {
-				dvars = r.datumVars(vars, d.data)
+				dvars = r.datumVars(vars, d)
 				dvarsOf[d.key] = dvars
 			}
 			processedInputData, err := r.processInputFunctions(d.name, d.data, dvars)

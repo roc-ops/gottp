@@ -8,6 +8,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/compiled"
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/input"
 	"github.com/roc-ops/gottp/internal/parser"
 )
 
@@ -45,16 +46,24 @@ func NewParser() *Parser {
 // AddTemplate adds a template to the parser. As Python TTP's add_template
 // does, it reads template as the path of a template file when one is there
 // (parser.ReadTemplateFile: a path absolute or relative to the working
-// directory, then one inside TTP_TEMPLATES_DIR), and as template text
-// otherwise. It compiles the template as gottp.CompileTemplate does
-// (compiler.CompileText). Template text from an untrusted source is not
-// safe here, nor in gottp.CompileTemplate: its <extend template=...>,
-// <vars include=...> and <lookup include=...> read any file the process
-// can, and the text can show in errors, warnings and results (#283). A
-// template with child <template>s adds each child as a template of its
-// own, as Python TTP's add_template does (compiled.ChildTemplates): each
-// gets its own item in Result. A root with groups of its own adds its own
-// tags too, whose results Result gives after every template's.
+// directory, then one inside TTP_TEMPLATES_DIR), as the path of a
+// directory of templates when one is there (each file in it is a template
+// of its own, as below), and as template text otherwise. It compiles the
+// template as gottp.CompileTemplate does (compiler.CompileText). Template
+// text from an untrusted source is not safe here, nor in
+// gottp.CompileTemplate: its <extend template=...>, <vars include=...>,
+// <lookup include=...>, <input url=...> and group input= read any file the
+// process can, and the text can show in errors, warnings and results
+// (#283). A template with child <template>s adds each child as a template
+// of its own, as Python TTP's add_template does (compiled.ChildTemplates):
+// each gets its own item in Result. A root with groups of its own adds its
+// own tags too, whose results Result gives after every template's.
+//
+// A directory adds each file in it (not its subdirectories) as a template,
+// whatever its name: hidden files and files of any extension too, as in
+// Python TTP. Python TTP takes them in os.listdir's order, which is the
+// file system's; gottp sorts them by name. A file that fails to compile
+// fails the call, and adds no template from the directory.
 func (p *Parser) AddTemplate(template string) error {
 	templateText := template
 	content, found, err := parser.ReadTemplateFile(template)
@@ -64,43 +73,82 @@ func (p *Parser) AddTemplate(template string) error {
 	case found:
 		templateText = content
 	case isTemplateDir(template):
-		// Python TTP loads each file of a directory as a template
-		// (#296); gottp would read the path as template text.
-		return fmt.Errorf("template %q is a directory: gottp doesn't load a directory of templates yet (#296); add each file", template)
+		return p.addTemplateDir(template)
+	case isTemplatesDirDir(template):
+		// Python TTP looks for a directory only as given, so it reads
+		// the path as template text.
+		return fmt.Errorf("template %q is a directory inside TTP_TEMPLATES_DIR: Python TTP loads a directory of templates only from a path absolute or relative to the working directory, and reads this one as template text; give the directory's path", template)
 	case strings.HasPrefix(template, "ttp://"):
 		// Python TTP reads it from the ttp_templates package.
 		return fmt.Errorf("template %q: no file at path %q; gottp has no ttp_templates package, so it looks for the path without \"ttp://\" as a file", template, strings.TrimPrefix(template, "ttp://"))
 	}
-	ct, err := compiler.CompileText(templateText)
+	templates, err := compileTemplate(templateText)
 	if err != nil {
 		return err
 	}
-	if children := compiled.ChildTemplates(ct); children != nil {
-		for _, c := range children {
-			p.templates = append(p.templates, &parserTemplate{name: c.Name, compiled: c.Compiled, pipelines: c.Pipelines, own: c.Own})
-		}
-		return nil
+	p.templates = append(p.templates, templates...)
+	return nil
+}
+
+// compileTemplate compiles template text into the templates a parse runs:
+// the template, or each of its child templates (and its own tags).
+func compileTemplate(templateText string) ([]*parserTemplate, error) {
+	ct, err := compiler.CompileText(templateText)
+	if err != nil {
+		return nil, err
 	}
-	p.templates = append(p.templates, &parserTemplate{name: ct.Name, compiled: ct, pipelines: compiled.NewPipelineCache()})
+	if children := compiled.ChildTemplates(ct); children != nil {
+		var templates []*parserTemplate
+		for _, c := range children {
+			templates = append(templates, &parserTemplate{name: c.Name, compiled: c.Compiled, pipelines: c.Pipelines, own: c.Own})
+		}
+		return templates, nil
+	}
+	return []*parserTemplate{{name: ct.Name, compiled: ct, pipelines: compiled.NewPipelineCache()}}, nil
+}
+
+// addTemplateDir adds each file in the directory dir as a template, in
+// name order, as Python TTP's load_files(read=True) reads a directory.
+func (p *Parser) addTemplateDir(dir string) error {
+	files, err := input.ListDir(dir, nil, nil)
+	if err != nil {
+		return fmt.Errorf("template directory %q: %w", dir, err)
+	}
+	var templates []*parserTemplate
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return fmt.Errorf("template directory %q: %w", dir, err)
+		}
+		t, err := compileTemplate(string(b))
+		if err != nil {
+			return fmt.Errorf("template file %q: %w", f, err)
+		}
+		templates = append(templates, t...)
+	}
+	p.templates = append(p.templates, templates...)
 	return nil
 }
 
 // isTemplateDir reports whether template, a one-line string, names a
-// directory, as given or inside TTP_TEMPLATES_DIR.
+// directory, absolute or relative to the working directory.
 func isTemplateDir(template string) bool {
 	if template == "" || strings.ContainsAny(template, "\r\n") {
 		return false
 	}
-	candidates := []string{template}
-	if dir := os.Getenv("TTP_TEMPLATES_DIR"); dir != "" && !filepath.IsAbs(template) {
-		candidates = append(candidates, filepath.Join(dir, template))
+	info, err := os.Stat(template)
+	return err == nil && info.IsDir()
+}
+
+// isTemplatesDirDir reports whether template, a one-line relative path,
+// names a directory inside TTP_TEMPLATES_DIR.
+func isTemplatesDirDir(template string) bool {
+	dir := os.Getenv("TTP_TEMPLATES_DIR")
+	if dir == "" || template == "" || filepath.IsAbs(template) || strings.ContainsAny(template, "\r\n") {
+		return false
 	}
-	for _, c := range candidates {
-		if info, err := os.Stat(c); err == nil && info.IsDir() {
-			return true
-		}
-	}
-	return false
+	info, err := os.Stat(filepath.Join(dir, template))
+	return err == nil && info.IsDir()
 }
 
 // AddInput adds input data to the parser, under inputName ("Default_Input"

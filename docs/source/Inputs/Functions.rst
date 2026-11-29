@@ -5,7 +5,7 @@ Input functions can be used to process input data before parsing.
 
 GoTTP supports the following input functions:
 
-* **extract_commands** - Keep only the output of given commands (a no-op in gottp, #211)
+* **extract_commands** - Keep only the output of given commands
 * **test** - Test function for debugging
 * **macro** - Run input data through macro functions
 * **functions** - Pipe-separated list of input functions
@@ -17,9 +17,19 @@ extract_commands
 
 ``extract_commands="command1, command2, ..."``
 
-In Python TTP, keeps only the output of the given commands, found by the
-device prompt in the data. In gottp it is a no-op: the data is parsed whole
-(`#211 <https://github.com/roc-ops/gottp/issues/211>`_).
+Keeps only the output of the given commands, as Python TTP does. It finds the
+hostname in the data's first device prompt (as the ``gethostname`` getter
+does: ``router1#``, ``router1>``, ``RP/0/RSP0/CPU0:router1#``,
+``user@router1>``, ...), and for each command, in the order given, the first
+prompt line ``hostname#command`` (or ``>``) and the lines after it up to the
+next prompt. The data is replaced by those parts. Without a prompt, or when no
+command is found, the data is kept whole.
+
+As in TTP, a command is a regex: ``.`` matches any character, and a ``|`` (as
+in ``show run | section interface``) splits the regex, so escape it
+(``show run \| section interface``). The prompt's hostname goes in the
+regex as it is too, not escaped, so a ``.`` in it (``r1.lab#``) matches any
+character, as in TTP.
 
 **Example:**
 

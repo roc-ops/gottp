@@ -68,10 +68,14 @@ type Group struct {
 
 // Input represents an input tag
 type Input struct {
-	Name            string
-	Groups          []string
-	Load            string
-	URL             string
+	Name   string
+	Groups []string
+	Load   string
+	// URL is the url parameter, its paths joined with ",".
+	URL string
+	// URLs are the paths the url parameter names (a body's url may be a
+	// list): files or directories the input's data is read from.
+	URLs            []string
 	Extensions      []string
 	Filters         []string
 	Functions       string   // pipe-separated list of input functions
@@ -1099,7 +1103,7 @@ func (t *Template) parseElements(elements []xmlElement) error {
 
 		switch tagName {
 		case "template":
-			childTmpl, err := parseChildTemplate(elem, len(t.Templates))
+			childTmpl, err := parseChildTemplate(elem, len(t.Templates), t.BasePath)
 			if err != nil {
 				return err
 			}
@@ -1283,7 +1287,13 @@ func (t *Template) parseGroup(elem xmlElement) (*Group, error) {
 	return group, nil
 }
 
-// parseInput parses an input element
+// parseInput parses an input element as Python TTP's _input_class reads
+// it (get_attributes): the tag's attributes, then the parameters in its
+// body, which the load attribute's loader reads ("python" by default, so
+// url = "..." lines; "yaml" and "json" too), as if they were attributes
+// written where load= is (at the end when there is no load=), so a body
+// parameter overrides an attribute written before it. With load="text"
+// the body is the input's data instead.
 func (t *Template) parseInput(elem xmlElement) (*Input, error) {
 	elem.Attrs, elem.AttrOrder = foldAttrNames(elem.Attrs, elem.AttrOrder, inputOptions)
 	input := &Input{
@@ -1291,55 +1301,160 @@ func (t *Template) parseInput(elem xmlElement) (*Input, error) {
 		Groups:     []string{"all"},
 		Attributes: make(map[string]string),
 	}
-
-	// Extract attributes
-	for key, value := range elem.Attrs {
+	load := "python"
+	if v, ok := elem.Attrs["load"]; ok {
+		load = strings.TrimSpace(v)
+	}
+	order := append([]string(nil), elem.AttrOrder...)
+	if len(order) < len(elem.Attrs) {
+		// An element built without AttrOrder: its other attributes in
+		// name order.
+		seen := make(map[string]bool, len(order))
+		for _, k := range order {
+			seen[k] = true
+		}
+		var rest []string
+		for k := range elem.Attrs {
+			if !seen[k] {
+				rest = append(rest, k)
+			}
+		}
+		sort.Strings(rest)
+		order = append(order, rest...)
+	}
+	if _, ok := elem.Attrs["load"]; !ok {
+		order = append(order, "load")
+	}
+	for _, key := range order {
+		if key == "load" {
+			// Python TTP strips the load attribute (extract_load), so
+			// load="text " is load="text".
+			if _, ok := elem.Attrs["load"]; ok {
+				input.Load = load
+				input.Attributes["load"] = elem.Attrs["load"]
+			}
+			if load != "text" {
+				if err := t.applyInputBody(input, elem.Content, load); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		value, ok := elem.Attrs[key]
+		if !ok {
+			continue
+		}
 		input.Attributes[key] = value
-
-		switch key {
-		case "name":
-			input.Name = value
-		case "groups":
-			input.Groups = strings.Split(value, ",")
-			for i := range input.Groups {
-				input.Groups[i] = strings.TrimSpace(input.Groups[i])
-			}
-		case "load":
-			input.Load = value
-		case "url":
-			input.URL = value
-		case "extensions":
-			input.Extensions = strings.Split(value, ",")
-			for i := range input.Extensions {
-				input.Extensions[i] = strings.TrimSpace(input.Extensions[i])
-			}
-		case "filters":
-			input.Filters = strings.Split(value, ",")
-			for i := range input.Filters {
-				input.Filters[i] = strings.TrimSpace(input.Filters[i])
-			}
-		case "functions":
-			input.Functions = value
-		case "macro":
-			input.Macro = value
-		case "extract_commands":
-			// extract_commands is a special attribute that maps to a function
-			input.ExtractCommands = strings.Split(value, ",")
-			for i := range input.ExtractCommands {
-				input.ExtractCommands[i] = strings.TrimSpace(input.ExtractCommands[i])
-			}
-		}
+		t.setInputParam(input, key, value)
 	}
-
-	for _, key := range elem.AttrOrder {
-		switch key {
-		case "extract_commands", "functions", "macro":
-			input.FunctionAttrs = append(input.FunctionAttrs, key)
-		}
-	}
-
 	input.Content = elem.Content
 	return input, nil
+}
+
+// applyInputBody reads the parameters in an <input> tag's body with the
+// loader load and sets them on input. Python TTP ignores a body that
+// doesn't load (a Python SyntaxError, invalid YAML or JSON) or loads as an
+// empty value, and logs why; a body that loads as any other value that
+// isn't a dict (a YAML string, a list, a number) fails, as TTP's
+// get_attributes fails on it with an AttributeError.
+func (t *Template) applyInputBody(input *Input, content, load string) error {
+	if strings.TrimSpace(content) == "" {
+		return nil
+	}
+	loaded, err := t.loadTagBody("input", content, strings.ToLower(load))
+	if err != nil {
+		t.Warnings = append(t.Warnings, fmt.Sprintf("<input> body not loaded: %v (Python TTP ignores it too)", err))
+		return nil
+	}
+	if _, ok := loaded.(map[string]interface{}); !ok && !isEmptyValue(loaded) {
+		// A python body that is one string literal is a docstring:
+		// exec gives the dict {"__doc__": ...}, which sets no parameter.
+		if _, isStr := loaded.(string); !(isStr && strings.ToLower(load) == "python") {
+			return fmt.Errorf("<input name=%q> body loads with load=%q as a %s, not as input parameters (Python TTP fails with AttributeError: '%s' object has no attribute 'items'); add load=\"text\" to parse the body as data", input.Name, load, pyTypeName(loaded), pyTypeName(loaded))
+		}
+	}
+	body, _ := loaded.(map[string]interface{})
+	if len(body) == 0 {
+		t.Warnings = append(t.Warnings, fmt.Sprintf("<input name=%q> body is not input parameters with load=%q, so it is ignored, as Python TTP ignores it; add load=\"text\" to parse it as data", input.Name, load))
+		return nil
+	}
+	// TTP reads the body's parameters as it reads attributes, whose
+	// names fold to lower case.
+	keys := bodyKeyOrder(content, body)
+	body, keys = foldAttrNames(body, keys, inputOptions)
+	for _, key := range keys {
+		value := body[key]
+		input.Attributes[key] = settingString(value)
+		t.setInputParam(input, key, value)
+	}
+	return nil
+}
+
+// setInputParam sets the input parameter key, an attribute's text or a
+// value from the tag's body (a string, or for url, extensions, filters and
+// groups a list too), on input.
+func (t *Template) setInputParam(input *Input, key string, value interface{}) {
+	list := func(split bool) []string {
+		switch v := value.(type) {
+		case []interface{}:
+			out := make([]string, 0, len(v))
+			for _, item := range v {
+				out = append(out, settingString(item))
+			}
+			return out
+		case string:
+			if !split {
+				return []string{v}
+			}
+			out := strings.Split(v, ",")
+			for i := range out {
+				out[i] = strings.TrimSpace(out[i])
+			}
+			return out
+		}
+		return []string{settingString(value)}
+	}
+	addFunctionAttr := func() {
+		for _, have := range input.FunctionAttrs {
+			if have == key {
+				return
+			}
+		}
+		input.FunctionAttrs = append(input.FunctionAttrs, key)
+	}
+	switch key {
+	case "name":
+		input.Name = strings.TrimSpace(settingString(value))
+	case "groups":
+		input.Groups = list(true)
+	case "url":
+		// TTP reads a url string as one path (extract_urls), and a list
+		// as several.
+		input.URLs = list(false)
+		input.URL = strings.Join(input.URLs, ",")
+	case "extensions":
+		// TTP reads a string as one extension; gottp splits it on commas
+		// (extensions="txt,log"), which TTP would match against no file.
+		input.Extensions = list(true)
+	case "filters":
+		// One regex, as in TTP: a regex may hold a comma.
+		input.Filters = list(false)
+	case "functions":
+		input.Functions = settingString(value)
+		addFunctionAttr()
+	case "macro":
+		input.Macro = settingString(value)
+		addFunctionAttr()
+	case "extract_commands":
+		// extract_commands is a special attribute that maps to a function
+		input.ExtractCommands = nil
+		for _, c := range strings.Split(settingString(value), ",") {
+			if c = strings.TrimSpace(c); c != "" {
+				input.ExtractCommands = append(input.ExtractCommands, c)
+			}
+		}
+		addFunctionAttr()
+	}
 }
 
 // parseOutput parses an output element the way Python TTP's
@@ -1448,10 +1563,16 @@ func (t *Template) parseOutput(elem xmlElement) (*Output, error) {
 // only a dict), and ini (which, as Python's configparser, needs a [section]
 // header before its first key).
 func (t *Template) loadOutputBody(content, load string) (interface{}, error) {
+	return t.loadTagBody("output", content, load)
+}
+
+// loadTagBody is loadOutputBody for the body of a tag tag (output or
+// input): warnings name the tag.
+func (t *Template) loadTagBody(tag, content, load string) (interface{}, error) {
 	loader := variable.NewLoader()
 	defer func() {
 		for _, w := range loader.Warnings {
-			t.Warnings = append(t.Warnings, strings.Replace(w, "<vars>", "<output>", 1))
+			t.Warnings = append(t.Warnings, strings.Replace(w, "<vars>", "<"+tag+">", 1))
 		}
 	}()
 	switch load {
@@ -1475,13 +1596,13 @@ func (t *Template) loadOutputBody(content, load string) (interface{}, error) {
 					if v, ok := body[nl.Key]; ok && (v == nl.Value || v == strings.Trim(nl.Value, `"'`)) {
 						delete(body, nl.Key)
 					}
-					t.Warnings = append(t.Warnings, fmt.Sprintf("<output> body line %q has a value that is not a Python literal; gottp can't read it, so it skips the line and applies the body's other settings (Python TTP execs the body as Python code)", nl.Line))
+					t.Warnings = append(t.Warnings, fmt.Sprintf("<%s> body line %q has a value that is not a Python literal; gottp can't read it, so it skips the line and applies the body's other settings (Python TTP execs the body as Python code)", tag, nl.Line))
 					continue
 				}
-				t.Warnings = append(t.Warnings, fmt.Sprintf("<output> body line %q has a value that is not a Python literal; gottp reads it as the text %q, but Python TTP can't run the body (it ignores the body on a SyntaxError and fails the parse on any other error)", nl.Line, strings.Trim(nl.Value, `"'`)))
+				t.Warnings = append(t.Warnings, fmt.Sprintf("<%s> body line %q has a value that is not a Python literal; gottp reads it as the text %q, but Python TTP can't run the body (it ignores the body on a SyntaxError and fails the parse on any other error)", tag, nl.Line, strings.Trim(nl.Value, `"'`)))
 			}
 			for _, line := range loader.Skipped {
-				t.Warnings = append(t.Warnings, fmt.Sprintf("<output> body line %q is not a Python name = value line; gottp skips it and applies the body's other settings, but Python TTP can't run the body (it ignores the body on a SyntaxError and fails the parse on any other error)", line))
+				t.Warnings = append(t.Warnings, fmt.Sprintf("<%s> body line %q is not a Python name = value line; gottp skips it and applies the body's other settings, but Python TTP can't run the body (it ignores the body on a SyntaxError and fails the parse on any other error)", tag, line))
 			}
 		}
 		return body, err
@@ -1712,8 +1833,10 @@ func PythonLineWarnings(tag string, loader *variable.Loader) []string {
 
 // parseChildTemplate parses a child template element, the index-th child
 // <template> of its parent. A child without a name attribute is named by
-// its index ("0", "1", ...), as Python TTP's parse_template names it.
-func parseChildTemplate(elem xmlElement, index int) (*Template, error) {
+// its index ("0", "1", ...), as Python TTP's parse_template names it. It
+// has its parent's base_path unless it sets its own, as Python TTP passes
+// the parent's base_path to its child templates.
+func parseChildTemplate(elem xmlElement, index int, basePath string) (*Template, error) {
 	// Python TTP builds a nested template as a template of its own, which
 	// expands its own <extend> tags with its own macros.
 	extendWarnings, err := expandExtends(&elem)
@@ -1725,6 +1848,7 @@ func parseChildTemplate(elem xmlElement, index int) (*Template, error) {
 	childTmpl := &Template{
 		Warnings:      extendWarnings,
 		Name:          strconv.Itoa(index),
+		BasePath:      basePath,
 		ResultsMethod: "per_input",
 		PathChar:      ".",
 		Vars:          make(map[string]interface{}),
@@ -1820,4 +1944,25 @@ func parseXMLElement(start xml.StartElement, decoder *xml.Decoder) xmlElement {
 
 	elem.Content = strings.Join(contentParts, "")
 	return elem
+}
+
+// pyTypeName is Python's type name for a value a tag's body loads as.
+func pyTypeName(v interface{}) string {
+	switch v.(type) {
+	case nil:
+		return "NoneType"
+	case bool:
+		return "bool"
+	case string:
+		return "str"
+	case int, int64:
+		return "int"
+	case float64:
+		return "float"
+	case []interface{}:
+		return "list"
+	case map[string]interface{}:
+		return "dict"
+	}
+	return fmt.Sprintf("%T", v)
 }

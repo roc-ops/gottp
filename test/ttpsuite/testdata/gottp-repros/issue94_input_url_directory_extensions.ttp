@@ -1,0 +1,5 @@
+<input name="devices" url="../gottp-repros/issue94_dir.extended" extensions="log"/>
+<group name="hosts.{{ host }}">
+hostname {{ host }}
+interface {{ interface }}
+</group>

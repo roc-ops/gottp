@@ -1,3 +1,10 @@
 {
- "records": []
+ "records": [
+  {"group_path":"interfaces","src_range":[0,64],"record":{"description":"data_1 file","interface":"Lo0"}},
+  {"group_path":"interfaces","src_range":[64,150],"record":{"description":"this interface has description","interface":"Lo1"}},
+  {"group_path":"interfaces","src_range":[0,64],"record":{"description":"data-2 file","interface":"Lo2"}},
+  {"group_path":"interfaces","src_range":[64,146],"record":{"description":"this interface has description","interface":"Lo3"}},
+  {"group_path":"interfaces","src_range":[0,68],"record":{"description":"data_1.log file","interface":"Lo0"}},
+  {"group_path":"interfaces","src_range":[68,154],"record":{"description":"this interface has description","interface":"Lo1"}}
+ ]
 }

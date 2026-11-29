@@ -44,9 +44,13 @@ base_path
 
 ``base_path="/path/to/base"``
 
-In Python TTP, the base for relative ``url`` paths of ``<input>`` tags. gottp
-doesn't load files for ``<input>`` tags yet
-(`#246 <https://github.com/roc-ops/gottp/issues/246>`_), so it has no effect.
+The prefix of the ``url`` paths of the template's ``<input>`` tags and of
+the file paths its groups' ``input=`` names. As in Python TTP it is joined to
+each path as text, so end it with ``/``: ``base_path="/data/"`` and
+``url="r1.txt"`` read ``/data/r1.txt``, while ``base_path="/data"`` reads
+``/datar1.txt``. A child ``<template>`` uses its parent's ``base_path``,
+unless it sets a ``base_path`` of its own, as in Python TTP. See
+:doc:`../Inputs/index`.
 
 results
 -------

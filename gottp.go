@@ -39,11 +39,18 @@ func ValidateTemplate(templateStr string) error {
 // repeatedly without reset. It can be safely shared across goroutines.
 //
 // It is not safe for template text from an untrusted source: as in Python
-// TTP, the template's <extend template=...>, <vars include=...> and
-// <lookup include=...> read any file the process can, and the file's text
-// can show in GetWarnings, the results and errors; and its returner="file"
-// and returner="syslog" outputs write files and send packets when it is
-// parsed. #283 tracks an option to turn these off.
+// TTP, a template names files for gottp to read, with the process's
+// permissions, relative paths from the working directory: the template
+// an <extend template=...> names and the files <vars include=...> and
+// <lookup include=...> name, read when it compiles, and the files an
+// <input url=...> and a top-level group's input= name (a file, or each
+// file in a directory), read each time it parses. So it can read any file
+// the process can, and the file's text can show in GetWarnings, the
+// results and errors; and its returner="file" and returner="syslog"
+// outputs write files and send packets when it is parsed. #283 tracks an
+// option to turn these off. Without a file system (GOOS=js, the browser
+// editor) an <input url=...> fails the parse, and a group's input= reads
+// nothing.
 //
 // Example:
 //
@@ -279,10 +286,12 @@ type ParseResult struct {
 
 // SourceMap tracks which parts of input text matched which template patterns
 type SourceMap struct {
-	// Inputs maps an input's name to its source map. When several
-	// <input load="text"> tags share a name (or have none), each tag's
-	// data is an input of its own: the first is keyed by the name, the
-	// i-th after it by the name, a NUL and i ("Default_Input\x001").
+	// Inputs maps an input's name to its source map. When an input has
+	// several datums (<input load="text"> tags that share a name or have
+	// none, or the files an <input>'s url or a group's input= names),
+	// each is an input of its own: the first is keyed by the name, the
+	// i-th after it by the name, a NUL and i ("Default_Input\x001"). An
+	// input's files come in name order.
 	Inputs map[string]*InputSourceMap
 }
 
@@ -1005,15 +1014,18 @@ type PythonParser struct {
 // AddTemplate adds a template. As in Python TTP, template is the path of a
 // template file when there is a file at it, absolute or relative to the
 // working directory, or else inside the directory the TTP_TEMPLATES_DIR
-// environment variable names; otherwise it is the template text.
-// CompileTemplate takes template text only, never a path. A directory is
-// an error (#296).
+// environment variable names; the path of a directory of templates when
+// there is a directory at it, absolute or relative to the working
+// directory, which adds each file in it as a template of its own, in name
+// order (Python TTP takes the file system's order); otherwise it is the
+// template text. CompileTemplate takes template text only, never a path.
 //
 // Neither is safe for template text from an untrusted source: a template's
-// <extend template=...>, <vars include=...> and <lookup include=...> read
-// any file the process can, and the file's text can show in GetWarnings,
-// the results and errors, as in Python TTP. #283 tracks an option to turn
-// such reads off.
+// <extend template=...>, <vars include=...>, <lookup include=...>,
+// <input url=...> and group input= read any file the process can, and the
+// file's text can show in GetWarnings, the results and errors, as in
+// Python TTP (see CompileTemplate). #283 tracks an option to turn such
+// reads off.
 func (p *PythonParser) AddTemplate(template string) error {
 	return p.parser.AddTemplate(template)
 }

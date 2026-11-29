@@ -1,0 +1,16 @@
+[
+ [
+  {
+   "interfaces": [
+    {
+     "name": "ge-0/0/0",
+     "description": "uplink"
+    },
+    {
+     "name": "lo0",
+     "description": "loopback"
+    }
+   ]
+  }
+ ]
+]

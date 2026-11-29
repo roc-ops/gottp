@@ -1,0 +1,19 @@
+{
+ "inputs": {
+  "../gottp-repros/issue94_dir.extended": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"hosts.{{ host }}","PatternIndex":0,"Variables":{"host":{"StartCol":9,"EndCol":11}},"ResultPath":"hosts.R9"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"hosts.{{ host }}","PatternIndex":1,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"hosts.R9"}]},
+   {"LineNumber":2,"Matched":false,"Matches":[]}
+  ],
+  "../gottp-repros/issue94_dir.extended\u00001": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"hosts.{{ host }}","PatternIndex":0,"Variables":{"host":{"StartCol":9,"EndCol":11}},"ResultPath":"hosts.R1"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"hosts.{{ host }}","PatternIndex":1,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"hosts.R1"}]},
+   {"LineNumber":2,"Matched":false,"Matches":[]}
+  ],
+  "../gottp-repros/issue94_dir.extended\u00002": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"hosts.{{ host }}","PatternIndex":0,"Variables":{"host":{"StartCol":9,"EndCol":11}},"ResultPath":"hosts.R2"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"hosts.{{ host }}","PatternIndex":1,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"hosts.R2"}]},
+   {"LineNumber":2,"Matched":false,"Matches":[]}
+  ]
+ }
+}

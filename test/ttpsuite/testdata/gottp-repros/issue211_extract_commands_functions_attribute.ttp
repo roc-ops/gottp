@@ -1,0 +1,9 @@
+<input name="Default_Input" functions="extract_commands('show ip interface brief')"/>
+<group name="interfaces">
+interface {{ name }}
+ description {{ description | ORPHRASE }}
+ ip address {{ ip }} {{ mask }}
+</group>
+<group name="brief">
+{{ intf | _start_ }} {{ ip | IP }} {{ ok }} {{ method }} {{ status }} {{ protocol }}
+</group>

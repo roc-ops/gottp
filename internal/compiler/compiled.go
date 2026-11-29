@@ -167,10 +167,14 @@ func (g *CompiledGroup) RebuildProfile() {
 
 // CompiledInput represents a compiled input configuration
 type CompiledInput struct {
-	Name            string
-	Groups          []string
-	Load            string
+	Name   string
+	Groups []string
+	Load   string
+	// URL is the url parameter, its paths joined with ","; URLs lists
+	// them (parser.Input). The input's data is read from the files they
+	// name (compiled.Runtime loads them as each parse starts).
 	URL             string
+	URLs            []string
 	Extensions      []string
 	Filters         []string
 	Functions       string   // pipe-separated list of input functions
@@ -412,6 +416,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			Groups:          input.Groups,
 			Load:            input.Load,
 			URL:             input.URL,
+			URLs:            input.URLs,
 			Extensions:      input.Extensions,
 			Filters:         input.Filters,
 			Functions:       input.Functions,

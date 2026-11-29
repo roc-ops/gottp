@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[0,43],"record":{"description":"router id","name":"Loopback0"}},
+  {"group_path":"interfaces","src_range":[43,90],"record":{"description":"uplink","name":"GigabitEthernet1"}}
+ ]
+}

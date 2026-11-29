@@ -1,0 +1,24 @@
+[
+ [
+  {
+   "brief": [
+    {
+     "intf": "Loopback0",
+     "ip": "10.0.0.1",
+     "ok": "YES",
+     "method": "NVRAM",
+     "status": "up",
+     "protocol": "up"
+    },
+    {
+     "intf": "Vlan10",
+     "ip": "10.10.0.1",
+     "ok": "YES",
+     "method": "NVRAM",
+     "status": "up",
+     "protocol": "up"
+    }
+   ]
+  }
+ ]
+]

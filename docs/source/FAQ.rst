@@ -128,9 +128,9 @@ Inputs and outputs
 
 **Q: What input loaders are supported?**
 
-A: Inline ``<input load="text">`` data and data passed to ``Parse``. An
-``<input url=...>`` doesn't load files yet
-(`#246 <https://github.com/roc-ops/gottp/issues/246>`_). ``<vars>`` and
+A: Inline ``<input load="text">`` data, data passed to ``Parse``, and the
+files an ``<input url=...>`` or a group's ``input=`` names (a file, or the
+files in a directory). ``<vars>`` and
 ``<lookup>`` read ``python``, ``yaml``, ``json``, ``csv`` and ``ini`` text. See
 :doc:`Inputs/index`.
 

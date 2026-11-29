@@ -2,13 +2,13 @@ package compiled
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/functions/input"
 )
 
 // copyVarValue returns a copy of a variable's value that a record can hold:
@@ -47,7 +47,8 @@ func copyVarValue(v interface{}) interface{} {
 // nothing (gethostname without a prompt) leaves the variable undefined. A
 // passed variable is never a getter: TTP's add_vars adds variables after
 // the template picked its getters (get_var_functions).
-func (r *Runtime) datumVars(vars map[string]interface{}, data string) map[string]interface{} {
+func (r *Runtime) datumVars(vars map[string]interface{}, d inputDatum) map[string]interface{} {
+	data := d.data
 	dv := make(map[string]interface{}, len(vars))
 	for k, v := range vars {
 		dv[k] = v
@@ -63,7 +64,11 @@ func (r *Runtime) datumVars(vars map[string]interface{}, data string) map[string
 			// TTP's DATATEXT for text data.
 			text = "\n" + data + "\n\n"
 		}
-		if res := getter(text); truthy(res) {
+		res := getter(text)
+		if name == "getfilename" && d.file != "" {
+			res = d.file
+		}
+		if truthy(res) {
 			dv[k] = res
 		} else {
 			delete(dv, k)
@@ -73,8 +78,8 @@ func (r *Runtime) datumVars(vars map[string]interface{}, data string) map[string
 }
 
 // varGetters are TTP's variable functions (ttp/variable), run on the
-// datum's DATATEXT. gottp's inputs are all text, whose DATANAME is
-// "text_data".
+// datum's DATATEXT. getfilename gives the DATANAME of text data,
+// "text_data"; datumVars gives a file's path instead.
 var varGetters = map[string]func(text string) interface{}{
 	"gethostname": getHostname,
 	"getfilename": func(string) interface{} { return "text_data" },
@@ -107,47 +112,10 @@ var varGetters = map[string]func(text string) interface{}{
 	},
 }
 
-// pyNotSpace is Python's \S for str patterns: anything but Python's
-// whitespace (str.isspace).
-const pyNotSpace = `[^\t\n\v\f\r\x1c-\x1f \x{85}\p{Z}]`
-
-// hostnameREs are TTP's gethostname regexes, tried in order; the first
-// match's group 1 is the hostname. TTP ends each with .*(?=\n), the rest of
-// the line followed by a newline; RE2 has no lookahead, so the newline is
-// matched instead, which finds the same first match.
-var hostnameREs = func() []*regexp.Regexp {
-	S := pyNotSpace
-	res := []string{
-		`\n` + S + `{1,2}:(` + S + `+?)[>#].*\n`, // alu_sros: A:hostname>, *A:hostname#
-		`\n` + S + `+:(` + S + `+)#.*\n`,         // ios_xr: RP/0/4/CPU0:hostname#
-		`\n(` + S + `+)#.*\n`,                    // ios_priv: hostname#
-		`\n` + S + `*@(` + S + `+)>.*\n`,         // juniper: user@hostname>
-		`\n<(` + S + `+)>.*\n`,                   // huawei: <hostname>
-		`\n(` + S + `+)>.*\n`,                    // ios_exec: hostname>
-		`\n(` + S + `+ \(` + S + `+\)) #.*\n`,    // fortigate: hostname (Default) #
-	}
-	out := make([]*regexp.Regexp, len(res))
-	for i, re := range res {
-		out[i] = regexp.MustCompile(re)
-	}
-	return out
-}()
-
-// getHostname ports TTP's gethostname: the hostname from the first prompt
-// one of hostnameREs finds, with leading byte order mark characters
-// stripped, or False.
+// getHostname is TTP's gethostname (input.Hostname): the hostname, or
+// False.
 func getHostname(text string) interface{} {
-	for _, re := range hostnameREs {
-		m := re.FindStringSubmatch(text)
-		if m == nil {
-			continue
-		}
-		h := m[1]
-		// TTP strips each BOM with str.lstrip, which takes a set of
-		// characters.
-		for _, bom := range []string{"\u00ef\u00bb\u00bf", "\u00fe\u00ff", "\u00ff\u00fe", "\ufeff"} {
-			h = strings.TrimLeft(h, bom)
-		}
+	if h, ok := input.Hostname(text); ok {
 		return h
 	}
 	return false

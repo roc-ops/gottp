@@ -15,7 +15,7 @@ A ``<vars>`` variable whose value is the name of one of Python TTP's variable ge
    * - ``gethostname``
      - The device's hostname, from the first prompt in the input's text, tried in TTP's order: Nokia SR OS (``A:host>``, ``*A:host#``), IOS-XR (``RP/0/4/CPU0:host#``), privileged IOS (``host#``), Junos (``user@host>``), Huawei (``<host>``), IOS exec (``host>``) and FortiGate (``host (Default) #``). A prompt must start a line. Without one the variable is undefined for that input.
    * - ``getfilename``
-     - ``text_data``: TTP gives the file's path for a file input, and every gottp input is text.
+     - The path of the file the input was read from (an ``<input>``'s ``url``, a group's ``input=``), as the template names it, after its ``base_path``; ``text_data`` for text data, such as data passed to ``Parse``.
    * - ``get_time``, ``get_date``, ``get_timestamp``, ``get_timestamp_ms``, ``get_timestamp_iso``, ``get_time_ns``
      - The current time: ``%H:%M:%S``, ``%Y-%m-%d``, ``%Y-%m-%d %H:%M:%S``, the same with ``.`` and milliseconds, an ISO 8601 UTC timestamp, and nanoseconds since the epoch (an integer).
 

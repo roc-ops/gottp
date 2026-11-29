@@ -36,11 +36,19 @@ Comma-separated string of group names that should be used to parse given input d
 load
 ----
 
-``load="text"``
+``load="text"``, ``load="python"`` (the default), ``load="yaml"``, ``load="json"``
 
-``load="text"`` makes the tag's text the input data. gottp doesn't yet read a
-``python``, ``yaml`` or ``json`` body as input parameters, as TTP does
-(`#246 <https://github.com/roc-ops/gottp/issues/246>`_).
+``load="text"`` makes the tag's text the input data. Any other loader reads
+the tag's text as input parameters (``url``, ``extensions``, ``filters``,
+``groups``, ``functions``, ``extract_commands``, ...), as if they were
+attributes, as Python TTP does; one given both ways takes the body's value. A
+``python`` body is ``name = value`` lines whose values are Python literals.
+A body that loads as a value that isn't a dict (a ``yaml`` or ``json``
+string, a list, a number) fails the compile, as Python TTP fails on it with an
+``AttributeError``. A body the loader can't read (Python that doesn't compile,
+invalid YAML or JSON), or that loads as an empty value, is ignored, as in
+TTP, and ``GetWarnings()`` says so. Give ``load="text"`` to make the body
+data. ``load`` is read without the spaces around it, as in TTP.
 
 **Example:**
 
@@ -55,9 +63,24 @@ url, extensions, filters
 
 ``url="path"``, ``extensions="txt, log"``, ``filters="regex"``
 
-In Python TTP these name the files or directories to load, filtered by
-extension or by a regex on the file name. gottp reads these attributes but
-doesn't load any files in this release
-(`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
-`#94 <https://github.com/roc-ops/gottp/issues/94>`_). Pass the files' text to
-``Parse`` instead.
+``url`` names a file, or a directory whose files (not its subdirectories) are
+each an input datum, read in name order. A relative path is relative to the
+working directory, after the template's ``base_path``, which is put in front of
+it as text. In the tag's body ``url`` can be a list of paths. A ``url`` that
+names no file or directory fails the parse (Python TTP parses the path as
+text). A ``load="text"`` tag reads its ``url`` when it has no body, as in
+Python TTP; with a body, the body is the data. Data passed to ``Parse`` (the
+map of inputs) under the tag's name replaces the files: they are not read.
+
+``extensions`` keeps a directory's files whose last ``.``-separated name part
+is one of them; ``extensions="txt, log"`` is two extensions (in Python TTP the
+attribute is one extension, so give a list in the body to write a template
+both read the same way). ``filters`` is a regex: a file is kept when it is
+found in the file's name (Python's ``re.search``); in the body it can be a
+list, and a file must match every one.
+
+**Example:**
+
+.. code-block:: xml
+
+   <input name="logs" url="./device_logs/" filters="^r\d+_" extensions="log"/>

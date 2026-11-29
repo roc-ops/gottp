@@ -1,0 +1,15 @@
+core-sw1#show running-config | section interface
+interface Loopback0
+ description router id
+ ip address 10.0.0.1 255.255.255.255
+interface Vlan10
+ description users
+ ip address 10.10.0.1 255.255.255.0
+core-sw1#show ip interface brief
+Interface              IP-Address      OK? Method Status                Protocol
+Loopback0              10.0.0.1        YES NVRAM  up                    up
+Vlan10                 10.10.0.1       YES NVRAM  up                    up
+core-sw1#show version
+Cisco IOS Software, Version 15.2(4)E10
+core-sw1 uptime is 1 year, 2 weeks
+core-sw1#

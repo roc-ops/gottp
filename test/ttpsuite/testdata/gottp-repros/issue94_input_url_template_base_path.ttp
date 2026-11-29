@@ -1,0 +1,7 @@
+<template base_path="../gottp-repros/">
+<input name="devices" url="issue94_dir.extended" extensions="log"/>
+<group name="hosts.{{ host }}">
+hostname {{ host }}
+interface {{ interface }}
+</group>
+</template>
