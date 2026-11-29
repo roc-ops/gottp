@@ -315,7 +315,7 @@ Templates can include other templates:
 
 `<extend>` takes the filters `groups`, `inputs`, `outputs`, `vars` and `lookups`. These differ from TTP:
 
-- A named `<vars name="...">` tag in the extended file doesn't reach the result, and the `vars=` filter is ignored: gottp loads all of the file's unnamed `<vars>`, where TTP's `vars="x"` keeps only `<vars name="x">` ([#93](https://github.com/roc-ops/gottp/issues/93)). The other filters work.
+- A named `<vars name="...">` tag in the extended file doesn't reach the result, and the `vars=` filter keeps variables by their own name: gottp's `vars="x"` keeps the unnamed `<vars>` variable `x`, where TTP's keeps only `<vars name="x">` tags ([#93](https://github.com/roc-ops/gottp/issues/93)). The other filters work.
 - `<extend>` inside a `<group>` is ignored ([#74](https://github.com/roc-ops/gottp/issues/74)).
 - `<extend macro=...>` is ignored ([#202](https://github.com/roc-ops/gottp/issues/202)).
 

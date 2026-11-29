@@ -49,8 +49,9 @@ applies the ``groups``, ``inputs``, ``outputs`` and ``lookups`` filters, and loa
 extended file's ``<vars>`` (Python literals or ``load="yaml"``). Not yet
 (`#93 <https://github.com/roc-ops/gottp/issues/93>`_): a named
 ``<vars name="...">`` tag in the extended file doesn't reach the result, and
-the ``vars`` filter isn't applied. TTP's ``vars="x"`` keeps only the
-``<vars name="x">`` tags; gottp loads all of the file's unnamed ``<vars>``. An ``<extend>`` inside
+the ``vars`` filter keeps variables by their own name: gottp's ``vars="x"``
+keeps the unnamed ``<vars>`` variable ``x``, where TTP's keeps only the
+``<vars name="x">`` tags. An ``<extend>`` inside
 a ``<group>`` is ignored (`#74 <https://github.com/roc-ops/gottp/issues/74>`_).
 
 **Include Specific Groups:**
@@ -137,8 +138,8 @@ Example
 The extended template gets the ``interfaces`` group from the base template,
 plus its own ``vlans`` group. In Python TTP, ``vars="default_vrf"`` picks only a
 ``<vars name="default_vrf">`` tag, so the base's unnamed ``<vars>`` isn't
-loaded and ``default_vrf`` stays undefined. gottp ignores the ``vars`` filter
-and loads it (#93).
+loaded and ``default_vrf`` stays undefined. gottp's ``vars`` filter keeps
+variables by their own name, so it keeps ``default_vrf`` (#93).
 
 A base file wrapped in ``<template>`` becomes a child template in TTP. TTP
 then parses only the child template, so the extended template's own ``vlans``

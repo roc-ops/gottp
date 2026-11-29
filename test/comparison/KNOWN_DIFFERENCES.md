@@ -345,7 +345,7 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 
 These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
 
-- `<extend>` inside a `<group>` is ignored (#74); `<extend>`: a named `<vars name=...>` tag in the extended file doesn't reach the result, and the `vars=` filter is not applied (#93); `<extend macro=...>` is ignored (#202).
+- `<extend>` inside a `<group>` is ignored (#74); `<extend>`: a named `<vars name=...>` tag in the extended file doesn't reach the result, and the `vars=` filter keeps variables by their own name, where TTP keeps `<vars name=...>` tags (#93); `<extend macro=...>` is ignored (#202).
 - `<input url=...>` naming a file loads nothing, and input parameters in a `load="python"`/`"yaml"`/`"json"` body are ignored (#246); one pointing at a directory loads nothing (#94); a group's `input=` naming a file path doesn't load it (#240); `include=` on `<vars>` and on a CSV `<lookup>` doesn't load the file (#96); a template given as a file name isn't loaded from `TTP_TEMPLATES_DIR` (#95).
 - Formatter output from `<output>` gets an extra list level (#98); `format_attributes` is ignored (#102); an `<output>` with its settings in the tag body is ignored (#101); a group's `output=` results are merged into the main result (#110); returner and `condition=` semantics (#145).
 - The group `validate=` attribute is not applied (#114); in group `cerberus()`/`validate()`, a template variable named `schema`, if there is one, is used instead of the one named, and the `schema='x'` keyword is ignored (#195).
