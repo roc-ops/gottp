@@ -45,7 +45,8 @@ func TestAfterSetWarning(t *testing.T) {
 		{"variable after set", ` state {{ s | set("on") }} {{ rest }}`, true},
 		{"set only", ` state {{ s | set("on") }}`, false},
 		{"variable before set", ` state {{ x }} {{ s | set("on") }}`, false},
-		{"ignore after set", ` state {{ s | set("on") }} {{ ignore }}`, false},
+		{"ignore after set", ` state {{ s | set("on") }} {{ ignore }}`, true},
+		{"ignore function after set", ` state {{ s | set("on") }} {{ x | ignore }}`, true},
 		{"unconditional", `  {{ admin | set("up") }} {{ b | set("x") }}`, false},
 	}
 	for _, tt := range tests {
@@ -53,7 +54,7 @@ func TestAfterSetWarning(t *testing.T) {
 			ct := compileText(t, "<group name=\"g\">\nhead {{ h }}\n"+tt.line+"\n</group>")
 			var got []string
 			for _, w := range ct.Warnings {
-				if strings.Contains(w, "not portable to Python TTP: gottp captures") {
+				if strings.Contains(w, "not portable to Python TTP: gottp's regex for this line includes") {
 					got = append(got, w)
 				}
 			}

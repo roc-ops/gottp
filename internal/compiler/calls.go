@@ -572,17 +572,23 @@ func afterSetWarning(scope string, cp *pattern.CompiledPattern) string {
 	set := ""
 	for _, name := range cp.VariableOrder {
 		v := cp.Variables[name]
-		if v == nil || pattern.IsNonCapturingVar(name) || hasFunction(v, "ignore") {
+		if v == nil {
 			continue
 		}
-		if hasFunction(v, "set") {
+		// {{ ignore }} matches text without capturing it, so after the
+		// set() it still changes which lines gottp's regex matches.
+		ignored := name == pattern.VarIgnore || hasFunction(v, "ignore")
+		if !ignored && pattern.IsNonCapturingVar(name) {
+			continue
+		}
+		if !ignored && hasFunction(v, "set") {
 			if set == "" {
 				set = name
 			}
 			continue
 		}
 		if set != "" {
-			return fmt.Sprintf("%s, line %q: not portable to Python TTP: gottp captures %q, but TTP doesn't, because it comes after the set() variable %q (TTP cuts the regex of a line with text at its set() variable)", scope, strings.TrimSpace(cp.Original), name, set)
+			return fmt.Sprintf("%s, line %q: not portable to Python TTP: gottp's regex for this line includes %q, but TTP's doesn't, because it comes after the set() variable %q (TTP cuts the regex of a line with text at its set() variable), so the two can match different lines and give different values", scope, strings.TrimSpace(cp.Original), name, set)
 		}
 	}
 	return ""
