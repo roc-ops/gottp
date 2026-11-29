@@ -13,6 +13,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/pyjson"
+	"github.com/roc-ops/gottp/internal/sandbox"
 )
 
 // facilityNames is Python's logging.handlers.SysLogHandler.facility_names.
@@ -53,7 +54,14 @@ var facilityNames = map[string]int{
 // A setting TTP fails on (port="abc", interval="5", a server that doesn't
 // resolve) is an error; messages already sent to an earlier server stay
 // sent.
-func Syslog(value interface{}, kwargs map[string]interface{}) error {
+//
+// An enabled policy (the Sandbox option) refuses to send, before anything
+// else.
+func Syslog(p sandbox.Policy, value interface{}, kwargs map[string]interface{}) error {
+	p = p.For(`returner="syslog" sends UDP packets`)
+	if err := p.Check(); err != nil {
+		return err
+	}
 	var servers []string
 	switch s := kwargs["servers"].(type) {
 	case string:
@@ -149,11 +157,11 @@ func Syslog(value interface{}, kwargs map[string]interface{}) error {
 	}
 	prio := fmt.Sprintf("<%d>", facility<<3|6)
 	for _, server := range servers {
-		addr, err := resolveUDP(server, port)
+		addr, err := resolveUDP(p, server, port)
 		if err != nil {
 			return fmt.Errorf("returner=\"syslog\": %w", err)
 		}
-		conn, err := net.ListenUDP("udp", nil)
+		conn, err := p.ListenUDP("udp", nil)
 		if err != nil {
 			return fmt.Errorf("returner=\"syslog\": %w", err)
 		}
@@ -192,14 +200,14 @@ func Syslog(value interface{}, kwargs map[string]interface{}) error {
 // resolveUDP is the address Python's SysLogHandler sends to: the first of
 // getaddrinfo's addresses for host (so "localhost" may be ::1), where
 // net.ResolveUDPAddr would prefer an IPv4 one.
-func resolveUDP(host string, port int) (*net.UDPAddr, error) {
+func resolveUDP(p sandbox.Policy, host string, port int) (*net.UDPAddr, error) {
 	if port < 0 || port > 65535 {
 		return nil, fmt.Errorf("port must be 0-65535")
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip, uint16(port))), nil
 	}
-	ips, err := net.DefaultResolver.LookupIPAddr(context.Background(), host)
+	ips, err := p.LookupIPAddr(context.Background(), host)
 	if err != nil {
 		return nil, err
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/input"
+	"github.com/roc-ops/gottp/internal/sandbox"
 )
 
 // This file holds the one parse pipeline behind Parse and ParseWithSourceMap,
@@ -110,29 +111,20 @@ func (r *Runtime) templateBasePath(t int) string {
 	return r.compiled.BasePath
 }
 
-// inputURLs returns the paths an <input>'s url parameter names. A template
-// saved before URLs existed has only URL, one path.
-func inputURLs(in *compiler.CompiledInput) []string {
-	if len(in.URLs) > 0 || in.URL == "" {
-		return in.URLs
-	}
-	return []string{in.URL}
-}
-
 // fileDatum is a file a template names, read as input data.
 type fileDatum struct {
 	path, data string
 }
 
 // readFiles reads the files paths names (input.ReadTextFile).
-func readFiles(paths []string) ([]fileDatum, error) {
+func readFiles(p sandbox.Policy, paths []string) ([]fileDatum, error) {
 	out := make([]fileDatum, 0, len(paths))
-	for _, p := range paths {
-		data, err := input.ReadTextFile(p)
+	for _, path := range paths {
+		data, err := input.ReadTextFile(p, path)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, fileDatum{path: p, data: data})
+		out = append(out, fileDatum{path: path, data: data})
 	}
 	return out, nil
 }
@@ -143,11 +135,14 @@ func readFiles(paths []string) ([]fileDatum, error) {
 // them), is a file or a directory (input.ListFiles), filtered by the
 // input's extensions and filters. A url that names neither is an error:
 // Python TTP parses the path itself as text data, which no template means.
-func loadInputURLs(in *compiler.CompiledInput, basePath string) ([]fileDatum, error) {
+// An enabled policy (the Sandbox option, which also fails the compile of
+// a template with an <input url=...>) refuses.
+func loadInputURLs(p sandbox.Policy, in *compiler.CompiledInput, basePath string) ([]fileDatum, error) {
 	var paths []string
-	for _, url := range inputURLs(in) {
+	for _, url := range compiler.InputURLs(in) {
 		path := basePath + url
-		files, found, err := input.ListFiles(path, in.Extensions, in.Filters)
+		p := p.For(fmt.Sprintf("<input name=%q url=%q> reads files", in.Name, url))
+		files, found, err := input.ListFiles(p, path, in.Extensions, in.Filters)
 		if err != nil {
 			return nil, fmt.Errorf("<input name=%q> url %q: %w", in.Name, url, err)
 		}
@@ -160,7 +155,7 @@ func loadInputURLs(in *compiler.CompiledInput, basePath string) ([]fileDatum, er
 		}
 		paths = append(paths, files...)
 	}
-	files, err := readFiles(paths)
+	files, err := readFiles(p.For(fmt.Sprintf("<input name=%q url=...> reads files", in.Name)), paths)
 	if err != nil {
 		return nil, fmt.Errorf("<input name=%q>: %w", in.Name, err)
 	}
@@ -173,20 +168,26 @@ func loadInputURLs(in *compiler.CompiledInput, basePath string) ([]fileDatum, er
 // of files (_template_class.update_inputs_with_groups), with no
 // extensions or filters. A name that is neither, a glob included, loads
 // nothing: it names an input the caller passes data to. So does every
-// name where gottp has no file system.
+// name where gottp has no file system, and every name with the Sandbox
+// option, which doesn't look for the file at all: the name is only the
+// name of an input the caller passes.
 func (r *Runtime) loadGroupInput(gi groupInput) ([]fileDatum, error) {
+	if r.policy().Enabled {
+		return nil, nil
+	}
 	for _, in := range r.compiled.Inputs {
 		if in.Template == gi.template && in.Name == gi.name {
 			return nil, nil
 		}
 	}
-	files, found, err := input.ListFiles(r.templateBasePath(gi.template)+gi.name, nil, nil)
+	p := r.policy().For(fmt.Sprintf("group input=%q reads files", gi.name))
+	files, found, err := input.ListFiles(p, r.templateBasePath(gi.template)+gi.name, nil, nil)
 	if errors.Is(err, input.ErrNoFileSystem) || !found {
 		return nil, nil
 	}
 	if err == nil {
 		var datums []fileDatum
-		if datums, err = readFiles(files); err == nil {
+		if datums, err = readFiles(p, files); err == nil {
 			return datums, nil
 		}
 	}
@@ -345,8 +346,8 @@ func (r *Runtime) collectDatums(inputs []Input, fillTags bool) ([]inputDatum, er
 			} else {
 				add(in.Name, &entry{data: in.Data})
 			}
-		case len(inputURLs(in)) > 0 && !filled:
-			files, err := loadInputURLs(in, r.templateBasePath(in.Template))
+		case len(compiler.InputURLs(in)) > 0 && !filled:
+			files, err := loadInputURLs(r.policy(), in, r.templateBasePath(in.Template))
 			if err != nil {
 				return nil, err
 			}

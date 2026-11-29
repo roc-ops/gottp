@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/roc-ops/gottp/internal/pyjson"
+	"github.com/roc-ops/gottp/internal/sandbox"
 	"go.starlark.net/resolve"
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
@@ -129,8 +130,21 @@ func nameError(err error) error {
 // block's top-level code raised, which fails Python TTP's template load,
 // rather than failing to compile, which TTP logs, skipping the block.
 func CheckStarlarkSource(source string) (raised bool, err error) {
+	return checkStarlarkSource(source, false)
+}
+
+// CheckStarlarkSourceQuiet is CheckStarlarkSource for the Sandbox option:
+// the block's print does nothing.
+func CheckStarlarkSourceQuiet(source string) (raised bool, err error) {
+	return checkStarlarkSource(source, true)
+}
+
+func checkStarlarkSource(source string, quiet bool) (raised bool, err error) {
 	predeclared := PythonBuiltins() // round, isinstance, ... (#203)
 	predeclared["_ttp_"] = starlark.NewDict(0)
+	if quiet {
+		predeclared["print"] = quietPrint
+	}
 	_, err = LoadStarlarkSource(source, predeclared)
 	var ee *starlark.EvalError
 	return errors.As(err, &ee), err
@@ -412,7 +426,30 @@ type MacroRegistry struct {
 	python     PythonEngineInterface
 	goMacros   map[string]GoMacroFunc // native Go macros
 	mu         sync.RWMutex
+	// sandbox is set by SetSandbox.
+	sandbox bool
 }
+
+// errPythonSandbox is the Sandbox option's refusal of a Python macro.
+var errPythonSandbox = &sandbox.Error{What: `<macro language="python"> runs CPython, with the process's access to files and the network`}
+
+// SetSandbox turns off what macros could do to the host, for the Sandbox
+// option: Starlark's print does nothing (it writes to stderr otherwise),
+// and Python macros, which run CPython with the process's access to files
+// and the network, are refused. JavaScript macros (goja) have no host
+// access to turn off. It must be called before any macro is registered.
+func (r *MacroRegistry) SetSandbox() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sandbox = true
+	r.starlark.predeclared["print"] = quietPrint
+}
+
+// quietPrint is Starlark's print for the Sandbox option: it prints
+// nothing.
+var quietPrint = starlark.NewBuiltin("print", func(*starlark.Thread, *starlark.Builtin, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
+	return starlark.None, nil
+})
 
 // PythonEngineInterface defines the interface for Python macro engines
 // This allows for optional Python support via build tags
@@ -460,6 +497,9 @@ func (r *MacroRegistry) RegisterMacro(language, name, source string) error {
 		}
 		return r.javascript.RegisterMacro(name, source)
 	case "python", "py":
+		if r.sandbox {
+			return errPythonSandbox
+		}
 		// If name is empty, register as source block
 		if name == "" {
 			return r.python.RegisterMacroSource(source)
@@ -526,6 +566,9 @@ func (r *MacroRegistry) ExecuteMacro(language, name string, data interface{}, tt
 	case "javascript", "js":
 		return r.javascript.ExecuteMacro(name, data, ttpContext)
 	case "python", "py":
+		if r.sandbox {
+			return nil, errPythonSandbox
+		}
 		return r.python.ExecuteMacro(name, data, ttpContext)
 	default:
 		return nil, fmt.Errorf("unsupported macro language: %s", language)

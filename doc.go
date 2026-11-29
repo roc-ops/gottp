@@ -135,6 +135,17 @@
 // SaveCompiledTemplate and LoadCompiledTemplate save a compiled template as
 // gob, JSON or YAML bytes, for example to embed with go:embed.
 //
+// # Templates From an Untrusted Source
+//
+// As in Python TTP, a template can read files (<extend>, include=,
+// <input url=...>, a group's input=), write them (returner="file"), send
+// packets (returner="syslog") and print (returner="terminal"). For
+// template text from an untrusted source, compile with
+// CompileOptions.Sandbox (the Python-style API: ParserOptions.Sandbox),
+// which fails the compile, with an error matching ErrSandbox, on any side
+// effect, and load saved bytes from such a source with
+// LoadCompiledTemplateWithOptions. Without it gottp does what TTP does.
+//
 // # Examples
 //
 // See the examples/ directory in the repository for complete programs.

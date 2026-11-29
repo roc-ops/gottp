@@ -5,7 +5,7 @@ The purpose of a returner is to return, emit or save data to a destination. The 
 
 .. warning::
 
-   ``file`` and ``syslog`` have side effects, as in TTP: parsing a template whose output names them writes a file or sends UDP messages, from ``Parse`` and from every other parse call of the Go library. Check templates from elsewhere before you parse with them. A returner that fails (a ``url`` whose parent folder doesn't exist, a syslog server that doesn't resolve) fails the parse, as TTP's exceptions do.
+   ``file`` and ``syslog`` have side effects, as in TTP: parsing a template whose output names them writes a file or sends UDP messages, from ``Parse`` and from every other parse call of the Go library. Check templates from elsewhere before you parse with them, or compile them with the Go library's ``CompileOptions{Sandbox: true}``, which fails the compile of a template with ``terminal``, ``file`` or ``syslog`` (or any other side effect: file reads, ``format="excel"`` with ``update``, the ``print``, ``dns`` and ``rdns`` match functions, the ``test`` input function and Python macros). A returner that fails (a ``url`` whose parent folder doesn't exist, a syslog server that doesn't resolve) fails the parse, as TTP's exceptions do.
 
    In the browser editor (the js/wasm build), which has no filesystem or network, ``file`` and ``syslog`` do nothing and the compiler warns.
 

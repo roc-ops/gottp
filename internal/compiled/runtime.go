@@ -25,6 +25,7 @@ import (
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/returners"
+	"github.com/roc-ops/gottp/internal/sandbox"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -172,6 +173,10 @@ func NewRuntimeWithCache(compiled *compiler.CompiledTemplate, compileFns *Runtim
 		rt.writesVars = compiler.FinishAfterAllMatched(compiled, true)
 	}
 
+	if compiled != nil && compiled.Sandbox {
+		rt.macroRegistry.SetSandbox()
+	}
+
 	// Register macros from compiled template
 	for _, m := range compiled.Macros {
 		// Register macro source (functions will be extracted on execution)
@@ -270,7 +275,40 @@ func (r *Runtime) getMatchFunc(name string) (match.Function, bool) {
 	if r.compileFunctions != nil {
 		compileTime = r.compileFunctions.Match
 	}
-	return call.Lookup(name, perParse, compileTime, r.matchRegistry.Get)
+	builtin := r.matchRegistry.Get
+	if r.policy().Enabled {
+		builtin = r.sandboxedMatchFunc
+	}
+	return call.Lookup(name, perParse, compileTime, builtin)
+}
+
+// sandboxedMatchFunc is the built-in match function name for a template
+// with the Sandbox option: one that fails with the option's refusal for a
+// function with a side effect (sideEffectFunction).
+func (r *Runtime) sandboxedMatchFunc(name string) (match.Function, bool) {
+	if err := r.sideEffectFunction(compiler.ScopeMatch, name); err != nil {
+		return func(interface{}, []string, map[string]interface{}) (interface{}, error) { return nil, err }, true
+	}
+	return r.matchRegistry.Get(name)
+}
+
+// policy is the template's side-effect policy: enabled for a template
+// compiled or loaded with the Sandbox option.
+func (r *Runtime) policy() sandbox.Policy {
+	return sandbox.Policy{Enabled: r.compiled != nil && r.compiled.Sandbox}
+}
+
+// sideEffectFunction returns the Sandbox option's refusal of the built-in
+// function name of scope when it has a side effect (print, dns, ...), and
+// nil otherwise. The compile refuses these already; this guards a template
+// loaded or built some other way. A custom function of the name is the
+// caller's, and isn't refused.
+func (r *Runtime) sideEffectFunction(scope compiler.Scope, name string) error {
+	effect, ok := compiler.SideEffectFunction(scope, name)
+	if !ok {
+		return nil
+	}
+	return r.policy().For(fmt.Sprintf("%s function %s %s", scope, name, effect)).Check()
 }
 
 // getGroupFunc checks runtime overrides first, then compile-time overrides, then falls back to registry.
@@ -356,7 +394,19 @@ func (r *Runtime) getInputFunc(name string) (input.Function, bool) {
 	if r.compileFunctions != nil {
 		compileTime = r.compileFunctions.Input
 	}
-	return call.Lookup(name, perParse, compileTime, r.inputRegistry.Get)
+	builtin := r.inputRegistry.Get
+	if r.policy().Enabled {
+		builtin = r.sandboxedInputFunc
+	}
+	return call.Lookup(name, perParse, compileTime, builtin)
+}
+
+// sandboxedInputFunc is sandboxedMatchFunc for input functions.
+func (r *Runtime) sandboxedInputFunc(name string) (input.Function, bool) {
+	if err := r.sideEffectFunction(compiler.ScopeInput, name); err != nil {
+		return func(string, []string, map[string]interface{}) (string, bool, error) { return "", false, err }, true
+	}
+	return r.inputRegistry.Get(name)
 }
 
 // RuntimeFunctions holds per-parse custom function overrides from ParseOptions.
@@ -1621,6 +1671,11 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 		// Execute function
 		newResult, err := fn(result, args, kwargs)
 		if err != nil {
+			// A side effect the Sandbox option refuses fails the parse
+			// (sideEffectFunction).
+			if errors.Is(err, sandbox.ErrDisallowed) {
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %w", varName, err)}
+			}
 			// A regex the function can't compile: Python raises re.error,
 			// which fails TTP's parse (#151).
 			var rerr *pyre.Error
@@ -2119,6 +2174,14 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 	// An unknown format is skipped, as Python TTP logs a warning and
 	// skips it (the compiler warned, #273).
 	if formatFn, ok := r.getOutputFormatter(o.Format); ok && o.Format != "raw" {
+		// The excel formatter reads the workbook it updates. The
+		// Sandbox option fails the compile of such an output; this
+		// guards a template loaded or built some other way.
+		if o.Format == "excel" && !r.customOutputFunction("excel") && !output.PythonFalsy(kwargs["update"]) {
+			if err := r.policy().For(`format="excel" with update reads a workbook file`).Check(); err != nil {
+				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+			}
+		}
 		fkwargs := kwargs
 		if o.Format == "jinja2" {
 			fkwargs = maps.Clone(kwargs)
@@ -2142,6 +2205,12 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 	for _, returner := range outputReturners(o.Returner) {
 		switch returner {
 		case "terminal":
+			// The Sandbox option fails the compile of a template with
+			// returner="terminal"; this guards a template loaded or
+			// built some other way.
+			if err := r.policy().For(`returner="terminal" prints to stdout`).Check(); err != nil {
+				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+			}
 			printTerminal(result)
 		case "file":
 			if !returners.Supported {
@@ -2155,14 +2224,14 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			if dv == nil {
 				dv = vars
 			}
-			if err := returners.File(result, kwargs, returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
+			if err := returners.File(r.policy(), result, kwargs, returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
 		case "syslog":
 			if !returners.Supported {
 				continue
 			}
-			if err := returners.Syslog(result, kwargs); err != nil {
+			if err := returners.Syslog(r.policy(), result, kwargs); err != nil {
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
 		case "self":

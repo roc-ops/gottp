@@ -83,6 +83,12 @@ type CompiledTemplate struct {
 	// *TemplateNotStreamableError without invoking the callback.
 	Streamable bool
 
+	// Sandbox is set for a template compiled or loaded with the Sandbox
+	// option: the compile refused its side effects (CheckSandbox), and a
+	// parse refuses any it still meets (a group's input= then names only
+	// an input the caller passes, never a file).
+	Sandbox bool `json:",omitempty" yaml:",omitempty"`
+
 	// unknownCalls are the unknown function names checkCalls found, and
 	// callWarnings all its warnings (in Warnings too), which a parent
 	// template takes over from a child.
@@ -262,13 +268,35 @@ func NewCompiler() *Compiler {
 // path behind gottp.CompileTemplate and the Python-style API's AddTemplate,
 // so both read every template form the same way (#147).
 func CompileText(templateText string) (*CompiledTemplate, error) {
-	tmpl, err := parser.ParseTemplate(templateText)
+	return CompileTextWithOptions(templateText, Options{})
+}
+
+// Options are the options of CompileTextWithOptions.
+type Options struct {
+	// Sandbox refuses the template's side effects (CheckSandbox): the
+	// compile fails on the first one.
+	Sandbox bool
+	// Custom reports whether the caller provides a function of the name
+	// in scope (compile-time functions), which the Sandbox option allows
+	// whatever its name; nil when it provides none.
+	Custom func(scope Scope, name string) bool
+}
+
+// CompileTextWithOptions is CompileText with options.
+func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplate, error) {
+	tmpl, err := parser.ParseTemplateWithOptions(templateText, parser.Options{Sandbox: opts.Sandbox})
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse template: %w", err)
 	}
 	ct, err := NewCompiler().CompileTemplate(tmpl)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile template: %w", err)
+	}
+	if opts.Sandbox {
+		if err := CheckSandbox(ct, opts.Custom); err != nil {
+			return nil, fmt.Errorf("failed to compile template: %w", err)
+		}
+		ct.SetSandbox()
 	}
 	if w := IgnoredRootTagsWarning(tmpl); w != "" {
 		ct.Warnings = append(ct.Warnings, w)
@@ -322,6 +350,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		Vars:            make(map[string]interface{}),
 		VarsWithName:    []*CompiledVarsWithName{},
 		NamedVarsInVars: true,
+		Sandbox:         tmpl.Sandbox,
 		// Parse warnings, e.g. text outside any <group> that is ignored.
 		Warnings: append([]string{}, tmpl.Warnings...),
 	}
@@ -524,7 +553,11 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		// load (load_python_exec catches only SyntaxError).
 		var macroWarnings []string
 		if macro.Language == "" || macro.Language == "starlark" {
-			raised, err := macroengine.CheckStarlarkSource(macro.Content)
+			check := macroengine.CheckStarlarkSource
+			if tmpl.Sandbox {
+				check = macroengine.CheckStarlarkSourceQuiet
+			}
+			raised, err := check(macro.Content)
 			if raised {
 				return nil, fmt.Errorf("macro: %v; Python TTP fails to load the template with this exception", err)
 			}

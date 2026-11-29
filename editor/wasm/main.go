@@ -520,8 +520,10 @@ func compileTemplateWithOptions(this js.Value, args []js.Value) interface{} {
 
 	templateText := args[0].String()
 
-	// Optional 2nd argument: optionsJSON
+	// Optional 2nd argument: optionsJSON, {"functionSet": name,
+	// "sandbox": true}
 	var compileOpts *gottp.CompileOptions
+	sandboxed := false
 	if len(args) >= 2 && args[1].String() != "" && args[1].String() != "null" {
 		optionsJSON := args[1].String()
 
@@ -549,6 +551,17 @@ func compileTemplateWithOptions(this js.Value, args []js.Value) interface{} {
 				Functions: funcs,
 			}
 		}
+		// sandbox is gottp.CompileOptions.Sandbox: the template may cause
+		// no side effects (in the browser it has no file system or
+		// network anyway; with it the template fails as it would on a
+		// server).
+		if on, _ := optionsMap["sandbox"].(bool); on {
+			sandboxed = true
+			if compileOpts == nil {
+				compileOpts = &gottp.CompileOptions{}
+			}
+			compileOpts.Sandbox = true
+		}
 	}
 
 	// Compile template with options
@@ -559,8 +572,12 @@ func compileTemplateWithOptions(this js.Value, args []js.Value) interface{} {
 		}
 	}
 
-	// Store in cache
+	// Store in cache; a sandboxed compile of the same text is another
+	// template.
 	cacheKey := templateText
+	if sandboxed {
+		cacheKey = "\x00sandbox\x00" + templateText
+	}
 
 	cacheMutex.Lock()
 	compiledTemplateCache[cacheKey] = compiled

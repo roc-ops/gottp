@@ -2,12 +2,12 @@ package parser
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/input"
+	"github.com/roc-ops/gottp/internal/sandbox"
 )
 
 // readIncludeFiles reads the files the include= attribute of a <vars> or
@@ -16,23 +16,28 @@ import (
 // TTP_TEMPLATES_DIR directory; see ReadTemplateFile), or a directory
 // relative to the working directory, whose files are all read, in name
 // order. A path that names neither is an error: Python TTP then loads the
-// path's own text as the tag's data, which fails or loads garbage.
-func readIncludeFiles(tag, path string) ([]string, error) {
-	content, found, err := ReadTemplateFile(path)
+// path's own text as the tag's data, which fails or loads garbage. An
+// enabled policy (the Sandbox option) refuses, before it reads anything.
+func readIncludeFiles(p sandbox.Policy, tag, path string) ([]string, error) {
+	p = p.For(fmt.Sprintf("<%s include=%q> reads files", tag, path))
+	if err := p.Check(); err != nil {
+		return nil, err
+	}
+	content, found, err := ReadTemplateFile(p, path)
 	if err != nil {
 		return nil, fmt.Errorf("<%s include=%q>: %w", tag, path, err)
 	}
 	if found {
 		return []string{content}, nil
 	}
-	if info, err := os.Stat(path); err == nil && info.IsDir() {
-		files, err := input.ListDir(path, nil, nil)
+	if info, err := p.Stat(path); err == nil && info.IsDir() {
+		files, err := input.ListDir(p, path, nil, nil)
 		if err != nil {
 			return nil, fmt.Errorf("<%s include=%q>: %w", tag, path, err)
 		}
 		texts := make([]string, 0, len(files))
 		for _, f := range files {
-			b, err := os.ReadFile(f)
+			b, err := p.ReadFile(f)
 			if err != nil {
 				return nil, fmt.Errorf("<%s include=%q>: %w", tag, path, err)
 			}
@@ -45,7 +50,7 @@ func readIncludeFiles(tag, path string) ([]string, error) {
 		return nil, fmt.Errorf("<%s include=%q>: no file at that path (in the browser gottp can't read files, so include= works only where gottp runs with a file system)", tag, path)
 	}
 	msg := "no file or directory at that path"
-	if dir := os.Getenv("TTP_TEMPLATES_DIR"); dir != "" && !filepath.IsAbs(strings.TrimPrefix(path, "ttp://")) {
+	if dir := p.Getenv("TTP_TEMPLATES_DIR"); dir != "" && !filepath.IsAbs(strings.TrimPrefix(path, "ttp://")) {
 		msg += fmt.Sprintf(" or in TTP_TEMPLATES_DIR (%s)", dir)
 	}
 	return nil, fmt.Errorf("<%s include=%q>: %s", tag, path, msg)

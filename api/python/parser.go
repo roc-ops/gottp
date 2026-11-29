@@ -2,7 +2,6 @@ package python
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/input"
 	"github.com/roc-ops/gottp/internal/parser"
+	"github.com/roc-ops/gottp/internal/sandbox"
 )
 
 // Parser provides a Python-compatible API for TTP
@@ -21,6 +21,19 @@ type Parser struct {
 	inputs  []compiled.Input
 	vars    map[string]interface{}
 	results []interface{}
+	// sandbox is Options.Sandbox.
+	sandbox bool
+}
+
+// Options are the options of NewParserWithOptions.
+type Options struct {
+	// Sandbox turns off every side effect a template could cause, for
+	// templates from an untrusted source, as gottp.CompileOptions.Sandbox
+	// does: AddTemplate reads its argument only as template text, never
+	// as a path, and a template that would read or write files, send
+	// packets, print or run Python fails to add (or, for what shows only
+	// when it runs, to parse).
+	Sandbox bool
 }
 
 // parserTemplate is one template a parse runs and the pipeline cache its
@@ -37,10 +50,25 @@ type parserTemplate struct {
 
 // NewParser creates a new Python-compatible parser
 func NewParser() *Parser {
-	return &Parser{
+	return NewParserWithOptions(nil)
+}
+
+// policy is the parser's side-effect policy (Options.Sandbox).
+func (p *Parser) policy() sandbox.Policy {
+	return sandbox.Policy{Enabled: p.sandbox}
+}
+
+// NewParserWithOptions creates a new Python-compatible parser with
+// options; nil options are NewParser's.
+func NewParserWithOptions(options *Options) *Parser {
+	p := &Parser{
 		vars:    make(map[string]interface{}),
 		results: []interface{}{},
 	}
+	if options != nil {
+		p.sandbox = options.Sandbox
+	}
+	return p
 }
 
 // AddTemplate adds a template to the parser. As Python TTP's add_template
@@ -53,8 +81,10 @@ func NewParser() *Parser {
 // text from an untrusted source is not safe here, nor in
 // gottp.CompileTemplate: its <extend template=...>, <vars include=...>,
 // <lookup include=...>, <input url=...> and group input= read any file the
-// process can, and the text can show in errors, warnings and results
-// (#283). A template with child <template>s adds each child as a template
+// process can, and the text can show in errors, warnings and results. A
+// parser made with Options.Sandbox reads template only as template text,
+// and refuses those reads and the template's other side effects. A
+// template with child <template>s adds each child as a template
 // of its own, as Python TTP's add_template does (compiled.ChildTemplates):
 // each gets its own item in Result. A root with groups of its own adds its
 // own tags too, whose results Result gives after every template's.
@@ -65,16 +95,24 @@ func NewParser() *Parser {
 // file system's; gottp sorts them by name. A file that fails to compile
 // fails the call, and adds no template from the directory.
 func (p *Parser) AddTemplate(template string) error {
+	if p.sandbox {
+		templates, err := p.compileTemplate(template)
+		if err != nil {
+			return err
+		}
+		p.templates = append(p.templates, templates...)
+		return nil
+	}
 	templateText := template
-	content, found, err := parser.ReadTemplateFile(template)
+	content, found, err := parser.ReadTemplateFile(p.policy(), template)
 	switch {
 	case err != nil:
 		return fmt.Errorf("template file %q: %w", template, err)
 	case found:
 		templateText = content
-	case isTemplateDir(template):
+	case p.isTemplateDir(template):
 		return p.addTemplateDir(template)
-	case isTemplatesDirDir(template):
+	case p.isTemplatesDirDir(template):
 		// Python TTP looks for a directory only as given, so it reads
 		// the path as template text.
 		return fmt.Errorf("template %q is a directory inside TTP_TEMPLATES_DIR: Python TTP loads a directory of templates only from a path absolute or relative to the working directory, and reads this one as template text; give the directory's path", template)
@@ -82,7 +120,7 @@ func (p *Parser) AddTemplate(template string) error {
 		// Python TTP reads it from the ttp_templates package.
 		return fmt.Errorf("template %q: no file at path %q; gottp has no ttp_templates package, so it looks for the path without \"ttp://\" as a file", template, strings.TrimPrefix(template, "ttp://"))
 	}
-	templates, err := compileTemplate(templateText)
+	templates, err := p.compileTemplate(templateText)
 	if err != nil {
 		return err
 	}
@@ -92,8 +130,8 @@ func (p *Parser) AddTemplate(template string) error {
 
 // compileTemplate compiles template text into the templates a parse runs:
 // the template, or each of its child templates (and its own tags).
-func compileTemplate(templateText string) ([]*parserTemplate, error) {
-	ct, err := compiler.CompileText(templateText)
+func (p *Parser) compileTemplate(templateText string) ([]*parserTemplate, error) {
+	ct, err := compiler.CompileTextWithOptions(templateText, compiler.Options{Sandbox: p.sandbox})
 	if err != nil {
 		return nil, err
 	}
@@ -110,17 +148,17 @@ func compileTemplate(templateText string) ([]*parserTemplate, error) {
 // addTemplateDir adds each file in the directory dir as a template, in
 // name order, as Python TTP's load_files(read=True) reads a directory.
 func (p *Parser) addTemplateDir(dir string) error {
-	files, err := input.ListDir(dir, nil, nil)
+	files, err := input.ListDir(p.policy(), dir, nil, nil)
 	if err != nil {
 		return fmt.Errorf("template directory %q: %w", dir, err)
 	}
 	var templates []*parserTemplate
 	for _, f := range files {
-		b, err := os.ReadFile(f)
+		b, err := p.policy().ReadFile(f)
 		if err != nil {
 			return fmt.Errorf("template directory %q: %w", dir, err)
 		}
-		t, err := compileTemplate(string(b))
+		t, err := p.compileTemplate(string(b))
 		if err != nil {
 			return fmt.Errorf("template file %q: %w", f, err)
 		}
@@ -132,22 +170,22 @@ func (p *Parser) addTemplateDir(dir string) error {
 
 // isTemplateDir reports whether template, a one-line string, names a
 // directory, absolute or relative to the working directory.
-func isTemplateDir(template string) bool {
+func (p *Parser) isTemplateDir(template string) bool {
 	if template == "" || strings.ContainsAny(template, "\r\n") {
 		return false
 	}
-	info, err := os.Stat(template)
+	info, err := p.policy().Stat(template)
 	return err == nil && info.IsDir()
 }
 
 // isTemplatesDirDir reports whether template, a one-line relative path,
 // names a directory inside TTP_TEMPLATES_DIR.
-func isTemplatesDirDir(template string) bool {
-	dir := os.Getenv("TTP_TEMPLATES_DIR")
+func (p *Parser) isTemplatesDirDir(template string) bool {
+	dir := p.policy().Getenv("TTP_TEMPLATES_DIR")
 	if dir == "" || template == "" || filepath.IsAbs(template) || strings.ContainsAny(template, "\r\n") {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(dir, template))
+	info, err := p.policy().Stat(filepath.Join(dir, template))
 	return err == nil && info.IsDir()
 }
 

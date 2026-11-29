@@ -41,7 +41,7 @@ A template's `<input url=...>`, a top-level group's `input=` naming a path, and 
 
 - **Results change** for a template that names files: each file is an input datum of its own (a directory's files in name order), so with `results="per_input"` the result has one item per file. A `url` that names no file or directory now fails the parse.
 - **Body parameters apply.** An `<input>` body is read as input parameters unless the tag has `load="text"`, so a `groups = "..."` or `extract_commands = "..."` there now takes effect, and a body that is data without `load="text"` fails the compile when it loads as a value that isn't a dict (a YAML or JSON string, a list, a number), as TTP fails, and otherwise gets a `GetWarnings()` entry and is ignored, as in TTP. Give such a body `load="text"`.
-- **Files are read with the process's permissions** by `CompileTemplate` and `Parse` too, relative paths from the working directory. Template text from an untrusted source is not safe to compile or parse: its `<extend template=...>`, `<vars include=...>`, `<lookup include=...>`, `<input url=...>` and group `input=` read any file the process can ([#283](https://github.com/roc-ops/gottp/issues/283)).
+- **Files are read with the process's permissions** by `CompileTemplate` and `Parse` too, relative paths from the working directory. Template text from an untrusted source is not safe to compile or parse by default: its `<extend template=...>`, `<vars include=...>`, `<lookup include=...>`, `<input url=...>` and group `input=` read any file the process can. Compile such text with `CompileOptions{Sandbox: true}`, which turns these reads and the template's other side effects off (see [Templates from an untrusted source](#templates-from-an-untrusted-source)).
 - **`extract_commands` works** ([#211](https://github.com/roc-ops/gottp/issues/211)): an input with it keeps only the named commands' output, where v0.1.14 parsed the whole data. Remove the attribute if you relied on the whole data being parsed.
 - **`AddTemplate` with a directory** adds each file in it as a template ([#296](https://github.com/roc-ops/gottp/issues/296)); it used to fail.
 
@@ -174,9 +174,28 @@ result := parser.Result()
 parser.ClearInput()
 ```
 
-As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. A directory adds each file in it as a template, as in TTP, in name order where TTP takes the file system's order. `CompileTemplate` takes template text only, never a path. Neither is safe for template text from an untrusted source: in either, a template's `<extend template=...>`, `<vars include=...>`, `<lookup include=...>`, `<input url=...>` and group `input=` read any file the process can, and the file's text can show in warnings, results and errors, as in TTP. [#283](https://github.com/roc-ops/gottp/issues/283) tracks an option to turn off such reads and the `file` and `syslog` returners.
+As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. A directory adds each file in it as a template, as in TTP, in name order where TTP takes the file system's order. `CompileTemplate` takes template text only, never a path. Neither is safe for template text from an untrusted source: in either, a template's `<extend template=...>`, `<vars include=...>`, `<lookup include=...>`, `<input url=...>` and group `input=` read any file the process can, and the file's text can show in warnings, results and errors, as in TTP. A parser made with `NewParserWithOptions(&gottp.ParserOptions{Sandbox: true})` reads `AddTemplate`'s argument only as template text and refuses such reads (see [Templates from an untrusted source](#templates-from-an-untrusted-source)).
 
 It covers `add_template`, `add_input`, `add_vars`, `parse`, `result()` with no arguments, `result(structure="dictionary")` (`ResultDictionary()`), `clear_input` and `clear_result`. TTP's other entry points and `result()` arguments are not there ([#199](https://github.com/roc-ops/gottp/issues/199)). `AddInput` adds the data to every template, child templates included, as TTP's `add_input(template_name="_all_")` does; TTP's default adds it to the top template only, which it drops when the template has child templates.
+
+### Templates from an untrusted source
+
+TTP has no way to stop a template from reading files or writing them. gottp adds one, off by default: compile with `CompileOptions{Sandbox: true}` (the Python-style API: `NewParserWithOptions(&gottp.ParserOptions{Sandbox: true})`). The compile then fails, with an error that matches `gottp.ErrSandbox` and names the tag, on a template that would:
+
+- read files: `<extend template=...>`, `<vars include=...>`, `<lookup include=...>`, `<input url=...>` (and so look in `TTP_TEMPLATES_DIR`);
+- write files: `returner="file"`, and `format="excel"` with `update`, which reads the workbook it updates;
+- use the network: `returner="syslog"`, and the `dns` and `rdns` match functions;
+- print: `returner="terminal"`, the `print` match function and the `test` input function;
+- run Python: `<macro language="python">`.
+
+A group's `input=` then names only an input you pass to `Parse`, never a file, and a Starlark macro's `print` prints nothing. `AddTemplate` reads its argument only as template text. A custom function you give in `CompileOptions.Functions` is allowed whatever its name. The option is saved with the template; load bytes from an untrusted source with `LoadCompiledTemplateWithOptions(data, format, &gottp.CompileOptions{Sandbox: true})`, which checks them as the compile checks text. It doesn't bound a parse's time or memory.
+
+```go
+ct, err := gottp.CompileTemplateWithOptions(untrusted, &gottp.CompileOptions{Sandbox: true})
+if errors.Is(err, gottp.ErrSandbox) {
+    // the template asked for a side effect
+}
+```
 
 ### Result Shape
 

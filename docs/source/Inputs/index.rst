@@ -79,10 +79,14 @@ extension or filter). A name that is neither, such as an input name passed to
    as in Python TTP: its ``<input url=...>``, group ``input=``,
    ``<extend template=...>``, ``<vars include=...>`` and
    ``<lookup include=...>`` read any file the process can, and the file's
-   text can show in the results, errors and warnings.
-   `#283 <https://github.com/roc-ops/gottp/issues/283>`_ tracks an option to
-   turn such reads off. In the browser editor, which has no file system, a
-   ``url`` fails the parse and a group's ``input=`` loads nothing.
+   text can show in the results, errors and warnings. For such text, compile
+   with the Go library's ``CompileOptions{Sandbox: true}`` (the Python-style
+   API: ``NewParserWithOptions(&ParserOptions{Sandbox: true})``): a ``url``,
+   ``<extend>`` or ``include=`` then fails the compile, and a group's
+   ``input=`` names only an input you pass, never a file. See
+   :doc:`../Outputs/Returners` for the other side effects it turns off. In
+   the browser editor, which has no file system, a ``url`` fails the parse
+   and a group's ``input=`` loads nothing.
 
 Input Attributes
 ----------------

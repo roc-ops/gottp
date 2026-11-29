@@ -163,7 +163,9 @@ installed. The browser editor imports it.
 A: All of TTP's: ``self`` (the default), ``terminal``, ``file`` and
 ``syslog``. As in TTP, ``file`` and ``syslog`` write files and send UDP
 messages whenever a template that uses them is parsed, from the Go library
-too, so check templates from elsewhere before you parse with them. In the
+too, so check templates from elsewhere before you parse with them, or
+compile them with ``CompileOptions{Sandbox: true}``, which refuses these
+returners and every other side effect a template can cause. In the
 browser editor (js/wasm) they do nothing. An output whose returners don't
 include ``self`` returns its data unchanged. See :doc:`Outputs/Returners`.
 
