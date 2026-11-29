@@ -1,0 +1,13 @@
+i yes
+i Off
+i 007
+i 1.5
+i 2024-01-01
+i null
+i ~
+i a: b
+i a #b
+i - x
+i it's
+i café
+i [x]

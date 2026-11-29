@@ -20,7 +20,7 @@ GoTTP supports a number of output formatters.
    * - ``table`` ✅
      - Results transformed into a list of lists, each list representing table row
    * - ``pprint`` ✅
-     - Results formatted in a pretty-printed, human-readable format (similar to Python pprint)
+     - Results formatted as Python's ``pprint.pformat(data, indent=4)``
    * - ``tabulate`` ✅
      - Results formatted as a plain-text table with aligned columns
    * - ``excel`` ✅
@@ -46,11 +46,38 @@ yaml
 
 This formatter will run results through YAML encoder to produce YAML structured results.
 
+The text is what Python TTP's formatter writes, PyYAML's ``yaml.dump(data, default_flow_style=False)`` (#263):
+
+* keys sorted, block style with two spaces of indent, a list in a dict not indented under its key, and ``[]`` and ``{}`` for an empty list and dict;
+* a string plain where YAML 1.1 reads it back as a string; otherwise single-quoted (``'yes'``, ``'no'``, ``'null'``, ``'~'``, ``'007'``, ``'1.5'``, ``'2024-01-01'``, ``'a: b'``, ``'a #b'``, ``'- x'``, ``''``, and a string with leading or trailing spaces);
+* double-quoted with escapes where single quotes can't hold it: a non-ASCII character (``"caf\xE9"``, ``"\u65E5"``), a tab or control character, and spaces next to a line break; a multi-line string is single- or double-quoted, never a ``|`` block;
+* a long string folded at a space past column 80, and a key of 123 characters or more written as ``? key``;
+* ``null``, ``true`` and ``false``; a float as Python's repr, lower-cased (``1.0e+17``, ``.nan``, ``.inf``, ``-.inf``);
+* ``...`` after a lone plain value at the top (a value from another formatter, ``yaml.dump("text")``).
+
+PyYAML writes an object it meets twice with an anchor and aliases (``&id001``, ``*id001``). gottp's results don't keep Python's object identity, so gottp never writes anchors (#293).
+
 **Example:**
 
 .. code-block:: xml
 
    <output format="yaml" returner="terminal"/>
+
+pprint
+------
+
+This formatter writes the results as Python's ``pprint.pformat(data, indent=4)`` does, which is Python TTP's formatter (#279):
+
+* a value that fits in what is left of the 80-column line is written as Python's ``repr()`` of it; a dict or list that doesn't fit is written an item to a line, each item indented under the first, with three spaces after the opening ``{`` or ``[``;
+* dict keys sorted;
+* a string that doesn't fit is split into adjacent literals at its line breaks and after runs of whitespace, in parentheses at the top level;
+* strings quoted and escaped as ``repr()`` does: in single quotes, or double quotes for a string with ``'`` and no ``"``, with ``\n``, ``\t``, ``\x00`` and the like for characters that aren't printable; floats as Python writes them (``1.0``, ``1e+16``, ``nan``).
+
+**Example:**
+
+.. code-block:: xml
+
+   <output format="pprint" returner="terminal"/>
 
 json
 ----

@@ -161,18 +161,15 @@ func TestFileReturnerMatchesTTP(t *testing.T) {
 		// timestamped: the file names hold the time (compared with the
 		// time masked).
 		timestamped bool
-		// knownIssue: the formatter's text differs from TTP's (an open
-		// issue), though the returner writes it as it is.
-		knownIssue string
 		// module: a Python module TTP's formatter needs.
 		module string
 	}{
 		{name: "raw", output: `<output macro="srt" name="o" returner="file" url="out/" filename="r.txt"/>`},
 		{name: "json", output: `<output macro="srt" name="o" format="json" returner="file" url="out/" filename="r.json"/>`},
-		{name: "yaml", output: `<output macro="srt" name="o" format="yaml" returner="file" url="out/" filename="r.yaml"/>`, knownIssue: "#263"},
+		{name: "yaml", output: `<output macro="srt" name="o" format="yaml" returner="file" url="out/" filename="r.yaml"/>`},
 		{name: "csv", output: `<output macro="srt" name="o" format="csv" path="g" returner="file" url="out/" filename="r.csv"/>`},
 		{name: "table", output: `<output macro="srt" name="o" format="table" path="g" returner="file" url="out/" filename="r.txt"/>`},
-		{name: "pprint", output: `<output macro="srt" name="o" format="pprint" returner="file" url="out/" filename="r.txt"/>`, knownIssue: "#279"},
+		{name: "pprint", output: `<output macro="srt" name="o" format="pprint" returner="file" url="out/" filename="r.txt"/>`},
 		{name: "tabulate", output: `<output macro="srt" name="o" format="tabulate" path="g" returner="file" url="out/" filename="r.txt"/>`, module: "tabulate"},
 		{name: "url_without_slash", output: `<output macro="srt" format="json" returner="file" url="out" filename="r.json"/>`},
 		{name: "default_url_and_filename", output: `<output macro="srt" name="dflt" format="json" returner="file"/>`, timestamped: true},
@@ -186,9 +183,6 @@ func TestFileReturnerMatchesTTP(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if c.knownIssue != "" {
-				t.Skipf("the %s formatter's text differs from TTP's (%s)", c.name, c.knownIssue)
-			}
 			if c.module != "" && exec.Command(py, "-I", "-c", "import "+c.module).Run() != nil {
 				t.Skipf("Python module %s is not installed in GOTTP_PYTHON's environment", c.module)
 			}

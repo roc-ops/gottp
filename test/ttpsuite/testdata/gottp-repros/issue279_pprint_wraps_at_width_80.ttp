@@ -1,0 +1,4 @@
+<group name="g">
+v {{ x }} {{ y }} {{ z }}
+</group>
+<output format="pprint"/>

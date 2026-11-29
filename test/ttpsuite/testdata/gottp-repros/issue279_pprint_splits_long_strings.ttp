@@ -1,0 +1,5 @@
+<group name="interfaces">
+interface {{ name }}
+ description {{ description | re(".+") }}
+</group>
+<output format="pprint"/>
