@@ -118,6 +118,9 @@ Template variables
   loads nothing; use ``load="json"``
   (`#247 <https://github.com/roc-ops/gottp/issues/247>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-python-body-that-is-a-bare-dict-literal-247>`__).
+* ``<vars load="csv">`` gives its rows under ``_items_`` instead of keyed by
+  the first column (`#250 <https://github.com/roc-ops/gottp/issues/250>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-loadcsv-rows-250>`__).
 * ``<vars>`` values written as JSON (``true``, ``null``) are read, with a
   warning; TTP fails to load them
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-values-that-are-json-not-python-gottp-extension-cluster-5>`__).

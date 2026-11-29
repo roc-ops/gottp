@@ -257,6 +257,10 @@ Each of these compiles with a `GetWarnings()` entry ("is a Python TTP function t
 - **gottp:** a `<lookup>` or `<vars>` body read with the `python` loader (the default) must be `name = value` lines. A body that is one dict literal (`{"1.1.1.1": "host1"}`) loads as an empty table, with no warning.
 - **Python TTP 0.10.1:** `load_python_exec` runs the text with `exec`, and when that defines no names, `eval`s it, so the dict is the table. Use `load="json"` for such a body in gottp. Tracked in #247.
 
+### `<vars load="csv">` rows (#250)
+- **gottp:** the rows are a list under `_items_`: `{"_items_": [{"key": "hostname", "value": "router1"}]}`.
+- **Python TTP 0.10.1:** keys each row by its first column: `{"hostname": {"value": "router1"}}`. A CSV `<lookup>` is keyed the same way in both. Tracked in #250.
+
 ### `<vars>` values that are JSON, not Python (gottp extension, cluster 5)
 - **gottp:** a `<vars>` dict or list is read as a Python literal first. One that is JSON but not Python (`{"a": true, "b": null}`), and a bare `true`, `false`, `null` or `none`, is read as JSON, and `GetWarnings()` says that Python TTP fails to load the block.
 - **Python TTP 0.10.1:** loads `<vars>` with `exec`, without built-ins, so `true` raises (`TypeError: 'NoneType' object is not subscriptable`) and the template fails to load.

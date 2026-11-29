@@ -29,7 +29,9 @@ include
 
 ``include="path"``
 
-Absolute OS path to text file with variables data.
+Absolute OS path to text file with variables data. gottp doesn't load the
+file for ``<vars>`` in this release
+(`#96 <https://github.com/roc-ops/gottp/issues/96>`_).
 
 **Example:**
 

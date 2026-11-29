@@ -36,27 +36,12 @@ On ``r1#show run`` followed by an interface, this gives ``{"info": {"hostname": 
 Variables in macros
 -------------------
 
-Template variables can be accessed in macros using the ``_ttp_`` dictionary.
-
-Accessing Variables
--------------------
-
-Variables are available in ``_ttp_["vars"]`` dictionary within macros.
-
-**Example:**
-
-.. code-block:: xml
-
-   <vars>
-   hostname = "router1"
-   </vars>
-
-   <macro language="starlark">
-   def process_data(data):
-       hostname = _ttp_["vars"]["hostname"]
-       data["device"] = hostname
-       return data
-   </macro>
+Python TTP gives macros the template variables in ``_ttp_["vars"]``. In gottp
+``_ttp_`` is an empty dict
+(`#206 <https://github.com/roc-ops/gottp/issues/206>`_), so a group macro that
+reads ``_ttp_["vars"]["hostname"]`` fails the parse with
+``key "vars" not in dict``. Until that is fixed, put the value on the record
+first (for example with ``set``) and read it from ``data`` in the macro.
 
 Recording Variables
 -------------------
@@ -77,12 +62,11 @@ The recorded variable ``last_interface`` can then be accessed in other groups or
 * the input's variables, which dynamic paths, ``<vars name>`` results and the group functions ``equal``, ``contains_val`` and ``exclude_val`` read for the rest of that input;
 * the parse-wide recorded variables, which group defaults (``set()`` on a line without text, ``default=``), and the group functions ``set`` and ``sformat`` read in later inputs too.
 
-Setting Variables
------------------
+Reading variables into records
+------------------------------
 
-Variables can be set using the ``set`` group function.
-
-**Example:**
+The ``set`` group function copies a variable into each record. The variable's
+name comes first, then the field:
 
 .. code-block:: xml
 
@@ -90,8 +74,7 @@ Variables can be set using the ``set`` group function.
    default_vrf = "default"
    </vars>
 
-   <group name="interfaces" functions="set('vrf', 'default_vrf')">
+   <group name="interfaces" set="default_vrf, vrf">
    interface {{ interface }}
     ip address {{ ip }}
    </group>
-
