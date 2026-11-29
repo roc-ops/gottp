@@ -1,331 +1,233 @@
 package returners
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
+	"math"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/roc-ops/gottp/internal/functions/output"
+	"github.com/roc-ops/gottp/internal/pyjson"
 )
 
-// SyslogReturner sends results to syslog servers over UDP
-type SyslogReturner struct {
-	Servers  []string // List of syslog server addresses
-	Port     int      // UDP port (default: 514)
-	Facility int      // Syslog facility (default: 77)
-	Path     []string // Path to data in results (dot-separated)
-	Iterate  bool     // If true, iterate over lists (default: true)
-	Interval int      // Milliseconds between messages (default: 1)
+// facilityNames is Python's logging.handlers.SysLogHandler.facility_names.
+var facilityNames = map[string]int{
+	"auth": 4, "authpriv": 10, "console": 14, "cron": 9, "daemon": 3,
+	"ftp": 11, "kern": 0, "lpr": 6, "mail": 2, "news": 7, "ntp": 12,
+	"security": 13, "solaris-cron": 15, "syslog": 5, "user": 1, "uucp": 8,
+	"local0": 16, "local1": 17, "local2": 18, "local3": 19, "local4": 20,
+	"local5": 21, "local6": 22, "local7": 23,
 }
 
-// NewSyslogReturner creates a new syslog returner
-func NewSyslogReturner(servers []string, port int, facility int, path []string, iterate bool, interval int) *SyslogReturner {
-	if port == 0 {
-		port = 514
-	}
-	if facility == 0 {
-		facility = 77
-	}
-	if interval == 0 {
-		interval = 1
-	}
-	return &SyslogReturner{
-		Servers:  servers,
-		Port:     port,
-		Facility: facility,
-		Path:     path,
-		Iterate:  iterate,
-		Interval: interval,
-	}
-}
-
-// Return sends data to syslog servers
-func (s *SyslogReturner) Return(data []byte) error {
-	// Parse JSON data
-	var jsonData interface{}
-	if err := json.Unmarshal(data, &jsonData); err != nil {
-		return fmt.Errorf("failed to parse JSON data: %w", err)
-	}
-
-	return s.ReturnData(jsonData)
-}
-
-// ReturnString sends string data to syslog servers
-func (s *SyslogReturner) ReturnString(data string) error {
-	// Try to parse as JSON first
-	var jsonData interface{}
-	if err := json.Unmarshal([]byte(data), &jsonData); err != nil {
-		// If not JSON, send as plain text
-		return s.sendToSyslog(data)
-	}
-
-	return s.ReturnData(jsonData)
-}
-
-// ReturnData sends structured data to syslog servers
-func (s *SyslogReturner) ReturnData(data interface{}) error {
-	if len(s.Servers) == 0 {
-		return fmt.Errorf("no syslog servers specified")
-	}
-
-	// Normalize to list
-	var sourceData []interface{}
-	switch v := data.(type) {
-	case []interface{}:
-		sourceData = v
-	default:
-		sourceData = []interface{}{v}
-	}
-
-	// Process each datum
-	for _, datum := range sourceData {
-		if datum == nil {
-			continue
-		}
-
-		// Traverse path if specified
-		item := datum
-		if len(s.Path) > 0 {
-			var err error
-			item, err = traversePath(datum, s.Path)
-			if err != nil {
-				// Skip if path traversal fails
-				continue
-			}
-		}
-
-		if item == nil {
-			continue
-		}
-
-		// Handle iteration
-		if list, ok := item.([]interface{}); ok && s.Iterate {
-			for _, i := range list {
-				if err := s.sendItem(i); err != nil {
-					// Log error but continue
-					continue
-				}
-				// Wait interval between messages
-				if s.Interval > 0 {
-					time.Sleep(time.Duration(s.Interval) * time.Millisecond)
-				}
-			}
-		} else {
-			if err := s.sendItem(item); err != nil {
-				// Log error but continue
-				continue
-			}
-			// Wait interval between messages
-			if s.Interval > 0 {
-				time.Sleep(time.Duration(s.Interval) * time.Millisecond)
-			}
-		}
-	}
-
-	return nil
-}
-
-// sendItem sends a single item to all syslog servers
-func (s *SyslogReturner) sendItem(item interface{}) error {
-	// Convert item to JSON
-	jsonBytes, err := json.Marshal(item)
-	if err != nil {
-		return fmt.Errorf("failed to marshal item to JSON: %w", err)
-	}
-
-	jsonStr := string(jsonBytes)
-
-	// Send to all servers
-	for _, server := range s.Servers {
-		if err := s.sendToSyslogServer(server, jsonStr); err != nil {
-			// Log error but continue to next server
-			continue
-		}
-	}
-
-	return nil
-}
-
-// sendToSyslogServer sends a message to a specific syslog server
-func (s *SyslogReturner) sendToSyslogServer(server, message string) error {
-	// Format syslog message (RFC 3164 format)
-	// Priority = (Facility * 8) + Severity
-	// Severity 6 = Informational
-	priority := s.Facility*8 + 6
-
-	// Format: <PRI>timestamp hostname tag: message
-	// For simplicity, we'll use a basic format
-	hostname := "gottp"
-	tag := "gottp"
-
-	// Get current timestamp
-	timestamp := time.Now().Format("Jan 2 15:04:05")
-
-	// Format syslog message
-	syslogMsg := fmt.Sprintf("<%d>%s %s %s: %s", priority, timestamp, hostname, tag, message)
-
-	// Send UDP packet
-	addr, err := net.ResolveUDPAddr("udp", fmt.Sprintf("%s:%d", server, s.Port))
-	if err != nil {
-		return fmt.Errorf("failed to resolve UDP address: %w", err)
-	}
-
-	conn, err := net.DialUDP("udp", nil, addr)
-	if err != nil {
-		return fmt.Errorf("failed to dial UDP: %w", err)
-	}
-	defer conn.Close()
-
-	_, err = conn.Write([]byte(syslogMsg))
-	if err != nil {
-		return fmt.Errorf("failed to write UDP packet: %w", err)
-	}
-
-	return nil
-}
-
-// sendToSyslog sends a plain text message to syslog
-func (s *SyslogReturner) sendToSyslog(message string) error {
-	for _, server := range s.Servers {
-		if err := s.sendToSyslogServer(server, message); err != nil {
-			continue
-		}
-	}
-	return nil
-}
-
-// traversePath traverses a path in the data structure
-func traversePath(data interface{}, path []string) (interface{}, error) {
-	// traversePath expects map at root
-	if _, ok := data.(map[string]interface{}); !ok {
-		return nil, fmt.Errorf("traversePath expects map at root, got %T", data)
-	}
-
-	current := data
-
-	for _, key := range path {
-		switch v := current.(type) {
-		case map[string]interface{}:
-			if val, ok := v[key]; ok {
-				current = val
-			} else {
-				return nil, fmt.Errorf("key not found: %s", key)
-			}
-		case []interface{}:
-			// Try to convert key to index
-			index, err := strconv.Atoi(key)
-			if err != nil {
-				return nil, fmt.Errorf("invalid index: %s", key)
-			}
-			if index >= 0 && index < len(v) {
-				current = v[index]
-			} else {
-				return nil, fmt.Errorf("index out of range: %d", index)
-			}
-		default:
-			return nil, fmt.Errorf("cannot traverse path at key: %s", key)
-		}
-	}
-
-	return current, nil
-}
-
-// ParseSyslogOptions parses syslog returner options from a map
-func ParseSyslogOptions(options map[string]interface{}) (*SyslogReturner, error) {
-	// Get servers
+// Syslog is Python TTP's syslog returner: it sends value to syslog servers
+// over UDP, one message per item, as TTP's logging SysLogHandler does.
+//
+// Its settings, read as TTP reads them:
+//   - servers: a server's address, or (from the tag's body) a list of them.
+//     Without servers nothing is sent. A comma isn't a separator:
+//     servers="a,b" is one server, which doesn't resolve;
+//   - port (default 514), read with Python's int();
+//   - facility (default 77): a number, or one of SysLogHandler's facility
+//     names (local7). A message's priority is facility<<3 | 6 (info), so
+//     the default sends <622>. With any other text no message can be
+//     encoded, and nothing is sent, as TTP logs each failure;
+//   - path: the dotted path traverse takes each item along;
+//   - iterate (default true): a list at path sends each of its items. Any
+//     attribute text is true, so only the body's iterate = False turns it
+//     off;
+//   - interval (default 1): milliseconds to wait before each message. It
+//     must be a number, from the body: TTP's interval="5" raises TypeError.
+//
+// value is taken as a list of items (anything else as a one-item list).
+// For each server, in turn, each item that isn't empty is traversed along
+// path, and what that gives is sent unless it is empty: each message is
+// "<priority>" followed by the item as json.dumps writes it (keys sorted:
+// Go maps keep no insertion order). An item path doesn't fit is skipped, as
+// TTP logs it and goes on; a message that can't be sent is dropped.
+//
+// A setting TTP fails on (port="abc", interval="5", a server that doesn't
+// resolve) is an error; messages already sent to an earlier server stay
+// sent.
+func Syslog(value interface{}, kwargs map[string]interface{}) error {
 	var servers []string
-	if serversVal, ok := options["servers"]; ok {
-		switch v := serversVal.(type) {
-		case string:
-			// Split by comma if multiple servers
-			servers = strings.Split(v, ",")
-			for i := range servers {
-				servers[i] = strings.TrimSpace(servers[i])
+	switch s := kwargs["servers"].(type) {
+	case string:
+		if s != "" {
+			servers = []string{s}
+		}
+	case []interface{}:
+		for _, v := range s {
+			str, ok := v.(string)
+			if !ok {
+				return fmt.Errorf("returner=\"syslog\": a server must be a string, not %s", output.PyTypeName(v))
 			}
-		case []string:
-			servers = v
-		case []interface{}:
-			for _, s := range v {
-				if str, ok := s.(string); ok {
-					servers = append(servers, str)
-				}
-			}
+			servers = append(servers, str)
+		}
+	default:
+		if !output.PythonFalsy(s) {
+			return fmt.Errorf("returner=\"syslog\": servers must be a string or a list, not %s", output.PyTypeName(s))
 		}
 	}
-
 	if len(servers) == 0 {
-		return nil, fmt.Errorf("no syslog servers specified")
+		return nil
 	}
-
-	// Get port
 	port := 514
-	if portVal, ok := options["port"]; ok {
-		switch v := portVal.(type) {
-		case int:
-			port = v
-		case string:
-			if p, err := strconv.Atoi(v); err == nil {
-				port = p
-			}
+	if p, ok := kwargs["port"]; ok {
+		n, err := pyInt(p)
+		if err != nil {
+			return fmt.Errorf("returner=\"syslog\": port: %w", err)
 		}
+		port = n
 	}
-
-	// Get facility
-	facility := 77
-	if facilityVal, ok := options["facility"]; ok {
-		switch v := facilityVal.(type) {
+	facility, facilityOK := 77, true
+	if f, ok := kwargs["facility"]; ok {
+		switch v := f.(type) {
 		case int:
 			facility = v
-		case string:
-			if f, err := strconv.Atoi(v); err == nil {
-				facility = f
-			}
-		}
-	}
-
-	// Get path
-	var path []string
-	if pathVal, ok := options["path"]; ok {
-		switch v := pathVal.(type) {
-		case string:
-			if v != "" {
-				path = strings.Split(v, ".")
-			}
-		case []string:
-			path = v
-		case []interface{}:
-			for _, p := range v {
-				if str, ok := p.(string); ok {
-					path = append(path, str)
-				}
-			}
-		}
-	}
-
-	// Get iterate
-	iterate := true
-	if iterateVal, ok := options["iterate"]; ok {
-		switch v := iterateVal.(type) {
+		case int64:
+			facility = int(v)
 		case bool:
-			iterate = v
+			facility = 0
+			if v {
+				facility = 1
+			}
 		case string:
-			iterate = strings.ToLower(v) == "true" || v == "1"
+			facility, facilityOK = facilityNames[v]
+		default:
+			facilityOK = false
 		}
 	}
-
-	// Get interval
-	interval := 1
-	if intervalVal, ok := options["interval"]; ok {
-		switch v := intervalVal.(type) {
+	var path []string
+	switch p := kwargs["path"].(type) {
+	case nil:
+	case string:
+		for _, s := range strings.Split(p, ".") {
+			path = append(path, strings.TrimSpace(s))
+		}
+	case []interface{}:
+		for _, v := range p {
+			path = append(path, fmt.Sprint(v))
+		}
+	default:
+		return fmt.Errorf("returner=\"syslog\": path must be a string, not %s", output.PyTypeName(p))
+	}
+	iterate := true
+	if it, ok := kwargs["iterate"]; ok {
+		iterate = !output.PythonFalsy(it)
+	}
+	interval := time.Millisecond
+	if iv, ok := kwargs["interval"]; ok {
+		var ms float64
+		switch v := iv.(type) {
 		case int:
-			interval = v
-		case string:
-			if i, err := strconv.Atoi(v); err == nil {
-				interval = i
+			ms = float64(v)
+		case int64:
+			ms = float64(v)
+		case float64:
+			ms = v
+		case bool:
+			if v {
+				ms = 1
+			}
+		default:
+			return fmt.Errorf("returner=\"syslog\": interval must be a number of milliseconds, from the tag's body (Python TTP raises TypeError: unsupported operand type(s) for /: '%s' and 'int')", output.PyTypeName(iv))
+		}
+		if ms < 0 || math.IsNaN(ms) {
+			return fmt.Errorf("returner=\"syslog\": interval must not be negative (Python TTP raises ValueError: sleep length must be non-negative)")
+		}
+		interval = time.Duration(ms * float64(time.Millisecond))
+	}
+
+	items, ok := value.([]interface{})
+	if !ok {
+		items = []interface{}{value}
+	}
+	prio := fmt.Sprintf("<%d>", facility<<3|6)
+	for _, server := range servers {
+		addr, err := resolveUDP(server, port)
+		if err != nil {
+			return fmt.Errorf("returner=\"syslog\": %w", err)
+		}
+		conn, err := net.ListenUDP("udp", nil)
+		if err != nil {
+			return fmt.Errorf("returner=\"syslog\": %w", err)
+		}
+		send := func(v interface{}) {
+			time.Sleep(interval)
+			if !facilityOK {
+				return
+			}
+			msg, err := pyjson.Dumps(v)
+			if err != nil {
+				return
+			}
+			_, _ = conn.WriteTo([]byte(prio+msg), addr)
+		}
+		for _, datum := range items {
+			if output.PythonFalsy(datum) {
+				continue
+			}
+			item, err := output.Traverse(datum, path, true)
+			if err != nil || output.PythonFalsy(item) {
+				continue
+			}
+			if list, ok := item.([]interface{}); ok && iterate {
+				for _, i := range list {
+					send(i)
+				}
+			} else {
+				send(item)
 			}
 		}
+		conn.Close()
 	}
+	return nil
+}
 
-	return NewSyslogReturner(servers, port, facility, path, iterate, interval), nil
+// resolveUDP is the address Python's SysLogHandler sends to: the first of
+// getaddrinfo's addresses for host (so "localhost" may be ::1), where
+// net.ResolveUDPAddr would prefer an IPv4 one.
+func resolveUDP(host string, port int) (*net.UDPAddr, error) {
+	if port < 0 || port > 65535 {
+		return nil, fmt.Errorf("port must be 0-65535")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip, uint16(port))), nil
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(context.Background(), host)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("getaddrinfo returns an empty list")
+	}
+	return &net.UDPAddr{IP: ips[0].IP, Port: port, Zone: ips[0].Zone}, nil
+}
+
+// pyInt is Python's int(v) for a setting's value.
+func pyInt(v interface{}) (int, error) {
+	switch x := v.(type) {
+	case int:
+		return x, nil
+	case int64:
+		return int(x), nil
+	case float64:
+		return int(x), nil
+	case bool:
+		if x {
+			return 1, nil
+		}
+		return 0, nil
+	case string:
+		n, err := strconv.Atoi(strings.ReplaceAll(strings.TrimSpace(x), "_", ""))
+		if err != nil {
+			return 0, fmt.Errorf("invalid literal for int() with base 10: '%s'", x)
+		}
+		return n, nil
+	}
+	return 0, fmt.Errorf("int() argument must be a string or a number, not '%s'", output.PyTypeName(v))
 }

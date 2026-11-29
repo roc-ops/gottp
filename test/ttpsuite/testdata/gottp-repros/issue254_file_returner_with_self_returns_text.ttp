@@ -1,0 +1,7 @@
+<template>
+<group name="i">
+interface {{ name }}
+ mtu {{ mtu | to_int }}
+</group>
+<output format="json" returner="file, self" url="issue254-out/" filename="r.json"/>
+</template>

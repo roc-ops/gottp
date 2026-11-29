@@ -8,5 +8,5 @@ i {{ n }}
 </group>
 <output macro="m" returner="terminal"/>
 <output format="json"/>
-<output macro="m" returner="file" url="/tmp/gottp-issue145-out/" filename="x.txt"/>
+<output macro="m" returner="file" url="issue145-out/" filename="x.txt"/>
 </template>

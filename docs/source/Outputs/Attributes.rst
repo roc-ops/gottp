@@ -24,7 +24,7 @@ Formatter name to use. Supported formatters:
 * ``table`` - Table format (list of lists)
 * ``pprint`` - Pretty-print format
 * ``tabulate`` - Plain-text table format, as python-tabulate draws it
-* ``excel`` - Excel spreadsheet format (.xlsx); writes no workbook in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
+* ``excel`` - Excel workbook (.xlsx), saved by ``returner="file"``
 * ``jinja2`` - Jinja2 template rendering; always fails in this release (`#80 <https://github.com/roc-ops/gottp/issues/80>`_)
 * ``n2g`` - Not implemented in this release (#80)
 
@@ -58,15 +58,16 @@ Returner name to use. Supported returners:
 
 * ``self`` - Return to calling function (default)
 * ``terminal`` - Print to terminal
-* ``file`` - Save to file; does nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
-* ``syslog`` - Send to Syslog server; does nothing in this release (#254)
+* ``file`` - Save to a file
+* ``syslog`` - Send to syslog servers over UDP
 
-As in Python TTP, the output returns the formatted value only when the list
+The attribute is a comma-separated list (``returner="file, self"``). As in
+Python TTP, the output returns the formatted value only when the list
 includes ``self``; with any other returners it returns its data unchanged.
-``file`` and ``syslog`` write nothing in this release, so with them alone the
-formatted value is not kept anywhere; the compiler warns.
+``file`` and ``syslog`` have side effects whenever the template is parsed;
+see :doc:`Returners`.
 
-**Example** (writes nothing in this release, #254):
+**Example:**
 
 .. code-block:: xml
 
@@ -127,7 +128,7 @@ url
 
 File path for file returner. Directory where file should be stored.
 
-**Example** (writes nothing in this release, #254):
+**Example:**
 
 .. code-block:: xml
 
@@ -138,9 +139,9 @@ filename
 
 ``filename="name"``
 
-Filename for file returner. Can contain time formatters (similar to Python strftime).
+Filename for the file returner and the excel formatter. Its Python ``strftime`` directives (``%Y``) are filled when the output runs, and for the file returner its ``{name}`` fields are filled from the template's variables (see :doc:`Returners`).
 
-**Example** (writes nothing in this release, #254):
+**Example:**
 
 .. code-block:: xml
 

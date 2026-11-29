@@ -191,6 +191,8 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue262_short_output_tag_body":                   "<out> format = \"json\" turns Parse's result into text",
 	"gottp-repros/issue262_short_output_tag_quoted_gt":              "<out format=\"json\"> turns Parse's result into text",
 	"gottp-repros/issue262_short_output_tags":                       "<out format=csv> and <o format=json> turn Parse's result into text",
+	"gottp-repros/issue254_file_returner_with_self_returns_text":    "<output format=json returner=\"file, self\"> turns Parse's result into text",
+	"gottp-repros/issue254_file_returner_default_url_and_filename":  "a second <output format=table> reshapes Parse's result",
 }
 
 var errNotStreamable = errors.New("not streamable")

@@ -82,6 +82,20 @@ func TestDumpsTTP_Python(t *testing.T) {
 		if got != out.String() {
 			t.Errorf("%s:\n got %s\nwant %s", c.py, got, out.String())
 		}
+		// Dumps is json.dumps with its defaults, as the syslog returner
+		// calls it (#254); the cases' dicts are in sorted key order.
+		cmd = exec.Command(py, "-I", "-c", `import json, sys; sys.stdout.write(json.dumps(eval(sys.argv[1]), sort_keys=True))`, c.py)
+		out.Reset()
+		cmd.Stdout = &out
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("python %s: %v", c.py, err)
+		}
+		if got, err = Dumps(c.go_); err != nil {
+			t.Fatal(err)
+		}
+		if got != out.String() {
+			t.Errorf("Dumps %s:\n got %s\nwant %s", c.py, got, out.String())
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package compiler
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -164,9 +165,13 @@ func checkCalls(t *CompiledTemplate) error {
 		if _, _, _, err := out.Condition(); err != nil {
 			return fmt.Errorf("%s: %v", scope, err)
 		}
-		for _, returner := range strings.Split(out.Returner, ",") {
-			if returner = strings.TrimSpace(returner); returner == "file" || returner == "syslog" {
-				c.warnings = append(c.warnings, fmt.Sprintf("%s: returner=%q writes nothing in this release (#254); as in Python TTP, the output returns its data unchanged unless the returners include \"self\"", scope, returner))
+		if runtime.GOOS == "js" {
+			// js/wasm (the editor, in a browser) has no filesystem and
+			// no UDP.
+			for _, returner := range strings.Split(out.Returner, ",") {
+				if returner = strings.TrimSpace(returner); returner == "file" || returner == "syslog" {
+					c.warnings = append(c.warnings, fmt.Sprintf("%s: returner=%q does nothing in the browser (js/wasm) build, which has no filesystem or network; as in Python TTP, the output returns its data unchanged unless the returners include \"self\"", scope, returner))
+				}
 			}
 		}
 		if v, ok := out.Attributes["macro"]; ok {

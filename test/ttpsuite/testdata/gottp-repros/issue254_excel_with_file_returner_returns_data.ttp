@@ -1,0 +1,9 @@
+<template>
+<group name="i">
+interface {{ name }}
+ mtu {{ mtu | to_int }}
+</group>
+<output format="excel" returner="file" url="issue254-out/" filename="r">
+table = [{"path": "i", "tab_name": "ifs"}, {"path": "i", "headers": "mtu"}]
+</output>
+</template>

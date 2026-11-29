@@ -14,7 +14,7 @@ While networking devices continue to develop API capabilities, there is a big fo
 
 There are a number of tools available to parse text data, but, the author of TTP believes that parsing data is only part of the work flow, where the ultimate goal is to make use of the actual data.
 
-Say we have configuration files and we want to create a report of all IP addresses configured on devices together with VRFs and interface descriptions, report should have csv format. To do that we have (1) collect data from various inputs and maybe sort and prepare it, (2) parse that data, (3) format it in certain way and (4) save it somewhere or pass to other program(s). GoTTP handles steps 2 to 4; pass it the text you collected. In this release it returns or prints the result rather than saving it (`#254 <https://github.com/roc-ops/gottp/issues/254>`_).
+Say we have configuration files and we want to create a report of all IP addresses configured on devices together with VRFs and interface descriptions, report should have csv format. To do that we have (1) collect data from various inputs and maybe sort and prepare it, (2) parse that data, (3) format it in certain way and (4) save it somewhere or pass to other program(s). GoTTP handles steps 2 to 4; pass it the text you collected.
 
 Core Functionality
 ------------------
@@ -68,10 +68,8 @@ GoTTP reads TTP templates and aims to give the same results as Python TTP
   errors.
 
 There is no command-line tool and no multiprocessing mode; use goroutines
-instead. The ``self`` and ``terminal`` returners and most of TTP's output formatters
-work; ``jinja2`` and ``n2g`` don't yet (#80), and the ``file`` and ``syslog``
-returners and the ``excel`` formatter write nothing in this release
-(`#254 <https://github.com/roc-ops/gottp/issues/254>`_). An
+instead. All of TTP's returners and most of its output formatters work;
+``jinja2`` and ``n2g`` don't yet (#80). An
 ``<input>`` tag doesn't load files yet
 (`#246 <https://github.com/roc-ops/gottp/issues/246>`_); pass the text to
 ``Parse``.

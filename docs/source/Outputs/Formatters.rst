@@ -23,8 +23,8 @@ GoTTP supports a number of output formatters.
      - Results formatted in a pretty-printed, human-readable format (similar to Python pprint)
    * - ``tabulate`` ✅
      - Results formatted as a plain-text table with aligned columns
-   * - ``excel``
-     - Excel spreadsheet (.xlsx). Writes no workbook in this release (#254)
+   * - ``excel`` ✅
+     - Excel workbook (.xlsx), saved by ``returner="file"``
    * - ``jinja2`` ❌
      - Results rendered using Jinja2-style templates. ``format="jinja2"`` always fails in this release (#80)
    * - ``n2g`` ❌
@@ -82,7 +82,7 @@ csv
 
 Uses table formatter results to emit CSV spreadsheet format.
 
-**Example** (writes nothing in this release, #254):
+**Example:**
 
 .. code-block:: xml
 
@@ -168,30 +168,39 @@ gives:
 excel
 -----
 
-.. note::
+Results formatted as an Excel workbook, as TTP's excel formatter (which uses openpyxl) formats them, with one sheet per item of the ``table`` setting. Each sheet's rows are made as the table formatter makes them. ``returner="file"`` saves the workbook as ``url/filename``, adding ``.xlsx`` when the filename doesn't end with it. gottp writes the workbook with `excelize <https://github.com/xuri/excelize>`_, so no Python or openpyxl is needed.
 
-   In this release ``format="excel"`` writes no workbook (`#254 <https://github.com/roc-ops/gottp/issues/254>`_): it
-   returns the data as a string, and ``returner="file"`` writes nothing. The
-   rest of this section describes TTP's formatter.
+**Settings:**
 
-Results formatted as Excel spreadsheet (.xlsx file). Supports multiple tabs, custom headers, and styling.
+* ``table`` - required, in the tag's body: a list of dicts, one per sheet. Each takes:
 
-This formatter uses the table formatter to construct table structure, then writes it to an Excel file.
+  * ``path`` - dot-separated path to the sheet's results. Required in practice: as in TTP, a sheet without a path looks up the key ``""``, which fails the parse.
+  * ``headers`` - comma-separated headers, or a list; default every row's keys, sorted
+  * ``missing`` - value for a cell a row has no key for, default empty
+  * ``key`` - key name to turn a dictionary into rows, as the table formatter's ``key``
+  * ``strict`` - default true; with false a path that isn't in the results gives an empty sheet instead of failing
+  * ``tab_name`` - the sheet's name, default ``Sheet<index>`` counting from 0 (``Sheet0``, ``Sheet1``). A name a sheet already has (compared without case) gets a number added, as openpyxl adds it (``ifs1``).
 
-**Supported attributes:**
+* ``filename`` - required; the workbook's name.
+* ``url`` - the folder, default ``./Output/``.
+* ``update`` - with a true value and an existing ``url/filename`` workbook, that workbook is loaded: a sheet it already has gets the new rows added after its own, without the headers, and other sheets are added. As in TTP, any attribute text is true; ``update="False"`` updates too.
 
-* ``path`` - Dot-separated path to results data
-* ``headers`` - Comma-separated list of table headers
-* ``missing`` - Value to use for missing cells (default: empty string)
-* ``key`` - Key name to transform dictionary to list
-* ``tab_name`` - Name of the Excel tab (default: "Sheet1")
-* ``update`` - Whether to update existing file (default: false)
+Cells hold what openpyxl writes: strings (cut to 32767 characters; one starting with ``=`` is a formula), numbers, ``True`` and ``False``. A ``None`` or empty value leaves the cell empty, and a list or dict value fails the parse (openpyxl's ``Cannot convert ... to Excel``), as does a character openpyxl rejects. The headers aren't styled.
+
+With ``returner="self"`` the result is the workbook, whose JSON form lists each sheet's name and the rows the output added (``{"sheets": [{"name": "interfaces", "rows": [["interface", "ip"], ...]}]}``); Python TTP's is an openpyxl ``Workbook`` object.
 
 **Example:**
 
 .. code-block:: xml
 
-   <output format="excel" returner="file" url="/path/to/output" filename="results.xlsx"/>
+   <output format="excel" returner="file" url="./Output/" filename="results_%Y-%m-%d.xlsx" load="yaml">
+   table:
+     - path: interfaces
+       headers: interface, ip, mask, vrf, description
+       tab_name: interfaces
+     - path: bgp_peers
+       tab_name: bgp_peers
+   </output>
 
 jinja2
 ------

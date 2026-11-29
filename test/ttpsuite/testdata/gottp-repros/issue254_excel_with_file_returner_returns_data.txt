@@ -1,0 +1,4 @@
+interface Gi1
+ mtu 1500
+interface Gi2
+ mtu 9000

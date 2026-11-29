@@ -1,0 +1,8 @@
+<template>
+<group name="i">
+interface {{ name }}
+ mtu {{ mtu | to_int }}
+</group>
+<output name="o" format="csv" path="i" returner="file"/>
+<output format="table" path="i"/>
+</template>

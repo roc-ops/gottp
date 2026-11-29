@@ -55,10 +55,15 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 
 ## Output Format Differences
 
-### `file` and `syslog` returners do nothing (#254)
-- **gottp:** `returner="file"` and `returner="syslog"` are accepted, with a compile warning, but nothing is written or sent: `<output format="json" returner="file" url="/tmp/out/" filename="r.json"/>` creates no file. As in TTP, the output returns its data unchanged unless the list includes `self`, so the formatted value isn't kept: use `returner="self"` and write the result `Parse` returns yourself. `self` and `terminal` work.
-- **Python TTP 0.10.1:** writes `r.json`, or sends the result to the syslog server, and the output returns its data unchanged, as for any returner list without `self`.
-- **Test Status**: documented only. Tracked in #254 (with the `excel` formatter).
+### File and syslog returners and the excel formatter (#254)
+- **gottp:** `returner="file"`, `returner="syslog"` and `format="excel"` (saved by `returner="file"`) write and send what Python TTP 0.10.1 does: the same files, byte for byte for every formatter whose text matches TTP's, the same syslog messages, and workbooks with the same sheets and cells as openpyxl reads them. The differences:
+  - **Time:** a filename's `strftime` directives, and the time in the default `<name>_output_<time>.txt`, are taken when the output runs. TTP applies the directives when the template loads and takes the default's time once, when `ttp` is imported, so in one process every parse writes the same default file. gottp caches compiled templates, so it takes the time each run and writes a new file.
+  - **Key order:** the text written for `format="raw"` (Python's `str()`) and the JSON each syslog message holds sort dict keys; Python keeps insertion order. gottp's `str()` here quotes strings as Python's `repr` does.
+  - **Browser:** in the js/wasm build (the editor), which has no filesystem or network, `file` and `syslog` do nothing, and the compiler warns.
+  - **Encoding:** text is written as UTF-8 on every platform; Python uses the locale's encoding (UTF-8 on Linux and macOS). As in Python's text mode, `\n` is written as `\r\n` on Windows.
+  - **Excel:** a `tab_name` longer than 31 characters, or starting or ending with an apostrophe, fails the parse (excelize rejects it); openpyxl warns and writes a sheet Excel may refuse. A string that is an Excel error code (`#N/A`) is written as text; openpyxl writes an error cell, with the same value. TTP's formatter removes `tab_name` from its settings as it runs, so a second parse with the same `ttp` object names the sheets `Sheet<index>`; gottp keeps the names. With `returner="self"` gottp's result is a workbook whose JSON form is `{"sheets": [{"name": ..., "rows": [...]}]}`; TTP's is an openpyxl `Workbook`, which `json.dumps` can't write.
+- **Python TTP 0.10.1:** as above. A setting TTP raises on fails gottp's parse with an error too: an output without `name` or `filename` (`TypeError`), a `url` whose parent doesn't exist, a syslog server that doesn't resolve (`servers="a,b"` is one name), `port="abc"`, `interval="5"` as an attribute, and an excel output without `table` (TTP exits) or `filename`, or with a sheet without `path`.
+- **Test Status**: `test/returners_ttp_test.go` runs each case through gottp and TTP (`GOTTP_PYTHON`) in temporary folders and compares the files, the messages sent to a local UDP listener, and the workbooks as openpyxl reads them (skipped without openpyxl). The yaml and pprint cases are skipped: those formatters' text differs (#263, #279).
 
 ### YAML Formatter (#263)
 - **Status**: Implemented; the text differs from PyYAML's `yaml.dump(data, default_flow_style=False)`: a key or value that is a YAML 1.1 boolean (`n`) is quoted, a numeric string is double-quoted (`"2"`, PyYAML `'2'`), nested list items are indented differently, and a multi-line string is a `|-` block.
@@ -80,9 +85,8 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Test Status**: `internal/tabulate` compares 1129 tables (every table format, the keyword arguments TTP users pass, numbers as strings, empty and missing cells, ANSI colors, line breaks, wide characters) with python-tabulate's text byte for byte (`testdata/gen_golden.py` writes them); `test/ttpsuite` runs TTP's `test_tabulate_formatter` and the `issue102_tabulate_*` and `issue255_tabulate_*` repros. `test/comparison` skips it, because its Python environment has no `tabulate`.
 
 ### Excel Formatter
-- **Status**: Writes no workbook in this release (#254): `format="excel"` returns the data as a string (`["[[g] [map[v:1]]]"]`), and `returner="file"` creates no file
-- **Reason**: Requires `openpyxl` library in Python TTP
-- **Test Status**: Skipped in comparison tests (marked as known difference)
+- **Status**: Implemented with excelize (#254); see [File and syslog returners and the excel formatter](#file-and-syslog-returners-and-the-excel-formatter-254).
+- **Test Status**: `test/returners_ttp_test.go` compares workbooks with TTP's when openpyxl is installed. `TestOutputFormatterExcel` in `test/comparison` stays skipped: its template has no `table`, so TTP exits.
 
 ### Jinja2 Formatter
 - **Status**: Not working: nothing sets the formatter's template content, so every `format="jinja2"` output fails the parse with `jinja2 formatter requires template content` (#80)

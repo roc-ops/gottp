@@ -231,17 +231,27 @@ func jsonRoundTrip(v interface{}) (interface{}, error) {
 	return result, nil
 }
 
-// enterPytestDir makes testdata/pytest the working directory for the rest of
-// the test, because templates reference assets as ./assets/..., relative to
-// TTP's test/pytest. It returns its absolute path.
+// enterPytestDir makes a copy of testdata/pytest the working directory for
+// the rest of the test, because templates reference assets as ./assets/...,
+// relative to TTP's test/pytest. A copy, in a temporary directory, so an
+// output with returner="file" writes there and not into the repository
+// (record.py does the same). It returns the copy's absolute path.
 func enterPytestDir(t *testing.T) string {
 	t.Helper()
-	abs, err := filepath.Abs(filepath.Join("testdata", "pytest"))
+	src, err := filepath.Abs(filepath.Join("testdata", "pytest"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(abs)
-	return abs
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(dir, "pytest")
+	if err := os.CopyFS(dir, os.DirFS(src)); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	return dir
 }
 
 // TestTTPSuite replays TTP 0.10.1's own test suite (testdata/cases).

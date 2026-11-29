@@ -508,6 +508,7 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 		}
 		r.usePathResolverFor(d.key)
 		dvars := r.datumVars(vars, d.data)
+		r.lastDatumVars = dvars
 
 		processedInputData, err := r.processInputFunctions(d.name, d.data, dvars)
 		if err != nil {
