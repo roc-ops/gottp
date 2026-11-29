@@ -1,0 +1,17 @@
+<lookup name="p" load="python">
+m = {1: "int-one", "2": "str-two", 3.0: "float-three"}
+</lookup>
+<lookup name="y" load="yaml">
+65100: int-asn
+"65200": str-asn
+</lookup>
+<lookup name="i" load="ini">
+[m]
+1 = ini-one
+</lookup>
+<group name="int">
+int {{ v | to_int | lookup("p.m", add_field="p") | lookup("y", add_field="y") | lookup("i.m", add_field="i") }}
+</group>
+<group name="str">
+str {{ v | lookup("p.m", add_field="p") | lookup("y", add_field="y") | lookup("i.m", add_field="i") }}
+</group>

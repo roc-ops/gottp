@@ -3,6 +3,7 @@ package match
 import (
 	"errors"
 	"fmt"
+	"github.com/roc-ops/gottp/internal/variable"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -181,34 +182,17 @@ func lookup(value interface{}, args []string, kwargs map[string]interface{}) (in
 	}
 
 	lookupTables, _ := kwargs["_lookup_tables"].(map[string]map[string]interface{})
-	table, exists := LookupTableAt(lookupTables, tablePath)
+	lookupKeys, _ := kwargs["_lookup_keys"].(map[string]variable.PyKeys)
+	table, keys, path, exists := LookupTableKeysAt(lookupTables, lookupKeys, tablePath)
 	if !exists {
 		return value, nil // Table not found
 	}
 
-	// Convert value to string for lookup
-	valueStr := fmt.Sprintf("%v", value)
-
-	// Look up the value in the table
-	// Try exact match first
-	lookupResult, found := table[valueStr]
-	if !found {
-		// Try with quotes (for YAML tables with quoted keys like '65100')
-		// YAML parser might preserve quotes in keys, so try both
-		lookupResult, found = table["'"+valueStr+"'"]
-		if !found {
-			lookupResult, found = table[`"`+valueStr+`"`]
-		}
-		// Also try converting value to number and back (YAML might parse '65100' as number)
-		// But table keys are strings, so convert int back to string
-		if !found {
-			// Try as integer key (convert to string)
-			if intVal, err := strconv.Atoi(valueStr); err == nil {
-				intStr := strconv.Itoa(intVal)
-				lookupResult, found = table[intStr]
-			}
-		}
-	}
+	// The value is looked up by its Python value, as TTP's
+	// lookup_data[data] does: the int 1 (after to_int) finds the key 1 of
+	// a python or yaml table only, not the key "1", and the string "1"
+	// finds the key "1" only.
+	lookupResult, found := keys.Get(table, path, value)
 	if !found {
 		return value, nil // No match found, return original value
 	}
@@ -267,6 +251,15 @@ func pyKeyString(v interface{}) string {
 // name, so a table given with a dotted name (ParseOptions.Lookups) is
 // found. It reports false when the path leads to no table.
 func LookupTableAt(tables map[string]map[string]interface{}, path string) (map[string]interface{}, bool) {
+	table, _, _, ok := LookupTableKeysAt(tables, nil, path)
+	return table, ok
+}
+
+// LookupTableKeysAt is LookupTableAt for tables whose keys that aren't
+// Python strings keys holds, by lookup name. A part of the path is a
+// string, so it doesn't find a key 1 that is an int. It also returns the
+// table's PyKeys and its path in them.
+func LookupTableKeysAt(tables map[string]map[string]interface{}, keys map[string]variable.PyKeys, path string) (map[string]interface{}, variable.PyKeys, []string, bool) {
 	parts := strings.Split(path, ".")
 	for i := range parts {
 		parts[i] = strings.TrimSpace(parts[i])
@@ -274,16 +267,18 @@ func LookupTableAt(tables map[string]map[string]interface{}, path string) (map[s
 	table, ok := tables[parts[0]]
 	if !ok {
 		table, ok = tables[path]
-		return table, ok
+		return table, keys[path], nil, ok
 	}
-	for _, p := range parts[1:] {
-		next, ok := table[p].(map[string]interface{})
-		if !ok {
-			return nil, false
+	pyKeys := keys[parts[0]]
+	for i, p := range parts[1:] {
+		v, found := pyKeys.Get(table, parts[1:i+1], p)
+		next, ok := v.(map[string]interface{})
+		if !found || !ok {
+			return nil, nil, nil, false
 		}
 		table = next
 	}
-	return table, true
+	return table, pyKeys, parts[1:], true
 }
 
 // to converts value to specified type
@@ -1363,7 +1358,7 @@ func rlookup(value interface{}, args []string, kwargs map[string]interface{}) (i
 	// Split path to get table name and nested path
 	pathParts := strings.Split(tablePath, ".")
 	tableName := pathParts[0]
-	
+
 	table, exists := lookupTables[tableName]
 	if !exists {
 		return value, nil // Table not found
@@ -1405,7 +1400,7 @@ func rlookup(value interface{}, args []string, kwargs map[string]interface{}) (i
 			addField = field
 			hasAddField = true
 		}
-		
+
 		// Also check args for add_field (in case it's passed positionally)
 		if !hasAddField && len(args) > 1 {
 			for _, arg := range args[1:] {
@@ -1425,7 +1420,7 @@ func rlookup(value interface{}, args []string, kwargs map[string]interface{}) (i
 	valueStr := fmt.Sprintf("%v", value)
 	var matchedKey string
 	var matchedValue interface{}
-	
+
 	for k, v := range targetTable {
 		// Check if the key pattern is contained in the value (substring match)
 		// This handles patterns like "-mel-" matching "vic-mel-core1"

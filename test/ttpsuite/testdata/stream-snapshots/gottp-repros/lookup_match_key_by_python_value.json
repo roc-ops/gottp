@@ -1,0 +1,14 @@
+{
+ "records": [
+  {"group_path":"int","src_range":[0,6],"record":{"p":"int-one","v":1}},
+  {"group_path":"int","src_range":[6,12],"record":{"v":2}},
+  {"group_path":"int","src_range":[12,18],"record":{"p":"float-three","v":3}},
+  {"group_path":"int","src_range":[18,28],"record":{"v":65100,"y":"int-asn"}},
+  {"group_path":"int","src_range":[28,76],"record":{"v":65200}},
+  {"group_path":"str","src_range":[38,44],"record":{"i":"ini-one","v":"1"}},
+  {"group_path":"str","src_range":[44,50],"record":{"p":"str-two","v":"2"}},
+  {"group_path":"str","src_range":[50,56],"record":{"v":"3"}},
+  {"group_path":"str","src_range":[56,66],"record":{"v":"65100"}},
+  {"group_path":"str","src_range":[66,76],"record":{"v":"65200","y":"str-asn"}}
+ ]
+}

@@ -1,6 +1,7 @@
 package gottp
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -199,4 +200,54 @@ x {{ x }}
 			}
 		}
 	}
+}
+
+// A saved template keeps the types of its lookup tables' keys that aren't
+// strings, so lookup() still finds the int 1 under the key 1 only.
+func TestSaveLoadKeepsLookupKeyTypes(t *testing.T) {
+	ct, err := CompileTemplate(`<lookup name="p" load="python">
+m = {1: "int-one", "2": "str-two"}
+</lookup>
+<group name="g">
+v {{ v | to_int | lookup("p.m", add_field="f") }}
+</group>
+<group name="g" lookup="v, name='p.m', add_field='f'">
+s {{ v }}
+</group>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"g":[{"f":"int-one","v":1},{"v":2},{"v":"1"},{"f":"str-two","v":"2"}]}]`
+	parse := func(ct *CompiledTemplate) string {
+		r, err := ct.Parse(Inputs{"Default_Input": "v 1\nv 2\ns 1\ns 2\n"}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return toJSONString(t, r)
+	}
+	if got := parse(ct); got != want {
+		t.Fatalf("before saving: %s, want %s", got, want)
+	}
+	for _, format := range []string{"gob", "json", "yaml"} {
+		data, err := SaveCompiledTemplate(ct, format)
+		if err != nil {
+			t.Fatalf("%s save: %v", format, err)
+		}
+		loaded, err := LoadCompiledTemplate(data, format)
+		if err != nil {
+			t.Fatalf("%s load: %v", format, err)
+		}
+		if got := parse(loaded); got != want {
+			t.Errorf("after a %s round trip: %s, want %s", format, got, want)
+		}
+	}
+}
+
+func toJSONString(t *testing.T, v interface{}) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

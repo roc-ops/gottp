@@ -36,3 +36,7 @@ saves its records under the key ``""`` in the parent's record
 (``[{"": {"ip": ...}, "interface": "Loopback0"}]``). Use ``name="_"`` for the
 null path. A top group's ``name=""`` is anonymous, like a group without
 ``name``.
+
+In a source map, the ``ResultPath`` of such a child's match ends with the
+empty key after a ``.``: ``p[0].`` is the ``""`` key in the first record of
+the group ``p``.

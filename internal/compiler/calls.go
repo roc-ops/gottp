@@ -125,7 +125,7 @@ type callChecker struct {
 func checkCalls(t *CompiledTemplate) error {
 	c := &callChecker{vars: t.Vars}
 	for _, g := range t.Groups {
-		if err := c.group(g); err != nil {
+		if err := c.group(g, ""); err != nil {
 			return err
 		}
 	}
@@ -213,8 +213,11 @@ func checkCalls(t *CompiledTemplate) error {
 	return nil
 }
 
-func (c *callChecker) group(g *CompiledGroup) error {
-	scope := fmt.Sprintf("group %q", g.Name)
+// group checks g, whose parent's label (parser.GroupLabel) is parent, ""
+// for a top group.
+func (c *callChecker) group(g *CompiledGroup, parent string) error {
+	_, named := g.Attributes["name"]
+	scope := parser.GroupLabel(g.Name, named, parent)
 	for _, cp := range g.Patterns {
 		for _, name := range variableNames(cp) {
 			if err := c.variable(scope, cp.Variables[name]); err != nil {
@@ -296,7 +299,7 @@ func (c *callChecker) group(g *CompiledGroup) error {
 		}
 	}
 	for _, child := range g.Groups {
-		if err := c.group(child); err != nil {
+		if err := c.group(child, scope); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,10 @@
+int 1
+int 2
+int 3
+int 65100
+int 65200
+str 1
+str 2
+str 3
+str 65100
+str 65200

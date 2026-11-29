@@ -9,10 +9,10 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 177 / skipped-by-issue 17 / design 6 of 200
-gottp repros: pass 781 / skipped-by-issue 0 / design 16 of 797
-source-map parity: same 1000 / diverge 0 of 1000
-stream snapshots: 620 streamable of 1000 cases
+TTP 0.10.1 suite: pass 180 / skipped-by-issue 14 / design 6 of 200
+gottp repros: pass 799 / skipped-by-issue 0 / design 18 of 817
+source-map parity: same 1020 / diverge 0 of 1020
+stream snapshots: 622 streamable of 1020 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -805,6 +805,9 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue75_group_lookup_functions_and_positional` | `functions="lookup(...)"` and positional arguments (#75) | passes |
 | `issue75_group_lookup_runs_in_attribute_order` | `lookup=` runs in attribute order with `contains=` (#75) | passes |
 | `issue75_group_lookup_child_group` | `lookup=` on a child group (#75) | passes |
+| `issue75_group_lookup_key_by_python_value` | the key's value is looked up by its Python value: an int doesn't find an ini table's string key (#75) | passes |
+| `issue75_group_lookup_int_and_str_keys` | a python table's int, float, `True` and string keys, and a yaml table's int keys (#75) | passes |
+| `lookup_match_key_by_python_value` | the match `lookup()` finds a value by its Python value: `to_int`'s 1 finds a python or yaml table's int key 1, and the string `"1"` finds a string key only (#75) | passes |
 | `issue244_child_group_empty_name` | a child `<group name="">` saves under the key `""` (#244's repro) | passes |
 | `issue244_nested_empty_names` | nested `name=""` children, one with several records (#244) | passes |
 | `issue244_top_group_empty_name_is_anonymous` | a top group's `name=""` is anonymous (#244) | passes |

@@ -92,3 +92,36 @@ func TestUnknownTagInGroupWarning(t *testing.T) {
 		}
 	}
 }
+
+// A tag closed by an ancestor's end tag, or never closed, fails the
+// compile, as Python TTP fails to load the template ("mismatched tag").
+// The XML decoder isn't strict, so it closed such a tag at the ancestor's
+// end tag, and the lines after it went into it with no warning.
+func TestUnclosedTagFailsCompile(t *testing.T) {
+	cases := []struct{ name, tmpl, want string }{
+		{"child input", "<group name=\"i\">\ninterface {{ n }}\n<input>\n desc {{ d }}\n</group>\n",
+			"<input> at line 3 is not closed before </group> at line 5"},
+		{"child group", "<group name=\"i\">\ninterface {{ n }}\n<group name=\"d\">\n desc {{ d }}\n</group>\n<group name=\"v\">\nvlan {{ v }}\n</group>\n",
+			"<group> at line 1 is never closed"},
+		{"unclosed template", "<template>\n<group name=\"i\">\ninterface {{ n }}\n</group>\n",
+			"<template> at line 1 is never closed"},
+		{"stray end tag", "<group name=\"i\">\ninterface {{ n }}\n</input>\n</group>\n",
+			"<group> at line 1 is not closed before </input> at line 3"},
+	}
+	for _, c := range cases {
+		_, err := ParseTemplate(c.tmpl)
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "mismatched tag") {
+			t.Errorf("%s: error %v, want %q", c.name, err, c.want)
+		}
+	}
+	// Self-closing and properly closed tags are fine.
+	for _, ok := range []string{
+		"<group name=\"i\">\ninterface {{ n }}\n<group name=\"x\"/>\n</group>\n",
+		"<group name=\"i\">\ninterface {{ n }}\n<input name=\"x\">\n desc {{ d }}\n</input >\n</group>\n",
+		"<template>\n<group name=\"i\">\ninterface {{ n }}\n</group>\n</template>\n",
+	} {
+		if _, err := ParseTemplate(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+}

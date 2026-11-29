@@ -1,0 +1,10 @@
+<lookup name="t" load="ini">
+[m]
+1 = one
+</lookup>
+<group name="int" lookup="d, name='t.m'">
+desc {{ d | to_int }}
+</group>
+<group name="str" lookup="d, name='t.m'">
+name {{ d }}
+</group>

@@ -1,0 +1,6 @@
+int 1
+int 2
+int 3
+str 1
+str 2
+str 3

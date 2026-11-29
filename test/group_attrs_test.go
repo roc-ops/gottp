@@ -108,6 +108,16 @@ func TestGroupLookupErrorsAndSources(t *testing.T) {
 		`lookup="'n', 't', name='t'"`:       "TypeError: lookup() got multiple values for argument 'name'",
 		`functions="lookup(name='t')"`:      "TypeError: lookup() missing 1 required positional argument: 'key'",
 		`lookup="'n', 1, 2, 3, 4, 5, 6, 7"`: "TypeError: lookup() takes from 2 to 8 positional arguments but 9 were given",
+		// Python checks the keywords before the count of positional
+		// arguments, and data is lookup()'s first parameter.
+		`lookup="'n', 1, 2, 3, 4, 5, 6, 7, foo=1"`: "TypeError: lookup() got an unexpected keyword argument 'foo'",
+		`lookup="'n', data=1"`:                     "TypeError: lookup() got multiple values for argument 'data'",
+		// A built-in group function beside lookup= binds its arguments
+		// the same way; the first attribute that fails is the error.
+		`equal="n, a, b" lookup="'n', name='t'"`:               "TypeError: equal() takes 3 positional arguments but 4 were given",
+		`lookup="'n', name='t', foo=1" equal="n, a, b"`:        "TypeError: lookup() got an unexpected keyword argument 'foo'",
+		`lookup="'n', name='t'" set="zz, foo=1"`:               "TypeError: set_func() got an unexpected keyword argument 'foo'",
+		`contains="n" lookup="'n', name='t'" to_ip="ip, m, x"`: "TypeError: to_ip() takes 3 positional arguments but 4 were given",
 	} {
 		tmpl := "<group name=\"g\" " + attr + ">\ni {{ n }}\n</group>"
 		ct, err := gottp.CompileTemplate(tmpl)
@@ -203,7 +213,59 @@ func TestGroupLookupCustomOverride(t *testing.T) {
 	}
 }
 
+// A python lookup table's int key past 64 bits is found by the big int
+// to_int gives, in the group lookup= and the match lookup alike, and not
+// by a string key of the same digits, as in TTP.
+func TestGroupLookupBigIntKey(t *testing.T) {
+	tmpl := `<lookup name="t" load="python">
+big = {1180591620717411303424: "found", "1180591620717411303425": "str"}
+</lookup>
+<group name="g*" to_int="n" lookup="'n', name='t.big', add_field='f'">
+i {{ n }}
+</group>
+<group name="m*">
+i {{ n | to_int | lookup("t.big", add_field="f") }}
+</group>`
+	ct, err := gottp.CompileTemplate(tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ct.Parse(gottp.Inputs{"Default_Input": "i 1180591620717411303424\ni 1180591620717411303425\n"}, nil, nil)
+	want := `[{"g":[{"f":"found","n":1180591620717411303424},{"n":1180591620717411303425}],"m":[{"f":"found","n":1180591620717411303424},{"n":1180591620717411303425}]}]`
+	if err != nil || toJSON(res) != want {
+		t.Errorf("result %s, error %v; want %s", toJSON(res), err, want)
+	}
+}
+
 func toJSON(v interface{}) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// A warning on a group without a name names its parent too, so it says
+// which group it is about.
+func TestAnonymousChildGroupWarningsNameParent(t *testing.T) {
+	for _, c := range []struct{ tmpl, want string }{
+		{"<group name=\"p\">\ni {{ n }}\n<group Contains=\"m\">\n j {{ m }}\n</group>\n</group>", `anonymous group in group "p": attribute Contains=`},
+		{"<group name=\"p\">\ni {{ n }}\n<group name=\"\" Contains=\"m\">\n j {{ m }}\n</group>\n</group>", `group "" in group "p": attribute Contains=`},
+		{"<group name=\"p\">\ni {{ n }}\n<group>\n<td>{{ v }}</td>\n</group>\n</group>", `anonymous group in group "p": tag <td> is read as text`},
+		{"<group Contains=\"m\">\ni {{ n }}\n</group>", `anonymous group: attribute Contains=`},
+	} {
+		ct, err := gottp.CompileTemplate(c.tmpl)
+		if err != nil {
+			t.Fatalf("%q: compile: %v", c.tmpl, err)
+		}
+		if !strings.Contains(strings.Join(ct.GetWarnings(), "\n"), c.want) {
+			t.Errorf("%q: warnings %q lack %q", c.tmpl, ct.GetWarnings(), c.want)
+		}
+	}
+}
+
+// A tag inside a group that its own end tag doesn't close fails the
+// compile, as Python TTP fails to load the template ("mismatched tag").
+func TestUnclosedChildTagFailsCompile(t *testing.T) {
+	_, err := gottp.CompileTemplate("<group name=\"i\">\ninterface {{ n }}\n<input>\n desc {{ d }}\n</group>\n")
+	if err == nil || !strings.Contains(err.Error(), "<input> at line 3 is not closed before </group> at line 5") {
+		t.Fatalf("error %v, want <input> not closed", err)
+	}
 }

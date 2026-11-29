@@ -18,7 +18,13 @@ import (
 // this covers the literals <vars> values are written as. Tuples become
 // []interface{}. It reports false if s is not such a literal.
 func parsePythonLiteral(s string) (interface{}, bool) {
-	p := &pyLiteralParser{s: s}
+	return parsePythonLiteralKeys(s, nil)
+}
+
+// parsePythonLiteralKeys is parsePythonLiteral that records the dicts'
+// keys that aren't strings in kt (see PyKeys).
+func parsePythonLiteralKeys(s string, kt keyTypes) (interface{}, bool) {
+	p := &pyLiteralParser{s: s, keys: kt}
 	p.skipSpace()
 	v, err := p.value()
 	if err != nil {
@@ -61,6 +67,8 @@ type pyLiteralParser struct {
 	depth int
 	// tuple is set when the last list or tuple read was a tuple.
 	tuple bool
+	// keys, when not nil, records the dicts' keys that aren't strings.
+	keys keyTypes
 }
 
 // maxLiteralDepth bounds how deeply lists, tuples and dicts nest, so a
@@ -236,6 +244,7 @@ func (p *pyLiteralParser) dict() (interface{}, error) {
 			keys[id] = key
 		}
 		out[key] = v
+		p.keys.set(out, key, k)
 		p.skipSpace()
 		if p.i >= len(p.s) {
 			return nil, fmt.Errorf("unterminated dict")
@@ -508,9 +517,30 @@ func pyKeyIdentity(k interface{}) string {
 		return "n:0"
 	case int:
 		return fmt.Sprintf("n:%d", x)
+	case int64:
+		return fmt.Sprintf("n:%d", x)
+	case int32:
+		return fmt.Sprintf("n:%d", x)
+	case uint64:
+		return fmt.Sprintf("n:%d", x)
+	case uint:
+		return fmt.Sprintf("n:%d", x)
+	case float32:
+		return pyKeyIdentity(float64(x))
+	case *big.Int:
+		if x.IsInt64() {
+			return pyKeyIdentity(x.Int64())
+		}
+		return "n:" + x.String()
 	case float64:
 		if x == math.Trunc(x) && math.Abs(x) < 1<<62 {
 			return fmt.Sprintf("n:%d", int64(x))
+		}
+		if x == math.Trunc(x) && !math.IsInf(x, 0) {
+			// A float past 2**62 with no fraction is the int of its
+			// exact value, as Python's 2.0**70 == 2**70.
+			i, _ := big.NewFloat(x).Int(nil)
+			return "n:" + i.String()
 		}
 		return fmt.Sprintf("n:%v", x)
 	}

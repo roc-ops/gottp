@@ -61,6 +61,8 @@ gottp reads some tags inside a group as text instead, with a warning, so a templ
 
 A tag that closes itself (``<group name="x"/>``) is a child group that matches nothing; TTP fails to load such a template.
 
+A child tag must be closed by its own end tag. An ``<input>`` inside a group without ``</input>``, closed instead by the group's ``</group>``, or a ``<group>`` without ``</group>``, fails the compile with an error naming the tag and its line, as TTP fails to load the template (``mismatched tag``).
+
 Group Reference
 ---------------
 

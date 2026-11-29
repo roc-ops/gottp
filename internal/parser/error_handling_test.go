@@ -15,7 +15,7 @@ func TestParseTemplate_InvalidXML(t *testing.T) {
 		{
 			name:    "mismatched tags",
 			xml:     "<template><group></template>",
-			wantErr: false, // Parser may handle gracefully
+			wantErr: true, // as in TTP: "mismatched tag"
 		},
 		{
 			name:    "invalid characters",

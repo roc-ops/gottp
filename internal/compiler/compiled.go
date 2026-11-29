@@ -233,6 +233,10 @@ type CompiledLookup struct {
 	Key        string
 	Data       interface{} // parsed lookup data
 	Attributes map[string]string
+	// PyKeys holds Data's dict keys that aren't Python strings (a python
+	// or yaml table's 1: or True:), so a lookup finds a value by its
+	// Python value. Nil when all keys are strings.
+	PyKeys variable.PyKeys `json:",omitempty" yaml:",omitempty"`
 }
 
 // CompiledMacro represents a compiled macro (metadata only, source stored)
@@ -458,6 +462,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	// Compile lookups
 	for _, lookup := range tmpl.Lookups {
 		var lookupData interface{}
+		var pyKeys variable.PyKeys
 		var err error
 
 		// Load the tag's text, and the files include= names, with the
@@ -470,6 +475,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			}
 			loader := variable.NewLoader()
 			lookupData, err = loader.LoadTag(lookup.Content, lookup.Included, loadType, lookup.Key)
+			pyKeys = loader.PyKeys
 			for _, w := range loader.Warnings {
 				compiled.Warnings = append(compiled.Warnings, strings.Replace(w, "<vars>", "<lookup>", 1))
 			}
@@ -500,6 +506,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			Key:        lookup.Key,
 			Data:       lookupData,
 			Attributes: lookup.Attributes,
+			PyKeys:     pyKeys,
 		}
 		compiled.Lookups = append(compiled.Lookups, compiledLookup)
 	}

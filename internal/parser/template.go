@@ -732,7 +732,12 @@ func scanShortTags(text string) (map[int]int, []string) {
 		if name == "" {
 			kind, name = "tag name", text[nameAt:nameAt+len(caseTagName(text, nameAt))]
 		}
-		warnings = append(warnings, fmt.Sprintf("%s <%s> at line %d is read as text, not as a tag, because %s: %q (Python TTP reads it as a tag)", kind, name, line, t.reason, lineText(text, t.off)))
+		ttp := " (Python TTP reads it as a tag)"
+		if strings.Contains(t.reason, "Python TTP") {
+			// The reason says how TTP reads it.
+			ttp = ""
+		}
+		warnings = append(warnings, fmt.Sprintf("%s <%s> at line %d is read as text, not as a tag, because %s: %q%s", kind, name, line, t.reason, lineText(text, t.off), ttp))
 	}
 	return starts, warnings
 }
@@ -879,16 +884,18 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 	// Wrap in <template> tag if not present
 	// (<Template> and <GROUP> too: TTP reads tag names in any case.)
 	trimmed := strings.ToLower(strings.TrimSpace(templateText))
+	lineShift := 0 // lines put in front of the template's text
 	if !strings.HasPrefix(trimmed, "<template") && !strings.HasPrefix(trimmed, "<group") {
 		templateText = "<template>\n" + templateText + "\n</template>"
+		lineShift = 1
 	}
 
 	// Parse XML - collect all top-level elements to handle multiple <template> sections.
 	// Multiple sibling <template> elements are not valid XML (no single root), so we
 	// wrap them in a synthetic root element before parsing.
 	wrappedText := "<_root_>" + templateText + "</_root_>"
-	decoder := xml.NewDecoder(strings.NewReader(wrappedText))
-	decoder.Strict = false
+	reader := newXMLReader(wrappedText, lineShift)
+	decoder := reader.decoder
 
 	var topLevelElements []xmlElement
 	var strayText strings.Builder // text beside the top-level elements
@@ -903,8 +910,8 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 			// again and starting over (as gottp once did) never ends,
 			// growing the text each time (#144).
 			topLevelElements = nil
-			decoder2 := xml.NewDecoder(strings.NewReader(templateText))
-			decoder2.Strict = false
+			reader = newXMLReader(templateText, lineShift)
+			decoder2 := reader.decoder
 			for {
 				tok2, err2 := decoder2.Token()
 				if err2 == io.EOF {
@@ -915,7 +922,7 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 				}
 				switch t := tok2.(type) {
 				case xml.StartElement:
-					topLevelElements = append(topLevelElements, parseXMLElement(t, decoder2))
+					topLevelElements = append(topLevelElements, reader.parseXMLElement(t))
 				}
 			}
 			break
@@ -935,7 +942,7 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 					}
 					switch it := innerTok.(type) {
 					case xml.StartElement:
-						topLevelElements = append(topLevelElements, parseXMLElement(it, decoder))
+						topLevelElements = append(topLevelElements, reader.parseXMLElement(it))
 					case xml.CharData:
 						strayText.Write(it)
 					case xml.EndElement:
@@ -945,11 +952,14 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 					}
 				}
 			} else {
-				topLevelElements = append(topLevelElements, parseXMLElement(t, decoder))
+				topLevelElements = append(topLevelElements, reader.parseXMLElement(t))
 			}
 		}
 	}
 doneParsingRoot:
+	if reader.err != nil {
+		return xmlElement{}, "", nil, fmt.Errorf("failed to parse template XML: %w", reader.err)
+	}
 
 	// Handle the case where we found multiple top-level <template> elements.
 	// Python TTP behavior: multiple <template> tags create independent template sections,
@@ -1221,6 +1231,27 @@ func foldAttrNames[V any](attrs map[string]V, order []string, options map[string
 
 // parseGroup parses a group element
 func (t *Template) parseGroup(elem xmlElement) (*Group, error) {
+	return t.parseGroupIn(elem, "")
+}
+
+// GroupLabel names a group in a warning: group "name", or for a group
+// without a name, group "" (a child's name="") or anonymous group (no
+// name=), followed by "in" and its parent's label, when it has a parent.
+func GroupLabel(name string, named bool, parent string) string {
+	switch {
+	case name != "":
+		return fmt.Sprintf("group %q", name)
+	case named && parent != "":
+		return `group "" in ` + parent
+	case parent != "":
+		return "anonymous group in " + parent
+	}
+	return "anonymous group"
+}
+
+// parseGroupIn is parseGroup for a group whose parent's label (see
+// GroupLabel) is parent, "" for a top group.
+func (t *Template) parseGroupIn(elem xmlElement, parent string) (*Group, error) {
 	// TTP adds up a group's name, functions and chain options when one
 	// is written twice in different case (<group Name="x" name="y"> is
 	// the path x.y); gottp would keep only one, so it fails instead of
@@ -1271,6 +1302,8 @@ func (t *Template) parseGroup(elem xmlElement) (*Group, error) {
 	// Set pattern/content
 	group.Pattern = elem.Content
 	group.TailStart = -1
+	_, named := group.Attributes["name"]
+	label := GroupLabel(group.Name, named, parent)
 
 	// Every child element is a child group, whatever its tag, as in TTP's
 	// get_children: <output name="x">, <input> or <macro> inside a group
@@ -1283,13 +1316,13 @@ func (t *Template) parseGroup(elem xmlElement) (*Group, error) {
 		if group.TailStart < 0 && childIdx < len(elem.ChildOffsets) {
 			group.TailStart = elem.ChildOffsets[childIdx]
 		}
-		nestedGroup, err := t.parseGroup(child)
+		nestedGroup, err := t.parseGroupIn(child, label)
 		if err != nil {
 			return nil, err
 		}
 		group.Groups = append(group.Groups, nestedGroup)
 	}
-	if w := unknownTagWarning(group.Name, elem.Content); w != "" {
+	if w := unknownTagWarning(label, elem.Content); w != "" {
 		t.Warnings = append(t.Warnings, w)
 	}
 
@@ -1308,7 +1341,7 @@ var elementStartRe = regexp.MustCompile(`<([A-Za-z_][\w.-]*)(?:\s+[A-Za-z_:][\w:
 // A tag counts when it is an element: self-closing, or with its end tag
 // later in the text. The warning names the first such line and how many
 // other lines have one.
-func unknownTagWarning(groupName, text string) string {
+func unknownTagWarning(groupLabel, text string) string {
 	var first, firstTag string
 	others := 0
 	seen := map[string]bool{}
@@ -1352,7 +1385,7 @@ func unknownTagWarning(groupName, text string) string {
 	default:
 		more = fmt.Sprintf(" (and %d more lines)", others)
 	}
-	return fmt.Sprintf("group %q: tag <%s> is read as text, not as a tag: %q%s (Python TTP reads every tag inside a group as a child group, whose lines match on their own)", groupName, firstTag, first, more)
+	return fmt.Sprintf("%s: tag <%s> is read as text, not as a tag: %q%s (Python TTP reads every tag inside a group as a child group, whose lines match on their own)", groupLabel, firstTag, first, more)
 }
 
 // lastEndTag returns the offset of the last end tag </name> (with optional
@@ -1984,8 +2017,69 @@ type xmlElement struct {
 	ChildOffsets []int
 }
 
+// xmlReader reads a template's elements from an XML decoder. The decoder
+// isn't strict, so where an element isn't closed by its own end tag it
+// makes one up: an ancestor's end tag (</group>) closes it, and every
+// element still open inside it. Python TTP fails to load such a template
+// ("mismatched tag"), and reading it on would put the lines after the
+// unclosed tag into it, so the reader keeps the first such element as an
+// error. src is the decoder's input; lineShift is the number of lines put
+// in front of the template's text.
+type xmlReader struct {
+	decoder   *xml.Decoder
+	src       string
+	lineShift int
+	err       error
+}
+
+func newXMLReader(src string, lineShift int) *xmlReader {
+	d := xml.NewDecoder(strings.NewReader(src))
+	d.Strict = false
+	return &xmlReader{decoder: d, src: src, lineShift: lineShift}
+}
+
+// line is the template's line number of the decoder's position.
+func (r *xmlReader) line() int {
+	line, _ := r.decoder.InputPos()
+	if line -= r.lineShift; line < 1 {
+		line = 1
+	}
+	return line
+}
+
+// checkEnd records an error when the end element just read is not the
+// element's own end tag (or the end of a self-closing tag), but one the
+// decoder made up. startLine is the element's line.
+func (r *xmlReader) checkEnd(name string, startLine int) {
+	if r.err != nil {
+		return
+	}
+	off := int(r.decoder.InputOffset())
+	if off > len(r.src) || strings.HasSuffix(r.src[:off], "/>") {
+		return
+	}
+	i := strings.LastIndex(r.src[:off], "</")
+	if i < 0 {
+		return
+	}
+	got := strings.TrimRight(r.src[i+2:off], " \t\r\n>")
+	if c := strings.LastIndexByte(got, ':'); c >= 0 {
+		got = got[c+1:]
+	}
+	if got == name {
+		return
+	}
+	if got == "_root_" || got == "template" && r.lineShift > 0 && off >= len(r.src)-len("\n</template></_root_>") {
+		r.err = fmt.Errorf("<%s> at line %d is never closed (Python TTP fails to load this template: \"mismatched tag\")", name, startLine)
+		return
+	}
+	r.err = fmt.Errorf("<%s> at line %d is not closed before </%s> at line %d (Python TTP fails to load this template: \"mismatched tag\")", name, startLine, got, r.line())
+}
+
 // parseXMLElement recursively parses an XML element
-func parseXMLElement(start xml.StartElement, decoder *xml.Decoder) xmlElement {
+func (r *xmlReader) parseXMLElement(start xml.StartElement) xmlElement {
+	decoder := r.decoder
+	startLine := r.line()
 	elem := xmlElement{
 		XMLName:  start.Name,
 		Attrs:    make(map[string]string),
@@ -2017,11 +2111,12 @@ func parseXMLElement(start xml.StartElement, decoder *xml.Decoder) xmlElement {
 			for _, part := range contentParts {
 				contentLen += len(part)
 			}
-			child := parseXMLElement(t, decoder)
+			child := r.parseXMLElement(t)
 			elem.Children = append(elem.Children, child)
 			elem.ChildOffsets = append(elem.ChildOffsets, contentLen)
 		case xml.EndElement:
 			if t.Name == start.Name {
+				r.checkEnd(start.Name.Local, startLine)
 				elem.Content = strings.Join(contentParts, "")
 				return elem
 			}

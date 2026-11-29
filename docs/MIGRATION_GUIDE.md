@@ -79,6 +79,8 @@ Groups read their attributes and child tags as Python TTP does:
 - **`<output>`, `<input>`, `<vars>`, `<lookup>`, `<macro>`, `<doc>` and `<template>` inside a group are child groups** ([#305](https://github.com/roc-ops/gottp/issues/305)). gottp dropped such a tag, and its lines, without a warning; now its lines match as a child group's, with its `name=` as the path. Move a tag that was meant for the template out of the group. Other attributes on it (`load=`, `format=`) fail the parse as above.
 - **A child `<group name="">` gives the key `""`** ([#244](https://github.com/roc-ops/gottp/issues/244)). Its records go under `""` in the parent's record, not beside the parent's records. Leave out `name=` to keep them as records of their own.
 - **The `lookup=` attribute and `functions="lookup(...)"` run** ([#75](https://github.com/roc-ops/gottp/issues/75)), so a template that had them gets the looked-up values, and `ParseStream` refuses a group with `lookup=`.
+- **`lookup()` finds a value by its Python value** ([#75](https://github.com/roc-ops/gottp/issues/75)), as in TTP. A value after `to_int` no longer finds an ini, csv or json table's key, or a `ParseOptions.Lookups` key, which are strings; drop the `to_int` before the lookup, or write the table's keys as ints in a python or yaml table. A string match no longer finds a yaml table's int key (`65100:`); quote the key (`"65100":`).
+- **A tag that its own end tag doesn't close fails the compile** ([#305](https://github.com/roc-ops/gottp/issues/305)), as TTP fails to load the template: an `<input>` inside a group without `</input>`, or a `<group>` without `</group>`. Close the tag where it ends; v0.1.14 closed it at the next end tag, so the lines after it went into it.
 
 ## Upgrading to v0.1.14
 
