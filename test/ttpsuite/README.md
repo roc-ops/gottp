@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 138 / skipped-by-issue 56 / design 6 of 200
-gottp repros: pass 269 / skipped-by-issue 2 / design 3 of 274
-source-map parity: same 477 / diverge 0 of 477
-stream snapshots: 245 streamable of 477 cases
+gottp repros: pass 272 / skipped-by-issue 2 / design 3 of 277
+source-map parity: same 480 / diverge 0 of 480
+stream snapshots: 247 streamable of 480 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -119,6 +119,9 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue147_child_abs_path_prefix_of_dstar_parent` | passes; top `intf**.{{ name }}`, child `/intf` (#147) |
 | `issue192_inline_input_and_added_input_share_name` | passes; an `<input load="text">` tag and an added input of the same name (`Default_Input`) are both parsed, the tag's data first (#192). `AddInput` called twice with one name, which `record.py` can't replay, is pinned from TTP in `test/python_api_inputs_test.go` |
 | `issue192_two_unnamed_inline_inputs` | passes; two unnamed `<input load="text">` tags and the added input are all parsed into one `per_template` result (#192, also #70) |
+| `issue192_added_datum_equal_to_inline_is_dropped` | passes; an added input equal to its `<input load="text">` tag's data is dropped, as TTP's `load_data` drops a datum the input already holds (#192) |
+| `issue192_group_input_runs_in_input_order` | passes; `<group input="Default_Input, x">` parses the `x` tag's data first: a group runs on its inputs in inputs-dict order, not `input=` order (#192) |
+| `issue192_group_input_repeated_name_parses_once` | passes; `input="Default_Input, Default_Input"` parses the input once (#192) |
 | `issue64_default_no_leading_space` | passes; a `default()` variable doesn't capture the space before it (#64) |
 | `issue64_start_end_spacing` | passes; `_start_`/`_end_` lines with extra spaces (#64) |
 | `issue64_default_only_line_and_blank_lines` | passes; a line of only `default()` variables doesn't match blank lines (#64, #162) |

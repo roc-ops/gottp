@@ -69,10 +69,43 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	return vars
 }
 
+// groupInputNames returns the names in the template's top-level groups'
+// input= attributes, group by group. TTP adds each to the template's inputs
+// dict at template load, after the <input> tags and before any add_input
+// (_template_class.update_inputs_with_groups, ttp.py:1053), so they take
+// their place in the input order there. A child group's input= is ignored,
+// as TTP ignores it (_group_class extract_input checks self.top).
+func (r *Runtime) groupInputNames() []string {
+	var names []string
+	for _, group := range r.compiled.Groups {
+		if group.IsNested || group.Input == "" {
+			continue
+		}
+		for _, name := range strings.Split(group.Input, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+// templateInputNames returns the template's <input> tag names in template
+// order, then groupInputNames.
+func (r *Runtime) templateInputNames() []string {
+	names := make([]string, 0, len(r.compiled.Inputs))
+	for _, in := range r.compiled.Inputs {
+		names = append(names, in.Name)
+	}
+	return append(names, r.groupInputNames()...)
+}
+
 // prepareInputs adds the data of the template's <input load="text"> tags to
 // inputs (passed data wins over embedded data) and returns the input order:
-// the template's inputs in template order, then the other passed inputs
-// sorted by name. Every input gets a result entry, even one no group reads.
+// the template's inputs in template order, then the names in top-level
+// groups' input= attributes (see groupInputNames), then the other passed
+// inputs sorted by name. Every input gets a result entry, even one no group
+// reads.
 func (r *Runtime) prepareInputs(inputs map[string]string) []string {
 	for _, in := range r.compiled.Inputs {
 		if in.Load == "text" && in.Data != "" {
@@ -84,10 +117,10 @@ func (r *Runtime) prepareInputs(inputs map[string]string) []string {
 
 	seen := make(map[string]bool, len(inputs))
 	inputOrder := make([]string, 0, len(inputs))
-	for _, in := range r.compiled.Inputs {
-		if _, exists := inputs[in.Name]; exists && !seen[in.Name] {
-			seen[in.Name] = true
-			inputOrder = append(inputOrder, in.Name)
+	for _, name := range r.templateInputNames() {
+		if _, exists := inputs[name]; exists && !seen[name] {
+			seen[name] = true
+			inputOrder = append(inputOrder, name)
 		}
 	}
 	// Go maps have no order, so passed inputs that aren't template inputs
@@ -129,13 +162,19 @@ func (r *Runtime) mapDatums(inputs map[string]string) []inputDatum {
 	return datums
 }
 
-// listDatums is the datums of a list of inputs in Python TTP's order: a
-// template's inputs dict holds the template's <input> tags first, in
-// template order, then each other input name in the order it was first
-// added, and each input's data lists its <input load="text"> data (when it
-// has any) and then every datum added under its name, in order
-// (_template_class.update_input, ttp.py:1024). An input with no data is
-// not parsed.
+// listDatums is the datums of a list of inputs in Python TTP's order. A
+// template's inputs dict holds, in insertion order:
+//   - the template's <input> tags, in template order;
+//   - then each name in a top-level group's input= attribute, group by
+//     group, that isn't a tag (_template_class.update_inputs_with_groups,
+//     ttp.py:1053, which runs at template load, before any add_input);
+//   - then each other input name in the order it was first added.
+//
+// Each input's data lists its <input load="text"> data (when it has any)
+// and then every datum added under its name, in order, skipping one equal
+// to a datum the input already holds (_template_class.update_input,
+// ttp.py:1024, and _input_class.load_data's "if not d_item in self.data").
+// An input with no data is not parsed.
 func (r *Runtime) listDatums(inputs []Input) []inputDatum {
 	var order []string
 	data := make(map[string][]string)
@@ -144,9 +183,15 @@ func (r *Runtime) listDatums(inputs []Input) []inputDatum {
 			order = append(order, name)
 			data[name] = nil
 		}
-		if d != nil {
-			data[name] = append(data[name], *d)
+		if d == nil {
+			return
 		}
+		for _, have := range data[name] {
+			if have == *d {
+				return
+			}
+		}
+		data[name] = append(data[name], *d)
 	}
 	for _, in := range r.compiled.Inputs {
 		if in.Load == "text" && in.Data != "" {
@@ -154,6 +199,9 @@ func (r *Runtime) listDatums(inputs []Input) []inputDatum {
 		} else {
 			add(in.Name, nil)
 		}
+	}
+	for _, name := range r.groupInputNames() {
+		add(name, nil)
 	}
 	for i := range inputs {
 		add(inputs[i].Name, &inputs[i].Data)
@@ -173,22 +221,25 @@ func (r *Runtime) listDatums(inputs []Input) []inputDatum {
 }
 
 // groupDatums returns the datums a top-level group parses: those of the
-// inputs named in its comma-separated input= attribute, input by input, or
-// every datum in order. Names that aren't inputs are skipped (Python TTP
-// does the same).
+// inputs named in its comma-separated input= attribute, or every datum. Either
+// way they come in datum order, each once: TTP runs a group on each input of
+// its inputs dict in turn, if the group is among that input's groups, so the
+// order of the names in input= and a repeated name don't matter. Names that
+// aren't inputs are skipped (Python TTP does the same).
 func groupDatums(group *compiler.CompiledGroup, datums []inputDatum) []inputDatum {
 	if group.Input == "" {
 		return datums
 	}
-	var out []inputDatum
+	names := make(map[string]bool)
 	for _, name := range strings.Split(group.Input, ",") {
-		if name = strings.TrimSpace(name); name == "" {
-			continue
+		if name = strings.TrimSpace(name); name != "" {
+			names[name] = true
 		}
-		for _, d := range datums {
-			if d.name == name {
-				out = append(out, d)
-			}
+	}
+	var out []inputDatum
+	for _, d := range datums {
+		if names[d.name] {
+			out = append(out, d)
 		}
 	}
 	return out

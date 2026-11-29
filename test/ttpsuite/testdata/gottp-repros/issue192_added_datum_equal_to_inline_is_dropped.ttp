@@ -1,0 +1,7 @@
+<input load="text">i a
+j 1
+</input>
+<group name="intf.{{ n }}">
+i {{ n }}
+j {{ m }}
+</group>

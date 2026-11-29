@@ -121,12 +121,6 @@ func TestPythonAPIRepeatedInputName(t *testing.T) {
 			inputs: []namedInput{{"i a\n", "x"}, {"i b\n", "x"}},
 			want:   `[[{"intf":{"a":{}}},{"intf":{"b":{}}}]]`,
 		},
-		{
-			name:   "dynamic path, per_template, same record twice",
-			tpl:    perTemplate(dyn),
-			inputs: []namedInput{{"i a\n", "x"}, {"i a\n", "x"}},
-			want:   `[{"intf":{"a":{}}}]`,
-		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := parsePythonAPI(t, tt.tpl, tt.inputs...); got != tt.want {
@@ -190,6 +184,127 @@ func TestPythonAPIAndCompileTemplateAgree(t *testing.T) {
 			}
 			if b, _ := json.Marshal(res); string(b) != tt.want {
 				t.Errorf("CompileTemplate: got %s, want %s", b, tt.want)
+			}
+		})
+	}
+}
+
+// TestPythonAPIDropsDatumInputAlreadyHas pins TTP's dedupe: an input's data
+// is a list that _input_class.load_data appends a datum to only "if not
+// d_item in self.data", so a datum equal to one the input already holds,
+// added or from its <input load="text"> tag, is dropped. Another input may
+// hold the same datum.
+func TestPythonAPIDropsDatumInputAlreadyHas(t *testing.T) {
+	const g = "<group name=\"g\">\ni {{ n }}\n</group>\n"
+	const dyn = "<group name=\"intf.{{ n }}\">\ni {{ n }}\nj {{ m }}\n</group>\n"
+	const inline = "<input name=\"x\" load=\"text\">\ni a\n</input>\n"
+	perTemplate := func(s string) string { return "<template results=\"per_template\">\n" + s + "</template>\n" }
+	a, b := "i a\nj 1\n", "i b\nj 2\n"
+	for _, tt := range []struct {
+		name   string
+		tpl    string
+		inputs []namedInput
+		want   string
+	}{
+		{"same datum twice, per_input", dyn, []namedInput{{a, "x"}, {a, "x"}, {b, "y"}},
+			`[[{"intf":{"a":{"m":"1"}}},{"intf":{"b":{"m":"2"}}}]]`},
+		{"same datum twice, per_template", perTemplate(dyn), []namedInput{{a, "x"}, {a, "x"}, {b, "y"}},
+			`[{"intf":{"a":{"m":"1"},"b":{"m":"2"}}}]`},
+		{"A, B, A under one name", g, []namedInput{{a, "x"}, {b, "x"}, {a, "x"}},
+			`[[{"g":{"n":"a"}},{"g":{"n":"b"}}]]`},
+		{"same datum under two names is kept", g, []namedInput{{a, "x"}, {a, "y"}},
+			`[[{"g":{"n":"a"}},{"g":{"n":"a"}}]]`},
+		{"default name and Default_Input are one input", g, []namedInput{{a, ""}, {a, "Default_Input"}, {b, ""}},
+			`[[{"g":{"n":"a"}},{"g":{"n":"b"}}]]`},
+		{"equal to the inline tag's data", inline + g, []namedInput{{"\ni a\n", "x"}},
+			`[[{"g":{"n":"a"}}]]`},
+		// The comparison is exact: the tag's text starts with a newline.
+		{"differs from the inline tag's data by a newline", inline + g, []namedInput{{"i a\n", "x"}},
+			`[[{"g":{"n":"a"}},{"g":{"n":"a"}}]]`},
+		{"two equal unnamed inline tags", "<input load=\"text\">\ni e\n</input>\n<input load=\"text\">\ni e\n</input>\n" + g, nil,
+			`[[{"g":{"n":"e"}}]]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := parsePythonAPI(t, tt.tpl, tt.inputs...); got != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestPythonAPIGroupInputOrder pins where a group's input= names go in the
+// inputs dict: TTP adds them at template load (update_inputs_with_groups),
+// after the <input> tags and before any add_input name. A group parses its
+// inputs in that dict order, each once, whatever their order in input=. A
+// child group's input= is ignored.
+func TestPythonAPIGroupInputOrder(t *testing.T) {
+	perTemplate := func(s string) string { return "<template results=\"per_template\">\n" + s + "</template>\n" }
+	gi := func(input string) string {
+		return "<group name=\"g\" input=\"" + input + "\">\ni {{ n }}\n</group>\n"
+	}
+	const tag = "<input name=\"x\" load=\"text\">i e</input>\n"
+	a, b, c := "i a\nj 1\n", "i b\nj 2\n", "i c\nj 3\n"
+	for _, tt := range []struct {
+		name   string
+		tpl    string
+		inputs []namedInput
+		want   string
+	}{
+		{"input order, not add order", gi("y, x"), []namedInput{{a, "x"}, {b, "y"}, {c, "x"}},
+			`[[{"g":{"n":"b"}},{"g":{"n":"a"}},{"g":{"n":"c"}}]]`},
+		{"after the tags, before added names", tag + gi("y, x"), []namedInput{{a, "z"}, {b, "y"}},
+			`[[{"g":{"n":"e"}},{"g":{"n":"b"}},{}]]`},
+		{"a group parses in dict order, per_template", perTemplate(tag + gi("y, x")), []namedInput{{a, "z"}, {b, "y"}},
+			`[{"g":[{"n":"e"},{"n":"b"}]}]`},
+		{"group by group", gi("y") + "<group name=\"h\" input=\"x\">\nj {{ m }}\n</group>\n", []namedInput{{a, "x"}, {b, "y"}},
+			`[[{"g":{"n":"b"}},{"h":{"m":"1"}}]]`},
+		{"names are stripped", gi(" my in ,x"), []namedInput{{a, "x"}, {b, "my in"}},
+			`[[{"g":{"n":"b"}},{"g":{"n":"a"}}]]`},
+		{"a repeated name parses once", gi("y, x, y"), []namedInput{{a, "x"}, {b, "y"}},
+			`[[{"g":{"n":"b"}},{"g":{"n":"a"}}]]`},
+		{"a repeated name parses once, per_template", perTemplate(gi("y, x, y")), []namedInput{{a, "x"}, {b, "y"}},
+			`[{"g":[{"n":"b"},{"n":"a"}]}]`},
+		{"child input= ignored", "<group name=\"g\">\ni {{ n }}\n<group name=\"c\" input=\"y\">\nj {{ m }}\n</group>\n</group>\n",
+			[]namedInput{{a, "x"}, {b, "y"}},
+			`[[{"g":{"c":{"m":"1"},"n":"a"}},{"g":{"c":{"m":"2"},"n":"b"}}]]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := parsePythonAPI(t, tt.tpl, tt.inputs...); got != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestCompileTemplateGroupInputOrder: CompiledTemplate.Parse's map of
+// inputs has no order, but names in group input= attributes still take
+// TTP's place in it, after the <input> tags and before the other names.
+// Each want is TTP's result for the inputs added in either order.
+func TestCompileTemplateGroupInputOrder(t *testing.T) {
+	const a, b = "i a\nj 1\n", "i b\nj 2\n"
+	for _, tt := range []struct {
+		name, tpl string
+		inputs    gottp.Inputs
+		want      string
+	}{
+		{"input= order", "<group name=\"g\" input=\"y, x\">\ni {{ n }}\n</group>\n",
+			gottp.Inputs{"x": a, "y": b}, `[{"g":{"n":"b"}},{"g":{"n":"a"}}]`},
+		{"group by group", "<group name=\"g\" input=\"z\">\ni {{ n }}\n</group>\n<group name=\"h\" input=\"a\">\nj {{ m }}\n</group>\n",
+			gottp.Inputs{"a": a, "z": b}, `[{"g":{"n":"b"}},{"h":{"m":"1"}}]`},
+		{"per_template, tag first", "<template results=\"per_template\">\n<input name=\"x\" load=\"text\">i e</input>\n<group name=\"g\" input=\"y, x\">\ni {{ n }}\n</group>\n</template>\n",
+			gottp.Inputs{"y": b, "z": a}, `{"g":[{"n":"e"},{"n":"b"}]}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ct, err := gottp.CompileTemplate(tt.tpl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := ct.Parse(tt.inputs, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := json.Marshal(res); string(got) != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
 			}
 		})
 	}
