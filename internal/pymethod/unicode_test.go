@@ -68,3 +68,25 @@ func strBool(t *testing.T, m func(interface{}, *args) (interface{}, error), r ru
 	}
 	return v.(bool)
 }
+
+func TestStripIsDigit(t *testing.T) {
+	for s, want := range map[string]bool{
+		"12": true, " 12\t": true, "²": true, "٣٤": true, "߁": true,
+		"": false, "  ": false, "1a": false, "½": false, "-1": false, "1.0": false,
+	} {
+		if got := StripIsDigit(s); got != want {
+			t.Errorf("StripIsDigit(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+// int() and float() read any Unicode decimal digit as its ASCII digit.
+func TestASCIIDecimals(t *testing.T) {
+	for in, want := range map[string]string{
+		"12": "12", "١٢": "12", "٣.٥": "3.5", "５": "5", "𝟗": "9", "²": "²", "a٣b": "a3b",
+	} {
+		if got := ASCIIDecimals(in); got != want {
+			t.Errorf("ASCIIDecimals(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

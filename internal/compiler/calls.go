@@ -183,6 +183,12 @@ func (c *callChecker) group(g *CompiledGroup) error {
 		for _, name := range cut {
 			c.warnings = append(c.warnings, cutWarning(scope, cp, indicator, name))
 		}
+		if w := conditionalSetWarning(scope, cp); w != "" {
+			c.warnings = append(c.warnings, w)
+		}
+		if w := afterSetWarning(scope, cp); w != "" {
+			c.warnings = append(c.warnings, w)
+		}
 	}
 	// Function attributes are read as name(value), as TTP's
 	// extract_function reads them.
@@ -517,4 +523,73 @@ func hasFunction(v *pattern.MatchVariable, fn string) bool {
 		}
 	}
 	return false
+}
+
+// conditionalSetWarning warns about a set() variable on a line with text
+// that a capturing variable comes before (#154). TTP's conditional set
+// compares the whole matched text with the line's text, which that
+// variable's value makes differ, so TTP never sets it; gottp sets it
+// whenever the line matches, and keeps doing so on purpose (real templates
+// rely on it).
+func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
+	if strings.TrimSpace(variableSyntax.ReplaceAllString(cp.Original, "")) == "" {
+		return "" // an unconditional set(): a group default
+	}
+	before := ""
+	for _, name := range cp.VariableOrder {
+		v := cp.Variables[name]
+		if v == nil {
+			continue
+		}
+		// {{ ignore }} matches text without saving it, which makes the
+		// matched text differ from the line's text just as a capturing
+		// variable does.
+		if name == pattern.VarIgnore {
+			before = name
+			continue
+		}
+		if pattern.IsNonCapturingVar(name) || hasFunction(v, "ignore") {
+			continue
+		}
+		if hasFunction(v, "set") {
+			if before != "" {
+				return fmt.Sprintf("%s, line %q: not portable to Python TTP: gottp sets %q whenever the line matches, but TTP never does, because %q comes before it on the line (TTP's set() on a line with text applies only when the matched line is exactly that text)", scope, strings.TrimSpace(cp.Original), name, before)
+			}
+			continue
+		}
+		before = name
+	}
+	return ""
+}
+
+// afterSetWarning warns about a capturing variable after a set() variable on
+// a line with text (#213). TTP cuts such a line's regex at the set()
+// variable, so it never captures the later variables; gottp captures them.
+func afterSetWarning(scope string, cp *pattern.CompiledPattern) string {
+	if strings.TrimSpace(variableSyntax.ReplaceAllString(cp.Original, "")) == "" {
+		return "" // an unconditional set(): a group default
+	}
+	set := ""
+	for _, name := range cp.VariableOrder {
+		v := cp.Variables[name]
+		if v == nil {
+			continue
+		}
+		// {{ ignore }} matches text without capturing it, so after the
+		// set() it still changes which lines gottp's regex matches.
+		ignored := name == pattern.VarIgnore || hasFunction(v, "ignore")
+		if !ignored && pattern.IsNonCapturingVar(name) {
+			continue
+		}
+		if !ignored && hasFunction(v, "set") {
+			if set == "" {
+				set = name
+			}
+			continue
+		}
+		if set != "" {
+			return fmt.Sprintf("%s, line %q: not portable to Python TTP: gottp's regex for this line includes %q, but TTP's doesn't, because it comes after the set() variable %q (TTP cuts the regex of a line with text at its set() variable), so the two can match different lines and give different values", scope, strings.TrimSpace(cp.Original), name, set)
+		}
+	}
+	return ""
 }

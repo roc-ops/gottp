@@ -1,0 +1,10 @@
+{
+ "records": [
+  {"group_path":"d","src_range":[0,5],"record":{"v":"12"}},
+  {"group_path":"d","src_range":[5,10],"record":{"v":"²"}},
+  {"group_path":"d","src_range":[10,17],"record":{"v":"٣٤"}},
+  {"group_path":"d","src_range":[27,59],"record":{"v":"߁"}},
+  {"group_path":"n","src_range":[49,54],"record":{"w":"1a"}},
+  {"group_path":"n","src_range":[54,59],"record":{"w":"½"}}
+ ]
+}

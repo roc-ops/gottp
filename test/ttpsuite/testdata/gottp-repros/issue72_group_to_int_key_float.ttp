@@ -1,0 +1,4 @@
+<group name="g" to_int="mtu">
+interface {{ name }}
+ mtu {{ mtu }}
+</group>

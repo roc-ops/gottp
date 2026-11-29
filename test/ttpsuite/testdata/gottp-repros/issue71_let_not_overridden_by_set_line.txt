@@ -1,0 +1,4 @@
+interface A
+ x
+ shutdown
+interface B

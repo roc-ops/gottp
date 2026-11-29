@@ -1,0 +1,6 @@
+<group name="g">
+interface {{ name | let("a", "5") | let("b", 5) | let("c", True) | let("d", "True") | let("e", none) | let("f", 1.5) | let("g", [1, "x"]) }}
+ mtu {{ mtu | let(9000) }}
+ x {{ x | let("x", "own") }}
+ y {{ y | let("1.5") }}
+</group>

@@ -1178,7 +1178,7 @@ func (r *Runtime) parseGroupStream(
 // newFields collects the fields a macro adds to the match by returning a
 // (value, dict) tuple; the caller adds them after the variable's value, as
 // TTP's check_matches does.
-func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars map[string]interface{}, matchData map[string]interface{}, varName string, newFields *map[string]interface{}) (interface{}, error) {
+func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback bool, newFields *map[string]interface{}) (interface{}, error) {
 	result := value
 
 	// Pre-allocate kwargs map only if needed (for functions that require vars)
@@ -1212,6 +1212,37 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 				}
 			}
 			continue
+		}
+
+		// default() is no match function in TTP: its value is the group's
+		// default for a record without the variable. A matched value is
+		// kept as it is, an empty or blank one too (#165). gottp's one
+		// extension: the .*? the engine gives a default() variable without
+		// a pattern of its own (#64) matches a missing last column, and
+		// that empty capture takes the default.
+		if funcName == "default" && !r.matchFuncOverridden(funcName) {
+			if defaultFallback && strings.TrimSpace(fmt.Sprintf("%v", result)) == "" {
+				result = defaultOf(c)
+			}
+			continue
+		}
+
+		// let and copy add a field as TTP's new_field does: after the
+		// variable's own value, so a field of the variable's name wins.
+		// Their arguments are Python values, not read as template
+		// variables (TTP's let and copy aren't in get_arg_from_vars).
+		if (funcName == "let" || funcName == "copy") && !r.matchFuncOverridden(funcName) {
+			v, field, fieldValue, ok := letOrCopy(funcName, result, c)
+			if ok {
+				result = v
+				if field != "" {
+					if *newFields == nil {
+						*newFields = make(map[string]interface{}, 1)
+					}
+					(*newFields)[field] = fieldValue
+				}
+				continue
+			}
 		}
 
 		// Get function from registry (checks runtime overrides first)
@@ -1429,7 +1460,7 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 			calls = variable.Calls().NoJoin
 		}
 		var newFields map[string]interface{}
-		processedValue, err = r.processFunctions(value, calls, vars, result, variable.Name, &newFields)
+		processedValue, err = r.processFunctions(value, calls, vars, result, variable.Name, variable.DefaultFallback, &newFields)
 		if err != nil {
 			// Check if it's a condition failure
 			if strings.Contains(err.Error(), "condition_failed") {
@@ -2304,4 +2335,81 @@ func isBlank(line string) bool {
 		}
 	}
 	return true
+}
+
+// letOrCopy runs TTP's let (ttp/match/let.py) or copy (ttp/match/copy_.py)
+// on value. let(value) replaces the value with value; let(name, value) and
+// copy(name) keep it and add the field name, with value or a deep copy of
+// the value. The arguments keep their Python types, so let("a", 5) is an
+// int and let("a", "5") a string. ok is false when the call has arguments
+// TTP's function doesn't take (the registry's function then runs).
+func letOrCopy(name string, value interface{}, c *call.Call) (result interface{}, field string, fieldValue interface{}, ok bool) {
+	args := c.Args
+	kw := func(key string) (interface{}, bool) { return c.Kwarg(key) }
+	if name == "copy" {
+		var n interface{}
+		switch {
+		case len(args) == 1 && len(c.Kwargs) == 0:
+			n = args[0]
+		case len(args) == 0 && len(c.Kwargs) == 1:
+			v, found := kw("name")
+			if !found {
+				return nil, "", nil, false
+			}
+			n = v
+		default:
+			return nil, "", nil, false
+		}
+		return value, call.Str(n), deepCopyValue(value), true
+	}
+	// let(name_or_value, var_value="__Undefined_Var_Value__")
+	var first, second interface{}
+	haveFirst, haveSecond := false, false
+	if len(args) > 2 {
+		return nil, "", nil, false
+	}
+	if len(args) >= 1 {
+		first, haveFirst = args[0], true
+	}
+	if len(args) == 2 {
+		second, haveSecond = args[1], true
+	}
+	for _, k := range c.Kwargs {
+		switch {
+		case k.Key == "name_or_value" && !haveFirst:
+			first, haveFirst = k.Value, true
+		case k.Key == "var_value" && !haveSecond:
+			second, haveSecond = k.Value, true
+		default:
+			return nil, "", nil, false
+		}
+	}
+	if !haveFirst {
+		return nil, "", nil, false
+	}
+	if !haveSecond {
+		return first, "", nil, true
+	}
+	return value, call.Str(first), second, true
+}
+
+// deepCopyValue copies the lists and dicts in v, as Python's deepcopy does.
+func deepCopyValue(v interface{}) interface{} {
+	switch t := v.(type) {
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, x := range t {
+			out[i] = deepCopyValue(x)
+		}
+		return out
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(t))
+		for k, x := range t {
+			out[k] = deepCopyValue(x)
+		}
+		return out
+	case []string:
+		return append([]string(nil), t...)
+	}
+	return v
 }

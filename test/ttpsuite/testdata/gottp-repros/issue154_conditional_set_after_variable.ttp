@@ -1,0 +1,4 @@
+<group name="u*" functions="containsall('cn')">
+interface upstream {{ cn }} {{ lc | set("_physical_") }}
+  frequency {{ f }}
+</group>

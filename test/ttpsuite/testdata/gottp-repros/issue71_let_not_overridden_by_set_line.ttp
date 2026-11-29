@@ -1,0 +1,3 @@
+interface {{ name }}
+ shutdown {{ enabled | set(False) | let("admin-status", "down") }}
+ {{ admin-status | set(up) }}

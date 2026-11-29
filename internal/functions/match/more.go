@@ -340,7 +340,10 @@ func item(value interface{}, args []string, kwargs map[string]interface{}) (inte
 	}
 }
 
-// let statically assigns a value to a variable
+// let statically assigns a value to a variable. The runtime runs a match
+// variable's let itself (compiled.letOrCopy), with the arguments' Python
+// types; this one reads them from strings and only runs for a call TTP's let
+// doesn't take.
 // Python TTP behavior:
 // - let(value): single argument - replaces match result with that value
 // - let(var_name, value): two arguments - sets a new field var_name to value in match result
@@ -614,10 +617,10 @@ func appendFunc(value interface{}, args []string, kwargs map[string]interface{})
 	}
 }
 
-// copyFunc copies value to another variable (placeholder - actual implementation in group context)
+// copyFunc keeps the value. The runtime runs a match variable's copy(name)
+// itself (compiled.letOrCopy), adding the field name as TTP's new_field
+// does (#66); this registry entry only names the function.
 func copyFunc(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	// Copy function is typically handled in group context
-	// For now, just return the value
 	return value, nil
 }
 
@@ -630,7 +633,10 @@ func raise(value interface{}, args []string, kwargs map[string]interface{}) (int
 	return nil, fmt.Errorf("%s", message)
 }
 
-// defaultFunc returns default value if current value is empty
+// defaultFunc returns default value if current value is empty. The runtime
+// doesn't call it for a match variable: it keeps a matched value, empty or
+// not, and gives the default only to the empty capture of the engine's .*?
+// fallback (#165, #64).
 func defaultFunc(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	if len(args) < 1 {
 		return value, nil

@@ -1,0 +1,10 @@
+<group name="g">
+a {{ a | resub(r"\*", "qinq") }}
+b {{ b | contains_re(r"\d+") }}
+c {{ c | exclude_re(r"^x\S") }}
+d {{ d | re(r"\S+\s\S+") }}
+e {{ e | endswith_re(r"\d") }}
+f {{ f | notstartswith_re(r"\s") | sformat(r"[{}]\n") }}
+h {{ h | joinmatches(char=",") }}
+i {{ i | joinmatches(r",") }}
+</group>

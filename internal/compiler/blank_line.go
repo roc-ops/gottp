@@ -64,6 +64,12 @@ func canMatchBlank(re *syntax.Regexp, word map[int]bool) bool {
 		}
 		return canMatchBlank(re.Sub[0], word)
 	case syntax.OpStar, syntax.OpQuest:
+		// An optional part holding a default() capture is the engine's
+		// right-aligned trailing default() columns, where TTP has a WORD
+		// for each: read it as required.
+		if hasCapture(re.Sub[0], word) {
+			return canMatchBlank(re.Sub[0], word)
+		}
 		return true
 	case syntax.OpPlus:
 		return canMatchBlank(re.Sub[0], word)
@@ -88,6 +94,19 @@ func canMatchBlank(re *syntax.Regexp, word map[int]bool) bool {
 		// assertions.
 		return true
 	}
+}
+
+// hasCapture reports whether re holds one of the captures in word.
+func hasCapture(re *syntax.Regexp, word map[int]bool) bool {
+	if re.Op == syntax.OpCapture && word[re.Cap] {
+		return true
+	}
+	for _, sub := range re.Sub {
+		if hasCapture(sub, word) {
+			return true
+		}
+	}
+	return false
 }
 
 func isBlankText(s string) bool {

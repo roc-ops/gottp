@@ -1,0 +1,9 @@
+interface A
+ vrf red blue
+interface B
+ vrf red
+interface C
+ vrf
+interface D
+ vrf red blue green
+interface E

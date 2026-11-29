@@ -1,0 +1,4 @@
+<group name="g">
+int {{ i }}
+ d {{ a | joinmatches(char=",") }}
+</group>

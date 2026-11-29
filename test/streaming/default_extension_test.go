@@ -43,6 +43,53 @@ interface {{ name }}
 				{"name": "B", "rest": "none"},
 			},
 		},
+		{
+			// Trailing default() columns fill from the right when fewer
+			// values are there, so a blank column before the last stays
+			// blank (TTP drops these lines; with all columns there it
+			// splits them as gottp does, #166).
+			"two trailing default columns, one value present",
+			`<group name="q*">
+{{ sfid }} {{ dir }} {{ rate }} {{ scn | default("") }} {{ asfid | default("") }}
+</group>`,
+			"49155    US  0                                              0\n" +
+				"49156    DS  0     gold    7\n" +
+				"49157    DS  0\n" +
+				"49158\tUS\t0\t\t5   \n",
+			[]map[string]interface{}{
+				{"sfid": "49155", "dir": "US", "rate": "0", "scn": "", "asfid": "0"},
+				{"sfid": "49156", "dir": "DS", "rate": "0", "scn": "gold", "asfid": "7"},
+				{"sfid": "49157", "dir": "DS", "rate": "0", "scn": "", "asfid": ""},
+				{"sfid": "49158", "dir": "US", "rate": "0", "scn": "", "asfid": "5"},
+			},
+		},
+		{
+			"two trailing default columns with defaults",
+			`<group name="g*">
+r {{ n }} {{ a | default("x") }} {{ b | default("y") }}
+</group>`,
+			"r 1 0\nr 2 gold 0\nr 3\nr 4 gold\t0  \nr 5 0   \n",
+			[]map[string]interface{}{
+				{"n": "1", "a": "x", "b": "0"},
+				{"n": "2", "a": "gold", "b": "0"},
+				{"n": "3", "a": "x", "b": "y"},
+				{"n": "4", "a": "gold", "b": "0"},
+				{"n": "5", "a": "x", "b": "0"},
+			},
+		},
+		{
+			"three trailing default columns",
+			`<group name="g*">
+q {{ n }} {{ a | default("x") }} {{ b | default("y") }} {{ c | default("z") }}
+</group>`,
+			"q 1 7\nq 2 7 8\nq 3 7 8 9\nq 4\n",
+			[]map[string]interface{}{
+				{"n": "1", "a": "x", "b": "y", "c": "7"},
+				{"n": "2", "a": "x", "b": "7", "c": "8"},
+				{"n": "3", "a": "7", "b": "8", "c": "9"},
+				{"n": "4", "a": "x", "b": "y", "c": "z"},
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

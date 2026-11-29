@@ -1,0 +1,3 @@
+interface A
+ vrf red blue
+interface E

@@ -1,0 +1,6 @@
+<group name="d*">
+v {{ v | isdigit }}
+</group>
+<group name="n*">
+w {{ w | notdigit }}
+</group>

@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"q","src_range":[0,11],"record":{"a":"k","b":"gold","c":"0"}},
+  {"group_path":"q","src_range":[11,25],"record":{"a":"k","b":"silver","c":"1"}},
+  {"group_path":"q","src_range":[25,39],"record":{"a":"k","b":"bronze","c":"2"}}
+ ]
+}

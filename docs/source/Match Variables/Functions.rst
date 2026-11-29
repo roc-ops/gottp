@@ -44,7 +44,7 @@ Action functions transform match results into desired state.
    * - ``record`` ✅
      - Save match result in template variable with given name
    * - ``set`` ✅
-     - Set match result to specific value (used in group context)
+     - Set the variable to the given value. On a line of only ``set()`` variables it is a group default, which fills a record without the variable. On a line with text gottp sets it whenever the line matches; Python TTP only when the data line is exactly the line's text, and never after another variable (gottp warns; see :doc:`../Differences from Python TTP`)
    * - ``lookup`` ✅
      - Find match value in lookup table and return result
    * - ``to`` ✅
@@ -62,7 +62,7 @@ Action functions transform match results into desired state.
    * - ``item`` ✅
      - Return item at given index of list or dict key
    * - ``let`` ✅
-     - Assign provided value to match variable if current value is empty
+     - ``let(value)`` replaces the match result with ``value``; ``let("name", value)`` keeps it and adds the field ``name``. Values keep their Python types (``let("a", 5)`` is an int, ``let("a", "5")`` a string) and aren't read as template variables, as in TTP. The field is added after the variable's own value, as TTP's ``new_field`` is
    * - ``void`` ✅
      - Always returns nil, allowing to skip saving the result
    * - ``joinmatches`` ✅
@@ -76,11 +76,11 @@ Action functions transform match results into desired state.
    * - ``append`` ✅
      - Append provided string to the end of match result
    * - ``copy`` ✅
-     - Copy match value into another variable
+     - ``copy("name")`` adds the field ``name`` with a copy of the value at that point of the chain: ``{{ last | copy("ip") | split(".") | item(-1) }}`` keeps the whole address in ``ip``
    * - ``raise`` ✅
      - Raises error with message provided
    * - ``default`` ✅
-     - Default value to use for match variable if no matches produced
+     - Default value for a record without the variable. A matched value is kept, also an empty one, as in TTP. A ``default()`` variable without a regex of its own matches a missing last column, which takes the default; several such variables at the end of a line fill from the right when fewer values are there (gottp extension, #64; see :doc:`../Differences from Python TTP`)
    * - ``unrange`` ✅
      - Expand range notation (e.g., "1-5" -> ["1", "2", "3", "4", "5"])
    * - ``uptimeparse`` ✅
@@ -140,9 +140,9 @@ Condition functions perform checks with match results and return True or False.
    * - ``exclude_re`` ✅
      - Check if match does not contain certain string using regular expression
    * - ``isdigit`` ✅
-     - Check if match is digit string (all characters are digits)
+     - Check if match, without leading and trailing whitespace, is a digit string: Python's ``str.isdigit()``, so Unicode digits such as ``²`` or ``٣`` count too
    * - ``notdigit`` ✅
-     - Check if match is not digit string
+     - Check if match is not digit string (the opposite of ``isdigit``)
    * - ``greaterthan`` ✅
      - Check if match is greater than given value (numeric comparison)
    * - ``lessthan`` ✅

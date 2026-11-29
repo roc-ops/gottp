@@ -34,7 +34,7 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``equal`` ✅
      - Verify that key's value is equal to provided value
    * - ``to_int`` ✅
-     - Convert given keys to integer
+     - Convert given keys (all keys without arguments) to integer, as Python's ``int()``, or else to float (``"9200.0"`` is ``9200.0``; Unicode decimal digits count, so ``"١٢"`` is ``12``); a value neither reads as is kept. ``intlist=True`` converts each item of a list. ``nan`` and ``inf``, which TTP turns into floats, are kept as strings, as JSON has no such numbers; so is an integer wider than 64 bits
    * - ``contains_val`` ✅
      - Check if certain key contains certain value
    * - ``exclude_val`` ✅

@@ -1,0 +1,6 @@
+<vars>
+v = "fromvars"
+</vars>
+<group name="g">
+interface {{ name | let("a", "v") | copy("v") }}
+</group>

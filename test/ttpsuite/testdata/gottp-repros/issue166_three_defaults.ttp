@@ -1,0 +1,3 @@
+<group name="g">
+q {{ a | default("x") }} {{ b | default("y") }} {{ c | default("z") }}
+</group>

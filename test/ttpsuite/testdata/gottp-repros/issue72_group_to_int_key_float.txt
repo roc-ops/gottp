@@ -1,0 +1,2 @@
+interface A
+ mtu 9200.0

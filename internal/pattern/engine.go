@@ -357,8 +357,82 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 		variables = append(variables, variable)
 	}
 
+	// Of the line's default() variables without a pattern of their own,
+	// only the last keeps the .*? fallback (#64), so it can match a
+	// missing last column. The others are \S*: TTP's WORD when their
+	// column is there, and empty when it is missing. Two such variables
+	// separated by a space then split "foo bar" as TTP does, where two
+	// lazy .*? gave the first nothing and the second all of it (#166).
+	// Such variables that end the line get their own regex, which fills
+	// missing columns from the right (rightAlignedDefaults).
+	last := -1
+	for i, v := range variables {
+		if v.DefaultFallback {
+			if last >= 0 {
+				variables[last].Pattern = PatternDefaultWord
+			}
+			last = i
+		}
+	}
+
 	return variables
 }
+
+// trailingDefaultRun returns the index of the first of two or more default()
+// variables without a pattern of their own that end the line, separated only
+// by spaces and tabs, or -1 if the line doesn't end so. Such columns are
+// filled from the right (see rightAlignedDefaults).
+func trailingDefaultRun(line string, matches [][]int, variables []*MatchVariable, cut int) int {
+	n := len(variables)
+	if n < 2 || len(matches) != n || (cut >= 0 && cut < n) {
+		return -1
+	}
+	if !isBlank(line[matches[n-1][1]:]) {
+		return -1
+	}
+	start := -1
+	for i := n - 1; i >= 0 && variables[i].DefaultFallback; i-- {
+		start = i
+		if i == 0 {
+			break
+		}
+		if sep := line[matches[i-1][1]:matches[i][0]]; sep == "" || !isBlank(sep) {
+			break
+		}
+	}
+	if start < 0 || n-start < 2 {
+		return -1
+	}
+	return start
+}
+
+func isBlank(s string) bool {
+	return strings.Trim(s, " \t") == ""
+}
+
+// rightAlignedDefaults is the regex of k trailing default() variables
+// without a pattern of their own (see trailingDefaultRun). When all k
+// columns are there they split as TTP's WORDs do ("foo bar" gives a:"foo",
+// b:"bar", #166), the last one also taking any further text (#64). When
+// fewer are there, the values fill the last columns, so a blank column
+// before the last one stays blank: "0" gives a:"", b:"0". TTP matches no
+// such line (its WORD can't be empty), so this is a gottp extension (#64).
+// For k = 3 the regex is
+//
+//	(?:(?:(?:(\S+)[ \t]+)?(\S+)[ \t]+)?(\S.*?))?
+//
+// A column that isn't there is an unmatched capture, which reads as "".
+func rightAlignedDefaults(k int) string {
+	prefix := ""
+	for m := 0; m < k-1; m++ {
+		prefix = `(?:` + prefix + `(\S+)[ \t]+)?`
+	}
+	return `(?:` + prefix + `(\S.*?))?`
+}
+
+// PatternDefaultWord is the pattern of a default() variable without a
+// pattern of its own that a later such variable on its line follows.
+const PatternDefaultWord = `\S*`
 
 // parseVariableWithVars parses a variable string into a MatchVariable with access to template variables
 func (e *Engine) parseVariableWithVars(variableStr string, vars map[string]interface{}) *MatchVariable {
@@ -659,6 +733,10 @@ func (e *Engine) GenerateRegexFromVariables(line string, variables []*MatchVaria
 	regexParts := []string{indent}
 	lastEnd := 0
 	cut := CutIndex(variables)
+	tail := -1
+	if !exactSpace {
+		tail = trailingDefaultRun(line, matches, variables, cut)
+	}
 
 	for i, match := range matches {
 		if i == cut {
@@ -702,6 +780,12 @@ func (e *Engine) GenerateRegexFromVariables(line string, variables []*MatchVaria
 				}
 			}
 			regexParts = append(regexParts, escaped)
+		}
+
+		if i == tail {
+			regexParts = append(regexParts, rightAlignedDefaults(len(variables)-tail))
+			lastEnd = len(line)
+			break
 		}
 
 		// Variable pattern
