@@ -1,0 +1,3 @@
+<group name="g">
+id {{ v | re("(?i:abc)") }} {{ w | re("(?x: \d + )") }}
+</group>

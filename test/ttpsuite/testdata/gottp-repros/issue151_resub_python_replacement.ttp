@@ -1,0 +1,3 @@
+<group name="g">
+a {{ v | resub("(\d+)", "[\\1]") }} {{ w | resub("x", "$0", 0) }} {{ y | resub("(?P&lt;n>\w)\w*", "\\g&lt;n>.") }}
+</group>

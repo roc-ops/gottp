@@ -166,6 +166,36 @@ The comparison test suite includes:
 - **Python TTP 0.10.1:** cuts the line's regex at the `set()` variable, so the later variables are not in it: ` state up` doesn't match.
 - **Test status:** `TestAfterSetWarning` in `internal/compiler`. Whether gottp should match TTP is #213 (v0.2 TTP parity).
 
+### Go regex syntax Python rejects (gottp extension, #151)
+- **gottp:** template regexes are read with Python 3.12's `re` syntax (package `internal/pyre`), but keeps Go's meaning for `\p{...}`, `\P{...}`, `\z`, `(?<name>...)`, and for the flags `(?i)`, `(?m)` and `(?s)` after the start of a regex (they apply to the end of the enclosing group): `{{ x | re("(?i)up") }}` matches `UP`.
+- **Python TTP 0.10.1:** raises `re.error` on all of them (`bad escape \p`, `global flags not at the start of the expression`, since an `re()` regex sits inside its line's regex), so the template doesn't parse.
+- **Why:** gottp accepted them before #151; a template that uses one works in no TTP, so keeping them changes no TTP result. Write `(?i:up)` for a regex both accept.
+- **Go syntax no longer accepted:** other Go-only syntax is now read as Python reads it. `\x{41}` (Python: "incomplete escape \x"), `\Q...\E` ("bad escape \Q") and the `(?U)` flag ("unknown extension ?U") are errors, as in TTP; `[[:alpha:]]` is a set of the characters `[`, `:`, `a`, `l`, `p`, `h` followed by a literal `]`, as in Python, not Go's POSIX class.
+- **Test status:** `TestGoExtensions` in `internal/pyre`.
+
+### Regex constructs RE2 can't express (#151)
+- **gottp:** backreferences (`\1`, `(?P=name)`), lookahead and lookbehind, conditional and atomic groups, possessive quantifiers and `\N{...}` fail the compile with an error naming the construct, in a line's regex and in the regex arguments of `contains_re`, `exclude_re`, `startswith_re`, `endswith_re`, `notstartswith_re`, `notendswith_re`, `resub` and `resuball`. A Go limit Python doesn't have (a repeat count over 1000) fails the same way.
+- **Python TTP 0.10.1:** supports them.
+- **Why:** Go's RE2 engine has no backtracking. Before #151, a line's regex failed with Go's error text and a function's regex silently dropped the value (`contains_re("(?=a)")` dropped the variable, where TTP keeps or filters it). The error names the function, the argument and the construct with its position in the argument: `contains_re argument 1 "(?=a)": lookahead (?=...) at position 0 is not supported`.
+- **Test status:** `TestRegexUnsupportedConstructsFailCompile` and `TestRegexArgumentErrorNamesArgument` in `test/`; `TestUnsupportedConstructs` in `internal/pyre`.
+
+### `$` before a final newline in `resub`/`resuball` (#151)
+- **gottp:** in `resub` and `resuball`, a `$` outside MULTILINE mode matches only at the very end of the value, so `resub("b$", "Y")` leaves `ab\n` unchanged.
+- **Python TTP 0.10.1:** Python's `$` also matches just before a final `\n`: `aY\n`. (`\Z` matches only at the very end in both.)
+- **Why:** RE2 can't express "before a final newline" without consuming it, which would change the replaced span. `contains_re`, `exclude_re`, `startswith_re`, `endswith_re`, `notstartswith_re` and `notendswith_re` only ask whether there is a match, so they find Python's `$` before a final newline (`endswith_re("b")` keeps `ab\n`); there the only difference left is a regex that goes on after such a `$`: there gottp uses Go's `$`, which doesn't match before the final newline, so `b$\Z`, `b$\B` and `(?:b$|c)` on `ab\n` find no match (Python's `b$\Z` and `b$\B` don't either; `(?:b$|c)` does). Only values that end in `\n` are affected: a line's regex never sees one, and a match variable's value has one only after a function adds it.
+- **Test status:** `TestSearchPython` in `internal/pyre` (with `GOTTP_PYTHON`).
+
+### `\b` next to non-ASCII word characters (#151)
+- **gottp:** `\b` and `\B` are Go's, which treat only ASCII letters, digits and `_` as word characters, so `\bété\b` doesn't match `été`. `\d`, `\s` and `\w` are Python's Unicode classes.
+- **Python TTP 0.10.1:** `\b` uses the Unicode `\w`.
+- **Why:** RE2 can't express a Unicode word boundary. ASCII text is not affected. Tracked in #215.
+- **Test status:** `TestWordBoundaryIsASCII` in `internal/pyre`.
+
+### `resub`/`resuball` and empty matches (#151)
+- **gottp:** an empty match right after another match is skipped, as Go's `ReplaceAll` does: `resub("x*", "-", 0)` on `abxd` gives `-a-b-d-`.
+- **Python TTP 0.10.1:** Python 3.7+ keeps it: `-a-b--d-`.
+- **Why:** Go's regexp can't start a match at an offset with the text before it as context. Only regexes that can match the empty string are affected. Tracked in #216.
+
 ### `{{ _start_ | re(...) }}` (gottp extension, #136)
 - **gottp:** a line's regex ends at a `{{ _start_ }}` or `{{ _end_ }}` variable, as in TTP, unless the variable has its own `re()`. That variable then matches its regex: `interface {{ _start_ | re("Gi\\S+") }}` matches `interface Gi1` but not `interface` or `interface Te1`.
 - **Python TTP 0.10.1:** ignores the `re()`. Its `regex_deleteVar` cuts the regex at `_start_`, so the line matches only `interface`.

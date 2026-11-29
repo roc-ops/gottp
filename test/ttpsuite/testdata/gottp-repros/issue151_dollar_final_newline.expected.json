@@ -1,0 +1,15 @@
+[
+ [
+  {
+   "ends": {
+    "v": "ab\n"
+   },
+   "contains": {
+    "v": "ab\n"
+   },
+   "notends": {
+    "v": "ac\n"
+   }
+  }
+ ]
+]

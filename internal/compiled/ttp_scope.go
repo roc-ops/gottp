@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/pyre"
 )
 
 // pyRaise is a Python exception a match variable's type method raised
@@ -250,6 +251,7 @@ func (sc *runReScope) cutKeep() func(pi, start, end int) bool {
 func scanCut(group *compiler.CompiledGroup, inputData string) func(pi, start, end int) bool {
 	prof := group.Profile()
 	sc := newRunReScope(group)
+	allASCII := pyre.IsASCII(inputData)
 	// match runs pattern pi on the line at [start, start+len(raw)) as
 	// parseGroupStream does, observing a match. Its line rules (\r trim,
 	// blank skip, lines without variables skipped) must stay the same as
@@ -259,7 +261,7 @@ func scanCut(group *compiler.CompiledGroup, inputData string) func(pi, start, en
 		if !prof.MatchesBlank(pi) && isBlank(line) {
 			return false
 		}
-		if !group.Patterns[pi].Regex.MatchString(line) {
+		if !group.Patterns[pi].Regex.ForText(line, allASCII).MatchString(line) {
 			return false
 		}
 		sc.observe(pi, start, start+len(line), start+len(raw), nil)

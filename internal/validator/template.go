@@ -11,6 +11,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/parser"
+	"github.com/roc-ops/gottp/internal/pyre"
 )
 
 // Validator validates TTP templates
@@ -96,9 +97,10 @@ func (v *Validator) validateGroup(g *parser.Group, templateName string, result *
 		}
 	}
 
-	// Validate pattern syntax (basic check)
+	// Validate pattern syntax (basic check), as a Python regex like the
+	// compiler's (#151).
 	if g.Pattern != "" {
-		if _, err := regexp.Compile(g.Pattern); err != nil {
+		if _, err := pyre.Compile(g.Pattern); err != nil {
 			result.Errors = append(result.Errors, errors.NewTemplateError(
 				templateName, "group", "pattern", g.Pattern, fmt.Sprintf("invalid regex pattern: %v", err), 0, err,
 			))

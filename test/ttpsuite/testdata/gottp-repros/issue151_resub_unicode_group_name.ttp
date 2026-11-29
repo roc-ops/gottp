@@ -1,0 +1,3 @@
+<group name="g">
+id {{ v | resub("(?P&lt;é&gt;x)(?P&lt;日本&gt;y)", "\g&lt;日本&gt;\g&lt;é&gt;\g&lt;é&gt;") }}
+</group>

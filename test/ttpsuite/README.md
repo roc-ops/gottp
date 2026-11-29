@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 145 / skipped-by-issue 48 / design 7 of 200
-gottp repros: pass 336 / skipped-by-issue 0 / design 7 of 343
-source-map parity: same 546 / diverge 0 of 546
-stream snapshots: 307 streamable of 546 cases
+gottp repros: pass 355 / skipped-by-issue 0 / design 7 of 362
+source-map parity: same 565 / diverge 0 of 565
+stream snapshots: 326 streamable of 565 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -81,6 +81,25 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue203_isinstance_match_macro` | passes; a match variable macro calls `isinstance(data, str)` (#203) |
 | `issue203_round_match_macro` | passes; match variable macros return `round(x)`, `round(x, 1)` and `round(x, 2)`: half to even, from the float's binary value (#203) |
 | `issue203_group_macro_round` | passes; a group macro rounds floats and ints, with negative, keyword and `None` ndigits (#203) |
+| `issue151_re_digit_unicode` | passes; `re("\d+")` matches Arabic-Indic and Devanagari digits, as Python's Unicode `\d` (#151) |
+| `issue151_re_word_unicode` | passes; `re("\w+")` matches `café`, `日本` and `ß_²` (#151) |
+| `issue151_re_not_space_nbsp` | passes; `re("[^\s]+")` rejects a no-break and an ideographic space, not a zero-width space (#151) |
+| `issue151_word_default_unicode_space` | passes; a variable's default `WORD` (`\S+`) stops at Unicode spaces and `\x85` (#151) |
+| `issue151_digit_pattern_unicode` | passes; `DIGIT` matches Unicode digits, fullwidth too, not `½` (#151) |
+| `issue151_class_categories_unicode` | passes; `[\w.-]` and `[^\d\s]` inside classes are Unicode (#151) |
+| `issue151_ascii_flag_scoped` | passes; `(?a:\w+)` and `(?a:\d+)` are ASCII (#151) |
+| `issue151_re_arg_python_strings` | passes; `re("\\d+")`, `re('\w+')`, `re(r"\S+")` and `re("\x41\u00e9")` are Python strings (#151 item 2) |
+| `issue151_repeat_without_min` | passes; `{,3}` is `{0,3}`, as in Python (#151) |
+| `issue151_comment_group` | passes; `(?#...)` is a comment (#151) |
+| `issue151_class_nested_bracket_literal` | passes; `[[:alpha:]]` is Python's class of `[:alph` and a `]`, not a POSIX class (#151) |
+| `issue151_ignore_unicode_word` | passes; `ignore("\w+")` is Unicode (#151) |
+| `issue151_contains_re_unicode` | passes; `contains_re` and `exclude_re` regexes are Unicode (#151) |
+| `issue151_startswith_re_unicode` | passes; `startswith_re` and `endswith_re` regexes are Unicode (#151) |
+| `issue151_resub_python_replacement` | passes; `resub` replacements use Python's `\1` and `\g<n>`, and `$` is literal (#151) |
+| `issue151_vars_regex_unicode` | passes; a `<vars>` regex named in `re()` is Unicode (#151) |
+| `issue151_scoped_flags` | passes; `(?i:...)` and verbose `(?x:...)` (#151) |
+| `issue151_dollar_final_newline` | passes; `endswith_re`, `contains_re("b$")` and `notendswith_re` find Python's `$` before a final newline (#151) |
+| `issue151_resub_unicode_group_name` | passes; `resub` reads `\g<é>` for a group named in non-ASCII letters (#151) |
 | `issue203_group_macro_isinstance` | passes; `isinstance` with each type and with nested tuples of types; `bool` counts as `int` (#203) |
 | `issue203_group_macro_sum_map_filter` | passes; `sum` with and without `start`, float sums, and `map` and `filter` as lists (#203) |
 | `issue203_group_macro_divmod_pow` | passes; `divmod` of ints and floats, and two- and three-argument `pow` (#203) |

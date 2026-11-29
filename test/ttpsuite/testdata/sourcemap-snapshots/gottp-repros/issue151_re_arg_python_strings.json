@@ -1,0 +1,9 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"g","PatternIndex":0,"Variables":{"v":{"StartCol":2,"EndCol":4},"w":{"StartCol":5,"EndCol":7},"x":{"StartCol":8,"EndCol":9},"y":{"StartCol":10,"EndCol":13}},"ResultPath":"g"}]},
+   {"LineNumber":1,"Matched":false,"Matches":[]},
+   {"LineNumber":2,"Matched":false,"Matches":[]}
+  ]
+ }
+}

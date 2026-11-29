@@ -8,6 +8,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/pymethod"
+	"github.com/roc-ops/gottp/internal/pyre"
 )
 
 // ConditionResult represents the result of a condition function
@@ -91,12 +92,12 @@ func containsRe(value interface{}, args []string, kwargs map[string]interface{})
 	}
 	
 	pattern := args[0]
-	re, err := regexp.Compile(pattern)
+	re, err := pyre.Cached(pattern)
 	if err != nil {
-		return &ConditionResult{Value: value, Condition: false}, fmt.Errorf("invalid regex pattern: %w", err)
+		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if re.MatchString(str) {
+	if re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	
@@ -113,12 +114,12 @@ func startswithRe(value interface{}, args []string, kwargs map[string]interface{
 	}
 	
 	pattern := args[0]
-	re, err := regexp.Compile("^" + pattern)
+	re, err := pyre.Cached("^" + pattern)
 	if err != nil {
-		return &ConditionResult{Value: value, Condition: false}, fmt.Errorf("invalid regex pattern: %w", err)
+		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if re.MatchString(str) {
+	if re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	
@@ -135,12 +136,12 @@ func endswithRe(value interface{}, args []string, kwargs map[string]interface{})
 	}
 	
 	pattern := args[0]
-	re, err := regexp.Compile(pattern + "$")
+	re, err := pyre.Cached(pattern + "$")
 	if err != nil {
-		return &ConditionResult{Value: value, Condition: false}, fmt.Errorf("invalid regex pattern: %w", err)
+		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if re.MatchString(str) {
+	if re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	
@@ -172,12 +173,12 @@ func notstartswithRe(value interface{}, args []string, kwargs map[string]interfa
 	}
 	
 	pattern := args[0]
-	re, err := regexp.Compile("^" + pattern)
+	re, err := pyre.Cached("^" + pattern)
 	if err != nil {
-		return &ConditionResult{Value: value, Condition: false}, fmt.Errorf("invalid regex pattern: %w", err)
+		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if !re.MatchString(str) {
+	if !re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	
@@ -209,12 +210,12 @@ func notendswithRe(value interface{}, args []string, kwargs map[string]interface
 	}
 	
 	pattern := args[0]
-	re, err := regexp.Compile(pattern + "$")
+	re, err := pyre.Cached(pattern + "$")
 	if err != nil {
-		return &ConditionResult{Value: value, Condition: false}, fmt.Errorf("invalid regex pattern: %w", err)
+		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if !re.MatchString(str) {
+	if !re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	
@@ -246,12 +247,12 @@ func excludeRe(value interface{}, args []string, kwargs map[string]interface{}) 
 	}
 	
 	pattern := args[0]
-	re, err := regexp.Compile(pattern)
+	re, err := pyre.Cached(pattern)
 	if err != nil {
-		return &ConditionResult{Value: value, Condition: false}, fmt.Errorf("invalid regex pattern: %w", err)
+		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if !re.MatchString(str) {
+	if !re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	

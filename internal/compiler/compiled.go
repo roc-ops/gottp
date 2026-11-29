@@ -10,6 +10,7 @@ import (
 	"github.com/roc-ops/gottp/internal/call"
 	macroengine "github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/parser"
+	"github.com/roc-ops/gottp/internal/pyre"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/validator"
 	"github.com/roc-ops/gottp/internal/variable"
@@ -623,8 +624,8 @@ func (c *Compiler) compilePatternWithVars(line string, exactSpace, exact bool, v
 		}
 	}
 
-	// Compile regex
-	compiled, err := regexp.Compile(regexStr)
+	// Compile regex: TTP's regexes are Python's (#151).
+	compiled, err := pyre.Compile(regexStr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile regex: %w", err)
 	}

@@ -2,8 +2,9 @@ package group
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/pyre"
 )
 
 // cerberus filters group results using schema-based validation
@@ -299,9 +300,9 @@ func validateRegex(value interface{}, pattern string) bool {
 	if !ok {
 		return false
 	}
-	// Use regexp package
-	matched, err := regexp.MatchString(pattern, str)
-	return err == nil && matched
+	// Cerberus's patterns are Python regexes (#151).
+	re, err := pyre.Cached(pattern)
+	return err == nil && re.MatchString(str)
 }
 
 // validateAllowed checks if value is in allowed list

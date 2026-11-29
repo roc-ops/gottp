@@ -1,0 +1,3 @@
+<group name="g">
+id {{ v | re("\d+") }} a
+</group>

@@ -10,6 +10,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/pymethod"
+	"github.com/roc-ops/gottp/internal/pyre"
 
 	"go.starlark.net/starlark"
 
@@ -757,6 +758,9 @@ type inputLines struct {
 	data    string
 	lines   []string
 	offsets []int
+	// ascii is true when data is all ASCII: a regex then runs its ASCII
+	// form on every line without scanning it (pyre.Regexp.ForText).
+	ascii bool
 }
 
 func newInputLines(data string) *inputLines {
@@ -768,7 +772,7 @@ func newInputLines(data string) *inputLines {
 		offset += len(line) + 1
 	}
 	offsets[len(lines)] = offset
-	return &inputLines{data: data, lines: lines, offsets: offsets}
+	return &inputLines{data: data, lines: lines, offsets: offsets, ascii: pyre.IsASCII(data)}
 }
 
 // matchPattern appends the matches of one pattern of group (whose tree id is
@@ -804,12 +808,12 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 			var match []string
 			var info *smMatchInfo
 			if sm {
-				if loc := compiledPattern.Regex.FindStringSubmatchIndex(line); loc != nil {
+				if loc := compiledPattern.Regex.ForText(line, in.ascii).FindStringSubmatchIndex(line); loc != nil {
 					match = submatchStrings(line, loc)
 					info = &smMatchInfo{idx: loc, base: in.offsets[lineIdx]}
 				}
 			} else {
-				match = compiledPattern.Regex.FindStringSubmatch(line)
+				match = compiledPattern.Regex.ForText(line, in.ascii).FindStringSubmatch(line)
 			}
 			if match == nil {
 				continue
@@ -846,7 +850,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 		return dst
 	}
 	region := in.data[lo:hi]
-	for _, indices := range compiledPattern.Regex.FindAllStringSubmatchIndex(region, -1) {
+	for _, indices := range compiledPattern.Regex.ForText(region, in.ascii).FindAllStringSubmatchIndex(region, -1) {
 		if len(indices) < 2 {
 			continue
 		}
@@ -1075,6 +1079,7 @@ func (r *Runtime) parseGroupStream(
 	// string headers (~4 MB for the phy fixture).
 	totalLen := len(inputData)
 	matchIdx := 0
+	allASCII := pyre.IsASCII(inputData)
 
 	// run_re's cut, known up front, drops the matches past the last end
 	// match (#139); nil keeps every match.
@@ -1113,7 +1118,7 @@ func (r *Runtime) parseGroupStream(
 				continue
 			}
 
-			match := compiledPattern.Regex.FindStringSubmatch(line)
+			match := compiledPattern.Regex.ForText(line, allASCII).FindStringSubmatch(line)
 			if match == nil {
 				continue
 			}
@@ -1371,6 +1376,15 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 		// Execute function
 		newResult, err := fn(result, args, kwargs)
 		if err != nil {
+			// A regex the function can't compile: Python raises re.error,
+			// which fails TTP's parse (#151).
+			var rerr *pyre.Error
+			if errors.As(err, &rerr) {
+				if rerr.Unsupported {
+					return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w", varName, funcName, err)}
+				}
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
+			}
 			return nil, fmt.Errorf("function %s failed: %w", funcName, err)
 		}
 

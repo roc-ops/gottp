@@ -1165,11 +1165,12 @@ func TestResuball(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:    "invalid regex pattern - should skip",
+			// Python's re.sub raises re.error, which fails TTP's parse (#151).
+			name:    "invalid regex pattern is an error",
 			value:   "test123",
 			args:    []string{"", "[invalid", "\\d+"},
-			want:    "test",
-			wantErr: false,
+			want:    "test123",
+			wantErr: true,
 		},
 	}
 	

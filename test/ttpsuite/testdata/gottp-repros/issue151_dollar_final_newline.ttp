@@ -1,0 +1,11 @@
+<group name="ends">
+id {{ v | append("\n") | endswith_re("b") }}
+</group>
+
+<group name="contains">
+id {{ v | append("\n") | contains_re("b$") }}
+</group>
+
+<group name="notends">
+id {{ v | append("\n") | notendswith_re("b") }}
+</group>

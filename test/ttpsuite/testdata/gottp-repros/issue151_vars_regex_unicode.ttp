@@ -1,0 +1,6 @@
+<vars>
+DIGITS = "\d+"
+</vars>
+<group name="g">
+id {{ v | re("DIGITS") }} z
+</group>

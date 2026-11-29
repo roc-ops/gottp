@@ -52,7 +52,7 @@ func TestMatchFunctions_ErrorHandling(t *testing.T) {
 			fnName:  "resub",
 			value:   "test",
 			args:    []string{"[invalid", "replacement"},
-			wantErr: false, // May return original or handle gracefully
+			wantErr: true, // Python's re.sub raises re.error, which fails TTP's parse (#151)
 		},
 		{
 			name:    "resub with no replacement",
