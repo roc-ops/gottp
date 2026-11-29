@@ -1,5 +1,5 @@
 {
  "records": [
-  {"group_path":"bgp_config","src_range":[1,18],"record":{"bgp_as":"65101"}}
+  {"group_path":"bgp_config","src_range":[1,18],"record":{"as_info":{"as_description":"Private ASN for FTTB CPEs","as_name":"CPEs"},"bgp_as":"65101"}}
  ]
 }

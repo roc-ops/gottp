@@ -1,0 +1,20 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "name": "Gi1",
+     "site": "lab"
+    },
+    {
+     "name": "Gi2",
+     "site": "lab"
+    },
+    {
+     "name": "Gi3",
+     "site": "lab"
+    }
+   ]
+  }
+ ]
+]

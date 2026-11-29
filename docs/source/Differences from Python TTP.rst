@@ -136,15 +136,15 @@ Function arguments and type methods
 Template variables
 ------------------
 
-* ``<vars>`` values that are expressions are kept as text; ``b"x"`` loses its
+* ``<vars>`` values that are expressions are kept as text, with a warning; ``b"x"`` loses its
   closing quote (`#242 <https://github.com/roc-ops/gottp/issues/242>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-expressions-and-bytes-are-kept-as-text-242>`__).
-* A ``<lookup>`` or ``<vars>`` ``python`` body that is a bare dict literal
-  loads nothing; use ``load="json"``
-  (`#247 <https://github.com/roc-ops/gottp/issues/247>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-python-body-that-is-a-bare-dict-literal-247>`__).
-* ``<vars load="csv">`` gives its rows under ``_items_`` instead of keyed by
-  the first column (`#250 <https://github.com/roc-ops/gottp/issues/250>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-loadcsv-rows-250>`__).
+* A ``<lookup>`` or ``<vars>`` ``python`` body gottp can't read (with no
+  ``name = value`` line, and not a dict literal) loads nothing, with a
+  warning, where TTP evaluates it as Python code
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#python-bodies-gottp-cant-read-247>`__).
+* ``include=`` that names no file, and a CSV ``key=`` that isn't a header, fail
+  the compile, where TTP loads the path's text as data or an empty table
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#include-that-names-no-file-and-csv-tables-gottp-cant-key-96-250>`__).
 * ``<vars>`` values written as JSON (``true``, ``null``) are read, with a
   warning; TTP fails to load them
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-values-that-are-json-not-python-gottp-extension-cluster-5>`__).
@@ -243,7 +243,7 @@ Outputs and numbers
 Other open differences
 ----------------------
 
-YAML ``<vars>`` with a repeated key, ``include=`` files, the group
+``lookup(template=...)``, ``include=`` on ``<output>``, the group
 ``validate=`` attribute and more are tracked as issues.
 See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#other-open-differences>`__ and the
 `v0.2 TTP parity milestone <https://github.com/roc-ops/gottp/milestone/2>`_.

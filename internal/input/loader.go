@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/roc-ops/gottp/internal/pyjson"
-	"gopkg.in/yaml.v3"
+	"github.com/roc-ops/gottp/internal/variable"
 )
 
 // Loader loads input data from various sources
@@ -30,7 +30,7 @@ func (l *Loader) LoadText(data string) (interface{}, error) {
 // LoadYAML loads YAML data
 func (l *Loader) LoadYAML(data string) (interface{}, error) {
 	var result interface{}
-	if err := yaml.Unmarshal([]byte(data), &result); err != nil {
+	if err := variable.UnmarshalYAML([]byte(data), &result); err != nil {
 		return nil, fmt.Errorf("failed to parse YAML: %w", err)
 	}
 	return result, nil

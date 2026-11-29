@@ -1,0 +1,9 @@
+<lookup name="aux" load="ini">
+[x]
+Gi1 = one
+Gi3: three
+</lookup>
+
+<group name="intf">
+interface {{ name | lookup("aux.x", add_field="num") }}
+</group>

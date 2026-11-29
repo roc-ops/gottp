@@ -1,0 +1,23 @@
+[
+ [
+  {
+   "site_vars": {
+    "site": {
+     "name": "lab",
+     "role": "core"
+    }
+   },
+   "intf": [
+    {
+     "name": "Gi1"
+    },
+    {
+     "name": "Gi2"
+    },
+    {
+     "name": "Gi3"
+    }
+   ]
+  }
+ ]
+]

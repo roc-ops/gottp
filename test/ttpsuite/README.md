@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -792,8 +792,6 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
 | #92 | 3 |  | to_ip does not accept "address netmask" |
 | #80 | 2 |  | Missing output features (cerberus `validate`) |
-| #96 | 2 |  | include= on <vars> and on a CSV <lookup> does not load the file |
-| #289 | 2 |  | YAML <vars> and <lookup> with a repeated key fail to load |
 | #114 | 1 |  | Group validate= attribute is not applied |
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |

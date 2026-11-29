@@ -312,16 +312,18 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 ## Template variables and getters
 
 ### `<vars>` expressions and bytes are kept as text (#242)
-- **gottp:** a `<vars>` value that is a Python expression rather than a literal (`e = 1 + 2`) is kept as its text (`"1 + 2"`), with no warning. A bytes literal `b = b"x"` gives the text `b"x` (the closing quote is lost, #242).
+- **gottp:** a `<vars>` value that is a Python expression rather than a literal (`e = 1 + 2`) is kept as its text (`"1 + 2"`), with a `GetWarnings()` entry; a value that is the name of an earlier variable (`b = a`) is that variable's value, as in TTP. A bytes literal `b = b"x"` gives the text `b"x` (the closing quote is lost, #242).
 - **Python TTP 0.10.1:** runs `<vars>` with `exec`, so `e` is `3` and `b` is `b'x'`.
 
-### A `python` body that is a bare dict literal (#247)
-- **gottp:** a `<lookup>` or `<vars>` body read with the `python` loader (the default) must be `name = value` lines. A body that is one dict literal (`{"1.1.1.1": "host1"}`) loads as an empty table, with no warning.
-- **Python TTP 0.10.1:** `load_python_exec` runs the text with `exec`, and when that defines no names, `eval`s it, so the dict is the table. Use `load="json"` for such a body in gottp. Tracked in #247.
+### `python` bodies gottp can't read (#247)
+- **gottp:** a `<vars>` or `<lookup>` body read with the `python` loader (the default) is `name = value` lines whose values are Python literals, or, when it has no such line, one dict literal (`{"1.1.1.1": "host1"}`), as TTP's `eval` fallback reads it. A body without `name = value` lines that is anything else (a list, an expression such as `{"a": 1 + 2}`, a call) loads nothing, with a `GetWarnings()` entry (`<vars> tag not loaded: ...`, `<lookup> NAME not loaded: ...`). In a body with `name = value` lines, a line that isn't one (`import os`) is skipped, with a warning.
+- **Python TTP 0.10.1:** `load_python_exec` runs the text with `exec` (without built-ins), and when that defines no names, `eval`s it. An expression is evaluated (`{"a": 1 + 2}` gives `{"a": 3}`); a list or a call fails the template's load.
+- **Test status:** `gottp-repros/issue247_*`; `TestLoadPythonExpression` in `internal/variable`; `TestPythonBodyGottpCantReadWarns`.
 
-### `<vars load="csv">` rows (#250)
-- **gottp:** the rows are a list under `_items_`: `{"_items_": [{"key": "hostname", "value": "router1"}]}`.
-- **Python TTP 0.10.1:** keys each row by its first column: `{"hostname": {"value": "router1"}}`. A CSV `<lookup>` is keyed the same way in both. Tracked in #250.
+### `include=` that names no file, and CSV tables gottp can't key (#96, #250)
+- **gottp:** `include=` on `<vars>` and `<lookup>` loads the file as TTP does (absolute, relative to the working directory, or inside `TTP_TEMPLATES_DIR`; a directory loads every file in it, in name order). A path that names no file fails the compile. A CSV `key=` that isn't a header fails the compile; so does a row with more columns than the headers, or without the key column. In the browser editor, which has no file system, `include=` always fails.
+- **Python TTP 0.10.1:** `load_files` reads a path that names no file as text, so the path itself is loaded as the tag's data: the template fails to load, or the table is garbage. A CSV `key=` that isn't a header loads an empty table, silently; a longer row raises `IndexError` and a row without the key column `KeyError`.
+- **Test status:** `gottp-repros/issue96_*`, `gottp-repros/issue250_*`; `TestIncludeMissingFileIsAnError`, `TestIncludeDirectory`; `TestLoadCSV` in `internal/variable`.
 
 ### `<vars>` values that are JSON, not Python (gottp extension, cluster 5)
 - **gottp:** a `<vars>` dict or list is read as a Python literal first. One that is JSON but not Python (`{"a": true, "b": null}`), and a bare `true`, `false`, `null` or `none`, is read as JSON, and `GetWarnings()` says that Python TTP fails to load the block.
@@ -330,7 +332,7 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Test status:** `TestVarsJSONFallbackWarns` in `test/vars_store_test.go`; `gottp-repros/issue151_vars_python_literal_escapes` pins the Python-first reading.
 
 ### `<output>` settings in the tag body (#101)
-- **gottp:** an `<output>` body is read with the loader its `load=` attribute names (`python` by default), and a dict it loads gives settings that override the tag's attributes, as in TTP. The `python` loader is the `<vars>` one, so the `<vars>` differences above apply: it reads `name = value` lines, an expression is kept as text, and a JSON `true` is read with a warning. A body with no `name = value` line is read as one Python literal, as TTP's `eval` fallback does, so a bare dict or list loads (for `<output>` only; #247 tracks `<vars>` and `<lookup>`). `<output>` bodies have the `<vars>` leniency: a body that Python can't run still gives the settings gottp can read, so they aren't dropped, but unlike `<vars>` each such line gets a warning naming it. A line that isn't `name = value` is skipped. A value that isn't a Python literal and has no quotes or `;` (`missing = not valid python`) is kept as its text. One with quotes or `;` that don't make a literal (`missing = "-"; sep = ";"`) can't be read without giving a garbage value, so the line is skipped (TTP execs it as two statements). `include=` on an `<output>` is not loaded, as on `<vars>` (#96).
+- **gottp:** an `<output>` body is read with the loader its `load=` attribute names (`python` by default), and a dict it loads gives settings that override the tag's attributes, as in TTP. The `python` loader is the `<vars>` one, so the `<vars>` differences above apply: it reads `name = value` lines, an expression is kept as text, and a JSON `true` is read with a warning. A body with no `name = value` line is read as one Python literal, as TTP's `eval` fallback does, so a bare dict or list loads (`<vars>` and `<lookup>` take only a dict). `<output>` bodies have the `<vars>` leniency: a body that Python can't run still gives the settings gottp can read, so they aren't dropped, but unlike `<vars>` each such line gets a warning naming it. A line that isn't `name = value` is skipped. A value that isn't a Python literal and has no quotes or `;` (`missing = not valid python`) is kept as its text. One with quotes or `;` that don't make a literal (`missing = "-"; sep = ";"`) can't be read without giving a garbage value, so the line is skipped (TTP execs it as two statements). `include=` on an `<output>` is not loaded (#308).
 - **Python TTP 0.10.1:** runs the body with `exec`. Only a `SyntaxError` is caught: TTP logs it and uses only the attributes. Any other error stops the parse: with `format = "json"` followed by `this is not python` (valid syntax, but `this` isn't defined), `parse()` raises `TypeError: 'NoneType' object is not subscriptable`. An `ini` body with a key before any `[section]` doesn't load (configparser's `MissingSectionHeaderError`); TTP logs "Unable to load ini" and keeps the attributes, and gottp does the same, with a warning.
 - **Test status:** `gottp-repros/issue101_*`; `TestOutputBody*` in `internal/parser/short_tags_output_body_test.go`; `TestOutputBodyNotLiteralWarns` in `short_tags_text_test.go`.
 
@@ -416,10 +418,10 @@ Inside a group, both load only the extended template's `<group>` and `<extend>` 
 
 These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
 
-- YAML `<vars>` and `<lookup>` with a repeated key fail to load, where PyYAML keeps the last value (#289).
-- `<input url=...>` naming a file loads nothing, and input parameters in a `load="python"`/`"yaml"`/`"json"` body are ignored (#246); one pointing at a directory loads nothing (#94); a group's `input=` naming a file path doesn't load it (#240); `include=` on `<vars>` and on a CSV `<lookup>` doesn't load the file (#96); a template given as a directory path isn't loaded file by file (#296).
+- `lookup(template=...)` and `lookup(group=...)` are ignored (#306).
+- The `ini` loader doesn't follow configparser: `[DEFAULT]` keys aren't added to every section, and `%(name)s` interpolation and continuation lines aren't read (#307).
+- `<input url=...>` naming a file loads nothing, and input parameters in a `load="python"`/`"yaml"`/`"json"` body are ignored (#246); one pointing at a directory loads nothing (#94); a group's `input=` naming a file path doesn't load it (#240); `include=` on an `<output>` doesn't load the file (#308); a template given as a directory path isn't loaded file by file (#296).
 - An unknown group attribute (`Contains=`, `foo=`) is ignored silently, where TTP fails with `KeyError` (#298).
-- `lookup("table.key")` into a nested lookup table finds nothing (#299).
 - `<output traverse=";"/>` compiles, where TTP fails to read the value as call arguments, and `traverse="1"` fails with another message (#297).
 - The group `validate=` attribute is not applied (#114); in group `cerberus()`/`validate()`, a template variable named `schema`, if there is one, is used instead of the one named, and the `schema='x'` keyword is ignored (#195).
 - `to_ip` doesn't accept `"address netmask"` (#92).

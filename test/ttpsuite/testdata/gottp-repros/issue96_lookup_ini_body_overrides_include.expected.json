@@ -1,0 +1,20 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "name": "Gi1",
+     "desc": "uplink"
+    },
+    {
+     "name": "Gi2",
+     "desc": "backup"
+    },
+    {
+     "name": "Gi3",
+     "desc": "spare"
+    }
+   ]
+  }
+ ]
+]

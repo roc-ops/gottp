@@ -1,0 +1,29 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "name": "Gi1",
+     "info": {
+      "desc": "uplink",
+      "vlans": [
+       10,
+       20
+      ],
+      "lag": null
+     }
+    },
+    {
+     "name": "Gi2",
+     "info": {
+      "desc": "server",
+      "trunk": true
+     }
+    },
+    {
+     "name": "Gi3"
+    }
+   ]
+  }
+ ]
+]

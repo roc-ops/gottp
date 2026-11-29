@@ -28,16 +28,26 @@ Examples
    default_vrf = "default"
    </vars>
 
-Each line is ``name = value``, and a value is a Python literal. A dict, list or
-tuple may span several lines. The body can't be a bare dict literal, which
-Python TTP accepts (`#247 <https://github.com/roc-ops/gottp/issues/247>`_);
-use ``load="json"`` for that. In a string, an escape Python doesn't know, such as ``\s`` or ``\d``, stays as written, ``\\`` becomes ``\``, and ``r"..."`` keeps every backslash. So ``"\s+\d+"``, ``"\\s+\\d+"`` and ``r"\s+\d+"`` are the same regex for ``re("NAME")`` and ``ignore("NAME")``.
+Each line is ``name = value``, and a value is a Python literal or the name of
+a variable defined above it. A dict, list or tuple may span several lines. A
+body with no ``name = value`` line is read as one dict literal, as TTP's
+``eval`` reads it:
+
+.. code-block:: xml
+
+   <vars>
+   {"hostname": "router1", "default_vrf": "default"}
+   </vars>
+
+A body with no ``name = value`` line that isn't a dict literal (a list, an
+expression, a call) loads nothing, with a ``GetWarnings()`` entry. In a string, an escape Python doesn't know, such as ``\s`` or ``\d``, stays as written, ``\\`` becomes ``\``, and ``r"..."`` keeps every backslash. So ``"\s+\d+"``, ``"\\s+\\d+"`` and ``r"\s+\d+"`` are the same regex for ``re("NAME")`` and ``ignore("NAME")``.
 
 Not supported, unlike Python TTP: triple-quoted strings, ``\N{...}`` escapes,
 and errors for
 invalid literals (TTP drops the whole ``<vars>`` block; gottp keeps the value
 as written). An expression such as ``1 + 2`` is kept as its text
-(``"1 + 2"``), with no warning. A bytes literal ``b"x"`` comes back as the text
+(``"1 + 2"``), and a line that isn't ``name = value`` (``import os``) is
+skipped, each with a ``GetWarnings()`` entry. A bytes literal ``b"x"`` comes back as the text
 ``b"x`` (`#242 <https://github.com/roc-ops/gottp/issues/242>`_).
 
 A dict or list is read as a Python literal first, so ``{"a": "x\/y"}`` keeps ``x\/y`` as Python does. One that is JSON but not Python (``{"a": true, "b": null}``), and a bare ``true``, ``false``, ``null`` or ``none``, is read as JSON with a warning from ``GetWarnings()``: Python TTP fails to load such a block (gottp extension).
@@ -67,6 +77,9 @@ A ``<vars>`` tag with a ``name`` attribute also saves its variables in the resul
    default_vrf: default
    </vars>
 
+A key written twice keeps its last value, as PyYAML reads it (and as Python's
+``json`` reads JSON).
+
 **JSON Format**
 
 .. code-block:: xml
@@ -88,10 +101,11 @@ A ``<vars>`` tag with a ``name`` attribute also saves its variables in the resul
    default_vrf,default
    </vars>
 
-gottp gives the rows as a list under ``_items_``
-(``{"_items_": [{"key": "hostname", "value": "router1"}, ...]}``). Python TTP
-keys each row by its first column (``{"hostname": {"value": "router1"}, ...}``)
-(`#250 <https://github.com/roc-ops/gottp/issues/250>`_).
+Each row is keyed by its first column, or by the column a ``key=`` attribute
+names, and holds the row's other columns, as in TTP:
+``{"hostname": {"value": "router1"}, "default_vrf": {"value": "default"}}``.
+See the ``csv`` loader of :doc:`../Lookup Tables/Lookup Tables` for blank,
+short and repeated rows.
 
 **INI Format**
 
@@ -112,8 +126,12 @@ Each section is a dict: ``{"defaults": {"hostname": "router1", ...}}``.
    <vars load="yaml" include="/path/to/variables.yaml">
    </vars>
 
-``include=`` on ``<vars>`` doesn't load the file in this release
-(`#96 <https://github.com/roc-ops/gottp/issues/96>`_).
+The file is loaded with the ``load`` loader, after the tag's own text (with
+``ini``, before it). The path is found as for ``<lookup include=...>``: absolute
+or relative to the working directory, or else inside ``TTP_TEMPLATES_DIR``, and
+a directory loads every file in it. A path that names no file fails the
+compile; in the browser editor, which has no file system, ``include`` always
+fails.
 
 Using Variables
 ---------------

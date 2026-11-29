@@ -183,9 +183,9 @@ func TestLoadLookupFromCSV_Basic(t *testing.T) {
 	if entry["prefix_num"] != "734" {
 		t.Errorf("Expected prefix_num='734', got %v", entry["prefix_num"])
 	}
-	// Key column should also be present in the row data
-	if entry["asn"] != "65100" {
-		t.Errorf("Expected asn='65100', got %v", entry["asn"])
+	// The key column is the key, not a field (as Python TTP's load_csv).
+	if _, ok := entry["asn"]; ok {
+		t.Errorf("Expected no asn field, got %v", entry["asn"])
 	}
 }
 

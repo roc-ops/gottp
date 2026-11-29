@@ -1,0 +1,25 @@
+[
+ [
+  {
+   "vlan": [
+    {
+     "id": "10",
+     "port": {
+      "port": "Gi1",
+      "desc": "uplink"
+     }
+    },
+    {
+     "id": "20",
+     "port": {
+      "port": "Gi2",
+      "desc": "server"
+     }
+    },
+    {
+     "id": "30"
+    }
+   ]
+  }
+ ]
+]

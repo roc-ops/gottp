@@ -29,9 +29,10 @@ include
 
 ``include="path"``
 
-Absolute OS path to text file with variables data. gottp doesn't load the
-file for ``<vars>`` in this release
-(`#96 <https://github.com/roc-ops/gottp/issues/96>`_).
+Path to a file with variables data, loaded with the ``load`` loader after the
+tag's own text: absolute, relative to the working directory, or inside the
+``TTP_TEMPLATES_DIR`` directory, as in TTP. A directory loads every file in it.
+A path that names no file fails the compile.
 
 **Example:**
 

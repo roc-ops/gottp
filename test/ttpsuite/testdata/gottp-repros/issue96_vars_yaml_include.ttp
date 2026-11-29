@@ -1,0 +1,5 @@
+<vars name="site_vars" load="yaml" include="../gottp-repros/issue96_vars.yaml.extended"/>
+
+<group name="intf">
+interface {{ name }}
+</group>

@@ -8,7 +8,7 @@ import (
 	"io"
 
 	"github.com/roc-ops/gottp/internal/pyjson"
-	"gopkg.in/yaml.v3"
+	"github.com/roc-ops/gottp/internal/variable"
 )
 
 // LoadLookupFromJSON parses JSON data into a named lookup table suitable for ParseOptions.Lookups.
@@ -67,8 +67,9 @@ func LoadLookupFromYAML(name string, data []byte) (map[string]map[string]interfa
 	}
 
 	// Unmarshal into a generic map
+	// A repeated key keeps its last value, as PyYAML reads it.
 	var raw map[string]interface{}
-	if err := yaml.Unmarshal(data, &raw); err != nil {
+	if err := variable.UnmarshalYAML(data, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse YAML: %w", err)
 	}
 
@@ -94,8 +95,8 @@ func LoadLookupFromYAML(name string, data []byte) (map[string]map[string]interfa
 // LoadLookupFromCSV parses CSV data into a named lookup table suitable for ParseOptions.Lookups.
 // The first row is treated as headers. The keyColumn parameter specifies which column to use as the
 // lookup key. If keyColumn is empty, the first column is used.
-// Each row becomes an entry in the lookup table keyed by the keyColumn value, with all columns
-// (including the key column) as fields.
+// Each row becomes an entry in the lookup table keyed by the keyColumn value, with the other
+// columns as fields, as Python TTP loads a <lookup load="csv"> table.
 //
 // All values are strings since CSV does not carry type information.
 //
@@ -151,6 +152,7 @@ func LoadLookupFromCSV(name string, data []byte, keyColumn string) (map[string]m
 				row[header] = record[j]
 			}
 		}
+		delete(row, headers[keyIndex])
 		table[key] = row
 	}
 

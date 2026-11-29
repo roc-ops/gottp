@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"intf","src_range":[0,14],"record":{"name":{"desc":"again","vlan":"11"}}},
+  {"group_path":"intf","src_range":[14,28],"record":{"name":{"desc":"Gi2"}}},
+  {"group_path":"intf","src_range":[28,42],"record":{"name":"Gi3"}}
+ ]
+}

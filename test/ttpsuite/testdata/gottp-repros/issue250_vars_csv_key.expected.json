@@ -1,0 +1,26 @@
+[
+ [
+  {
+   "v": {
+    "router1": {
+     "key": "hostname",
+     "note": "a"
+    },
+    "lab": {
+     "key": "site"
+    }
+   },
+   "intf": [
+    {
+     "name": "Gi1"
+    },
+    {
+     "name": "Gi2"
+    },
+    {
+     "name": "Gi3"
+    }
+   ]
+  }
+ ]
+]

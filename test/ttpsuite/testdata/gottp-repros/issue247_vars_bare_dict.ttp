@@ -1,0 +1,8 @@
+<vars>
+{"site": "lab"}
+</vars>
+
+<group name="intf">
+interface {{ name }}
+{{ site | set("site") }}
+</group>

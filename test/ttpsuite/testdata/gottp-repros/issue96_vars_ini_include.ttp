@@ -1,0 +1,5 @@
+<vars name="site_vars" load="ini" include="../gottp-repros/issue96_vars.ini.extended"/>
+
+<group name="intf">
+interface {{ name }}
+</group>

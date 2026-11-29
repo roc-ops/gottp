@@ -1,0 +1,9 @@
+<lookup name="ports" load="ini" include="../gottp-repros/issue96_lookup.ini.extended">
+[ports]
+Gi2 = backup
+Gi3 = spare
+</lookup>
+
+<group name="intf">
+interface {{ name | lookup("ports.ports", add_field="desc") }}
+</group>

@@ -1,0 +1,9 @@
+<lookup name="aux" load="yaml">
+x:
+  y:
+    Gi1: one
+</lookup>
+
+<group name="intf">
+interface {{ name | lookup("aux . x . y") }}
+</group>

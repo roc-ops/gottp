@@ -1,0 +1,5 @@
+interface Gi1
+interface Gi2
+interface Gi3
+int Gi2
+port Gi3
