@@ -1,0 +1,11 @@
+<template>
+<macro>
+def a(data):
+    return ("k", data["n"])
+def b(data):
+    return {"x": data[1]}
+</macro>
+<group name="g" macro="a, b">
+i {{ n }}
+</group>
+</template>
