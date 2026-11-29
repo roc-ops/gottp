@@ -1,0 +1,8 @@
+<vars>
+x = "y"
+</vars>
+<group name="x">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output traverse="x"/>

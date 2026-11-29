@@ -1,0 +1,4 @@
+<group name="a.b">
+interface {{ intf }}
+</group>
+<output traverse="'a.b'"/>

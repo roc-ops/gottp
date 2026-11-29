@@ -210,6 +210,13 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue80_jinja2_group_output":                                                 "<output format=jinja2> turns the group's results into text",
 	"gottp-repros/issue80_jinja2_namespace_counts":                                             "<output format=jinja2> turns Parse's result into text",
 	"gottp-repros/issue80_deepdiff_verbose0":                                                   "<output deepdiff> replaces Parse's result with the comparison",
+	"gottp-repros/issue266_dict_to_list_then_deepdiff":                                         "<output deepdiff> adds the comparison to Parse's result",
+	"gottp-repros/issue266_is_equal_attr":                                                      "<output is_equal> replaces Parse's result with the comparison's outcome",
+	"gottp-repros/issue266_macro_then_traverse":                                                "<output macro> replaces Parse's result",
+	"gottp-repros/issue266_traverse_attr_csv":                                                  "<output format=csv> turns Parse's result into text",
+	"gottp-repros/issue266_traverse_attr_not_strict_missing_key":                               "<output traverse> to a missing key replaces each record with {}",
+	"gottp-repros/issue266_traverse_then_json_output":                                          "<output format=json> turns Parse's result into text",
+	"gottp-repros/issue266_traverse_then_macro":                                                "<output macro> wraps Parse's result in a dict",
 }
 
 var errNotStreamable = errors.New("not streamable")

@@ -188,11 +188,20 @@ func checkCalls(t *CompiledTemplate) error {
 		if err := UnportedOutput(out); err != nil {
 			c.warnings = append(c.warnings, fmt.Sprintf("%s: %v; the parse fails", scope, err))
 		}
-		if _, ok := out.Attributes["deepdiff"]; ok {
-			if _, err := OutputAttrCall(out, "deepdiff"); err != nil {
+		// The output functions written as attributes, traverse="x" as
+		// traverse(x) (functions and macro are checked above).
+		for _, name := range out.FuncAttrs {
+			if name == "functions" || name == "macro" {
+				continue
+			}
+			cl, err := OutputAttrCall(out, name)
+			if err != nil {
 				return fmt.Errorf("%s: %w", scope, err)
 			}
+			c.notes(scope, cl)
+			c.checkName(scope, ScopeOutput, "output", name)
 		}
+		c.checkFormat(scope, out)
 		if err := checkOutputFormat(scope, out); err != nil {
 			return err
 		}
@@ -784,6 +793,20 @@ func UnportedOutput(out *CompiledOutput) error {
 		return fmt.Errorf("output format n2g is not supported by gottp: Python TTP draws the diagram with the N2G library, which gottp doesn't port (#%d)", issueN2G)
 	}
 	return nil
+}
+
+// checkFormat warns about an output whose format names no formatter, which
+// Python TTP logs ("output.run: unsupported formatter") and skips, so the
+// output's data goes through unformatted (#273). A custom output function
+// of that name (CompileOptions, ParseOptions) is used as the formatter, so
+// the warning is an UnknownCall the caller drops for it.
+func (c *callChecker) checkFormat(scope string, out *CompiledOutput) {
+	if out.Format == "" || output.IsFormatter(out.Format) {
+		return
+	}
+	w := fmt.Sprintf("%s: unknown output format %q, which Python TTP logs and skips, so the output's data goes through unformatted; TTP's formatters are %s", scope, out.Format, strings.Join(output.FormatterNames(), ", "))
+	c.unknown = append(c.unknown, UnknownCall{Scope: ScopeOutput, Name: out.Format, Warning: w})
+	c.warnings = append(c.warnings, w)
 }
 
 // checkOutputFormat fails the compile for a format="jinja2" template that

@@ -1,0 +1,5 @@
+<group name="x">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output dict_to_list="" deepdiff="input_before='a', input_after='b', add_field='diff'"/>

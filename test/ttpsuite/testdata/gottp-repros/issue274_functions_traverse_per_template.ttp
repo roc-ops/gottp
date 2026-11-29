@@ -1,0 +1,7 @@
+<template results="per_template">
+<group name="x">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output functions="traverse('x')"/>
+</template>

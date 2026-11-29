@@ -72,6 +72,16 @@ func IsFormatter(name string) bool {
 	return formatters[name]
 }
 
+// FormatterNames returns Python TTP's formatter names, sorted.
+func FormatterNames() []string {
+	names := make([]string, 0, len(formatters))
+	for name := range formatters {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Get retrieves a function by name
 func (r *Registry) Get(name string) (Function, bool) {
 	fn, ok := r.functions[name]
@@ -96,250 +106,129 @@ func (r *Registry) registerBuiltins() {
 	r.Register("raw", formatRaw)
 }
 
-// traverse walks results tree to the given path and returns data at that location
-// Usage:
-//   - traverse('interfaces') - positional argument (path)
-//   - traverse(path='interfaces', strict=True) - keyword arguments
-//   - traverse("path='interfaces'", "strict=True") - string arguments with parameter names
-//
-// Arguments:
-//   - path (string, required): Dot-separated path to traverse (e.g., 'interfaces' or 'interfaces.Loopback0')
-//   - strict (bool, optional): If true (default), returns empty dict if path not found. If false, returns empty dict on failure.
-//
-// Return value:
-//   - When traversing nested list structures (per_input format), the result is wrapped in a list to preserve structure
-//   - Input: [{interfaces: [{interface: "Loopback0"}]}] -> traverse('interfaces') -> [{interface: "Loopback0"}]
-func traverse(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	// Parse path from args or kwargs
-	var pathStr string
-	strict := true
-
-	// Check kwargs first
-	if kwargs != nil {
-		if p, ok := kwargs["path"].(string); ok {
-			pathStr = p
-		}
-		if s, ok := kwargs["strict"].(bool); ok {
-			strict = s
-		}
+// outputArgs returns an output function's positional arguments: args
+// without the "key=value" strings of the keyword arguments, which follow
+// them (call.Call.ResolvedArgs).
+func outputArgs(args []string, kwargs map[string]interface{}) []string {
+	n := len(args) - len(kwargs)
+	if n < 0 {
+		n = 0
 	}
-
-	// Check args (format: "path='dot.separated.path'" or just "'interfaces'")
-	if pathStr == "" && len(args) > 0 {
-		for _, arg := range args {
-			if strings.HasPrefix(arg, "path=") {
-				pathStr = strings.TrimPrefix(arg, "path=")
-				pathStr = strings.Trim(pathStr, `"'`)
-			} else if strings.HasPrefix(arg, "strict=") {
-				strictStr := strings.TrimPrefix(arg, "strict=")
-				strictStr = strings.Trim(strictStr, `"'`)
-				strict = strictStr == "True" || strictStr == "true" || strictStr == "1"
-			} else if pathStr == "" {
-				// If no path= prefix, treat the first argument as the path
-				// This handles cases like traverse('interfaces')
-				pathStr = strings.Trim(arg, `"'`)
-			}
-		}
-	}
-
-	if pathStr == "" {
-		return data, nil
-	}
-
-	// Split path by dots
-	path := strings.Split(pathStr, ".")
-	for i := range path {
-		path[i] = strings.TrimSpace(path[i])
-	}
-
-	result := traversePath(data, path, strict)
-
-	// Python TTP's traverse function wraps the result in a list if the input was a nested list
-	// This preserves the per_input structure: [[{interfaces: {...}}]] -> [[{interface: ...}]]
-	// Check if input is nested list structure (per_input format)
-	// Only apply wrapping in the traverse() function context, not when traversePath is called directly
-	if dataList, ok := data.([]interface{}); ok && len(dataList) == 1 {
-		if _, ok := dataList[0].([]interface{}); ok {
-			// Input is nested list structure [[...]] (per_input format)
-			// traversePath should return a list of results from the inner list
-			// But if it returns a dict (which can happen if traversePath takes a different path),
-			// wrap it in a list first, then wrap again to preserve per_input structure
-			if resultList, ok := result.([]interface{}); ok {
-				// Result is a list - wrap it to preserve per_input structure
-				// So [{interface: ...}] becomes [[{interface: ...}]]
-				return []interface{}{resultList}, nil
-			} else {
-				// Result is a dict - wrap it in a list first, then wrap again
-				// So {interface: ...} becomes [[{interface: ...}]]
-				return []interface{}{[]interface{}{result}}, nil
-			}
-		} else if _, ok := dataList[0].(map[string]interface{}); ok {
-			// Input is [{interfaces: [{interface: ...}]}] format (single map in outer list)
-			// traversePath should return a list when traversing to 'interfaces'
-			// But if it returns a dict, we need to ensure it's wrapped in a list
-			// Check if result is a dict when it should be a list
-			if _, ok := result.(map[string]interface{}); ok {
-				// Result is a dict but should be a list - wrap it
-				// This handles cases where traversePath returns a single dict instead of a list
-				return []interface{}{result}, nil
-			}
-		}
-	}
-
-	return result, nil
+	return args[:n]
 }
 
-// traversePath recursively traverses data structure following the path
-func traversePath(data interface{}, path []string, strict bool) interface{} {
-	if len(path) == 0 {
-		return data
+// outputArg returns the argument of an output function that Python names
+// key and passes as positional argument i: the keyword argument (a Python
+// value), or else the positional argument (text), or else def.
+func outputArg(args []string, kwargs map[string]interface{}, key string, i int, def interface{}) interface{} {
+	if v, ok := kwargs[key]; ok {
+		return v
 	}
+	if pos := outputArgs(args, kwargs); i < len(pos) {
+		return pos[i]
+	}
+	return def
+}
 
-	switch v := data.(type) {
-	case map[string]interface{}:
-		key := path[0]
-		if val, ok := v[key]; ok {
-			return traversePath(val, path[1:], strict)
+// outputPath reads a path argument as Python TTP's traverse does: a string
+// is split on dots, each part stripped, and a list is the path itself.
+func outputPath(v interface{}) []string {
+	switch p := v.(type) {
+	case string:
+		parts := strings.Split(p, ".")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
 		}
-		if strict {
-			return map[string]interface{}{} // Return empty dict on strict failure
-		}
-		return map[string]interface{}{} // Return empty dict
+		return parts
 	case []interface{}:
-		// For lists, traverse each item
-		// Check for nested list structure first (per_input format: [[...]])
-		if len(v) == 1 {
-			if firstItemList, ok := v[0].([]interface{}); ok {
-				// Single item is a list - this is nested list structure (per_input format)
-				// Traverse each item in the inner list and collect results
-				result := make([]interface{}, 0, len(firstItemList))
-				for _, item := range firstItemList {
-					traversed := traversePath(item, path, strict)
-					// If traversed result is a map, add it directly
-					// If it's a list, flatten it
-					if traversedList, ok := traversed.([]interface{}); ok {
-						result = append(result, traversedList...)
-					} else {
-						result = append(result, traversed)
-					}
-				}
-				// Return the list of results (not wrapped)
-				// The wrapping will be done by the traverse() function if needed
-				return result
-			} else if firstItem, ok := v[0].(map[string]interface{}); ok {
-				// Single item is a map - check if path matches a key in this map
-				// This handles cases like [{interfaces: {...}}] where we want to extract interfaces
-				if len(path) > 0 {
-					if val, ok := firstItem[path[0]]; ok {
-						// Found the key - continue traversal
-						return traversePath(val, path[1:], strict)
-					}
-				}
-			}
+		parts := make([]string, len(p))
+		for i, item := range p {
+			parts[i] = fmt.Sprint(item)
 		}
-		// Otherwise, traverse each item
-		result := make([]interface{}, 0, len(v))
-		for _, item := range v {
-			traversed := traversePath(item, path, strict)
-			result = append(result, traversed)
-		}
-		return result
-	default:
-		return data
+		return parts
 	}
+	return nil
 }
 
-// dictToList transforms dictionary to list of dictionaries
-// Usage: dict_to_list("key_name='interface'", "path='dot.separated.path'")
+// outputBool is a flag argument as Python's truth value. A positional
+// argument comes as text: False, None, 0 and "" are false.
+func outputBool(v interface{}) bool {
+	if s, ok := v.(string); ok {
+		switch strings.TrimSpace(s) {
+		case "False", "false", "None", "0", "":
+			return false
+		}
+		return true
+	}
+	return !pythonFalsy(v)
+}
+
+// traverse is Python TTP's traverse(data, path, strict=True)
+// (ttp/output/transform.py): a dict is walked along path, a list is
+// traversed item by item, and anything else is returned as is. Results are
+// a list (one item per input with results="per_input"), so traverse("x")
+// keeps that level: [[{"x": [...]}]] gives [[[...]]] (#274). A key that
+// isn't there fails with strict (TTP's KeyError) and gives {} without; a
+// path through a value that isn't a dict fails, as in TTP.
+func traverse(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
+	path := outputPath(outputArg(args, kwargs, "path", 0, nil))
+	if path == nil {
+		return nil, fmt.Errorf("traverse() missing 1 required positional argument: 'path'")
+	}
+	strict := outputBool(outputArg(args, kwargs, "strict", 1, true))
+	return tableTraverse(data, path, strict)
+}
+
+// dictToList is Python TTP's dict_to_list(data, key_name="key",
+// path=None, strict=False) (ttp/output/transform.py): data, traversed to
+// path first when there is one, is a dict of dicts, turned into the list of
+// its values with each key added as key_name; a list is turned item by
+// item (without path), so results keep their list levels (#275). A dict
+// with a value that isn't a dict is returned unchanged, and anything that
+// is neither a dict nor a list gives [], as in TTP. The list follows the
+// dict's keys in sorted order: gottp's dicts keep no insertion order. As
+// in TTP, key_name is added to the values in place. TTP adds it even to
+// the values before the first value that isn't a dict, in the dict's
+// order; gottp, which has no such order, leaves that dict as it is.
 func dictToList(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	keyName := "key"
-	var pathStr string
-	strict := false
-
-	// Parse arguments
-	if kwargs != nil {
-		if k, ok := kwargs["key_name"].(string); ok {
-			keyName = k
-		}
-		if p, ok := kwargs["path"].(string); ok {
-			pathStr = p
-		}
-		if s, ok := kwargs["strict"].(bool); ok {
-			strict = s
+	keyName := fmt.Sprint(outputArg(args, kwargs, "key_name", 0, "key"))
+	// path=None (or empty) doesn't traverse, as TTP's "if path:".
+	if path := outputArg(args, kwargs, "path", 1, nil); path != nil && outputBool(path) {
+		strict := outputBool(outputArg(args, kwargs, "strict", 2, false))
+		var err error
+		if data, err = tableTraverse(data, outputPath(path), strict); err != nil {
+			return nil, err
 		}
 	}
-
-	// Parse from args
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "key_name=") {
-			keyName = strings.TrimPrefix(arg, "key_name=")
-			keyName = strings.Trim(keyName, `"'`)
-		} else if strings.HasPrefix(arg, "path=") {
-			pathStr = strings.TrimPrefix(arg, "path=")
-			pathStr = strings.Trim(pathStr, `"'`)
-		} else if strings.HasPrefix(arg, "strict=") {
-			strictStr := strings.TrimPrefix(arg, "strict=")
-			strictStr = strings.Trim(strictStr, `"'`)
-			strict = strictStr == "True" || strictStr == "true" || strictStr == "1"
-		}
-	}
-
-	// If path specified, traverse first
-	if pathStr != "" {
-		path := strings.Split(pathStr, ".")
-		for i := range path {
-			path[i] = strings.TrimSpace(path[i])
-		}
-		data = traversePath(data, path, strict)
-	}
-
-	// Convert dict to list
 	return convertDictToList(data, keyName), nil
 }
 
-// convertDictToList converts a dictionary to a list of dictionaries
+// convertDictToList is dict_to_list on data without a path.
 func convertDictToList(data interface{}, keyName string) interface{} {
+	result := []interface{}{}
 	switch v := data.(type) {
 	case map[string]interface{}:
-		result := make([]interface{}, 0, len(v))
-		// Sort map keys for deterministic output order
-		// (Go maps have random iteration order; Python 3.7+ dicts preserve insertion order)
-		sortedKeys := make([]string, 0, len(v))
-		for k := range v {
-			sortedKeys = append(sortedKeys, k)
-		}
-		sort.Strings(sortedKeys)
-		for _, k := range sortedKeys {
-			val := v[k]
-			if valMap, ok := val.(map[string]interface{}); ok {
-				// Create new map with key added
-				newMap := make(map[string]interface{})
-				for key, value := range valMap {
-					newMap[key] = value
-				}
-				newMap[keyName] = k
-				result = append(result, newMap)
-			} else {
-				// Value is not a dict, skip or handle differently
-				newMap := map[string]interface{}{
-					keyName: k,
-					"value": val,
-				}
-				result = append(result, newMap)
+		keys := make([]string, 0, len(v))
+		for k, val := range v {
+			if _, ok := val.(map[string]interface{}); !ok {
+				return v
 			}
+			keys = append(keys, k)
 		}
-		return result
+		sort.Strings(keys)
+		for _, k := range keys {
+			// In place, as TTP's v.update({key_name: k}): data that
+			// holds the same dict (a deepdiff result) sees the key too.
+			item := v[k].(map[string]interface{})
+			item[keyName] = k
+			result = append(result, item)
+		}
 	case []interface{}:
-		// Recursively process list items
-		result := make([]interface{}, 0, len(v))
 		for _, item := range v {
-			converted := convertDictToList(item, keyName)
-			result = append(result, converted)
+			result = append(result, convertDictToList(item, keyName))
 		}
-		return result
-	default:
-		return data
 	}
+	return result
 }
 
 // isEqual is Python TTP's is_equal (ttp/output/is_equal.py): it compares

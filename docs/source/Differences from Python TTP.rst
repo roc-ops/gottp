@@ -27,7 +27,8 @@ API
 * Errors are Go errors. A function call gottp can't read is a compile error,
   where TTP stops with ``SystemExit`` or ``TypeError``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#broken-function-calls-are-compile-errors>`__). An unknown
-  function name is a compile warning, where TTP logs it while parsing
+  function name, and an output ``format=`` that names no formatter, is a
+  compile warning, where TTP logs it while parsing
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#unknown-function-names-are-compile-warnings>`__).
 
 Not supported
@@ -37,8 +38,8 @@ Not supported
   are skipped (with a warning in the ``functions=`` form only) (`#75 <https://github.com/roc-ops/gottp/issues/75>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-lookup-and-str_to_unicode-75>`__). The match variable
   ``lookup()`` works.
-* Output ``validate`` (cerberus) is skipped (with a warning in the
-  ``functions=`` form only) (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-80>`__).
+* Output ``validate`` (cerberus) is skipped, with a warning
+  (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-80>`__).
 * Output ``validate_yangson`` and the ``n2g`` formatter aren't ported: the
   template compiles with a warning and the parse fails
   (`#276 <https://github.com/roc-ops/gottp/issues/276>`_, `#277 <https://github.com/roc-ops/gottp/issues/277>`_;
@@ -190,6 +191,9 @@ Template structure
 Outputs and numbers
 -------------------
 
+* Output ``dict_to_list`` lists a dict's values in the sorted order of its
+  keys, where TTP uses insertion order
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-dict_to_list-275>`__).
 * ``<output format="json"/>`` writes TTP's text, but a whole float64 from a Go
   caller is written ``5.0``, and int and float keys sort as strings
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#numeric-types>`__).

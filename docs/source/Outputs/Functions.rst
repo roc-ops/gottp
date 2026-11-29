@@ -12,6 +12,18 @@ GoTTP supports the following output functions:
 * **deepdiff** - Compare the results with other results or a template variable
 * **functions** - Pipe-separated list of output functions
 
+Each function can also be written as an attribute of the ``<output>`` tag,
+whose value is the function's arguments, as in Python TTP:
+``<output traverse="interfaces"/>`` is ``<output
+functions="traverse('interfaces')"/>``. The function attributes and the
+``functions`` attribute run in the order the tag writes them, then the ones
+in the tag's body in body order, before the formatter. Templates for
+``results="per_input"`` (the default) get a list with one item per input, so
+``traverse`` and ``dict_to_list`` keep that list level. Their arguments are
+read as written, as in TTP: ``traverse('x')`` is the key ``x`` even when a
+template variable is named ``x`` (a custom output function gets the
+variable's value, as before).
+
 A formatter's name is not an output function: ``functions="json"`` warns at
 compile time and is skipped, as in Python TTP, which logs an error. Use
 ``format="json"``.
@@ -19,9 +31,8 @@ compile time and is skipped, as in Python TTP, which logs an error. Use
 Not supported:
 
 * Python TTP's ``validate`` (cerberus) is skipped
-  (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
-  ``functions="validate(...)"`` warns at compile time; ``validate="x"`` is
-  skipped with no warning.
+  (`#80 <https://github.com/roc-ops/gottp/issues/80>`_), with a compile
+  warning, in ``functions="validate(...)"`` and as ``validate="x"``.
 * ``validate_yangson`` isn't ported
   (`#276 <https://github.com/roc-ops/gottp/issues/276>`_): the template
   compiles with a warning and the parse fails, in the attribute form and in
@@ -31,46 +42,51 @@ Not supported:
 traverse
 --------
 
-``traverse("path")`` or ``traverse(path='dot.separated.path', strict=True)``
+``traverse="path"``, ``traverse(path='dot.separated.path', strict=True)``
 
-Walks the results tree to the given path and returns data at that location.
+Returns the data at ``path``, as Python TTP's ``traverse`` does: a dict is
+walked along the path, a list is traversed item by item, and anything else is
+returned as it is.
 
 **Arguments:**
 
-* **path** (string, required): Dot-separated path to traverse (e.g., ``'interfaces'`` or ``'interfaces.Loopback0'``)
-* **strict** (bool, optional): in Python TTP, ``True`` (the default) raises ``KeyError`` when a path item is missing, and ``False`` gives ``{}``. gottp gives ``{}`` in both cases (``[{}]`` with the default ``per_input`` results).
+* **path** (required): a dot-separated path (``'interfaces'``,
+  ``'interfaces.Loopback0'``), or a list of keys. In the attribute form a
+  bare word is a string (``traverse="interfaces"``); quote a dotted path
+  (``traverse="'a.b'"``), as Python TTP reads the value as Python.
+* **strict** (default ``True``): a key that isn't there fails the parse, as
+  TTP raises ``KeyError``. With ``strict=False`` it gives ``{}``.
 
-**Argument Order:**
+A path through a value that isn't a dict, such as a list in the middle of the
+path, fails the parse, as in TTP.
 
-The function accepts arguments in multiple formats:
+**Return value:** the template's results are a list, one item per input
+with ``results="per_input"`` (the default), so traversing keeps that level.
+With two interfaces in one input:
 
-1. **Positional argument**: ``traverse('interfaces')`` - The first argument is treated as the path
-2. **Keyword arguments**: ``traverse(path='interfaces', strict=True)`` - Explicit parameter names
-3. **Mixed format** (gottp only; TTP raises ``KeyError``): ``traverse('path=interfaces', 'strict=True')`` - String arguments with parameter names
+.. code-block:: xml
 
-**Return Value:**
+   <group name="x">
+   interface {{ intf }}
+    ip {{ ip }}
+   </group>
+   <output traverse="x"/>
 
-The function returns the data at the specified path. When traversing nested list structures (per_input format), the result is wrapped in a list to preserve the structure:
-
-* Input: ``[{interfaces: [{interface: "Loopback0"}]}]``
-* Traverse to ``'interfaces'``: Returns ``[{interface: "Loopback0"}]`` (wrapped in list)
+``Result()`` is ``[[[{"intf": "Lo0", "ip": "1.1.1.1"}, {"intf": "Lo1", "ip": "2.2.2.2"}]]]``,
+and ``Parse`` returns ``[[{"intf": "Lo0", ...}, {"intf": "Lo1", ...}]]``.
+With ``results="per_template"`` the results are a list holding the combined
+result, so ``Result()`` is ``[[...]]``.
 
 **Examples:**
 
 .. code-block:: xml
 
-   <!-- Simple path traversal -->
-   <output functions="traverse('interfaces')"/>
-
-   <!-- Dot-separated path -->
+   <output traverse="interfaces"/>
    <output functions="traverse(path='interfaces.Loopback0')"/>
+   <output traverse="path='interfaces', strict=False"/>
 
-   <!-- With strict mode -->
-   <output functions="traverse(path='interfaces', strict=False)"/>
-
-   <!-- gottp only: in a function chain with the json formatter;
-        TTP logs unknown output function "json" -->
-   <output functions="traverse('interfaces') | json"/>
+   <!-- the formatter gets the traversed data -->
+   <output traverse="interfaces" format="csv"/>
 
 deepdiff
 --------
@@ -170,22 +186,42 @@ Result::
 dict_to_list
 ------------
 
-``dict_to_list="key_name='interface', path='dot.separated.path'"``
+``dict_to_list="key_name='interface', path='dot.separated.path'"``,
+``dict_to_list(key_name='key', path=None, strict=False)``
 
-Transforms a dictionary to a list of dictionaries, adding the original key as a value.
+Turns a dict of dicts into the list of its values, with each key added under
+``key_name``, as Python TTP's ``dict_to_list`` does:
+
+* With ``path``, the data is traversed first (see ``traverse``; ``strict``
+  defaults to ``False`` here, so a missing key gives ``[]``).
+* A list is turned item by item, so the results keep their list levels.
+* A dict with a value that isn't a dict is returned unchanged, and anything
+  that is neither a dict nor a list gives ``[]``. So without ``path``,
+  results such as ``[[{"x": [...]}]]`` stay as they are.
+* The arguments can be positional, in that order: ``dict_to_list('k', 'x')``.
+* As in TTP, ``key_name`` is added to the values in place.
+* The list follows the dict's keys in sorted order; TTP keeps the dict's
+  insertion order (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-dict_to_list-275>`__).
 
 **Example:**
 
 .. code-block:: xml
 
-   <output functions="dict_to_list(key_name='interface')"/>
+   <group name="x.{{ intf }}">
+   interface {{ intf }}
+    ip {{ ip }}
+   </group>
+   <output dict_to_list="key_name='k', path='x'"/>
+
+``Result()`` is ``[[[{"ip": "1.1.1.1", "k": "Lo0"}, {"ip": "2.2.2.2", "k": "Lo1"}]]]``.
 
 is_equal
 --------
 
-``is_equal``
+``functions="is_equal"`` or ``is_equal=""``
 
-Compares the results with the output tag's body, as Python TTP does: any
+It takes no arguments: ``is_equal="x"`` fails the parse, as TTP raises
+``TypeError``. It compares the results with the output tag's body, as Python TTP does: any
 non-empty value the body loads (a dict, or a yaml or json list; see
 :doc:`index`, "Settings in the tag body"), else the body's text, for example
 with ``load="text"``. When the results are a dict with
@@ -220,7 +256,7 @@ Runs a macro defined in a ``<macro>`` tag (or a native Go macro) on the whole re
 * The macro gets the template's results: with ``results="per_input"`` (the default) a list with one item per input, with ``results="per_template"`` the combined result.
 * Its return value replaces the results, including ``True`` and ``False``. If it returns ``None`` the results are kept, with any change the macro made to them in place.
 * A macro name that isn't defined leaves the results unchanged. A macro that fails is a parse error.
-* The ``macro`` attribute and the ``functions`` attribute run in the order they appear in the tag, before the formatter.
+* The ``macro`` attribute, the other function attributes and the ``functions`` attribute run in the order they appear in the tag, before the formatter.
 * It takes one macro name, as Python TTP's ``macro(data, macro_name)`` does, positional or as ``macro_name=``. ``macro=""``, ``macro="a, b"``, ``macro()``, ``macro('a', 'b')`` and any other keyword fail to compile, because Python TTP raises ``TypeError`` on them. To run several macros, chain them: ``functions="macro('a') | macro('b')"``.
 * The name is read as written. A template variable with the same name doesn't replace it.
 * A tuple the macro returns is a list in the results, as in Python TTP's JSON output.

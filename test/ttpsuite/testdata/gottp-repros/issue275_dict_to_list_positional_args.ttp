@@ -1,0 +1,9 @@
+<group name="x">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<group name="y.{{ intf }}">
+vlan {{ intf }}
+ name {{ name }}
+</group>
+<output functions="dict_to_list('k', 'y')"/>

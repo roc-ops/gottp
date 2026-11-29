@@ -8,7 +8,7 @@ For current pass counts (TTP suite, repros, comparison tests), see [`test/ttpsui
 
 ## Python TTP functions gottp doesn't support
 
-Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as an attribute (`<group lookup="...">`, `<group str_to_unicode="">`, `<output validate="x"/>`) it is skipped with no warning. Output `validate_yangson` and `format="n2g"` aren't skipped: they fail the parse (see below).
+Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as a group attribute (`<group lookup="...">`, `<group str_to_unicode="">`) it is skipped with no warning; written as an output attribute (`<output validate="x"/>`) it gets the same warning as in `functions=`. Output `validate_yangson` and `format="n2g"` aren't skipped: they fail the parse (see below).
 
 ### Group `lookup` and `str_to_unicode` (#75)
 - **gottp:** `functions="lookup(...)"` and the `lookup=` attribute are skipped, so no field is added or replaced. `str_to_unicode` is skipped too (Go strings are already Unicode).
@@ -16,7 +16,7 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Workaround:** the match variable function `lookup()` works as in TTP. Tracked in #75.
 
 ### Output `validate` (#80)
-- **gottp:** the cerberus function `validate` is skipped, and the results are returned without `{"valid", "info", "errors"}`.
+- **gottp:** the cerberus function `validate` is skipped, and the results are returned without `{"valid", "info", "errors"}`. `functions="validate(...)"` and the attribute `validate="..."` compile with a warning.
 - **Python TTP 0.10.1:** validates each input's results with Cerberus. Tracked in #80.
 - **Test status:** `test_output_functions/test_cerberus_validate_per_input` and `test_cerberus_validate_per_template` in `test/ttpsuite`.
 
@@ -155,6 +155,10 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Status**: Handled in normalization
 - **Reason**: Go maps have random iteration order, Python dicts maintain insertion order (3.7+)
 - **Solution**: Keys are sorted alphabetically before comparison
+
+### Output `dict_to_list` (#275)
+- **gottp:** `dict_to_list` lists a dict's values in the sorted order of its keys, since gottp's dicts keep no insertion order. A dict with a value that isn't a dict is returned unchanged.
+- **Python TTP 0.10.1:** lists them in the dict's insertion order. For a dict with a value that isn't a dict, it returns the dict, but adds `key_name` in place to the values that came before that value.
 
 ### List Ordering
 - **Status**: Preserved
@@ -380,8 +384,8 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Python TTP 0.10.1:** stops with `SystemExit` or raises `TypeError`, at load or parse time.
 
 ### Unknown function names are compile warnings
-- **gottp:** an unknown function name is a `GetWarnings()` entry when the template compiles, with TTP's "most similar" suggestions, and the function is skipped.
-- **Python TTP 0.10.1:** logs the name (with its `guess` suggestions) when it meets it while parsing.
+- **gottp:** an unknown function name is a `GetWarnings()` entry when the template compiles, with TTP's "most similar" suggestions, and the function is skipped. An output's `format=` that names no formatter (`format="nosuch"`, `format="traverse"`) is a warning too, and the output's data goes through unformatted (#273). A custom output function of that name is used as the formatter, without the warning.
+- **Python TTP 0.10.1:** logs the name (with its `guess` suggestions) when it meets it while parsing; for a format, it logs `output.run: unsupported formatter 'nosuch', use one of: [...]` when the output runs, and returns the data unformatted.
 
 ## Other open differences
 

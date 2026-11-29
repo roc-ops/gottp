@@ -1,0 +1,7 @@
+<group name="x">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output>
+traverse = "x"
+</output>

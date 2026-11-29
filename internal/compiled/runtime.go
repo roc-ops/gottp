@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -284,9 +283,15 @@ func (r *Runtime) getGroupFunc(name string) (group.Function, bool) {
 	return call.Lookup(name, perParse, compileTime, r.groupRegistry.Get)
 }
 
-// getOutputFunc checks runtime overrides first, then compile-time overrides, then falls back to registry.
-// Precedence: runtimeFunctions (ParseOptions) > compileFunctions (CompileOptions) > registry (built-ins)
-func (r *Runtime) getOutputFunc(name string) (output.Function, bool) {
+// getOutputFormatter looks up an output's format, checking runtime
+// overrides (ParseOptions), then compile-time overrides (CompileOptions),
+// then the built-in formatters: one of Python TTP's formatters
+// (output.IsFormatter) or a custom function of that name.
+// format="traverse" is not a formatter, as in TTP.
+func (r *Runtime) getOutputFormatter(name string) (output.Function, bool) {
+	if name == "" {
+		return nil, false
+	}
 	var perParse, compileTime map[string]output.Function
 	if r.runtimeFunctions != nil {
 		perParse = r.runtimeFunctions.Output
@@ -294,12 +299,34 @@ func (r *Runtime) getOutputFunc(name string) (output.Function, bool) {
 	if r.compileFunctions != nil {
 		compileTime = r.compileFunctions.Output
 	}
-	return call.Lookup(name, perParse, compileTime, r.outputRegistry.Get)
+	return call.Lookup(name, perParse, compileTime, func(name string) (output.Function, bool) {
+		if !output.IsFormatter(name) {
+			return nil, false
+		}
+		return r.outputRegistry.Get(name)
+	})
 }
 
-// getOutputFunction is getOutputFunc for an output's functions: a built-in
-// formatter isn't an output function (functions="json" is unknown in Python
-// TTP, #145), but a custom function of that name is.
+// customOutputFunction reports whether name is a custom output function
+// (ParseOptions or CompileOptions).
+func (r *Runtime) customOutputFunction(name string) bool {
+	if r.runtimeFunctions != nil {
+		if _, ok := r.runtimeFunctions.Output[name]; ok {
+			return true
+		}
+	}
+	if r.compileFunctions != nil {
+		if _, ok := r.compileFunctions.Output[name]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// getOutputFunction looks up an output function, as getOutputFormatter
+// looks up a formatter: a built-in formatter isn't an output function
+// (functions="json" is unknown in Python TTP, #145), but a custom function
+// of that name is.
 func (r *Runtime) getOutputFunction(name string) (output.Function, bool) {
 	var perParse, compileTime map[string]output.Function
 	if r.runtimeFunctions != nil {
@@ -1944,10 +1971,12 @@ func (r *Runtime) runOutputs(outputs []*compiler.CompiledOutput, results interfa
 
 // runOutput runs one output on data the way Python TTP's
 // _outputter_class.run does (ttp/ttp.py): the output's functions (the
-// functions attribute and the macro attribute, in attribute order), then
-// its formatter, on the data as a whole. The formatter's value replaces
-// data, so with a format the template's result is the formatted text
-// itself (#98).
+// functions attribute and the output functions written as attributes,
+// traverse= or macro=, in attribute order: outputSteps), then its
+// formatter, on the data as a whole. A format that names no formatter is
+// skipped, as TTP logs a warning and skips it. The formatter's value
+// replaces data, so with a format the template's result is the formatted
+// text itself (#98).
 //
 // data is the template's results for a global output (per_input: the list
 // of each input's results) and one group's results for a group-specific
@@ -1984,10 +2013,12 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			result, err = r.runOutputCalls(o, result, vars)
 		case "macro":
 			result, err = r.runOutputMacroAttr(o.Macro, result)
-		case "deepdiff":
+		default:
+			// An output function written as an attribute,
+			// traverse="x" as traverse(x).
 			var c *call.Call
 			if c, err = compiler.OutputAttrCall(o, step); err == nil {
-				result, err = r.runDeepdiff(c, result, vars)
+				result, err = r.runOutputCall(o, c, result, vars)
 			}
 		}
 		if err != nil {
@@ -2015,11 +2046,9 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 	if fn, ok := kwargs["filename"].(string); ok {
 		kwargs["filename"] = returners.Strftime(fn, now)
 	}
-	if o.Format != "" && o.Format != "raw" {
-		formatFn, ok := r.getOutputFunc(o.Format)
-		if !ok {
-			return nil, fmt.Errorf("unknown output format: %s", o.Format)
-		}
+	// An unknown format is skipped, as Python TTP logs a warning and
+	// skips it (the compiler warned, #273).
+	if formatFn, ok := r.getOutputFormatter(o.Format); ok && o.Format != "raw" {
 		fkwargs := kwargs
 		if o.Format == "jinja2" {
 			fkwargs = maps.Clone(kwargs)
@@ -2076,26 +2105,23 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 	return result, nil
 }
 
-// outputSteps returns the function attributes of o in the order Python
-// TTP runs them, the order the tag writes them: "functions" (the
-// functions attribute), "macro" (the macro attribute) and "deepdiff".
+// outputSteps returns the function settings of o in the order Python TTP
+// runs them, the order the tag writes them (parser.Output.FuncAttrs):
+// "functions" (the functions attribute), "macro" (the macro attribute) and
+// the other output functions written as attributes ("traverse",
+// "deepdiff", ...). A template compiled before FuncAttrs was recorded runs
+// the functions and macro attributes in the order MacroBeforeFunctions
+// gives.
 func outputSteps(o *compiler.CompiledOutput) []string {
-	_, hasDeepdiff := o.Attributes["deepdiff"]
-	if hasDeepdiff {
-		var steps []string
+	if len(o.FuncAttrs) > 0 {
+		steps := make([]string, 0, len(o.FuncAttrs))
 		for _, a := range o.FuncAttrs {
 			if a != "macro" || o.Macro != "" {
 				steps = append(steps, a)
 			}
 		}
-		// A deepdiff setting that isn't a tag attribute runs last.
-		if !slices.Contains(steps, "deepdiff") {
-			steps = append(steps, "deepdiff")
-		}
 		return steps
 	}
-	// The macro attribute runs before or after the functions attribute,
-	// as the tag orders them.
 	switch {
 	case o.Macro == "":
 		return []string{"functions"}
@@ -2110,58 +2136,75 @@ func outputSteps(o *compiler.CompiledOutput) []string {
 func (r *Runtime) runOutputCalls(o *compiler.CompiledOutput, result interface{}, vars map[string]interface{}) (interface{}, error) {
 	var err error
 	for _, c := range o.Calls() {
-		funcName := c.Name
-		// Positional arguments, then keyword arguments as "key=value",
-		// as output functions have always taken them; the keyword
-		// arguments are also in kwargs, as Python values.
-		args := c.ResolvedArgs(vars)
-		// Get function from registry (checks runtime overrides first)
-		fn, ok := r.getOutputFunction(funcName)
-		if !ok {
-			if funcName == "deepdiff" {
-				// Python TTP's deepdiff, run by the runtime, which has
-				// the inputs and the template variables it reads.
-				if result, err = r.runDeepdiff(c, result, vars); err != nil {
-					return nil, err
-				}
-				continue
-			}
-			if funcName == "macro" {
-				// Python TTP's macro(data, macro_name): one name, as
-				// written (the compiler checked the call, #146; TTP
-				// doesn't read the name as a template variable, #147).
-				if result, err = r.runOutputMacro(strings.TrimSpace(compiler.MacroName(c)), result); err != nil {
-					return nil, err
-				}
-			}
-			// Other unknown functions are skipped (Python TTP logs an
-			// error and skips them; the compiler warned about the name).
-			continue
+		if result, err = r.runOutputCall(o, c, result, vars); err != nil {
+			return nil, err
 		}
-		kwargs := c.KwargValues()
-		if kwargs == nil {
-			kwargs = make(map[string]interface{})
-		}
-		if funcName == "is_equal" {
-			// TTP's is_equal reads the output object: its tag_load, name
-			// and description attribute.
-			kwargs = maps.Clone(kwargs)
-			kwargs["_expected_data"] = o.TagLoad
-			if o.Name != "" {
-				kwargs["_output_name"] = o.Name
-			}
-			kwargs["_output_description"] = "None"
-			if d, ok := o.Setting("description"); ok {
-				kwargs["_output_description"] = d
-			}
-		}
-		processed, err := fn(result, args, kwargs)
-		if err != nil {
-			return nil, fmt.Errorf("output function %s failed: %w", funcName, err)
-		}
-		result = processed
 	}
 	return result, nil
+}
+
+// runOutputCall runs output function call c of output o on result, as
+// Python TTP's _outputter_class.run runs each of its funcs.
+func (r *Runtime) runOutputCall(o *compiler.CompiledOutput, c *call.Call, result interface{}, vars map[string]interface{}) (interface{}, error) {
+	funcName := c.Name
+	// Positional arguments, then keyword arguments as "key=value", as
+	// output functions have always taken them; the keyword arguments are
+	// also in kwargs, as Python values. A custom function gets a string
+	// argument naming a template variable replaced by its value, as gottp
+	// has always done; the built-in ones get the arguments as written, as
+	// TTP's do (traverse("x") with a <vars> x is the key "x").
+	argVars := vars
+	if !r.customOutputFunction(funcName) {
+		argVars = nil
+	}
+	args := c.ResolvedArgs(argVars)
+	// Get function from registry (checks runtime overrides first)
+	fn, ok := r.getOutputFunction(funcName)
+	if !ok {
+		switch funcName {
+		case "deepdiff":
+			// Python TTP's deepdiff, run by the runtime, which has the
+			// inputs and the template variables it reads.
+			return r.runDeepdiff(c, result, vars)
+		case "macro":
+			// Python TTP's macro(data, macro_name): one name, as written
+			// (the compiler checked the call, #146; TTP doesn't read the
+			// name as a template variable, #147).
+			return r.runOutputMacro(strings.TrimSpace(compiler.MacroName(c)), result)
+		}
+		// Other unknown functions are skipped (Python TTP logs an error
+		// and skips them; the compiler warned about the name).
+		return result, nil
+	}
+	kwargs := c.KwargValues()
+	if kwargs == nil {
+		kwargs = make(map[string]interface{})
+	}
+	if funcName == "is_equal" {
+		// TTP's is_equal(data) takes no arguments.
+		if len(c.Args) > 0 {
+			return nil, fmt.Errorf("output function is_equal failed: Python TTP fails with \"is_equal() takes 1 positional argument but %d were given\"", len(c.Args)+1)
+		}
+		if len(c.Kwargs) > 0 {
+			return nil, fmt.Errorf("output function is_equal failed: Python TTP fails with \"is_equal() got an unexpected keyword argument '%s'\"", c.Kwargs[0].Key)
+		}
+		// TTP's is_equal reads the output object: its tag_load, name and
+		// description attribute.
+		kwargs = maps.Clone(kwargs)
+		kwargs["_expected_data"] = o.TagLoad
+		if o.Name != "" {
+			kwargs["_output_name"] = o.Name
+		}
+		kwargs["_output_description"] = "None"
+		if d, ok := o.Setting("description"); ok {
+			kwargs["_output_description"] = d
+		}
+	}
+	processed, err := fn(result, args, kwargs)
+	if err != nil {
+		return nil, fmt.Errorf("output function %s failed: %w", funcName, err)
+	}
+	return processed, nil
 }
 
 // outputConditionHolds reports whether output o runs: an output with a
