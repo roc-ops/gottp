@@ -5,52 +5,53 @@ import (
 
 	"github.com/roc-ops/gottp/internal/compiled"
 	"github.com/roc-ops/gottp/internal/compiler"
-	"github.com/roc-ops/gottp/internal/parser"
 )
 
 // Parser provides a Python-compatible API for TTP
 type Parser struct {
-	templates []*compiler.CompiledTemplate
-	inputs    map[string]string
-	vars      map[string]interface{}
-	results   []interface{}
+	templates []*parserTemplate
+	// inputs holds every AddInput call in order. A name may repeat: like
+	// Python TTP's add_input, a second call with the same name adds one
+	// more datum to that input instead of replacing it (#192).
+	inputs  []compiled.Input
+	vars    map[string]interface{}
+	results []interface{}
+}
+
+// parserTemplate is one added template and the pipeline cache its parses
+// share, as a gottp.CompiledTemplate's do.
+type parserTemplate struct {
+	compiled  *compiler.CompiledTemplate
+	pipelines *compiled.PipelineCache
 }
 
 // NewParser creates a new Python-compatible parser
 func NewParser() *Parser {
 	return &Parser{
-		templates: []*compiler.CompiledTemplate{},
-		inputs:    make(map[string]string),
-		vars:      make(map[string]interface{}),
-		results:   []interface{}{},
+		vars:    make(map[string]interface{}),
+		results: []interface{}{},
 	}
 }
 
-// AddTemplate adds a template to the parser
+// AddTemplate adds a template to the parser. It compiles the template as
+// gottp.CompileTemplate does (compiler.CompileText).
 func (p *Parser) AddTemplate(templateText string) error {
-	// Parse template
-	tmpl, err := parser.ParseTemplate(templateText)
+	ct, err := compiler.CompileText(templateText)
 	if err != nil {
-		return fmt.Errorf("failed to parse template: %w", err)
+		return err
 	}
-
-	// Compile template
-	comp := compiler.NewCompiler()
-	compiled, err := comp.CompileTemplate(tmpl)
-	if err != nil {
-		return fmt.Errorf("failed to compile template: %w", err)
-	}
-
-	p.templates = append(p.templates, compiled)
+	p.templates = append(p.templates, &parserTemplate{compiled: ct, pipelines: compiled.NewPipelineCache()})
 	return nil
 }
 
-// AddInput adds input data to the parser
+// AddInput adds input data to the parser, under inputName ("Default_Input"
+// when empty). Adding data under a name already used keeps both: each is
+// parsed, after the earlier ones of that name, as in Python TTP.
 func (p *Parser) AddInput(data, inputName string) {
 	if inputName == "" {
 		inputName = "Default_Input"
 	}
-	p.inputs[inputName] = data
+	p.inputs = append(p.inputs, compiled.Input{Name: inputName, Data: data})
 }
 
 // AddVars adds variables to the parser
@@ -63,25 +64,19 @@ func (p *Parser) AddVars(vars map[string]interface{}) {
 	}
 }
 
-// Parse parses all inputs with all templates
+// Parse parses all inputs with all templates. With results="per_input" a
+// template's result has one item per datum, in Python TTP's order: the
+// template's <input> tags first, then each input name in the order it was
+// first added (compiled.Runtime.ParseInputs).
 func (p *Parser) Parse() error {
 	p.results = []interface{}{}
 
-	for _, template := range p.templates {
-		runtime := compiled.NewRuntime(template)
-		
-		// Convert inputs
-		inputMap := make(map[string]string)
-		for k, v := range p.inputs {
-			inputMap[k] = v
-		}
-		
-		// Parse
-		result, err := runtime.Parse(inputMap, p.vars, nil)
+	for _, t := range p.templates {
+		runtime := compiled.NewRuntimeWithCache(t.compiled, nil, t.pipelines)
+		result, err := runtime.ParseInputs(p.inputs, p.vars, nil)
 		if err != nil {
 			return fmt.Errorf("failed to parse with template: %w", err)
 		}
-		
 		p.results = append(p.results, result)
 	}
 
@@ -95,11 +90,10 @@ func (p *Parser) Result() []interface{} {
 
 // ClearInput clears all input data
 func (p *Parser) ClearInput() {
-	p.inputs = make(map[string]string)
+	p.inputs = nil
 }
 
 // ClearResult clears all results
 func (p *Parser) ClearResult() {
 	p.results = []interface{}{}
 }
-

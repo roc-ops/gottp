@@ -1,0 +1,11 @@
+<template results="per_template">
+<input load="text">
+i e
+</input>
+<input load="text">
+i f
+</input>
+<group name="g">
+i {{ n }}
+</group>
+</template>

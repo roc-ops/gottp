@@ -1,0 +1,6 @@
+<group name="a.b.{{ name }}">
+interface {{ name }}
+<group name="/a">
+ vlan {{ v }}
+</group>
+</group>

@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97):
+Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 133 / skipped-by-issue 61 / design 6 of 200
-gottp repros: pass 258 / skipped-by-issue 2 / design 3 of 263
-source-map parity: same 466 / diverge 0 of 466
-stream snapshots: 243 streamable of 466 cases
+TTP 0.10.1 suite: pass 138 / skipped-by-issue 56 / design 6 of 200
+gottp repros: pass 272 / skipped-by-issue 2 / design 3 of 277
+source-map parity: same 480 / diverge 0 of 480
+stream snapshots: 247 streamable of 480 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -108,6 +108,20 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue97_group_macro_nondict_func_passthrough` | passes; `expand`, `record`, `to_ip`, `exclude` and `excludeall` keep a string without their keys as it is (#97) |
 | `issue97_group_macro_nondict_func_itemize_missing` | passes; `itemize` drops a list without its key (#97) |
 | `issue97_group_macro_tuple_passed_to_next_macro` | passes; a tuple passed from one Starlark macro to the next stays a tuple, as in TTP; only a tuple left at the end of the chain is an error (#146) (#97) |
+| `issue147_no_template_wrapper_three_top_groups` | passes; without a `<template>` wrapper, and after `<vars>` and `<macro>`, every top group is kept, through `NewParser` as through `CompileTemplate` (#147 item 3, fixed by #157) |
+| `issue147_child_abs_path_prefix_of_dynamic_parent` | passes; the issue's case: top `intf.{{ name }}`, child `/intf`; the child's records go into a list at `intf` with the parent's, as TTP's `save_curelements` puts them (#147 item 4, fixed by #179) |
+| `issue147_child_abs_path_prefix_of_static_parent` | passes; the same with a static top `intf.e` (#147) |
+| `issue147_child_abs_path_equal_to_static_parent` | passes; top `intf`, child `/intf`: one list of both groups' records (#147) |
+| `issue147_child_abs_path_equal_to_dynamic_parent` | passes; top and child both `intf.{{ name }}`: the child's records go under each name (#147) |
+| `issue147_child_abs_path_unrelated_to_dynamic_parent` | passes; a child `/vlans` saves its own list next to `intf` (#147) |
+| `issue147_child_abs_path_first_of_three_segments` | passes; top `a.b.{{ name }}`, child `/a` (#147) |
+| `issue147_child_abs_path_dstar_prefix_of_dynamic_parent` | passes; a child `/intf**` merges each record into the `intf` dict, where the first `v` stays and later ones don't replace it, as in TTP (#147) |
+| `issue147_child_abs_path_prefix_of_dstar_parent` | passes; top `intf**.{{ name }}`, child `/intf` (#147) |
+| `issue192_inline_input_and_added_input_share_name` | passes; an `<input load="text">` tag and an added input of the same name (`Default_Input`) are both parsed, the tag's data first (#192). `AddInput` called twice with one name, which `record.py` can't replay, is pinned from TTP in `test/python_api_inputs_test.go` |
+| `issue192_two_unnamed_inline_inputs` | passes; two unnamed `<input load="text">` tags and the added input are all parsed into one `per_template` result (#192, also #70) |
+| `issue192_added_datum_equal_to_inline_is_dropped` | passes; an added input equal to its `<input load="text">` tag's data is dropped, as TTP's `load_data` drops a datum the input already holds (#192) |
+| `issue192_group_input_runs_in_input_order` | passes; `<group input="Default_Input, x">` parses the `x` tag's data first: a group runs on its inputs in inputs-dict order, not `input=` order (#192) |
+| `issue192_group_input_repeated_name_parses_once` | passes; `input="Default_Input, Default_Input"` parses the input once (#192) |
 | `issue64_default_no_leading_space` | passes; a `default()` variable doesn't capture the space before it (#64) |
 | `issue64_start_end_spacing` | passes; `_start_`/`_end_` lines with extra spaces (#64) |
 | `issue64_default_only_line_and_blank_lines` | passes; a line of only `default()` variables doesn't match blank lines (#64, #162) |

@@ -11,7 +11,6 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/macro"
-	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/validator"
 	"github.com/roc-ops/gottp/internal/yang"
 )
@@ -43,20 +42,11 @@ func ValidateTemplate(templateStr string) error {
 //		// handle error
 //	}
 func CompileTemplate(templateText string) (*CompiledTemplate, error) {
-	// Parse template
-	tmpl, err := parser.ParseTemplate(templateText)
+	ct, err := compiler.CompileText(templateText)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse template: %w", err)
+		return nil, err
 	}
-
-	// Compile template
-	comp := compiler.NewCompiler()
-	compiled, err := comp.CompileTemplate(tmpl)
-	if err != nil {
-		return nil, fmt.Errorf("failed to compile template: %w", err)
-	}
-
-	return newCompiledTemplate(compiled), nil
+	return newCompiledTemplate(ct), nil
 }
 
 // CompileOptions contains options for template compilation.
@@ -92,17 +82,9 @@ type CompileOptions struct {
 //		},
 //	})
 func CompileTemplateWithOptions(templateText string, options *CompileOptions) (*CompiledTemplate, error) {
-	// Parse template
-	tmpl, err := parser.ParseTemplate(templateText)
+	ct, err := compiler.CompileText(templateText)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse template: %w", err)
-	}
-
-	// Compile template
-	comp := compiler.NewCompiler()
-	ct, err := comp.CompileTemplate(tmpl)
-	if err != nil {
-		return nil, fmt.Errorf("failed to compile template: %w", err)
+		return nil, err
 	}
 
 	result := newCompiledTemplate(ct)

@@ -1,0 +1,3 @@
+<group name="g" input="Default_Input, Default_Input">
+i {{ n }}
+</group>

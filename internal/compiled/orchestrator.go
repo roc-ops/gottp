@@ -3,6 +3,7 @@ package compiled
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/compiler"
@@ -68,10 +69,43 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	return vars
 }
 
+// groupInputNames returns the names in the template's top-level groups'
+// input= attributes, group by group. TTP adds each to the template's inputs
+// dict at template load, after the <input> tags and before any add_input
+// (_template_class.update_inputs_with_groups, ttp.py:1053), so they take
+// their place in the input order there. A child group's input= is ignored,
+// as TTP ignores it (_group_class extract_input checks self.top).
+func (r *Runtime) groupInputNames() []string {
+	var names []string
+	for _, group := range r.compiled.Groups {
+		if group.IsNested || group.Input == "" {
+			continue
+		}
+		for _, name := range strings.Split(group.Input, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+// templateInputNames returns the template's <input> tag names in template
+// order, then groupInputNames.
+func (r *Runtime) templateInputNames() []string {
+	names := make([]string, 0, len(r.compiled.Inputs))
+	for _, in := range r.compiled.Inputs {
+		names = append(names, in.Name)
+	}
+	return append(names, r.groupInputNames()...)
+}
+
 // prepareInputs adds the data of the template's <input load="text"> tags to
 // inputs (passed data wins over embedded data) and returns the input order:
-// the template's inputs in template order, then the other passed inputs
-// sorted by name. Every input gets a result entry, even one no group reads.
+// the template's inputs in template order, then the names in top-level
+// groups' input= attributes (see groupInputNames), then the other passed
+// inputs sorted by name. Every input gets a result entry, even one no group
+// reads.
 func (r *Runtime) prepareInputs(inputs map[string]string) []string {
 	for _, in := range r.compiled.Inputs {
 		if in.Load == "text" && in.Data != "" {
@@ -83,10 +117,10 @@ func (r *Runtime) prepareInputs(inputs map[string]string) []string {
 
 	seen := make(map[string]bool, len(inputs))
 	inputOrder := make([]string, 0, len(inputs))
-	for _, in := range r.compiled.Inputs {
-		if _, exists := inputs[in.Name]; exists && !seen[in.Name] {
-			seen[in.Name] = true
-			inputOrder = append(inputOrder, in.Name)
+	for _, name := range r.templateInputNames() {
+		if _, exists := inputs[name]; exists && !seen[name] {
+			seen[name] = true
+			inputOrder = append(inputOrder, name)
 		}
 	}
 	// Go maps have no order, so passed inputs that aren't template inputs
@@ -101,21 +135,114 @@ func (r *Runtime) prepareInputs(inputs map[string]string) []string {
 	return append(inputOrder, passed...)
 }
 
-// groupInputNames returns the inputs a top-level group parses: the
-// comma-separated names in its input= attribute, or every input in order.
-// Names that aren't inputs are kept; the caller skips them (Python TTP does
-// the same).
-func groupInputNames(group *compiler.CompiledGroup, inputOrder []string) []string {
-	if group.Input == "" {
-		return inputOrder
+// Input is one datum of a named input, as Python TTP's add_input adds it.
+// Several may share a name: TTP appends each to that input's data
+// (_template_class.update_input), and parses every one.
+type Input struct {
+	Name string
+	Data string
+}
+
+// inputDatum is one datum a parse runs the groups on. name is its input's
+// name, which group input= attributes and <input> tags refer to; key is
+// unique to the datum and keys its results, dynamic-path cache and source
+// map. For a map of inputs key is name.
+type inputDatum struct {
+	key, name, data string
+}
+
+// mapDatums is the datums of a map of inputs: one per input, in
+// prepareInputs' order.
+func (r *Runtime) mapDatums(inputs map[string]string) []inputDatum {
+	order := r.prepareInputs(inputs)
+	datums := make([]inputDatum, len(order))
+	for i, name := range order {
+		datums[i] = inputDatum{key: name, name: name, data: inputs[name]}
 	}
-	var names []string
-	for _, name := range strings.Split(group.Input, ",") {
-		if name = strings.TrimSpace(name); name != "" {
-			names = append(names, name)
+	return datums
+}
+
+// listDatums is the datums of a list of inputs in Python TTP's order. A
+// template's inputs dict holds, in insertion order:
+//   - the template's <input> tags, in template order;
+//   - then each name in a top-level group's input= attribute, group by
+//     group, that isn't a tag (_template_class.update_inputs_with_groups,
+//     ttp.py:1053, which runs at template load, before any add_input);
+//   - then each other input name in the order it was first added.
+//
+// Each input's data lists its <input load="text"> data (when it has any)
+// and then every datum added under its name, in order, skipping one equal
+// to a datum the input already holds (_template_class.update_input,
+// ttp.py:1024, and _input_class.load_data's "if not d_item in self.data").
+// An input with no data is not parsed.
+func (r *Runtime) listDatums(inputs []Input) []inputDatum {
+	var order []string
+	data := make(map[string][]string)
+	add := func(name string, d *string) {
+		if _, ok := data[name]; !ok {
+			order = append(order, name)
+			data[name] = nil
+		}
+		if d == nil {
+			return
+		}
+		for _, have := range data[name] {
+			if have == *d {
+				return
+			}
+		}
+		data[name] = append(data[name], *d)
+	}
+	for _, in := range r.compiled.Inputs {
+		if in.Load == "text" && in.Data != "" {
+			add(in.Name, &in.Data)
+		} else {
+			add(in.Name, nil)
 		}
 	}
-	return names
+	for _, name := range r.groupInputNames() {
+		add(name, nil)
+	}
+	for i := range inputs {
+		add(inputs[i].Name, &inputs[i].Data)
+	}
+	var datums []inputDatum
+	for _, name := range order {
+		for i, d := range data[name] {
+			key := name
+			if i > 0 {
+				// The NUL keeps the key apart from real input names.
+				key = name + "\x00" + strconv.Itoa(i)
+			}
+			datums = append(datums, inputDatum{key: key, name: name, data: d})
+		}
+	}
+	return datums
+}
+
+// groupDatums returns the datums a top-level group parses: those of the
+// inputs named in its comma-separated input= attribute, or every datum. Either
+// way they come in datum order, each once: TTP runs a group on each input of
+// its inputs dict in turn, if the group is among that input's groups, so the
+// order of the names in input= and a repeated name don't matter. Names that
+// aren't inputs are skipped (Python TTP does the same).
+func groupDatums(group *compiler.CompiledGroup, datums []inputDatum) []inputDatum {
+	if group.Input == "" {
+		return datums
+	}
+	names := make(map[string]bool)
+	for _, name := range strings.Split(group.Input, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names[name] = true
+		}
+	}
+	var out []inputDatum
+	for _, d := range datums {
+		if names[d.name] {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // isVoidGroup reports whether group has the void attribute (present and
@@ -129,6 +256,22 @@ func isVoidGroup(group *compiler.CompiledGroup) bool {
 // non-nil sourceMap it also fills sourceMap; nothing else about the parse
 // changes.
 func (r *Runtime) parse(inputs map[string]string, vars map[string]interface{}, options *ParseOptions, sourceMap *SourceMap) (interface{}, error) {
+	return r.parseDatums(func(r *Runtime) []inputDatum { return r.mapDatums(inputs) }, vars, options, sourceMap)
+}
+
+// ParseInputs is Parse for a list of inputs, which may repeat a name, as
+// Python TTP's add_input may (#192): every datum is parsed, in TTP's order
+// (see listDatums), and with results="per_input" each gets its own result.
+// A passed datum named like a template's <input load="text"> tag is parsed
+// after the tag's data, where Parse's passed data replaces it. Source maps
+// are not collected: they are keyed by input name.
+func (r *Runtime) ParseInputs(inputs []Input, vars map[string]interface{}, options *ParseOptions) (interface{}, error) {
+	return r.parseDatums(func(r *Runtime) []inputDatum { return r.listDatums(inputs) }, vars, options, nil)
+}
+
+// parseDatums runs the parse pipeline on the datums datumsOf returns for
+// the parse's private copy of the Runtime.
+func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[string]interface{}, options *ParseOptions, sourceMap *SourceMap) (interface{}, error) {
 	// Per-parse state lives on a private copy of the Runtime, so repeated and
 	// concurrent calls on one Runtime never share it (#83).
 	run := r.beginParse()
@@ -136,10 +279,10 @@ func (r *Runtime) parse(inputs map[string]string, vars map[string]interface{}, o
 	r = run
 
 	vars = r.applyParseOptions(vars, options)
-	inputOrder := r.prepareInputs(inputs)
+	datums := datumsOf(r)
 	var obs *smObserver
 	if sourceMap != nil {
-		initSourceMapInputs(sourceMap, inputs, inputOrder)
+		initSourceMapInputs(sourceMap, datums)
 		obs = newSMObserver()
 		r.smObs = obs
 	}
@@ -149,21 +292,21 @@ func (r *Runtime) parse(inputs map[string]string, vars map[string]interface{}, o
 	var results map[string]interface{}
 	var resultsPerInput map[string]map[string]interface{}
 	if perInput {
-		resultsPerInput = make(map[string]map[string]interface{}, len(inputOrder))
-		for _, inputName := range inputOrder {
-			resultsPerInput[inputName] = make(map[string]interface{})
+		resultsPerInput = make(map[string]map[string]interface{}, len(datums))
+		for _, d := range datums {
+			resultsPerInput[d.key] = make(map[string]interface{})
 		}
 	} else {
 		results = make(map[string]interface{})
 	}
-	getResultsMap := func(inputName string) map[string]interface{} {
+	getResultsMap := func(key string) map[string]interface{} {
 		if !perInput {
 			return results
 		}
-		resultsMap, exists := resultsPerInput[inputName]
+		resultsMap, exists := resultsPerInput[key]
 		if !exists {
 			resultsMap = make(map[string]interface{})
-			resultsPerInput[inputName] = resultsMap
+			resultsPerInput[key] = resultsMap
 		}
 		return resultsMap
 	}
@@ -177,25 +320,20 @@ func (r *Runtime) parse(inputs map[string]string, vars map[string]interface{}, o
 		// Collect key fields from keys= attribute (recursively includes nested groups)
 		r.collectGroupKeys(group)
 
-		for _, inputName := range groupInputNames(group, inputOrder) {
-			inputData, ok := inputs[inputName]
-			if !ok {
-				// Input not found - skip (Python TTP behavior)
-				continue
-			}
-			r.usePathResolverFor(inputName)
+		for _, d := range groupDatums(group, datums) {
+			r.usePathResolverFor(d.key)
 
-			processedInputData, err := r.processInputFunctions(inputName, inputData, vars)
+			processedInputData, err := r.processInputFunctions(d.name, d.data, vars)
 			if err != nil {
-				return nil, fmt.Errorf("failed to process input functions for %s: %w", inputName, err)
+				return nil, fmt.Errorf("failed to process input functions for %s: %w", d.name, err)
 			}
 
 			if obs != nil {
-				obs.beginInput(inputName, processedInputData)
+				obs.beginInput(d.key, processedInputData)
 			}
 			// Each record is saved at its own path in the input's results
 			// as it is processed, as TTP's save_curelements saves it.
-			r.treeResults = getResultsMap(inputName)
+			r.treeResults = getResultsMap(d.key)
 			_, err = r.parseGroup(group, processedInputData, vars)
 			r.treeResults = nil
 			if err != nil {
@@ -213,18 +351,20 @@ func (r *Runtime) parse(inputs map[string]string, vars map[string]interface{}, o
 	}
 
 	// Store vars with name attribute in each input's results
-	for inputName, inputResults := range resultsPerInput {
-		r.usePathResolverFor(inputName)
-		r.storeVarsWithName(inputResults, inputs[inputName], vars)
+	if perInput {
+		for _, d := range datums {
+			r.usePathResolverFor(d.key)
+			r.storeVarsWithName(resultsPerInput[d.key], d.data, vars)
+		}
 	}
 
 	// Form the result: one per input (per_input) or one for the template.
 	// An anonymous group's results become the result (Python TTP form_results).
 	var resultsToFormat interface{}
 	if perInput {
-		resultsList := make([]interface{}, 0, len(inputOrder))
-		for _, inputName := range inputOrder {
-			resultsList = append(resultsList, formResults(resultsPerInput[inputName]))
+		resultsList := make([]interface{}, 0, len(datums))
+		for _, d := range datums {
+			resultsList = append(resultsList, formResults(resultsPerInput[d.key]))
 		}
 		resultsToFormat = resultsList
 	} else {
@@ -299,9 +439,9 @@ func (r *Runtime) storeVarsWithName(inputResults map[string]interface{}, inputDa
 
 // initSourceMapInputs gives every input an InputSourceMap with one
 // unmatched LineMapping per line of its data.
-func initSourceMapInputs(sourceMap *SourceMap, inputs map[string]string, inputOrder []string) {
-	for _, inputName := range inputOrder {
-		lines := strings.Split(inputs[inputName], "\n")
+func initSourceMapInputs(sourceMap *SourceMap, datums []inputDatum) {
+	for _, d := range datums {
+		lines := strings.Split(d.data, "\n")
 		inputSourceMap := &InputSourceMap{Lines: make([]*LineMapping, len(lines))}
 		for i := range lines {
 			inputSourceMap.Lines[i] = &LineMapping{
@@ -309,7 +449,7 @@ func initSourceMapInputs(sourceMap *SourceMap, inputs map[string]string, inputOr
 				Matches:    make([]*MatchMapping, 0),
 			}
 		}
-		sourceMap.Inputs[inputName] = inputSourceMap
+		sourceMap.Inputs[d.key] = inputSourceMap
 	}
 }
 

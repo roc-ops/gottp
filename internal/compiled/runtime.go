@@ -432,7 +432,7 @@ func (r *Runtime) ParseStream(
 		return wrapNotStreamableError(reasons)
 	}
 
-	inputOrder := r.prepareInputs(inputs)
+	datums := r.mapDatums(inputs)
 
 	// A type method that raised fails the parse (as it fails Python
 	// TTP's): no record is emitted after it.
@@ -454,16 +454,11 @@ func (r *Runtime) ParseStream(
 
 		r.collectGroupKeys(g)
 
-		for _, inputName := range groupInputNames(g, inputOrder) {
-			inputData, ok := inputs[inputName]
-			if !ok {
-				continue
-			}
-
-			r.usePathResolverFor(inputName)
-			processedInputData, err := r.processInputFunctions(inputName, inputData, vars)
+		for _, d := range groupDatums(g, datums) {
+			r.usePathResolverFor(d.key)
+			processedInputData, err := r.processInputFunctions(d.name, d.data, vars)
 			if err != nil {
-				return fmt.Errorf("failed to process input functions for %s: %w", inputName, err)
+				return fmt.Errorf("failed to process input functions for %s: %w", d.name, err)
 			}
 
 			if err := r.parseGroupStream(g, processedInputData, vars, emit); err != nil {
