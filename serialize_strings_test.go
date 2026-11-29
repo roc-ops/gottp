@@ -229,3 +229,39 @@ func TestSaveLoadAwkwardRegexSource(t *testing.T) {
 		}
 	}
 }
+
+// A mapping with keys that need quoting is written in the byte order of its
+// keys, so a save is repeatable whatever Go's map order.
+func TestSaveYAMLQuotedKeysRepeatable(t *testing.T) {
+	ct, err := CompileTemplate("<group name=\"g\">\nx {{ x }}\n</group>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]interface{}{"a": 1, "zz": 3}
+	for _, k := range "abcdefghij" {
+		vars["\n k"+string(k)] = "\nv"
+	}
+	ct.compiled.Vars = vars
+	first, err := SaveCompiledTemplate(ct, "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 30; i++ {
+		data, err := SaveCompiledTemplate(ct, "yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != string(first) {
+			t.Fatalf("save %d differs from the first:\n%s\nfirst:\n%s", i, data, first)
+		}
+	}
+	text := string(first)
+	ka, kj, a, zz := strings.Index(text, `"\n ka"`), strings.Index(text, `"\n kj"`), strings.Index(text, "a: 1"), strings.Index(text, "zz: 3")
+	if !(ka >= 0 && ka < kj && kj < a && a < zz) {
+		t.Errorf("keys not in byte order (\"\\n ka\" < \"\\n kj\" < a < zz):\n%s", text)
+	}
+	loaded := roundTrip(t, ct, "yaml")
+	if !reflect.DeepEqual(loaded.compiled.Vars, vars) {
+		t.Errorf("vars %#v came back as %#v", vars, loaded.compiled.Vars)
+	}
+}

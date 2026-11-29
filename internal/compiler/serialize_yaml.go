@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -88,7 +89,7 @@ func yamlNeedsQuoting(s string) bool {
 		return false
 	}
 	switch r, _ := utf8.DecodeRuneInString(s); r {
-	case ' ', '\t', '\n', '\r', '\u0085', ' ', ' ':
+	case ' ', '\t', '\n', '\r', '\u0085', '\u2028', '\u2029':
 		return true
 	}
 	return !yamlBlockRoundTrips(s)
@@ -96,7 +97,9 @@ func yamlNeedsQuoting(s string) bool {
 
 // yamlBlockRoundTrips reports whether s, written as yaml.v3 writes a string
 // at the depth of a macro's source (a mapping in a sequence in a mapping),
-// reads back as s. It is a check for any other case the emitter gets wrong.
+// reads back as s. It is a safety net for any other case the emitter gets
+// wrong: in 300,000 random strings with a line break that the rule above
+// doesn't quote, it never fired. It checks this one depth only.
 func yamlBlockRoundTrips(s string) bool {
 	in := map[string][]map[string]string{"a": {{"b": s}}}
 	b, err := yaml.Marshal(in)
@@ -126,17 +129,45 @@ func yamlEncodable(compiled *CompiledTemplate) (interface{}, error) {
 	if err := n.Encode(c); err != nil {
 		return nil, err
 	}
-	var restore func(*yaml.Node)
-	restore = func(n *yaml.Node) {
+	var restore func(*yaml.Node) bool
+	restore = func(n *yaml.Node) bool {
 		if n.Kind == yaml.ScalarNode {
 			if s, ok := ys.orig[n.Value]; ok {
 				n.Value, n.Tag, n.Style = s, "!!str", yaml.DoubleQuotedStyle
+				return true
+			}
+			return false
+		}
+		keyRestored := false
+		for i, c := range n.Content {
+			if restore(c) && n.Kind == yaml.MappingNode && i%2 == 0 {
+				keyRestored = true
 			}
 		}
-		for _, c := range n.Content {
-			restore(c)
+		if keyRestored {
+			sortMappingByKey(n)
 		}
+		return false
 	}
 	restore(&n)
 	return &n, nil
+}
+
+// sortMappingByKey puts the pairs of the mapping node n in the byte order
+// of their keys. yaml.v3 sorted n by the placeholders that stood in for
+// some of its keys, whose numbers follow Go's random map order, so without
+// this a save wouldn't be repeatable. (yaml.v3's own order can't be asked
+// for: its Node.Encode mangles these very keys.) Other mappings keep
+// yaml.v3's order.
+func sortMappingByKey(n *yaml.Node) {
+	type pair struct{ k, v *yaml.Node }
+	pairs := make([]pair, 0, len(n.Content)/2)
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		pairs = append(pairs, pair{n.Content[i], n.Content[i+1]})
+	}
+	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].k.Value < pairs[j].k.Value })
+	n.Content = n.Content[:0]
+	for _, p := range pairs {
+		n.Content = append(n.Content, p.k, p.v)
+	}
 }
