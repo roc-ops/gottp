@@ -111,11 +111,18 @@ type Output struct {
 	// the functions attribute in the tag. Python TTP runs output functions
 	// in attribute order (ttp/ttp.py _outputter_class.get_attributes).
 	MacroBeforeFunctions bool
-	// FuncAttrs are the attributes that are output functions Python TTP
-	// runs (functions, macro, deepdiff, validate_yangson), in the order the
-	// tag writes them, which is the order TTP runs them in.
+	// FuncAttrs are the settings that are output functions Python TTP
+	// runs (functions and each output function written as an attribute,
+	// see OutputFuncAttrs), in the order TTP's get_attributes runs them:
+	// the tag's attributes in the order written, then the new keys of its
+	// body in body order.
 	FuncAttrs []string
-	Content   string
+	// SettingOrder is every setting's name in the order TTP's
+	// get_attributes reads them: the tag's attributes in the order
+	// written, then the new keys of its body in body order. A setting that
+	// names a custom output function runs as that function, as in TTP.
+	SettingOrder []string
+	Content      string
 	// Attributes holds every setting as text (see Settings).
 	Attributes map[string]string
 	// Settings holds every setting as Python TTP's _outputter_class
@@ -128,8 +135,14 @@ type Output struct {
 	TagLoad interface{}
 }
 
-// OutputFuncAttrs are the output attributes FuncAttrs lists.
-var OutputFuncAttrs = map[string]bool{"functions": true, "macro": true, "deepdiff": true, "validate_yangson": true}
+// OutputFuncAttrs are the output settings FuncAttrs lists: functions and
+// Python TTP 0.10.1's output functions (ttp/output), each of which TTP
+// runs when it is written as an attribute, traverse="x" as traverse(x)
+// (_outputter_class.extract_function).
+var OutputFuncAttrs = map[string]bool{
+	"functions": true, "deepdiff": true, "dict_to_list": true, "is_equal": true,
+	"macro": true, "traverse": true, "validate": true, "validate_yangson": true,
+}
 
 // Lookup represents a lookup table
 type Lookup struct {
@@ -1295,7 +1308,8 @@ func (t *Template) parseOutput(elem xmlElement) (*Output, error) {
 		}
 	}
 
-	for _, key := range elem.AttrOrder {
+	output.SettingOrder = order
+	for _, key := range order {
 		if OutputFuncAttrs[key] {
 			output.FuncAttrs = append(output.FuncAttrs, key)
 		}

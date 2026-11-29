@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 161 / skipped-by-issue 33 / design 6 of 200
-gottp repros: pass 566 / skipped-by-issue 3 / design 12 of 581
-source-map parity: same 784 / diverge 0 of 784
-stream snapshots: 479 streamable of 784 cases
+gottp repros: pass 627 / skipped-by-issue 3 / design 12 of 642
+source-map parity: same 845 / diverge 0 of 845
+stream snapshots: 530 streamable of 845 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -635,6 +635,41 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue80_jinja2_group_output` | a group-specific jinja2 output, with `sort(attribute=...)` and `%` formatting (#80) | passes |
 | `issue80_jinja2_namespace_counts` | `namespace()` counters and `selectattr('down', 'defined')` (#80) | passes |
 | `issue80_jinja2_unsupported_macro` | a `{% macro %}` tag fails the compile | design (outside the subset) |
+| `issue266_traverse_attr_csv` | `format="csv" traverse="x"`: the csv formatter gets the rows at `x` (#266's repro) | passes |
+| `issue266_traverse_attr` | `traverse="x"` runs, keeping the per-input list level (#266) | passes |
+| `issue266_traverse_attr_two_inputs` | the same with two inputs (#266) | passes |
+| `issue266_traverse_attr_per_template` | the same with `results="per_template"` (#266) | passes |
+| `issue266_traverse_attr_dotted_path` | a quoted dotted path, `traverse="'a.b'"` (#266) | passes |
+| `issue266_traverse_attr_not_strict_missing_key` | `strict=False` gives `{}` for a missing key (#266) | passes |
+| `issue266_traverse_in_output_body` | `traverse = "x"` in the tag's body (#266, #101) | passes |
+| `issue266_traverse_attr_returner_terminal` | with `returner="terminal"` the output returns its data as it came in (#266, #145) | passes |
+| `issue266_dict_to_list_attr_path` | `dict_to_list="key_name='k', path='x'"` (#266) | passes |
+| `issue266_dict_to_list_attr_path_per_template` | the same with `results="per_template"` (#266) | passes |
+| `issue266_traverse_then_dict_to_list_default_key` | `traverse=` then `dict_to_list=""`, in attribute order, with the default `key_name` (#266) | passes |
+| `issue266_traverse_then_functions` | `traverse=` before `functions=` runs first (#266) | passes |
+| `issue266_traverse_then_chained_output` | a second output gets what the `traverse=` output returned (#266) | passes |
+| `issue266_traverse_then_json_output` | the same with a `format="json"` second output (#266) | passes |
+| `issue266_macro_then_traverse` | `macro=` before `traverse=` runs first (#266) | passes |
+| `issue266_traverse_then_macro` | `traverse=` before `macro=` runs first (#266) | passes |
+| `issue266_traverse_then_deepdiff` | `traverse=` before `deepdiff=` (#266, #80) | passes |
+| `issue266_dict_to_list_then_deepdiff` | `dict_to_list=""` before `deepdiff=` with `add_field` (#266, #80) | passes |
+| `issue266_is_equal_attr` | `is_equal=""` compares with the body (#266, #101) | passes |
+| `issue266_group_output_traverse` | a group-specific output with `traverse=` (#266, #110) | passes |
+| `issue273_unknown_format_returns_results` | `format="nosuch"` returns the results unformatted (#273's repro) | passes |
+| `issue273_unknown_format_runs_functions` | an unknown format still runs the output's functions (#273) | passes |
+| `issue273_function_name_is_not_a_format` | `format="traverse"` is not a formatter (#273) | passes |
+| `issue274_functions_traverse` | `functions="traverse('x')"` keeps the per-input list level (#274's repro) | passes |
+| `issue274_functions_traverse_two_inputs` | the same with two inputs (#274) | passes |
+| `issue274_functions_traverse_per_template` | the same with `results="per_template"` (#274) | passes |
+| `issue274_traverse_strict_false_positional` | `traverse="'y', False"`: an unquoted `False` as positional `strict` gives `{}` (#274) | passes |
+| `issue274_traverse_strict_zero_positional` | `traverse="'y', 0"`: `0` as positional `strict` gives `{}` (#274) | passes |
+| `issue275_dict_to_list_no_path` | `dict_to_list` without `path` leaves the results as they are (#275's repro) | passes |
+| `issue275_dict_to_list_path` | `dict_to_list` with `path` keeps the per-input list level (#275's repro) | passes |
+| `issue275_dict_to_list_path_two_inputs` | the same with two inputs (#275) | passes |
+| `issue275_dict_to_list_path_missing` | a missing `path` gives `[]` without `strict` (#275) | passes |
+| `issue275_dict_to_list_positional_args` | `dict_to_list('k', 'y')`: positional `key_name` and `path` (#275) | passes |
+| `issue266_traverse_arg_is_not_a_var` | `traverse="x"` with a `<vars>` variable `x` is the key `x`, as TTP doesn't read output function arguments as template variables (#266) | passes |
+| `issue275_dict_to_list_arg_is_not_a_var` | the same for `dict_to_list('k', 'x')` with a `<vars>` variable `k` (#275) | passes |
 
 ## Source-map parity
 

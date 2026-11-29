@@ -8,6 +8,8 @@ import (
 	"io"
 	"math/big"
 	"reflect"
+	"slices"
+	"sort"
 
 	"gopkg.in/yaml.v3"
 )
@@ -84,6 +86,7 @@ func LoadCompiledTemplate(r io.Reader, format SerializationFormat) (*CompiledTem
 	compiled.rebuildProfiles()
 	compiled.fillNamedVars()
 	compiled.fillTemplateIndex()
+	compiled.fillOutputSettingOrder()
 	return compiled, nil
 }
 
@@ -110,6 +113,45 @@ func (t *CompiledTemplate) rebuildProfiles() {
 	}
 	for _, child := range t.Templates {
 		child.rebuildProfiles()
+	}
+}
+
+// fillOutputSettingOrder sets CompiledOutput.SettingOrder on a loaded
+// template saved before it existed (gottp v0.1.14 and earlier, which have
+// no FuncAttrs either, and unreleased builds whose FuncAttrs held only the
+// functions, macro, deepdiff and validate_yangson tag attributes), so the
+// output functions written as settings run as a fresh compile runs them,
+// and a traverse= attribute or a deepdiff in the tag's body isn't dropped. The order of its other settings
+// wasn't saved, so they follow the FuncAttrs (or the functions and macro
+// attributes, in the order MacroBeforeFunctions gives) in sorted order;
+// saving the template again from its text keeps the tag's order.
+func (t *CompiledTemplate) fillOutputSettingOrder() {
+	for _, o := range t.Outputs {
+		if len(o.SettingOrder) > 0 || len(o.Attributes) == 0 {
+			continue
+		}
+		order := slices.Clone(o.FuncAttrs)
+		if len(order) == 0 {
+			order = []string{"functions", "macro"}
+			if o.MacroBeforeFunctions {
+				order = []string{"macro", "functions"}
+			}
+			order = slices.DeleteFunc(order, func(k string) bool {
+				_, ok := o.Attributes[k]
+				return !ok
+			})
+		}
+		var rest []string
+		for k := range o.Attributes {
+			if !slices.Contains(order, k) {
+				rest = append(rest, k)
+			}
+		}
+		sort.Strings(rest)
+		o.SettingOrder = append(order, rest...)
+	}
+	for _, child := range t.Templates {
+		child.fillOutputSettingOrder()
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/jinja2"
+	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/pyre"
@@ -188,11 +189,20 @@ func checkCalls(t *CompiledTemplate) error {
 		if err := UnportedOutput(out); err != nil {
 			c.warnings = append(c.warnings, fmt.Sprintf("%s: %v; the parse fails", scope, err))
 		}
-		if _, ok := out.Attributes["deepdiff"]; ok {
-			if _, err := OutputAttrCall(out, "deepdiff"); err != nil {
+		// The output functions written as attributes, traverse="x" as
+		// traverse(x) (functions and macro are checked above).
+		for _, name := range out.FuncAttrs {
+			if name == "functions" || name == "macro" {
+				continue
+			}
+			cl, err := OutputAttrCall(out, name)
+			if err != nil {
 				return fmt.Errorf("%s: %w", scope, err)
 			}
+			c.notes(scope, cl)
+			c.checkName(scope, ScopeOutput, "output", name)
 		}
+		c.checkFormat(scope, out)
 		if err := checkOutputFormat(scope, out); err != nil {
 			return err
 		}
@@ -643,6 +653,50 @@ func CheckCustomAttrCalls(t *CompiledTemplate, isCustom func(name string) bool) 
 	return nil
 }
 
+// CustomOutputSetting reports whether an output setting of this name runs
+// as the custom output function of that name, as Python TTP's
+// get_attributes runs any setting that names an output function: every
+// setting but functions and the ones TTP reads itself (name, returner,
+// filename, format_attributes, path, headers and condition, in any case).
+// format and load aren't either: TTP gives every output them, so it would
+// run a custom function of that name on every output.
+func CustomOutputSetting(name string) bool {
+	switch strings.ToLower(name) {
+	case "name", "returner", "filename", "format_attributes", "path", "headers", "condition":
+		return false
+	}
+	return name != "functions" && name != "format" && name != "load"
+}
+
+// CheckCustomOutputAttrCalls reads the output settings that name one of the
+// custom output functions isCustom reports (CompileOptions.Functions) and
+// that aren't a built-in output function's (those are read when the
+// template compiles), as the output will run them (name(value)), and
+// returns the first that can't be read, as Python TTP exits when it can't
+// read one. Its warnings (arguments that aren't Python literals) are
+// appended to t.Warnings.
+func CheckCustomOutputAttrCalls(t *CompiledTemplate, isCustom func(name string) bool) error {
+	for i, out := range t.Outputs { // a child <template>'s too
+		scope := fmt.Sprintf("output %q", out.Name)
+		if out.Name == "" {
+			scope = fmt.Sprintf("output %d", i+1)
+		}
+		for _, name := range out.SettingOrder {
+			if parser.OutputFuncAttrs[name] || !CustomOutputSetting(name) || !isCustom(name) {
+				continue
+			}
+			cl, err := OutputAttrCall(out, name)
+			if err != nil {
+				return fmt.Errorf("%s: %w", scope, err)
+			}
+			for _, n := range cl.Notes {
+				t.Warnings = append(t.Warnings, fmt.Sprintf("%s, setting %s: %s", scope, name, n))
+			}
+		}
+	}
+	return nil
+}
+
 // NonFunctionGroupAttrs are group attributes that are never a custom group
 // function.
 var NonFunctionGroupAttrs = map[string]bool{
@@ -784,6 +838,21 @@ func UnportedOutput(out *CompiledOutput) error {
 		return fmt.Errorf("output format n2g is not supported by gottp: Python TTP draws the diagram with the N2G library, which gottp doesn't port (#%d)", issueN2G)
 	}
 	return nil
+}
+
+// checkFormat warns about an output whose format names no formatter, which
+// Python TTP logs ("output.run: unsupported formatter") and skips, so the
+// output's data goes through unformatted (#273). A custom output function
+// of that name (CompileOptions, ParseOptions) is used as the formatter, so
+// the warning is an UnknownCall the caller drops for it. format="" is
+// warned about too, as TTP logs "unsupported formatter ''".
+func (c *callChecker) checkFormat(scope string, out *CompiledOutput) {
+	if _, written := out.Setting("format"); !written || output.IsFormatter(out.Format) {
+		return
+	}
+	w := fmt.Sprintf("%s: unknown output format %q, which Python TTP logs and skips, so the output's data goes through unformatted; TTP's formatters are %s", scope, out.Format, strings.Join(output.FormatterNames(), ", "))
+	c.unknown = append(c.unknown, UnknownCall{Scope: ScopeOutput, Name: out.Format, Warning: w})
+	c.warnings = append(c.warnings, w)
 }
 
 // checkOutputFormat fails the compile for a format="jinja2" template that

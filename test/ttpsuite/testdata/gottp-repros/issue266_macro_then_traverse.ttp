@@ -1,0 +1,9 @@
+<macro>
+def m(data):
+    return [[{"x": [{"intf": "M"}]}]]
+</macro>
+<group name="x">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output macro="m" traverse="x"/>

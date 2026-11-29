@@ -1,0 +1,7 @@
+<group name="x">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output is_equal="">
+x = 1
+</output>

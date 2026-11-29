@@ -1,0 +1,5 @@
+<group name="x.{{ intf }}">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output traverse="x" dict_to_list=""/>

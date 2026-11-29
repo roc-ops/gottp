@@ -1,0 +1,9 @@
+<macro>
+def m(data):
+    return {"wrapped": data}
+</macro>
+<group name="x">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output traverse="x" macro="m"/>

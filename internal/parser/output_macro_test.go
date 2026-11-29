@@ -59,3 +59,29 @@ func TestParseInput_FunctionAttrOrder(t *testing.T) {
 		}
 	}
 }
+
+// Python TTP runs every output function written as an attribute, and the
+// functions attribute, in the order of its attributes: the tag's, then the
+// new keys of its body (#266).
+func TestParseOutput_FuncAttrsOrder(t *testing.T) {
+	tests := []struct {
+		output string
+		want   string
+	}{
+		{`<output format="csv" traverse="x"/>`, "traverse"},
+		{`<output traverse="x" functions="f" macro="m" dict_to_list=""/>`, "traverse functions macro dict_to_list"},
+		{`<output is_equal="" deepdiff="a" validate="s" name="o"/>`, "is_equal deepdiff validate"},
+		{"<output traverse=\"x\">\ndict_to_list = \"\"\nmacro = \"m\"\n</output>", "traverse dict_to_list macro"},
+		{"<output macro=\"m\" traverse=\"x\">\nmacro = \"n\"\n</output>", "macro traverse"},
+		{`<output format="json"/>`, ""},
+	}
+	for _, tt := range tests {
+		tmpl, err := ParseTemplate("<template>\n" + tt.output + "\n</template>")
+		if err != nil {
+			t.Fatalf("%s: %v", tt.output, err)
+		}
+		if got := strings.Join(tmpl.Outputs[0].FuncAttrs, " "); got != tt.want {
+			t.Errorf("%s: FuncAttrs %q, want %q", tt.output, got, tt.want)
+		}
+	}
+}

@@ -1,0 +1,8 @@
+<vars>
+k = "y"
+</vars>
+<group name="x.{{ intf }}">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output functions="dict_to_list('k', 'x')"/>

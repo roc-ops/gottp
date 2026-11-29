@@ -28,6 +28,13 @@ Formatter name to use. Supported formatters:
 * ``jinja2`` - Jinja2 template rendering, with the template in the tag's text (a subset of Jinja2; see :doc:`Formatters`)
 * ``n2g`` - Not ported: the parse fails (`#277 <https://github.com/roc-ops/gottp/issues/277>`_)
 
+A name that isn't a formatter, such as ``format="nosuch"`` or
+``format="traverse"``, compiles with a warning, and the output runs without
+a formatter: its functions and returners still run, and the data goes
+through unformatted, as in Python TTP, which logs ``output.run: unsupported
+formatter``. A custom output function of that name (``Functions.Output``)
+is used as the formatter.
+
 **Example:**
 
 .. code-block:: xml
@@ -120,6 +127,29 @@ functions
 ``functions="function1 | function2"``
 
 A ``|``-separated list of output functions to apply; see :doc:`Functions`.
+
+Output functions as attributes
+------------------------------
+
+``traverse="path"``, ``dict_to_list="key_name='k'"``, ``is_equal=""``,
+``macro="name"``, ``deepdiff="..."``, ``validate="..."``,
+``validate_yangson="..."``
+
+Each output function can be written as an attribute, whose value is the
+function's arguments: ``traverse="interfaces"`` runs
+``traverse(interfaces)``. As in Python TTP, the function attributes and the
+``functions`` attribute run in the order the tag writes them (then the
+settings in the tag's body, in body order), all before the formatter. A
+value Python TTP can't read as arguments, such as ``traverse="'a"``, fails
+the compile. A setting named after a custom output function
+(``Functions.Output``), such as ``myfn="'x'"``, runs it the same way, as in
+TTP. See :doc:`Functions`.
+
+**Example:**
+
+.. code-block:: xml
+
+   <output traverse="interfaces" format="csv"/>
 
 url
 ---

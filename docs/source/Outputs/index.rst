@@ -127,13 +127,15 @@ Output Attributes
    * - ``name``
      - Uniquely identifies output within template
    * - ``format``
-     - Formatter name (raw, json, yaml, csv, table, pprint, tabulate, excel, jinja2, n2g)
+     - Formatter name (raw, json, yaml, csv, table, pprint, tabulate, excel, jinja2, n2g); another name warns and the output isn't formatted
    * - ``returner``
      - Returner names, comma-separated (self, terminal, file, syslog)
    * - ``path``
      - Path to results data to format
    * - ``functions``
      - ``|``-separated list of output functions to apply; see :doc:`Functions`
+   * - ``traverse``, ``dict_to_list``, ``is_equal``, ``macro``, ``deepdiff``
+     - An output function written as an attribute, with its arguments as the value; run in attribute order with ``functions``; see :doc:`Attributes`
    * - ``condition``
      - ``"name, value"``: run the output only when template variable ``name`` equals ``value``
    * - ``format_attributes``
