@@ -1,26 +1,26 @@
 # Known Differences Between GoTTP and Python TTP
 
-This document tracks known differences between GoTTP and Python TTP implementations that may cause comparison tests to fail or behave differently.
-
-**Last Updated**: Based on comprehensive comparison test suite results
+This is the complete list of known differences between gottp and Python TTP 0.10.1. The user-facing summary is the Sphinx page `docs/source/Differences from Python TTP.rst`, which links each entry here; when you add an entry here, add a line there too.
 
 > **TTP's own test suite:** the compliance measure for Python TTP 0.10.1 is now [`test/ttpsuite`](../ttpsuite/README.md), which replays the 200 auto-portable cases from TTP's `test/pytest` and compares strictly (no list unwrapping). Every case that differs there is listed in `test/ttpsuite/known_failures.json` with its tracking issue, so that table, not this file, is the current list of known differences. Python `<macro>` code running as Starlark is recorded there as `design: python macro`.
 
-## Test Coverage Summary
+For current pass counts (TTP suite, repros, comparison tests), see [`test/ttpsuite/README.md`](../ttpsuite/README.md).
 
-The comparison test suite includes:
-- **102 passing tests** covering core functionality (100% pass rate)
-- **13 skipped tests** for known differences or external dependencies
-- **0 failing tests** - All tests either pass or are skipped for known differences
+## Python TTP functions gottp doesn't support
 
-**Test Categories:**
-- Match Functions: All 52 functions tested (all passing)
-- Group Functions: 21 functions tested (1 skipped - Cerberus validation)
-- Input Loaders: 8 loaders tested (5 skipped - external dependencies)
-- Output Formatters: 10 formatters tested (4 passing, 6 skipped - external libraries)
-- Template Features: All major features tested (all passing)
-- Lookups: All lookup features tested (all passing)
-- Macros: Starlark and match function macros tested (1 skipped - JavaScript)
+Each of these compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped") and is skipped when the template runs.
+
+### Group `lookup` and `str_to_unicode` (#75)
+- **gottp:** `functions="lookup(...)"` and the `lookup=` attribute are skipped, so no field is added or replaced. `str_to_unicode` is skipped too (Go strings are already Unicode).
+- **Python TTP 0.10.1:** `lookup('ip', name='ip_table', add_field='hostname')` adds `hostname` from the lookup table.
+- **Workaround:** the match variable function `lookup()` works as in TTP. Tracked in #75.
+
+### Output `validate`, `validate_yangson` and `deepdiff` (#80)
+- **gottp:** skipped. For YANG validation use a group's `yang=` attribute with `ParseWithValidation` (see `docs/source/YANG Validation.rst`).
+- **Python TTP 0.10.1:** runs them (cerberus, yangson and deepdiff). Tracked in #80.
+
+### Python macros (`-tags python`) don't build (#104)
+- **gottp:** the `python` build tag was meant to run macros in CPython through CGO. It doesn't compile in this release: `initPythonEngine` is defined twice, and cgo can't resolve CPython macros. Starlark is the default, and a `<macro>` without a `language` attribute runs Python macro code as Starlark (see the Starlark entries below). Tracked in #104.
 
 ## Features Requiring External Dependencies
 
@@ -131,8 +131,7 @@ The comparison test suite includes:
 ## Macro Execution
 
 ### Starlark
-- **Status**: Fully implemented
-- **Note**: Should match Python TTP behavior exactly
+- A `<macro>` without a `language` attribute is Starlark. gottp adds Python built-ins Starlark lacks (#203) and rewrites some Python-only syntax (#212), so most TTP macros run unchanged. The entries below list what still differs.
 - **Functions called from a block's top-level code**: Python TTP runs a `<macro>` block with `exec(source, globals, locals)` (`load_python_exec`), so while the block runs, a function it defines can't see the block's other functions. A block whose top-level code calls `b()`, where `b` calls `a()`, fails TTP's template load with `NameError: name 'a' is not defined`. gottp loads it and `b` finds `a`. Once the block has loaded, macros see each other in both.
 - **Python-only syntax (#212)**: gottp rewrites a generator expression that is a call's only argument into a list comprehension, keeps the backslash of an escape Python doesn't know, and iterates strings by character in `for` loops, comprehensions, `sep.join(s)` and `list`/`tuple`/`set`/`sorted`/`reversed`/`enumerate`/`zip`/`any`/`all`/`min`/`max`, as Python does. What is left:
   - The items of a rewritten generator expression are all computed before the call, so `any(f(x) for x in y)` calls `f` on every item where Python stops at the first true one. Only a side effect or an exception in `f` shows it (#228).
@@ -141,24 +140,16 @@ The comparison test suite includes:
   - A compile error's column can be off by the characters the rewrite inserted earlier on its line; line numbers are exact.
   - **Test status:** `gottp-repros/issue212_*`; `TestPythonSource` and `TestPythonSourceDifferential` (Python 3.12, with `GOTTP_PYTHON`) in `internal/macro`.
 
-### JavaScript
-- **Status**: Implemented using goja
-- **Note**: Python TTP has issues parsing JavaScript macros (syntax errors), so it returns original values. GoTTP correctly executes JavaScript macros.
-- **Test Status**: Skipped in comparison tests (known difference)
+### `_ttp_` is empty in macros (#206)
+- **gottp:** `_ttp_` is an empty dict in Starlark and JavaScript macros, so `_ttp_["vars"]["hostname"]` fails the parse with `key "vars" not in dict`, and `sorted(_ttp_.keys())` is `[]`.
+- **Python TTP 0.10.1:** `_ttp_` holds the template's functions and its `vars`, `global_vars`, lookups and parser object, so a macro can read template variables.
+- **Workaround:** pass the value to the macro as data (for example, set it on the record with `set()` first). Tracked in #206.
 
-### Python
-- **Status**: Optional, requires build tag
-- **Note**: Requires CGO and Python development headers
-- **Test Status**: Skipped unless Python macro support is enabled
+### JavaScript (`language="js"`, gottp extension)
+- **gottp:** runs the macro with goja. Integers beyond 2\*\*53 reach JavaScript as float64, and in-place changes to `data` in a group macro are lost (#188).
+- **Python TTP 0.10.1:** has no JavaScript macros. It reads the block as Python, which fails, so the macro is not defined.
 
-### Group functions after `itemize` without a path
-- **gottp:** after `itemize` without a path, the record is the itemized value, and the functions after it run on an empty record. They can only drop the item: `contains`, `containsall` and another `itemize` always drop it, while `del`, `set` or a macro have no effect.
-- **Python TTP 0.10.1:** the functions after it get the value itself. For a string value, `contains('x')` tests whether `x` is a substring, and functions that expect a dict raise an error.
-- **Test status:** `gottp-repros/issue149_itemize_then_contains_child` pins the case where both drop every item.
-
-### Several text-only `<extend>` tags (deliberate)
-- **gottp:** `<extend template="a.txt"/>` followed by `<extend template="b.txt"/>`, where both files are plain text, gives the implicit group with both files' text.
-- **Python TTP 0.10.1:** gives `{}`. Its `handle_extend` removes children while iterating over them, so it skips the second extend, which leaves a tag in the template, so no implicit group is made. gottp keeps the sensible result.
+## Matching and regexes
 
 ### `default()` without a regex (gottp extension, #64)
 - **gottp:** a match variable with `default()` and no regex of its own uses `.*?`, so it matches any text, also an empty or missing last column and text with spaces. `{{ port }} {{ state }} {{ descr | default("") }}` matches `Gi2 down` (`descr` is `""`) and `Gi3 up core link` (`descr` is `"core link"`). The whitespace between the text and the variable is not captured, unless the template puts the text right against the variable (`ip foo{{ x | default("a") }}` on `ip foo bar` gives `" bar"`). A line made only of such variables doesn't match blank lines, as in TTP. When two or more such variables end the line, separated only by spaces or tabs, their columns split as TTP's `WORD`s do when all are there, and when fewer values are there the values fill the last columns (#166): `{{ a | default("x") }} {{ b | default("y") }}` splits `foo bar` as TTP does (`a` is `"foo"`, `b` is `"bar"`), and also matches `foo` (`a` is `"x"`, `b` is `"foo"`) and an empty line's text. So `{{ rate }} {{ scn | default("") }} {{ asfid | default("") }}` on `0     <blank column>     0` gives `scn: "", asfid: "0"`, as before #166. This holds when the variable before the run takes one word: after a `PHRASE` or `ORPHRASE` variable, which takes one word in gottp, `D {{ desc | ORPHRASE }} {{ a | default("") }} {{ b | default("") }}` on `D foo bar 1 2` gives `desc: "foo", a: "bar", b: "1 2"`, where TTP gives `desc: "foo bar", a: "1", b: "2"` (#218). A run whose first variable is glued to text (`ID{{ a | default("A") }} {{ b | default("B") }}`) needs the first value right after the text: `ID1 2` matches, `ID 1 2` doesn't, as in TTP. Elsewhere on a line, only the last such variable gets `.*?` and the others `\S*`, so one followed by literal text matches one word: ` description {{ d | default("") }} vlan {{ v | default("") }}` doesn't match ` description my desc vlan 5`, as in TTP (gottp gave `d: "my desc"` before #166). Only the empty capture of this `.*?` or `\S*` takes the default; a value a template regex matched, empty or blank, is kept (#165).
@@ -214,6 +205,8 @@ The comparison test suite includes:
 - **Why:** 3 DH templates use `{{ _start_ | re(...) }}` and need the regex. Drop the `re()` to get TTP's behaviour.
 - **Test status:** `gottp-repros/issue136_start_re_extension` (listed as `design:` in `test/ttpsuite/known_failures.json`); `TestGenerateRegex_CutAtStartEnd` in `internal/pattern`.
 
+## Function arguments and type methods
+
 ### Unquoted words Python TTP can't evaluate (gottp extension)
 - **gottp:** an unquoted argument such as `set(auto-decision)`, `containsall="af-marker"` or `exclude(-VM-)` is its raw text, `"auto-decision"`. `GetWarnings()` says that Python TTP fails on it and gives the quoted call, `set("auto-decision")`, which works in both.
 - **Python TTP 0.10.1:** evaluates the argument as Python (`auto - decision`, with each unknown name as its own string) and exits: `unsupported operand type(s) for -: 'str' and 'str'`.
@@ -246,6 +239,12 @@ The comparison test suite includes:
 - **gottp:** a dict literal's keys are strings, so `translate({97: "x"})` maps the key `"97"` (the code point 97) and `dict.get(1)` finds nothing.
 - **Python TTP 0.10.1:** keeps int keys.
 
+## Template variables and getters
+
+### `<vars>` expressions and bytes are kept as text (#242)
+- **gottp:** a `<vars>` value that is a Python expression rather than a literal (`e = 1 + 2`) is kept as its text (`"1 + 2"`), with no warning. A bytes literal `b = b"x"` gives the text `b"x` (the closing quote is lost, #242). Hex and underscore ints (`0xFF`, `1_000`) are not read as ints (#236).
+- **Python TTP 0.10.1:** runs `<vars>` with `exec`, so `e` is `3` and `b` is `b'x'`.
+
 ### `<vars>` values that are JSON, not Python (gottp extension, cluster 5)
 - **gottp:** a `<vars>` dict or list is read as a Python literal first. One that is JSON but not Python (`{"a": true, "b": null}`), and a bare `true`, `false`, `null` or `none`, is read as JSON, and `GetWarnings()` says that Python TTP fails to load the block.
 - **Python TTP 0.10.1:** loads `<vars>` with `exec`, without built-ins, so `true` raises (`TypeError: 'NoneType' object is not subscriptable`) and the template fails to load.
@@ -257,34 +256,62 @@ The comparison test suite includes:
 - **Python TTP 0.10.1:** gives the file's path for an input loaded from a file. gottp's inputs are always text.
 - **Test status:** `gottp-repros/issue182_getfilename`.
 
-## Recent Fixes and Improvements
+## Template structure
 
-### Fixed During Testing (2024)
+### Nested `<template>` tags are merged into one result (#77)
+- **gottp:** the groups of all child `<template>` tags go into one result: `[{"interfaces": ..., "vlans": ...}]`.
+- **Python TTP 0.10.1:** each child template has its own result: `[[{"interfaces": ...}], [{"vlans": ...}]]`. Tracked in #77.
 
-1. **Dynamic Path Variables**: Variables used in dynamic paths (e.g., `interfaces.{{ interface }}`) are now correctly removed from match results to match Python TTP behavior.
+### `<template pathchar>` is ignored (#239)
+- **gottp:** group paths always split on `.`. With `<template pathchar="_">`, `<group name="interfaces_{{ interface }}">` gives `{"interfaces_Loopback0": {...}}`.
+- **Python TTP 0.10.1:** splits on the given character: `{"interfaces": {"Loopback0": {...}}}`. Tracked in #239.
 
-2. **Output Formatter Functions**: The `traverse()` function now correctly handles simple path arguments like `traverse('interfaces')` and is processed before formatting.
+### A child `<group name="">` (#244)
+- **gottp:** the child's records are saved as sibling records of the parent's.
+- **Python TTP 0.10.1:** saves them under the key `""` in the parent record: `[{"": {"ip": ...}, "interface": "Loopback0"}]`. TTP's null path is `name="_"`, which works the same in both. Tracked in #244.
 
-3. **Output Formatter Path Attribute**: The `path` attribute in output formatters now correctly extracts data from the specified path before formatting.
+### Group `delete` (gottp alias)
+- **gottp:** `delete` is an alias of the group function `del` (`functions="delete('x')"`, `delete="x"`).
+- **Python TTP 0.10.1:** has only `del`, and logs `unknown group function: "delete"`. Use `del` in templates that must work in both.
 
-4. **Start/End/Line Indicators**: All three indicators (`_start_`, `_end_`, `_line_`) are now correctly recognized and handled, including when they appear on their own lines without `{{ }}`.
+### `{{ var | ignore }}` (#243)
+- **gottp:** saves `var` with the matched text.
+- **Python TTP 0.10.1:** raises `KeyError: 'var'`. `ignore` is meant as `{{ ignore }}` or `{{ ignore("regex") }}`, which work the same in both. Tracked in #243.
 
-5. **Nested Groups**: Nested groups are correctly processed within their parent context and not as top-level groups.
+### `_headers_` where TTP raises (deliberate)
+- **gottp:** `{{ _headers_ }}` works with one or two headers, with headers that aren't Python identifiers (`Port-Id`, `1st`), and with headers named `None`, `True` or `False`.
+- **Python TTP 0.10.1:** raises on each of these.
+- **gottp only:** another variable on the `_headers_` line, no headers before it, two headers with the same name, a header named `ignore`, `_start_`, `_end_`, `_line_`, `_exact_` or `_exact_space_`, and `columns` without an integer argument are compile errors. A column wider than 1000 characters fails to compile (#177).
 
-6. **Method Attribute**: The `method="table"` attribute now correctly treats all patterns as start patterns, with each pattern match saved as a separate result entry (not merged).
+### Group functions after `itemize` without a path
+- **gottp:** after `itemize` without a path, the record is the itemized value, and the functions after it run on an empty record. They can only drop the item: `contains`, `containsall` and another `itemize` always drop it, while `del`, `set` or a macro have no effect.
+- **Python TTP 0.10.1:** the functions after it get the value itself. For a string value, `contains('x')` tests whether `x` is a substring, and functions that expect a dict raise an error.
+- **Test status:** `gottp-repros/issue149_itemize_then_contains_child` pins the case where both drop every item.
 
-7. **Set Function**: The `set` group function now uses the correct argument order (source, target) matching Python TTP's behavior.
+### Several text-only `<extend>` tags (deliberate)
+- **gottp:** `<extend template="a.txt"/>` followed by `<extend template="b.txt"/>`, where both files are plain text, gives the implicit group with both files' text.
+- **Python TTP 0.10.1:** gives `{}`. Its `handle_extend` removes children while iterating over them, so it skips the second extend, which leaves a tag in the template, so no implicit group is made. gottp keeps the sensible result.
 
-8. **Resub Function**: The `resub` match function now correctly replaces only the first occurrence by default (matching Python's `re.sub` with count=1).
+## Compile errors and warnings
 
-9. **CSV and PPrint Formatters**: String representation now matches Python TTP's output, including Python-like dict/list formatting and key ordering.
+### Broken function calls are compile errors
+- **gottp:** a call it can't read is a compile error: an unterminated quote or unbalanced brackets in the arguments, an empty argument (`f(a,,b)`), a positional argument after a keyword one, a repeated keyword, `macro()` with a keyword argument, and an output `macro()` or `macro=""` without a name.
+- **Python TTP 0.10.1:** stops with `SystemExit` or raises `TypeError`, at load or parse time.
 
-## Future Improvements
+### Unknown function names are compile warnings
+- **gottp:** an unknown function name is a `GetWarnings()` entry when the template compiles, with TTP's "most similar" suggestions, and the function is skipped.
+- **Python TTP 0.10.1:** logs the name (with its `guess` suggestions) when it meets it while parsing.
 
-1. Add tolerance for whitespace differences in formatted output
-2. Implement XML-aware comparison for N2G output
-3. Add database test fixtures for database loader tests
-4. Add network mock for URL loader tests
-5. Improve error message comparison
-6. Resolve table formatter nested list structure differences
+## Other open differences
 
+These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
+
+- `<extend>` inside a `<group>` is ignored (#74); `<extend>`: `<vars>` from the extended file and the `groups=`/`vars=`/`inputs=`/`lookups=` filters are not applied (#93); `<extend macro=...>` is ignored (#202).
+- `<input url=...>` pointing at a directory loads nothing (#94); `include=` on `<vars>` and on a CSV `<lookup>` doesn't load the file (#96); a template given as a file name isn't loaded from `TTP_TEMPLATES_DIR` (#95).
+- Formatter output from `<output>` gets an extra list level (#98); `format_attributes` is ignored (#102); an `<output>` with its settings in the tag body is ignored (#101); a group's `output=` results are merged into the main result (#110); returner and `condition=` semantics (#145).
+- The group `validate=` attribute is not applied (#114); group `cerberus()`/`validate()` read the schema from a variable named `schema`, and the `schema='x'` keyword is ignored (#195).
+- `to_ip` doesn't accept `"address netmask"` (#92).
+- Inputs are processed group by group, not input by input, so `record`/`set` values carry across inputs differently (#163).
+- The Python-style API lacks most of `ttp()`'s entry points and differs in result accumulation and `add_vars` order (#198, #199).
+- Starlark macros can't change module-level globals (#190) and reject top-level reassignment, `if`/`for` and recursion (#205).
+- The full list is the [v0.2 TTP parity milestone](https://github.com/roc-ops/gottp/milestone/2).

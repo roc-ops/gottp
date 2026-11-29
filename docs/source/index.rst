@@ -22,6 +22,7 @@ GoTTP is a Go implementation of the Template Text Parser (TTP) library, providin
    Macro Tag/Macro Tag
    Doc Tag/Doc Tag
    Extend Tag/Extend Tag
+   YANG Validation
    Writing templates/index
    API reference
    Differences from Python TTP
