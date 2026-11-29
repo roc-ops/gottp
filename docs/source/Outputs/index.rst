@@ -97,6 +97,8 @@ Output Attributes
      - Path to results data to format
    * - ``functions``
      - ``|``-separated list of output functions to apply; see :doc:`Functions`
+   * - ``format_attributes``
+     - The formatter's arguments; for ``tabulate``, tabulate's keyword arguments such as ``tablefmt='grid'``; see :doc:`Formatters`
    * - ``url``
      - File path for file returner
    * - ``filename``
@@ -122,7 +124,6 @@ These open issues affect outputs:
   (`#263 <https://github.com/roc-ops/gottp/issues/263>`_);
 * an ``<output>`` with its settings in the tag body is ignored
   (`#101 <https://github.com/roc-ops/gottp/issues/101>`_);
-* ``format_attributes`` is ignored (`#102 <https://github.com/roc-ops/gottp/issues/102>`_);
 * the output ``condition=`` attribute is ignored, and ``functions="json"``
   runs the json formatter, where TTP ignores it
   (`#145 <https://github.com/roc-ops/gottp/issues/145>`_).

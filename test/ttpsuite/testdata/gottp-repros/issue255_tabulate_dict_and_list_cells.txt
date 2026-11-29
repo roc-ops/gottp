@@ -1,0 +1,3 @@
+i r1
+ peer 1.1.1.1
+ tags a,b

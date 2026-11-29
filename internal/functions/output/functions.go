@@ -6,7 +6,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/pyjson"
+	"github.com/roc-ops/gottp/internal/tabulate"
 	"gopkg.in/yaml.v3"
 )
 
@@ -788,71 +790,58 @@ func formatPPrint(data interface{}, args []string, kwargs map[string]interface{}
 	return pythonLikeString(data, true), nil
 }
 
-// formatTabulate converts data to tabulated table string using table formatter
+// formatTabulate is Python TTP's tabulate formatter
+// (ttp/formatters/tabulate_formatter.py): the table formatter's rows
+// (formatTable), drawn by python-tabulate 0.9.0 (package tabulate) under
+// the first row as headers, with the output's format_attributes as
+// tabulate's arguments:
+//
+//	<output format="tabulate" format_attributes="tablefmt='fancy_grid', floatfmt='.2f'"/>
+//
+// TTP reads format_attributes as the arguments of a call (get_attributes),
+// so a bare word is its own text (tablefmt=fancy_grid) and a "|" ends the
+// arguments. A cell that holds a list or a dict prints as Python's str()
+// of it (pythonLikeString).
 func formatTabulate(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	// Use table formatter first
+	opts := tabulate.NewOptions()
+	if fa, ok := kwargs["format_attributes"]; ok {
+		text := strings.TrimSpace(fmt.Sprint(fa))
+		calls, err := call.ParseChain("format_attributes(" + text + ")")
+		if err != nil {
+			return nil, fmt.Errorf("format_attributes: %w", err)
+		}
+		if len(calls) > 0 {
+			if len(calls[0].Notes) > 0 {
+				return nil, fmt.Errorf("format_attributes: %s", strings.Join(calls[0].Notes, "; "))
+			}
+			if opts, err = tabulate.FromCall(calls[0]); err != nil {
+				return nil, fmt.Errorf("format_attributes: %w", err)
+			}
+		}
+	}
 	table, err := formatTable(data, args, kwargs)
 	if err != nil {
 		return nil, err
 	}
-
 	tableList := table.([][]interface{})
-	if len(tableList) == 1 && len(tableList[0]) == 0 {
-		// tabulate([], headers=[]) is "".
-		return "", nil
+	headers := make([]string, len(tableList[0]))
+	for i, h := range tableList[0] {
+		headers[i] = pythonLikeString(h, false)
 	}
-
-	// Extract headers
-	headers := tableList[0]
-	rows := tableList[1:]
-
-	// Convert to string table format (simple implementation)
-	var buf strings.Builder
-
-	// Calculate column widths
-	colWidths := make([]int, len(headers))
-	for i, h := range headers {
-		colWidths[i] = len(fmt.Sprintf("%v", h))
-	}
-	for _, row := range rows {
-		for i, val := range row {
-			width := len(fmt.Sprintf("%v", val))
-			if width > colWidths[i] {
-				colWidths[i] = width
+	rows := make([][]interface{}, len(tableList)-1)
+	for i, row := range tableList[1:] {
+		cells := make([]interface{}, len(row))
+		for j, v := range row {
+			switch v.(type) {
+			case []interface{}, map[string]interface{}:
+				cells[j] = pythonLikeString(v, false)
+			default:
+				cells[j] = v
 			}
 		}
+		rows[i] = cells
 	}
-
-	// Write header row
-	for i, h := range headers {
-		fmt.Fprintf(&buf, "%-*s", colWidths[i], fmt.Sprintf("%v", h))
-		if i < len(headers)-1 {
-			buf.WriteString("  ") // 2 spaces between columns
-		}
-	}
-	buf.WriteString("\n")
-
-	// Write separator
-	for i, width := range colWidths {
-		buf.WriteString(strings.Repeat("-", width))
-		if i < len(colWidths)-1 {
-			buf.WriteString("  ")
-		}
-	}
-	buf.WriteString("\n")
-
-	// Write data rows
-	for _, row := range rows {
-		for i, val := range row {
-			fmt.Fprintf(&buf, "%-*s", colWidths[i], fmt.Sprintf("%v", val))
-			if i < len(row)-1 {
-				buf.WriteString("  ")
-			}
-		}
-		buf.WriteString("\n")
-	}
-
-	return buf.String(), nil
+	return tabulate.Tabulate(rows, headers, opts)
 }
 
 // formatExcel converts data to Excel format (returns file path or bytes)

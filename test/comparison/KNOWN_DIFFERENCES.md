@@ -74,9 +74,10 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Test Status**: `TestOutputResultShape/group_output_per_template_two_inputs` in `test/ttpsuite`.
 
 ### Tabulate Formatter
-- **Status**: Implemented
-- **Reason**: Requires `tabulate` library in Python TTP
-- **Test Status**: Skipped in comparison tests (marked as known difference)
+- **Status**: Implemented as a Go port of python-tabulate 0.9.0, the version the suite records against, with `format_attributes` passed as tabulate's arguments, as in TTP (#102, #255). Widths count code points, as tabulate does without the optional `wcwidth` module; with `wcwidth` installed, Python's tabulate counts a wide East Asian character as two columns and gottp's text differs for such cells. A dict or list cell prints in gottp's Python `str()` form, whose quoting and key order are tracked in #265.
+- **Not supported**: `maxcolwidths` and `maxheadercolwidths` (tabulate's text wrapping) fail the parse with an error, where TTP wraps the cells (#270).
+- **Extension**: tabulate draws a row whose first or second cell is exactly `"\x01"` (its `SEPARATING_LINE`) as a rule and drops the row's other cells; gottp prints the row as data, so no values are lost.
+- **Test Status**: `internal/tabulate` compares 1129 tables (every table format, the keyword arguments TTP users pass, numbers as strings, empty and missing cells, ANSI colors, line breaks, wide characters) with python-tabulate's text byte for byte (`testdata/gen_golden.py` writes them); `test/ttpsuite` runs TTP's `test_tabulate_formatter` and the `issue102_tabulate_*` and `issue255_tabulate_*` repros. `test/comparison` skips it, because its Python environment has no `tabulate`.
 
 ### Excel Formatter
 - **Status**: Writes no workbook in this release (#254): `format="excel"` returns the data as a string (`["[[g] [map[v:1]]]"]`), and `returner="file"` creates no file

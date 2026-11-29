@@ -1,0 +1,4 @@
+<group name="g">
+i {{ name }} {{ v }}
+</group>
+<output format="tabulate" path="g" format_attributes="tablefmt=&apos;github&apos;, floatfmt=&apos;.2f&apos;, numalign=&apos;right&apos;"/>

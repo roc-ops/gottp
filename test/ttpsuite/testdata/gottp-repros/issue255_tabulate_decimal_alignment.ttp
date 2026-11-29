@@ -1,0 +1,4 @@
+<group name="g">
+i {{ v }}
+</group>
+<output format="tabulate" path="g"/>

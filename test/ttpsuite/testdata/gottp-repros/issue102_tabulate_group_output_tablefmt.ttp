@@ -1,0 +1,4 @@
+<group name="g" output="o">
+i {{ v }}
+</group>
+<output name="o" format="tabulate" format_attributes="tablefmt=&apos;outline&apos;"/>

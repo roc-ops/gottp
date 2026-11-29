@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,9],"record":{"n":"x","v":"-nan"}},
+  {"group_path":"g","src_range":[9,18],"record":{"n":"z","v":"+NaN"}},
+  {"group_path":"g","src_range":[18,24],"record":{"n":"y","v":"1"}}
+ ]
+}

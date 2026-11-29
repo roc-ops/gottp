@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,4],"record":{"v":"1"}},
+  {"group_path":"g","src_range":[0,5],"record":{"v":"22"}},
+  {"group_path":"g","src_range":[5,9],"record":{"v":"3"}}
+ ]
+}
