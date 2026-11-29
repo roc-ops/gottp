@@ -93,7 +93,7 @@ func loadRepros(t *testing.T) []ttpCase {
 		if err != nil {
 			t.Fatal(err)
 		}
-		data, err := os.ReadFile(stem + ".txt")
+		inputs, err := reproInputs(stem)
 		if err != nil {
 			t.Fatalf("%s: %v", f, err)
 		}
@@ -105,7 +105,7 @@ func loadRepros(t *testing.T) []ttpCase {
 			Name:     reprosPrefix + filepath.Base(stem),
 			Source:   filepath.ToSlash(f),
 			Template: string(tmpl),
-			Inputs:   []input{{Name: "Default_Input", Data: string(data)}},
+			Inputs:   inputs,
 		}
 		if err := json.Unmarshal(exp, &c.Expected); err != nil {
 			t.Fatalf("%s.expected.json: %v", stem, err)
@@ -114,6 +114,26 @@ func loadRepros(t *testing.T) []ttpCase {
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Name < all[j].Name })
 	return all
+}
+
+// reproInputs reads a repro's inputs: STEM.inputs.json, a list of
+// {"name", "data"} added in order, when there is one, or else STEM.txt as
+// "Default_Input". record.py's repro_case reads them the same way.
+func reproInputs(stem string) ([]input, error) {
+	if b, err := os.ReadFile(stem + ".inputs.json"); err == nil {
+		var inputs []input
+		if err := json.Unmarshal(b, &inputs); err != nil {
+			return nil, fmt.Errorf("%s.inputs.json: %w", stem, err)
+		}
+		return inputs, nil
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	data, err := os.ReadFile(stem + ".txt")
+	if err != nil {
+		return nil, err
+	}
+	return []input{{Name: "Default_Input", Data: string(data)}}, nil
 }
 
 // loadKnownFailures reads a known-failures table (known_failures.json or

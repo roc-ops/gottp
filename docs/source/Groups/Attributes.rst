@@ -87,7 +87,36 @@ output
 
 ``output="output_name1, output_name2"``
 
-Specifies which output(s) should process this group's results.
+Runs the named outputs on this group's results only, as Python TTP does. The
+outputs run in the order given, each on what the one before returned, once
+per input the group matched. An output a group names is no longer one of the
+template's outputs: it doesn't run on the template's results. A name that no
+``<output>`` has is ignored, and ``output=`` is read on top groups only.
+
+The group's results are kept apart from the others, and what its outputs
+return is added to the input's result as an item of its own. The input's
+result becomes a list: the other groups' results first (when there are any),
+then one item per group with outputs that matched, in template order:
+
+.. code-block:: xml
+
+   <template>
+   <group name="a" output="o">
+   i {{ n }}
+   </group>
+   <group name="b">
+   j {{ m }}
+   </group>
+   <output name="o" format="json"/>
+   </template>
+
+For the data ``i 1`` and ``j 2``, ``Result()`` is
+``[[[{"b": {"m": "2"}}, "{\n    \"a\": {\n        \"n\": \"1\"\n    }\n}"]]]``.
+The template's other outputs then run on that result.
+
+With ``results="per_template"`` and several inputs, gottp keeps every input's
+other results in the first item and adds the group items of every input after
+it. Python TTP adds the later inputs' records to the last group item instead.
 
 method
 ------

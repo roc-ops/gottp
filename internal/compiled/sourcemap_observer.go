@@ -34,10 +34,26 @@ type smObserver struct {
 	// owners maps each record map stored as itself in the results to its
 	// smRecord, so a record merged into it (a "**" path) takes its path.
 	owners map[uintptr]*smRecord
+	// own holds, by input, the results map of each top group with a
+	// group-specific output (#110), which saves its records there instead
+	// of in the input's results; their paths are relative to it.
+	own map[string]map[*compiler.CompiledGroup]map[string]interface{}
 }
 
 func newSMObserver() *smObserver {
 	return &smObserver{owners: make(map[uintptr]*smRecord)}
+}
+
+// ownResults records that top group saves the current input's records in
+// results, a map of its own (a group with a group-specific output).
+func (o *smObserver) ownResults(group *compiler.CompiledGroup, results map[string]interface{}) {
+	if o.own == nil {
+		o.own = make(map[string]map[*compiler.CompiledGroup]map[string]interface{})
+	}
+	if o.own[o.input] == nil {
+		o.own[o.input] = make(map[*compiler.CompiledGroup]map[string]interface{})
+	}
+	o.own[o.input][group] = results
 }
 
 // smRecord follows one record from the merge phase to the results.
@@ -271,12 +287,26 @@ func indexMaps(v interface{}, path string, out map[uintptr]string) {
 	}
 }
 
-// build turns the collected events into sourceMap. resultsFor returns the
-// results map an input's records were stored in.
-func (o *smObserver) build(sourceMap *SourceMap, resultsFor func(input string) map[string]interface{}) {
+// build turns the collected events into sourceMap. inputResults returns
+// the results map an input's records were stored in; a record of a group
+// with a group-specific output was stored in that group's own map (own),
+// and its path is relative to it.
+func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string) map[string]interface{}) {
+	resultsFor := func(rec *smRecord) map[string]interface{} {
+		if byGroup := o.own[rec.input]; byGroup != nil {
+			top := rec
+			for top.parent != nil {
+				top = top.parent
+			}
+			if m, ok := byGroup[top.group]; ok {
+				return m
+			}
+		}
+		return inputResults(rec.input)
+	}
 	tables := make(map[uintptr]map[uintptr]string)
-	tableFor := func(input string) map[uintptr]string {
-		results := resultsFor(input)
+	tableFor := func(rec *smRecord) map[uintptr]string {
+		results := resultsFor(rec)
 		if results == nil {
 			return nil
 		}
@@ -309,12 +339,12 @@ func (o *smObserver) build(sourceMap *SourceMap, resultsFor func(input string) m
 		var p string
 		found := false
 		if rec.final != nil {
-			if t := tableFor(rec.input); t != nil {
+			if t := tableFor(rec); t != nil {
 				p, found = t[mapID(rec.final)]
 			}
 		}
 		if !found && rec.slot != nil {
-			p, found = slotPath(rec.slot, resultsFor(rec.input), tableFor(rec.input))
+			p, found = slotPath(rec.slot, resultsFor(rec), tableFor(rec))
 		}
 		if !found {
 			switch {

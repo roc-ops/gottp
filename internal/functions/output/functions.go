@@ -644,7 +644,6 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 			if allDicts {
 				// Create table structure: [["interfaces"], [[dict1, dict2]]]
 				// Python TTP wraps the data list in an extra list: [[dict1, dict2]] instead of [dict1, dict2]
-				// This will be wrapped by processOutputFunctions for per_input
 				return []interface{}{[]interface{}{key}, []interface{}{valueList}}, nil
 			}
 		}

@@ -60,16 +60,18 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Python TTP 0.10.1:** writes `r.json`, or sends the result to the syslog server.
 - **Test Status**: documented only. Tracked in #254 (with the `excel` formatter).
 
-### YAML Formatter
-- **Status**: Implemented
-- **Reason**: Requires `pyyaml` library in Python TTP
-- **Test Status**: Skipped in comparison tests (marked as known difference)
+### YAML Formatter (#263)
+- **Status**: Implemented; the text differs from PyYAML's `yaml.dump(data, default_flow_style=False)`: a key or value that is a YAML 1.1 boolean (`n`) is quoted, a numeric string is double-quoted (`"2"`, PyYAML `'2'`), nested list items are indented differently, and a multi-line string is a `|-` block.
+- **Test Status**: `gottp-repros/issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output` in `test/ttpsuite` are skipped under #263.
 
 ### Table Formatter
-- **Status**: Implemented; formatter output from `<output>` gets an extra list level (#98)
-- **Reason**: Complex nested list structure differences in how Python TTP's table formatter handles data traversal and flattening
-- **Test Status**: Skipped in comparison tests (marked as known difference)
-- **Note**: GoTTP's table formatter works correctly but has structural differences in nested data handling
+- **Status**: Implemented. The table is the template's result, as in TTP (`[[headers, row, ...]]` for one template).
+- **Test Status**: compared strictly in `test/comparison` and `test/ttpsuite`.
+
+### Group-specific outputs with `results="per_template"`
+- **gottp:** with several inputs, every input's results from the groups without `output=` are in the first item of the result, and each group-specific output's result is added after it, input by input.
+- **Python TTP 0.10.1:** after the first input that a group with `output=` matched, the result is a list, and the next input's records are added to its last item, the previous group-specific output's result (`[{"b": {"m": "2"}}, {"a": {"n": "1"}, "b": {"m": "4"}}, {"a": {"n": "3"}}]`). That mixes records into another output's result, so gottp keeps them apart.
+- **Test Status**: `TestOutputResultShape/group_output_per_template_two_inputs` in `test/ttpsuite`.
 
 ### Tabulate Formatter
 - **Status**: Implemented
@@ -347,7 +349,7 @@ These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite ca
 
 - `<extend>` inside a `<group>` is ignored (#74); `<extend>`: a named `<vars name=...>` tag in the extended file doesn't reach the result, and the `vars=` filter keeps variables by their own name, where TTP keeps `<vars name=...>` tags (#93); `<extend macro=...>` is ignored (#202).
 - `<input url=...>` naming a file loads nothing, and input parameters in a `load="python"`/`"yaml"`/`"json"` body are ignored (#246); one pointing at a directory loads nothing (#94); a group's `input=` naming a file path doesn't load it (#240); `include=` on `<vars>` and on a CSV `<lookup>` doesn't load the file (#96); a template given as a file name isn't loaded from `TTP_TEMPLATES_DIR` (#95).
-- Formatter output from `<output>` gets an extra list level (#98); `format_attributes` is ignored (#102); an `<output>` with its settings in the tag body is ignored (#101); a group's `output=` results are merged into the main result (#110); returner and `condition=` semantics (#145).
+- The short tag names `<o>`, `<out>`, `<i>`, `<in>`, `<v>`, `<g>` and `<grp>` are dropped as text (#262); `format_attributes` is ignored (#102); an `<output>` with its settings in the tag body is ignored (#101); `format="yaml"` text differs from PyYAML's (#263); returner and `condition=` semantics (#145).
 - The group `validate=` attribute is not applied (#114); in group `cerberus()`/`validate()`, a template variable named `schema`, if there is one, is used instead of the one named, and the `schema='x'` keyword is ignored (#195).
 - `to_ip` doesn't accept `"address netmask"` (#92).
 - Inputs are processed group by group, not input by input, so `record`/`set` values carry across inputs differently (#163).

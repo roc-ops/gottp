@@ -60,14 +60,7 @@ func jsonOutputText(t *testing.T, ct *CompiledTemplate) string {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	// Unwrap #98's extra list levels around the formatter's text.
-	for {
-		l, ok := res.([]interface{})
-		if !ok || len(l) != 1 {
-			break
-		}
-		res = l[0]
-	}
+	// The formatter's text is the result itself, as in TTP (#98).
 	s, ok := res.(string)
 	if !ok {
 		t.Fatalf("result is %T, not the formatter's text: %v", res, res)

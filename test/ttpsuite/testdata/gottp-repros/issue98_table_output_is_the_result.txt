@@ -1,0 +1,4 @@
+interface Lo0
+ ip address 1.1.1.1
+interface Lo1
+ ip address 2.2.2.2

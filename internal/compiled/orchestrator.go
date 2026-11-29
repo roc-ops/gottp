@@ -493,6 +493,15 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 		}
 	}
 
+	// Group-specific outputs (output=) run on their groups' results as
+	// each datum is parsed, and what they return is kept here, by datum
+	// key; the template's other outputs run on the template's results at
+	// the end (#110).
+	var globalOutputs []*compiler.CompiledOutput
+	r.groupOutputs, globalOutputs = resolveGroupOutputs(r.compiled)
+	r.outputVars = vars
+	var groupItems map[string][]interface{}
+
 	for i, d := range datums {
 		if len(parsedBy[i]) == 0 {
 			continue
@@ -514,11 +523,17 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 		if len(r.compiled.VarsWithName) > 0 {
 			r.saveDatumVars = func() error { return r.storeVarsWithName(resultsMap, dvars) }
 		}
-		err = r.parseDatumGroups(parsedBy[i], processedInputData, dvars)
+		items, err := r.parseDatumGroups(parsedBy[i], processedInputData, dvars)
 		r.treeResults = nil
 		r.saveDatumVars = nil
 		if err != nil {
 			return nil, err
+		}
+		if len(items) > 0 {
+			if groupItems == nil {
+				groupItems = make(map[string][]interface{})
+			}
+			groupItems[d.key] = append(groupItems[d.key], items...)
 		}
 	}
 
@@ -529,38 +544,98 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 
 	// Form the result: one per input (per_input) or one for the template.
 	// An anonymous group's results become the result (Python TTP form_results).
-	var resultsToFormat interface{}
+	var templateResults interface{}
 	if perInput {
 		resultsList := make([]interface{}, 0, len(datums))
 		for _, d := range datums {
-			resultsList = append(resultsList, formResults(resultsPerInput[d.key]))
+			resultsList = append(resultsList, formResultsWithItems(resultsPerInput[d.key], groupItems[d.key]))
 		}
-		resultsToFormat = resultsList
+		templateResults = resultsList
 	} else {
-		resultsToFormat = formResults(results)
+		var items []interface{}
+		for _, d := range datums {
+			items = append(items, groupItems[d.key]...)
+		}
+		templateResults = formResultsWithItems(results, items)
 	}
 
-	finalResults := resultsToFormat
-	formatted := false
-	if len(r.compiled.Outputs) > 0 {
+	// The template's outputs replace its results with what they return: a
+	// formatter's text is the template's result (#98).
+	if len(globalOutputs) > 0 {
 		var err error
-		finalResults, formatted, err = r.processOutputFunctions(resultsToFormat, vars)
-		if err != nil {
+		if templateResults, err = r.runOutputs(globalOutputs, templateResults, vars); err != nil {
 			return nil, fmt.Errorf("failed to process output functions: %w", err)
 		}
 	}
+	return templateResults, nil
+}
 
-	if !perInput || !formatted {
-		// A value an output macro or function returned is the result as
-		// is, like in Python TTP.
-		return finalResults, nil
+// formResultsWithItems is formResults for a datum whose groups with
+// group-specific outputs added items (#110). TTP's parse turns the datum's
+// results into a list then: the results of the other groups, as they are
+// (an anonymous group's under "_anonymous_"), when there are any, then the
+// items. Without items it is formResults.
+//
+// per_template is a documented difference: TTP keeps adding the next
+// datum's records to that list's last item, a group output's result, so
+// gottp keeps every datum's records in the first item and adds the items
+// of every datum after it.
+func formResultsWithItems(result map[string]interface{}, items []interface{}) interface{} {
+	if len(items) == 0 {
+		return formResults(result)
 	}
-	// per_input formatter output - return as list (already wrapped if
-	// formatted, or wrap if not; the wrap is #98)
-	if _, isList := finalResults.([]interface{}); !isList {
-		return []interface{}{finalResults}, nil
+	if a, ok := result["_anonymous_"].([]interface{}); ok && len(a) == 0 {
+		// Python never has an empty "_anonymous_" list (formResults).
+		delete(result, "_anonymous_")
 	}
-	return finalResults, nil
+	datum := make([]interface{}, 0, len(items)+1)
+	if len(result) > 0 {
+		datum = append(datum, result)
+	}
+	return append(datum, items...)
+}
+
+// resolveGroupOutputs returns, for each top group with an output=
+// attribute, the outputs it names, and the outputs that remain the
+// template's, as TTP's update_groups_with_outputs does: an output a top
+// group names is that group's, and runs only on its results; a name that no
+// output has is ignored (TTP logs an error), and output= on a child group
+// is ignored.
+func resolveGroupOutputs(t *compiler.CompiledTemplate) (map[*compiler.CompiledGroup][]*compiler.CompiledOutput, []*compiler.CompiledOutput) {
+	if len(t.Outputs) == 0 {
+		return nil, nil
+	}
+	var byGroup map[*compiler.CompiledGroup][]*compiler.CompiledOutput
+	claimed := make(map[*compiler.CompiledOutput]bool)
+	for _, g := range t.Groups {
+		attr, ok := g.Attributes["output"]
+		if g.IsNested || !ok {
+			continue
+		}
+		for _, name := range strings.Split(attr, ",") {
+			name = strings.TrimSpace(name)
+			for _, o := range t.Outputs {
+				if o.Name == name && name != "" {
+					if byGroup == nil {
+						byGroup = make(map[*compiler.CompiledGroup][]*compiler.CompiledOutput)
+					}
+					byGroup[g] = append(byGroup[g], o)
+					claimed[o] = true
+					break
+				}
+			}
+		}
+	}
+	if len(claimed) == 0 {
+		return nil, t.Outputs
+	}
+	global := make([]*compiler.CompiledOutput, 0, len(t.Outputs)-len(claimed))
+	for _, o := range t.Outputs {
+		if !claimed[o] {
+			global = append(global, o)
+		}
+	}
+	return byGroup, global
 }
 
 // parseDatumGroups parses one datum with each of groups, as TTP's parse
@@ -577,36 +652,55 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 // on a large input, so that is done only when it can change the output
 // (compiler.FinishAfterAllMatched). Otherwise each group is finished right
 // after it is matched, which gives the same output.
-func (r *Runtime) parseDatumGroups(groups []*compiler.CompiledGroup, data string, dvars map[string]interface{}) error {
+//
+// A group with a group-specific output (output=, #110) saves its records
+// in a results map of its own, as TTP's parse makes each such group's
+// results separately (main_results={}), after every other group's; the
+// group's outputs then run on that map. parseDatumGroups returns what they
+// returned, one item per such group that matched, in group order.
+func (r *Runtime) parseDatumGroups(groups []*compiler.CompiledGroup, data string, dvars map[string]interface{}) ([]interface{}, error) {
+	var own []map[string]interface{} // each group's own results map, for groups with outputs
+	for i, group := range groups {
+		if len(r.groupOutputs[group]) == 0 {
+			continue
+		}
+		if own == nil {
+			own = make([]map[string]interface{}, len(groups))
+		}
+		own[i] = make(map[string]interface{})
+	}
+	if own != nil {
+		return r.parseDatumGroupsWithOutputs(groups, own, data, dvars)
+	}
 	if !r.finishAfterAll && !(r.writesVars && r.runtimeFunctions != nil && len(r.runtimeFunctions.Group) > 0) {
 		for _, group := range groups {
-			finish, err := r.matchGroup(group, data, dvars)
+			finish, _, err := r.matchGroup(group, data, dvars)
 			if err != nil {
-				return fmt.Errorf("failed to parse group %s: %w", group.Name, err)
+				return nil, fmt.Errorf("failed to parse group %s: %w", group.Name, err)
 			}
 			if err := r.raised.get(); err != nil {
-				return err
+				return nil, err
 			}
 			if finish == nil {
 				continue
 			}
 			if _, err := r.finishGroup(finish); err != nil {
-				return fmt.Errorf("failed to parse group %s: %w", group.Name, err)
+				return nil, fmt.Errorf("failed to parse group %s: %w", group.Name, err)
 			}
 			if err := r.raised.get(); err != nil {
-				return err
+				return nil, err
 			}
 		}
-		return nil
+		return nil, nil
 	}
 	finishes := make([]groupFinish, len(groups))
 	for i, group := range groups {
-		finish, err := r.matchGroup(group, data, dvars)
+		finish, _, err := r.matchGroup(group, data, dvars)
 		if err != nil {
-			return fmt.Errorf("failed to parse group %s: %w", group.Name, err)
+			return nil, fmt.Errorf("failed to parse group %s: %w", group.Name, err)
 		}
 		if err := r.raised.get(); err != nil {
-			return err
+			return nil, err
 		}
 		finishes[i] = finish
 	}
@@ -628,13 +722,94 @@ func (r *Runtime) parseDatumGroups(groups []*compiler.CompiledGroup, data string
 		finish := finishes[i]
 		finishes[i] = nil
 		if _, err := r.finishGroup(finish); err != nil {
-			return fmt.Errorf("failed to parse group %s: %w", group.Name, err)
+			return nil, fmt.Errorf("failed to parse group %s: %w", group.Name, err)
 		}
 		if err := r.raised.get(); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return nil, nil
+}
+
+// parseDatumGroupsWithOutputs is parseDatumGroups for a datum some of
+// whose groups have group-specific outputs; own holds those groups'
+// results maps (nil for the others). As in TTP's parse, every group is
+// matched first, in order, then the records of the groups without outputs
+// are made, then each group with outputs makes its records in its own map,
+// which its outputs run on.
+func (r *Runtime) parseDatumGroupsWithOutputs(groups []*compiler.CompiledGroup, own []map[string]interface{}, data string, dvars map[string]interface{}) ([]interface{}, error) {
+	main := r.treeResults
+	defer func() { r.treeResults = main }()
+	finishes := make([]groupFinish, len(groups))
+	matched := make([]bool, len(groups))
+	for i, group := range groups {
+		// A group with children saves into the results map it was
+		// matched with (parseTree), so that is its own map.
+		r.treeResults = main
+		if own[i] != nil {
+			r.treeResults = own[i]
+			if r.smObs != nil {
+				r.smObs.ownResults(group, own[i])
+			}
+		}
+		finish, m, err := r.matchGroup(group, data, dvars)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse group %s: %w", group.Name, err)
+		}
+		if err := r.raised.get(); err != nil {
+			return nil, err
+		}
+		finishes[i], matched[i] = finish, m
+	}
+	r.runDefaultVars = make(map[string]interface{}, len(r.recordedVars))
+	for k, v := range r.recordedVars {
+		r.runDefaultVars[k] = v
+	}
+	r.runDefaultDatumVars = make(map[string]interface{}, len(dvars))
+	for k, v := range dvars {
+		r.runDefaultDatumVars[k] = v
+	}
+	defer func() { r.runDefaultVars, r.runDefaultDatumVars = nil, nil }()
+	finish := func(i int) error {
+		if finishes[i] == nil {
+			return nil
+		}
+		f := finishes[i]
+		finishes[i] = nil
+		if _, err := r.finishGroup(f); err != nil {
+			return fmt.Errorf("failed to parse group %s: %w", groups[i].Name, err)
+		}
+		return r.raised.get()
+	}
+	r.treeResults = main
+	for i := range groups {
+		if own[i] == nil {
+			if err := finish(i); err != nil {
+				return nil, err
+			}
+		}
+	}
+	var items []interface{}
+	for i, group := range groups {
+		if own[i] == nil {
+			continue
+		}
+		r.treeResults = own[i]
+		if err := finish(i); err != nil {
+			return nil, err
+		}
+		// TTP adds an item for a group whose patterns matched, even when
+		// its records were all filtered out.
+		if !matched[i] && len(own[i]) == 0 {
+			continue
+		}
+		item, err := r.runOutputs(r.groupOutputs[group], own[i], r.outputVars)
+		if err != nil {
+			return nil, fmt.Errorf("failed to process output functions: %w", err)
+		}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 // initSourceMapInputs gives every input an InputSourceMap with one

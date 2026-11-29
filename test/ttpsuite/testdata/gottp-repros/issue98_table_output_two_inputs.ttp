@@ -1,0 +1,6 @@
+<template>
+<group name="g">
+i {{ n }}
+</group>
+<output format="table"/>
+</template>

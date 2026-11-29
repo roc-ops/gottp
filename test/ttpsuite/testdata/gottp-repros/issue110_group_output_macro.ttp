@@ -1,0 +1,14 @@
+<template>
+<macro>
+def f(data):
+    data["x"] = 1
+    return data
+</macro>
+<group name="a" output="o">
+i {{ n }}
+</group>
+<group name="b">
+j {{ m }}
+</group>
+<output name="o" macro="f"/>
+</template>

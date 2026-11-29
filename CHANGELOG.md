@@ -4,6 +4,17 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **A formatter's text is the template's result.** With `<output format="...">`, the template's item in `Result()` is the formatter's value itself, as in TTP: `["<json text>"]`, not `[["<json text>"]]`, and `Parse` returns the text, not a one-item list holding it. The table formatter gives the table as the result (`[[headers, row, ...]]`). [#98](https://github.com/roc-ops/gottp/issues/98)
+- **Every formatter gets the template's whole results.** With several inputs, `csv`, `tabulate` and the other formatters make one text from every input's results, as TTP does; they used to give one text per input. [#98](https://github.com/roc-ops/gottp/issues/98)
+- **A group's `output=` runs those outputs on the group's results only.** The outputs no longer run on the template's results, and the group's records are no longer merged into the other groups' results. What the outputs return is added to the input's result as an item of its own, so the input's result becomes a list: the other groups' results (when there are any), then one item per group with outputs that matched. An unknown output name is ignored, and `output=` on a child group is ignored, as in TTP. With `results="per_template"` and several inputs, every input's other results stay in the first item, where TTP adds later inputs' records to the last group item ([KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md)). [#110](https://github.com/roc-ops/gottp/issues/110)
+- **`returner="terminal"` returns the output's data as it came in.** The output's functions and macro still run and their formatted result is printed, but the results are left as they were before the output, as in TTP; gottp returned the value after the functions. [#145](https://github.com/roc-ops/gottp/issues/145)
+
+### Changed
+
+- **Source maps: matches on a line are listed in the order their records are made.** Records of the groups without `output=` are made first, then those of groups with group-specific outputs, so their matches on a shared line come in that order. A record of a group with `output=` has a `ResultPath` in that group's own results. [#110](https://github.com/roc-ops/gottp/issues/110)
+
 ## [v0.1.14] - 2026-11-29
 
 This release makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely, and many changes alter the results of existing templates. Read the breaking changes below and [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md) ("Upgrading to v0.1.14") before you upgrade, and check `CompiledTemplate.GetWarnings()`. Most entries under Fixed also change results, towards TTP's; Breaking changes lists the ones most likely to change a template that worked. Remaining differences from TTP are in [test/comparison/KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md); TTP-suite compliance is tracked in [test/ttpsuite/README.md](test/ttpsuite/README.md).

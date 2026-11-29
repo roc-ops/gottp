@@ -1,0 +1,9 @@
+<template>
+<group name="a" output="o">
+i {{ n }}
+</group>
+<group name="a">
+j {{ m }}
+</group>
+<output name="o"/>
+</template>
