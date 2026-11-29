@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[63,147],"record":{"description":"router id","ip":"10.0.0.2","mask":"255.255.255.255","name":"Loopback0"}},
+  {"group_path":"interfaces","src_range":[147,260],"record":{"description":"core link","ip":"10.1.0.1","mask":"255.255.255.252","name":"GigabitEthernet0/0/0/1"}}
+ ]
+}

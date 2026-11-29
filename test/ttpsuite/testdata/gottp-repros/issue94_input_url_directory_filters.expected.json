@@ -1,0 +1,12 @@
+[
+ {
+  "hosts": {
+   "R1": {
+    "interface": "Gi1"
+   },
+   "R2": {
+    "interface": "Gi2"
+   }
+  }
+ }
+]

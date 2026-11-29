@@ -1,0 +1,6 @@
+<group name="interfaces" input="../gottp-repros/issue246_interfaces.extended">
+interface {{ name }}
+</group>
+<group name="vlans">
+vlan {{ vlan }}
+</group>

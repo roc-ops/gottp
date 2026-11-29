@@ -36,11 +36,15 @@ Comma-separated string of group names that should be used to parse given input d
 load
 ----
 
-``load="text"``
+``load="text"``, ``load="python"`` (the default), ``load="yaml"``, ``load="json"``
 
-``load="text"`` makes the tag's text the input data. gottp doesn't yet read a
-``python``, ``yaml`` or ``json`` body as input parameters, as TTP does
-(`#246 <https://github.com/roc-ops/gottp/issues/246>`_).
+``load="text"`` makes the tag's text the input data. Any other loader reads
+the tag's text as input parameters (``url``, ``extensions``, ``filters``,
+``groups``, ``functions``, ``extract_commands``, ...), as if they were
+attributes, as Python TTP does; one given both ways takes the body's value. A
+``python`` body is ``name = value`` lines whose values are Python literals.
+A body that isn't parameters is ignored, as in TTP, and ``GetWarnings()``
+says so: give ``load="text"`` to make it data.
 
 **Example:**
 
@@ -55,9 +59,22 @@ url, extensions, filters
 
 ``url="path"``, ``extensions="txt, log"``, ``filters="regex"``
 
-In Python TTP these name the files or directories to load, filtered by
-extension or by a regex on the file name. gottp reads these attributes but
-doesn't load any files in this release
-(`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
-`#94 <https://github.com/roc-ops/gottp/issues/94>`_). Pass the files' text to
-``Parse`` instead.
+``url`` names a file, or a directory whose files (not its subdirectories) are
+each an input datum, read in name order. A relative path is relative to the
+working directory, after the template's ``base_path``, which is put in front of
+it as text. In the tag's body ``url`` can be a list of paths. A ``url`` that
+names no file or directory fails the parse (Python TTP parses the path as
+text).
+
+``extensions`` keeps a directory's files whose last ``.``-separated name part
+is one of them; ``extensions="txt, log"`` is two extensions (in Python TTP the
+attribute is one extension, so give a list in the body to write a template
+both read the same way). ``filters`` is a regex: a file is kept when it is
+found in the file's name (Python's ``re.search``); in the body it can be a
+list, and a file must match every one.
+
+**Example:**
+
+.. code-block:: xml
+
+   <input name="logs" url="./device_logs/" filters="^r\d+_" extensions="log"/>

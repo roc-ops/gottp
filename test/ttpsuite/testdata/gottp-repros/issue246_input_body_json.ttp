@@ -1,0 +1,7 @@
+<input name="configs" load="json">
+{"url": ["../gottp-repros/issue246_interfaces.extended"]}
+</input>
+<group name="interfaces">
+interface {{ name }}
+ description {{ description | ORPHRASE }}
+</group>

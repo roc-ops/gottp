@@ -40,13 +40,18 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 
 ## Inputs
 
-### `<input>` tags don't load files (#246, #94)
-- **gottp:** only an `<input load="text">` tag's own text is used. `url`, `extensions` and `filters` are read but load nothing, whether they name a file or a directory, and so are input parameters in a `load="python"`, `"yaml"` or `"json"` body. No warning is given.
-- **Python TTP 0.10.1:** loads the files (`<input url="/tmp/a.txt"/>` parses `a.txt`). Pass the files' text to `Parse` instead. Tracked in #246 (files, body parameters) and #94 (directories).
-
-### Input `extract_commands` is a no-op (#211)
-- **gottp:** the data is parsed whole.
-- **Python TTP 0.10.1:** keeps only the output of the named commands, found by the device prompt. gottp's regex engine can't express TTP's lookahead. Tracked in #211.
+### Files that `<input url>`, a group's `input=` and `AddTemplate` read
+- **gottp:** reads the files as TTP's `load_files` finds them: an `<input>`'s `url` (an attribute, or a parameter in the tag's `load="python"`, `"yaml"` or `"json"` body, which may list several), a top-level group's `input=` that names no `<input>` tag, and a template given to `AddTemplate`, each a file or a directory of files, relative to the working directory, after the template's `base_path` (joined as text, as TTP joins it). A url directory's files are filtered by `extensions` and `filters`. `getfilename` gives a file's path. The differences:
+  - A directory's files come in name order. TTP takes `os.listdir`'s order, which is the file system's, so with `results="per_input"` the results may come in another order.
+  - A `url` that names no file or directory fails the parse. TTP parses the path itself as text data, which no template means. A group's `input=` that names nothing loads nothing, as in TTP (it names an input the caller passes data to); a glob names nothing in both.
+  - `extensions="txt,log"` as an attribute is two extensions. TTP reads the string as one extension, `txt,log`, and loads no file. A list in the body (`extensions = ["txt", "log"]`) is the same in both. `filters` is one regex, as in TTP.
+  - A `load="python"` body is read as `name = value` lines with Python literal values, as `<vars>` are; TTP runs it as Python code.
+  - An `<input>` body that isn't input parameters (data without `load="text"`) is ignored, as in TTP, and `GetWarnings()` says so.
+  - `AddTemplate` with a directory found only inside `TTP_TEMPLATES_DIR` fails. TTP reads the path as template text.
+  - Without a file system (`GOOS=js`, the browser editor), a `url` fails the parse, and a group's `input=` loads nothing.
+  - TTP's `ttp(base_path=...)` argument and an `add_input` given a file or directory path have no counterpart: use the template's `base_path` attribute, and pass the files' text (#199, #311).
+- **Python TTP 0.10.1:** as above, with the files of a directory in the file system's order.
+- **Test status:** `test_inputs/test_group_inputs`, `test_inputs/test_inputs_url_filters_extensions` and `test_inputs/test_inputs_with_template_base_path` pass, and so do the `issue94_*`, `issue240_*`, `issue246_*` and `issue296_*` repros; `TestInputFilesLoad`, `TestInputURLMissing` and `TestAddTemplateDirectory` cover the differences.
 
 ### Inputs' groups: `Parse` data under an `<input>` tag's name, and `add_input(groups=...)` (#197)
 - **gottp:** `CompiledTemplate.Parse` and `ParseStream` take a map of inputs; data under an `<input>` tag's name fills that tag's input: it replaces the tag's `load="text"` data, and the input keeps the tag's `groups=`. When several `<input>` tags share the name (in one `<template>` or in different child templates), the data fills every one of them, each in its own template, so it is parsed once by each template that has such a tag, with that template's tags' `groups=` (a template without such a tag parses it with `groups="all"`, as any other passed input). This follows where `AddInput` data goes (every child template, as TTP's `add_input(template_name="_all_")`), but replaces the tags' data rather than joining it. A tag whose name isn't passed keeps its own data, parsed by its own template only. `AddInput` (the Python-style API) has no `groups` argument: added data always has `groups=["all"]`, and it joins a tag's data and `groups=` as in TTP.
@@ -71,7 +76,7 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Test Status**: Skipped in comparison tests
 
 ### Database and URL loaders
-- **gottp:** not available: no template attribute loads data from a database or a URL (#246). Pass the data to `Parse` instead.
+- **gottp:** not available: no template attribute loads data from a database or an HTTP URL. An `<input>`'s `url` names files, as in TTP. Pass other data to `Parse` instead.
 
 ## Output Format Differences
 
@@ -360,11 +365,6 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Python TTP 0.10.1:** runs the body with `exec`. Only a `SyntaxError` is caught: TTP logs it and uses only the attributes. Any other error stops the parse: with `format = "json"` followed by `this is not python` (valid syntax, but `this` isn't defined), `parse()` raises `TypeError: 'NoneType' object is not subscriptable`. An `ini` body with a key before any `[section]` doesn't load (configparser's `MissingSectionHeaderError`); TTP logs "Unable to load ini" and keeps the attributes, and gottp does the same, with a warning.
 - **Test status:** `gottp-repros/issue101_*`; `TestOutputBody*` in `internal/parser/short_tags_output_body_test.go`; `TestOutputBodyNotLiteralWarns` in `short_tags_text_test.go`.
 
-### `getfilename` (cluster 5)
-- **gottp:** the `getfilename` getter gives `text_data`, as TTP does for text data.
-- **Python TTP 0.10.1:** gives the file's path for an input loaded from a file. gottp's inputs are always text.
-- **Test status:** `gottp-repros/issue182_getfilename`.
-
 ## Template structure
 
 ### A child `<group name="">` (#244)
@@ -444,7 +444,7 @@ These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite ca
 
 - `lookup(template=...)` and `lookup(group=...)` are ignored (#306).
 - The `ini` loader doesn't follow configparser: `[DEFAULT]` keys aren't added to every section, and `%(name)s` interpolation and continuation lines aren't read (#307).
-- `<input url=...>` naming a file loads nothing, and input parameters in a `load="python"`/`"yaml"`/`"json"` body are ignored (#246); one pointing at a directory loads nothing (#94); a group's `input=` naming a file path doesn't load it (#240); `include=` on an `<output>` doesn't load the file (#308); a template given as a directory path isn't loaded file by file (#296).
+- `include=` on an `<output>` doesn't load the file (#308).
 - An unknown group attribute (`Contains=`, `foo=`) is ignored silently, where TTP fails with `KeyError` (#298).
 - `<output traverse=";"/>` compiles, where TTP fails to read the value as call arguments, and `traverse="1"` fails with another message (#297).
 - The group `validate=` attribute is not applied (#114); in group `cerberus()`/`validate()`, a template variable named `schema`, if there is one, is used instead of the one named, and the `schema='x'` keyword is ignored (#195).

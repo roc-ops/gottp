@@ -1,0 +1,19 @@
+[
+ [
+  {
+   "interfaces": [
+    {
+     "name": "Loopback0"
+    },
+    {
+     "name": "GigabitEthernet1"
+    }
+   ]
+  },
+  {
+   "vlans": {
+    "vlan": "10"
+   }
+  }
+ ]
+]

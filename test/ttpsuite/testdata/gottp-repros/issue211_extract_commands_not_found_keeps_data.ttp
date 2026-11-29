@@ -1,0 +1,6 @@
+<input name="Default_Input" extract_commands="show cdp neighbors"/>
+<group name="interfaces">
+interface {{ name }}
+ description {{ description | ORPHRASE }}
+ ip address {{ ip }} {{ mask }}
+</group>

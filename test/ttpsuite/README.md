@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -34,7 +34,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 
 ## gottp repros
 
-`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order, each with an optional `"template_name"` for TTP's `add_input`) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). An optional `NAME.options.json` (`{"structure": "dictionary"}`) gives the `structure` argument of TTP's `result()`, and the Go runner then calls `ResultDictionary()`. A repro of a template with child `<template>`s gives its inputs `"template_name": "_all_"`: TTP's `add_input` adds data to the top template by default, which TTP drops when it has child templates, while gottp's `AddInput` adds it to every template, so the Go runner accepts only `""` and `"_all_"` as `template_name` and fails the repro on any other value. The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s is `NAME.extended` in the same directory: both runners copy those files to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
+`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order, each with an optional `"template_name"` for TTP's `add_input`) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). An optional `NAME.options.json` (`{"structure": "dictionary"}`) gives the `structure` argument of TTP's `result()`, and the Go runner then calls `ResultDictionary()`. A repro of a template with child `<template>`s gives its inputs `"template_name": "_all_"`: TTP's `add_input` adds data to the top template by default, which TTP drops when it has child templates, while gottp's `AddInput` adds it to every template, so the Go runner accepts only `""` and `"_all_"` as `template_name` and fails the repro on any other value. The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s, or a file or directory that it reads (an `<input url=...>`, a group's `input=`, a template given as a path), is `NAME.extended` in the same directory: both runners copy those files and directories to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. A repro that reads a directory with several files keeps its result independent of their order (`results="per_template"` with a dynamic path, or filters that keep one file), since TTP takes the file system's order and gottp sorts the names. An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
 
 | Repro | Issue |
 |---|---|
@@ -738,6 +738,32 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue288_output_body_setting_names_any_case` | output body `Functions = ...` and `Condition=` in any case (#288) | passes |
 | `issue288_output_format_and_function_attrs_lower_case_only` | output `Format=` and `Traverse=` are read in lower case only, as in TTP (#288) | passes |
 | `issue288_group_output_name_any_case` | a group's `Output=` names an `<output NAME=...>` (#288) | passes |
+| `issue246_input_url_file` | `<input url=...>` naming a file parses it (#246's repro) | passes |
+| `issue246_input_body_python` | `url = "..."` in a `load="python"` body (#246) | passes |
+| `issue246_input_body_yaml` | `url:` in a `load="yaml"` body (#246) | passes |
+| `issue246_input_body_json` | a `url` list in a `load="json"` body (#246) | passes |
+| `issue246_input_body_groups` | `groups = "..."` in the body picks the groups (#246) | passes |
+| `issue246_input_url_then_passed_input` | the url's file is parsed before data added under another name (#246) | passes |
+| `issue94_input_url_directory_filters` | a url directory's files kept by `filters` (#94's repro) | passes |
+| `issue94_input_url_directory_all_files` | every file of a url directory, not its subdirectory (#94) | passes |
+| `issue94_input_url_directory_extensions` | a url directory's files kept by `extensions` (#94) | passes |
+| `issue94_input_url_template_base_path` | the template's `base_path` before the url (#94) | passes |
+| `issue94_input_url_getfilename` | `getfilename` gives a url file's path (#94) | passes |
+| `issue94_input_url_several_urls` | a `url` list in the body: a file and a directory (#94) | passes |
+| `issue240_group_input_file` | a group's `input=` naming a file parses it (#240's repro) | passes |
+| `issue240_group_input_directory` | a group's `input=` naming a directory parses its files (#240) | passes |
+| `issue240_group_input_two_paths` | a group's `input=` naming two paths (#240) | passes |
+| `issue240_group_input_glob_loads_nothing` | a glob in `input=` loads nothing, as in TTP (#240) | passes |
+| `issue240_group_input_file_and_passed_input` | the group parses its file only; other groups parse the added data (#240) | passes |
+| `issue211_extract_commands_ios_brief` | `extract_commands` keeps one IOS command's output (#211's repro) | passes |
+| `issue211_extract_commands_two_commands` | two commands, kept in the order given (#211) | passes |
+| `issue211_extract_commands_command_is_regex` | a `\|` in a command is regex alternation, as in TTP, so `show run \| section interface` keeps only the prompt line (#211) | passes |
+| `issue211_extract_commands_not_found_keeps_data` | a command not in the data keeps all of it (#211) | passes |
+| `issue211_extract_commands_ios_xr` | an IOS XR prompt (#211) | passes |
+| `issue211_extract_commands_junos` | a Junos prompt, with the `\|` escaped (#211) | passes |
+| `issue211_extract_commands_functions_attribute` | `functions="extract_commands(...)"` (#211) | passes |
+| `issue211_extract_commands_body_yaml` | `extract_commands:` in a `load="yaml"` body (#211, #246) | passes |
+| `issue296_template_directory` | a template given as a directory path loads its file, not its subdirectory (#296's repro) | passes |
 
 ## Source-map parity
 
@@ -789,7 +815,6 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 |---|---|---|---|
 | #75 | 5 | 2 | Group-level lookup= attribute is ignored (replace, add_field, update) |
 | #276 | 4 |  | Output function validate_yangson (yangson YANG validation) is not ported |
-| #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
 | #92 | 3 |  | to_ip does not accept "address netmask" |
 | #80 | 2 |  | Missing output features (cerberus `validate`) |
 | #114 | 1 |  | Group validate= attribute is not applied |

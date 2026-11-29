@@ -1,0 +1,6 @@
+<template results="per_template">
+<group name="hosts.{{ host }}" input="../gottp-repros/issue94_dir.extended">
+hostname {{ host }}
+interface {{ interface }}
+</group>
+</template>

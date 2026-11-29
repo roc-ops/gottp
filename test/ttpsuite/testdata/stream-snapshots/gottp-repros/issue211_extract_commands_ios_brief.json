@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"brief","src_range":[115,190],"record":{"intf":"Loopback0","ip":"10.0.0.1","method":"NVRAM","ok":"YES","protocol":"up","status":"up"}},
+  {"group_path":"brief","src_range":[190,266],"record":{"intf":"Vlan10","ip":"10.10.0.1","method":"NVRAM","ok":"YES","protocol":"up","status":"up"}}
+ ]
+}

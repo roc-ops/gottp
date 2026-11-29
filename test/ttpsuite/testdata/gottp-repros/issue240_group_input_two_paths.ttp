@@ -1,0 +1,3 @@
+<group name="hosts" input="../gottp-repros/issue94_dir.extended/notes.log, ../gottp-repros/issue94_dir.extended/sub">
+hostname {{ host }}
+</group>

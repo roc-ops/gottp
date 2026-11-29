@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[49,129],"record":{"description":"router id","ip":"10.0.0.1","mask":"255.255.255.255","name":"Loopback0"}},
+  {"group_path":"interfaces","src_range":[129,571],"record":{"description":"users","ip":"10.10.0.1","mask":"255.255.255.0","name":"Vlan10"}}
+ ]
+}

@@ -1,0 +1,11 @@
+<template results="per_template">
+<input name="devices" load="yaml">
+url:
+  - "../gottp-repros/issue94_dir.extended/notes.log"
+  - "../gottp-repros/issue94_dir.extended/sub"
+</input>
+<group name="hosts.{{ host }}">
+hostname {{ host }}
+interface {{ interface }}
+</group>
+</template>

@@ -1,0 +1,6 @@
+<input name="Default_Input" extract_commands="show running-config interface"/>
+<group name="interfaces">
+interface {{ name }}
+ description {{ description | ORPHRASE }}
+ ipv4 address {{ ip }} {{ mask }}
+</group>

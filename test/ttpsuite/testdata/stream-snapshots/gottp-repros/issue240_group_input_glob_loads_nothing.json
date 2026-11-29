@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"vlans","src_range":[12,20],"record":{"vlan":"10"}}
+ ]
+}

@@ -1,0 +1,7 @@
+<input name="Default_Input" extract_commands="show version, show ip interface brief"/>
+<group name="brief">
+{{ intf | _start_ }} {{ ip | IP }} {{ ok }} {{ method }} {{ status }} {{ protocol }}
+</group>
+<group name="version">
+Cisco IOS Software, Version {{ version }}
+</group>

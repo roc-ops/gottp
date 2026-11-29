@@ -1,0 +1,4 @@
+<input name="Default_Input" extract_commands="show configuration interfaces \| display set"/>
+<group name="interfaces">
+set interfaces {{ name }} description {{ description }}
+</group>

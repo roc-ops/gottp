@@ -104,18 +104,6 @@
    "issue": 75,
    "reason": "group-level lookup= attribute is ignored"
   },
-  "test_inputs/test_group_inputs": {
-   "issue": 94,
-   "reason": "<input> with url= to a directory (filters=, extensions=) loads nothing"
-  },
-  "test_inputs/test_inputs_url_filters_extensions": {
-   "issue": 94,
-   "reason": "<input> with url= to a directory (filters=, extensions=) loads nothing"
-  },
-  "test_inputs/test_inputs_with_template_base_path": {
-   "issue": 94,
-   "reason": "<input> with url= to a directory under <template base_path> loads nothing"
-  },
   "test_misc/test_hierarch_template": {
    "reason": "design: a set() on a line with text is set whenever the line matches, also when the data line has more text (allowas-in 1), where TTP's regex doesn't match it (#154)"
   },

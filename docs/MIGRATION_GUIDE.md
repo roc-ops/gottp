@@ -35,6 +35,18 @@ CSV tables and `lookup()`'s `add_field` now give TTP's data ([#250](https://gith
 
 Templates compiled and saved by v0.1.14 keep their loaded tables; compile them again from the template text to get the new tables.
 
+### Templates that name files
+
+A template's `<input url=...>`, a top-level group's `input=` naming a path, and an `<input>` body with `url = ...` (in a `load="python"`, `"yaml"` or `"json"` body) now read the files they name, as Python TTP does ([#246](https://github.com/roc-ops/gottp/issues/246), [#94](https://github.com/roc-ops/gottp/issues/94), [#240](https://github.com/roc-ops/gottp/issues/240)). v0.1.14 ignored them, so such a template gave no results from them.
+
+- **Results change** for a template that names files: each file is an input datum of its own (a directory's files in name order), so with `results="per_input"` the result has one item per file. A `url` that names no file or directory now fails the parse.
+- **Body parameters apply.** An `<input>` body is read as input parameters unless the tag has `load="text"`, so a `groups = "..."` or `extract_commands = "..."` there now takes effect, and a body that is data without `load="text"` gets a `GetWarnings()` entry (it is ignored, as before and as in TTP).
+- **Files are read with the process's permissions** by `CompileTemplate` and `Parse` too, relative paths from the working directory. Template text from an untrusted source is not safe to compile or parse: its `<extend template=...>`, `<vars include=...>`, `<lookup include=...>`, `<input url=...>` and group `input=` read any file the process can ([#283](https://github.com/roc-ops/gottp/issues/283)).
+- **`extract_commands` works** ([#211](https://github.com/roc-ops/gottp/issues/211)): an input with it keeps only the named commands' output, where v0.1.14 parsed the whole data. Remove the attribute if you relied on the whole data being parsed.
+- **`AddTemplate` with a directory** adds each file in it as a template ([#296](https://github.com/roc-ops/gottp/issues/296)); it used to fail.
+
+A compiled template saved by v0.1.14 loads and reads the files its inputs name; its `<input>` bodies were read when it was compiled, so compile it again to apply body parameters.
+
 ## Upgrading to v0.1.14
 
 v0.1.14 makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely. Several changes alter the results of existing templates. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many templates that now behave differently also produce a warning. This section lists the changes most likely to affect you; [CHANGELOG.md](../CHANGELOG.md#v0114---2026-11-29) lists every change, and its Breaking changes section the ones most likely to change a working template.
@@ -127,7 +139,7 @@ result := parser.Result()
 parser.ClearInput()
 ```
 
-As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. A directory is an error, where TTP loads each file in it ([#296](https://github.com/roc-ops/gottp/issues/296)). `CompileTemplate` takes template text only, never a path. Neither is safe for template text from an untrusted source: in either, a template's `<extend template=...>`, `<vars include=...>` and `<lookup include=...>` read any file the process can, and the file's text can show in warnings, results and errors, as in TTP. [#283](https://github.com/roc-ops/gottp/issues/283) tracks an option to turn off such reads and the `file` and `syslog` returners.
+As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. A directory adds each file in it as a template, as in TTP, in name order where TTP takes the file system's order. `CompileTemplate` takes template text only, never a path. Neither is safe for template text from an untrusted source: in either, a template's `<extend template=...>`, `<vars include=...>`, `<lookup include=...>`, `<input url=...>` and group `input=` read any file the process can, and the file's text can show in warnings, results and errors, as in TTP. [#283](https://github.com/roc-ops/gottp/issues/283) tracks an option to turn off such reads and the `file` and `syslog` returners.
 
 It covers `add_template`, `add_input`, `add_vars`, `parse`, `result()` with no arguments, `result(structure="dictionary")` (`ResultDictionary()`), `clear_input` and `clear_result`. TTP's other entry points and `result()` arguments are not there ([#199](https://github.com/roc-ops/gottp/issues/199)). `AddInput` adds the data to every template, child templates included, as TTP's `add_input(template_name="_all_")` does; TTP's default adds it to the top template only, which it drops when the template has child templates.
 

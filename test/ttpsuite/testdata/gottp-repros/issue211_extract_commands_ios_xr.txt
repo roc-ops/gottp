@@ -1,0 +1,14 @@
+RP/0/RSP0/CPU0:pe1#show running-config interface
+Mon Jan  1 00:00:00.000 UTC
+interface Loopback0
+ description router id
+ ipv4 address 10.0.0.2 255.255.255.255
+!
+interface GigabitEthernet0/0/0/1
+ description core link
+ ipv4 address 10.1.0.1 255.255.255.252
+!
+RP/0/RSP0/CPU0:pe1#show interfaces brief
+interface GigabitEthernet0/0/0/9
+ description not config
+RP/0/RSP0/CPU0:pe1#

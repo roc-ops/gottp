@@ -2,9 +2,10 @@ package input
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/pyre"
 )
 
 // Function represents an input function
@@ -53,59 +54,72 @@ func (r *Registry) registerBuiltins() {
 	r.Register("test", test)
 }
 
-// extractCommands extracts command output from text data
-// Usage: extract_commands("show interfaces", "show version")
+// extractCommands ports TTP's extract_commands input function
+// (ttp/input/commands.py): with the hostname of the data's first prompt
+// (Hostname, TTP's gethostname), it finds, for each command in turn, the
+// first match of the Python regex
+//
+//	hostname[#>] *command *\n([\S\s]+?)(?=hostname[#>]|$)
+//
+// in the data, and keeps "\n" + match + "\n" of each: the prompt line and
+// the command's output up to the next prompt. hostname and command are
+// regex text, as TTP writes them in unescaped. Without a hostname, or when
+// no command is found, the data is kept as it is. TTP runs it on the
+// datum's DATATEXT, "\n" + data + "\n\n", and so does this.
 func extractCommands(data string, args []string, kwargs map[string]interface{}) (string, bool, error) {
 	if len(args) == 0 {
 		return data, true, nil
 	}
-
-	// Get hostname from data (simplified - look for hostname pattern)
-	// In Python TTP, this uses gethostname function
-	hostname := getHostname(data)
-	if hostname == "" {
-		// No hostname found, return original data
+	text := "\n" + data + "\n\n"
+	hostname, ok := Hostname(text)
+	if !ok {
 		return data, true, nil
 	}
-
 	var result strings.Builder
 	for _, command := range args {
-		// Build regex pattern: hostname[#>] *command *\n([\S\s]+?)(?=hostname[#>]|$)
-		pattern := fmt.Sprintf(`%s[#>] *%s *\n([\S\s]+?)(?=%s[#>]|$)`, 
-			regexp.QuoteMeta(hostname), 
-			regexp.QuoteMeta(command), 
-			regexp.QuoteMeta(hostname))
-		
-		re, err := regexp.Compile(pattern)
+		match, err := findCommandOutput(text, hostname, command)
 		if err != nil {
-			continue // Skip invalid pattern
+			return "", false, fmt.Errorf("extract_commands: %w", err)
 		}
-
-		match := re.FindStringSubmatch(data)
-		if len(match) > 1 {
+		if match != "" {
 			result.WriteString("\n")
-			result.WriteString(match[1])
+			result.WriteString(match)
 			result.WriteString("\n")
 		}
 	}
-
 	if result.Len() > 0 {
 		return result.String(), true, nil
 	}
-
 	return data, true, nil
 }
 
-// getHostname extracts hostname from data
-// Looks for patterns like "hostname#", "hostname>", etc.
-func getHostname(data string) string {
-	// Try to find hostname pattern: word characters followed by # or >
-	re := regexp.MustCompile(`(\w+)[#>]`)
-	matches := re.FindStringSubmatch(data)
-	if len(matches) > 1 {
-		return matches[1]
+// findCommandOutput returns the first match in text of TTP's
+// hostname[#>] *command *\n([\S\s]+?)(?=hostname[#>]|$), or "". Go's
+// regexp has no lookahead, so the lookahead is matched instead, as
+// (?:(?P<stop>hostname[#>])|(?P<end>\n?)\Z): the end of the lookahead's
+// first alternative, or Python's $ (the end of text, or before a newline
+// that ends it). Nothing follows the lookahead in the regex, so this finds
+// the same match, which ends where the stop or end group starts. A
+// command may hold a top-level | (TTP writes it in unescaped), and then an
+// alternative without the lookahead ends the match where it ends.
+func findCommandOutput(text, hostname, command string) (string, error) {
+	re, err := pyre.Cached(hostname + `[#>] *` + command + ` *\n([\S\s]+?)(?:(?P<gottp_stop>` + hostname + `[#>])|(?P<gottp_end>\n?)\Z)`)
+	if err != nil {
+		return "", err
 	}
-	return ""
+	goRE := re.For(text)
+	m := goRE.FindStringSubmatchIndex(text)
+	if m == nil {
+		return "", nil
+	}
+	end := m[1]
+	for _, name := range []string{"gottp_stop", "gottp_end"} {
+		if i := goRE.SubexpIndex(name); i >= 0 && m[2*i] >= 0 {
+			end = m[2*i]
+			break
+		}
+	}
+	return text[m[0]:end], nil
 }
 
 // test is a test function that prints information about the input data
@@ -113,4 +127,3 @@ func test(data string, args []string, kwargs map[string]interface{}) (string, bo
 	fmt.Printf("Running input test function, data length %d symbols\n", len(data))
 	return data, true, nil
 }
-

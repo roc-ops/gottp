@@ -62,14 +62,12 @@ Not supported
   ``|join``, ``|list``), where TTP uses insertion order (a dict the
   template builds keeps its order) (#265;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#jinja2-formatter>`__).
-* An ``<input>`` tag doesn't load files: ``url``, ``extensions`` and
-  ``filters`` are ignored (`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
-  `#94 <https://github.com/roc-ops/gottp/issues/94>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#input-tags-dont-load-files-246-94>`__). Pass the text to
-  ``Parse``.
-* Input ``extract_commands`` is a no-op
-  (`#211 <https://github.com/roc-ops/gottp/issues/211>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#input-extract_commands-is-a-no-op-211>`__).
+* An ``<input>``'s ``url``, a group's ``input=`` and ``AddTemplate`` read
+  files as TTP does, with a directory's files in name order (TTP takes the
+  file system's order); a ``url`` that names no file or directory fails the
+  parse, where TTP parses the path as text; and ``extensions="txt,log"``
+  is two extensions, where TTP reads one
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#files-that-input-url-a-groups-input-and-addtemplate-read>`__).
 * Python macros (``-tags python``) don't build in this release (`#104 <https://github.com/roc-ops/gottp/issues/104>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#python-macros--tags-python-dont-build-104>`__). Starlark is
   the default and runs most TTP macro code.
@@ -166,7 +164,6 @@ Template variables
   differences above apply to it too, and a body with a line Python can't run
   still gives the settings gottp can read, with a warning naming the line
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-settings-in-the-tag-body-101>`__).
-* ``getfilename`` always gives ``text_data`` (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#getfilename-cluster-5>`__).
 
 Template structure
 ------------------
@@ -225,7 +222,7 @@ Outputs and numbers
 * ``geoip_lookup`` is a placeholder: it returns empty fields for every IP,
   with or without a database, and changes the value's shape; TTP leaves the
   value unchanged (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#geoip-lookup>`__). Loading data from a
-  database or a URL is not available (`#246 <https://github.com/roc-ops/gottp/issues/246>`_).
+  database or an HTTP URL is not available.
 * The ``file`` and ``syslog`` returners and the ``excel`` formatter write
   and send what TTP does, with these differences: the time in a filename is
   taken when the output runs rather than when the template loads, so a

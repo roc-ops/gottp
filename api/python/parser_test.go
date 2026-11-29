@@ -69,19 +69,77 @@ func TestAddTemplateFromFile(t *testing.T) {
 	}
 }
 
-// A directory is an error until gottp loads a directory of templates
-// (#296); Python TTP loads each file in it.
-func TestAddTemplateDirectoryIsAnError(t *testing.T) {
+// A directory adds each file in it as a template of its own, as Python
+// TTP's add_template does (load_files, #296): sorted by name, whatever
+// the extension, hidden files too, and not its subdirectories. A child
+// template inside a file adds its own template.
+func TestAddTemplateDirectory(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.ttp"), []byte("<group name=\"x\">\ni {{ n }}\n</group>\n"), 0o644); err != nil {
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("b.ttp", "<group name=\"b\">\ni {{ n }}\n</group>\n")
+	write("a.txt", "<template name=\"A\">\n<group name=\"a\">\ni {{ n }}\n</group>\n</template>\n")
+	write(".c", "<group name=\"c\">\ni {{ n }}\n</group>\n")
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "d.ttp"), []byte("<group name=\"d\">\ni {{ n }}\n</group>\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
 	t.Setenv("TTP_TEMPLATES_DIR", "")
-	for _, template := range []string{dir, "."} {
-		if err := NewParser().AddTemplate(template); err == nil || !strings.Contains(err.Error(), "is a directory") {
-			t.Errorf("AddTemplate(%q) = %v, want a directory error", template, err)
+	for _, template := range []string{dir, ".", "./"} {
+		p := NewParser()
+		if err := p.AddTemplate(template); err != nil {
+			t.Fatalf("AddTemplate(%q): %v", template, err)
 		}
+		p.AddInput("i 1", "")
+		if err := p.Parse(); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := json.Marshal(p.Result())
+		want := `[[{"c":{"n":"1"}}],[{"a":{"n":"1"}}],[{"b":{"n":"1"}}]]`
+		if string(got) != want {
+			t.Errorf("AddTemplate(%q): Result() = %s, want %s", template, got, want)
+		}
+	}
+}
+
+// A file of a directory that fails to compile fails AddTemplate, which
+// then adds none of the directory's templates.
+func TestAddTemplateDirectoryBadFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.ttp"), []byte("<group name=\"a\">\ni {{ n }}\n</group>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.ttp"), []byte("<group name=\"b\" Name=\"c\">\ni {{ n }}\n</group>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := NewParser()
+	err := p.AddTemplate(dir)
+	if err == nil || !strings.Contains(err.Error(), "b.ttp") {
+		t.Fatalf("AddTemplate = %v, want an error naming b.ttp", err)
+	}
+	if len(p.templates) != 0 {
+		t.Errorf("AddTemplate added %d templates, want 0", len(p.templates))
+	}
+}
+
+// A directory found only inside TTP_TEMPLATES_DIR is an error: Python TTP
+// reads it as template text.
+func TestAddTemplateTemplatesDirDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "tpls"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	t.Setenv("TTP_TEMPLATES_DIR", dir)
+	if err := NewParser().AddTemplate("tpls"); err == nil || !strings.Contains(err.Error(), "TTP_TEMPLATES_DIR") {
+		t.Errorf("AddTemplate = %v, want a TTP_TEMPLATES_DIR directory error", err)
 	}
 }
 

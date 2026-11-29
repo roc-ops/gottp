@@ -1,0 +1,10 @@
+[
+ [
+  {
+   "hosts": {
+    "host": "R9",
+    "file": "../gottp-repros/issue94_dir.extended/notes.log"
+   }
+  }
+ ]
+]

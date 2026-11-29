@@ -1,0 +1,8 @@
+<vars>
+source = "getfilename"
+</vars>
+<input name="devices" url="../gottp-repros/issue94_dir.extended" extensions="log"/>
+<group name="hosts">
+hostname {{ host }}
+{{ file | set(source) }}
+</group>
