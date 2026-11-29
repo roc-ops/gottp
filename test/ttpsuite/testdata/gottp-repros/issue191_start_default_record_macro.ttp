@@ -1,0 +1,8 @@
+<macro>
+def f(data):
+    data["m"] = "1"
+    return data
+</macro>
+<group name="g" macro="f">
+i {{ n | default("z") }}
+</group>

@@ -1,0 +1,3 @@
+<group name="i*">
+{{ intf }} {{ st | count(var="c") }}
+</group>

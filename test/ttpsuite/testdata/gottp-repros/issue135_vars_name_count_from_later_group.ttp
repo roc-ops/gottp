@@ -1,0 +1,9 @@
+<vars name="v">
+c = 0
+</vars>
+<group name="g">
+a {{ a }}
+</group>
+<group name="h">
+b {{ b | count(var="c") }}
+</group>

@@ -1,0 +1,7 @@
+<group name="g" record="n">
+i {{ n }}
+</group>
+<group name="h">
+z {{ z }}
+ {{ y | set("n") }}
+</group>

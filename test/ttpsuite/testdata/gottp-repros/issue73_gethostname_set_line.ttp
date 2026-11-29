@@ -1,0 +1,7 @@
+<vars>
+hostname="gethostname"
+</vars>
+<group name="g">
+interface {{ name }}
+ {{ host | set(hostname) }}
+</group>

@@ -3,7 +3,6 @@ package compiled
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -41,10 +40,31 @@ type Runtime struct {
 	yangValidated     map[*compiler.CompiledGroup]bool  // groups with a validation result in this parse
 	keyFields         map[string][]string               // group name -> key field names (from keys= attribute)
 	recordedVars      map[string]interface{}            // global recorded variables (from record() function)
-	runtimeLookups    map[string]map[string]interface{} // per-parse runtime lookup tables from ParseOptions
-	runtimeFunctions  *RuntimeFunctions                 // per-parse custom function overrides from ParseOptions
-	compileFunctions  *RuntimeFunctions                 // compile-time custom function overrides from CompileOptions
-	smObs             *smObserver                       // source-map observer for this parse; nil when source maps are off
+	// saveDatumVars saves the <vars name> tags of the datum being parsed;
+	// datumMatched calls it once, on the datum's first match.
+	saveDatumVars func() error
+	// runDefaultVars are the recorded variables group defaults resolve
+	// against while a datum's records are made: recordedVars as they were
+	// once every group of the datum had matched (TTP's update_groups_runs
+	// with global_vars). Nil outside parseDatumGroups (ParseStream), where
+	// recordedVars itself is used.
+	runDefaultVars map[string]interface{}
+	// runDefaultDatumVars are the datum's variables as they were when
+	// every group of the datum matched, which group defaults resolve
+	// against (TTP's update_groups_runs(self.vars)); nil outside
+	// parseDatumGroups' finishing, when the datum's live variables are.
+	runDefaultDatumVars map[string]interface{}
+	// finishAfterAll is compiler.FinishAfterAllMatched for the template
+	// and its compile-time group functions: parseDatumGroups matches every
+	// group of an input before it finishes any. writesVars is whether a
+	// group writes a variable (record or count), so per-parse custom
+	// group functions need that too.
+	finishAfterAll, writesVars bool
+
+	runtimeLookups   map[string]map[string]interface{} // per-parse runtime lookup tables from ParseOptions
+	runtimeFunctions *RuntimeFunctions                 // per-parse custom function overrides from ParseOptions
+	compileFunctions *RuntimeFunctions                 // compile-time custom function overrides from CompileOptions
+	smObs            *smObserver                       // source-map observer for this parse; nil when source maps are off
 	// treeResults is the results map of the input being parsed, where a
 	// child group with an absolute path outside its top group's saves its
 	// records (tree.go); set by the orchestrator before each parseGroup.
@@ -125,6 +145,11 @@ func NewRuntimeWithCache(compiled *compiler.CompiledTemplate, compileFns *Runtim
 		compileFunctions:  compileFns,
 		lastParse:         &lastParseResults{},
 		shared:            cache,
+	}
+
+	if compiled != nil {
+		rt.finishAfterAll = compiler.FinishAfterAllMatched(compiled, compileFns != nil && len(compileFns.Group) > 0)
+		rt.writesVars = compiler.FinishAfterAllMatched(compiled, true)
 	}
 
 	// Register macros from compiled template
@@ -434,6 +459,8 @@ func (r *Runtime) ParseStream(
 	}
 
 	datums := r.mapDatums(inputs)
+	// Each datum's variables, kept across its groups (datumVars).
+	dvarsOf := make(map[string]map[string]interface{}, len(datums))
 
 	// A type method that raised fails the parse (as it fails Python
 	// TTP's): no record is emitted after it.
@@ -457,12 +484,17 @@ func (r *Runtime) ParseStream(
 
 		for _, d := range groupDatums(g, datums) {
 			r.usePathResolverFor(d.key)
-			processedInputData, err := r.processInputFunctions(d.name, d.data, vars)
+			dvars, ok := dvarsOf[d.key]
+			if !ok {
+				dvars = r.datumVars(vars, d.data)
+				dvarsOf[d.key] = dvars
+			}
+			processedInputData, err := r.processInputFunctions(d.name, d.data, dvars)
 			if err != nil {
 				return fmt.Errorf("failed to process input functions for %s: %w", d.name, err)
 			}
 
-			if err := r.parseGroupStream(g, processedInputData, vars, emit); err != nil {
+			if err := r.parseGroupStream(g, processedInputData, dvars, emit); err != nil {
 				return err
 			}
 			if err := r.raised.get(); err != nil {
@@ -502,21 +534,33 @@ type patternMatch struct {
 	sm         *smMatchInfo // submatch indices, for the source map; nil when it is off
 }
 
-// parseGroup parses a top group: one without children with parseFlat, one
-// with children with parseTree (tree.go). Either way each record runs the
-// group's pipeline (pipeline.go) and is then saved at its own path in the
-// input's results (r.treeResults), as TTP's processgrp and save_curelements
-// do. YANG validation then runs once on the group's records, which
-// parseGroup returns (nil when it saved none).
-func (r *Runtime) parseGroup(group *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (interface{}, error) {
-	var result interface{}
-	var jobs []yangJob
-	var err error
+// groupFinish is the second half of parsing a top group: assembling the
+// records its matches form and running each through the group's functions.
+type groupFinish func() (interface{}, []yangJob, error)
+
+// A top group is parsed in two halves, matchGroup and finishGroup: one
+// without children with parseFlat, one with children with parseTree
+// (tree.go). Either way each record runs the group's pipeline
+// (pipeline.go) and is then saved at its own path in the input's results
+// (r.treeResults), as TTP's processgrp and save_curelements do.
+// parseDatumGroups matches every group of a datum before it finishes any.
+
+// matchGroup is the first half of parsing a top group, TTP's run_re: it
+// matches the group's patterns, running their match functions (whose
+// side effects, count and record, every group of the datum then sees), and
+// returns the rest of the parse. A nil groupFinish means there's nothing
+// more to do (no patterns, or a raise, which r.raised holds).
+func (r *Runtime) matchGroup(group *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (groupFinish, error) {
 	if len(group.Groups) > 0 {
-		result, jobs, err = r.parseTree(group, inputData, vars)
-	} else {
-		result, jobs, err = r.parseFlat(group, inputData, vars)
+		return r.parseTree(group, inputData, vars)
 	}
+	return r.parseFlat(group, inputData, vars)
+}
+
+// finishGroup runs finish, then the YANG validation of the group's
+// records, which it returns (nil when the group saved none).
+func (r *Runtime) finishGroup(finish groupFinish) (interface{}, error) {
+	result, jobs, err := finish()
 	if err != nil {
 		return nil, err
 	}
@@ -549,19 +593,24 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 // parseFlat parses a top group without children, assembling its records
 // with the TTP port in assembler.go and running each through the group's
 // pipeline as it is saved.
-func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (interface{}, []yangJob, error) {
+func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (groupFinish, error) {
 	// obs records the source map; nil (and every hook skipped) when source
 	// maps are off.
 	obs := r.smObs
 	if len(group.Patterns) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
 
 	in := newInputLines(inputData)
 	var allMatches []patternMatch
 	prof := group.Profile()
 	sc := newRunReScope(group)
-	for patternIdx := range group.Patterns {
+	// The patterns run in run_re's order, start patterns, then end
+	// patterns, then the others, and a match outside the region run_re
+	// runs its pattern on is skipped before its functions run
+	// (runReScope.evaluated), so their side effects (count, record) are
+	// TTP's.
+	for _, patternIdx := range sc.runReOrder() {
 		if !prof.Matches(patternIdx) {
 			continue // a line without variables: Python TTP skips it
 		}
@@ -571,7 +620,17 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 	// any record is processed, as in TTP's run_re.
 	if err := sc.err(); err != nil {
 		r.raised.set(err)
-		return nil, nil, nil
+		return nil, nil
+	}
+	// TTP's run_re gives a group a default record only when none of its
+	// start lines matched (group_start_found), even if a condition rejected
+	// the match.
+	startFound := false
+	for i := range allMatches {
+		if prof.StartsRecord(allMatches[i].patternIdx) {
+			startFound = true
+			break
+		}
 	}
 	// run_re narrows the region to the last end match: matches past it are
 	// dropped (#139).
@@ -583,6 +642,21 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 			}
 		}
 		allMatches = kept
+	}
+	return func() (interface{}, []yangJob, error) {
+		return r.finishFlatMatches(group, inputData, vars, allMatches, startFound)
+	}, nil
+}
+
+// finishFlatMatches assembles the records of a top group without children
+// from its matches and runs each through the group's pipeline as it is
+// saved.
+func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData string, vars map[string]interface{}, allMatches []patternMatch, startFound bool) (interface{}, []yangJob, error) {
+	obs := r.smObs
+	if len(allMatches) > 0 {
+		if err := r.datumMatched(); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	// Sort matches by position; at one position, in pattern order.
@@ -596,16 +670,11 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 	pl := r.pipelineFor(group, vars)
 	ic := &itemizeCtx{root: r.treeResults, dyn: r.pathResolver.dynPathCache}
 	fs := r.newFlatSaver(group, vars)
-	var records []map[string]interface{}
-	var items []interface{}
-	keptNonDict := false
-	asm := newAssembler(newAsmGroup(group), obs != nil, func(rec asmRecord) error {
-		r.matchCollector.Clear()
-		var smr *smRecord
-		if obs != nil {
-			smr = obs.recordTree(group, allMatches, rec.used)
-		}
-		value, keep, itemized, err := r.runPipeline(pl, rec.result, vars, false, ic)
+	fr := &flatRecords{}
+	// process runs the group's pipeline on one record and saves the result
+	// (TTP's processgrp and save_curelements).
+	process := func(rec map[string]interface{}, smr *smRecord) error {
+		value, keep, itemized, err := r.runPipeline(pl, rec, vars, false, ic)
 		if err != nil {
 			return err
 		}
@@ -618,7 +687,7 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 		if itemized {
 			saved, err := fs.saveItem(value, smr)
 			if saved {
-				items = append(items, value)
+				fr.items = append(fr.items, value)
 			}
 			return err
 		}
@@ -627,15 +696,23 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 			// A group macro's result that is not a dict (#97).
 			saved, err := fs.saveNonDict(value, smr)
 			if saved {
-				keptNonDict = true
+				fr.keptNonDict = true
 			}
 			return err
 		}
 		saved, err := fs.save(m, smr)
 		if saved {
-			records = append(records, m)
+			fr.records = append(fr.records, m)
 		}
 		return err
+	}
+	asm := newAssembler(newAsmGroup(group), obs != nil, func(rec asmRecord) error {
+		r.matchCollector.Clear()
+		var smr *smRecord
+		if obs != nil {
+			smr = obs.recordTree(group, allMatches, rec.used)
+		}
+		return process(rec.result, smr)
 	})
 	for i, m := range allMatches {
 		if err := asm.add(asmMatch{idx: i, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result}); err != nil {
@@ -645,16 +722,16 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 	if err := asm.finish(len(inputData)); err != nil {
 		return nil, nil, err
 	}
+	return r.finishFlat(group, pl, fs, fr, startFound, process)
+}
 
-	if pl.itemizes {
-		// The group's result is the list of itemized values (TTP's itemize
-		// makes the record's path end in "*").
-		if len(items) == 0 {
-			return nil, nil, nil
-		}
-		return items, nil, nil
-	}
-	return r.finishFlat(group, pl, fs, records, keptNonDict)
+// flatRecords is what a top group without children kept: its records, or
+// its itemized values, and whether it kept a group macro's result that is
+// not a dict.
+type flatRecords struct {
+	records     []map[string]interface{}
+	items       []interface{}
+	keptNonDict bool
 }
 
 // flatSaver saves the records of a top group without children, each at its
@@ -818,8 +895,11 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 			if match == nil {
 				continue
 			}
-			result, raise := r.extractMatchTTP(match, compiledPattern, vars)
 			spanStart, spanEnd := in.offsets[lineIdx], in.offsets[lineIdx]+len(line)
+			if sc != nil && !sc.evaluated(patternIdx, spanStart) {
+				continue
+			}
+			result, raise := r.extractMatchTTP(match, compiledPattern, vars)
 			if sc != nil {
 				sc.observe(patternIdx, spanStart, spanEnd, in.offsets[lineIdx]+len(in.lines[lineIdx]), raise)
 			} else if raise != nil {
@@ -860,6 +940,9 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 				matchGroups[i/2] = region[indices[i]:indices[i+1]]
 			}
 		}
+		if sc != nil && !sc.evaluated(patternIdx, lo+indices[0]) {
+			continue
+		}
 		result, raise := r.extractMatchTTP(matchGroups, compiledPattern, vars)
 		if sc != nil {
 			sc.observe(patternIdx, lo+indices[0], lo+indices[1], lo+indices[1], raise)
@@ -886,60 +969,54 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 }
 
 // finishFlat finishes a top group without children after its records were
-// saved: a group that kept no record gets one from default= or its start
-// line's default() values (saved like any other, unless the group is void),
-// and the group's YANG validation is set up. It returns the group's records.
-func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, fs *flatSaver, records []map[string]interface{}, keptNonDict bool) (interface{}, []yangJob, error) {
+// saved: a group whose start lines matched nothing gets a record from
+// default= or its start
+// line's default() values, which runs the group's functions and macros like
+// any other record (process, #191), and the
+// group's YANG validation is set up. It returns the group's result: its
+// itemized values when it itemizes without a path, else its records.
+func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, fs *flatSaver, fr *flatRecords, startFound bool, process func(map[string]interface{}, *smRecord) error) (interface{}, []yangJob, error) {
 	obs := r.smObs
-	void := isVoidGroup(group)
-	var saveErr error
-	saveDefault := func(m map[string]interface{}) {
-		if void || saveErr != nil {
-			return
+	saveDefault := func(m map[string]interface{}) error {
+		if err := r.datumMatched(); err != nil {
+			return err
 		}
 		var smr *smRecord
 		if obs != nil {
 			smr = obs.newRecord(group)
 		}
-		saved, err := fs.save(m, smr)
-		if saved {
-			records = append(records, m)
-		}
-		saveErr = err
+		return process(m, smr)
 	}
 
-	// A group that kept no record, with a default= string, gives a record
-	// of every variable set to it (Python TTP's default start).
-	// A macro's result that is not a dict counts as a kept record.
-	if len(records) == 0 && !keptNonDict && pl.hasDefaultStr && len(pl.defaultVars) > 0 {
-		m := make(map[string]interface{}, len(pl.defaultVars))
-		for _, name := range pl.defaultVars {
-			m[name] = pl.defaultString
+	// A group whose start lines matched nothing gets one default record when
+	// it has a default= string or default() on its start line (TTP's
+	// has_start_re_default): an empty record, which the pipeline's first
+	// step fills with the group's defaults, as processgrp fills TTP's.
+	if !startFound && (pl.hasDefaultStr && len(pl.defaultVars) > 0 || startLineDefaultsRecord(group) != nil) {
+		if err := saveDefault(map[string]interface{}{}); err != nil {
+			return nil, nil, err
 		}
-		saveDefault(m)
 	}
 
 	var jobs []yangJob
-	if r.yangValidator != nil && records != nil {
+	if r.yangValidator != nil && fr.records != nil {
 		if yangPath, ok := group.Attributes["yang"]; ok && yangPath != "" {
-			jobs = append(jobs, yangJob{key: group.Name, path: yangPath, name: group.Name, group: group, data: fs.pathVals.restoreAll(records)})
+			jobs = append(jobs, yangJob{key: group.Name, path: yangPath, name: group.Name, group: group, data: fs.pathVals.restoreAll(fr.records)})
 		}
 	}
 
-	// A group that kept no record, with default() on its start line, gives
-	// a record of those defaults (TTP's has_start_re_default).
-	if len(records) == 0 && !keptNonDict {
-		if defaultMatch := startLineDefaultsRecord(group); defaultMatch != nil {
-			saveDefault(defaultMatch)
+	if pl.itemizes {
+		// The group's result is the list of itemized values (TTP's itemize
+		// makes the record's path end in "*").
+		if len(fr.items) == 0 {
+			return nil, nil, nil
 		}
+		return fr.items, nil, nil
 	}
-	if saveErr != nil {
-		return nil, nil, saveErr
-	}
-	if len(records) == 0 {
+	if len(fr.records) == 0 {
 		return nil, jobs, nil
 	}
-	return records, jobs, nil
+	return fr.records, jobs, nil
 }
 
 // startLineDefaultsRecord returns the record Parse gives for a group that
@@ -1013,9 +1090,9 @@ func (r *Runtime) parseGroupStream(
 	// kept is set once a record survives the chain and macro. If none does,
 	// Parse gives a record of start-line defaults (see the end of this
 	// function).
-	kept := false
 	pl := r.pipelineFor(group, vars)
 	sc := newRunReScope(group)
+	startFound := false
 
 	asm := newAssembler(newAsmGroup(group), false, func(rec asmRecord) error {
 		if sc.certain {
@@ -1037,9 +1114,6 @@ func (r *Runtime) parseGroupStream(
 			return fmt.Errorf("parseGroupStream: group %q itemizes its records; streamability classifier bug", group.Name)
 		}
 		filtered, isMap := value.(map[string]interface{})
-		// The record survived the chain and macro, so Parse would not make
-		// its record of start-line defaults, even if the record is empty.
-		kept = true
 		if !isMap {
 			// A group macro's result that is not a dict (#97). Parse saves
 			// it as TTP does, in a list of the group's records or failing
@@ -1128,6 +1202,9 @@ func (r *Runtime) parseGroupStream(
 			if result == nil && !prof.StartsRecord(patternIdx) {
 				continue
 			}
+			if prof.StartsRecord(patternIdx) {
+				startFound = true
+			}
 			lineEnd := lineStartOffset + len(line)
 			if keep != nil && !keep(patternIdx, lineStartOffset, lineEnd) {
 				continue
@@ -1158,17 +1235,22 @@ func (r *Runtime) parseGroupStream(
 		return err
 	}
 
-	// Parse gives a record of defaults when nothing survived and the start
-	// line has default(). That record covers no input text, so its srcRange
-	// is the empty range [0, 0] at the start of the input (the same range
-	// whether or not the input is empty); groupPath is the group's path, as
-	// for any record. Like parseGroup, it is not passed through the chain or
-	// the macro.
-	if !kept {
-		if defaults := startLineDefaultsRecord(group); defaults != nil {
-			if err := fn(defaults, [2]int{0, 0}, group.NormalizedPath); err != nil {
+	// Parse gives a record of defaults when no start line matched (see
+	// finishFlat), run through the group's functions and macros. That
+	// record covers no input text, so its srcRange is the empty range
+	// [0, 0] at the start of the input (the same range whether or not the
+	// input is empty); groupPath is the group's path, as for any record.
+	if !startFound && (pl.hasDefaultStr && len(pl.defaultVars) > 0 || startLineDefaultsRecord(group) != nil) {
+		value, keep, _, err := r.runPipeline(pl, map[string]interface{}{}, vars, false, nil)
+		if err != nil {
+			return err
+		}
+		if m, isMap := value.(map[string]interface{}); keep && isMap && len(m) > 0 {
+			if err := fn(m, [2]int{0, 0}, group.NormalizedPath); err != nil {
 				return err
 			}
+		} else if keep && !isMap {
+			return fmt.Errorf("group %q: a macro returned a value of type %s, which ParseStream can't emit as a record (Parse saves it as TTP does)", group.Name, pyTypeName(value))
 		}
 	}
 
@@ -1228,6 +1310,15 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 		if funcName == "default" && !r.matchFuncOverridden(funcName) {
 			if defaultFallback && strings.TrimSpace(fmt.Sprintf("%v", result)) == "" {
 				result = defaultOf(c)
+			}
+			continue
+		}
+
+		if funcName == "count" && !r.matchFuncOverridden(funcName) {
+			// count updates the datum's variables (vars) and keeps the
+			// value.
+			if err := r.countMatch(c, vars); err != nil {
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, c.Text, err)}
 			}
 			continue
 		}
@@ -1293,14 +1384,24 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 				kwargs[k] = v
 			}
 
-			// Add recorded vars (from record() function) - these override template vars
-			if r.recordedVars != nil {
-				for k, v := range r.recordedVars {
+			// The parse-wide recorded variables (TTP's global_vars, which
+			// record() and count's globvar write) fill in a name the
+			// datum's variables lack, as TTP's string functions read
+			// global_vars first and _ttp_["vars"] over them.
+			for k, v := range r.recordedVars {
+				if _, ok := vars[k]; !ok {
 					kwargs[k] = v
 				}
 			}
-			// Pass r.recordedVars to record() function so it can store values globally
+			// record() saves into both the datum's variables and the
+			// recorded ones, as TTP's record does.
 			kwargs["_recorded_vars"] = r.recordedVars
+			kwargs["_datum_vars"] = vars
+			if funcName == "record" {
+				// record's argument is the variable to write, never a
+				// variable's value.
+				args = c.Strs
+			}
 
 			// set() sets its argument as Python reads it: set(True) is a
 			// bool. A string argument may name a template variable, which
@@ -1308,8 +1409,12 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 			if funcName == "set" {
 				delete(kwargs, "_set_value")
 				if len(c.Args) > 0 {
-					if _, isStr := c.Args[0].(string); !isStr {
+					if name, isStr := c.Args[0].(string); !isStr {
 						kwargs["_set_value"] = c.Args[0]
+					} else if v, ok := kwargs[name]; ok {
+						// A variable's own value, so a dict or list stays
+						// one (#169); args hold it formatted as a string.
+						kwargs["_set_value"] = copyVarValue(v)
 					}
 				}
 			}
@@ -2044,301 +2149,6 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 		return data, nil
 	}
 	return res, nil
-}
-
-// storeAtPath stores a value at a path, creating nested structures as needed
-// Paths with dots (e.g., "show.cable.modem*") are split and nested structures are created
-// Path formatters (* and **) are handled per path segment, not just at the end
-// This matches Python TTP's behavior where each path segment is processed separately
-func (r *Runtime) storeAtPath(results map[string]interface{}, path string, value interface{}) {
-	if path == "" {
-		return
-	}
-
-	// Split path by dots FIRST (before handling formatters)
-	// This is important because formatters apply to each segment, not the whole path
-	rawParts := strings.Split(path, ".")
-
-	// Process each part to extract formatter and value
-	type pathPart struct {
-		key       string
-		formatter string // "", "*", or "**"
-	}
-
-	parts := make([]pathPart, 0, len(rawParts))
-	for _, rawPart := range rawParts {
-		if rawPart == "" {
-			continue // Skip empty parts
-		}
-
-		part := pathPart{}
-		// Extract formatter from the end of the part
-		if strings.HasSuffix(rawPart, "**") {
-			part.key = strings.TrimSuffix(rawPart, "**")
-			part.formatter = "**"
-		} else if strings.HasSuffix(rawPart, "*") {
-			part.key = strings.TrimSuffix(rawPart, "*")
-			part.formatter = "*"
-		} else {
-			part.key = rawPart
-			part.formatter = ""
-		}
-		parts = append(parts, part)
-	}
-
-	if len(parts) == 0 {
-		return
-	}
-
-	// Navigate/create the nested structure
-	current := results
-	for _, part := range parts[:len(parts)-1] {
-		key := part.key
-		formatter := part.formatter
-
-		// Handle formatter for this intermediate segment
-		if formatter == "**" {
-			// ** means this segment should be a dictionary
-			// Ensure it exists as a map
-			if _, exists := current[key]; !exists {
-				current[key] = make(map[string]interface{})
-			}
-			next, ok := current[key].(map[string]interface{})
-			if !ok {
-				current[key] = make(map[string]interface{})
-				next = current[key].(map[string]interface{})
-			}
-			current = next
-		} else if formatter == "*" {
-			// * means this segment should be a list
-			// Create a list containing a single object for the nested structure
-			if _, exists := current[key]; !exists {
-				// Create a list with a single empty map for the nested structure
-				nestedMap := make(map[string]interface{})
-				current[key] = []interface{}{nestedMap}
-			}
-			// Navigate into the first (and only) item in the list
-			list, ok := current[key].([]interface{})
-			if !ok || len(list) == 0 {
-				// If not a list or empty, create a new list with a single map
-				nestedMap := make(map[string]interface{})
-				current[key] = []interface{}{nestedMap}
-				current = nestedMap
-			} else {
-				// Navigate into the first item
-				next, ok := list[0].(map[string]interface{})
-				if !ok {
-					// First item is not a map, replace with a map
-					next = make(map[string]interface{})
-					list[0] = next
-				}
-				current = next
-			}
-		} else {
-			// No formatter - create nested map
-			if _, exists := current[key]; !exists {
-				current[key] = make(map[string]interface{})
-			}
-			next, ok := current[key].(map[string]interface{})
-			if !ok {
-				current[key] = make(map[string]interface{})
-				next = current[key].(map[string]interface{})
-			}
-			current = next
-		}
-	}
-
-	// Set the final value
-	finalPart := parts[len(parts)-1]
-	finalKey := finalPart.key
-	finalFormatter := finalPart.formatter
-
-	if finalKey == "" {
-		return
-	}
-
-	if finalFormatter == "**" {
-		// ** on final segment means: the finalKey itself becomes a key in the parent dictionary
-		// For example: `neighbors**.{{ neighbor }}**` resolves to `neighbors**.10.100.100.212**`
-		// This means: store value at `neighbors["10.100.100.212"]`
-		// So we need to check if the previous segment had ** formatter
-		// If so, use finalKey as the dictionary key in the parent
-		if len(parts) > 1 {
-			// Check if previous segment had ** formatter
-			prevPart := parts[len(parts)-2]
-			if prevPart.formatter == "**" {
-				// Previous segment is a dict - use finalKey as key in that dict
-				// current already points to the dict from previous segment
-				if valueMap, ok := value.(map[string]interface{}); ok {
-					// Value is a map - store it directly at finalKey
-					current[finalKey] = valueMap
-				} else {
-					// Value is not a map - store it directly
-					current[finalKey] = value
-				}
-				return
-			}
-		}
-
-		// No previous ** segment - create dict at finalKey and store value
-		// This handles cases like `interfaces.**` where we create a dict with numeric keys
-		if _, exists := current[finalKey]; !exists {
-			current[finalKey] = make(map[string]interface{})
-		}
-		dict, ok := current[finalKey].(map[string]interface{})
-		if !ok {
-			current[finalKey] = make(map[string]interface{})
-			dict = current[finalKey].(map[string]interface{})
-		}
-
-		// For ** without previous **, we need to generate a key
-		// But actually, if we're here, the finalKey should be used as the dict key
-		// This is a fallback case
-		if valueMap, ok := value.(map[string]interface{}); ok {
-			// Merge map values into dict
-			for k, v := range valueMap {
-				dict[k] = v
-			}
-		} else {
-			// Store value directly - this shouldn't happen in normal cases
-			dict[finalKey] = value
-		}
-	} else if finalFormatter == "*" {
-		// * means store as list
-		if existingList, ok := current[finalKey].([]interface{}); ok {
-			// Append to existing list
-			if valueList, ok := value.([]interface{}); ok {
-				current[finalKey] = append(existingList, valueList...)
-			} else if valueMapList, ok := value.([]map[string]interface{}); ok {
-				// Flatten []map[string]interface{} into []interface{}
-				for _, v := range valueMapList {
-					existingList = append(existingList, v)
-				}
-				current[finalKey] = existingList
-			} else {
-				current[finalKey] = append(existingList, value)
-			}
-		} else {
-			// Create new list
-			if valueList, ok := value.([]interface{}); ok {
-				current[finalKey] = valueList
-			} else if valueMapList, ok := value.([]map[string]interface{}); ok {
-				// Flatten []map[string]interface{} into []interface{}
-				newList := make([]interface{}, len(valueMapList))
-				for i, v := range valueMapList {
-					newList[i] = v
-				}
-				current[finalKey] = newList
-			} else {
-				current[finalKey] = []interface{}{value}
-			}
-		}
-	} else {
-		// No formatter - store as single value (but if it's a list and key already exists as list, merge)
-		if existingList, ok := current[finalKey].([]interface{}); ok {
-			// Key already exists as list - check if it was created by intermediate segment with *
-			// If the list contains only one item and it's an empty map, replace it instead of appending
-			// Also check if the list contains an empty map that should be removed
-			if len(existingList) == 1 {
-				if existingMap, ok := existingList[0].(map[string]interface{}); ok && len(existingMap) == 0 {
-					// List contains only an empty map - this was created by intermediate segment with *
-					// Replace the empty map with the actual value
-					current[finalKey] = []interface{}{value}
-					return
-				}
-			} else if len(existingList) == 2 {
-				// Check if list contains one actual value and one empty map
-				// This can happen if the empty map was created first, then the actual value was stored
-				emptyMapIdx := -1
-				hasValue := false
-				for i, item := range existingList {
-					if itemMap, ok := item.(map[string]interface{}); ok {
-						if len(itemMap) == 0 {
-							emptyMapIdx = i
-						} else {
-							hasValue = true
-						}
-					} else {
-						hasValue = true
-					}
-				}
-				if emptyMapIdx >= 0 && hasValue {
-					// List contains both an empty map and a value - remove the empty map
-					newList := make([]interface{}, 0, len(existingList)-1)
-					for i, item := range existingList {
-						if i != emptyMapIdx {
-							newList = append(newList, item)
-						}
-					}
-					current[finalKey] = newList
-					return
-				}
-			}
-			// Otherwise, append to existing list
-			if valueList, ok := value.([]interface{}); ok {
-				current[finalKey] = append(existingList, valueList...)
-			} else if valueMapList, ok := value.([]map[string]interface{}); ok {
-				// Flatten []map[string]interface{} into []interface{}
-				for _, v := range valueMapList {
-					existingList = append(existingList, v)
-				}
-				current[finalKey] = existingList
-			} else {
-				current[finalKey] = append(existingList, value)
-			}
-		} else {
-			// Store as single value
-			current[finalKey] = value
-		}
-	}
-}
-
-// resolveGetterFunction resolves special getter function strings like "gethostname"
-// to their actual values based on the input data
-func (r *Runtime) resolveGetterFunction(value string, inputData string) interface{} {
-	if value == "gethostname" {
-		// Try to find hostname pattern: word characters followed by # or >
-		re := regexp.MustCompile(`(\w+)[#>]`)
-		matches := re.FindStringSubmatch(inputData)
-		if len(matches) > 1 {
-			return matches[1]
-		}
-		// If not found, try other patterns from Python TTP
-		// Juniper: some.user@hostname>
-		re = regexp.MustCompile(`\S+@(\S+)>`)
-		matches = re.FindStringSubmatch(inputData)
-		if len(matches) > 1 {
-			return matches[1]
-		}
-		// Huawei: <hostname>
-		re = regexp.MustCompile(`<(\S+)>`)
-		matches = re.FindStringSubmatch(inputData)
-		if len(matches) > 1 {
-			return matches[1]
-		}
-		// Cisco IOS XR: RP/0/4/CPU0:hostname#
-		re = regexp.MustCompile(`\S+:(\S+)#`)
-		matches = re.FindStringSubmatch(inputData)
-		if len(matches) > 1 {
-			return matches[1]
-		}
-		// Fortigate: hostname (context) #
-		re = regexp.MustCompile(`(\S+ \(\S+\)) #`)
-		matches = re.FindStringSubmatch(inputData)
-		if len(matches) > 1 {
-			return matches[1]
-		}
-		// Nokia (ALU) SROS: A:hostname>, *A:hostname#, etc.
-		re = regexp.MustCompile(`\n\S{1,2}:(\S+?)[>#]`)
-		matches = re.FindStringSubmatch(inputData)
-		if len(matches) > 1 {
-			return matches[1]
-		}
-		// If no pattern matches, return False (Python TTP behavior)
-		return false
-	}
-	// Not a getter function, return as-is
-	return value
 }
 
 // isBlank reports whether line is empty or only spaces and tabs.

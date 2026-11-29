@@ -1,0 +1,4 @@
+<group name="g" default="7">
+i {{ n | default("z") }} {{ m }}
+set {{ s | set("q") }}
+</group>

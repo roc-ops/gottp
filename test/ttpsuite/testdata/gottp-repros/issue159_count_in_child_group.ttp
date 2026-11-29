@@ -1,0 +1,9 @@
+<vars name="c">
+n = 0
+</vars>
+<group name="g*">
+interface {{ i }}
+<group name="ips*">
+ ip {{ ip | count(var="n") }}
+</group>
+</group>

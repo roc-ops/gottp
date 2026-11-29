@@ -162,9 +162,6 @@ func (r *Runtime) nonDictPathCheck(segs []string, rec interface{}, vars map[stri
 			if _, ok := r.pathResolver.dynPathCache[name]; ok {
 				continue
 			}
-			if _, ok := r.recordedVars[name]; ok {
-				continue
-			}
 			if _, ok := vars[name]; ok {
 				continue
 			}

@@ -311,51 +311,63 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 		return resultsMap
 	}
 
+	// Each datum is parsed by its groups in turn, as TTP's parse runs each
+	// input datum through the template's groups, so with per_template the
+	// records come in datum order, then group order.
+	var tops []*compiler.CompiledGroup
 	for _, group := range r.compiled.Groups {
 		// Nested groups are parsed within their parent group.
 		if group.IsNested {
 			continue
 		}
-
 		// Collect key fields from keys= attribute (recursively includes nested groups)
 		r.collectGroupKeys(group)
-
+		tops = append(tops, group)
+	}
+	datumIndex := make(map[string]int, len(datums))
+	for i, d := range datums {
+		datumIndex[d.key] = i
+	}
+	parsedBy := make([][]*compiler.CompiledGroup, len(datums))
+	for _, group := range tops {
 		for _, d := range groupDatums(group, datums) {
-			r.usePathResolverFor(d.key)
+			i := datumIndex[d.key]
+			parsedBy[i] = append(parsedBy[i], group)
+		}
+	}
 
-			processedInputData, err := r.processInputFunctions(d.name, d.data, vars)
-			if err != nil {
-				return nil, fmt.Errorf("failed to process input functions for %s: %w", d.name, err)
-			}
+	for i, d := range datums {
+		if len(parsedBy[i]) == 0 {
+			continue
+		}
+		r.usePathResolverFor(d.key)
+		dvars := r.datumVars(vars, d.data)
 
-			if obs != nil {
-				obs.beginInput(d.key, processedInputData)
-			}
-			// Each record is saved at its own path in the input's results
-			// as it is processed, as TTP's save_curelements saves it.
-			r.treeResults = getResultsMap(d.key)
-			_, err = r.parseGroup(group, processedInputData, vars)
-			r.treeResults = nil
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse group %s: %w", group.Name, err)
-			}
-			if err := r.raised.get(); err != nil {
-				return nil, err
-			}
+		processedInputData, err := r.processInputFunctions(d.name, d.data, dvars)
+		if err != nil {
+			return nil, fmt.Errorf("failed to process input functions for %s: %w", d.name, err)
+		}
+		if obs != nil {
+			obs.beginInput(d.key, processedInputData)
+		}
+		// Each record is saved at its own path in the input's results
+		// as it is processed, as TTP's save_curelements saves it.
+		resultsMap := getResultsMap(d.key)
+		r.treeResults = resultsMap
+		if len(r.compiled.VarsWithName) > 0 {
+			r.saveDatumVars = func() error { return r.storeVarsWithName(resultsMap, dvars) }
+		}
+		err = r.parseDatumGroups(parsedBy[i], processedInputData, dvars)
+		r.treeResults = nil
+		r.saveDatumVars = nil
+		if err != nil {
+			return nil, err
 		}
 	}
 
 	if obs != nil {
 		obs.build(sourceMap, getResultsMap)
 		r.smObs = nil
-	}
-
-	// Store vars with name attribute in each input's results
-	if perInput {
-		for _, d := range datums {
-			r.usePathResolverFor(d.key)
-			r.storeVarsWithName(resultsPerInput[d.key], d.data, vars)
-		}
 	}
 
 	// Form the result: one per input (per_input) or one for the template.
@@ -394,47 +406,78 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 	return finalResults, nil
 }
 
-// storeVarsWithName stores every <vars name="..."> tag's variables in one
-// input's results, at the tag's (possibly dynamic) path. inputData is that
-// input's data, used by getters such as gethostname.
-func (r *Runtime) storeVarsWithName(inputResults map[string]interface{}, inputData string, vars map[string]interface{}) {
-	for _, varsWithName := range r.compiled.VarsWithName {
-		// The path may contain {{ }}; it resolves against the template vars
-		// overridden by this tag's own vars.
-		resolutionVars := make(map[string]interface{}, len(vars)+len(varsWithName.Vars))
-		for k, v := range vars {
-			resolutionVars[k] = v
-		}
-		for k, v := range varsWithName.Vars {
-			resolutionVars[k] = v
-		}
-
-		// Variables used in the path are not stored.
-		pathVarSet := make(map[string]bool)
-		for _, v := range NewPathResolver().ExtractVariablesFromPath(varsWithName.Name) {
-			pathVarSet[v] = true
-		}
-
-		// The dynamic-path cache is not used: TTP saves these vars before
-		// any group record, when the cache is still empty.
-		resolvedPath, err := NewPathResolver().ResolvePath(varsWithName.Name, nil, resolutionVars)
-		if err != nil || resolvedPath == "" {
-			resolvedPath = varsWithName.Name
-		}
-
-		varsToStore := make(map[string]interface{})
-		for k, v := range varsWithName.Vars {
-			if pathVarSet[k] {
+// parseDatumGroups parses one datum with each of groups, as TTP's parse
+// does: every group's patterns are matched first (run_re, whose match
+// functions record and count variables), then the group defaults are
+// resolved once against the variables as they stand (update_groups_runs),
+// and only then is each group's records formed and run through its
+// functions (make_results). So a default sees a variable a match of any
+// group of the datum recorded or counted, and not one a group function
+// records while the datum's results are made: that is seen by the next
+// datum.
+//
+// Holding every group's matches until the last group matched costs memory
+// on a large input, so that is done only when it can change the output
+// (compiler.FinishAfterAllMatched). Otherwise each group is finished right
+// after it is matched, which gives the same output.
+func (r *Runtime) parseDatumGroups(groups []*compiler.CompiledGroup, data string, dvars map[string]interface{}) error {
+	if !r.finishAfterAll && !(r.writesVars && r.runtimeFunctions != nil && len(r.runtimeFunctions.Group) > 0) {
+		for _, group := range groups {
+			finish, err := r.matchGroup(group, data, dvars)
+			if err != nil {
+				return fmt.Errorf("failed to parse group %s: %w", group.Name, err)
+			}
+			if err := r.raised.get(); err != nil {
+				return err
+			}
+			if finish == nil {
 				continue
 			}
-			if strVal, ok := v.(string); ok {
-				varsToStore[k] = r.resolveGetterFunction(strVal, inputData)
-			} else {
-				varsToStore[k] = v
+			if _, err := r.finishGroup(finish); err != nil {
+				return fmt.Errorf("failed to parse group %s: %w", group.Name, err)
+			}
+			if err := r.raised.get(); err != nil {
+				return err
 			}
 		}
-		r.storeAtPath(inputResults, resolvedPath, varsToStore)
+		return nil
 	}
+	finishes := make([]groupFinish, len(groups))
+	for i, group := range groups {
+		finish, err := r.matchGroup(group, data, dvars)
+		if err != nil {
+			return fmt.Errorf("failed to parse group %s: %w", group.Name, err)
+		}
+		if err := r.raised.get(); err != nil {
+			return err
+		}
+		finishes[i] = finish
+	}
+	r.runDefaultVars = make(map[string]interface{}, len(r.recordedVars))
+	for k, v := range r.recordedVars {
+		r.runDefaultVars[k] = v
+	}
+	r.runDefaultDatumVars = make(map[string]interface{}, len(dvars))
+	for k, v := range dvars {
+		r.runDefaultDatumVars[k] = v
+	}
+	defer func() { r.runDefaultVars, r.runDefaultDatumVars = nil, nil }()
+	for i, group := range groups {
+		if finishes[i] == nil {
+			continue
+		}
+		// Each finished group's matches are dropped once its records
+		// are made.
+		finish := finishes[i]
+		finishes[i] = nil
+		if _, err := r.finishGroup(finish); err != nil {
+			return fmt.Errorf("failed to parse group %s: %w", group.Name, err)
+		}
+		if err := r.raised.get(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // initSourceMapInputs gives every input an InputSourceMap with one

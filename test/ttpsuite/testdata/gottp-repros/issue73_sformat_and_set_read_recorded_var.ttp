@@ -1,0 +1,11 @@
+<template results="per_template">
+<input name="first" load="text">
+i 5
+</input>
+<group name="a" record="n">
+i {{ n }}
+</group>
+<group name="b" set="n, m" sformat="'v{n}', 's'">
+j {{ j }}
+</group>
+</template>

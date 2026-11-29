@@ -6,14 +6,18 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
 // Loader loads variables from various formats
-type Loader struct{}
+type Loader struct {
+	// Warnings holds what LoadPython read leniently, where Python TTP's
+	// exec would fail: a dict or list that is JSON but not a Python literal
+	// (true, false, null), and a bare true, false, null or none.
+	Warnings []string
+}
 
 // NewLoader creates a new variable loader
 func NewLoader() *Loader {
@@ -67,7 +71,7 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 			depth += pythonBracketDepth(line)
 			if depth <= 0 {
 				depth = 0
-				if parsed, err := l.parsePythonValue(currentValue.String()); err == nil {
+				if parsed, err := l.parsePythonValue(currentKey, currentValue.String()); err == nil {
 					result[currentKey] = parsed
 				}
 				currentKey = ""
@@ -92,7 +96,7 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 			continue
 		}
 
-		parsed, err := l.parsePythonValue(value)
+		parsed, err := l.parsePythonValue(key, value)
 		switch {
 		case err == nil:
 			result[key] = parsed
@@ -156,69 +160,61 @@ func scanPythonLine(s string) (depth, comment int) {
 	return depth, -1
 }
 
-// parsePythonValue parses a Python value (dict, list, bool, number, string)
-func (l *Loader) parsePythonValue(value string) (interface{}, error) {
+// parsePythonValue parses the Python value of the variable key: a literal
+// (string, number, True, False, None, or a dict, list or tuple of
+// literals), as Python TTP's exec reads it. A dict or list that isn't a
+// Python literal but is JSON once Python's True, False, None and single
+// quotes are mapped (so {"a": true}) is read as JSON, and a bare true,
+// false, null or none as the bool or None, each with a warning: Python TTP
+// fails to load such a <vars> block.
+func (l *Loader) parsePythonValue(key, value string) (interface{}, error) {
 	value = strings.TrimSpace(value)
 
-	// Handle Python booleans and None
-	if value == "True" || value == "true" {
-		return true, nil
+	if v, ok := parsePythonLiteral(value); ok {
+		return v, nil
 	}
-	if value == "False" || value == "false" {
-		return false, nil
-	}
-	if value == "None" || value == "none" || value == "null" {
+
+	switch value {
+	case "true", "false", "null", "none":
+		l.warnLenient(key, value)
+		switch value {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		}
 		return nil, nil
 	}
 
-	// Handle dictionaries (convert Python dict syntax to JSON-like)
 	if strings.HasPrefix(value, "{") && strings.HasSuffix(value, "}") {
-		// Convert Python dict to JSON-like format
-		jsonStr := l.pythonDictToJSON(value)
 		var result map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &result); err == nil {
+		if err := json.Unmarshal([]byte(l.pythonDictToJSON(value)), &result); err == nil {
+			l.warnLenient(key, value)
 			return result, nil
-		}
-		// Not JSON once converted, e.g. a regex with \s in a string.
-		if v, ok := parsePythonLiteral(value); ok {
-			return v, nil
 		}
 		return nil, fmt.Errorf("failed to parse dictionary")
 	}
-
-	// Handle lists
 	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
-		// Convert Python list to JSON-like format
-		jsonStr := l.pythonListToJSON(value)
 		var result []interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &result); err == nil {
+		if err := json.Unmarshal([]byte(l.pythonListToJSON(value)), &result); err == nil {
+			l.warnLenient(key, value)
 			return result, nil
-		}
-		if v, ok := parsePythonLiteral(value); ok {
-			return v, nil
 		}
 		return nil, fmt.Errorf("failed to parse list")
 	}
 
-	// Try to parse as number
-	if intVal, err := strconv.Atoi(value); err == nil {
-		return intVal, nil
-	}
-	if floatVal, err := strconv.ParseFloat(value, 64); err == nil {
-		return floatVal, nil
-	}
+	// Anything else (a name, an expression) is kept as its text, without
+	// quotes.
+	return strings.Trim(value, `"'`), nil
+}
 
-	// A string literal: Python TTP evaluates it, so escapes are decoded as
-	// Python does (\\ becomes \, while an unknown escape like \s stays).
-	if v, ok := parsePythonLiteral(value); ok {
-		if str, isStr := v.(string); isStr {
-			return str, nil
-		}
+// warnLenient records that key's value was read leniently (see
+// parsePythonValue).
+func (l *Loader) warnLenient(key, value string) {
+	if len(value) > 60 {
+		value = value[:57] + "..."
 	}
-
-	// Remove quotes if present
-	value = strings.Trim(value, `"'`)
-	return value, nil
+	l.Warnings = append(l.Warnings, fmt.Sprintf("<vars> %s = %s is not a Python literal; gottp reads it as JSON, but Python TTP fails to load this <vars> block", key, value))
 }
 
 // pythonDictToJSON converts Python dict syntax to JSON

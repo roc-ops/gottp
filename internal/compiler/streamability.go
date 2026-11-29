@@ -163,6 +163,170 @@ func hasAnyJoinMatches(g *CompiledGroup) bool {
 	return false
 }
 
+// countedVars returns the variables the count calls of groups (and their
+// descendants) add to: var= (or the first argument) and globvar= (or the
+// second).
+func countedVars(groups []*CompiledGroup) map[string]bool {
+	var out map[string]bool
+	var walk func(g *CompiledGroup)
+	walk = func(g *CompiledGroup) {
+		for _, p := range g.Patterns {
+			for _, v := range p.Variables {
+				for _, c := range v.Calls().All {
+					if c.Name != "count" {
+						continue
+					}
+					for _, name := range countTargets(c) {
+						if out == nil {
+							out = make(map[string]bool)
+						}
+						out[name] = true
+					}
+				}
+			}
+		}
+		for _, child := range g.Groups {
+			walk(child)
+		}
+	}
+	for _, g := range groups {
+		walk(g)
+	}
+	return out
+}
+
+// countTargets returns the variables one count call adds to.
+func countTargets(c *call.Call) []string {
+	var out []string
+	for i, key := range [...]string{"var", "globvar"} {
+		var v interface{}
+		if kv, ok := c.Kwarg(key); ok {
+			v = kv
+		} else if i < len(c.Args) {
+			v = c.Args[i]
+		} else {
+			continue
+		}
+		if name := call.Str(v); name != "" && name != "None" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// countReader returns how g reads one of the counted variables, or "": a
+// default naming it, a match function argument naming it (set("c") on a
+// matched line, say; count's own targets excepted), a dynamic path naming
+// it, or a group function attribute mentioning it (a functions= or chain=
+// naming a template variable reads the functions the variable holds,
+// #221). In Parse the variable holds its total
+// (every line of the datum matched first, as in TTP's run_re) when it is
+// read; ParseStream reads it line by line, so such a group doesn't stream.
+// A count nobody reads streams: count keeps the matched value. ParseStream
+// never emits <vars name> results, so a tag saving the total doesn't
+// matter.
+func countReader(g *CompiledGroup, counted map[string]bool, vars map[string]interface{}) string {
+	for k, v := range g.Defaults {
+		if s, ok := v.(string); ok && counted[s] {
+			return fmt.Sprintf("default of %q names it (%q)", k, s)
+		}
+	}
+	for _, p := range g.Patterns {
+		for _, name := range p.VariableOrder {
+			v := p.Variables[name]
+			if v == nil {
+				continue
+			}
+			for _, c := range v.Calls().All {
+				// A macro() argument names a macro, not a variable (#147).
+				if c.Name == "macro" {
+					continue
+				}
+				targets := map[string]bool{}
+				switch c.Name {
+				case "count":
+					for _, t := range countTargets(c) {
+						targets[t] = true
+					}
+				case "record":
+					// record()'s last argument is the variable it writes.
+					if len(c.Strs) > 0 {
+						targets[c.Strs[len(c.Strs)-1]] = true
+					}
+				}
+				args := append([]interface{}{}, c.Args...)
+				for _, kw := range c.Kwargs {
+					args = append(args, kw.Value)
+				}
+				for _, a := range args {
+					if s, ok := a.(string); ok && counted[s] && !targets[s] {
+						return fmt.Sprintf("variable %q's %s() reads %q", v.Name, c.Name, s)
+					}
+				}
+			}
+		}
+	}
+	for _, m := range dynPathVarRe.FindAllStringSubmatch(g.Name, -1) {
+		if counted[m[1]] {
+			return fmt.Sprintf("its path names %q", m[1])
+		}
+	}
+	attrs := make([]string, 0, len(g.Attributes))
+	for attr := range g.Attributes {
+		if !nonReadingGroupAttrs[attr] && attr != "functions" && attr != "chain" {
+			attrs = append(attrs, attr)
+		}
+	}
+	sort.Strings(attrs)
+	for _, attr := range attrs {
+		if name := firstMentioned(g.Attributes[attr], counted); name != "" {
+			return fmt.Sprintf("its %s= attribute mentions %q", attr, name)
+		}
+	}
+	// A chain= or functions= naming a template variable runs the
+	// functions the variable holds.
+	for _, text := range groupFunctionTexts(g, vars) {
+		if name := firstMentioned(text, counted); name != "" {
+			return fmt.Sprintf("its functions mention %q", name)
+		}
+	}
+	return ""
+}
+
+// markCountReaders makes each top group (or descendant) that reads a
+// variable some group's count adds to, or a match record() writes,
+// non-streamable (countReader).
+func markCountReaders(groups []*CompiledGroup, vars map[string]interface{}) {
+	counted := countedVars(groups)
+	// A match record() writes the input's variables too, and Parse reads
+	// them once every group matched (FinishAfterAllMatched), so its
+	// readers don't stream either. A group record= is refused by rule 6.
+	if matchWritten, _ := WrittenVars(groups, vars); len(matchWritten) > 0 {
+		if counted == nil {
+			counted = make(map[string]bool, len(matchWritten))
+		}
+		for k := range matchWritten {
+			counted[k] = true
+		}
+	}
+	if counted == nil {
+		return
+	}
+	var walk func(g *CompiledGroup)
+	walk = func(g *CompiledGroup) {
+		if how := countReader(g, counted, vars); how != "" {
+			g.NonStreamableReasons = append(g.NonStreamableReasons, fmt.Sprintf("group %q reads a variable count or record() writes: %s (its value is known only after the whole input)", g.Name, how))
+			g.Streamable = false
+		}
+		for _, child := range g.Groups {
+			walk(child)
+		}
+	}
+	for _, g := range groups {
+		walk(g)
+	}
+}
+
 // analyzeStreamability runs the strict streamability check defined in
 // docs/superpowers/specs/2026-04-27-streaming-parsegroup-design.md and
 // populates g.Streamable, g.NonStreamableReasons, and g.NormalizedPath.
@@ -206,6 +370,9 @@ func analyzeStreamability(g *CompiledGroup, vars map[string]interface{}) {
 		}
 	joinmatchesDone:
 	}
+
+	// A group reading a variable that a count adds to is rejected by
+	// markCountReaders, which sees every group of the template.
 
 	// Rule 4: must have a record boundary, and the stream path matches line
 	// by line, so every pattern must be line-anchored.

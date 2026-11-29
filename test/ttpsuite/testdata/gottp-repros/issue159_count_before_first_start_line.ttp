@@ -1,0 +1,7 @@
+<vars name="c">
+n = 0
+</vars>
+<group name="g*">
+interface {{ i }}
+ desc {{ d | count(var="n") }}
+</group>

@@ -234,6 +234,17 @@ The comparison test suite includes:
 - **gottp:** a dict literal's keys are strings, so `translate({97: "x"})` maps the key `"97"` (the code point 97) and `dict.get(1)` finds nothing.
 - **Python TTP 0.10.1:** keeps int keys.
 
+### `<vars>` values that are JSON, not Python (gottp extension, cluster 5)
+- **gottp:** a `<vars>` dict or list is read as a Python literal first. One that is JSON but not Python (`{"a": true, "b": null}`), and a bare `true`, `false`, `null` or `none`, is read as JSON, and `GetWarnings()` says that Python TTP fails to load the block.
+- **Python TTP 0.10.1:** loads `<vars>` with `exec`, without built-ins, so `true` raises (`TypeError: 'NoneType' object is not subscriptable`) and the template fails to load.
+- **Why:** the decision for cluster 5 (#60): such templates load in gottp today; the warning gives the Python spelling (`True`, `None`) that works in both.
+- **Test status:** `TestVarsJSONFallbackWarns` in `test/vars_store_test.go`; `gottp-repros/issue151_vars_python_literal_escapes` pins the Python-first reading.
+
+### `getfilename` (cluster 5)
+- **gottp:** the `getfilename` getter gives `text_data`, as TTP does for text data.
+- **Python TTP 0.10.1:** gives the file's path for an input loaded from a file. gottp's inputs are always text.
+- **Test status:** `gottp-repros/issue182_getfilename`.
+
 ## Recent Fixes and Improvements
 
 ### Fixed During Testing (2024)

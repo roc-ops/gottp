@@ -1,0 +1,16 @@
+<template results="per_template">
+<input name="first" load="text">
+i 1
+j 1
+</input>
+<input name="second" load="text">
+i 2
+j 2
+</input>
+<group name="b.{{ n }}">
+j {{ j }}
+</group>
+<group name="a" record="n">
+i {{ n }}
+</group>
+</template>

@@ -1,0 +1,3 @@
+ desc early
+interface A
+ desc x

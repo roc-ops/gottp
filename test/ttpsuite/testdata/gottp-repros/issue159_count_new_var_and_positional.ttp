@@ -1,0 +1,9 @@
+<vars name="counters">
+a = 5
+</vars>
+<vars name="more">
+b = 0
+</vars>
+<group name="i*">
+{{ intf }} {{ st | count("a") | count(var="b") }}
+</group>

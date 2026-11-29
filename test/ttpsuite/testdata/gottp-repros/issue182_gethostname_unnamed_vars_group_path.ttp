@@ -1,0 +1,7 @@
+<vars>
+hostname="gethostname"
+</vars>
+<group name="{{ hostname }}.ifs.{{ intf }}">
+interface {{ intf }}
+ description {{ desc }}
+</group>

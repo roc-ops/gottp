@@ -1,0 +1,7 @@
+<macro>
+def f(data):
+    return False
+</macro>
+<group name="g" macro="f">
+i {{ n | default("z") }}
+</group>

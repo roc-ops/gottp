@@ -1,0 +1,9 @@
+<vars>
+P = {"a": "x\/y", "b": [1, "c\/d"]}
+L = ["x\/y", 'b']
+</vars>
+<group name="g">
+v {{ v }}
+set P {{ p | set("P") }}
+set L {{ l | set("L") }}
+</group>

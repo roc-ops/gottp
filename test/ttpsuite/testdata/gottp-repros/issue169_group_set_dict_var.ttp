@@ -1,0 +1,6 @@
+<vars>
+P = {"a": "x"}
+</vars>
+<group name="g" set="P">
+v {{ v }}
+</group>

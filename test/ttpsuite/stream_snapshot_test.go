@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"testing"
 
@@ -58,7 +59,8 @@ func TestStreamSnapshots(t *testing.T) {
 			}
 			streamable[filepath.FromSlash(c.Name)+".json"] = true
 			streamed++
-			if _, skip := streamParityExceptions[c.Name]; err == nil && !skip {
+			_, skip := streamParityExceptions[c.Name]
+			if err == nil && !skip {
 				checkStreamMatchesParse(t, rows, parsed)
 			}
 			snap := renderStreamSnapshot(rows, err)
@@ -111,7 +113,6 @@ func TestStreamSnapshots(t *testing.T) {
 // emits group records only; it never runs outputs, <vars name> or lookups
 // that add data.
 var streamParityExceptions = map[string]string{
-	"test_anonymous_group/test_anonymous_group_with_vars":        "<vars name> adds a record to Parse's result",
 	"test_extend_tag/test_extend_tag_from_file_output_filter":    "<output> filters Parse's result",
 	"test_lookups/test_lookup_include_yaml":                      "lookup add_field nests the record in Parse's result",
 	"test_output_formatters/test_csv_formatter_simple":           "<output format=csv> turns Parse's result into text",
@@ -124,6 +125,16 @@ var streamParityExceptions = map[string]string{
 }
 
 var errNotStreamable = errors.New("not streamable")
+
+// varsNameAttrRe finds the name= attribute of a <vars> tag.
+var varsNameAttrRe = regexp.MustCompile(`(<vars\b[^>]*?)\s+name\s*=\s*(?:"[^"]*"|'[^']*')`)
+
+// withoutVarsResults returns tpl with its <vars> tags' name= attributes
+// removed: the tags' variables are the same, but Parse no longer saves them
+// in the results (TTP's save_vars), which ParseStream never emits.
+func withoutVarsResults(tpl string) string {
+	return varsNameAttrRe.ReplaceAllString(tpl, "$1")
+}
 
 // streamCase runs ParseStream on c, and Parse for comparison. It returns
 // errNotStreamable when the gate rejects the template.
@@ -157,7 +168,15 @@ func streamCase(c ttpCase) ([]streamRow, interface{}, error) {
 		if err != nil {
 			return nil, fmt.Errorf("ParseStream: %w", err)
 		}
-		parsed, err := ct.Parse(inputs, nil, nil)
+		// Parse is compared with the <vars name> results left out, since
+		// ParseStream emits group records only.
+		pct := ct
+		if stripped := withoutVarsResults(c.Template); stripped != c.Template {
+			if pct, err = gottp.CompileTemplate(stripped); err != nil {
+				return nil, fmt.Errorf("CompileTemplate without <vars name>: %w", err)
+			}
+		}
+		parsed, err := pct.Parse(inputs, nil, nil)
 		if err != nil {
 			return nil, fmt.Errorf("Parse: %w", err)
 		}

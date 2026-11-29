@@ -1,0 +1,6 @@
+<group name="a">
+i {{ n | count(globvar="c") }}
+</group>
+<group name="b" equal="j, c">
+j {{ j | to_int }}
+</group>

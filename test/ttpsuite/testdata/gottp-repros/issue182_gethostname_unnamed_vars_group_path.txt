@@ -1,0 +1,3 @@
+r1#show run
+interface Gi1
+ description up

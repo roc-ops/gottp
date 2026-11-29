@@ -55,6 +55,9 @@ type runReScope struct {
 	raises []scopeRaise
 	// certain is set once a raise is known to count (compact).
 	certain bool
+	// endLineOK caches endLine while no start or end match is observed.
+	endLineOK, endNarrowed bool
+	endLineAt              int
 }
 
 // scopeSpan is a regex match's input offsets. rawEnd is the end of its
@@ -82,6 +85,7 @@ func (sc *runReScope) role(pi int) compiler.PatternRole { return sc.prof.Pattern
 // if any.
 func (sc *runReScope) observe(pi, start, end, rawEnd int, raise error) {
 	if role := sc.role(pi); role == compiler.RoleStart || role == compiler.RoleEnd {
+		sc.endLineOK = false
 		sc.last[pi] = scopeSpan{start, end, rawEnd, true}
 		if role == compiler.RoleStart && (!sc.found || start < sc.s) {
 			sc.found = true
@@ -125,6 +129,48 @@ func (sc *runReScope) compact() {
 		}
 	}
 	sc.raises = kept
+}
+
+// runReOrder returns the group's pattern indexes in the order run_re runs
+// their regexes: start patterns, then end patterns, then the others, each
+// in template order.
+func (sc *runReScope) runReOrder() []int {
+	n := sc.prof.Len()
+	order := make([]int, 0, n)
+	for _, want := range []func(compiler.PatternRole) bool{
+		func(r compiler.PatternRole) bool { return r == compiler.RoleStart },
+		func(r compiler.PatternRole) bool { return r == compiler.RoleEnd },
+		func(r compiler.PatternRole) bool { return r != compiler.RoleStart && r != compiler.RoleEnd },
+	} {
+		for pi := 0; pi < n; pi++ {
+			if want(sc.role(pi)) {
+				order = append(order, pi)
+			}
+		}
+	}
+	return order
+}
+
+// evaluated reports whether run_re runs pattern pi's regex where its match
+// at input offset pos is, so that the match's functions run in TTP. It is
+// final when the patterns are matched in runReOrder: a start match is
+// always evaluated, an end match once the first start match is known, and
+// any other match once every end match is too.
+func (sc *runReScope) evaluated(pi, pos int) bool {
+	switch sc.role(pi) {
+	case compiler.RoleStart:
+		return true
+	case compiler.RoleEnd:
+		return sc.found && pos >= sc.s
+	}
+	if !sc.found || pos < sc.s {
+		return false
+	}
+	if !sc.endLineOK {
+		sc.endLineAt, sc.endNarrowed = sc.endLine()
+		sc.endLineOK = true
+	}
+	return !sc.endNarrowed || pos < sc.endLineAt
 }
 
 // err returns the raise that fails TTP's parse, or nil.

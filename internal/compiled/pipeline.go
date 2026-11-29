@@ -2,6 +2,7 @@ package compiled
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -63,6 +64,10 @@ type groupStep struct {
 	// pyArgs are the positional arguments as Python values, for equal,
 	// which compares by type and value (kwargs["_args"]).
 	pyArgs []interface{}
+	// missing is the TypeError TTP raises calling the built-in function
+	// without its required arguments (set="", itemize(path="x")); the step
+	// fails with it when it runs.
+	missing error
 
 	// itemize
 	key  string
@@ -88,6 +93,11 @@ type groupPipeline struct {
 	itemizes bool
 	// macroLang is the template's macro language.
 	macroLang string
+	// defaultNames holds, for each default whose value is a string, that
+	// string: TTP resolves it against the datum's variables when the datum
+	// is parsed (update_groups_runs), so resolveRunDefaults can see a
+	// getter's result or a count.
+	defaultNames map[string]string
 	// varDeps are the variable names the build looked up (default=, a
 	// chain= naming a variable, default values naming a variable). A parse
 	// that passes one of them can't use the template's shared pipeline.
@@ -188,22 +198,16 @@ func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]inter
 				pl.steps = append(pl.steps, groupStep{kind: stepVoid, name: "void"})
 			}
 		case "itemize":
-			if value != "" {
-				if c, err := call.Parse("itemize(" + value + ")"); err == nil {
-					pl.addItemize(c)
-				}
+			if c, err := call.Parse("itemize(" + value + ")"); err == nil {
+				pl.addItemize(c)
 			}
 		default:
 			builtin := isBuiltinAttrGroupFunc(name)
 			if !builtin && !slices.Contains(custom, name) {
 				return
 			}
-			// An empty attribute is a call without arguments, which TTP makes
-			// for every function; gottp makes it only for expand and to_int
-			// (every key), whose argument-less forms it ports.
-			if builtin && value == "" && name != "expand" && name != "to_int" {
-				return
-			}
+			// An empty attribute is a call without arguments, as in TTP:
+			// contains="" drops every record, set="" raises TypeError (#194).
 			fn, ok := r.getGroupFunc(name)
 			if !ok {
 				return
@@ -224,6 +228,7 @@ func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]inter
 				custom:  !builtin,
 				pyArgs:  groupPyArgs(c),
 				nonDict: r.portsNonDict(name),
+				missing: r.missingGroupArgs(c),
 			})
 		}
 	}
@@ -308,6 +313,10 @@ func (r *Runtime) buildDefaults(pl *groupPipeline, g *compiler.CompiledGroup, va
 	for k, v := range defaults {
 		if s, ok := v.(string); ok {
 			pl.varDeps = append(pl.varDeps, s)
+			if pl.defaultNames == nil {
+				pl.defaultNames = make(map[string]string)
+			}
+			pl.defaultNames[k] = s
 		}
 		defaults[k] = r.resolveDefault(v, vars)
 	}
@@ -317,13 +326,11 @@ func (r *Runtime) buildDefaults(pl *groupPipeline, g *compiler.CompiledGroup, va
 }
 
 // resolveDefault is TTP's update_groups_runs (ttp.py:2616) for one default
-// value: a value equal to the name of a template variable (or a variable
-// passed to the parse, which overrides it) becomes that variable's value.
-// The records the defaults fill and the _defaults that contains/exclude
-// compare against both get the resolved value.
-//
-// TTP also resolves against _ttp_["global_vars"] first (values recorded by
-// record() so far); that isn't ported.
+// value, as the pipeline is built: a value equal to the name of a template
+// variable (or a variable passed to the parse, which overrides it) becomes
+// that variable's value. The records the defaults fill and the _defaults
+// that contains/exclude compare against both get the resolved value.
+// resolveRunDefaults resolves them again for each datum.
 func (r *Runtime) resolveDefault(v interface{}, vars map[string]interface{}) interface{} {
 	s, ok := v.(string)
 	if !ok {
@@ -336,6 +343,65 @@ func (r *Runtime) resolveDefault(v interface{}, vars map[string]interface{}) int
 		return rv
 	}
 	return v
+}
+
+// resolveRunDefaults returns pl's defaults resolved for the datum being
+// parsed, as TTP's update_groups_runs resolves them: a default whose value
+// names a recorded variable (TTP's global_vars, which count's globvar adds
+// to as well) takes its value, and then one that names a variable of the
+// datum (dv: a getter's result, a count) takes that. The recorded variables
+// are those every group of the datum's matches left (r.runDefaultVars), so a
+// group function's record() is seen only by later datums. It returns
+// pl.defaults itself when that changes nothing, which is the usual case.
+func (r *Runtime) resolveRunDefaults(pl *groupPipeline, dv map[string]interface{}) map[string]interface{} {
+	var out map[string]interface{}
+	recorded := r.runDefaultVars
+	if recorded == nil {
+		recorded = r.recordedVars
+	}
+	if r.runDefaultDatumVars != nil {
+		dv = r.runDefaultDatumVars
+	}
+	for k, name := range pl.defaultNames {
+		var v interface{} = name
+		if gv, ok := recorded[name]; ok {
+			v = gv
+		}
+		if s, ok := v.(string); ok {
+			if dvv, ok := dv[s]; ok {
+				v = dvv
+			}
+		}
+		if sameScalar(v, pl.defaults[k]) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]interface{}, len(pl.defaults))
+			for dk, dvv := range pl.defaults {
+				out[dk] = dvv
+			}
+		}
+		out[k] = v
+	}
+	if out == nil {
+		return pl.defaults
+	}
+	return out
+}
+
+// sameScalar reports whether a and b are the same value of a comparable
+// type; values of a type that isn't comparable (a dict, a list) count as
+// the same when their types are, since only a getter or a count (a string
+// or a number) changes a default.
+func sameScalar(a, b interface{}) bool {
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	if ta != tb {
+		return false
+	}
+	if ta != nil && !ta.Comparable() {
+		return true
+	}
+	return a == b
 }
 
 // groupArgs returns a group function call's arguments in the form group
@@ -441,6 +507,7 @@ func (pl *groupPipeline) addChain(r *Runtime, chain string, vars map[string]inte
 					builtin: slices.Contains(builtinAttrGroupFunctions, c.Name),
 					pyArgs:  groupPyArgs(c),
 					nonDict: r.portsNonDict(c.Name),
+					missing: r.missingGroupArgs(c),
 				})
 			}
 		}
@@ -451,20 +518,72 @@ func (pl *groupPipeline) addChain(r *Runtime, chain string, vars map[string]inte
 // one, not overridden by a parse or compile option, and nonDictGroupFunc
 // ports what TTP's does with a value that is not a dict.
 func (r *Runtime) portsNonDict(name string) bool {
-	if !nonDictFuncs[name] {
-		return false
+	return nonDictFuncs[name] && !r.groupFuncOverridden(name)
+}
+
+// groupRequiredArgs are the Python function name and required positional
+// parameters (after data) of TTP's built-in group functions that have any.
+var groupRequiredArgs = map[string][]string{
+	"set":          {"set_func", "source"},
+	"record":       {"record", "source"},
+	"sformat":      {"sformat", "string", "add_field"},
+	"equal":        {"equal", "key", "value"},
+	"items2dict":   {"items2dict", "key_name", "value_name"},
+	"to_ip":        {"to_ip", "ip_key", "mask_key"},
+	"contains_val": {"contains_val", "key", "value"},
+	"exclude_val":  {"exclude_val", "key", "value"},
+}
+
+// missingGroupArgs returns the TypeError TTP raises when the built-in group
+// function c calls lacks a required argument, or nil. A function a parse
+// or compile option overrides is not checked.
+func (r *Runtime) missingGroupArgs(c *call.Call) error {
+	req, ok := groupRequiredArgs[c.Name]
+	if !ok || r.groupFuncOverridden(c.Name) {
+		return nil
 	}
+	return missingArgs(c, req[0], req[1:]...)
+}
+
+// missingArgs returns Python's TypeError for calling the function pyName
+// with c's arguments when one of the required parameters params is given
+// neither positionally nor by keyword, or nil.
+func missingArgs(c *call.Call, pyName string, params ...string) error {
+	var missing []string
+	for i, p := range params {
+		if i < len(c.Args) {
+			continue
+		}
+		if _, ok := c.Kwarg(p); ok {
+			continue
+		}
+		missing = append(missing, "'"+p+"'")
+	}
+	switch len(missing) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("TypeError: %s() missing 1 required positional argument: %s", pyName, missing[0])
+	case 2:
+		return fmt.Errorf("TypeError: %s() missing 2 required positional arguments: %s and %s", pyName, missing[0], missing[1])
+	}
+	return fmt.Errorf("TypeError: %s() missing %d required positional arguments: %s, and %s", pyName, len(missing), strings.Join(missing[:len(missing)-1], ", "), missing[len(missing)-1])
+}
+
+// groupFuncOverridden reports whether a parse or compile option overrides
+// the group function name.
+func (r *Runtime) groupFuncOverridden(name string) bool {
 	if r.runtimeFunctions != nil {
 		if _, ok := r.runtimeFunctions.Group[name]; ok {
-			return false
+			return true
 		}
 	}
 	if r.compileFunctions != nil {
 		if _, ok := r.compileFunctions.Group[name]; ok {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // splitMacroNames splits macro arguments into names: TTP's macro() takes
@@ -503,7 +622,7 @@ func (pl *groupPipeline) addItemize(c *call.Call) {
 	if v, ok := c.Kwarg("path"); ok {
 		path = call.Str(v)
 	}
-	step := groupStep{kind: stepItemize, name: "itemize", key: key}
+	step := groupStep{kind: stepItemize, name: "itemize", key: key, missing: missingArgs(c, "itemize", "key")}
 	if path != "" {
 		for _, seg := range strings.Split(path, ".") {
 			step.path = append(step.path, strings.TrimSpace(seg))
@@ -515,24 +634,35 @@ func (pl *groupPipeline) addItemize(c *call.Call) {
 }
 
 // groupKwargs builds the keyword arguments of one group function call:
-// template vars, then the parse's vars, then the recorded vars, each
-// overriding the one before. Built-in functions also get the live recorded
-// vars (_recorded_vars, so record() can save into them) and the record's
-// defaults (_defaults, which contains and exclude compare against); custom
-// functions get neither, so user code can't change gottp's state.
+// template vars, then the datum's vars, each overriding the one before, as
+// TTP's group functions read _ttp_["vars"] (equal, contains_val,
+// exclude_val, validate). Built-in functions get the parse-wide recorded
+// vars (TTP's global_vars) only as _recorded_vars, which set and sformat
+// read under the datum's vars and record() saves into, with the datum's
+// vars as _datum_vars (record() saves into those too) and the record's
+// defaults (_defaults, which contains and exclude compare against).
+// Custom functions get the recorded vars under the datum's vars and none
+// of the internal keys, so user code can't change gottp's state.
 func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, defaults map[string]interface{}) map[string]interface{} {
-	kwargs := make(map[string]interface{}, len(r.compiled.Vars)+len(vars)+len(r.recordedVars)+2)
+	n := len(r.compiled.Vars) + len(vars) + 3
+	if !builtin {
+		n += len(r.recordedVars)
+	}
+	kwargs := make(map[string]interface{}, n)
 	for k, v := range r.compiled.Vars {
 		kwargs[k] = v
+	}
+	if !builtin {
+		for k, v := range r.recordedVars {
+			kwargs[k] = v
+		}
 	}
 	for k, v := range vars {
 		kwargs[k] = v
 	}
-	for k, v := range r.recordedVars {
-		kwargs[k] = v
-	}
 	if builtin {
 		kwargs["_recorded_vars"] = r.recordedVars
+		kwargs["_datum_vars"] = vars
 		if defaults != nil {
 			kwargs["_defaults"] = defaults
 		}
@@ -556,12 +686,17 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 		rec = make(map[string]interface{})
 	}
 	defaults := pl.defaults
+	if pl.defaultNames != nil {
+		defaults = r.resolveRunDefaults(pl, vars)
+	}
 	if mergeWithLast {
 		defaults = nil
 	}
 	for k, v := range defaults {
 		if _, ok := rec[k]; !ok {
-			rec[k] = v
+			// A dict or list default is a template variable's value,
+			// which every parse shares: the record gets a copy.
+			rec[k] = copyVarValue(v)
 		}
 	}
 	if len(pl.steps) == 0 {
@@ -595,6 +730,9 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 		case stepVoid:
 			ok = false
 		case stepFunc:
+			if step.missing != nil {
+				return nil, false, false, fmt.Errorf("group function %s failed: %w", step.name, step.missing)
+			}
 			kwargs := r.groupKwargs(vars, step.builtin, defaults)
 			if step.pyArgs != nil && step.builtin {
 				kwargs["_args"] = step.pyArgs
@@ -619,6 +757,9 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 				continue
 			}
 		case stepItemize:
+			if step.missing != nil {
+				return nil, false, false, fmt.Errorf("group function itemize failed: %w", step.missing)
+			}
 			v, found := data[step.key]
 			if !found || step.key == "" {
 				ok = false
@@ -666,6 +807,9 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 // fails with the Python exception TTP raises. gottp's own group functions
 // take a dict, so a custom function or one an option overrides fails.
 func (r *Runtime) runNonDictStep(step *groupStep, value interface{}, vars, defaults map[string]interface{}, ic *itemizeCtx) (bool, error) {
+	if step.missing != nil && (step.kind == stepItemize || step.kind == stepFunc) {
+		return false, fmt.Errorf("group function %s failed: %w", step.name, step.missing)
+	}
 	switch step.kind {
 	case stepItemize:
 		if step.key == "" {

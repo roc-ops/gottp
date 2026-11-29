@@ -1,0 +1,11 @@
+<template results="per_template">
+<input name="first" load="text">
+v 1
+</input>
+<vars name="info">
+a = "1"
+</vars>
+<group name="g">
+v {{ v }}
+</group>
+</template>

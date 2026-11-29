@@ -77,11 +77,16 @@ func record(value interface{}, args []string, kwargs map[string]interface{}) (in
 		target = args[1]
 	}
 
-	// Record the value to template variables (kwargs) and global recorded vars
+	// TTP's record writes the datum's variables (_ttp_["vars"]: dynamic
+	// paths, <vars name> results and group functions of this datum read
+	// them) and the parse-wide recorded ones (_ttp_["global_vars"]: later
+	// datums' defaults and set() read them).
 	if kwargs != nil {
 		kwargs[target] = value
-		// Also store in global recorded vars (for cross-group access, e.g., sformat)
-		if recordedVars, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok {
+		if dv, ok := kwargs["_datum_vars"].(map[string]interface{}); ok && dv != nil {
+			dv[target] = value
+		}
+		if recordedVars, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok && recordedVars != nil {
 			recordedVars[target] = value
 		}
 	}
@@ -953,7 +958,7 @@ func replaceall(value interface{}, args []string, kwargs map[string]interface{})
 				// Try to find a variable whose string representation matches
 				for varName, val := range kwargs {
 					// Skip special kwargs
-					if varName == "_recorded_vars" || varName == "_match_data" || varName == "_var_name" {
+					if varName == "_recorded_vars" || varName == "_datum_vars" || varName == "_match_data" || varName == "_var_name" {
 						continue
 					}
 					if fmt.Sprintf("%v", val) == arg {
@@ -1042,7 +1047,7 @@ func replaceall(value interface{}, args []string, kwargs map[string]interface{})
 					// during argument parsing (it converts lists/dicts to strings)
 					for varName, val := range kwargs {
 						// Skip special kwargs
-						if varName == "_recorded_vars" || varName == "_match_data" || varName == "_var_name" {
+						if varName == "_recorded_vars" || varName == "_datum_vars" || varName == "_match_data" || varName == "_var_name" {
 							continue
 						}
 						if fmt.Sprintf("%v", val) == arg {
@@ -1141,7 +1146,7 @@ func resuball(value interface{}, args []string, kwargs map[string]interface{}) (
 				// Try to find a variable whose string representation matches
 				for varName, val := range kwargs {
 					// Skip special kwargs
-					if varName == "_recorded_vars" || varName == "_match_data" || varName == "_var_name" {
+					if varName == "_recorded_vars" || varName == "_datum_vars" || varName == "_match_data" || varName == "_var_name" {
 						continue
 					}
 					if fmt.Sprintf("%v", val) == arg {
@@ -1228,7 +1233,7 @@ func resuball(value interface{}, args []string, kwargs map[string]interface{}) (
 					// Arg might be a string representation of a resolved variable
 					for varName, val := range kwargs {
 						// Skip special kwargs
-						if varName == "_recorded_vars" || varName == "_match_data" || varName == "_var_name" {
+						if varName == "_recorded_vars" || varName == "_datum_vars" || varName == "_match_data" || varName == "_var_name" {
 							continue
 						}
 						if fmt.Sprintf("%v", val) == arg {
