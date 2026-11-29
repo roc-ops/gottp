@@ -82,7 +82,9 @@ in Python TTP. Otherwise the output is skipped: its functions, formatter and
 returners don't run, and it returns its data unchanged. The output runs on the
 template's variables: its ``<vars>`` and the vars passed to ``Parse``, not the
 values that ``record``, ``set`` or a getter such as ``gethostname`` give while
-parsing (a variable whose value is a getter's name is undefined here).
+parsing (a ``<vars>`` variable whose value is a getter's name is undefined
+here; a var passed to ``Parse`` is compared as text, even if it names a
+getter).
 
 Both are read as Python call arguments: a bare word is a string, ``1`` is an
 int, ``'1'`` a string and ``True`` a bool, and they are compared with Python's

@@ -1953,7 +1953,7 @@ func (r *Runtime) runOutputs(outputs []*compiler.CompiledOutput, results interfa
 // An output whose condition= doesn't hold is skipped: it returns data
 // before any of this runs (outputConditionHolds).
 func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars map[string]interface{}) (result interface{}, err error) {
-	if run, err := outputConditionHolds(o, vars); err != nil || !run {
+	if run, err := r.outputConditionHolds(o, vars); err != nil || !run {
 		return data, err
 	}
 	result = data
@@ -2067,10 +2067,11 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 // condition= runs only when the template variable it names equals the
 // value it gives, as in Python TTP's _outputter_class.run, which compares
 // template_obj.vars.get(name, "_undef_") == value. Those vars are the
-// template's <vars> and the vars passed in, without the variables whose
-// value names a getter (TTP's get_var_functions moves them out), so such a
-// variable is "_undef_".
-func outputConditionHolds(o *compiler.CompiledOutput, vars map[string]interface{}) (bool, error) {
+// template's <vars> and the vars passed in, without the <vars> variables
+// whose value names a getter (TTP's get_var_functions moves them out), so
+// such a variable is "_undef_". A var passed to Parse is plain text even
+// when it names a getter, as with TTP's add_vars.
+func (r *Runtime) outputConditionHolds(o *compiler.CompiledOutput, vars map[string]interface{}) (bool, error) {
 	name, want, ok, err := o.Condition()
 	if err != nil || !ok {
 		return err == nil, err
@@ -2078,7 +2079,9 @@ func outputConditionHolds(o *compiler.CompiledOutput, vars map[string]interface{
 	var got interface{} = "_undef_"
 	if key, isStr := name.(string); isStr {
 		if v, found := vars[key]; found {
-			if s, isStr := v.(string); !isStr || varGetters[s] == nil {
+			// A template <vars> value naming a getter is undefined here;
+			// a var passed to Parse is plain text, as with TTP's add_vars.
+			if s, isStr := v.(string); !isStr || varGetters[s] == nil || r.parseVarsOverride([]string{key}) {
 				got = v
 			}
 		}

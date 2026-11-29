@@ -16,6 +16,7 @@ func TestOutputCondition(t *testing.T) {
 	const tpl = `<vars>
 mode = "prod"
 level = 1
+host = "gethostname"
 </vars>
 <group name="g">
 i {{ n }}
@@ -27,16 +28,20 @@ i {{ n }}
 		vars      Vars
 		want      interface{}
 	}{
-		"holds":           {"mode, prod", nil, table},
-		"fails":           {"mode, test", nil, raw},
-		"int":             {"level, 1", nil, table},
-		"int_vs_string":   {"level, '1'", nil, raw},
-		"undefined":       {"other, x", nil, raw},
-		"undef_literal":   {"other, _undef_", nil, table},
-		"parse_vars":      {"other, x", Vars{"other": "x"}, table},
-		"parse_vars_wins": {"mode, test", Vars{"mode": "test"}, table},
-		"empty":           {"", nil, table},
-		"kwargs_only":     {"a=1", nil, table},
+		"holds":                 {"mode, prod", nil, table},
+		"fails":                 {"mode, test", nil, raw},
+		"int":                   {"level, 1", nil, table},
+		"int_vs_string":         {"level, '1'", nil, raw},
+		"undefined":             {"other, x", nil, raw},
+		"undef_literal":         {"other, _undef_", nil, table},
+		"parse_vars":            {"other, x", Vars{"other": "x"}, table},
+		"parse_vars_wins":       {"mode, test", Vars{"mode": "test"}, table},
+		"getter_undef":          {"host, _undef_", nil, table},
+		"getter_name":           {"host, gethostname", nil, raw},
+		"parse_var_getter":      {"other, gethostname", Vars{"other": "gethostname"}, table},
+		"parse_var_over_getter": {"host, gethostname", Vars{"host": "gethostname"}, table},
+		"empty":                 {"", nil, table},
+		"kwargs_only":           {"a=1", nil, table},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ct, err := CompileTemplate(strings.Replace(tpl, "%s", c.condition, 1))

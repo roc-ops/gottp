@@ -1,7 +1,7 @@
 Returners
 =========
 
-The purpose of a returner is to return, emit or save data to a destination. GoTTP's ``self`` and ``terminal`` returners work. ``file`` and ``syslog`` are accepted but do nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_): write the result ``Parse`` returns yourself.
+The purpose of a returner is to return, emit or save data to a destination. GoTTP's ``self`` and ``terminal`` returners work. ``file`` and ``syslog`` are accepted but do nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). As in TTP, an output without ``self`` returns its data unchanged, so add ``self`` (``returner="file, self"``) and write the result ``Parse`` returns yourself.
 
 .. list-table:: Returners
    :widths: 10 90
