@@ -1,0 +1,12 @@
+<template>
+<macro>
+def c(data):
+    return "s" if data["m"] == "2" else data
+</macro>
+<group name="g">
+i {{ n }}
+<group name="c*" macro="c">
+c {{ m }}
+</group>
+</group>
+</template>

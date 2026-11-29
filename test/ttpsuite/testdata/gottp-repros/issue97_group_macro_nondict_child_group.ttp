@@ -1,0 +1,12 @@
+<template>
+<macro>
+def f(data):
+    return "str" if data["n"] == "b" else data
+</macro>
+<group name="top">
+t {{ t }}
+<group name="g" macro="f">
+ i {{ n }}
+</group>
+</group>
+</template>

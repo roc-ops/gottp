@@ -56,6 +56,10 @@ type groupStep struct {
 	args    []string
 	builtin bool // a built-in group function: gets _recorded_vars and _defaults
 	custom  bool // a custom attribute function (for its error message)
+	// nonDict is set for a gottp built-in function that runs on a group
+	// macro's result that is not a dict as TTP's does (nonDictGroupFunc),
+	// rather than a function a parse or compile option overrides.
+	nonDict bool
 	// pyArgs are the positional arguments as Python values, for equal,
 	// which compares by type and value (kwargs["_args"]).
 	pyArgs []interface{}
@@ -82,12 +86,8 @@ type groupPipeline struct {
 	// itemizes is true when a step itemizes without a path, which makes the
 	// group's result the list of itemized values.
 	itemizes bool
-	// macroLang is the template's macro language, and macroNames every
-	// macro the steps name: when none of them is a Go macro (checked when
-	// the macros run, since ParseOptions.Functions can register one), the
-	// Starlark batch fast path runs them.
-	macroLang  string
-	macroNames []string
+	// macroLang is the template's macro language.
+	macroLang string
 	// varDeps are the variable names the build looked up (default=, a
 	// chain= naming a variable, default values naming a variable). A parse
 	// that passes one of them can't use the template's shared pipeline.
@@ -198,7 +198,10 @@ func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]inter
 			if !builtin && !slices.Contains(custom, name) {
 				return
 			}
-			if builtin && value == "" && name != "expand" {
+			// An empty attribute is a call without arguments, which TTP makes
+			// for every function; gottp makes it only for expand and to_int
+			// (every key), whose argument-less forms it ports.
+			if builtin && value == "" && name != "expand" && name != "to_int" {
 				return
 			}
 			fn, ok := r.getGroupFunc(name)
@@ -220,6 +223,7 @@ func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]inter
 				builtin: slices.Contains(builtinAttrGroupFunctions, name),
 				custom:  !builtin,
 				pyArgs:  groupPyArgs(c),
+				nonDict: r.portsNonDict(name),
 			})
 		}
 	}
@@ -436,10 +440,31 @@ func (pl *groupPipeline) addChain(r *Runtime, chain string, vars map[string]inte
 					args:    groupArgs(c),
 					builtin: slices.Contains(builtinAttrGroupFunctions, c.Name),
 					pyArgs:  groupPyArgs(c),
+					nonDict: r.portsNonDict(c.Name),
 				})
 			}
 		}
 	}
+}
+
+// portsNonDict reports whether the group function name is gottp's built-in
+// one, not overridden by a parse or compile option, and nonDictGroupFunc
+// ports what TTP's does with a value that is not a dict.
+func (r *Runtime) portsNonDict(name string) bool {
+	if !nonDictFuncs[name] {
+		return false
+	}
+	if r.runtimeFunctions != nil {
+		if _, ok := r.runtimeFunctions.Group[name]; ok {
+			return false
+		}
+	}
+	if r.compileFunctions != nil {
+		if _, ok := r.compileFunctions.Group[name]; ok {
+			return false
+		}
+	}
+	return true
 }
 
 // splitMacroNames splits macro arguments into names: TTP's macro() takes
@@ -460,7 +485,6 @@ func (pl *groupPipeline) addMacro(r *Runtime, names []string) {
 	if len(names) == 0 {
 		return
 	}
-	pl.macroNames = append(pl.macroNames, names...)
 	pl.steps = append(pl.steps, groupStep{kind: stepMacro, name: "macro", macros: names})
 }
 
@@ -548,6 +572,18 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 	for i := range pl.steps {
 		step := &pl.steps[i]
 		data, isMap := value.(map[string]interface{})
+		if !isMap && !itemized && step.kind != stepVoid && step.kind != stepMacro {
+			// A group macro's result that is not a dict (#97): TTP passes it
+			// as it is to the functions after the macro.
+			keep, err := r.runNonDictStep(step, value, vars, defaults, ic)
+			if err != nil {
+				return nil, false, false, err
+			}
+			if !keep {
+				return nil, false, false, nil
+			}
+			continue
+		}
 		if !isMap {
 			// After itemize without a path the record is the itemized value;
 			// the functions after it can only reject it.
@@ -571,9 +607,16 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 				return nil, false, false, fmt.Errorf("group function %s failed: %w", step.name, err)
 			}
 		case stepMacro:
-			out, ok, err = r.runMacros(pl, step.macros, data)
+			// A macro gets the value itself, which may not be a map: a
+			// macro's result is the next macro's data, whatever its type.
+			var v interface{}
+			v, ok, err = r.runMacros(pl, step.macros, value)
 			if err != nil {
 				return nil, false, false, err
+			}
+			if ok {
+				value = v
+				continue
 			}
 		case stepItemize:
 			v, found := data[step.key]
@@ -598,7 +641,9 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 			if ic == nil {
 				return nil, false, false, fmt.Errorf("itemize with a path is not supported here")
 			}
-			r.itemizeToPath(ic, step.path, data, v, vars)
+			if err := r.itemizeToPath(ic, step.path, data, v, vars); err != nil {
+				return nil, false, false, err
+			}
 			out = data
 		}
 		if !ok {
@@ -611,7 +656,46 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 			value = out
 		}
 	}
+	// A macro's result that is not a dict is saved as it is, as TTP saves
+	// it (saveCurElementsAt).
 	return value, true, itemized, nil
+}
+
+// runNonDictStep runs one step on value, a group macro's result that is not
+// a dict (#97), as TTP runs it: it reports whether the value is kept, or
+// fails with the Python exception TTP raises. gottp's own group functions
+// take a dict, so a custom function or one an option overrides fails.
+func (r *Runtime) runNonDictStep(step *groupStep, value interface{}, vars, defaults map[string]interface{}, ic *itemizeCtx) (bool, error) {
+	switch step.kind {
+	case stepItemize:
+		if step.key == "" {
+			return false, nil
+		}
+		var dyn map[string]interface{}
+		if ic != nil {
+			dyn = ic.dyn
+		}
+		keep, err := nonDictItemize(value, step.key, step.path != nil, dyn)
+		if err != nil {
+			return false, fmt.Errorf("group function itemize failed: %w", err)
+		}
+		return keep, nil
+	case stepFunc:
+		if !step.nonDict {
+			kind := "group function"
+			if step.custom {
+				kind = "custom group function"
+			}
+			return false, fmt.Errorf("%s %s failed: a group macro returned a value of type %s, and gottp passes only a dict to this function", kind, step.name, pyTypeName(value))
+		}
+		kwargs := r.groupKwargs(vars, false, nil)
+		keep, err := nonDictGroupFunc(step.name, value, step.args, kwargs, defaults)
+		if err != nil {
+			return false, fmt.Errorf("group function %s failed: %w", step.name, err)
+		}
+		return keep, nil
+	}
+	return true, nil
 }
 
 // itemizeToPath saves an itemized value at path in the input's results, as
@@ -620,80 +704,160 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 // (Runtime.formPath: the record's values, removed from the record, else the
 // dynamic-path cache's, the recorded vars' or the parse's vars'). A path
 // that can't be formed saves nothing.
-func (r *Runtime) itemizeToPath(ic *itemizeCtx, path []string, rec map[string]interface{}, value interface{}, vars map[string]interface{}) {
+func (r *Runtime) itemizeToPath(ic *itemizeCtx, path []string, rec map[string]interface{}, value interface{}, vars map[string]interface{}) error {
 	if ic.root == nil || len(path) == 0 {
-		return
+		return nil
 	}
 	segs := append([]string(nil), path...)
 	segs[len(segs)-1] = strings.TrimRight(segs[len(segs)-1], "*") + "*"
 	parts, ok := r.formPath(segs, rec, vars)
 	if !ok {
-		return
+		return nil
 	}
-	saveCurElements(ic.root, parts, value)
+	_, err := saveCurElements(ic.root, parts, value)
+	return err
 }
 
 // runMacros runs the named macros on one record, as TTP's group macro()
-// does: a name not in the macro registry is skipped, False drops the
-// record, True or None keeps it as it is, and a dict replaces it. Names are
-// looked up in the macro registry directly, never resolved as variables
-// (#147).
-func (r *Runtime) runMacros(pl *groupPipeline, names []string, rec map[string]interface{}) (map[string]interface{}, bool, error) {
-	// All Starlark: chain the macros without converting between Go and
-	// Starlark in between.
-	allStarlark := pl.macroLang == "starlark"
-	for _, name := range pl.macroNames {
-		if !allStarlark {
-			break
+// (ttp/group/macro.py) does: a name not in the macro registry is skipped,
+// False drops the record, True or None (or anything equal to True, such as
+// 1) keeps the data as it is, in-place changes included, and any other
+// value replaces the data the next macro gets. Names are looked up in the
+// macro registry directly, never resolved as variables (#147).
+//
+// Starlark macros share one Starlark copy of the data, converted back to Go
+// only after the last of them or before a Go macro, so a macro that changes
+// its argument in place and returns None keeps the change (#97). A Go macro
+// gets the Go map; it may change it in place and return nil to keep it.
+func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}) (interface{}, bool, error) {
+	engine := r.macroRegistry.GetStarlarkEngine()
+	useStarlark := pl.macroLang == "starlark" && engine != nil
+	// sv holds the data as Starlark while Starlark macros run; nil when the
+	// data is the Go value in value.
+	var sv starlark.Value
+	var svFrom string           // the macro that returned sv
+	var thread *starlark.Thread // shared by this record's Starlark macros
+	// toGo turns sv back into Go. A tuple is checked only here: between
+	// Starlark macros it stays a real tuple, as in TTP, but gottp turns a
+	// tuple into its text (#146), which would be saved, or fail, as a string.
+	toGo := func() error {
+		if hasStarlarkTuple(sv) {
+			return fmt.Errorf("group macro %s failed: it returned a tuple, which gottp doesn't support yet as a group macro's result (#146); return a list instead", svFrom)
 		}
-		allStarlark = !r.macroRegistry.HasGoMacro(name)
+		value, sv = engine.StarlarkToGo(sv), nil
+		return nil
 	}
-	if allStarlark {
-		if engine := r.macroRegistry.GetStarlarkEngine(); engine != nil {
-			resultVal, err := engine.ExecuteMacroStarlarkBatch(names, engine.GoToStarlark(rec), nil)
-			if err == nil {
-				// False drops the record (TTP's macro(): res is False).
-				if b, ok := resultVal.(starlark.Bool); ok && !bool(b) {
+	for _, name := range names {
+		if r.macroRegistry.HasGoMacro(name) {
+			if sv != nil {
+				if err := toGo(); err != nil {
+					return nil, false, err
+				}
+			}
+			res, err := r.macroRegistry.ExecuteMacro("go", name, value, nil)
+			if err != nil {
+				if !macroErrorIsNotFound(err) {
+					return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
+				}
+				continue
+			}
+			switch v := res.(type) {
+			case bool:
+				if !v {
 					return nil, false, nil
 				}
-				// None means "keep the original data" in TTP, not "drop".
-				if resultVal != starlark.None {
-					if m, ok := engine.StarlarkToGo(resultVal).(map[string]interface{}); ok {
-						return m, true, nil
-					}
+			case map[string]interface{}:
+				if v != nil {
+					value = v
 				}
-				return rec, true, nil
 			}
-			if !macroErrorIsNotFound(err) {
-				return nil, false, fmt.Errorf("group macro %v failed: %w", names, err)
+			continue
+		}
+		if useStarlark {
+			arg := sv
+			if arg == nil {
+				arg = engine.GoToStarlark(value)
 			}
-			// A name not found: run them one by one below, skipping it.
+			if thread == nil {
+				thread = &starlark.Thread{Name: "macro"}
+			}
+			res, err := engine.ExecuteMacroStarlarkOn(thread, name, arg, nil)
+			if err != nil {
+				if !macroErrorIsNotFound(err) {
+					return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
+				}
+				// Not found: skipped, as in TTP. sv stays as it was, so a
+				// record no macro ran on is returned as it came.
+				continue
+			}
+			if b, ok := res.(starlark.Bool); ok && !bool(b) {
+				return nil, false, nil
+			}
+			sv = arg
+			if !starlarkKeepsData(res) {
+				sv, svFrom = res, name
+			}
+			continue
 		}
-	}
-
-	processed := rec
-	for _, name := range names {
-		var result interface{}
-		var err error
-		if r.macroRegistry.HasGoMacro(name) {
-			result, err = r.macroRegistry.ExecuteMacro("go", name, processed, nil)
-		} else {
-			result, err = r.macroRegistry.ExecuteMacro(pl.macroLang, name, processed, nil)
-		}
+		res, err := r.macroRegistry.ExecuteMacro(pl.macroLang, name, value, nil)
 		if err != nil {
 			if !macroErrorIsNotFound(err) {
-				return nil, false, fmt.Errorf("macro %s failed: %w", name, err)
+				return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
 			}
 			continue // not found: skipped, as in TTP
 		}
-		switch v := result.(type) {
+		switch v := res.(type) {
+		case nil:
 		case bool:
 			if !v {
 				return nil, false, nil
 			}
 		case map[string]interface{}:
-			processed = v
+			if v != nil {
+				value = v
+			}
+		default:
+			value = v
 		}
 	}
-	return processed, true, nil
+	if sv != nil {
+		if err := toGo(); err != nil {
+			return nil, false, err
+		}
+	}
+	return value, true, nil
+}
+
+// starlarkKeepsData reports whether a group macro's result keeps the data
+// it got, as TTP's `res in [True, None]` does: None, True, and the numbers
+// Python counts as equal to True (1 and 1.0).
+func starlarkKeepsData(v starlark.Value) bool {
+	switch x := v.(type) {
+	case starlark.NoneType:
+		return true
+	case starlark.Bool:
+		return bool(x)
+	case starlark.Int:
+		i, ok := x.Int64()
+		return ok && i == 1
+	case starlark.Float:
+		return x == 1
+	}
+	return false
+}
+
+// hasStarlarkTuple reports whether v, a group macro's result that is not a
+// dict, is a tuple or a list holding one (at any depth).
+func hasStarlarkTuple(v starlark.Value) bool {
+	switch x := v.(type) {
+	case starlark.Tuple:
+		return true
+	case *starlark.List:
+		for i := 0; i < x.Len(); i++ {
+			if hasStarlarkTuple(x.Index(i)) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -1,0 +1,9 @@
+<template>
+<macro>
+def f(data):
+    data["x"] = 1
+</macro>
+<group name="g" macro="nope, f">
+i {{ n }}
+</group>
+</template>

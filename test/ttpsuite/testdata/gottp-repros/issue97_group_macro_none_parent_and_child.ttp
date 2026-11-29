@@ -1,0 +1,15 @@
+<template>
+<macro>
+def f(data):
+    data["x"] = 1
+
+def g(data):
+    data["v2"] = data["v"] + "0"
+</macro>
+<group name="intf" macro="f">
+interface {{ name }}
+ <group name="vlan" macro="g">
+ vlan {{ v }}
+ </group>
+</group>
+</template>

@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112):
+Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 130 / skipped-by-issue 64 / design 6 of 200
-gottp repros: pass 220 / skipped-by-issue 2 / design 3 of 225
-source-map parity: same 428 / diverge 0 of 428
-stream snapshots: 219 streamable of 428 cases
+TTP 0.10.1 suite: pass 133 / skipped-by-issue 61 / design 6 of 200
+gottp repros: pass 258 / skipped-by-issue 2 / design 3 of 263
+source-map parity: same 466 / diverge 0 of 466
+stream snapshots: 243 streamable of 466 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -70,6 +70,44 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue112_match_chain_list_args_commas_quotes` | passes; list items whose arguments hold commas, quotes and a `]` (#112) |
 | `issue112_match_chain_empty_list` | passes; `chain()` with an empty list, on one line and over two (#112) |
 | `issue112_match_chain_missing_var` | passes; a `chain()` naming no variable is dropped and the match is kept (#112) |
+| `issue97_group_macro_none_keeps_inplace_change` | passes; a group macro that changes `data` in place and returns None keeps the change (#97) |
+| `issue97_group_macro_true_keeps_inplace_change` | passes; the same when it returns True (#97) |
+| `issue97_group_macro_one_is_true` | passes; returning `1` keeps the data, as TTP's `res in [True, None]` does (#97) |
+| `issue97_group_macro_false_drops_record` | passes; returning False drops the record, in-place changes and all (#97) |
+| `issue97_group_macro_new_dict_replaces_record` | passes; a returned dict replaces the record (#97) |
+| `issue97_group_macro_chain_none_then_dict` | passes; with `macro="f, g"`, `g` gets the data `f` changed and returned None for (#97) |
+| `issue97_group_macro_inplace_then_true` | passes; in-place changes from two chained macros, the second returning True (#97) |
+| `issue97_group_macro_missing_then_inplace` | passes; a macro name that isn't defined is skipped, and the next macro still runs (#97) |
+| `issue97_group_macro_string_passed_to_next` | passes; a macro's string result is the next macro's data (#97) |
+| `issue97_group_macro_nested_inplace_change` | passes; an in-place change to a nested dict and list (#97) |
+| `issue97_group_macro_inplace_delete` | passes; an in-place `pop` (#97) |
+| `issue97_group_macro_chain_attr_inplace` | passes; `chain="macro('f') \| macro('g')"`, both changing `data` in place (#97) |
+| `issue97_group_macro_inplace_then_contains` | passes; a group function after the macro sees its in-place change (#97) |
+| `issue97_group_macro_none_parent_and_child` | passes; in-place changes in a parent group's macro and a child group's macro (#97) |
+| `issue97_group_macro_after_itemize` | passes; a macro after `itemize` gets the itemized value (#97) |
+| `issue97_group_macro_nondict_string_later` | passes; a macro's string for a later record is saved in the group's list, as TTP's `save_curelements` saves it (#97) |
+| `issue97_group_macro_nondict_string_last` | passes; the same for the last record (#97) |
+| `issue97_group_macro_nondict_number_later` | passes; `0` and `2.5` for later records are saved in the list too (#97) |
+| `issue97_group_macro_nondict_empty_every_record` | passes; an empty string or list for every record leaves the path's empty dict: `dict.update` adds nothing (#97) |
+| `issue97_group_macro_nondict_empty_after_record` | passes; an empty list after a record turns the path into a list holding it; an empty string after that is not added to the list (#97) |
+| `issue97_group_macro_nondict_pairs_fill_path` | passes; a list of pairs as the first record fills the path's dict (`dict.update`); later it is saved in the list as a list (#97) |
+| `issue97_group_macro_nondict_star_path` | passes; with a `g*` path a string is added to the list even as the first record, and `0` is not added (#97) |
+| `issue97_group_macro_nondict_null_path_pairs` | passes; with the `_` path a list of pairs (a two-letter string is a pair) is merged into the results, and an empty string adds nothing (#97) |
+| `issue97_group_macro_nondict_dynamic_path` | passes; with a `{{ n }}` path a non-dict takes `n` from the last record (the dynamic-path cache) and updates that record's dict (#97) |
+| `issue97_group_macro_nondict_child_group` | passes; a child group's macro string is saved in the child's list (#97) |
+| `issue97_group_macro_nondict_parent_string_drops_children` | passes; a parent's macro string is saved, and its child records are saved nowhere, as TTP's `dict_by_path` finds no dict for them (#97) |
+| `issue97_group_macro_nondict_per_template` | passes; the same with `results="per_template"` (#97) |
+| `issue97_group_macro_nondict_zero_later` | passes; `0` for a later record is saved in the list, though it is falsy: `value_to_list` doesn't check (#97) |
+| `issue97_group_macro_nondict_empty_list_later` | passes; the same for `[]` (#97) |
+| `issue97_group_macro_nondict_child_slot` | passes; a child's macro string or `0`, saved while the parent is still one dict, keeps its place when later parent records turn the parent into a list; the source map follows it (#97) |
+| `issue97_group_macro_nondict_child_star_slot` | passes; the same with a `c*` child path whose first value is the string (#97) |
+| `issue97_group_macro_nondict_func_contains_substring` | passes; `contains` after the macro gets its string, so `"n" in "xnx"` is a substring test that keeps it (#97) |
+| `issue97_group_macro_nondict_func_contains_missing` | passes; a string without the key is dropped by `contains` (#97) |
+| `issue97_group_macro_nondict_func_containsall_member` | passes; `containsall` on a list is a membership test (#97) |
+| `issue97_group_macro_nondict_func_exclude_substring` | passes; `exclude` drops a string holding the key (#97) |
+| `issue97_group_macro_nondict_func_passthrough` | passes; `expand`, `record`, `to_ip`, `exclude` and `excludeall` keep a string without their keys as it is (#97) |
+| `issue97_group_macro_nondict_func_itemize_missing` | passes; `itemize` drops a list without its key (#97) |
+| `issue97_group_macro_tuple_passed_to_next_macro` | passes; a tuple passed from one Starlark macro to the next stays a tuple, as in TTP; only a tuple left at the end of the chain is an error (#146) (#97) |
 | `issue64_default_no_leading_space` | passes; a `default()` variable doesn't capture the space before it (#64) |
 | `issue64_start_end_spacing` | passes; `_start_`/`_end_` lines with extra spaces (#64) |
 | `issue64_default_only_line_and_blank_lines` | passes; a line of only `default()` variables doesn't match blank lines (#64, #162) |

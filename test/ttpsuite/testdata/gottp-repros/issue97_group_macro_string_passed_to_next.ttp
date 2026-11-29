@@ -1,0 +1,12 @@
+<template>
+<macro>
+def f(data):
+    return "s"
+
+def g(data):
+    return {"got": data}
+</macro>
+<group name="g" macro="f, g">
+i {{ n }}
+</group>
+</template>

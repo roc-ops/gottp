@@ -106,14 +106,6 @@
    "issue": 70,
    "reason": "several inline <input> tags without names: only the first is parsed"
   },
-  "test_group_functions/test_group_macro_chaining": {
-   "issue": 97,
-   "reason": "group macro that changes data and returns None: the next macro gets None"
-  },
-  "test_group_functions/test_group_macro_chaining_returns_dictionary": {
-   "issue": 97,
-   "reason": "group macro that returns None: the next macro gets None"
-  },
   "test_group_functions/test_group_to_int_for_non_integer": {
    "issue": 72,
    "reason": "group to_int has no float fallback"
@@ -208,10 +200,6 @@
   },
   "test_misc/test_inner_group_strange_parsing_results": {
    "reason": "design: python macro (uses _ttp_[\"match\"][\"to_ip\"], str.format and the ipaddress object API)"
-  },
-  "test_misc/test_issue_95": {
-   "issue": 97,
-   "reason": "group macro that changes data in place and returns None: the change is lost"
   },
   "test_misc/test_tail_match_no_group_functions_processing": {
    "reason": "design: python macro (the macro calls any() on a generator expression, which Starlark does not have)"

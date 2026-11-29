@@ -1,0 +1,5 @@
+interface e1
+ vlan 1
+ vlan 2
+interface e2
+ vlan 3

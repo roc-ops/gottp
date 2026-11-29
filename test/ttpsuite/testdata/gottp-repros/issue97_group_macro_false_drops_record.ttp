@@ -1,0 +1,10 @@
+<template>
+<macro>
+def f(data):
+    data["x"] = 1
+    return data["n"] != "a"
+</macro>
+<group name="g" macro="f">
+i {{ n }}
+</group>
+</template>

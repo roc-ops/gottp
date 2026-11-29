@@ -1,3 +1,6 @@
 {
- "error": "ParseStream: group macro [check_1 check_2] failed: failed to call macro function check_2: NoneType has no .get field or method"
+ "records": [
+  {"group_path":"","src_range":[1,17],"record":{"completely_new_data":true,"completely_new_data_2":true}},
+  {"group_path":"","src_range":[17,75],"record":{"description":"this interface has description","interface":"Lo1","is_loopback":true}}
+ ]
 }

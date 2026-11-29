@@ -494,7 +494,10 @@ func (t *treeRun) save(rec asmRecord) error {
 	// back into it.
 	var target map[string]interface{}
 	if rec.mergeWithLast {
-		target = t.lastElement(tg, result)
+		var err error
+		if target, err = t.lastElement(tg, result); err != nil {
+			return err
+		}
 		if target != nil {
 			rebuilt := make(map[string]interface{}, len(target)+len(result))
 			for k, v := range target {
@@ -519,12 +522,43 @@ func (t *treeRun) save(rec asmRecord) error {
 		return nil
 	}
 	if itemized {
-		t.saveItem(tg, value, smr)
-		return nil
+		return t.saveItem(tg, value, smr)
 	}
 	if m, ok := value.(map[string]interface{}); ok {
-		t.saveRecord(tg, m, smr, target)
+		return t.saveRecord(tg, m, smr, target)
 	}
+	return t.saveNonDict(tg, value, smr, rec.mergeWithLast)
+}
+
+// saveNonDict saves a group macro's result that is not a dict (#97) at
+// tg's path, as TTP's save_curelements saves it: added to a list like a
+// record, or failing the parse where TTP raises (saveCurElementsAt). A
+// merge_with_last record fails, as _merge_recursively calls items() on it.
+// Such a value has no children, so tg's child records go under it only if
+// they find a dict (dict_by_path finds none, and saves them nowhere).
+func (t *treeRun) saveNonDict(tg *treeGroup, value interface{}, smr *smRecord, mergeWithLast bool) error {
+	if err := t.r.nonDictPathCheck(tg.path, value, t.vars); err != nil {
+		return err
+	}
+	parts, ok := t.formPath(tg, nil)
+	if !ok {
+		if smr != nil {
+			smr.dropped = true
+		}
+		return nil
+	}
+	if mergeWithLast {
+		// _merge_recursively(E[-1], value) calls value.items(), except for
+		// a falsy value at a list, which is not saved.
+		if _, isList := lastItemListAt(t.results, parts); !isList || truthy(value) {
+			return noAttr(value, "items")
+		}
+		return nil
+	}
+	if _, err := saveAt(t.results, parts, value, smr, t.obs); err != nil {
+		return err
+	}
+	t.count[tg]++
 	return nil
 }
 
@@ -541,7 +575,7 @@ func (t *treeRun) topLevel(tg *treeGroup) bool {
 // has no value), and dict_by_path follows the last item of every list on the
 // way, so a child record goes under the last record at its parent's path. A
 // merge_with_last record (target set) is merged into target.
-func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRecord, target map[string]interface{}) {
+func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRecord, target map[string]interface{}) error {
 	var taken map[string]interface{}
 	if tg.yang != "" && t.r.yangValidator != nil && target == nil {
 		taken = takenPathValues(tg.path, m)
@@ -551,7 +585,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		if smr != nil {
 			smr.dropped = true
 		}
-		return
+		return nil
 	}
 	if target != nil {
 		mergeRecursively(target, m)
@@ -565,36 +599,38 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 				smr.rel = locatePath(t.results, segmentKeys(parts))
 			}
 		}
-		return
+		return nil
 	}
-	if !saveAt(t.results, parts, m, smr, t.obs) {
-		return
+	if saved, err := saveAt(t.results, parts, m, smr, t.obs); !saved || err != nil {
+		return err
 	}
 	t.pathVals.note(m, taken)
 	if t.topLevel(tg) {
 		t.top0 = append(t.top0, m)
 	}
 	t.noteSaved(tg, m)
+	return nil
 }
 
 // saveItem saves an itemized value: itemize changes the record's path to end
 // in "*", so the values form a list at the group's path.
-func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) {
+func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error {
 	parts, ok := t.formPath(tg, nil)
 	if !ok {
 		if smr != nil {
 			smr.dropped = true
 		}
-		return
+		return nil
 	}
 	parts[len(parts)-1].formatter = "*"
-	if !saveAt(t.results, parts, item, smr, t.obs) {
-		return
+	if saved, err := saveAt(t.results, parts, item, smr, t.obs); !saved || err != nil {
+		return err
 	}
 	if tg == t.top {
 		t.isItemized = true
 		t.itemized = append(t.itemized, item)
 	}
+	return nil
 }
 
 // noteSaved counts m as one more saved record of tg (and collects it for
@@ -623,17 +659,35 @@ func (t *treeRun) noteSaved(tg *treeGroup, m map[string]interface{}) {
 // lastElement is the record a merge_with_last record of tg merges into: the
 // last item at tg's path in the input's results, or nil. The path is formed
 // as TTP's reconstruct_last_element forms it, from rec first.
-func (t *treeRun) lastElement(tg *treeGroup, rec map[string]interface{}) map[string]interface{} {
+//
+// It fails when that item is a group macro's result that is not a dict
+// (#97): reconstruct_last_element calls copy() and update() on it.
+func (t *treeRun) lastElement(tg *treeGroup, rec map[string]interface{}) (map[string]interface{}, error) {
 	parts, ok := t.formPath(tg, rec)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	return lastMapAt(t.results, parts)
+	switch item := lastItemAt(t.results, parts).(type) {
+	case nil, map[string]interface{}:
+		m, _ := item.(map[string]interface{})
+		return m, nil
+	case []interface{}:
+		return nil, noAttr(item, "update")
+	default:
+		return nil, noAttr(item, "copy")
+	}
 }
 
 // lastMapAt is the last item at parts below root, as a map, or nil when
 // there is none. It creates nothing.
 func lastMapAt(root map[string]interface{}, parts []pathPart) map[string]interface{} {
+	m, _ := lastItemAt(root, parts).(map[string]interface{})
+	return m
+}
+
+// lastItemAt is the last item at parts below root (the element there, or
+// its list's last item), or nil when there is none. It creates nothing.
+func lastItemAt(root map[string]interface{}, parts []pathPart) interface{} {
 	var cur interface{} = root
 	for _, key := range walkKeys(parts) {
 		m, ok := lastMap(cur)
@@ -645,8 +699,30 @@ func lastMapAt(root map[string]interface{}, parts []pathPart) map[string]interfa
 			return nil
 		}
 	}
-	m, _ := lastMap(cur)
-	return m
+	if l, ok := cur.([]interface{}); ok {
+		if len(l) == 0 {
+			return nil
+		}
+		return l[len(l)-1]
+	}
+	return cur
+}
+
+// lastItemListAt reports whether the element at parts below root is a
+// list. It creates nothing.
+func lastItemListAt(root map[string]interface{}, parts []pathPart) ([]interface{}, bool) {
+	var cur interface{} = root
+	for _, key := range walkKeys(parts) {
+		m, ok := lastMap(cur)
+		if !ok {
+			return nil, false
+		}
+		if cur, ok = m[key]; !ok {
+			return nil, false
+		}
+	}
+	l, ok := cur.([]interface{})
+	return l, ok
 }
 
 // walkKeys is the keys dict_by_path walks for parts: a "_" segment is
@@ -813,26 +889,36 @@ func (r *Runtime) resolveSegment(seg string, m map[string]interface{}, vars map[
 // went: a record stored as itself is found by identity, one merged into a
 // record's map takes that record's path, and anything else gets the path it
 // was stored at. It reports whether data was stored (an empty record or
-// value is not added to a list).
-func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr *smRecord, obs *smObserver) bool {
+// value is not added to a list), and fails where TTP raises saving a value
+// that is not a dict (saveCurElementsAt).
+func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr *smRecord, obs *smObserver) (bool, error) {
 	// An empty record already at the path is filled by data (TTP updates
 	// it; saveCurElements stores data in its place), so its matches belong
 	// to data's record.
 	var empty map[string]interface{}
+	_, isMap := data.(map[string]interface{})
+	// fresh is set when there is no element at parts, or an empty one, so
+	// that a macro's list of pairs (not a dict) fills it.
+	fresh := false
 	if smr != nil {
-		if el := lastMapAt(root, parts); el != nil && len(el) == 0 {
+		el := lastMapAt(root, parts)
+		if el != nil && len(el) == 0 {
 			empty = el
 		}
+		fresh = !isMap && len(el) == 0 && parts[len(parts)-1].key != "_"
 	}
-	saved, at := saveCurElementsAt(root, parts, data)
+	saved, at, err := saveCurElementsAt(root, parts, data)
+	if err != nil {
+		return false, err
+	}
 	if saved == saveSkipped {
 		if smr != nil {
 			smr.dropped = true
 		}
-		return false
+		return false, nil
 	}
 	if smr == nil {
-		return true
+		return true, nil
 	}
 	if m, ok := data.(map[string]interface{}); ok {
 		if saved == saveStored {
@@ -846,17 +932,33 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 				// empty any more.
 				delete(obs.owners, mapID(empty))
 			}
-			return true
+			return true, nil
 		}
 		if el := lastMapAt(root, at); el != nil {
 			if owner := obs.owners[mapID(el)]; owner != nil && owner != smr {
 				smr.alias = owner
-				return true
+				return true, nil
 			}
 		}
+	} else if el := lastMapAt(root, at); fresh && saved == saveMerged && len(el) > 0 {
+		// A macro's list of pairs filled the empty element (#97): the
+		// element is this record's, found by identity once a later record
+		// turns the path into a list.
+		if owner := obs.owners[mapID(el)]; owner != nil && owner != smr {
+			smr.alias = owner
+			return true, nil
+		}
+		smr.final = el
+		obs.owners[mapID(el)] = smr
+		return true, nil
 	}
 	smr.rel = locatePath(root, segmentKeys(at))
-	return true
+	if _, isMap := data.(map[string]interface{}); !isMap && saved == saveStored {
+		// A value that is not a dict can't be found by identity: its slot
+		// finds it once a later record turns a dict on its path into a list.
+		smr.slot = locateSlot(root, segmentKeys(at))
+	}
+	return true, nil
 }
 
 // result is the top group's result, as parseGroup returns it: its records
@@ -899,15 +1001,21 @@ const (
 
 // saveCurElements ports save_curelements for a record saved at parts below
 // root (the top group's last record).
-func saveCurElements(root map[string]interface{}, parts []pathPart, data interface{}) saveResult {
-	saved, _ := saveCurElementsAt(root, parts, data)
-	return saved
+func saveCurElements(root map[string]interface{}, parts []pathPart, data interface{}) (saveResult, error) {
+	saved, _, err := saveCurElementsAt(root, parts, data)
+	return saved, err
 }
 
 // saveCurElementsAt is saveCurElements, also returning the path data went
 // to: parts, except when value_to_list merged data at a null path, which it
 // reads without parts' leading "_" (see below).
-func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}) (saveResult, []pathPart) {
+//
+// data may be a group macro's result that is not a dict (#97). As in TTP,
+// such a value is added to a list like a record, and saving it where TTP
+// calls a dict method on it raises: it updates an empty element (any value
+// but an empty string or list, or a list of pairs, raises), it merges into
+// a "**" or "_" path, and so on (pyDictUpdate).
+func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}) (saveResult, []pathPart, error) {
 	orig := parts
 	parts = append([]pathPart(nil), parts...)
 	e := dictByPath(parts, root)
@@ -918,16 +1026,25 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 	}
 	dataMap, isMap := data.(map[string]interface{})
 	switch el := e.(type) {
+	case nil:
+		// The path runs into a value that is not a dict, such as a parent
+		// macro's string (#97): dict_by_path finds no element, and the
+		// record is saved nowhere.
+		return saveSkipped, orig, nil
 	case *listRef:
 		if !truthy(data) {
-			return saveSkipped, orig
+			return saveSkipped, orig, nil
 		}
 		*el.list = append(*el.list, data)
 		el.store()
-		return saveStored, orig
+		return saveStored, orig, nil
 	case map[string]interface{}:
 		switch {
-		case parts[len(parts)-1].formatter == "**" && isMap:
+		case parts[len(parts)-1].formatter == "**":
+			if !isMap {
+				// result_data.update(E)
+				return saveSkipped, orig, noAttr(data, "update")
+			}
 			for k, v := range el {
 				dataMap[k] = v
 			}
@@ -935,25 +1052,31 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 				el[k] = v
 			}
 		case len(el) != 0:
-			valueToList(root, parts, data)
+			if err := valueToList(root, parts, data); err != nil {
+				return saveSkipped, orig, err
+			}
 			if parts[len(parts)-1].key == "_" {
 				// A null path merges data into the element at parts
 				// instead (the root for "_._").
-				return saveMerged, parts
+				return saveMerged, parts, nil
 			}
-			return saveStored, orig
+			return saveStored, orig, nil
 		case isMap:
 			// TTP updates the empty element; storing the record itself
 			// keeps its identity for the source map.
 			if replaceEmpty(root, parts, el, dataMap) {
-				return saveStored, orig
+				return saveStored, orig, nil
 			}
 			for k, v := range dataMap {
 				el[k] = v
 			}
+		default:
+			if err := pyDictUpdate(el, data); err != nil {
+				return saveSkipped, orig, err
+			}
 		}
 	}
-	return saveMerged, orig
+	return saveMerged, orig, nil
 }
 
 // listRef is a list found by dictByPath, with a way to store it back after
@@ -975,6 +1098,12 @@ func truthy(v interface{}) bool {
 		return t != ""
 	case bool:
 		return t
+	case int:
+		return t != 0
+	case int64:
+		return t != 0
+	case float64:
+		return t != 0
 	}
 	return true
 }
@@ -1054,38 +1183,41 @@ func listToDictFwd(parts []pathPart) map[string]interface{} {
 // valueToList ports value_to_list: the map at parts below data becomes a
 // list holding it and result; with a "_" last segment result is merged into
 // it instead.
-func valueToList(data map[string]interface{}, parts []pathPart, result interface{}) {
+func valueToList(data map[string]interface{}, parts []pathPart, result interface{}) error {
 	var cur interface{} = data
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
 		if name == "_" {
 			if i == len(parts)-1 {
-				if rm, ok := result.(map[string]interface{}); ok {
-					if m, ok := lastMap(cur); ok {
-						for k, v := range rm {
-							m[k] = v
-						}
+				m, ok := lastMap(cur)
+				if !ok {
+					if l, isList := cur.([]interface{}); isList && len(l) > 0 {
+						// DATA[-1].update(result) on an item that is not a
+						// dict (a macro's result).
+						return noAttr(l[len(l)-1], "update")
 					}
+					return nil
 				}
-				return
+				return pyDictUpdate(m, result)
 			}
 			i++
 			name = parts[i].key
 		}
 		m, ok := lastMap(cur)
 		if !ok {
-			return
+			return nil
 		}
 		v, ok := m[name]
 		if !ok {
-			return
+			return nil
 		}
 		if i == len(parts)-1 {
 			m[name] = []interface{}{v, result}
-			return
+			return nil
 		}
 		cur = v
 	}
+	return nil
 }
 
 // replaceEmpty stores data in place of the empty map el found at parts below
