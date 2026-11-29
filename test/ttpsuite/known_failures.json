@@ -1,6 +1,10 @@
 {
  "_comment": "TTP 0.10.1 suite cases that don't match yet. issue = the issue the first strict difference belongs to; also = issues hit after it. A reason starting with 'design:' marks a deliberate difference. A case listed here that passes fails the test, so remove it when its issue is fixed.",
  "cases": {
+  "gottp-repros/issue110_group_output_and_global_output": {
+   "issue": 263,
+   "reason": "format=\"yaml\" text differs from PyYAML (quotes, indentation, a multi-line string)"
+  },
   "gottp-repros/issue136_start_re_extension": {
    "reason": "design: {{ _start_ | re(...) }} matches the re(), where TTP cuts the line's regex at _start_ and ignores the re() (#136)"
   },
@@ -16,27 +20,15 @@
   "gottp-repros/issue166_two_defaults_missing_columns": {
    "reason": "design: two trailing default() variables also match a line with one column or none (the values fill the last columns, the defaults the rest) and the last takes any further text, where TTP drops the line (#64, #166)"
   },
-  "gottp-repros/issue200_json_output_escapes": {
-   "issue": 98,
-   "reason": "formatter output gets an extra list level; TestJSONOutputText checks the text inside it"
-  },
-  "gottp-repros/issue200_json_output_macro_keys": {
-   "issue": 98,
-   "reason": "formatter output gets an extra list level; TestJSONOutputText checks the text inside it"
-  },
-  "gottp-repros/issue200_json_output_lookup_ints": {
-   "issue": 98,
-   "reason": "formatter output gets an extra list level; TestJSONOutputText checks the text inside it"
-  },
-  "gottp-repros/issue208_json_output_whole_float": {
-   "issue": 98,
-   "reason": "formatter output gets an extra list level; TestJSONOutputText checks the text inside it"
-  },
   "gottp-repros/issue64_default_last_column_empty": {
    "reason": "design: a trailing default() variable matches an empty or missing last column, where TTP drops the line (#64)"
   },
   "gottp-repros/issue64_default_matches_text_with_spaces": {
    "reason": "design: a default() variable without a regex matches any text, also with spaces, where TTP uses WORD (#64)"
+  },
+  "gottp-repros/issue98_yaml_output_is_the_result": {
+   "issue": 263,
+   "reason": "format=\"yaml\" text differs from PyYAML (a key \"n\" is quoted)"
   },
   "test_N2G_formatter/test_n2g_formatter": {
    "issue": 80,
@@ -66,10 +58,6 @@
   "test_extend_tag/test_extend_tag_from_file_nested_group_filter": {
    "issue": 74,
    "reason": "<extend> inside a <group> is ignored"
-  },
-  "test_extend_tag/test_extend_tag_from_file_output_filter": {
-   "issue": 98,
-   "reason": "csv formatter output gets an extra list level"
   },
   "test_extend_tag/test_extend_tag_from_file_vars_and_lookup": {
    "issue": 93,
@@ -154,10 +142,6 @@
    "issue": 96,
    "reason": "<lookup load=\"csv\" include=...> is not loaded"
   },
-  "test_misc/test_groups_with_defaults_only_and_with_children_with_defaults_only": {
-   "issue": 110,
-   "reason": "group-specific output= results are merged into the main result instead of added as a separate item"
-  },
   "test_misc/test_hierarch_template": {
    "reason": "design: a set() on a line with text is set whenever the line matches, also when the data line has more text (allowas-in 1), where TTP's regex doesn't match it (#154)"
   },
@@ -168,17 +152,9 @@
    "issue": 95,
    "reason": "template given as a file name is not loaded from TTP_TEMPLATES_DIR"
   },
-  "test_output_formatters/test_csv_formatter_simple": {
-   "issue": 98,
-   "reason": "csv formatter output gets an extra list level"
-  },
-  "test_output_formatters/test_csv_formatter_simple_empty_tag": {
-   "issue": 98,
-   "reason": "csv formatter output gets an extra list level"
-  },
   "test_output_formatters/test_csv_formatter_with_is_equal": {
-   "issue": 110,
-   "reason": "group-specific output= results are merged into the main result instead of added as a separate item",
+   "issue": 262,
+   "reason": "<out> tags are dropped as text, so the group-specific outputs are not found",
    "also": [
     101
    ]
@@ -186,18 +162,6 @@
   "test_output_formatters/test_jinja2_formatter": {
    "issue": 80,
    "reason": "format=\"jinja2\" with an inline template errors"
-  },
-  "test_output_formatters/test_table_formatter": {
-   "issue": 98,
-   "reason": "formatter output gets an extra list level"
-  },
-  "test_output_formatters/test_table_formatter_multiple_input": {
-   "issue": 98,
-   "reason": "formatter output gets an extra list level"
-  },
-  "test_output_formatters/test_table_formatter_with_key": {
-   "issue": 98,
-   "reason": "formatter output gets an extra list level"
   },
   "test_output_formatters/test_tabulate_formatter": {
    "issue": 102,
@@ -216,18 +180,12 @@
    "reason": "output function deepdiff is not registered"
   },
   "test_output_functions/test_group_specific_output_deepdiff_with_var_before": {
-   "issue": 110,
-   "reason": "group-specific output= results are merged into the main result instead of added as a separate item",
-   "also": [
-    80
-   ]
+   "issue": 80,
+   "reason": "output function deepdiff is not supported"
   },
   "test_output_functions/test_group_specific_output_deepdiff_with_var_before_with_add_field": {
-   "issue": 110,
-   "reason": "group-specific output= results are merged into the main result instead of added as a separate item",
-   "also": [
-    80
-   ]
+   "issue": 80,
+   "reason": "output function deepdiff is not supported"
   },
   "test_output_functions/test_yangson_validate": {
    "issue": 80,

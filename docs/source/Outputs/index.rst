@@ -5,6 +5,26 @@ Output system allows to format parsing results and return them to certain destin
 
 Output tags can be defined within templates to automatically format and return results.
 
+An output runs on the template's results as a whole: with
+``results="per_input"`` (the default), the list of each input's results. Its
+functions run first, then its formatter, and what it returns replaces the
+template's results. So with a formatter, the template's item in ``Result()`` is
+the formatted text itself: ``["<json text>"]`` for one template, as in Python
+TTP. Several outputs run in turn, each on what the one before returned.
+
+``returner`` is a comma-separated list, as in Python TTP. The output returns
+what its functions and formatter made only when the list includes ``self``
+(the default); otherwise it returns its data as it came in. So with
+``returner="terminal"`` the formatted text is printed, followed by a newline,
+and the results are left as they were before the output; without a format,
+the results are printed much as Python's ``str()`` prints them, with dict
+keys sorted (quotes and backslashes inside strings aren't escaped yet). An unknown returner is ignored. ``file`` and ``syslog`` write nothing
+in this release (#254), so as an exception an output with either returns what
+it made, as ``self`` does.
+
+A group's ``output=`` attribute runs outputs on that group's results only; see
+:doc:`../Groups/Attributes`.
+
 Output Formatters
 -----------------
 
@@ -96,11 +116,13 @@ Known differences
 
 These open issues affect outputs:
 
-* formatter output from ``<output>`` gets an extra list level
-  (`#98 <https://github.com/roc-ops/gottp/issues/98>`_);
-* a group's ``output=`` results are merged into the main result instead of
-  added as a separate item (`#110 <https://github.com/roc-ops/gottp/issues/110>`_);
+* the short tag names ``<o>`` and ``<out>`` are not read as outputs
+  (`#262 <https://github.com/roc-ops/gottp/issues/262>`_);
+* ``format="yaml"`` text differs from PyYAML's
+  (`#263 <https://github.com/roc-ops/gottp/issues/263>`_);
 * an ``<output>`` with its settings in the tag body is ignored
   (`#101 <https://github.com/roc-ops/gottp/issues/101>`_);
 * ``format_attributes`` is ignored (`#102 <https://github.com/roc-ops/gottp/issues/102>`_);
-* returner and ``condition=`` semantics (`#145 <https://github.com/roc-ops/gottp/issues/145>`_).
+* the output ``condition=`` attribute is ignored, and ``functions="json"``
+  runs the json formatter, where TTP ignores it
+  (`#145 <https://github.com/roc-ops/gottp/issues/145>`_).

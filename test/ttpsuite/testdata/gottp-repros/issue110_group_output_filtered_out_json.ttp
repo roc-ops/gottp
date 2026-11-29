@@ -1,0 +1,9 @@
+<template>
+<group name="a" output="o" contains="zz">
+i {{ n }}
+</group>
+<group name="b">
+j {{ m }}
+</group>
+<output name="o" format="json"/>
+</template>

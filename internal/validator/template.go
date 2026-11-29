@@ -172,10 +172,15 @@ func (v *Validator) validateOutput(output *parser.Output, templateName string, r
 		"syslog":   true,
 	}
 
-	if output.Returner != "" && !validReturners[output.Returner] {
-		result.Warnings = append(result.Warnings, fmt.Sprintf(
-			"output '%s' has unknown returner '%s'", output.Name, output.Returner,
-		))
+	// A comma-separated list, as in Python TTP.
+	if output.Returner != "" {
+		for _, returner := range strings.Split(output.Returner, ",") {
+			if returner = strings.TrimSpace(returner); !validReturners[returner] {
+				result.Warnings = append(result.Warnings, fmt.Sprintf(
+					"output '%s' has unknown returner '%s'", output.Name, returner,
+				))
+			}
+		}
 	}
 }
 

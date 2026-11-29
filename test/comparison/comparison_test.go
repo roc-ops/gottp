@@ -426,17 +426,7 @@ func RunComparison(t *testing.T, testName, template, data string, vars map[strin
 // only after normalizeJSON unwraps one-item lists, with the issue that causes
 // the list-level difference. Every other test is compared strictly. A listed
 // test that matches strictly fails, so fixing the issue forces its entries out.
-var looseListLevels = map[string]string{
-	"csv_formatter":                   "#98: formatter output gets an extra list level",
-	"json_formatter":                  "#98: formatter output gets an extra list level",
-	"pprint_formatter":                "#98: formatter output gets an extra list level",
-	"output_formatter_table_example1": "#98: formatter output gets an extra list level",
-	"output_formatter_table_example2": "#98: formatter output gets an extra list level",
-	"formatter_with_functions":        "#98: formatter output gets an extra list level",
-	"formatter_with_path":             "#98: formatter output gets an extra list level",
-	"template_input_output":           "#98: formatter output gets an extra list level",
-	"output_macro_then_json":          "#98: formatter output gets an extra list level",
-}
+var looseListLevels = map[string]string{}
 
 // RunComparisonWithFile is a helper to run comparison with template/data from files
 func RunComparisonWithFile(t *testing.T, testName, templateFile, dataFile string, vars map[string]interface{}, lookups map[string]map[string]interface{}) {

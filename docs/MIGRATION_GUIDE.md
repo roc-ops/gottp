@@ -119,7 +119,9 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **`<template pathchar=...>` is ignored** ([#239](https://github.com/roc-ops/gottp/issues/239)).
 - **Nested `<template>` children are merged into one result** ([#77](https://github.com/roc-ops/gottp/issues/77)).
 - **`<extend>`**: a named `<vars name="...">` from the extended file doesn't reach the result; the `vars=` filter keeps variables by their own name, where TTP's `vars="x"` keeps the `<vars name="x">` tag; `<extend>` inside a `<group>` is ignored; and `<extend macro=...>` is ignored ([#93](https://github.com/roc-ops/gottp/issues/93), [#74](https://github.com/roc-ops/gottp/issues/74), [#202](https://github.com/roc-ops/gottp/issues/202)).
-- **Formatter output from `<output>`** gets an extra list level ([#98](https://github.com/roc-ops/gottp/issues/98)), and a group's `output=` results are merged into the main result ([#110](https://github.com/roc-ops/gottp/issues/110)).
+- **Short tag names** (`<o>`, `<out>`, `<i>`, `<in>`, `<v>`, `<g>`, `<grp>`) are dropped as text; use the full names ([#262](https://github.com/roc-ops/gottp/issues/262)).
+- **`format="yaml"`** text differs from PyYAML's: quoting and indentation ([#263](https://github.com/roc-ops/gottp/issues/263)).
+- **A group's `output=` with `results="per_template"`** and several inputs: gottp keeps every input's records in the first item of the result and adds the group's output results after it. TTP adds the later inputs' records to the last group output result.
 
 Compile each template and read `GetWarnings()`. GoTTP warns about many constructs it reads differently from TTP, or not at all.
 

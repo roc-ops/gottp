@@ -262,14 +262,15 @@ func (r *Runtime) storeVarsWithName(results map[string]interface{}, dv map[strin
 }
 
 // datumMatched is called when a group of the datum being parsed has a match
-// (or a default record), before any of its records is saved: the first call
-// saves the datum's <vars name> tags (TTP's make_results calls save_vars
-// before the records, if any group of the datum matched).
+// (or a default record), before any of its records is saved in
+// r.treeResults: the first call for a results map saves the datum's <vars
+// name> tags there. TTP's make_results calls save_vars before the records,
+// if any of its groups matched, once for the main results map and once for
+// each group-specific output's map; so a map no group saves in gets none.
 func (r *Runtime) datumMatched() error {
-	save := r.saveDatumVars
-	if save == nil {
+	if !r.datumVarsPending || r.saveDatumVars == nil {
 		return nil
 	}
-	r.saveDatumVars = nil
-	return save()
+	r.datumVarsPending = false
+	return r.saveDatumVars(r.treeResults)
 }

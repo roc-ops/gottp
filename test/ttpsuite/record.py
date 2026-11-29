@@ -10,7 +10,8 @@ Two commands:
       Re-run every case in testdata/cases/ through the installed Python TTP
       (cwd = testdata/pytest, so relative asset paths resolve) and rewrite each
       case's "expected". Also re-run every gottp bug repro in
-      testdata/gottp-repros/ (NAME.ttp + NAME.txt) and rewrite its
+      testdata/gottp-repros/ (NAME.ttp + NAME.txt, or NAME.inputs.json for
+      several named inputs) and rewrite its
       NAME.expected.json. With --check, write nothing and exit 1 if any
       expectation would change. Needs the TTP version pinned in
       ../comparison/requirements.txt.
@@ -257,14 +258,20 @@ def cmd_expect(args):
 
 
 def repro_case(stem):
-    """Build the case for testdata/gottp-repros/STEM.ttp + STEM.txt, in the
+    """Build the case for testdata/gottp-repros/STEM.ttp + STEM.txt (or
+    STEM.inputs.json, a list of {"name", "data"} inputs), in the
     same shape as testdata/cases/*.json (ttpsuite_test.go loadRepros)."""
     with open(os.path.join(REPROS_DIR, stem + ".ttp"), encoding="utf-8") as f:
         tmpl = f.read()
-    with open(os.path.join(REPROS_DIR, stem + ".txt"), encoding="utf-8") as f:
-        data = f.read()
-    return {"name": "gottp-repros/" + stem, "template": tmpl,
-            "inputs": [{"name": "Default_Input", "data": data}]}
+    inputs_path = os.path.join(REPROS_DIR, stem + ".inputs.json")
+    if os.path.exists(inputs_path):
+        # Several named inputs, added in order (ttpsuite_test.go reproInputs).
+        with open(inputs_path, encoding="utf-8") as f:
+            inputs = [{"name": i["name"], "data": i["data"]} for i in json.load(f)]
+    else:
+        with open(os.path.join(REPROS_DIR, stem + ".txt"), encoding="utf-8") as f:
+            inputs = [{"name": "Default_Input", "data": f.read()}]
+    return {"name": "gottp-repros/" + stem, "template": tmpl, "inputs": inputs}
 
 
 def expect_repros(check):

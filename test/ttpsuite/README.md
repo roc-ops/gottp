@@ -2,26 +2,27 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 149 / skipped-by-issue 45 / design 6 of 200
-gottp repros: pass 444 / skipped-by-issue 4 / design 7 of 455
-source-map parity: same 658 / diverge 0 of 658
-stream snapshots: 373 streamable of 658 cases
+TTP 0.10.1 suite: pass 156 / skipped-by-issue 38 / design 6 of 200
+gottp repros: pass 480 / skipped-by-issue 2 / design 7 of 489
+source-map parity: same 692 / diverge 0 of 692
+stream snapshots: 404 streamable of 692 cases
 ```
 
-The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
+The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
 
 - `TestTTPSuite`: TTP's own 200 cases against TTP 0.10.1's results (below).
 - `TestGottpRepros`: gottp bug repros against TTP 0.10.1's results ([gottp repros](#gottp-repros)).
 - `TestSourceMapParity`: every case from both, plus the gottp-only cases in `testdata/sourcemap-parity`, parsed with source maps off and on, must give the same data and key fields ([Source-map parity](#source-map-parity)).
 - `TestSourceMapSnapshots`: the source map of every parity case must match its snapshot in `testdata/sourcemap-snapshots` ([Source-map snapshots](#source-map-snapshots)).
 - `TestStreamSnapshots`: what `ParseStream` emits for every parity case it accepts must match its snapshot in `testdata/stream-snapshots`, and the streamed records must be the records `Parse` returns ([Stream snapshots](#stream-snapshots)).
+- `TestOutputResultShape`: result shapes of `<output>` and of a group's `output=` that a repro can't hold (two templates, `returner="terminal"`, which prints), against TTP 0.10.1's results written into the test (#98, #110).
 
 ## How it works
 
@@ -33,7 +34,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 
 ## gottp repros
 
-`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and `.txt` and run `record.py expect`.
+`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`.
 
 | Repro | Issue |
 |---|---|
@@ -488,10 +489,10 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue212_string_iteration` | a macro iterates a string by its characters: `for`, comprehensions, `list`, `sorted`, `set`, `zip`, `min`/`max`, `"-".join(s)`, `all`/`sum` of a generator expression (#212) | passes |
 | `issue212_invalid_escapes` | unknown escapes (`"\d+\.\S+"`, a triple-quoted `\s`) keep their backslash; raw strings and valid escapes are unchanged; `"\xe9\351"` is `éé` (#212) | passes |
 | `issue212_bin_oct_hex` | `sum(bin(int(x)).count("1") for x in mask.split("."))`, `oct`, `hex` and a negative `bin` (#212) | passes |
-| `issue200_json_output_escapes` | `<output format="json"/>` writes `&<>/` as they are and non-ASCII as `\uXXXX`, an emoji as a surrogate pair (#200) | #98 (the extra list level); `TestJSONOutputText` checks the text |
-| `issue208_json_output_whole_float` | `to_float` values in JSON output: `3.0`, `2.5`, `0.0`, `1e+16`, `1e-05` (#208) | #98; `TestJSONOutputText` checks the text |
-| `issue200_json_output_lookup_ints` | ints from a JSON `<lookup>` and a `<vars>` dict stay ints (`5`, not `5.0`) in JSON output, floats keep `.0` (#200, #208) | #98; `TestJSONOutputText` checks the text |
-| `issue200_json_output_macro_keys` | a macro's dict keys `True`, `False`, `None` and floats are written `"true"`, `"false"`, `"null"`, `"1.5"`, and `pow(2, 70)` is a number, in JSON output (#200) | #98; `TestJSONOutputText` checks the text |
+| `issue200_json_output_escapes` | `<output format="json"/>` writes `&<>/` as they are and non-ASCII as `\uXXXX`, an emoji as a surrogate pair (#200) | passes |
+| `issue208_json_output_whole_float` | `to_float` values in JSON output: `3.0`, `2.5`, `0.0`, `1e+16`, `1e-05` (#208) | passes |
+| `issue200_json_output_lookup_ints` | ints from a JSON `<lookup>` and a `<vars>` dict stay ints (`5`, not `5.0`) in JSON output, floats keep `.0` (#200, #208) | passes |
+| `issue200_json_output_macro_keys` | a macro's dict keys `True`, `False`, `None` and floats are written `"true"`, `"false"`, `"null"`, `"1.5"`, and `pow(2, 70)` is a number, in JSON output (#200) | passes |
 | `issue187_parent_macro_tail_line_sourcemap` | source map: a child group's `ResultPath` is right when the parent's macro returns a dict and a tail line follows (#187; data already matched) | passes |
 | `issue187_parent_macro_tail_line_nested_sourcemap` | the same with a dict child holding a list grandchild (#187) | passes |
 | `issue187_parent_macro_tail_line_reverse_sourcemap` | the parent's macro reverses the child list: each line's `ResultPath` follows its record to its new index (#187) | passes |
@@ -520,6 +521,40 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue258_items2dict_keywords` | group `items2dict="key_name='k', value_name='v'"`: the keyword form, as Python binds it (#258) | passes |
 | `issue258_items2dict_keywords_functions` | the same in `functions=`, keywords in the other order (#258) | passes |
 | `issue258_items2dict_positional_with_equals` | a positional argument whose text has `key_name=` stays positional (#258) | passes |
+| `issue98_json_output_two_inputs` | `<output format="json"/>` with two inputs is one text, the template's result (#98) | passes |
+| `issue98_json_output_per_template` | the same with `results="per_template"` (#98) | passes |
+| `issue98_csv_output_is_the_result` | `format="csv"`: the text is the template's result (#98) | passes |
+| `issue98_csv_output_two_inputs` | ...one text for both inputs (#98) | passes |
+| `issue98_table_output_is_the_result` | `format="table"`: the table is the template's result (#98) | passes |
+| `issue98_table_output_two_inputs` | ...one table for both inputs (#98) | passes |
+| `issue98_pprint_output_is_the_result` | `format="pprint"` (#98) | passes |
+| `issue98_pprint_output_two_inputs` | ...with two inputs (#98) | passes |
+| `issue98_yaml_output_is_the_result` | `format="yaml"` (#98) | #263 (PyYAML's text) |
+| `issue98_two_json_outputs_chain` | a second `<output format="json"/>` formats the first one's text (#98) | passes |
+| `issue98_raw_output_keeps_result` | `format="raw"` leaves the result as it is (#98) | passes |
+| `issue110_group_output_separate_item` | a group's `output=` result is an item of its own after the other groups' results (#110) | passes |
+| `issue110_group_output_json_formatter` | a group-specific `format="json"` formats the group's results only (#110) | passes |
+| `issue110_group_output_csv` | the same for `format="csv"` (#110) | passes |
+| `issue110_group_output_table` | the same for `format="table"` (#110) | passes |
+| `issue110_group_output_only_group_matched` | only the group with `output=` matched: the result is a list of its item (#110) | passes |
+| `issue110_group_output_group_not_matched` | the group with `output=` didn't match: the result is the other groups' dict (#110) | passes |
+| `issue110_group_output_filtered_out` | the group matched but its record was filtered out: its item is `{}` (#110) | passes |
+| `issue110_group_output_filtered_out_json` | ...and `"{}"` with `format="json"` (#110) | passes |
+| `issue110_group_output_and_global_output` | a group-specific output and a template `<output format="yaml"/>` (#110) | #263 (PyYAML's text) |
+| `issue110_group_output_and_global_json_two_inputs` | the template's `<output format="json"/>` formats both inputs' lists (#110) | passes |
+| `issue110_group_output_anonymous_main_group` | the other groups' results keep `_anonymous_` as a key (#110) | passes |
+| `issue110_group_output_anonymous_group` | an anonymous group with `output=` (#110) | passes |
+| `issue110_two_groups_share_output` | two groups name one output: one item each (#110) | passes |
+| `issue110_group_output_many_matches` | the group's records are a list in its item (#110) | passes |
+| `issue110_group_two_outputs_chain` | `output="o1, o2"` runs `o2` on what `o1` returned (#110) | passes |
+| `issue110_group_output_functions` | a group-specific `functions="traverse('a')"` (#110) | passes |
+| `issue110_group_output_macro` | a group-specific `macro=` (#110) | passes |
+| `issue110_group_output_unknown_name` | an `output=` name no output has is ignored (#110) | passes |
+| `issue110_nested_group_output_ignored` | `output=` on a child group is ignored, and the output stays the template's (#110) | passes |
+| `issue110_group_output_same_name_as_main_group` | the group with `output=` and another group have the same name (#110) | passes |
+| `issue110_group_output_two_inputs` | each input's result is a list of its own (#110) | passes |
+| `issue110_group_output_two_inputs_one_without_match` | an input the group didn't match keeps a dict result (#110) | passes |
+| `issue110_group_output_per_template_one_input` | `results="per_template"` with one input (#110) | passes |
 
 ## Source-map parity
 
@@ -569,12 +604,10 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 | Issue | Cases | Also | Title |
 |---|---|---|---|
-| #80 | 8 | 2 | Missing output features |
+| #80 | 10 |  | Missing output features |
 | #74 | 6 |  | <extend> inside a <group> is ignored |
-| #98 | 6 |  | Formatter output from <output> gets an extra list level |
 | #75 | 5 |  | Group-level lookup= attribute is ignored (replace, add_field, update) |
 | #93 | 4 |  | <extend>: <vars> from the extended file and the groups=/vars=/inputs=/lookups= filters are not applied |
-| #110 | 4 |  | Group-specific output= results are merged into the main result instead of added as a separate item |
 | #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
 | #77 | 2 |  | Nested <template> children are merged into one result |
 | #96 | 2 |  | include= on <vars> and on a CSV <lookup> does not load the file |
@@ -583,8 +616,9 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #101 | 1 | 1 | <output> with its settings in the tag body is ignored |
 | #102 | 1 |  | format_attributes is ignored (tabulate tablefmt) |
 | #114 | 1 |  | Group validate= attribute is not applied |
+| #262 | 1 |  | Short tag names (<o>, <out>, <i>, <in>, <v>, <g>, <grp>) are dropped as text |
 
-That is 45 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 4 repros listed by issue (`issue200_*` and `issue208_*`) all wait on #98. The table is built from `known_failures.json`; recount it from there when it changes.
+That is 38 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 2 repros listed by issue (`issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output`) wait on #263 (YAML formatter text). The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

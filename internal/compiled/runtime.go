@@ -40,9 +40,11 @@ type Runtime struct {
 	yangValidated     map[*compiler.CompiledGroup]bool  // groups with a validation result in this parse
 	keyFields         map[string][]string               // group name -> key field names (from keys= attribute)
 	recordedVars      map[string]interface{}            // global recorded variables (from record() function)
-	// saveDatumVars saves the <vars name> tags of the datum being parsed;
-	// datumMatched calls it once, on the datum's first match.
-	saveDatumVars func() error
+	// saveDatumVars saves the <vars name> tags of the datum being parsed
+	// in a results map; datumMatched calls it on the first match saved in
+	// each results map of the datum while datumVarsPending is set.
+	saveDatumVars    func(results map[string]interface{}) error
+	datumVarsPending bool
 	// runDefaultVars are the recorded variables group defaults resolve
 	// against while a datum's records are made: recordedVars as they were
 	// once every group of the datum had matched (TTP's update_groups_runs
@@ -81,6 +83,11 @@ type Runtime struct {
 	// the shared pipelines.
 	parseVars    map[string]interface{}
 	parseOptVars map[string]interface{}
+	// groupOutputs are the group-specific outputs of the template's top
+	// groups (resolveGroupOutputs), and outputVars the variables output
+	// functions resolve their arguments against; set by parseDatums.
+	groupOutputs map[*compiler.CompiledGroup][]*compiler.CompiledOutput
+	outputVars   map[string]interface{}
 	// raised holds the first Python exception a match variable's type
 	// method raised in this parse, which fails the parse as it fails Python
 	// TTP's; nil on a Runtime not made by beginParse.
@@ -559,8 +566,11 @@ type groupFinish func() (interface{}, []yangJob, error)
 // matches the group's patterns, running their match functions (whose
 // side effects, count and record, every group of the datum then sees), and
 // returns the rest of the parse. A nil groupFinish means there's nothing
-// more to do (no patterns, or a raise, which r.raised holds).
-func (r *Runtime) matchGroup(group *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (groupFinish, error) {
+// more to do (no patterns, or a raise, which r.raised holds). matched
+// reports whether any of the group's patterns matched, which decides
+// whether a group with a group-specific output adds an item to the
+// datum's results (TTP checks run_re's results, #110).
+func (r *Runtime) matchGroup(group *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (finish groupFinish, matched bool, err error) {
 	if len(group.Groups) > 0 {
 		return r.parseTree(group, inputData, vars)
 	}
@@ -603,12 +613,12 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 // parseFlat parses a top group without children, assembling its records
 // with the TTP port in assembler.go and running each through the group's
 // pipeline as it is saved.
-func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (groupFinish, error) {
+func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (groupFinish, bool, error) {
 	// obs records the source map; nil (and every hook skipped) when source
 	// maps are off.
 	obs := r.smObs
 	if len(group.Patterns) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 
 	in := newInputLines(inputData)
@@ -630,7 +640,7 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 	// any record is processed, as in TTP's run_re.
 	if err := sc.err(); err != nil {
 		r.raised.set(err)
-		return nil, nil
+		return nil, false, nil
 	}
 	// TTP's run_re gives a group a default record only when none of its
 	// start lines matched (group_start_found), even if a condition rejected
@@ -655,7 +665,7 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 	}
 	return func() (interface{}, []yangJob, error) {
 		return r.finishFlatMatches(group, inputData, vars, allMatches, startFound)
-	}, nil
+	}, len(allMatches) > 0, nil
 }
 
 // finishFlatMatches assembles the records of a top group without children
@@ -1889,211 +1899,153 @@ func (r *Runtime) macroLanguage() string {
 	return "starlark"
 }
 
-// processOutputFunctions processes output functions for results.
+// runOutputs runs outputs, in order, on results, the template's results,
+// as Python TTP's template.run_outputs does: each output gets what the one
+// before it returned.
+func (r *Runtime) runOutputs(outputs []*compiler.CompiledOutput, results interface{}, vars map[string]interface{}) (interface{}, error) {
+	var err error
+	for _, o := range outputs {
+		if results, err = r.runOutput(o, results, vars); err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
+}
+
+// runOutput runs one output on data the way Python TTP's
+// _outputter_class.run does (ttp/ttp.py): the output's functions (the
+// functions attribute and the macro attribute, in attribute order), then
+// its formatter, on the data as a whole. The formatter's value replaces
+// data, so with a format the template's result is the formatted text
+// itself (#98).
 //
-// formatted reports whether the final value is a formatter's output (the
-// last output that changed the results had a format). The caller uses it
-// to keep the per_input list wrap for formatter output (#98) without
-// wrapping a value an output macro or function returned.
-func (r *Runtime) processOutputFunctions(results interface{}, vars map[string]interface{}) (result interface{}, formatted bool, err error) {
-	result = results
-
-	// Process each output configuration
-	for _, outputConfig := range r.compiled.Outputs {
-		// Python TTP runs an output's functions (the functions attribute
-		// and the macro attribute, in attribute order) before its
-		// formatter (ttp/ttp.py _outputter_class.run).
-		if outputConfig.Macro != "" && outputConfig.MacroBeforeFunctions {
-			if result, err = r.runOutputMacroAttr(outputConfig.Macro, result); err != nil {
-				return nil, false, err
-			}
-			formatted = false
+// data is the template's results for a global output (per_input: the list
+// of each input's results) and one group's results for a group-specific
+// output (#110).
+//
+// The returner attribute is a comma-separated list, as in TTP. "terminal"
+// prints the value (see printTerminal). The value is returned only when the
+// list includes "self" (the default); otherwise data is returned as it came
+// in, before the output's functions, as TTP does. Unknown returners are
+// ignored, so returner="bogus" returns data too. "file" and "syslog" also
+// return the value: they write nothing yet (#254), so returning data would
+// drop the output entirely.
+func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars map[string]interface{}) (result interface{}, err error) {
+	result = data
+	if o.Macro != "" && o.MacroBeforeFunctions {
+		if result, err = r.runOutputMacroAttr(o.Macro, result); err != nil {
+			return nil, err
 		}
-		// The functions attribute, read when the template compiled.
-		for _, c := range outputConfig.Calls() {
-			funcName := c.Name
-			// Positional arguments, then keyword arguments as "key=value",
-			// as output functions have always taken them; the keyword
-			// arguments are also in kwargs, as Python values.
-			args := c.ResolvedArgs(vars)
-			// Get function from registry (checks runtime overrides first)
-			fn, ok := r.getOutputFunc(funcName)
-			if !ok {
-				if funcName == "macro" {
-					// Python TTP's macro(data, macro_name): one name, as
-					// written (the compiler checked the call, #146; TTP
-					// doesn't read the name as a template variable, #147).
-					if result, err = r.runOutputMacro(strings.TrimSpace(compiler.MacroName(c)), result); err != nil {
-						return nil, false, err
-					}
-					formatted = false
+	}
+	// The functions attribute, read when the template compiled.
+	for _, c := range o.Calls() {
+		funcName := c.Name
+		// Positional arguments, then keyword arguments as "key=value",
+		// as output functions have always taken them; the keyword
+		// arguments are also in kwargs, as Python values.
+		args := c.ResolvedArgs(vars)
+		// Get function from registry (checks runtime overrides first)
+		fn, ok := r.getOutputFunc(funcName)
+		if !ok {
+			if funcName == "macro" {
+				// Python TTP's macro(data, macro_name): one name, as
+				// written (the compiler checked the call, #146; TTP
+				// doesn't read the name as a template variable, #147).
+				if result, err = r.runOutputMacro(strings.TrimSpace(compiler.MacroName(c)), result); err != nil {
+					return nil, err
 				}
-				// Other unknown functions are skipped (Python TTP logs an
-				// error and skips them; the compiler warned about the name).
-				continue
 			}
-
-			kwargs := c.KwargValues()
-			if kwargs == nil {
-				kwargs = make(map[string]interface{})
-			}
-
-			// Execute function
-			processed, err := fn(result, args, kwargs)
-			if err != nil {
-				return nil, false, fmt.Errorf("output function %s failed: %w", funcName, err)
-			}
-			result = processed
-			formatted = false
+			// Other unknown functions are skipped (Python TTP logs an
+			// error and skips them; the compiler warned about the name).
+			continue
 		}
-		if outputConfig.Macro != "" && !outputConfig.MacroBeforeFunctions {
-			if result, err = r.runOutputMacroAttr(outputConfig.Macro, result); err != nil {
-				return nil, false, err
-			}
-			formatted = false
+		kwargs := c.KwargValues()
+		if kwargs == nil {
+			kwargs = make(map[string]interface{})
 		}
-
-		// Apply format conversion if format is specified
-		if outputConfig.Format != "" && outputConfig.Format != "raw" {
-			// Get format function from registry (checks runtime overrides first)
-			formatFn, ok := r.getOutputFunc(outputConfig.Format)
-			if !ok {
-				return nil, false, fmt.Errorf("unknown output format: %s", outputConfig.Format)
-			}
-
-			// Prepare kwargs from output config attributes
-			kwargs := make(map[string]interface{})
-			if outputConfig.Attributes != nil {
-				for k, v := range outputConfig.Attributes {
-					kwargs[k] = v
-				}
-			}
-
-			// Add path if specified
-			if outputConfig.Path != "" {
-				kwargs["path"] = outputConfig.Path
-			}
-
-			// Add headers if specified
-			if outputConfig.Headers != "" {
-				kwargs["headers"] = outputConfig.Headers
-			}
-
-			// Check if returner is "terminal"
-			// When returner="terminal", Python TTP outputs formatted data to stdout
-			// but still returns the original parsed data structure
-			// We need to output formatted data but keep original data for return value
-			returnerIsTerminal := outputConfig.Returner == "terminal"
-			var originalResult interface{} // Will save original result before formatting
-
-			// Save original result before formatting (for terminal returner)
-			if returnerIsTerminal {
-				originalResult = result
-			}
-
-			// For per_input results, format each input's results separately
-			// Python TTP applies formatters to each input's results individually
-			// Exception: JSON and some formatters format the entire result list
-			if resultList, ok := result.([]interface{}); ok {
-				// For JSON formatter, format the entire list (not each item)
-				if outputConfig.Format == "json" || outputConfig.Format == "yaml" || outputConfig.Format == "pprint" {
-					formatted, err := formatFn(result, nil, kwargs)
-					if err != nil {
-						return nil, false, fmt.Errorf("output format %s failed: %w", outputConfig.Format, err)
-					}
-					result = formatted
-				} else {
-					// For other formatters, format each input's results separately
-					// BUT: Python TTP's table formatter takes the whole results
-					// list and flattens each input's result into one table. An
-					// input's result is a dict, or a list of matches when the
-					// template has a top-level anonymous group (#62).
-					if outputConfig.Format == "table" {
-						allTableable := true
-						for _, item := range resultList {
-							switch item.(type) {
-							case map[string]interface{}, []interface{}:
-							default:
-								allTableable = false
-							}
-							if !allTableable {
-								break
-							}
-						}
-						if allTableable {
-							// Anonymous group results - combine into single table
-							formatted, err := formatFn(resultList, nil, kwargs)
-							if err != nil {
-								return nil, false, fmt.Errorf("output format %s failed: %w", outputConfig.Format, err)
-							}
-							// formatTable returns [][]interface{} (table structure: [[headers], [row1], [row2], ...])
-							// For per_input, Python TTP wraps it once: [[headers, row1, row2, ...]]
-							// So we need to convert [][]interface{} to []interface{} and wrap it
-							if tableResult, ok := formatted.([][]interface{}); ok {
-								// Convert table to list of rows: [[headers], [row1], [row2], ...] -> [headers, row1, row2, ...]
-								tableList := make([]interface{}, len(tableResult))
-								for i, row := range tableResult {
-									tableList[i] = row
-								}
-								result = []interface{}{tableList}
-							} else {
-								result = formatted
-							}
-						} else {
-							// Not anonymous group - format each input separately
-							formattedList := make([]interface{}, len(resultList))
-							for i, inputResult := range resultList {
-								formatted, err := formatFn(inputResult, nil, kwargs)
-								if err != nil {
-									return nil, false, fmt.Errorf("output format %s failed: %w", outputConfig.Format, err)
-								}
-								formattedList[i] = formatted
-							}
-							result = formattedList
-						}
-					} else {
-						// Other formatters - format each input separately
-						formattedList := make([]interface{}, len(resultList))
-						for i, inputResult := range resultList {
-							formatted, err := formatFn(inputResult, nil, kwargs)
-							if err != nil {
-								return nil, false, fmt.Errorf("output format %s failed: %w", outputConfig.Format, err)
-							}
-							formattedList[i] = formatted
-						}
-						result = formattedList
-					}
-				}
-			} else {
-				// Execute format function
-				formatted, err := formatFn(result, nil, kwargs)
-				if err != nil {
-					return nil, false, fmt.Errorf("output format %s failed: %w", outputConfig.Format, err)
-				}
-				result = formatted
-			}
-
-			// If returner is "terminal", output formatted data to stdout
-			// but return the original parsed data structure (Python TTP behavior)
-			if returnerIsTerminal {
-				// Output formatted data to stdout
-				if formattedStr, ok := result.(string); ok {
-					fmt.Print(formattedStr)
-				} else if formattedBytes, ok := result.([]byte); ok {
-					fmt.Print(string(formattedBytes))
-				} else {
-					// Convert to string and output
-					fmt.Printf("%v", result)
-				}
-				// Return original parsed data structure (not formatted)
-				result = originalResult
-			} else {
-				formatted = true
-			}
+		processed, err := fn(result, args, kwargs)
+		if err != nil {
+			return nil, fmt.Errorf("output function %s failed: %w", funcName, err)
+		}
+		result = processed
+	}
+	if o.Macro != "" && !o.MacroBeforeFunctions {
+		if result, err = r.runOutputMacroAttr(o.Macro, result); err != nil {
+			return nil, err
 		}
 	}
 
-	return result, formatted, nil
+	if o.Format != "" && o.Format != "raw" {
+		formatFn, ok := r.getOutputFunc(o.Format)
+		if !ok {
+			return nil, fmt.Errorf("unknown output format: %s", o.Format)
+		}
+		kwargs := make(map[string]interface{})
+		for k, v := range o.Attributes {
+			kwargs[k] = v
+		}
+		if o.Path != "" {
+			kwargs["path"] = o.Path
+		}
+		if o.Headers != "" {
+			kwargs["headers"] = o.Headers
+		}
+		formatted, err := formatFn(result, nil, kwargs)
+		if err != nil {
+			return nil, fmt.Errorf("output format %s failed: %w", o.Format, err)
+		}
+		// TTP's table formatter returns a list of rows.
+		if rows, ok := formatted.([][]interface{}); ok {
+			list := make([]interface{}, len(rows))
+			for i, row := range rows {
+				list[i] = row
+			}
+			formatted = list
+		}
+		result = formatted
+	}
+	returnValue := false
+	for _, returner := range outputReturners(o.Returner) {
+		switch returner {
+		case "terminal":
+			printTerminal(result)
+		case "self", "file", "syslog":
+			returnValue = true
+		}
+	}
+	if !returnValue {
+		return data, nil
+	}
+	return result, nil
+}
+
+// outputReturners splits an output's returner attribute on commas, as TTP's
+// extract_returner does. An empty attribute is the default, "self".
+func outputReturners(attr string) []string {
+	if strings.TrimSpace(attr) == "" {
+		return []string{"self"}
+	}
+	parts := strings.Split(attr, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return parts
+}
+
+// printTerminal is TTP's terminal returner: print(value) for a string, and
+// print(str(value).replace("\\n", "\n")) for anything else, so the line
+// ends with a newline. str(value) is Python's repr of the value; gottp
+// prints its Python-style form (output.PythonStr), with dict keys sorted,
+// as Go maps keep no insertion order. The colour attributes are ignored.
+func printTerminal(value interface{}) {
+	switch v := value.(type) {
+	case string:
+		fmt.Println(v)
+	case []byte:
+		fmt.Println(string(v))
+	default:
+		fmt.Println(strings.ReplaceAll(output.PythonStr(v), `\n`, "\n"))
+	}
 }
 
 // runOutputMacroAttr runs an output's macro attribute, which Python TTP
@@ -2106,7 +2058,8 @@ func (r *Runtime) runOutputMacroAttr(attr string, data interface{}) (interface{}
 // runOutputMacro runs macro name on the whole results structure, like
 // Python TTP's output macro() function (ttp/output/macro.py): the macro
 // gets the results (per_input: the list of per-input results;
-// per_template: the combined result), and its return value replaces them
+// per_template: the combined result; for a group-specific output, the
+// group's results), and its return value replaces them
 // unless it is None. False and True replace the results too. A macro that
 // is not defined leaves the results unchanged. A Starlark macro that
 // mutates its argument in place and returns None keeps the mutation, as it

@@ -1,0 +1,7 @@
+<template>
+<group>
+interface {{ interface }}
+ ip address {{ ip }}
+</group>
+<output format="table"/>
+</template>

@@ -1,0 +1,6 @@
+<template results="per_template">
+<group name="g">
+i {{ n }}
+</group>
+<output format="json"/>
+</template>

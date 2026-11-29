@@ -1,0 +1,12 @@
+<template>
+<vars name="info">
+host="h1"
+</vars>
+<group name="a" output="o">
+i {{ n }}
+</group>
+<group name="b">
+j {{ m }}
+</group>
+<output name="o"/>
+</template>

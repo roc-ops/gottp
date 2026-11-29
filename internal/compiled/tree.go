@@ -303,7 +303,7 @@ type yangKey struct {
 }
 
 // parseTree parses a top group with child groups (see the top of this file).
-func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (groupFinish, error) {
+func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (groupFinish, bool, error) {
 	root, groups := buildTree(top)
 	t := &treeRun{
 		r:       r,
@@ -325,7 +325,7 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 	// DATATEXT[0:-1]. Regions are kept in DATATEXT offsets (input offset
 	// + 1) so run_re's arithmetic carries over unchanged.
 	t.runRe(root, 0, len(inputData)+2)
-	return func() (interface{}, []yangJob, error) { return t.finish(len(inputData)) }, nil
+	return func() (interface{}, []yangJob, error) { return t.finish(len(inputData)) }, len(t.matches) > 0, nil
 }
 
 // finish assembles the records of the tree's matches and runs each through
