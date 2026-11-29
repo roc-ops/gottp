@@ -34,7 +34,7 @@ Action functions transform match results into desired state.
    * - Name
      - Description
    * - ``join`` ✅
-     - ``join(char)``: join a list into a string with ``char``. TTP requires the argument; gottp defaults to ``,``. A value that isn't a list comes back as a string, where TTP differs (`#234 <https://github.com/roc-ops/gottp/issues/234>`_)
+     - ``join(char)``: join a list of strings into a string with ``char``, as Python's ``char.join()``. A value that isn't a list is returned unchanged (``to_int | join(",")`` keeps the int), and a list item that isn't a string raises ``TypeError``, as in TTP. TTP requires the argument; gottp defaults to ``,``
    * - ``mac_eui`` ✅
      - Transform MAC address to EUI format (e.g., "00:07:11:22:7a:73")
    * - ``count`` ✅
@@ -52,7 +52,7 @@ Action functions transform match results into desired state.
    * - ``to_str`` ✅
      - Convert value to string
    * - ``to_int`` ✅
-     - Convert value to integer
+     - Convert the value with Python's ``int()``: a sign, surrounding whitespace, ``"1_000"`` and Unicode decimal digits (``"٣"`` is ``3``) are read, a float is truncated, a bool is ``0`` or ``1``, and there is no size limit (``99999999999999999999`` stays an int). A value ``int()`` can't read (``"1.5"``, ``"0x10"``) is kept; a list or ``None`` raises ``TypeError``, as in TTP. In Go an int is an ``int64``, a ``uint64`` up to 2**64-1 and a ``*big.Int`` past that
    * - ``to_float`` ✅
      - Convert value to float
    * - ``to_ip`` ✅
@@ -152,9 +152,9 @@ Condition functions perform checks with match results and return True or False.
    * - ``notdigit`` ✅
      - Check if match is not digit string (the opposite of ``isdigit``)
    * - ``greaterthan`` ✅
-     - Check if match is greater than given value (numeric comparison)
+     - ``greaterthan(value)``: keep the match when it and ``value``, stripped, are digits (``str.isdigit()``, Unicode digits too) and ``int(match) > int(value)``. ``-5``, ``+5``, ``1.5`` and ``1e1`` aren't digits, so they never pass, as in TTP. A match that isn't a string (``to_int | greaterthan("2")``) raises ``AttributeError``, as in TTP
    * - ``lessthan`` ✅
-     - Check if match is less than given value (numeric comparison)
+     - ``lessthan(value)``: as ``greaterthan``, with ``int(match) < int(value)``
    * - ``is_ip`` ✅
      - Check if match is valid IP address (IPv4 or IPv6)
    * - ``cidr_match`` ✅

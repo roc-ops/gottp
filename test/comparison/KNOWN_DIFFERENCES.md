@@ -142,9 +142,9 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **JSON and gob** keep every digit. Python TTP has no compiled-template format.
 - **Test status:** `TestSaveLoadWideIntegers` (`serialize_numbers_test.go`).
 
-### Group `to_int` with nan, inf and wide integers (deliberate, #72)
-- **gottp:** group `to_int` tries Python's `int()`, then `float()`, as TTP does, but keeps `"nan"`, `"inf"`, `"-Infinity"` and `"1e999"` (which overflows to inf) as strings, and an integer wider than 64 bits (`"99999999999999999999"`) too.
-- **Python TTP 0.10.1:** turns the first four into float nan and inf, which `json.dumps` writes as `NaN` and `Infinity` (not JSON), and the last into a Python int.
+### Group `to_int` with nan and inf (deliberate, #72)
+- **gottp:** group `to_int` tries Python's `int()`, then `float()`, as TTP does, but keeps `"nan"`, `"inf"`, `"-Infinity"` and `"1e999"` (which overflows to inf) as strings. An integer of any size converts, as in TTP (#278).
+- **Python TTP 0.10.1:** turns them into float nan and inf, which `json.dumps` writes as `NaN` and `Infinity` (not JSON).
 - **Why:** JSON has no nan or inf, and gottp's results are JSON values. Agreed in the baseline (#60, cluster 5).
 - **Test status:** `TestPyIntOrFloat` in `internal/functions/group`; the other values are in `gottp-repros/issue72_group_to_int_float_fallback` and `issue72_group_to_int_unicode_digits`.
 
@@ -398,6 +398,12 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 ### Group `delete` (gottp alias)
 - **gottp:** `delete` is an alias of the group function `del` (`functions="delete('x')"`, `delete="x"`).
 - **Python TTP 0.10.1:** has only `del`. For `functions="delete('x')"` it logs `unknown group function: "delete"` and keeps `x`; the attribute form `delete="x"` raises `KeyError: 'delete'`. Use `del` in templates that must work in both.
+
+### Group `set` of a field the record has (gottp extension)
+- **gottp:** group `set(source)` reads the record's own `source` field when there is no template variable, recorded variable or `default` of that name, before taking the text `source`. So `<group set="k">` with `k {{ k }}` on `k a` gives `{"k": "a"}`.
+- **Python TTP 0.10.1:** `set_func` never reads the record: it sets `k` to the text `"k"`, replacing the matched value.
+- **Why:** TTP's result silently replaces matched data with the name. Where a template variable, a recorded variable or `default` exists, both give the same result.
+- **Test status:** `gottp-repros/issue261_set_reads_record_field` pins it (`design:` in `known_failures.json`).
 
 ### `{{ var | ignore }}` (#243)
 - **gottp:** saves `var` with the matched text.

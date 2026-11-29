@@ -1,0 +1,3 @@
+<group name="g" contains_val="key='k', value='a'">
+k {{ k }}
+</group>

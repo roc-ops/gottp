@@ -1,0 +1,4 @@
+<group name="g">
+x {{ x | to_int | join(",") }}
+y {{ y | is_ip | join(",") }}
+</group>

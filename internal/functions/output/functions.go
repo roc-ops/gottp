@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
-	"slices"
 	"sort"
 	"strings"
 
@@ -108,78 +107,25 @@ func (r *Registry) registerBuiltins() {
 	r.Register("raw", formatRaw)
 }
 
-// signature is a Python TTP output function's parameters after data, as
-// its def gives them: the first required ones have no default.
-type signature struct {
-	params   []string
-	defaults []interface{} // defaults of the last len(defaults) params
-}
-
 // signatures are the parameters of the built-in output functions whose
 // arguments gottp checks as Python's call does (BindArgs).
-var signatures = map[string]signature{
+var signatures = map[string]call.Signature{
 	"is_equal":     {},
-	"traverse":     {params: []string{"path", "strict"}, defaults: []interface{}{true}},
-	"dict_to_list": {params: []string{"key_name", "path", "strict"}, defaults: []interface{}{"key", nil, false}},
+	"traverse":     {Params: []string{"path", "strict"}, Defaults: []interface{}{true}},
+	"dict_to_list": {Params: []string{"key_name", "path", "strict"}, Defaults: []interface{}{"key", nil, false}},
 }
 
 // BindArgs binds the arguments of a call of the built-in output function
 // name (Python values, as call.Call holds them) to its parameters, as
-// Python's call of TTP's def does, and returns each parameter's value.
-// ok is false for a function gottp doesn't check. It fails with Python's
-// TypeError text: an unexpected keyword argument, multiple values for an
-// argument, too many positional arguments or a missing one, in the order
-// Python checks them.
+// Python's call of TTP's def does (call.Signature.Bind), and returns each
+// parameter's value. ok is false for a function gottp doesn't check.
 func BindArgs(name string, args []interface{}, kwargs []call.Kwarg) (bound map[string]interface{}, ok bool, err error) {
 	sig, ok := signatures[name]
 	if !ok {
 		return nil, false, nil
 	}
-	bound = make(map[string]interface{}, len(sig.params))
-	for i, a := range args {
-		if i < len(sig.params) {
-			bound[sig.params[i]] = a
-		}
-	}
-	for _, kw := range kwargs {
-		i := slices.Index(sig.params, kw.Key)
-		switch {
-		case kw.Key == "data" || (i >= 0 && i < len(args)):
-			return nil, true, fmt.Errorf("%s() got multiple values for argument '%s'", name, kw.Key)
-		case i < 0:
-			return nil, true, fmt.Errorf("%s() got an unexpected keyword argument '%s'", name, kw.Key)
-		}
-		bound[kw.Key] = kw.Value
-	}
-	required := len(sig.params) - len(sig.defaults)
-	if len(args) > len(sig.params) {
-		if required == len(sig.params) {
-			plural := "s"
-			if required+1 == 1 {
-				plural = ""
-			}
-			return nil, true, fmt.Errorf("%s() takes %d positional argument%s but %d were given", name, required+1, plural, len(args)+1)
-		}
-		return nil, true, fmt.Errorf("%s() takes from %d to %d positional arguments but %d were given", name, required+1, len(sig.params)+1, len(args)+1)
-	}
-	var missing []string
-	for _, p := range sig.params[:required] {
-		if _, ok := bound[p]; !ok {
-			missing = append(missing, "'"+p+"'")
-		}
-	}
-	if len(missing) == 1 {
-		return nil, true, fmt.Errorf("%s() missing 1 required positional argument: %s", name, missing[0])
-	} else if len(missing) > 1 {
-		return nil, true, fmt.Errorf("%s() missing %d required positional arguments: %s and %s", name, len(missing), strings.Join(missing[:len(missing)-1], ", "), missing[len(missing)-1])
-	}
-	for i, d := range sig.defaults {
-		p := sig.params[required+i]
-		if _, ok := bound[p]; !ok {
-			bound[p] = d
-		}
-	}
-	return bound, true, nil
+	bound, _, err = sig.Bind(name, args, kwargs)
+	return bound, true, err
 }
 
 // outputArg returns parameter key of a built-in output function: its value
@@ -641,6 +587,9 @@ func pythonLikeString(val interface{}, sortKeys bool) string {
 		return "False"
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		return fmt.Sprintf("%v", v)
+	case *big.Int:
+		// An int past the uint64 range (to_int, a JSON var): its digits.
+		return v.String()
 	case float64:
 		return call.Str(v) // Python's str(): 1.0, not 1
 	case float32:

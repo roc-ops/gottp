@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/pyipaddr"
 	"github.com/roc-ops/gottp/internal/pymethod"
 )
 
@@ -112,81 +113,63 @@ func valuesEqual(a, b interface{}) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-// set sets a variable in the data
-// Python TTP signature: set(source, target="_use_source_", default="_no_default_value_")
-// source - name of source variable to retrieve value from (first argument)
-// target - name of field to save into (second argument, defaults to source name if "_use_source_")
-// default - default value to use if source variable not found (third argument, format: default='value')
-// If source is a variable name, use its value; otherwise use source as literal value
+// set is TTP's set_func(data, source, target="_use_source_",
+// default="_no_default_value_") (ttp/group/set_.py): target (source when
+// it is "_use_source_") gets the value of the template variable source,
+// else of the recorded variable source, else default, else source itself.
+// gottp also reads a key source of the record before taking source itself
+// (an extension: TTP sets the name, replacing the matched value).
+//
+// The pipeline passes the arguments bound to the signature as Python
+// values in kwargs["_args"], so set("x", default=1) sets the int 1; a
+// direct call without them reads args, a "default=..." item as default.
 func set(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
-	if len(args) < 1 {
-		return data, true, fmt.Errorf("set requires at least one argument")
-	}
-
-	source := args[0] // First arg is source (variable to get value from)
-	target := "_use_source_"
-	defaultValue := "_no_default_value_"
-	
-	// Parse arguments - could be: "vrf", "vrf, default='global'", "vrf, target, default='value'"
-	for i := 1; i < len(args); i++ {
-		arg := args[i]
-		if strings.HasPrefix(arg, "default=") {
-			// Extract default value: default='global' -> 'global'
-			defaultValue = strings.TrimPrefix(arg, "default=")
-			defaultValue = strings.Trim(defaultValue, `"'`)
-		} else if target == "_use_source_" {
-			// Second argument without default= is the target
-			target = arg
+	var source, target, defaultValue interface{} = nil, "_use_source_", "_no_default_value_"
+	if pyArgs, typed := kwargs["_args"].([]interface{}); typed && len(pyArgs) == 3 {
+		source, target, defaultValue = pyArgs[0], pyArgs[1], pyArgs[2]
+	} else {
+		if len(args) < 1 {
+			return data, true, fmt.Errorf("set requires at least one argument")
 		}
-	}
-
-	// Resolve source value
-	// First check if it's a template variable in kwargs (vars or recorded vars)
-	var sourceValue interface{}
-	foundSource := false
-	if kwargs != nil {
-		// Check if it's a template variable or recorded var
-		// TTP's set reads _ttp_["vars"], then _ttp_["global_vars"].
-		if varValue, ok := kwargs[source]; ok {
-			// A dict or list variable is shared by every parse: the
-			// record gets a copy.
-			sourceValue = copyValue(varValue)
-			foundSource = true
-		} else if rv, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok {
-			if varValue, ok := rv[source]; ok {
-				sourceValue = copyValue(varValue)
-				foundSource = true
+		source = args[0]
+		for _, arg := range args[1:] {
+			if strings.HasPrefix(arg, "default=") {
+				defaultValue = strings.Trim(strings.TrimPrefix(arg, "default="), `"'`)
+			} else if target == "_use_source_" {
+				target = arg
 			}
 		}
 	}
-	
-	// If not found and default is provided, use default
-	if !foundSource && defaultValue != "_no_default_value_" {
-		sourceValue = defaultValue
-		foundSource = true
-	}
-	
-	// If still not found, check data
-	if !foundSource {
-		if varValue, ok := data[source]; ok {
-			sourceValue = varValue
-			foundSource = true
+
+	var sourceValue interface{}
+	found := false
+	if name, ok := source.(string); ok {
+		// TTP's set reads _ttp_["vars"], then _ttp_["global_vars"].
+		if v, ok := kwargs[name]; ok && !strings.HasPrefix(name, "_") {
+			// A dict or list variable is shared by every parse: the
+			// record gets a copy.
+			sourceValue, found = copyValue(v), true
+		} else if rv, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok {
+			if v, ok := rv[name]; ok {
+				sourceValue, found = copyValue(v), true
+			}
 		}
 	}
-	
-	// If still not found, use source as literal value
-	if !foundSource {
+	if !found && !valuesEqual(defaultValue, "_no_default_value_") {
+		sourceValue, found = copyValue(defaultValue), true
+	}
+	if !found {
+		if v, ok := data[call.Str(source)]; ok {
+			sourceValue, found = v, true
+		}
+	}
+	if !found {
 		sourceValue = source
 	}
-
-	// Determine target name
-	if target == "_use_source_" {
+	if valuesEqual(target, "_use_source_") {
 		target = source
 	}
-
-	// Set target field to source value
-	data[target] = sourceValue
-
+	data[call.Str(target)] = sourceValue
 	return data, true, nil
 }
 
@@ -210,40 +193,30 @@ func copyValue(v interface{}) interface{} {
 	return v
 }
 
-// record records a value for path formation
-// Python TTP signature: record(source, target="_use_source_")
-// Records the value of source variable to template variables (for path formation)
-// Does NOT modify the data itself - only records to template variables
-// Also stores in global recorded vars (via _recorded_vars in kwargs) for cross-group access
+// record is TTP's record(data, source, target="_use_source_")
+// (ttp/group/record.py): when the record has the key source, its value is
+// saved as the template variable target (source when target is
+// "_use_source_"), which later groups' set() and the results' paths read.
+// The record itself is unchanged.
 func record(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
 	if len(args) < 1 {
 		return data, true, fmt.Errorf("record requires at least one argument")
 	}
-
 	source := args[0]
-	target := source // Default target is source name
-
-	if len(args) >= 2 {
+	target := source
+	if len(args) >= 2 && args[1] != "_use_source_" {
 		target = args[1]
 	}
-
-	// Record the value to template variables (kwargs) if source exists in data
-	// This is used for path formation, not for modifying the data
-	if sourceValue, exists := data[source]; exists {
-		// Record to template variables (kwargs) so it can be used in path formation
-		if kwargs != nil {
-			kwargs[target] = sourceValue
-			// TTP's record writes _ttp_["vars"] and _ttp_["global_vars"].
-			if dv, ok := kwargs["_datum_vars"].(map[string]interface{}); ok && dv != nil {
-				dv[target] = sourceValue
-			}
-			if recordedVars, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok && recordedVars != nil {
-				recordedVars[target] = sourceValue
-			}
+	if sourceValue, exists := data[source]; exists && kwargs != nil {
+		kwargs[target] = sourceValue
+		// TTP's record writes _ttp_["vars"] and _ttp_["global_vars"].
+		if dv, ok := kwargs["_datum_vars"].(map[string]interface{}); ok && dv != nil {
+			dv[target] = sourceValue
+		}
+		if recordedVars, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok && recordedVars != nil {
+			recordedVars[target] = sourceValue
 		}
 	}
-
-	// Don't modify data - just return it as-is
 	return data, true, nil
 }
 
@@ -461,49 +434,51 @@ func equal(data map[string]interface{}, args []string, kwargs map[string]interfa
 	if len(args) < 2 {
 		return data, false, fmt.Errorf("equal requires key and value arguments")
 	}
-	key := args[0]
 	pyArgs, typed := kwargs["_args"].([]interface{})
 	if !typed || len(pyArgs) < 2 {
-		value, exists := data[key]
+		value, exists := data[args[0]]
 		return data, exists && fmt.Sprintf("%v", value) == args[1], nil
 	}
-	expected := pyArgs[1]
-	if name, ok := expected.(string); ok && !strings.HasPrefix(name, "_") {
-		// _ttp_["vars"].get(value, value)
-		if v, ok := kwargs[name]; ok {
-			expected = v
-		}
-	}
 	// data.get(key) is None for a missing key.
-	return data, call.Equal(data[key], expected), nil
+	var value interface{}
+	if k, ok := pyArgs[0].(string); ok {
+		value = data[k]
+	}
+	return data, call.Equal(value, templateVar(pyArgs[1], kwargs)), nil
 }
 
-// toInt converts specified keys to integers
-// Python TTP: to_int="key1, key2" or to_int="key, intlist=True"
-// If intlist=True, convert each item in the list to integer
+// toInt is TTP's to_int(data, *keys, intlist=False)
+// (ttp/group/to_converters.py): each key's value (every key's, without
+// keys) becomes Python's int(v), or float(v) when int(v) fails, or stays
+// as it is when both fail; with intlist=True a list's items are converted
+// the same way. int(v) reads floats, bools, "1_000" and Unicode digits,
+// and has no size limit: an int past the uint64 range is a *big.Int
+// (#196, #278).
+//
+// The pipeline passes intlist in kwargs["_intlist"]; a direct call without
+// it reads an "intlist=True" item of args.
 func toInt(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
-	// Check for intlist parameter
-	intlist := false
+	intlist, bound := kwargs["_intlist"].(bool)
 	var keys []string
 	for _, arg := range args {
-		arg = strings.TrimSpace(arg)
-		if strings.HasPrefix(arg, "intlist=") {
-			// Parse intlist=True or intlist=False
-			value := strings.TrimPrefix(arg, "intlist=")
-			value = strings.TrimSpace(value)
-			intlist = (value == "True" || value == "true")
-		} else if arg != "" {
-			keys = append(keys, arg)
+		if !bound {
+			arg = strings.TrimSpace(arg)
+			if strings.HasPrefix(arg, "intlist=") {
+				value := strings.TrimSpace(strings.TrimPrefix(arg, "intlist="))
+				intlist = value == "True" || value == "true"
+				continue
+			}
+			if arg == "" {
+				continue
+			}
 		}
+		keys = append(keys, arg)
 	}
 	if len(keys) == 0 {
 		for key := range data {
 			keys = append(keys, key)
 		}
 	}
-	// TTP's to_int (ttp/group/to_converters.py) tries int(v), then
-	// float(v), and keeps v when both fail; with intlist=True it does the
-	// same for each item of a list.
 	for _, key := range keys {
 		value, exists := data[key]
 		if !exists {
@@ -528,40 +503,18 @@ func toInt(data map[string]interface{}, args []string, kwargs map[string]interfa
 }
 
 // pyIntOrFloat is Python's int(v), or float(v) when int(v) fails, for the
-// values a match gives: a string, a bool or a number. ok is false when
-// both fail. A float that is nan or infinite is kept as it is (ok false):
-// JSON has no such numbers.
+// values a match gives. ok is false when both fail. A float that is nan or
+// infinite stays as it is (ok false), and float() of a string doesn't read
+// "nan" or "inf": JSON has no such numbers.
 func pyIntOrFloat(v interface{}) (interface{}, bool) {
-	switch t := v.(type) {
-	case bool:
-		if t {
-			return 1, true
-		}
-		return 0, true
-	case int, int64, uint64, int32, uint32:
-		return t, true
-	case float64:
-		if math.IsNaN(t) || math.IsInf(t, 0) {
-			return nil, false
-		}
-		// int(9.7) truncates.
-		if t >= -9.2e18 && t <= 9.2e18 {
-			return int(t), true
-		}
+	if f, ok := v.(float64); ok && (math.IsNaN(f) || math.IsInf(f, 0)) {
 		return nil, false
-	case string:
-		s := pymethod.ASCIIDecimals(strings.TrimFunc(t, pymethod.IsSpace))
-		if pyIntSyntax.MatchString(s) {
-			s = strings.ReplaceAll(s, "_", "")
-			if i, err := strconv.ParseInt(s, 10, 64); err == nil {
-				return int(i), true
-			}
-			if u, err := strconv.ParseUint(s, 10, 64); err == nil {
-				return u, true
-			}
-			// A Python int wider than 64 bits: kept as the string.
-			return nil, false
-		}
+	}
+	if n, err := pymethod.Int(v); err == nil {
+		return n, true
+	}
+	if s, ok := v.(string); ok {
+		s = pymethod.ASCIIDecimals(strings.TrimFunc(s, pymethod.IsSpace))
 		if pyFloatSyntax.MatchString(s) {
 			f, err := strconv.ParseFloat(strings.ReplaceAll(s, "_", ""), 64)
 			if err == nil && !math.IsInf(f, 0) {
@@ -572,47 +525,82 @@ func pyIntOrFloat(v interface{}) (interface{}, bool) {
 	return nil, false
 }
 
-// Python's int() and float() syntax for a string (after strip(), with
-// Unicode decimal digits read as ASCII ones): digits may be grouped with single underscores. float()'s inf and nan are left
-// out on purpose (see pyIntOrFloat).
-var (
-	pyIntSyntax   = regexp.MustCompile(`^[+-]?[0-9](?:_?[0-9])*$`)
-	pyFloatSyntax = regexp.MustCompile(`^[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$`)
-)
+// pyFloatSyntax is Python's float() syntax for a string (after strip(),
+// with Unicode decimal digits read as ASCII ones): digits may be grouped
+// with single underscores. float()'s inf and nan are left out on purpose
+// (see pyIntOrFloat).
+var pyFloatSyntax = regexp.MustCompile(`^[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$`)
 
-// containsVal checks if a certain key contains a certain value
+// containsVal is TTP's contains_val(data, key, value)
+// (ttp/group/contains_val.py): value names a template variable, or is
+// itself the value, and the record is kept when Python's
+// `value in data.get(key, "")` is true: a substring test on a string (a
+// value that isn't a string raises TypeError, #220), membership in a list
+// and a key test on a dict. The pipeline passes the arguments as Python
+// values in kwargs["_args"]; a direct call without them tests args[1], a
+// quoted args[1] unquoted, as a string.
 func containsVal(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
 	if len(args) < 2 {
 		return data, false, fmt.Errorf("contains_val requires key and value arguments")
 	}
-
-	key := args[0]
-	expectedValue := args[1]
-
-	// Resolve expectedValue from template variables if it's a variable name
-	// First check if it's a quoted string (remove quotes)
-	if (strings.HasPrefix(expectedValue, `"`) && strings.HasSuffix(expectedValue, `"`)) ||
-		(strings.HasPrefix(expectedValue, `'`) && strings.HasSuffix(expectedValue, `'`)) {
-		expectedValue = strings.Trim(expectedValue, `"'`)
-	} else if kwargs != nil {
-		// Check if it's a template variable
-		if varValue, ok := kwargs[expectedValue]; ok {
-			expectedValue = fmt.Sprintf("%v", varValue)
+	var key, expected interface{} = args[0], args[1]
+	if pyArgs, typed := kwargs["_args"].([]interface{}); typed && len(pyArgs) == 2 {
+		key, expected = pyArgs[0], pyArgs[1]
+	} else if s := args[1]; len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
+		expected = s[1 : len(s)-1]
+	}
+	expected = templateVar(expected, kwargs)
+	var haystack interface{} = ""
+	if k, ok := key.(string); ok {
+		if v, ok := data[k]; ok {
+			haystack = v
 		}
 	}
-
-	value, exists := data[key]
-	if !exists {
-		return data, false, nil
+	in, err := pyContains(haystack, expected)
+	if err != nil {
+		return data, false, err
 	}
+	return data, in, nil
+}
 
-	// Check if value contains the expected value (as string)
-	valueStr := fmt.Sprintf("%v", value)
-	if strings.Contains(valueStr, expectedValue) {
-		return data, true, nil
+// templateVar is TTP's _ttp_["vars"].get(value, value): a string that
+// names a template variable is the variable's value.
+func templateVar(value interface{}, kwargs map[string]interface{}) interface{} {
+	if name, ok := value.(string); ok && !strings.HasPrefix(name, "_") {
+		if v, ok := kwargs[name]; ok {
+			return v
+		}
 	}
+	return value
+}
 
-	return data, false, nil
+// pyContains is Python's `needle in haystack`, with its TypeError.
+func pyContains(haystack, needle interface{}) (bool, error) {
+	switch h := haystack.(type) {
+	case string:
+		s, ok := needle.(string)
+		if !ok {
+			return false, pymethod.Raise("TypeError", "'in <string>' requires string as left operand, not %s", pymethod.TypeName(needle))
+		}
+		return strings.Contains(h, s), nil
+	case []interface{}:
+		for _, item := range h {
+			if call.Equal(item, needle) {
+				return true, nil
+			}
+		}
+		return false, nil
+	case map[string]interface{}:
+		switch n := needle.(type) {
+		case string:
+			_, ok := h[n]
+			return ok, nil
+		case []interface{}, map[string]interface{}:
+			return false, pymethod.Raise("TypeError", "unhashable type: '%s'", pymethod.TypeName(needle))
+		}
+		return false, nil
+	}
+	return false, pymethod.Raise("TypeError", "argument of type '%s' is not iterable", pymethod.TypeName(haystack))
 }
 
 // excludeVal drops the record when its key equals value, as TTP's
@@ -641,14 +629,7 @@ func excludeVal(data map[string]interface{}, args []string, kwargs map[string]in
 		}
 		return data, fmt.Sprintf("%v", value) != expected, nil
 	}
-	expected := pyArgs[1]
-	if name, ok := expected.(string); ok && !strings.HasPrefix(name, "_") {
-		// _ttp_["vars"].get(value, value)
-		if v, ok := kwargs[name]; ok {
-			expected = v
-		}
-	}
-	return data, !call.Equal(value, expected), nil
+	return data, !call.Equal(value, templateVar(pyArgs[1], kwargs)), nil
 }
 
 // sformat formats a string using data values and template variables
@@ -741,39 +722,25 @@ func items2dict(data map[string]interface{}, args []string, kwargs map[string]in
 	return data, true, nil
 }
 
-// toIP converts specified keys to IP address objects (strings for now)
+// toIP is TTP's to_ip(data, ip_key, mask_key) (ttp/group/to_ip.py): when
+// the record has both keys, ip_key's value becomes the IP interface of
+// "ip/mask", as Python's ipaddress.ip_interface reads it (a prefix length,
+// or an IPv4 netmask or hostmask), written as its str(), "10.0.0.1/24".
+// A value that isn't an interface stays as it is.
 func toIP(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
-	if len(args) < 1 {
-		return data, true, nil // No keys specified, return as-is
+	if len(args) < 2 {
+		return data, true, nil
 	}
-
-	// Convert each specified key to IP address format
-	for _, key := range args {
-		if value, exists := data[key]; exists {
-			str := strings.TrimSpace(fmt.Sprintf("%v", value))
-
-			// Basic IP validation and normalization
-			// For now, just validate and return as string
-			// In the future, could return IP address objects
-			ipv4Regex := regexp.MustCompile(`^(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:/[0-9]{1,2})?$`)
-			if ipv4Regex.MatchString(str) {
-				// Validate each octet
-				parts := strings.Split(strings.Split(str, "/")[0], ".")
-				valid := true
-				for _, part := range parts {
-					octet, err := strconv.Atoi(part)
-					if err != nil || octet < 0 || octet > 255 {
-						valid = false
-						break
-					}
-				}
-				if valid {
-					data[key] = str // Store validated IP
-				}
-			}
-			// If not valid IP, leave as-is (like Python TTP)
-		}
+	ip, ok := data[args[0]]
+	if !ok {
+		return data, true, nil
 	}
-
+	mask, ok := data[args[1]]
+	if !ok {
+		return data, true, nil
+	}
+	if v, ok := pyipaddr.Interface(pymethod.Str(ip) + "/" + pymethod.Str(mask)); ok {
+		data[args[0]] = v
+	}
 	return data, true, nil
 }

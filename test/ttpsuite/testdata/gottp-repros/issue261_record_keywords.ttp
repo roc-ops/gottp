@@ -1,0 +1,6 @@
+<group name="g1" record="source='k', target='rk'">
+k {{ k }}
+</group>
+<group name="g2" set="rk">
+z {{ z }}
+</group>

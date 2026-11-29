@@ -1,0 +1,3 @@
+<group name="g">
+v {{ v | to_int }}
+</group>

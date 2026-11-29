@@ -47,6 +47,19 @@ A template's `<input url=...>`, a top-level group's `input=` naming a path, and 
 
 A compiled template saved by v0.1.14 loads and reads the files its inputs name; its `<input>` bodies were read when it was compiled, so compile it again to apply body parameters.
 
+### Integers past 64 bits
+
+`to_int` (the match variable function and the group function) now gives an integer of any size, as Python's `int()` does ([#278](https://github.com/roc-ops/gottp/issues/278)). Code that reads its results in Go sees these types:
+
+- match `to_int`: an `int64`; a `uint64` from 2\*\*63 to 2\*\*64-1; a `*big.Int` (from `math/big`) above 2\*\*64-1 or below -2\*\*63. Such a value used to stay a `string`.
+- group `to_int=`: an `int`; a `uint64` from 2\*\*63 to 2\*\*64-1; a `*big.Int` past that.
+
+A type switch over the results needs a `*big.Int` case (`v.String()` gives the digits). `encoding/json` writes a `*big.Int` as a JSON number, and every formatter writes its digits, as TTP does. A JSON `<vars>` or `<lookup>` value past the int64 range was already a `*big.Int`.
+
+### Group function arguments
+
+The built-in group functions now take their arguments as their Python definitions do ([#261](https://github.com/roc-ops/gottp/issues/261)): by position or keyword, and a call Python rejects fails the parse with TTP's `TypeError`. A template that passed an extra argument, such as `equal="k, a, b"` or `expand="k"`, or an unknown keyword, such as `to_int="k, foo=1"`, now fails; drop the argument. `set`'s third positional argument is now its default, and `contains_val` with an unquoted number (`contains_val="n, 1"`) raises `TypeError`, as in TTP; quote it (`'1'`).
+
 ## Upgrading to v0.1.14
 
 v0.1.14 makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely. Several changes alter the results of existing templates. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many templates that now behave differently also produce a warning. This section lists the changes most likely to affect you; [CHANGELOG.md](../CHANGELOG.md#v0114---2026-11-29) lists every change, and its Breaking changes section the ones most likely to change a working template.

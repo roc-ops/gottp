@@ -1613,6 +1613,13 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 				}
 				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
 			}
+			// A Python exception TTP's function raises (to_int of a
+			// list, join of a list of ints): check_matches doesn't catch
+			// it, so it fails TTP's parse.
+			var perr *pymethod.Error
+			if errors.As(err, &perr) && !r.matchFuncOverridden(funcName) {
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
+			}
 			return nil, fmt.Errorf("function %s failed: %w", funcName, err)
 		}
 

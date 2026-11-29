@@ -190,6 +190,9 @@ Template structure
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#short-tag-names-in-data-lines-gottp-extension-262>`__).
 * ``delete`` is a gottp alias of the group function ``del``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-delete-gottp-alias>`__).
+* Group ``set(source)`` reads the record's own ``source`` field before taking
+  the text ``source``; TTP sets the text, replacing the matched value
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-set-of-a-field-the-record-has-gottp-extension>`__).
 * ``{{ var | ignore }}`` saves ``var``; TTP raises ``KeyError`` (`#243 <https://github.com/roc-ops/gottp/issues/243>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#-var--ignore--243>`__).
 * ``_headers_`` works in some cases where TTP raises, and has a few extra
@@ -217,8 +220,8 @@ Outputs and numbers
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#numeric-types>`__).
 * A compiled template saved as YAML loses integers beyond 64 bits
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-compiled-template-saved-as-yaml-loses-integers-beyond-64-bits>`__).
-* Group ``to_int`` keeps ``nan``, ``inf`` and wide integers as strings
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-to_int-with-nan-inf-and-wide-integers-deliberate-72>`__).
+* Group ``to_int`` keeps ``nan`` and ``inf`` as strings
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-to_int-with-nan-and-inf-deliberate-72>`__).
 * ``geoip_lookup`` is a placeholder: it returns empty fields for every IP,
   with or without a database, and changes the value's shape; TTP leaves the
   value unchanged (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#geoip-lookup>`__). Loading data from a

@@ -1,7 +1,11 @@
 package group
 
 import (
+	"math/big"
+	"reflect"
 	"testing"
+
+	"github.com/roc-ops/gottp/internal/call"
 )
 
 func TestSet(t *testing.T) {
@@ -401,6 +405,7 @@ func TestFilterFunctionsSkipDefaults(t *testing.T) {
 }
 
 // to_int is Python's int(), then float() (#72); nan and inf stay strings.
+// An int past the uint64 range is a *big.Int (#278).
 func TestPyIntOrFloat(t *testing.T) {
 	tests := []struct {
 		in   interface{}
@@ -414,12 +419,21 @@ func TestPyIntOrFloat(t *testing.T) {
 		{"1_0.2_5", 10.25, true}, {true, 1, true}, {false, 0, true}, {9.7, 9, true}, {3, 3, true},
 		{"1__0", nil, false}, {"0x10", nil, false}, {"ABC", nil, false}, {"", nil, false},
 		{"nan", nil, false}, {"inf", nil, false}, {"-Infinity", nil, false}, {"1e999", nil, false},
-		{"99999999999999999999", nil, false}, {nil, nil, false}, {[]interface{}{"1"}, nil, false},
+		{nil, nil, false}, {[]interface{}{"1"}, nil, false},
+		{"18446744073709551615", uint64(18446744073709551615), true},
+		{"99999999999999999999", bigInt("99999999999999999999"), true},
+		{"-99999999999999999999", bigInt("-99999999999999999999"), true},
+		{1e20, bigInt("100000000000000000000"), true},
 	}
 	for _, tt := range tests {
 		got, ok := pyIntOrFloat(tt.in)
-		if ok != tt.ok || (ok && got != tt.want) {
+		if ok != tt.ok || (ok && !call.Equal(got, tt.want)) || (ok && reflect.TypeOf(got) != reflect.TypeOf(tt.want)) {
 			t.Errorf("pyIntOrFloat(%#v) = %#v, %v; want %#v, %v", tt.in, got, ok, tt.want, tt.ok)
 		}
 	}
+}
+
+func bigInt(s string) *big.Int {
+	n, _ := new(big.Int).SetString(s, 10)
+	return n
 }

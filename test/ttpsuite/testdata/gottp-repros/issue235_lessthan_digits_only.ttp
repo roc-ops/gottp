@@ -1,0 +1,3 @@
+<group name="g">
+v {{ v | lessthan("2") }}
+</group>

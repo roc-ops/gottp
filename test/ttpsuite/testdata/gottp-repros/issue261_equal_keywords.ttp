@@ -1,0 +1,3 @@
+<group name="g" equal="value='a', key='k'">
+k {{ k }}
+</group>
