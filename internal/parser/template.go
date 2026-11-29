@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/variable"
 	"gopkg.in/yaml.v3"
@@ -167,9 +168,7 @@ var knownTags = []string{
 // the whole template as XML, so any of them is a tag. gottp reads a '<'
 // that doesn't start a tag as text (see escapeContentBlocks), so a short
 // name, which can well be data ("<i>" in a group's line), is a tag only
-// when it is well formed: <name .../>, or <name ...> closed by a matching
-// </name> (see shortTagStarts). Python TTP fails to parse a template with
-// an unclosed one.
+// where its long form would make sense (see scanShortTags).
 var shortTags = []string{"v", "g", "grp", "i", "in", "o", "out"}
 
 // escapeContentBlocks escapes bare < characters that are not part of known TTP
@@ -251,48 +250,70 @@ func ShortTagSpans(text string) [][2]int {
 
 // scanTag is a tag found by scanShortTags.
 type scanTag struct {
-	name  string
-	start int // offset of '<'
-	end   int // offset just after '>'
-	short bool
+	name    string
+	start   int // offset of '<'
+	end     int // offset just after '>'
+	short   bool
+	closing bool
+	self    bool   // <name .../>
+	text    string // why a short tag is read as text, or ""
+	// closedAt is the offset of the closing tag of a start tag read as
+	// text, or -1; folded marks such a closing tag, whose warning is its
+	// start tag's.
+	closedAt int
+	folded   bool
 }
+
+// topLevelShortTags are the short names of tags that TTP reads only at a
+// template's top level (<input>, <output> and <vars>), never in a group.
+var topLevelShortTags = map[string]bool{"i": true, "in": true, "o": true, "out": true, "v": true}
 
 // scanShortTags decides which short tag names (see shortTags) in text are
 // tags, and returns the offsets of their '<', each mapped to the offset
-// just after its '>'. Python TTP reads the whole
-// template as XML, where every short name is a tag; gottp reads a '<' that
-// doesn't start a tag as text, and a short name can well be data ("<i>" in
-// a group's line). So:
+// just after its '>'. Python TTP reads the whole template as XML, where
+// every short name is a tag; gottp reads a '<' that doesn't start a tag as
+// text, and a short name can well be data ("<i>" in a group's line). So a
+// short name is a tag only where its long form would make sense:
 //
-//   - A short name is a candidate tag when it is well formed: <name ...>,
-//     <name .../> or </name>.
-//   - The candidates are paired with each other and with the long tags
-//     (<group>, <input>, ...) on one stack, innermost first, as XML nests
-//     them. CDATA sections and comments are skipped.
-//   - If they all nest (what Python TTP needs to parse the template), they
-//     are all tags. If not (an unclosed <i>, a stray </i>, <i> closed by
-//     </group>), none is: every short name is text, as before gottp read
-//     short names, so a template that worked then keeps working. Python
-//     TTP fails to parse such a template ("mismatched tag").
+//   - It must be well formed: <name ...>, <name .../> or </name>.
+//     CDATA sections, comments and the bodies of <macro> and <doc> are
+//     skipped: their short names are text.
+//   - It is text when it is <i>, <in>, <o>, <out> or <v> inside a group
+//     (TTP's input, output and vars tags only mean something at a
+//     template's top level), when its attributes hold "{{", or when its
+//     line has other text once the tags are taken out of it (<td>, words):
+//     text before a start tag or after a closing tag. The body between
+//     them doesn't count, so <out ...>"a","b"</out> is a tag. A closing
+//     tag that closes such a start tag is text too.
+//   - The short tags left are paired with each other and with the long
+//     tags (<group>, <input>, ...) on one stack, innermost first, as XML
+//     nests them. If they all nest, they are all tags. If not (an unclosed
+//     <g>, a stray </g>), none is: every short name is text, as before
+//     gottp read short names, so a template that worked then keeps
+//     working. Python TTP fails to parse such a template ("mismatched
+//     tag").
 //
-// The warnings flag every short name read as text (Python TTP reads it as
-// a tag, so the template doesn't load there), and every short tag that
-// shares its line with text or sits in <macro> or <doc> text (it's read as
-// a tag, as in Python TTP, though it may have been meant as text).
+// The warnings name each line with a short name read as text.
 func scanShortTags(text string) (map[int]int, []string) {
 	var (
-		stack    []scanTag
-		short    []scanTag // every candidate short tag
-		loose    []int     // offsets of short names that are not well formed
-		mismatch string    // the first nesting problem
+		tokens   []scanTag
+		covered  = make([]bool, len(text)) // bytes of tags and comments
+		loose    []int                     // offsets of short names that are not well formed
+		mismatch string                    // the first nesting problem
 	)
+	cover := func(from, to int) {
+		for k := from; k < to && k < len(text); k++ {
+			covered[k] = true
+		}
+	}
 	lineOf := func(off int) int { return strings.Count(text[:off], "\n") + 1 }
 	fail := func(format string, args ...interface{}) {
 		if mismatch == "" {
 			mismatch = fmt.Sprintf(format, args...)
 		}
 	}
-	var warnings []string
+
+	// Find the tags.
 	for i := 0; i < len(text); i++ {
 		if text[i] != '<' {
 			continue
@@ -307,6 +328,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 			if end < 0 {
 				break
 			}
+			cover(i, i+end+len(endTok))
 			i += end + len(endTok) - 1
 			continue
 		}
@@ -332,16 +354,12 @@ func scanShortTags(text string) (map[int]int, []string) {
 			if end >= len(text) || text[end] != '>' {
 				end = -1
 			}
-		} else if isShort {
-			// A short start tag runs to the first '>' with no '<' before it.
-			end = strings.IndexAny(rest[1:], "<>")
-			if end >= 0 && rest[1+end] == '>' {
-				end += i + 1
-			} else {
-				end = -1
-			}
 		} else {
 			end = longTagEnd(text, nameAt+len(name))
+			if isShort && end >= 0 && strings.IndexByte(unquoted(text[nameAt:end]), '<') >= 0 {
+				// "<i <b>": a '<' outside quotes ends no tag.
+				end = -1
+			}
 		}
 		if end < 0 {
 			if isShort {
@@ -349,45 +367,118 @@ func scanShortTags(text string) (map[int]int, []string) {
 			}
 			continue
 		}
-		tag := scanTag{name: name, start: i, end: end + 1, short: isShort}
-		if isShort {
-			short = append(short, tag)
+		tag := scanTag{name: name, start: i, end: end + 1, short: isShort, closing: closing,
+			self: !closing && text[end-1] == '/', closedAt: -1}
+		tokens = append(tokens, tag)
+		cover(tag.start, tag.end)
+		if !closing && !tag.self && !isShort && (name == "macro" || name == "doc") {
+			// The body is text (Python code, documentation): skip to the
+			// closing tag.
+			for j := tag.end; j < len(text); j++ {
+				if strings.HasPrefix(text[j:], "</") && tagNameAt(text, j+2, []string{name}) != "" {
+					i = j - 1
+					break
+				}
+				if j == len(text)-1 {
+					i = j
+				}
+			}
+		}
+	}
+
+	// A short tag whose attributes hold "{{", or whose line has text
+	// besides tags, is text.
+	for k := range tokens {
+		tag := &tokens[k]
+		if !tag.short {
+			continue
+		}
+		if !tag.closing && strings.Contains(text[tag.start:tag.end], "{{") {
+			tag.text = "its attributes hold {{"
+			continue
+		}
+		// The text before a start tag and after a closing tag counts;
+		// a tag's body, which may follow the start tag on its line
+		// (<out ...>"a","b"</out>), doesn't.
+		from, to := tag.start, tag.end
+		if !tag.closing {
+			from = strings.LastIndexByte(text[:tag.start], '\n') + 1
+		}
+		if tag.closing || tag.self {
+			to = len(text)
+			if nl := strings.IndexByte(text[tag.end:], '\n'); nl >= 0 {
+				to = tag.end + nl
+			}
+		}
+		for j := from; j < to; j++ {
+			if !covered[j] && strings.IndexByte(" \t\r", text[j]) < 0 {
+				tag.text = "its line has text besides tags"
+				break
+			}
+		}
+	}
+
+	// Pair the tags, innermost first.
+	var stack []*scanTag
+	textOpen := make(map[string][]*scanTag) // short start tags read as text, by name
+	inGroup := func() bool {
+		for _, open := range stack {
+			if open.name == "group" || open.name == "g" || open.name == "grp" {
+				return true
+			}
+		}
+		return false
+	}
+	for k := range tokens {
+		tag := &tokens[k]
+		if tag.short && tag.text == "" && topLevelShortTags[tag.name] && inGroup() {
+			tag.text = "it is inside a group (TTP reads it only at a template's top level)"
+		}
+		if tag.short && tag.text == "" && tag.closing && len(textOpen[tag.name]) > 0 &&
+			(len(stack) == 0 || stack[len(stack)-1].name != tag.name) {
+			tag.text = fmt.Sprintf("it closes a <%s> read as text", tag.name)
+		}
+		if tag.text != "" {
+			open := textOpen[tag.name]
+			switch {
+			case tag.closing && len(open) > 0:
+				open[len(open)-1].closedAt = tag.start
+				tag.folded = true
+				textOpen[tag.name] = open[:len(open)-1]
+			case !tag.closing && !tag.self:
+				textOpen[tag.name] = append(open, tag)
+			}
+			continue
 		}
 		switch {
-		case !closing && text[end-1] == '/':
-			// Self-closing: nothing to pair.
-			if isShort && len(stack) > 0 {
-				checkShortTagPlace(text, tag, stack[len(stack)-1], lineOf, &warnings)
-			}
-		case !closing:
-			if isShort && len(stack) > 0 {
-				checkShortTagPlace(text, tag, stack[len(stack)-1], lineOf, &warnings)
-			}
+		case tag.self:
+			// Nothing to pair.
+		case !tag.closing:
 			stack = append(stack, tag)
-		case len(stack) > 0 && stack[len(stack)-1].name == name:
+		case len(stack) > 0 && stack[len(stack)-1].name == tag.name:
 			stack = stack[:len(stack)-1]
-		case isShort:
+		case tag.short:
 			if len(stack) == 0 {
-				fail("</%s> at line %d closes no tag", name, lineOf(i))
+				fail("</%s> at line %d closes no tag", tag.name, lineOf(tag.start))
 			} else {
 				top := stack[len(stack)-1]
-				fail("</%s> at line %d closes <%s> from line %d", name, lineOf(i), top.name, lineOf(top.start))
+				fail("</%s> at line %d closes <%s> from line %d", tag.name, lineOf(tag.start), top.name, lineOf(top.start))
 			}
 		default:
 			// A long closing tag: pop to its start tag, if there is one.
 			// Short tags left open in between don't nest. A long tag that
 			// doesn't nest is the XML decoder's to report.
-			for k := len(stack) - 1; k >= 0; k-- {
-				if stack[k].name != name || stack[k].short {
+			for j := len(stack) - 1; j >= 0; j-- {
+				if stack[j].name != tag.name || stack[j].short {
 					continue
 				}
-				for _, open := range stack[k+1:] {
+				for _, open := range stack[j+1:] {
 					if open.short {
-						fail("<%s> at line %d is not closed before </%s> at line %d", open.name, lineOf(open.start), name, lineOf(i))
+						fail("<%s> at line %d is not closed before </%s> at line %d", open.name, lineOf(open.start), tag.name, lineOf(tag.start))
 						break
 					}
 				}
-				stack = stack[:k]
+				stack = stack[:j]
 				break
 			}
 		}
@@ -399,57 +490,73 @@ func scanShortTags(text string) (map[int]int, []string) {
 		}
 	}
 
+	type textName struct {
+		off    int
+		reason string
+	}
+	var asText []textName
+	for _, off := range loose {
+		asText = append(asText, textName{off, "it is not a well-formed tag"})
+	}
 	var starts map[int]int
-	if mismatch == "" {
-		for _, tag := range short {
+	var warnings []string
+	if mismatch != "" {
+		warnings = append(warnings, fmt.Sprintf("short tag names (<g>, <i>, <o>, ...) are all read as text, not as tags, because they don't nest as XML tags: %s (Python TTP fails to parse this template: \"mismatched tag\")", mismatch))
+	}
+	for _, tag := range tokens {
+		switch {
+		case !tag.short:
+		case tag.folded:
+		case tag.text != "":
+			reason := tag.text
+			if tag.closedAt >= 0 && lineOf(tag.closedAt) != lineOf(tag.start) {
+				reason += fmt.Sprintf(" (so is its </%s> at line %d)", tag.name, lineOf(tag.closedAt))
+			}
+			asText = append(asText, textName{tag.start, reason})
+		case mismatch != "":
+			asText = append(asText, textName{tag.start, "the short tags don't nest"})
+		default:
 			if starts == nil {
 				starts = make(map[int]int)
 			}
 			starts[tag.start] = tag.end
 		}
-	} else {
-		warnings = nil // the tags that would have been flagged are text
-		warnings = append(warnings, fmt.Sprintf("short tag names (<g>, <i>, <o>, ...) are all read as text, not as tags, because they don't nest as XML tags: %s (Python TTP fails to parse this template: \"mismatched tag\")", mismatch))
-		for _, tag := range short {
-			loose = append(loose, tag.start)
-		}
-		sort.Ints(loose)
 	}
+	sort.Slice(asText, func(i, j int) bool { return asText[i].off < asText[j].off })
 	lastLine := 0
-	for _, off := range loose {
-		line := lineOf(off)
+	for _, t := range asText {
+		line := lineOf(t.off)
 		if line == lastLine {
 			continue
 		}
 		lastLine = line
-		name := tagNameAt(text, off+1, shortTags)
+		name := tagNameAt(text, t.off+1, shortTags)
 		if name == "" {
-			name = tagNameAt(text, off+2, shortTags)
+			name = tagNameAt(text, t.off+2, shortTags)
 		}
-		warnings = append(warnings, fmt.Sprintf("short tag name <%s> at line %d is read as text, not as a tag: %q (Python TTP reads it as a tag and fails to parse the template)", name, line, lineText(text, off)))
+		warnings = append(warnings, fmt.Sprintf("short tag name <%s> at line %d is read as text, not as a tag, because %s: %q (Python TTP reads it as a tag)", name, line, t.reason, lineText(text, t.off)))
 	}
 	return starts, warnings
 }
 
-// checkShortTagPlace warns about a short tag that is read as a tag but may
-// have been meant as text: one in <macro> or <doc> text, and one that
-// shares its line with text, as a data line does.
-func checkShortTagPlace(text string, tag, parent scanTag, lineOf func(int) int, warnings *[]string) {
-	line := lineOf(tag.start)
-	if !parent.short && (parent.name == "macro" || parent.name == "doc") {
-		*warnings = append(*warnings, fmt.Sprintf("<%s> at line %d in <%s> text is read as a tag (as in Python TTP), not as text: %q", tag.name, line, parent.name, lineText(text, tag.start)))
-		return
+// unquoted returns s with its quoted parts ("...", '...') taken out.
+func unquoted(s string) string {
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		default:
+			b.WriteByte(c)
+		}
 	}
-	lineStart := strings.LastIndexByte(text[:tag.start], '\n') + 1
-	before := strings.TrimSpace(text[lineStart:tag.start])
-	lineEnd := strings.IndexByte(text[tag.end:], '\n')
-	if lineEnd < 0 {
-		lineEnd = len(text) - tag.end
-	}
-	after := strings.TrimSpace(text[tag.end : tag.end+lineEnd])
-	if (before != "" && !strings.HasSuffix(before, ">")) || (after != "" && !strings.HasPrefix(after, "<")) {
-		*warnings = append(*warnings, fmt.Sprintf("<%s> at line %d shares its line with text but is read as a tag (as in Python TTP), not as text: %q", tag.name, line, lineText(text, tag.start)))
-	}
+	return b.String()
 }
 
 // lineText returns the line of text holding offset off, without its line
@@ -1087,6 +1194,13 @@ func (t *Template) loadOutputBody(content, load string) (interface{}, error) {
 				return v, nil
 			}
 		}
+		if err == nil && len(body) > 0 {
+			// gottp reads the name = value lines and skips the rest, as
+			// for <vars>; Python TTP execs the body, which fails.
+			for _, line := range loader.Skipped {
+				t.Warnings = append(t.Warnings, fmt.Sprintf("<output> body line %q is not a Python name = value line; gottp skips it and applies the body's other settings, but Python TTP can't run the body (it ignores the body on a SyntaxError and fails the parse on any other error)", line))
+			}
+		}
 		return body, err
 	case "yaml":
 		var v interface{}
@@ -1140,7 +1254,7 @@ func isEmptyValue(v interface{}) bool {
 }
 
 // settingString is a setting's value as text: a string as it is, a bool
-// as Python writes it, and anything else in Go's default format.
+// or float as Python writes it, and anything else in Go's default format.
 func settingString(value interface{}) string {
 	switch v := value.(type) {
 	case string:
@@ -1152,6 +1266,8 @@ func settingString(value interface{}) string {
 		return "False"
 	case nil:
 		return "None"
+	case float64:
+		return call.Str(v) // 1.0, as Python's str() writes it
 	}
 	return fmt.Sprint(value)
 }

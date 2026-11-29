@@ -1,0 +1,11 @@
+<group name="g">
+i {{ n | _start_ }} {{ m }}
+i {{ n | _start_ }}
+</group>
+<output>
+format = "csv"
+path = "g"
+headers = ["m", "n"]
+missing = 1.0
+sep = 2.0
+</output>

@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 159 / skipped-by-issue 35 / design 6 of 200
-gottp repros: pass 548 / skipped-by-issue 2 / design 7 of 557
-source-map parity: same 760 / diverge 0 of 760
-stream snapshots: 459 streamable of 760 cases
+gottp repros: pass 551 / skipped-by-issue 2 / design 9 of 562
+source-map parity: same 765 / diverge 0 of 765
+stream snapshots: 464 streamable of 765 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -602,12 +602,17 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue101_output_body_missing_int_tabulate` | `missing = 0` with `format = "tabulate"` (#101) | passes |
 | `issue101_output_body_strict_zero` | `strict = 0` turns strict off, as Python's truth test does (#101) | passes |
 | `issue101_output_body_csv_sep_int` | `sep = 1` is written as its str() (#101) | passes |
+| `issue101_output_body_float_csv` | `missing = 1.0` and `sep = 2.0` are written as Python's str(), `1.0` and `2.0` (#101) | passes |
 | `issue262_short_output_tags` | `<out>` and `<o>` are outputs (#262's repro) | passes |
 | `issue262_short_output_tag_body` | `<out>` with its settings in the body (#262, #101) | passes |
 | `issue262_short_group_tags` | `<g>` and `<grp>` are groups (#262) | passes |
 | `issue262_nested_short_group` | a `<g>` child group inside a `<group>` (#262) | passes |
 | `issue262_short_vars_tag` | `<v name="vv">` is a named `<vars>` tag (#262) | passes |
 | `issue262_short_input_tag` | `<i>` and `<in>` are inputs (#262) | passes |
+| `issue262_short_tag_quoted_gt` | a quoted `>` in a short tag's attribute (`<g name="b>c">`) doesn't end the tag (#262) | passes |
+| `issue262_short_output_tag_quoted_gt` | the same for `<out format="json" description="a>b"/>` (#262) | passes |
+| `issue262_short_input_name_in_group_is_text` | an `<i>` on its own lines inside a group is text, as on main, where TTP reads an input tag and matches each line on its own (#262) | design |
+| `issue262_short_tag_after_text_is_text` | `name <i>{{ name }}</i>` is text, as on main, where TTP's group matches nothing (#262) | design |
 
 ## Source-map parity
 

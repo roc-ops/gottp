@@ -129,7 +129,7 @@ Template variables
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-values-that-are-json-not-python-gottp-extension-cluster-5>`__).
 * An ``<output>`` body is read with the ``<vars>`` loader, so the
   differences above apply to it too, and a body with a line Python can't run
-  still gives the settings gottp can read
+  still gives the settings gottp can read, with a warning naming the line
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-settings-in-the-tag-body-101>`__).
 * ``getfilename`` always gives ``text_data`` (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#getfilename-cluster-5>`__).
 
@@ -149,9 +149,11 @@ Template structure
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#template-pathchar-is-ignored-239>`__).
 * A child ``<group name="">`` gives sibling records; use ``name="_"`` for the
   null path (`#244 <https://github.com/roc-ops/gottp/issues/244>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-child-group-name-244>`__).
-* Short tag names (``<g>``, ``<o>``, ``<i>`` and the others) that don't all
-  nest as XML tags, such as ``<g>`` in a group's line with no ``</g>``, are
-  all template text, with a warning for each; TTP fails to load the template
+* Short tag names (``<g>``, ``<o>``, ``<i>`` and the others) in a data line,
+  such as ``<i>`` inside a group, ``<g id="{{ id }}">`` or
+  ``<td><i>{{ name }}</i></td>``, and in a ``<macro>`` or ``<doc>`` body, are
+  template text, with a warning; so are all of them when the rest don't nest
+  as XML tags. TTP reads them as tags and fails or gives other results
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#short-tag-names-in-data-lines-gottp-extension-262>`__).
 * ``delete`` is a gottp alias of the group function ``del``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-delete-gottp-alias>`__).

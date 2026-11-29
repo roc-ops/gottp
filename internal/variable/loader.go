@@ -17,6 +17,9 @@ type Loader struct {
 	// exec would fail: a dict or list that is JSON but not a Python literal
 	// (true, false, null), and a bare true, false, null or none.
 	Warnings []string
+	// Skipped holds the lines LoadPython skipped because they are not a
+	// name = value line (Python's exec would run them, or fail).
+	Skipped []string
 }
 
 // NewLoader creates a new variable loader
@@ -83,6 +86,7 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 		// Try to parse key = value
 		parts := strings.SplitN(line, "=", 2)
 		if len(parts) != 2 {
+			l.Skipped = append(l.Skipped, line)
 			continue
 		}
 		key := strings.TrimSpace(parts[0])

@@ -1,0 +1,4 @@
+<group name="g">
+i {{ n }}
+</group>
+<out format="json" description="a>b"/>

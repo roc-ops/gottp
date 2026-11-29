@@ -42,9 +42,9 @@ format = "csv"
 	}
 }
 
-// A short name that isn't a well-formed tag is text, as before #262:
-// Python TTP fails to parse such a template (an unclosed tag), and
-// gottp keeps the line as pattern text rather than dropping it.
+// A short name in a group's data line is text, as before #262 (Python
+// TTP reads it as a tag, and fails or gives garbage), with a warning
+// naming its line.
 func TestShortTagNameInDataStaysText(t *testing.T) {
 	tmpl, err := ParseTemplate(`<group name="a">
 interface {{ n }} <g>
@@ -68,10 +68,12 @@ v <in>{{ k }}<out
 		t.Errorf("short names in data became tags: %+v", tmpl)
 	}
 	wantWarnings(t, tmpl.Warnings,
-		"read as text, not as tags, because they don't nest",
-		`short tag name <g> at line 2 is read as text`,
+		`short tag name <g> at line 2 is read as text, not as a tag, because its line has text besides tags`,
 		`short tag name <i> at line 3 is read as text`,
 		`short tag name <in> at line 4 is read as text`)
+	if len(tmpl.Warnings) != 3 {
+		t.Errorf("warnings = %q", tmpl.Warnings)
+	}
 }
 
 // wantWarnings checks that each of wants is in one of warnings.
@@ -91,56 +93,86 @@ func wantWarnings(t *testing.T, warnings []string, wants ...string) {
 	}
 }
 
-// Short names pair with each other and with the long tags as XML nests
-// them. A <i> data line closed by </group>, and a </i> in another group,
-// don't pair: all short names are text, as before #262, so the template
-// keeps both groups (Python TTP fails: "mismatched tag").
+// The short tags left once those in data are text pair with each other
+// and with the long tags as XML nests them. If one doesn't nest, all are
+// text, as before #262 (Python TTP fails: "mismatched tag").
 func TestShortTagNamesThatDontNestAreText(t *testing.T) {
-	tmpl, err := ParseTemplate("<group name=\"g\">\n<i> {{ n }}\n</group>\n<group name=\"h\">\nx {{ m }} </i>\n</group>")
+	// An unclosed <g>: the <out .../> is text too.
+	tmpl, err := ParseTemplate("<g name=\"a\">\nx {{ n }}\n<group name=\"b\">\ny {{ m }}\n</group>\n<out format=\"json\"/>")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tmpl.Groups) != 2 || len(tmpl.Inputs) != 0 {
-		t.Fatalf("groups %+v, inputs %+v", tmpl.Groups, tmpl.Inputs)
-	}
-	if !strings.Contains(tmpl.Groups[0].Pattern, "<i> {{ n }}") || !strings.Contains(tmpl.Groups[1].Pattern, "x {{ m }} </i>") {
-		t.Errorf("patterns %q, %q", tmpl.Groups[0].Pattern, tmpl.Groups[1].Pattern)
+	if len(tmpl.Groups) != 1 || tmpl.Groups[0].Name != "b" || len(tmpl.Outputs) != 0 {
+		t.Errorf("groups %+v, outputs %+v", tmpl.Groups, tmpl.Outputs)
 	}
 	wantWarnings(t, tmpl.Warnings,
-		"<i> at line 2 is not closed before </group> at line 3",
-		`short tag name <i> at line 2 is read as text, not as a tag: "<i> {{ n }}"`,
-		`short tag name <i> at line 5 is read as text, not as a tag: "x {{ m }} </i>"`)
+		"<g> at line 1 is never closed",
+		"short tag name <g> at line 1 is read as text, not as a tag, because the short tags don't nest",
+		"short tag name <out> at line 6 is read as text")
 
-	// An unclosed outer <g>: the inner <g> isn't paired with </g> either.
-	tmpl, err = ParseTemplate("<g name=\"a\">\nx <g> {{ n }}\n</g>")
+	// A stray </g>.
+	tmpl, err = ParseTemplate("<group name=\"a\">\nx {{ n }}\n</g>\n</group>")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tmpl.Groups) != 0 {
+	if len(tmpl.Groups) != 1 {
 		t.Errorf("groups = %+v", tmpl.Groups)
 	}
-	wantWarnings(t, tmpl.Warnings, "<g> at line 1 is never closed", "short tag name <g> at line 2 is read as text")
+	wantWarnings(t, tmpl.Warnings, "</g> at line 3 closes <group> from line 1", "short tag name <g> at line 3 is read as text")
 }
 
-// A short tag that is read as a tag but looks like text is flagged: one
-// that shares its line with text, and one in <macro> or <doc> text.
-func TestShortTagLooksLikeTextWarning(t *testing.T) {
-	tmpl, err := ParseTemplate("<doc>\nsee <i>x</i>\n</doc>\n<macro>\n<o/>\ndef f(d):\n    return d\n</macro>\n<group name=\"a\">\nx {{ n }} <i>b</i>\n</group>")
-	if err != nil {
-		t.Fatal(err)
+// Which short names are text, and the one warning each gets.
+func TestShortTagTextRules(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		// <i>, <in>, <o>, <out> and <v> in a group; the closing tag is
+		// named in its start tag's warning.
+		{"<group name=\"g\">\n<i>\n<name>{{ name }}</name>\n</i>\n</group>",
+			[]string{`<i> at line 2 is read as text, not as a tag, because it is inside a group (TTP reads it only at a template's top level) (so is its </i> at line 4)`}},
+		{"<g name=\"g\">\n<out/>\nx {{ n }}\n</g>",
+			[]string{`<out> at line 2 is read as text, not as a tag, because it is inside a group`}},
+		// {{ in the attributes.
+		{"<group name=\"s\">\n<g id=\"{{ id }}\">\nx {{ w }}\n</g>\n</group>",
+			[]string{`<g> at line 2 is read as text, not as a tag, because its attributes hold {{ (so is its </g> at line 4)`}},
+		// Text on the line.
+		{"<group name=\"g\">\n<td><i>{{ name }}</i></td>\n</group>",
+			[]string{`<i> at line 2 is read as text, not as a tag, because its line has text besides tags`}},
+		{"x <g name=\"a\">\ny {{ n }}\n</g>",
+			[]string{`<g> at line 1 is read as text, not as a tag, because its line has text besides tags (so is its </g> at line 3)`}},
+		// <macro> and <doc> bodies are text.
+		{"<doc>\nsee <i>x</i>\n</doc>\n<macro>\ndef m(data):\n    data[\"h\"] = \"<i>\" + data[\"i\"] + \"</i>\"\n    return data\n</macro>\n<o/>", nil},
+		// A quoted '>' doesn't end the tag (no warning).
+		{"<g name=\"b\" x=\"1>0\">\nx {{ n }}\n</g>", nil},
+	} {
+		tmpl, err := ParseTemplate(c.text)
+		if err != nil {
+			t.Fatalf("%q: %v", c.text, err)
+		}
+		if len(tmpl.Warnings) != len(c.want) {
+			t.Errorf("%q: warnings = %q, want %d", c.text, tmpl.Warnings, len(c.want))
+			continue
+		}
+		wantWarnings(t, tmpl.Warnings, c.want...)
 	}
-	wantWarnings(t, tmpl.Warnings,
-		`<i> at line 2 in <doc> text is read as a tag`,
-		`<o> at line 5 in <macro> text is read as a tag`,
-		`<i> at line 10 shares its line with text but is read as a tag`)
 
-	// Well-placed short tags aren't flagged.
-	tmpl, err = ParseTemplate("<g name=\"a\">\ni {{ n }}\n<grp name=\"b\">\nx {{ m }}\n</grp>\n</g>\n<out format=\"json\"/>")
+	// The macro keeps its "<i>" text.
+	tmpl, err := ParseTemplate("<macro>\ndef m(data):\n    data[\"h\"] = \"<i>\" + data[\"i\"] + \"</i>\"\n    return data\n</macro>\n<group name=\"a\" macro=\"m\">\nint {{ i }}\n</group>")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tmpl.Warnings) != 0 {
-		t.Errorf("warnings = %q", tmpl.Warnings)
+	if len(tmpl.Macros) != 1 || !strings.Contains(tmpl.Macros[0].Content, `"<i>" + data["i"] + "</i>"`) {
+		t.Errorf("macros = %+v", tmpl.Macros)
+	}
+
+	// Short tags used as TTP means them aren't flagged.
+	tmpl, err = ParseTemplate("<g name=\"a\">\ni {{ n }}\n<grp name=\"b\">\nx {{ m }}\n</grp>\n</g>\n<out format=\"json\"/>\n<v name=\"vv\">\nx = 1\n</v>\n<in load=\"text\">\ni z\n</in>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tmpl.Warnings) != 0 || len(tmpl.Outputs) != 1 || len(tmpl.Inputs) != 1 || len(tmpl.Groups) != 1 {
+		t.Errorf("warnings %q, outputs %d, inputs %d, groups %d", tmpl.Warnings, len(tmpl.Outputs), len(tmpl.Inputs), len(tmpl.Groups))
 	}
 }
 
@@ -149,23 +181,29 @@ func TestShortTagStarts(t *testing.T) {
 		text string
 		want []int
 	}{
+		{"<g name=\"a\">\nx\n</g>", []int{0, 15}},
+		// A body on the tag's line is no text on the line.
 		{`<g name="a">x</g>`, []int{0, 13}},
+		// Text before the start tag or after the closing tag is.
+		{`y <g name="a">x</g>`, nil},
+		{`<g name="a">x</g> y`, nil},
 		{`<o/>`, []int{0}},
 		{`<o format="json" />`, []int{0}},
+		{`<o format="a>b" />`, []int{0}},
 		{`<g>`, nil},
 		{`</g>`, nil},
 		{`<gx>a</gx>`, nil},
 		// The outer <g> is never closed, so none is a tag.
-		{`<g><g>a</g>`, nil},
-		{`<g><g>a</g></g>`, []int{0, 3, 7, 11}},
+		{"<g>\n<g>\n</g>", nil},
+		{"<g>\n<g>\n</g>\n</g>", []int{0, 4, 8, 13}},
 		// Short and long tags nest on one stack.
-		{"<group>\n<i> a\n</group>\n<group>\nx </i>\n</group>", nil},
 		{"<g>\n<group>\n</g>\n</group>", nil},
 		{"<group>\n<g>\n</g>\n</group>\n<o/>", []int{8, 12, 26}},
 		{`</i>`, nil},
 		{`<!-- <g>a</g> -->`, nil},
-		{`<i>a</i >`, []int{0, 4}},
+		{"<i>\na\n</i >", []int{0, 6}},
 		{`<i a="<b>">`, nil},
+		{`<i <b>`, nil},
 	}
 	for _, c := range cases {
 		got := shortTagStarts(c.text)
@@ -272,5 +310,21 @@ func TestShortTagSpans(t *testing.T) {
 	}
 	if got := ShortTagSpans("<group name=\"g\">\n<i> {{ n }}\n</group>"); len(got) != 0 {
 		t.Errorf("ShortTagSpans = %v, want none", got)
+	}
+}
+
+// #101: a python <output> body line that isn't name = value is skipped,
+// as in <vars>, with a warning naming it (Python TTP can't run the body).
+func TestOutputBodyNotPythonWarning(t *testing.T) {
+	tmpl, err := ParseTemplate("<group name=\"g\">\ni {{ n }}\n</group>\n<output>\nformat = \"json\"\nthis is not python\n</output>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tmpl.Outputs[0].Format != "json" {
+		t.Errorf("format = %q", tmpl.Outputs[0].Format)
+	}
+	wantWarnings(t, tmpl.Warnings, `<output> body line "this is not python" is not a Python name = value line`)
+	if len(tmpl.Warnings) != 1 {
+		t.Errorf("warnings = %q", tmpl.Warnings)
 	}
 }

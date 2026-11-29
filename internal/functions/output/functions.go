@@ -652,7 +652,9 @@ func pythonLikeString(val interface{}, sortKeys bool) string {
 		return "False"
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		return fmt.Sprintf("%v", v)
-	case float32, float64:
+	case float64:
+		return call.Str(v) // Python's str(): 1.0, not 1
+	case float32:
 		return fmt.Sprintf("%v", v)
 	case []interface{}:
 		// List representation: [item1, item2, ...]

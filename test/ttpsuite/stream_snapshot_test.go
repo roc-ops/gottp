@@ -163,6 +163,7 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue101_output_attribute_and_body_combine":       "<output format=csv> turns Parse's result into text",
 	"gottp-repros/issue101_output_body_comment_and_headers_string":  "<output> format = \"csv\" turns Parse's result into text",
 	"gottp-repros/issue101_output_body_csv_sep_int":                 "<output> format = \"csv\" turns Parse's result into text",
+	"gottp-repros/issue101_output_body_float_csv":                   "<output> format = \"csv\" turns Parse's result into text",
 	"gottp-repros/issue101_output_body_missing_int_csv":             "<output> format = \"csv\" turns Parse's result into text",
 	"gottp-repros/issue101_output_body_missing_int_table":           "<output> format = \"table\" reshapes Parse's result",
 	"gottp-repros/issue101_output_body_missing_int_tabulate":        "<output> format = \"tabulate\" turns Parse's result into text",
@@ -179,6 +180,7 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue101_output_is_equal_python_body":             "a group-specific is_equal output replaces the group's result",
 	"gottp-repros/issue101_output_is_equal_text_body":               "a group-specific is_equal output replaces the group's result",
 	"gottp-repros/issue262_short_output_tag_body":                   "<out> format = \"json\" turns Parse's result into text",
+	"gottp-repros/issue262_short_output_tag_quoted_gt":              "<out format=\"json\"> turns Parse's result into text",
 	"gottp-repros/issue262_short_output_tags":                       "<out format=csv> and <o format=json> turn Parse's result into text",
 }
 
