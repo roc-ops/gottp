@@ -9,9 +9,9 @@ The documentation includes several Markdown files that can be viewed directly:
 ### Main Documentation Files:
 - **`README.md`** (root) - Project overview and quick start
 - **`docs/USER_GUIDE.md`** - Complete user guide
-- **`docs/MIGRATION_GUIDE.md`** - Guide for migrating from Python TTP
-- **`docs/PYTHON_MACROS.md`** - Python macro setup and usage
-- **`CHANGELOG.md`** - Recent changes and fixes
+- **`docs/MIGRATION_GUIDE.md`** - Upgrading to v0.1.14, and migrating from Python TTP
+- **`test/comparison/KNOWN_DIFFERENCES.md`** - Known differences from Python TTP
+- **`CHANGELOG.md`** - Changes in each release
 
 ### View in Terminal:
 ```bash
@@ -76,8 +76,8 @@ The RST source files are in `docs/source/`:
 - **`docs/source/index.rst`** - Main documentation index
 - **`docs/source/Overview.rst`** - Introduction
 - **`docs/source/Quick start.rst`** - Getting started
-- **`docs/source/Match Variables/Indicators.rst`** - Match indicators (recently updated)
-- **`docs/source/Outputs/Functions.rst`** - Output functions (recently updated)
+- **`docs/source/Match Variables/Indicators.rst`** - Match indicators
+- **`docs/source/Macro Tag/Macro Tag.rst`** - Macros
 - And many more...
 
 You can view these files directly, though they're formatted for Sphinx rendering.
@@ -103,12 +103,3 @@ You can view these files directly, though they're formatted for Sphinx rendering
 - Start with `README.md` for overview
 - Check `docs/USER_GUIDE.md` for detailed usage
 - See `docs/source/` for complete reference documentation
-
-## Recently Updated Documentation
-
-The following documentation was recently updated:
-- `docs/source/Outputs/Functions.rst` - `traverse` function argument order
-- `docs/source/Match Variables/Indicators.rst` - `_start_` and `_end_` behavior
-- `docs/source/Writing templates/How to parse hierarchical (configuration) data.rst` - Start pattern examples
-- `CHANGELOG.md` - Recent fixes and changes
-

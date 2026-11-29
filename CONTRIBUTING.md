@@ -1,65 +1,84 @@
 # Contributing to GoTTP
 
-Thank you for your interest in contributing to GoTTP! This document provides guidelines for setting up your development environment and running tests.
+This document covers setting up a development environment, running the tests, and the conventions the repository follows.
 
 ## Prerequisites
 
-- **Go**: Version 1.21 or higher.
-- **Python**: Version 3.x (required for running comparison tests against the original TTP).
+- **Go**: the version in `go.mod` (Go 1.24 or later). CI uses `go-version-file: go.mod`.
+- **Python 3.12** with the pinned Python TTP, for the comparison tests and the Python differential tests. CI uses Python 3.12.
 
 ## Getting Started
 
 1. **Clone the repository**
+
    ```bash
    git clone https://github.com/roc-ops/gottp.git
    cd gottp
    ```
 
-2. **Install Dependencies**
+2. **Install the Go dependencies**
+
    ```bash
    go mod download
    ```
 
+3. **Set up Python TTP** in a virtualenv. The version is pinned (`ttp==0.10.1`, `pyyaml==6.0.3`); the comparison suite fails on any other version.
+
+   ```bash
+   python3.12 -m venv .venv-ttp
+   .venv-ttp/bin/pip install -r test/comparison/requirements.txt
+   export GOTTP_PYTHON="$PWD/.venv-ttp/bin/python"
+   ```
+
 ## Project Structure
 
-- `cmd/`: Main applications (`gottp` CLI and `gottp-gen`).
-- `internal/`: Core logic, including the parser, compiler, and runtime.
-- `docs/`: Documentation files.
-- `tests/`: Integration and comparison tests.
-- `ttp-original/`: (Optional) Clone of the original Python TTP repository for comparison testing.
+- `gottp.go`, `doc.go`, ...: the public API (package `gottp`).
+- `api/python/`: the Python-style API behind `NewParser`.
+- `internal/`: the parser, compiler, runtime, pattern engine, functions, macros, formatters and YANG validation.
+- `test/`: integration tests. `test/comparison/` compares GoTTP with Python TTP; `test/ttpsuite/` replays TTP 0.10.1's own test suite and the gottp issue repros.
+- `examples/`: runnable example programs.
+- `editor/`: the browser editor (WebAssembly).
+- `docs/`: the user and migration guides (Markdown) and the reference documentation (Sphinx, `docs/source/`).
+- `ttp-original/`: (optional) a clone of Python TTP, for reading its source.
+
+`GLOSSARY.md` defines the terms used in code and issues. `AGENTS.md` describes the issue tracker and labels.
 
 ## Running Tests
 
-### Unit Tests
-
-Run the standard Go test suite:
+### All Tests
 
 ```bash
-go test ./...
+GOTTP_PYTHON=/path/to/.venv-ttp/bin/python go test ./...
 ```
+
+Without Python TTP 0.10.1, `test/comparison` **fails**; it doesn't skip. To skip it on purpose, set `GOTTP_SKIP_PYTHON_TTP=1`. The differential tests in `internal/pyre`, `internal/pymethod` and others compare with Python 3.12 and skip when `GOTTP_PYTHON` isn't set.
+
+CI also runs `go vet ./...`, `go test -race`, staticcheck and `GOOS=js GOARCH=wasm go build ./...`.
 
 ### Comparison Tests
 
-To run the comparison tests, you need to have the original Python TTP library available.
+```bash
+GOTTP_PYTHON=/path/to/.venv-ttp/bin/python go test ./test/comparison/... -v
+```
 
-1. **Install Python TTP** (if not already installed):
-   You can install it from PyPI or use the local `ttp-original` folder if you have it.
-   ```bash
-   pip install ttp
-   ```
-   *Or, if using the local submodule:*
-   ```bash
-   cd ttp-original
-   pip install -e .
-   ```
+See [test/comparison/README.md](test/comparison/README.md).
 
-2. **Run Comparison Tests**:
-   ```bash
-   go test ./test/comparison/...
-   ```
+### TTP Test Suite
+
+```bash
+go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
+```
+
+This needs no Python. `test/ttpsuite/known_failures.json` lists every case that doesn't match TTP yet. The test fails when a listed case starts passing, so remove the entry when a fix turns a case on. To add a repro for a bug, write `NAME.ttp` and `NAME.txt` under `test/ttpsuite/testdata/gottp-repros/` and run `record.py expect` with Python TTP to record TTP's result. See [test/ttpsuite/README.md](test/ttpsuite/README.md).
+
+## Conventions
+
+- **CHANGELOG**: add each user-visible change under `## [Unreleased]` in `CHANGELOG.md`.
+- **Differences from Python TTP**: record each one in `test/comparison/KNOWN_DIFFERENCES.md` and in `docs/source/Differences from Python TTP.rst`. The two lists must agree.
+- **Docs**: when behaviour changes, update `docs/USER_GUIDE.md`, `docs/MIGRATION_GUIDE.md` or the reference under `docs/source/` too.
 
 ## Code Style
 
 - Follow standard Go conventions (Effective Go).
-- Ensure all code is formatted with `gofmt`.
-- Run `go vet` before submitting changes.
+- Format new and changed code with `gofmt`.
+- Run `go vet ./...` before submitting changes.

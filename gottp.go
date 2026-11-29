@@ -15,8 +15,10 @@ import (
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
-// ValidateTemplate validates a template string before compilation.
-// Returns an error if the template has validation issues.
+// ValidateTemplate runs a basic check on a template string: it returns an
+// error only when the text has no <template> or <group> tag. It does not
+// find the errors CompileTemplate finds (see issue #245); use
+// CompileTemplate and GetWarnings to check a template.
 func ValidateTemplate(templateStr string) error {
 	v := validator.NewValidator()
 	result := v.ValidateTemplateString(templateStr, "")
@@ -146,8 +148,8 @@ func dropProvidedUnknownWarnings(ct *compiler.CompiledTemplate, fns *compiled.Ru
 // multiple goroutines, though each goroutine should create its own Runtime
 // instance (which happens automatically in Parse()).
 //
-// Compiled templates can be serialized and saved for later use, or embedded
-// in Go code using the gottp-gen code generation tool.
+// Compiled templates can be saved with SaveCompiledTemplate and loaded
+// again with LoadCompiledTemplate.
 type CompiledTemplate struct {
 	compiled         *compiler.CompiledTemplate
 	compileFunctions *compiled.RuntimeFunctions // compile-time custom function overrides from CompileOptions
@@ -161,7 +163,11 @@ func newCompiledTemplate(ct *compiler.CompiledTemplate) *CompiledTemplate {
 	return &CompiledTemplate{compiled: ct, pipelines: compiled.NewPipelineCache()}
 }
 
-// GetWarnings returns compilation warnings (non-fatal issues like Python-specific syntax in Starlark macros)
+// GetWarnings returns the compile warnings: problems that don't stop the
+// template from compiling, such as an unknown function name (skipped), a
+// Python TTP function gottp doesn't support (skipped), a "|" inside quotes
+// that splits a function chain, or a macro block that failed to compile as
+// Starlark (skipped).
 func (ct *CompiledTemplate) GetWarnings() []string {
 	if ct.compiled == nil {
 		return []string{}
@@ -214,9 +220,7 @@ type VarRange struct {
 //
 // This method is stateless and can be called repeatedly without reset.
 // It does not modify the CompiledTemplate instance, making it safe for
-// concurrent use. However, for best performance with concurrent parsing,
-// create a new CompiledTemplate instance for each goroutine or use the
-// parallel parsing utilities.
+// concurrent use from several goroutines.
 //
 // Parse does not validate: options.YANGModules is ignored (the modules are
 // not even loaded). Use ParseWithValidation for YANG validation results.
@@ -227,7 +231,9 @@ type VarRange struct {
 //   - options: Parse options (can be nil for defaults)
 //
 // Returns:
-//   - Parsed results as interface{} (typically map[string]interface{} or []interface{})
+//   - Parsed results: a []interface{} with one item per input (TTP's
+//     per_input results), or the merged map for a template with
+//     results="per_template"
 //   - error if parsing fails
 //
 // Example:
@@ -686,7 +692,8 @@ func (p *PythonParser) AddTemplate(template string) error {
 	return p.parser.AddTemplate(template)
 }
 
-// AddInput adds input data
+// AddInput adds input data under inputName. Note the order: the data comes
+// first. Adding a second input under the same name keeps both, as TTP does.
 func (p *PythonParser) AddInput(data, inputName string) {
 	p.parser.AddInput(data, inputName)
 }
@@ -701,7 +708,8 @@ func (p *PythonParser) Parse() error {
 	return p.parser.Parse()
 }
 
-// Result returns results
+// Result returns the results in Python TTP's shape: one item per template,
+// each holding that template's per-input results.
 func (p *PythonParser) Result() []interface{} {
 	return p.parser.Result()
 }
