@@ -1,0 +1,6 @@
+<vars name="info">
+a = "1"
+</vars>
+<group name="g">
+v {{ v | default("none") }}
+</group>

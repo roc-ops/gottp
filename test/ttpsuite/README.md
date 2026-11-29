@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -270,6 +270,61 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `null_path_mid_dynamic` | passes; a `_` mid-path (`x._.{{ intf }}`) is skipped, but the first record's branch also adds a `"_"` key, as TTP's `list_to_dict_fwd` does (it compares a tuple with `"_"`) |
 | `null_path_mid_list` | passes; the same for `a._.b*`, which adds `"_": {"b": []}` |
 | `null_path_twice` | passes; with `_._` the first record is saved under `"_"`, and later ones merge into the root, as TTP's `dict_by_path` pops the leading `_` from the record's path |
+| `issue168_per_template_inputs_keep_records` | passes; with `results="per_template"` the records of an `<input>` tag and the added input are both kept (#168, fixed on main by #179 and #192) |
+| `issue168_per_template_datum_then_group_order` | passes; each input is parsed by every group in turn, so the records come in input order, then group order, as in TTP's `parse` (#168) |
+| `issue135_vars_name_per_template` | passes; a `<vars name>` tag is saved with `results="per_template"` (#135) |
+| `issue135_vars_name_per_template_two_inputs` | passes; each input saves the tag, so two inputs make a list at its path (#135) |
+| `issue135_vars_name_not_saved_without_match` | passes; an input no group matches gets no `<vars name>` entry, as TTP's `make_results` calls `save_vars` only then (#135) |
+| `issue135_vars_name_not_saved_without_match_per_template` | passes; the same for one of two inputs with `per_template` (#135) |
+| `issue135_vars_name_saved_before_group_records` | passes; the tag is saved before the input's records, so a group saving at its path adds to its list (#135) |
+| `issue135_vars_name_saved_for_default_record` | passes; a group's default record counts as a match (#135) |
+| `issue135_vars_name_count_from_later_group` | passes; the tag is saved once every group of the input matched, so it holds a later group's `count` total (#135) |
+| `issue135_vars_name_sees_match_record` | passes; a match `record()` writes the input's variables, as TTP's `record` writes `_ttp_["vars"]`, so the tag saves the recorded value; an input without the match saves the template's value (#135, #221 review) |
+| `issue135_vars_name_sorted_paths_and_later_tag_value` | passes; paths are saved in sorted order, and a later tag's value for a name is the one saved (#135) |
+| `issue159_count_var_into_vars_name` | passes; `count(var=...)` adds one per match, after `equal()` keeps it, and a `<vars name>` tag saves the total; the value is kept (#159, the vars store) |
+| `issue159_count_new_var_and_positional` | passes; `count("a")` names `var`, a variable not set yet starts at 1 (#159) |
+| `issue159_count_keeps_value` | passes; `count` keeps the matched value (#159) |
+| `issue159_count_per_template_per_datum` | passes; `var` counts per input, from the template's value for each (#159) |
+| `issue159_count_globvar_in_set_default` | passes; a `set()` naming a `globvar` gets the count of the start lines, which run_re matches before the others (#159) |
+| `issue159_count_before_first_start_line` | passes; a match before the group's first start line isn't counted: run_re doesn't run that regex there (#159) |
+| `issue159_count_in_child_group` | passes; the same in a child group (#159) |
+| `issue159_count_read_through_chain_var` | passes; a group whose `chain=` names a `<vars>` variable holding functions that read a `count` total sees the total; `ParseStream` refuses the group instead of streaming it without the total (#159, #221 review) |
+| `issue151_vars_python_literal_escapes` | passes; a `<vars>` dict or list is read as a Python literal before JSON, so `x\/y` keeps its backslash (#151 item 3) |
+| `issue151_vars_two_unnamed_tags` | passes; every `<vars>` tag adds its variables, a later one replacing an earlier one's (#151) |
+| `issue151_vars_named_tag_is_template_var` | passes; a `<vars name>` tag's variables are template variables too, as TTP's `parse_vars` adds them (#151) |
+| `issue169_set_dict_var` | passes; `set("P")` with a dict variable gives the dict (#169) |
+| `issue169_set_list_var` | passes; the same for a list (#169) |
+| `issue169_group_set_dict_var` | passes; group `set="P"` with a dict variable (#169) |
+| `issue182_gethostname_in_group_path` | passes; the issue's repro: a named `<vars>` getter forms a group's path (#182) |
+| `issue182_gethostname_unnamed_vars_group_path` | passes; the same with an unnamed `<vars>` tag (#182) |
+| `issue182_gethostname_not_found` | passes; without a prompt the variable is undefined: the record is dropped and the tag saves `{}` (#182) |
+| `issue182_gethostname_in_vars_name_path` | passes; an IOS-XR prompt's hostname forms the tag's own path (#182) |
+| `issue182_gethostname_prompts` | passes; a Junos prompt (#182) |
+| `issue182_getfilename` | passes; `getfilename` gives `text_data` (#182) |
+| `issue73_gethostname_set_line` | passes; an unconditional `set(hostname)` gets the getter's result, as TTP resolves group defaults per input (#73) |
+| `issue73_group_record_not_seen_by_same_input_default` | passes; a group's `record=` runs while the input's results are made, after TTP's `update_groups_runs` resolved the defaults, so a `set()` default naming the variable stays `"n"` on every record of the input (#73) |
+| `issue73_group_record_not_seen_by_later_group_default` | passes; the same for a later group's default (#73) |
+| `issue73_group_record_seen_by_next_input_default` | passes; with `per_template`, a `record=` from the first input is seen by the second input's defaults (#73) |
+| `issue73_match_record_seen_by_earlier_group_default` | passes; a match `record()` runs in run_re, before the defaults are resolved, so an earlier group's default gets the input's last recorded value (#73) |
+| `issue73_count_globvar_seen_by_earlier_group_default` | passes; the same for `count(globvar=...)`: an earlier group's default gets the total (#73, #159) |
+| `issue73_count_var_seen_by_earlier_group_default` | passes; the same for `count(var=...)` (#73, #159) |
+| `issue73_match_record_seen_by_next_input_default` | passes; with `per_template`, a match `record()` in the first input is seen by the second input's `set()` default, through TTP's `global_vars` (#73, #221 review) |
+| `issue73_sformat_and_set_read_recorded_var` | passes; group `set=` and `sformat=` read a variable an earlier input's `record=` wrote, as TTP's read `global_vars` under the input's variables (#73, #221 review) |
+| `issue73_dynamic_path_ignores_earlier_input_record_per_input` | passes; a dynamic path reads only the input's own variables (TTP's `form_path` reads `self.variables`), so a group `record=` from an earlier input never names it (#73, #221 review) |
+| `issue73_dynamic_path_ignores_earlier_input_record_per_template` | passes; the same with `per_template` (#73, #221 review) |
+| `issue73_group_equal_ignores_count_globvar` | passes; group `equal=` reads only the input's variables, as TTP's `_ttp_["vars"].get`, so a `count(globvar=...)` total isn't its value (#73, #159, #221 review) |
+| `issue191_default_record_to_int` | passes; a `default=` record runs `to_int` (#191) |
+| `issue191_default_record_macro` | passes; it runs the group's macro (#191) |
+| `issue191_start_default_record_macro` | passes; the same for a start-line `default()` record (#191) |
+| `issue191_default_record_contains_drops` | passes; `contains` drops the default record (#191) |
+| `issue191_default_record_macro_false_drops` | passes; a macro returning False drops it (#191) |
+| `issue191_default_record_itemize` | passes; an itemizing group itemizes it (#191) |
+| `issue191_no_default_record_after_start_match` | passes; a group whose start line matched gives no default record, even when its functions dropped every record (#191) |
+| `issue191_default_record_fills_all_defaults` | passes; the default record holds every default: `default=`, `default()` and `set()` values (#191) |
+| `issue191_start_default_from_second_line` | passes; a `default()` on a later line joins the start line's (#191) |
+| `issue194_contains_empty_attribute` | passes; `contains=""` drops every record (#194) |
+| `issue194_excludeall_empty_attribute` | passes; `excludeall=""` drops every record (#194) |
+| `issue194_keeping_empty_attributes` | passes; empty `containsall`, `exclude`, `del`, `to_int` and `expand` keep the record (#194) |
 
 Record-assembly pins for refactor C (#60). Each is a minimal template for one rule of TTP's `_results_class` (one winning match per position, start/startempty/add/join/end), recorded from TTP 0.10.1. Since refactor C1 gottp assembles records with a port of `_results_class` (`internal/compiled/assembler.go`), and since C2 a group with children and all its descendants go through one assembler (`internal/compiled/tree.go`), so most of them pass. Those gottp still gets wrong are in `known_failures.json` under the issue named by their prefix; `issue60_asm_*` cases without a dedicated issue are listed under #60.
 
@@ -475,7 +530,6 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #70 | 4 | 1 | Several inline <input load="text"> tags without names: only the first is parsed |
 | #97 | 3 |  | A group macro that returns None loses its in-place changes, and the next chained macro gets None |
 | #110 | 4 |  | Group-specific output= results are merged into the main result instead of added as a separate item |
-| #73 | 3 | 1 | Getters: gethostname through set(), and get_date/get_time/getfilename/get_timestamp* missing |
 | #88 | 3 |  | itemize on a child group drops its values, and the path argument is ignored |
 | #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
 | #91 | 2 | 1 | A group with no matching lines does not emit its default values |

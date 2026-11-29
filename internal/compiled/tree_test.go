@@ -124,12 +124,15 @@ func TestSaveCurElementsKeepsRecordIdentity(t *testing.T) {
 
 // TestFormPath pins the port of TTP's form_path: segments are split before
 // substitution, so a value keeps its "." and "*" (#76); a variable takes the
-// record's value (popped and cached), then the cache's, then a recorded
-// var's, then a template variable's; and the path fails when one has none.
+// record's value (popped and cached), then the cache's, then the input's
+// variable's (TTP's self.variables, which record() writes too); a recorded
+// var (TTP's global_vars, which persist across inputs) is never read (#221
+// review); and the path fails when one has none.
 func TestFormPath(t *testing.T) {
 	r := NewRuntime(&compiler.CompiledTemplate{}).beginParse()
-	r.recordedVars["rv"] = "R"
-	vars := map[string]interface{}{"tv": "T", "rv": "ignored"}
+	r.recordedVars["rv"] = "ignored"
+	r.recordedVars["ronly"] = "R"
+	vars := map[string]interface{}{"tv": "T", "rv": "V"}
 	tests := []struct {
 		name    string
 		segs    []string
@@ -142,8 +145,9 @@ func TestFormPath(t *testing.T) {
 			[]pathPart{{"saps", ""}, {"lag-4:1629.*", "**"}}, map[string]interface{}{"d": "x"}, true},
 		{"no spaces, two segments", []string{"a", "{{x}}", "{{y}}"}, map[string]interface{}{"x": "1", "y": 2},
 			[]pathPart{{"a", ""}, {"1", ""}, {"2", ""}}, map[string]interface{}{}, true},
-		{"cache, recorded var, template var", []string{"{{ x }}", "{{ rv }}", "{{ tv }}*"}, map[string]interface{}{},
-			[]pathPart{{"1", ""}, {"R", ""}, {"T", "*"}}, map[string]interface{}{}, true},
+		{"cache, input vars", []string{"{{ x }}", "{{ rv }}", "{{ tv }}*"}, map[string]interface{}{},
+			[]pathPart{{"1", ""}, {"V", ""}, {"T", "*"}}, map[string]interface{}{}, true},
+		{"recorded var only", []string{"a", "{{ ronly }}"}, map[string]interface{}{}, nil, map[string]interface{}{}, false},
 		{"no value", []string{"a", "{{ missing }}"}, map[string]interface{}{}, nil, map[string]interface{}{}, false},
 		{"glued variables name one variable", []string{"{{x}}{{y}}"}, map[string]interface{}{"x": "1", "y": "2"},
 			nil, map[string]interface{}{"x": "1", "y": "2"}, false},

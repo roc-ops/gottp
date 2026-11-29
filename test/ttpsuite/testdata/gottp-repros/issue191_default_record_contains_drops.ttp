@@ -1,0 +1,3 @@
+<group name="g" default="7" contains="zz">
+i {{ n }}
+</group>

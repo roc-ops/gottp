@@ -1,0 +1,4 @@
+<group name="i*">
+{{ intf }} {{ st | count(globvar="g") }}
+ total {{ total | set("g") }}
+</group>

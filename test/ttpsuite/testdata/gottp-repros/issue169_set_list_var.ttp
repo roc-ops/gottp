@@ -1,0 +1,7 @@
+<vars>
+L = [1, "b", {"c": None}]
+</vars>
+<group name="g">
+v {{ v }}
+set L {{ x | set("L") }}
+</group>

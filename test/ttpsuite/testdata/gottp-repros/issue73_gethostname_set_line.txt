@@ -1,0 +1,2 @@
+sw1#show run
+interface A

@@ -146,9 +146,17 @@ func set(data map[string]interface{}, args []string, kwargs map[string]interface
 	foundSource := false
 	if kwargs != nil {
 		// Check if it's a template variable or recorded var
+		// TTP's set reads _ttp_["vars"], then _ttp_["global_vars"].
 		if varValue, ok := kwargs[source]; ok {
-			sourceValue = varValue
+			// A dict or list variable is shared by every parse: the
+			// record gets a copy.
+			sourceValue = copyValue(varValue)
 			foundSource = true
+		} else if rv, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok {
+			if varValue, ok := rv[source]; ok {
+				sourceValue = copyValue(varValue)
+				foundSource = true
+			}
 		}
 	}
 	
@@ -182,6 +190,26 @@ func set(data map[string]interface{}, args []string, kwargs map[string]interface
 	return data, true, nil
 }
 
+// copyValue returns a deep copy of a dict or list value, and any other
+// value as it is.
+func copyValue(v interface{}) interface{} {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		m := make(map[string]interface{}, len(t))
+		for k, e := range t {
+			m[k] = copyValue(e)
+		}
+		return m
+	case []interface{}:
+		l := make([]interface{}, len(t))
+		for i, e := range t {
+			l[i] = copyValue(e)
+		}
+		return l
+	}
+	return v
+}
+
 // record records a value for path formation
 // Python TTP signature: record(source, target="_use_source_")
 // Records the value of source variable to template variables (for path formation)
@@ -205,7 +233,10 @@ func record(data map[string]interface{}, args []string, kwargs map[string]interf
 		// Record to template variables (kwargs) so it can be used in path formation
 		if kwargs != nil {
 			kwargs[target] = sourceValue
-			// Also store in global recorded vars (for cross-group access, e.g., sformat)
+			// TTP's record writes _ttp_["vars"] and _ttp_["global_vars"].
+			if dv, ok := kwargs["_datum_vars"].(map[string]interface{}); ok && dv != nil {
+				dv[target] = sourceValue
+			}
 			if recordedVars, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok && recordedVars != nil {
 				recordedVars[target] = sourceValue
 			}
@@ -638,8 +669,17 @@ func sformat(data map[string]interface{}, args []string, kwargs map[string]inter
 	// Build a map with all available variables for formatting
 	// Order: 1) kwargs (template vars and recorded vars), 2) data (match results override)
 	formatData := make(map[string]interface{})
-	// First add kwargs (template vars and recorded vars)
+	// TTP: global_vars, then _ttp_["vars"] over them.
+	if rv, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok {
+		for k, v := range rv {
+			formatData[k] = v
+		}
+	}
 	for k, v := range kwargs {
+		switch k {
+		case "_recorded_vars", "_datum_vars", "_defaults", "_args":
+			continue
+		}
 		formatData[k] = v
 	}
 	// Then add data (match results override template vars)

@@ -1,0 +1,10 @@
+<vars name="b">
+x = "1"
+y = "2"
+</vars>
+<vars name="a">
+x = "3"
+</vars>
+<group name="g">
+v {{ v }}
+</group>

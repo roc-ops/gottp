@@ -40,7 +40,7 @@ Action functions transform match results into desired state.
    * - ``mac_eui`` ✅
      - Transform MAC address to EUI format (e.g., "00:07:11:22:7a:73")
    * - ``count`` ✅
-     - Count occurrences or return length of string/list/dict
+     - ``count(var="name", globvar="name")``: add one to an input variable (``var``) or a variable kept across inputs (``globvar``) on every match, keeping the value. A ``<vars name>`` tag saves an input variable's total; a ``set()`` default naming it gets the total. A group reading a variable that ``count`` adds to (through a default, a match function argument or ``functions=``) can't be streamed; a ``count`` nobody reads can.
    * - ``record`` ✅
      - Save match result in template variable with given name
    * - ``set`` ✅

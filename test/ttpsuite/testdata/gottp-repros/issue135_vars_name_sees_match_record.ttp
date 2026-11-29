@@ -1,0 +1,17 @@
+<template results="per_input">
+<vars name="info">r=""</vars>
+<input name="first" load="text">
+i 1
+j 5
+</input>
+<input name="second" load="text">
+i 2
+j 6
+</input>
+<group name="a" record="n">
+i {{ n }}
+</group>
+<group name="b">
+j {{ j | record("r") }}
+</group>
+</template>

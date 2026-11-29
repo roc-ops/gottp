@@ -1,0 +1,12 @@
+<template results="per_template">
+<input name="first" load="text">
+a 1
+b 1
+</input>
+<group name="x">
+a {{ a }}
+</group>
+<group name="x">
+b {{ b }}
+</group>
+</template>

@@ -1,0 +1,6 @@
+<vars>
+hostname="gethostname"
+</vars>
+<group name="{{ hostname }}">
+interface {{ intf }}
+</group>

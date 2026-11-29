@@ -1,6 +1,41 @@
 Getters
 =======
 
+Getter functions
+----------------
+
+A ``<vars>`` variable whose value is the name of one of Python TTP's variable getters takes the getter's result for each input, before the input's functions run:
+
+.. list-table::
+   :widths: 25 75
+   :header-rows: 1
+
+   * - Value
+     - Result
+   * - ``gethostname``
+     - The device's hostname, from the first prompt in the input's text, tried in TTP's order: Nokia SR OS (``A:host>``, ``*A:host#``), IOS-XR (``RP/0/4/CPU0:host#``), privileged IOS (``host#``), Junos (``user@host>``), Huawei (``<host>``), IOS exec (``host>``) and FortiGate (``host (Default) #``). A prompt must start a line. Without one the variable is undefined for that input.
+   * - ``getfilename``
+     - ``text_data``: TTP gives the file's path for a file input, and every gottp input is text.
+   * - ``get_time``, ``get_date``, ``get_timestamp``, ``get_timestamp_ms``, ``get_timestamp_iso``, ``get_time_ns``
+     - The current time: ``%H:%M:%S``, ``%Y-%m-%d``, ``%Y-%m-%d %H:%M:%S``, the same with ``.`` and milliseconds, an ISO 8601 UTC timestamp, and nanoseconds since the epoch (an integer).
+
+The result is a variable like any other: a dynamic path (``<group name="{{ hostname }}.interfaces">``), ``set("hostname")`` and a ``<vars name>`` tag's results all see it. A group whose path uses an undefined getter variable is dropped, as in TTP. Only the template's own ``<vars>`` have getters: a variable passed to ``Parse`` (or ``AddVars``) is kept as written, as TTP's ``add_vars`` keeps it.
+
+.. code-block:: xml
+
+   <vars name="info">
+   hostname = "gethostname"
+   </vars>
+   <group name="{{ hostname }}.ifs.{{ intf }}">
+   interface {{ intf }}
+    description {{ desc }}
+   </group>
+
+On ``r1#show run`` followed by an interface, this gives ``{"info": {"hostname": "r1"}, "r1": {"ifs": {"Gi1": {"desc": "up"}}}}``.
+
+Variables in macros
+-------------------
+
 Template variables can be accessed in macros using the ``_ttp_`` dictionary.
 
 Accessing Variables
@@ -37,7 +72,10 @@ Variables can be recorded during parsing using the ``record`` match function or 
     ip address {{ ip }}
    </group>
 
-The recorded variable ``last_interface`` can then be accessed in other groups or macros.
+The recorded variable ``last_interface`` can then be accessed in other groups or macros. As in Python TTP, ``record`` writes two places:
+
+* the input's variables, which dynamic paths, ``<vars name>`` results and the group functions ``equal``, ``contains_val`` and ``exclude_val`` read for the rest of that input;
+* the parse-wide recorded variables, which group defaults (``set()`` on a line without text, ``default=``), and the group functions ``set`` and ``sformat`` read in later inputs too.
 
 Setting Variables
 -----------------

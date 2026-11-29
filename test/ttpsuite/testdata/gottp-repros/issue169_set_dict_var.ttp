@@ -1,0 +1,7 @@
+<vars>
+P = {"a": "x", "n": [1, 2]}
+</vars>
+<group name="g">
+v {{ v }}
+set P {{ x | set("P") }}
+</group>

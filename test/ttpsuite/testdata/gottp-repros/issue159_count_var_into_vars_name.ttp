@@ -1,0 +1,6 @@
+<vars name="counters">
+cnt = 0
+</vars>
+<group name="i*">
+{{ intf }} {{ st | equal("up") | count(var="cnt", globvar="gcnt") }}
+</group>

@@ -49,6 +49,13 @@ type CompiledTemplate struct {
 	// Vars with name attribute (to be stored in result structure)
 	VarsWithName []*CompiledVarsWithName
 
+	// NamedVarsInVars is set when Vars holds the named <vars> tags'
+	// variables too, in template order (TTP's parse_vars), as every
+	// template compiled since v0.1.14 does. A template saved by v0.1.13 or
+	// earlier doesn't have it, and loading one fills Vars in
+	// (fillNamedVars).
+	NamedVarsInVars bool
+
 	// Version for compatibility checking
 	Version string
 
@@ -222,14 +229,15 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	tmpl = resolved
 
 	compiled := &CompiledTemplate{
-		Name:          tmpl.Name,
-		BasePath:      tmpl.BasePath,
-		ResultsMethod: tmpl.ResultsMethod,
-		PathChar:      tmpl.PathChar,
-		Doc:           tmpl.Doc,
-		Version:       "1.0.0", // TODO: use actual version
-		Vars:          make(map[string]interface{}),
-		VarsWithName:  []*CompiledVarsWithName{},
+		Name:            tmpl.Name,
+		BasePath:        tmpl.BasePath,
+		ResultsMethod:   tmpl.ResultsMethod,
+		PathChar:        tmpl.PathChar,
+		Doc:             tmpl.Doc,
+		Version:         "1.0.0", // TODO: use actual version
+		Vars:            make(map[string]interface{}),
+		VarsWithName:    []*CompiledVarsWithName{},
+		NamedVarsInVars: true,
 		// Parse warnings, e.g. text outside any <group> that is ignored.
 		Warnings: append([]string{}, tmpl.Warnings...),
 	}
@@ -249,6 +257,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			if contentStr, ok := rawContent.(string); ok && contentStr != "" {
 				varLoader := variable.NewLoader()
 				parsedVars, err := varLoader.Load(contentStr, load)
+				compiled.Warnings = append(compiled.Warnings, varLoader.Warnings...)
 				if err == nil {
 					// Merge parsed vars into compiled.Vars
 					for k, v := range parsedVars {
@@ -285,6 +294,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 				if contentStr, ok := rawContent.(string); ok && contentStr != "" {
 					varLoader := variable.NewLoader()
 					parsedVars, err := varLoader.Load(contentStr, load)
+					compiled.Warnings = append(compiled.Warnings, varLoader.Warnings...)
 					if err == nil {
 						// Store parsed vars
 						for k, v := range parsedVars {
@@ -502,6 +512,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	for _, g := range compiled.Groups {
 		analyzeStreamabilityRecursive(g, compiled.Vars)
 	}
+	markCountReaders(compiled.Groups, compiled.Vars)
 	computeTemplateStreamable(compiled)
 
 	if err := validateGroupPathCollisions(compiled); err != nil {

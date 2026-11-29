@@ -1,0 +1,12 @@
+<template results="per_template">
+<input name="first" load="text">
+Gi1 up
+Gi2 up
+</input>
+<vars name="counters">
+cnt = 0
+</vars>
+<group name="i*">
+{{ intf }} {{ st | count(var="cnt") }}
+</group>
+</template>

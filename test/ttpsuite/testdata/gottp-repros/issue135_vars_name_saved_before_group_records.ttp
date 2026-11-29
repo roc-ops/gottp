@@ -1,0 +1,6 @@
+<vars name="g">
+a = "1"
+</vars>
+<group name="g">
+v {{ v }}
+</group>

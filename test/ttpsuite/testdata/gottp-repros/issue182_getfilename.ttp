@@ -1,0 +1,7 @@
+<vars name="info">
+fn = "getfilename"
+</vars>
+<group name="g">
+interface {{ intf }}
+ file {{ f | set("fn") }}
+</group>

@@ -1,0 +1,2 @@
+user@jun1> show configuration
+interface Gi1

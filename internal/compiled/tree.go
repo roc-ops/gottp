@@ -303,7 +303,7 @@ type yangKey struct {
 }
 
 // parseTree parses a top group with child groups (see the top of this file).
-func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (interface{}, []yangJob, error) {
+func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (groupFinish, error) {
 	root, groups := buildTree(top)
 	t := &treeRun{
 		r:       r,
@@ -325,6 +325,18 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 	// DATATEXT[0:-1]. Regions are kept in DATATEXT offsets (input offset
 	// + 1) so run_re's arithmetic carries over unchanged.
 	t.runRe(root, 0, len(inputData)+2)
+	return func() (interface{}, []yangJob, error) { return t.finish(len(inputData)) }, nil
+}
+
+// finish assembles the records of the tree's matches and runs each through
+// its group's pipeline as it is saved.
+func (t *treeRun) finish(inputLen int) (interface{}, []yangJob, error) {
+	r := t.r
+	if len(t.matches) > 0 {
+		if err := r.datumMatched(); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	sort.Slice(t.matches, func(i, j int) bool {
 		a, b := &t.matches[i], &t.matches[j]
@@ -334,8 +346,8 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 		return t.rank(a) < t.rank(b)
 	})
 
-	asmGroups := make([]*asmGroup, len(groups))
-	for i, tg := range groups {
+	asmGroups := make([]*asmGroup, len(t.groups))
+	for i, tg := range t.groups {
 		asmGroups[i] = tg.asm
 	}
 	asm := newTreeAssembler(asmGroups, t.obs != nil, t.save)
@@ -354,7 +366,7 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 			return nil, nil, err
 		}
 	}
-	if err := asm.finish(len(inputData)); err != nil {
+	if err := asm.finish(inputLen); err != nil {
 		return nil, nil, err
 	}
 	return t.result()
@@ -869,8 +881,6 @@ func (r *Runtime) resolveSegment(seg string, m map[string]interface{}, vars map[
 			dyn[name] = v
 			delete(m, name)
 		} else if v, ok := dyn[name]; ok {
-			value = v
-		} else if v, ok := r.recordedVars[name]; ok {
 			value = v
 		} else if v, ok := vars[name]; ok {
 			value = v

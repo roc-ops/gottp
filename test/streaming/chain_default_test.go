@@ -186,9 +186,10 @@ func TestParseStream_TTPSuiteChainVariableCases(t *testing.T) {
 
 // A start line with default() gives a record of defaults when the group
 // matches nothing; ParseStream gives the same record, with srcRange [0, 0]
-// and the group's path.
+// and the group's path. (The record runs the group's functions, as in TTP,
+// #191: TestParseStream_StartLineDefaultAfterChain.)
 func TestParseStream_StartLineDefaultMatchesParse(t *testing.T) {
-	tmpl := `<group name="e*" functions="containsall('mac')">
+	tmpl := `<group name="e*">
 {{ ip }} {{ mac | re("[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}") }} {{ kind }} {{ tag | default("") }}
 </group>`
 	c, err := gottp.CompileTemplate(tmpl)
@@ -224,9 +225,9 @@ func TestParseStream_StartLineDefaultMatchesParse(t *testing.T) {
 	}
 }
 
-// Parse makes the record of defaults only when no record survives the
-// chain and macro: a record the chain drops leaves room for it, a record the
-// chain empties (then dropped as empty) does not.
+// Parse makes the record of defaults only when no start line matched, as
+// TTP's run_re does (#191): a record the chain drops or empties leaves no
+// room for it. ParseStream does the same.
 func TestParseStream_StartLineDefaultAfterChain(t *testing.T) {
 	cases := []struct {
 		name, template, input string

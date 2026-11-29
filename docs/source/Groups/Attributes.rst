@@ -26,6 +26,13 @@ Group attributes control group behavior and result formation.
    * - ``void``
      - If "True", group results are discarded
 
+A group function given as an attribute is called with the attribute as its arguments, as in Python TTP. An empty attribute is a call without arguments: ``contains=""`` and ``excludeall=""`` drop every record, ``containsall=""``, ``exclude=""``, ``del=""``, ``to_int=""`` and ``expand=""`` keep it, and a function with required arguments (``set=""``, ``record=""``, ``sformat=""``, ``equal=""``, ``items2dict=""``, ``to_ip=""``, ``contains_val=""``, ``exclude_val=""``, ``itemize=""``) fails the parse with Python's ``TypeError`` when it runs on a record.
+
+Default record
+--------------
+
+A group none of whose start lines matched an input gives one record anyway when it has a ``default=`` attribute or a ``default()`` variable on its start line. The record holds the group's defaults and runs the group's functions and macros like any other record, so ``to_int`` converts it, a macro changes it, and ``contains`` or a macro returning ``False`` drops it, as in Python TTP. A group whose start line matched gives no default record, even if its functions dropped every record.
+
 name
 ----
 

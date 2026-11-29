@@ -1,0 +1,7 @@
+<vars>ch="equal('j', 'c')"</vars>
+<group name="b" chain="ch">
+j {{ j | to_int }}
+</group>
+<group name="a">
+i {{ n | count(var="c") }}
+</group>

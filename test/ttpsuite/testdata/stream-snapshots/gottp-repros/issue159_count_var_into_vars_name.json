@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"i","src_range":[0,7],"record":{"intf":"Gi1","st":"up"}},
+  {"group_path":"i","src_range":[16,23],"record":{"intf":"Gi3","st":"up"}}
+ ]
+}

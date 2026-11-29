@@ -1,0 +1,12 @@
+<vars>
+A = "a1"
+B = "b0"
+</vars>
+<vars>
+B = "b1"
+</vars>
+<group name="g">
+v {{ v }}
+set A {{ a | set("A") }}
+set B {{ b | set("B") }}
+</group>

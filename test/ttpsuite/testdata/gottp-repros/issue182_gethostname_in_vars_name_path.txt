@@ -1,0 +1,2 @@
+RP/0/4/CPU0:xr1#show run
+interface Gi1

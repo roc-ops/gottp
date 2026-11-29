@@ -1,0 +1,4 @@
+<group name="g" record="n">
+i {{ n }}
+ {{ x | set("n") }}
+</group>

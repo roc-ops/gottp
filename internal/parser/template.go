@@ -6,6 +6,8 @@ import (
 	"io"
 	"regexp"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/variable"
 )
 
 // Template represents a parsed TTP template
@@ -825,14 +827,15 @@ func (t *Template) parseExtend(elem xmlElement) (*Extend, error) {
 	return extend, nil
 }
 
-// parseVars parses a vars element
+// parseVars parses a vars element, as Python TTP's parse_vars does: the
+// tag's variables (load= picks the format, Python by default) update the
+// template's variables, so a later tag overrides an earlier one, and a tag
+// with a name= attribute also keeps its own variables, which a parse saves
+// in the results at that path.
 func (t *Template) parseVars(elem xmlElement) error {
-	// Vars can be in different formats (python, yaml, json, etc.)
-	// For now, we'll store the content and parse it later based on load attribute
 	load := "python" // default
 	name := ""       // name attribute (path in result structure)
 	attrs := make(map[string]string)
-
 	for key, value := range elem.Attrs {
 		attrs[key] = value
 		if key == "load" {
@@ -841,36 +844,36 @@ func (t *Template) parseVars(elem xmlElement) error {
 		if key == "name" {
 			name = value
 		}
-		if key == "include" {
-			// TODO: load from file
+	}
+
+	parsed := make(map[string]interface{})
+	if strings.TrimSpace(elem.Content) != "" {
+		loader := variable.NewLoader()
+		vars, err := loader.Load(elem.Content, load)
+		t.Warnings = append(t.Warnings, loader.Warnings...)
+		if err != nil {
+			// Python TTP logs the error and loads nothing from the tag.
+			t.Warnings = append(t.Warnings, fmt.Sprintf("<vars> tag not loaded: %v", err))
+		}
+		for k, v := range vars {
+			parsed[k] = v
 		}
 	}
 
-	// If name attribute is present, store vars separately
+	if t.Vars == nil {
+		t.Vars = make(map[string]interface{})
+	}
+	for k, v := range parsed {
+		t.Vars[k] = v
+	}
 	if name != "" {
-		varsWithName := &VarsWithName{
+		t.VarsWithName = append(t.VarsWithName, &VarsWithName{
 			Name:       name,
 			Load:       load,
 			Attributes: attrs,
-			Vars:       make(map[string]interface{}),
-		}
-		// Store raw content for parsing later
-		varsWithName.Vars["_raw_content_"] = elem.Content
-		varsWithName.Vars["_load_"] = load
-
-		if t.VarsWithName == nil {
-			t.VarsWithName = []*VarsWithName{}
-		}
-		t.VarsWithName = append(t.VarsWithName, varsWithName)
-	} else {
-		// Store raw content for now, will be parsed later (vars without name attribute)
-		if t.Vars == nil {
-			t.Vars = make(map[string]interface{})
-		}
-		t.Vars["_raw_content_"] = elem.Content
-		t.Vars["_load_"] = load
+			Vars:       parsed,
+		})
 	}
-
 	return nil
 }
 
