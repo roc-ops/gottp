@@ -707,12 +707,13 @@ func sformat(data map[string]interface{}, args []string, kwargs map[string]inter
 // Example: items2dict('key', 'value') where data has key=['a','b'] and value=[1,2]
 // Results in: {'a': 1, 'b': 2}
 func items2dict(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
-	if len(args) < 2 {
+	bound, ok := BindArgs(args, "key_name", "value_name")
+	if !ok {
 		return data, true, fmt.Errorf("items2dict requires key_name and value_name arguments")
 	}
 
-	keyName := args[0]
-	valueName := args[1]
+	keyName := bound[0]
+	valueName := bound[1]
 
 	// Get key and value from data
 	key, keyExists := data[keyName]
@@ -776,4 +777,45 @@ func toIP(data map[string]interface{}, args []string, kwargs map[string]interfac
 	}
 
 	return data, true, nil
+}
+
+// BindArgs binds a group function's arguments to its parameters, as Python
+// binds a call: positional arguments first, then each "name=value" argument
+// (the form keyword arguments reach group functions in) to the parameter
+// of that name. It reports false when a parameter gets no value. An
+// argument whose text before "=" isn't one of params is positional.
+func BindArgs(args []string, params ...string) ([]string, bool) {
+	out := make([]string, len(params))
+	set := make([]bool, len(params))
+	pos := 0
+	for _, a := range args {
+		if name, value, found := strings.Cut(a, "="); found {
+			if i := indexOf(params, name); i >= 0 {
+				out[i], set[i] = value, true
+				continue
+			}
+		}
+		for pos < len(params) && set[pos] {
+			pos++
+		}
+		if pos < len(params) {
+			out[pos], set[pos] = a, true
+			pos++
+		}
+	}
+	for _, ok := range set {
+		if !ok {
+			return out, false
+		}
+	}
+	return out, true
+}
+
+func indexOf(list []string, s string) int {
+	for i, v := range list {
+		if v == s {
+			return i
+		}
+	}
+	return -1
 }

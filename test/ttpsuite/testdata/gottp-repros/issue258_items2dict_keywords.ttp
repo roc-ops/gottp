@@ -1,0 +1,3 @@
+<group name="g" items2dict="key_name='k', value_name='v'">
+{{ k }} {{ v }}
+</group>

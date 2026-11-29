@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/functions/group"
 )
 
 // A group macro may return a value that is not a dict (#97), and TTP passes
@@ -154,10 +156,11 @@ func nonDictGroupFunc(name string, value interface{}, args []string, kwargs, def
 	case "sformat":
 		return false, pyExc("TypeError", "str.format() argument after ** must be a mapping, not %s", pyTypeName(value))
 	case "items2dict":
-		if len(args) < 2 {
+		keys, ok := group.BindArgs(args, "key_name", "value_name")
+		if !ok {
 			return false, pyExc("TypeError", "items2dict() missing required arguments")
 		}
-		for _, key := range args[:2] {
+		for _, key := range keys {
 			in, err := pyIn(value, key)
 			if err != nil {
 				return false, err
