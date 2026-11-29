@@ -30,9 +30,10 @@ include
 ``include="path"``
 
 Path to a file with variables data, loaded with the ``load`` loader after the
-tag's own text: absolute, relative to the working directory, or inside the
-``TTP_TEMPLATES_DIR`` directory, as in TTP. A directory loads every file in it.
-A path that names no file fails the compile.
+tag's own text (with ``ini``, before it): absolute, relative to the working
+directory, or inside the ``TTP_TEMPLATES_DIR`` directory, as in TTP. A
+directory loads every file in it. A path that names no file fails the compile,
+where TTP loads the path's own text as data (with ``ini``, it skips the file).
 
 **Example:**
 

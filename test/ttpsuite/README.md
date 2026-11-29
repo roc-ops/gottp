@@ -9,10 +9,10 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 170 / skipped-by-issue 24 / design 6 of 200
-gottp repros: pass 695 / skipped-by-issue 0 / design 15 of 710
-source-map parity: same 913 / diverge 0 of 913
-stream snapshots: 567 streamable of 913 cases
+TTP 0.10.1 suite: pass 174 / skipped-by-issue 20 / design 6 of 200
+gottp repros: pass 723 / skipped-by-issue 0 / design 15 of 738
+source-map parity: same 941 / diverge 0 of 941
+stream snapshots: 592 streamable of 941 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -796,7 +796,7 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 24 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). No repros are listed by issue. The table is built from `known_failures.json`; recount it from there when it changes.
+That is 20 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). No repros are listed by issue. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

@@ -2460,25 +2460,7 @@ func letOrCopy(name string, value interface{}, c *call.Call) (result interface{}
 }
 
 // deepCopyValue copies the lists and dicts in v, as Python's deepcopy does.
-func deepCopyValue(v interface{}) interface{} {
-	switch t := v.(type) {
-	case []interface{}:
-		out := make([]interface{}, len(t))
-		for i, x := range t {
-			out[i] = deepCopyValue(x)
-		}
-		return out
-	case map[string]interface{}:
-		out := make(map[string]interface{}, len(t))
-		for k, x := range t {
-			out[k] = deepCopyValue(x)
-		}
-		return out
-	case []string:
-		return append([]string(nil), t...)
-	}
-	return v
-}
+func deepCopyValue(v interface{}) interface{} { return match.DeepCopyValue(v) }
 
 // setLookupCallArgs passes lookup() its name and add_field arguments as
 // Python reads the call lookup(name=None, template=None, group=None,

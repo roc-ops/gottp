@@ -105,7 +105,8 @@ Each row is keyed by its first column, or by the column a ``key=`` attribute
 names, and holds the row's other columns, as in TTP:
 ``{"hostname": {"value": "router1"}, "default_vrf": {"value": "default"}}``.
 See the ``csv`` loader of :doc:`../Lookup Tables/Lookup Tables` for blank,
-short and repeated rows.
+short and repeated rows. A ``key=`` that isn't a header loads nothing from the
+tag, with a warning (TTP loads nothing, silently).
 
 **INI Format**
 
@@ -130,7 +131,8 @@ The file is loaded with the ``load`` loader, after the tag's own text (with
 ``ini``, before it). The path is found as for ``<lookup include=...>``: absolute
 or relative to the working directory, or else inside ``TTP_TEMPLATES_DIR``, and
 a directory loads every file in it. A path that names no file fails the
-compile; in the browser editor, which has no file system, ``include`` always
+compile, where TTP loads the path's own text as data (with ``ini``, it skips
+the file and loads the tag's text); in the browser editor, which has no file system, ``include`` always
 fails.
 
 Using Variables

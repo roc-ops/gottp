@@ -38,6 +38,13 @@ func ValidateTemplate(templateStr string) error {
 // The compiled template is immutable and stateless, allowing it to be used
 // repeatedly without reset. It can be safely shared across goroutines.
 //
+// It is not safe for template text from an untrusted source: as in Python
+// TTP, the template's <extend template=...>, <vars include=...> and
+// <lookup include=...> read any file the process can, and the file's text
+// can show in GetWarnings, the results and errors; and its returner="file"
+// and returner="syslog" outputs write files and send packets when it is
+// parsed. #283 tracks an option to turn these off.
+//
 // Example:
 //
 //	template := `<group name="test">{{ value }}</group>`
@@ -999,10 +1006,14 @@ type PythonParser struct {
 // template file when there is a file at it, absolute or relative to the
 // working directory, or else inside the directory the TTP_TEMPLATES_DIR
 // environment variable names; otherwise it is the template text.
-// CompileTemplate takes template text only: use it for template text from
-// an untrusted source, which AddTemplate would let read any file the
-// process can (and quote it in errors and warnings). A directory is an
-// error (#296).
+// CompileTemplate takes template text only, never a path. A directory is
+// an error (#296).
+//
+// Neither is safe for template text from an untrusted source: a template's
+// <extend template=...>, <vars include=...> and <lookup include=...> read
+// any file the process can, and the file's text can show in GetWarnings,
+// the results and errors, as in Python TTP. #283 tracks an option to turn
+// such reads off.
 func (p *PythonParser) AddTemplate(template string) error {
 	return p.parser.AddTemplate(template)
 }

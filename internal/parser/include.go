@@ -31,7 +31,8 @@ func readIncludeFiles(tag, path string) ([]string, error) {
 		}
 		names := make([]string, 0, len(entries))
 		for _, e := range entries {
-			if e.Type().IsRegular() {
+			// os.Stat follows a symlink, as TTP's os.path.isfile does.
+			if fi, err := os.Stat(filepath.Join(path, e.Name())); err == nil && fi.Mode().IsRegular() {
 				names = append(names, e.Name())
 			}
 		}

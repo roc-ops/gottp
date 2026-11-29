@@ -314,3 +314,17 @@ router bgp {{ bgp_as | lookup("bgp_asn", add_field="as_details") }}
 		t.Errorf("Expected as_name='Subs', got %v", asDetails["as_name"])
 	}
 }
+
+// TestLoadLookupFromCSV_ShortAndBlankRows checks that LoadLookupFromCSV
+// loads as <lookup load="csv"> does: a blank row is skipped and a short
+// row has the columns it has.
+func TestLoadLookupFromCSV_ShortAndBlankRows(t *testing.T) {
+	result, err := gottp.LoadLookupFromCSV("t", []byte("k,a,b\n\nGi1,one\nGi2,x,y\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(result)
+	if want := `{"t":{"Gi1":{"a":"one"},"Gi2":{"a":"x","b":"y"}}}`; string(got) != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

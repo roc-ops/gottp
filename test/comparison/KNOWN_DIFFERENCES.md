@@ -321,9 +321,33 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Test status:** `gottp-repros/issue247_*`; `TestLoadPythonExpression` in `internal/variable`; `TestPythonBodyGottpCantReadWarns`.
 
 ### `include=` that names no file, and CSV tables gottp can't key (#96, #250)
-- **gottp:** `include=` on `<vars>` and `<lookup>` loads the file as TTP does (absolute, relative to the working directory, or inside `TTP_TEMPLATES_DIR`; a directory loads every file in it, in name order). A path that names no file fails the compile. A CSV `key=` that isn't a header fails the compile; so does a row with more columns than the headers, or without the key column. In the browser editor, which has no file system, `include=` always fails.
-- **Python TTP 0.10.1:** `load_files` reads a path that names no file as text, so the path itself is loaded as the tag's data: the template fails to load, or the table is garbage. A CSV `key=` that isn't a header loads an empty table, silently; a longer row raises `IndexError` and a row without the key column `KeyError`.
+- **gottp:** `include=` on `<vars>` and `<lookup>` loads the file as TTP does (absolute, relative to the working directory, or inside `TTP_TEMPLATES_DIR`; a directory loads every file in it, symlinks to files included, in name order). A path that names no file fails the compile, with every loader. In a `<lookup load="csv">`, a `key=` that isn't a header fails the compile; so does a row with more columns than the headers, or without the key column. In a `<vars load="csv">` they load nothing from the tag, with a `GetWarnings()` entry (`<vars> tag not loaded: ...`). In the browser editor, which has no file system, `include=` always fails.
+- **Python TTP 0.10.1:** `load_files` reads a path that names no file as text. With `python`, `yaml`, `json` and `csv` that text is added to the tag's text, so the path itself is loaded as data: the template fails to load, or the table is garbage. With `ini`, configparser's `read` skips a file that isn't there, so the tag loads only its own text, silently. A CSV `key=` that isn't a header loads an empty table or no vars, silently; a longer row raises `IndexError` and a row without the key column `KeyError`, which fails a `<lookup>` and, in `<vars>`, is logged and loads nothing.
+- **Why:** a path that names no file is a mistake that TTP turns into garbage or silently drops (the `ini` file's data); failing says which path. A `<lookup>` without its table would silently not look anything up.
 - **Test status:** `gottp-repros/issue96_*`, `gottp-repros/issue250_*`; `TestIncludeMissingFileIsAnError`, `TestIncludeDirectory`; `TestLoadCSV` in `internal/variable`.
+
+### A CSV field with a newline keeps it (#250)
+- **gottp:** a quoted CSV field that spans lines, in a `<vars>` or `<lookup>` CSV or `LoadLookupFromCSV`, keeps its newline: `"line1` / `line2"` is `"line1\nline2"`.
+- **Python TTP 0.10.1:** `load_csv` reads the text's `splitlines()`, which drop the line ends, so the field is `"line1line2"`.
+- **Why:** matching TTP would change the field's text silently.
+- **Test status:** `TestLoadCSV` in `internal/variable`.
+
+### A lookup's result is a copy
+- **gottp:** `lookup()`, `gpvlookup()` and `rlookup()` give a copy of the table's value, so a macro or output function that edits a looked-up dict edits only that match's result.
+- **Python TTP 0.10.1:** gives the table's own dict, so the edit shows in every match of that row (a macro that appends `!` gives `one!!` to both of two matches) and in later parses with the same parser.
+- **Why:** a compiled template's tables are shared by every `Parse`, also by parses running at once; an edit that reached them would change later results and race.
+- **Test status:** `TestLookupResultIsACopy`, `TestLookupConcurrentParsesEditResults`.
+
+### `lookup()` finds a lookup whose name has a dot
+- **gottp:** `lookup("a.b")` uses the lookup `a`'s table `b` when there is a lookup `a`, as TTP does; when there isn't, it uses a lookup named `a.b` (`<lookup name="a.b">`, or `ParseOptions.Lookups["a.b"]`).
+- **Python TTP 0.10.1:** reads the name only as a path, so a lookup named `a.b` is never found and the match is kept, silently.
+- **Why:** matching TTP would drop the lookup silently; tables in `ParseOptions.Lookups` may have dotted names.
+- **Test status:** `TestLookupTableAt` in `internal/functions/match`.
+
+### Keys that are one Python key but two strings
+- **gottp:** a lookup's or vars' keys are strings, so a YAML mapping with the keys `1` and `"1"` fails to load (`mapping key "1" already defined`), and in a `python` dict `{1: "a", "1": "b"}` the later value wins. Keys Python finds equal (`1`, `1.0`, `True`) are one key, the first with the last value, as in Python.
+- **Python TTP 0.10.1:** keeps `1` and `"1"` as two keys; a match, always a string, finds only `"1"`.
+- **Test status:** `TestUnmarshalYAMLPyYAMLKeys`, `TestPythonDictEqualKeys` in `internal/variable`.
 
 ### `<vars>` values that are JSON, not Python (gottp extension, cluster 5)
 - **gottp:** a `<vars>` dict or list is read as a Python literal first. One that is JSON but not Python (`{"a": true, "b": null}`), and a bare `true`, `false`, `null` or `none`, is read as JSON, and `GetWarnings()` says that Python TTP fails to load the block.

@@ -123,6 +123,15 @@ func TestLoadCSV(t *testing.T) {
 	if want := map[string]interface{}{"one": map[string]interface{}{"k": "Gi1"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("key=v: got %#v, want %#v", got, want)
 	}
+	// A quoted field keeps its newline, where TTP's splitlines() drops it
+	// (KNOWN_DIFFERENCES.md).
+	got, err = NewLoader().LoadCSV("k,v\nGi1,\"line1\nline2\"\n", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]interface{}{"Gi1": map[string]interface{}{"v": "line1\nline2"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("quoted newline: got %#v, want %#v", got, want)
+	}
 	for _, c := range []struct{ data, key string }{
 		{"k,v\nGi1,one\n", "zz"},     // no such column
 		{"k,v\nGi1,one,extra\n", ""}, // more columns than headers

@@ -1194,3 +1194,30 @@ func TestResuball(t *testing.T) {
 	}
 }
 
+
+// TestLookupTableAt checks how a lookup name is found: a dotted path into a
+// lookup's data, as in Python TTP, and else a lookup with the whole name
+// (a gottp extension; see KNOWN_DIFFERENCES.md).
+func TestLookupTableAt(t *testing.T) {
+	aux := map[string]interface{}{"ports": map[string]interface{}{"Gi1": "uplink"}, "x": "y"}
+	dotted := map[string]interface{}{"Gi1": "dotted"}
+	tables := map[string]map[string]interface{}{"aux": aux, "a.b": dotted}
+	for _, c := range []struct {
+		path string
+		want map[string]interface{}
+		ok   bool
+	}{
+		{"aux", aux, true},
+		{"aux.ports", aux["ports"].(map[string]interface{}), true},
+		{" aux . ports ", aux["ports"].(map[string]interface{}), true},
+		{"aux.x", nil, false},
+		{"aux.nope", nil, false},
+		{"a.b", dotted, true},
+		{"nope.x", nil, false},
+	} {
+		got, ok := LookupTableAt(tables, c.path)
+		if ok != c.ok || (ok && got["Gi1"] != c.want["Gi1"]) {
+			t.Errorf("LookupTableAt(%q) = %v, %v; want %v, %v", c.path, got, ok, c.want, c.ok)
+		}
+	}
+}

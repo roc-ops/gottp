@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"intf","src_range":[0,14],"record":{"name":"Gi1","port":{"desc":"uplink","mtu":"9000","speed":"1G","vlan":"10"}}},
+  {"group_path":"intf","src_range":[14,28],"record":{"name":"Gi2","port":{"desc":"server","mtu":"1500","speed":"1G","vlan":"10"}}}
+ ]
+}

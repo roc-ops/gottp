@@ -210,6 +210,9 @@ func lookup(value interface{}, args []string, kwargs map[string]interface{}) (in
 	if !found {
 		return value, nil // No match found, return original value
 	}
+	// The result is a copy: a macro or output that edits it must not edit
+	// the compiled table, which every Parse shares.
+	lookupResult = DeepCopyValue(lookupResult)
 
 	if b, ok := addFieldArg.(bool); ok && !b {
 		// No add_field: the table's value replaces the match.
@@ -220,6 +223,27 @@ func lookup(value interface{}, args []string, kwargs map[string]interface{}) (in
 		matchData[pyKeyString(addFieldArg)] = lookupResult
 	}
 	return value, nil
+}
+
+// DeepCopyValue copies the lists and dicts in v, as Python's deepcopy does.
+func DeepCopyValue(v interface{}) interface{} {
+	switch t := v.(type) {
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, x := range t {
+			out[i] = DeepCopyValue(x)
+		}
+		return out
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(t))
+		for k, x := range t {
+			out[k] = DeepCopyValue(x)
+		}
+		return out
+	case []string:
+		return append([]string(nil), t...)
+	}
+	return v
 }
 
 // pyKeyString is the result key a Python value makes, as JSON writes a
@@ -1415,6 +1439,7 @@ func rlookup(value interface{}, args []string, kwargs map[string]interface{}) (i
 		// No match found, return original value
 		return value, nil
 	}
+	matchedValue = DeepCopyValue(matchedValue)
 
 	// Handle add_field parameter
 	if hasAddField && addField != "" {
@@ -1491,8 +1516,8 @@ func gpvlookup(value interface{}, args []string, kwargs map[string]interface{}) 
 		}
 
 		if matched {
-			// Found matching key, return its value
-			return v, nil
+			// Found matching key, return a copy of its value
+			return DeepCopyValue(v), nil
 		}
 	}
 

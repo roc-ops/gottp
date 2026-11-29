@@ -1,0 +1,26 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "name": "Gi1",
+     "port": {
+      "speed": "1G",
+      "mtu": "9000",
+      "vlan": "10",
+      "desc": "uplink"
+     }
+    },
+    {
+     "name": "Gi2",
+     "port": {
+      "mtu": "1500",
+      "vlan": "10",
+      "speed": "1G",
+      "desc": "server"
+     }
+    }
+   ]
+  }
+ ]
+]

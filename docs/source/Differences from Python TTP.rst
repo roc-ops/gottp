@@ -142,9 +142,23 @@ Template variables
   ``name = value`` line, and not a dict literal) loads nothing, with a
   warning, where TTP evaluates it as Python code
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#python-bodies-gottp-cant-read-247>`__).
-* ``include=`` that names no file, and a CSV ``key=`` that isn't a header, fail
-  the compile, where TTP loads the path's text as data or an empty table
+* ``include=`` that names no file fails the compile, where TTP loads the
+  path's text as data (or, with ``ini``, skips the file and loads only the
+  tag's text). A CSV ``key=`` that isn't a header fails the compile in a
+  ``<lookup>``, and in ``<vars>`` loads nothing with a warning, where TTP
+  loads an empty table or no vars, silently
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#include-that-names-no-file-and-csv-tables-gottp-cant-key-96-250>`__).
+* A quoted CSV field that spans lines keeps its newline, which TTP drops
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-csv-field-with-a-newline-keeps-it-250>`__).
+* A lookup's result is a copy, so a macro that edits it doesn't edit the
+  table, where TTP's edit shows in every match of the row and in later parses
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-lookups-result-is-a-copy>`__).
+* ``lookup("a.b")`` finds a lookup named ``a.b`` when there is no lookup
+  ``a``, where TTP finds nothing
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#lookup-finds-a-lookup-whose-name-has-a-dot>`__).
+* Keys are strings, so the keys ``1`` and ``"1"`` are one key, and a YAML
+  mapping with both fails to load
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#keys-that-are-one-python-key-but-two-strings>`__).
 * ``<vars>`` values written as JSON (``true``, ``null``) are read, with a
   warning; TTP fails to load them
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-values-that-are-json-not-python-gottp-extension-cluster-5>`__).

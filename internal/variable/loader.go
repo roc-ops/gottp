@@ -196,11 +196,12 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 // loadPythonExpression loads a Python text that defines no names, as
 // load_python_exec's eval does: a dict literal is the variables, a text
 // with nothing but comments is none, and anything else is an error.
+// Its lines are not name = value lines, so none is reported as skipped.
 func (l *Loader) loadPythonExpression(data string) (map[string]interface{}, error) {
+	l.Skipped = nil
 	text := strings.TrimSpace(data)
 	if v, ok := parsePythonLiteral(text); ok {
 		if m, ok := v.(map[string]interface{}); ok {
-			l.Skipped = nil
 			return m, nil
 		}
 		return nil, fmt.Errorf("the Python text is a %s, not a dict or name = value lines", pythonTypeName(v))

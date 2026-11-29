@@ -1,0 +1,9 @@
+base1: &a {speed: "1G", mtu: "1500"}
+base2: &b {mtu: "9000", vlan: "10"}
+Gi1:
+  <<: *a
+  <<: *b
+  desc: uplink
+Gi2:
+  <<: [*a, *b]
+  desc: server

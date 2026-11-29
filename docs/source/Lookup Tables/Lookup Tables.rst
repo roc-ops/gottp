@@ -53,7 +53,7 @@ Supported loaders:
 * ``ini`` - INI ``[section]`` and ``key = value`` (or ``key: value``) lines: each section is a table, so look values up with ``lookup("name.section")``
 * ``csv`` - CSV formatted data loaded with CSV parser
 
-If load is CSV, each row is keyed by its first column, or by the column ``key`` names, and holds the row's other columns; a blank row is skipped, a later row with the same key replaces an earlier one, and a row shorter than the headers has only the columns it has. A ``key`` that isn't a header, or a row with more columns than the headers, fails the compile (TTP loads no table for the first and fails on the second). If any other type of load provided (e.g., python or yaml), that data must have a dictionary structure, where keys will be compared against match result and on success data associated with given key will be included in results.
+If load is CSV, each row is keyed by its first column, or by the column ``key`` names, and holds the row's other columns; a blank row is skipped, a later row with the same key replaces an earlier one, and a row shorter than the headers has only the columns it has. A ``key`` that isn't a header, or a row with more columns than the headers, fails the compile (TTP loads no table for the first and fails on the second); in ``<vars>`` they load nothing, with a warning. A quoted field that spans lines keeps its newline, which TTP drops. If any other type of load provided (e.g., python or yaml), that data must have a dictionary structure, where keys will be compared against match result and on success data associated with given key will be included in results.
 
 **Example:**
 
@@ -75,9 +75,12 @@ directory the ``TTP_TEMPLATES_DIR`` environment variable names. A directory
 (relative to the working directory) loads every file in it, in name order. The
 file's text goes after the tag's own text, so with ``yaml`` or ``json`` a key
 in the file overrides the same key in the tag; with ``ini`` the file is read
-first and the tag's text over it. A path that names no file fails the compile
-(TTP loads the path's own text as the table). In the browser editor, which has
-no file system, ``include`` fails the same way.
+first and the tag's text over it. A directory entry that is a symlink to a
+file is read, as in TTP. A path that names no file fails the compile, with every
+loader: TTP loads the path's own text as the table with ``python``, ``yaml``,
+``json`` and ``csv``, and with ``ini`` skips the file and loads only the tag's
+text, silently. In the browser editor, which has no file system, ``include``
+fails the same way.
 
 **Example:**
 
@@ -152,7 +155,13 @@ The name is a dotted path into the lookup's data, as in TTP: with
 
 ``lookup("aux.ports", add_field="desc")`` looks the match up in the table
 ``ports`` of the lookup ``aux``. This is how an ``ini`` section, or a dict in a
-``python`` lookup, is used as a table.
+``python`` lookup, is used as a table. When no lookup is named ``aux``, gottp
+looks for a lookup named ``aux.ports`` (``<lookup name="aux.ports">``, or a
+``ParseOptions.Lookups`` table), which TTP never finds.
+
+The looked-up value is a copy: a macro or output function that edits it edits
+only that match's result, not the table, which every parse shares. In TTP the
+edit shows in every match of the row.
 
 **Group Function Lookup (not supported)**
 
