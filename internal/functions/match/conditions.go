@@ -97,7 +97,7 @@ func containsRe(value interface{}, args []string, kwargs map[string]interface{})
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if re.MatchString(str) {
+	if re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	
@@ -119,7 +119,7 @@ func startswithRe(value interface{}, args []string, kwargs map[string]interface{
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if re.MatchString(str) {
+	if re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	
@@ -141,7 +141,7 @@ func endswithRe(value interface{}, args []string, kwargs map[string]interface{})
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if re.MatchString(str) {
+	if re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	
@@ -178,7 +178,7 @@ func notstartswithRe(value interface{}, args []string, kwargs map[string]interfa
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if !re.MatchString(str) {
+	if !re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	
@@ -215,7 +215,7 @@ func notendswithRe(value interface{}, args []string, kwargs map[string]interface
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if !re.MatchString(str) {
+	if !re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	
@@ -252,7 +252,7 @@ func excludeRe(value interface{}, args []string, kwargs map[string]interface{}) 
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
 	
-	if !re.MatchString(str) {
+	if !re.Search(str) {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
 	

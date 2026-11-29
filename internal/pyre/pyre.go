@@ -74,9 +74,19 @@ func (e *Error) Error() string {
 
 // Regexp is a compiled Python regex.
 type Regexp struct {
-	src     string
-	ascii   *regexp.Regexp
-	uniExpr string // "" when the ASCII regexp is exact on all input
+	src   string
+	ascii *regexp.Regexp
+	// hasUni is false when the ASCII regexp is exact on all input. The
+	// Unicode regexp is translated from src and compiled only when needed.
+	hasUni bool
+	// dollar is a $ Python also matches before a final newline (see
+	// Search).
+	dollar bool
+	// names numbers the named groups Go holds unnamed, such as (?P<é>x).
+	names map[string]int
+
+	nlOnce sync.Once
+	nl     *regexp.Regexp // the regex with outUni|outDollarNL, for Search
 
 	uniOnce sync.Once
 	uni     *regexp.Regexp
@@ -84,11 +94,11 @@ type Regexp struct {
 
 // Compile translates the Python pattern src and compiles it.
 func Compile(src string) (*Regexp, error) {
-	a, u, err := Translate(src)
+	a, err := translate(src, 0)
 	if err != nil {
 		return nil, err
 	}
-	re, err := regexp.Compile(a)
+	re, err := regexp.Compile(a.expr)
 	if err != nil {
 		// Python accepted the pattern (Translate did), so it is beyond one of
 		// RE2's limits, such as a repeat count over 1000.
@@ -102,11 +112,7 @@ func Compile(src string) (*Regexp, error) {
 		}
 		return nil, &Error{Pattern: src, Pos: -1, Msg: msg, Unsupported: true}
 	}
-	r := &Regexp{src: src, ascii: re}
-	if u != a {
-		r.uniExpr = u
-	}
-	return r, nil
+	return &Regexp{src: src, ascii: re, hasUni: a.differ, dollar: a.dollar, names: a.names}, nil
 }
 
 // MustCompile is Compile that panics on an error.
@@ -163,20 +169,39 @@ func (r *Regexp) For(s string) *regexp.Regexp {
 // ForText is For for s taken from a text the caller checked with IsASCII
 // once: with allASCII true, s isn't scanned again.
 func (r *Regexp) ForText(s string, allASCII bool) *regexp.Regexp {
-	if r.uniExpr == "" || allASCII || isASCII(s) {
+	if !r.hasUni || allASCII || isASCII(s) {
 		return r.ascii
 	}
-	r.uniOnce.Do(func() {
-		re, err := regexp.Compile(r.uniExpr)
-		if err != nil {
-			// The Unicode regexp has the ASCII one's structure with larger
-			// classes; Go's limits on class sizes are far above anything a
-			// template has.
-			panic(fmt.Sprintf("pyre: regex %q compiles for ASCII input but not for Unicode input: %v", r.src, err))
-		}
-		r.uni = re
-	})
+	r.uniOnce.Do(func() { r.uni = r.compileVariant(outUni) })
 	return r.uni
+}
+
+// compileVariant compiles r's source with the translate options out.
+func (r *Regexp) compileVariant(out int) *regexp.Regexp {
+	t, err := translate(r.src, out)
+	var re *regexp.Regexp
+	if err == nil {
+		re, err = regexp.Compile(t.expr)
+	}
+	if err != nil {
+		// The variant has the ASCII regexp's structure with larger
+		// classes, or a $ written as a group; Go's limits on class sizes
+		// are far above anything a template has.
+		panic(fmt.Sprintf("pyre: regex %q compiles for ASCII input but not as variant %d: %v", r.src, out, err))
+	}
+	return re
+}
+
+// Search reports whether s contains a match, as Python's re.search(...) is
+// not None. Unlike MatchString it finds Python's $ (outside MULTILINE mode)
+// before a final newline, as in "b$" on "ab\n". It is exact unless the
+// regex goes on matching after such a $, as "a$\n" does.
+func (r *Regexp) Search(s string) bool {
+	if !r.dollar || !strings.HasSuffix(s, "\n") {
+		return r.MatchString(s)
+	}
+	r.nlOnce.Do(func() { r.nl = r.compileVariant(outUni | outDollarNL) })
+	return r.nl.MatchString(s)
 }
 
 // MatchString reports whether s contains a match, as Python's re.search.
@@ -214,8 +239,8 @@ func (r *Regexp) UnmarshalText(text []byte) error {
 	if err != nil {
 		return err
 	}
-	r.src, r.ascii, r.uniExpr, r.uni = n.src, n.ascii, n.uniExpr, nil
-	r.uniOnce = sync.Once{}
+	r.src, r.ascii, r.hasUni, r.dollar, r.names, r.uni, r.nl = n.src, n.ascii, n.hasUni, n.dollar, n.names, nil, nil
+	r.uniOnce, r.nlOnce = sync.Once{}, sync.Once{}
 	return nil
 }
 
@@ -325,6 +350,9 @@ func (r *Regexp) parseTemplate(repl string) ([]templatePart, error) {
 				idx = n
 			} else {
 				idx = r.ascii.SubexpIndex(name)
+				if n, ok := r.names[name]; ok {
+					idx = n
+				}
 				if idx < 0 {
 					return nil, bad(fmt.Sprintf("unknown group name %q", name))
 				}

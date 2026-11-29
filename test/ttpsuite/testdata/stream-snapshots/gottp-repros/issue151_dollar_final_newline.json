@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"ends","src_range":[0,6],"record":{"v":"ab\n"}},
+  {"group_path":"contains","src_range":[0,6],"record":{"v":"ab\n"}},
+  {"group_path":"notends","src_range":[6,12],"record":{"v":"ac\n"}}
+ ]
+}

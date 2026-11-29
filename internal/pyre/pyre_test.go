@@ -253,6 +253,10 @@ func TestSub(t *testing.T) {
 		{`(a)|b`, `[\1]`, "b", 1, "[]"},
 		{`\d`, `#`, "١2", 0, "##"},
 		{`x`, `\101`, "x", 1, "A"},
+		// Names Go can't hold (#151 review); Python 3.12 gives the same.
+		{`(?P<é>x)`, `\g<é>\g<é>`, "axb", 0, "axxb"},
+		{`(?P<a>x)(?P<日本>y)`, `\g<日本>\g<a>`, "xy", 0, "yx"},
+		{`(?<é>x)`, `[\g<é>]`, "x", 0, "[x]"},
 	} {
 		re := MustCompile(tc.pattern)
 		got, err := re.Sub(tc.repl, tc.in, tc.count)
@@ -264,6 +268,63 @@ func TestSub(t *testing.T) {
 		}
 		if err != nil || got != tc.want {
 			t.Errorf("Sub(%q, %q, %q, %d) = %q, %v; want %q", tc.pattern, tc.repl, tc.in, tc.count, got, err, tc.want)
+		}
+	}
+}
+
+func TestSubUnknownName(t *testing.T) {
+	re := MustCompile(`(?P<é>x)`)
+	if _, err := re.Sub(`\g<ü>`, "x", 0); err == nil || !strings.Contains(err.Error(), `unknown group name "ü"`) {
+		t.Errorf("Sub with \\g<ü> = %v, want unknown group name", err)
+	}
+}
+
+// searchPatterns add to diffPatterns patterns whose $ Python also matches
+// before a final newline; searchInputs end in one.
+var (
+	searchPatterns = []string{
+		`b$`, `^b$`, `\w$`, `\s$`, `(?m)b$`, `(?m:b$)`, `(?-m:b$)`, `(?s:b.$)`, `b\Z`, `b$|c`,
+		`(?:b$)`, `[b]$`, `\n$`, `$`, `^$`, `b\n$`, `é$`, `\d$`, `a(?m)b$`,
+	}
+	searchInputs = []string{"ab\n", "ab\n\n", "ab", "b\nc\n", "\n", "é\n", "١\n", "ab \n", "ab\r\n", "b\nb"}
+)
+
+// TestSearchPython compares Search with Python's re.search on every pattern
+// and input of the differential test and of searchPatterns.
+func TestSearchPython(t *testing.T) {
+	py := os.Getenv("GOTTP_PYTHON")
+	if py == "" {
+		t.Skip("GOTTP_PYTHON is not set")
+	}
+	patterns := append(append([]string{}, diffPatterns...), searchPatterns...)
+	inputs := append(append([]string{}, diffInputs...), searchInputs...)
+	in, _ := json.Marshal(map[string]interface{}{"patterns": patterns, "inputs": inputs})
+	script := `
+import json, re, sys, warnings
+warnings.simplefilter("ignore")
+d = json.load(sys.stdin)
+json.dump([[re.search(p.replace("a(?m)", "(?m)a"), s) is not None for s in d["inputs"]] for p in d["patterns"]], sys.stdout)
+`
+	cmd := exec.Command(py, "-I", "-c", script)
+	cmd.Stdin = strings.NewReader(string(in))
+	outb, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("python: %v", err)
+	}
+	var want [][]bool
+	if err := json.Unmarshal(outb, &want); err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range patterns {
+		re, err := Compile(p)
+		if err != nil {
+			t.Errorf("Compile(%q): %v", p, err)
+			continue
+		}
+		for j, s := range inputs {
+			if got := re.Search(s); got != want[i][j] {
+				t.Errorf("Search(%q, %q) = %v, Python %v", p, s, got, want[i][j])
+			}
 		}
 	}
 }

@@ -35,6 +35,24 @@ func TestRegexUnsupportedConstructsFailCompile(t *testing.T) {
 	}
 }
 
+// An unsupported construct in a match function's regex argument names the
+// function, the argument and the construct, with its position in the
+// argument. On main the function's value was dropped silently; TTP runs it.
+func TestRegexArgumentErrorNamesArgument(t *testing.T) {
+	for _, tc := range []struct{ line, want string }{
+		{`id {{ v | contains_re("(?=a)") }}`, `contains_re argument 1 "(?=a)": lookahead (?=...) at position 0 is not supported`},
+		{`id {{ v | startswith_re("a(?=b)") }}`, `startswith_re argument 1 "a(?=b)": lookahead (?=...) at position 1 is not supported`},
+		{`id {{ v | notendswith_re("(a)\\1") }}`, `notendswith_re argument 1 "(a)\\1": backreference \1 at position 3 is not supported`},
+		{`id {{ v | resuball("Q", "x", "x(?=a)") }}`, `resuball argument 3 "x(?=a)": lookahead (?=...) at position 1 is not supported`},
+	} {
+		tmpl := "<group name=\"g\">\n" + tc.line + "\n</group>"
+		_, err := gottp.CompileTemplate(tmpl)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), `match variable "v"`) {
+			t.Errorf("%s: compile error = %v, want one containing %s", tc.line, err, tc.want)
+		}
+	}
+}
+
 // A regex Python rejects too fails the parse when its function runs, as
 // TTP's does with re.error; the compile only warns.
 func TestRegexPythonErrorFailsParse(t *testing.T) {

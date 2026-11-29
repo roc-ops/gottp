@@ -11,19 +11,57 @@ import (
 // ascii is exact on ASCII input, uni on any input (see the package doc). The
 // two are equal when the pattern has no class Python makes Unicode-aware.
 func Translate(src string) (ascii, uni string, err error) {
-	t := &translator{src: src}
-	t.a.Grow(len(src) + 8)
-	if err := t.run(); err != nil {
-		return "", "", err
+	a, err := translate(src, 0)
+	if err != nil || !a.differ {
+		return a.expr, a.expr, err
 	}
-	a := t.a.String()
-	if !t.differ {
-		return a, a, nil
-	}
-	return a, t.u.String(), nil
+	u, err := translate(src, outUni)
+	return a.expr, u.expr, err
 }
 
-type mode struct{ verbose, ascii bool }
+// Output options of translate.
+const (
+	// outUni writes the Unicode classes; otherwise the ASCII ones.
+	outUni = 1 << iota
+	// outDollarNL writes a $ outside MULTILINE mode as \n?\z, which
+	// consumes a final newline Python's $ only looks at: right for
+	// reporting whether there is a match, not for its span.
+	outDollarNL
+)
+
+type translation struct {
+	expr string
+	// differ reports whether the ASCII and Unicode outputs differ; the
+	// Unicode one is written only when asked for, as its classes are large
+	// (\w alone is about 5 KB).
+	differ bool
+	// dollar reports a $ outside MULTILINE mode, which Python also matches
+	// before a final newline.
+	dollar bool
+	// names numbers the groups whose names Go can't hold (see goGroupOpen).
+	names map[string]int
+}
+
+// translate writes the Go syntax of src with the options out.
+func translate(src string, out int) (translation, error) {
+	t := &translator{src: src, uni: out&outUni != 0, dollarNL: out&outDollarNL != 0}
+	t.out.Grow(len(src) + 8)
+	if err := t.run(); err != nil {
+		return translation{}, err
+	}
+	tr := translation{expr: t.out.String(), differ: t.differ, dollar: t.dollar}
+	for name, n := range t.names {
+		if !isGoGroupName(name) {
+			if tr.names == nil {
+				tr.names = make(map[string]int)
+			}
+			tr.names[name] = n
+		}
+	}
+	return tr, nil
+}
+
+type mode struct{ verbose, ascii, multiline bool }
 
 type frame struct {
 	mode    mode
@@ -34,9 +72,12 @@ type frame struct {
 type translator struct {
 	src string
 	i   int // byte offset in src
-	a   strings.Builder
-	u   strings.Builder
-	// differ is true once a and u differ.
+	// uni selects the Unicode output; otherwise the ASCII one is written.
+	uni bool
+	// dollarNL is outDollarNL; dollar is translation.dollar.
+	dollarNL, dollar bool
+	out              strings.Builder
+	// differ is true once the ASCII and Unicode outputs differ.
 	differ bool
 
 	mode   mode
@@ -60,25 +101,18 @@ func (t *translator) unsupported(at int, format string, args ...interface{}) err
 	return &Error{Pattern: t.src, Pos: t.pos(at), Msg: fmt.Sprintf(format, args...), Unsupported: true}
 }
 
-// emit writes s to both outputs. The Unicode output is written only once
-// it differs from the ASCII one.
-func (t *translator) emit(s string) {
-	t.a.WriteString(s)
-	if t.differ {
-		t.u.WriteString(s)
-	}
-}
+// emit writes s, which is the same in both outputs.
+func (t *translator) emit(s string) { t.out.WriteString(s) }
 
-// emit2 writes a to the ASCII output and u to the Unicode one.
+// emit2 writes a in the ASCII output or u in the Unicode one.
 func (t *translator) emit2(a, u string) {
-	if a != u && !t.differ {
+	if a != u {
 		t.differ = true
-		t.u.Grow(t.a.Len() + len(u) + len(t.src))
-		t.u.WriteString(t.a.String())
 	}
-	t.a.WriteString(a)
-	if t.differ {
-		t.u.WriteString(u)
+	if t.uni {
+		t.out.WriteString(u)
+	} else {
+		t.out.WriteString(a)
 	}
 }
 
@@ -155,7 +189,18 @@ func (t *translator) run() error {
 			if err := t.brace(start); err != nil {
 				return err
 			}
-		case '.', '^', '$':
+		case '$':
+			if t.mode.multiline {
+				t.emit("$")
+				break
+			}
+			t.dollar = true
+			if t.dollarNL {
+				t.emit(`(?:\n?\z)`)
+			} else {
+				t.emit("$")
+			}
+		case '.', '^':
 			t.emit(string(c))
 		default:
 			t.emit(literal(c))
@@ -326,16 +371,24 @@ func (t *translator) group(start int) error {
 }
 
 // goGroupOpen opens a capture group named name in Go, which allows only
-// ASCII word characters in names. The names don't matter to gottp, which
-// reads captures by number.
+// ASCII word characters in names. A group with another name, such as
+// (?P<é>x), is unnamed in Go; translation.names keeps its number, for
+// \g<é> in a replacement.
 func goGroupOpen(name string) string {
+	if !isGoGroupName(name) {
+		return "("
+	}
+	return "(?P<" + name + ">"
+}
+
+func isGoGroupName(name string) bool {
 	for i := 0; i < len(name); i++ {
 		c := name[i]
 		if !(c == '_' || (c >= '0' && c <= '9') || isASCIILetter(rune(c))) {
-			return "("
+			return false
 		}
 	}
-	return "(?P<" + name + ">"
+	return true
 }
 
 func (t *translator) groupName(start int, end byte) (string, error) {
@@ -449,6 +502,12 @@ func (t *translator) flags(start int, c rune) error {
 	if strings.Contains(add, "u") {
 		m.ascii = false
 	}
+	if strings.Contains(add, "m") {
+		m.multiline = true
+	}
+	if strings.Contains(del, "m") {
+		m.multiline = false
+	}
 	t.frames = append(t.frames, frame{mode: t.mode, start: t.pos(start)})
 	t.mode = m
 	t.atStart = false
@@ -483,6 +542,9 @@ func (t *translator) globalFlags(start int, add string) error {
 		if strings.Contains(add, "a") {
 			t.mode.ascii = true
 		}
+		if strings.Contains(add, "m") {
+			t.mode.multiline = true
+		}
 		if g := goFlags(add); g != "" {
 			t.emit("(?" + g + ")")
 		}
@@ -490,6 +552,9 @@ func (t *translator) globalFlags(start int, add string) error {
 	}
 	if goFlags(add) != add {
 		return t.fail(start, "global flags not at the start of the expression")
+	}
+	if strings.Contains(add, "m") {
+		t.mode.multiline = true
 	}
 	t.emit("(?" + add + ")")
 	return nil

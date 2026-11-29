@@ -98,6 +98,8 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue151_resub_python_replacement` | passes; `resub` replacements use Python's `\1` and `\g<n>`, and `$` is literal (#151) |
 | `issue151_vars_regex_unicode` | passes; a `<vars>` regex named in `re()` is Unicode (#151) |
 | `issue151_scoped_flags` | passes; `(?i:...)` and verbose `(?x:...)` (#151) |
+| `issue151_dollar_final_newline` | passes; `endswith_re`, `contains_re("b$")` and `notendswith_re` find Python's `$` before a final newline (#151) |
+| `issue151_resub_unicode_group_name` | passes; `resub` reads `\g<é>` for a group named in non-ASCII letters (#151) |
 | `issue203_group_macro_isinstance` | passes; `isinstance` with each type and with nested tuples of types; `bool` counts as `int` (#203) |
 | `issue203_group_macro_sum_map_filter` | passes; `sum` with and without `start`, float sums, and `map` and `filter` as lists (#203) |
 | `issue203_group_macro_divmod_pow` | passes; `divmod` of ints and floats, and two- and three-argument `pow` (#203) |
