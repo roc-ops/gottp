@@ -1,0 +1,10 @@
+<macro>
+def r(data):
+    return data.replace("Gi", "Te")
+def s(data):
+    return data.replace("Te", "Xe")
+</macro>
+<input name="Default_Input" functions="macro('r')" macro="s"/>
+<group name="i">
+interface {{ intf }}
+</group>

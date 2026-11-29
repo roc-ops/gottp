@@ -83,6 +83,8 @@ var scopeNames = sync.OnceValue(func() map[Scope]knownNames {
 	matchExtra := []string{
 		// handled when the template compiles (TTP's extract_funcs)
 		"re", "chain", "set", "default", "joinmatches", "ignore", "columns",
+		// run by the runtime (runMatchMacro)
+		"macro",
 		pattern.IndicatorStart, pattern.IndicatorEnd, pattern.IndicatorLine,
 		pattern.IndicatorExact, pattern.IndicatorExactSpace, pattern.IndicatorHeaders,
 	}
@@ -128,12 +130,17 @@ func checkCalls(t *CompiledTemplate) error {
 		}
 		for _, cl := range calls {
 			if cl.Name == "macro" {
-				if err := checkMacroKwargs(scope, cl); err != nil {
+				if err := checkMacroName(scope, cl); err != nil {
 					return err
 				}
 			}
 		}
 		in.calls.Store(&calls)
+		if v, ok := in.Attributes["macro"]; ok {
+			if err := checkMacroAttr(scope, v); err != nil {
+				return err
+			}
+		}
 	}
 	for i, out := range t.Outputs {
 		scope := fmt.Sprintf("output %q", out.Name)
@@ -146,15 +153,16 @@ func checkCalls(t *CompiledTemplate) error {
 		}
 		for _, cl := range calls {
 			if cl.Name == "macro" {
-				if err := checkOutputMacro(scope, cl); err != nil {
+				if err := checkMacroName(scope, cl); err != nil {
 					return err
 				}
 			}
 		}
 		out.calls.Store(&calls)
-		if v, ok := out.Attributes["macro"]; ok && strings.TrimSpace(v) == "" {
-			// TTP calls macro(data) without a name: TypeError.
-			return fmt.Errorf("%s: macro attribute is empty; Python TTP fails with \"macro() missing 1 required positional argument: 'macro_name'\"", scope)
+		if v, ok := out.Attributes["macro"]; ok {
+			if err := checkMacroAttr(scope, v); err != nil {
+				return err
+			}
 		}
 	}
 	t.unknownCalls = append(t.unknownCalls, c.unknown...)
@@ -258,7 +266,7 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 		}
 		c.notes(scope, cl)
 		if cl.Name == "macro" {
-			if err := checkMacroKwargs(scope, cl); err != nil {
+			if err := checkMacroName(scope, cl); err != nil {
 				return err
 			}
 		}
@@ -339,18 +347,63 @@ func checkMacroKwargs(scope string, cl *call.Call) error {
 	return nil
 }
 
-// checkOutputMacro checks an output's macro(): Python TTP's is
-// macro(data, macro_name). gottp also runs several names in order.
-func checkOutputMacro(scope string, cl *call.Call) error {
+// checkMacroName checks a match variable's, input's or output's macro():
+// Python TTP's is macro(data, macro_name), so it takes exactly one name,
+// positional or as macro_name=, and the call raises TypeError otherwise
+// (#146).
+func checkMacroName(scope string, cl *call.Call) error {
+	fail := func(msg string) error {
+		return fmt.Errorf("%s: %s: Python TTP fails with \"%s\"", scope, cl.Text, msg)
+	}
+	named := false
 	for _, kw := range cl.Kwargs {
 		if kw.Key != "macro_name" {
-			return fmt.Errorf("%s: %s: Python TTP fails with \"macro() got an unexpected keyword argument '%s'\"", scope, cl.Text, kw.Key)
+			return fail(fmt.Sprintf("macro() got an unexpected keyword argument '%s'", kw.Key))
 		}
+		named = true
 	}
-	if len(cl.Args) == 0 && len(cl.Kwargs) == 0 {
-		return fmt.Errorf("%s: %s: Python TTP fails with \"macro() missing 1 required positional argument: 'macro_name'\"", scope, cl.Text)
+	switch {
+	case named && len(cl.Args) > 0:
+		return fail("macro() got multiple values for argument 'macro_name'")
+	case !named && len(cl.Args) == 0:
+		return fail("macro() missing 1 required positional argument: 'macro_name'")
+	case len(cl.Args) > 1:
+		return fail(fmt.Sprintf("macro() takes 2 positional arguments but %d were given", len(cl.Args)+1))
 	}
 	return nil
+}
+
+// checkMacroAttr checks an input's or output's macro attribute, which TTP
+// reads as the call macro(value): macro="" and macro="a, b" raise TypeError.
+func checkMacroAttr(scope, value string) error {
+	cl, err := call.Parse("macro(" + value + ")")
+	if err != nil {
+		return fmt.Errorf("%s: attribute macro=%q: %v", scope, value, err)
+	}
+	return checkMacroName(scope+", attribute macro", cl)
+}
+
+// MacroName returns the macro name of a call checkMacroName accepted: its
+// positional argument or macro_name=, as written (Python TTP doesn't read
+// it as a template variable, #147).
+func MacroName(cl *call.Call) string {
+	if len(cl.Strs) > 0 {
+		return cl.Strs[0]
+	}
+	if v, ok := cl.Kwarg("macro_name"); ok {
+		return call.Str(v)
+	}
+	return ""
+}
+
+// MacroAttrName returns the macro name of an input's or output's macro
+// attribute (see checkMacroAttr).
+func MacroAttrName(value string) string {
+	cl, err := call.Parse("macro(" + value + ")")
+	if err != nil {
+		return ""
+	}
+	return MacroName(cl)
 }
 
 // Calls returns the input's functions= read as calls. The compiler reads

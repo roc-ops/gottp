@@ -13,6 +13,11 @@ import (
 #include <Python.h>
 #include <stdlib.h>
 
+// goTypeName returns the name of obj's type.
+const char* goTypeName(PyObject* obj) {
+    return Py_TYPE(obj)->tp_name;
+}
+
 // Helper function to convert Go string to Python string
 PyObject* PyString_FromGoString(const char* str) {
     return PyUnicode_FromString(str);
@@ -136,7 +141,7 @@ func (e *PythonEngine) ExecuteMacro(name string, data interface{}, ttpContext ma
 	}
 
 	if !found {
-		return nil, fmt.Errorf("macro %s not found", name)
+		return nil, notFound(name)
 	}
 
 	// Execute the macro
@@ -192,12 +197,18 @@ func (e *PythonEngine) executePythonMacro(name, source string, data interface{},
 	defer C.Py_DECREF(pyModule)
 
 	// Get the function
+	// A name the source doesn't define is skipped, as Python TTP skips
+	// it; one bound to a value that isn't a function is TypeError, as TTP
+	// calls whatever the name holds.
 	pyFunc := C.PyObject_GetAttrString(pyModule, C.CString(name))
-	if pyFunc == nil || !C.PyCallable_Check(pyFunc) {
-		if pyFunc != nil {
-			C.Py_DECREF(pyFunc)
-		}
-		return nil, fmt.Errorf("function %s not found or not callable", name)
+	if pyFunc == nil {
+		C.PyErr_Clear()
+		return nil, notFound(name)
+	}
+	if C.PyCallable_Check(pyFunc) == 0 {
+		typeName := C.GoString(C.goTypeName(pyFunc))
+		C.Py_DECREF(pyFunc)
+		return nil, notCallable(typeName)
 	}
 	defer C.Py_DECREF(pyFunc)
 
@@ -210,8 +221,14 @@ func (e *PythonEngine) executePythonMacro(name, source string, data interface{},
 	C.Py_DECREF(pyArgs)
 
 	if pyResult == nil {
+		// A KeyError is told apart, as Python TTP's match variable
+		// functions catch it (see IsKeyError).
+		keyError := C.PyErr_ExceptionMatches(C.PyExc_KeyError) != 0
 		if C.PyErr_Occurred() != nil {
 			C.PyErr_Print()
+		}
+		if keyError {
+			return nil, fmt.Errorf("failed to call macro function %s: %w", name, errKeyError)
 		}
 		return nil, fmt.Errorf("failed to call macro function %s", name)
 	}

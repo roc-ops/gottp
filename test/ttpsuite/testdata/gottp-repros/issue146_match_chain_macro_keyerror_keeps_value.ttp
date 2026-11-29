@@ -1,0 +1,8 @@
+<macro>
+def m(data):
+    return {}['route not found']
+</macro>
+<vars>c = "macro('m')"</vars>
+<group name="g">
+interface {{ name | chain('c') }}
+</group>

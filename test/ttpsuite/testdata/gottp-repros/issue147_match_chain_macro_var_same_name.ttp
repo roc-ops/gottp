@@ -1,0 +1,14 @@
+<macro>
+def fan(data):
+    if hasattr(data, "keys"):
+        data["fan"] = "ran"
+        return data
+    return data + "_ran"
+</macro>
+<vars>
+fan = "zzz"
+c = "macro('fan')"
+</vars>
+<group name="g">
+interface {{ name | chain('c') }}
+</group>

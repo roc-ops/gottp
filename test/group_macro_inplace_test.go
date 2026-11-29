@@ -341,19 +341,25 @@ i {{ n }}
 	}
 }
 
-func TestGroupMacroNonDict_TupleIsNotSupported(t *testing.T) {
-	// gottp turns a Starlark tuple into its text (#146), so a group macro
-	// that returns one, or a list holding one, fails with a pointer there.
-	for _, ret := range []string{`("k", "v")`, `[("k", "v")]`} {
-		_, err := parseGroupMacro(t, `<macro>
+// A Starlark tuple is a list once the macros are done, as in TTP's JSON
+// results (#146): as the first record, ("k", "v") raises TTP's ValueError
+// from dict.update, and [("k", "v")] fills the dict.
+func TestGroupMacroNonDict_Tuple(t *testing.T) {
+	tpl := func(ret string) string {
+		return `<macro>
 def f(data):
-    return `+ret+`
+    return ` + ret + `
 </macro>
 <group name="g" macro="f">
 i {{ n }}
-</group>`, "i a\n", nil)
-		if err == nil || !strings.Contains(err.Error(), "returned a tuple, which gottp doesn't support yet") || !strings.Contains(err.Error(), "#146") {
-			t.Errorf("%s: got error %v, want the tuple error", ret, err)
-		}
+</group>`
+	}
+	_, err := parseGroupMacro(t, tpl(`("k", "v")`), "i a\n", nil)
+	if err == nil || !strings.Contains(err.Error(), "ValueError: dictionary update sequence element #0 has length 1; 2 is required") {
+		t.Errorf(`("k", "v"): got error %v, want the ValueError`, err)
+	}
+	got, err := parseGroupMacro(t, tpl(`[("k", "v")]`), "i a\n", nil)
+	if err != nil || got != `[{"g":{"k":"v"}}]` {
+		t.Errorf(`[("k", "v")]: got %s, %v; want [{"g":{"k":"v"}}]`, got, err)
 	}
 }

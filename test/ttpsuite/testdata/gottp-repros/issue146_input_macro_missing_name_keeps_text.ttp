@@ -1,0 +1,4 @@
+<input name="Default_Input" macro="nope"/>
+<group name="g">
+interface {{ name }}
+</group>

@@ -1,0 +1,10 @@
+<macro>
+def up(data):
+    return data.upper()
+def ok(data):
+    data["ok"] = 1
+    return data
+</macro>
+<group name="g">
+interface {{ name | macro(macro_name='up') }}
+</group>

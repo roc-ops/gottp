@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/roc-ops/gottp/internal/call"
+	macroengine "github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/validator"
@@ -139,8 +140,11 @@ type CompiledInput struct {
 	Functions       string   // pipe-separated list of input functions
 	Macro           string   // comma-separated list of macro function names
 	ExtractCommands []string // comma-separated list of commands to extract
-	Data            string   // input content (for load="text")
-	Attributes      map[string]string
+	// FunctionAttrs: see parser.Input. Empty runs extract_commands, then
+	// functions, then macro.
+	FunctionAttrs []string
+	Data          string // input content (for load="text")
+	Attributes    map[string]string
 
 	calls atomic.Pointer[[]*call.Call] // Functions read as calls (Calls)
 }
@@ -323,6 +327,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			Functions:       input.Functions,
 			Macro:           input.Macro,
 			ExtractCommands: input.ExtractCommands,
+			FunctionAttrs:   input.FunctionAttrs,
 			Data:            input.Content, // Store input content for load="text"
 			Attributes:      input.Attributes,
 		}
@@ -432,8 +437,19 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		}
 		compiled.Macros = append(compiled.Macros, compiledMacro)
 
-		// Validate macro source for Python-specific syntax that's not compatible with Starlark
-		macroWarnings := validator.ValidateMacroSource(macro.Content, macro.Language)
+		// A block whose top-level code raises fails Python TTP's template
+		// load (load_python_exec catches only SyntaxError).
+		var macroWarnings []string
+		if macro.Language == "" || macro.Language == "starlark" {
+			raised, err := macroengine.CheckStarlarkSource(macro.Content)
+			if raised {
+				return nil, fmt.Errorf("macro: %v; Python TTP fails to load the template with this exception", err)
+			}
+			// Validate macro source for Python-specific syntax that's not
+			// compatible with Starlark, with the check's result, so the
+			// block's top-level code runs once here.
+			macroWarnings = validator.ValidateCheckedMacroSource(macro.Content, macro.Language, raised, err)
+		}
 		for _, warning := range macroWarnings {
 			compiled.Warnings = append(compiled.Warnings, fmt.Sprintf("macro (language=%s): %s", macro.Language, warning))
 		}

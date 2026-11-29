@@ -82,8 +82,12 @@ type Input struct {
 	Functions       string   // pipe-separated list of input functions
 	Macro           string   // comma-separated list of macro function names
 	ExtractCommands []string // comma-separated list of commands to extract
-	Content         string
-	Attributes      map[string]string
+	// FunctionAttrs lists the input's function attributes (extract_commands,
+	// functions and macro) in template order: Python TTP runs input
+	// functions in attribute order (ttp/ttp.py _input_class.get_attributes).
+	FunctionAttrs []string
+	Content       string
+	Attributes    map[string]string
 }
 
 // Output represents an output tag
@@ -672,6 +676,13 @@ func (t *Template) parseInput(elem xmlElement) (*Input, error) {
 			for i := range input.ExtractCommands {
 				input.ExtractCommands[i] = strings.TrimSpace(input.ExtractCommands[i])
 			}
+		}
+	}
+
+	for _, key := range elem.AttrOrder {
+		switch key {
+		case "extract_commands", "functions", "macro":
+			input.FunctionAttrs = append(input.FunctionAttrs, key)
 		}
 	}
 

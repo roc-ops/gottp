@@ -1,0 +1,15 @@
+<template>
+<macro>
+x = round(1.5)
+y = sum(map(int, ["1", "2"])) + pow(2, 2)
+ok = isinstance(x, int)
+def m(data):
+    data["x"] = x
+    data["y"] = y
+    data["ok"] = ok
+    return data
+</macro>
+<group name="g" macro="m">
+v {{ v }}
+</group>
+</template>

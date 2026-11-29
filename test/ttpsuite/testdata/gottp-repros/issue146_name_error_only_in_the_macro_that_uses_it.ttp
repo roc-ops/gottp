@@ -1,0 +1,10 @@
+<macro>
+def m(data):
+    return helper_missing(data)
+def ok(data):
+    data["ok"] = 1
+    return data
+</macro>
+<group name="g" macro="ok">
+interface {{ name }}
+</group>

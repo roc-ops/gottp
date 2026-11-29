@@ -1,0 +1,8 @@
+<macro>
+def o(data):
+    return {"wrapped": data}
+</macro>
+<output functions="macro(macro_name='o')"/>
+<group name="g">
+interface {{ name }}
+</group>

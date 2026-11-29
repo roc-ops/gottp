@@ -121,6 +121,7 @@ The comparison test suite includes:
 ### Starlark
 - **Status**: Fully implemented
 - **Note**: Should match Python TTP behavior exactly
+- **Functions called from a block's top-level code**: Python TTP runs a `<macro>` block with `exec(source, globals, locals)` (`load_python_exec`), so while the block runs, a function it defines can't see the block's other functions. A block whose top-level code calls `b()`, where `b` calls `a()`, fails TTP's template load with `NameError: name 'a' is not defined`. gottp loads it and `b` finds `a`. Once the block has loaded, macros see each other in both.
 
 ### JavaScript
 - **Status**: Implemented using goja
@@ -136,11 +137,6 @@ The comparison test suite includes:
 - **gottp:** after `itemize` without a path, the record is the itemized value, and the functions after it run on an empty record. They can only drop the item: `contains`, `containsall` and another `itemize` always drop it, while `del`, `set` or a macro have no effect.
 - **Python TTP 0.10.1:** the functions after it get the value itself. For a string value, `contains('x')` tests whether `x` is a substring, and functions that expect a dict raise an error.
 - **Test status:** `gottp-repros/issue149_itemize_then_contains_child` pins the case where both drop every item.
-
-### Output macro lists (gottp extension)
-- **gottp:** `<output macro="a, b">` and `<output functions="macro('a', 'b')">` run each macro in order, each on the result of the one before.
-- **Python TTP 0.10.1:** both raise `TypeError`, because `macro=` becomes the call `macro(data, "a", "b")` and TTP's output `macro()` takes one name. Use `functions="macro('a') | macro('b')"` in templates that must run in both.
-- **Test status:** no comparison case; covered by `TestOutputMacro_SeveralNamesRunInOrder` in `test/output_macro_test.go`.
 
 ### Several text-only `<extend>` tags (deliberate)
 - **gottp:** `<extend template="a.txt"/>` followed by `<extend template="b.txt"/>`, where both files are plain text, gives the implicit group with both files' text.

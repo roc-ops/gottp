@@ -1,0 +1,13 @@
+<macro>
+def fan(data):
+    if hasattr(data, "keys"):
+        data["fan"] = "ran"
+        return data
+    return data + "_ran"
+</macro>
+<group name="r">
+interface {{ fan | record("fan") }}
+</group>
+<group name="g">
+interface {{ name | macro('fan') }}
+</group>

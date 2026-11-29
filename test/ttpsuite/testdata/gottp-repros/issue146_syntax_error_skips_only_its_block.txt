@@ -1,0 +1,2 @@
+interface e1
+interface e2

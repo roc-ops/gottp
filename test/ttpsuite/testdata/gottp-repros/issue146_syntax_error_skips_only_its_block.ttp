@@ -1,0 +1,12 @@
+<macro>
+def m(data)
+    return data
+</macro>
+<macro>
+def ok(data):
+    data["ok"] = 1
+    return data
+</macro>
+<group name="g" macro="ok">
+interface {{ name }}
+</group>

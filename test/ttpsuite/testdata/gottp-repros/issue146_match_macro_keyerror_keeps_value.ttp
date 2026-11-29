@@ -1,0 +1,7 @@
+<macro>
+def m(data):
+    return {}['route not found']
+</macro>
+<group name="g">
+interface {{ name | macro('m') }}
+</group>

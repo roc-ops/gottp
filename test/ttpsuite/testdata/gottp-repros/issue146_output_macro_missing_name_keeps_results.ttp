@@ -1,0 +1,4 @@
+<output macro="nope"/>
+<group name="g">
+interface {{ name }}
+</group>
