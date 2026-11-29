@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,16],"record":{"n":"a\u0026\u003cb\u003e \"q\" \\ /"}},
+  {"group_path":"g","src_range":[16,30],"record":{"n":"é 中 😀"}}
+ ]
+}

@@ -280,3 +280,24 @@ func TestValidateMacroSource_PythonBuiltins(t *testing.T) {
 		t.Errorf("warnings = %v, want none", warnings)
 	}
 }
+
+// TestValidateMacroSource_PythonOnlySyntax checks that a block with the
+// Python-only syntax gottp rewrites (a generator expression argument, an
+// escape Python doesn't know, iterating a string) compiles without a
+// warning, as it runs (#212).
+func TestValidateMacroSource_PythonOnlySyntax(t *testing.T) {
+	source := `def m(data):
+    """Matches \S+ tokens."""
+    data["d"] = any(c.isdigit() for c in data["n"])
+    data["bits"] = sum(bin(int(x)).count("1") for x in data["mask"].split("."))
+    return data
+`
+	if warnings := ValidateMacroSource(source, "starlark"); len(warnings) != 0 {
+		t.Errorf("warnings = %v, want none", warnings)
+	}
+	// A generator expression in its own parentheses, not a call's sole
+	// argument, isn't rewritten, so it still fails to compile.
+	if warnings := ValidateMacroSource("def m(data):\n    return (c for c in data)\n", "starlark"); len(warnings) != 1 {
+		t.Errorf("warnings = %v, want the compile warning", warnings)
+	}
+}

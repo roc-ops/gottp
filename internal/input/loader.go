@@ -2,7 +2,6 @@ package input
 
 import (
 	"encoding/csv"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/roc-ops/gottp/internal/pyjson"
 	"gopkg.in/yaml.v3"
 )
 
@@ -37,9 +37,10 @@ func (l *Loader) LoadYAML(data string) (interface{}, error) {
 }
 
 // LoadJSON loads JSON data
+// with integers as ints, as Python's json.loads reads them.
 func (l *Loader) LoadJSON(data string) (interface{}, error) {
-	var result interface{}
-	if err := json.Unmarshal([]byte(data), &result); err != nil {
+	result, err := pyjson.Loads([]byte(data))
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse JSON: %w", err)
 	}
 	return result, nil

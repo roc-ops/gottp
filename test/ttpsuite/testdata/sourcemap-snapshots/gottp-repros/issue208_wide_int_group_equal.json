@@ -1,0 +1,8 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"kept","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3}},"ResultPath":"kept"},{"StartCol":0,"EndCol":3,"GroupName":"dropped","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3}},"ResultPath":""},{"StartCol":0,"EndCol":3,"GroupName":"float_dropped","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3}},"ResultPath":""}]},
+   {"LineNumber":1,"Matched":false,"Matches":[]}
+  ]
+ }
+}

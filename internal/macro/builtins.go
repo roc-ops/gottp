@@ -10,8 +10,8 @@ import (
 )
 
 // PythonBuiltins returns Python 3 built-ins that Starlark lacks, for a
-// macro's predeclared names: round, isinstance, sum, map, filter, divmod
-// and pow. Python TTP's macros are Python, so templates call these freely
+// macro's predeclared names: round, isinstance, sum, map, filter, divmod,
+// pow, bin, oct and hex. Python TTP's macros are Python, so templates call these freely
 // (#203). Each follows Python 3.12 as far as Starlark's types allow; the
 // differences are:
 //   - map and filter return a list, not a lazy iterator. Iterating it,
@@ -22,10 +22,13 @@ import (
 //   - pow of a negative number to a fractional power raises ValueError;
 //     Python returns a complex number, which Starlark doesn't have.
 //
-// None of the names shadows a Starlark built-in. A new dict is returned
-// each call, so callers may add to it.
+// It also holds the helper that makes for loops iterate a string by its
+// characters (see wrapForIterables, #212). None of the names shadows a
+// Starlark built-in. A new dict is returned each call, so callers may add
+// to it.
 func PythonBuiltins() starlark.StringDict {
 	return starlark.StringDict{
+		pyIterName:   starlark.NewBuiltin(pyIterName, pyIter),
 		"round":      starlark.NewBuiltin("round", pyRound),
 		"isinstance": starlark.NewBuiltin("isinstance", pyIsinstance),
 		"sum":        starlark.NewBuiltin("sum", pySum),
@@ -33,6 +36,33 @@ func PythonBuiltins() starlark.StringDict {
 		"filter":     starlark.NewBuiltin("filter", pyFilter),
 		"divmod":     starlark.NewBuiltin("divmod", pyDivmod),
 		"pow":        starlark.NewBuiltin("pow", pyPow),
+		"bin":        starlark.NewBuiltin("bin", pyIntString(2, "0b")),
+		"oct":        starlark.NewBuiltin("oct", pyIntString(8, "0o")),
+		"hex":        starlark.NewBuiltin("hex", pyIntString(16, "0x")),
+	}
+}
+
+// pyIntString returns bin, oct or hex, as Python 3's: an int (or bool) in
+// base, with prefix after any minus sign.
+func pyIntString(base int, prefix string) func(*starlark.Thread, *starlark.Builtin, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
+	return func(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		if len(kwargs) > 0 {
+			return nil, fmt.Errorf("TypeError: %s() takes no keyword arguments", b.Name())
+		}
+		if len(args) != 1 {
+			return nil, fmt.Errorf("TypeError: %s() takes exactly one argument (%d given)", b.Name(), len(args))
+		}
+		n, err := pyIndex(args[0])
+		if err != nil {
+			return nil, err
+		}
+		v := n.BigInt()
+		sign := ""
+		if v.Sign() < 0 {
+			sign = "-"
+			v.Neg(v)
+		}
+		return starlark.String(sign + prefix + v.Text(base)), nil
 	}
 }
 

@@ -3,9 +3,11 @@ package macro
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"sync"
 
+	"github.com/roc-ops/gottp/internal/pyjson"
 	"go.starlark.net/resolve"
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
@@ -62,9 +64,24 @@ func NewStarlarkEngine() *StarlarkEngine {
 // that doesn't compile (Python TTP's SyntaxError: it logs it and skips the
 // block) and a *starlark.EvalError when the block's top-level code raises
 // (Python TTP's parse fails).
+//
+// The source is Python's: pythonSource rewrites the Python-only syntax it
+// can, and wrapForIterables makes for loops iterate strings, as Python's
+// do (#212), when predeclared has PythonBuiltins.
 func LoadStarlarkSource(source string, predeclared starlark.StringDict) (starlark.StringDict, error) {
 	opts := syntax.LegacyFileOptions()
-	_, prog, err := starlark.SourceProgramOptions(opts, "<macro>", source, predeclared.Has)
+	source = pythonSource(source)
+	compile := func(isPredeclared func(string) bool) (*starlark.Program, error) {
+		f, err := opts.Parse("<macro>", source, 0)
+		if err != nil {
+			return nil, err
+		}
+		if predeclared.Has(pyIterName) {
+			wrapForIterables(f)
+		}
+		return starlark.FileProgram(f, isPredeclared)
+	}
+	prog, err := compile(predeclared.Has)
 	var errs resolve.ErrorList
 	if err != nil && errors.As(err, &errs) {
 		undefined := make(map[string]bool)
@@ -77,7 +94,7 @@ func LoadStarlarkSource(source string, predeclared starlark.StringDict) (starlar
 			undefined[name] = true
 		}
 		isPredeclared := func(name string) bool { return predeclared.Has(name) || undefined[name] }
-		_, prog, err = starlark.SourceProgramOptions(opts, "<macro>", source, isPredeclared)
+		prog, err = compile(isPredeclared)
 	}
 	if err != nil {
 		return nil, err
@@ -274,6 +291,8 @@ func (e *StarlarkEngine) goToStarlark(v interface{}) starlark.Value {
 		return starlark.MakeInt(val)
 	case int64:
 		return starlark.MakeInt64(val)
+	case *big.Int:
+		return starlark.MakeBigInt(val)
 	case float64:
 		return starlark.Float(val)
 	case bool:
@@ -318,7 +337,8 @@ func (e *StarlarkEngine) starlarkToGo(v starlark.Value) interface{} {
 		if i, ok := val.Int64(); ok {
 			return i
 		}
-		return val.String()
+		// Beyond int64: a Python int all the same, so keep it a number.
+		return val.BigInt()
 	case starlark.Float:
 		return float64(val)
 	case starlark.Bool:
@@ -344,11 +364,7 @@ func (e *StarlarkEngine) starlarkToGo(v starlark.Value) interface{} {
 	case *starlark.Dict:
 		result := make(map[string]interface{})
 		for _, item := range val.Items() {
-			key, ok := item[0].(starlark.String)
-			if !ok {
-				key = starlark.String(item[0].String())
-			}
-			result[string(key)] = e.starlarkToGo(item[1])
+			result[dictKey(item[0])] = e.starlarkToGo(item[1])
 		}
 		return result
 	case starlark.NoneType:
@@ -356,6 +372,28 @@ func (e *StarlarkEngine) starlarkToGo(v starlark.Value) interface{} {
 	default:
 		return val.String()
 	}
+}
+
+// dictKey returns a macro result's dict key as a string, as Python's
+// json.dumps writes a key that isn't a str (what TTP's JSON results show):
+// True and False are "true" and "false", None is "null", a float is its
+// repr and an int its digits. Python sorts int keys as numbers before
+// writing them; a Go map key is a string, so "10" sorts before "9" here.
+func dictKey(k starlark.Value) string {
+	switch k := k.(type) {
+	case starlark.String:
+		return string(k)
+	case starlark.Bool:
+		if k {
+			return "true"
+		}
+		return "false"
+	case starlark.NoneType:
+		return "null"
+	case starlark.Float:
+		return pyjson.FloatRepr(float64(k))
+	}
+	return k.String()
 }
 
 // GoMacroFunc represents a native Go macro function

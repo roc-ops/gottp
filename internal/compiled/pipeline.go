@@ -61,8 +61,8 @@ type groupStep struct {
 	// macro's result that is not a dict as TTP's does (nonDictGroupFunc),
 	// rather than a function a parse or compile option overrides.
 	nonDict bool
-	// pyArgs are the positional arguments as Python values, for equal,
-	// which compares by type and value (kwargs["_args"]).
+	// pyArgs are the positional arguments as Python values, for equal and
+	// exclude_val, which compare by type and value (kwargs["_args"]).
 	pyArgs []interface{}
 	// missing is the TypeError TTP raises calling the built-in function
 	// without its required arguments (set="", itemize(path="x")); the step
@@ -420,10 +420,11 @@ func groupArgs(c *call.Call) []string {
 	return args
 }
 
-// groupPyArgs returns the Python values of the arguments of an equal()
-// call, which compares by type and value; nil for any other function.
+// groupPyArgs returns the Python values of the arguments of an equal() or
+// exclude_val() call, which compare by type and value; nil for any other
+// function.
 func groupPyArgs(c *call.Call) []interface{} {
-	if c.Name != "equal" {
+	if c.Name != "equal" && c.Name != "exclude_val" {
 		return nil
 	}
 	return c.Args

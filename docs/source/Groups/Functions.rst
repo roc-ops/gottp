@@ -38,7 +38,7 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``contains_val`` ✅
      - Check if certain key contains certain value
    * - ``exclude_val`` ✅
-     - Check if certain key contains certain value (inverse)
+     - Drop the record when a certain key equals a certain value (compared by type and value, as TTP's ``data[key] == value``)
    * - ``sformat`` ✅
      - Format provided string with match result and/or template variables
    * - ``items2dict`` ✅

@@ -1,0 +1,17 @@
+<template>
+<macro>
+def f(data):
+    data["t"] = "x"
+    return data
+</macro>
+<group name="interfaces*" macro="f">
+interface {{ name | _start_ }}
+ <group name="ipv4">
+ ipv4 address {{ ip }} {{ mask }}
+  <group name="opts*">
+  opt {{ opt }}
+  </group>
+ </group>
+ description {{ description }}
+</group>
+</template>

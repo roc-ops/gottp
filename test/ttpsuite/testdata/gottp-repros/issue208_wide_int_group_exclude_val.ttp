@@ -1,0 +1,13 @@
+<vars load="json">{"bigv": 123456789012345678901234567890}</vars>
+<group name="dropped" exclude_val="b, 123456789012345678901234567890">
+x {{ x }}
+{{ b | set("bigv") }}
+</group>
+<group name="kept" exclude_val="b, 123456789012345678901234567891">
+x {{ x }}
+{{ b | set("bigv") }}
+</group>
+<group name="by_var_dropped" exclude_val="b, bigv">
+x {{ x }}
+{{ b | set("bigv") }}
+</group>

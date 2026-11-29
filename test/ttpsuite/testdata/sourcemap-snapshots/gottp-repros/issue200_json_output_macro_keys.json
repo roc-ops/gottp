@@ -1,0 +1,8 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"r","PatternIndex":0,"Variables":{"k":{"StartCol":4,"EndCol":5}},"ResultPath":"r"}]},
+   {"LineNumber":1,"Matched":false,"Matches":[]}
+  ]
+ }
+}

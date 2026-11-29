@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/roc-ops/gottp/internal/pyjson"
 	"gopkg.in/yaml.v3"
 )
 
@@ -21,9 +22,12 @@ func LoadLookupFromJSON(name string, data []byte) (map[string]map[string]interfa
 		return nil, fmt.Errorf("empty JSON data")
 	}
 
-	// First unmarshal into a raw interface to validate structure
-	var raw interface{}
-	if err := json.Unmarshal(data, &raw); err != nil {
+	// First unmarshal into a raw interface to validate structure. Numbers
+	// are read as Python's json.loads reads them: an integer is an int (or a
+	// *big.Int beyond int), not a float64, so it is written back as 5, not
+	// 5.0, as TTP writes a JSON <lookup>'s values.
+	raw, err := pyjson.Loads(data)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse JSON: %w", err)
 	}
 
@@ -218,25 +222,33 @@ func LoadLookupsFromJSON(data []byte) (map[string]map[string]interface{}, error)
 	return result, nil
 }
 
-// convertJSONNumbers converts json.Number values in a map to their native Go types.
+// convertJSONNumbers converts json.Number values in a map to their native Go
+// types: an integer is an int64 (a *big.Int beyond int64, keeping every
+// digit), anything else a float64.
 func convertJSONNumbers(m map[string]interface{}) map[string]interface{} {
 	result := make(map[string]interface{}, len(m))
 	for k, v := range m {
-		switch val := v.(type) {
-		case json.Number:
-			// Try int first, then float
-			if i, err := val.Int64(); err == nil {
-				result[k] = i
-			} else if f, err := val.Float64(); err == nil {
-				result[k] = f
-			} else {
-				result[k] = val.String()
-			}
-		case map[string]interface{}:
-			result[k] = convertJSONNumbers(val)
-		default:
-			result[k] = v
-		}
+		result[k] = convertJSONNumber(v)
 	}
 	return result
+}
+
+func convertJSONNumber(v interface{}) interface{} {
+	switch val := v.(type) {
+	case json.Number:
+		n := pyjson.Number(val)
+		if i, ok := n.(int); ok {
+			return int64(i)
+		}
+		return n
+	case map[string]interface{}:
+		return convertJSONNumbers(val)
+	case []interface{}:
+		out := make([]interface{}, len(val))
+		for i, e := range val {
+			out[i] = convertJSONNumber(e)
+		}
+		return out
+	}
+	return v
 }

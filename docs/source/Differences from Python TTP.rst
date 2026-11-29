@@ -156,6 +156,7 @@ Macro Languages
 * Python-like syntax
 * Safe and fast
 * Fully supported
+* Python macro blocks run as Starlark. gottp adds Python built-ins Starlark lacks and reads some Python-only syntax (generator expression arguments, unknown escapes, iterating a string); see :doc:`Macro Tag/Macro Tag` for what is covered and what still fails to compile
 
 **JavaScript** ✅
 

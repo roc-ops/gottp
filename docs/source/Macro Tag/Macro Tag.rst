@@ -137,6 +137,7 @@ Starlark is the default macro language. It has Python-like syntax but is safer a
 * ``sum(iterable, start=0)``, adding floats as Python 3.12 does (``sum([0.1] * 10)`` is ``1.0``).
 * ``map(function, iterable, ...)`` and ``filter(function, iterable)``. These return a list where Python returns an iterator. A ``for`` loop, ``list()``, ``len()`` and indexing work the same, but the function runs on every item at once.
 * ``divmod(a, b)`` and ``pow(base, exp[, mod])``.
+* ``bin(n)``, ``oct(n)`` and ``hex(n)`` (#212).
 
 Their errors are worded as Python's (``TypeError: type str doesn't define __round__ method``), except a wrong number of arguments, which Starlark reports in its own words. Known differences, all from Starlark's types:
 
@@ -144,10 +145,22 @@ Their errors are worded as Python's (``TypeError: type str doesn't define __roun
 * ``divmod`` returns a tuple, so storing its result in ``data`` gives a string until tuples are converted (#146); store ``list(divmod(a, b))`` meanwhile.
 * ``isinstance(x, type(y))`` raises ``TypeError``, because Starlark's ``type()`` returns a string; use ``type(x) == type(y)``.
 
+**Python syntax:** a ``<macro>`` block is Python in TTP, so gottp reads three things Starlark lacks as Python does, and a block that uses them runs instead of being skipped with a compile warning (#212):
+
+* A generator expression that is a call's only argument, such as ``any(c.isdigit() for c in s)`` or ``sum(int(x) for x in parts)``, is run as a list comprehension (``any([...])``). The call gets the same items, all computed before it runs, so ``any`` and ``all`` don't stop at the first match (a difference only when an item's expression has side effects or raises).
+* An escape Python doesn't know in a string, such as ``"\d+\.\S+"`` or a docstring with ``\S``, keeps its backslash, as in Python (which warns). ``"\xe9"`` and ``"\351"`` are ``é``, as in Python. Raw strings, comments and valid escapes are left alone. String prefixes are read as in Python: upper case (``R"\d"``, ``B"x"``, ``Rb"x"``), ``br"x"`` and ``u"x"``.
+* A string is iterated by its characters: ``for c in s``, comprehensions, ``list(s)``, ``tuple(s)``, ``set(s)``, ``sorted(s)``, ``reversed(s)``, ``enumerate(s)``, ``zip(s, t)``, ``any(s)``, ``all(s)``, ``min(s)``, ``max(s)`` and ``sep.join(s)`` (Starlark raises ``string is not iterable``). A block that defines its own function or variable named ``list``, ``sorted`` and so on keeps it.
+
+Line numbers in compile errors are the block's own. A column can be one or two characters further right than written, after a rewritten escape or a bracket added for a generator expression.
+
+Python syntax that still doesn't compile, so the block is skipped with a compile warning as before (#228): a generator expression anywhere else (``g = (x for x in y)``, ``f(a, (x for x in y))``), f-strings, ``\N{name}`` escapes, implicit string concatenation (``"a" "b"``), ``import``, ``class``, ``try``, ``with`` and ``while``. A string is still not iterable when it is unpacked (``a, b = "ab"``, ``f(*s)``): the macro raises when it runs.
+
 JavaScript Macros
 -----------------
 
 JavaScript macros use the goja runtime.
+
+Numbers reach a JavaScript macro as JS numbers (float64). An integer beyond int64, such as one from a JSON ``<vars>`` or ``<lookup>`` (a ``*big.Int`` in gottp), and a ``uint64`` from ``to_int`` are numbers too, rounded to the nearest float64 beyond 2\*\*53, as such JSON ints were before gottp kept their digits. They are not BigInts, since JS arithmetic that mixes a BigInt and a number throws.
 
 **Example:**
 

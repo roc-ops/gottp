@@ -1,0 +1,9 @@
+interface a
+ ipv4 address 1.1.1.1 255.0.0.0
+  opt x
+  opt y
+ description foo
+interface b
+ ipv4 address 2.2.2.2 255.0.0.0
+  opt z
+ description bar

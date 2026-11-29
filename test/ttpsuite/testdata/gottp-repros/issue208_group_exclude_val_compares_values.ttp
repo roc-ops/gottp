@@ -1,0 +1,18 @@
+<group name="int_vs_text_kept" exclude_val="x, 12">
+x {{ x }}
+</group>
+<group name="substring_kept" exclude_val="x, '1'">
+x {{ x }}
+</group>
+<group name="string_dropped" exclude_val="x, '12'">
+x {{ x }}
+</group>
+<group name="to_int_dropped" exclude_val="x, 12">
+x {{ x | to_int }}
+</group>
+<group name="to_int_float_dropped" exclude_val="x, 12.0">
+x {{ x | to_int }}
+</group>
+<group name="missing_key_kept" exclude_val="y, 12">
+x {{ x }}
+</group>

@@ -6,9 +6,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
+	"reflect"
 
 	"gopkg.in/yaml.v3"
 )
+
+func init() {
+	// JSON lookups and vars keep integers beyond int as *big.Int.
+	gob.Register(new(big.Int))
+	// Lookup data and vars hold these in interface{} slots.
+	gob.Register(map[string]interface{}{})
+	gob.Register([]interface{}{})
+}
 
 // SerializationFormat represents the format for serialization
 type SerializationFormat string
@@ -28,11 +38,11 @@ func SaveCompiledTemplate(compiled *CompiledTemplate, w io.Writer, format Serial
 	case FormatJSON:
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(compiled)
+		return encoder.Encode(encodableCopy(reflect.ValueOf(compiled)).Interface())
 	case FormatYAML:
 		encoder := yaml.NewEncoder(w)
 		defer encoder.Close()
-		return encoder.Encode(compiled)
+		return encoder.Encode(encodableCopy(reflect.ValueOf(compiled)).Interface())
 	default:
 		return fmt.Errorf("unsupported format: %s", format)
 	}
@@ -50,14 +60,17 @@ func LoadCompiledTemplate(r io.Reader, format SerializationFormat) (*CompiledTem
 		}
 	case FormatJSON:
 		decoder := json.NewDecoder(r)
+		decoder.UseNumber()
 		if err := decoder.Decode(compiled); err != nil {
 			return nil, fmt.Errorf("failed to decode JSON: %w", err)
 		}
+		restoreNumbers(reflect.ValueOf(compiled))
 	case FormatYAML:
 		decoder := yaml.NewDecoder(r)
 		if err := decoder.Decode(compiled); err != nil {
 			return nil, fmt.Errorf("failed to decode YAML: %w", err)
 		}
+		restoreNumbers(reflect.ValueOf(compiled))
 	default:
 		return nil, fmt.Errorf("unsupported format: %s", format)
 	}

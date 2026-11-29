@@ -1,0 +1,13 @@
+<vars load="json">{"bigv": 123456789012345678901234567890}</vars>
+<group name="kept" equal="b, 123456789012345678901234567890">
+x {{ x }}
+{{ b | set("bigv") }}
+</group>
+<group name="dropped" equal="b, 123456789012345678901234567891">
+x {{ x }}
+{{ b | set("bigv") }}
+</group>
+<group name="float_dropped" equal="b, 1.2345678901234568e+29">
+x {{ x }}
+{{ b | set("bigv") }}
+</group>

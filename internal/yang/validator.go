@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -365,6 +366,10 @@ func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType
 		switch val := value.(type) {
 		case int, int8, int16, int32, int64:
 			return true
+		case *big.Int:
+			// An integer beyond int64, from JSON or a macro; the range
+			// check decides whether it fits.
+			return val != nil
 		case float64:
 			// RFC 7950 9.2: integer types admit whole numbers only. A
 			// whole float64 is what a JSON round trip makes of an int.
@@ -375,6 +380,9 @@ func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType
 		switch val := value.(type) {
 		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 			return true
+		case *big.Int:
+			// Beyond int64 (a uint64 above it, from JSON or a macro).
+			return val != nil && val.Sign() >= 0
 		case float64:
 			return val >= 0 && isWhole(val)
 		}
@@ -388,7 +396,7 @@ func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType
 		switch v := value.(type) {
 		case float64, float32:
 			return true
-		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, *big.Int:
 			return true
 		case string:
 			// Try to parse string as float64
@@ -561,31 +569,27 @@ func (v *Validator) validateConstraints(data map[string]interface{}, schemaEntry
 	}
 }
 
-// validateRange validates a numeric value against a YANG range constraint
+// validateRange validates a numeric value against a YANG range constraint.
+// An integer (any Go int type or a *big.Int) is compared exactly, as Python
+// compares ints; a float or a numeric string is compared as a float64.
 func (v *Validator) validateRange(value interface{}, ranges yang.YangRange) bool {
+	if n := exactInt(value); n != nil {
+		for _, r := range ranges {
+			min, ok1 := new(big.Rat).SetString(r.Min.String())
+			max, ok2 := new(big.Rat).SetString(r.Max.String())
+			if !ok1 || !ok2 {
+				continue
+			}
+			if n.Cmp(min) >= 0 && n.Cmp(max) <= 0 {
+				return true
+			}
+		}
+		return false
+	}
+
 	// Convert value to float64 for comparison
 	var numValue float64
 	switch val := value.(type) {
-	case int:
-		numValue = float64(val)
-	case int8:
-		numValue = float64(val)
-	case int16:
-		numValue = float64(val)
-	case int32:
-		numValue = float64(val)
-	case int64:
-		numValue = float64(val)
-	case uint:
-		numValue = float64(val)
-	case uint8:
-		numValue = float64(val)
-	case uint16:
-		numValue = float64(val)
-	case uint32:
-		numValue = float64(val)
-	case uint64:
-		numValue = float64(val)
 	case float32:
 		numValue = float64(val)
 	case float64:
@@ -618,6 +622,38 @@ func (v *Validator) validateRange(value interface{}, ranges yang.YangRange) bool
 		}
 	}
 	return false
+}
+
+// exactInt returns an integer value as a *big.Rat, or nil for anything else.
+func exactInt(value interface{}) *big.Rat {
+	switch val := value.(type) {
+	case int:
+		return new(big.Rat).SetInt64(int64(val))
+	case int8:
+		return new(big.Rat).SetInt64(int64(val))
+	case int16:
+		return new(big.Rat).SetInt64(int64(val))
+	case int32:
+		return new(big.Rat).SetInt64(int64(val))
+	case int64:
+		return new(big.Rat).SetInt64(val)
+	case uint:
+		return new(big.Rat).SetUint64(uint64(val))
+	case uint8:
+		return new(big.Rat).SetUint64(uint64(val))
+	case uint16:
+		return new(big.Rat).SetUint64(uint64(val))
+	case uint32:
+		return new(big.Rat).SetUint64(uint64(val))
+	case uint64:
+		return new(big.Rat).SetUint64(val)
+	case *big.Int:
+		if val == nil {
+			return nil
+		}
+		return new(big.Rat).SetInt(val)
+	}
+	return nil
 }
 
 // validateLength validates a string length against a YANG length constraint

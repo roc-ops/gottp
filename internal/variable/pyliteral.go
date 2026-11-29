@@ -1,7 +1,9 @@
 package variable
 
 import (
+	"errors"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"unicode"
@@ -256,6 +258,11 @@ func (p *pyLiteralParser) number() (interface{}, error) {
 	}
 	if n, err := strconv.ParseInt(text, 0, 64); err == nil && !isLeadingZeroInt(text) {
 		return int(n), nil
+	} else if errors.Is(err, strconv.ErrRange) && !isLeadingZeroInt(text) {
+		// An int beyond int64 keeps every digit, as Python's does.
+		if b, ok := new(big.Int).SetString(text, 0); ok {
+			return b, nil
+		}
 	}
 	if f, err := strconv.ParseFloat(text, 64); err == nil && !strings.ContainsAny(text, "xXoObB") {
 		return f, nil

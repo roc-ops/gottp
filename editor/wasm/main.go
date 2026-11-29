@@ -9,6 +9,7 @@ import (
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/editor/internal/yangcheck"
 	"github.com/roc-ops/gottp/internal/formatters"
+	"github.com/roc-ops/gottp/internal/pyjson"
 )
 
 // Cache compiled templates to avoid JSON deserialization overhead
@@ -24,6 +25,51 @@ var (
 	functionRegistry     = make(map[string]*gottp.Functions)
 	functionRegistryMux  sync.RWMutex
 )
+
+// parseJSONObject reads a JSON object as Python's json.loads does: whole
+// numbers are ints, not float64, so the lookups and vars panes' 5 is written
+// back as 5 by <output format="json"/>, as TTP writes it, not 5.0.
+func parseJSONObject(text string) (map[string]interface{}, error) {
+	v, err := pyjson.Loads([]byte(text))
+	if err != nil {
+		return nil, err
+	}
+	if v == nil {
+		return nil, nil
+	}
+	m, ok := v.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("expected a JSON object, got %T", v)
+	}
+	return m, nil
+}
+
+// parseVarsJSON reads the vars pane's JSON object.
+func parseVarsJSON(text string) (gottp.Vars, error) {
+	m, err := parseJSONObject(text)
+	if err != nil || m == nil {
+		return nil, err
+	}
+	return gottp.Vars(m), nil
+}
+
+// parseLookupsJSON reads the lookups pane's JSON: an object of lookup
+// tables, each a JSON object.
+func parseLookupsJSON(text string) (map[string]map[string]interface{}, error) {
+	m, err := parseJSONObject(text)
+	if err != nil || m == nil {
+		return nil, err
+	}
+	lookups := make(map[string]map[string]interface{}, len(m))
+	for name, table := range m {
+		t, ok := table.(map[string]interface{})
+		if !ok {
+			return nil, fmt.Errorf("lookup %q: expected a JSON object, got %T", name, table)
+		}
+		lookups[name] = t
+	}
+	return lookups, nil
+}
 
 // compileTemplate compiles a TTP template and returns a cache key or error
 func compileTemplate(this js.Value, args []js.Value) interface{} {
@@ -152,8 +198,8 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 	// Optional 7th argument: lookupsJSON
 	var lookups map[string]map[string]interface{}
 	if len(args) >= 7 && args[6].String() != "" && args[6].String() != "null" {
-		lookupsJSON := args[6].String()
-		if err := json.Unmarshal([]byte(lookupsJSON), &lookups); err != nil {
+		var err error
+		if lookups, err = parseLookupsJSON(args[6].String()); err != nil {
 			return map[string]interface{}{
 				"error": fmt.Sprintf("failed to parse lookups: %v", err),
 			}
@@ -171,7 +217,8 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 	// Parse vars (can be empty/null)
 	var vars gottp.Vars
 	if varsJSON != "" && varsJSON != "null" {
-		if err := json.Unmarshal([]byte(varsJSON), &vars); err != nil {
+		var err error
+		if vars, err = parseVarsJSON(varsJSON); err != nil {
 			return map[string]interface{}{
 				"error": fmt.Sprintf("failed to parse vars: %v", err),
 			}
