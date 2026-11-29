@@ -446,15 +446,28 @@ func scanShortTags(text string) (map[int]int, []string) {
 	type markupLine struct {
 		off  int
 		name string
+		end  int // offset of its end tag, or -1
 	}
 	var markup []markupLine
+	// Each name's end tags are found once, so a template with many markup
+	// lines that never close (<br/>, <rect .../>) stays linear.
+	endsOf := map[string][]int{}
 	for ls := 0; ls < len(text); {
 		p := ls
 		for p < len(text) && (text[p] == ' ' || text[p] == '\t') {
 			p++
 		}
 		if name := markupTagName(text, p); name != "" && !covered[p] && !skipped[p] {
-			markup = append(markup, markupLine{p, name})
+			ends, ok := endsOf[name]
+			if !ok {
+				ends = markupEndTags(text, name)
+				endsOf[name] = ends
+			}
+			end := -1
+			if i := sort.SearchInts(ends, p+1); i < len(ends) {
+				end = ends[i]
+			}
+			markup = append(markup, markupLine{p, name, end})
 		}
 		nl := strings.IndexByte(text[ls:], '\n')
 		if nl < 0 {
@@ -473,7 +486,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 			if m.off >= tag.start {
 				break
 			}
-			if end := markupEndTag(text, m.off, m.name); end > tag.start {
+			if m.end > tag.start {
 				tag.text = fmt.Sprintf("it is inside markup (<%s> at line %d)", m.name, lineOf(m.off))
 				break
 			}
@@ -609,7 +622,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 		asText = append(asText, textName{off, "it is not a well-formed tag"})
 	}
 	for _, b := range inBody {
-		asText = append(asText, textName{b.off, fmt.Sprintf("it is in the body of <%s>, which is data (Python TTP drops the tag and its text from the body)", b.tag)})
+		asText = append(asText, textName{b.off, fmt.Sprintf("it is in the body of <%s>, which is data; Python TTP drops a closed one from the body and fails to load an unclosed one", b.tag)})
 	}
 	var starts map[int]int
 	var warnings []string

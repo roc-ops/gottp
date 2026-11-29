@@ -147,20 +147,21 @@ func isMarkupNameByte(c byte) bool {
 		c == '_' || c == '-' || c == '.' || c == ':'
 }
 
-// markupEndTag returns the offset of the first </name> after the start tag
-// at text[off], or -1.
-func markupEndTag(text string, off int, name string) int {
-	for i := off + 1; i < len(text); {
+// markupEndTags returns the offsets of every </name end tag in text, in
+// order: "</name" followed by a space, '>' or the end of the text.
+func markupEndTags(text, name string) []int {
+	var ends []int
+	for i := 0; i < len(text); {
 		j := strings.Index(text[i:], "</"+name)
 		if j < 0 {
-			return -1
+			break
 		}
 		i += j
 		k := i + 2 + len(name)
 		if k >= len(text) || strings.IndexByte(" \t\r\n>", text[k]) >= 0 {
-			return i
+			ends = append(ends, i)
 		}
 		i = k
 	}
-	return -1
+	return ends
 }
