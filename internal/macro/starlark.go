@@ -32,6 +32,7 @@ func NewStarlarkEngine() *StarlarkEngine {
 	predeclared := make(starlark.StringDict)
 	// Add _ttp_ dictionary
 	predeclared["_ttp_"] = starlark.NewDict(0)
+	addPythonBuiltins(predeclared) // #203
 	
 	return &StarlarkEngine{
 		predeclared:  predeclared,

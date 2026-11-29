@@ -1,0 +1,15 @@
+<template>
+<macro>
+def kinds(data):
+    vals = [data["name"], int(data["num"]), float(data["num"]), True, [1], (1,), {"a": 1}, None]
+    data["str"] = [isinstance(v, str) for v in vals]
+    data["int"] = [isinstance(v, int) for v in vals]
+    data["float"] = [isinstance(v, float) for v in vals]
+    data["bool"] = [isinstance(v, bool) for v in vals]
+    data["num"] = [isinstance(v, (int, float)) for v in vals]
+    data["containers"] = [isinstance(v, (list, (tuple, dict))) for v in vals]
+</macro>
+<group name="g" macro="kinds">
+item {{ name }} {{ num }}
+</group>
+</template>

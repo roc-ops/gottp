@@ -1,0 +1,15 @@
+<template>
+<macro>
+def r1(data):
+    return round(float(data), 1)
+
+def r0(data):
+    return round(float(data))
+
+def r2(data):
+    return round(float(data), 2)
+</macro>
+<group name="g">
+v {{ a | macro('r0') }} {{ b | macro('r1') }} {{ c | macro('r2') }}
+</group>
+</template>

@@ -1,0 +1,19 @@
+<template>
+<macro>
+def arith(data):
+    n = int(data["n"])
+    data["divmod"] = list(divmod(n, 60))
+    data["divmod_neg"] = list(divmod(-n, 7))
+    data["divmod_float"] = list(divmod(1, 0.1))
+    data["divmod_float_neg"] = list(divmod(7.5, -2))
+    data["pow"] = pow(2, n % 40)
+    data["pow_neg"] = pow(2, -2)
+    data["pow_float"] = pow(2.5, 2)
+    data["pow_mod"] = pow(3, n, 7)
+    data["pow_mod_neg"] = pow(2, 3, -5)
+    data["pow_inverse"] = pow(2, -1, 5)
+</macro>
+<group name="g" macro="arith">
+uptime {{ n }}
+</group>
+</template>

@@ -4,6 +4,17 @@ All notable changes to GoTTP will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: Starlark macros have Python's round, isinstance, sum, map, filter, divmod and pow (#203)
+- **TTP macros are Python, so templates call Python built-ins that Starlark lacks (#203).** A macro that called `round(x, 1)` or `isinstance(data, str)` made Starlark reject its whole `<macro>` block, so every macro in it was skipped with only a compile warning. Starlark macros now have these built-ins, with Python 3.12's behavior, each checked against TTP 0.10.1 in group and match variable macros (`issue203_*` repros):
+  - `round(x)` returns an int, half to even (`round(2.5)` is `2`). `round(x, n)` returns a float for a float, rounded from its exact binary value as CPython does (`round(2.675, 2)` is `2.67`), and an int for an int, with a negative `n` rounding to tens, hundreds and so on. A differential test compares thousands of floats with CPython when `GOTTP_PYTHON` is set.
+  - `isinstance(x, T)` with `T` one of Starlark's `str`, `int`, `float`, `bool`, `list`, `tuple`, `dict`, `set` and `bytes`, or a tuple of them. `bool` counts as `int`.
+  - `sum(iterable, start=0)`, with Python 3.12's compensated float sum (`sum([0.1] * 10)` is `1.0`).
+  - `map` and `filter` return lists, where Python returns iterators. Iterating, `list()`, `len()` and indexing behave alike.
+  - `divmod` (with Python's float algorithm, so `divmod(1, 0.1)` is `(9.0, 0.09999999999999995)`) and `pow` with two or three arguments.
+  - Errors are worded as Python's. `pow` of a negative number to a fractional power raises `ValueError`, as Starlark has no complex numbers. No Starlark built-in is replaced.
+- The template validator knows these names too, so it no longer warns that such a block fails to compile.
+- gottp repros: 263 → 269.
+
 ### Fixed: the Python-style API keeps every input it is given, as TTP does (baseline cluster 4, #192, #147 items 3 and 4)
 - **`NewParser().AddInput` with a name already used keeps both inputs (#192).** TTP's `add_input` appends the data to that input (`_template_class.update_input`), and parses each datum. gottp kept inputs in a map by name, so the second call replaced the first and its data was lost. Now the parser keeps every call in order, and the runtime parses a list of inputs (`compiled.Runtime.ParseInputs`):
   - with `results="per_input"` each datum gets its own result (`[[{"g":{"n":"a"}},{"g":{"n":"b"}}]]`, was `[[{"g":{"n":"b"}}]]`); with `per_template` both go into the one result.

@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,10],"record":{"bool":[false,false,false,true,false,false,false,false],"containers":[false,false,false,false,true,true,true,false],"float":[false,false,true,false,false,false,false,false],"int":[false,true,false,true,false,false,false,false],"name":"E1","num":[false,true,true,true,false,false,false,false],"str":[true,false,false,false,false,false,false,false]}}
+ ]
+}

@@ -130,6 +130,16 @@ Starlark is the default macro language. It has Python-like syntax but is safer a
        return data
    </macro>
 
+**Python built-ins:** Starlark has most of Python's built-ins (``len``, ``str``, ``int``, ``float``, ``sorted``, ``min``, ``max``, ``abs``, ``any``, ``all``, ``zip``, ``enumerate`` and so on). gottp adds the common ones it lacks, with Python 3's behavior (#203):
+
+* ``round(x)`` returns an int, rounding half to even (``round(2.5)`` is ``2``). ``round(x, n)`` returns a float for a float, rounded from its exact binary value as Python does (``round(2.675, 2)`` is ``2.67``), and an int for an int; a negative ``n`` rounds to tens, hundreds and so on.
+* ``isinstance(x, T)``, where ``T`` is ``str``, ``int``, ``float``, ``bool``, ``list``, ``tuple``, ``dict``, ``set`` or ``bytes``, or a tuple of them. ``bool`` counts as ``int``, as in Python.
+* ``sum(iterable, start=0)``, adding floats as Python 3.12 does (``sum([0.1] * 10)`` is ``1.0``).
+* ``map(function, iterable, ...)`` and ``filter(function, iterable)``. These return a list where Python returns an iterator. A ``for`` loop, ``list()``, ``len()`` and indexing work the same, but the function runs on every item at once.
+* ``divmod(a, b)`` and ``pow(base, exp[, mod])``.
+
+Their errors are worded as Python's (``TypeError: type str doesn't define __round__ method``). ``pow`` of a negative number to a fractional power raises ``ValueError``, because Starlark has no complex numbers.
+
 JavaScript Macros
 -----------------
 
