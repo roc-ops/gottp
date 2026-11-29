@@ -34,11 +34,11 @@ Not supported
 -------------
 
 * Group ``lookup`` (function and ``lookup=`` attribute) and ``str_to_unicode``
-  are skipped with a warning (`#75 <https://github.com/roc-ops/gottp/issues/75>`_;
+  are skipped (with a warning in the ``functions=`` form only) (`#75 <https://github.com/roc-ops/gottp/issues/75>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-lookup-and-str_to_unicode-75>`__). The match variable
   ``lookup()`` works.
-* Output ``validate``, ``validate_yangson`` and ``deepdiff`` are skipped with
-  a warning (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-validate_yangson-and-deepdiff-80>`__).
+* Output ``validate``, ``validate_yangson`` and ``deepdiff`` are skipped (with a
+  warning in the ``functions=`` form only) (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-validate_yangson-and-deepdiff-80>`__).
   For YANG, see :doc:`YANG Validation`. The ``n2g`` formatter and an inline
   ``jinja2`` template fail the parse (#80 too).
 * An ``<input>`` tag doesn't load files: ``url``, ``extensions`` and

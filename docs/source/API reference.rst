@@ -26,7 +26,8 @@ A ``CompiledTemplate`` is immutable and safe for concurrent use.
 A broken function call (an unterminated quote, a positional argument after a
 keyword one, ...) is a compile error. Problems gottp can work around are
 warnings instead: an unknown function name, a ``|`` inside quotes, a Python TTP
-function gottp doesn't support, and so on. Call ``GetWarnings()`` after
+function gottp doesn't support (in ``functions=``; not as an attribute), and
+so on. Call ``GetWarnings()`` after
 compiling to see them.
 
 Parsing

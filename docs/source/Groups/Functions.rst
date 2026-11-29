@@ -24,9 +24,9 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``itemize`` ✅
      - Produce list of items extracted out of group match results dictionary
    * - ``lookup`` ❌
-     - Not supported (`#75 <https://github.com/roc-ops/gottp/issues/75>`_): compiles with a warning and is skipped. Use the match variable ``lookup()`` instead
+     - Not supported (`#75 <https://github.com/roc-ops/gottp/issues/75>`_): skipped. The ``functions=``/``chain=`` form warns at compile time; the attribute form is skipped with no warning. Use the match variable ``lookup()`` instead
    * - ``str_to_unicode`` ❌
-     - Not supported: compiles with a warning and is skipped (Go strings are already Unicode)
+     - Not supported: skipped (Go strings are already Unicode). The ``functions=``/``chain=`` form warns at compile time; the attribute form is skipped with no warning.
    * - ``containsall`` ✅
      - Check if group result contains matches for all given variables
    * - ``exclude`` ✅
@@ -177,8 +177,8 @@ lookup
 ------
 
 Not supported in gottp (`#75 <https://github.com/roc-ops/gottp/issues/75>`_).
-``functions="lookup(...)"`` and the ``lookup=`` attribute compile with a
-warning and are skipped, so no field is added. In Python TTP,
+``functions="lookup(...)"`` compiles with a warning and is skipped; the
+``lookup=`` attribute is skipped with no warning. No field is added. In Python TTP,
 ``lookup('ip', name='ip_table', add_field='hostname')`` adds ``hostname`` from
 the table. Use the match variable function instead:
 ``{{ ip | lookup("ip_table", add_field="hostname") }}``.

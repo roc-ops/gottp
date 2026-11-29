@@ -13,7 +13,9 @@ GoTTP supports the following output functions:
 
 Not supported: Python TTP's ``validate`` (cerberus), ``validate_yangson`` and
 ``deepdiff`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_). They
-compile with a warning and are skipped. For YANG validation use the group
+are skipped. ``functions="validate(...)"`` and the other ``functions=`` forms
+warn at compile time; the attribute forms (``validate="x"``,
+``deepdiff="..."``, ``validate_yangson="x"``) are skipped with no warning. For YANG validation use the group
 ``yang`` attribute; see :doc:`../YANG Validation`.
 
 traverse

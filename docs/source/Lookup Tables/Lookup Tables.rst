@@ -134,8 +134,9 @@ gives ``"info": {"hostname": "host1", "location": "dc1"}`` with
 Python TTP's group ``lookup`` (``functions="lookup('ip', name='ip_table',
 add_field='hostname')"``, with its ``template``, ``group``, ``replace`` and
 ``update`` parameters) is not supported in gottp
-(`#75 <https://github.com/roc-ops/gottp/issues/75>`_). It compiles with a
-warning and is skipped, so the field isn't added. Use the match variable
+(`#75 <https://github.com/roc-ops/gottp/issues/75>`_). It is skipped, so the
+field isn't added. The ``functions=`` form warns at compile time; the
+``lookup=`` attribute doesn't. Use the match variable
 ``lookup`` above.
 
 Lookup tables from Go

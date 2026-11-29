@@ -32,7 +32,7 @@ Group attributes control group behavior and result formation.
    * - ``validate``
      - Not applied as an attribute (`#114 <https://github.com/roc-ops/gottp/issues/114>`_); use ``functions="validate(...)"``
    * - ``lookup``
-     - Not supported (`#75 <https://github.com/roc-ops/gottp/issues/75>`_); compiles with a warning
+     - Not supported (`#75 <https://github.com/roc-ops/gottp/issues/75>`_); skipped with no warning (``functions="lookup(...)"`` warns)
    * - ``yang``
      - gottp only: YANG path to validate the group's records against; see :doc:`../YANG Validation`
    * - ``keys``

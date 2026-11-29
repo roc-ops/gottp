@@ -18,8 +18,8 @@ GoTTP supports the following output formatters:
 * **pprint** - Results formatted in a pretty-printed, human-readable format
 * **tabulate** - Results formatted as a plain-text table with aligned columns
 * **excel** - Results formatted as Excel spreadsheet (.xlsx) with multiple tabs support
-* **jinja2** - Results rendered using Jinja2-style templates
-* **n2g** - Results formatted as network diagram XML (GraphML or draw.io format)
+* **jinja2** - Results rendered using Jinja2-style templates (an inline template fails in this release, #80)
+* **n2g** - Not implemented: ``format="n2g"`` fails with ``unknown output format: n2g`` (#80)
 
 Output Returners
 ----------------

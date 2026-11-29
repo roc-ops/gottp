@@ -25,8 +25,8 @@ Formatter name to use. Supported formatters:
 * ``pprint`` - Pretty-print format
 * ``tabulate`` - Plain-text table format
 * ``excel`` - Excel spreadsheet format (.xlsx)
-* ``jinja2`` - Jinja2 template rendering
-* ``n2g`` - Network diagram XML format (GraphML or draw.io)
+* ``jinja2`` - Jinja2 template rendering (an inline template fails in this release, #80)
+* ``n2g`` - Not implemented in this release (#80)
 
 **Example:**
 

@@ -215,7 +215,8 @@ Checking a template
 -------------------
 
 Problems gottp can work around (an unknown function name, a ``|`` inside
-quotes, a Python TTP function gottp doesn't support) don't stop the compile.
+quotes, a Python TTP function gottp doesn't support in ``functions=``) don't
+stop the compile.
 They are warnings:
 
 .. code-block:: go

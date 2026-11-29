@@ -39,7 +39,8 @@ GoTTP adds:
 * **Saved templates**: save a compiled template as gob, JSON or YAML bytes and
   load it later.
 * **Compile warnings**: ``GetWarnings()`` reports template problems, such as
-  unknown function names and Python TTP functions gottp doesn't support.
+  unknown function names and Python TTP functions gottp doesn't support
+  (in ``functions=``; the attribute forms don't warn).
 * **YANG validation**: check records against a YANG schema with the group
   ``yang`` attribute. See :doc:`YANG Validation`.
 * **Source maps and streaming**: ``ParseWithValidation`` can record which input

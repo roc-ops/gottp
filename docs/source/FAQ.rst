@@ -90,8 +90,8 @@ A: Not yet. ``_ttp_`` is an empty dict in gottp
 A: All match variable functions are. These are not: group ``lookup`` and
 ``str_to_unicode`` (`#75 <https://github.com/roc-ops/gottp/issues/75>`_), and
 output ``validate``, ``validate_yangson`` and ``deepdiff``
-(`#80 <https://github.com/roc-ops/gottp/issues/80>`_). They compile with a
-warning and are skipped.
+(`#80 <https://github.com/roc-ops/gottp/issues/80>`_). They are skipped; the
+``functions=`` form warns at compile time, the attribute form doesn't.
 
 **Q: Where are my template's problems reported?**
 

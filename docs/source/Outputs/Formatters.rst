@@ -25,10 +25,10 @@ GoTTP supports a number of output formatters.
      - Results formatted as a plain-text table with aligned columns
    * - ``excel`` ✅
      - Results formatted as Excel spreadsheet (.xlsx) with multiple tabs support
-   * - ``jinja2`` ✅
-     - Results rendered using Jinja2-style templates
-   * - ``n2g`` ✅
-     - Results formatted as network diagram XML (GraphML or draw.io format)
+   * - ``jinja2``
+     - Results rendered using Jinja2-style templates. An inline template fails in this release (#80)
+   * - ``n2g`` ❌
+     - Not implemented: ``format="n2g"`` fails with ``unknown output format: n2g`` (#80). The section below describes TTP's formatter
 
 raw
 ---
@@ -157,7 +157,7 @@ Results formatted as network diagram XML. Supports GraphML (yEd) and draw.io for
 
 .. warning::
 
-   ``format="n2g"`` isn't wired up in this release: the parse fails with
+   ``format="n2g"`` isn't implemented in this release: the parse fails with
    ``unknown output format: n2g`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
    The settings in the example are in the tag body, which gottp ignores for
    every format (`#101 <https://github.com/roc-ops/gottp/issues/101>`_).

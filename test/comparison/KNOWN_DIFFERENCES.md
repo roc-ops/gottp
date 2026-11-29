@@ -8,7 +8,7 @@ For current pass counts (TTP suite, repros, comparison tests), see [`test/ttpsui
 
 ## Python TTP functions gottp doesn't support
 
-Each of these compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped") and is skipped when the template runs.
+Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as an attribute (`<group lookup="...">`, `<group str_to_unicode="">`, `<output validate="x"/>`, `<output deepdiff="..."/>`, `<output validate_yangson="x"/>`) it is skipped with no warning.
 
 ### Group `lookup` and `str_to_unicode` (#75)
 - **gottp:** `functions="lookup(...)"` and the `lookup=` attribute are skipped, so no field is added or replaced. `str_to_unicode` is skipped too (Go strings are already Unicode).
@@ -80,7 +80,7 @@ Each of these compiles with a `GetWarnings()` entry ("is a Python TTP function t
 - **Test Status**: Skipped in comparison tests (marked as known difference)
 
 ### N2G Formatter
-- **Status**: Not wired up: `format="n2g"` fails the parse with `unknown output format: n2g` (#80)
+- **Status**: Not implemented (not registered as an output format): `format="n2g"` fails the parse with `unknown output format: n2g` (#80)
 - **Reason**: Requires `n2g` library in Python TTP
 - **Test Status**: Skipped in comparison tests (marked as known difference)
 
