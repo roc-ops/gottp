@@ -41,6 +41,10 @@ func TestPythonBuiltins(t *testing.T) {
 		{`round(float("inf"), 2)`, `+inf`}, {`round(5e-324, 400)`, `5e-324`}, {`round(5e-324, 323)`, `0.0`},
 		{`round(1.7976931348623157e308, 2)`, `1.7976931348623157e+308`},
 		{`round(2.5, ndigits=0)`, `2.0`},
+		{`round(5.5, -pow(10, 24))`, `0.0`}, {`round(-5.5, -pow(10, 24))`, `-0.0`}, {`round(5.5, pow(10, 24))`, `5.5`},
+		// map and filter iterate a string's characters, as Python does
+		{`"".join(filter(lambda c: c.isdigit(), "a1b2"))`, `"12"`}, {`map(lambda c: c, "abc")`, `["a", "b", "c"]`},
+		{`filter(None, "a b")`, `["a", " ", "b"]`}, {`map(lambda a, b: a + b, "ab", "xyz")`, `["ax", "by"]`},
 		// round(int, n) is an int
 		{`round(15, -1)`, `20`}, {`round(25, -1)`, `20`}, {`round(-25, -1)`, `-20`}, {`round(-35, -1)`, `-40`},
 		{`round(149, -2)`, `100`}, {`round(150, -2)`, `200`}, {`round(250, -2)`, `200`}, {`round(7, 2)`, `7`},

@@ -138,7 +138,11 @@ Starlark is the default macro language. It has Python-like syntax but is safer a
 * ``map(function, iterable, ...)`` and ``filter(function, iterable)``. These return a list where Python returns an iterator. A ``for`` loop, ``list()``, ``len()`` and indexing work the same, but the function runs on every item at once.
 * ``divmod(a, b)`` and ``pow(base, exp[, mod])``.
 
-Their errors are worded as Python's (``TypeError: type str doesn't define __round__ method``). ``pow`` of a negative number to a fractional power raises ``ValueError``, because Starlark has no complex numbers.
+Their errors are worded as Python's (``TypeError: type str doesn't define __round__ method``), except a wrong number of arguments, which Starlark reports in its own words. Known differences, all from Starlark's types:
+
+* ``pow`` of a negative number to a fractional power raises ``ValueError``, because Starlark has no complex numbers. ``pow`` with a float uses Go's ``math.Pow``, which can differ from Python in the last bit or two.
+* ``divmod`` returns a tuple, so storing its result in ``data`` gives a string until tuples are converted (#146); store ``list(divmod(a, b))`` meanwhile.
+* ``isinstance(x, type(y))`` raises ``TypeError``, because Starlark's ``type()`` returns a string; use ``type(x) == type(y)``.
 
 JavaScript Macros
 -----------------

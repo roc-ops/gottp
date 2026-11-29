@@ -11,7 +11,7 @@ All notable changes to GoTTP will be documented in this file.
   - `sum(iterable, start=0)`, with Python 3.12's compensated float sum (`sum([0.1] * 10)` is `1.0`).
   - `map` and `filter` return lists, where Python returns iterators. Iterating, `list()`, `len()` and indexing behave alike.
   - `divmod` (with Python's float algorithm, so `divmod(1, 0.1)` is `(9.0, 0.09999999999999995)`) and `pow` with two or three arguments.
-  - Errors are worded as Python's. `pow` of a negative number to a fractional power raises `ValueError`, as Starlark has no complex numbers. No Starlark built-in is replaced.
+  - Errors are worded as Python's, except argument-count errors, which keep Starlark's wording. `map` and `filter` iterate a string's characters. `pow` of a negative number to a fractional power raises `ValueError`, as Starlark has no complex numbers. No Starlark built-in is replaced.
 - The template validator knows these names too, so it no longer warns that such a block fails to compile.
 - gottp repros: 263 → 269.
 

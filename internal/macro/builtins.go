@@ -18,7 +18,7 @@ import (
 //     list(), len() and indexing all behave alike, but the function runs
 //     on every item at once.
 //   - isinstance knows the types Starlark has: str, int, float, bool,
-//     list, tuple, dict and set. bool counts as int, as in Python.
+//     bytes, list, tuple, dict and set. bool counts as int, as in Python.
 //   - pow of a negative number to a fractional power raises ValueError;
 //     Python returns a complex number, which Starlark doesn't have.
 //
@@ -155,7 +155,15 @@ func roundFloat(x float64, ndigits starlark.Int) (starlark.Value, error) {
 		return starlark.Float(x), nil
 	}
 	n, ok := ndigits.Int64()
-	if !ok || n > roundNdigitsMax {
+	if !ok {
+		// Past int64: CPython clamps ndigits first, so a huge negative
+		// ndigits rounds to zero and a huge positive one keeps x.
+		if ndigits.Sign() < 0 {
+			return starlark.Float(math.Copysign(0, x)), nil
+		}
+		return starlark.Float(x), nil
+	}
+	if n > roundNdigitsMax {
 		return starlark.Float(x), nil
 	}
 	if n < roundNdigitsMin {
@@ -396,7 +404,7 @@ func pyMap(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kw
 		}
 	}()
 	for _, a := range args[1:] {
-		v, ok := a.(starlark.Iterable)
+		v, ok := pyIterable(a)
 		if !ok {
 			return nil, fmt.Errorf("TypeError: '%s' object is not iterable", pyTypeName(a))
 		}
@@ -418,6 +426,20 @@ func pyMap(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kw
 	}
 }
 
+// pyIterable returns v as an iterable, as Python iterates it: a string
+// gives its characters (code points), which a Starlark string doesn't.
+func pyIterable(v starlark.Value) (starlark.Iterable, bool) {
+	if s, ok := v.(starlark.String); ok {
+		chars := make([]starlark.Value, 0, len(s))
+		for _, r := range string(s) {
+			chars = append(chars, starlark.String(string(r)))
+		}
+		return starlark.NewList(chars), true
+	}
+	it, ok := v.(starlark.Iterable)
+	return it, ok
+}
+
 // filter(function, iterable), as Python 3's but returning a list: the
 // items function returns true for, or the true items if function is None.
 func pyFilter(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -427,7 +449,7 @@ func pyFilter(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	if len(args) != 2 {
 		return nil, fmt.Errorf("TypeError: filter expected 2 arguments, got %d", len(args))
 	}
-	iterable, ok := args[1].(starlark.Iterable)
+	iterable, ok := pyIterable(args[1])
 	if !ok {
 		return nil, fmt.Errorf("TypeError: '%s' object is not iterable", pyTypeName(args[1]))
 	}
