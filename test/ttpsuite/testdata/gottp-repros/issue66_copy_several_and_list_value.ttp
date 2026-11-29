@@ -1,0 +1,4 @@
+<group name="g">
+interface {{ name | copy("orig") | upper | copy("up") | let("name", "zz") }}
+ vl {{ vl | split(",") | copy("c") | item(0) }}
+</group>

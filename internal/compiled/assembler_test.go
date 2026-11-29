@@ -273,10 +273,13 @@ func TestAssembler(t *testing.T) {
 			},
 		},
 		{
-			name:    "a line TTP has no regex for doesn't compete and only fills missing values",
+			// Its value is a group default, added when the record is
+			// saved (#71), so a later let() of the same name isn't
+			// overwritten by a line the set() line happened to match.
+			name:    "a line TTP has no regex for matches nothing",
 			group:   testGroup(false, tp("start", start), tp("none", add), tp("re", add)),
 			matches: []asmMatch{m(0, 0, v{"h": "1"}), m(1, 10, v{"x": "R1"}), m(2, 10, v{"v": "2"}), m(1, 20, v{"h": "other"})},
-			want:    []wantRec{{v{"h": "1", "x": "R1", "v": "2"}, []int{0, 2, 1, 3}, [2]int{0, 40}}},
+			want:    []wantRec{{v{"h": "1", "v": "2"}, []int{0, 2}, [2]int{0, 40}}},
 		},
 	}
 	for _, tc := range cases {

@@ -2,6 +2,7 @@ package group
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"sort"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/pymethod"
 )
 
 // Function represents a group function
@@ -463,79 +465,89 @@ func toInt(data map[string]interface{}, args []string, kwargs map[string]interfa
 			keys = append(keys, arg)
 		}
 	}
-
-	// If no keys specified (only intlist parameter), convert all values
 	if len(keys) == 0 {
-		// Convert all values in data
-		for key, value := range data {
-			if intlist {
-				// Convert list items to integers
-				if listValue, ok := value.([]interface{}); ok {
-					convertedList := make([]interface{}, len(listValue))
-					for idx, item := range listValue {
-						str := strings.TrimSpace(fmt.Sprintf("%v", item))
-						if intVal, err := strconv.Atoi(str); err == nil {
-							convertedList[idx] = intVal
-						} else {
-							// If conversion fails, keep original value
-							convertedList[idx] = item
-						}
-					}
-					data[key] = convertedList
-				} else {
-					// Not a list - convert directly
-					str := strings.TrimSpace(fmt.Sprintf("%v", value))
-					if intVal, err := strconv.Atoi(str); err == nil {
-						data[key] = intVal
-					}
-				}
-			} else {
-				// Not intlist - convert directly
-				str := strings.TrimSpace(fmt.Sprintf("%v", value))
-				if intVal, err := strconv.Atoi(str); err == nil {
-					data[key] = intVal
+		for key := range data {
+			keys = append(keys, key)
+		}
+	}
+	// TTP's to_int (ttp/group/to_converters.py) tries int(v), then
+	// float(v), and keeps v when both fail; with intlist=True it does the
+	// same for each item of a list.
+	for _, key := range keys {
+		value, exists := data[key]
+		if !exists {
+			continue
+		}
+		if n, ok := pyIntOrFloat(value); ok {
+			value = n
+			data[key] = n
+		}
+		if list, ok := value.([]interface{}); ok && intlist {
+			converted := make([]interface{}, len(list))
+			for i, item := range list {
+				converted[i] = item
+				if n, ok := pyIntOrFloat(item); ok {
+					converted[i] = n
 				}
 			}
+			data[key] = converted
 		}
-	} else {
-		// Convert specified keys
-		for _, key := range keys {
-			if value, exists := data[key]; exists {
-				if intlist {
-					// Convert list items to integers
-					if listValue, ok := value.([]interface{}); ok {
-						convertedList := make([]interface{}, len(listValue))
-						for idx, item := range listValue {
-							str := strings.TrimSpace(fmt.Sprintf("%v", item))
-							if intVal, err := strconv.Atoi(str); err == nil {
-								convertedList[idx] = intVal
-							} else {
-								// If conversion fails, keep original value
-								convertedList[idx] = item
-							}
-						}
-						data[key] = convertedList
-					} else {
-						// Not a list - convert directly
-						str := strings.TrimSpace(fmt.Sprintf("%v", value))
-						if intVal, err := strconv.Atoi(str); err == nil {
-							data[key] = intVal
-						}
-					}
-				} else {
-					// Not intlist - convert directly
-					str := strings.TrimSpace(fmt.Sprintf("%v", value))
-					if intVal, err := strconv.Atoi(str); err == nil {
-						data[key] = intVal
-					}
-					// If conversion fails, leave value as-is (like Python TTP)
-				}
+	}
+	return data, true, nil
+}
+
+// pyIntOrFloat is Python's int(v), or float(v) when int(v) fails, for the
+// values a match gives: a string, a bool or a number. ok is false when
+// both fail. A float that is nan or infinite is kept as it is (ok false):
+// JSON has no such numbers.
+func pyIntOrFloat(v interface{}) (interface{}, bool) {
+	switch t := v.(type) {
+	case bool:
+		if t {
+			return 1, true
+		}
+		return 0, true
+	case int, int64, uint64, int32, uint32:
+		return t, true
+	case float64:
+		if math.IsNaN(t) || math.IsInf(t, 0) {
+			return nil, false
+		}
+		// int(9.7) truncates.
+		if t >= -9.2e18 && t <= 9.2e18 {
+			return int(t), true
+		}
+		return nil, false
+	case string:
+		s := strings.TrimFunc(t, pymethod.IsSpace)
+		if pyIntSyntax.MatchString(s) {
+			s = strings.ReplaceAll(s, "_", "")
+			if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+				return int(i), true
+			}
+			if u, err := strconv.ParseUint(s, 10, 64); err == nil {
+				return u, true
+			}
+			// A Python int wider than 64 bits: kept as the string.
+			return nil, false
+		}
+		if pyFloatSyntax.MatchString(s) {
+			f, err := strconv.ParseFloat(strings.ReplaceAll(s, "_", ""), 64)
+			if err == nil && !math.IsInf(f, 0) {
+				return f, true
 			}
 		}
 	}
-
-	return data, true, nil
+	return nil, false
 }
+
+// Python's int() and float() syntax for a string (after strip()): digits
+// may be grouped with single underscores. float()'s inf and nan are left
+// out on purpose (see pyIntOrFloat).
+var (
+	pyIntSyntax   = regexp.MustCompile(`^[+-]?[0-9](?:_?[0-9])*$`)
+	pyFloatSyntax = regexp.MustCompile(`^[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$`)
+)
 
 // containsVal checks if a certain key contains a certain value
 func containsVal(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {

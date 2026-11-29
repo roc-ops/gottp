@@ -237,13 +237,12 @@ func (a *assembler) resolve() error {
 		return nil
 	}
 	cands := a.pending
-	// Lines TTP has no regex for don't compete; their values are added to
-	// the open record without overwriting, after the winner.
-	var extra []asmMatch
+	// Lines TTP has no regex for (an unconditional set() line) match
+	// nothing: their value is a group default, which fills the record
+	// when it is saved (#71).
 	n := 0
 	for _, c := range cands {
 		if a.pat(c).none {
-			extra = append(extra, c)
 			continue
 		}
 		cands[n] = c
@@ -253,13 +252,6 @@ func (a *assembler) resolve() error {
 	var err error
 	if len(cands) > 0 {
 		err = a.apply(a.choose(cands))
-	}
-	if err == nil {
-		for _, c := range extra {
-			if c.result != nil && a.openFor(a.groups[c.group]) {
-				a.addValues(c)
-			}
-		}
 	}
 	for i := range a.pending {
 		a.pending[i] = asmMatch{}
@@ -375,11 +367,6 @@ func (a *assembler) isStarted(id int) bool {
 		}
 	}
 	return false
-}
-
-// openFor reports whether g's record is open: started and not ended.
-func (a *assembler) openFor(g *asmGroup) bool {
-	return a.rec != nil && a.rec.group == g && !a.ended[g.id]
 }
 
 // apply is make_results' handling of the winning match.

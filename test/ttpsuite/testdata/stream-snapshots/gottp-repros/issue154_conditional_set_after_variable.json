@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"u","src_range":[0,40],"record":{"cn":"13/0.0","f":"5","lc":"_physical_"}},
+  {"group_path":"u","src_range":[40,81],"record":{"cn":"13/0.1","f":"6","lc":"_physical_"}}
+ ]
+}

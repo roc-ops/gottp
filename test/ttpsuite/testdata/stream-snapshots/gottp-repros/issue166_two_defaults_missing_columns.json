@@ -1,0 +1,9 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,26],"record":{"n":"A","v":"red","w":"blue"}},
+  {"group_path":"g","src_range":[26,47],"record":{"n":"B","v":"red","w":"e"}},
+  {"group_path":"g","src_range":[47,64],"record":{"n":"C","v":"d","w":"e"}},
+  {"group_path":"g","src_range":[64,96],"record":{"n":"D","v":"red","w":"blue green"}},
+  {"group_path":"g","src_range":[96,108],"record":{"n":"E","v":"d","w":"e"}}
+ ]
+}

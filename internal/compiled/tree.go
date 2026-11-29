@@ -53,8 +53,8 @@ type treeGroup struct {
 	rel  []string
 	abs  bool
 	// start, end and ordinary are the pattern indices of TTP's start_re,
-	// end_re and re, in template order; ordinary also holds the lines TTP
-	// has no regex for (unconditional set() lines), after the others.
+	// end_re and re, in template order. Lines TTP has no regex for
+	// (unconditional set() lines) are in none of them.
 	start, end, ordinary []int
 	// defaults is the record of a default start: every variable with
 	// default(), first pattern first.
@@ -119,7 +119,6 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 		groups = append(groups, tg)
 
 		prof := cg.Profile()
-		var none []int
 		for i := range cg.Patterns {
 			if !prof.Matches(i) {
 				continue
@@ -131,11 +130,10 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 				tg.end = append(tg.end, i)
 			case compiler.RoleOrdinary:
 				tg.ordinary = append(tg.ordinary, i)
-			default:
-				none = append(none, i)
 			}
+			// A line TTP has no regex for (an unconditional set() line)
+			// isn't run: its value is a group default (#71).
 		}
-		tg.ordinary = append(tg.ordinary, none...)
 		tg.defaults = defaultsRecord(cg)
 
 		for _, child := range cg.Groups {

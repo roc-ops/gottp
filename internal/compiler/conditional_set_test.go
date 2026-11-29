@@ -1,0 +1,36 @@
+package compiler
+
+import (
+	"strings"
+	"testing"
+)
+
+// A set() on a line with text, after a capturing variable, is never set by
+// TTP; gottp sets it and warns (#154).
+func TestConditionalSetWarning(t *testing.T) {
+	tests := []struct {
+		name, line string
+		warn       bool
+	}{
+		{"after a variable", `interface upstream {{ cn }} {{ lc | set("_physical_") }}`, true},
+		{"line text only", `  shutdown {{ down | set(True) }}`, false},
+		{"unconditional", `  {{ admin | set("up") }}`, false},
+		{"after ignore", `vrf {{ ignore }} {{ s | set("on") }}`, false},
+		{"before a variable", `state {{ s | set("on") }} {{ rest }}`, false},
+		{"after _start_", `interface {{ _start_ }} {{ s | set("on") }}`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ct := compileText(t, "<group name=\"g\">\nhead {{ h }}\n"+tt.line+"\n</group>")
+			var got []string
+			for _, w := range ct.Warnings {
+				if strings.Contains(w, "not portable to Python TTP: gottp sets") {
+					got = append(got, w)
+				}
+			}
+			if tt.warn != (len(got) == 1) || len(got) > 1 {
+				t.Errorf("warnings %q, want warning: %v", got, tt.warn)
+			}
+		})
+	}
+}

@@ -1,0 +1,3 @@
+<group name="g">
+{{ ignore(r"\s+") }}ip address {{ ip }} 255.255.255.255
+</group>

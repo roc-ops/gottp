@@ -183,6 +183,9 @@ func (c *callChecker) group(g *CompiledGroup) error {
 		for _, name := range cut {
 			c.warnings = append(c.warnings, cutWarning(scope, cp, indicator, name))
 		}
+		if w := conditionalSetWarning(scope, cp); w != "" {
+			c.warnings = append(c.warnings, w)
+		}
 	}
 	// Function attributes are read as name(value), as TTP's
 	// extract_function reads them.
@@ -517,4 +520,31 @@ func hasFunction(v *pattern.MatchVariable, fn string) bool {
 		}
 	}
 	return false
+}
+
+// conditionalSetWarning warns about a set() variable on a line with text
+// that a capturing variable comes before (#154). TTP's conditional set
+// compares the whole matched text with the line's text, which that
+// variable's value makes differ, so TTP never sets it; gottp sets it
+// whenever the line matches, and keeps doing so on purpose (real templates
+// rely on it).
+func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
+	if strings.TrimSpace(variableSyntax.ReplaceAllString(cp.Original, "")) == "" {
+		return "" // an unconditional set(): a group default
+	}
+	before := ""
+	for _, name := range cp.VariableOrder {
+		v := cp.Variables[name]
+		if v == nil || pattern.IsNonCapturingVar(name) || hasFunction(v, "ignore") {
+			continue
+		}
+		if hasFunction(v, "set") {
+			if before != "" {
+				return fmt.Sprintf("%s, line %q: not portable to Python TTP: gottp sets %q whenever the line matches, but TTP never does, because %q comes before it on the line (TTP's set() on a line with text applies only when the matched line is exactly that text)", scope, strings.TrimSpace(cp.Original), name, before)
+			}
+			continue
+		}
+		before = name
+	}
+	return ""
 }

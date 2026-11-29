@@ -4,13 +4,14 @@
   "gottp-repros/issue136_start_re_extension": {
    "reason": "design: {{ _start_ | re(...) }} matches the re(), where TTP cuts the line's regex at _start_ and ignores the re() (#136)"
   },
-  "gottp-repros/issue162_user_lazy_re_default_matches_blank": {
-   "issue": 165,
-   "reason": "default() replaces the matched empty value of a blank line with its default"
+  "gottp-repros/issue154_conditional_set_after_variable": {
+   "reason": "design: a set() on a line with text, after a variable, is set whenever the line matches, where TTP never sets it (#154; the compiler warns)"
   },
   "gottp-repros/issue154_set_line_without_extra_text": {
-   "issue": 154,
-   "reason": "a set() variable matches text after the line's own text (\"mtu 9000\" for \"mtu {{ mtu | set(...) }}\"); TTP removes it from the regex"
+   "reason": "design: a set() on a line with text is set whenever the line matches, also when the data line has more text (\"mtu 9000\" for \"mtu {{ mtu | set(...) }}\"), where TTP sets it only for the exact text (#154)"
+  },
+  "gottp-repros/issue166_two_defaults_missing_columns": {
+   "reason": "design: two trailing default() variables also match a line with one column or none (the defaults fill the rest) and the last takes any further text, where TTP drops the line (#64, #166)"
   },
   "gottp-repros/issue64_default_last_column_empty": {
    "reason": "design: a trailing default() variable matches an empty or missing last column, where TTP drops the line (#64)"
@@ -26,8 +27,7 @@
    "reason": "design: python macro (uses _ttp_[\"match\"][\"to_ip\"] and the ipaddress object API)"
   },
   "test_answers_and_docs/test_github_issue_37_original_data_template": {
-   "issue": 67,
-   "reason": "resub(r\"\\*\", \"qinq\") is a raw-string argument, so the sap path keeps the '*' (the macro also uses Python \"import re\")"
+   "reason": "design: python macro (the macro block uses \"import re\"; the raw-string resub argument of #67 works)"
   },
   "test_answers_and_docs/test_interface_template_not_collecting_all_data_solution": {
    "reason": "design: python macro (the macro uses a generator expression, sum() and bin())"
@@ -35,10 +35,6 @@
   "test_answers_and_docs/test_ip_address_parsing": {
    "issue": 92,
    "reason": "to_ip does not accept \"address netmask\""
-  },
-  "test_answers_and_docs/test_issue_89": {
-   "issue": 166,
-   "reason": "two default() variables separated by a space: the first captures empty (\"None\") and the second takes the rest"
   },
   "test_answers_and_docs/test_reddit_answer_1": {
    "issue": 101,
@@ -94,14 +90,6 @@
    "issue": 74,
    "reason": "<extend> inside a <group> is ignored"
   },
-  "test_group_functions/test_group_to_int_for_non_integer": {
-   "issue": 72,
-   "reason": "group to_int has no float fallback"
-  },
-  "test_group_functions/test_group_to_int_missing_key_issue_109": {
-   "issue": 72,
-   "reason": "group to_int has no float fallback"
-  },
   "test_group_functions/test_group_validate_function": {
    "issue": 114,
    "reason": "group validate= attribute is not applied",
@@ -153,21 +141,9 @@
    "issue": 96,
    "reason": "<lookup load=\"csv\" include=...> is not loaded"
   },
-  "test_match_functions/test_copy": {
-   "issue": 66,
-   "reason": "copy() is a stub"
-  },
   "test_match_functions/test_joinmatches_with_ignore": {
    "issue": 73,
    "reason": "gethostname not resolved"
-  },
-  "test_match_functions/test_let_and_set": {
-   "issue": 71,
-   "reason": "let() on a matched line is overridden by a later set()"
-  },
-  "test_match_functions/test_match_variable_set_and_let_for_same_variable_with_special_chars": {
-   "issue": 71,
-   "reason": "let() on a matched line is overridden by a later set()"
   },
   "test_match_functions/test_multiple_joinmatches": {
    "issue": 73,

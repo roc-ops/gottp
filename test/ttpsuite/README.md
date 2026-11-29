@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 139 / skipped-by-issue 55 / design 6 of 200
-gottp repros: pass 317 / skipped-by-issue 2 / design 3 of 322
-source-map parity: same 525 / diverge 0 of 525
-stream snapshots: 291 streamable of 525 cases
+TTP 0.10.1 suite: pass 145 / skipped-by-issue 48 / design 7 of 200
+gottp repros: pass 334 / skipped-by-issue 0 / design 6 of 340
+source-map parity: same 543 / diverge 0 of 543
+stream snapshots: 304 streamable of 543 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -174,7 +174,25 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue64_default_last_column_empty` | `design:`; a trailing `default("")` matches an empty last column, TTP drops the line (#64) |
 | `issue64_default_matches_text_with_spaces` | `design:`; a `default()` variable without a regex matches text with spaces (#64) |
 | `issue65_default_filled_when_line_absent` | passes; #65 is fixed |
-| `issue154_set_line_without_extra_text` | #154; a `set()` variable matches text TTP's regex doesn't allow |
+| `issue154_set_line_without_extra_text` | `design:`; a `set()` on a line with text is set also when the data line has more text, where TTP's regex doesn't match it (#154) |
+| `issue154_conditional_set_after_variable` | `design:`; a `set()` after a variable on a line with text is set whenever the line matches; TTP never sets it, and the compiler warns (#154) |
+| `issue71_let_not_overridden_by_set_line` | passes; a data line matched by no template line doesn't fill an unconditional `set()`, so the record keeps `let()`'s value (#71) |
+| `issue71_let_python_typed_arguments` | passes; `let()` values keep their Python types (`"5"`, `5`, `True`, `"True"`, `None`, `1.5`, a list); a field named as the variable wins over its value (#71) |
+| `issue71_let_and_copy_args_not_template_vars` | passes; `let()` and `copy()` arguments that name a `<vars>` variable are used as written, as in TTP (#71, #66) |
+| `issue66_copy_keeps_value_before_later_functions` | passes; the issue's case: `copy("ip") \| split(".") \| item(-1)` (#66) |
+| `issue66_copy_several_and_list_value` | passes; several `copy()` calls in one chain, a copy of a list, and a later `let()` of the variable's own name (#66) |
+| `issue72_group_to_int_float_fallback` | passes; group `to_int` reads Python `int()` then `float()` syntax (`9200.0`, `-3.5e2`, `1_000`, `.5`), turns `True` into `1`, and with `intlist=True` converts list items (#72) |
+| `issue72_group_to_int_key_float` | passes; `to_int="mtu"` with a float value (#72) |
+| `issue159_isdigit_notdigit_unicode_digits` | passes; `isdigit` and `notdigit` read Unicode digits (`²`, `٣٤`, `߁`) as Python's `str.isdigit` does (#159) |
+| `issue140_joinmatches_char_keyword_ignored` | passes; `joinmatches(char=",")` joins with `"\n"`, as TTP ignores the keyword (#140) |
+| `issue67_raw_string_arguments` | passes; `r"…"` arguments to `resub`, `contains_re`, `exclude_re`, `re`, `endswith_re`, `notstartswith_re`, `sformat` and `joinmatches` (#67) |
+| `issue67_raw_string_ignore_pattern` | passes; `{{ ignore(r"\s+") }}` (#67) |
+| `issue165_default_keeps_matched_blank_value` | passes; a `re(".*") \| default("x")` variable keeps the blank value it matched (#165) |
+| `issue166_two_defaults_separated_by_space` | passes; the issue's case: `{{ a \| default("x") }} {{ b \| default("y") }}` on `foo bar` (#166) |
+| `issue166_two_trailing_defaults` | passes; ` vrf {{ v \| default }} {{ w \| default }}`, and a record without the line gets both defaults (#166) |
+| `issue166_three_defaults` | passes; three adjacent `default()` variables (#166) |
+| `issue166_default_before_word_variable` | passes; a `default()` variable before a plain one (#166) |
+| `issue166_two_defaults_missing_columns` | `design:`; two trailing `default()` variables also match a line with one column or none, and the last takes further text, where TTP drops the line (#64, #166) |
 | `issue162_line_matches_whitespace_only` | passes; `_line_` matches a line of only spaces (#162) |
 | `issue162_joinmatches_line_keeps_blank` | passes; `_line_ \| joinmatches` keeps a blank line (#162) |
 | `issue162_re_spaces_matches_blank` | passes; `re("[ ]+")` matches a blank line (#162) |
@@ -425,7 +443,6 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | Issue | Cases | Also | Title |
 |---|---|---|---|
 | #68 | 13 |  | _headers_ (and columns) indicator is unimplemented |
-| #67 | 12 |  | Raw-string arguments r"…" silently match nothing |
 | #63 | 10 | 1 | set(True) / set(False) (and any literal argument) is a string |
 | #80 | 9 | 2 | Missing output features |
 | #64 | 6 |  | A variable with default() captures the leading space |
@@ -441,15 +458,11 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
 | #91 | 2 | 1 | A group with no matching lines does not emit its default values |
 | #113 | 2 | 1 | macro() inside a group chain= is not run |
-| #72 | 2 |  | Group to_int has no float fallback |
 | #77 | 2 |  | Nested <template> children are merged into one result |
 | #96 | 2 |  | include= on <vars> and on a CSV <lookup> does not load the file |
 | #65 | 1 | 2 | The default() value isn't filled in when the line is absent |
 | #101 | 1 | 1 | <output> with its settings in the tag body is ignored |
 | #27 | 1 |  | Without a <template> wrapper, only the first top-level group's results are returned |
-| #66 | 1 |  | copy() is a stub |
-| #71 | 1 |  | let() on a matched line is overridden by a later set() |
-| #166 | 1 |  | Two default() variables separated only by a space: the first always captures empty and the second takes the rest |
 | #90 | 1 |  | A multi-line <vars> dict with a trailing comma is not parsed |
 | #92 | 1 |  | to_ip does not accept "address netmask" |
 | #95 | 1 |  | A template given as a file name is not loaded from TTP_TEMPLATES_DIR |
@@ -460,10 +473,10 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 ## Python macros (design)
 
-23 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 7 of the 23 pass (`test_group_macro_returns_none`, `test_group_macro_returns_true`, `test_group_macro_returns_false`, `test_group_chain_attribute_string_var`, `test_group_chain_attribute_string_inline`, `test_group_chain_attribute_list_multi_func` and `test_issue_52_answer`).
+23 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 13 of the 23 pass.
 
-- **5 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, f-strings, `bin()`, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API).
-- The other 11 fail first on a gottp bug and are tracked by that issue: #80 (`validate_yangson`, 4), #97 (a group macro that returns `None` loses its changes, 3), and one each for #64, #67, #68 and #166. `test_misc/test_tail_match_no_group_functions_processing` also contains Python-only macro code that would fail next (a generator expression inside `any()`).
+- **7 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, `import re`, f-strings, `bin()`, a generator expression, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API).
+- The other 3 fail first on #80 (`validate_yangson`).
 
 The `python` build tag doesn't help as it stands. `go build -tags python ./...` fails: cgo can't use CPython's type-check macros (`could not determine what C.PyBool_Check refers to` and five more in `internal/macro/python.go`), and `python_init.go` redefines `initPythonEngine`, which `starlark.go` already defines. Even when it builds, these templates would still run as Starlark, because they don't set `language="python"`. Whether TTP-style `<macro>` should run as Python is a policy decision for #60.
 

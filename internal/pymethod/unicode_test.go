@@ -68,3 +68,14 @@ func strBool(t *testing.T, m func(interface{}, *args) (interface{}, error), r ru
 	}
 	return v.(bool)
 }
+
+func TestStripIsDigit(t *testing.T) {
+	for s, want := range map[string]bool{
+		"12": true, " 12\t": true, "²": true, "٣٤": true, "߁": true,
+		"": false, "  ": false, "1a": false, "½": false, "-1": false, "1.0": false,
+	} {
+		if got := StripIsDigit(s); got != want {
+			t.Errorf("StripIsDigit(%q) = %v, want %v", s, got, want)
+		}
+	}
+}

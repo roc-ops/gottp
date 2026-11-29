@@ -85,6 +85,12 @@ The comparison test suite includes:
 - **Reason**: Python may use different numeric types (int vs int64)
 - **Solution**: Types are normalized during JSON comparison
 
+### Group `to_int` with nan, inf and wide integers (deliberate, #72)
+- **gottp:** group `to_int` tries Python's `int()`, then `float()`, as TTP does, but keeps `"nan"`, `"inf"`, `"-Infinity"` and `"1e999"` (which overflows to inf) as strings, and an integer wider than 64 bits (`"99999999999999999999"`) too.
+- **Python TTP 0.10.1:** turns the first four into float nan and inf, which `json.dumps` writes as `NaN` and `Infinity` (not JSON), and the last into a Python int.
+- **Why:** JSON has no nan or inf, and gottp's results are JSON values. Agreed in the baseline (#60, cluster 5).
+- **Test status:** `TestPyIntOrFloat` in `internal/functions/group`; the other values are in `gottp-repros/issue72_group_to_int_float_fallback`.
+
 ## String Handling
 
 ### Unicode
@@ -143,11 +149,17 @@ The comparison test suite includes:
 - **Python TTP 0.10.1:** gives `{}`. Its `handle_extend` removes children while iterating over them, so it skips the second extend, which leaves a tag in the template, so no implicit group is made. gottp keeps the sensible result.
 
 ### `default()` without a regex (gottp extension, #64)
-- **gottp:** a match variable with `default()` and no regex of its own uses `.*?`, so it matches any text, also an empty or missing last column and text with spaces. `{{ port }} {{ state }} {{ descr | default("") }}` matches `Gi2 down` (`descr` is `""`) and `Gi3 up core link` (`descr` is `"core link"`). The whitespace between the text and the variable is not captured, unless the template puts the text right against the variable (`ip foo{{ x | default("a") }}` on `ip foo bar` gives `" bar"`). A line made only of such variables doesn't match blank lines, as in TTP. Two such variables separated only by whitespace don't split the text as TTP does: the first captures `""` and the second takes the rest (#166).
+- **gottp:** a match variable with `default()` and no regex of its own uses `.*?`, so it matches any text, also an empty or missing last column and text with spaces. `{{ port }} {{ state }} {{ descr | default("") }}` matches `Gi2 down` (`descr` is `""`) and `Gi3 up core link` (`descr` is `"core link"`). The whitespace between the text and the variable is not captured, unless the template puts the text right against the variable (`ip foo{{ x | default("a") }}` on `ip foo bar` gives `" bar"`). A line made only of such variables doesn't match blank lines, as in TTP. Only the last such variable on a line gets `.*?`; the others get `\S*` (#166), so `{{ a | default("x") }} {{ b | default("y") }}` splits `foo bar` as TTP does and also matches `foo` (`b` is `"y"`) and an empty line's text. Only the empty capture of this `.*?` or `\S*` takes the default; a value a template regex matched, empty or blank, is kept (#165).
 - **Python TTP 0.10.1:** gives such a variable the `WORD` regex (`\S+`), so it drops both lines. The default value is used only when no line matches.
 - **Why:** DH360 templates use a trailing `{{ col | default("") }}` to make the last column optional, and TTP's behaviour would drop those rows. Add a regex (`{{ col | WORD | default("") }}`) to get TTP's behaviour.
 - **Side effect:** the text before the variable doesn't need a space after it, so `ip address {{ ip | default("none") }}` also matches `ip addressX` (`ip` is `"X"`), where TTP needs `ip address X`.
-- **Test status:** `gottp-repros/issue64_default_last_column_empty` and `issue64_default_matches_text_with_spaces` (listed as `design:` in `test/ttpsuite/known_failures.json`); `TestDefaultExtension_ParseAndStream` in `test/streaming`.
+- **Test status:** `gottp-repros/issue64_default_last_column_empty`, `issue64_default_matches_text_with_spaces` and `issue166_two_defaults_missing_columns` (listed as `design:` in `test/ttpsuite/known_failures.json`); `TestDefaultExtension_ParseAndStream` in `test/streaming`; `TestDefaultFallbackOnlyLast` in `internal/pattern`.
+
+### `set()` on a line with text (gottp extension, #154)
+- **gottp:** `{{ var | set("value") }}` on a template line with other text sets `var` whenever the line matches. The compiler warns ("not portable to Python TTP") when a capturing variable comes before the `set()` variable on the line.
+- **Python TTP 0.10.1:** cuts the line's regex at the `set()` variable and sets it only when the matched text is exactly the line's text without variables (`set_func`'s `data.rstrip() == match_line`). A capturing variable before it makes the text differ, so `interface upstream {{ cn }} {{ lc | set("_physical_") }}` never sets `lc`; and `mtu {{ mtu | set("jumbo") }}` doesn't match `mtu 9000`.
+- **Why:** the casa `show_interface_upstream` template relies on the `set()` after `{{ cn }}`. Neither the TTP suite nor a repro needs TTP's behaviour.
+- **Test status:** `gottp-repros/issue154_conditional_set_after_variable` and `issue154_set_line_without_extra_text` (listed as `design:` in `test/ttpsuite/known_failures.json`); `TestConditionalSetWarning` in `internal/compiler`.
 
 ### `{{ _start_ | re(...) }}` (gottp extension, #136)
 - **gottp:** a line's regex ends at a `{{ _start_ }}` or `{{ _end_ }}` variable, as in TTP, unless the variable has its own `re()`. That variable then matches its regex: `interface {{ _start_ | re("Gi\\S+") }}` matches `interface Gi1` but not `interface` or `interface Te1`.

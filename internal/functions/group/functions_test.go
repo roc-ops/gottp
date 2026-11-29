@@ -399,3 +399,25 @@ func TestFilterFunctionsSkipDefaults(t *testing.T) {
 		}
 	}
 }
+
+// to_int is Python's int(), then float() (#72); nan and inf stay strings.
+func TestPyIntOrFloat(t *testing.T) {
+	tests := []struct {
+		in   interface{}
+		want interface{}
+		ok   bool
+	}{
+		{"12", 12, true}, {" -7 ", -7, true}, {"1_000", 1000, true}, {"007", 7, true},
+		{"9200.0", 9200.0, true}, {"-3.5e2", -350.0, true}, {".5", 0.5, true}, {"5.", 5.0, true},
+		{"1_0.2_5", 10.25, true}, {true, 1, true}, {false, 0, true}, {9.7, 9, true}, {3, 3, true},
+		{"1__0", nil, false}, {"0x10", nil, false}, {"ABC", nil, false}, {"", nil, false},
+		{"nan", nil, false}, {"inf", nil, false}, {"-Infinity", nil, false}, {"1e999", nil, false},
+		{"99999999999999999999", nil, false}, {nil, nil, false}, {[]interface{}{"1"}, nil, false},
+	}
+	for _, tt := range tests {
+		got, ok := pyIntOrFloat(tt.in)
+		if ok != tt.ok || (ok && got != tt.want) {
+			t.Errorf("pyIntOrFloat(%#v) = %#v, %v; want %#v, %v", tt.in, got, ok, tt.want, tt.ok)
+		}
+	}
+}

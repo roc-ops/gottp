@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/pymethod"
 )
 
 // ConditionResult represents the result of a condition function
@@ -287,36 +288,13 @@ func equalTo(value interface{}, args []string, kwargs map[string]interface{}) (e
 
 // isdigit checks if value is a digit string (all characters are digits)
 func isdigit(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	str := strings.TrimSpace(fmt.Sprintf("%v", value))
-	
-	if str == "" {
-		return &ConditionResult{Value: value, Condition: false}, nil
-	}
-	
-	// Check if all characters are digits
-	digitRegex := regexp.MustCompile(`^\d+$`)
-	if digitRegex.MatchString(str) {
-		return &ConditionResult{Value: value, Condition: true}, nil
-	}
-	
-	return &ConditionResult{Value: value, Condition: false}, nil
+	// TTP: data.strip().isdigit(), Python's Unicode digits (#159).
+	return &ConditionResult{Value: value, Condition: pymethod.StripIsDigit(fmt.Sprintf("%v", value))}, nil
 }
 
 // notdigit checks if value is NOT a digit string
 func notdigit(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	str := strings.TrimSpace(fmt.Sprintf("%v", value))
-	
-	if str == "" {
-		return &ConditionResult{Value: value, Condition: true}, nil
-	}
-	
-	// Check if all characters are digits
-	digitRegex := regexp.MustCompile(`^\d+$`)
-	if !digitRegex.MatchString(str) {
-		return &ConditionResult{Value: value, Condition: true}, nil
-	}
-	
-	return &ConditionResult{Value: value, Condition: false}, nil
+	return &ConditionResult{Value: value, Condition: !pymethod.StripIsDigit(fmt.Sprintf("%v", value))}, nil
 }
 
 // greaterthan checks if value is greater than the given value (numeric comparison)

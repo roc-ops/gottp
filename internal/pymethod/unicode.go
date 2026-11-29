@@ -185,3 +185,19 @@ func pyCapitalize(s string) string {
 // IsSpace reports whether r is whitespace as Python's str.isspace() and the
 // \s of a str regex read it.
 func IsSpace(r rune) bool { return isSpace(r) }
+
+// StripIsDigit is Python's s.strip().isdigit(): true when s, less its
+// leading and trailing whitespace, is one or more digits (any Unicode
+// digit, such as ² or ٣, not only 0-9).
+func StripIsDigit(s string) bool {
+	s = strings.TrimFunc(s, isSpace)
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !isDigit(r) {
+			return false
+		}
+	}
+	return true
+}

@@ -1,0 +1,7 @@
+<group name="g*" to_int="">
+v {{ v | ORPHRASE }}
+ b {{ b | set(True) }}
+</group>
+<group name="h*" to_int="l, intlist=True">
+l {{ l | split(",") }}
+</group>

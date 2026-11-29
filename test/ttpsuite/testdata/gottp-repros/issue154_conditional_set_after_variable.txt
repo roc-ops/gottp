@@ -1,0 +1,4 @@
+interface upstream 13/0.0
+  frequency 5
+interface upstream 13/0.1 
+  frequency 6

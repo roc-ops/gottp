@@ -357,8 +357,28 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 		variables = append(variables, variable)
 	}
 
+	// Of the line's default() variables without a pattern of their own,
+	// only the last keeps the .*? fallback (#64), so it can match a
+	// missing last column. The others are \S*: TTP's WORD when their
+	// column is there, and empty when it is missing. Two such variables
+	// separated by a space then split "foo bar" as TTP does, where two
+	// lazy .*? gave the first nothing and the second all of it (#166).
+	last := -1
+	for i, v := range variables {
+		if v.DefaultFallback {
+			if last >= 0 {
+				variables[last].Pattern = PatternDefaultWord
+			}
+			last = i
+		}
+	}
+
 	return variables
 }
+
+// PatternDefaultWord is the pattern of a default() variable without a
+// pattern of its own that a later such variable on its line follows.
+const PatternDefaultWord = `\S*`
 
 // parseVariableWithVars parses a variable string into a MatchVariable with access to template variables
 func (e *Engine) parseVariableWithVars(variableStr string, vars map[string]interface{}) *MatchVariable {

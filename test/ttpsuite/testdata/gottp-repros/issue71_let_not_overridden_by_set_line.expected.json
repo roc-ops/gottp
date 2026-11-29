@@ -1,0 +1,15 @@
+[
+ [
+  [
+   {
+    "enabled": false,
+    "admin-status": "down",
+    "name": "A"
+   },
+   {
+    "name": "B",
+    "admin-status": "up"
+   }
+  ]
+ ]
+]
