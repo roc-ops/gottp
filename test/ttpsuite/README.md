@@ -27,7 +27,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 ## How it works
 
 - `testdata/cases/<module>.json` holds 200 cases, one file per TTP test module. Each case has the template, the inputs, the TTP test it came from (`source`) and the result Python TTP 0.10.1 returned (`expected`).
-- `ttpsuite_test.go` runs each case as a subtest through gottp's Python-style API (`NewParser`, `AddTemplate`, `AddInput`, `Parse`, `Result`) with the working directory set to `testdata/pytest`, so the templates' `./assets/...` paths resolve. The result is compared **strictly**: there is no list-unwrapping normalization, because that normalization hid #62. (`test/comparison` is strict too now, except for the tests in its `looseListLevels` table.)
+- `ttpsuite_test.go` runs each case as a subtest through gottp's Python-style API (`NewParser`, `AddTemplate`, `AddInput`, `Parse`, `Result`) with the working directory set to a temporary copy of `testdata/pytest`, so the templates' `./assets/...` paths resolve and an output with `returner="file"` writes into the copy, not the repository (`record.py` runs TTP in a copy too). The result is compared **strictly**: there is no list-unwrapping normalization, because that normalization hid #62. (`test/comparison` is strict too now, except for the tests in its `looseListLevels` table.)
 - `known_failures.json` lists every case that doesn't match yet. `issue` is the issue its first strict difference belongs to, `also` lists issues the case hits after that, and `reason` is one line. A reason starting with `design:` marks a deliberate difference.
 - The test fails when a case differs and isn't listed, when a listed case passes ("remove it from known_failures.json"), and when the table names a case that doesn't exist. So the table can't go stale: fixing an issue makes its cases fail until their entries are removed.
 - `TTPSUITE_REPORT=/tmp/report.json go test ./test/ttpsuite` writes every case's outcome, first difference and gottp result, for triage (`TTPSUITE_REPROS_REPORT` does the same for the repros).
@@ -616,6 +616,9 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue262_short_group_between_text_lines` | a `<g>` with no attributes between plain template lines is a child group (#262) | passes |
 | `issue262_short_input_name_in_group_is_text` | an `<i>` on its own lines inside a group is text, as on main, where TTP reads an input tag and matches each line on its own (#262) | design |
 | `issue262_short_tag_after_text_is_text` | `name <i>{{ name }}</i>` is text, as on main, where TTP's group matches nothing (#262) | design |
+| `issue254_file_returner_with_self_returns_text` | `returner="file, self"` writes the file and returns the json text (#254) | passes |
+| `issue254_file_returner_default_url_and_filename` | a named output without `url` or `filename` writes `./Output/<name>_output_<time>.txt` and returns its data (#254) | passes |
+| `issue254_excel_with_file_returner_returns_data` | `format="excel"` with `returner="file"` saves the workbook and returns the data (#254) | passes |
 
 ## Source-map parity
 

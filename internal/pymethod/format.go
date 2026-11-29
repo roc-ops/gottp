@@ -845,3 +845,11 @@ func Format(v interface{}, spec string) (string, error) {
 func Str(v interface{}) string {
 	return pyStr(v)
 }
+
+// FormatKeywords is Python's s.format(**kw): the fields name keys of kw. An
+// error is the exception Python raises (KeyError for a name kw lacks,
+// IndexError for a positional field such as {}).
+func FormatKeywords(s string, kw map[string]interface{}) (string, error) {
+	f := &formatter{kw: kw}
+	return f.format(s, 2)
+}

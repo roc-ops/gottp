@@ -124,27 +124,3 @@ i {{ n }}
 		t.Errorf("with a custom json function: Parse = %#v, want \"custom\"", got)
 	}
 }
-
-// returner="file" and "syslog" write nothing yet (#254): the compiler warns,
-// and the output returns its data, as TTP's does.
-func TestOutputFileReturnerWarns(t *testing.T) {
-	ct, err := CompileTemplate(`<group name="g">
-i {{ n }}
-</group>
-<output format="json" returner="file" filename="r.json"/>
-`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if w := strings.Join(ct.GetWarnings(), "\n"); !strings.Contains(w, "#254") {
-		t.Errorf("warnings = %q, want one naming #254", w)
-	}
-	got, err := ct.Parse(Inputs{"Default_Input": "i a\n"}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []interface{}{map[string]interface{}{"g": map[string]interface{}{"n": "a"}}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Parse = %#v, want %#v", got, want)
-	}
-}

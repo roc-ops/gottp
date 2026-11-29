@@ -18,10 +18,9 @@ what its functions and formatter made only when the list includes ``self``
 ``returner="terminal"`` the formatted text is printed, followed by a newline,
 and the results are left as they were before the output; without a format,
 the results are printed much as Python's ``str()`` prints them, with dict
-keys sorted (quotes and backslashes inside strings aren't escaped yet). An unknown returner is ignored. ``file`` and ``syslog`` write nothing
-in this release (#254), and, as in Python TTP, an output with either (and
-without ``self``) returns its data unchanged, so what it made is not kept; the
-compiler warns about them.
+keys sorted (quotes and backslashes inside strings aren't escaped yet). An unknown returner is ignored. ``file`` writes the value to a file and
+``syslog`` sends it to syslog servers, as in Python TTP: both have side
+effects whenever the template is parsed (see :doc:`Returners`).
 
 ``condition="name, value"`` runs the output only when the template variable
 ``name`` equals ``value``; otherwise the output is skipped and returns its data
@@ -75,7 +74,7 @@ GoTTP supports the following output formatters:
 * **table** - Results transformed into a list of lists, each list representing table row
 * **pprint** - Results formatted in a pretty-printed, human-readable format
 * **tabulate** - Results formatted as a plain-text table with aligned columns
-* **excel** - Excel spreadsheet (.xlsx); writes no workbook in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
+* **excel** - Excel workbook (.xlsx), saved by the file returner
 * **jinja2** - Results rendered using Jinja2-style templates; ``format="jinja2"`` always fails in this release (#80)
 * **n2g** - Not implemented: ``format="n2g"`` fails with ``unknown output format: n2g`` (#80)
 
@@ -86,8 +85,8 @@ GoTTP supports the following returners:
 
 * **self** - Return result to calling function (default)
 * **terminal** - Print results to terminal screen
-* **file** - Save results to file; does nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
-* **syslog** - Send results over UDP to Syslog server; does nothing in this release (#254)
+* **file** - Save results to a file
+* **syslog** - Send results over UDP to syslog servers
 
 Examples
 --------
@@ -130,7 +129,7 @@ Output Attributes
    * - ``format``
      - Formatter name (raw, json, yaml, csv, table, pprint, tabulate, excel, jinja2, n2g)
    * - ``returner``
-     - Returner name (self, terminal; file and syslog do nothing in this release, #254)
+     - Returner names, comma-separated (self, terminal, file, syslog)
    * - ``path``
      - Path to results data to format
    * - ``functions``
@@ -140,9 +139,9 @@ Output Attributes
    * - ``format_attributes``
      - The formatter's arguments; for ``tabulate``, tabulate's keyword arguments such as ``tablefmt='grid'``; see :doc:`Formatters`
    * - ``url``
-     - File path for file returner
+     - Folder for the file returner and the excel formatter (default ``./Output/``)
    * - ``filename``
-     - Filename for file returner
+     - Filename for the file returner and the excel formatter
 
 .. toctree::
    :maxdepth: 2
@@ -159,6 +158,4 @@ Known differences
 These open issues affect outputs:
 
 * ``format="yaml"`` text differs from PyYAML's
-  (`#263 <https://github.com/roc-ops/gottp/issues/263>`_);
-* the ``file`` and ``syslog`` returners write nothing
-  (`#254 <https://github.com/roc-ops/gottp/issues/254>`_).
+  (`#263 <https://github.com/roc-ops/gottp/issues/263>`_).

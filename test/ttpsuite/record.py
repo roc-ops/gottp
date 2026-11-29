@@ -229,7 +229,21 @@ def _run_ttp(ttp, case):
 
 def cmd_expect(args):
     ver = require_pinned_ttp()
-    os.chdir(PYTEST_DIR)
+    # Run in a copy of testdata/pytest, so an output with returner="file"
+    # writes there and not into the repository (enterPytestDir does the
+    # same).
+    with tempfile.TemporaryDirectory() as tmp:
+        cwd = os.getcwd()
+        work = os.path.join(tmp, "pytest")
+        shutil.copytree(PYTEST_DIR, work)
+        os.chdir(work)
+        try:
+            _cmd_expect(args, ver)
+        finally:
+            os.chdir(cwd)
+
+
+def _cmd_expect(args, ver):
     changed, total = [], 0
     for fn in sorted(os.listdir(CASES_DIR)):
         if not fn.endswith(".json"):

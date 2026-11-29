@@ -480,7 +480,18 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 			strict = value == "True" || value == "true" || value == "1"
 		}
 	}
+	return buildTable(data, path, headers, missing, key, strict)
+}
 
+// BuildTable is the table formatter with its settings read: the rows,
+// headers first, that format="table" makes of data. The excel formatter
+// makes each sheet's rows with it.
+func BuildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool) ([][]interface{}, error) {
+	return buildTable(data, path, headers, missing, key, strict)
+}
+
+// buildTable is formatTable with its settings read.
+func buildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool) ([][]interface{}, error) {
 	var sourceData []interface{}
 	switch v := data.(type) {
 	case []interface{}:
@@ -667,6 +678,8 @@ func pythonLikeString(val interface{}, sortKeys bool) string {
 	}
 
 	switch v := val.(type) {
+	case Workbook:
+		return v.String()
 	case string:
 		// For simple strings, Python's str() returns the string as-is (not quoted)
 		// Only when strings are inside dicts/lists do they get single quotes
@@ -888,21 +901,6 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 	return tabulate.Tabulate(rows, headers, opts)
 }
 
-// formatExcel converts data to Excel format (returns file path or bytes)
-// For now, return a placeholder - Excel formatter typically writes to file
-func formatExcel(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	// Excel formatter typically writes to a file
-	// For comparison tests, we might need to return file path or handle differently
-	// For now, use table formatter and return as string representation
-	table, err := formatTable(data, args, kwargs)
-	if err != nil {
-		return nil, err
-	}
-
-	// Return table as string for now (tests may need adjustment)
-	return fmt.Sprintf("%v", table), nil
-}
-
 // formatJinja2 renders data using Jinja2 template from output tag content
 // Note: This requires the template content to be passed via kwargs
 func formatJinja2(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
@@ -935,4 +933,24 @@ func formatRaw(data interface{}, args []string, kwargs map[string]interface{}) (
 // keep no insertion order).
 func PythonStr(v interface{}) string {
 	return pythonLikeString(v, true)
+}
+
+// Traverse is Python TTP's traverse output function
+// (ttp/output/transform.py) with its path read: a dict is walked along
+// path, a list is traversed item by item, and anything else is returned as
+// is. A key that isn't there is an error with strict (TTP's KeyError) and
+// {} without; a path through a value that isn't a dict is an error.
+func Traverse(data interface{}, path []string, strict bool) (interface{}, error) {
+	return tableTraverse(data, path, strict)
+}
+
+// PythonFalsy reports whether v is false in Python: None, False, 0, "" or
+// an empty list or dict.
+func PythonFalsy(v interface{}) bool {
+	return pythonFalsy(v)
+}
+
+// PyTypeName is Python's type name for v.
+func PyTypeName(v interface{}) string {
+	return pyTypeName(v)
 }

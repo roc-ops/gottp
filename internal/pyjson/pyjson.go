@@ -36,7 +36,7 @@ import (
 // writes it and then re-read, so a struct's JSON field names are used.
 func DumpsTTP(data interface{}) (string, error) {
 	var b strings.Builder
-	if err := write(&b, data, 0, 0); err != nil {
+	if err := (encoder{}).write(&b, data, 0, 0); err != nil {
 		return "", err
 	}
 	return b.String(), nil
@@ -44,17 +44,36 @@ func DumpsTTP(data interface{}) (string, error) {
 
 const indent = "    "
 
+// Dumps returns data as Python's json.dumps(data) writes it with its
+// defaults: on one line, with ", " and ": " between items, ensure_ascii and
+// allow_nan, as DumpsTTP describes. Python keeps a dict's insertion order;
+// Go maps have none, so the keys are sorted.
+func Dumps(data interface{}) (string, error) {
+	var b strings.Builder
+	if err := (encoder{compact: true}).write(&b, data, 0, 0); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
 // maxDepth stops a cyclic value, as Python's "Circular reference detected".
 const maxDepth = 1000
 
-func newline(b *strings.Builder, level int) {
+// encoder writes the indented form, or with compact json.dumps's default
+// form: no newlines, and ", " between items.
+type encoder struct{ compact bool }
+
+func (e encoder) newline(b *strings.Builder, level int) {
+	if e.compact {
+		return
+	}
 	b.WriteByte('\n')
 	for i := 0; i < level; i++ {
 		b.WriteString(indent)
 	}
 }
 
-func write(b *strings.Builder, v interface{}, level, depth int) error {
+func (e encoder) write(b *strings.Builder, v interface{}, level, depth int) error {
 	if depth > maxDepth {
 		return fmt.Errorf("pyjson: value nested too deeply or circular")
 	}
@@ -102,16 +121,16 @@ func write(b *strings.Builder, v interface{}, level, depth int) error {
 		for k := range v {
 			keys = append(keys, k)
 		}
-		return writeObject(b, keys, func(k string) interface{} { return v[k] }, level, depth)
+		return e.writeObject(b, keys, func(k string) interface{} { return v[k] }, level, depth)
 	case []interface{}:
-		return writeArray(b, len(v), func(i int) interface{} { return v[i] }, level, depth)
+		return e.writeArray(b, len(v), func(i int) interface{} { return v[i] }, level, depth)
 	default:
-		return writeReflect(b, v, level, depth)
+		return e.writeReflect(b, v, level, depth)
 	}
 	return nil
 }
 
-func writeObject(b *strings.Builder, keys []string, get func(string) interface{}, level, depth int) error {
+func (e encoder) writeObject(b *strings.Builder, keys []string, get func(string) interface{}, level, depth int) error {
 	if len(keys) == 0 {
 		b.WriteString("{}")
 		return nil
@@ -121,20 +140,23 @@ func writeObject(b *strings.Builder, keys []string, get func(string) interface{}
 	for i, k := range keys {
 		if i > 0 {
 			b.WriteByte(',')
+			if e.compact {
+				b.WriteByte(' ')
+			}
 		}
-		newline(b, level+1)
+		e.newline(b, level+1)
 		writeString(b, k)
 		b.WriteString(": ")
-		if err := write(b, get(k), level+1, depth+1); err != nil {
+		if err := e.write(b, get(k), level+1, depth+1); err != nil {
 			return err
 		}
 	}
-	newline(b, level)
+	e.newline(b, level)
 	b.WriteByte('}')
 	return nil
 }
 
-func writeArray(b *strings.Builder, n int, get func(int) interface{}, level, depth int) error {
+func (e encoder) writeArray(b *strings.Builder, n int, get func(int) interface{}, level, depth int) error {
 	if n == 0 {
 		b.WriteString("[]")
 		return nil
@@ -143,20 +165,23 @@ func writeArray(b *strings.Builder, n int, get func(int) interface{}, level, dep
 	for i := 0; i < n; i++ {
 		if i > 0 {
 			b.WriteByte(',')
+			if e.compact {
+				b.WriteByte(' ')
+			}
 		}
-		newline(b, level+1)
-		if err := write(b, get(i), level+1, depth+1); err != nil {
+		e.newline(b, level+1)
+		if err := e.write(b, get(i), level+1, depth+1); err != nil {
 			return err
 		}
 	}
-	newline(b, level)
+	e.newline(b, level)
 	b.WriteByte(']')
 	return nil
 }
 
 // writeReflect writes the other maps and slices, and anything else by way
 // of encoding/json.
-func writeReflect(b *strings.Builder, v interface{}, level, depth int) error {
+func (e encoder) writeReflect(b *strings.Builder, v interface{}, level, depth int) error {
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Map:
@@ -172,7 +197,7 @@ func writeReflect(b *strings.Builder, v interface{}, level, depth int) error {
 				keys = append(keys, k)
 				vals[k] = it.Value().Interface()
 			}
-			return writeObject(b, keys, func(k string) interface{} { return vals[k] }, level, depth)
+			return e.writeObject(b, keys, func(k string) interface{} { return vals[k] }, level, depth)
 		}
 	case reflect.Slice, reflect.Array:
 		if rv.Kind() == reflect.Slice && rv.IsNil() {
@@ -180,7 +205,7 @@ func writeReflect(b *strings.Builder, v interface{}, level, depth int) error {
 			return nil
 		}
 		if rv.Type().Elem().Kind() != reflect.Uint8 { // []byte is base64 in encoding/json
-			return writeArray(b, rv.Len(), func(i int) interface{} { return rv.Index(i).Interface() }, level, depth)
+			return e.writeArray(b, rv.Len(), func(i int) interface{} { return rv.Index(i).Interface() }, level, depth)
 		}
 	case reflect.Pointer, reflect.Interface:
 		if rv.IsNil() {
@@ -188,7 +213,7 @@ func writeReflect(b *strings.Builder, v interface{}, level, depth int) error {
 			return nil
 		}
 		if _, ok := v.(json.Marshaler); !ok {
-			return write(b, rv.Elem().Interface(), level, depth+1)
+			return e.write(b, rv.Elem().Interface(), level, depth+1)
 		}
 	}
 	raw, err := json.Marshal(v)
@@ -201,7 +226,7 @@ func writeReflect(b *strings.Builder, v interface{}, level, depth int) error {
 	if err := dec.Decode(&generic); err != nil {
 		return err
 	}
-	return write(b, generic, level, depth+1)
+	return e.write(b, generic, level, depth+1)
 }
 
 // writeString writes s as a JSON string with Python's ensure_ascii escapes.

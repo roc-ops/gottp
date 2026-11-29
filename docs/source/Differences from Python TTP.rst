@@ -186,12 +186,21 @@ Outputs and numbers
   value unchanged (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#geoip-lookup>`__). Loading data from a
   database or a URL is not available (`#246 <https://github.com/roc-ops/gottp/issues/246>`_).
 * The ``file`` and ``syslog`` returners and the ``excel`` formatter write
-  nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#file-and-syslog-returners-do-nothing-254>`__). As in TTP, an
-  output without ``self`` returns its data unchanged: add ``self`` to the
-  returners and write the result ``Parse`` returns yourself.
-* Formatters that need a Python library in TTP (YAML, excel, jinja2, N2G) and
-  the table formatter are not compared by the test suite; the tabulate
+  and send what TTP does, with these differences: the time in a filename is
+  taken when the output runs rather than when the template loads, so a
+  compiled template reused across parses writes a new file each time; a
+  filename's ``strftime`` directives are written as macOS writes them on
+  every platform, so on Linux, where TTP uses glibc, unknown directives,
+  ``%+``, ``%v``, field widths and the ``^`` and ``#`` flags differ; dict
+  keys are sorted in the text written and sent; and in the browser (js/wasm)
+  build ``file`` and ``syslog`` do nothing. The ``excel`` formatter is
+  opt-in, ``import _ "github.com/roc-ops/gottp/excel"``, as TTP's needs
+  openpyxl installed; without the import a template with ``format="excel"``
+  fails to compile
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#file-and-syslog-returners-and-the-excel-formatter-254>`__).
+* Formatters that need a Python library in TTP (YAML, jinja2, N2G) and
+  the table formatter are not compared by the test suite (``excel``
+  workbooks are compared cell by cell when openpyxl is installed); the tabulate
   formatter is a port of python-tabulate 0.9.0, compared table by table, that
   doesn't support ``maxcolwidths``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-format-differences>`__).

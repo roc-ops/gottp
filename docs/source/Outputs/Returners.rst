@@ -1,7 +1,13 @@
 Returners
 =========
 
-The purpose of a returner is to return, emit or save data to a destination. GoTTP's ``self`` and ``terminal`` returners work. ``file`` and ``syslog`` are accepted but do nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). As in TTP, an output without ``self`` returns its data unchanged, so add ``self`` (``returner="file, self"``) and write the result ``Parse`` returns yourself.
+The purpose of a returner is to return, emit or save data to a destination. The ``returner`` attribute is a comma-separated list, run in order: ``returner="file, self"`` writes the output's value to a file and returns it too. As in TTP, an output whose list has no ``self`` returns its data unchanged, as it was before the output's functions and formatter.
+
+.. warning::
+
+   ``file`` and ``syslog`` have side effects, as in TTP: parsing a template whose output names them writes a file or sends UDP messages, from ``Parse`` and from every other parse call of the Go library. Check templates from elsewhere before you parse with them. A returner that fails (a ``url`` whose parent folder doesn't exist, a syslog server that doesn't resolve) fails the parse, as TTP's exceptions do.
+
+   In the browser editor (the js/wasm build), which has no filesystem or network, ``file`` and ``syslog`` do nothing and the compiler warns.
 
 .. list-table:: Returners
    :widths: 10 90
@@ -13,10 +19,10 @@ The purpose of a returner is to return, emit or save data to a destination. GoTT
      - Return result to calling function (default)
    * - ``terminal`` ✅
      - Print results to terminal screen
-   * - ``file``
-     - Save results to file. Does nothing in this release (#254)
-   * - ``syslog``
-     - Send results over UDP to Syslog server. Does nothing in this release (#254)
+   * - ``file`` ✅
+     - Save results to a file
+   * - ``syslog`` ✅
+     - Send results over UDP to syslog servers
 
 self
 ----
@@ -43,57 +49,41 @@ Results will be printed to terminal screen (stdout).
 file
 ----
 
-.. note::
+Writes the output's value to a file, as TTP's file returner does. The value is what the output's formatter gave: its text as it is, or, for ``format="raw"`` or no format, Python's ``str()`` of the results (dict keys sorted, as Go maps keep no order; strings quoted as Python's ``repr`` quotes them). An ``excel`` workbook is saved as an ``.xlsx`` file. Text is written as UTF-8 and replaces an existing file.
 
-   In this release ``returner="file"`` writes no file (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). As in
-   TTP, the output returns its data unchanged (unless the returners include
-   ``self``), so use ``returner="self"`` and write the result yourself. The
-   compiler warns. The rest of this section describes TTP's returner.
+**Attributes:**
 
-Results will be saved to text file on local file system. One file will be produced per template to contain all the results for all the inputs and groups of this template.
+* ``url`` - the folder to write in, default ``./Output/``, relative to the working directory. It is created when it doesn't exist, but not its parents: ``url="a/b/"`` without ``a`` fails the parse, as TTP's ``os.mkdir`` does.
+* ``filename`` - the file's name. Its ``strftime`` directives (``%Y``, ``%m``, ``%d``, ``%H``, ``%M``, ``%S`` and the others of macOS's ``strftime(3)``, which Python's ``time.strftime`` calls there, with the ``-``, ``_`` and ``0`` padding flags and the ``E`` and ``O`` modifiers) are filled when the output runs, in the C locale. Python's ``time.strftime`` calls the platform's ``strftime``, so gottp writes what it writes on macOS everywhere: a directive it doesn't know, such as ``%Q``, is written as ``Q`` (glibc, on Linux, writes ``%Q``). Then its ``{name}`` fields are filled from the template's variables, as Python's ``str.format``: the ``<vars>``, the variables passed to ``Parse``, getters such as ``gethostname`` and variables ``record`` saved, for the last input parsed. When a field names no variable, the filename is kept as written. An absolute filename ignores ``url``.
 
-**Supported returner attributes:**
-
-* ``url`` - OS path to folder where file should be stored
-* ``filename`` - Name of the file, can contain time formatters
-
-**Time formatters for filename:**
-
-* ``%Y`` - Year with century (e.g., 2019)
-* ``%m`` - Month as decimal number [01,12]
-* ``%d`` - Day of the month as decimal number [01,31]
-* ``%H`` - Hour (24-hour clock) as decimal number [00,23]
-* ``%M`` - Minute as decimal number [00,59]
-* ``%S`` - Second as decimal number [00,61]
+Without ``filename`` (or with ``filename=""``) the file is ``<output name>_output_<%Y-%m-%d_%H-%M-%S>.txt``, so the output needs a ``name``: without one the parse fails, as TTP raises ``TypeError``.
 
 **Example:**
 
 .. code-block:: xml
 
-   <output format="json" returner="file" url="/path/to/output" filename="results_%Y-%m-%d_%H-%M-%S.json"/>
+   <vars>hostname = "gethostname"</vars>
+   <output format="json" returner="file" url="./Output/" filename="{hostname}_%Y-%m-%d.json"/>
 
 syslog
 ------
 
-.. note::
+Sends the output's value to syslog servers over UDP, as TTP's syslog returner (Python's ``logging.handlers.SysLogHandler``) does. The value is taken as a list of items; each item that isn't empty is traversed along ``path`` and sent, unless what that gives is empty. With ``iterate`` a list at ``path`` sends each of its items. Each message is ``<priority>`` followed by the item as Python's ``json.dumps`` writes it (dict keys sorted), with no timestamp or hostname, so the default priority gives ``<622>{"interface": "Gi1", ...}``.
 
-   In this release ``returner="syslog"`` sends nothing (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). As in
-   TTP, the output returns its data unchanged (unless the returners include
-   ``self``). The compiler warns. The rest of this section describes TTP's
-   returner.
+**Attributes:**
 
-Results will be sent over UDP to Syslog server.
-
-**Supported returner attributes:**
-
-* ``host`` - Syslog server hostname or IP address
-* ``port`` - Syslog server port (default: 514)
-* ``facility`` - Syslog facility code
-* ``severity`` - Syslog severity level
+* ``servers`` - a server's address, or, in the tag's body, a list of them (``servers = ["10.0.0.1", "10.0.0.2"]``). Every item is sent to each server in turn. A comma doesn't separate servers: as in TTP, ``servers="a,b"`` is one name, which doesn't resolve and fails the parse. Without ``servers`` nothing is sent.
+* ``port`` - UDP port, default ``514``.
+* ``facility`` - a number, or a facility name such as ``local7``, default ``77``. The priority is ``facility * 8 + 6`` (severity info). Any other text sends nothing, as each message fails in TTP.
+* ``path`` - dotted path to the items in each result, default none. An item the path doesn't fit is skipped.
+* ``iterate`` - send each item of a list at ``path``, default true. Any attribute text is true, as in TTP, so turn it off in the tag's body: ``iterate = False``.
+* ``interval`` - milliseconds to wait before each message, default ``1``. Set it in the tag's body (``interval = 10``): as in TTP, ``interval="10"`` as an attribute fails the parse.
 
 **Example:**
 
 .. code-block:: xml
 
-   <output format="json" returner="syslog" host="syslog.example.com" port="514"/>
-
+   <output returner="syslog" path="interfaces" port="514">
+   servers = ["192.168.1.175", "192.168.1.176"]
+   interval = 10
+   </output>

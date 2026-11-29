@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/pymethod"
@@ -21,6 +22,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/pattern"
+	"github.com/roc-ops/gottp/internal/returners"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -89,6 +91,10 @@ type Runtime struct {
 	// functions resolve their arguments against; set by parseDatums.
 	groupOutputs map[*compiler.CompiledGroup][]*compiler.CompiledOutput
 	outputVars   map[string]interface{}
+	// lastDatumVars are the variables of the input parsed last (or being
+	// parsed), with its getters' values and recorded variables: TTP's
+	// _ttp_["vars"], which returner="file" fills filename from.
+	lastDatumVars map[string]interface{}
 	// raised holds the first Python exception a match variable's type
 	// method raised in this parse, which fails the parse as it fails Python
 	// TTP's; nil on a Runtime not made by beginParse.
@@ -1943,12 +1949,20 @@ func (r *Runtime) runOutputs(outputs []*compiler.CompiledOutput, results interfa
 // of each input's results) and one group's results for a group-specific
 // output (#110).
 //
-// The returner attribute is a comma-separated list, as in TTP. "terminal"
-// prints the value (see printTerminal). The value is returned only when the
-// list includes "self" (the default); otherwise data is returned as it came
-// in, before the output's functions, as TTP does. Unknown returners are
-// ignored, so returner="bogus" returns data too. "file" and "syslog" write
-// and send nothing yet (#254; the compiler warns), and return data too.
+// The returner attribute is a comma-separated list, as in TTP, run in
+// order on the value: "terminal" prints it (see printTerminal), "file"
+// writes it to a file (returners.File) and "syslog" sends it to syslog
+// servers (returners.Syslog). A returner that fails fails the parse, as
+// TTP's exceptions do. In the js/wasm build, which has no filesystem or
+// UDP, "file" and "syslog" do nothing (the compiler warns). The value is
+// returned only when the list includes "self" (the default); otherwise
+// data is returned as it came in, before the output's functions, as TTP
+// does. Unknown returners are ignored, so returner="bogus" returns data
+// too.
+//
+// A filename setting's strftime directives (%Y) are applied when the
+// output starts, before its formatter runs, as TTP applies them when the
+// template loads (the excel formatter reads filename too).
 //
 // An output whose condition= doesn't hold is skipped: it returns data
 // before any of this runs (outputConditionHolds).
@@ -2013,26 +2027,30 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		}
 	}
 
+	// The formatter and returners get the output's settings, with the
+	// values the tag's body gave them (strict = False is a bool, #101).
+	now := time.Now()
+	kwargs := make(map[string]interface{})
+	if o.Settings != nil {
+		maps.Copy(kwargs, o.Settings)
+	} else {
+		for k, v := range o.Attributes {
+			kwargs[k] = v
+		}
+		if o.Path != "" {
+			kwargs["path"] = o.Path
+		}
+		if o.Headers != "" {
+			kwargs["headers"] = o.Headers
+		}
+	}
+	if fn, ok := kwargs["filename"].(string); ok {
+		kwargs["filename"] = returners.Strftime(fn, now)
+	}
 	if o.Format != "" && o.Format != "raw" {
 		formatFn, ok := r.getOutputFunc(o.Format)
 		if !ok {
 			return nil, fmt.Errorf("unknown output format: %s", o.Format)
-		}
-		// The formatter gets the output's settings, with the values the
-		// tag's body gave them (strict = False is a bool, #101).
-		kwargs := make(map[string]interface{})
-		if o.Settings != nil {
-			maps.Copy(kwargs, o.Settings)
-		} else {
-			for k, v := range o.Attributes {
-				kwargs[k] = v
-			}
-			if o.Path != "" {
-				kwargs["path"] = o.Path
-			}
-			if o.Headers != "" {
-				kwargs["headers"] = o.Headers
-			}
 		}
 		formatted, err := formatFn(result, nil, kwargs)
 		if err != nil {
@@ -2053,6 +2071,28 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		switch returner {
 		case "terminal":
 			printTerminal(result)
+		case "file":
+			if !returners.Supported {
+				continue
+			}
+			var name interface{} // TTP's None
+			if n, ok := o.Setting("name"); ok {
+				name = n
+			}
+			dv := r.lastDatumVars
+			if dv == nil {
+				dv = vars
+			}
+			if err := returners.File(result, kwargs, returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
+				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+			}
+		case "syslog":
+			if !returners.Supported {
+				continue
+			}
+			if err := returners.Syslog(result, kwargs); err != nil {
+				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+			}
 		case "self":
 			returnValue = true
 		}
@@ -2087,6 +2127,15 @@ func (r *Runtime) outputConditionHolds(o *compiler.CompiledOutput, vars map[stri
 		}
 	}
 	return call.Equal(got, want), nil
+}
+
+// outputLabel names an output in a returner's error, which names the
+// returner itself: `output "name"`, or "output" when it has no name.
+func outputLabel(o *compiler.CompiledOutput) string {
+	if o.Name != "" {
+		return fmt.Sprintf("output %q", o.Name)
+	}
+	return "output"
 }
 
 // outputReturners splits an output's returner attribute on commas, as TTP's

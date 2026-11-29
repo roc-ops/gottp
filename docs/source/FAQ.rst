@@ -134,19 +134,34 @@ A: Inline ``<input load="text">`` data and data passed to ``Parse``. An
 
 **Q: What output formatters are supported?**
 
-A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table`` and
-``tabulate``. ``excel`` writes no workbook in this release
-(`#254 <https://github.com/roc-ops/gottp/issues/254>`_). ``jinja2`` and ``n2g`` fail in this release
+A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table``,
+``tabulate`` and ``excel`` (with ``returner="file"``, no Python or openpyxl
+needed; see the next question). ``jinja2`` and ``n2g`` fail in this release
 (`#80 <https://github.com/roc-ops/gottp/issues/80>`_). See
 :doc:`Outputs/Formatters`.
 
+**Q: Why does my template with format="excel" fail to compile?**
+
+A: The ``excel`` formatter isn't built into the library, so programs that
+don't use it don't link excelize and its dependencies. Import its package
+once, anywhere in the program, for its side effect:
+
+.. code-block:: go
+
+   import _ "github.com/roc-ops/gottp/excel"
+
+Without it, a template with ``format="excel"`` fails to compile with an
+error that says so, as Python TTP's excel formatter needs openpyxl
+installed. The browser editor imports it.
+
 **Q: What returners are supported?**
 
-A: ``self`` (the default) and ``terminal``. ``file`` and ``syslog`` are
-accepted but do nothing in this release
-(`#254 <https://github.com/roc-ops/gottp/issues/254>`_), and, as in TTP, an
-output without ``self`` returns its data unchanged: use ``returner="self"``
-and write the result ``Parse`` returns yourself.
+A: All of TTP's: ``self`` (the default), ``terminal``, ``file`` and
+``syslog``. As in TTP, ``file`` and ``syslog`` write files and send UDP
+messages whenever a template that uses them is parsed, from the Go library
+too, so check templates from elsewhere before you parse with them. In the
+browser editor (js/wasm) they do nothing. An output whose returners don't
+include ``self`` returns its data unchanged. See :doc:`Outputs/Returners`.
 
 Macros
 ------

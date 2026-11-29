@@ -10,6 +10,7 @@ import (
 
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/editor/internal/yangcheck"
+	_ "github.com/roc-ops/gottp/excel"
 	"github.com/roc-ops/gottp/internal/formatters"
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pyjson"
@@ -25,8 +26,8 @@ var (
 // Go closures cannot be created from JavaScript via WASM, so this registry pattern
 // allows Go-side function sets to be used in CompileTemplateWithOptions calls.
 var (
-	functionRegistry     = make(map[string]*gottp.Functions)
-	functionRegistryMux  sync.RWMutex
+	functionRegistry    = make(map[string]*gottp.Functions)
+	functionRegistryMux sync.RWMutex
 )
 
 // parseJSONObject reads a JSON object as Python's json.loads does: whole
@@ -146,7 +147,7 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 	compiledTemplateJSON := args[0].String()
 	inputsJSON := args[1].String()
 	varsJSON := args[2].String()
-	
+
 	// Optional 4th argument: yangModulesJSON
 	var yangModules *gottp.YANGModules
 	if len(args) >= 4 && args[3].String() != "" && args[3].String() != "null" {
@@ -163,14 +164,14 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 	var compiled *gottp.CompiledTemplate
 	var err error
 	enableSourceMap := false
-	
+
 	if len(args) >= 5 && args[4].String() != "" && args[4].String() != "null" {
 		// Try to get from cache first
 		cacheKey := args[4].String()
 		cacheMutex.RLock()
 		cached, found := compiledTemplateCache[cacheKey]
 		cacheMutex.RUnlock()
-		
+
 		if found {
 			compiled = cached
 		} else {
@@ -191,7 +192,7 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 			}
 		}
 	}
-	
+
 	// Check for enableSourceMap parameter (6th argument)
 	if len(args) >= 6 && args[5].String() != "" && args[5].String() != "null" {
 		enableSourceMapStr := args[5].String()
@@ -279,7 +280,7 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 		"validationResults": string(validationResultsJSON),
 		"error":             nil,
 	}
-	
+
 	if sourceMapJSON != "" {
 		result["sourceMap"] = sourceMapJSON
 	}
@@ -768,4 +769,3 @@ func main() {
 	// Keep the program running
 	select {}
 }
-

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -95,10 +96,10 @@ func TestOutputResultShape(t *testing.T) {
 		},
 		{
 			// As in TTP, the output returns its data: the list has no
-			// "self". TTP's file returner also writes the file; gottp's
-			// writes nothing yet (#254, the compiler warns).
+			// "self". The file returner writes the file too (#254), in a
+			// temporary directory (TMPDIR).
 			name:      "terminal_and_file_returners",
-			template:  sprintf(jsonTpl, ` returner="terminal, file"`),
+			template:  sprintf(jsonTpl, ` name="o" returner="terminal, file" url="TMPDIR/" filename="r.json"`),
 			templates: 1,
 			inputs:    [][2]string{{"Default_Input", "i a\n"}},
 			want:      `[[{"g": {"n": "a"}}]]`,
@@ -120,8 +121,9 @@ func TestOutputResultShape(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			p := gottp.NewParser()
+			template := strings.ReplaceAll(c.template, "TMPDIR", filepath.ToSlash(t.TempDir()))
 			for i := 0; i < c.templates; i++ {
-				if err := p.AddTemplate(c.template); err != nil {
+				if err := p.AddTemplate(template); err != nil {
 					t.Fatal(err)
 				}
 			}
