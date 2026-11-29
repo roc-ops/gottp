@@ -25,8 +25,8 @@ Formatter name to use. Supported formatters:
 * ``pprint`` - Pretty-print format
 * ``tabulate`` - Plain-text table format, as python-tabulate draws it
 * ``excel`` - Excel workbook (.xlsx), saved by ``returner="file"``
-* ``jinja2`` - Jinja2 template rendering; always fails in this release (`#80 <https://github.com/roc-ops/gottp/issues/80>`_)
-* ``n2g`` - Not implemented in this release (#80)
+* ``jinja2`` - Jinja2 template rendering, with the template in the tag's text (a subset of Jinja2; see :doc:`Formatters`)
+* ``n2g`` - Not ported: the parse fails (`#277 <https://github.com/roc-ops/gottp/issues/277>`_)
 
 **Example:**
 

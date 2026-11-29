@@ -1,0 +1,3 @@
+{
+ "error": "Parse: failed to process output functions: output function deepdiff failed: input_before needs results=\"per_input\"; with results=\"per_template\" Python TTP logs an error and returns the results unchanged"
+}

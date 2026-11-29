@@ -25,7 +25,7 @@ Templates saved with `SaveCompiledTemplate` keep the regexes they were compiled 
 - **Function arguments are Python literals.** `default(False)` is `false`, `default(5)` is the number `5`, and `equal(1)` no longer matches the text `1` until `to_int` turns it into a number. A broken call (an unterminated quote, unbalanced brackets, `f(a,,b)`) is a compile error.
 - **`upper`, `lower`, `strip`, `lstrip`, `rstrip`, `split`, `replace`, `startswith` and `endswith` are Python's `str` methods.** `split()` without an argument splits on whitespace; it used to split on `,`. `split` no longer trims each part. `strip(chars)` strips those characters.
 - **A `|` inside quotes splits the function chain**, as in TTP, and now warns. `re("UP|DOWN")` is two broken calls. Put the regex in `<vars>` and pass its name.
-- **Unknown function names warn and are skipped**, including the TTP functions GoTTP doesn't support (group `lookup` and `str_to_unicode`; output `validate`, `validate_yangson` and `deepdiff`). Written as attributes (`lookup="..."`, `<output validate="..."/>`), these are skipped without a warning ([#251](https://github.com/roc-ops/gottp/issues/251)).
+- **Unknown function names warn and are skipped**, including the TTP functions GoTTP doesn't support (group `lookup` and `str_to_unicode`; output `validate`). Written as attributes (`lookup="..."`, `<output validate="..."/>`), these are skipped without a warning ([#251](https://github.com/roc-ops/gottp/issues/251)).
 - **Several `re()` or pattern names on one variable are alternatives**, as in TTP. GoTTP used to use the first.
 
 ### Groups and Results
@@ -115,7 +115,7 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **`set()` on a line with text** is applied whenever the line matches. TTP applies it only when the line is exactly that text. GoTTP warns where the two differ.
 - **`{{ _start_ | re(...) }}`** applies the `re()`. TTP ignores it.
 - **`_ttp_` is empty in macros** ([#206](https://github.com/roc-ops/gottp/issues/206)).
-- **Group `lookup` is not supported** ([#75](https://github.com/roc-ops/gottp/issues/75)), nor are output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)).
+- **Group `lookup` is not supported** ([#75](https://github.com/roc-ops/gottp/issues/75)), nor is output `validate` ([#80](https://github.com/roc-ops/gottp/issues/80)). Output `validate_yangson` and `format="n2g"` fail the parse ([#276](https://github.com/roc-ops/gottp/issues/276), [#277](https://github.com/roc-ops/gottp/issues/277)).
 - **`<template pathchar=...>` is ignored** ([#239](https://github.com/roc-ops/gottp/issues/239)).
 - **Nested `<template>` children are merged into one result** ([#77](https://github.com/roc-ops/gottp/issues/77)).
 - **`<extend>`**: a named `<vars name="...">` from the extended file doesn't reach the result; the `vars=` filter keeps variables by their own name, where TTP's `vars="x"` keeps the `<vars name="x">` tag; `<extend>` inside a `<group>` is ignored; and `<extend macro=...>` is ignored ([#93](https://github.com/roc-ops/gottp/issues/93), [#74](https://github.com/roc-ops/gottp/issues/74), [#202](https://github.com/roc-ops/gottp/issues/202)).
@@ -343,7 +343,7 @@ compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 | Feature | Python TTP | GoTTP | Notes |
 |---------|------------|-------|-------|
 | Template syntax | ✅ | ✅ | See the differences above |
-| Match, group, input, output functions | ✅ | ✅ | Except group `lookup`/`str_to_unicode` and output `validate`/`validate_yangson`/`deepdiff` |
+| Match, group, input, output functions | ✅ | ✅ | Except group `lookup`/`str_to_unicode` and output `validate`/`validate_yangson` |
 | Python macros | ✅ | ⚠️ | Run as Starlark; `_ttp_` is empty; some syntax unsupported |
 | JavaScript macros | ❌ | ✅ | GoTTP only |
 | Go functions | ❌ | ✅ | `CompileOptions.Functions` / `ParseOptions.Functions` |

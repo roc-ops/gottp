@@ -92,9 +92,11 @@ every IP, and ``to_ip`` doesn't read the "address netmask" form
 (`#92 <https://github.com/roc-ops/gottp/issues/92>`_). These are not
 available: group ``lookup`` and
 ``str_to_unicode`` (`#75 <https://github.com/roc-ops/gottp/issues/75>`_), and
-output ``validate``, ``validate_yangson`` and ``deepdiff``
-(`#80 <https://github.com/roc-ops/gottp/issues/80>`_). They are skipped; the
-``functions=`` form warns at compile time, the attribute form doesn't.
+output ``validate`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
+They are skipped; the ``functions=`` form warns at compile time, the
+attribute form doesn't. Output ``validate_yangson`` isn't ported either: the
+template compiles with a warning and the parse fails
+(`#276 <https://github.com/roc-ops/gottp/issues/276>`_).
 
 **Q: Where are my template's problems reported?**
 
@@ -135,9 +137,10 @@ A: Inline ``<input load="text">`` data and data passed to ``Parse``. An
 **Q: What output formatters are supported?**
 
 A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table``,
-``tabulate`` and ``excel`` (with ``returner="file"``, no Python or openpyxl
-needed; see the next question). ``jinja2`` and ``n2g`` fail in this release
-(`#80 <https://github.com/roc-ops/gottp/issues/80>`_). See
+``tabulate``, ``jinja2`` (a subset of Jinja2) and ``excel`` (with
+``returner="file"``, no Python or openpyxl needed; see the next question).
+``n2g`` isn't ported: the parse fails
+(`#277 <https://github.com/roc-ops/gottp/issues/277>`_). See
 :doc:`Outputs/Formatters`.
 
 **Q: Why does my template with format="excel" fail to compile?**

@@ -1,0 +1,5 @@
+interface Gi1
+interface Gi2
+ shutdown
+interface Gi3
+ shutdown

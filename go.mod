@@ -4,7 +4,6 @@ go 1.24.0
 
 require (
 	github.com/dop251/goja v0.0.0-20251103141225-af2ceb9156d7
-	github.com/flosch/pongo2/v6 v6.0.0
 	github.com/openconfig/goyang v1.6.3
 	github.com/xuri/excelize/v2 v2.10.0
 	go.starlark.net v0.0.0-20251109183026-be02852a5e1f
@@ -29,4 +28,5 @@ require (
 	golang.org/x/sys v0.37.0 // indirect
 	golang.org/x/text v0.30.0 // indirect
 	google.golang.org/protobuf v1.36.5 // indirect
+	gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c // indirect
 )

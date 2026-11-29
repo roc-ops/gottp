@@ -1,0 +1,13 @@
+[
+ {
+  "dictionary_item_added": [
+   "root[0]['interfaces'][1]['mtu']"
+  ],
+  "iterable_item_added": {
+   "root[0]['interfaces'][2]": {
+    "description": "new",
+    "interface": "Gi3"
+   }
+  }
+ }
+]

@@ -32,13 +32,26 @@
   "gottp-repros/issue64_default_matches_text_with_spaces": {
    "reason": "design: a default() variable without a regex matches any text, also with spaces, where TTP uses WORD (#64)"
   },
+  "gottp-repros/issue80_deepdiff_in_order_reordered": {
+   "reason": "design: deepdiff lists added and removed dict keys (verbose_level 0 and 1) in sorted key order, where DeepDiff lists them in the dict's insertion order; gottp's dicts keep no insertion order (#80)"
+  },
+  "gottp-repros/issue80_deepdiff_per_template_input_before": {
+   "reason": "design: deepdiff input_before with results=\"per_template\" fails the parse, where TTP logs an error and returns the results without a comparison (#80)"
+  },
+  "gottp-repros/issue80_deepdiff_template_before": {
+   "issue": 77,
+   "reason": "deepdiff template_before fails the parse: it needs another child template's results, and gottp merges child templates into one result"
+  },
+  "gottp-repros/issue80_jinja2_unsupported_macro": {
+   "reason": "design: format=\"jinja2\" renders a subset of Jinja2; a {% macro %} tag is outside it, so the template fails to compile rather than render differently (#80)"
+  },
   "gottp-repros/issue98_yaml_output_is_the_result": {
    "issue": 263,
    "reason": "format=\"yaml\" text differs from PyYAML (a key \"n\" is quoted)"
   },
   "test_N2G_formatter/test_n2g_formatter": {
-   "issue": 80,
-   "reason": "format=\"n2g\" is not supported"
+   "issue": 277,
+   "reason": "format=\"n2g\" is not ported: the parse fails"
   },
   "test_answers_and_docs/test_docs_ttp_dictionary_usage_example": {
    "reason": "design: python macro (uses _ttp_[\"match\"][\"to_ip\"] and the ipaddress object API)"
@@ -155,8 +168,8 @@
    "reason": "template given as a file name is not loaded from TTP_TEMPLATES_DIR"
   },
   "test_output_formatters/test_jinja2_formatter": {
-   "issue": 80,
-   "reason": "format=\"jinja2\" with an inline template errors"
+   "issue": 265,
+   "reason": "{{ _data_ }} prints the results' dicts with their keys in sorted order, where TTP prints them in insertion order"
   },
   "test_output_functions/test_cerberus_validate_per_input": {
    "issue": 80,
@@ -166,29 +179,21 @@
    "issue": 80,
    "reason": "output function validate (cerberus) is not run"
   },
-  "test_output_functions/test_global_output_deepdiff_with_var_before": {
-   "issue": 80,
-   "reason": "output function deepdiff is not registered"
-  },
-  "test_output_functions/test_group_specific_output_deepdiff_with_var_before": {
-   "issue": 80,
-   "reason": "output function deepdiff is not supported"
-  },
-  "test_output_functions/test_group_specific_output_deepdiff_with_var_before_with_add_field": {
-   "issue": 80,
-   "reason": "output function deepdiff is not supported"
-  },
   "test_output_functions/test_yangson_validate": {
-   "issue": 80,
-   "reason": "output function validate_yangson is not registered"
+   "issue": 276,
+   "reason": "output function validate_yangson (written in the output tag's body) is not ported: the parse fails"
+  },
+  "test_output_functions/test_yangson_validate_metadata_false_validation_successful": {
+   "issue": 276,
+   "reason": "output function validate_yangson (written in the output tag's body) is not ported: the parse fails"
   },
   "test_output_functions/test_yangson_validate_metadata_false_validation_unsuccessful": {
-   "issue": 80,
-   "reason": "output function validate_yangson is not registered"
+   "issue": 276,
+   "reason": "output function validate_yangson (written in the output tag's body) is not ported: the parse fails"
   },
   "test_output_functions/test_yangson_validate_yang_lib_in_output_tag_data": {
-   "issue": 80,
-   "reason": "output function validate_yangson is not registered"
+   "issue": 276,
+   "reason": "output function validate_yangson is not ported: the parse fails"
   },
   "test_template_variables/test_include_attribute_with_yaml_loader": {
    "issue": 96,

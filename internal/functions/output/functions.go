@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/jinja2"
 	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/tabulate"
 	"gopkg.in/yaml.v3"
@@ -901,25 +902,34 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 	return tabulate.Tabulate(rows, headers, opts)
 }
 
-// formatJinja2 renders data using Jinja2 template from output tag content
-// Note: This requires the template content to be passed via kwargs
-func formatJinja2(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	// Get template content from kwargs
-	var templateContent string
-	if kwargs != nil {
-		if t, ok := kwargs["_template_content"].(string); ok {
-			templateContent = t
-		}
-	}
-
+// formatJinja2 is Python TTP's jinja2 formatter (ttp/formatters/
+// jinja2_formatter.py): it renders the output tag's text as a Jinja2
+// template, with trim_blocks and lstrip_blocks, and the results as _data_
+// (package jinja2).
+//
+// A panic in the renderer is a gottp bug: it fails the output with an
+// error instead of crashing the parse.
+func formatJinja2(data interface{}, args []string, kwargs map[string]interface{}) (out interface{}, err error) {
+	templateContent, _ := kwargs["_template_content"].(string)
 	if templateContent == "" {
-		return "", fmt.Errorf("jinja2 formatter requires template content")
+		return nil, fmt.Errorf("jinja2 formatter requires the template in the output tag's text")
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			out, err = nil, fmt.Errorf("jinja2 formatter: internal error rendering the template (a gottp bug): %v", r)
+		}
+	}()
+	return renderJinja2(templateContent, data)
+}
 
-	// Use pongo2 (Jinja2-like) to render
-	// Note: This is a simplified implementation - full implementation would use pongo2
-	// For now, return placeholder
-	return fmt.Sprintf("jinja2_rendered: %v", data), nil
+// renderJinja2 compiles and renders a jinja2 output's template with the
+// results as _data_; a variable so a test can make it panic.
+var renderJinja2 = func(templateContent string, data interface{}) (interface{}, error) {
+	tpl, err := jinja2.Compile(templateContent)
+	if err != nil {
+		return nil, err
+	}
+	return tpl.Render(map[string]interface{}{"_data_": data})
 }
 
 // formatRaw returns data as-is (no formatting)

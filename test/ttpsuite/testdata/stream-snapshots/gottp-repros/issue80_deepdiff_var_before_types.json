@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[0,44],"record":{"description":"uplink","interface":"Gi1","mtu":1500}},
+  {"group_path":"interfaces","src_range":[44,89],"record":{"interface":"Gi2","ip":"10.0.0.1","mtu":9000}}
+ ]
+}

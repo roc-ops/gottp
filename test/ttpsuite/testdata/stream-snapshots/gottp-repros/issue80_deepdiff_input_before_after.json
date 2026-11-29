@@ -1,0 +1,11 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[0,89],"record":{"description":"uplink to core","interface":"Gi1","ip":"10.0.0.1","mask":"255.255.255.252","mtu":9000}},
+  {"group_path":"interfaces","src_range":[89,138],"record":{"interface":"Gi2","ip":"10.0.1.1","mask":"255.255.255.0"}},
+  {"group_path":"interfaces","src_range":[138,169],"record":{"description":"new","interface":"Gi3"}},
+  {"group_path":"interfaces","src_range":[0,79],"record":{"description":"uplink","interface":"Gi1","ip":"10.0.0.1","mask":"255.255.255.0","mtu":1500}},
+  {"group_path":"interfaces","src_range":[79,128],"record":{"interface":"Gi2","ip":"10.0.1.1","mask":"255.255.255.0"}},
+  {"group_path":"interfaces","src_range":[0,49],"record":{"interface":"Gi2","ip":"10.0.1.1","mask":"255.255.255.0"}},
+  {"group_path":"interfaces","src_range":[49,128],"record":{"description":"uplink","interface":"Gi1","ip":"10.0.0.2","mask":"255.255.255.0","mtu":1500}}
+ ]
+}

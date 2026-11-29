@@ -257,7 +257,7 @@ Some common match variable functions:
 
 The full list, with GoTTP's differences, is in `docs/source/Match Variables/Functions.rst`. Group functions are in `docs/source/Groups/Functions.rst`.
 
-These TTP functions are not supported and are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)). In `functions=` or `chain=` they produce a compile warning. Written as an attribute (`lookup="..."`, `<output validate="..."/>`), they are skipped without a warning ([#251](https://github.com/roc-ops/gottp/issues/251)).
+These TTP functions are not supported and are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate` ([#80](https://github.com/roc-ops/gottp/issues/80)). In `functions=` or `chain=` they produce a compile warning. Written as an attribute (`lookup="..."`, `<output validate="..."/>`), they are skipped without a warning ([#251](https://github.com/roc-ops/gottp/issues/251)). Output `validate_yangson` isn't skipped: the template compiles with a warning and the parse fails ([#276](https://github.com/roc-ops/gottp/issues/276)). Output `deepdiff` is supported (`docs/source/Outputs/Functions.rst`).
 
 ## Macros
 
@@ -453,7 +453,7 @@ Source maps cost time and memory when on. Leave them off unless you need them.
 
 ## YANG Validation
 
-GoTTP can check each group's records against a YANG schema. Python TTP does this with the output function `validate_yangson`, which GoTTP doesn't implement ([#80](https://github.com/roc-ops/gottp/issues/80)). GoTTP's validation is a separate feature with its own rules, described here.
+GoTTP can check each group's records against a YANG schema. Python TTP does this with the output function `validate_yangson`, which GoTTP doesn't port: a template that uses it compiles with a warning and fails the parse ([#276](https://github.com/roc-ops/gottp/issues/276)). GoTTP's validation is a separate feature with its own rules, described here.
 
 ### Enabling It
 

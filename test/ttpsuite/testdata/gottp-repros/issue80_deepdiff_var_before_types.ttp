@@ -1,0 +1,12 @@
+<vars>
+before = [{"interfaces": [{"interface": "Gi1", "mtu": "1500", "description": "uplink"}, {"interface": "Gi2", "mtu": 1500, "ip": None}]}]
+</vars>
+
+<group name="interfaces*">
+interface {{ interface }}
+ description {{ description | ORPHRASE }}
+ mtu {{ mtu | to_int }}
+ ip address {{ ip }}
+</group>
+
+<output deepdiff="var_before='before', verbose_level=2"/>

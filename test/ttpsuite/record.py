@@ -224,7 +224,18 @@ def _run_ttp(ttp, case):
         if not inp.get("constructor"):
             parser.add_input(inp["data"], input_name=inp["name"])
     parser.parse()
-    return json.loads(json.dumps(parser.result()))
+    return json.loads(json.dumps(parser.result(), default=_deepdiff_jsonable))
+
+
+def _deepdiff_jsonable(o):
+    """JSON for what a DeepDiff result holds that JSON can't: a set of
+    paths becomes a list, in its order, and a Python type its str() text,
+    "<class 'int'>". gottp's deepdiff holds them that way (#80)."""
+    if isinstance(o, type):
+        return str(o)
+    if type(o).__name__ in ("SetOrdered", "StableSetEq"):
+        return list(o)
+    raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
 
 
 def cmd_expect(args):

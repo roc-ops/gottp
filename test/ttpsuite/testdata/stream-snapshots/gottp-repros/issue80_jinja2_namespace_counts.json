@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"ifs","src_range":[0,14],"record":{"name":"Gi1"}},
+  {"group_path":"ifs","src_range":[14,38],"record":{"down":true,"name":"Gi2"}},
+  {"group_path":"ifs","src_range":[38,62],"record":{"down":true,"name":"Gi3"}}
+ ]
+}

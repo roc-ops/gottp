@@ -14,6 +14,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/input"
 	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/functions/output"
+	"github.com/roc-ops/gottp/internal/jinja2"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/pyre"
@@ -93,10 +94,12 @@ var scopeNames = sync.OnceValue(func() map[Scope]knownNames {
 	}
 	matchExtra = append(matchExtra, pattern.NewEngine().PatternNames()...)
 	return map[Scope]knownNames{
-		ScopeMatch:  build(ScopeMatch, match.NewRegistry().Names(), matchExtra...),
-		ScopeGroup:  build(ScopeGroup, group.NewRegistry().Names(), "macro", "void", "itemize"),
-		ScopeInput:  build(ScopeInput, input.NewRegistry().Names(), "macro"),
-		ScopeOutput: build(ScopeOutput, output.NewRegistry().FunctionNames(), "macro"),
+		ScopeMatch: build(ScopeMatch, match.NewRegistry().Names(), matchExtra...),
+		ScopeGroup: build(ScopeGroup, group.NewRegistry().Names(), "macro", "void", "itemize"),
+		ScopeInput: build(ScopeInput, input.NewRegistry().Names(), "macro"),
+		// macro and deepdiff are run by the runtime (runOutput), and
+		// validate_yangson fails the parse (UnportedOutput).
+		ScopeOutput: build(ScopeOutput, output.NewRegistry().FunctionNames(), "macro", "deepdiff", "validate_yangson"),
 	}
 })
 
@@ -181,6 +184,17 @@ func checkCalls(t *CompiledTemplate) error {
 			if err := checkMacroAttr(scope, v); err != nil {
 				return err
 			}
+		}
+		if err := UnportedOutput(out); err != nil {
+			c.warnings = append(c.warnings, fmt.Sprintf("%s: %v; the parse fails", scope, err))
+		}
+		if _, ok := out.Attributes["deepdiff"]; ok {
+			if _, err := OutputAttrCall(out, "deepdiff"); err != nil {
+				return fmt.Errorf("%s: %w", scope, err)
+			}
+		}
+		if err := checkOutputFormat(scope, out); err != nil {
+			return err
 		}
 	}
 	t.unknownCalls = append(t.unknownCalls, c.unknown...)
@@ -746,4 +760,62 @@ func afterSetWarning(scope string, cp *pattern.CompiledPattern) string {
 		}
 	}
 	return ""
+}
+
+// Issues that track the Python TTP output features gottp doesn't port.
+const (
+	issueValidateYangson = 276
+	issueN2G             = 277
+)
+
+// UnportedOutput returns the error for an output that uses a Python TTP
+// output feature gottp doesn't port: the validate_yangson function or the
+// n2g formatter. The compiler warns about it and the parse fails, rather
+// than skip it and return the results unvalidated or unformatted.
+func UnportedOutput(out *CompiledOutput) error {
+	_, yangson := out.Attributes["validate_yangson"]
+	for _, cl := range out.Calls() {
+		yangson = yangson || cl.Name == "validate_yangson"
+	}
+	if yangson {
+		return fmt.Errorf("output function validate_yangson is not supported by gottp: Python TTP validates the results with the yangson library, which gottp doesn't port (#%d)", issueValidateYangson)
+	}
+	if out.Format == "n2g" {
+		return fmt.Errorf("output format n2g is not supported by gottp: Python TTP draws the diagram with the N2G library, which gottp doesn't port (#%d)", issueN2G)
+	}
+	return nil
+}
+
+// checkOutputFormat fails the compile for a format="jinja2" template that
+// doesn't compile or uses Jinja2 that gottp doesn't support.
+func checkOutputFormat(scope string, out *CompiledOutput) error {
+	if out.Format == "jinja2" {
+		text := out.JinjaTemplate()
+		if text == "" {
+			return fmt.Errorf("%s: format=\"jinja2\" needs the Jinja2 template in the output tag's text (Python TTP raises TypeError: Can't compile non template nodes)", scope)
+		}
+		if _, err := jinja2.Compile(text); err != nil {
+			return fmt.Errorf("%s: format=\"jinja2\": %w", scope, err)
+		}
+	}
+	return nil
+}
+
+// JinjaTemplate returns the template of a format="jinja2" output: its
+// TagLoad, the body's text, as Python TTP's jinja2 formatter renders the
+// output's tag_load (the body is loaded as text for format="jinja2").
+func (out *CompiledOutput) JinjaTemplate() string {
+	text, _ := out.TagLoad.(string)
+	return text
+}
+
+// OutputAttrCall reads output attribute name, an output function written
+// as an attribute (deepdiff="var_before='before'"), as the call
+// name(value), as Python TTP's extract_function does.
+func OutputAttrCall(out *CompiledOutput, name string) (*call.Call, error) {
+	c, err := call.Parse(name + "(" + out.Attributes[name] + ")")
+	if err != nil {
+		return nil, fmt.Errorf("output function %s=%q: %w", name, out.Attributes[name], err)
+	}
+	return c, nil
 }

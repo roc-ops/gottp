@@ -1,0 +1,10 @@
+[
+ {
+  "values_changed": {
+   "root[0]['interfaces'][0]['ip']": {
+    "new_value": "10.0.0.2",
+    "old_value": "10.0.0.1"
+   }
+  }
+ }
+]

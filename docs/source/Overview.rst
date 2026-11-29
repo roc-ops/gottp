@@ -62,14 +62,15 @@ GoTTP reads TTP templates and aims to give the same results as Python TTP
 * ``_ttp_`` is empty in macros
   (`#206 <https://github.com/roc-ops/gottp/issues/206>`_).
 * Group ``lookup`` (`#75 <https://github.com/roc-ops/gottp/issues/75>`_) and
-  output ``validate``, ``validate_yangson`` and ``deepdiff``
-  (`#80 <https://github.com/roc-ops/gottp/issues/80>`_) are not supported.
+  output ``validate`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_)
+  are not supported, and output ``validate_yangson``
+  (`#276 <https://github.com/roc-ops/gottp/issues/276>`_) fails the parse.
 * Regexes run on Go's RE2 engine, so backreferences and lookaround are compile
   errors.
 
 There is no command-line tool and no multiprocessing mode; use goroutines
-instead. All of TTP's returners and most of its output formatters work;
-``jinja2`` and ``n2g`` don't yet (#80). An
+instead. All of TTP's returners and most of its output formatters work,
+``jinja2`` for a subset of Jinja2; ``n2g`` isn't ported (#277). An
 ``<input>`` tag doesn't load files yet
 (`#246 <https://github.com/roc-ops/gottp/issues/246>`_); pass the text to
 ``Parse``.

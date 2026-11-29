@@ -1,0 +1,11 @@
+<macro>
+def drop_gi2(data):
+    return [[i for i in d["interfaces"] if i["interface"] != "Gi2"] for d in data]
+</macro>
+<group name="interfaces*">
+interface {{ interface }}
+ description {{ description | ORPHRASE }}
+ ip address {{ ip }} {{ mask }}
+ mtu {{ mtu | to_int }}
+</group>
+<output macro="drop_gi2" deepdiff="input_before='before', input_after='after', verbose_level=2"/>

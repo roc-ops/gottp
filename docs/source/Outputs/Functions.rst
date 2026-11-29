@@ -9,18 +9,24 @@ GoTTP supports the following output functions:
 * **dict_to_list** - Transform dictionary to list of dictionaries
 * **is_equal** - Compare results with expected structure
 * **macro** - Pass the whole results through a macro function
+* **deepdiff** - Compare the results with other results or a template variable
 * **functions** - Pipe-separated list of output functions
 
 A formatter's name is not an output function: ``functions="json"`` warns at
 compile time and is skipped, as in Python TTP, which logs an error. Use
 ``format="json"``.
 
-Not supported: Python TTP's ``validate`` (cerberus), ``validate_yangson`` and
-``deepdiff`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_). They
-are skipped. ``functions="validate(...)"`` and the other ``functions=`` forms
-warn at compile time; the attribute forms (``validate="x"``,
-``deepdiff="..."``, ``validate_yangson="x"``) are skipped with no warning. For YANG validation use the group
-``yang`` attribute; see :doc:`../YANG Validation`.
+Not supported:
+
+* Python TTP's ``validate`` (cerberus) is skipped
+  (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
+  ``functions="validate(...)"`` warns at compile time; ``validate="x"`` is
+  skipped with no warning.
+* ``validate_yangson`` isn't ported
+  (`#276 <https://github.com/roc-ops/gottp/issues/276>`_): the template
+  compiles with a warning and the parse fails, in the attribute form and in
+  ``functions=``. For YANG validation use the group ``yang`` attribute; see
+  :doc:`../YANG Validation`.
 
 traverse
 --------
@@ -65,6 +71,101 @@ The function returns the data at the specified path. When traversing nested list
    <!-- gottp only: in a function chain with the json formatter;
         TTP logs unknown output function "json" -->
    <output functions="traverse('interfaces') | json"/>
+
+deepdiff
+--------
+
+``deepdiff="input_before, input_after, template_before, mode='bulk', add_field=False, var_before, **kwargs"``
+
+Compares two result structures with DeepDiff, as Python TTP's ``deepdiff``
+function does, and returns the comparison, or the results with the
+comparison added.
+
+* ``input_before`` - name of the input whose results are the data before
+  (``results="per_input"`` only).
+* ``input_after`` - name of the input whose results are the data after; by
+  default, all the results. It needs ``input_before``.
+* ``var_before`` - name of a template variable that holds the data before.
+* ``template_before`` - not supported: it needs another child template's
+  results, and gottp merges child templates into one result
+  (`#77 <https://github.com/roc-ops/gottp/issues/77>`_). The parse fails.
+* ``mode`` - ``bulk`` (the default) compares the two structures;
+  ``iterate`` compares the first item of the data before with each item of
+  the data after, and gives a list of comparisons.
+* ``add_field`` - if set, the comparison is added to the results under this
+  key (appended as ``{add_field: comparison}`` when the results are a list)
+  instead of replacing them.
+* ``kwargs`` - DeepDiff arguments: ``ignore_order``, ``verbose_level``
+  (0, 1 or 2), ``threshold_to_diff_deeper``, ``cutoff_distance_for_pairs``,
+  ``cutoff_intersection_for_pairs``, ``max_passes`` and ``view="text"``.
+  Any other DeepDiff argument fails the parse, unless it has its default
+  value.
+
+The output is DeepDiff 8.6's text view: ``values_changed``,
+``type_changes``, ``dictionary_item_added``, ``dictionary_item_removed``,
+``iterable_item_added``, ``iterable_item_removed`` and (with
+``verbose_level=2``) ``iterable_item_moved``, keyed by paths such as
+``root[0]['interfaces'][1]['ip']``. gottp ports DeepDiff's algorithm,
+including its list diff (difflib) and, with ``ignore_order``, its pairing of
+changed items, and is tested against DeepDiff 8.6.2 on thousands of
+generated comparisons. Two things differ in form, because a Go result
+can't hold them:
+
+* ``old_type`` and ``new_type`` are strings, the text Python prints for the
+  type, such as ``"<class 'int'>"``.
+* With ``verbose_level`` 0 or 1, ``dictionary_item_added`` and
+  ``dictionary_item_removed`` are lists of paths. gottp's dicts keep no
+  insertion order, so DeepDiff's walk visits a dict's keys in sorted order.
+  When several keys of one dict are added or removed, their paths come in
+  that order, where DeepDiff lists them in the dict's insertion order. That
+  is the order TTP's results added the keys, which isn't always the order of
+  the input's lines (a later line can fill a key of an earlier match, and
+  ``set``, ``default`` and group functions add keys too), so neither order
+  can be read as line order.
+
+Where Python TTP logs an error and returns the results unchanged
+(``input_before`` with ``results="per_template"``, an unknown ``mode``),
+gottp fails the parse, so a missing comparison isn't silent.
+
+**Example:**
+
+.. code-block:: xml
+
+   <input name="before" load="text">
+   interface Gi1
+    description Foo
+   </input>
+
+   <input name="after" load="text">
+   interface Gi1
+    description Bar
+   </input>
+
+   <group name="interfaces*">
+   interface {{ interface }}
+    description {{ description }}
+   </group>
+
+   <output deepdiff="input_before='before', input_after='after', add_field='difference'"/>
+
+Result::
+
+    [
+        [
+            {"interfaces": [{"description": "Foo", "interface": "Gi1"}]},
+            {"interfaces": [{"description": "Bar", "interface": "Gi1"}]},
+            {
+                "difference": {
+                    "values_changed": {
+                        "root[0]['interfaces'][0]['description']": {
+                            "new_value": "Bar",
+                            "old_value": "Foo"
+                        }
+                    }
+                }
+            }
+        ]
+    ]
 
 dict_to_list
 ------------

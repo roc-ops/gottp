@@ -34,8 +34,7 @@ after compiling to see them.
 
 A Python TTP function gottp doesn't support gives a warning only in the
 ``functions=`` or ``chain=`` form, and only for the group functions ``lookup``
-and ``str_to_unicode`` and the output functions ``validate``, ``deepdiff`` and
-``validate_yangson``. The same functions written as attributes
+and ``str_to_unicode`` and the output function ``validate``. The same functions written as attributes
 (``<group lookup="...">``, ``<output validate="x"/>``) are skipped with no
 warning (`#251 <https://github.com/roc-ops/gottp/issues/251>`_). Group
 ``functions="validate(...)"`` gives no warning either, but it isn't TTP's: it
@@ -43,6 +42,11 @@ adds ``_validation_valid_`` and ``_validation_errors_`` where TTP adds
 ``valid`` (or ``result=``), ``info=`` and ``errors=``
 (`#259 <https://github.com/roc-ops/gottp/issues/259>`_). The ``validate=``
 attribute isn't applied (`#114 <https://github.com/roc-ops/gottp/issues/114>`_).
+
+The output function ``validate_yangson`` and ``format="n2g"`` aren't ported
+either. They aren't skipped: the template compiles with a warning, and the
+parse fails (`#276 <https://github.com/roc-ops/gottp/issues/276>`_,
+`#277 <https://github.com/roc-ops/gottp/issues/277>`_).
 
 A ``|`` inside quotes splits the function chain, as in TTP. If a piece can't be
 read, as in ``replace("a|b", "x")``, that is a compile error; its message

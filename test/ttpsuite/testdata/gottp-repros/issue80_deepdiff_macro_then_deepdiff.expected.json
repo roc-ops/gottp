@@ -1,0 +1,24 @@
+[
+ {
+  "values_changed": {
+   "root[0][0]['mtu']": {
+    "new_value": 9000,
+    "old_value": 1500
+   },
+   "root[0][0]['mask']": {
+    "new_value": "255.255.255.252",
+    "old_value": "255.255.255.0"
+   },
+   "root[0][0]['description']": {
+    "new_value": "uplink to core",
+    "old_value": "uplink"
+   }
+  },
+  "iterable_item_added": {
+   "root[0][1]": {
+    "description": "new",
+    "interface": "Gi3"
+   }
+  }
+ }
+]

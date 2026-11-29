@@ -1,0 +1,32 @@
+[
+ [
+  {
+   "interfaces": [
+    {
+     "description": "Foo",
+     "interface": "Gi1"
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "interfaces": [
+    {
+     "description": "Bar",
+     "interface": "Gi1"
+    }
+   ]
+  },
+  {
+   "diff": {
+    "values_changed": {
+     "root[0]['interfaces'][0]['description']": {
+      "new_value": "Bar",
+      "old_value": "Foo"
+     }
+    }
+   }
+  }
+ ]
+]

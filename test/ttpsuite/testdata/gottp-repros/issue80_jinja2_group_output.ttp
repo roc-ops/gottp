@@ -1,0 +1,8 @@
+<group name="vlans*" output="render">
+vlan {{ vlan | to_int }}
+ name {{ name }}
+</group>
+
+<output name="render" format="jinja2">{% for v in _data_.vlans | sort(attribute='vlan') -%}
+{{ '%-6s%s' % (v.vlan, v.name) }}
+{% endfor %}</output>

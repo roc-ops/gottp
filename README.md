@@ -23,9 +23,9 @@ Supported:
 - Template parsing, match variables, indicators (`_start_`, `_end_`, `_line_`, `_headers_`, ...), groups, nested groups, dynamic paths
 - `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>`, `<doc>`
 - Input loaders: text, yaml, json, csv, file, directory, url, database
-- Output formatters: raw, json, yaml, csv, table, pprint, tabulate, excel (opt-in: `import _ "github.com/roc-ops/gottp/excel"`). Not working in this release: `jinja2` always fails ([#80](https://github.com/roc-ops/gottp/issues/80)), and `n2g` isn't implemented.
+- Output formatters: raw, json, yaml, csv, table, pprint, tabulate, jinja2 (a subset of Jinja2; templates outside it fail to compile) and excel (opt-in: `import _ "github.com/roc-ops/gottp/excel"`). `n2g` isn't ported: the parse fails ([#277](https://github.com/roc-ops/gottp/issues/277)).
 - Returners: self, terminal, file, syslog. **As in TTP, `file` and `syslog` write files and send UDP messages whenever a template that uses them is parsed, from the Go library too**, so check templates from elsewhere before you parse with them. In the browser editor (js/wasm) they do nothing.
-- Match, group, input and output functions, except these TTP functions, which are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)). They warn in `functions=`/`chain=`, but not when written as attributes ([#251](https://github.com/roc-ops/gottp/issues/251))
+- Match, group, input and output functions, including output `deepdiff`, except these TTP functions, which are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate` ([#80](https://github.com/roc-ops/gottp/issues/80)). They warn in `functions=`/`chain=`, but not when written as attributes ([#251](https://github.com/roc-ops/gottp/issues/251)). Output `validate_yangson` isn't ported: the parse fails ([#276](https://github.com/roc-ops/gottp/issues/276))
 - Compile warnings for constructs gottp skips or reads differently (`GetWarnings()`)
 
 Regexes are read as Python regexes and run on Go's RE2 engine, so backreferences and lookaround are compile errors.
