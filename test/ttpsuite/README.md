@@ -9,10 +9,10 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 138 / skipped-by-issue 56 / design 6 of 200
-gottp repros: pass 278 / skipped-by-issue 2 / design 3 of 283
-source-map parity: same 486 / diverge 0 of 486
-stream snapshots: 253 streamable of 486 cases
+TTP 0.10.1 suite: pass 139 / skipped-by-issue 55 / design 6 of 200
+gottp repros: pass 316 / skipped-by-issue 2 / design 3 of 321
+source-map parity: same 524 / diverge 0 of 524
+stream snapshots: 290 streamable of 524 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:

@@ -20,7 +20,7 @@ All notable changes to GoTTP will be documented in this file.
 - **Docs:** a native Go macro takes a map, so on output it runs only on `per_template` results of named groups. It is an error on `per_input` results, and on `per_template` results with an anonymous group, which are both lists. In match variable and input macros it is an error too. A failing Go macro in a match variable used to be skipped.
 - Output changes, each checked against TTP: `test_yangson_validate_metadata_false_validation_successful` now passes, because its macro's tuple is a list. No other existing case changed.
 - A block's top-level code now runs once per compile, not twice. The unused match `macro` function in `internal/functions/match` is gone; the runtime has run match macros itself for a while.
-- TTP suite: 133 → 134 of 200. gottp repros: 263 → 301 (38 new `issue146_*`/`issue147_*`). Source-map parity 504/504.
+- TTP suite: 138 → 139 of 200 (after #207). gottp repros: 278 → 316 (38 new `issue146_*`/`issue147_*`). Source-map parity 524/524.
 
 ### Fixed: Starlark macros have Python's round, isinstance, sum, map, filter, divmod and pow (#203)
 - **TTP macros are Python, so templates call Python built-ins that Starlark lacks (#203).** A macro that called `round(x, 1)` or `isinstance(data, str)` made Starlark reject its whole `<macro>` block, so every macro in it was skipped with only a compile warning. Starlark macros now have these built-ins, with Python 3.12's behavior, each checked against TTP 0.10.1 in group and match variable macros (`issue203_*` repros):
