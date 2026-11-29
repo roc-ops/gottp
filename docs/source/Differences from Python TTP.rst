@@ -199,6 +199,8 @@ change results of existing templates:
 * A group macro's in-place changes to ``data`` are kept, and its return value
   is handled as in TTP (`#97 <https://github.com/roc-ops/gottp/issues/97>`_).
 * Text outside any ``<group>`` is parsed only in a template without tags.
+* The ``_headers_`` indicator is new
+  (`#68 <https://github.com/roc-ops/gottp/issues/68>`_).
 * ``Parse`` no longer validates YANG; only ``ParseWithValidation`` does
   (`#58 <https://github.com/roc-ops/gottp/issues/58>`_).
 

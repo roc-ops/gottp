@@ -49,7 +49,7 @@ Each of these compiles with a `GetWarnings()` entry ("is a Python TTP function t
 - **Test Status**: Skipped in comparison tests (marked as known difference)
 
 ### Table Formatter
-- **Status**: Implemented
+- **Status**: Implemented; formatter output from `<output>` gets an extra list level (#98)
 - **Reason**: Complex nested list structure differences in how Python TTP's table formatter handles data traversal and flattening
 - **Test Status**: Skipped in comparison tests (marked as known difference)
 - **Note**: GoTTP's table formatter works correctly but has structural differences in nested data handling
@@ -65,12 +65,12 @@ Each of these compiles with a `GetWarnings()` entry ("is a Python TTP function t
 - **Test Status**: Skipped in comparison tests (marked as known difference)
 
 ### Jinja2 Formatter
-- **Status**: Implemented
+- **Status**: Implemented, but the template in the `<output>` tag body isn't read, so the parse fails with `jinja2 formatter requires template content` (#80)
 - **Reason**: Requires `jinja2` library in Python TTP
 - **Test Status**: Skipped in comparison tests (marked as known difference)
 
 ### N2G Formatter
-- **Status**: Implemented
+- **Status**: Not wired up: `format="n2g"` fails the parse with `unknown output format: n2g` (#80)
 - **Reason**: Requires `n2g` library in Python TTP
 - **Test Status**: Skipped in comparison tests (marked as known difference)
 
