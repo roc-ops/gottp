@@ -4,6 +4,11 @@
    {"LineNumber":0,"Matched":false,"Matches":[]},
    {"LineNumber":1,"Matched":false,"Matches":[]},
    {"LineNumber":2,"Matched":false,"Matches":[]}
+  ],
+  "Default_Input\u00001": [
+   {"LineNumber":0,"Matched":false,"Matches":[]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"audiences*","PatternIndex":0,"Variables":{"audience":{"StartCol":6,"EndCol":11}},"ResultPath":"demo.audiences[0]"}]},
+   {"LineNumber":2,"Matched":false,"Matches":[]}
   ]
  }
 }

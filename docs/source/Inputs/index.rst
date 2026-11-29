@@ -129,7 +129,7 @@ Groups can specify which inputs to parse using the ``input`` attribute:
    vlan {{ vlan }}
    </group>
 
-If no ``input`` attribute is specified, the group parses all inputs.
+A group without an ``input`` attribute parses every input that no group names in its ``input``.
 
 .. toctree::
    :maxdepth: 2

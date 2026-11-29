@@ -90,51 +90,6 @@ func (r *Runtime) groupInputNames() []string {
 	return names
 }
 
-// templateInputNames returns the template's <input> tag names in template
-// order, then groupInputNames.
-func (r *Runtime) templateInputNames() []string {
-	names := make([]string, 0, len(r.compiled.Inputs))
-	for _, in := range r.compiled.Inputs {
-		names = append(names, in.Name)
-	}
-	return append(names, r.groupInputNames()...)
-}
-
-// prepareInputs adds the data of the template's <input load="text"> tags to
-// inputs (passed data wins over embedded data) and returns the input order:
-// the template's inputs in template order, then the names in top-level
-// groups' input= attributes (see groupInputNames), then the other passed
-// inputs sorted by name. Every input gets a result entry, even one no group
-// reads.
-func (r *Runtime) prepareInputs(inputs map[string]string) []string {
-	for _, in := range r.compiled.Inputs {
-		if in.Load == "text" && in.Data != "" {
-			if _, exists := inputs[in.Name]; !exists {
-				inputs[in.Name] = in.Data
-			}
-		}
-	}
-
-	seen := make(map[string]bool, len(inputs))
-	inputOrder := make([]string, 0, len(inputs))
-	for _, name := range r.templateInputNames() {
-		if _, exists := inputs[name]; exists && !seen[name] {
-			seen[name] = true
-			inputOrder = append(inputOrder, name)
-		}
-	}
-	// Go maps have no order, so passed inputs that aren't template inputs
-	// are added sorted by name, which keeps the result deterministic.
-	passed := make([]string, 0, len(inputs))
-	for name := range inputs {
-		if !seen[name] {
-			passed = append(passed, name)
-		}
-	}
-	sort.Strings(passed)
-	return append(inputOrder, passed...)
-}
-
 // Input is one datum of a named input, as Python TTP's add_input adds it.
 // Several may share a name: TTP appends each to that input's data
 // (_template_class.update_input), and parses every one.
@@ -149,33 +104,94 @@ type Input struct {
 // map. For a map of inputs key is name.
 type inputDatum struct {
 	key, name, data string
+	// passed is true for a datum the caller passed (rather than the data
+	// of an <input load="text"> tag). Every <template> parses a passed
+	// datum, as Python TTP adds an input to each child template, and it
+	// adds "all" to its input's groups= there (add_input's default; see
+	// routeDatums) unless fillsTag.
+	passed bool
+	// fillsTag is true for a datum passed through the map API: when its
+	// name is one of a <template>'s <input> tags, the datum fills that tag
+	// and keeps the tag's groups= (KNOWN_DIFFERENCES.md).
+	fillsTag bool
+	// tags lists the <template>s (CompiledInput.Template) whose <input>
+	// tag supplied the datum: only they parse it, as in Python TTP a
+	// template's inputs are its own.
+	tags map[int]bool
 }
 
-// mapDatums is the datums of a map of inputs: one per input, in
-// prepareInputs' order.
-func (r *Runtime) mapDatums(inputs map[string]string) []inputDatum {
-	order := r.prepareInputs(inputs)
-	datums := make([]inputDatum, len(order))
-	for i, name := range order {
-		datums[i] = inputDatum{key: name, name: name, data: inputs[name]}
+// tagTemplates returns the templates whose <input> tags named name have
+// data as their load="text" data.
+func (r *Runtime) tagTemplates(name, data string) map[int]bool {
+	var tags map[int]bool
+	for _, in := range r.compiled.Inputs {
+		if in.Name == name && in.Load == "text" && in.Data == data {
+			if tags == nil {
+				tags = make(map[int]bool)
+			}
+			tags[in.Template] = true
+		}
 	}
-	return datums
+	return tags
 }
 
-// listDatums is the datums of a list of inputs in Python TTP's order. A
-// template's inputs dict holds, in insertion order:
+// mapDatums is the datums of a map of inputs (the map API), in
+// collectDatums' order with the passed inputs sorted by name (Go maps have
+// no order, so that keeps the result deterministic). Data passed under an
+// <input> tag's name fills that tag (fillsTag): it replaces the tag's
+// load="text" data, and in every <template> with a tag of that name it is
+// parsed by the tag's groups=. Each <input load="text"> tag whose name was
+// not passed gives its own datum, parsed by its own template only, so two
+// child templates' same-named tags each reach their own groups, and two
+// same-named tags in one template are both parsed (#241). Every input
+// gets a result entry, even one no group reads.
+func (r *Runtime) mapDatums(inputs map[string]string) []inputDatum {
+	names := make([]string, 0, len(inputs))
+	for name := range inputs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	list := make([]Input, len(names))
+	for i, name := range names {
+		list[i] = Input{Name: name, Data: inputs[name]}
+	}
+	return r.collectDatums(list, true)
+}
+
+// listDatums is the datums of a list of inputs in Python TTP's order (see
+// collectDatums): data passed under an <input load="text"> tag's name is
+// parsed after the tag's data.
+func (r *Runtime) listDatums(inputs []Input) []inputDatum {
+	return r.collectDatums(inputs, false)
+}
+
+// collectDatums is the datums of the passed inputs and the template's
+// <input load="text"> tags, in Python TTP's order. A template's inputs dict
+// holds, in insertion order:
 //   - the template's <input> tags, in template order;
 //   - then each name in a top-level group's input= attribute, group by
 //     group, that isn't a tag (_template_class.update_inputs_with_groups,
 //     ttp.py:1053, which runs at template load, before any add_input);
 //   - then each other input name in the order it was first added.
 //
-// Each input's data lists its <input load="text"> data (when it has any)
-// and then every datum added under its name, in order, skipping one equal
-// to a datum the input already holds (_template_class.update_input,
+// Each input's data lists its <input load="text"> tags' data and then
+// every datum passed under its name, in order, skipping one equal to a
+// datum the input already holds (_template_class.update_input,
 // ttp.py:1024, and _input_class.load_data's "if not d_item in self.data").
-// An input with no data is not parsed.
-func (r *Runtime) listDatums(inputs []Input) []inputDatum {
+// With fillTags (the map API), a passed name's tags give no data: the
+// passed datum fills them instead. An input with no data is not parsed.
+//
+// The first datum of a name is keyed by the name and the i-th after it by
+// name+"\x00"+i; the NUL keeps the key apart from real input names.
+func (r *Runtime) collectDatums(inputs []Input, fillTags bool) []inputDatum {
+	// passed holds each passed datum, by input name.
+	passed := make(map[string]map[string]bool, len(inputs))
+	for i := range inputs {
+		if passed[inputs[i].Name] == nil {
+			passed[inputs[i].Name] = make(map[string]bool)
+		}
+		passed[inputs[i].Name][inputs[i].Data] = true
+	}
 	var order []string
 	data := make(map[string][]string)
 	add := func(name string, d *string) {
@@ -194,7 +210,7 @@ func (r *Runtime) listDatums(inputs []Input) []inputDatum {
 		data[name] = append(data[name], *d)
 	}
 	for _, in := range r.compiled.Inputs {
-		if in.Load == "text" && in.Data != "" {
+		if in.Load == "text" && in.Data != "" && !(fillTags && passed[in.Name] != nil) {
 			add(in.Name, &in.Data)
 		} else {
 			add(in.Name, nil)
@@ -211,38 +227,184 @@ func (r *Runtime) listDatums(inputs []Input) []inputDatum {
 		for i, d := range data[name] {
 			key := name
 			if i > 0 {
-				// The NUL keeps the key apart from real input names.
 				key = name + "\x00" + strconv.Itoa(i)
 			}
-			datums = append(datums, inputDatum{key: key, name: name, data: d})
+			datum := inputDatum{key: key, name: name, data: d, passed: passed[name][d], fillsTag: fillTags}
+			if !datum.passed {
+				datum.tags = r.tagTemplates(name, d)
+			}
+			datums = append(datums, datum)
 		}
 	}
 	return datums
 }
 
-// groupDatums returns the datums a top-level group parses: those of the
-// inputs named in its comma-separated input= attribute, or every datum. Either
-// way they come in datum order, each once: TTP runs a group on each input of
-// its inputs dict in turn, if the group is among that input's groups, so the
-// order of the names in input= and a repeated name don't matter. Names that
-// aren't inputs are skipped (Python TTP does the same).
-func groupDatums(group *compiler.CompiledGroup, datums []inputDatum) []inputDatum {
-	if group.Input == "" {
-		return datums
+// hasInputAttr reports whether a top-level group has an input= attribute.
+// TTP reads even an empty one (input="") as a list of input names, [""],
+// so such a group names no real input and never parses (#197).
+func hasInputAttr(group *compiler.CompiledGroup) bool {
+	if group.Input != "" {
+		return true
 	}
+	_, ok := group.Attributes["input"]
+	return ok
+}
+
+// inputNames returns the names in a group's comma-separated input=.
+func inputNames(group *compiler.CompiledGroup) map[string]bool {
 	names := make(map[string]bool)
 	for _, name := range strings.Split(group.Input, ",") {
-		if name = strings.TrimSpace(name); name != "" {
-			names[name] = true
+		names[strings.TrimSpace(name)] = true
+	}
+	return names
+}
+
+// ttpGroupName returns a top-level group's name as TTP's _group_class sets
+// it (extract_name, set_anonymous_path), which an input's groups= matches:
+// the path split on its template's pathchar and joined with ".", a leading
+// "/" dropped, and "_anonymous_*" for a group without a name (or named
+// "/"). (gottp itself splits group paths on "." whatever the pathchar, so
+// with another pathchar the results' path differs from TTP's; the routing
+// doesn't.)
+func ttpGroupName(group *compiler.CompiledGroup, pathchar string) string {
+	name := group.Name
+	if name == "" || name == "/" {
+		return "_anonymous_*"
+	}
+	if pathchar == "" {
+		pathchar = "."
+	}
+	return strings.Join(strings.Split(strings.TrimLeft(name, "/"), pathchar), ".")
+}
+
+// templatePathChar returns the pathchar of template t (see
+// CompiledGroup.Template).
+func (r *Runtime) templatePathChar(t int) string {
+	if t > 0 && t <= len(r.compiled.Templates) {
+		return r.compiled.Templates[t-1].PathChar
+	}
+	return r.compiled.PathChar
+}
+
+// routeDatums returns, for each datum, the indices into tops (the
+// template's top-level groups, in template order) of the groups that parse
+// it. Each <template> routes on its own, with only its own groups and
+// <input> tags (CompiledGroup.Template, CompiledInput.Template), as each
+// child template in Python TTP is a template of its own; a template
+// without child templates is one. Within a template a datum is parsed by
+// its input's groups as TTP's _input_class.extract_groups (ttp.py:1485)
+// picks an input's groups_indexes:
+//   - when any top-level group names the input in its input=, the input is
+//     parsed by those groups only (group_inputs);
+//   - otherwise by the groups its groups= names ("all" for every group)
+//     among those without an input= (input_groups).
+//
+// The groups belong to the input, not to a datum: TTP builds an input
+// object for each <input> tag and add_input call and, when the name is
+// already taken, adds the new one's groups to the existing input's
+// (_template_class.update_input). So an input's groups= lists are those of
+// its <input> tags, plus "all" when a datum was passed under its name
+// (inputDatum.passed): add_input's groups default to ["all"]. A datum from
+// a template's <input> tag is parsed by that template only.
+func (r *Runtime) routeDatums(tops []*compiler.CompiledGroup, datums []inputDatum) [][]int {
+	byTemplate := make(map[int][]int)
+	var templates []int
+	for i, g := range tops {
+		if _, ok := byTemplate[g.Template]; !ok {
+			templates = append(templates, g.Template)
+		}
+		byTemplate[g.Template] = append(byTemplate[g.Template], i)
+	}
+	route := make([][]int, len(datums))
+	for _, t := range templates {
+		for di, idx := range r.routeTemplate(t, tops, byTemplate[t], datums) {
+			route[di] = append(route[di], idx...)
 		}
 	}
-	var out []inputDatum
+	for _, idx := range route {
+		sort.Ints(idx)
+	}
+	return route
+}
+
+// routeTemplate is routeDatums for template t, whose top-level groups are
+// tops[i] for i in groups.
+func (r *Runtime) routeTemplate(t int, tops []*compiler.CompiledGroup, groups []int, datums []inputDatum) [][]int {
+	named := make(map[string][]int)
+	var unnamed []int
+	tagged := make(map[string]bool)
+	for _, i := range groups {
+		g := tops[i]
+		if !hasInputAttr(g) {
+			unnamed = append(unnamed, i)
+			continue
+		}
+		for name := range inputNames(g) {
+			named[name] = append(named[name], i)
+		}
+	}
+	groupLists := make(map[string][][]string)
+	for _, in := range r.compiled.Inputs {
+		if in.Template != t {
+			continue
+		}
+		tagged[in.Name] = true
+		groups := in.Groups
+		if len(groups) == 0 {
+			groups = []string{"all"}
+		}
+		groupLists[in.Name] = append(groupLists[in.Name], groups)
+	}
+	// Data reaching this template from outside it (passed by the caller,
+	// or, in a child template, from a root template's <input> tag) adds
+	// "all" to the input's groups, as TTP's add_input does.
 	for _, d := range datums {
-		if names[d.name] {
-			out = append(out, d)
+		if (d.passed && !(d.fillsTag && tagged[d.name])) || fromRoot(d, t) {
+			groupLists[d.name] = append(groupLists[d.name], []string{"all"})
 		}
 	}
-	return out
+
+	pathchar := r.templatePathChar(t)
+	byName := make(map[string][]int)
+	route := make([][]int, len(datums))
+	for di, d := range datums {
+		if !d.passed && !d.tags[t] && !fromRoot(d, t) {
+			continue
+		}
+		if idx, ok := byName[d.name]; ok {
+			route[di] = idx
+			continue
+		}
+		var idx []int
+		if gi := named[d.name]; len(gi) > 0 {
+			idx = append(idx, gi...)
+		} else {
+			wanted := make(map[string]bool)
+			all := false
+			for _, list := range groupLists[d.name] {
+				for _, name := range list {
+					all = all || name == "all"
+					wanted[name] = true
+				}
+			}
+			for _, i := range unnamed {
+				if all || wanted[ttpGroupName(tops[i], pathchar)] {
+					idx = append(idx, i)
+				}
+			}
+		}
+		byName[d.name] = idx
+		route[di] = idx
+	}
+	return route
+}
+
+// fromRoot reports whether d is the data of a root template's <input> tag
+// and t a child template. TTP ignores the root's tags when it has child
+// templates, which would drop their data; gottp gives it to every child
+// template, as data passed by the caller (a documented difference).
+func fromRoot(d inputDatum, t int) bool {
+	return t != 0 && !d.passed && d.tags[0]
 }
 
 // isVoidGroup reports whether group has the void attribute (present and
@@ -324,15 +486,10 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 		r.collectGroupKeys(group)
 		tops = append(tops, group)
 	}
-	datumIndex := make(map[string]int, len(datums))
-	for i, d := range datums {
-		datumIndex[d.key] = i
-	}
 	parsedBy := make([][]*compiler.CompiledGroup, len(datums))
-	for _, group := range tops {
-		for _, d := range groupDatums(group, datums) {
-			i := datumIndex[d.key]
-			parsedBy[i] = append(parsedBy[i], group)
+	for i, idx := range r.routeDatums(tops, datums) {
+		for _, gi := range idx {
+			parsedBy[i] = append(parsedBy[i], tops[gi])
 		}
 	}
 

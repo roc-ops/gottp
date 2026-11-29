@@ -257,6 +257,16 @@ The comparison test suite includes:
 - **Python TTP 0.10.1:** gives the file's path for an input loaded from a file. gottp's inputs are always text.
 - **Test status:** `gottp-repros/issue182_getfilename`.
 
+### Inputs' groups: `Parse` data under an `<input>` tag's name, and `add_input(groups=...)` (#197)
+- **gottp:** `CompiledTemplate.Parse` and `ParseStream` take a map of inputs; data under an `<input>` tag's name fills that tag's input: it replaces the tag's `load="text"` data, and the input keeps the tag's `groups=`. When several `<input>` tags share the name (in one `<template>` or in different child templates), the data fills every one of them, each in its own template, so it is parsed once by each template that has such a tag, with that template's tags' `groups=` (a template without such a tag parses it with `groups="all"`, as any other passed input). This follows where `AddInput` data goes (every child template, as TTP's `add_input(template_name="_all_")`), but replaces the tags' data rather than joining it. A tag whose name isn't passed keeps its own data, parsed by its own template only. `AddInput` (the Python-style API) has no `groups` argument: added data always has `groups=["all"]`, and it joins a tag's data and `groups=` as in TTP.
+- **Python TTP 0.10.1:** has no map of inputs: `add_input` adds its data after the tags' and its `groups` (default `["all"]`) to the input's, so data added under a tag's name with the default `groups` makes that input's groups every group without `input=`, and the tag's data is still parsed. `add_input(groups=["a"])` picks group `a`.
+- **Test status:** `gottp-repros/issue197_*` (through `AddInput`); `TestGroupInputRoutingMapAPI` (map API, child templates).
+
+### Child templates: the root template's own groups and inputs, and grandchild templates (#197)
+- **gottp:** in a template with child `<template>` tags, the root template's own groups and `<input>` tags are parsed as a template of their own (they route among themselves), and a child template's own child `<template>`s have their groups and inputs hoisted into the child's: they parse, routed with the child's groups and inputs. A root `<input>` tag's data also reaches every child template, as data passed by the caller does (it adds `groups="all"` there, and a child group's `input=` naming it picks it). gottp keeps the data: v0.1.13 parsed it, and dropping it would lose records silently.
+- **Python TTP 0.10.1:** with child templates, `add_template` uses only the child templates (`template_obj.templates`), so the root template's own groups and `<input>` tags give nothing, and a child's own child `<template>`s are dropped. For `<template><input name="r" load="text">i root</input><group name="rg">i {{ rg }}</group><template name="t1"><group name="c">i {{ c }}</group><template name="t1a"><group name="gc">i {{ gc }}</group></template></template></template>` with `add_input("i A", template_name="_all_")`, TTP gives only `c` (`[[{"c":{"c":"A"}}]]`); gottp also gives `rg` (for `i root` and `i A`) and `gc`.
+- **Test status:** documented only (TTP drops the data; gottp parses it).
+
 ## Recent Fixes and Improvements
 
 ### Fixed During Testing (2024)

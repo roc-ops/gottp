@@ -1,0 +1,6 @@
+<template results="per_input">
+<input name="x" load="text" groups="nope">i a</input>
+<group name="h">
+i {{ m }}
+</group>
+</template>
