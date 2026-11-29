@@ -99,9 +99,13 @@ such variable, ``default`` is the value, and without ``default`` the text
 ``source`` itself. ``set("zz", default="d")`` and ``set(source="zz",
 target="t", default="d")`` work as in TTP.
 
-gottp extension: before taking the text ``source``, gottp reads the record's
-own ``source`` field, so ``set="k"`` on a record that matched ``k`` keeps the
-match. TTP replaces it with the text ``"k"``.
+gottp extension: when ``target`` is ``source`` itself (no ``target`` given),
+gottp reads the record's own ``source`` field before taking the text
+``source``, so ``set="k"`` on a record that matched ``k`` keeps the match. TTP
+replaces it with the text ``"k"``. With another ``target`` gottp gives TTP's
+result: ``set="a, b"`` on a record that matched ``a`` sets ``b`` to the text
+``"a"``. A list or dict ``source`` or ``target`` raises ``TypeError``
+(unhashable), as in TTP.
 
 **Example:**
 

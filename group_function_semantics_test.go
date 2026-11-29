@@ -66,6 +66,27 @@ v {{ v | greaterthan("2") }}
 		{"match to_int of a list", `<group name="g">
 v {{ v | to_list | to_int }}
 </group>`, "v 5\n", "TypeError: int() argument must be a string, a bytes-like object or a real number, not 'list'"},
+		{"greaterthan unquoted int", `<group name="g">
+v {{ v | greaterthan(5) }}
+</group>`, "v 10\n", "AttributeError: 'int' object has no attribute 'strip'"},
+		{"lessthan unquoted int", `<group name="g">
+v {{ v | lessthan(5) }}
+</group>`, "v 3\n", "AttributeError: 'int' object has no attribute 'strip'"},
+		{"equal list value", `<group name="g" equal="a, [1]">
+v {{ a }}
+</group>`, "v 1\n", "TypeError: unhashable type: 'list'"},
+		{"exclude_val dict value", `<group name="g" exclude_val="a, {'x': 1}">
+v {{ a }}
+</group>`, "v 1\n", "TypeError: unhashable type: 'dict'"},
+		{"contains_val keyword list value", `<group name="g" contains_val="a, value=[1]">
+v {{ a }}
+</group>`, "v 1\n", "TypeError: unhashable type: 'list'"},
+		{"set list source", `<group name="g" set="[1]">
+v {{ a }}
+</group>`, "v 1\n", "TypeError: unhashable type: 'list'"},
+		{"set list target", `<group name="g" set="a, [1]">
+v {{ a }}
+</group>`, "v 1\n", "TypeError: unhashable type: 'list'"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			res, err := parsePython(t, tt.tpl, tt.data)
@@ -112,5 +133,20 @@ func TestToIntBigIntFormatters(t *testing.T) {
 				t.Errorf("%s%s:\n got %q\nwant %q", tt.format, attr, res[0], tt.want)
 			}
 		}
+	}
+}
+
+// greaterthan(5) raises only once data.strip().isdigit() passes, and a
+// tuple value is hashable: both checked against TTP 0.10.1.
+func TestGroupAndMatchFunctionNoRaise(t *testing.T) {
+	for _, tt := range []struct{ name, tpl, data string }{
+		{"greaterthan unquoted int on a non-digit", "<group name=\"g\">\nv {{ v | greaterthan(5) }}\n</group>", "v abc\n"},
+		{"equal tuple value", "<group name=\"g\" equal=\"a, (1, 2)\">\nv {{ a }}\n</group>", "v 1\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := parsePython(t, tt.tpl, tt.data); err != nil {
+				t.Errorf("parse failed: %v", err)
+			}
+		})
 	}
 }

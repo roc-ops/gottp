@@ -452,6 +452,17 @@ func toStr(value interface{}, args []string, kwargs map[string]interface{}) (int
 // which keeps the value; any other exception (int() of a list, of None, of
 // an infinite float) fails the parse. An int is an int64, as before.
 func toInt(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
+	if str, ok := value.(string); ok {
+		// int() of a string only raises ValueError, which TTP catches.
+		n, ok := pymethod.IntString(str)
+		if !ok {
+			return value, nil
+		}
+		if i, ok := n.(int); ok {
+			return int64(i), nil
+		}
+		return n, nil
+	}
 	n, err := pymethod.Int(value)
 	if err != nil {
 		var pe *pymethod.Error

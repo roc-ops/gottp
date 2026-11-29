@@ -1,0 +1,6 @@
+<group name="g" set="a, b">
+v {{ a }}
+</group>
+<group name="h" set="a, target='c', default='d'">
+w {{ a }}
+</group>

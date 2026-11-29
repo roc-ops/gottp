@@ -190,8 +190,9 @@ Template structure
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#short-tag-names-in-data-lines-gottp-extension-262>`__).
 * ``delete`` is a gottp alias of the group function ``del``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-delete-gottp-alias>`__).
-* Group ``set(source)`` reads the record's own ``source`` field before taking
-  the text ``source``; TTP sets the text, replacing the matched value
+* Group ``set(source)`` without a ``target`` reads the record's own
+  ``source`` field before taking the text ``source``; TTP sets the text,
+  replacing the matched value
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-set-of-a-field-the-record-has-gottp-extension>`__).
 * ``{{ var | ignore }}`` saves ``var``; TTP raises ``KeyError`` (`#243 <https://github.com/roc-ops/gottp/issues/243>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#-var--ignore--243>`__).

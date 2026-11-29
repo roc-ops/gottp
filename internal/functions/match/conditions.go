@@ -312,11 +312,12 @@ func compareDigits(value interface{}, arg string) (cmp int, ok bool, err error) 
 	if !pymethod.StripIsDigit(s) || !pymethod.StripIsDigit(arg) {
 		return 0, false, nil
 	}
-	a, err := pymethod.Int(s)
+	// int(data.strip()): str.strip() takes \x1c to \x1f too, int() not.
+	a, err := pymethod.Int(strings.TrimFunc(s, pymethod.IsSpace))
 	if err != nil {
 		return 0, false, err
 	}
-	b, err := pymethod.Int(arg)
+	b, err := pymethod.Int(strings.TrimFunc(arg, pymethod.IsSpace))
 	if err != nil {
 		return 0, false, err
 	}

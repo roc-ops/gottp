@@ -1,0 +1,9 @@
+<group name="g" set="_recorded_vars" record="a, _datum_vars">
+v {{ a }}
+</group>
+<group name="h" set="_args">
+w {{ b }}
+</group>
+<group name="i" set="_datum_vars">
+w {{ b }}
+</group>

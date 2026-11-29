@@ -1,0 +1,18 @@
+[
+ [
+  {
+   "g": {
+    "a": "1",
+    "_recorded_vars": "_recorded_vars"
+   },
+   "h": {
+    "b": "2",
+    "_args": "_args"
+   },
+   "i": {
+    "b": "2",
+    "_datum_vars": "1"
+   }
+  }
+ ]
+]

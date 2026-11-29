@@ -400,9 +400,9 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Python TTP 0.10.1:** has only `del`. For `functions="delete('x')"` it logs `unknown group function: "delete"` and keeps `x`; the attribute form `delete="x"` raises `KeyError: 'delete'`. Use `del` in templates that must work in both.
 
 ### Group `set` of a field the record has (gottp extension)
-- **gottp:** group `set(source)` reads the record's own `source` field when there is no template variable, recorded variable or `default` of that name, before taking the text `source`. So `<group set="k">` with `k {{ k }}` on `k a` gives `{"k": "a"}`.
+- **gottp:** group `set(source)` with no `target` (or `target` equal to `source`) reads the record's own `source` field when there is no template variable, recorded variable or `default` of that name, before taking the text `source`. So `<group set="k">` with `k {{ k }}` on `k a` gives `{"k": "a"}`. With another target gottp gives TTP's result: `set="a, b"` sets `b` to the text `"a"`, as `gottp-repros/issue261_set_other_target_takes_text` pins.
 - **Python TTP 0.10.1:** `set_func` never reads the record: it sets `k` to the text `"k"`, replacing the matched value.
-- **Why:** TTP's result silently replaces matched data with the name. Where a template variable, a recorded variable or `default` exists, both give the same result.
+- **Why:** TTP's result silently replaces matched data with the name. Where a template variable, a recorded variable or `default` exists, both give the same result. With another target both overwrite `target`, so no matched data is saved by reading the record, and gottp follows TTP.
 - **Test status:** `gottp-repros/issue261_set_reads_record_field` pins it (`design:` in `known_failures.json`).
 
 ### `{{ var | ignore }}` (#243)

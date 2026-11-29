@@ -3,6 +3,7 @@ package pymethod
 import (
 	"math"
 	"math/big"
+	"strconv"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
@@ -32,6 +33,9 @@ func TypeName(v interface{}) string { return typeName(v) }
 func Int(v interface{}) (interface{}, error) {
 	switch x := v.(type) {
 	case string:
+		if n, ok := fastIntString(x); ok {
+			return n, nil
+		}
 		n, ok := parseIntString(x)
 		if !ok {
 			if n != nil {
@@ -74,12 +78,75 @@ func truncRepr(s string) string {
 	return string(r)
 }
 
+// IntString is int(s) for a string, without building the ValueError when
+// s isn't an integer: ok is false then. The result's type is Int's.
+func IntString(s string) (n interface{}, ok bool) {
+	if n, ok := fastIntString(s); ok {
+		return n, true
+	}
+	b, ok := parseIntString(s)
+	if !ok {
+		return nil, false
+	}
+	return fromBig(b), true
+}
+
+// fastIntString is int(s) for the common case, with no allocation: ASCII
+// whitespace around an optional sign and 1 to 18 ASCII digits, which an
+// int64 always holds. ok is false for anything else (Unicode digits or
+// spaces, underscores, more digits, no integer at all), which
+// parseIntString then reads as Python does.
+func fastIntString(s string) (int, bool) {
+	i, j := 0, len(s)
+	for i < j && asciiSpace(s[i]) {
+		i++
+	}
+	for j > i && asciiSpace(s[j-1]) {
+		j--
+	}
+	t := s[i:j]
+	start := 0
+	if t != "" && (t[0] == '+' || t[0] == '-') {
+		start = 1
+	}
+	if n := len(t) - start; n == 0 || n > 18 {
+		return 0, false
+	}
+	for k := start; k < len(t); k++ {
+		if t[k] < '0' || t[k] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(t, 10, 64)
+	if err != nil || n < math.MinInt || n > math.MaxInt {
+		return 0, false
+	}
+	return int(n), true
+}
+
+// asciiSpace is the whitespace int() and float() strip among ASCII
+// bytes: C's isspace(), \t \n \v \f \r and the space. \x1c to \x1f,
+// which str.isspace() counts, are not: int("\x1c7") raises ValueError.
+func asciiSpace(c byte) bool {
+	return c == ' ' || (c >= '\t' && c <= '\r')
+}
+
+// IntSpace reports whether int() and float() strip r around a number:
+// asciiSpace for ASCII, str.isspace() for any other character
+// (_PyUnicode_TransformDecimalAndSpaceToASCII makes it a space).
+func IntSpace(r rune) bool {
+	if r < 0x80 {
+		return asciiSpace(byte(r))
+	}
+	return isSpace(r)
+}
+
 // parseIntString is int(s) for a string in base 10. ok is false when s is
 // not an integer; n is then nil, or the count of digits when there are
 // more than maxStrDigits.
 func parseIntString(s string) (n *big.Int, ok bool) {
 	// _PyUnicode_TransformDecimalAndSpaceToASCII, then PyLong_FromString.
-	s = strings.TrimFunc(ASCIIDecimals(s), isSpace)
+	s = strings.TrimFunc(ASCIIDecimals(s), IntSpace)
 	neg := false
 	if s != "" && (s[0] == '+' || s[0] == '-') {
 		neg = s[0] == '-'

@@ -55,13 +55,13 @@ type groupStep struct {
 	name    string
 	fn      group.Function
 	args    []string
-	builtin bool // a built-in group function: gets _recorded_vars and _defaults
+	builtin bool // a built-in group function: gets a group.Internal
 	custom  bool // a custom attribute function (for its error message)
 	// nonDict is set for a gottp built-in function that runs on a group
 	// macro's result that is not a dict as TTP's does (nonDictGroupFunc),
 	// rather than a function a parse or compile option overrides.
 	nonDict bool
-	// pyArgs are the arguments as Python values (kwargs["_args"]), in the
+	// pyArgs are the arguments as Python values (group.Internal.Args), in the
 	// order of the function's signature for a built-in one (bindGroupStep).
 	pyArgs []interface{}
 	// missing is the TypeError TTP raises calling the built-in function
@@ -484,11 +484,53 @@ func (r *Runtime) bindGroupStep(step *groupStep, c *call.Call) {
 		args[i] = call.Str(v)
 	}
 	step.args, step.pyArgs = args, vals
+	// TTP's _ttp_["vars"].get(value, value) and set's "source in
+	// _ttp_["vars"]" and data.update({target: ...}) hash the argument, so
+	// a list or dict raises TypeError when a record reaches the function.
+	for _, p := range unhashableParams[c.Name] {
+		if t := unhashableArg(c, fs.sig, p); t != "" {
+			step.missing = fmt.Errorf("TypeError: unhashable type: '%s'", t)
+			break
+		}
+	}
 	if c.Name == "to_int" {
 		// intlist is True: only the bool, as TTP's "intlist is True".
 		b, _ := bound["intlist"].(bool)
 		step.intlist = b
 	}
+}
+
+// unhashableParams are the parameters of the built-in group functions
+// that TTP's code uses as a dict key or looks up in a dict.
+var unhashableParams = map[string][]string{
+	"equal":        {"value"},
+	"contains_val": {"value"},
+	"exclude_val":  {"value"},
+	"set":          {"source", "target"},
+}
+
+// unhashableArg returns Python's type name of c's argument for the
+// parameter p of sig when it is a list or a dict, which Python can't hash;
+// "" otherwise. A tuple, which is hashable, is a []interface{} too: a
+// positional one is told apart (call.IsTuple), a keyword one is taken as
+// a list.
+func unhashableArg(c *call.Call, sig call.Signature, p string) string {
+	var v interface{}
+	tuple := false
+	if i := slices.Index(sig.Params, p); i >= 0 && i < len(c.Args) {
+		v, tuple = c.Args[i], c.IsTuple(i)
+	} else if kv, ok := c.Kwarg(p); ok {
+		v = kv
+	}
+	switch v.(type) {
+	case map[string]interface{}:
+		return "dict"
+	case []interface{}:
+		if !tuple {
+			return "list"
+		}
+	}
+	return ""
 }
 
 // addChain expands a chain=/functions= attribute in place: the attribute
@@ -614,15 +656,16 @@ func (pl *groupPipeline) addItemize(c *call.Call) {
 // groupKwargs builds the keyword arguments of one group function call:
 // template vars, then the datum's vars, each overriding the one before, as
 // TTP's group functions read _ttp_["vars"] (equal, contains_val,
-// exclude_val, validate). Built-in functions get the parse-wide recorded
-// vars (TTP's global_vars) only as _recorded_vars, which set and sformat
-// read under the datum's vars and record() saves into, with the datum's
-// vars as _datum_vars (record() saves into those too) and the record's
-// defaults (_defaults, which contains and exclude compare against).
-// Custom functions get the recorded vars under the datum's vars and none
-// of the internal keys, so user code can't change gottp's state.
-func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, defaults map[string]interface{}) map[string]interface{} {
-	n := len(r.compiled.Vars) + len(vars) + 3
+// exclude_val, validate). Built-in functions get gottp's own arguments as
+// a *group.Internal under group.InternalKey, which no template variable's
+// name collides with: the parse-wide recorded vars (TTP's global_vars),
+// which set and sformat read under the datum's vars and record() saves
+// into, the datum's vars (record() saves into those too), the record's
+// defaults (which contains and exclude compare against) and step's bound
+// arguments. Custom functions get the recorded vars under the datum's vars
+// and no Internal, so user code can't change gottp's state.
+func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, defaults map[string]interface{}, step *groupStep) map[string]interface{} {
+	n := len(r.compiled.Vars) + len(vars) + 1
 	if !builtin {
 		n += len(r.recordedVars)
 	}
@@ -639,11 +682,14 @@ func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, default
 		kwargs[k] = v
 	}
 	if builtin {
-		kwargs["_recorded_vars"] = r.recordedVars
-		kwargs["_datum_vars"] = vars
-		if defaults != nil {
-			kwargs["_defaults"] = defaults
+		in := &group.Internal{RecordedVars: r.recordedVars, DatumVars: vars, Defaults: defaults}
+		if step != nil && step.pyArgs != nil {
+			in.Args = step.pyArgs
+			if step.name == "to_int" {
+				in.Intlist, in.HasIntlist = step.intlist, true
+			}
 		}
+		kwargs[group.InternalKey] = in
 	}
 	return kwargs
 }
@@ -711,13 +757,7 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 			if step.missing != nil {
 				return nil, false, false, fmt.Errorf("group function %s failed: %w", step.name, step.missing)
 			}
-			kwargs := r.groupKwargs(vars, step.builtin, defaults)
-			if step.pyArgs != nil && step.builtin {
-				kwargs["_args"] = step.pyArgs
-				if step.name == "to_int" {
-					kwargs["_intlist"] = step.intlist
-				}
-			}
+			kwargs := r.groupKwargs(vars, step.builtin, defaults, step)
 			out, ok, err = step.fn(data, step.args, kwargs)
 			if err != nil {
 				if step.custom {
@@ -813,7 +853,7 @@ func (r *Runtime) runNonDictStep(step *groupStep, value interface{}, vars, defau
 			}
 			return false, fmt.Errorf("%s %s failed: a group macro returned a value of type %s, and gottp passes only a dict to this function", kind, step.name, pyTypeName(value))
 		}
-		kwargs := r.groupKwargs(vars, false, nil)
+		kwargs := r.groupKwargs(vars, false, nil, nil)
 		keep, err := nonDictGroupFunc(step.name, value, step.args, kwargs, defaults)
 		if err != nil {
 			return false, fmt.Errorf("group function %s failed: %w", step.name, err)

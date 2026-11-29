@@ -17,6 +17,41 @@ import (
 // Function represents a group function
 type Function func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error)
 
+// InternalKey is the kwargs key under which the pipeline passes gottp's own
+// arguments to a built-in group function (an *Internal). Every other key
+// of kwargs is a template variable. A template variable's name never
+// starts with a NUL in practice, so no variable collides with it; the
+// functions that read template variables from kwargs skip it all the same
+// (templateVar).
+const InternalKey = "\x00gottp"
+
+// Internal holds what the pipeline passes a built-in group function
+// besides the template variables.
+type Internal struct {
+	// Args are the call's arguments as Python values, bound to the
+	// function's signature (nil for a direct call, which reads args).
+	Args []interface{}
+	// Intlist is to_int's intlist=True; HasIntlist reports that the
+	// pipeline bound it.
+	Intlist, HasIntlist bool
+	// RecordedVars are the parse-wide recorded variables (TTP's
+	// global_vars), which set and sformat read and record writes.
+	RecordedVars map[string]interface{}
+	// DatumVars are the datum's variables (TTP's _ttp_["vars"]), which
+	// record writes too.
+	DatumVars map[string]interface{}
+	// Defaults are the record's group defaults (TTP's record["DEFAULTS"]).
+	Defaults map[string]interface{}
+}
+
+// internalOf returns kwargs' *Internal, or an empty one for a direct call.
+func internalOf(kwargs map[string]interface{}) *Internal {
+	if in, ok := kwargs[InternalKey].(*Internal); ok && in != nil {
+		return in
+	}
+	return &Internal{}
+}
+
 // Registry holds all registered group functions
 type Registry struct {
 	functions map[string]Function
@@ -97,10 +132,9 @@ func contains(data map[string]interface{}, args []string, kwargs map[string]inte
 }
 
 // recordDefaults returns the record's group defaults the pipeline passes to
-// built-in functions as kwargs["_defaults"] (nil when there are none).
+// built-in functions (Internal.Defaults, nil when there are none).
 func recordDefaults(kwargs map[string]interface{}) map[string]interface{} {
-	d, _ := kwargs["_defaults"].(map[string]interface{})
-	return d
+	return internalOf(kwargs).Defaults
 }
 
 // valuesEqual reports whether a and b are equal, for values that may not be
@@ -117,15 +151,18 @@ func valuesEqual(a, b interface{}) bool {
 // default="_no_default_value_") (ttp/group/set_.py): target (source when
 // it is "_use_source_") gets the value of the template variable source,
 // else of the recorded variable source, else default, else source itself.
-// gottp also reads a key source of the record before taking source itself
-// (an extension: TTP sets the name, replacing the matched value).
+// When target is source itself and the record has that key, gottp keeps
+// the record's value instead of taking source itself (an extension: TTP
+// replaces the matched value with the name, silently dropping it). With
+// another target TTP's result is kept: target gets the text source.
 //
 // The pipeline passes the arguments bound to the signature as Python
-// values in kwargs["_args"], so set("x", default=1) sets the int 1; a
-// direct call without them reads args, a "default=..." item as default.
+// values (Internal.Args), so set("x", default=1) sets the int 1; a direct
+// call without them reads args, a "default=..." item as default.
 func set(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
+	in := internalOf(kwargs)
 	var source, target, defaultValue interface{} = nil, "_use_source_", "_no_default_value_"
-	if pyArgs, typed := kwargs["_args"].([]interface{}); typed && len(pyArgs) == 3 {
+	if pyArgs := in.Args; len(pyArgs) == 3 {
 		source, target, defaultValue = pyArgs[0], pyArgs[1], pyArgs[2]
 	} else {
 		if len(args) < 1 {
@@ -145,29 +182,28 @@ func set(data map[string]interface{}, args []string, kwargs map[string]interface
 	found := false
 	if name, ok := source.(string); ok {
 		// TTP's set reads _ttp_["vars"], then _ttp_["global_vars"].
-		if v, ok := kwargs[name]; ok && !strings.HasPrefix(name, "_") {
+		if v, ok := lookupVar(kwargs, name); ok {
 			// A dict or list variable is shared by every parse: the
 			// record gets a copy.
 			sourceValue, found = copyValue(v), true
-		} else if rv, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok {
-			if v, ok := rv[name]; ok {
-				sourceValue, found = copyValue(v), true
-			}
+		} else if v, ok := in.RecordedVars[name]; ok {
+			sourceValue, found = copyValue(v), true
 		}
 	}
 	if !found && !valuesEqual(defaultValue, "_no_default_value_") {
 		sourceValue, found = copyValue(defaultValue), true
 	}
-	if !found {
-		if v, ok := data[call.Str(source)]; ok {
-			sourceValue, found = v, true
+	if valuesEqual(target, "_use_source_") {
+		target = source
+		if !found {
+			// The extension: keep the record's own value of source.
+			if v, ok := data[call.Str(source)]; ok {
+				sourceValue, found = v, true
+			}
 		}
 	}
 	if !found {
 		sourceValue = source
-	}
-	if valuesEqual(target, "_use_source_") {
-		target = source
 	}
 	data[call.Str(target)] = sourceValue
 	return data, true, nil
@@ -208,13 +244,14 @@ func record(data map[string]interface{}, args []string, kwargs map[string]interf
 		target = args[1]
 	}
 	if sourceValue, exists := data[source]; exists && kwargs != nil {
+		in := internalOf(kwargs)
 		kwargs[target] = sourceValue
 		// TTP's record writes _ttp_["vars"] and _ttp_["global_vars"].
-		if dv, ok := kwargs["_datum_vars"].(map[string]interface{}); ok && dv != nil {
-			dv[target] = sourceValue
+		if in.DatumVars != nil {
+			in.DatumVars[target] = sourceValue
 		}
-		if recordedVars, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok && recordedVars != nil {
-			recordedVars[target] = sourceValue
+		if in.RecordedVars != nil {
+			in.RecordedVars[target] = sourceValue
 		}
 	}
 	return data, true, nil
@@ -428,14 +465,14 @@ func excludeall(data map[string]interface{}, args []string, kwargs map[string]in
 // equal(data, key, value): value names a template variable, or is itself
 // the value, and the two compare by type and value (call.Equal), so "1"
 // doesn't equal 1. The pipeline passes the arguments as Python reads them
-// in kwargs["_args"]; without them (a direct call) the value's text is
+// in Internal.Args; without them (a direct call) the value's text is
 // compared with args[1].
 func equal(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
 	if len(args) < 2 {
 		return data, false, fmt.Errorf("equal requires key and value arguments")
 	}
-	pyArgs, typed := kwargs["_args"].([]interface{})
-	if !typed || len(pyArgs) < 2 {
+	pyArgs := internalOf(kwargs).Args
+	if len(pyArgs) < 2 {
 		value, exists := data[args[0]]
 		return data, exists && fmt.Sprintf("%v", value) == args[1], nil
 	}
@@ -455,10 +492,11 @@ func equal(data map[string]interface{}, args []string, kwargs map[string]interfa
 // and has no size limit: an int past the uint64 range is a *big.Int
 // (#196, #278).
 //
-// The pipeline passes intlist in kwargs["_intlist"]; a direct call without
+// The pipeline passes intlist in Internal.Intlist; a direct call without
 // it reads an "intlist=True" item of args.
 func toInt(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
-	intlist, bound := kwargs["_intlist"].(bool)
+	in := internalOf(kwargs)
+	intlist, bound := in.Intlist, in.HasIntlist
 	var keys []string
 	for _, arg := range args {
 		if !bound {
@@ -510,11 +548,15 @@ func pyIntOrFloat(v interface{}) (interface{}, bool) {
 	if f, ok := v.(float64); ok && (math.IsNaN(f) || math.IsInf(f, 0)) {
 		return nil, false
 	}
-	if n, err := pymethod.Int(v); err == nil {
+	if s, ok := v.(string); ok {
+		if n, ok := pymethod.IntString(s); ok {
+			return n, true
+		}
+	} else if n, err := pymethod.Int(v); err == nil {
 		return n, true
 	}
 	if s, ok := v.(string); ok {
-		s = pymethod.ASCIIDecimals(strings.TrimFunc(s, pymethod.IsSpace))
+		s = pymethod.ASCIIDecimals(strings.TrimFunc(s, pymethod.IntSpace))
 		if pyFloatSyntax.MatchString(s) {
 			f, err := strconv.ParseFloat(strings.ReplaceAll(s, "_", ""), 64)
 			if err == nil && !math.IsInf(f, 0) {
@@ -537,14 +579,14 @@ var pyFloatSyntax = regexp.MustCompile(`^[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](
 // `value in data.get(key, "")` is true: a substring test on a string (a
 // value that isn't a string raises TypeError, #220), membership in a list
 // and a key test on a dict. The pipeline passes the arguments as Python
-// values in kwargs["_args"]; a direct call without them tests args[1], a
+// values in Internal.Args; a direct call without them tests args[1], a
 // quoted args[1] unquoted, as a string.
 func containsVal(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
 	if len(args) < 2 {
 		return data, false, fmt.Errorf("contains_val requires key and value arguments")
 	}
 	var key, expected interface{} = args[0], args[1]
-	if pyArgs, typed := kwargs["_args"].([]interface{}); typed && len(pyArgs) == 2 {
+	if pyArgs := internalOf(kwargs).Args; len(pyArgs) == 2 {
 		key, expected = pyArgs[0], pyArgs[1]
 	} else if s := args[1]; len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
 		expected = s[1 : len(s)-1]
@@ -566,12 +608,22 @@ func containsVal(data map[string]interface{}, args []string, kwargs map[string]i
 // templateVar is TTP's _ttp_["vars"].get(value, value): a string that
 // names a template variable is the variable's value.
 func templateVar(value interface{}, kwargs map[string]interface{}) interface{} {
-	if name, ok := value.(string); ok && !strings.HasPrefix(name, "_") {
-		if v, ok := kwargs[name]; ok {
+	if name, ok := value.(string); ok {
+		if v, ok := lookupVar(kwargs, name); ok {
 			return v
 		}
 	}
 	return value
+}
+
+// lookupVar returns the template variable name from kwargs, never gottp's
+// own arguments (InternalKey), whatever the variable's name.
+func lookupVar(kwargs map[string]interface{}, name string) (interface{}, bool) {
+	if name == InternalKey {
+		return nil, false
+	}
+	v, ok := kwargs[name]
+	return v, ok
 }
 
 // pyContains is Python's `needle in haystack`, with its TypeError.
@@ -608,7 +660,7 @@ func pyContains(haystack, needle interface{}) (bool, error) {
 // itself the value, and the two compare by type and value (call.Equal), so
 // "12" doesn't equal 12 and "1" doesn't exclude "12". A missing key keeps
 // the record. The pipeline passes the arguments as Python reads them in
-// kwargs["_args"]; without them (a direct call) the value's text is
+// Internal.Args; without them (a direct call) the value's text is
 // compared with args[1], a quoted args[1] unquoted.
 func excludeVal(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
 	if len(args) < 2 {
@@ -619,8 +671,8 @@ func excludeVal(data map[string]interface{}, args []string, kwargs map[string]in
 	if !exists {
 		return data, true, nil
 	}
-	pyArgs, typed := kwargs["_args"].([]interface{})
-	if !typed || len(pyArgs) < 2 {
+	pyArgs := internalOf(kwargs).Args
+	if len(pyArgs) < 2 {
 		expected := args[1]
 		if len(expected) >= 2 && (expected[0] == '"' || expected[0] == '\'') && expected[len(expected)-1] == expected[0] {
 			expected = expected[1 : len(expected)-1]
@@ -652,14 +704,11 @@ func sformat(data map[string]interface{}, args []string, kwargs map[string]inter
 	// Order: 1) kwargs (template vars and recorded vars), 2) data (match results override)
 	formatData := make(map[string]interface{})
 	// TTP: global_vars, then _ttp_["vars"] over them.
-	if rv, ok := kwargs["_recorded_vars"].(map[string]interface{}); ok {
-		for k, v := range rv {
-			formatData[k] = v
-		}
+	for k, v := range internalOf(kwargs).RecordedVars {
+		formatData[k] = v
 	}
 	for k, v := range kwargs {
-		switch k {
-		case "_recorded_vars", "_datum_vars", "_defaults", "_args":
+		if k == InternalKey {
 			continue
 		}
 		formatData[k] = v

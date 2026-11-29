@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 177 / skipped-by-issue 17 / design 6 of 200
-gottp repros: pass 753 / skipped-by-issue 0 / design 15 of 768
-source-map parity: same 971 / diverge 0 of 971
-stream snapshots: 613 streamable of 971 cases
+gottp repros: pass 781 / skipped-by-issue 0 / design 16 of 797
+source-map parity: same 1000 / diverge 0 of 1000
+stream snapshots: 620 streamable of 1000 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -784,6 +784,9 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue261_set_positional_default` | `set="'zz', 't', 'd'"`: the third positional argument is the default (#261) | passes |
 | `issue261_set_python_values` | `set`'s default is a Python value: `1`, `None`, `[1, 2]` (#261) | passes |
 | `issue261_set_reads_record_field` | `set="k"` on a record that matched `k` keeps the match, where TTP sets the text `"k"` | design |
+| `issue261_set_other_target_takes_text` | `set="a, b"` on a record that matched `a` sets `b` to the text `"a"`, as in TTP: only a `set` without a target reads the record (#261) | passes |
+| `issue261_underscore_template_vars` | `set`, `equal`, `contains_val` and `exclude_val` read a template variable whose name starts with `_` (#261) | passes |
+| `issue261_set_internal_names` | `set="_recorded_vars"`, `set="_args"` set the text, and `record` can save a variable named `_datum_vars`: gottp's own arguments never collide with a name (#261) | passes |
 | `issue261_to_ip_positional` | `to_ip="ip, mask"` gives the interface `"ip/prefix"` for a prefix length, a netmask, a hostmask and IPv6, and keeps what isn't one (#261) | passes |
 | `issue261_to_ip_keywords` | `to_ip="mask_key='mask', ip_key='ip'"` (#261) | passes |
 | `issue234_join_non_list` | `join` returns a value that isn't a list unchanged (#234's repro) | passes |

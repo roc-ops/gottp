@@ -373,10 +373,10 @@ func TestItemize(t *testing.T) {
 
 
 // contains, containsall, exclude and excludeall don't count a value that is
-// only the group's default (kwargs["_defaults"]), as in TTP 0.10.1.
+// only the group's default (Internal.Defaults), as in TTP 0.10.1.
 func TestFilterFunctionsSkipDefaults(t *testing.T) {
 	defaults := map[string]interface{}{"desc": "none"}
-	kw := map[string]interface{}{"_defaults": defaults}
+	kw := map[string]interface{}{InternalKey: &Internal{Defaults: defaults}}
 	cases := []struct {
 		name string
 		fn   Function

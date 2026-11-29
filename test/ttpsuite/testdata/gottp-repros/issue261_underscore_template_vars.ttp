@@ -1,0 +1,13 @@
+<vars>
+_x = "VAL"
+_y = "1"
+</vars>
+<group name="g" set="_x" equal="a, _y">
+v {{ a }}
+</group>
+<group name="h" contains_val="a, _y">
+v {{ a }}
+</group>
+<group name="e" exclude_val="a, _y">
+v {{ a }}
+</group>
