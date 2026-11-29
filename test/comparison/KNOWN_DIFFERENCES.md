@@ -205,6 +205,14 @@ Each of these compiles with a `GetWarnings()` entry ("is a Python TTP function t
 - **Why:** 3 DH templates use `{{ _start_ | re(...) }}` and need the regex. Drop the `re()` to get TTP's behaviour.
 - **Test status:** `gottp-repros/issue136_start_re_extension` (listed as `design:` in `test/ttpsuite/known_failures.json`); `TestGenerateRegex_CutAtStartEnd` in `internal/pattern`.
 
+### Match variable `void` (#248)
+- **gottp:** `{{ b | void }}` saves `b` as `null` and keeps the line's other values: `a {{ a }} {{ b | void }}` on `a 1 2` gives `{"a": "1", "b": null}`.
+- **Python TTP 0.10.1:** `void` returns `False`, which discards the line's match: `[[{}]]`. Tracked in #248.
+
+### Match functions only gottp has (gottp extension)
+- **gottp:** `to("int"|"float"|"str"|"bool")`, `notstartswith` and `notendswith` are match functions, and `join` without an argument joins with `,`.
+- **Python TTP 0.10.1:** has none of them. `to`, `notstartswith` and `notendswith` are looked up as `str` methods, not found, and skipped (the value is kept); `join()` without an argument raises `TypeError`. Use `to_int`/`to_float`/`to_str`, `exclude_re("^...")`, and `join(",")` in templates that must work in both.
+
 ## Function arguments and type methods
 
 ### Unquoted words Python TTP can't evaluate (gottp extension)
@@ -244,6 +252,10 @@ Each of these compiles with a `GetWarnings()` entry ("is a Python TTP function t
 ### `<vars>` expressions and bytes are kept as text (#242)
 - **gottp:** a `<vars>` value that is a Python expression rather than a literal (`e = 1 + 2`) is kept as its text (`"1 + 2"`), with no warning. A bytes literal `b = b"x"` gives the text `b"x` (the closing quote is lost, #242). Hex and underscore ints (`0xFF`, `1_000`) are not read as ints (#236).
 - **Python TTP 0.10.1:** runs `<vars>` with `exec`, so `e` is `3` and `b` is `b'x'`.
+
+### A `python` body that is a bare dict literal (#247)
+- **gottp:** a `<lookup>` or `<vars>` body read with the `python` loader (the default) must be `name = value` lines. A body that is one dict literal (`{"1.1.1.1": "host1"}`) loads as an empty table, with no warning.
+- **Python TTP 0.10.1:** `load_python_exec` runs the text with `exec`, and when that defines no names, `eval`s it, so the dict is the table. Use `load="json"` for such a body in gottp. Tracked in #247.
 
 ### `<vars>` values that are JSON, not Python (gottp extension, cluster 5)
 - **gottp:** a `<vars>` dict or list is read as a Python literal first. One that is JSON but not Python (`{"a": true, "b": null}`), and a bare `true`, `false`, `null` or `none`, is read as JSON, and `GetWarnings()` says that Python TTP fails to load the block.

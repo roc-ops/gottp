@@ -34,9 +34,7 @@ Action functions transform match results into desired state.
    * - Name
      - Description
    * - ``join`` ✅
-     - Join list of strings with delimiter (default: comma)
-   * - ``IP`` ✅
-     - Validate and normalize IP address
+     - ``join(char)``: join a list into a string with ``char``. TTP requires the argument; gottp defaults to ``,``. A value that isn't a list comes back as a string, where TTP differs (`#234 <https://github.com/roc-ops/gottp/issues/234>`_)
    * - ``mac_eui`` ✅
      - Transform MAC address to EUI format (e.g., "00:07:11:22:7a:73")
    * - ``count`` ✅
@@ -46,9 +44,9 @@ Action functions transform match results into desired state.
    * - ``set`` ✅
      - Set the variable to the given value. On a line of only ``set()`` variables it is a group default, which fills a record without the variable. On a line with text gottp sets it whenever the line matches; Python TTP only when the data line is exactly the line's text, and never after another variable (gottp warns; see :doc:`../Differences from Python TTP`)
    * - ``lookup`` ✅
-     - Find match value in lookup table and return result
-   * - ``to`` ✅
-     - Convert value to specified type (int, float, str, bool)
+     - ``lookup(name, add_field="field")``: look the value up in a lookup table and replace it with the result, or add the result as ``field``. See :doc:`../Lookup Tables/Lookup Tables`
+   * - ``to``
+     - **gottp extension**, not a TTP function: ``to("int")``, ``"float"``, ``"str"`` or ``"bool"`` converts the value, and keeps it when it can't. Python TTP has no ``to``: it looks for a ``str.to`` method, finds none and keeps the text (``"12"``). Use ``to_int``, ``to_float`` or ``to_str`` in templates that must work in both
    * - ``to_list`` ✅
      - Convert value to list (wraps single value in list)
    * - ``to_str`` ✅
@@ -64,13 +62,13 @@ Action functions transform match results into desired state.
    * - ``let`` ✅
      - ``let(value)`` replaces the match result with ``value``; ``let("name", value)`` keeps it and adds the field ``name``. Values keep their Python types (``let("a", 5)`` is an int, ``let("a", "5")`` a string) and aren't read as template variables, as in TTP. The field is added after the variable's own value, as TTP's ``new_field`` is
    * - ``void`` ✅
-     - Always returns nil, allowing to skip saving the result
+     - In TTP, discards the line's whole match. gottp saves the variable as ``null`` and keeps the line's other values (`#248 <https://github.com/roc-ops/gottp/issues/248>`_)
    * - ``joinmatches`` ✅
-     - Join matches from multiple pattern matches using provided character
+     - ``joinmatches(char)``: join the values of every data line this template line matches within one record. Strings are joined with ``char`` (default ``\n``), lists are extended, and other values (``to_int | joinmatches``) become a list
    * - ``sformat`` ✅
      - Format string using format specifiers (similar to Python str.format)
    * - ``resub`` ✅
-     - Replace pattern with replacement in match using regex substitution
+     - ``resub(old, new, count=1)``: Python's ``re.sub``. It replaces the first match by default. The replacement uses Python's syntax (``\1``, ``\g<name>``; ``$`` is a plain character). ``old`` can name a template variable that holds the regex
    * - ``prepend`` ✅
      - Prepend provided string at the beginning of match result
    * - ``append`` ✅
@@ -92,13 +90,23 @@ Action functions transform match results into desired state.
    * - ``replaceall`` ✅
      - Run string replace for all given value pairs (old1, new1, old2, new2, ...)
    * - ``resuball`` ✅
-     - Run regex substitute for all given pattern/replacement pairs
+     - ``resuball(new, old1, old2, ...)``: replace every match of each regex with ``new``, as TTP does. An empty match right after a match is skipped, where Python keeps it (`#216 <https://github.com/roc-ops/gottp/issues/216>`_)
    * - ``rlookup`` ✅
      - Reverse lookup table (find key by value)
    * - ``to_net`` ✅
      - Transform to IP network object (CIDR notation)
    * - ``print`` ✅
      - Print match result to terminal (for debugging)
+   * - ``ip_info`` ✅
+     - Replace an IP address or prefix with a dict of facts about it (version, network, netmask, ...)
+   * - ``dns``, ``rdns`` ✅
+     - DNS forward and reverse lookups; they need network access
+   * - ``geoip_lookup`` ✅
+     - GeoIP2 lookup; needs a GeoIP2 database, and gives empty fields without one
+   * - ``gpvlookup`` ✅
+     - Glob-pattern lookup in a lookup table
+   * - ``to_unicode`` ✅
+     - No-op: Go strings are already Unicode
    * - ``macro`` ✅
      - Run match result against macro function
    * - ``chain`` ✅
@@ -123,12 +131,12 @@ Condition functions perform checks with match results and return True or False.
      - Check if match starts with certain string using regular expression
    * - ``endswith_re`` ✅
      - Check if match ends with certain string using regular expression
-   * - ``notstartswith`` ✅
-     - Check if match does not start with certain string
+   * - ``notstartswith``
+     - **gottp extension**: check if match does not start with certain string
    * - ``notstartswith_re`` ✅
      - Check if match does not start with certain string using regular expression
-   * - ``notendswith`` ✅
-     - Check if match does not end with certain string
+   * - ``notendswith``
+     - **gottp extension**: check if match does not end with certain string
    * - ``notendswith_re`` ✅
      - Check if match does not end with certain string using regular expression
    * - ``contains`` ✅
@@ -196,17 +204,12 @@ Differences from Python TTP (see also ``test/comparison/KNOWN_DIFFERENCES.md``):
 * ``get(x)`` in Python TTP is read as ``re(x)``, a regex for the variable (TTP's pattern lookup finds its own ``get`` function), so ``dict.get`` is never reached there. gottp runs ``dict.get``.
 * A dict literal's keys are strings in gottp, so ``translate({97: "x"})`` looks up ``"97"``, and ``get(1)`` finds nothing.
 
-Not Yet Implemented
--------------------
+Patterns are not functions
+--------------------------
 
-The following functions from Python TTP are not yet implemented in GoTTP:
-
-* ``dns`` - Perform DNS forward lookup
-* ``geoip_lookup`` - GeoIP2 database lookup
-* ``gpvlookup`` - Glob Patterns Values lookup
-* ``ip_info`` - Dictionary with IP address information
-* ``rdns`` - Perform DNS reverse lookup
-* ``to_unicode`` - Convert to unicode (Python 2 specific)
+``IP``, ``MAC``, ``WORD`` and the other names on :doc:`Patterns` set the
+variable's regex. In a chain they are patterns, not functions:
+``{{ x | IP }}`` matches only an IPv4 address.
 
 Usage Examples
 --------------
@@ -248,17 +251,29 @@ Usage Examples
 
 **Record and Set**
 
+``record`` saves a value in a template variable; a ``set()`` line on its own
+reads it back as a default for later records:
+
 .. code-block:: xml
 
    <group name="interfaces">
    interface {{ interface }}
-    ip address {{ ip | record("last_ip") }}
-    vrf {{ vrf | set("last_vrf") }}
+    vrf {{ vrf | record("last_vrf") }}
+    ip address {{ ip }}
+    {{ vrf_seen | set("last_vrf") }}
    </group>
+
+On ``interface Gi1`` / `` vrf A`` / `` ip address 1.1.1.1`` /
+``interface Gi2`` / `` ip address 2.2.2.2`` both records get
+``"vrf_seen": "A"``, in TTP and gottp.
 
 **Lookup**
 
 .. code-block:: xml
+
+   <lookup name="ip_table" load="json">
+   {"1.1.1.1": "host1", "2.2.2.2": "host2"}
+   </lookup>
 
    <group name="interfaces">
    interface {{ interface }}
@@ -269,17 +284,22 @@ Usage Examples
 
 .. code-block:: xml
 
-   <group name="vlans">
-   vlan {{ vlan | joinmatches(",") }}
+   <group name="interfaces">
+   interface {{ interface }}
+    switchport trunk allowed vlan add {{ vlans | joinmatches(",") }}
    </group>
+
+Two ``switchport`` lines ``10,20`` and ``30`` give ``"vlans": "10,20,30"``.
 
 **Unrange**
 
 .. code-block:: xml
 
    <group name="vlans">
-   vlan {{ vlan_range | unrange("-", ",") }}
+   vlans {{ vlan_range | unrange("-", ",") }}
    </group>
+
+``vlans 1-3,5`` gives ``"vlan_range": "1,2,3,5"``.
 
 Function Arguments
 ------------------

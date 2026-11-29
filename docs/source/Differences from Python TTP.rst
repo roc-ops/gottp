@@ -82,6 +82,12 @@ Matching and regexes
   matches; TTP needs the data line to equal the text
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#set-on-a-line-with-text-gottp-extension-154>`__,
   `variables after it <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#variables-after-a-set-on-a-line-with-text-open-213>`__).
+* ``void`` saves ``null`` instead of discarding the line's match
+  (`#248 <https://github.com/roc-ops/gottp/issues/248>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-variable-void-248>`__).
+* ``to``, ``notstartswith`` and ``notendswith``, and ``join`` without an
+  argument, are gottp extensions
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-functions-only-gottp-has-gottp-extension>`__).
 * ``{{ _start_ | re(...) }}`` matches the ``re()``; TTP ignores it
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#-_start_--re--gottp-extension-136>`__).
 * A trailing ``\r`` (CRLF input) is trimmed from each data line
@@ -108,6 +114,10 @@ Template variables
 
 * ``<vars>`` values that are expressions are kept as text; ``b"x"`` loses its
   closing quote (`#242 <https://github.com/roc-ops/gottp/issues/242>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-expressions-and-bytes-are-kept-as-text-242>`__).
+* A ``<lookup>`` or ``<vars>`` ``python`` body that is a bare dict literal
+  loads nothing; use ``load="json"``
+  (`#247 <https://github.com/roc-ops/gottp/issues/247>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-python-body-that-is-a-bare-dict-literal-247>`__).
 * ``<vars>`` values written as JSON (``true``, ``null``) are read, with a
   warning; TTP fails to load them
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-values-that-are-json-not-python-gottp-extension-cluster-5>`__).

@@ -1,7 +1,7 @@
 Performance
 ===========
 
-GoTTP is designed for high performance parsing of semi-structured text data. This document outlines performance characteristics and optimization strategies.
+This page covers how to get good performance from GoTTP, and dated benchmarks against Python TTP.
 
 Compiled Templates
 ------------------
@@ -53,16 +53,34 @@ Compiled templates are immutable and thread-safe:
 Template Serialization
 ----------------------
 
-Pre-compile templates and save them for faster startup:
+A compiled template can be saved as bytes and loaded later:
 
 .. code-block:: go
 
    // Compile and save
-   compiled, _ := gottp.CompileTemplate(template)
-   gottp.SaveCompiledTemplate(compiled, "template.gob", "gob")
+   compiled, err := gottp.CompileTemplate(template)
+   if err != nil {
+       panic(err)
+   }
+   saved, err := gottp.SaveCompiledTemplate(compiled, "gob")
+   if err != nil {
+       panic(err)
+   }
 
-   // Load later (much faster)
-   compiled, _ := gottp.LoadCompiledTemplate("template.gob", "gob")
+   // Load later
+   loaded, err := gottp.LoadCompiledTemplate(saved, "gob")
+
+Large inputs
+------------
+
+``Parse`` builds the whole result in memory. ``ParseStream`` calls a function
+for each record instead and drops its state between records, so peak memory
+stays low. On a 24 MB, 256K-record CMTS capture, peak heap dropped from 752 MB
+(``Parse``) to 24 MB (``ParseStream``). Some templates can't be streamed;
+``WhyNotStreamable`` says why. See :doc:`API reference`.
+
+Source maps (``ParseOptions.EnableSourceMap``) cost nothing when off. When on,
+they record every match, which adds time and memory.
 
 Performance Tips
 ----------------
@@ -79,11 +97,7 @@ Benchmarking
 
 GoTTP's performance characteristics:
 
-* **Compilation**: ~1-10ms for typical templates
-* **Parsing**: ~0.1-1ms per input for typical data
-* **Memory**: Low memory footprint due to stateless design
-
-Actual performance depends on:
+Performance depends on:
 * Template complexity
 * Input data size
 * Number of groups and patterns
@@ -94,7 +108,12 @@ For best results, benchmark with your specific templates and data.
 Performance Comparison with Python TTP
 ---------------------------------------
 
-GoTTP has been benchmarked against Python TTP using the comparison test suite. Results show significant performance improvements:
+.. note::
+
+   These numbers were measured when the comparison suite was added
+   (November 2025, commit ``a365f2c``). gottp's matching and record assembly
+   have been rewritten since, so treat them as dated and re-run the
+   benchmarks below for current figures.
 
 **Compilation Performance:**
 * **GoTTP**: ~18-19µs per operation
@@ -120,18 +139,14 @@ GoTTP has been benchmarked against Python TTP using the comparison test suite. R
 * **Python TTP**: ~48.4ms per operation
 * **Native Go macros**: 1.36x faster than Python TTP, 1.56x faster than Starlark
 
-These benchmarks were run with a typical template containing multiple groups and patterns, processing network configuration data. Performance improvements are due to:
-
-* Compiled execution vs interpreted execution
-* Go's efficient runtime and garbage collector
-* Stateless design eliminating overhead
-* Optimized regex compilation and matching
+These benchmarks used a template with several groups and patterns on network
+configuration data.
 
 To run performance comparisons yourself:
 
 .. code-block:: bash
 
-   go test ./test/comparison -v -run TestPerformanceComparison
+   GOTTP_PYTHON=/path/to/venv/bin/python go test ./test/comparison -v -run TestPerformanceComparison
 
 Or use the benchmark functions:
 
