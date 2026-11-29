@@ -106,6 +106,9 @@ func Compile(src string) (*Regexp, error) {
 		var se *syntax.Error
 		if errors.As(err, &se) {
 			msg = string(se.Code)
+			if se.Code == syntax.ErrInvalidRepeatSize {
+				msg = "a repeat count over 1000" // Python allows it; RE2 doesn't
+			}
 			if se.Expr != "" {
 				msg += ": " + se.Expr
 			}
@@ -135,6 +138,9 @@ var (
 	cacheMu   sync.Mutex
 )
 
+// maxCached bounds the process-wide cache. A cached regex holds about 1 KB,
+// or about 29 KB once its Unicode and newline variants are built, so the
+// worst case is roughly 120 MB, kept for the life of the process.
 const maxCached = 4096
 
 // Cached is Compile with a cache, for match functions that get their
@@ -194,8 +200,9 @@ func (r *Regexp) compileVariant(out int) *regexp.Regexp {
 
 // Search reports whether s contains a match, as Python's re.search(...) is
 // not None. Unlike MatchString it finds Python's $ (outside MULTILINE mode)
-// before a final newline, as in "b$" on "ab\n". It is exact unless the
-// regex goes on matching after such a $, as "a$\n" does.
+// before a final newline, as in "b$" on "ab\n", where the $ ends the
+// match (nothing but closing parens or a top-level | follows it). Any other
+// $ keeps Go's meaning, as in "b$\Z" or "(?:b$|c)".
 func (r *Regexp) Search(s string) bool {
 	if !r.dollar || !strings.HasSuffix(s, "\n") {
 		return r.MatchString(s)

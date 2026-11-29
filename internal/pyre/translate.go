@@ -125,6 +125,17 @@ func (t *translator) next() (rune, bool) {
 	return r, true
 }
 
+// dollarEndsMatch reports whether a $ just read ends the match: the rest
+// of the pattern is only closing parens, or it is at the top level and the
+// rest starts another alternative.
+func (t *translator) dollarEndsMatch() bool {
+	rest := t.src[t.i:]
+	if strings.Trim(rest, ")") == "" {
+		return true
+	}
+	return len(t.frames) == 0 && rest[0] == '|'
+}
+
 func (t *translator) match(c byte) bool {
 	if t.i < len(t.src) && t.src[t.i] == c {
 		t.i++
@@ -191,6 +202,14 @@ func (t *translator) run() error {
 			}
 		case '$':
 			if t.mode.multiline {
+				t.emit("$")
+				break
+			}
+			// The newline form consumes the final \n, so it is exact only
+			// when nothing after the $ checks the position: the pattern
+			// ends, closing parens end it, or a top-level | starts another
+			// alternative. Otherwise ($\B, $\Z, $(?m:^)) keep Go's $.
+			if !t.dollarEndsMatch() {
 				t.emit("$")
 				break
 			}
@@ -650,7 +669,7 @@ func (t *translator) escapedRune(start int, c rune, inClass bool) (rune, error) 
 		if !t.match('{') {
 			return 0, t.fail(start, "missing {")
 		}
-		return 0, t.unsupported(start, `named character escape \N{...}; write the character itself`)
+		return 0, t.unsupported(start, `named character escape \N{...} (write the character itself instead)`)
 	}
 	if c >= '0' && c <= '9' {
 		if inClass || c == '0' {
