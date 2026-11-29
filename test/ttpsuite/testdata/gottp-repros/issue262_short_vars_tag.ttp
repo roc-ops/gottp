@@ -1,0 +1,6 @@
+<v name="vv">
+x = "1"
+</v>
+<group name="g">
+i {{ n }}
+</group>

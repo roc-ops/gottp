@@ -1,0 +1,6 @@
+<group name="g">
+i {{ n }}
+</group>
+<output format="yaml">
+format = "json"
+</output>

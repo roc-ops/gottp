@@ -1,0 +1,6 @@
+<group name="g" output="chk">
+i {{ n }}
+</group>
+<output name="chk" functions="is_equal" description="body">
+g = [{"n": "a"}, {"n": "b"}]
+</output>

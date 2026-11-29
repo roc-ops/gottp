@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"sync"
 	"syscall/js"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/editor/internal/yangcheck"
 	"github.com/roc-ops/gottp/internal/formatters"
+	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pyjson"
 )
 
@@ -285,6 +288,37 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 }
 
 // formatJSON formats data as JSON
+// shortTagSpans returns, as JSON [[start, end], ...] in UTF-16 code units
+// (JavaScript string offsets), the short tag names' tags (<g>, </g>,
+// <o/>, ...) that the parser reads as tags, so the editor highlights those
+// and not a short name it reads as text.
+func shortTagSpans(this js.Value, args []js.Value) interface{} {
+	if len(args) < 1 {
+		return map[string]interface{}{"error": "missing template argument"}
+	}
+	text := args[0].String()
+	spans := parser.ShortTagSpans(text)
+	out := make([][2]int, len(spans))
+	byteOff, unitOff := 0, 0
+	toUnits := func(target int) int {
+		for byteOff < target {
+			r, size := utf8.DecodeRuneInString(text[byteOff:])
+			byteOff += size
+			unitOff += utf16.RuneLen(r)
+		}
+		return unitOff
+	}
+	for i, span := range spans {
+		out[i][0] = toUnits(span[0])
+		out[i][1] = toUnits(span[1])
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return map[string]interface{}{"error": err.Error()}
+	}
+	return map[string]interface{}{"result": string(data)}
+}
+
 func formatJSON(this js.Value, args []js.Value) interface{} {
 	if len(args) < 1 {
 		return map[string]interface{}{
@@ -728,6 +762,7 @@ func main() {
 		"formatYAML":                 js.FuncOf(formatYAML),
 		"formatTable":                js.FuncOf(formatTable),
 		"formatCSV":                  js.FuncOf(formatCSV),
+		"shortTagSpans":              js.FuncOf(shortTagSpans),
 	}))
 
 	// Keep the program running

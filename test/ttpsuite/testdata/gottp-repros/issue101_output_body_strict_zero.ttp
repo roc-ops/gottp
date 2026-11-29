@@ -1,0 +1,8 @@
+<group name="g">
+i {{ n }}
+</group>
+<output>
+format = "table"
+path = "x"
+strict = 0
+</output>

@@ -20,6 +20,12 @@
   "gottp-repros/issue166_two_defaults_missing_columns": {
    "reason": "design: two trailing default() variables also match a line with one column or none (the values fill the last columns, the defaults the rest) and the last takes any further text, where TTP drops the line (#64, #166)"
   },
+  "gottp-repros/issue262_short_input_name_in_group_is_text": {
+   "reason": "design: a short tag name (<i>) inside a group is text, as on main, with a warning, where TTP reads it as an <input> tag and matches each line on its own (\"<i>\", \"</i>\") (#262)"
+  },
+  "gottp-repros/issue262_short_tag_after_text_is_text": {
+   "reason": "design: a short tag name on a line with other text (\"name <i>{{ name }}</i>\") is text, as on main, with a warning, where TTP reads it as a tag and the group matches nothing (#262)"
+  },
   "gottp-repros/issue64_default_last_column_empty": {
    "reason": "design: a trailing default() variable matches an empty or missing last column, where TTP drops the line (#64)"
   },
@@ -43,10 +49,6 @@
   "test_answers_and_docs/test_ip_address_parsing": {
    "issue": 92,
    "reason": "to_ip does not accept \"address netmask\""
-  },
-  "test_answers_and_docs/test_reddit_answer_1": {
-   "issue": 101,
-   "reason": "<output> with its settings in the tag body (format = \"csv\") is ignored"
   },
   "test_answers_and_docs/test_reddit_answer_2": {
    "reason": "design: python macro (the macro block uses \"import ipaddress\")"
@@ -151,13 +153,6 @@
   "test_misc/test_ttp_templates_dir_env_variable": {
    "issue": 95,
    "reason": "template given as a file name is not loaded from TTP_TEMPLATES_DIR"
-  },
-  "test_output_formatters/test_csv_formatter_with_is_equal": {
-   "issue": 262,
-   "reason": "<out> tags are dropped as text, so the group-specific outputs are not found",
-   "also": [
-    101
-   ]
   },
   "test_output_formatters/test_jinja2_formatter": {
    "issue": 80,

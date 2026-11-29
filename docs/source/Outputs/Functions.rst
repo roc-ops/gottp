@@ -80,14 +80,29 @@ is_equal
 
 ``is_equal``
 
-Compares results with expected structure loaded from output tag content.
+Compares the results with the output tag's body, as Python TTP does: any
+non-empty value the body loads (a dict, or a yaml or json list; see
+:doc:`index`, "Settings in the tag body"), else the body's text, for example
+with ``load="text"``. When the results are a dict with
+an ``_anonymous_`` key, that key's value is compared. The comparison is
+Python's ``==``, so ``"1"`` doesn't equal ``1``. The result replaces the
+results:
 
-**Example:**
+.. code-block:: python
+
+   {"output_name": <the output's name, or None>,
+    "output_description": <its description attribute, or "None">,
+    "is_equal": True}
+
+**Example:** a group-specific output that checks the group's results.
 
 .. code-block:: xml
 
-   <output functions="is_equal">
-   [{"interface": "GigabitEthernet0/0", "status": "up"}]
+   <group name="interfaces" output="check">
+   interface {{ interface }}
+   </group>
+   <output name="check" functions="is_equal" description="interfaces">
+   interfaces = [{"interface": "Gi0/0"}, {"interface": "Gi0/1"}]
    </output>
 
 macro

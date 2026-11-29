@@ -25,6 +25,39 @@ it made, as ``self`` does.
 A group's ``output=`` attribute runs outputs on that group's results only; see
 :doc:`../Groups/Attributes`.
 
+``<o>`` and ``<out>`` are short names for ``<output>``, as in Python TTP.
+
+Settings in the tag body
+------------------------
+
+An output's settings can also be written in the tag body, as in Python TTP.
+The body is read with the loader the ``load`` attribute names: ``python`` (the
+default) reads ``name = value`` lines with Python values (or, with no such
+line, one Python literal), and ``yaml`` and ``json`` read those formats.
+``ini`` reads ``[section]`` blocks, so each section is one setting whose value
+is a dict, which no formatter uses; a key before any section header doesn't
+load, as in Python TTP. A setting in the body overrides the attribute of the
+same name:
+
+.. code-block:: xml
+
+   <output format="yaml">
+   format = "csv"
+   path = "interfaces"
+   headers = ["interface", "ip"]
+   strict = False
+   </output>
+
+Here the output is a ``csv`` one. Body values keep their Python types, so
+``strict = False`` is the bool ``False`` (the attribute ``strict="False"`` is a
+string, which leaves strict on, as in TTP) and ``headers`` is a list.
+
+With ``load="text"``, and with ``format="jinja2"`` (whose body is the jinja2
+template), the body is not settings. A body that doesn't load as a dict leaves
+the attributes as they are. The ``is_equal`` function compares the results
+with the body: any non-empty value the body loads, else its text (see
+:doc:`Functions`).
+
 Output Formatters
 -----------------
 
@@ -118,12 +151,8 @@ Known differences
 
 These open issues affect outputs:
 
-* the short tag names ``<o>`` and ``<out>`` are not read as outputs
-  (`#262 <https://github.com/roc-ops/gottp/issues/262>`_);
 * ``format="yaml"`` text differs from PyYAML's
   (`#263 <https://github.com/roc-ops/gottp/issues/263>`_);
-* an ``<output>`` with its settings in the tag body is ignored
-  (`#101 <https://github.com/roc-ops/gottp/issues/101>`_);
 * the output ``condition=`` attribute is ignored, and ``functions="json"``
   runs the json formatter, where TTP ignores it
   (`#145 <https://github.com/roc-ops/gottp/issues/145>`_).

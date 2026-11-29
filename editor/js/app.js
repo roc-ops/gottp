@@ -46,7 +46,27 @@ class GottpEditor {
             this.setupKeyboardShortcuts();
             // Apply colors after everything is set up
             this.updateSourceMapColors();
+            wasmBridge.init().then(() => this.updateShortTagHighlights(), () => {});
         });
+    }
+
+    // Highlights the short tag names (<g>, </g>, <o/>, ...) the parser reads
+    // as tags. The Monarch grammar can't: a short name is a tag only when
+    // all of them in the template nest, else it is text.
+    updateShortTagHighlights() {
+        const model = templateEditor && templateEditor.getModel();
+        if (!model) {
+            return;
+        }
+        const decorations = wasmBridge.shortTagSpans(model.getValue()).map(([start, end]) => {
+            const from = model.getPositionAt(start);
+            const to = model.getPositionAt(end);
+            return {
+                range: new monaco.Range(from.lineNumber, from.column, to.lineNumber, to.column),
+                options: { inlineClassName: 'ttp-short-tag' }
+            };
+        });
+        this.shortTagDecorations = templateEditor.deltaDecorations(this.shortTagDecorations || [], decorations);
     }
     
     async waitForMonaco() {
@@ -208,6 +228,7 @@ class GottpEditor {
         this.state.template = value;
         this.state.compiledTemplate = null; // Invalidate compiled template
         this.state.templateCacheKey = null;
+        this.updateShortTagHighlights();
         clearTemplateErrors();
         // Clear YANG validation markers
         if (templateEditor) {

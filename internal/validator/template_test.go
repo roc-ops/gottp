@@ -25,3 +25,16 @@ func TestValidateGroupPatternIsPython(t *testing.T) {
 		}
 	}
 }
+
+// TTP's short group tags count as group tags (#262).
+func TestValidateTemplateStringShortGroupTags(t *testing.T) {
+	v := NewValidator()
+	for _, tmpl := range []string{"<g name=\"a\">\ni {{ n }}\n</g>", "<grp>\ni {{ n }}\n</grp>", "<g/>"} {
+		if r := v.ValidateTemplateString(tmpl, ""); len(r.Errors) > 0 {
+			t.Errorf("%q: errors %v", tmpl, r.Errors)
+		}
+	}
+	if r := v.ValidateTemplateString("<gx>\ni {{ n }}\n</gx>", ""); len(r.Errors) == 0 {
+		t.Error("<gx> counted as a group tag")
+	}
+}

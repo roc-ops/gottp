@@ -143,12 +143,27 @@ The `<template>` wrapper is optional. Without it, every top-level group's result
 - **`<template>`**: root container (optional)
 - **`<group>`**: a pattern matching group
 - **`<input>`**: input data source and input functions
-- **`<output>`**: output functions (`functions=`, `macro=`) and formatters; see `docs/source/Outputs/`
+- **`<output>`**: output functions (`functions=`, `macro=`) and formatters; its settings can also go in the tag body as `name = value` lines (see below and `docs/source/Outputs/`)
 - **`<vars>`**: template variables
 - **`<lookup>`**: lookup tables for the `lookup` match function
 - **`<macro>`**: macro function definitions
 - **`<extend>`**: include another template
 - **`<doc>`**: documentation text; it is ignored when parsing
+
+As in Python TTP, `<g>` and `<grp>` are short for `<group>`, `<i>` and `<in>` for `<input>`, `<o>` and `<out>` for `<output>`, and `<v>` for `<vars>`. A short name is a tag only where its long form would make sense (`<g name="x">` on its own line, closed by `</g>`; `<out format="json"/>` at template level). In a data line it is template text, as before gottp read short names, and `GetWarnings()` names the line: `<i>`, `<in>`, `<o>`, `<out>` or `<v>` inside a group, a short tag with `{{` in an attribute TTP doesn't read on its long form (`<g id="{{ id }}">`; `{{` in `name` is a dynamic path, as in TTP), a `<g>` or `<grp>` among markup lines (`<svg>`, `<rect .../>`), one with other text before its start tag or after its end tag (`<td><i>{{ name }}</i></td>`), and any short name in a `<macro>`, `<doc>`, `<input>`, `<vars>` or `<lookup>` body. The short tags left must nest as XML tags; if one doesn't (an unclosed `<g>`, a stray `</g>`), all of them are text, with a warning that says why. Python TTP reads every short name as a tag, so such templates fail or give other results there.
+
+An `<output>`'s settings can be attributes, lines in the tag body, or both. The body is read with the `load=` loader (`python` by default, so values are Python literals), and a body setting overrides the attribute of the same name:
+
+```xml
+<output>
+format = "csv"
+path = "interfaces"
+headers = ["interface", "ip"]
+strict = False
+</output>
+```
+
+With `load="text"` or `format="jinja2"` the body is not settings. `is_equal` compares the results with the body: any non-empty value the body loads (a dict, or a yaml or json list), else its text.
 
 The full reference is the Sphinx documentation in [docs/source](source/).
 

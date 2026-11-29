@@ -16,7 +16,8 @@ import (
 )
 
 // ValidateTemplate runs a basic check on a template string: it returns an
-// error only when the text has no <template> or <group> tag. It does not
+// error only when the text has no <template> or <group> tag (or <g> or
+// <grp>, TTP's short names for <group>). It does not
 // find the errors CompileTemplate finds (see issue #245); use
 // CompileTemplate and GetWarnings to check a template.
 func ValidateTemplate(templateStr string) error {

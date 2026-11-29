@@ -229,8 +229,6 @@ Results formatted as network diagram XML. Supports GraphML (yEd) and draw.io for
 
    ``format="n2g"`` isn't implemented in this release: the parse fails with
    ``unknown output format: n2g`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
-   The settings in the example are in the tag body, which gottp ignores for
-   every format (`#101 <https://github.com/roc-ops/gottp/issues/101>`_).
 
 This formatter takes structured data (list of dictionaries with nodes/links) and generates network topology diagrams.
 

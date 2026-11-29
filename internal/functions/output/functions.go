@@ -315,53 +315,30 @@ func convertDictToList(data interface{}, keyName string) interface{} {
 	}
 }
 
-// isEqual compares results with expected structure from output tag content
-// Usage: is_equal() - compares with data loaded from output tag text
+// isEqual is Python TTP's is_equal (ttp/output/is_equal.py): it compares
+// the results with the output's tag_load (_expected_data: the tag's body,
+// loaded as a dict, or else its text), or the results' "_anonymous_" value
+// with it when the results have one, using Python's ==. It returns the
+// output's name (_output_name, None if it has none), its description
+// attribute (_output_description, "None" if it has none) and the outcome.
 func isEqual(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	// Get expected data from kwargs (passed from output tag content)
-	var expectedData interface{}
-	if kwargs != nil {
-		if expected, ok := kwargs["_expected_data"]; ok {
-			expectedData = expected
+	expected := kwargs["_expected_data"]
+	compared := data
+	if m, ok := data.(map[string]interface{}); ok {
+		if v, ok := m["_anonymous_"]; ok {
+			compared = v
 		}
 	}
-
-	if expectedData == nil {
-		// No expected data provided, return comparison result as false
-		return map[string]interface{}{
-			"is_equal":           false,
-			"output_name":        "",
-			"output_description": "",
-		}, nil
+	equal := call.Equal(compared, expected)
+	description, ok := kwargs["_output_description"]
+	if !ok {
+		description = "None"
 	}
-
-	// Get output name and description from kwargs
-	outputName := ""
-	outputDescription := ""
-	if kwargs != nil {
-		if name, ok := kwargs["_output_name"].(string); ok {
-			outputName = name
-		}
-		if desc, ok := kwargs["_output_description"].(string); ok {
-			outputDescription = desc
-		}
-	}
-
-	// Compare data structures
-	isEqual := deepEqual(data, expectedData)
-
 	return map[string]interface{}{
-		"is_equal":           isEqual,
-		"output_name":        outputName,
-		"output_description": outputDescription,
+		"output_name":        kwargs["_output_name"],
+		"output_description": description,
+		"is_equal":           equal,
 	}, nil
-}
-
-// deepEqual performs deep comparison of two data structures
-func deepEqual(a, b interface{}) bool {
-	// Simple deep equality check
-	// For full implementation, we'd want to handle all cases properly
-	return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
 }
 
 // formatJSON converts data to a JSON string as Python TTP's json formatter
@@ -403,7 +380,7 @@ func formatYAML(data interface{}, args []string, kwargs map[string]interface{}) 
 // order; Go maps have none, so its rows are in sorted key order.
 func formatTable(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	var path, headers []string
-	missing := ""
+	var missing interface{} = ""
 	key := ""
 	strict := true
 	splitList := func(s, sep string) []string {
@@ -413,10 +390,21 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 		}
 		return parts
 	}
-	if p, ok := kwargs["path"].(string); ok && p != "" {
-		path = splitList(p, ".")
+	// The settings have the types the <output> body gave them (#101):
+	// missing = 0 is an int, headers = ["a"] a list, strict = False a bool.
+	switch p := kwargs["path"].(type) {
+	case nil:
+	case string:
+		if p != "" {
+			path = splitList(p, ".")
+		}
+	default:
+		// TTP's extract_path splits the value, which fails for anything
+		// but a string.
+		return nil, fmt.Errorf("path must be a string, not %s", pyTypeName(p))
 	}
 	switch h := kwargs["headers"].(type) {
+	case nil:
 	case string:
 		if h != "" {
 			headers = splitList(h, ",")
@@ -425,19 +413,27 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 		headers = h
 	case []interface{}:
 		for _, v := range h {
-			headers = append(headers, fmt.Sprint(v))
+			headers = append(headers, pythonLikeString(v, false))
+		}
+	default:
+		// TTP keeps such a value, and its table takes "headers or []".
+		if !pythonFalsy(h) {
+			return nil, fmt.Errorf("headers must be a string or a list, not %s", pyTypeName(h))
 		}
 	}
-	if m, ok := kwargs["missing"].(string); ok {
+	if m, ok := kwargs["missing"]; ok {
+		// TTP puts the value as it is in the table's cells (csv writes
+		// its str()).
 		missing = m
 	}
-	if k, ok := kwargs["key"].(string); ok {
-		key = k
+	if k, ok := kwargs["key"]; ok && !pythonFalsy(k) {
+		key = pythonLikeString(k, false)
 	}
-	// An attribute value is a string, which Python takes as true whatever
-	// it says, so only a real bool turns strict off.
-	if s, ok := kwargs["strict"].(bool); ok {
-		strict = s
+	// TTP's traverse tests strict for truth: an attribute value is a
+	// string, which is true unless it is empty, so only a body value
+	// (strict = False, strict = 0) or strict="" turns strict off.
+	if s, ok := kwargs["strict"]; ok {
+		strict = !pythonFalsy(s)
 	}
 	for _, arg := range args {
 		name, value, ok := strings.Cut(arg, "=")
@@ -590,6 +586,27 @@ func tableTraverse(data interface{}, path []string, strict bool) (interface{}, e
 	return data, nil
 }
 
+// pyTypeName is Python's type name for a setting's value.
+func pyTypeName(v interface{}) string {
+	switch v.(type) {
+	case nil:
+		return "NoneType"
+	case bool:
+		return "bool"
+	case string:
+		return "str"
+	case int, int64:
+		return "int"
+	case float64:
+		return "float"
+	case []interface{}:
+		return "list"
+	case map[string]interface{}:
+		return "dict"
+	}
+	return fmt.Sprintf("%T", v)
+}
+
 // pythonFalsy reports whether Python's "not v" is true for v.
 func pythonFalsy(v interface{}) bool {
 	switch x := v.(type) {
@@ -635,7 +652,9 @@ func pythonLikeString(val interface{}, sortKeys bool) string {
 		return "False"
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		return fmt.Sprintf("%v", v)
-	case float32, float64:
+	case float64:
+		return call.Str(v) // Python's str(): 1.0, not 1
+	case float32:
 		return fmt.Sprintf("%v", v)
 	case []interface{}:
 		// List representation: [item1, item2, ...]
@@ -719,13 +738,12 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 	// Get separator and quote from kwargs
 	sep := ","
 	quote := `"`
-	if kwargs != nil {
-		if s, ok := kwargs["sep"].(string); ok {
-			sep = s
-		}
-		if q, ok := kwargs["quote"].(string); ok {
-			quote = q
-		}
+	// TTP formats sep and quote into the text, so any value is its str().
+	if s, ok := kwargs["sep"]; ok {
+		sep = pythonLikeString(s, false)
+	}
+	if q, ok := kwargs["quote"]; ok {
+		quote = pythonLikeString(q, false)
 	}
 
 	// Parse args

@@ -1,0 +1,6 @@
+<group name="ifs">
+interface {{ ifname }}
+<g name="ips.{{ ip }}">
+ ip address {{ ip }} {{ mask }}
+</g>
+</group>

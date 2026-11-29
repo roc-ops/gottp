@@ -1,0 +1,4 @@
+<group name="g" output="chk">
+i {{ n }}
+</group>
+<output name="chk" load="text" functions="is_equal" description="d">{"n": "a"}</output>

@@ -410,6 +410,22 @@ class GottpWasmBridge {
     /**
      * Format data as JSON
      */
+    /**
+     * Offsets [start, end) of the short tag names' tags (<g>, </g>, <o/>)
+     * that the parser reads as tags. Synchronous; [] before init.
+     */
+    shortTagSpans(templateText) {
+        if (!this.initialized || !this.gottp.shortTagSpans) {
+            return [];
+        }
+        try {
+            const resultObj = this.jsValueToObject(this.gottp.shortTagSpans(templateText));
+            return resultObj.error ? [] : JSON.parse(resultObj.result);
+        } catch (error) {
+            return [];
+        }
+    }
+
     async formatJSON(dataJSON) {
         if (!this.initialized) {
             await this.init();

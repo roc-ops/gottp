@@ -159,12 +159,36 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue255_tabulate_two_inputs":                     "<output format=tabulate> turns Parse's result into text",
 	"gottp-repros/issue255_tabulate_wide_characters":                "<output format=tabulate> turns Parse's result into text",
 	"gottp-repros/null_path_twice":                                  "a \"_._\" path merges the later records into the root of Parse's result",
+	"test_output_formatters/test_csv_formatter_with_is_equal":       "group-specific <out> outputs (format=csv, then is_equal) turn the group's result into text",
+	"gottp-repros/issue101_output_attribute_and_body_combine":       "<output format=csv> turns Parse's result into text",
+	"gottp-repros/issue101_output_body_comment_and_headers_string":  "<output> format = \"csv\" turns Parse's result into text",
+	"gottp-repros/issue101_output_body_csv_sep_int":                 "<output> format = \"csv\" turns Parse's result into text",
+	"gottp-repros/issue101_output_body_float_csv":                   "<output> format = \"csv\" turns Parse's result into text",
+	"gottp-repros/issue101_output_body_missing_int_csv":             "<output> format = \"csv\" turns Parse's result into text",
+	"gottp-repros/issue101_output_body_missing_int_table":           "<output> format = \"table\" reshapes Parse's result",
+	"gottp-repros/issue101_output_body_missing_int_tabulate":        "<output> format = \"tabulate\" turns Parse's result into text",
+	"gottp-repros/issue101_output_body_strict_zero":                 "<output> format = \"table\" reshapes Parse's result",
+	"gottp-repros/issue101_output_is_equal_json_list_body":          "an is_equal output replaces Parse's result",
+	"gottp-repros/issue101_output_is_equal_python_list_body":        "an is_equal output replaces Parse's result",
+	"gottp-repros/issue101_output_is_equal_yaml_list_body":          "an is_equal output replaces Parse's result",
+	"gottp-repros/issue101_output_body_format":                      "<output> format = \"json\" turns Parse's result into text",
+	"gottp-repros/issue101_output_body_json_load":                   "<output> format = \"json\" turns Parse's result into text",
+	"gottp-repros/issue101_output_body_name_for_group_output":       "a group-specific <output> format = \"json\" turns the group's result into text",
+	"gottp-repros/issue101_output_body_overrides_attribute":         "<output> format = \"json\" turns Parse's result into text",
+	"gottp-repros/issue101_output_body_strict_false_is_bool":        "<output> format = \"table\" reshapes Parse's result",
+	"gottp-repros/issue101_output_body_yaml_load":                   "<output> format = \"json\" turns Parse's result into text",
+	"gottp-repros/issue101_output_is_equal_python_body":             "a group-specific is_equal output replaces the group's result",
+	"gottp-repros/issue101_output_is_equal_text_body":               "a group-specific is_equal output replaces the group's result",
+	"gottp-repros/issue262_short_output_tag_body":                   "<out> format = \"json\" turns Parse's result into text",
+	"gottp-repros/issue262_short_output_tag_quoted_gt":              "<out format=\"json\"> turns Parse's result into text",
+	"gottp-repros/issue262_short_output_tags":                       "<out format=csv> and <o format=json> turn Parse's result into text",
 }
 
 var errNotStreamable = errors.New("not streamable")
 
-// varsNameAttrRe finds the name= attribute of a <vars> tag.
-var varsNameAttrRe = regexp.MustCompile(`(<vars\b[^>]*?)\s+name\s*=\s*(?:"[^"]*"|'[^']*')`)
+// varsNameAttrRe finds the name= attribute of a <vars> tag (also written
+// <variables> or <v>).
+var varsNameAttrRe = regexp.MustCompile(`(<(?:vars|variables|v)\b[^>]*?)\s+name\s*=\s*(?:"[^"]*"|'[^']*')`)
 
 // withoutVarsResults returns tpl with its <vars> tags' name= attributes
 // removed: the tags' variables are the same, but Parse no longer saves them

@@ -1,0 +1,7 @@
+<group name="g">
+i {{ n }}
+</group>
+<output load="ini">
+[s]
+format = json
+</output>

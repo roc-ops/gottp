@@ -225,7 +225,7 @@ def second(data):
 func TestEscapeContentBlocks(t *testing.T) {
 	// Test that escapeContentBlocks escapes bare < everywhere except known XML tags
 	input := `<group name="test">x < 0</group><macro name="m">if x < 0:</macro><doc>a < b</doc>`
-	result := escapeContentBlocks(input)
+	result, _ := escapeContentBlocks(input)
 
 	// All bare < should be escaped (group, macro, doc content)
 	expected := `<group name="test">x &lt; 0</group><macro name="m">if x &lt; 0:</macro><doc>a &lt; b</doc>`

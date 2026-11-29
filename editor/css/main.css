@@ -658,3 +658,9 @@ body {
     --vscode-editor-foreground: var(--text-primary);
 }
 
+
+/* Short tag names the parser reads as tags (app.js updateShortTagHighlights),
+   in vs-dark's keyword colour, as the Monarch grammar colours the long tags. */
+.monaco-editor .ttp-short-tag {
+    color: #569cd6 !important;
+}

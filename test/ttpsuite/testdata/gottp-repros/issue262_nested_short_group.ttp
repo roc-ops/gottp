@@ -1,0 +1,6 @@
+<group name="g">
+i {{ n }}
+<g name="c">
+x {{ m }}
+</g>
+</group>

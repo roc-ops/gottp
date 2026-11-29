@@ -1,0 +1,8 @@
+<group name="g">
+i {{ n }}
+</group>
+<output load="yaml" functions="is_equal">
+- g:
+  - n: a
+  - n: b
+</output>

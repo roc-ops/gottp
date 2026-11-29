@@ -3,6 +3,7 @@ package compiled
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -1963,6 +1964,19 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		if kwargs == nil {
 			kwargs = make(map[string]interface{})
 		}
+		if funcName == "is_equal" {
+			// TTP's is_equal reads the output object: its tag_load, name
+			// and description attribute.
+			kwargs = maps.Clone(kwargs)
+			kwargs["_expected_data"] = o.TagLoad
+			if o.Name != "" {
+				kwargs["_output_name"] = o.Name
+			}
+			kwargs["_output_description"] = "None"
+			if d, ok := o.Setting("description"); ok {
+				kwargs["_output_description"] = d
+			}
+		}
 		processed, err := fn(result, args, kwargs)
 		if err != nil {
 			return nil, fmt.Errorf("output function %s failed: %w", funcName, err)
@@ -1980,15 +1994,21 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		if !ok {
 			return nil, fmt.Errorf("unknown output format: %s", o.Format)
 		}
+		// The formatter gets the output's settings, with the values the
+		// tag's body gave them (strict = False is a bool, #101).
 		kwargs := make(map[string]interface{})
-		for k, v := range o.Attributes {
-			kwargs[k] = v
-		}
-		if o.Path != "" {
-			kwargs["path"] = o.Path
-		}
-		if o.Headers != "" {
-			kwargs["headers"] = o.Headers
+		if o.Settings != nil {
+			maps.Copy(kwargs, o.Settings)
+		} else {
+			for k, v := range o.Attributes {
+				kwargs[k] = v
+			}
+			if o.Path != "" {
+				kwargs["path"] = o.Path
+			}
+			if o.Headers != "" {
+				kwargs["headers"] = o.Headers
+			}
 		}
 		formatted, err := formatFn(result, nil, kwargs)
 		if err != nil {

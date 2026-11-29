@@ -1,0 +1,5 @@
+<group name="g">
+<i>
+<name>{{ name }}</name>
+</i>
+</group>

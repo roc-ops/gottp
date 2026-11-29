@@ -178,8 +178,21 @@ type CompiledOutput struct {
 	Macro                string
 	MacroBeforeFunctions bool
 	Attributes           map[string]string
+	// Settings and TagLoad: see parser.Output.
+	Settings map[string]interface{}
+	TagLoad  interface{}
 
 	calls atomic.Pointer[[]*call.Call] // Functions read as calls (Calls)
+}
+
+// Setting returns the output's setting key: its value from Settings, or
+// else its text from Attributes.
+func (o *CompiledOutput) Setting(key string) (interface{}, bool) {
+	if v, ok := o.Settings[key]; ok {
+		return v, true
+	}
+	v, ok := o.Attributes[key]
+	return v, ok
 }
 
 // CompiledLookup represents a compiled lookup table
@@ -364,6 +377,8 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			Returner:   output.Returner,
 			Headers:    output.Headers,
 			Attributes: output.Attributes,
+			Settings:   output.Settings,
+			TagLoad:    output.TagLoad,
 
 			Macro:                output.Macro,
 			MacroBeforeFunctions: output.MacroBeforeFunctions,
