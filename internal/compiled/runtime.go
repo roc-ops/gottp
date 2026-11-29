@@ -1240,7 +1240,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 			continue
 		}
 
-		// Only create kwargs map if function needs it (chain, macro, or functions that use vars)
+		// Only create kwargs map if function needs it (chain, a user macro function, or functions that use vars)
 		// This avoids unnecessary map creation and copying for most functions
 		needsKwargs := funcName == "equal" || funcName == "notequal" || funcName == "macro" || funcName == "lookup" || funcName == "gpvlookup" || funcName == "rlookup" || funcName == "let" || funcName == "record" || funcName == "set" || funcName == "replaceall" || funcName == "resuball" || funcName == "unrange" || hasKeywordArgs
 		if needsKwargs {
@@ -1265,26 +1265,6 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 			}
 			// Pass r.recordedVars to record() function so it can store values globally
 			kwargs["_recorded_vars"] = r.recordedVars
-
-			if funcName == "macro" {
-				// Pass macro registry and macros to macro function
-				kwargs["_macro_registry"] = r.macroRegistry
-				// Convert macros to a format the function can use
-				macroList := make([]struct {
-					Language string
-					Name     string
-				}, len(r.compiled.Macros))
-				for i, m := range r.compiled.Macros {
-					macroList[i] = struct {
-						Language string
-						Name     string
-					}{
-						Language: m.Language,
-						Name:     "", // Macro name is extracted from source during execution
-					}
-				}
-				kwargs["_macros"] = macroList
-			}
 
 			// set() sets its argument as Python reads it: set(True) is a
 			// bool. A string argument may name a template variable, which
@@ -1541,7 +1521,7 @@ func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string)
 	if lang != "starlark" || r.macroRegistry.HasGoMacro(name) {
 		res, err := r.macroRegistry.ExecuteMacro(lang, name, value, nil)
 		if err != nil {
-			if macroErrorIsNotFound(err) {
+			if macroErrorIsNotFound(err) || macro.IsKeyError(err) {
 				return value, true, nil, nil
 			}
 			return nil, false, nil, fail(err)
@@ -1629,33 +1609,65 @@ func (r *Runtime) processInputFunctions(inputName string, data string, vars map[
 
 	result := data
 
-	// Process extract_commands if specified
-	if len(inputConfig.ExtractCommands) > 0 {
-		fn, ok := r.getInputFunc("extract_commands")
-		if ok {
-			processed, shouldContinue, err := fn(result, inputConfig.ExtractCommands, nil)
-			if err != nil {
-				return "", err
+	// TTP runs the function attributes in the order the tag gives them.
+	attrs := inputConfig.FunctionAttrs
+	if len(attrs) == 0 {
+		attrs = []string{"extract_commands", "functions", "macro"}
+	}
+	for _, attr := range attrs {
+		var stop bool
+		var err error
+		switch attr {
+		case "extract_commands":
+			result, stop, err = r.runInputExtractCommands(inputConfig, result)
+		case "functions":
+			result, stop, err = r.runInputCalls(inputConfig, result, vars)
+		case "macro":
+			// TTP reads the attribute as the call macro(value), one name
+			// (the compiler rejects macro="" and macro="a, b", #146).
+			if inputConfig.Macro != "" {
+				result, stop, err = r.runInputMacro(compiler.MacroAttrName(inputConfig.Macro), result)
 			}
-			if !shouldContinue {
-				return "", nil // Condition failed, stop processing
-			}
-			result = processed
+		}
+		if err != nil {
+			return "", err
+		}
+		if stop {
+			return result, nil
 		}
 	}
+	return result, nil
+}
 
-	// The functions attribute, read when the template compiled.
+// runInputExtractCommands runs the input's extract_commands attribute.
+func (r *Runtime) runInputExtractCommands(inputConfig *compiler.CompiledInput, data string) (result string, stop bool, err error) {
+	if len(inputConfig.ExtractCommands) == 0 {
+		return data, false, nil
+	}
+	fn, ok := r.getInputFunc("extract_commands")
+	if !ok {
+		return data, false, nil
+	}
+	processed, shouldContinue, err := fn(data, inputConfig.ExtractCommands, nil)
+	if err != nil {
+		return "", false, err
+	}
+	if !shouldContinue {
+		return "", true, nil // Condition failed, stop processing
+	}
+	return processed, false, nil
+}
+
+// runInputCalls runs the input's functions attribute, read when the
+// template compiled.
+func (r *Runtime) runInputCalls(inputConfig *compiler.CompiledInput, data string, vars map[string]interface{}) (result string, stop bool, err error) {
+	result = data
 	for _, c := range inputConfig.Calls() {
 		// Get function from registry (checks runtime overrides first)
 		fn, ok := r.getInputFunc(c.Name)
 		if !ok && c.Name == "macro" {
-			var stop bool
-			var err error
-			if result, stop, err = r.runInputMacro(compiler.MacroName(c), result); err != nil {
-				return "", err
-			}
-			if stop {
-				return result, nil
+			if result, stop, err = r.runInputMacro(compiler.MacroName(c), result); err != nil || stop {
+				return result, stop, err
 			}
 			continue
 		}
@@ -1666,24 +1678,14 @@ func (r *Runtime) processInputFunctions(inputName string, data string, vars map[
 		}
 		processed, shouldContinue, err := fn(result, c.ResolvedArgs(vars), nil)
 		if err != nil {
-			return "", fmt.Errorf("input function %s failed: %w", c.Name, err)
+			return "", false, fmt.Errorf("input function %s failed: %w", c.Name, err)
 		}
 		if !shouldContinue {
-			return "", nil // Condition failed, stop processing
+			return "", true, nil // Condition failed, stop processing
 		}
 		result = processed
 	}
-
-	// The macro attribute: TTP reads it as the call macro(value), one name
-	// (the compiler rejects macro="" and macro="a, b", #146).
-	if inputConfig.Macro != "" {
-		var err error
-		if result, _, err = r.runInputMacro(compiler.MacroAttrName(inputConfig.Macro), result); err != nil {
-			return "", err
-		}
-	}
-
-	return result, nil
+	return result, false, nil
 }
 
 // runInputMacro runs macro name on an input's text, as Python TTP's input

@@ -71,11 +71,17 @@ You can selectively include specific elements from the extended template:
            lookups="ip_table">
    </extend>
 
-**Include Macros:**
+**Run a Macro on the Template Text:**
+
+In Python TTP, ``macro`` names one macro, which gets the extended template's text before it loads and returns the text to use. gottp reads the attribute but doesn't run the macro yet (`#202 <https://github.com/roc-ops/gottp/issues/202>`_).
 
 .. code-block:: xml
 
-   <extend template="/path/to/base_template.ttp" macro="process_data, validate_data">
+   <macro>
+   def rename(text):
+       return text.replace('name="interfaces"', 'name="ports"')
+   </macro>
+   <extend template="/path/to/base_template.ttp" macro="rename">
    </extend>
 
 Full Extension

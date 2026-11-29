@@ -2,6 +2,7 @@ package macro
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -28,14 +29,24 @@ func TestStarlarkEngine_NotFoundIsTyped(t *testing.T) {
 // block's other functions load and run, as in Python.
 func TestStarlarkEngine_UndefinedNameIsNameError(t *testing.T) {
 	e := NewStarlarkEngine()
-	src := "def bad(data):\n    return helper_missing(data)\ndef attr(data):\n    return helper_missing.x\ndef good(data):\n    return data + '!'\n"
+	src := "def bad(data):\n    return helper_missing(data)\ndef attr(data):\n    return helper_missing.x\n" +
+		"def truth(data):\n    if helper_missing:\n        return 1\n    return 0\n" +
+		"def eq(data):\n    return helper_missing == 1\n" +
+		"def str_(data):\n    return str(helper_missing)\n" +
+		"def assign(data):\n    y = helper_missing\n    return data\n" +
+		"def length(data):\n    return len(helper_missing)\n" +
+		"def unexecuted(data):\n    if False:\n        return helper_missing\n    return data\n" +
+		"def good(data):\n    return data + '!'\n"
 	if err := e.RegisterMacroSource(src); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := e.ExecuteMacro("good", "a", nil); err != nil || got != "a!" {
 		t.Errorf("good: got %v, %v", got, err)
 	}
-	for _, name := range []string{"bad", "attr"} {
+	if got, err := e.ExecuteMacro("unexecuted", "a", nil); err != nil || got != "a" {
+		t.Errorf("unexecuted: got %v, %v", got, err)
+	}
+	for _, name := range []string{"bad", "attr", "truth", "eq", "str_", "assign", "length"} {
 		_, err := e.ExecuteMacro(name, "a", nil)
 		if err == nil || !strings.Contains(err.Error(), "NameError: name 'helper_missing' is not defined") || IsKeyError(err) {
 			t.Errorf("%s: got %v, want NameError", name, err)
@@ -43,6 +54,41 @@ func TestStarlarkEngine_UndefinedNameIsNameError(t *testing.T) {
 	}
 	if raised, err := CheckStarlarkSource(src); err != nil || raised {
 		t.Errorf("CheckStarlarkSource: got %v, %v; want no error", raised, err)
+	}
+}
+
+// A name a block's top-level code evaluates but nothing defines raises
+// NameError, which fails Python TTP's template load; so does a default
+// argument, which is evaluated when the def runs.
+func TestCheckStarlarkSource_TopLevelNameError(t *testing.T) {
+	for _, src := range []string{
+		"x = some_undefined\n",
+		"def m(data, x=some_undefined):\n    return data\n",
+		"y = some_undefined\nsome_undefined = 1\n",
+	} {
+		raised, err := CheckStarlarkSource(src)
+		if !raised || err == nil || !strings.Contains(err.Error(), "NameError: name 'some_undefined' is not defined") {
+			t.Errorf("%q: got %v, %v; want a raised NameError", src, raised, err)
+		}
+	}
+	// Another resolve error still fails the compile.
+	if raised, err := CheckStarlarkSource("def m(data):\n    return missing\nbreak\n"); raised || err == nil || !strings.Contains(err.Error(), "break") {
+		t.Errorf("break outside loop: got %v, %v; want a compile error", raised, err)
+	}
+}
+
+// A name only another block defines is undefined in this one, as each of
+// Python TTP's blocks is exec'd with its own globals.
+func TestStarlarkEngine_OtherBlocksNameIsNameError(t *testing.T) {
+	e := NewStarlarkEngine()
+	if err := e.RegisterMacroSource("def m(data):\n    return helper(data)\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RegisterMacroSource("def helper(data):\n    return data\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecuteMacro("m", "a", nil); err == nil || !strings.Contains(err.Error(), "NameError: name 'helper' is not defined") {
+		t.Errorf("got %v, want NameError", err)
 	}
 }
 
@@ -57,11 +103,20 @@ func TestCheckStarlarkSource(t *testing.T) {
 
 func TestIsKeyError(t *testing.T) {
 	e := NewStarlarkEngine()
-	src := "def pop(data):\n    return {}.pop('x')\ndef idx(data):\n    return [][1]\ndef nested(data):\n    return pop(data)\n"
+	src := "def pop(data):\n    return {}.pop('x')\ndef idx(data):\n    return [][1]\ndef nested(data):\n    return pop(data)\n" +
+		"def getitem(data):\n    return {}['x']\ndef popitem(data):\n    return {}.popitem()\n" +
+		"def setremove(data):\n    return set().remove(1)\ndef setpop(data):\n    return set().pop()\n" +
+		"def pct(data):\n    return '%(k)s' % {}\ndef format(data):\n    return '{k}'.format()\n" +
+		"def listremove(data):\n    return [].remove(1)\ndef index(data):\n    return 'a'.index('b')\n"
 	if err := e.RegisterMacroSource(src); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]bool{"pop": true, "nested": true, "idx": false} {
+	for name, want := range map[string]bool{
+		"pop": true, "nested": true, "getitem": true, "popitem": true, "setremove": true,
+		"setpop": true, "pct": true, "format": true,
+		// Python's ValueError and IndexError.
+		"idx": false, "listremove": false, "index": false,
+	} {
 		_, err := e.ExecuteMacro(name, "a", nil)
 		if got := IsKeyError(err); got != want {
 			t.Errorf("%s: IsKeyError(%v) = %v, want %v", name, err, got, want)
@@ -99,5 +154,45 @@ func TestJavaScriptEngine_NotFoundIsTyped(t *testing.T) {
 	}
 	if _, err := e.ExecuteMacro("nope", "a", nil); !errors.Is(err, ErrMacroNotFound) {
 		t.Errorf("got %v, want ErrMacroNotFound", err)
+	}
+}
+
+// A name bound to a value that isn't a function is Python's TypeError, as
+// Python TTP calls whatever the name holds; only a name nothing defines is
+// skipped as not found.
+func TestEngines_NotCallableIsTypeError(t *testing.T) {
+	js := NewJavaScriptEngine()
+	if err := js.RegisterMacroSource("var m = 5; var s = 'x';"); err != nil {
+		t.Fatal(err)
+	}
+	st := NewStarlarkEngine()
+	if err := st.RegisterMacroSource("m = 5\ns = 'x'\n"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		engine interface {
+			ExecuteMacro(string, interface{}, map[string]interface{}) (interface{}, error)
+		}
+		name, want string
+	}{
+		{js, "m", "TypeError: 'number' object is not callable"},
+		{js, "s", "TypeError: 'string' object is not callable"},
+		{st, "m", "TypeError: 'int' object is not callable"},
+		{st, "s", "TypeError: 'string' object is not callable"},
+	} {
+		_, err := c.engine.ExecuteMacro(c.name, "a", nil)
+		if err == nil || errors.Is(err, ErrMacroNotFound) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%T %s: got %v, want %q", c.engine, c.name, err, c.want)
+		}
+	}
+	if _, err := js.ExecuteMacro("nope", "a", nil); !errors.Is(err, ErrMacroNotFound) {
+		t.Errorf("js nope: got %v, want ErrMacroNotFound", err)
+	}
+}
+
+// The Python engine's KeyError is a KeyError.
+func TestIsKeyError_PythonEngine(t *testing.T) {
+	if !IsKeyError(fmt.Errorf("failed to call macro function m: %w", errKeyError)) {
+		t.Error("IsKeyError(errKeyError) = false")
 	}
 }

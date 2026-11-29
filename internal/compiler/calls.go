@@ -83,6 +83,8 @@ var scopeNames = sync.OnceValue(func() map[Scope]knownNames {
 	matchExtra := []string{
 		// handled when the template compiles (TTP's extract_funcs)
 		"re", "chain", "set", "default", "joinmatches", "ignore", "columns",
+		// run by the runtime (runMatchMacro)
+		"macro",
 		pattern.IndicatorStart, pattern.IndicatorEnd, pattern.IndicatorLine,
 		pattern.IndicatorExact, pattern.IndicatorExactSpace, pattern.IndicatorHeaders,
 	}

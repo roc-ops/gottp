@@ -1,6 +1,9 @@
 package parser
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Python TTP runs an output's macro and functions attributes in attribute
 // order (#142), so the parser records which comes first.
@@ -27,6 +30,32 @@ func TestParseOutput_MacroOrder(t *testing.T) {
 		o := tmpl.Outputs[0]
 		if o.Macro != tt.wantMacro || o.MacroBeforeFunctions != tt.wantBefore {
 			t.Errorf("%s: got Macro=%q MacroBeforeFunctions=%v, want %q %v", tt.output, o.Macro, o.MacroBeforeFunctions, tt.wantMacro, tt.wantBefore)
+		}
+	}
+}
+
+// Python TTP runs an input's function attributes (extract_commands,
+// functions, macro) in attribute order (#146), so the parser records it.
+func TestParseInput_FunctionAttrOrder(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{`<input name="a" macro="m" functions="macro('x')"/>`, "macro functions"},
+		{`<input name="a" functions="macro('x')" macro="m"/>`, "functions macro"},
+		{`<input name="a" extract_commands="show run" load="text" macro="m" functions="x"/>`, "extract_commands macro functions"},
+		{`<input name="a" load="text"/>`, ""},
+	}
+	for _, tt := range tests {
+		tmpl, err := ParseTemplate("<template>\n" + tt.input + "\n</template>")
+		if err != nil {
+			t.Fatalf("%s: %v", tt.input, err)
+		}
+		if len(tmpl.Inputs) != 1 {
+			t.Fatalf("%s: got %d inputs", tt.input, len(tmpl.Inputs))
+		}
+		if got := strings.Join(tmpl.Inputs[0].FunctionAttrs, " "); got != tt.want {
+			t.Errorf("%s: got FunctionAttrs %q, want %q", tt.input, got, tt.want)
 		}
 	}
 }

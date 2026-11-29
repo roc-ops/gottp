@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"i","src_range":[0,14],"record":{"intf":"Te1"}},
+  {"group_path":"i","src_range":[14,28],"record":{"intf":"Xe2"}}
+ ]
+}

@@ -21,6 +21,12 @@ func notFound(name string) error {
 	return fmt.Errorf("macro %s: %w", name, ErrMacroNotFound)
 }
 
+// notCallable is Python's error for calling a value of type typeName that
+// isn't a function, as Python TTP calls whatever a macro name holds.
+func notCallable(typeName string) error {
+	return fmt.Errorf("TypeError: '%s' object is not callable", typeName)
+}
+
 // StarlarkEngine executes Starlark macros
 type StarlarkEngine struct {
 	predeclared starlark.StringDict
@@ -48,35 +54,57 @@ func NewStarlarkEngine() *StarlarkEngine {
 
 // LoadStarlarkSource runs a macro block's source with predeclared and
 // returns its globals, as Python TTP's load_python_exec runs a <macro>
-// block. Python resolves names only when a function runs, so a name the
-// block uses but never defines is bound in predeclared to a value that
-// raises NameError when the macro uses it, and the block's other functions
+// block. Python resolves names only when they are evaluated, so a name the
+// block uses but never defines doesn't stop the block loading: it is
+// resolved as a predeclared name that predeclared doesn't bind, so every
+// evaluation of it raises (see nameError), and the block's other functions
 // still load. The error is a syntax.Error or resolve.ErrorList for source
 // that doesn't compile (Python TTP's SyntaxError: it logs it and skips the
 // block) and a *starlark.EvalError when the block's top-level code raises
 // (Python TTP's parse fails).
 func LoadStarlarkSource(source string, predeclared starlark.StringDict) (starlark.StringDict, error) {
-	thread := &starlark.Thread{Name: "macro"}
-	globals, err := starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, "<macro>", source, predeclared)
+	opts := syntax.LegacyFileOptions()
+	_, prog, err := starlark.SourceProgramOptions(opts, "<macro>", source, predeclared.Has)
 	var errs resolve.ErrorList
-	if err == nil || !errors.As(err, &errs) {
-		return globals, err
-	}
-	var undefined []string
-	for _, e := range errs {
-		name, ok := strings.CutPrefix(e.Msg, "undefined: ")
-		if !ok {
-			return nil, err
+	if err != nil && errors.As(err, &errs) {
+		undefined := make(map[string]bool)
+		for _, e := range errs {
+			name, ok := strings.CutPrefix(e.Msg, "undefined: ")
+			if !ok {
+				return nil, err
+			}
+			name, _, _ = strings.Cut(name, " ")
+			undefined[name] = true
 		}
-		name, _, _ = strings.Cut(name, " ")
-		undefined = append(undefined, name)
+		isPredeclared := func(name string) bool { return predeclared.Has(name) || undefined[name] }
+		_, prog, err = starlark.SourceProgramOptions(opts, "<macro>", source, isPredeclared)
 	}
-	for _, name := range undefined {
-		if _, ok := predeclared[name]; !ok {
-			predeclared[name] = undefinedName(name)
+	if err != nil {
+		return nil, err
+	}
+	thread := &starlark.Thread{Name: "macro"}
+	globals, err := prog.Init(thread, predeclared)
+	globals.Freeze()
+	return globals, nameError(err)
+}
+
+// nameError returns err, a Starlark evaluation error, with the error of
+// evaluating a name nothing defines (an undefined name LoadStarlarkSource
+// resolved as predeclared, or a global read before it is set) given as
+// Python's NameError.
+func nameError(err error) error {
+	var ee *starlark.EvalError
+	if !errors.As(err, &ee) {
+		return err
+	}
+	for _, f := range [...]string{"internal error: predeclared variable %s is uninitialized", "global variable %s referenced before assignment"} {
+		var name string
+		if n, _ := fmt.Sscanf(ee.Msg, f, &name); n == 1 && fmt.Sprintf(f, name) == ee.Msg {
+			ee.Msg = fmt.Sprintf("NameError: name '%s' is not defined", name)
+			break
 		}
 	}
-	return starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, "<macro>", source, predeclared)
+	return err
 }
 
 // CheckStarlarkSource loads a Starlark macro block on its own and returns
@@ -91,50 +119,46 @@ func CheckStarlarkSource(source string) (raised bool, err error) {
 	return errors.As(err, &ee), err
 }
 
-// IsKeyError reports whether err, a macro's error, is Starlark's form of a
-// Python KeyError: a missing dict key read with d[k] or d.pop(k). Python
-// TTP's match variable functions catch a KeyError (ttp.py check_matches).
+// keyErrors are Starlark's messages for the errors Python raises as
+// KeyError: d[k] and d.pop(k) of a missing key, popitem() of an empty dict,
+// remove(x) of a missing set element, pop() of an empty set, and a missing
+// key in "%(k)s" % d or "{k}".format().
+var keyErrors = []func(string) bool{
+	func(m string) bool { return strings.HasPrefix(m, "key ") && strings.HasSuffix(m, " not in dict") },
+	func(m string) bool { return strings.HasPrefix(m, "key not found: ") },
+	func(m string) bool {
+		return strings.HasPrefix(m, "format: keyword ") && strings.HasSuffix(m, " not found")
+	},
+	func(m string) bool {
+		switch m {
+		case "pop: missing key", "popitem: empty dict", "remove: missing key", "pop: empty set":
+			return true
+		}
+		return false
+	},
+}
+
+// errKeyError is the error, wrapped, of a Python macro that raises KeyError.
+var errKeyError = errors.New("KeyError")
+
+// IsKeyError reports whether err, a macro's error, is a Python KeyError:
+// the Python engine's errKeyError, or Starlark's form of one (see
+// keyErrors). Python TTP's match variable functions catch a KeyError
+// (ttp.py check_matches). JavaScript has no KeyError.
 func IsKeyError(err error) bool {
+	if errors.Is(err, errKeyError) {
+		return true
+	}
 	var ee *starlark.EvalError
 	if !errors.As(err, &ee) {
 		return false
 	}
-	if ee.Msg == "pop: missing key" {
-		return true
+	for _, is := range keyErrors {
+		if is(ee.Msg) {
+			return true
+		}
 	}
-	return strings.HasPrefix(ee.Msg, "key ") && strings.HasSuffix(ee.Msg, " not in dict")
-}
-
-// undefinedName stands for a name a macro block uses but doesn't define:
-// using it raises Python's NameError.
-type undefinedName string
-
-var (
-	_ starlark.Callable  = undefinedName("")
-	_ starlark.HasAttrs  = undefinedName("")
-	_ starlark.Mapping   = undefinedName("")
-	_ starlark.HasBinary = undefinedName("")
-)
-
-func (u undefinedName) err() error {
-	return fmt.Errorf("NameError: name '%s' is not defined", string(u))
-}
-func (u undefinedName) String() string        { return string(u) }
-func (u undefinedName) Type() string          { return "undefined" }
-func (u undefinedName) Freeze()               {}
-func (u undefinedName) Truth() starlark.Bool  { return starlark.True }
-func (u undefinedName) Hash() (uint32, error) { return 0, u.err() }
-func (u undefinedName) Name() string          { return string(u) }
-func (u undefinedName) CallInternal(*starlark.Thread, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
-	return nil, u.err()
-}
-func (u undefinedName) Attr(string) (starlark.Value, error) { return nil, u.err() }
-func (u undefinedName) AttrNames() []string                 { return nil }
-func (u undefinedName) Get(starlark.Value) (starlark.Value, bool, error) {
-	return nil, false, u.err()
-}
-func (u undefinedName) Binary(syntax.Token, starlark.Value, starlark.Side) (starlark.Value, error) {
-	return nil, u.err()
+	return false
 }
 
 // RegisterMacro registers a Starlark macro function
@@ -198,11 +222,11 @@ func (e *StarlarkEngine) ExecuteMacroStarlarkOn(thread *starlark.Thread, name st
 	callable, ok := fn.(starlark.Callable)
 	if !ok {
 		// Python TTP calls whatever the name holds.
-		return nil, fmt.Errorf("TypeError: '%s' object is not callable", fn.Type())
+		return nil, notCallable(fn.Type())
 	}
 	result, err := starlark.Call(thread, callable, starlark.Tuple{dataVal}, nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
+		return nil, fmt.Errorf("failed to call macro function %s: %w", name, nameError(err))
 	}
 	return result, nil
 }

@@ -1,0 +1,16 @@
+<macro>
+def popitem(data):
+    return {}.popitem()
+def set_remove(data):
+    return set().remove(data)
+def set_pop(data):
+    return set().pop()
+def percent(data):
+    return "%(k)s" % {}
+def fmt(data):
+    return "{k}".format()
+</macro>
+<group name="g">
+interface {{ name | macro("popitem") | macro("set_remove") }}
+ description {{ desc | macro("set_pop") | macro("percent") | macro("fmt") }}
+</group>

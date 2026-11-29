@@ -1,0 +1,10 @@
+<macro>
+def stop(data):
+    return False
+def up(data):
+    return data.replace("e", "E")
+</macro>
+<input name="Default_Input" macro="stop" functions="macro('up')"/>
+<group name="g">
+interface {{ name }}
+</group>

@@ -10,6 +10,8 @@ GoTTP supports the following input functions:
 * **macro** - Run input data through macro functions
 * **functions** - Pipe-separated list of input functions
 
+As in Python TTP, the ``extract_commands``, ``functions`` and ``macro`` attributes run in the order the ``<input>`` tag gives them.
+
 extract_commands
 ----------------
 
@@ -45,7 +47,7 @@ Pipe-separated list of input functions to apply in order.
 macro
 -----
 
-``macro="macro1, macro2, ..."``
+``macro="name"``
 
-Comma-separated list of macro function names to run input data through.
+Runs the input data through one macro, as ``functions="macro('name')"`` does. As in Python TTP, ``macro=""`` and ``macro="a, b"`` fail the compile; use ``functions="macro('a') | macro('b')"`` to run several. The macro's result replaces the data; ``True`` or ``None`` keeps it, and ``False`` keeps it and stops the input's other functions.
 

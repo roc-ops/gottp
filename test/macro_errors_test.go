@@ -1,6 +1,7 @@
 package test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -140,5 +141,106 @@ interface {{ name }}
 	_, err := parseMacroErr(js + strings.Replace(body, "nope", "boom", 1))
 	if err == nil || !strings.Contains(err.Error(), "group macro boom failed") {
 		t.Errorf("throwing macro: got error %v, want it to fail the parse", err)
+	}
+}
+
+// Every evaluation of a name nothing defines raises NameError, as in
+// Python, not just a call, index or attribute read: a truth test, ==,
+// str(), len() and a plain assignment too. A name only another block
+// defines is undefined in this one. Each case was checked against TTP
+// 0.10.1. (An unexecuted use doesn't raise; a repro pins it.)
+func TestMacroErrors_UndefinedNameRaisesWhenEvaluated(t *testing.T) {
+	group := `<group name="g" macro="m">
+interface {{ name }}
+</group>`
+	for name, macro := range map[string]string{
+		"assign":      "def m(data):\n    y = missing\n    data['x'] = str(y)\n    return data\n",
+		"compare":     "def m(data):\n    data['x'] = (missing == 1)\n    return data\n",
+		"truth":       "def m(data):\n    if missing:\n        data['x'] = 1\n    return data\n",
+		"str":         "def m(data):\n    data['x'] = str(missing)\n    return data\n",
+		"len":         "def m(data):\n    data['x'] = len(missing)\n    return data\n",
+		"operand":     "def m(data):\n    data['x'] = 1 + missing\n    return data\n",
+		"in loop":     "def m(data):\n    data['x'] = [missing for q in [1]]\n    return data\n",
+		"call":        "def m(data):\n    return missing(data)\n",
+		"other block": "def m(data):\n    return missing(data)\n</macro>\n<macro>\ndef missing(data):\n    return data\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			compile, err := parseMacroErr("<macro>\n" + macro + "</macro>\n" + group)
+			if err == nil || compile || !strings.Contains(err.Error(), "NameError: name 'missing' is not defined") {
+				t.Errorf("got error %v (compile %v), want a parse error with NameError", err, compile)
+			}
+		})
+	}
+	// A match variable macro's NameError isn't a KeyError: it raises too.
+	compile, err := parseMacroErr("<macro>\ndef m(data):\n    if missing:\n        return 1\n    return data\n</macro>\n<group name=\"g\">\ninterface {{ name | macro('m') }}\n</group>")
+	if err == nil || compile || !strings.Contains(err.Error(), "NameError: name 'missing' is not defined") {
+		t.Errorf("match macro: got error %v (compile %v), want a parse error with NameError", err, compile)
+	}
+}
+
+// A name a block's top-level code evaluates but nothing defines raises
+// NameError when the block loads, which fails TTP's template load: a plain
+// assignment, a default argument (evaluated when the def runs) and a global
+// read before it is set.
+func TestMacroErrors_TopLevelNameErrorFailsCompile(t *testing.T) {
+	for name, macro := range map[string]string{
+		"assign":        "x = missing\ndef m(data):\n    return data\n",
+		"default arg":   "def m(data, x=missing):\n    return data\n",
+		"before assign": "x = missing\nmissing = 1\ndef m(data):\n    return data\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			compile, err := parseMacroErr("<macro>\n" + macro + "</macro>\n" + macroErrGroup)
+			if err == nil || !compile || !strings.Contains(err.Error(), "NameError: name 'missing' is not defined") {
+				t.Errorf("got error %v (compile %v), want a compile error with NameError", err, compile)
+			}
+		})
+	}
+}
+
+// A macro name bound to a value that isn't a function raises TypeError, as
+// TTP calls whatever the name holds; for JavaScript too.
+func TestMacroErrors_NameNotAFunctionIsTypeError(t *testing.T) {
+	group := `<group name="g" macro="m">
+interface {{ name }}
+</group>`
+	for name, block := range map[string]string{
+		"starlark":   "<macro>\nm = 5\n</macro>\n",
+		"javascript": "<macro language=\"javascript\">\nvar m = 5;\n</macro>\n",
+	} {
+		_, err := parseMacroErr(block + group)
+		if err == nil || !strings.Contains(err.Error(), "object is not callable") {
+			t.Errorf("%s: got error %v, want TypeError", name, err)
+		}
+	}
+}
+
+// An input's extract_commands, functions and macro attributes run in the
+// order the tag gives them, as in Python TTP (#146). extract_commands is
+// replaced here so its effect shows.
+func TestInputFunctionAttrsRunInAttributeOrder(t *testing.T) {
+	opts := &gottp.CompileOptions{Functions: &gottp.Functions{Input: map[string]gottp.InputFunc{
+		"extract_commands": func(data string, _ []string, _ map[string]interface{}) (string, bool, error) {
+			return strings.ReplaceAll(data, "Gi", "X"), true, nil
+		},
+	}}}
+	macros := "<macro>\ndef s(data):\n    return data.replace('X', 'Y')\n</macro>\n"
+	for attrs, want := range map[string]string{
+		`extract_commands="show run" macro="s"`:                    "Y1",
+		`macro="s" extract_commands="show run"`:                    "X1",
+		`functions="macro('s')" extract_commands="show run"`:       "X1",
+		`extract_commands="show run" functions="macro('s')"`:       "Y1",
+		`macro="s" functions="extract_commands('x') | macro('s')"`: "Y1",
+	} {
+		ct, err := gottp.CompileTemplateWithOptions(macros+`<input name="Default_Input" `+attrs+"/>\n"+macroErrGroup, opts)
+		if err != nil {
+			t.Fatalf("%s: %v", attrs, err)
+		}
+		res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", attrs, err)
+		}
+		if got := fmt.Sprint(res); !strings.Contains(got, "name:"+want) {
+			t.Errorf("%s: got %s, want name %s", attrs, got, want)
+		}
 	}
 }

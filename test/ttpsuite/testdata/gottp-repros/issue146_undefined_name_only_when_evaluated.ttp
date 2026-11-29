@@ -1,0 +1,14 @@
+<macro>
+never_called = lambda d: missing_in_lambda
+def m(data):
+    if False:
+        data["never"] = missing_in_branch
+    data["empty"] = [missing_in_loop for q in []]
+    data["later"] = defined_later(data)
+    return data
+def defined_later(data):
+    return "ok"
+</macro>
+<group name="g" macro="m">
+interface {{ name }}
+</group>

@@ -245,6 +245,17 @@ func (v *Validator) ValidateTemplateString(templateStr, templateName string) *Va
 // ValidateMacroSource validates macro source code and returns warnings for
 // Python-specific features that are not compatible with Starlark
 func ValidateMacroSource(source, language string) []string {
+	if language != "" && language != "starlark" {
+		return nil
+	}
+	raised, err := macro.CheckStarlarkSource(source)
+	return ValidateCheckedMacroSource(source, language, raised, err)
+}
+
+// ValidateCheckedMacroSource is ValidateMacroSource for a Starlark source
+// whose macro.CheckStarlarkSource result the caller has, so the block's
+// top-level code doesn't run again.
+func ValidateCheckedMacroSource(source, language string, raised bool, checkErr error) []string {
 	var warnings []string
 	
 	// Only validate Starlark macros (default) - Python macros are expected to use Python syntax
@@ -287,8 +298,8 @@ func ValidateMacroSource(source, language string) []string {
 	// A name the block uses but doesn't define is not an error here: as in
 	// Python, using it raises NameError when the macro runs (#146). A block
 	// whose top-level code raises fails the compile (see the compiler).
-	if raised, err := macro.CheckStarlarkSource(source); err != nil && !raised {
-		warnings = append(warnings, fmt.Sprintf("macro failed to compile as Starlark and is skipped, as Python TTP skips a macro block with a SyntaxError; its macros are not available at parse time: %v", err))
+	if checkErr != nil && !raised {
+		warnings = append(warnings, fmt.Sprintf("macro failed to compile as Starlark and is skipped, as Python TTP skips a macro block with a SyntaxError; its macros are not available at parse time: %v", checkErr))
 	}
 
 	return warnings

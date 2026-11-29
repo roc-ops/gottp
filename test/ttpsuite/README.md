@@ -151,6 +151,11 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue146_match_macro_tuple_fields_then_filter` | passes; a function after the macro can still drop the match (#146) |
 | `issue146_match_macro_tuple_without_dict_is_list` | passes; a two-item tuple whose second item isn't a dict is the value, as a list (#146) |
 | `issue146_output_macro_tuple_is_list` | passes; an output macro's tuple is a list in the results (#146) |
+| `issue146_match_macro_keyerror_forms_keep_value` | passes; match variable macros raising each other Starlark form of `KeyError` (`popitem()` on an empty dict, `remove()` and `pop()` on a set, a missing key in `%` and `format()`) keep the value (#146) |
+| `issue146_input_macro_attr_order_macro_first` | passes; `<input macro="s" functions="macro('r')">` runs `s`, then `r`, in attribute order (#146) |
+| `issue146_input_macro_attr_order_functions_first` | passes; the same with the attributes reversed runs `r`, then `s` (#146) |
+| `issue146_input_macro_false_before_functions` | passes; an input `macro=` that returns False before `functions=` stops them (#146) |
+| `issue146_undefined_name_only_when_evaluated` | passes; an undefined name in an uncalled lambda, an unexecuted branch or an empty comprehension doesn't raise, and a function defined later in the block is found (#146) |
 | `issue147_group_macro_var_same_name` | passes; `macro="fan"` with `<vars>fan = "zzz"</vars>` runs the macro, on a top group and its child (#147) |
 | `issue147_group_macro_recorded_var_same_name` | passes; the same with a variable `fan` recorded by `record("fan")` (#147) |
 | `issue147_group_chain_macro_var_same_name` | passes; the same for `macro('fan')` in a `<vars>` chain; the chain name itself is a variable, as in TTP (#147) |

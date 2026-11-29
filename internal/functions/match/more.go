@@ -40,7 +40,6 @@ func (r *Registry) registerMoreFunctions() {
 	r.Register("rlookup", rlookup)
 	r.Register("to_net", toNet)
 	r.Register("print", printFunc)
-	r.Register("macro", macroFunc)
 	r.Register("gpvlookup", gpvlookup)
 	r.Register("dns", dns)
 	r.Register("rdns", rdns)
@@ -1659,93 +1658,4 @@ func printFunc(value interface{}, args []string, kwargs map[string]interface{}) 
 func toUnicode(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	// Go strings are already UTF-8, so this is a no-op
 	return value, nil
-}
-
-// macroFunc executes a macro function with the match result
-// The macro registry should be passed via kwargs["_macro_registry"]
-// The compiled template macros should be passed via kwargs["_macros"]
-func macroFunc(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	if len(args) < 1 {
-		return value, nil // No macro name provided, return as-is
-	}
-
-	macroName := args[0]
-	// Remove quotes if present
-	macroName = strings.Trim(macroName, `"'`)
-
-	// Get macro registry from kwargs
-	var macroRegistry interface {
-		ExecuteMacro(language, name string, data interface{}, ttpContext map[string]interface{}) (interface{}, error)
-	}
-
-	if registry, ok := kwargs["_macro_registry"]; ok {
-		if reg, ok := registry.(interface {
-			ExecuteMacro(language, name string, data interface{}, ttpContext map[string]interface{}) (interface{}, error)
-		}); ok {
-			macroRegistry = reg
-		}
-	}
-
-	if macroRegistry == nil {
-		return value, nil // No macro registry available, return as-is
-	}
-
-	// Get macros list from kwargs to find the language
-	var macros []struct {
-		Language string
-		Name     string
-	}
-	if macrosList, ok := kwargs["_macros"]; ok {
-		if mList, ok := macrosList.([]struct {
-			Language string
-			Name     string
-		}); ok {
-			macros = mList
-		}
-	}
-
-	// Try to find and execute the macro
-	var macroLang string
-	for _, m := range macros {
-		// Try to match by name (we'll need to extract function name from macro source)
-		// For now, try common languages
-		if macroLang == "" {
-			macroLang = m.Language
-		}
-	}
-
-	// Default to starlark if no language found
-	if macroLang == "" {
-		macroLang = "starlark"
-	}
-
-	// Execute macro
-	macroResult, err := macroRegistry.ExecuteMacro(macroLang, macroName, value, nil)
-	if err != nil {
-		// If macro not found, return original value (don't fail)
-		return value, nil
-	}
-
-	// Handle different return types based on Python TTP behavior:
-	// - True/False: treat as condition (return ConditionResult)
-	// - None/nil: continue processing (return original value)
-	// - Single item: replace value
-	// - Tuple of two: first is value, second is dict of additional fields (not fully supported yet)
-
-	// Check if result is boolean (condition)
-	if boolResult, ok := macroResult.(bool); ok {
-		// Return as ConditionResult
-		return &ConditionResult{
-			Value:     value,
-			Condition: boolResult,
-		}, nil
-	}
-
-	// Check if result is nil/None
-	if macroResult == nil {
-		return value, nil
-	}
-
-	// Otherwise, return the result (replaces value)
-	return macroResult, nil
 }

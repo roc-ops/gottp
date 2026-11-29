@@ -1,0 +1,4 @@
+interface e1
+ description one
+interface e2
+ description two

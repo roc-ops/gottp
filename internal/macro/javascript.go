@@ -106,10 +106,16 @@ func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContex
 		return nil, fmt.Errorf("failed to execute JavaScript macro: %w", err)
 	}
 
-	// Get the function
-	fn, ok := goja.AssertFunction(vm.Get(name))
-	if !ok {
+	// Get the function. A name the source doesn't define is skipped, as
+	// Python TTP skips it; one bound to a value that isn't a function is
+	// Python's TypeError, as TTP calls whatever the name holds.
+	val := vm.Get(name)
+	if val == nil {
 		return nil, notFound(name)
+	}
+	fn, ok := goja.AssertFunction(val)
+	if !ok {
+		return nil, notCallable(jsTypeName(val))
 	}
 
 	// Convert data to JS value
@@ -123,6 +129,25 @@ func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContex
 
 	// Convert result back to Go value
 	return e.jsToGo(result), nil
+}
+
+// jsTypeName is the JavaScript type of v, as typeof gives it.
+func jsTypeName(v goja.Value) string {
+	switch {
+	case goja.IsUndefined(v):
+		return "undefined"
+	case goja.IsNull(v):
+		return "null"
+	}
+	switch v.Export().(type) {
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	case int64, float64:
+		return "number"
+	}
+	return "object"
 }
 
 // goToJS converts a Go value to a JavaScript value
