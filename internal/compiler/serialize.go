@@ -38,11 +38,15 @@ func SaveCompiledTemplate(compiled *CompiledTemplate, w io.Writer, format Serial
 	case FormatJSON:
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(encodableCopy(reflect.ValueOf(compiled)).Interface())
+		return encoder.Encode(encodableCopy(reflect.ValueOf(compiled), nil).Interface())
 	case FormatYAML:
+		v, err := yamlEncodable(compiled)
+		if err != nil {
+			return err
+		}
 		encoder := yaml.NewEncoder(w)
 		defer encoder.Close()
-		return encoder.Encode(encodableCopy(reflect.ValueOf(compiled)).Interface())
+		return encoder.Encode(v)
 	default:
 		return fmt.Errorf("unsupported format: %s", format)
 	}
