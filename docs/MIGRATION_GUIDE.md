@@ -16,7 +16,7 @@ Templates saved with `SaveCompiledTemplate` keep the regexes they were compiled 
 - **Captures keep trailing whitespace** ([#33](https://github.com/roc-ops/gottp/issues/33)). `{{ x | re(".*") }}` on `a 1  ` gives `"1  "`; it used to give `"1"`. A trailing `{{ ignore(".*") }}` now matches a line with trailing whitespace. Add `| strip` (or `rstrip`) where you relied on the trimming.
 - **Indented template lines match the exact indent** ([#30](https://github.com/roc-ops/gottp/issues/30)). A template line indented by two spaces used to match any indent. Now it matches exactly two spaces, and a tab matches only a tab. Make the template's indent match the data. Whitespace inside a line still matches any run of spaces and tabs.
 - **A template with no tags keeps its first line's indent.** ` Core {{ c }}` matches ` Core 1` but not `Core 1`.
-- **Blank data lines are matched** ([#162](https://github.com/roc-ops/gottp/issues/162)). A template line that can match an empty string (`{{ x | re(".*") }}`, `_line_`) now matches blank lines too.
+- **Blank data lines are matched** ([#162](https://github.com/roc-ops/gottp/issues/162)). A template line whose regex can match the blank line now matches it: `{{ x | re(".*") }}` matches an empty line, and `_line_` or `re("[ ]+")` matches a line of only spaces.
 - **One template line per data line.** When several template lines match the same data line, only one is used, as in TTP. A `_start_` line wins first, then other start lines, then ordinary lines, then `_line_` lines.
 - **Regexes are Python's** ([#151](https://github.com/roc-ops/gottp/issues/151)). `\d`, `\s` and `\w` match Unicode characters. Strings in function arguments use Python's escapes.
 
@@ -25,7 +25,7 @@ Templates saved with `SaveCompiledTemplate` keep the regexes they were compiled 
 - **Function arguments are Python literals.** `default(False)` is `false`, `default(5)` is the number `5`, and `equal(1)` no longer matches the text `1` until `to_int` turns it into a number. A broken call (an unterminated quote, unbalanced brackets, `f(a,,b)`) is a compile error.
 - **`upper`, `lower`, `strip`, `lstrip`, `rstrip`, `split`, `replace`, `startswith` and `endswith` are Python's `str` methods.** `split()` without an argument splits on whitespace; it used to split on `,`. `split` no longer trims each part. `strip(chars)` strips those characters.
 - **A `|` inside quotes splits the function chain**, as in TTP, and now warns. `re("UP|DOWN")` is two broken calls. Put the regex in `<vars>` and pass its name.
-- **Unknown function names warn and are skipped**, including the TTP functions GoTTP doesn't support (group `lookup` and `str_to_unicode`; output `validate`, `validate_yangson` and `deepdiff`).
+- **Unknown function names warn and are skipped**, including the TTP functions GoTTP doesn't support (group `lookup` and `str_to_unicode`; output `validate`, `validate_yangson` and `deepdiff`). Written as attributes (`lookup="..."`, `<output validate="..."/>`), these are skipped without a warning ([#251](https://github.com/roc-ops/gottp/issues/251)).
 - **Several `re()` or pattern names on one variable are alternatives**, as in TTP. GoTTP used to use the first.
 
 ### Groups and Results
@@ -33,6 +33,7 @@ Templates saved with `SaveCompiledTemplate` keep the regexes they were compiled 
 - **Defaults are filled before group functions run**, and group function attributes run in template order.
 - **`record=` no longer merges records**; it records the variable for later groups, as TTP's `record` does.
 - **A group macro's in-place changes are kept.** A group macro returning `False` drops the record; `True` or `None` keeps it with its changes.
+- **Child group functions no longer see the parent's values.** A child's `default=`, `contains_val=`, `exclude_val=`, `macro=` and `set=` resolve names against template variables, recorded values and the parse's vars, as in TTP. `record` a parent value in the parent to use it in a child.
 - **Child groups only see their parent's region** of the input, and records are saved at their own paths, as in TTP.
 - **Values on an `_end_` line are discarded**, and matches past the last `_end_` are dropped.
 - **A repeated start line starts a new record**, and a start line rejected by a condition ends the current record.
@@ -44,7 +45,7 @@ Templates saved with `SaveCompiledTemplate` keep the regexes they were compiled 
 ### API
 
 - **`Parse` no longer validates YANG** ([#58](https://github.com/roc-ops/gottp/issues/58)). `CompiledTemplate.Parse` and `Runtime.Parse` used to run YANG validation and drop the results. They now ignore `ParseOptions.YANGModules`. Use `ParseWithValidation` to get `ValidationResults`. See [YANG Validation](USER_GUIDE.md#yang-validation).
-- **YANG validation is stricter.** `pattern`, `enumeration` and `identityref` are checked. A `yang=` path one level too high (the container instead of the list) is an error. Integer leaves reject fractions. `length` counts characters.
+- **YANG validation is stricter.** `pattern`, `enumeration` and `identityref` are checked. Leaves under `choice`/`case` are type-checked, and only one case may be present. A `yang=` path one level too high (the container instead of the list) is an error. Integer leaves reject fractions. `length` counts characters.
 - **`ParseStream` refuses more templates.** Templates that use group features the streaming path doesn't implement, or a `yang=` group with `YANGModules` set, now return `*TemplateNotStreamableError` instead of streaming records that differ from `Parse`.
 - **The Python-style API keeps every input**, even under a repeated name ([#192](https://github.com/roc-ops/gottp/issues/192)).
 - **Source maps**: a match's `EndCol` includes the line's trailing whitespace.
@@ -117,7 +118,7 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **Group `lookup` is not supported** ([#75](https://github.com/roc-ops/gottp/issues/75)), nor are output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)).
 - **`<template pathchar=...>` is ignored** ([#239](https://github.com/roc-ops/gottp/issues/239)).
 - **Nested `<template>` children are merged into one result** ([#77](https://github.com/roc-ops/gottp/issues/77)).
-- **`<extend>`** filters, `<vars>` from the extended file, and `<extend>` inside a `<group>` are not applied ([#93](https://github.com/roc-ops/gottp/issues/93), [#74](https://github.com/roc-ops/gottp/issues/74)).
+- **`<extend>`**: `<vars>` from the extended file are not loaded, some filters (for example `groups=` naming a group with a dynamic path) don't select what TTP selects, `<extend>` inside a `<group>` is ignored, and `<extend macro=...>` is ignored ([#93](https://github.com/roc-ops/gottp/issues/93), [#74](https://github.com/roc-ops/gottp/issues/74), [#202](https://github.com/roc-ops/gottp/issues/202)).
 - **Formatter output from `<output>`** gets an extra list level ([#98](https://github.com/roc-ops/gottp/issues/98)), and a group's `output=` results are merged into the main result ([#110](https://github.com/roc-ops/gottp/issues/110)).
 
 Compile each template and read `GetWarnings()`. GoTTP warns about many constructs it reads differently from TTP, or not at all.
@@ -324,7 +325,7 @@ compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 
 **A value has trailing spaces.** Greedy captures keep them, as in TTP. Add `| rstrip`.
 
-**A function doesn't work.** Read `GetWarnings()`: unknown and unsupported functions are reported there and skipped.
+**A function doesn't work.** Read `GetWarnings()`: unknown and unsupported functions are reported there and skipped (except unsupported ones written as attributes, [#251](https://github.com/roc-ops/gottp/issues/251)).
 
 **A macro doesn't run.** Read `GetWarnings()`: a macro block that fails to compile as Starlark is skipped. Check the macro name and that it doesn't read `_ttp_`.
 
@@ -344,7 +345,7 @@ compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 | Python macros | ✅ | ⚠️ | Run as Starlark; `_ttp_` is empty; some syntax unsupported |
 | JavaScript macros | ❌ | ✅ | GoTTP only |
 | Go functions | ❌ | ✅ | `CompileOptions.Functions` / `ParseOptions.Functions` |
-| Template extension | ✅ | ⚠️ | Filters and `<extend>` in a group not applied |
+| Template extension | ✅ | ⚠️ | Some filters, `<vars>` from the extended file, and `<extend>` in a group |
 | YANG validation | `validate_yangson` | `ParseWithValidation` | Different features; see the User Guide |
 | Stateless parsing | ❌ | ✅ | |
 | Saved compiled templates | ❌ | ✅ | gob, JSON, YAML |

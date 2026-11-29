@@ -171,7 +171,7 @@ A variable with no pattern matches one word (`\S+`). Use a pattern name or `re()
  name {{ name | re(".*") }}
 ```
 
-`IP` matches an IPv4 address and `IPV6` an IPv6 address. `MAC`, `PREFIX`, `DIGIT`, `PHRASE`, `ORPHRASE` and `_line_` are the other common ones; see `docs/source/Match Variables/Patterns.rst`.
+`IP` matches an IPv4 address and `IPV6` an IPv6 address. `MAC`, `PREFIX`, `DIGIT`, `PHRASE` and `ORPHRASE` are the other common ones (`_line_` is an indicator, not a pattern); see `docs/source/Match Variables/Patterns.rst`.
 
 ### Group Attributes
 
@@ -242,7 +242,7 @@ Some common match variable functions:
 
 The full list, with GoTTP's differences, is in `docs/source/Match Variables/Functions.rst`. Group functions are in `docs/source/Groups/Functions.rst`.
 
-These TTP functions are not supported. They produce a compile warning and are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)).
+These TTP functions are not supported and are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)). In `functions=` or `chain=` they produce a compile warning. Written as an attribute (`lookup="..."`, `<output validate="..."/>`), they are skipped without a warning ([#251](https://github.com/roc-ops/gottp/issues/251)).
 
 ## Macros
 
@@ -315,7 +315,7 @@ Templates can include other templates:
 
 `<extend>` takes the filters `groups`, `inputs`, `outputs`, `vars` and `lookups`. These differ from TTP:
 
-- `<vars>` from the extended file and the filters are not applied ([#93](https://github.com/roc-ops/gottp/issues/93)).
+- `<vars>` from the extended file are not loaded, and some filters (for example `groups=` naming a group with a dynamic path) don't select what TTP selects ([#93](https://github.com/roc-ops/gottp/issues/93)).
 - `<extend>` inside a `<group>` is ignored ([#74](https://github.com/roc-ops/gottp/issues/74)).
 - `<extend macro=...>` is ignored ([#202](https://github.com/roc-ops/gottp/issues/202)).
 
@@ -335,7 +335,7 @@ if err != nil {
 	log.Fatal(err)
 }
 for _, w := range compiled.GetWarnings() {
-	log.Println("warning:", w)
+	fmt.Println("warning:", w)
 }
 ```
 
@@ -523,7 +523,7 @@ Submodules are accepted. A submodule is registered under its `belongs-to` module
 
 ### Results
 
-`ParseResult.ValidationResults` is a `map[string]*yang.ValidationResult`, keyed by group name. A nested group's key adds the parent record's index, for example `interfaces[0]`. Each result has:
+`ParseResult.ValidationResults` is a `map[string]*yang.ValidationResult` (an internal type: read its fields), keyed by group name. A nested group's key adds the parent record's index, for example `interfaces[0]`. Each result has:
 
 - `Valid`: false when there is at least one error
 - `Errors` and `Warnings`: `[]*yang.ValidationError`, with `GroupName`, `Path`, `Field` and `Message`. `Line` and `Column` are always 0; errors don't point to the input.
@@ -605,7 +605,7 @@ err := compiled.ParseStream(inputs, nil, nil,
 	})
 ```
 
-Not every template can stream. `gottp.WhyNotStreamable(compiled)` says why one can't, and `ParseStream` returns `*TemplateNotStreamableError` (`errors.Is(err, gottp.ErrTemplateNotStreamable)`) for it. The rules are in the [README](../README.md#streaming-mode-parsestream).
+Not every template can stream. `gottp.WhyNotStreamable(compiled)` returns whether it can stream and, if not, the reasons (`(bool, []string)`), and `ParseStream` returns `*TemplateNotStreamableError` (`errors.Is(err, gottp.ErrTemplateNotStreamable)`) for it. The rules are in the [README](../README.md#streaming-mode-parsestream).
 
 ## Saving Compiled Templates
 

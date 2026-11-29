@@ -23,8 +23,8 @@ Supported:
 - Template parsing, match variables, indicators (`_start_`, `_end_`, `_line_`, `_headers_`, ...), groups, nested groups, dynamic paths
 - `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>`, `<doc>`
 - Input loaders: text, yaml, json, csv, file, directory, url, database
-- Output formatters: raw, json, yaml, csv, table, pprint, tabulate, excel, jinja2, n2g
-- Match, group, input and output functions, except these TTP functions, which warn and are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80))
+- Output formatters: raw, json, yaml, csv, table, pprint, tabulate, excel, jinja2 (not `n2g`)
+- Match, group, input and output functions, except these TTP functions, which are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)). They warn in `functions=`/`chain=`, but not when written as attributes ([#251](https://github.com/roc-ops/gottp/issues/251))
 - Compile warnings for constructs gottp skips or reads differently (`GetWarnings()`)
 
 Regexes are read as Python regexes and run on Go's RE2 engine, so backreferences and lookaround are compile errors.
@@ -98,7 +98,7 @@ err := compiled.ParseStream(inputs, nil, nil,
     })
 ```
 
-Returns `*TemplateNotStreamableError` (matching `errors.Is(err, gottp.ErrTemplateNotStreamable)`) on templates that don't meet the streamability criteria, and when `ParseOptions.YANGModules` is set and a group has `yang=` (streaming doesn't validate). Use `gottp.WhyNotStreamable(compiled)` to audit a template before calling.
+Returns `*TemplateNotStreamableError` (matching `errors.Is(err, gottp.ErrTemplateNotStreamable)`) on templates that don't meet the streamability criteria, and when `ParseOptions.YANGModules` is set and a group has `yang=` (streaming doesn't validate). Use `gottp.WhyNotStreamable(compiled)` (it returns `(bool, []string)`: whether the template can stream, and the reasons if not) to audit a template before calling.
 
 Streamability requires: top-level group, no nested children, no `joinmatches`, a record boundary (`_start_` indicator or fully line-anchored patterns) with every pattern line-anchored, and per-record group functions only in `functions=`/`chain=` (no `itemize` / `expand`). The streaming path applies only `functions=`/`chain=` and `macro=`, so a group is also not streamable when it uses a group function as an attribute (`contains=`, `record=`, `expand=`, ...), `default=`, `void`, `method="table"`, `set()` defaults on a line without text, a dynamic path (`{{ var }}` in `name=`), or `default()` on its start line. A group attribute that names a custom group function (from `CompileOptions` or `ParseOptions`) makes `ParseStream` return `*TemplateNotStreamableError` too. A template either streams the records `Parse` would return, or fails up front. The one exception is merging: under a path ending in `**` (or the null path `_`) `Parse` merges the records saved at one key, as TTP does, while `ParseStream` emits each record. In a group with an `_end_` line, `ParseStream` first runs only the `_start_` and `_end_` patterns' regexes over the input to find where TTP's `run_re` cuts the group (TTP drops the `_line_` records more than one line past the last `_end_`), then streams with the cut known, so memory stays bounded and records arrive as they're matched. The first pass stops at each pattern's last match, scanning backward from the end of the input. When an `_end_` line never matches, it reads the whole input (about 7% more time on a typical template).
 
