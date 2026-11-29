@@ -1,0 +1,8 @@
+<vars name="site_vars">
+site = "lab"
+location = site
+</vars>
+
+<group name="intf">
+interface {{ name }}
+</group>

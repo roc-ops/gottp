@@ -1584,6 +1584,9 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 					}
 				}
 				kwargs["_lookup_tables"] = lookupTables
+				if funcName == "lookup" {
+					setLookupCallArgs(kwargs, c, args)
+				}
 				// Also pass match data for add_field support
 				if matchData != nil {
 					kwargs["_match_data"] = matchData
@@ -2457,22 +2460,31 @@ func letOrCopy(name string, value interface{}, c *call.Call) (result interface{}
 }
 
 // deepCopyValue copies the lists and dicts in v, as Python's deepcopy does.
-func deepCopyValue(v interface{}) interface{} {
-	switch t := v.(type) {
-	case []interface{}:
-		out := make([]interface{}, len(t))
-		for i, x := range t {
-			out[i] = deepCopyValue(x)
-		}
-		return out
-	case map[string]interface{}:
-		out := make(map[string]interface{}, len(t))
-		for k, x := range t {
-			out[k] = deepCopyValue(x)
-		}
-		return out
-	case []string:
-		return append([]string(nil), t...)
+func deepCopyValue(v interface{}) interface{} { return match.DeepCopyValue(v) }
+
+// setLookupCallArgs passes lookup() its name and add_field arguments as
+// Python reads the call lookup(name=None, template=None, group=None,
+// add_field=False): by position or by keyword, add_field with its Python
+// type (add_field=False is no add_field). args are the positional
+// arguments as strings, a template variable's value for its name.
+func setLookupCallArgs(kwargs map[string]interface{}, c *call.Call, args []string) {
+	delete(kwargs, "_lookup_name")
+	var addField interface{} = false
+	if len(args) > 0 {
+		kwargs["_lookup_name"] = args[0]
 	}
-	return v
+	if len(c.Args) > 3 {
+		addField = c.Args[3]
+	}
+	for _, kw := range c.Kwargs {
+		switch kw.Key {
+		case "name":
+			if s, ok := kw.Value.(string); ok {
+				kwargs["_lookup_name"] = s
+			}
+		case "add_field":
+			addField = kw.Value
+		}
+	}
+	kwargs["_lookup_add_field"] = addField
 }

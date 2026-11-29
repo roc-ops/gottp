@@ -1,0 +1,11 @@
+<lookup name="ports" load="python">
+# port descriptions
+{
+    "Gi1": {"desc": "uplink", "vlans": (10, 20), "lag": None},  # a tuple
+    'Gi2': {"desc": "server", "trunk": True},
+}
+</lookup>
+
+<group name="intf">
+interface {{ name | lookup("ports", add_field="info") }}
+</group>

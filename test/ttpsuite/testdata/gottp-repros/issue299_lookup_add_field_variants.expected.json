@@ -1,0 +1,27 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "name": "Gi1",
+     "pos": "one"
+    },
+    {
+     "name": "Gi2",
+     "pos": "two"
+    },
+    {
+     "name": "Gi3",
+     "pos": "three"
+    }
+   ],
+   "off": {
+    "name": "two"
+   },
+   "empty": {
+    "name": "Gi3",
+    "": "three"
+   }
+  }
+ ]
+]

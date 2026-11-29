@@ -183,9 +183,9 @@ func TestLoadLookupFromCSV_Basic(t *testing.T) {
 	if entry["prefix_num"] != "734" {
 		t.Errorf("Expected prefix_num='734', got %v", entry["prefix_num"])
 	}
-	// Key column should also be present in the row data
-	if entry["asn"] != "65100" {
-		t.Errorf("Expected asn='65100', got %v", entry["asn"])
+	// The key column is the key, not a field (as Python TTP's load_csv).
+	if _, ok := entry["asn"]; ok {
+		t.Errorf("Expected no asn field, got %v", entry["asn"])
 	}
 }
 
@@ -312,5 +312,19 @@ router bgp {{ bgp_as | lookup("bgp_asn", add_field="as_details") }}
 	}
 	if asDetails["as_name"] != "Subs" {
 		t.Errorf("Expected as_name='Subs', got %v", asDetails["as_name"])
+	}
+}
+
+// TestLoadLookupFromCSV_ShortAndBlankRows checks that LoadLookupFromCSV
+// loads as <lookup load="csv"> does: a blank row is skipped and a short
+// row has the columns it has.
+func TestLoadLookupFromCSV_ShortAndBlankRows(t *testing.T) {
+	result, err := gottp.LoadLookupFromCSV("t", []byte("k,a,b\n\nGi1,one\nGi2,x,y\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(result)
+	if want := `{"t":{"Gi1":{"a":"one"},"Gi2":{"a":"x","b":"y"}}}`; string(got) != want {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }

@@ -136,15 +136,29 @@ Function arguments and type methods
 Template variables
 ------------------
 
-* ``<vars>`` values that are expressions are kept as text; ``b"x"`` loses its
+* ``<vars>`` values that are expressions are kept as text, with a warning; ``b"x"`` loses its
   closing quote (`#242 <https://github.com/roc-ops/gottp/issues/242>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-expressions-and-bytes-are-kept-as-text-242>`__).
-* A ``<lookup>`` or ``<vars>`` ``python`` body that is a bare dict literal
-  loads nothing; use ``load="json"``
-  (`#247 <https://github.com/roc-ops/gottp/issues/247>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-python-body-that-is-a-bare-dict-literal-247>`__).
-* ``<vars load="csv">`` gives its rows under ``_items_`` instead of keyed by
-  the first column (`#250 <https://github.com/roc-ops/gottp/issues/250>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-loadcsv-rows-250>`__).
+* A ``<lookup>`` or ``<vars>`` ``python`` body gottp can't read (with no
+  ``name = value`` line, and not a dict literal) loads nothing, with a
+  warning, where TTP evaluates it as Python code
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#python-bodies-gottp-cant-read-247>`__).
+* ``include=`` that names no file fails the compile, where TTP loads the
+  path's text as data (or, with ``ini``, skips the file and loads only the
+  tag's text). A CSV ``key=`` that isn't a header fails the compile in a
+  ``<lookup>``, and in ``<vars>`` loads nothing with a warning, where TTP
+  loads an empty table or no vars, silently
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#include-that-names-no-file-and-csv-tables-gottp-cant-key-96-250>`__).
+* A quoted CSV field that spans lines keeps its newline, which TTP drops
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-csv-field-with-a-newline-keeps-it-250>`__).
+* A lookup's result is a copy, so a macro that edits it doesn't edit the
+  table, where TTP's edit shows in every match of the row and in later parses
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-lookups-result-is-a-copy>`__).
+* ``lookup("a.b")`` finds a lookup named ``a.b`` when there is no lookup
+  ``a``, where TTP finds nothing
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#lookup-finds-a-lookup-whose-name-has-a-dot>`__).
+* Keys are strings, so the keys ``1`` and ``"1"`` are one key, and a YAML
+  mapping with both fails to load
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#keys-that-are-one-python-key-but-two-strings>`__).
 * ``<vars>`` values written as JSON (``true``, ``null``) are read, with a
   warning; TTP fails to load them
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-values-that-are-json-not-python-gottp-extension-cluster-5>`__).
@@ -243,7 +257,7 @@ Outputs and numbers
 Other open differences
 ----------------------
 
-YAML ``<vars>`` with a repeated key, ``include=`` files, the group
+``lookup(template=...)``, ``include=`` on ``<output>``, the group
 ``validate=`` attribute and more are tracked as issues.
 See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#other-open-differences>`__ and the
 `v0.2 TTP parity milestone <https://github.com/roc-ops/gottp/milestone/2>`_.

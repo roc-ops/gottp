@@ -3,6 +3,7 @@ package variable
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -204,6 +205,10 @@ func (p *pyLiteralParser) sequence(end byte) (interface{}, error) {
 
 func (p *pyLiteralParser) dict() (interface{}, error) {
 	out := map[string]interface{}{}
+	// keys maps a key's Python identity to the result key it was first
+	// given, so keys Python finds equal (1, 1.0 and True) are one key that
+	// keeps its first form and takes the last value, as in a Python dict.
+	keys := map[string]string{}
 	for {
 		p.skipSpace()
 		if p.i < len(p.s) && p.s[p.i] == '}' {
@@ -224,7 +229,13 @@ func (p *pyLiteralParser) dict() (interface{}, error) {
 		if err != nil {
 			return nil, err
 		}
-		out[fmt.Sprint(k)] = v
+		id := pyKeyIdentity(k)
+		key, seen := keys[id]
+		if !seen {
+			key = fmt.Sprint(k)
+			keys[id] = key
+		}
+		out[key] = v
 		p.skipSpace()
 		if p.i >= len(p.s) {
 			return nil, fmt.Errorf("unterminated dict")
@@ -484,4 +495,24 @@ func isStringPrefix(prefix string) bool {
 		return true
 	}
 	return false
+}
+
+// pyKeyIdentity is a dict key's identity as Python's == and hash see it:
+// True, 1 and 1.0 are the same key, and "1" another.
+func pyKeyIdentity(k interface{}) string {
+	switch x := k.(type) {
+	case bool:
+		if x {
+			return "n:1"
+		}
+		return "n:0"
+	case int:
+		return fmt.Sprintf("n:%d", x)
+	case float64:
+		if x == math.Trunc(x) && math.Abs(x) < 1<<62 {
+			return fmt.Sprintf("n:%d", int64(x))
+		}
+		return fmt.Sprintf("n:%v", x)
+	}
+	return fmt.Sprintf("%T:%v", k, k)
 }

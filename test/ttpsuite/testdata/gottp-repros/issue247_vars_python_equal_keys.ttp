@@ -1,0 +1,7 @@
+<vars name="v">
+{1: "int", 1.0: "float", True: "bool", 0: "zero", False: "false", "b": "str"}
+</vars>
+
+<group name="intf">
+interface {{ name }}
+</group>

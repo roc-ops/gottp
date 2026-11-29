@@ -47,13 +47,13 @@ Name of the loader to use to render supplied variables data. Default is ``python
 
 Supported loaders:
 
-* ``python`` - ``name = value`` lines. A body that is one bare dict literal loads nothing in gottp, where TTP reads it (`#247 <https://github.com/roc-ops/gottp/issues/247>`_); use ``json`` for that
-* ``yaml`` - Relies on YAML parser to load YAML structured data
-* ``json`` - Used to load JSON formatted variables data
-* ``ini`` - INI structured file (using configparser)
+* ``python`` - ``name = value`` lines whose values are Python literals, or one dict literal (``{"10.0.0.1": "host1"}``), which TTP reads with ``eval``. A value that names an earlier variable is its value. TTP runs the body as Python code; gottp reads only these literals, and a body it can't read (an expression such as ``1 + 2``, a call, a list) loads no table, with a compile warning
+* ``yaml`` - YAML, as PyYAML's ``safe_load`` reads it: a key written twice keeps its last value
+* ``json`` - JSON; a key written twice keeps its last value, as in Python
+* ``ini`` - INI ``[section]`` and ``key = value`` (or ``key: value``) lines: each section is a table, so look values up with ``lookup("name.section")``
 * ``csv`` - CSV formatted data loaded with CSV parser
 
-If load is CSV, first column by default will be used to create lookup dictionary. It is possible to supply ``key`` with column name that should be used as keys for row data. If any other type of load provided (e.g., python or yaml), that data must have a dictionary structure, where keys will be compared against match result and on success data associated with given key will be included in results.
+If load is CSV, each row is keyed by its first column, or by the column ``key`` names, and holds the row's other columns; a blank row is skipped, a later row with the same key replaces an earlier one, and a row shorter than the headers has only the columns it has. A ``key`` that isn't a header, or a row with more columns than the headers, fails the compile (TTP loads no table for the first and fails on the second); in ``<vars>`` they load nothing, with a warning. A quoted field that spans lines keeps its newline, which TTP drops. If any other type of load provided (e.g., python or yaml), that data must have a dictionary structure, where keys will be compared against match result and on success data associated with given key will be included in results.
 
 **Example:**
 
@@ -69,9 +69,18 @@ include
 
 ``include="path"``
 
-Specifies location of the file to load lookup table from. A YAML file loads; a
-CSV file doesn't in this release
-(`#96 <https://github.com/roc-ops/gottp/issues/96>`_).
+Specifies the file to load the lookup table from, with the ``load`` loader, as
+in TTP: a path absolute or relative to the working directory, or else inside the
+directory the ``TTP_TEMPLATES_DIR`` environment variable names. A directory
+(relative to the working directory) loads every file in it, in name order. The
+file's text goes after the tag's own text, so with ``yaml`` or ``json`` a key
+in the file overrides the same key in the tag; with ``ini`` the file is read
+first and the tag's text over it. A directory entry that is a symlink to a
+file is read, as in TTP. A path that names no file fails the compile, with every
+loader: TTP loads the path's own text as the table with ``python``, ``yaml``,
+``json`` and ``csv``, and with ``ini`` skips the file and loads only the tag's
+text, silently. In the browser editor, which has no file system, ``include``
+fails the same way.
 
 **Example:**
 
@@ -127,7 +136,32 @@ CSV table the added field is the row's other columns:
    </lookup>
 
 gives ``"info": {"hostname": "host1", "location": "dc1"}`` with
-``lookup("ip_table", add_field="info")``.
+``lookup("ip_table", add_field="info")``, and without ``add_field`` the match
+becomes ``{"hostname": "host1", "location": "dc1"}``.
+
+``lookup`` takes TTP's arguments: ``lookup(name, template, group, add_field)``,
+by position or by keyword (``lookup(name="ip_table")``). ``add_field=False``
+is no ``add_field``. ``template`` and ``group`` (looking up in other results)
+are not supported (`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
+
+The name is a dotted path into the lookup's data, as in TTP: with
+
+.. code-block:: xml
+
+   <lookup name="aux" load="yaml">
+   ports:
+     Gi1: uplink
+   </lookup>
+
+``lookup("aux.ports", add_field="desc")`` looks the match up in the table
+``ports`` of the lookup ``aux``. This is how an ``ini`` section, or a dict in a
+``python`` lookup, is used as a table. When no lookup is named ``aux``, gottp
+looks for a lookup named ``aux.ports`` (``<lookup name="aux.ports">``, or a
+``ParseOptions.Lookups`` table), which TTP never finds.
+
+The looked-up value is a copy: a macro or output function that edits it edits
+only that match's result, not the table, which every parse shares. In TTP the
+edit shows in every match of the row.
 
 **Group Function Lookup (not supported)**
 

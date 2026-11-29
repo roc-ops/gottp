@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/pyjson"
-	"gopkg.in/yaml.v3"
 )
 
 // Loader loads variables from various formats
@@ -40,7 +39,7 @@ func NewLoader() *Loader {
 
 // Load loads variables based on format
 func (l *Loader) Load(data string, format string) (map[string]interface{}, error) {
-	switch format {
+	switch strings.ToLower(format) {
 	case "python":
 		return l.LoadPython(data)
 	case "yaml":
@@ -56,10 +55,64 @@ func (l *Loader) Load(data string, format string) (map[string]interface{}, error
 	}
 }
 
-// LoadPython loads Python-formatted variables. A value whose brackets
-// ({, [ or ( outside string literals) are still open at the end of its line
-// goes on over the next lines until they close, as Python reads it: a dict,
-// a list or a tuple can span several lines.
+// LoadTag loads a <vars> or <lookup> tag's data as Python TTP's load_struct
+// does: body is the tag's text and included the text of each file its
+// include= attribute names (nil without include=). For python, yaml, json
+// and csv the files' text goes after the body, each after a newline, and
+// the whole is loaded; ini reads the files first and the body over them,
+// so the body's keys win. key is the csv key= column (the first column
+// when empty).
+func (l *Loader) LoadTag(body string, included []string, format, key string) (map[string]interface{}, error) {
+	format = strings.ToLower(format)
+	if format == "ini" && len(included) > 0 {
+		result := map[string]interface{}{}
+		for _, text := range append(append([]string{}, included...), body) {
+			part, err := l.LoadINI(text)
+			if err != nil {
+				return nil, err
+			}
+			mergeINI(result, part)
+		}
+		return result, nil
+	}
+	text := body
+	for _, inc := range included {
+		text += "\n" + inc
+	}
+	if format == "csv" {
+		return l.LoadCSV(text, key)
+	}
+	return l.Load(text, format)
+}
+
+// mergeINI adds src's sections to dst, a key of a section both have
+// replacing dst's, as configparser reads one more file.
+func mergeINI(dst, src map[string]interface{}) {
+	for k, v := range src {
+		sv, ok := v.(map[string]interface{})
+		dv, ok2 := dst[k].(map[string]interface{})
+		if !ok || !ok2 {
+			dst[k] = v
+			continue
+		}
+		for kk, vv := range sv {
+			dv[kk] = vv
+		}
+	}
+}
+
+// LoadPython loads Python-formatted variables: name = value lines, whose
+// values are Python literals (see parsePythonValue). A value whose
+// brackets ({, [ or ( outside string literals) are still open at the end
+// of its line goes on over the next lines until they close, as Python
+// reads it: a dict, a list or a tuple can span several lines. A value that
+// is the name of an earlier variable is that variable's value.
+//
+// Python TTP execs the text, and when that defines no names it evals it
+// (load_python_exec), so a text that is one dict literal loads as that
+// dict. gottp does the same; a text that defines no name and is not a dict
+// literal (another literal, or code) is an error, and one with nothing but
+// comments loads as no variables.
 func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 	result := make(map[string]interface{})
 
@@ -96,7 +149,7 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 
 		// Try to parse key = value
 		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
+		if len(parts) != 2 || !isPythonIdentifier(strings.TrimSpace(parts[0])) || strings.HasPrefix(parts[1], "=") {
 			l.Skipped = append(l.Skipped, line)
 			continue
 		}
@@ -108,6 +161,12 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 			currentKey = key
 			currentValue.WriteString(value)
 			depth = d
+			continue
+		}
+
+		if v, ok := result[value]; ok && isPythonIdentifier(value) {
+			// b = a: the value of the variable a, as exec gives it.
+			result[key] = v
 			continue
 		}
 
@@ -128,7 +187,70 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 		}
 	}
 
+	if len(result) == 0 {
+		return l.loadPythonExpression(data)
+	}
 	return result, nil
+}
+
+// loadPythonExpression loads a Python text that defines no names, as
+// load_python_exec's eval does: a dict literal is the variables, a text
+// with nothing but comments is none, and anything else is an error.
+// Its lines are not name = value lines, so none is reported as skipped.
+func (l *Loader) loadPythonExpression(data string) (map[string]interface{}, error) {
+	l.Skipped = nil
+	text := strings.TrimSpace(data)
+	if v, ok := parsePythonLiteral(text); ok {
+		if m, ok := v.(map[string]interface{}); ok {
+			return m, nil
+		}
+		return nil, fmt.Errorf("the Python text is a %s, not a dict or name = value lines", pythonTypeName(v))
+	}
+	p := &pyLiteralParser{s: text}
+	p.skipSpace()
+	if p.i == len(p.s) {
+		return map[string]interface{}{}, nil
+	}
+	return nil, fmt.Errorf("the Python text is neither name = value lines nor a dict literal gottp can read (Python TTP runs it as Python code): %q", shorten(text, 60))
+}
+
+// pythonTypeName is the Python type name of a literal's value.
+func pythonTypeName(v interface{}) string {
+	switch v.(type) {
+	case []interface{}:
+		return "list"
+	case string:
+		return "str"
+	case bool:
+		return "bool"
+	case nil:
+		return "None"
+	case float64:
+		return "float"
+	}
+	return "int"
+}
+
+// isPythonIdentifier reports whether s is a Python name (ASCII letters,
+// digits and _, not starting with a digit).
+func isPythonIdentifier(s string) bool {
+	if s == "" || (s[0] >= '0' && s[0] <= '9') {
+		return false
+	}
+	for _, c := range s {
+		if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c > 127) {
+			return false
+		}
+	}
+	return true
+}
+
+// shorten cuts s to at most n bytes, marking a cut with "...".
+func shorten(s string, n int) string {
+	if len(s) > n {
+		return s[:n-3] + "..."
+	}
+	return s
 }
 
 // pythonBracketDepth returns how many more brackets ({, [ and () s opens
@@ -273,7 +395,7 @@ func (l *Loader) pythonListToJSON(pythonList string) string {
 // LoadYAML loads YAML-formatted variables
 func (l *Loader) LoadYAML(data string) (map[string]interface{}, error) {
 	var result map[string]interface{}
-	if err := yaml.Unmarshal([]byte(data), &result); err != nil {
+	if err := UnmarshalYAML([]byte(data), &result); err != nil {
 		return nil, fmt.Errorf("failed to parse YAML: %w", err)
 	}
 	return result, nil
@@ -293,62 +415,59 @@ func (l *Loader) LoadJSON(data string) (map[string]interface{}, error) {
 	return result, nil
 }
 
-// LoadCSV loads CSV-formatted variables
+// LoadCSV loads CSV data as Python TTP's load_csv does: the first row is
+// the headers, and each other row is a dict of its columns, keyed by its
+// keyColumn value (the first column when keyColumn is empty), without that
+// column. A blank row is skipped, a row shorter than the headers has only
+// the columns it has, and a later row with the same key replaces an
+// earlier one. A keyColumn the headers lack, a row with more columns than
+// the headers, and a row without the key column are errors (Python TTP
+// loads nothing for the first and fails on the others).
 func (l *Loader) LoadCSV(data string, keyColumn string) (map[string]interface{}, error) {
 	reader := csv.NewReader(strings.NewReader(data))
+	reader.FieldsPerRecord = -1
+	reader.LazyQuotes = true
 	records, err := reader.ReadAll()
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse CSV: %w", err)
 	}
-
-	if len(records) == 0 {
-		return make(map[string]interface{}), nil
-	}
-
-	// First row is headers
-	headers := records[0]
 	result := make(map[string]interface{})
-
-	// If key column specified, create map
-	if keyColumn != "" {
-		keyIndex := -1
-		for i, h := range headers {
-			if h == keyColumn {
-				keyIndex = i
-				break
-			}
+	var headers []string
+	keyIndex := 0
+	for _, row := range records {
+		if len(row) == 0 {
+			continue
 		}
-		if keyIndex == -1 {
-			return nil, fmt.Errorf("key column %s not found", keyColumn)
-		}
-
-		for i := 1; i < len(records); i++ {
-			if keyIndex < len(records[i]) {
-				key := records[i][keyIndex]
-				item := make(map[string]interface{})
-				for j, header := range headers {
-					if j < len(records[i]) {
-						item[header] = records[i][j]
+		if headers == nil {
+			headers = row
+			if keyColumn != "" {
+				keyIndex = -1
+				for i, h := range headers {
+					if h == keyColumn {
+						keyIndex = i
+						break
 					}
 				}
-				result[key] = item
-			}
-		}
-	} else {
-		// Convert to list of maps
-		items := make([]map[string]interface{}, 0, len(records)-1)
-		for i := 1; i < len(records); i++ {
-			item := make(map[string]interface{})
-			for j, header := range headers {
-				if j < len(records[i]) {
-					item[header] = records[i][j]
+				if keyIndex == -1 {
+					return nil, fmt.Errorf("key column %q not found in CSV headers %v", keyColumn, headers)
 				}
 			}
-			items = append(items, item)
+			continue
 		}
-		result["_items_"] = items
+		if len(row) > len(headers) {
+			return nil, fmt.Errorf("CSV row %v has more columns than the headers %v", row, headers)
+		}
+		if keyIndex >= len(row) {
+			return nil, fmt.Errorf("CSV row %v has no %q column", row, headers[keyIndex])
+		}
+		item := make(map[string]interface{}, len(row))
+		for j, v := range row {
+			item[headers[j]] = v
+		}
+		key := item[headers[keyIndex]]
+		delete(item, headers[keyIndex])
+		result[key.(string)] = item
 	}
-
 	return result, nil
 }
 
@@ -367,17 +486,17 @@ func (l *Loader) LoadINI(data string) (map[string]interface{}, error) {
 		// Section header
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			currentSection = strings.Trim(line, "[]")
-			result[currentSection] = make(map[string]interface{})
+			if _, ok := result[currentSection].(map[string]interface{}); !ok {
+				result[currentSection] = make(map[string]interface{})
+			}
 			continue
 		}
 
-		// Key=value or Key:value (INI format supports both)
-		// Check for : first (more common in INI), then =
+		// key = value or key: value, split at the first = or :, as
+		// configparser does.
 		var parts []string
-		if strings.Contains(line, ":") {
-			parts = strings.SplitN(line, ":", 2)
-		} else if strings.Contains(line, "=") {
-			parts = strings.SplitN(line, "=", 2)
+		if i := strings.IndexAny(line, "=:"); i >= 0 {
+			parts = []string{line[:i], line[i+1:]}
 		}
 
 		if len(parts) == 2 {

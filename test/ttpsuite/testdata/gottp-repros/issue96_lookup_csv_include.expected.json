@@ -1,0 +1,25 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "name": "Gi1",
+     "port_info": {
+      "desc": "uplink",
+      "vlan": "10"
+     }
+    },
+    {
+     "name": "Gi2",
+     "port_info": {
+      "desc": "server",
+      "vlan": "20"
+     }
+    },
+    {
+     "name": "Gi3"
+    }
+   ]
+  }
+ ]
+]

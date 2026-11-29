@@ -1,0 +1,11 @@
+<lookup name="ports" load="csv">
+port,desc,vlan
+Gi1,uplink,10
+
+Gi2,Gi2
+Gi1,again,11
+</lookup>
+
+<group name="intf">
+interface {{ name | lookup("ports") }}
+</group>

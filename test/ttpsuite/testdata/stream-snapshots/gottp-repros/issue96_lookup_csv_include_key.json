@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"vlan","src_range":[0,8],"record":{"id":"10","port":{"desc":"uplink","port":"Gi1"}}},
+  {"group_path":"vlan","src_range":[8,16],"record":{"id":"20","port":{"desc":"server","port":"Gi2"}}},
+  {"group_path":"vlan","src_range":[16,24],"record":{"id":"30"}}
+ ]
+}

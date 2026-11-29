@@ -1,0 +1,15 @@
+<vars load="yaml">
+var_1: value_1
+var_2: value_2
+var_2: [1,2,3,4,"a"]
+nested:
+  a: 1
+  a: 2
+</vars>
+
+<group name="intf">
+interface {{ name }}
+{{ v1 | set(var_1) }}
+{{ v2 | set(var_2) }}
+{{ n | set(nested) }}
+</group>

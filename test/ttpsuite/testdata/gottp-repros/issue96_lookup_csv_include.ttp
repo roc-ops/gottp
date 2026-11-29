@@ -1,0 +1,5 @@
+<lookup name="ports" load="csv" include="../gottp-repros/issue96_lookup.csv.extended"/>
+
+<group name="intf">
+interface {{ name | lookup("ports", add_field="port_info") }}
+</group>

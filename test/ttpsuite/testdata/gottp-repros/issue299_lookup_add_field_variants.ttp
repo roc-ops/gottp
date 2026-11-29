@@ -1,0 +1,15 @@
+<lookup name="aux" load="yaml">
+Gi1: one
+Gi2: two
+Gi3: three
+</lookup>
+
+<group name="intf">
+interface {{ name | lookup("aux", None, None, "pos") }}
+</group>
+<group name="off">
+int {{ name | lookup("aux", add_field=False) }}
+</group>
+<group name="empty">
+port {{ name | lookup("aux", add_field="") }}
+</group>

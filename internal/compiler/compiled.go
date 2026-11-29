@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"encoding/csv"
 	"fmt"
 	"regexp"
 	"strings"
@@ -452,56 +451,33 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	}
 
 	// Compile lookups
-	loader := variable.NewLoader()
 	for _, lookup := range tmpl.Lookups {
 		var lookupData interface{}
 		var err error
 
-		// Load lookup data based on load type
-		if lookup.Include != "" {
-			// Load from file
-			lookupData, err = loader.LoadFromFile(lookup.Include, lookup.Load)
-			if err != nil {
-				return nil, fmt.Errorf("failed to load lookup table %s from file %s: %w", lookup.Name, lookup.Include, err)
-			}
-		} else if lookup.Content != "" {
-			// Load from content
+		// Load the tag's text, and the files include= names, with the
+		// load= loader, as Python TTP's load_struct does. A lookup with
+		// neither isn't loaded.
+		if lookup.Content != "" || lookup.Included != nil {
 			loadType := lookup.Load
 			if loadType == "" {
 				loadType = "python" // Default loader
 			}
-			if loadType == "csv" {
-				// For CSV, use key column if specified, otherwise use first column
-				keyColumn := lookup.Key
-				if keyColumn == "" {
-					// Parse first line to get first column name (Python TTP behavior: first column is default key)
-					// Use CSV reader to properly parse the header line
-					reader := csv.NewReader(strings.NewReader(lookup.Content))
-					headers, err := reader.Read()
-					if err == nil && len(headers) > 0 {
-						keyColumn = strings.TrimSpace(headers[0])
-					} else {
-						// Fallback: simple string split
-						lines := strings.Split(lookup.Content, "\n")
-						if len(lines) > 0 {
-							firstLine := strings.TrimSpace(lines[0])
-							if firstLine != "" {
-								parts := strings.Split(firstLine, ",")
-								if len(parts) > 0 {
-									keyColumn = strings.TrimSpace(parts[0])
-								}
-							}
-						}
-					}
-				}
-				lookupData, err = loader.LoadCSV(lookup.Content, keyColumn)
-			} else {
-				lookupData, err = loader.Load(lookup.Content, loadType)
+			loader := variable.NewLoader()
+			lookupData, err = loader.LoadTag(lookup.Content, lookup.Included, loadType, lookup.Key)
+			for _, w := range loader.Warnings {
+				compiled.Warnings = append(compiled.Warnings, strings.Replace(w, "<vars>", "<lookup>", 1))
 			}
+			compiled.Warnings = append(compiled.Warnings, parser.PythonLineWarnings("lookup", loader)...)
 			if err != nil {
 				// Unknown load types (e.g., "gnmi") compile with nil data.
 				// The lookup can be populated at parse time via ParseOptions.Lookups.
 				if strings.Contains(err.Error(), "unsupported variable format") {
+					lookupData = nil
+					err = nil
+				} else if strings.EqualFold(loadType, "python") {
+					// Python TTP logs the error and loads no table.
+					compiled.Warnings = append(compiled.Warnings, fmt.Sprintf("<lookup> %s not loaded: %v", lookup.Name, err))
 					lookupData = nil
 					err = nil
 				} else {

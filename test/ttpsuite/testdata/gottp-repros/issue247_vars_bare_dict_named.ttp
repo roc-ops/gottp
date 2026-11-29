@@ -1,0 +1,7 @@
+<vars name="site_vars">
+{"site": "lab", 1: "one", "site": "dc1"}
+</vars>
+
+<group name="intf">
+interface {{ name }}
+</group>

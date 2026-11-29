@@ -47,13 +47,14 @@ func NewParser() *Parser {
 // (parser.ReadTemplateFile: a path absolute or relative to the working
 // directory, then one inside TTP_TEMPLATES_DIR), and as template text
 // otherwise. It compiles the template as gottp.CompileTemplate does
-// (compiler.CompileText). So template text from an untrusted source can
-// make it read any file the process can (and quote it in errors and
-// warnings): use gottp.CompileTemplate for untrusted text. A template with
-// child <template>s adds each child as a template of its own, as Python
-// TTP's add_template does (compiled.ChildTemplates): each gets its own
-// item in Result. A root with groups of its own adds its own tags too,
-// whose results Result gives after every template's.
+// (compiler.CompileText). Template text from an untrusted source is not
+// safe here, nor in gottp.CompileTemplate: its <extend template=...>,
+// <vars include=...> and <lookup include=...> read any file the process
+// can, and the text can show in errors, warnings and results (#283). A
+// template with child <template>s adds each child as a template of its
+// own, as Python TTP's add_template does (compiled.ChildTemplates): each
+// gets its own item in Result. A root with groups of its own adds its own
+// tags too, whose results Result gives after every template's.
 func (p *Parser) AddTemplate(template string) error {
 	templateText := template
 	content, found, err := parser.ReadTemplateFile(template)

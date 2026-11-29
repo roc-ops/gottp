@@ -1,0 +1,9 @@
+<lookup name="ports" load="yaml">
+Gi1: one
+Gi1: two
+Gi2: server
+</lookup>
+
+<group name="intf">
+interface {{ name | lookup("ports", add_field="desc") }}
+</group>

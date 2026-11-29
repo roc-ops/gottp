@@ -1,0 +1,2 @@
+site = "lab"
+vlans = [10, 20]

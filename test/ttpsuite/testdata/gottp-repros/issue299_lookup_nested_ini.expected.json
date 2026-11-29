@@ -1,0 +1,19 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "name": "Gi1",
+     "num": "one"
+    },
+    {
+     "name": "Gi2"
+    },
+    {
+     "name": "Gi3",
+     "num": "three"
+    }
+   ]
+  }
+ ]
+]

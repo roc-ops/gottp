@@ -24,6 +24,17 @@ A template with child `<template>` tags (or several top-level `<template>` tags)
 
 A compiled template saved by v0.1.14 loads and parses with the new shape; there is no need to compile it again for this change.
 
+### `<vars>` and `<lookup>` data
+
+CSV tables and `lookup()`'s `add_field` now give TTP's data ([#250](https://github.com/roc-ops/gottp/issues/250)):
+
+- **`LoadLookupFromCSV` rows no longer hold the key column.** As in a `<lookup load="csv">` table, a row is keyed by its key column and holds the other columns: `asn,as_name` / `65100,Subs` gives `{"65100": {"as_name": "Subs"}}`, where it gave `{"65100": {"asn": "65100", "as_name": "Subs"}}`. Read the key from the match, or use `add_field` to keep the match next to the row. It loads CSV as the tag does, so a short row now loads and a blank row is skipped.
+- **`<vars load="csv">` no longer gives `_items_`.** The rows are a dict keyed by their first column (or the `key=` column), each its other columns: `key,value` / `hostname,router1` gives the variable `hostname` = `{"value": "router1"}`, where it gave `{"_items_": [{"key": "hostname", "value": "router1"}]}`. Read `vars["hostname"]["value"]`, or write the vars in another loader.
+- **`add_field` keeps every field of the looked-up dict.** gottp dropped a field whose value equalled the match. That changes the results of tables from any loader, JSON and YAML tables and `ParseOptions.Lookups` too: a row `{"Gi1": {"name": "Gi1", "desc": "uplink"}}` now adds `{"name": "Gi1", "desc": "uplink"}`, where it added `{"desc": "uplink"}`.
+- **A lookup's result is a copy**, so a macro that edits it no longer changes the table for later parses.
+
+Templates compiled and saved by v0.1.14 keep their loaded tables; compile them again from the template text to get the new tables.
+
 ## Upgrading to v0.1.14
 
 v0.1.14 makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely. Several changes alter the results of existing templates. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many templates that now behave differently also produce a warning. This section lists the changes most likely to affect you; [CHANGELOG.md](../CHANGELOG.md#v0114---2026-11-29) lists every change, and its Breaking changes section the ones most likely to change a working template.
@@ -116,7 +127,7 @@ result := parser.Result()
 parser.ClearInput()
 ```
 
-As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. A directory is an error, where TTP loads each file in it ([#296](https://github.com/roc-ops/gottp/issues/296)). `CompileTemplate` takes template text only: use it for template text from an untrusted source, since `AddTemplate` would let that text read any file the process can, and quote it in errors and warnings.
+As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. A directory is an error, where TTP loads each file in it ([#296](https://github.com/roc-ops/gottp/issues/296)). `CompileTemplate` takes template text only, never a path. Neither is safe for template text from an untrusted source: in either, a template's `<extend template=...>`, `<vars include=...>` and `<lookup include=...>` read any file the process can, and the file's text can show in warnings, results and errors, as in TTP. [#283](https://github.com/roc-ops/gottp/issues/283) tracks an option to turn off such reads and the `file` and `syslog` returners.
 
 It covers `add_template`, `add_input`, `add_vars`, `parse`, `result()` with no arguments, `result(structure="dictionary")` (`ResultDictionary()`), `clear_input` and `clear_result`. TTP's other entry points and `result()` arguments are not there ([#199](https://github.com/roc-ops/gottp/issues/199)). `AddInput` adds the data to every template, child templates included, as TTP's `add_input(template_name="_all_")` does; TTP's default adds it to the top template only, which it drops when the template has child templates.
 

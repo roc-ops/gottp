@@ -1,0 +1,7 @@
+<lookup name="ports">
+{"Gi1": "uplink", "Gi2": "server"}
+</lookup>
+
+<group name="intf">
+interface {{ name | lookup("ports", add_field="desc") }}
+</group>

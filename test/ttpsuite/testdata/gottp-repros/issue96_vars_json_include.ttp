@@ -1,0 +1,5 @@
+<vars name="site_vars" load="json" include="../gottp-repros/issue96_vars.json.extended"/>
+
+<group name="intf">
+interface {{ name }}
+</group>

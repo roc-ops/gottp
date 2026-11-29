@@ -12,7 +12,6 @@ import (
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/variable"
-	"gopkg.in/yaml.v3"
 )
 
 // Template represents a parsed TTP template
@@ -136,9 +135,12 @@ var OutputFuncAttrs = map[string]bool{
 
 // Lookup represents a lookup table
 type Lookup struct {
-	Name       string
-	Load       string
-	Include    string
+	Name    string
+	Load    string
+	Include string
+	// Included holds the text of each file Include names, read when the
+	// template is parsed (nil without include=).
+	Included   []string
 	Key        string
 	Content    string
 	Attributes map[string]string
@@ -1455,10 +1457,12 @@ func (t *Template) loadOutputBody(content, load string) (interface{}, error) {
 	switch load {
 	case "python":
 		body, err := loader.LoadPython(content)
-		if err == nil && len(body) == 0 {
+		if len(body) == 0 {
 			if v, ok := variable.PythonLiteral(strings.TrimSpace(content)); ok {
 				return v, nil
 			}
+			// gottp applies no settings from a body it can't read.
+			return map[string]interface{}{}, nil
 		}
 		if err == nil && len(body) > 0 {
 			// gottp reads the name = value lines and skips the rest, as
@@ -1483,7 +1487,7 @@ func (t *Template) loadOutputBody(content, load string) (interface{}, error) {
 		return body, err
 	case "yaml":
 		var v interface{}
-		if err := yaml.Unmarshal([]byte(content), &v); err != nil {
+		if err := variable.UnmarshalYAML([]byte(content), &v); err != nil {
 			return nil, fmt.Errorf("failed to parse YAML: %w", err)
 		}
 		return v, nil
@@ -1602,6 +1606,13 @@ func (t *Template) parseLookup(elem xmlElement) (*Lookup, error) {
 	}
 
 	lookup.Content = elem.Content
+	if lookup.Include != "" {
+		included, err := readIncludeFiles("lookup", lookup.Include)
+		if err != nil {
+			return nil, err
+		}
+		lookup.Included = included
+	}
 	return lookup, nil
 }
 
@@ -1645,11 +1656,20 @@ func (t *Template) parseVars(elem xmlElement) error {
 		}
 	}
 
+	var included []string
+	if inc := attrs["include"]; inc != "" {
+		var err error
+		if included, err = readIncludeFiles("vars", inc); err != nil {
+			return err
+		}
+	}
+
 	parsed := make(map[string]interface{})
-	if strings.TrimSpace(elem.Content) != "" {
+	if strings.TrimSpace(elem.Content) != "" || included != nil {
 		loader := variable.NewLoader()
-		vars, err := loader.Load(elem.Content, load)
+		vars, err := loader.LoadTag(elem.Content, included, load, attrs["key"])
 		t.Warnings = append(t.Warnings, loader.Warnings...)
+		t.Warnings = append(t.Warnings, PythonLineWarnings("vars", loader)...)
 		if err != nil {
 			// Python TTP logs the error and loads nothing from the tag.
 			t.Warnings = append(t.Warnings, fmt.Sprintf("<vars> tag not loaded: %v", err))
@@ -1674,6 +1694,20 @@ func (t *Template) parseVars(elem xmlElement) error {
 		})
 	}
 	return nil
+}
+
+// PythonLineWarnings describes the lines of a python <vars> or <lookup>
+// body (tag) that loader read differently from Python TTP, which runs the
+// body as Python code: lines it skipped, and values it kept as their text.
+func PythonLineWarnings(tag string, loader *variable.Loader) []string {
+	var out []string
+	for _, line := range loader.Skipped {
+		out = append(out, fmt.Sprintf("<%s> line %q is not a name = value line; gottp skips it (Python TTP runs the text as Python code)", tag, line))
+	}
+	for _, nl := range loader.NotLiteral {
+		out = append(out, fmt.Sprintf("<%s> %s = %s is not a Python literal; gottp reads it as text (Python TTP evaluates it as Python code)", tag, nl.Key, nl.Value))
+	}
+	return out
 }
 
 // parseChildTemplate parses a child template element, the index-th child

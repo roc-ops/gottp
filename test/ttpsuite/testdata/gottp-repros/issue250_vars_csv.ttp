@@ -1,0 +1,10 @@
+<vars name="v" load="csv">
+key,value
+hostname,router1
+site,lab
+</vars>
+
+<group name="intf">
+interface {{ name }}
+{{ host | set("hostname") }}
+</group>

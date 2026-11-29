@@ -2,13 +2,12 @@ package gottp
 
 import (
 	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 
 	"github.com/roc-ops/gottp/internal/pyjson"
-	"gopkg.in/yaml.v3"
+	"github.com/roc-ops/gottp/internal/variable"
 )
 
 // LoadLookupFromJSON parses JSON data into a named lookup table suitable for ParseOptions.Lookups.
@@ -67,8 +66,9 @@ func LoadLookupFromYAML(name string, data []byte) (map[string]map[string]interfa
 	}
 
 	// Unmarshal into a generic map
+	// A repeated key keeps its last value, as PyYAML reads it.
 	var raw map[string]interface{}
-	if err := yaml.Unmarshal(data, &raw); err != nil {
+	if err := variable.UnmarshalYAML(data, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse YAML: %w", err)
 	}
 
@@ -92,10 +92,12 @@ func LoadLookupFromYAML(name string, data []byte) (map[string]map[string]interfa
 }
 
 // LoadLookupFromCSV parses CSV data into a named lookup table suitable for ParseOptions.Lookups.
-// The first row is treated as headers. The keyColumn parameter specifies which column to use as the
-// lookup key. If keyColumn is empty, the first column is used.
-// Each row becomes an entry in the lookup table keyed by the keyColumn value, with all columns
-// (including the key column) as fields.
+// It loads the CSV as a <lookup load="csv" key=...> tag does, which is how Python TTP's load_csv
+// reads it: the first row is the headers, and each other row is an entry keyed by its keyColumn
+// value (the first column when keyColumn is empty), with the other columns as fields. A blank row
+// is skipped, a row shorter than the headers has the columns it has, and a later row with the same
+// key replaces an earlier one. A keyColumn the headers lack, a row with more columns than the
+// headers and a row without the key column are errors.
 //
 // All values are strings since CSV does not carry type information.
 //
@@ -105,55 +107,10 @@ func LoadLookupFromCSV(name string, data []byte, keyColumn string) (map[string]m
 	if len(data) == 0 {
 		return nil, fmt.Errorf("empty CSV data")
 	}
-
-	reader := csv.NewReader(bytes.NewReader(data))
-	records, err := reader.ReadAll()
+	table, err := variable.NewLoader().LoadCSV(string(data), keyColumn)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse CSV: %w", err)
+		return nil, err
 	}
-
-	if len(records) == 0 {
-		return nil, fmt.Errorf("CSV data has no rows")
-	}
-
-	headers := records[0]
-	if len(headers) == 0 {
-		return nil, fmt.Errorf("CSV data has no columns")
-	}
-
-	// Determine the key column index
-	keyIndex := 0
-	if keyColumn != "" {
-		keyIndex = -1
-		for i, h := range headers {
-			if h == keyColumn {
-				keyIndex = i
-				break
-			}
-		}
-		if keyIndex == -1 {
-			return nil, fmt.Errorf("key column %q not found in CSV headers %v", keyColumn, headers)
-		}
-	}
-
-	// Build the lookup table
-	table := make(map[string]interface{}, len(records)-1)
-	for i := 1; i < len(records); i++ {
-		record := records[i]
-		if keyIndex >= len(record) {
-			continue
-		}
-
-		key := record[keyIndex]
-		row := make(map[string]interface{}, len(headers))
-		for j, header := range headers {
-			if j < len(record) {
-				row[header] = record[j]
-			}
-		}
-		table[key] = row
-	}
-
 	return map[string]map[string]interface{}{
 		name: table,
 	}, nil

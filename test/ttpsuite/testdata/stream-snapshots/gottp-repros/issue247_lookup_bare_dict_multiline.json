@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"intf","src_range":[0,14],"record":{"info":{"desc":"uplink","lag":null,"vlans":[10,20]},"name":"Gi1"}},
+  {"group_path":"intf","src_range":[14,28],"record":{"info":{"desc":"server","trunk":true},"name":"Gi2"}},
+  {"group_path":"intf","src_range":[28,42],"record":{"name":"Gi3"}}
+ ]
+}

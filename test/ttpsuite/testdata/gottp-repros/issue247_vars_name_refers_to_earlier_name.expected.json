@@ -1,0 +1,21 @@
+[
+ [
+  {
+   "site_vars": {
+    "site": "lab",
+    "location": "lab"
+   },
+   "intf": [
+    {
+     "name": "Gi1"
+    },
+    {
+     "name": "Gi2"
+    },
+    {
+     "name": "Gi3"
+    }
+   ]
+  }
+ ]
+]

@@ -1,0 +1,19 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "name": "Gi1",
+     "desc": "uplink"
+    },
+    {
+     "name": "Gi2",
+     "desc": "server"
+    },
+    {
+     "name": "Gi3"
+    }
+   ]
+  }
+ ]
+]

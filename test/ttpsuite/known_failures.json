@@ -63,14 +63,6 @@
   "test_answers_and_docs/test_reddit_answer_2": {
    "reason": "design: python macro (the macro block uses \"import ipaddress\")"
   },
-  "test_extend_tag/test_extend_tag_from_file_lookups_filter": {
-   "issue": 289,
-   "reason": "the extended file's <vars load=\"yaml\"> repeats a key, which gottp's YAML loader rejects"
-  },
-  "test_extend_tag/test_extend_tag_from_file_vars_and_lookup": {
-   "issue": 289,
-   "reason": "the extended file's <vars load=\"yaml\"> repeats a key, which gottp's YAML loader rejects"
-  },
   "test_extend_tag/test_extend_tag_from_file_with_macro": {
    "reason": "design: python macro (the macro uses an f-string)"
   },
@@ -124,10 +116,6 @@
    "issue": 94,
    "reason": "<input> with url= to a directory under <template base_path> loads nothing"
   },
-  "test_lookups/test_lookup_include_csv": {
-   "issue": 96,
-   "reason": "<lookup load=\"csv\" include=...> is not loaded"
-  },
   "test_misc/test_hierarch_template": {
    "reason": "design: a set() on a line with text is set whenever the line matches, also when the data line has more text (allowas-in 1), where TTP's regex doesn't match it (#154)"
   },
@@ -161,10 +149,6 @@
   "test_output_functions/test_yangson_validate_yang_lib_in_output_tag_data": {
    "issue": 276,
    "reason": "output function validate_yangson is not ported: the parse fails"
-  },
-  "test_template_variables/test_include_attribute_with_yaml_loader": {
-   "issue": 96,
-   "reason": "<vars load=\"yaml\" include=...> is not loaded"
   }
  }
 }

@@ -1,0 +1,3 @@
+port,desc,vlan
+Gi1,uplink,10
+Gi2,server,20

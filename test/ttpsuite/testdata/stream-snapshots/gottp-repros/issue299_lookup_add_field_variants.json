@@ -1,0 +1,9 @@
+{
+ "records": [
+  {"group_path":"intf","src_range":[0,14],"record":{"name":"Gi1","pos":"one"}},
+  {"group_path":"intf","src_range":[14,28],"record":{"name":"Gi2","pos":"two"}},
+  {"group_path":"intf","src_range":[28,59],"record":{"name":"Gi3","pos":"three"}},
+  {"group_path":"off","src_range":[42,59],"record":{"name":"two"}},
+  {"group_path":"empty","src_range":[50,59],"record":{"":"three","name":"Gi3"}}
+ ]
+}

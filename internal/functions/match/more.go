@@ -149,29 +149,37 @@ func set(value interface{}, args []string, kwargs map[string]interface{}) (inter
 	return value, nil
 }
 
-// lookup looks up a value in a table
-// Example: lookup("table_name", add_field="key") where value="65100" finds row with key="65100"
-// If add_field is specified, the lookup result is added to match data instead of replacing the value
+// lookup looks up a value in a lookup table, as Python TTP's lookup does:
+// lookup(name, add_field=...) where name is the <lookup> tag's name, or a
+// dotted path into its data ("aux.x" is the table x inside the lookup
+// aux). Found, the value is replaced by the table's value, or with
+// add_field the value is kept and the table's value is added as the field
+// add_field names. The runtime passes the name and add_field as Python
+// reads the call (_lookup_name, _lookup_add_field: false without
+// add_field); without them they come from args.
 func lookup(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	if len(args) < 1 {
-		return value, nil
+	tablePath, haveName := kwargs["_lookup_name"].(string)
+	if !haveName {
+		if len(args) < 1 {
+			return value, nil
+		}
+		tablePath = args[0]
 	}
-
-	tableName := args[0]
-
-	// Get lookup tables from kwargs (passed from runtime)
-	var lookupTables map[string]map[string]interface{}
-	if kwargs != nil {
-		if tables, ok := kwargs["_lookup_tables"].(map[string]map[string]interface{}); ok {
-			lookupTables = tables
+	addFieldArg, typed := kwargs["_lookup_add_field"]
+	if !typed {
+		addFieldArg = false
+		if field, ok := kwargs["add_field"].(string); ok && field != "" {
+			addFieldArg = field
+		}
+		for _, arg := range args[1:] {
+			if strings.HasPrefix(arg, "add_field=") {
+				addFieldArg = strings.Trim(strings.TrimPrefix(arg, "add_field="), `"'`)
+			}
 		}
 	}
 
-	if lookupTables == nil {
-		return value, nil // No lookup tables available
-	}
-
-	table, exists := lookupTables[tableName]
+	lookupTables, _ := kwargs["_lookup_tables"].(map[string]map[string]interface{})
+	table, exists := LookupTableAt(lookupTables, tablePath)
 	if !exists {
 		return value, nil // Table not found
 	}
@@ -202,67 +210,78 @@ func lookup(value interface{}, args []string, kwargs map[string]interface{}) (in
 	if !found {
 		return value, nil // No match found, return original value
 	}
+	// The result is a copy: a macro or output that edits it must not edit
+	// the compiled table, which every Parse shares.
+	lookupResult = DeepCopyValue(lookupResult)
 
-	// Check if add_field is specified BEFORE processing the result
-	// This ensures we handle add_field correctly for both map and non-map results
-	var addField string
-	var hasAddField bool
-		if kwargs != nil {
-			// Check if add_field is in kwargs (from keyword arguments)
-			if field, ok := kwargs["add_field"].(string); ok && field != "" {
-				addField = field
-				hasAddField = true
-			}
-			
-			// Also check args for add_field (in case it's passed positionally)
-			if !hasAddField && len(args) > 1 {
-				for _, arg := range args[1:] {
-					if strings.HasPrefix(arg, "add_field=") {
-						addField = strings.TrimPrefix(arg, "add_field=")
-						addField = strings.Trim(addField, `"'`)
-						hasAddField = true
-						break
-					}
-				}
-			}
-		}
-
-	// Handle lookup result based on type
-	if resultMap, ok := lookupResult.(map[string]interface{}); ok {
-		// For CSV tables, lookupResult is a map with all columns
-		if hasAddField && addField != "" {
-			// Add the lookup result map to match data instead of replacing the value
-			if matchData, ok := kwargs["_match_data"].(map[string]interface{}); ok {
-				// For CSV tables, Python TTP excludes the key column from the result
-				// The key column is the one whose value matches the lookup key
-				resultCopy := make(map[string]interface{})
-				for k, v := range resultMap {
-					// Skip the column if its value matches the lookup key (it's the key column)
-					if fmt.Sprintf("%v", v) != valueStr {
-						resultCopy[k] = v
-					}
-				}
-				matchData[addField] = resultCopy
-			}
-			// Return original value (don't replace)
-			return value, nil
-		}
-		// No add_field - return the result map (replace value)
+	if b, ok := addFieldArg.(bool); ok && !b {
+		// No add_field: the table's value replaces the match.
 		return lookupResult, nil
 	}
-
-	// If lookupResult is not a map, handle add_field for simple values
-	if hasAddField && addField != "" {
-		// Add the lookup result to match data instead of replacing the value
-		if matchData, ok := kwargs["_match_data"].(map[string]interface{}); ok {
-			matchData[addField] = lookupResult
-		}
-		// Return original value (don't replace)
-		return value, nil
+	// add_field: keep the match and add the table's value as a field.
+	if matchData, ok := kwargs["_match_data"].(map[string]interface{}); ok {
+		matchData[pyKeyString(addFieldArg)] = lookupResult
 	}
+	return value, nil
+}
 
-	// No add_field specified - return lookup result (replace value)
-	return lookupResult, nil
+// DeepCopyValue copies the lists and dicts in v, as Python's deepcopy does.
+func DeepCopyValue(v interface{}) interface{} {
+	switch t := v.(type) {
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, x := range t {
+			out[i] = DeepCopyValue(x)
+		}
+		return out
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(t))
+		for k, x := range t {
+			out[k] = DeepCopyValue(x)
+		}
+		return out
+	case []string:
+		return append([]string(nil), t...)
+	}
+	return v
+}
+
+// pyKeyString is the result key a Python value makes, as JSON writes a
+// dict key: a string is itself, True is "true" and None "null".
+func pyKeyString(v interface{}) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case nil:
+		return "null"
+	}
+	return fmt.Sprint(v)
+}
+
+// LookupTableAt finds the table path names in tables, as Python TTP's
+// lookup reads its name: a dotted path whose first part is a lookup's name
+// and whose other parts are keys into its data, each part with spaces
+// trimmed. A path whose first part names no lookup is looked up as a whole
+// name, so a table given with a dotted name (ParseOptions.Lookups) is
+// found. It reports false when the path leads to no table.
+func LookupTableAt(tables map[string]map[string]interface{}, path string) (map[string]interface{}, bool) {
+	parts := strings.Split(path, ".")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	table, ok := tables[parts[0]]
+	if !ok {
+		table, ok = tables[path]
+		return table, ok
+	}
+	for _, p := range parts[1:] {
+		next, ok := table[p].(map[string]interface{})
+		if !ok {
+			return nil, false
+		}
+		table = next
+	}
+	return table, true
 }
 
 // to converts value to specified type
@@ -1420,6 +1439,7 @@ func rlookup(value interface{}, args []string, kwargs map[string]interface{}) (i
 		// No match found, return original value
 		return value, nil
 	}
+	matchedValue = DeepCopyValue(matchedValue)
 
 	// Handle add_field parameter
 	if hasAddField && addField != "" {
@@ -1496,8 +1516,8 @@ func gpvlookup(value interface{}, args []string, kwargs map[string]interface{}) 
 		}
 
 		if matched {
-			// Found matching key, return its value
-			return v, nil
+			// Found matching key, return a copy of its value
+			return DeepCopyValue(v), nil
 		}
 	}
 

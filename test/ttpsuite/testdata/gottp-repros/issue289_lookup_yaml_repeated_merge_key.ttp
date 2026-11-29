@@ -1,0 +1,5 @@
+<lookup name="ports" load="yaml" include="../gottp-repros/issue289_lookup.yaml.extended"/>
+
+<group name="intf">
+interface {{ name | lookup("ports", add_field="port") }}
+</group>

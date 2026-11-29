@@ -1,0 +1,8 @@
+<lookup name="ports" load="csv">
+port,desc
+Gi1,Gi1
+</lookup>
+
+<group name="intf">
+interface {{ name | lookup("ports", add_field="info") }}
+</group>

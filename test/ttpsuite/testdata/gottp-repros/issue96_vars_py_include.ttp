@@ -1,0 +1,5 @@
+<vars name="site_vars" load="python" include="../gottp-repros/issue96_vars.py.extended"/>
+
+<group name="intf">
+interface {{ name }}
+</group>
