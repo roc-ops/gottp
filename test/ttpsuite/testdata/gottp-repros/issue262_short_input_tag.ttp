@@ -1,0 +1,9 @@
+<i name="in1" load="text">
+i z
+</i>
+<in name="in2" load="text">
+i y
+</in>
+<group name="g">
+i {{ n }}
+</group>

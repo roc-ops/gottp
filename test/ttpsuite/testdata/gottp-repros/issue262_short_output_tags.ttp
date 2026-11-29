@@ -1,0 +1,5 @@
+<group name="g">
+i {{ n }}
+</group>
+<out format="csv" path="g"/>
+<o format="json"/>

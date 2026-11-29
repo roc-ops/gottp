@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/variable"
+	"gopkg.in/yaml.v3"
 )
 
 // Template represents a parsed TTP template
@@ -108,7 +111,16 @@ type Output struct {
 	// in attribute order (ttp/ttp.py _outputter_class.get_attributes).
 	MacroBeforeFunctions bool
 	Content              string
-	Attributes           map[string]string
+	// Attributes holds every setting as text (see Settings).
+	Attributes map[string]string
+	// Settings holds every setting as Python TTP's _outputter_class
+	// attributes do: the tag's attributes (strings), overridden by the
+	// settings in its body with their loaded values (strict = False is a
+	// bool, headers = ["a", "b"] a list).
+	Settings map[string]interface{}
+	// TagLoad is Python TTP's tag_load, what is_equal compares the results
+	// with: the body loaded as a dict, or else the body's text.
+	TagLoad interface{}
 }
 
 // Lookup represents a lookup table
@@ -149,12 +161,25 @@ var knownTags = []string{
 	"doc", "extend", "_root_",
 }
 
+// shortTags lists TTP's short tag names (ttp/ttp.py
+// _template_class.collect_tags): <v> for <vars>, <g> and <grp> for <group>,
+// <i> and <in> for <input>, and <o> and <out> for <output>. Python TTP reads
+// the whole template as XML, so any of them is a tag. gottp reads a '<'
+// that doesn't start a tag as text (see escapeContentBlocks), so a short
+// name, which can well be data ("<i>" in a group's line), is a tag only
+// when it is well formed: <name .../>, or <name ...> closed by a matching
+// </name> (see shortTagStarts). Python TTP fails to parse a template with
+// an unclosed one.
+var shortTags = []string{"v", "g", "grp", "i", "in", "o", "out"}
+
 // escapeContentBlocks escapes bare < characters that are not part of known TTP
 // XML tags. It scans the template text in a single pass, checking each '<' to
 // see if it starts a recognized tag. Bare '<' (from re() patterns, Starlark
 // code, doc text, CLI values) are replaced with &lt;.
 // The XML decoder automatically unescapes &lt; back to '<' in CharData.
-func escapeContentBlocks(text string) string {
+// The warnings are scanShortTags's.
+func escapeContentBlocks(text string) (string, []string) {
+	short, warnings := scanShortTags(text)
 	var b strings.Builder
 	b.Grow(len(text))
 	for i := 0; i < len(text); i++ {
@@ -168,7 +193,7 @@ func escapeContentBlocks(text string) string {
 					continue
 				}
 			}
-			if isKnownTagStart(text, i) {
+			if _, ok := short[i]; ok || isKnownTagStart(text, i) {
 				b.WriteByte('<')
 			} else {
 				b.WriteString("&lt;")
@@ -177,7 +202,285 @@ func escapeContentBlocks(text string) string {
 			b.WriteByte(text[i])
 		}
 	}
-	return b.String()
+	return b.String(), warnings
+}
+
+// tagNameAt returns the tag name in tags that text has at i (just after
+// '<' or '</'), followed by whitespace, '>' or '/', or "".
+func tagNameAt(text string, i int, tags []string) string {
+	rest := text[i:]
+	for _, tag := range tags {
+		if !strings.HasPrefix(rest, tag) {
+			continue
+		}
+		if len(tag) == len(rest) {
+			return tag
+		}
+		switch rest[len(tag)] {
+		case ' ', '\t', '\n', '\r', '>', '/':
+			return tag
+		}
+	}
+	return ""
+}
+
+// shortTagStarts returns the offsets of the '<' of each short tag (see
+// shortTags) in text that is read as a tag (see scanShortTags).
+func shortTagStarts(text string) map[int]bool {
+	spans, _ := scanShortTags(text)
+	starts := make(map[int]bool, len(spans))
+	for start := range spans {
+		starts[start] = true
+	}
+	return starts
+}
+
+// ShortTagSpans returns the byte offsets [start, end) of each short tag
+// name's tag (<g ...>, </g>, <o .../>) in a template that the parser reads
+// as a tag, in order, so the editor can highlight just those (see
+// scanShortTags).
+func ShortTagSpans(text string) [][2]int {
+	spans, _ := scanShortTags(text)
+	out := make([][2]int, 0, len(spans))
+	for start, end := range spans {
+		out = append(out, [2]int{start, end})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+	return out
+}
+
+// scanTag is a tag found by scanShortTags.
+type scanTag struct {
+	name  string
+	start int // offset of '<'
+	end   int // offset just after '>'
+	short bool
+}
+
+// scanShortTags decides which short tag names (see shortTags) in text are
+// tags, and returns the offsets of their '<', each mapped to the offset
+// just after its '>'. Python TTP reads the whole
+// template as XML, where every short name is a tag; gottp reads a '<' that
+// doesn't start a tag as text, and a short name can well be data ("<i>" in
+// a group's line). So:
+//
+//   - A short name is a candidate tag when it is well formed: <name ...>,
+//     <name .../> or </name>.
+//   - The candidates are paired with each other and with the long tags
+//     (<group>, <input>, ...) on one stack, innermost first, as XML nests
+//     them. CDATA sections and comments are skipped.
+//   - If they all nest (what Python TTP needs to parse the template), they
+//     are all tags. If not (an unclosed <i>, a stray </i>, <i> closed by
+//     </group>), none is: every short name is text, as before gottp read
+//     short names, so a template that worked then keeps working. Python
+//     TTP fails to parse such a template ("mismatched tag").
+//
+// The warnings flag every short name read as text (Python TTP reads it as
+// a tag, so the template doesn't load there), and every short tag that
+// shares its line with text or sits in <macro> or <doc> text (it's read as
+// a tag, as in Python TTP, though it may have been meant as text).
+func scanShortTags(text string) (map[int]int, []string) {
+	var (
+		stack    []scanTag
+		short    []scanTag // every candidate short tag
+		loose    []int     // offsets of short names that are not well formed
+		mismatch string    // the first nesting problem
+	)
+	lineOf := func(off int) int { return strings.Count(text[:off], "\n") + 1 }
+	fail := func(format string, args ...interface{}) {
+		if mismatch == "" {
+			mismatch = fmt.Sprintf(format, args...)
+		}
+	}
+	var warnings []string
+	for i := 0; i < len(text); i++ {
+		if text[i] != '<' {
+			continue
+		}
+		rest := text[i:]
+		if strings.HasPrefix(rest, "<![CDATA[") || strings.HasPrefix(rest, "<!--") {
+			endTok := "]]>"
+			if rest[1:4] == "!--" {
+				endTok = "-->"
+			}
+			end := strings.Index(rest, endTok)
+			if end < 0 {
+				break
+			}
+			i += end + len(endTok) - 1
+			continue
+		}
+		closing := strings.HasPrefix(rest, "</")
+		nameAt := i + 1
+		if closing {
+			nameAt++
+		}
+		name, isShort := tagNameAt(text, nameAt, knownTags), false
+		if name == "" {
+			name, isShort = tagNameAt(text, nameAt, shortTags), true
+		}
+		if name == "" {
+			continue
+		}
+		var end int // offset of the tag's '>'
+		if closing {
+			// The closing tag is </name> with optional whitespace.
+			end = nameAt + len(name)
+			for end < len(text) && strings.IndexByte(" \t\r\n", text[end]) >= 0 {
+				end++
+			}
+			if end >= len(text) || text[end] != '>' {
+				end = -1
+			}
+		} else if isShort {
+			// A short start tag runs to the first '>' with no '<' before it.
+			end = strings.IndexAny(rest[1:], "<>")
+			if end >= 0 && rest[1+end] == '>' {
+				end += i + 1
+			} else {
+				end = -1
+			}
+		} else {
+			end = longTagEnd(text, nameAt+len(name))
+		}
+		if end < 0 {
+			if isShort {
+				loose = append(loose, i)
+			}
+			continue
+		}
+		tag := scanTag{name: name, start: i, end: end + 1, short: isShort}
+		if isShort {
+			short = append(short, tag)
+		}
+		switch {
+		case !closing && text[end-1] == '/':
+			// Self-closing: nothing to pair.
+			if isShort && len(stack) > 0 {
+				checkShortTagPlace(text, tag, stack[len(stack)-1], lineOf, &warnings)
+			}
+		case !closing:
+			if isShort && len(stack) > 0 {
+				checkShortTagPlace(text, tag, stack[len(stack)-1], lineOf, &warnings)
+			}
+			stack = append(stack, tag)
+		case len(stack) > 0 && stack[len(stack)-1].name == name:
+			stack = stack[:len(stack)-1]
+		case isShort:
+			if len(stack) == 0 {
+				fail("</%s> at line %d closes no tag", name, lineOf(i))
+			} else {
+				top := stack[len(stack)-1]
+				fail("</%s> at line %d closes <%s> from line %d", name, lineOf(i), top.name, lineOf(top.start))
+			}
+		default:
+			// A long closing tag: pop to its start tag, if there is one.
+			// Short tags left open in between don't nest. A long tag that
+			// doesn't nest is the XML decoder's to report.
+			for k := len(stack) - 1; k >= 0; k-- {
+				if stack[k].name != name || stack[k].short {
+					continue
+				}
+				for _, open := range stack[k+1:] {
+					if open.short {
+						fail("<%s> at line %d is not closed before </%s> at line %d", open.name, lineOf(open.start), name, lineOf(i))
+						break
+					}
+				}
+				stack = stack[:k]
+				break
+			}
+		}
+	}
+	for _, open := range stack {
+		if open.short {
+			fail("<%s> at line %d is never closed", open.name, lineOf(open.start))
+			break
+		}
+	}
+
+	var starts map[int]int
+	if mismatch == "" {
+		for _, tag := range short {
+			if starts == nil {
+				starts = make(map[int]int)
+			}
+			starts[tag.start] = tag.end
+		}
+	} else {
+		warnings = nil // the tags that would have been flagged are text
+		warnings = append(warnings, fmt.Sprintf("short tag names (<g>, <i>, <o>, ...) are all read as text, not as tags, because they don't nest as XML tags: %s (Python TTP fails to parse this template: \"mismatched tag\")", mismatch))
+		for _, tag := range short {
+			loose = append(loose, tag.start)
+		}
+		sort.Ints(loose)
+	}
+	lastLine := 0
+	for _, off := range loose {
+		line := lineOf(off)
+		if line == lastLine {
+			continue
+		}
+		lastLine = line
+		name := tagNameAt(text, off+1, shortTags)
+		if name == "" {
+			name = tagNameAt(text, off+2, shortTags)
+		}
+		warnings = append(warnings, fmt.Sprintf("short tag name <%s> at line %d is read as text, not as a tag: %q (Python TTP reads it as a tag and fails to parse the template)", name, line, lineText(text, off)))
+	}
+	return starts, warnings
+}
+
+// checkShortTagPlace warns about a short tag that is read as a tag but may
+// have been meant as text: one in <macro> or <doc> text, and one that
+// shares its line with text, as a data line does.
+func checkShortTagPlace(text string, tag, parent scanTag, lineOf func(int) int, warnings *[]string) {
+	line := lineOf(tag.start)
+	if !parent.short && (parent.name == "macro" || parent.name == "doc") {
+		*warnings = append(*warnings, fmt.Sprintf("<%s> at line %d in <%s> text is read as a tag (as in Python TTP), not as text: %q", tag.name, line, parent.name, lineText(text, tag.start)))
+		return
+	}
+	lineStart := strings.LastIndexByte(text[:tag.start], '\n') + 1
+	before := strings.TrimSpace(text[lineStart:tag.start])
+	lineEnd := strings.IndexByte(text[tag.end:], '\n')
+	if lineEnd < 0 {
+		lineEnd = len(text) - tag.end
+	}
+	after := strings.TrimSpace(text[tag.end : tag.end+lineEnd])
+	if (before != "" && !strings.HasSuffix(before, ">")) || (after != "" && !strings.HasPrefix(after, "<")) {
+		*warnings = append(*warnings, fmt.Sprintf("<%s> at line %d shares its line with text but is read as a tag (as in Python TTP), not as text: %q", tag.name, line, lineText(text, tag.start)))
+	}
+}
+
+// lineText returns the line of text holding offset off, without its line
+// break.
+func lineText(text string, off int) string {
+	start := strings.LastIndexByte(text[:off], '\n') + 1
+	end := strings.IndexByte(text[off:], '\n')
+	if end < 0 {
+		return strings.TrimRight(text[start:], "\r")
+	}
+	return strings.TrimRight(text[start:off+end], "\r")
+}
+
+// longTagEnd returns the offset of the '>' that ends the start tag of a
+// long tag whose name ends at i, skipping quoted attribute values, or -1.
+func longTagEnd(text string, i int) int {
+	var quote byte
+	for ; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '>':
+			return i
+		}
+	}
+	return -1
 }
 
 // isKnownTagStart checks if the '<' at position i in text starts a known
@@ -196,36 +499,17 @@ func isKnownTagStart(text string, i int) bool {
 		return true
 	}
 	// Closing tag: </tagname
-	closing := false
+	j := i + 1
 	if rest[0] == '/' {
-		closing = true
-		rest = rest[1:]
-		if len(rest) == 0 {
-			return false
-		}
+		j++
 	}
-	_ = closing
-	// Check if rest starts with a known tag name followed by whitespace, '>', or '/'
-	for _, tag := range knownTags {
-		if strings.HasPrefix(rest, tag) {
-			// Must be followed by whitespace, '>', '/', or end of string
-			afterTag := len(tag)
-			if afterTag >= len(rest) {
-				return true // tag at end of string
-			}
-			c := rest[afterTag]
-			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>' || c == '/' {
-				return true
-			}
-		}
-	}
-	return false
+	return tagNameAt(text, j, knownTags) != ""
 }
 
 // ParseTemplate parses a TTP template from XML text
 func ParseTemplate(templateText string) (*Template, error) {
 	// Escape bare < and > inside <macro> and <doc> blocks before XML parsing
-	templateText = escapeContentBlocks(templateText)
+	templateText, shortTagWarnings := escapeContentBlocks(templateText)
 
 	// Wrap in <template> tag if not present
 	trimmed := strings.TrimSpace(templateText)
@@ -396,6 +680,7 @@ doneParsingRoot:
 	if line := FirstTextLine(strayText.String()); line != "" {
 		tmpl.Warnings = append(tmpl.Warnings, TopTextIgnoredWarning(line))
 	}
+	tmpl.Warnings = append(shortTagWarnings, tmpl.Warnings...)
 
 	return tmpl, nil
 }
@@ -692,36 +977,86 @@ func (t *Template) parseInput(elem xmlElement) (*Input, error) {
 	return input, nil
 }
 
-// parseOutput parses an output element
+// parseOutput parses an output element the way Python TTP's
+// _outputter_class does: the tag's attributes, then the settings in its
+// body, loaded with the load attribute's loader (Python by default, so
+// "format = \"json\"" lines), which override attributes of the same name
+// (extract_load). A body is not settings with load="text" or
+// format="jinja2" (then it's the jinja2 template), and a body that doesn't
+// load as a dict leaves the attributes as they are. TTP's tag_load (what
+// is_equal compares with) is the loaded dict, or else the body's text.
 func (t *Template) parseOutput(elem xmlElement) (*Output, error) {
 	output := &Output{
 		Attributes: make(map[string]string),
+		Settings:   make(map[string]interface{}),
+	}
+	order := append([]string(nil), elem.AttrOrder...)
+	for key, value := range elem.Attrs {
+		output.Settings[key] = value
 	}
 
-	// Extract attributes
-	for key, value := range elem.Attrs {
-		output.Attributes[key] = value
+	output.Content = elem.Content
+	output.TagLoad = elem.Content
+	load := "python"
+	if v, ok := elem.Attrs["load"]; ok {
+		load = strings.ToLower(strings.TrimSpace(v))
+	}
+	if elem.Attrs["format"] == "jinja2" {
+		load = "text"
+	}
+	if load != "text" && strings.TrimSpace(elem.Content) != "" {
+		loaded, err := t.loadOutputBody(elem.Content, load)
+		body, _ := loaded.(map[string]interface{})
+		if err != nil {
+			// Python TTP logs the error and keeps the attributes.
+			t.Warnings = append(t.Warnings, fmt.Sprintf("<output> body not loaded: %v", err))
+		} else if !isEmptyValue(loaded) {
+			// tag_load = attribs if attribs else element.text: any value
+			// the body loads that Python takes as true (a list too).
+			output.TagLoad = loaded
+		}
+		if err == nil && len(body) > 0 {
+			for _, key := range bodyKeyOrder(elem.Content, body) {
+				if _, ok := output.Settings[key]; !ok {
+					order = append(order, key)
+				}
+				output.Settings[key] = body[key]
+			}
+		}
+	}
+
+	for _, key := range order {
+		value := output.Settings[key]
+		str := settingString(value)
+		output.Attributes[key] = str
 
 		switch key {
 		case "name":
-			output.Name = value
+			output.Name = str
 		case "format":
-			output.Format = value
+			output.Format = str
 		case "macro":
-			output.Macro = value
+			output.Macro = str
 		case "functions":
-			output.Functions = value
+			output.Functions = str
 		case "path":
-			output.Path = value
+			output.Path = str
 		case "returner":
-			output.Returner = value
+			output.Returner = str
 		case "headers":
-			output.Headers = value
+			output.Headers = str
+			if list, ok := value.([]interface{}); ok {
+				parts := make([]string, len(list))
+				for i, item := range list {
+					parts[i] = settingString(item)
+				}
+				output.Headers = strings.Join(parts, ",")
+			}
 		}
 	}
 
 	if output.Macro != "" {
-		for _, key := range elem.AttrOrder {
+		for _, key := range order {
 			if key == "macro" || key == "functions" {
 				output.MacroBeforeFunctions = key == "macro"
 				break
@@ -729,8 +1064,123 @@ func (t *Template) parseOutput(elem xmlElement) (*Output, error) {
 		}
 	}
 
-	output.Content = elem.Content
 	return output, nil
+}
+
+// loadOutputBody loads an <output>'s body with the loader load names, as
+// Python TTP's load_struct does: python (name = value lines, or else one
+// Python literal, load_python_exec's eval), yaml and json (any value, not
+// only a dict), and ini (which, as Python's configparser, needs a [section]
+// header before its first key).
+func (t *Template) loadOutputBody(content, load string) (interface{}, error) {
+	loader := variable.NewLoader()
+	defer func() {
+		for _, w := range loader.Warnings {
+			t.Warnings = append(t.Warnings, strings.Replace(w, "<vars>", "<output>", 1))
+		}
+	}()
+	switch load {
+	case "python":
+		body, err := loader.LoadPython(content)
+		if err == nil && len(body) == 0 {
+			if v, ok := variable.PythonLiteral(strings.TrimSpace(content)); ok {
+				return v, nil
+			}
+		}
+		return body, err
+	case "yaml":
+		var v interface{}
+		if err := yaml.Unmarshal([]byte(content), &v); err != nil {
+			return nil, fmt.Errorf("failed to parse YAML: %w", err)
+		}
+		return v, nil
+	case "json":
+		v, err := pyjson.Loads([]byte(content))
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse JSON: %w", err)
+		}
+		return v, nil
+	case "ini":
+		for _, line := range strings.Split(content, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+				continue
+			}
+			if !strings.HasPrefix(line, "[") {
+				return nil, fmt.Errorf("unable to load ini: %q comes before any [section] header (Python's configparser: MissingSectionHeaderError)", line)
+			}
+			break
+		}
+	}
+	return loader.Load(content, load)
+}
+
+// isEmptyValue reports whether Python takes v as false where TTP tests a
+// loaded body: None, or an empty dict, list or string.
+func isEmptyValue(v interface{}) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case map[string]interface{}:
+		return len(x) == 0
+	case []interface{}:
+		return len(x) == 0
+	case string:
+		return x == ""
+	case bool:
+		return !x
+	case int:
+		return x == 0
+	case int64:
+		return x == 0
+	case float64:
+		return x == 0
+	}
+	return false
+}
+
+// settingString is a setting's value as text: a string as it is, a bool
+// as Python writes it, and anything else in Go's default format.
+func settingString(value interface{}) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case bool:
+		if v {
+			return "True"
+		}
+		return "False"
+	case nil:
+		return "None"
+	}
+	return fmt.Sprint(value)
+}
+
+// bodyKeyOrder returns body's keys in the order text writes them (Python
+// keeps a dict's insertion order; the loader's map doesn't): each key at
+// its first "key =", "key:" or quoted "key" at a line start, else its
+// first occurrence, with ties in name order.
+func bodyKeyOrder(text string, body map[string]interface{}) []string {
+	keys := make([]string, 0, len(body))
+	pos := make(map[string]int, len(body))
+	for key := range body {
+		keys = append(keys, key)
+		re := regexp.MustCompile(`(?m)^[ \t]*["']?` + regexp.QuoteMeta(key) + `["']?[ \t]*[=:]`)
+		if loc := re.FindStringIndex(text); loc != nil {
+			pos[key] = loc[0]
+		} else if i := strings.Index(text, key); i >= 0 {
+			pos[key] = i
+		} else {
+			pos[key] = len(text)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if pos[keys[i]] != pos[keys[j]] {
+			return pos[keys[i]] < pos[keys[j]]
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
 }
 
 // parseLookup parses a lookup element

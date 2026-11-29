@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 157 / skipped-by-issue 37 / design 6 of 200
-gottp repros: pass 519 / skipped-by-issue 2 / design 7 of 528
-source-map parity: same 731 / diverge 0 of 731
-stream snapshots: 431 streamable of 731 cases
+TTP 0.10.1 suite: pass 159 / skipped-by-issue 35 / design 6 of 200
+gottp repros: pass 548 / skipped-by-issue 2 / design 7 of 557
+source-map parity: same 760 / diverge 0 of 760
+stream snapshots: 459 streamable of 760 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -581,6 +581,33 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue102_tabulate_colalign_disable_numparse` | `colalign` and `disable_numparse=True` (#102) | passes |
 | `issue102_tabulate_group_output_tablefmt` | a group-specific output with `tablefmt='outline'` (#102) | passes |
 | `issue102_tabulate_unknown_tablefmt_is_simple` | an unknown `tablefmt` draws `simple` (#102) | passes |
+| `issue101_output_body_format` | `<output>` with `format = "json"` in its body (#101's repro) | passes |
+| `issue101_output_body_overrides_attribute` | a body setting overrides the attribute of the same name (#101) | passes |
+| `issue101_output_attribute_and_body_combine` | `format=` as an attribute, `path` and a `headers` list in the body (#101) | passes |
+| `issue101_output_body_strict_false_is_bool` | `strict = False` in the body is a bool, so the table formatter's strict is off (#101) | passes |
+| `issue101_output_body_yaml_load` | `load="yaml"` reads the body as YAML (#101) | passes |
+| `issue101_output_body_json_load` | `load="json"` reads the body as JSON (#101) | passes |
+| `issue101_output_body_ini_load_nested` | `load="ini"` gives sections, so `format` under `[s]` is no setting (#101) | passes |
+| `issue101_output_body_load_text_is_not_settings` | with `load="text"` the body is not settings (#101) | passes |
+| `issue101_output_body_name_for_group_output` | `name = "oo"` in the body names a group-specific output (#101) | passes |
+| `issue101_output_body_comment_and_headers_string` | a `#` comment line and a `headers` string in the body (#101) | passes |
+| `issue101_output_is_equal_python_body` | `is_equal` compares the results with the dict the body loads (#101) | passes |
+| `issue101_output_is_equal_text_body` | `is_equal` with `load="text"` compares with the body's text (#101) | passes |
+| `issue101_output_is_equal_yaml_list_body` | `is_equal` compares with a list a `load="yaml"` body loads (#101) | passes |
+| `issue101_output_is_equal_json_list_body` | `is_equal` compares with a list a `load="json"` body loads (#101) | passes |
+| `issue101_output_is_equal_python_list_body` | a python body that is one list literal loads it, as TTP's `eval` fallback (#101) | passes |
+| `issue101_output_body_ini_no_section` | an `ini` body with a key before any `[section]` doesn't load, so the attributes stay (#101) | passes |
+| `issue101_output_body_missing_int_table` | `missing = 0` in the body puts the int 0 in the table's cells (#101) | passes |
+| `issue101_output_body_missing_int_csv` | `missing = 0` in the body gives `"0"` in csv (#101) | passes |
+| `issue101_output_body_missing_int_tabulate` | `missing = 0` with `format = "tabulate"` (#101) | passes |
+| `issue101_output_body_strict_zero` | `strict = 0` turns strict off, as Python's truth test does (#101) | passes |
+| `issue101_output_body_csv_sep_int` | `sep = 1` is written as its str() (#101) | passes |
+| `issue262_short_output_tags` | `<out>` and `<o>` are outputs (#262's repro) | passes |
+| `issue262_short_output_tag_body` | `<out>` with its settings in the body (#262, #101) | passes |
+| `issue262_short_group_tags` | `<g>` and `<grp>` are groups (#262) | passes |
+| `issue262_nested_short_group` | a `<g>` child group inside a `<group>` (#262) | passes |
+| `issue262_short_vars_tag` | `<v name="vv">` is a named `<vars>` tag (#262) | passes |
+| `issue262_short_input_tag` | `<i>` and `<in>` are inputs (#262) | passes |
 
 ## Source-map parity
 
@@ -639,11 +666,9 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #96 | 2 |  | include= on <vars> and on a CSV <lookup> does not load the file |
 | #92 | 1 |  | to_ip does not accept "address netmask" |
 | #95 | 1 |  | A template given as a file name is not loaded from TTP_TEMPLATES_DIR |
-| #101 | 1 | 1 | <output> with its settings in the tag body is ignored |
 | #114 | 1 |  | Group validate= attribute is not applied |
-| #262 | 1 |  | Short tag names (<o>, <out>, <i>, <in>, <v>, <g>, <grp>) are dropped as text |
 
-That is 37 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 2 repros listed by issue (`issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output`) wait on #263 (YAML formatter text). The table is built from `known_failures.json`; recount it from there when it changes.
+That is 35 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 2 repros listed by issue (`issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output`) wait on #263 (YAML formatter text). The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

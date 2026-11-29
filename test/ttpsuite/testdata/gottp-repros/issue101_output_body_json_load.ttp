@@ -1,0 +1,6 @@
+<group name="g">
+i {{ n }}
+</group>
+<output load="json">
+{"format": "json"}
+</output>

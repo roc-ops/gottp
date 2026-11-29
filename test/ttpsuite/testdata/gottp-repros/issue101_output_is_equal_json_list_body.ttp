@@ -1,0 +1,6 @@
+<group name="g">
+i {{ n }}
+</group>
+<output load="json" functions="is_equal">
+[{"g": [{"n": "a"}, {"n": "b"}]}]
+</output>

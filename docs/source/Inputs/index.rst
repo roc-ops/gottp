@@ -3,7 +3,7 @@ Inputs
 
 Input system is used to define various input data sources, help to retrieve data, prepare it and map to the groups for parsing.
 
-Input tags can be defined within templates or data can be provided programmatically via the API.
+Input tags (``<input>``, or the short names ``<i>`` and ``<in>``) can be defined within templates or data can be provided programmatically via the API.
 
 Inline text
 -----------

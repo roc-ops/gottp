@@ -1,0 +1,7 @@
+<group name="g">
+i {{ n }}
+</group>
+<output format="csv">
+path = "g"
+headers = ["n"]
+</output>

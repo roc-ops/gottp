@@ -143,12 +143,27 @@ The `<template>` wrapper is optional. Without it, every top-level group's result
 - **`<template>`**: root container (optional)
 - **`<group>`**: a pattern matching group
 - **`<input>`**: input data source and input functions
-- **`<output>`**: output functions (`functions=`, `macro=`) and formatters; see `docs/source/Outputs/`
+- **`<output>`**: output functions (`functions=`, `macro=`) and formatters; its settings can also go in the tag body as `name = value` lines (see below and `docs/source/Outputs/`)
 - **`<vars>`**: template variables
 - **`<lookup>`**: lookup tables for the `lookup` match function
 - **`<macro>`**: macro function definitions
 - **`<extend>`**: include another template
 - **`<doc>`**: documentation text; it is ignored when parsing
+
+As in Python TTP, `<g>` and `<grp>` are short for `<group>`, `<i>` and `<in>` for `<input>`, `<o>` and `<out>` for `<output>`, and `<v>` for `<vars>`. A short name is a tag only when all the short names in the template nest as XML tags, with each other and with the long tags (`<g name="x">` closed by `</g>`, `<o format="json"/>`). If one doesn't (`<g>` in a data line with no `</g>`, an `<i>` closed by `</group>`, a stray `</i>`), all of them are template text, as before gottp read short names, and `GetWarnings()` names each one; Python TTP fails to load such a template.
+
+An `<output>`'s settings can be attributes, lines in the tag body, or both. The body is read with the `load=` loader (`python` by default, so values are Python literals), and a body setting overrides the attribute of the same name:
+
+```xml
+<output>
+format = "csv"
+path = "interfaces"
+headers = ["interface", "ip"]
+strict = False
+</output>
+```
+
+With `load="text"` or `format="jinja2"` the body is not settings. `is_equal` compares the results with the body: any non-empty value the body loads (a dict, or a yaml or json list), else its text.
 
 The full reference is the Sphinx documentation in [docs/source](source/).
 

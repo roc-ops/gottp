@@ -1,0 +1,9 @@
+<group name="g">
+i {{ n | _start_ }} {{ m }}
+i {{ n | _start_ }}
+</group>
+<output>
+format = "table"
+path = "g"
+missing = 0
+</output>
