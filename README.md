@@ -115,7 +115,7 @@ go get github.com/roc-ops/gottp
 
 - [User Guide](docs/USER_GUIDE.md) - Complete usage guide
 - [Migration Guide](docs/MIGRATION_GUIDE.md) - Migrating from Python TTP
-- [Python Macros](docs/PYTHON_MACROS.md) - Python macro setup and usage
+- [Macros](docs/source/Macro%20Tag/Macro%20Tag.rst) - Starlark, JavaScript and Go macros (the `python` build tag does not build in this release, #104)
 - [API Documentation](https://pkg.go.dev/github.com/roc-ops/gottp) - Go package documentation
 
 ## Online Editor

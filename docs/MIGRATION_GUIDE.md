@@ -118,7 +118,7 @@ def process(data):
 </macro>
 ```
 
-Note: Python macro support requires building with `-tags python` and Python development headers. See [PYTHON_MACROS.md](PYTHON_MACROS.md) for setup instructions.
+Note: Python macro support requires building with `-tags python` and Python development headers. See [the Macro Tag page](source/Macro%20Tag/Macro%20Tag.rst): the tag does not build in this release (#104).
 
 ### JavaScript Macros
 

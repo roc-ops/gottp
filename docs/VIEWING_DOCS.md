@@ -10,7 +10,7 @@ The documentation includes several Markdown files that can be viewed directly:
 - **`README.md`** (root) - Project overview and quick start
 - **`docs/USER_GUIDE.md`** - Complete user guide
 - **`docs/MIGRATION_GUIDE.md`** - Guide for migrating from Python TTP
-- **`docs/PYTHON_MACROS.md`** - Python macro setup and usage
+- **`docs/source/Macro Tag/Macro Tag.rst`** - Macro languages, including the status of Python macros
 - **`CHANGELOG.md`** - Recent changes and fixes
 
 ### View in Terminal:
