@@ -196,3 +196,18 @@ func TestIsKeyError_PythonEngine(t *testing.T) {
 		t.Error("IsKeyError(errKeyError) = false")
 	}
 }
+
+// TestCheckStarlarkSource_TopLevelPythonBuiltins checks that the compile
+// check runs a block with the #203 built-ins, so top-level code that calls
+// them loads instead of raising NameError.
+func TestCheckStarlarkSource_TopLevelPythonBuiltins(t *testing.T) {
+	source := `x = round(1.5)
+ok = isinstance(x, int)
+y = sum(map(int, filter(None, ["1", "2"]))) + divmod(7, 2)[0] + pow(2, 2)
+def f(data):
+    return data
+`
+	if raised, err := CheckStarlarkSource(source); err != nil {
+		t.Errorf("CheckStarlarkSource() = raised %v, %v; want no error", raised, err)
+	}
+}

@@ -121,6 +121,7 @@ The comparison test suite includes:
 ### Starlark
 - **Status**: Fully implemented
 - **Note**: Should match Python TTP behavior exactly
+- **Functions called from a block's top-level code**: Python TTP runs a `<macro>` block with `exec(source, globals, locals)` (`load_python_exec`), so while the block runs, a function it defines can't see the block's other functions. A block whose top-level code calls `b()`, where `b` calls `a()`, fails TTP's template load with `NameError: name 'a' is not defined`. gottp loads it and `b` finds `a`. Once the block has loaded, macros see each other in both.
 
 ### JavaScript
 - **Status**: Implemented using goja
