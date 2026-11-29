@@ -2084,14 +2084,14 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 				dv = vars
 			}
 			if err := returners.File(result, kwargs, returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
-				return nil, fmt.Errorf("output %s: %w", outputLabel(o), err)
+				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
 		case "syslog":
 			if !returners.Supported {
 				continue
 			}
 			if err := returners.Syslog(result, kwargs); err != nil {
-				return nil, fmt.Errorf("output %s: %w", outputLabel(o), err)
+				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
 		case "self":
 			returnValue = true
@@ -2129,13 +2129,13 @@ func (r *Runtime) outputConditionHolds(o *compiler.CompiledOutput, vars map[stri
 	return call.Equal(got, want), nil
 }
 
-// outputLabel names an output in an error: its name, quoted, or else its
-// returner.
+// outputLabel names an output in a returner's error, which names the
+// returner itself: `output "name"`, or "output" when it has no name.
 func outputLabel(o *compiler.CompiledOutput) string {
 	if o.Name != "" {
-		return fmt.Sprintf("%q", o.Name)
+		return fmt.Sprintf("output %q", o.Name)
 	}
-	return fmt.Sprintf("with returner=%q", o.Returner)
+	return "output"
 }
 
 // outputReturners splits an output's returner attribute on commas, as TTP's

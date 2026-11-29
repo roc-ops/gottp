@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/roc-ops/gottp"
+	_ "github.com/roc-ops/gottp/excel"
 )
 
 type input struct {

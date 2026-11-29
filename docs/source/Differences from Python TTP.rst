@@ -190,7 +190,10 @@ Outputs and numbers
   taken when the output runs rather than when the template loads, so a
   compiled template reused across parses writes a new file each time; dict
   keys are sorted in the text written and sent; and in the browser (js/wasm)
-  build ``file`` and ``syslog`` do nothing
+  build ``file`` and ``syslog`` do nothing. The ``excel`` formatter is
+  opt-in, ``import _ "github.com/roc-ops/gottp/excel"``, as TTP's needs
+  openpyxl installed; without the import a template with ``format="excel"``
+  fails to compile
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#file-and-syslog-returners-and-the-excel-formatter-254>`__).
 * Formatters that need a Python library in TTP (YAML, jinja2, N2G) and
   the table formatter are not compared by the test suite (``excel``

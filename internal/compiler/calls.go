@@ -165,6 +165,9 @@ func checkCalls(t *CompiledTemplate) error {
 		if _, _, _, err := out.Condition(); err != nil {
 			return fmt.Errorf("%s: %v", scope, err)
 		}
+		if out.Format == "excel" && !output.ExcelEnabled() {
+			return fmt.Errorf("%s: %w", scope, output.ErrExcelNotEnabled)
+		}
 		if runtime.GOOS == "js" {
 			// js/wasm (the editor, in a browser) has no filesystem and
 			// no UDP.

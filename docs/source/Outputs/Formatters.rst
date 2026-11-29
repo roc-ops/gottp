@@ -170,6 +170,14 @@ excel
 
 Results formatted as an Excel workbook, as TTP's excel formatter (which uses openpyxl) formats them, with one sheet per item of the ``table`` setting. Each sheet's rows are made as the table formatter makes them. ``returner="file"`` saves the workbook as ``url/filename``, adding ``.xlsx`` when the filename doesn't end with it. gottp writes the workbook with `excelize <https://github.com/xuri/excelize>`_, so no Python or openpyxl is needed.
 
+The formatter is opt-in: so that programs that don't use it don't link excelize and its dependencies, it isn't built into the library. Enable it by importing its package once, anywhere in the program:
+
+.. code-block:: go
+
+   import _ "github.com/roc-ops/gottp/excel"
+
+Without that import, a template with ``format="excel"`` fails to compile with an error that says so, as Python TTP's excel formatter needs openpyxl installed. The browser editor imports it.
+
 **Settings:**
 
 * ``table`` - required, in the tag's body: a list of dicts, one per sheet. Each takes:
@@ -179,13 +187,13 @@ Results formatted as an Excel workbook, as TTP's excel formatter (which uses ope
   * ``missing`` - value for a cell a row has no key for, default empty
   * ``key`` - key name to turn a dictionary into rows, as the table formatter's ``key``
   * ``strict`` - default true; with false a path that isn't in the results gives an empty sheet instead of failing
-  * ``tab_name`` - the sheet's name, default ``Sheet<index>`` counting from 0 (``Sheet0``, ``Sheet1``). A name a sheet already has (compared without case) gets a number added, as openpyxl adds it (``ifs1``).
+  * ``tab_name`` - the sheet's name, a string, default ``Sheet<index>`` counting from 0 (``Sheet0``, ``Sheet1``). A name a sheet already has (compared without case) gets a number added, as openpyxl adds it (``ifs1``). A name openpyxl takes as false (``""``, ``None``) is openpyxl's default, ``Sheet``; any other value that isn't a string fails the parse, as openpyxl raises ``TypeError``.
 
 * ``filename`` - required; the workbook's name.
 * ``url`` - the folder, default ``./Output/``.
-* ``update`` - with a true value and an existing ``url/filename`` workbook, that workbook is loaded: a sheet it already has gets the new rows added after its own, without the headers, and other sheets are added. As in TTP, any attribute text is true; ``update="False"`` updates too.
+* ``update`` - with a true value and an existing ``url/filename`` workbook (an absolute ``filename`` is the path, as Python's ``os.path.join`` makes it), that workbook is loaded: a sheet it already has gets the new rows added after its own, without the headers, and other sheets are added. A sheet's rows are counted as openpyxl counts them, up to its last row with a cell, even an empty one, so the rows go after a row of empty values. As in TTP, any attribute text is true; ``update="False"`` updates too.
 
-Cells hold what openpyxl writes: strings (cut to 32767 characters; one starting with ``=`` is a formula), numbers, ``True`` and ``False``. A ``None`` or empty value leaves the cell empty, and a list or dict value fails the parse (openpyxl's ``Cannot convert ... to Excel``), as does a character openpyxl rejects. The headers aren't styled.
+Cells hold what openpyxl writes: strings (cut to 32767 characters; one starting with ``=`` is a formula), numbers, ``True`` and ``False``. A ``None`` value leaves the cell out and an empty string writes an empty cell, as openpyxl writes them (so a row of empty strings counts as a row for ``update``; a row of ``None`` values doesn't). A list or dict value fails the parse (openpyxl's ``Cannot convert ... to Excel``), as does a character openpyxl rejects. The headers aren't styled.
 
 With ``returner="self"`` the result is the workbook, whose JSON form lists each sheet's name and the rows the output added (``{"sheets": [{"name": "interfaces", "rows": [["interface", "ip"], ...]}]}``); Python TTP's is an openpyxl ``Workbook`` object.
 

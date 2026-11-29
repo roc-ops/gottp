@@ -28,8 +28,8 @@ func TestPathJoin(t *testing.T) {
 		{"", "r.txt", "r.txt"},
 		{"out/", "/abs/r.txt", "/abs/r.txt"},
 	} {
-		if got := pathJoin(c.a, c.b); got != c.want {
-			t.Errorf("pathJoin(%q, %q) = %q, want %q", c.a, c.b, got, c.want)
+		if got := PathJoin(c.a, c.b); got != c.want {
+			t.Errorf("PathJoin(%q, %q) = %q, want %q", c.a, c.b, got, c.want)
 		}
 	}
 }
@@ -144,6 +144,20 @@ func TestSyslog(t *testing.T) {
 	} {
 		if err := Syslog(data, kw); err == nil {
 			t.Errorf("%v: want an error, as TTP raises", kw)
+		}
+	}
+}
+
+func TestPyInt(t *testing.T) {
+	for s, want := range map[string]int{"514": 514, "5_14": 514, " +514\n": 514, "-5": -5, "0514": 514, "0_0": 0} {
+		if got, err := pyInt(s); err != nil || got != want {
+			t.Errorf("pyInt(%q) = %d, %v; want %d", s, got, err, want)
+		}
+	}
+	// What Python's int() rejects.
+	for _, s := range []string{"_514", "514_", "5__14", "", "1e3", "5.0", "0x10", "+_5", "- 5"} {
+		if _, err := pyInt(s); err == nil {
+			t.Errorf("pyInt(%q): want an error, as Python's int() raises ValueError", s)
 		}
 	}
 }

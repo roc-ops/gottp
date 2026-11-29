@@ -136,9 +136,23 @@ A: Inline ``<input load="text">`` data and data passed to ``Parse``. An
 
 A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table``,
 ``tabulate`` and ``excel`` (with ``returner="file"``, no Python or openpyxl
-needed). ``jinja2`` and ``n2g`` fail in this release
+needed; see the next question). ``jinja2`` and ``n2g`` fail in this release
 (`#80 <https://github.com/roc-ops/gottp/issues/80>`_). See
 :doc:`Outputs/Formatters`.
+
+**Q: Why does my template with format="excel" fail to compile?**
+
+A: The ``excel`` formatter isn't built into the library, so programs that
+don't use it don't link excelize and its dependencies. Import its package
+once, anywhere in the program, for its side effect:
+
+.. code-block:: go
+
+   import _ "github.com/roc-ops/gottp/excel"
+
+Without it, a template with ``format="excel"`` fails to compile with an
+error that says so, as Python TTP's excel formatter needs openpyxl
+installed. The browser editor imports it.
 
 **Q: What returners are supported?**
 

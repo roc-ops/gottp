@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -208,6 +209,10 @@ func resolveUDP(host string, port int) (*net.UDPAddr, error) {
 	return &net.UDPAddr{IP: ips[0].IP, Port: port, Zone: ips[0].Zone}, nil
 }
 
+// intLiteral is the decimal literal Python's int(s) takes, after it strips
+// whitespace (ASCII digits only).
+var intLiteral = regexp.MustCompile(`^[+-]?[0-9]+(?:_[0-9]+)*$`)
+
 // pyInt is Python's int(v) for a setting's value.
 func pyInt(v interface{}) (int, error) {
 	switch x := v.(type) {
@@ -223,7 +228,12 @@ func pyInt(v interface{}) (int, error) {
 		}
 		return 0, nil
 	case string:
-		n, err := strconv.Atoi(strings.ReplaceAll(strings.TrimSpace(x), "_", ""))
+		// Python's int() takes a "_" between two digits only.
+		s := strings.TrimSpace(x)
+		if !intLiteral.MatchString(s) {
+			return 0, fmt.Errorf("invalid literal for int() with base 10: '%s'", x)
+		}
+		n, err := strconv.Atoi(strings.ReplaceAll(s, "_", ""))
 		if err != nil {
 			return 0, fmt.Errorf("invalid literal for int() with base 10: '%s'", x)
 		}

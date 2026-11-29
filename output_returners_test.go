@@ -1,13 +1,10 @@
 package gottp
 
 import (
-	"encoding/json"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/xuri/excelize/v2"
 )
 
 // returner="file" and format="excel" write what Python TTP writes (#254);
@@ -50,66 +47,19 @@ i {{ n | record("last") }}
 	}
 }
 
-func TestExcelFormatterWritesWorkbook(t *testing.T) {
-	t.Chdir(t.TempDir())
-	const tpl = `<group name="g">
-i {{ n }} {{ v | to_int }}
-</group>
-<output format="excel" returner="file, self" url="out/" filename="r">
-table = [{"path": "g", "tab_name": "vals", "headers": "n, v, x", "missing": "-"}, {"path": "g"}]
-</output>
-`
-	ct, err := CompileTemplate(tpl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := ct.Parse(Inputs{"Default_Input": "i a 1\ni b 2\n"}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// With "self", the workbook is the result; its JSON form lists the
-	// sheets and their rows.
-	b, err := json.Marshal(res)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const wantJSON = `{"sheets":[{"name":"vals","rows":[["n","v","x"],["a",1,"-"],["b",2,"-"]]},{"name":"Sheet1","rows":[["n","v"],["a",1],["b",2]]}]}`
-	if string(b) != wantJSON {
-		t.Errorf("result JSON = %s, want %s", b, wantJSON)
-	}
-	f, err := excelize.OpenFile("out/r.xlsx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if got, want := f.GetSheetList(), []string{"vals", "Sheet1"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("sheets = %v, want %v", got, want)
-	}
-	rows, err := f.GetRows("vals")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := [][]string{{"n", "v", "x"}, {"a", "1", "-"}, {"b", "2", "-"}}; !reflect.DeepEqual(rows, want) {
-		t.Errorf("vals rows = %v, want %v", rows, want)
-	}
-}
-
-func TestExcelFormatterErrors(t *testing.T) {
-	t.Chdir(t.TempDir())
-	for name, out := range map[string]string{
-		"no_table":    `<output format="excel" returner="file" filename="r"/>`,
-		"no_filename": "<output format=\"excel\" returner=\"file\">\ntable = [{\"path\": \"g\"}]\n</output>",
-		"no_path":     "<output format=\"excel\" returner=\"file\" filename=\"r\">\ntable = [{\"tab_name\": \"t\"}]\n</output>",
+// TestExcelFormatterNeedsImport: format="excel" isn't built in. Without
+// import _ "github.com/roc-ops/gottp/excel" (which this package's tests
+// don't import; excel/excel_test.go tests the formatter) a template with
+// it fails to compile, saying how to enable it, as Python TTP's excel
+// formatter needs openpyxl.
+func TestExcelFormatterNeedsImport(t *testing.T) {
+	for _, tpl := range []string{
+		"<group name=\"g\">\ni {{ n }}\n</group>\n<output format=\"excel\" returner=\"file\" filename=\"r\">\ntable = [{\"path\": \"g\"}]\n</output>\n",
+		"<group name=\"g\">\ni {{ n }}\n</group>\n<output name=\"x\" format=\"excel\"/>\n",
 	} {
-		ct, err := CompileTemplate("<group name=\"g\">\ni {{ n }}\n</group>\n" + out)
-		if err != nil {
-			t.Fatal(err)
+		_, err := CompileTemplate(tpl)
+		if err == nil || !strings.Contains(err.Error(), `import _ "github.com/roc-ops/gottp/excel"`) {
+			t.Errorf("CompileTemplate error = %v, want one naming the import", err)
 		}
-		if _, err := ct.Parse(Inputs{"Default_Input": "i a\n"}, nil, nil); err == nil {
-			t.Errorf("%s: want an error, as Python TTP fails", name)
-		}
-	}
-	if _, err := os.Stat("Output"); err == nil {
-		t.Error("a failed excel output created ./Output")
 	}
 }

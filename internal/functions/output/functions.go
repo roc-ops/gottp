@@ -483,6 +483,13 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 	return buildTable(data, path, headers, missing, key, strict)
 }
 
+// BuildTable is the table formatter with its settings read: the rows,
+// headers first, that format="table" makes of data. The excel formatter
+// makes each sheet's rows with it.
+func BuildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool) ([][]interface{}, error) {
+	return buildTable(data, path, headers, missing, key, strict)
+}
+
 // buildTable is formatTable with its settings read.
 func buildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool) ([][]interface{}, error) {
 	var sourceData []interface{}
@@ -671,7 +678,7 @@ func pythonLikeString(val interface{}, sortKeys bool) string {
 	}
 
 	switch v := val.(type) {
-	case *Workbook:
+	case Workbook:
 		return v.String()
 	case string:
 		// For simple strings, Python's str() returns the string as-is (not quoted)
@@ -894,8 +901,6 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 	return tabulate.Tabulate(rows, headers, opts)
 }
 
-// formatExcel converts data to Excel format (returns file path or bytes)
-// For now, return a placeholder - Excel formatter typically writes to file
 // formatJinja2 renders data using Jinja2 template from output tag content
 // Note: This requires the template content to be passed via kwargs
 func formatJinja2(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {

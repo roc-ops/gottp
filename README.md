@@ -23,7 +23,7 @@ Supported:
 - Template parsing, match variables, indicators (`_start_`, `_end_`, `_line_`, `_headers_`, ...), groups, nested groups, dynamic paths
 - `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>`, `<doc>`
 - Input loaders: text, yaml, json, csv, file, directory, url, database
-- Output formatters: raw, json, yaml, csv, table, pprint, tabulate, excel. Not working in this release: `jinja2` always fails ([#80](https://github.com/roc-ops/gottp/issues/80)), and `n2g` isn't implemented.
+- Output formatters: raw, json, yaml, csv, table, pprint, tabulate, excel (opt-in: `import _ "github.com/roc-ops/gottp/excel"`). Not working in this release: `jinja2` always fails ([#80](https://github.com/roc-ops/gottp/issues/80)), and `n2g` isn't implemented.
 - Returners: self, terminal, file, syslog. **As in TTP, `file` and `syslog` write files and send UDP messages whenever a template that uses them is parsed, from the Go library too**, so check templates from elsewhere before you parse with them. In the browser editor (js/wasm) they do nothing.
 - Match, group, input and output functions, except these TTP functions, which are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)). They warn in `functions=`/`chain=`, but not when written as attributes ([#251](https://github.com/roc-ops/gottp/issues/251))
 - Compile warnings for constructs gottp skips or reads differently (`GetWarnings()`)

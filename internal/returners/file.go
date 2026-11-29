@@ -88,12 +88,12 @@ func File(value interface{}, kwargs map[string]interface{}, out FileOutput) erro
 			return fmt.Errorf("returner=\"file\": %w", err)
 		}
 	}
-	path := pathJoin(url, filename)
-	if wb, ok := value.(*output.Workbook); ok {
+	path := PathJoin(url, filename)
+	if wb, ok := value.(output.Workbook); ok {
 		if !strings.HasSuffix(path, ".xlsx") {
 			path += ".xlsx"
 		}
-		if err := wb.SaveAs(path); err != nil {
+		if err := wb.SaveXLSX(path); err != nil {
 			return fmt.Errorf("returner=\"file\": %w", err)
 		}
 		return nil
@@ -108,9 +108,10 @@ func File(value interface{}, kwargs map[string]interface{}, out FileOutput) erro
 	return nil
 }
 
-// pathJoin is Python's os.path.join(a, b) on POSIX: an absolute b replaces
+// PathJoin is Python's os.path.join(a, b) on POSIX: an absolute b replaces
 // a, and a "/" is added between them unless a is empty or ends with one.
-func pathJoin(a, b string) string {
+// The excel formatter finds the workbook to update with it.
+func PathJoin(a, b string) string {
 	sep := "/"
 	if runtime.GOOS == "windows" {
 		sep = `\`

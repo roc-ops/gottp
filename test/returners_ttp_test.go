@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/roc-ops/gottp"
+	_ "github.com/roc-ops/gottp/excel"
 )
 
 // ttpRunScript runs a template through Python TTP in a working directory
@@ -333,9 +334,19 @@ def types(data):
     return [{"g": [{"a": 1, "b": 2.5, "c": True, "d": None, "e": "=SUM(1,2)", "f": "=", "h": 12345678901234567890, "i": "x\ty é", "j": 1e20, "k": 0.1, "l": False, "m": ""}]}]
 </macro>
 `
+	// emptyRows makes rows of "" cells (g) and of None cells (h).
+	const emptyRows = `<macro>
+def empty(data):
+    return [{"g": [{"a": "x", "b": "y"}, {"a": "", "b": ""}], "h": [{"a": None, "b": None}]}]
+</macro>
+` + returnerGroup
 	cases := []struct {
 		name, template string
 		runs           int
+		// seedTTP: Python TTP runs the template once in gottp's
+		// directory too, before the runs, so gottp updates TTP's
+		// workbook.
+		seedTTP bool
 	}{
 		{name: "tabs", template: returnerGroup + `<output format="excel" returner="file" url="out/" filename="r">
 table = [{"path": "g", "tab_name": "ifs", "headers": "name, mtu, desc"}, {"path": "g"}, {"path": "g", "tab_name": "ifs"}, {"path": "g", "tab_name": "IFS", "missing": "-"}]
@@ -367,6 +378,28 @@ table = [{"tab_name": "t"}]
 		{name: "bad_tab_name_fails", template: returnerGroup + `<output format="excel" returner="file" url="out/" filename="r">
 table = [{"path": "g", "tab_name": "a/b"}]
 </output>`},
+		{name: "int_tab_name_fails", template: returnerGroup + `<output format="excel" returner="file" url="out/" filename="r">
+table = [{"path": "g", "tab_name": 5}]
+</output>`},
+		{name: "false_tab_names", template: returnerGroup + `<output format="excel" returner="file" url="out/" filename="r" update="True">
+table = [{"path": "g", "tab_name": ""}, {"path": "g", "tab_name": None}, {"path": "g", "tab_name": "Sheet"}]
+</output>`},
+		// Rows of "" cells and of None cells, updated twice: openpyxl
+		// counts a row with an empty cell, not one with no cells.
+		{name: "empty_rows_update", runs: 3, template: emptyRows + `<output macro="empty" format="excel" returner="file" url="out/" filename="e" update="True">
+table = [{"path": "g", "tab_name": "t"}, {"path": "h", "tab_name": "n"}, {"path": "g", "tab_name": "t"}]
+</output>`},
+		// A workbook TTP wrote, then updated by each.
+		{name: "update_ttp_workbook", seedTTP: true, runs: 2, template: emptyRows + `<output macro="empty" format="excel" returner="file" url="out/" filename="e" update="True">
+table = [{"path": "g", "tab_name": "t"}, {"path": "h", "tab_name": "n"}]
+</output>`},
+		{name: "update_empty_table", runs: 2, template: returnerGroup + `<macro>
+def none(data):
+    return [{"g": []}]
+</macro>
+<output macro="none" format="excel" returner="file" url="out/" filename="z" update="True">
+table = [{"path": "g", "tab_name": "t"}]
+</output>`},
 		{name: "list_cell_fails", template: `<macro>
 def lst(data):
     return [{"g": [{"a": [1, 2]}]}]
@@ -378,6 +411,13 @@ table = [{"path": "g"}]
 		t.Run(c.name, func(t *testing.T) {
 			goDir, pyDir := t.TempDir(), t.TempDir()
 			runs := max(c.runs, 1)
+			if c.seedTTP {
+				for _, dir := range []string{goDir, pyDir} {
+					if err := runTTPIn(t, py, dir, c.template, returnerData, nil); err != "" {
+						t.Fatalf("TTP seed run: %s", err)
+					}
+				}
+			}
 			for i := 0; i < runs; i++ {
 				goErr := runGottpIn(t, goDir, c.template, returnerData, nil)
 				pyErr := runTTPIn(t, py, pyDir, c.template, returnerData, nil)
