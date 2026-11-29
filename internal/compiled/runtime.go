@@ -1601,6 +1601,17 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 			kwargs = nil
 		}
 
+		// greaterthan(5): TTP's value.strip() raises AttributeError on the
+		// int once data.strip().isdigit() passes; args holds its text.
+		if (funcName == "greaterthan" || funcName == "lessthan") && len(c.Args) > 0 && !r.matchFuncOverridden(funcName) {
+			if _, isStr := c.Args[0].(string); !isStr {
+				if s, ok := result.(string); ok && pymethod.StripIsDigit(s) {
+					err := pymethod.Raise("AttributeError", "'%s' object has no attribute 'strip'", pymethod.TypeName(c.Args[0]))
+					return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
+				}
+			}
+		}
+
 		// Execute function
 		newResult, err := fn(result, args, kwargs)
 		if err != nil {
@@ -1611,6 +1622,13 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 				if rerr.Unsupported {
 					return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w", varName, funcName, err)}
 				}
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
+			}
+			// A Python exception TTP's function raises (to_int of a
+			// list, join of a list of ints): check_matches doesn't catch
+			// it, so it fails TTP's parse.
+			var perr *pymethod.Error
+			if errors.As(err, &perr) && !r.matchFuncOverridden(funcName) {
 				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
 			}
 			return nil, fmt.Errorf("function %s failed: %w", funcName, err)

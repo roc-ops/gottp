@@ -1,0 +1,3 @@
+<group name="g" set="source='zz', target='t', default='d'">
+k {{ k }}
+</group>

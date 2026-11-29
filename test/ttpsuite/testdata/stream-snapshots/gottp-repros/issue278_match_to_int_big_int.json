@@ -1,0 +1,9 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,23],"record":{"x":100000000000000000000}},
+  {"group_path":"g","src_range":[23,47],"record":{"x":-100000000000000000000}},
+  {"group_path":"g","src_range":[47,70],"record":{"x":18446744073709552000}},
+  {"group_path":"g","src_range":[70,93],"record":{"x":18446744073709552000}},
+  {"group_path":"g","src_range":[93,116],"record":{"x":-9223372036854776000}}
+ ]
+}

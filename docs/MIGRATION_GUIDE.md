@@ -47,6 +47,30 @@ A template's `<input url=...>`, a top-level group's `input=` naming a path, and 
 
 A compiled template saved by v0.1.14 loads and reads the files its inputs name; its `<input>` bodies were read when it was compiled, so compile it again to apply body parameters.
 
+### Integers past 64 bits
+
+`to_int` (the match variable function and the group function) now gives an integer of any size, as Python's `int()` does ([#278](https://github.com/roc-ops/gottp/issues/278)). Code that reads its results in Go sees these types:
+
+- match `to_int`: an `int64`; a `uint64` from 2\*\*63 to 2\*\*64-1; a `*big.Int` (from `math/big`) above 2\*\*64-1 or below -2\*\*63. Such a value used to stay a `string`.
+- group `to_int=`: an `int`; a `uint64` from 2\*\*63 to 2\*\*64-1; a `*big.Int` past that.
+
+A type switch over the results needs a `*big.Int` case (`v.String()` gives the digits). `encoding/json` writes a `*big.Int` as a JSON number, and the text formatters write its digits, as TTP does; the excel formatter writes it as a float (`1e+20`), as openpyxl does. A JSON `<vars>` or `<lookup>` value past the int64 range was already a `*big.Int`.
+
+### Group function arguments
+
+The built-in group functions now take their arguments as their Python definitions do ([#261](https://github.com/roc-ops/gottp/issues/261)): by position or keyword, and a call Python rejects fails the parse with TTP's `TypeError`. A template that passed an extra argument, such as `equal="k, a, b"` or `expand="k"`, or an unknown keyword, such as `to_int="k, foo=1"`, now fails; drop the argument. `set`'s third positional argument is now its default, and `contains_val` with an unquoted number (`contains_val="n, 1"`) raises `TypeError`, as in TTP; quote it (`'1'`). A list or dict value for `equal`, `contains_val`, `exclude_val` or `set` (`equal="a, [1]"`) raises `TypeError: unhashable type`, as in TTP.
+
+- **`set` with a target no longer reads the record.** `set="a, b"` on a record that matched `a`, with no template variable, recorded variable or default named `a`, sets `b` to the text `"a"`, as TTP does; v0.1.14 set it to the record's `a`. To copy a field, use a macro, or `record="a"` in one group and `set="a, b"` in a later one. `set="a"` without a target still keeps the record's `a`.
+
+### Match functions that drop records or fail the parse
+
+Several match variable functions now follow TTP, and some templates that worked in v0.1.14 lose records or fail:
+
+- **`greaterthan` and `lessthan` pass digits only** ([#235](https://github.com/roc-ops/gottp/issues/235)). The match and the argument, stripped, must be digits, so a record whose value is `-5`, `+5`, `1.5`, `3.0` or `1e1` no longer passes `greaterthan("2")` or `lessthan("100")`; v0.1.14 compared them as numbers. To compare such values, use a macro.
+- **`to_int | greaterthan("100")` fails the parse** with TTP's `AttributeError: 'int' object has no attribute 'strip'`, since `greaterthan` reads only a string. Drop `to_int` (`greaterthan` reads the digits itself), or put `greaterthan` first: `greaterthan("100") | to_int`. An unquoted argument, `greaterthan(100)`, fails the same way on a digit match; quote it.
+- **`join` returns a value that isn't a list unchanged** ([#234](https://github.com/roc-ops/gottp/issues/234)): `to_int | join(",")` keeps the int, where v0.1.14 gave a string.
+- **A function that raises fails the parse**, as in TTP, where v0.1.14 dropped the variable or went on: `to_list | to_int` (`TypeError`: `int()` of a list) and `to_int | to_list | join(",")` (`TypeError`: `join` of ints). Convert after joining (`to_list | join(",")`), or drop `to_int`.
+
 ## Upgrading to v0.1.14
 
 v0.1.14 makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely. Several changes alter the results of existing templates. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many templates that now behave differently also produce a warning. This section lists the changes most likely to affect you; [CHANGELOG.md](../CHANGELOG.md#v0114---2026-11-29) lists every change, and its Breaking changes section the ones most likely to change a working template.

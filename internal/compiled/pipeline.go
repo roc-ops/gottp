@@ -55,19 +55,22 @@ type groupStep struct {
 	name    string
 	fn      group.Function
 	args    []string
-	builtin bool // a built-in group function: gets _recorded_vars and _defaults
+	builtin bool // a built-in group function: gets a group.Internal
 	custom  bool // a custom attribute function (for its error message)
 	// nonDict is set for a gottp built-in function that runs on a group
 	// macro's result that is not a dict as TTP's does (nonDictGroupFunc),
 	// rather than a function a parse or compile option overrides.
 	nonDict bool
-	// pyArgs are the positional arguments as Python values, for equal and
-	// exclude_val, which compare by type and value (kwargs["_args"]).
+	// pyArgs are the arguments as Python values (group.Internal.Args), in the
+	// order of the function's signature for a built-in one (bindGroupStep).
 	pyArgs []interface{}
 	// missing is the TypeError TTP raises calling the built-in function
-	// without its required arguments (set="", itemize(path="x")); the step
-	// fails with it when it runs.
+	// with arguments its signature doesn't take (set="", itemize(path="x"),
+	// equal("k", "v", "x"), to_int(foo=1)); the step fails with it when it
+	// runs.
 	missing error
+	// intlist is to_int's intlist=True.
+	intlist bool
 
 	// itemize
 	key  string
@@ -219,17 +222,16 @@ func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]inter
 				// custom one is skipped.
 				return
 			}
-			pl.steps = append(pl.steps, groupStep{
+			step := groupStep{
 				kind:    stepFunc,
 				name:    name,
 				fn:      fn,
-				args:    groupArgs(c),
 				builtin: slices.Contains(builtinAttrGroupFunctions, name),
 				custom:  !builtin,
-				pyArgs:  groupPyArgs(c),
 				nonDict: r.portsNonDict(name),
-				missing: r.missingGroupArgs(c),
-			})
+			}
+			r.bindGroupStep(&step, c)
+			pl.steps = append(pl.steps, step)
 		}
 	}
 
@@ -404,16 +406,11 @@ func sameScalar(a, b interface{}) bool {
 	return a == b
 }
 
-// groupArgs returns a group function call's arguments in the form group
-// functions take them: the positional arguments as strings, then each
-// keyword argument as "key=value" (set's default=, to_int's intlist=).
-// The functions in groupSignatures get their arguments in the order of
-// their signature instead, keyword arguments bound by name. expand always
-// gets a non-nil list.
+// groupArgs returns a group function call's arguments in the form a group
+// function a parse or compile option overrides takes them: the positional
+// arguments as strings, then each keyword argument as "key=value". expand
+// always gets a non-nil list.
 func groupArgs(c *call.Call) []string {
-	if params, ok := groupSignatures[c.Name]; ok {
-		return bindCallArgs(c, params...)
-	}
 	args := c.ResolvedArgs(nil)
 	if args == nil && c.Name == "expand" {
 		return []string{}
@@ -421,50 +418,119 @@ func groupArgs(c *call.Call) []string {
 	return args
 }
 
-// groupPyArgs returns the Python values of the arguments of an equal() or
-// exclude_val() call, which compare by type and value; nil for any other
-// function.
-func groupPyArgs(c *call.Call) []interface{} {
-	if c.Name != "equal" && c.Name != "exclude_val" {
-		return nil
-	}
-	return c.Args
+// groupFuncSig is a built-in group function's Python name (for its
+// TypeError messages) and signature after data (ttp/group/*.py).
+type groupFuncSig struct {
+	py  string
+	sig call.Signature
 }
 
-// groupSignatures are the parameters (after data) of the group functions
-// whose arguments groupArgs binds as Python does: sformat(string,
-// add_field) and items2dict(key_name, value_name) (#258).
-var groupSignatures = map[string][]string{
-	"sformat":    {"string", "add_field"},
-	"items2dict": {"key_name", "value_name"},
+var (
+	varArgs  = call.Signature{VarArgs: true}
+	keyValue = call.Signature{Params: []string{"key", "value"}}
+)
+
+// groupSignatures are TTP's built-in group functions whose arguments
+// bindGroupStep binds as Python's call does (#261).
+var groupSignatures = map[string]groupFuncSig{
+	"contains":     {"contains", varArgs},
+	"containsall":  {"containsall", varArgs},
+	"exclude":      {"exclude", varArgs},
+	"excludeall":   {"excludeall", varArgs},
+	"del":          {"delete_func", varArgs},
+	"delete":       {"delete_func", varArgs},
+	"equal":        {"equal", keyValue},
+	"contains_val": {"contains_val", keyValue},
+	"exclude_val":  {"exclude_val", keyValue},
+	"set":          {"set_func", call.Signature{Params: []string{"source", "target", "default"}, Defaults: []interface{}{"_use_source_", "_no_default_value_"}}},
+	"record":       {"record", call.Signature{Params: []string{"source", "target"}, Defaults: []interface{}{"_use_source_"}}},
+	"sformat":      {"sformat", call.Signature{Params: []string{"string", "add_field"}}},
+	"items2dict":   {"items2dict", call.Signature{Params: []string{"key_name", "value_name"}}},
+	"to_ip":        {"to_ip", call.Signature{Params: []string{"ip_key", "mask_key"}}},
+	"to_int":       {"to_int", call.Signature{VarArgs: true, KwOnly: []string{"intlist"}, KwOnlyDefaults: []interface{}{false}}},
+	"expand":       {"expand", call.Signature{}},
+	"itemize":      {"itemize", call.Signature{Params: []string{"key", "path"}, Defaults: []interface{}{""}}},
 }
 
-// bindCallArgs puts c's arguments in the order of params: positional
-// arguments fill the slots in order, and a keyword argument goes to the
-// slot of its name. It stops at the first slot without a value.
-func bindCallArgs(c *call.Call, params ...string) []string {
-	slots := make([]string, len(params))
-	set := make([]bool, len(params))
-	for i, a := range c.Strs {
-		if i < len(slots) {
-			slots[i], set[i] = a, true
+// bindGroupStep sets step's arguments from the call c. A built-in function
+// that no parse or compile option overrides gets them bound to its Python
+// signature (groupSignatures): args holds each parameter's value as a
+// string in the signature's order, the defaults filled in, followed by
+// the *args, and pyArgs the same values as Python values; to_int's
+// keyword-only intlist goes in kwInt. A call Python's binding rejects
+// sets step.missing to its TypeError, which the step fails with when it
+// runs, as TTP's call raises then. Any other function gets groupArgs.
+func (r *Runtime) bindGroupStep(step *groupStep, c *call.Call) {
+	fs, ok := groupSignatures[c.Name]
+	if !ok || r.groupFuncOverridden(c.Name) {
+		step.args = groupArgs(c)
+		if c.Name == "equal" || c.Name == "exclude_val" {
+			step.pyArgs = c.Args
 		}
+		return
 	}
-	for _, kw := range c.Kwargs {
-		for i, p := range params {
-			if kw.Key == p {
-				slots[i], set[i] = call.Str(kw.Value), true
-			}
-		}
+	bound, extra, err := fs.sig.Bind(fs.py, c.Args, c.Kwargs)
+	if err != nil {
+		step.missing = fmt.Errorf("TypeError: %w", err)
+		return
 	}
-	var args []string
-	for i := range slots {
-		if !set[i] {
+	vals := make([]interface{}, 0, len(fs.sig.Params)+len(extra))
+	for _, p := range fs.sig.Params {
+		vals = append(vals, bound[p])
+	}
+	vals = append(vals, extra...)
+	args := make([]string, len(vals))
+	for i, v := range vals {
+		args[i] = call.Str(v)
+	}
+	step.args, step.pyArgs = args, vals
+	// TTP's _ttp_["vars"].get(value, value) and set's "source in
+	// _ttp_["vars"]" and data.update({target: ...}) hash the argument, so
+	// a list or dict raises TypeError when a record reaches the function.
+	for _, p := range unhashableParams[c.Name] {
+		if t := unhashableArg(c, fs.sig, p); t != "" {
+			step.missing = fmt.Errorf("TypeError: unhashable type: '%s'", t)
 			break
 		}
-		args = append(args, slots[i])
 	}
-	return args
+	if c.Name == "to_int" {
+		// intlist is True: only the bool, as TTP's "intlist is True".
+		b, _ := bound["intlist"].(bool)
+		step.intlist = b
+	}
+}
+
+// unhashableParams are the parameters of the built-in group functions
+// that TTP's code uses as a dict key or looks up in a dict.
+var unhashableParams = map[string][]string{
+	"equal":        {"value"},
+	"contains_val": {"value"},
+	"exclude_val":  {"value"},
+	"set":          {"source", "target"},
+}
+
+// unhashableArg returns Python's type name of c's argument for the
+// parameter p of sig when it is a list or a dict, which Python can't hash;
+// "" otherwise. A tuple, which is hashable, is a []interface{} too: a
+// positional one is told apart (call.IsTuple), a keyword one is taken as
+// a list.
+func unhashableArg(c *call.Call, sig call.Signature, p string) string {
+	var v interface{}
+	tuple := false
+	if i := slices.Index(sig.Params, p); i >= 0 && i < len(c.Args) {
+		v, tuple = c.Args[i], c.IsTuple(i)
+	} else if kv, ok := c.Kwarg(p); ok {
+		v = kv
+	}
+	switch v.(type) {
+	case map[string]interface{}:
+		return "dict"
+	case []interface{}:
+		if !tuple {
+			return "list"
+		}
+	}
+	return ""
 }
 
 // addChain expands a chain=/functions= attribute in place: the attribute
@@ -508,16 +574,15 @@ func (pl *groupPipeline) addChain(r *Runtime, chain string, vars map[string]inte
 					// compiler warned about the name).
 					continue
 				}
-				pl.steps = append(pl.steps, groupStep{
+				step := groupStep{
 					kind:    stepFunc,
 					name:    c.Name,
 					fn:      fn,
-					args:    groupArgs(c),
 					builtin: slices.Contains(builtinAttrGroupFunctions, c.Name),
-					pyArgs:  groupPyArgs(c),
 					nonDict: r.portsNonDict(c.Name),
-					missing: r.missingGroupArgs(c),
-				})
+				}
+				r.bindGroupStep(&step, c)
+				pl.steps = append(pl.steps, step)
 			}
 		}
 	}
@@ -528,55 +593,6 @@ func (pl *groupPipeline) addChain(r *Runtime, chain string, vars map[string]inte
 // ports what TTP's does with a value that is not a dict.
 func (r *Runtime) portsNonDict(name string) bool {
 	return nonDictFuncs[name] && !r.groupFuncOverridden(name)
-}
-
-// groupRequiredArgs are the Python function name and required positional
-// parameters (after data) of TTP's built-in group functions that have any.
-var groupRequiredArgs = map[string][]string{
-	"set":          {"set_func", "source"},
-	"record":       {"record", "source"},
-	"sformat":      {"sformat", "string", "add_field"},
-	"equal":        {"equal", "key", "value"},
-	"items2dict":   {"items2dict", "key_name", "value_name"},
-	"to_ip":        {"to_ip", "ip_key", "mask_key"},
-	"contains_val": {"contains_val", "key", "value"},
-	"exclude_val":  {"exclude_val", "key", "value"},
-}
-
-// missingGroupArgs returns the TypeError TTP raises when the built-in group
-// function c calls lacks a required argument, or nil. A function a parse
-// or compile option overrides is not checked.
-func (r *Runtime) missingGroupArgs(c *call.Call) error {
-	req, ok := groupRequiredArgs[c.Name]
-	if !ok || r.groupFuncOverridden(c.Name) {
-		return nil
-	}
-	return missingArgs(c, req[0], req[1:]...)
-}
-
-// missingArgs returns Python's TypeError for calling the function pyName
-// with c's arguments when one of the required parameters params is given
-// neither positionally nor by keyword, or nil.
-func missingArgs(c *call.Call, pyName string, params ...string) error {
-	var missing []string
-	for i, p := range params {
-		if i < len(c.Args) {
-			continue
-		}
-		if _, ok := c.Kwarg(p); ok {
-			continue
-		}
-		missing = append(missing, "'"+p+"'")
-	}
-	switch len(missing) {
-	case 0:
-		return nil
-	case 1:
-		return fmt.Errorf("TypeError: %s() missing 1 required positional argument: %s", pyName, missing[0])
-	case 2:
-		return fmt.Errorf("TypeError: %s() missing 2 required positional arguments: %s and %s", pyName, missing[0], missing[1])
-	}
-	return fmt.Errorf("TypeError: %s() missing %d required positional arguments: %s, and %s", pyName, len(missing), strings.Join(missing[:len(missing)-1], ", "), missing[len(missing)-1])
 }
 
 // groupFuncOverridden reports whether a parse or compile option overrides
@@ -618,20 +634,15 @@ func (pl *groupPipeline) addMacro(r *Runtime, names []string) {
 
 // addItemize adds itemize(key, path="").
 func (pl *groupPipeline) addItemize(c *call.Call) {
-	var key, path string
-	if len(c.Strs) > 0 {
-		key = c.Strs[0]
+	step := groupStep{kind: stepItemize, name: "itemize"}
+	fs := groupSignatures["itemize"]
+	bound, _, err := fs.sig.Bind(fs.py, c.Args, c.Kwargs)
+	var path string
+	if err != nil {
+		step.missing = fmt.Errorf("TypeError: %w", err)
+	} else {
+		step.key, path = call.Str(bound["key"]), call.Str(bound["path"])
 	}
-	if len(c.Strs) > 1 {
-		path = c.Strs[1]
-	}
-	if v, ok := c.Kwarg("key"); ok {
-		key = call.Str(v)
-	}
-	if v, ok := c.Kwarg("path"); ok {
-		path = call.Str(v)
-	}
-	step := groupStep{kind: stepItemize, name: "itemize", key: key, missing: missingArgs(c, "itemize", "key")}
 	if path != "" {
 		for _, seg := range strings.Split(path, ".") {
 			step.path = append(step.path, strings.TrimSpace(seg))
@@ -645,15 +656,16 @@ func (pl *groupPipeline) addItemize(c *call.Call) {
 // groupKwargs builds the keyword arguments of one group function call:
 // template vars, then the datum's vars, each overriding the one before, as
 // TTP's group functions read _ttp_["vars"] (equal, contains_val,
-// exclude_val, validate). Built-in functions get the parse-wide recorded
-// vars (TTP's global_vars) only as _recorded_vars, which set and sformat
-// read under the datum's vars and record() saves into, with the datum's
-// vars as _datum_vars (record() saves into those too) and the record's
-// defaults (_defaults, which contains and exclude compare against).
-// Custom functions get the recorded vars under the datum's vars and none
-// of the internal keys, so user code can't change gottp's state.
-func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, defaults map[string]interface{}) map[string]interface{} {
-	n := len(r.compiled.Vars) + len(vars) + 3
+// exclude_val, validate). Built-in functions get gottp's own arguments as
+// a *group.Internal under group.InternalKey, which no template variable's
+// name collides with: the parse-wide recorded vars (TTP's global_vars),
+// which set and sformat read under the datum's vars and record() saves
+// into, the datum's vars (record() saves into those too), the record's
+// defaults (which contains and exclude compare against) and step's bound
+// arguments. Custom functions get the recorded vars under the datum's vars
+// and no Internal, so user code can't change gottp's state.
+func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, defaults map[string]interface{}, step *groupStep) map[string]interface{} {
+	n := len(r.compiled.Vars) + len(vars) + 1
 	if !builtin {
 		n += len(r.recordedVars)
 	}
@@ -670,11 +682,14 @@ func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, default
 		kwargs[k] = v
 	}
 	if builtin {
-		kwargs["_recorded_vars"] = r.recordedVars
-		kwargs["_datum_vars"] = vars
-		if defaults != nil {
-			kwargs["_defaults"] = defaults
+		in := &group.Internal{RecordedVars: r.recordedVars, DatumVars: vars, Defaults: defaults}
+		if step != nil && step.pyArgs != nil {
+			in.Args = step.pyArgs
+			if step.name == "to_int" {
+				in.Intlist, in.HasIntlist = step.intlist, true
+			}
 		}
+		kwargs[group.InternalKey] = in
 	}
 	return kwargs
 }
@@ -742,10 +757,7 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 			if step.missing != nil {
 				return nil, false, false, fmt.Errorf("group function %s failed: %w", step.name, step.missing)
 			}
-			kwargs := r.groupKwargs(vars, step.builtin, defaults)
-			if step.pyArgs != nil && step.builtin {
-				kwargs["_args"] = step.pyArgs
-			}
+			kwargs := r.groupKwargs(vars, step.builtin, defaults, step)
 			out, ok, err = step.fn(data, step.args, kwargs)
 			if err != nil {
 				if step.custom {
@@ -841,7 +853,7 @@ func (r *Runtime) runNonDictStep(step *groupStep, value interface{}, vars, defau
 			}
 			return false, fmt.Errorf("%s %s failed: a group macro returned a value of type %s, and gottp passes only a dict to this function", kind, step.name, pyTypeName(value))
 		}
-		kwargs := r.groupKwargs(vars, false, nil)
+		kwargs := r.groupKwargs(vars, false, nil, nil)
 		keep, err := nonDictGroupFunc(step.name, value, step.args, kwargs, defaults)
 		if err != nil {
 			return false, fmt.Errorf("group function %s failed: %w", step.name, err)

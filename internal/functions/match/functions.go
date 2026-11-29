@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/pymethod"
 )
 
 // Cached compiled regexes for performance
@@ -72,29 +74,31 @@ func (r *Registry) registerBuiltins() {
 
 
 
-// join joins a slice of strings
+// join is TTP's join(data, char) (ttp/match/string.py): a list is joined
+// with char, as Python's char.join(data), and any other value is returned
+// unchanged (#234). As in Python, a list item that isn't a string raises
+// TypeError, which fails the parse.
 func join(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	delim := ","
 	if len(args) > 0 {
 		delim = args[0]
 	}
-
-	// Convert value to slice
-	var parts []string
 	switch v := value.(type) {
 	case []interface{}:
-		for _, item := range v {
-			parts = append(parts, fmt.Sprintf("%v", item))
+		parts := make([]string, len(v))
+		for i, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				return nil, pymethod.Raise("TypeError", "sequence item %d: expected str instance, %s found", i, pymethod.TypeName(item))
+			}
+			parts[i] = s
 		}
+		return strings.Join(parts, delim), nil
 	case []string:
-		parts = v
-	default:
-		return fmt.Sprintf("%v", value), nil
+		return strings.Join(v, delim), nil
 	}
-
-	return strings.Join(parts, delim), nil
+	return value, nil
 }
-
 
 // ip validates and normalizes IP address
 func ip(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {

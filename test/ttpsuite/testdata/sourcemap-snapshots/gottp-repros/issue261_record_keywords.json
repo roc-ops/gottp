@@ -1,0 +1,9 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"g1","PatternIndex":0,"Variables":{"k":{"StartCol":2,"EndCol":3}},"ResultPath":"g1"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"g2","PatternIndex":0,"Variables":{"z":{"StartCol":2,"EndCol":3}},"ResultPath":"g2"}]},
+   {"LineNumber":2,"Matched":false,"Matches":[]}
+  ]
+ }
+}

@@ -1,12 +1,14 @@
 package match
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/pyre"
 )
 
@@ -444,23 +446,35 @@ func toStr(value interface{}, args []string, kwargs map[string]interface{}) (int
 	return fmt.Sprintf("%v", value), nil
 }
 
-// toInt converts value to integer
+// toInt is TTP's to_int (ttp/match/to.py): Python's int(value), which
+// reads Unicode decimal digits and "1_000" and has no size limit (an int
+// past the uint64 range is a *big.Int, #278). TTP catches only ValueError,
+// which keeps the value; any other exception (int() of a list, of None, of
+// an infinite float) fails the parse. An int is an int64, as before.
 func toInt(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	str := strings.TrimSpace(fmt.Sprintf("%v", value))
-	// Try signed int64 first (covers most values including negative)
-	i, err := strconv.ParseInt(str, 10, 64)
-	if err == nil {
-		return i, nil
+	if str, ok := value.(string); ok {
+		// int() of a string only raises ValueError, which TTP catches.
+		n, ok := pymethod.IntString(str)
+		if !ok {
+			return value, nil
+		}
+		if i, ok := n.(int); ok {
+			return int64(i), nil
+		}
+		return n, nil
 	}
-	// If int64 overflows, try unsigned uint64 (covers full Counter64 range
-	// up to 2^64-1 = 18,446,744,073,709,551,615). Counters wrap, so values
-	// above int64 max are valid.
-	u, err := strconv.ParseUint(str, 10, 64)
-	if err == nil {
-		return u, nil
+	n, err := pymethod.Int(value)
+	if err != nil {
+		var pe *pymethod.Error
+		if errors.As(err, &pe) && pe.Type == "ValueError" {
+			return value, nil
+		}
+		return nil, err
 	}
-	// Return original value if conversion fails (like Python TTP)
-	return value, nil
+	if i, ok := n.(int); ok {
+		return int64(i), nil
+	}
+	return n, nil
 }
 
 // toFloat converts value to float

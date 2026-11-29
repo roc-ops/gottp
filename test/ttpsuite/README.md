@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 177 / skipped-by-issue 17 / design 6 of 200
-gottp repros: pass 753 / skipped-by-issue 0 / design 15 of 768
-source-map parity: same 971 / diverge 0 of 971
-stream snapshots: 613 streamable of 971 cases
+gottp repros: pass 781 / skipped-by-issue 0 / design 16 of 797
+source-map parity: same 1000 / diverge 0 of 1000
+stream snapshots: 620 streamable of 1000 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -768,6 +768,35 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue211_extract_commands_functions_attribute` | `functions="extract_commands(...)"` (#211) | passes |
 | `issue211_extract_commands_body_yaml` | `extract_commands:` in a `load="yaml"` body (#211, #246) | passes |
 | `issue296_template_directory` | a template given as a directory path loads its file, not its subdirectory (#296's repro) | passes |
+| `issue196_group_to_int_python_int` | group `to_int` converts a float (`3.7` is `3`), a bool, `"1_000"`, Unicode digits and a float past 2\*\*64 as Python's `int()` does (#196's repro) | passes |
+| `issue196_group_to_int_intlist_items` | `intlist=True` converts each list item the same way, a big int included (#196) | passes |
+| `issue196_group_to_int_intlist_not_true` | `intlist=1` isn't `True`, so the list stays as it is (#196) | passes |
+| `issue220_exclude_val_int_argument` | `exclude_val="n, 1"` compares the int `1` with the string `"1"`, so nothing is dropped (#220's repro) | passes |
+| `issue220_contains_val_list_membership` | `contains_val="n, 1"` on a list of ints is membership (#220) | passes |
+| `issue220_contains_val_string_in_list` | `contains_val="n, '1'"` on `["12"]` is membership, not a substring (#220) | passes |
+| `issue261_equal_keywords` | `equal="value='a', key='k'"` binds by keyword (#261's repro) | passes |
+| `issue261_equal_positional_and_keyword` | `equal="'k', value='a'"` (#261) | passes |
+| `issue261_contains_val_keywords` | `contains_val="key='k', value='a'"` (#261) | passes |
+| `issue261_exclude_val_keywords` | `exclude_val="key='k', value='a'"` (#261) | passes |
+| `issue261_record_keywords` | `record="source='k', target='rk'"` records `rk` for a later group's `set` (#261) | passes |
+| `issue261_set_keywords` | `set="source='zz', target='t', default='d'"` (#261) | passes |
+| `issue261_set_source_keyword` | `set="source='zz'"` (#261) | passes |
+| `issue261_set_positional_default` | `set="'zz', 't', 'd'"`: the third positional argument is the default (#261) | passes |
+| `issue261_set_python_values` | `set`'s default is a Python value: `1`, `None`, `[1, 2]` (#261) | passes |
+| `issue261_set_reads_record_field` | `set="k"` on a record that matched `k` keeps the match, where TTP sets the text `"k"` | design |
+| `issue261_set_other_target_takes_text` | `set="a, b"` on a record that matched `a` sets `b` to the text `"a"`, as in TTP: only a `set` without a target reads the record (#261) | passes |
+| `issue261_underscore_template_vars` | `set`, `equal`, `contains_val` and `exclude_val` read a template variable whose name starts with `_` (#261) | passes |
+| `issue261_set_internal_names` | `set="_recorded_vars"`, `set="_args"` set the text, and `record` can save a variable named `_datum_vars`: gottp's own arguments never collide with a name (#261) | passes |
+| `issue261_to_ip_positional` | `to_ip="ip, mask"` gives the interface `"ip/prefix"` for a prefix length, a netmask, a hostmask and IPv6, and keeps what isn't one (#261) | passes |
+| `issue261_to_ip_keywords` | `to_ip="mask_key='mask', ip_key='ip'"` (#261) | passes |
+| `issue234_join_non_list` | `join` returns a value that isn't a list unchanged (#234's repro) | passes |
+| `issue278_match_to_int_big_int` | match `to_int` keeps every digit of an int past 64 bits, positive and negative (#278's repro) | passes |
+| `issue278_group_to_int_big_int` | the same for the group `to_int=` (#278) | passes |
+| `issue278_match_to_float_to_int_big` | `to_float \| to_int` truncates a float, `1e20` to `100000000000000000000` (#278) | passes |
+| `issue222_match_to_int_python_int` | match `to_int` reads Unicode digits and `1_000`, and keeps `1__0`, `_1`, `1.5` and `0x10`, as `int()` does (#222's repro) | passes |
+| `issue235_greaterthan_digits_only` | `greaterthan("2")` passes digits only: not `-5`, `+5`, `1.5`, `3.0` or `1e1`; `007`, `٣` and a 20-digit int pass (#235's repro) | passes |
+| `issue235_lessthan_digits_only` | the same for `lessthan("2")` (#235) | passes |
+| `issue235_greaterthan_unicode_argument` | the argument may be a Unicode digit, `greaterthan("٢")` (#235) | passes |
 
 ## Source-map parity
 

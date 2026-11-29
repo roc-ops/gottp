@@ -14,9 +14,9 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``contains`` ✅
      - Check if group result contains match for at least one of given variables
    * - ``set`` ✅
-     - ``set(source, target)``: set field ``target`` to the value of template variable ``source``, or to the text ``source`` when there is no such variable
+     - ``set(source, target="_use_source_", default="_no_default_value_")``: set field ``target`` (default: ``source``) to the value of template variable ``source``, else to ``default``, else to the text ``source``
    * - ``record`` ✅
-     - ``record(source, target)``: save the record's ``source`` field as template variable ``target`` (default: ``source``)
+     - ``record(source, target="_use_source_")``: save the record's ``source`` field as template variable ``target`` (default: ``source``)
    * - ``del`` ✅
      - Delete given keys from group results. ``delete`` is a gottp-only alias; use ``del`` in templates that must also work in TTP
    * - ``expand`` ✅
@@ -34,19 +34,19 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``excludeall`` ✅
      - Invalidate group results if all given keys present
    * - ``equal`` ✅
-     - Verify that key's value is equal to provided value
+     - ``equal(key, value)``: keep the record when ``key``'s value equals ``value`` (or the template variable ``value`` names), compared by type and value
    * - ``to_int`` ✅
-     - Convert given keys (all keys without arguments) to integer, as Python's ``int()``, or else to float (``"9200.0"`` is ``9200.0``; Unicode decimal digits count, so ``"١٢"`` is ``12``); a value neither reads as is kept. ``intlist=True`` converts each item of a list. ``nan`` and ``inf``, which TTP turns into floats, are kept as strings, as JSON has no such numbers; so is an integer wider than 64 bits
+     - ``to_int(*keys, intlist=False)``: convert given keys (all keys without arguments) with Python's ``int()``, or else to float (``"9200.0"`` is ``9200.0``); a value neither reads is kept. ``int()`` reads floats (``3.7`` is ``3``), bools (``True`` is ``1``), ``"1_000"`` and Unicode decimal digits (``"١٢"`` is ``12``), at any size. ``intlist=True`` (the bool only) converts each item of a list. ``nan`` and ``inf``, which TTP turns into floats, are kept as strings, as JSON has no such numbers
    * - ``contains_val`` ✅
-     - Check if certain key contains certain value
+     - ``contains_val(key, value)``: keep the record when Python's ``value in data.get(key, "")`` is true: a substring of a string, an item of a list. A ``value`` that isn't a string, tested on a string, raises ``TypeError`` (``contains_val="n, 1"``), as in TTP; quote it (``'1'``)
    * - ``exclude_val`` ✅
-     - Drop the record when a certain key equals a certain value (compared by type and value, as TTP's ``data[key] == value``)
+     - ``exclude_val(key, value)``: drop the record when a certain key equals a certain value (compared by type and value, as TTP's ``data[key] == value``, so ``exclude_val="n, 1"`` doesn't drop ``"1"``)
    * - ``sformat`` ✅
      - Format provided string with match result and/or template variables
    * - ``items2dict`` ✅
      - Combine values of key_name and value_name keys in key-value pair
    * - ``to_ip`` ✅
-     - Transform given values in IP address object
+     - ``to_ip(ip_key, mask_key)``: set ``ip_key`` to the IP interface ``"ip/mask"`` (a prefix length, or an IPv4 netmask or hostmask), as Python's ``ipaddress.ip_interface``: ``10.0.0.1`` and ``255.255.255.0`` give ``"10.0.0.1/24"``. gottp holds the interface as that text; a pair that isn't an interface is kept
    * - ``cerberus`` ✅
      - Filter results using schema-based validation (Cerberus-compatible). A template variable named ``schema``, if there is one, is used instead of the one named, and the ``schema='x'`` keyword is ignored (`#195 <https://github.com/roc-ops/gottp/issues/195>`_)
    * - ``validate``
@@ -61,6 +61,15 @@ function attributes, ``macro=``, ``void`` and ``functions=``/``chain=`` run in
 the order they appear on the ``<group>`` tag, as in TTP, and the first one
 that drops a record stops the rest. Missing variables are filled from
 ``default=`` and ``default()`` before any function runs.
+
+The built-in functions take their arguments as their Python definitions do:
+positional or by keyword (``equal="key='k', value='a'"``,
+``set="source='zz', target='t', default='d'"``), with the defaults above, as
+Python values (``set="zz, default=1"`` sets the int ``1``). A call Python
+rejects (a missing or extra argument, an unknown keyword, an argument given
+twice) fails the parse with Python's ``TypeError`` when a record reaches the
+function, as TTP's does: ``equal="k, a, b"`` gives ``equal() takes 3
+positional arguments but 4 were given``.
 
 contains
 --------
@@ -82,10 +91,21 @@ Checks if group results contain match for at least one of the specified variable
 set
 ---
 
-``set="source, target"``
+``set="source, target, default"``
 
-Sets field ``target`` to the value of the template variable ``source``. When
-there is no variable named ``source``, the text ``source`` itself is the value.
+Sets field ``target`` (``source`` without it) to the value of the template
+variable ``source`` (or of a variable a ``record()`` saved). When there is no
+such variable, ``default`` is the value, and without ``default`` the text
+``source`` itself. ``set("zz", default="d")`` and ``set(source="zz",
+target="t", default="d")`` work as in TTP.
+
+gottp extension: when ``target`` is ``source`` itself (no ``target`` given),
+gottp reads the record's own ``source`` field before taking the text
+``source``, so ``set="k"`` on a record that matched ``k`` keeps the match. TTP
+replaces it with the text ``"k"``. With another ``target`` gottp gives TTP's
+result: ``set="a, b"`` on a record that matched ``a`` sets ``b`` to the text
+``"a"``. A list or dict ``source`` or ``target`` raises ``TypeError``
+(unhashable), as in TTP.
 
 **Example:**
 
@@ -144,9 +164,10 @@ raises ``KeyError: 'delete'``.
 expand
 ------
 
-``expand="variable_name"``
+``expand=""``
 
-Expands match variable dot-separated name to dictionary structure.
+Expands the record's dot-separated keys into nested dictionaries. It takes no
+arguments: ``expand="x"`` raises ``TypeError``, as in TTP.
 
 **Example:**
 

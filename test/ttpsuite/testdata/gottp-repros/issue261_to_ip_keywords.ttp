@@ -1,0 +1,8 @@
+<macro>
+def s(data):
+    data["ip"] = str(data["ip"])
+    return data
+</macro>
+<group name="g" to_ip="mask_key='mask', ip_key='ip'" macro="s">
+i {{ ip }} {{ mask }}
+</group>

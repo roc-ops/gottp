@@ -16,6 +16,9 @@
   "gottp-repros/issue166_two_defaults_missing_columns": {
    "reason": "design: two trailing default() variables also match a line with one column or none (the values fill the last columns, the defaults the rest) and the last takes any further text, where TTP drops the line (#64, #166)"
   },
+  "gottp-repros/issue261_set_reads_record_field": {
+   "reason": "design: group set(source) without a target reads the record's own source field before taking the text source, so set=\"k\" keeps the matched k; TTP sets the text \"k\", replacing the match"
+  },
   "gottp-repros/issue262_short_input_name_in_group_is_text": {
    "reason": "design: a short tag name (<i>) inside a group is text, as on main, with a warning, where TTP reads it as an <input> tag and matches each line on its own (\"<i>\", \"</i>\") (#262)"
   },

@@ -2,8 +2,6 @@ package match
 
 import (
 	"fmt"
-	"math"
-	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -300,49 +298,56 @@ func notdigit(value interface{}, args []string, kwargs map[string]interface{}) (
 	return &ConditionResult{Value: value, Condition: !pymethod.StripIsDigit(fmt.Sprintf("%v", value))}, nil
 }
 
-// compareNumericText compares two numbers written as text. Integers
-// (TTP's isdigit() case) compare exactly, at any size, as Python's int()
-// does; anything else is read as a float64. ok is false when either isn't a
-// number.
-func compareNumericText(a, b string) (int, bool) {
-	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
-	if ia, ok := new(big.Int).SetString(a, 10); ok {
-		if ib, ok := new(big.Int).SetString(b, 10); ok {
-			return ia.Cmp(ib), true
-		}
+// compareDigits is the comparison of TTP's greaterthan and lessthan
+// (ttp/match/string.py): both sides, stripped, must be digits
+// (str.isdigit(), any Unicode digit), and int() compares them, at any size.
+// ok is false otherwise, which fails the condition. As in Python, a value
+// that isn't a string has no strip() (AttributeError), and a digit int()
+// doesn't read, such as "²", raises ValueError; both fail the parse.
+func compareDigits(value interface{}, arg string) (cmp int, ok bool, err error) {
+	s, isStr := value.(string)
+	if !isStr {
+		return 0, false, pymethod.Raise("AttributeError", "'%s' object has no attribute 'strip'", pymethod.TypeName(value))
 	}
-	fa, err := strconv.ParseFloat(a, 64)
+	if !pymethod.StripIsDigit(s) || !pymethod.StripIsDigit(arg) {
+		return 0, false, nil
+	}
+	// int(data.strip()): str.strip() takes \x1c to \x1f too, int() not.
+	a, err := pymethod.Int(strings.TrimFunc(s, pymethod.IsSpace))
 	if err != nil {
-		return 0, false
+		return 0, false, err
 	}
-	fb, err := strconv.ParseFloat(b, 64)
-	if err != nil || math.IsNaN(fa) || math.IsNaN(fb) {
-		return 0, false
+	b, err := pymethod.Int(strings.TrimFunc(arg, pymethod.IsSpace))
+	if err != nil {
+		return 0, false, err
 	}
-	switch {
-	case fa < fb:
-		return -1, true
-	case fa > fb:
-		return 1, true
-	}
-	return 0, true
+	c, _ := call.Compare(a, b)
+	return c, true, nil
 }
 
-// greaterthan checks if value is greater than the given value (numeric comparison)
+// greaterthan is TTP's greaterthan(data, value): data.strip() and
+// value.strip() are digits and int(data) > int(value).
 func greaterthan(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	if len(args) == 0 {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
-	c, ok := compareNumericText(fmt.Sprintf("%v", value), args[0])
+	c, ok, err := compareDigits(value, args[0])
+	if err != nil {
+		return nil, err
+	}
 	return &ConditionResult{Value: value, Condition: ok && c == 1}, nil
 }
 
-// lessthan checks if value is less than the given value (numeric comparison)
+// lessthan is TTP's lessthan(data, value): data.strip() and value.strip()
+// are digits and int(data) < int(value).
 func lessthan(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	if len(args) == 0 {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
-	c, ok := compareNumericText(fmt.Sprintf("%v", value), args[0])
+	c, ok, err := compareDigits(value, args[0])
+	if err != nil {
+		return nil, err
+	}
 	return &ConditionResult{Value: value, Condition: ok && c == -1}, nil
 }
 

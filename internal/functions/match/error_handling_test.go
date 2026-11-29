@@ -28,7 +28,7 @@ func TestMatchFunctions_ErrorHandling(t *testing.T) {
 			fnName:  "to_int",
 			value:   nil,
 			args:    nil,
-			wantErr: false,
+			wantErr: true, // int(None) raises TypeError, which TTP doesn't catch
 		},
 		// toFloat error cases
 		{

@@ -1,0 +1,9 @@
+<group name="g" set="zz, default=1">
+k {{ k }}
+</group>
+<group name="h" set="zz, t, None">
+h {{ h }}
+</group>
+<group name="i" set="zz, default=[1, 2]">
+i {{ i }}
+</group>

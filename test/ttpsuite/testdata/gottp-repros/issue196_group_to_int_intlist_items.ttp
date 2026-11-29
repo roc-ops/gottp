@@ -1,0 +1,8 @@
+<macro>
+def f(data):
+    data["lst"] = ["1", "x", "2.5", "1_000", True, 3.7, "99999999999999999999"]
+    return data
+</macro>
+<group name="g" macro="f" to_int="lst, intlist=True">
+i {{ n }}
+</group>

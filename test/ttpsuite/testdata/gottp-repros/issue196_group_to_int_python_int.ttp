@@ -1,0 +1,12 @@
+<macro>
+def f(data):
+    data["fl"] = 3.7
+    data["b"] = True
+    data["s"] = "1_000"
+    data["u"] = "١٢"
+    data["big"] = 1e20
+    return data
+</macro>
+<group name="g" macro="f" to_int="fl, b, s, u, big">
+i {{ n }}
+</group>

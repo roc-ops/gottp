@@ -1,0 +1,3 @@
+<group name="g" exclude_val="key='k', value='a'">
+k {{ k }}
+</group>
