@@ -14,17 +14,19 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``contains`` ✅
      - Check if group result contains match for at least one of given variables
    * - ``set`` ✅
-     - Get value from template variables and assign it to group result key
+     - ``set(source, target)``: set field ``target`` to the value of template variable ``source``, or to the text ``source`` when there is no such variable
    * - ``record`` ✅
-     - Save (record) variable value in results object and global scope dictionaries
-   * - ``delete`` ✅
-     - Delete given keys from group results
+     - ``record(source, target)``: save the record's ``source`` field as template variable ``target`` (default: ``source``)
+   * - ``del`` ✅
+     - Delete given keys from group results. ``delete`` is a gottp-only alias; use ``del`` in templates that must also work in TTP
    * - ``expand`` ✅
      - Expand match variable dot-separated name to dictionary
    * - ``itemize`` ✅
      - Produce list of items extracted out of group match results dictionary
-   * - ``lookup`` ✅
-     - Lookup match value in lookup table, other group or template results
+   * - ``lookup`` ❌
+     - Not supported (`#75 <https://github.com/roc-ops/gottp/issues/75>`_): compiles with a warning and is skipped. Use the match variable ``lookup()`` instead
+   * - ``str_to_unicode`` ❌
+     - Not supported: compiles with a warning and is skipped (Go strings are already Unicode)
    * - ``containsall`` ✅
      - Check if group result contains matches for all given variables
    * - ``exclude`` ✅
@@ -46,20 +48,19 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``to_ip`` ✅
      - Transform given values in IP address object
    * - ``cerberus`` ✅
-     - Filter results using schema-based validation (Cerberus-compatible)
+     - Filter results using schema-based validation (Cerberus-compatible). The schema is read from a template variable named ``schema``; the ``schema='x'`` keyword is ignored (`#195 <https://github.com/roc-ops/gottp/issues/195>`_)
    * - ``validate`` ✅
-     - Add validation information to results without filtering
+     - Add validation information to results without filtering. Same schema caveat (#195). As an attribute (``validate="..."``) it isn't applied (`#114 <https://github.com/roc-ops/gottp/issues/114>`_)
+   * - ``macro`` ✅
+     - Run the record through a macro; see :doc:`../Macro Tag/Macro Tag`
+   * - ``void`` ✅
+     - Discard the record
 
-All Major Functions Implemented
---------------------------------
-
-All major group functions from Python TTP are now implemented in GoTTP:
-
-* ``macro`` ✅ - Name of the macro function to run against group result
-* ``functions`` or ``chain`` ✅ - String containing list of functions to run group results through
-* ``cerberus`` ✅ - Filter results using schema-based validation (Cerberus-compatible)
-* ``validate`` ✅ - Add validation information to results without filtering
-* ``void`` - Invalidate group results (use ``void`` attribute instead)
+``functions=`` and ``chain=`` list group functions separated by ``|``. Group
+function attributes, ``macro=``, ``void`` and ``functions=``/``chain=`` run in
+the order they appear on the ``<group>`` tag, as in TTP, and the first one
+that drops a record stops the rest. Missing variables are filled from
+``default=`` and ``default()`` before any function runs.
 
 contains
 --------
@@ -83,11 +84,8 @@ set
 
 ``set="source, target"``
 
-Gets value from template variables dictionary (or uses source as literal if not found) and assigns it to the target key in group results.
-
-**Parameters:**
-* ``source`` - Name of source variable to retrieve value from (first argument)
-* ``target`` - Name of field to save into (second argument, optional, defaults to source name if "_use_source_")
+Sets field ``target`` to the value of the template variable ``source``. When
+there is no variable named ``source``, the text ``source`` itself is the value.
 
 **Example:**
 
@@ -97,41 +95,46 @@ Gets value from template variables dictionary (or uses source as literal if not 
    default_vrf = "default"
    </vars>
 
-   <group name="interfaces" functions="set('vrf', 'default_vrf')">
+   <group name="interfaces" set="default_vrf, vrf">
    interface {{ interface }}
     ip address {{ ip }}
    </group>
 
-This will look up the variable ``default_vrf`` (which has value "default") and set it to the key ``vrf`` in the group results. If the source variable is not found, the source string itself is used as the value.
+On ``interface Gi1`` this gives ``{"interface": "Gi1", "vrf": "default"}``, in
+TTP and gottp. Note the order: the variable comes first. ``set('vrf',
+'default_vrf')`` would set a field ``default_vrf`` to the text ``"vrf"``.
 
 record
 ------
 
-``record="variable_name"``
+``record="source, target"``
 
-Saves (records) variable value in results object and global scope dictionaries. The recorded variable can be referenced in other groups or macros.
+Saves the record's ``source`` field as the template variable ``target``
+(default: the same name). Records processed later can read it, for example with
+``set()``. A field the record doesn't have records nothing.
 
 **Example:**
 
 .. code-block:: xml
 
-   <group name="interfaces" functions="record('last_interface')">
+   <group name="interfaces" record="interface, last_interface">
    interface {{ interface }}
     ip address {{ ip }}
    </group>
 
-delete
-------
+del
+---
 
-``delete="key1, key2"``
+``del="key1, key2"``
 
-Deletes given keys from group results.
+Deletes given keys from group results. gottp also accepts ``delete``, which
+Python TTP doesn't know (it logs ``unknown group function``).
 
 **Example:**
 
 .. code-block:: xml
 
-   <group name="interfaces" functions="delete('mask')">
+   <group name="interfaces" del="mask">
    interface {{ interface }}
     ip address {{ ip }}/{{ mask }}
    </group>
@@ -145,7 +148,13 @@ Expands match variable dot-separated name to dictionary structure.
 
 **Example:**
 
-If ``interface.name`` is matched, it will be expanded to ``{"interface": {"name": "value"}}``.
+.. code-block:: xml
+
+   <group name="x" expand="">
+   ip {{ intf.ip }} {{ intf.mask }}
+   </group>
+
+``ip 1.1.1.1 24`` gives ``{"intf": {"ip": "1.1.1.1", "mask": "24"}}``.
 
 itemize
 -------
@@ -158,40 +167,21 @@ Produces list of items extracted out of group match results dictionary.
 
 .. code-block:: xml
 
-   <group name="vlans" functions="itemize('vlan_list')">
-   vlan {{ vlan_list | split(",") }}
+   <group name="vlans" itemize="vlan">
+   vlan {{ vlan }}
    </group>
+
+``vlan 10`` / ``vlan 20`` gives ``{"vlans": ["10", "20"]}``.
 
 lookup
 ------
 
-``lookup="key, name='lookup_table', add_field='new_field'"``
-
-Looks up match value in lookup table, other group or template results.
-
-**Supported parameters:**
-
-* ``key`` - Name of match variable to use for lookup
-* ``name`` - Dot-separated path to lookup table data location
-* ``template`` - Dot-separated path to template results to use for lookups
-* ``group`` - Dot-separated path to group results to use for lookups
-* ``add_field`` - String of new field/key name to assign lookup results to
-* ``replace`` - Boolean, if True, lookup results will replace looked up value
-* ``update`` - Boolean, if lookup result is a dictionary and update set to True, that dictionary will be merged with group results
-
-**Example:**
-
-.. code-block:: xml
-
-   <lookup name="ip_table" load="yaml">
-   '10.0.0.1': 'host1'
-   '10.0.0.2': 'host2'
-   </lookup>
-
-   <group name="interfaces" functions="lookup('ip', name='ip_table', add_field='hostname')">
-   interface {{ interface }}
-    ip address {{ ip }}
-   </group>
+Not supported in gottp (`#75 <https://github.com/roc-ops/gottp/issues/75>`_).
+``functions="lookup(...)"`` and the ``lookup=`` attribute compile with a
+warning and are skipped, so no field is added. In Python TTP,
+``lookup('ip', name='ip_table', add_field='hostname')`` adds ``hostname`` from
+the table. Use the match variable function instead:
+``{{ ip | lookup("ip_table", add_field="hostname") }}``.
 
 Function Chaining
 -----------------
@@ -200,7 +190,7 @@ Multiple functions are chained with ``|``:
 
 .. code-block:: xml
 
-   <group name="interfaces" functions="contains('ip') | record('last_interface') | delete('mask')">
+   <group name="interfaces" functions="contains('ip') | record('interface', 'last_interface') | del('mask')">
    interface {{ interface }}
     ip address {{ ip }}/{{ mask }}
    </group>
