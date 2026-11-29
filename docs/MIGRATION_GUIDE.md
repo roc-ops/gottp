@@ -97,6 +97,8 @@ result := parser.Result()
 parser.ClearInput()
 ```
 
+As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. `CompileTemplate` takes template text only.
+
 It covers `add_template`, `add_input`, `add_vars`, `parse`, `result()` with no arguments, `clear_input` and `clear_result`. TTP's other entry points and `result()` arguments are not there ([#199](https://github.com/roc-ops/gottp/issues/199)).
 
 ### Result Shape
@@ -116,7 +118,6 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **`{{ _start_ | re(...) }}`** applies the `re()`. TTP ignores it.
 - **`_ttp_` is empty in macros** ([#206](https://github.com/roc-ops/gottp/issues/206)).
 - **Group `lookup` is not supported** ([#75](https://github.com/roc-ops/gottp/issues/75)), nor is output `validate` ([#80](https://github.com/roc-ops/gottp/issues/80)). Output `validate_yangson` and `format="n2g"` fail the parse ([#276](https://github.com/roc-ops/gottp/issues/276), [#277](https://github.com/roc-ops/gottp/issues/277)).
-- **`<template pathchar=...>` is ignored** ([#239](https://github.com/roc-ops/gottp/issues/239)).
 - **Nested `<template>` children are merged into one result** ([#77](https://github.com/roc-ops/gottp/issues/77)).
 - **`<extend>`** keeps template content that TTP drops while it expands the tag: the template lines after the tag, an `<extend>` right after one that adds no tags, and the `<vars>`, `<input>`, `<lookup>`, `<output>` and `<macro>` tags of a template that an extended template extends ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)).
 - **Short tag names** (`<o>`, `<out>`, `<i>`, `<in>`, `<v>`, `<g>`, `<grp>`) are tags only where their long form would make sense. In a data line (`<i>` inside a group, `{{` in an attribute TTP doesn't read such as `id`, a `<g>` among markup lines such as `<svg>`, other text on the line) or a `<macro>`, `<doc>`, `<input>`, `<vars>` or `<lookup>` body they are template text, as in v0.1.14, and `GetWarnings()` names the line; TTP reads them as tags and fails or gives other results. If the short tags left don't all nest as XML tags, all of them are text. Check `GetWarnings()` for a template with `<i>`, `<g>` or `<o>` in its data lines.

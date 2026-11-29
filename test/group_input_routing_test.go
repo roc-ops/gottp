@@ -194,14 +194,14 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 		},
 		{
 			// groups= names a group by its path split on the template's
-			// pathchar and joined with ".". TTP: [[{"a":{"b":{"n":"z"}}}]];
-			// gottp ignores pathchar in result paths, so the record is
-			// under "a/b", but c doesn't parse x, as in TTP.
+			// pathchar and joined with ".". TTP: [[{"a":{"b":{"n":"z"}}}]]:
+			// a/b parses x and c doesn't. ParseStream's group path is
+			// TTP's group name, "a.b" (#239).
 			name:       "input groups= matches a pathchar path",
 			tpl:        "<template pathchar=\"/\">\n<input name=\"x\" load=\"text\" groups=\"a.b\">i z</input>\n<group name=\"a/b\">\ni {{ n }}\n</group>\n<group name=\"c\">\ni {{ m }}\n</group>\n</template>\n",
-			want:       `[{"a/b":{"n":"z"}}]`,
-			wantStream: `[["a/b",{"n":"z"}]]`,
-			wantPython: `[[{"a/b":{"n":"z"}}]]`,
+			want:       `[{"a":{"b":{"n":"z"}}}]`,
+			wantStream: `[["a.b",{"n":"z"}]]`,
+			wantPython: `[[{"a":{"b":{"n":"z"}}}]]`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

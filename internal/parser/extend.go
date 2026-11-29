@@ -37,13 +37,28 @@ import (
 // until RecursionError when a template extends itself.
 const maxExtendDepth = 32
 
-// readExtendTemplate reads the template an <extend template="..."> names,
-// as Python TTP's load_files does: a path to a file, absolute or relative
-// to the working directory, or else a path inside the directory the
-// TTP_TEMPLATES_DIR environment variable names. Python TTP reads
-// "ttp://path" from the ttp_templates package, which gottp doesn't have:
-// gottp looks for the path without "ttp://" in those places.
+// readExtendTemplate reads the template an <extend template="..."> names
+// (see ReadTemplateFile); a path that names no file is an error.
 func readExtendTemplate(path string) (string, error) {
+	content, found, err := ReadTemplateFile(path)
+	if err != nil || found {
+		return content, err
+	}
+	if runtime.GOOS == "js" {
+		// The browser editor (editor/wasm) has no file system.
+		return "", fmt.Errorf("no file at path %q (in the browser gottp can't read files, so <extend> works only where gottp runs with a file system)", path)
+	}
+	return "", fmt.Errorf("no file at path %q (Python TTP: \"template.extend: failed load extend tag content at path: %s\")", path, path)
+}
+
+// ReadTemplateFile reads the template file path names, as Python TTP's
+// load_files finds one: a path to a file, absolute or relative to the
+// working directory, or else a path inside the directory the
+// TTP_TEMPLATES_DIR environment variable names. found is false when
+// neither is a file. Python TTP reads "ttp://path" from the ttp_templates
+// package, which gottp doesn't have: gottp looks for the path without
+// "ttp://" in those places.
+func ReadTemplateFile(path string) (content string, found bool, err error) {
 	p := strings.TrimPrefix(path, "ttp://")
 	candidates := []string{p}
 	// os.path.join keeps an absolute path as it is, so only a relative
@@ -60,15 +75,11 @@ func readExtendTemplate(path string) (string, error) {
 		}
 		b, err := os.ReadFile(c)
 		if err != nil {
-			return "", err
+			return "", true, err
 		}
-		return string(b), nil
+		return string(b), true, nil
 	}
-	if runtime.GOOS == "js" {
-		// The browser editor (editor/wasm) has no file system.
-		return "", fmt.Errorf("no file at path %q (in the browser gottp can't read files, so <extend> works only where gottp runs with a file system)", path)
-	}
-	return "", fmt.Errorf("no file at path %q (Python TTP: \"template.extend: failed load extend tag content at path: %s\")", path, path)
+	return "", false, nil
 }
 
 // extender expands the <extend> tags of one template.

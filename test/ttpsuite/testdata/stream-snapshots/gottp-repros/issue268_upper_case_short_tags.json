@@ -1,0 +1,8 @@
+{
+ "records": [
+  {"group_path":"a","src_range":[0,39],"record":{"name":"Gi1"}},
+  {"group_path":"a","src_range":[39,80],"record":{"name":"Gi2"}},
+  {"group_path":"b","src_range":[30,71],"record":{"vlan":"10"}},
+  {"group_path":"b","src_range":[71,80],"record":{"vlan":"20"}}
+ ]
+}

@@ -2,9 +2,11 @@ package python
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/roc-ops/gottp/internal/compiled"
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/parser"
 )
 
 // Parser provides a Python-compatible API for TTP
@@ -33,9 +35,24 @@ func NewParser() *Parser {
 	}
 }
 
-// AddTemplate adds a template to the parser. It compiles the template as
-// gottp.CompileTemplate does (compiler.CompileText).
-func (p *Parser) AddTemplate(templateText string) error {
+// AddTemplate adds a template to the parser. As Python TTP's add_template
+// does, it reads template as the path of a template file when one is there
+// (parser.ReadTemplateFile: a path absolute or relative to the working
+// directory, then one inside TTP_TEMPLATES_DIR), and as template text
+// otherwise. It compiles the template as gottp.CompileTemplate does
+// (compiler.CompileText).
+func (p *Parser) AddTemplate(template string) error {
+	templateText := template
+	content, found, err := parser.ReadTemplateFile(template)
+	switch {
+	case err != nil:
+		return fmt.Errorf("template file %q: %w", template, err)
+	case found:
+		templateText = content
+	case strings.HasPrefix(template, "ttp://"):
+		// Python TTP reads it from the ttp_templates package.
+		return fmt.Errorf("template %q: no file at path %q; gottp has no ttp_templates package, so it looks for the path without \"ttp://\" as a file", template, strings.TrimPrefix(template, "ttp://"))
+	}
 	ct, err := compiler.CompileText(templateText)
 	if err != nil {
 		return err

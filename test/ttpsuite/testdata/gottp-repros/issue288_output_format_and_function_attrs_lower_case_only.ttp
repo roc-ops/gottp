@@ -1,0 +1,4 @@
+<group name="intf.{{ name }}">
+interface {{ name }}
+</group>
+<output Format="json" Traverse="'intf'"/>

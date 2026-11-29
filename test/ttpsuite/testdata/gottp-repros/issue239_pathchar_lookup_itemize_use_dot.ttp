@@ -1,0 +1,10 @@
+<template pathchar="/">
+<lookup name="aux" load="yaml">
+Gi1: one
+Gi2: two
+</lookup>
+<group name="intf/{{ name }}" itemize="name, 'names.all'">
+interface {{ name | lookup("aux", add_field="num") }}
+ description {{ desc }}
+</group>
+</template>

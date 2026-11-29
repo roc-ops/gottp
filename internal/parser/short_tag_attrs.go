@@ -2,7 +2,8 @@ package parser
 
 import "strings"
 
-// ttpAttributes lists, by short tag name, the attribute names that Python
+// ttpAttributes lists, by short tag name (and by long name, for a tag name
+// not in lower case: see caseTags), the attribute names that Python
 // TTP or gottp reads on the tag's long form. TTP reads every attribute of
 // a group as an option or a group function (_group_class.get_attributes),
 // so the group list is its options, its group functions and gottp's own;
@@ -55,10 +56,10 @@ var ttpAttributes = func() map[string]map[string]bool {
 	)
 	vars := set("name", "load", "include")
 	return map[string]map[string]bool{
-		"g": group, "grp": group,
-		"o": output, "out": output,
-		"i": input, "in": input,
-		"v": vars,
+		"g": group, "grp": group, "group": group,
+		"o": output, "out": output, "output": output,
+		"i": input, "in": input, "input": input,
+		"v": vars, "vars": vars, "variables": vars,
 	}
 }()
 
@@ -136,7 +137,7 @@ func markupTagName(text string, i int) string {
 	if j < len(text) && strings.IndexByte(" \t\r\n>/", text[j]) < 0 {
 		return ""
 	}
-	if tagNameAt(text, i+1, knownTags) != "" || tagNameAt(text, i+1, shortTags) != "" {
+	if tagNameAt(text, i+1, knownTags) != "" || tagNameAt(text, i+1, shortTags) != "" || caseTagName(text, i+1) != "" {
 		return ""
 	}
 	return text[i+1 : j]

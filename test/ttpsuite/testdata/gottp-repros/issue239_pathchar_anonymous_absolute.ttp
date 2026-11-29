@@ -1,0 +1,8 @@
+<template pathchar="/">
+<group>
+interface {{ name }}
+<group name="/x/y">
+ vlan {{ vlan }}
+</group>
+</group>
+</template>

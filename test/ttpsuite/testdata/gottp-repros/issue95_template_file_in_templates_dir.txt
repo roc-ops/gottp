@@ -1,0 +1,7 @@
+vlan 1234
+ name some_vlan
+!
+vlan 910
+ name one_more
+!
+missing_template.txt

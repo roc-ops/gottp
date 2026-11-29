@@ -1,0 +1,15 @@
+<Doc>
+Looks up <b>names</b> in <Lookup>.</Lookup>
+</Doc>
+<Lookup name="aux" load="yaml">
+Gi1: one
+</Lookup>
+<MACRO>
+def up(data):
+    if len(data) > 1:
+        return data.upper()
+    return data
+</MACRO>
+<group name="intf">
+interface {{ name | lookup("aux", add_field="num") | macro("up") }}
+</group>

@@ -80,7 +80,7 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 			// TTP's extract_name: under a parent whose path has an
 			// "_anonymous_" segment the path goes below "_anonymous_*", and
 			// "/" alone is "_anonymous_*".
-			abs := strings.Split(strings.TrimPrefix(cg.Name, "/"), ".")
+			abs := cg.SplitPath(strings.TrimLeft(cg.Name, "/"))
 			switch {
 			case containsSegment(parent.path, "_anonymous_"):
 				tg.path = append([]string{"_anonymous_*"}, abs...)
@@ -90,7 +90,7 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 				tg.path = abs
 			}
 		default:
-			tg.path = append(append([]string(nil), parent.path...), strings.Split(cg.Name, ".")...)
+			tg.path = append(append([]string(nil), parent.path...), cg.SplitPath(cg.Name)...)
 		}
 		if parent != nil {
 			// dict_by_path ignores formatters, so "/interfaces*" saves at the
@@ -146,13 +146,13 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 }
 
 // topPathSegments is a top group's path as TTP's extract_name splits it: the
-// name without a leading "/", split on "."; an anonymous group (and "/")
-// saves at "_anonymous_*".
+// name without its leading "/"s, split on its template's pathchar; an
+// anonymous group (and "/") saves at "_anonymous_*".
 func topPathSegments(g *compiler.CompiledGroup) []string {
 	if g.Name == "" || g.Name == "/" {
 		return []string{"_anonymous_*"}
 	}
-	return strings.Split(strings.TrimPrefix(g.Name, "/"), ".")
+	return g.SplitPath(strings.TrimLeft(g.Name, "/"))
 }
 
 func containsSegment(path []string, seg string) bool {

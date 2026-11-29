@@ -1,0 +1,9 @@
+{
+ "records": [
+  {"group_path":"a.b","src_range":[0,13],"record":{"name":"Gi9"}},
+  {"group_path":"a.b","src_range":[0,39],"record":{"name":"Gi1"}},
+  {"group_path":"a.b","src_range":[39,80],"record":{"name":"Gi2"}},
+  {"group_path":"c","src_range":[0,39],"record":{"other":"Gi1"}},
+  {"group_path":"c","src_range":[39,80],"record":{"other":"Gi2"}}
+ ]
+}

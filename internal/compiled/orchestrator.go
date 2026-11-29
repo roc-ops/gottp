@@ -263,27 +263,9 @@ func inputNames(group *compiler.CompiledGroup) map[string]bool {
 // it (extract_name, set_anonymous_path), which an input's groups= matches:
 // the path split on its template's pathchar and joined with ".", a leading
 // "/" dropped, and "_anonymous_*" for a group without a name (or named
-// "/"). (gottp itself splits group paths on "." whatever the pathchar, so
-// with another pathchar the results' path differs from TTP's; the routing
-// doesn't.)
-func ttpGroupName(group *compiler.CompiledGroup, pathchar string) string {
-	name := group.Name
-	if name == "" || name == "/" {
-		return "_anonymous_*"
-	}
-	if pathchar == "" {
-		pathchar = "."
-	}
-	return strings.Join(strings.Split(strings.TrimLeft(name, "/"), pathchar), ".")
-}
-
-// templatePathChar returns the pathchar of template t (see
-// CompiledGroup.Template).
-func (r *Runtime) templatePathChar(t int) string {
-	if t > 0 && t <= len(r.compiled.Templates) {
-		return r.compiled.Templates[t-1].PathChar
-	}
-	return r.compiled.PathChar
+// "/").
+func ttpGroupName(group *compiler.CompiledGroup) string {
+	return strings.Join(topPathSegments(group), ".")
 }
 
 // routeDatums returns, for each datum, the indices into tops (the
@@ -364,7 +346,6 @@ func (r *Runtime) routeTemplate(t int, tops []*compiler.CompiledGroup, groups []
 		}
 	}
 
-	pathchar := r.templatePathChar(t)
 	byName := make(map[string][]int)
 	route := make([][]int, len(datums))
 	for di, d := range datums {
@@ -388,7 +369,7 @@ func (r *Runtime) routeTemplate(t int, tops []*compiler.CompiledGroup, groups []
 				}
 			}
 			for _, i := range unnamed {
-				if all || wanted[ttpGroupName(tops[i], pathchar)] {
+				if all || wanted[ttpGroupName(tops[i])] {
 					idx = append(idx, i)
 				}
 			}

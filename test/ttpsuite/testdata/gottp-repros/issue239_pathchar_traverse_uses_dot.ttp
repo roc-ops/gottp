@@ -1,0 +1,7 @@
+<template pathchar="/">
+<group name="intf/{{ name }}">
+interface {{ name }}
+ description {{ desc }}
+</group>
+<output traverse="'intf.Gi2'"/>
+</template>

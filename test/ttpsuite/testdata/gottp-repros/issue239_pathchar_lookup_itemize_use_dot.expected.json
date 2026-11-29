@@ -1,0 +1,22 @@
+[
+ [
+  {
+   "names": {
+    "all": [
+     "Gi1",
+     "Gi2"
+    ]
+   },
+   "intf": {
+    "Gi1": {
+     "desc": "up",
+     "num": "one"
+    },
+    "Gi2": {
+     "desc": "down",
+     "num": "two"
+    }
+   }
+  }
+ ]
+]

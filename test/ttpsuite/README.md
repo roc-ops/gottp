@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 169 / skipped-by-issue 25 / design 6 of 200
-gottp repros: pass 648 / skipped-by-issue 1 / design 14 of 663
-source-map parity: same 866 / diverge 0 of 866
-stream snapshots: 540 streamable of 866 cases
+TTP 0.10.1 suite: pass 170 / skipped-by-issue 24 / design 6 of 200
+gottp repros: pass 674 / skipped-by-issue 3 / design 14 of 691
+source-map parity: same 894 / diverge 0 of 894
+stream snapshots: 552 streamable of 894 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -34,7 +34,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 
 ## gottp repros
 
-`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s is `NAME.extended` in the same directory: both runners copy those files to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`.
+`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s is `NAME.extended` in the same directory: both runners copy those files to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
 
 | Repro | Issue |
 |---|---|
@@ -691,6 +691,38 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue263_json_then_yaml_output` | a `format="yaml"` output after a `format="json"` one writes the JSON text as a double-quoted string (#263) | passes |
 | `issue279_pprint_wraps_at_width_80` | `format="pprint"` wraps at width 80 and indents by 4 (#279's repro) | passes |
 | `issue279_pprint_splits_long_strings` | a long string is split into adjacent literals (#279) | passes |
+| `issue239_pathchar_group_path` | `<template pathchar="/">` splits group paths on `/` (#239's repro) | passes |
+| `issue239_pathchar_dot_in_segment` | a `.` in a `pathchar="/"` path is part of a key (#239) | passes |
+| `issue239_pathchar_child_groups` | child groups' relative and absolute paths split on the pathchar (#239) | passes |
+| `issue239_pathchar_anonymous_absolute` | an absolute child path under an anonymous group (#239) | passes |
+| `issue239_pathchar_multichar` | a two-character pathchar, `::` (#239) | passes |
+| `issue239_pathchar_regex_char` | a pathchar that is a regex character, `|` (#239) | passes |
+| `issue239_pathchar_child_template_not_inherited` | a child `<template>` doesn't take its parent's pathchar (#239) | passes |
+| `issue239_pathchar_child_template_own` | a child `<template>` has its own pathchar (#239) | passes |
+| `issue239_pathchar_input_groups` | an input's `groups=` names a pathchar group by its `.`-joined name (#239, #238) | passes |
+| `issue239_pathchar_lookup_itemize_use_dot` | `lookup` and `itemize` paths split on `.` whatever the pathchar (#239) | passes |
+| `issue239_pathchar_traverse_uses_dot` | output `traverse` splits on `.` whatever the pathchar (#239) | passes |
+| `issue239_pathchar_per_template` | pathchar with `results="per_template"` (#239) | passes |
+| `issue95_template_file_relative_to_cwd` | a template given as a file path relative to the working directory (#95) | passes |
+| `issue95_template_file_in_templates_dir` | a template given as a file name inside `TTP_TEMPLATES_DIR` (`NAME.env.json`) (#95's repro) | passes |
+| `issue95_template_name_without_file_is_text` | a file name with no file is template text (#95) | passes |
+| `issue95_template_file_name_with_newline_is_text` | a file path with a trailing newline is template text, as `os.path.isfile` finds no such file (#95) | passes |
+| `issue268_upper_case_output_and_group` | `<Output>` and `<GROUP>` are tags (#268's repro) | passes |
+| `issue268_upper_case_template_root` | `<Template>` is the root template (#268) | passes |
+| `issue268_upper_case_child_template` | `<TEMPLATE>` is a child template (#268) | passes |
+| `issue268_upper_case_nested_group` | `<Group>` and `<GRP>` child groups (#268) | passes |
+| `issue268_upper_case_short_tags` | `<G>`, `<Grp>` and `<O>` (#268) | passes |
+| `issue268_upper_case_input_tags` | `<Input>` and `<IN>` (#268) | passes |
+| `issue268_upper_case_vars_tags` | `<Vars>`, `<VARIABLES>` and `<V>` (#268) | passes |
+| `issue268_upper_case_lookup_macro_doc` | `<Doc>`, `<Lookup>` and `<MACRO>` (#268) | passes |
+| `issue268_upper_case_extend_is_not_a_tag` | `<Extend>` is no extend tag, as in TTP (#268) | passes |
+| `issue268_upper_case_input_in_group_is_text` | `<Input>` inside a group is text (#268) | passes |
+| `issue268_group_attribute_names` | group options `NAME=`, `Default=`, `CHAIN=`, `Input=`, `Method=` in any case (#268) | passes |
+| `issue268_input_attribute_names` | input `Name=` and `Functions=` in any case; `Groups=` is overridden by TTP's default (#268) | passes |
+| `issue288_output_setting_names_any_case` | output `Functions=` and `Name=` in any case (#288's repro) | passes |
+| `issue288_output_body_setting_names_any_case` | output body `Functions = ...` and `Condition=` in any case (#288) | passes |
+| `issue288_output_format_and_function_attrs_lower_case_only` | output `Format=` and `Traverse=` are read in lower case only, as in TTP (#288) | passes |
+| `issue288_group_output_name_any_case` | a group's `Output=` names an `<output NAME=...>` (#288) | passes |
 
 ## Source-map parity
 
@@ -748,12 +780,11 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #96 | 2 |  | include= on <vars> and on a CSV <lookup> does not load the file |
 | #289 | 2 |  | YAML <vars> and <lookup> with a repeated key fail to load |
 | #92 | 1 |  | to_ip does not accept "address netmask" |
-| #95 | 1 |  | A template given as a file name is not loaded from TTP_TEMPLATES_DIR |
 | #114 | 1 |  | Group validate= attribute is not applied |
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 25 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 1 repro listed by issue is `issue80_deepdiff_template_before` (#77). The table is built from `known_failures.json`; recount it from there when it changes.
+That is 24 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 1 repro listed by issue is `issue80_deepdiff_template_before` (#77). The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

@@ -105,12 +105,18 @@ type CompiledGroup struct {
 	// works within one template, as in Python TTP, where each child
 	// template is a template of its own.
 	Template int
+	// PathChar is the pathchar of the <template> the group was written in:
+	// the string its name= path is split on (TTP's _group_class.pathchar).
+	// "" (a group built by hand or loaded from an older serialized
+	// template) is ".".
+	PathChar string
 
 	// Streamability — set during compile by analyzeStreamability.
 	// Streamable is true iff this group passed the strict streamability check.
 	// NonStreamableReasons lists one human-readable explanation per failed
 	// rule when Streamable is false; empty otherwise.
-	// NormalizedPath is Name with trailing "*" stripped, used as the
+	// NormalizedPath is Name (split on PathChar and joined with "." when
+	// PathChar isn't ".") with trailing "*" stripped, used as the
 	// groupPath argument to the ParseStream callback.
 	Streamable           bool
 	NonStreamableReasons []string
@@ -341,6 +347,9 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		}
 		// Top-level groups should not be marked as nested
 		compiledGroup.IsNested = false
+		if err := setPathChar(compiledGroup, tmpl.PathChar); err != nil {
+			return nil, err
+		}
 		compiled.Groups = append(compiled.Groups, compiledGroup)
 	}
 
@@ -546,6 +555,33 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	}
 
 	return compiled, nil
+}
+
+// setPathChar sets the pathchar of g and its descendants: TTP passes the
+// template's pathchar down to every child group.
+// An empty pathchar fails a group with a name to split, as TTP's
+// str.split("") raises "ValueError: empty separator".
+func setPathChar(g *CompiledGroup, pathchar string) error {
+	if pathchar == "" && g.Name != "" && g.Name != "/" {
+		return fmt.Errorf("group %q: <template pathchar=\"\"> is empty; Python TTP fails with ValueError: empty separator", g.Name)
+	}
+	g.PathChar = pathchar
+	for _, child := range g.Groups {
+		if err := setPathChar(child, pathchar); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SplitPath splits a group path (a name= value, without a leading "/") into
+// its segments on the group's pathchar, as TTP's extract_name does.
+func (g *CompiledGroup) SplitPath(path string) []string {
+	pathchar := g.PathChar
+	if pathchar == "" {
+		pathchar = "."
+	}
+	return strings.Split(path, pathchar)
 }
 
 // compileGroup compiles a group with its patterns

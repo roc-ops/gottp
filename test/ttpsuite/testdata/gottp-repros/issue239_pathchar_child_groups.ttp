@@ -1,0 +1,12 @@
+<template pathchar="/">
+<group name="dev/intf/{{ name }}">
+interface {{ name }}
+ description {{ desc }}
+<group name="cfg/vlan">
+ vlan {{ vlan }}
+</group>
+<group name="/top/vlans**">
+ vlan {{ vlan }}
+</group>
+</group>
+</template>

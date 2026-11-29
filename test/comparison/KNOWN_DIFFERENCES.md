@@ -334,10 +334,6 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **gottp:** the groups of all child `<template>` tags go into one result: `[{"interfaces": ..., "vlans": ...}]`.
 - **Python TTP 0.10.1:** each child template has its own result: `[[{"interfaces": ...}], [{"vlans": ...}]]`. Tracked in #77.
 
-### `<template pathchar>` is ignored (#239)
-- **gottp:** group paths always split on `.`. With `<template pathchar="_">`, `<group name="interfaces_{{ interface }}">` gives `{"interfaces_Loopback0": {...}}`.
-- **Python TTP 0.10.1:** splits on the given character: `{"interfaces": {"Loopback0": {...}}}`. Tracked in #239.
-
 ### A child `<group name="">` (#244)
 - **gottp:** the child's records are saved as sibling records of the parent's: `<group name="i">` with a child `<group name="">` gives `{"i": [{"interface": "Loopback0"}, {"ip": "1.1.1.1"}]}`.
 - **Python TTP 0.10.1:** saves them under the key `""` in the parent record: `{"i": {"interface": "Loopback0", "": {"ip": "1.1.1.1"}}}`. TTP's null path is `name="_"`, which works the same in both. Tracked in #244.
@@ -356,6 +352,15 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Why:** gottp reads a bare `<` as text so that a template line can hold one. Where a short name is data (an HTML or SVG line, a word in a data line, an input's text, macro code), reading it as a tag fails, as in TTP, or silently drops or splits data; reading it as text keeps the results main gave, and the warnings show that TTP reads it otherwise. Where TTP's reading is the template's meaning (a `<g>` between plain template lines, `{{` in a group's `name`), gottp reads it as TTP does.
 - **Not warned:** a top-level `<i>Name joe</i>` is an input whose body gottp's python loader can't read, so it gives no data, with no warning; TTP logs `Unable to load Python formatted data`.
 - **Test status:** `TestShortTagNameInDataStaysText`, `TestShortTagNamesThatDontNestAreText`, `TestShortTagTextRules` and `TestShortTagStarts` in `internal/parser/short_tags_output_body_test.go`; `TestShortTagNamesInDataAreText`, `TestShortTagReviewCases` and `TestShortTagInInputBodyIsData` in `short_tags_text_test.go`; `gottp-repros/issue262_*`.
+
+### Tag names not in lower case in data lines (gottp extension, #268)
+- **gottp:** TTP reads the template-level tag names in any case: `<Group>`, `<GROUP>`, `<Output>`, `<Vars>`, `<VARIABLES>`, `<Input>`, `<Lookup>`, `<Macro>`, `<Doc>`, `<Template>` and the short names `<G>`, `<Grp>`, `<I>`, `<In>`, `<O>`, `<Out>`, `<V>`. gottp reads such a name by the rules of the short tag names above, since it can well be data (`<I>` in an HTML line): it is text inside a group unless it is a group tag (`<Input>` in a group is text), text when its line has other text, and text when the tags don't nest. An end tag must match its start tag's case (`<GROUP>` ... `</GROUP>`), as in XML. `<Extend>` is not a tag, as in TTP, whose `handle_extend` compares `child.tag == "extend"`.
+- **Python TTP 0.10.1:** reads the whole template as XML, so each of them is a tag, and one in a data line fails or gives garbage, as for short names.
+- **Test status:** `TestCaseTagNames` and `TestCaseAttributeNames` in `internal/parser/case_tags_test.go`; `gottp-repros/issue268_*`.
+
+### `<extend>` reads tag names in any case (gottp extension, #268)
+- **gottp:** `<extend>` expansion compares tag names without case: an `<extend>` inside a `<Group>` is expanded, a `<Macro>` serves `macro=`, and an `<extend groups=...>` filter applies to the extended template's `<Group>` tags.
+- **Python TTP 0.10.1:** `handle_extend` and `filter_extend` compare exact lower-case names, so it silently skips these: the `<extend>` inside a `<Group>` and the `macro=` are ignored, a nested extend drops a `<Group>`, and a top-level filter keeps every `<Group>`.
 
 ### Group `delete` (gottp alias)
 - **gottp:** `delete` is an alias of the group function `del` (`functions="delete('x')"`, `delete="x"`).
@@ -405,7 +410,10 @@ Inside a group, both load only the extended template's `<group>` and `<extend>` 
 These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
 
 - YAML `<vars>` and `<lookup>` with a repeated key fail to load, where PyYAML keeps the last value (#289).
-- `<input url=...>` naming a file loads nothing, and input parameters in a `load="python"`/`"yaml"`/`"json"` body are ignored (#246); one pointing at a directory loads nothing (#94); a group's `input=` naming a file path doesn't load it (#240); `include=` on `<vars>` and on a CSV `<lookup>` doesn't load the file (#96); a template given as a file name isn't loaded from `TTP_TEMPLATES_DIR` (#95).
+- `<input url=...>` naming a file loads nothing, and input parameters in a `load="python"`/`"yaml"`/`"json"` body are ignored (#246); one pointing at a directory loads nothing (#94); a group's `input=` naming a file path doesn't load it (#240); `include=` on `<vars>` and on a CSV `<lookup>` doesn't load the file (#96); a template given as a directory path isn't loaded file by file (#296).
+- An unknown group attribute (`Contains=`, `foo=`) is ignored silently, where TTP fails with `KeyError` (#298).
+- `lookup("table.key")` into a nested lookup table finds nothing (#299).
+- `<output traverse=";"/>` compiles, where TTP fails to read the value as call arguments, and `traverse="1"` fails with another message (#297).
 - The group `validate=` attribute is not applied (#114); in group `cerberus()`/`validate()`, a template variable named `schema`, if there is one, is used instead of the one named, and the `schema='x'` keyword is ignored (#195).
 - `to_ip` doesn't accept `"address netmask"` (#92).
 - Inputs are processed group by group, not input by input, so `record`/`set` values carry across inputs differently (#163).

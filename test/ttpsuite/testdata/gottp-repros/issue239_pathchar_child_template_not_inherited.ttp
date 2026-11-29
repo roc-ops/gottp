@@ -1,0 +1,11 @@
+<template pathchar="/">
+<template>
+<input load="text">
+interface Gi1
+ description up
+</input>
+<group name="a/{{ name }}">
+interface {{ name }}
+</group>
+</template>
+</template>

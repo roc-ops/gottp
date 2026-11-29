@@ -290,7 +290,8 @@ def _cmd_expect(args, ver):
 
 def repro_case(stem):
     """Build the case for testdata/gottp-repros/STEM.ttp + STEM.txt (or
-    STEM.inputs.json, a list of {"name", "data"} inputs), in the
+    STEM.inputs.json, a list of {"name", "data"} inputs), with STEM.env.json
+    when there is one, in the
     same shape as testdata/cases/*.json (ttpsuite_test.go loadRepros)."""
     with open(os.path.join(REPROS_DIR, stem + ".ttp"), encoding="utf-8") as f:
         tmpl = f.read()
@@ -302,7 +303,14 @@ def repro_case(stem):
     else:
         with open(os.path.join(REPROS_DIR, stem + ".txt"), encoding="utf-8") as f:
             inputs = [{"name": "Default_Input", "data": f.read()}]
-    return {"name": "gottp-repros/" + stem, "template": tmpl, "inputs": inputs}
+    case = {"name": "gottp-repros/" + stem, "template": tmpl, "inputs": inputs}
+    env_path = os.path.join(REPROS_DIR, stem + ".env.json")
+    if os.path.exists(env_path):
+        # Environment variables, as a case's "env": paths relative to
+        # testdata/pytest (ttpsuite_test.go loadRepros).
+        with open(env_path, encoding="utf-8") as f:
+            case["env"] = json.load(f)
+    return case
 
 
 def expect_repros(check):

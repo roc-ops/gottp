@@ -1,0 +1,11 @@
+<vars>
+mode = "x"
+</vars>
+<group name="intf.{{ name }}">
+interface {{ name }}
+ description {{ desc }}
+</group>
+<output>
+Functions = "traverse('intf.Gi1')"
+</output>
+<output Condition="mode, y" format="json"/>

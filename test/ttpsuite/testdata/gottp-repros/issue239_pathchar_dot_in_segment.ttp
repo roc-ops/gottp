@@ -1,0 +1,6 @@
+<template pathchar="/">
+<group name="ifs.all/{{ name }}">
+interface {{ name }}
+ description {{ desc }}
+</group>
+</template>
