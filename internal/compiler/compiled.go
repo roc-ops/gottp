@@ -99,6 +99,12 @@ type CompiledGroup struct {
 	AttrOrder []string
 	IsNested  bool                   // true if this group is nested (should not be processed as top-level)
 	Defaults  map[string]interface{} // default values for variables (e.g., from unconditional set())
+	// Template is the <template> a top-level group was written in: 0 for
+	// the root template's own groups, i+1 for those hoisted from its i-th
+	// child <template> (Templates[i]). Input routing (input=, groups=)
+	// works within one template, as in Python TTP, where each child
+	// template is a template of its own.
+	Template int
 
 	// Streamability — set during compile by analyzeStreamability.
 	// Streamable is true iff this group passed the strict streamability check.
@@ -153,6 +159,9 @@ type CompiledInput struct {
 	FunctionAttrs []string
 	Data          string // input content (for load="text")
 	Attributes    map[string]string
+	// Template is the <template> the input was written in, as for
+	// CompiledGroup.Template.
+	Template int
 
 	calls atomic.Pointer[[]*call.Call] // Functions read as calls (Calls)
 }
@@ -472,7 +481,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	// are merged. We flatten child template groups into the root template so
 	// the runtime processes them all together. This matches the behavior for
 	// the common case where all templates share the same input data.
-	for _, childTmpl := range tmpl.Templates {
+	for ti, childTmpl := range tmpl.Templates {
 		compiledChild, err := c.CompileTemplate(childTmpl)
 		if err != nil {
 			return nil, err
@@ -487,7 +496,11 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		for _, childGroup := range compiledChild.Groups {
 			// Mark as not nested (these are top-level groups from child templates)
 			childGroup.IsNested = false
+			childGroup.Template = ti + 1
 			compiled.Groups = append(compiled.Groups, childGroup)
+		}
+		for _, childInput := range compiledChild.Inputs {
+			childInput.Template = ti + 1
 		}
 
 		// Hoist child template inputs, outputs, lookups, macros, and vars

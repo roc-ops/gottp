@@ -90,16 +90,6 @@ func (r *Runtime) groupInputNames() []string {
 	return names
 }
 
-// isInputTag reports whether name is one of the template's <input> tags.
-func (r *Runtime) isInputTag(name string) bool {
-	for _, in := range r.compiled.Inputs {
-		if in.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
 // templateInputNames returns the template's <input> tag names in template
 // order, then groupInputNames.
 func (r *Runtime) templateInputNames() []string {
@@ -159,20 +149,52 @@ type Input struct {
 // map. For a map of inputs key is name.
 type inputDatum struct {
 	key, name, data string
-	// added is true for a datum passed under a name that is not one of the
-	// template's <input> tags (Parse), or passed at all (ParseInputs, as
-	// Python TTP's add_input): it adds "all" to the input's groups= (see
-	// routeDatums).
-	added bool
+	// passed is true for a datum the caller passed (rather than the data
+	// of an <input load="text"> tag). Every <template> parses a passed
+	// datum, as Python TTP adds an input to each child template, and it
+	// adds "all" to its input's groups= there (add_input's default; see
+	// routeDatums) unless fillsTag.
+	passed bool
+	// fillsTag is true for a datum passed through the map API: when its
+	// name is one of a <template>'s <input> tags, the datum fills that tag
+	// and keeps the tag's groups= (KNOWN_DIFFERENCES.md).
+	fillsTag bool
+	// tags lists the <template>s (CompiledInput.Template) whose <input>
+	// tag supplied the datum: only they parse it, as in Python TTP a
+	// template's inputs are its own.
+	tags map[int]bool
+}
+
+// tagTemplates returns the templates whose <input> tags named name have
+// data as their load="text" data.
+func (r *Runtime) tagTemplates(name, data string) map[int]bool {
+	var tags map[int]bool
+	for _, in := range r.compiled.Inputs {
+		if in.Name == name && in.Load == "text" && in.Data == data {
+			if tags == nil {
+				tags = make(map[int]bool)
+			}
+			tags[in.Template] = true
+		}
+	}
+	return tags
 }
 
 // mapDatums is the datums of a map of inputs: one per input, in
 // prepareInputs' order.
 func (r *Runtime) mapDatums(inputs map[string]string) []inputDatum {
+	passed := make(map[string]bool, len(inputs))
+	for name := range inputs {
+		passed[name] = true
+	}
 	order := r.prepareInputs(inputs)
 	datums := make([]inputDatum, len(order))
 	for i, name := range order {
-		datums[i] = inputDatum{key: name, name: name, data: inputs[name], added: !r.isInputTag(name)}
+		d := inputDatum{key: name, name: name, data: inputs[name], passed: passed[name], fillsTag: true}
+		if !d.passed {
+			d.tags = r.tagTemplates(name, d.data)
+		}
+		datums[i] = d
 	}
 	return datums
 }
@@ -221,9 +243,13 @@ func (r *Runtime) listDatums(inputs []Input) []inputDatum {
 	for i := range inputs {
 		add(inputs[i].Name, &inputs[i].Data)
 	}
-	passed := make(map[string]bool, len(inputs))
+	// passed holds each passed datum, by input name.
+	passed := make(map[string]map[string]bool, len(inputs))
 	for i := range inputs {
-		passed[inputs[i].Name] = true
+		if passed[inputs[i].Name] == nil {
+			passed[inputs[i].Name] = make(map[string]bool)
+		}
+		passed[inputs[i].Name][inputs[i].Data] = true
 	}
 	var datums []inputDatum
 	for _, name := range order {
@@ -233,7 +259,11 @@ func (r *Runtime) listDatums(inputs []Input) []inputDatum {
 				// The NUL keeps the key apart from real input names.
 				key = name + "\x00" + strconv.Itoa(i)
 			}
-			datums = append(datums, inputDatum{key: key, name: name, data: d, added: passed[name]})
+			datum := inputDatum{key: key, name: name, data: d, passed: passed[name][d]}
+			if !datum.passed {
+				datum.tags = r.tagTemplates(name, d)
+			}
+			datums = append(datums, datum)
 		}
 	}
 	return datums
@@ -261,24 +291,39 @@ func inputNames(group *compiler.CompiledGroup) map[string]bool {
 
 // ttpGroupName returns a top-level group's name as TTP's _group_class sets
 // it (extract_name, set_anonymous_path), which an input's groups= matches:
-// the path split on the group's pathchar and joined with ".", a leading "/"
-// dropped, and "_anonymous_*" for a group without a name (or named "/").
-func ttpGroupName(group *compiler.CompiledGroup) string {
+// the path split on its template's pathchar and joined with ".", a leading
+// "/" dropped, and "_anonymous_*" for a group without a name (or named
+// "/"). (gottp itself splits group paths on "." whatever the pathchar, so
+// with another pathchar the results' path differs from TTP's; the routing
+// doesn't.)
+func ttpGroupName(group *compiler.CompiledGroup, pathchar string) string {
 	name := group.Name
 	if name == "" || name == "/" {
 		return "_anonymous_*"
 	}
-	pathchar := group.Attributes["pathchar"]
 	if pathchar == "" {
 		pathchar = "."
 	}
 	return strings.Join(strings.Split(strings.TrimLeft(name, "/"), pathchar), ".")
 }
 
+// templatePathChar returns the pathchar of template t (see
+// CompiledGroup.Template).
+func (r *Runtime) templatePathChar(t int) string {
+	if t > 0 && t <= len(r.compiled.Templates) {
+		return r.compiled.Templates[t-1].PathChar
+	}
+	return r.compiled.PathChar
+}
+
 // routeDatums returns, for each datum, the indices into tops (the
 // template's top-level groups, in template order) of the groups that parse
-// it, as TTP's _input_class.extract_groups (ttp.py:1485) picks an input's
-// groups_indexes:
+// it. Each <template> routes on its own, with only its own groups and
+// <input> tags (CompiledGroup.Template, CompiledInput.Template), as each
+// child template in Python TTP is a template of its own; a template
+// without child templates is one. Within a template a datum is parsed by
+// its input's groups as TTP's _input_class.extract_groups (ttp.py:1485)
+// picks an input's groups_indexes:
 //   - when any top-level group names the input in its input=, the input is
 //     parsed by those groups only (group_inputs);
 //   - otherwise by the groups its groups= names ("all" for every group)
@@ -289,11 +334,37 @@ func ttpGroupName(group *compiler.CompiledGroup) string {
 // already taken, adds the new one's groups to the existing input's
 // (_template_class.update_input). So an input's groups= lists are those of
 // its <input> tags, plus "all" when a datum was passed under its name
-// (inputDatum.added): add_input's groups default to ["all"].
+// (inputDatum.passed): add_input's groups default to ["all"]. A datum from
+// a template's <input> tag is parsed by that template only.
 func (r *Runtime) routeDatums(tops []*compiler.CompiledGroup, datums []inputDatum) [][]int {
+	byTemplate := make(map[int][]int)
+	var templates []int
+	for i, g := range tops {
+		if _, ok := byTemplate[g.Template]; !ok {
+			templates = append(templates, g.Template)
+		}
+		byTemplate[g.Template] = append(byTemplate[g.Template], i)
+	}
+	route := make([][]int, len(datums))
+	for _, t := range templates {
+		for di, idx := range r.routeTemplate(t, tops, byTemplate[t], datums) {
+			route[di] = append(route[di], idx...)
+		}
+	}
+	for _, idx := range route {
+		sort.Ints(idx)
+	}
+	return route
+}
+
+// routeTemplate is routeDatums for template t, whose top-level groups are
+// tops[i] for i in groups.
+func (r *Runtime) routeTemplate(t int, tops []*compiler.CompiledGroup, groups []int, datums []inputDatum) [][]int {
 	named := make(map[string][]int)
 	var unnamed []int
-	for i, g := range tops {
+	tagged := make(map[string]bool)
+	for _, i := range groups {
+		g := tops[i]
 		if !hasInputAttr(g) {
 			unnamed = append(unnamed, i)
 			continue
@@ -304,6 +375,10 @@ func (r *Runtime) routeDatums(tops []*compiler.CompiledGroup, datums []inputDatu
 	}
 	groupLists := make(map[string][][]string)
 	for _, in := range r.compiled.Inputs {
+		if in.Template != t {
+			continue
+		}
+		tagged[in.Name] = true
 		groups := in.Groups
 		if len(groups) == 0 {
 			groups = []string{"all"}
@@ -311,14 +386,18 @@ func (r *Runtime) routeDatums(tops []*compiler.CompiledGroup, datums []inputDatu
 		groupLists[in.Name] = append(groupLists[in.Name], groups)
 	}
 	for _, d := range datums {
-		if d.added {
+		if d.passed && !(d.fillsTag && tagged[d.name]) {
 			groupLists[d.name] = append(groupLists[d.name], []string{"all"})
 		}
 	}
 
+	pathchar := r.templatePathChar(t)
 	byName := make(map[string][]int)
 	route := make([][]int, len(datums))
 	for di, d := range datums {
+		if !d.passed && !d.tags[t] {
+			continue
+		}
 		if idx, ok := byName[d.name]; ok {
 			route[di] = idx
 			continue
@@ -326,7 +405,6 @@ func (r *Runtime) routeDatums(tops []*compiler.CompiledGroup, datums []inputDatu
 		var idx []int
 		if gi := named[d.name]; len(gi) > 0 {
 			idx = append(idx, gi...)
-			sort.Ints(idx)
 		} else {
 			wanted := make(map[string]bool)
 			all := false
@@ -337,7 +415,7 @@ func (r *Runtime) routeDatums(tops []*compiler.CompiledGroup, datums []inputDatu
 				}
 			}
 			for _, i := range unnamed {
-				if all || wanted[ttpGroupName(tops[i])] {
+				if all || wanted[ttpGroupName(tops[i], pathchar)] {
 					idx = append(idx, i)
 				}
 			}

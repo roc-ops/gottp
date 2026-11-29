@@ -57,7 +57,7 @@ input
 
 ``input="input_name1, input_name2"``
 
-Specifies which input(s) should be parsed by this group. An input named by any group's ``input=`` is parsed by those groups only; groups without ``input=`` parse every other input (as the input's ``groups=`` allows). An empty ``input=""`` names no input, so the group parses nothing. Only top-level groups read this attribute; a child group's ``input=`` is ignored.
+Specifies which input(s) should be parsed by this group. An input named by any group's ``input=`` is parsed by those groups only; groups without ``input=`` parse every other input (as the input's ``groups=`` allows). An empty ``input=""`` names no input, so the group parses nothing. Only top-level groups read this attribute; a child group's ``input=`` is ignored. Routing applies within each ``<template>``: in a template with child ``<template>`` tags, a group's ``input=`` takes the input from the other groups of its own child template only, as in TTP, where each child template is a template of its own.
 
 **Example:**
 
