@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"x","src_range":[0,26],"record":{"intf":"Lo0","ip":"1.1.1.1"}},
+  {"group_path":"x","src_range":[26,52],"record":{"intf":"Lo1","ip":"2.2.2.2"}}
+ ]
+}

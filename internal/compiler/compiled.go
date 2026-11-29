@@ -177,14 +177,15 @@ type CompiledOutput struct {
 	// Macro and MacroBeforeFunctions: see parser.Output.
 	Macro                string
 	MacroBeforeFunctions bool
-	// FuncAttrs: see parser.Output.
-	FuncAttrs  []string
-	Attributes map[string]string
+	// FuncAttrs and SettingOrder: see parser.Output.
+	FuncAttrs    []string
+	SettingOrder []string
+	Attributes   map[string]string
 	// Settings and TagLoad: see parser.Output.
 	Settings map[string]interface{}
 	TagLoad  interface{}
 
-	calls     atomic.Pointer[[]*call.Call]     // Functions read as calls (Calls)
+	calls     atomic.Pointer[[]*call.Call]    // Functions read as calls (Calls)
 	condition atomic.Pointer[outputCondition] // condition= read (Condition)
 }
 
@@ -386,6 +387,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			Macro:                output.Macro,
 			MacroBeforeFunctions: output.MacroBeforeFunctions,
 			FuncAttrs:            output.FuncAttrs,
+			SettingOrder:         output.SettingOrder,
 		}
 		compiled.Outputs = append(compiled.Outputs, compiledOutput)
 	}

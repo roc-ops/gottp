@@ -21,6 +21,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/macro"
+	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/returners"
 	"github.com/roc-ops/gottp/internal/yang"
@@ -2007,15 +2008,15 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		return nil, err
 	}
 	result = data
-	for _, step := range outputSteps(o) {
+	for _, step := range r.outputSteps(o) {
 		switch step {
 		case "functions":
 			result, err = r.runOutputCalls(o, result, vars)
 		case "macro":
 			result, err = r.runOutputMacroAttr(o.Macro, result)
 		default:
-			// An output function written as an attribute,
-			// traverse="x" as traverse(x).
+			// An output function written as a setting,
+			// traverse="x" as traverse(x), a custom one too.
 			var c *call.Call
 			if c, err = compiler.OutputAttrCall(o, step); err == nil {
 				result, err = r.runOutputCall(o, c, result, vars)
@@ -2106,17 +2107,29 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 }
 
 // outputSteps returns the function settings of o in the order Python TTP
-// runs them, the order the tag writes them (parser.Output.FuncAttrs):
-// "functions" (the functions attribute), "macro" (the macro attribute) and
-// the other output functions written as attributes ("traverse",
-// "deepdiff", ...). A template compiled before FuncAttrs was recorded runs
-// the functions and macro attributes in the order MacroBeforeFunctions
-// gives.
-func outputSteps(o *compiler.CompiledOutput) []string {
-	if len(o.FuncAttrs) > 0 {
+// runs them, the order its get_attributes reads the settings
+// (parser.Output.SettingOrder): "functions" (the functions attribute),
+// "macro" (the macro attribute), the other built-in output functions
+// written as settings ("traverse", "deepdiff", ...) and the settings that
+// name a custom output function (CompileOptions or ParseOptions), which
+// TTP runs too, as add_function(scope="output") adds them to the output
+// functions it reads settings as. A template built without SettingOrder
+// runs its FuncAttrs, or else the functions and macro attributes in the
+// order MacroBeforeFunctions gives.
+func (r *Runtime) outputSteps(o *compiler.CompiledOutput) []string {
+	order := o.SettingOrder
+	if len(order) == 0 {
+		order = o.FuncAttrs
+	}
+	if len(order) > 0 {
 		steps := make([]string, 0, len(o.FuncAttrs))
-		for _, a := range o.FuncAttrs {
-			if a != "macro" || o.Macro != "" {
+		for _, a := range order {
+			switch {
+			case parser.OutputFuncAttrs[a]:
+				if a != "macro" || o.Macro != "" {
+					steps = append(steps, a)
+				}
+			case compiler.CustomOutputSetting(a) && r.customOutputFunction(a):
 				steps = append(steps, a)
 			}
 		}
@@ -2149,15 +2162,10 @@ func (r *Runtime) runOutputCall(o *compiler.CompiledOutput, c *call.Call, result
 	funcName := c.Name
 	// Positional arguments, then keyword arguments as "key=value", as
 	// output functions have always taken them; the keyword arguments are
-	// also in kwargs, as Python values. A custom function gets a string
-	// argument naming a template variable replaced by its value, as gottp
-	// has always done; the built-in ones get the arguments as written, as
-	// TTP's do (traverse("x") with a <vars> x is the key "x").
-	argVars := vars
-	if !r.customOutputFunction(funcName) {
-		argVars = nil
-	}
-	args := c.ResolvedArgs(argVars)
+	// also in kwargs, as Python values. The arguments are passed as
+	// written, as TTP passes them: a string that names a template variable
+	// stays that string (traverse("x") with a <vars> x is the key "x").
+	args := c.ResolvedArgs(nil)
 	// Get function from registry (checks runtime overrides first)
 	fn, ok := r.getOutputFunction(funcName)
 	if !ok {
@@ -2180,24 +2188,30 @@ func (r *Runtime) runOutputCall(o *compiler.CompiledOutput, c *call.Call, result
 	if kwargs == nil {
 		kwargs = make(map[string]interface{})
 	}
-	if funcName == "is_equal" {
-		// TTP's is_equal(data) takes no arguments.
-		if len(c.Args) > 0 {
-			return nil, fmt.Errorf("output function is_equal failed: Python TTP fails with \"is_equal() takes 1 positional argument but %d were given\"", len(c.Args)+1)
+	if !r.customOutputFunction(funcName) {
+		// A built-in output function gets its arguments as TTP's def
+		// binds them: every parameter in kwargs, as a Python value (a
+		// quoted 'False' is a string), and Python's TypeError for
+		// arguments the def doesn't take. A custom function of the
+		// name takes whatever it is given, as in TTP.
+		bound, checked, err := output.BindArgs(funcName, c.Args, c.Kwargs)
+		if err != nil {
+			return nil, fmt.Errorf("output function %s failed: Python TTP fails with %q", funcName, err.Error())
 		}
-		if len(c.Kwargs) > 0 {
-			return nil, fmt.Errorf("output function is_equal failed: Python TTP fails with \"is_equal() got an unexpected keyword argument '%s'\"", c.Kwargs[0].Key)
+		if checked {
+			kwargs = bound
 		}
-		// TTP's is_equal reads the output object: its tag_load, name and
-		// description attribute.
-		kwargs = maps.Clone(kwargs)
-		kwargs["_expected_data"] = o.TagLoad
-		if o.Name != "" {
-			kwargs["_output_name"] = o.Name
-		}
-		kwargs["_output_description"] = "None"
-		if d, ok := o.Setting("description"); ok {
-			kwargs["_output_description"] = d
+		if funcName == "is_equal" {
+			// TTP's is_equal reads the output object: its tag_load,
+			// name and description attribute.
+			kwargs["_expected_data"] = o.TagLoad
+			if o.Name != "" {
+				kwargs["_output_name"] = o.Name
+			}
+			kwargs["_output_description"] = "None"
+			if d, ok := o.Setting("description"); ok {
+				kwargs["_output_description"] = d
+			}
 		}
 	}
 	processed, err := fn(result, args, kwargs)

@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 161 / skipped-by-issue 33 / design 6 of 200
-gottp repros: pass 625 / skipped-by-issue 3 / design 12 of 640
-source-map parity: same 843 / diverge 0 of 843
-stream snapshots: 528 streamable of 843 cases
+gottp repros: pass 627 / skipped-by-issue 3 / design 12 of 642
+source-map parity: same 845 / diverge 0 of 845
+stream snapshots: 530 streamable of 845 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -661,6 +661,8 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue274_functions_traverse` | `functions="traverse('x')"` keeps the per-input list level (#274's repro) | passes |
 | `issue274_functions_traverse_two_inputs` | the same with two inputs (#274) | passes |
 | `issue274_functions_traverse_per_template` | the same with `results="per_template"` (#274) | passes |
+| `issue274_traverse_strict_false_positional` | `traverse="'y', False"`: an unquoted `False` as positional `strict` gives `{}` (#274) | passes |
+| `issue274_traverse_strict_zero_positional` | `traverse="'y', 0"`: `0` as positional `strict` gives `{}` (#274) | passes |
 | `issue275_dict_to_list_no_path` | `dict_to_list` without `path` leaves the results as they are (#275's repro) | passes |
 | `issue275_dict_to_list_path` | `dict_to_list` with `path` keeps the per-input list level (#275's repro) | passes |
 | `issue275_dict_to_list_path_two_inputs` | the same with two inputs (#275) | passes |

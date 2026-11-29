@@ -3,6 +3,8 @@ package output
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
+	"slices"
 	"sort"
 	"strings"
 
@@ -106,26 +108,86 @@ func (r *Registry) registerBuiltins() {
 	r.Register("raw", formatRaw)
 }
 
-// outputArgs returns an output function's positional arguments: args
-// without the "key=value" strings of the keyword arguments, which follow
-// them (call.Call.ResolvedArgs).
-func outputArgs(args []string, kwargs map[string]interface{}) []string {
-	n := len(args) - len(kwargs)
-	if n < 0 {
-		n = 0
-	}
-	return args[:n]
+// signature is a Python TTP output function's parameters after data, as
+// its def gives them: the first required ones have no default.
+type signature struct {
+	params   []string
+	defaults []interface{} // defaults of the last len(defaults) params
 }
 
-// outputArg returns the argument of an output function that Python names
-// key and passes as positional argument i: the keyword argument (a Python
-// value), or else the positional argument (text), or else def.
-func outputArg(args []string, kwargs map[string]interface{}, key string, i int, def interface{}) interface{} {
+// signatures are the parameters of the built-in output functions whose
+// arguments gottp checks as Python's call does (BindArgs).
+var signatures = map[string]signature{
+	"is_equal":     {},
+	"traverse":     {params: []string{"path", "strict"}, defaults: []interface{}{true}},
+	"dict_to_list": {params: []string{"key_name", "path", "strict"}, defaults: []interface{}{"key", nil, false}},
+}
+
+// BindArgs binds the arguments of a call of the built-in output function
+// name (Python values, as call.Call holds them) to its parameters, as
+// Python's call of TTP's def does, and returns each parameter's value.
+// ok is false for a function gottp doesn't check. It fails with Python's
+// TypeError text: an unexpected keyword argument, multiple values for an
+// argument, too many positional arguments or a missing one, in the order
+// Python checks them.
+func BindArgs(name string, args []interface{}, kwargs []call.Kwarg) (bound map[string]interface{}, ok bool, err error) {
+	sig, ok := signatures[name]
+	if !ok {
+		return nil, false, nil
+	}
+	bound = make(map[string]interface{}, len(sig.params))
+	for i, a := range args {
+		if i < len(sig.params) {
+			bound[sig.params[i]] = a
+		}
+	}
+	for _, kw := range kwargs {
+		i := slices.Index(sig.params, kw.Key)
+		switch {
+		case kw.Key == "data" || (i >= 0 && i < len(args)):
+			return nil, true, fmt.Errorf("%s() got multiple values for argument '%s'", name, kw.Key)
+		case i < 0:
+			return nil, true, fmt.Errorf("%s() got an unexpected keyword argument '%s'", name, kw.Key)
+		}
+		bound[kw.Key] = kw.Value
+	}
+	required := len(sig.params) - len(sig.defaults)
+	if len(args) > len(sig.params) {
+		if required == len(sig.params) {
+			plural := "s"
+			if required+1 == 1 {
+				plural = ""
+			}
+			return nil, true, fmt.Errorf("%s() takes %d positional argument%s but %d were given", name, required+1, plural, len(args)+1)
+		}
+		return nil, true, fmt.Errorf("%s() takes from %d to %d positional arguments but %d were given", name, required+1, len(sig.params)+1, len(args)+1)
+	}
+	var missing []string
+	for _, p := range sig.params[:required] {
+		if _, ok := bound[p]; !ok {
+			missing = append(missing, "'"+p+"'")
+		}
+	}
+	if len(missing) == 1 {
+		return nil, true, fmt.Errorf("%s() missing 1 required positional argument: %s", name, missing[0])
+	} else if len(missing) > 1 {
+		return nil, true, fmt.Errorf("%s() missing %d required positional arguments: %s and %s", name, len(missing), strings.Join(missing[:len(missing)-1], ", "), missing[len(missing)-1])
+	}
+	for i, d := range sig.defaults {
+		p := sig.params[required+i]
+		if _, ok := bound[p]; !ok {
+			bound[p] = d
+		}
+	}
+	return bound, true, nil
+}
+
+// outputArg returns parameter key of a built-in output function: its value
+// in kwargs, which the runtime fills with every parameter (BindArgs), or
+// else def.
+func outputArg(kwargs map[string]interface{}, key string, def interface{}) interface{} {
 	if v, ok := kwargs[key]; ok {
 		return v
-	}
-	if pos := outputArgs(args, kwargs); i < len(pos) {
-		return pos[i]
 	}
 	return def
 }
@@ -150,16 +212,9 @@ func outputPath(v interface{}) []string {
 	return nil
 }
 
-// outputBool is a flag argument as Python's truth value. A positional
-// argument comes as text: False, None, 0 and "" are false.
+// outputBool is a flag argument as Python's truth value: a quoted
+// 'False' is true, as a non-empty string is in Python.
 func outputBool(v interface{}) bool {
-	if s, ok := v.(string); ok {
-		switch strings.TrimSpace(s) {
-		case "False", "false", "None", "0", "":
-			return false
-		}
-		return true
-	}
 	return !pythonFalsy(v)
 }
 
@@ -171,11 +226,11 @@ func outputBool(v interface{}) bool {
 // isn't there fails with strict (TTP's KeyError) and gives {} without; a
 // path through a value that isn't a dict fails, as in TTP.
 func traverse(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	path := outputPath(outputArg(args, kwargs, "path", 0, nil))
+	path := outputPath(outputArg(kwargs, "path", nil))
 	if path == nil {
 		return nil, fmt.Errorf("traverse() missing 1 required positional argument: 'path'")
 	}
-	strict := outputBool(outputArg(args, kwargs, "strict", 1, true))
+	strict := outputBool(outputArg(kwargs, "strict", true))
 	return tableTraverse(data, path, strict)
 }
 
@@ -191,10 +246,10 @@ func traverse(data interface{}, args []string, kwargs map[string]interface{}) (i
 // the values before the first value that isn't a dict, in the dict's
 // order; gottp, which has no such order, leaves that dict as it is.
 func dictToList(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	keyName := fmt.Sprint(outputArg(args, kwargs, "key_name", 0, "key"))
+	keyName := call.Str(outputArg(kwargs, "key_name", "key"))
 	// path=None (or empty) doesn't traverse, as TTP's "if path:".
-	if path := outputArg(args, kwargs, "path", 1, nil); path != nil && outputBool(path) {
-		strict := outputBool(outputArg(args, kwargs, "strict", 2, false))
+	if path := outputArg(kwargs, "path", nil); outputBool(path) {
+		strict := outputBool(outputArg(kwargs, "strict", false))
 		var err error
 		if data, err = tableTraverse(data, outputPath(path), strict); err != nil {
 			return nil, err
@@ -547,6 +602,8 @@ func pythonFalsy(v interface{}) bool {
 		return x == 0
 	case int64:
 		return x == 0
+	case *big.Int:
+		return x.Sign() == 0
 	case float64:
 		return x == 0
 	case []interface{}:

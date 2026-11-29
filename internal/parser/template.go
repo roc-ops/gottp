@@ -117,7 +117,12 @@ type Output struct {
 	// the tag's attributes in the order written, then the new keys of its
 	// body in body order.
 	FuncAttrs []string
-	Content   string
+	// SettingOrder is every setting's name in the order TTP's
+	// get_attributes reads them: the tag's attributes in the order
+	// written, then the new keys of its body in body order. A setting that
+	// names a custom output function runs as that function, as in TTP.
+	SettingOrder []string
+	Content      string
 	// Attributes holds every setting as text (see Settings).
 	Attributes map[string]string
 	// Settings holds every setting as Python TTP's _outputter_class
@@ -1303,6 +1308,7 @@ func (t *Template) parseOutput(elem xmlElement) (*Output, error) {
 		}
 	}
 
+	output.SettingOrder = order
 	for _, key := range order {
 		if OutputFuncAttrs[key] {
 			output.FuncAttrs = append(output.FuncAttrs, key)

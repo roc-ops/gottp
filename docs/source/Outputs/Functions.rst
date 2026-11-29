@@ -19,10 +19,26 @@ functions="traverse('interfaces')"/>``. The function attributes and the
 ``functions`` attribute run in the order the tag writes them, then the ones
 in the tag's body in body order, before the formatter. Templates for
 ``results="per_input"`` (the default) get a list with one item per input, so
-``traverse`` and ``dict_to_list`` keep that list level. Their arguments are
-read as written, as in TTP: ``traverse('x')`` is the key ``x`` even when a
-template variable is named ``x`` (a custom output function gets the
-variable's value, as before).
+``traverse`` and ``dict_to_list`` keep that list level. Output functions get
+their arguments as written, as in TTP: ``traverse('x')`` is the key ``x``
+even when a template variable is named ``x``, and a custom output function
+gets ``'x'`` too.
+
+The arguments of ``traverse``, ``dict_to_list`` and ``is_equal`` are bound
+as TTP's functions bind them, so an argument they don't take, such as
+``traverse('x', True, 3)``, ``dict_to_list(bogus=1)`` or ``is_equal('a')``,
+fails the parse with Python's ``TypeError`` text, as in TTP. A custom output
+function of the same name (``Functions.Output``) replaces the built-in and
+takes whatever it is given.
+
+A custom output function can be written as a setting too, as in Python TTP:
+with a custom ``myfn``, ``<output myfn="'x'"/>`` (or ``myfn = "x"`` in the
+tag's body) runs ``myfn('x')`` in its place among the function settings.
+This works for functions from ``CompileOptions`` and from ``ParseOptions``;
+without the function, the setting is an ordinary one. The settings TTP reads
+itself (``name``, ``returner``, ``filename``, ``format_attributes``,
+``path``, ``headers``, ``condition``, ``format`` and ``load``) never run a
+function.
 
 A formatter's name is not an output function: ``functions="json"`` warns at
 compile time and is skipped, as in Python TTP, which logs an error. Use
@@ -55,7 +71,14 @@ returned as it is.
   bare word is a string (``traverse="interfaces"``); quote a dotted path
   (``traverse="'a.b'"``), as Python TTP reads the value as Python.
 * **strict** (default ``True``): a key that isn't there fails the parse, as
-  TTP raises ``KeyError``. With ``strict=False`` it gives ``{}``.
+  TTP raises ``KeyError``. With ``strict=False`` it gives ``{}``. It is
+  Python's truth value of what is written: ``False``, ``0`` and ``None``
+  are false, but a quoted ``'False'`` is a non-empty string, so it is true,
+  as in TTP.
+
+Both can be passed positionally, ``traverse('interfaces', False)``. A
+string is always the path: ``traverse('path=interfaces')`` is the key
+``path=interfaces``.
 
 A path through a value that isn't a dict, such as a list in the middle of the
 path, fails the parse, as in TTP.

@@ -217,6 +217,8 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue266_traverse_attr_not_strict_missing_key":                               "<output traverse> to a missing key replaces each record with {}",
 	"gottp-repros/issue266_traverse_then_json_output":                                          "<output format=json> turns Parse's result into text",
 	"gottp-repros/issue266_traverse_then_macro":                                                "<output macro> wraps Parse's result in a dict",
+	"gottp-repros/issue274_traverse_strict_false_positional":                                   "<output traverse> to a missing key replaces each record with {}",
+	"gottp-repros/issue274_traverse_strict_zero_positional":                                    "<output traverse> to a missing key replaces each record with {}",
 }
 
 var errNotStreamable = errors.New("not streamable")

@@ -101,6 +101,12 @@ func CompileTemplateWithOptions(templateText string, options *CompileOptions) (*
 		}); err != nil {
 			return nil, fmt.Errorf("failed to compile template: %w", err)
 		}
+		if err := compiler.CheckCustomOutputAttrCalls(ct, func(name string) bool {
+			_, ok := result.compileFunctions.Output[name]
+			return ok
+		}); err != nil {
+			return nil, fmt.Errorf("failed to compile template: %w", err)
+		}
 		dropProvidedUnknownWarnings(ct, result.compileFunctions)
 	}
 

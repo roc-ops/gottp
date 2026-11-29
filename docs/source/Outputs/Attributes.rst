@@ -141,7 +141,9 @@ function's arguments: ``traverse="interfaces"`` runs
 ``functions`` attribute run in the order the tag writes them (then the
 settings in the tag's body, in body order), all before the formatter. A
 value Python TTP can't read as arguments, such as ``traverse="'a"``, fails
-the compile. See :doc:`Functions`.
+the compile. A setting named after a custom output function
+(``Functions.Output``), such as ``myfn="'x'"``, runs it the same way, as in
+TTP. See :doc:`Functions`.
 
 **Example:**
 
