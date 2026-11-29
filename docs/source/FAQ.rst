@@ -144,8 +144,9 @@ A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table`` and
 
 A: ``self`` (the default) and ``terminal``. ``file`` and ``syslog`` are
 accepted but do nothing in this release
-(`#254 <https://github.com/roc-ops/gottp/issues/254>`_): write the result
-``Parse`` returns yourself.
+(`#254 <https://github.com/roc-ops/gottp/issues/254>`_), and, as in TTP, an
+output without ``self`` returns its data unchanged: use ``returner="self"``
+and write the result ``Parse`` returns yourself.
 
 Macros
 ------

@@ -1,0 +1,6 @@
+<template>
+<group name="a">
+i {{ n }}
+</group>
+<output format="json" returner="file" url="/tmp/gottp-issue145-out/" filename="r.json"/>
+</template>

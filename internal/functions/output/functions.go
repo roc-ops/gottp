@@ -45,6 +45,32 @@ func (r *Registry) Names() []string {
 	return names
 }
 
+// FunctionNames returns the names of the registered output functions,
+// sorted, leaving out the formatters (IsFormatter).
+func (r *Registry) FunctionNames() []string {
+	var names []string
+	for _, name := range r.Names() {
+		if !IsFormatter(name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// formatters are Python TTP 0.10.1's formatter names (format=).
+var formatters = map[string]bool{
+	"csv": true, "excel": true, "jinja2": true, "json": true, "n2g": true,
+	"pprint": true, "raw": true, "table": true, "tabulate": true, "yaml": true,
+}
+
+// IsFormatter reports whether name is one of TTP's formatters. The
+// registry holds gottp's formatters with the output functions, but they
+// run only as format=: Python TTP keeps the two apart, so functions="json"
+// is an unknown output function there, which it logs and skips (#145).
+func IsFormatter(name string) bool {
+	return formatters[name]
+}
+
 // Get retrieves a function by name
 func (r *Registry) Get(name string) (Function, bool) {
 	fn, ok := r.functions[name]

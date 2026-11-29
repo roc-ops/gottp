@@ -1,0 +1,11 @@
+<template>
+<vars>mode = "prod"</vars>
+<macro>
+def m(data):
+    return {"replaced": 1}
+</macro>
+<group name="a">
+i {{ n }}
+</group>
+<output condition="mode, prod" macro="m"/>
+</template>

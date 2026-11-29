@@ -56,8 +56,8 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 ## Output Format Differences
 
 ### `file` and `syslog` returners do nothing (#254)
-- **gottp:** `returner="file"` and `returner="syslog"` are accepted, but nothing is written or sent: `<output format="json" returner="file" url="/tmp/out/" filename="r.json"/>` creates no file, and the output's result is returned as with `returner="self"`, also when the list has other returners (`returner="terminal, file"`). Write the result `Parse` returns yourself. `self` and `terminal` work.
-- **Python TTP 0.10.1:** writes `r.json`, or sends the result to the syslog server, and the output returns its data unchanged, as for any returner list without `self`. gottp returns the formatted value instead so that the output isn't lost while nothing is written.
+- **gottp:** `returner="file"` and `returner="syslog"` are accepted, with a compile warning, but nothing is written or sent: `<output format="json" returner="file" url="/tmp/out/" filename="r.json"/>` creates no file. As in TTP, the output returns its data unchanged unless the list includes `self`, so the formatted value isn't kept: use `returner="self"` and write the result `Parse` returns yourself. `self` and `terminal` work.
+- **Python TTP 0.10.1:** writes `r.json`, or sends the result to the syslog server, and the output returns its data unchanged, as for any returner list without `self`.
 - **Test Status**: documented only. Tracked in #254 (with the `excel` formatter).
 
 ### YAML Formatter (#263)
@@ -370,7 +370,7 @@ These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite ca
 
 - `<extend>` inside a `<group>` is ignored (#74); `<extend>`: a named `<vars name=...>` tag in the extended file doesn't reach the result, and the `vars=` filter keeps variables by their own name, where TTP keeps `<vars name=...>` tags (#93); `<extend macro=...>` is ignored (#202).
 - `<input url=...>` naming a file loads nothing, and input parameters in a `load="python"`/`"yaml"`/`"json"` body are ignored (#246); one pointing at a directory loads nothing (#94); a group's `input=` naming a file path doesn't load it (#240); `include=` on `<vars>` and on a CSV `<lookup>` doesn't load the file (#96); a template given as a file name isn't loaded from `TTP_TEMPLATES_DIR` (#95).
-- `format="yaml"` text differs from PyYAML's (#263); returner and `condition=` semantics (#145).
+- `format="yaml"` text differs from PyYAML's (#263).
 - The group `validate=` attribute is not applied (#114); in group `cerberus()`/`validate()`, a template variable named `schema`, if there is one, is used instead of the one named, and the `schema='x'` keyword is ignored (#195).
 - `to_ip` doesn't accept `"address netmask"` (#92).
 - Inputs are processed group by group, not input by input, so `record`/`set` values carry across inputs differently (#163).

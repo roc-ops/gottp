@@ -287,6 +287,25 @@ func (r *Runtime) getOutputFunc(name string) (output.Function, bool) {
 	return call.Lookup(name, perParse, compileTime, r.outputRegistry.Get)
 }
 
+// getOutputFunction is getOutputFunc for an output's functions: a built-in
+// formatter isn't an output function (functions="json" is unknown in Python
+// TTP, #145), but a custom function of that name is.
+func (r *Runtime) getOutputFunction(name string) (output.Function, bool) {
+	var perParse, compileTime map[string]output.Function
+	if r.runtimeFunctions != nil {
+		perParse = r.runtimeFunctions.Output
+	}
+	if r.compileFunctions != nil {
+		compileTime = r.compileFunctions.Output
+	}
+	return call.Lookup(name, perParse, compileTime, func(name string) (output.Function, bool) {
+		if output.IsFormatter(name) {
+			return nil, false
+		}
+		return r.outputRegistry.Get(name)
+	})
+}
+
 // getInputFunc checks runtime overrides first, then compile-time overrides, then falls back to registry.
 // Precedence: runtimeFunctions (ParseOptions) > compileFunctions (CompileOptions) > registry (built-ins)
 func (r *Runtime) getInputFunc(name string) (input.Function, bool) {
@@ -1928,10 +1947,15 @@ func (r *Runtime) runOutputs(outputs []*compiler.CompiledOutput, results interfa
 // prints the value (see printTerminal). The value is returned only when the
 // list includes "self" (the default); otherwise data is returned as it came
 // in, before the output's functions, as TTP does. Unknown returners are
-// ignored, so returner="bogus" returns data too. "file" and "syslog" also
-// return the value: they write nothing yet (#254), so returning data would
-// drop the output entirely.
+// ignored, so returner="bogus" returns data too. "file" and "syslog" write
+// and send nothing yet (#254; the compiler warns), and return data too.
+//
+// An output whose condition= doesn't hold is skipped: it returns data
+// before any of this runs (outputConditionHolds).
 func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars map[string]interface{}) (result interface{}, err error) {
+	if run, err := outputConditionHolds(o, vars); err != nil || !run {
+		return data, err
+	}
 	result = data
 	if o.Macro != "" && o.MacroBeforeFunctions {
 		if result, err = r.runOutputMacroAttr(o.Macro, result); err != nil {
@@ -1946,7 +1970,7 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		// arguments are also in kwargs, as Python values.
 		args := c.ResolvedArgs(vars)
 		// Get function from registry (checks runtime overrides first)
-		fn, ok := r.getOutputFunc(funcName)
+		fn, ok := r.getOutputFunction(funcName)
 		if !ok {
 			if funcName == "macro" {
 				// Python TTP's macro(data, macro_name): one name, as
@@ -2029,7 +2053,7 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		switch returner {
 		case "terminal":
 			printTerminal(result)
-		case "self", "file", "syslog":
+		case "self":
 			returnValue = true
 		}
 	}
@@ -2037,6 +2061,29 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		return data, nil
 	}
 	return result, nil
+}
+
+// outputConditionHolds reports whether output o runs: an output with a
+// condition= runs only when the template variable it names equals the
+// value it gives, as in Python TTP's _outputter_class.run, which compares
+// template_obj.vars.get(name, "_undef_") == value. Those vars are the
+// template's <vars> and the vars passed in, without the variables whose
+// value names a getter (TTP's get_var_functions moves them out), so such a
+// variable is "_undef_".
+func outputConditionHolds(o *compiler.CompiledOutput, vars map[string]interface{}) (bool, error) {
+	name, want, ok, err := o.Condition()
+	if err != nil || !ok {
+		return err == nil, err
+	}
+	var got interface{} = "_undef_"
+	if key, isStr := name.(string); isStr {
+		if v, found := vars[key]; found {
+			if s, isStr := v.(string); !isStr || varGetters[s] == nil {
+				got = v
+			}
+		}
+	}
+	return call.Equal(got, want), nil
 }
 
 // outputReturners splits an output's returner attribute on commas, as TTP's

@@ -95,7 +95,7 @@ var scopeNames = sync.OnceValue(func() map[Scope]knownNames {
 		ScopeMatch:  build(ScopeMatch, match.NewRegistry().Names(), matchExtra...),
 		ScopeGroup:  build(ScopeGroup, group.NewRegistry().Names(), "macro", "void", "itemize"),
 		ScopeInput:  build(ScopeInput, input.NewRegistry().Names(), "macro"),
-		ScopeOutput: build(ScopeOutput, output.NewRegistry().Names(), "macro"),
+		ScopeOutput: build(ScopeOutput, output.NewRegistry().FunctionNames(), "macro"),
 	}
 })
 
@@ -161,6 +161,14 @@ func checkCalls(t *CompiledTemplate) error {
 			}
 		}
 		out.calls.Store(&calls)
+		if _, _, _, err := out.Condition(); err != nil {
+			return fmt.Errorf("%s: %v", scope, err)
+		}
+		for _, returner := range strings.Split(out.Returner, ",") {
+			if returner = strings.TrimSpace(returner); returner == "file" || returner == "syslog" {
+				c.warnings = append(c.warnings, fmt.Sprintf("%s: returner=%q writes nothing in this release (#254); as in Python TTP, the output returns its data unchanged unless the returners include \"self\"", scope, returner))
+			}
+		}
 		if v, ok := out.Attributes["macro"]; ok {
 			if err := checkMacroAttr(scope, v); err != nil {
 				return err
@@ -517,6 +525,50 @@ func (in *CompiledInput) Calls() []*call.Call {
 // CompiledInput.Calls).
 func (out *CompiledOutput) Calls() []*call.Call {
 	return loadCalls(&out.calls, out.Functions)
+}
+
+// outputCondition is an output's condition= as read (Condition).
+type outputCondition struct {
+	set        bool
+	name, want interface{}
+	err        error
+}
+
+// Condition returns the output's condition= as Python TTP's
+// extract_condition reads it: the arguments of condition(value), the name
+// of a template variable and the value it must equal. ok is false when the
+// output has no condition, or one with no positional arguments (TTP skips an
+// empty condition). A condition without exactly two arguments is an error:
+// TTP raises ValueError when the output runs. The compiler reads it; for an
+// output loaded or built by hand it is read on first use.
+func (out *CompiledOutput) Condition() (name, want interface{}, ok bool, err error) {
+	c := out.condition.Load()
+	if c == nil {
+		c = readCondition(out.Attributes)
+		out.condition.CompareAndSwap(nil, c)
+		c = out.condition.Load()
+	}
+	return c.name, c.want, c.set, c.err
+}
+
+func readCondition(attrs map[string]string) *outputCondition {
+	value, ok := attrs["condition"]
+	if !ok {
+		return &outputCondition{}
+	}
+	cl, err := call.Parse("condition(" + value + ")")
+	if err != nil {
+		return &outputCondition{err: fmt.Errorf("condition=%q: %v", value, err)}
+	}
+	switch n := len(cl.Args); {
+	case n == 0:
+		return &outputCondition{}
+	case n < 2:
+		return &outputCondition{err: fmt.Errorf("condition=%q: Python TTP fails with \"ValueError: not enough values to unpack (expected 2, got %d)\"", value, n)}
+	case n > 2:
+		return &outputCondition{err: fmt.Errorf("condition=%q: Python TTP fails with \"ValueError: too many values to unpack (expected 2)\"", value)}
+	}
+	return &outputCondition{set: true, name: cl.Args[0], want: cl.Args[1]}
 }
 
 func loadCalls(p *atomic.Pointer[[]*call.Call], chain string) []*call.Call {

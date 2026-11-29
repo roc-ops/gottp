@@ -11,6 +11,10 @@ GoTTP supports the following output functions:
 * **macro** - Pass the whole results through a macro function
 * **functions** - Pipe-separated list of output functions
 
+A formatter's name is not an output function: ``functions="json"`` warns at
+compile time and is skipped, as in Python TTP, which logs an error. Use
+``format="json"``.
+
 Not supported: Python TTP's ``validate`` (cerberus), ``validate_yangson`` and
 ``deepdiff`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_). They
 are skipped. ``functions="validate(...)"`` and the other ``functions=`` forms
