@@ -252,7 +252,7 @@ control, literals and number syntax, methods, ``%`` formatting, slices,
 ``tojson``, ``{% filter %}`` blocks, and the errors (``{% set loop %}`` in a
 loop, ``{% set true = 1 %}``, ``{{ 01 }}``, ...). gottp must match each one
 byte for byte, or raise the same kind of error. There is also a matrix of
-29,513 cases:
+29,525 cases:
 
 * every filter below, with a few argument sets each, and every test, on 51
   values (undefined, ``None``, booleans, ints, a big int, floats, strings,
@@ -307,7 +307,12 @@ Where Jinja2 renders, gottp also fails in a few places outside the subset:
 * ``str.format`` with an int of more than 4300 digits;
 * a constant expression Jinja2 computes when it compiles, where gottp
   can't compute it (one of the above, in constants);
+* assigning (``set``, a loop variable) a variable the template is
+  rendered with, such as ``{% set _data_ = ... %}``;
 * the uses of ``tojson``'s result listed below, and the global ``self``.
+
+As in Jinja2, a ``{% for %}`` loop's body and its ``{% else %}`` body are
+each their own scope: a ``set`` inside them is gone after the loop.
 
 The one difference that renders is the key order of the results' dicts
 (below).

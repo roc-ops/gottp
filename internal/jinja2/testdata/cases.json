@@ -649,7 +649,7 @@ true
 "expected": "10|0|0|255|1.5|1.5|100000000000.0|inf|3|100000.0|||2|2"
 },
 {
-"template": "{% set self = 1 %}{{ self }}|{% for self in [2] %}{{ self }}{% endfor %}|{% set loop = 3 %}{{ loop }}|{% set a, loop = 1, 2 %}{{ loop }}|{% set (a, b,) = 1, 2 %}{{ b }}|{% set () = [] %}|{% set ((a)) = 1 %}{{ a }}|{% for (a,) in [[1]] %}{{ a }}{% endfor %}|{% set ns = namespace() %}{% set a, ns.x = 1, 2 %}{{ ns.x }}",
+"template": "{% set self = 1 %}{{ self }}|{% for self in [2] %}{{ self }}{% endfor %}|{% set loop = 3 %}{{ loop }}|{% set a, loop = 1, 2 %}{{ loop }}|{% set (a, c,) = 1, 2 %}{{ c }}|{% set () = [] %}|{% set ((a)) = 1 %}{{ a }}|{% for (a,) in [[1]] %}{{ a }}{% endfor %}|{% set ns = namespace() %}{% set a, ns.x = 1, 2 %}{{ ns.x }}",
 "ctx": "main",
 "expected": "1|2|3|2|2||1|1|2"
 },
@@ -4199,7 +4199,7 @@ true
 "template": "{{ nums | map('upper') }}",
 "ctx": "main",
 "unsupported": true,
-"expected": "<generator object sync_do_map at 0x10605d040>"
+"expected": "<generator object sync_do_map at 0x109791040>"
 },
 {
 "template": "{{ d.items() }}",
@@ -4211,7 +4211,7 @@ true
 "template": "{{ d.items }}",
 "ctx": "main",
 "unsupported": true,
-"expected": "<built-in method items of dict object at 0x10608ebc0>"
+"expected": "<built-in method items of dict object at 0x1098149c0>"
 },
 {
 "template": "{{ loop.changed(1) }}",
@@ -4242,19 +4242,19 @@ true
 "template": "{{ cycler(1, 2) }}",
 "ctx": "main",
 "unsupported": true,
-"expected": "<jinja2.utils.Cycler object at 0x1060600e0>"
+"expected": "<jinja2.utils.Cycler object at 0x1097970e0>"
 },
 {
 "template": "{{ joiner(',') }}",
 "ctx": "main",
 "unsupported": true,
-"expected": "<jinja2.utils.Joiner object at 0x106062f60>"
+"expected": "<jinja2.utils.Joiner object at 0x109796f60>"
 },
 {
 "template": "{{ lipsum() }}",
 "ctx": "main",
 "unsupported": true,
-"expected": "<p>Eu metus tempor orci porta tempor dictum, sem senectus per vestibulum hendrerit, accumsan lectus per hendrerit malesuada sed, non felis arcu amet. Lobortis iaculis nascetur sem porttitor primis, donec nascetur varius elit mus porta ullamcorper, fames dapibus velit montes. Tristique tincidunt conubia vulputate ornare volutpat, cras donec ridiculus dapibus neque enim proin, quis taciti condimentum dignissim amet, mollis per. Leo ac lacus phasellus at eleifend cras, fames blandit adipiscing cursus mauris venenatis sapien, porttitor adipiscing curae fusce. Curae tristique bibendum molestie ac varius vulputate.</p>\n<p>Fermentum platea rhoncus dictum imperdiet ultrices convallis, hymenaeos montes proin conubia ipsum, viverra ullamcorper curae risus hendrerit, fringilla nascetur. Morbi lobortis felis lacus viverra ligula pretium torquent, egestas condimentum at commodo ut luctus, pellentesque libero conubia ornare accumsan. Dictum velit hymenaeos netus at, massa congue in elementum lacinia rutrum arcu hac, libero aliquam sit nulla. Nostra phasellus ipsum purus ridiculus, maecenas litora sociis eu feugiat, varius egestas eu vehicula mollis, primis natoque. Curabitur fermentum ornare blandit etiam curae, torquent molestie diam massa, lectus nec velit ornare, magnis penatibus ante platea, in venenatis. Sem iaculis neque nam, enim.</p>\n<p>Risus ut eros cubilia nisl tellus, ullamcorper magna ultricies sit diam viverra, congue sem sed fringilla dui, ac porta quis eu orci, odio porta. Commodo nisl litora eu, montes sagittis fames a mus gravida, proin sapien consectetuer lobortis conubia, platea sem facilisi. Dictum nibh porta tempor pede sociosqu, donec velit rhoncus.</p>\n<p>Suscipit molestie nisi pulvinar et, quam scelerisque sociis adipiscing sagittis enim cubilia, eleifend facilisi vel facilisis ac integer, velit porta vitae pellentesque. Blandit sociis tincidunt aliquet.</p>\n<p>Per phasellus magnis conubia cum natoque, nibh id praesent turpis mollis, et porttitor aptent purus dictumst venenatis, auctor curae. Porttitor leo metus ultricies cubilia sagittis, aliquam adipiscing neque duis consequat mus sodales, volutpat.</p>"
+"expected": "<p>Sollicitudin ad penatibus nam magnis auctor adipiscing, pulvinar pede class enim natoque turpis vel, metus aptent tempus tincidunt. Volutpat maecenas diam eros auctor consequat, mattis habitant egestas facilisis.</p>\n<p>Gravida facilisi consequat tellus nunc cras egestas, proin luctus suspendisse ullamcorper venenatis blandit, vitae primis dignissim sociis, ridiculus luctus rhoncus. Justo hac ultricies vulputate duis dolor, cubilia fermentum proin ullamcorper enim nibh, ridiculus donec potenti magna mus, platea aenean. Quisque venenatis nullam mus ullamcorper suscipit, enim consequat habitasse aptent praesent sodales a, ipsum bibendum sociosqu mi semper viverra,. Id iaculis felis cursus nibh ad class, mi posuere at dolor torquent, primis praesent accumsan scelerisque tellus, magna tempor. Aliquam cubilia congue tincidunt vitae congue dui blandit, class pellentesque cras purus mi sit, ridiculus. Est suspendisse hac ipsum placerat id.</p>\n<p>Habitant auctor dui quis magnis lorem, tristique felis nostra eu, orci enim amet arcu libero conubia enim, pede quisque ac tempus hendrerit.</p>\n<p>Purus ac consequat libero pellentesque curabitur, sollicitudin hymenaeos magnis pulvinar faucibus, facilisis feugiat gravida at in, commodo urna. Ad dictum quisque orci ad, molestie felis parturient nascetur nulla aenean, dictumst mattis nunc ac. Habitant posuere scelerisque sed aliquam mauris, proin aenean magna eu ornare porttitor vel, curabitur nam mollis et curae,. Nascetur hac ut egestas fusce consequat fringilla, cras mollis bibendum duis platea, iaculis sapien nam leo malesuada. Adipiscing volutpat platea dui proin, varius habitant mi sit interdum dui, pretium convallis auctor diam.</p>\n<p>Ante ullamcorper ac auctor facilisis felis vel nonummy, et nam eleifend nascetur mattis, feugiat morbi potenti platea erat vehicula, risus. Cum porttitor sem condimentum vivamus, pede nonummy erat quam litora, sollicitudin tortor inceptos neque sem libero ipsum sapien, ornare. Hymenaeos egestas quisque accumsan pellentesque dapibus litora, praesent natoque fusce volutpat vehicula nascetur, magnis libero lacinia erat. Euismod cum ornare dis malesuada cum tellus.</p>"
 },
 {
 "template": "{{ {1: 'int key'} }}",
@@ -4321,13 +4321,13 @@ true
 "template": "{{ nums | reverse }}",
 "ctx": "main",
 "unsupported": true,
-"expected": "<list_reverseiterator object at 0x1060bea10>"
+"expected": "<list_reverseiterator object at 0x1097f1ae0>"
 },
 {
 "template": "{{ d | map }}",
 "ctx": "main",
 "unsupported": true,
-"expected": "<generator object sync_do_map at 0x10605c340>"
+"expected": "<generator object sync_do_map at 0x109790340>"
 },
 {
 "template": "{% if self %}y{% endif %}",

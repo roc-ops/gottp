@@ -161,7 +161,7 @@ tail
 {{ 1|tojson }}|{{ [1|tojson, 'a'|tojson] }}|{{ (1, 'a'|tojson) }}|{{ {'a': 1|tojson} }}|{% set x = 'a'|tojson %}{{ x }}{{ [x] }}|{% set y | tojson %}a<{% endset %}{{ y }}{{ [y] }}|{{ [(1|tojson) | default('x')] }}|{{ (1|tojson) is defined }}|{{ (1|tojson) ~ '<' }}|{% if 1|tojson %}T{% endif %}
 {% filter tojson %}a<{% endfilter %}|{% filter upper %}{% set y = 2 %}{{ y }}{% endfilter %}{{ y }}|{% set y = 1 %}{% filter replace('1', y) %}1{% set y = 'Q' %}{% endfilter %}|{% set y = 'R' %}{% filter replace('1', y) %}1{% if false %}{% set y = 'Q' %}{% endif %}{% endfilter %}|{% set q | replace('1', y) %}1{% set y = 'Q' %}{% endset %}{{ q }}
 {{ 1_0 }}|{{ 0_0 }}|{{ 00 }}|{{ 0x_ff }}|{{ 01.5 }}|{{ 0_1.5 }}|{{ 1_0e1_0 }}|{{ 1e400 }}|{{ 0b1_1 }}|{{ 1E5 }}|{{ 1.e5 }}|{{ t.0.5 }}|{{ [[1, 2]].0.1 }}|{{ [1, 2].0x1 }}
-{% set self = 1 %}{{ self }}|{% for self in [2] %}{{ self }}{% endfor %}|{% set loop = 3 %}{{ loop }}|{% set a, loop = 1, 2 %}{{ loop }}|{% set (a, b,) = 1, 2 %}{{ b }}|{% set () = [] %}|{% set ((a)) = 1 %}{{ a }}|{% for (a,) in [[1]] %}{{ a }}{% endfor %}|{% set ns = namespace() %}{% set a, ns.x = 1, 2 %}{{ ns.x }}
+{% set self = 1 %}{{ self }}|{% for self in [2] %}{{ self }}{% endfor %}|{% set loop = 3 %}{{ loop }}|{% set a, loop = 1, 2 %}{{ loop }}|{% set (a, c,) = 1, 2 %}{{ c }}|{% set () = [] %}|{% set ((a)) = 1 %}{{ a }}|{% for (a,) in [[1]] %}{{ a }}{% endfor %}|{% set ns = namespace() %}{% set a, ns.x = 1, 2 %}{{ ns.x }}
 """.strip("\n").split("\n")
 
 # Each item is one template; lines above are templates, except where a
@@ -472,6 +472,14 @@ MX_FOLD = [
     "{% set y | replace('a', n) %}a{% endset %}{{ y }}", "{% set y | replace('a', 'b' ~ 1) %}a{% endset %}{{ y }}",
     "{% set y | replace('a', n) %}{{ n }}{% endset %}{{ y }}", "{% set y | replace('a', (n if false else 'q')) %}a{% endset %}{{ y }}",
     "{% filter replace('a', n|string) %}a{% endfilter %}",
+    # A for loop's else body is its own scope.
+    "{% set st = 'some' %}{% for p in [] %}{% else %}{% set st = 'none' %}{% endfor %}{{ st }}",
+    "{% for p in l if p == 'x' %}{% else %}{% set st = 1 %}{{ st }}{% endfor %}{{ st is defined }}",
+    # A "0" before the width sets the fill, even with an alignment.
+    "{{ '{:>04}'.format('10') }}", "{{ '{:<08}'.format(42) }}", "{{ '{:04}'.format('10') }}", "{{ '{:^07}'.format(-2.5) }}",
+    "{{ '{:x>04}'.format(7) }}", "{{ '{:=08}'.format(-3) }}", "{{ '{:08.2f}'.format(f) }}", "{{ '{:08,d}'.format(12345) }}",
+    # Assigning a variable the template is rendered with is unsupported.
+    "{% set i = 5 %}{{ i }}", "{% for q in [1] %}{{ i }}{% endfor %}{% set i = 5 %}{{ i }}",
 ]
 
 

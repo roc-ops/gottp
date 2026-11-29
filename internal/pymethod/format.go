@@ -410,8 +410,10 @@ func parseSpec(s, typeName string) (*spec, error) {
 	rs := []rune(s)
 	i := 0
 	isAlign := func(r rune) bool { return r == '<' || r == '>' || r == '^' || r == '=' }
+	fillSet := false
 	if len(rs) >= 2 && isAlign(rs[1]) {
 		sp.fill, sp.align = rs[0], byte(rs[1])
+		fillSet = true
 		i = 2
 	} else if len(rs) >= 1 && isAlign(rs[0]) {
 		sp.align = byte(rs[0])
@@ -475,8 +477,15 @@ func parseSpec(s, typeName string) (*spec, error) {
 		}
 		sp.typ = byte(rs[i])
 	}
-	if sp.zero && sp.align == 0 {
-		sp.fill, sp.align = '0', '='
+	// As CPython 3.10+: a "0" before the width sets the fill to "0" unless
+	// a fill is given, even with an explicit alignment, and makes the
+	// alignment "=" only when none is given and the type's default is
+	// right alignment (numbers; a str defaults to "<").
+	if sp.zero && !fillSet {
+		sp.fill = '0'
+		if sp.align == 0 && typeName != "str" {
+			sp.align = '='
+		}
 	}
 	return sp, nil
 }

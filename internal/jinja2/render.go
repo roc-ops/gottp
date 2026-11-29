@@ -7,6 +7,37 @@ import (
 // Template is a compiled template.
 type Template struct {
 	body []node
+	sets map[string]bool
+}
+
+func collectSets(body []node, m map[string]bool) {
+	var tg func(t target)
+	tg = func(t target) {
+		if t.tuple {
+			for _, i := range t.items {
+				tg(i)
+			}
+		} else if t.attr == "" {
+			m[t.name] = true
+		}
+	}
+	for _, n := range body {
+		switch x := n.(type) {
+		case *ifNode:
+			for _, b := range x.bodies {
+				collectSets(b, m)
+			}
+			collectSets(x.orElse, m)
+		case *forNode:
+			collectSets(x.body, m)
+			collectSets(x.orElse, m)
+		case *setNode:
+			tg(x.target)
+			collectSets(x.body, m)
+		case *filterBlockNode:
+			collectSets(x.body, m)
+		}
+	}
 }
 
 // Compile parses src. Syntax errors and the tags, filters and tests gottp
@@ -19,7 +50,9 @@ func Compile(src string) (*Template, error) {
 	if err := foldNodes(body); err != nil {
 		return nil, err
 	}
-	return &Template{body: body}, nil
+	m := map[string]bool{}
+	collectSets(body, m)
+	return &Template{body: body, sets: m}, nil
 }
 
 // Render renders the template with vars, as Jinja2's
@@ -27,6 +60,9 @@ func Compile(src string) (*Template, error) {
 func (t *Template) Render(vars map[string]interface{}) (string, error) {
 	top := &scope{vars: map[string]interface{}{}}
 	for k, v := range vars {
+		if t.sets[k] {
+			return "", errorf("unsupported", 0, "assigning %s, a variable the template is rendered with", k)
+		}
 		n, err := normalizeValue(v)
 		if err != nil {
 			return "", err
@@ -138,7 +174,7 @@ func (s *scope) renderFor(x *forNode, b *strings.Builder) error {
 		items = kept
 	}
 	if len(items) == 0 {
-		return s.render(x.orElse, b)
+		return s.child().render(x.orElse, b)
 	}
 	loop := &loopV{items: items}
 	for i, it := range items {
