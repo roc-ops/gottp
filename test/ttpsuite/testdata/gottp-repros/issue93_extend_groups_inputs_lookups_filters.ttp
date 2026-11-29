@@ -1,0 +1,1 @@
+<extend template="../gottp-repros/issue93_inventory.extended" groups="hosts" inputs="edge" lookups="sites"/>

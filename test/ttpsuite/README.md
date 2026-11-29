@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 161 / skipped-by-issue 33 / design 6 of 200
-gottp repros: pass 627 / skipped-by-issue 3 / design 12 of 642
-source-map parity: same 845 / diverge 0 of 845
-stream snapshots: 530 streamable of 845 cases
+TTP 0.10.1 suite: pass 169 / skipped-by-issue 25 / design 6 of 200
+gottp repros: pass 642 / skipped-by-issue 3 / design 14 of 659
+source-map parity: same 862 / diverge 0 of 862
+stream snapshots: 536 streamable of 862 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -34,7 +34,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 
 ## gottp repros
 
-`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`.
+`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s is `NAME.extended` in the same directory: both runners copy those files to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`.
 
 | Repro | Issue |
 |---|---|
@@ -658,6 +658,23 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue273_unknown_format_returns_results` | `format="nosuch"` returns the results unformatted (#273's repro) | passes |
 | `issue273_unknown_format_runs_functions` | an unknown format still runs the output's functions (#273) | passes |
 | `issue273_function_name_is_not_a_format` | `format="traverse"` is not a formatter (#273) | passes |
+| `issue74_extend_text_in_group` | an `<extend>` of a text-only template inside a group adds its line to the group (#74's repro) | passes |
+| `issue74_extend_group_in_group` | an `<extend>` of a template with a group inside a group makes it a child group (#74) | passes |
+| `issue74_extend_in_nested_group` | an `<extend>` inside a child group (#74) | passes |
+| `issue74_extend_in_group_loads_only_groups` | inside a group only the extended template's groups load; its `<vars>`, `<input>` and `<lookup>` don't (#74) | passes |
+| `issue74_extend_in_group_groups_filter` | `groups="1"` on an `<extend>` inside a group (#74) | passes |
+| `issue74_extend_text_after_child_group` | a text-only extend after a child group adds its line before the child group, as TTP does (#74) | passes |
+| `issue74_lines_after_extend_in_group_are_kept` | the template lines after an `<extend>` in a group are kept | design (TTP loses them) |
+| `issue93_extend_named_vars_reach_result` | an extended template's `<vars name=...>` tags reach the result (#93) | passes |
+| `issue93_extend_vars_filter_picks_named_tags` | `vars="site_info"` keeps that `<vars name=...>` tag and drops the unnamed `<vars>` (#93) | passes |
+| `issue93_extend_vars_in_place` | the extended `<vars>` load where the `<extend>` is: they override `<vars>` before it, and `<vars>` after it override them (#93) | passes |
+| `issue93_extend_groups_inputs_lookups_filters` | `groups=`, `inputs=` and `lookups=` together (#93) | passes |
+| `issue93_nested_extend_loads_all_tags` | a template that a top-level extended template extends loads all its tags | design (TTP loads only its groups) |
+| `issue202_extend_macro_renames_group` | `<extend macro=...>` runs the macro on the extended template's text (#202's repro) | passes |
+| `issue202_extend_macro_missing_name_is_skipped` | a `macro=` no macro block defines is skipped (#202) | passes |
+| `issue202_extend_macro_in_group` | `macro=` on an `<extend>` inside a group (#202) | passes |
+| `issue202_extend_macro_defined_after_extend` | the macro block may come after the `<extend>` (#202) | passes |
+| `issue202_extend_macro_from_extended_template_not_used` | a macro an extended template defines isn't used by a later `<extend>`'s `macro=` (#202) | passes |
 | `issue274_functions_traverse` | `functions="traverse('x')"` keeps the per-input list level (#274's repro) | passes |
 | `issue274_functions_traverse_two_inputs` | the same with two inputs (#274) | passes |
 | `issue274_functions_traverse_per_template` | the same with `results="per_template"` (#274) | passes |
@@ -719,21 +736,20 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 | Issue | Cases | Also | Title |
 |---|---|---|---|
-| #74 | 6 |  | <extend> inside a <group> is ignored |
 | #75 | 5 |  | Group-level lookup= attribute is ignored (replace, add_field, update) |
-| #93 | 4 |  | <extend>: <vars> from the extended file and the groups=/vars=/inputs=/lookups= filters are not applied |
 | #276 | 4 |  | Output function validate_yangson (yangson YANG validation) is not ported |
 | #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
 | #77 | 2 |  | Nested <template> children are merged into one result |
 | #80 | 2 |  | Missing output features (cerberus `validate`) |
 | #96 | 2 |  | include= on <vars> and on a CSV <lookup> does not load the file |
+| #289 | 2 |  | YAML <vars> and <lookup> with a repeated key fail to load |
 | #92 | 1 |  | to_ip does not accept "address netmask" |
 | #95 | 1 |  | A template given as a file name is not loaded from TTP_TEMPLATES_DIR |
 | #114 | 1 |  | Group validate= attribute is not applied |
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 33 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 3 repros listed by issue are `issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output`, which wait on #263 (YAML formatter text), and `issue80_deepdiff_template_before` (#77). The table is built from `known_failures.json`; recount it from there when it changes.
+That is 25 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 3 repros listed by issue are `issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output`, which wait on #263 (YAML formatter text), and `issue80_deepdiff_template_before` (#77). The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

@@ -1,0 +1,3 @@
+router bgp 65100
+ router-id 1.1.1.1
+ neighbor 10.0.0.1 remote-as 65000

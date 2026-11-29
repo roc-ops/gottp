@@ -1,0 +1,7 @@
+<group name="bgp">
+router bgp {{ asn }}
+<group name="peers">
+ neighbor {{ peer }} remote-as {{ peer_asn }}
+</group>
+<extend template="../gottp-repros/issue74_router_id.extended"/>
+</group>

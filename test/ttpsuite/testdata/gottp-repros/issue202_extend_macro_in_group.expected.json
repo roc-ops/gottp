@@ -1,0 +1,13 @@
+[
+ [
+  {
+   "interfaces": {
+    "interface": "Gi1",
+    "l2": {
+     "name": "a",
+     "vlan": "10"
+    }
+   }
+  }
+ ]
+]

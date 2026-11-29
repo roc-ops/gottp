@@ -379,9 +379,15 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Python TTP 0.10.1:** the functions after it get the value itself. For a string value, `contains('x')` tests whether `x` is a substring, and functions that expect a dict raise an error.
 - **Test status:** `gottp-repros/issue149_itemize_then_contains_child` pins the case where both drop every item.
 
-### Several text-only `<extend>` tags (deliberate)
-- **gottp:** `<extend template="a.txt"/>` followed by `<extend template="b.txt"/>`, where both files are plain text, gives the implicit group with both files' text.
-- **Python TTP 0.10.1:** gives `{}`. Its `handle_extend` removes children while iterating over them, so it skips the second extend, which leaves a tag in the template, so no implicit group is made. gottp keeps the sensible result.
+### `<extend>` keeps what TTP drops (deliberate)
+gottp expands `<extend>` tags as Python TTP's `handle_extend` does, putting the extended template's tags in place of the tag, except where `handle_extend` drops template content by accident. In each of these cases TTP's own docs say the tags are loaded "as if they were inserted in place of the extend tag".
+- **The template lines after an `<extend>`.** In `<group name="bgp">` / `router bgp {{ asn }}` / `<extend template="rid.txt"/>` / ` bgp log-neighbor-changes {{ log | set(True) }}`, gottp keeps the last line. TTP replaces the tag without its XML tail, so it loses the line, at the top level and in a group. `gottp-repros/issue74_lines_after_extend_in_group_are_kept` pins it.
+- **An `<extend>` right after an `<extend>` that adds no tags.** When the first extended template is only text, or the first extend's filter keeps nothing, TTP skips the next `<extend>`: its `handle_extend` removes children of the element it is iterating over. gottp expands both. So `<extend template="a.txt"/>` followed by `<extend template="b.txt"/>`, where both files are plain text, gives the implicit group with both files' text, where TTP gives `{}` (the skipped extend leaves a tag in the template, so no implicit group is made).
+- **The tags of a template that an extended template extends.** When a top-level `<extend>` loads a template that has an `<extend>` of its own, gottp loads all of that second template's tags. TTP expands the second `<extend>` as if it were inside a group, so it loads only its `<group>` and `<extend>` tags and drops its `<vars>`, `<input>`, `<lookup>`, `<output>` and `<macro>` tags. `gottp-repros/issue93_nested_extend_loads_all_tags` pins it.
+- **An `<extend>` inside `<g>` or `<grp>`.** gottp expands it like one inside `<group>`. TTP's `handle_extend` looks only inside `<group>` tags, so it leaves the tag there, then fails reading it as a match variable line (`Failed to load arg/kwargs from line 'template(ext.txt)'`, then `SystemExit`).
+- **A filtered or in-group `<extend>` of a template that extends a text-only template.** With `mid.txt` holding `<extend template="txt.txt"/>` (plain text) and a group, `<extend template="mid.txt" groups="m"/>`, or `<extend template="mid.txt"/>` inside a group, makes TTP raise `AttributeError: 'list' object has no attribute 'text'`. gottp loads `mid.txt`'s group and ignores the text, with a warning. Unfiltered at the top level, both match.
+
+Inside a group, both load only the extended template's `<group>` and `<extend>` tags, as TTP documents; gottp warns about the tags it ignores. An extended template that is only text adds its text before the group's first child tag in both, as TTP appends it to the group's own text.
 
 ## Compile errors and warnings
 
@@ -397,7 +403,7 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 
 These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
 
-- `<extend>` inside a `<group>` is ignored (#74); `<extend>`: a named `<vars name=...>` tag in the extended file doesn't reach the result, and the `vars=` filter keeps variables by their own name, where TTP keeps `<vars name=...>` tags (#93); `<extend macro=...>` is ignored (#202).
+- YAML `<vars>` and `<lookup>` with a repeated key fail to load, where PyYAML keeps the last value (#289).
 - `<input url=...>` naming a file loads nothing, and input parameters in a `load="python"`/`"yaml"`/`"json"` body are ignored (#246); one pointing at a directory loads nothing (#94); a group's `input=` naming a file path doesn't load it (#240); `include=` on `<vars>` and on a CSV `<lookup>` doesn't load the file (#96); a template given as a file name isn't loaded from `TTP_TEMPLATES_DIR` (#95).
 - `format="yaml"` text differs from PyYAML's (#263).
 - The group `validate=` attribute is not applied (#114); in group `cerberus()`/`validate()`, a template variable named `schema`, if there is one, is used instead of the one named, and the `schema='x'` keyword is ignored (#195).

@@ -1,0 +1,9 @@
+{
+ "inputs": {
+  "edge": [
+   {"LineNumber":0,"Matched":false,"Matches":[]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":14,"GroupName":"hosts","PatternIndex":0,"Variables":{"hostname":{"StartCol":9,"EndCol":14}},"ResultPath":"hosts"}]},
+   {"LineNumber":2,"Matched":false,"Matches":[]}
+  ]
+ }
+}

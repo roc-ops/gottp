@@ -1,0 +1,10 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"bgp","PatternIndex":0,"Variables":{"asn":{"StartCol":11,"EndCol":16}},"ResultPath":"bgp"}]},
+   {"LineNumber":1,"Matched":false,"Matches":[]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":37,"GroupName":"ipv6_peers","PatternIndex":0,"Variables":{"asn":{"StartCol":32,"EndCol":37},"peer":{"StartCol":10,"EndCol":21}},"ResultPath":"bgp.ipv6_peers"}]},
+   {"LineNumber":3,"Matched":false,"Matches":[]}
+  ]
+ }
+}

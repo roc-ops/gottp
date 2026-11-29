@@ -1,0 +1,16 @@
+<vars>
+default_state = "up"
+</vars>
+<input name="extra" load="text">
+router bgp 65999
+</input>
+<lookup name="asn" load="yaml">
+'65000': upstream
+</lookup>
+<group name="ipv4_peers">
+ neighbor {{ peer | contains(".") }} remote-as {{ asn }}
+{{ state | set(default_state) }}
+</group>
+<group name="ipv6_peers">
+ neighbor {{ peer | contains(":") }} remote-as {{ asn }}
+</group>

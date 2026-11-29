@@ -247,6 +247,12 @@ def cmd_expect(args):
         cwd = os.getcwd()
         work = os.path.join(tmp, "pytest")
         shutil.copytree(PYTEST_DIR, work)
+        # The templates gottp repros <extend> go beside it, to
+        # ../gottp-repros (enterPytestDir does the same).
+        os.mkdir(os.path.join(tmp, "gottp-repros"))
+        for fn in os.listdir(REPROS_DIR):
+            if fn.endswith(".extended"):
+                shutil.copy(os.path.join(REPROS_DIR, fn), os.path.join(tmp, "gottp-repros", fn))
         os.chdir(work)
         try:
             _cmd_expect(args, ver)

@@ -1,0 +1,7 @@
+<group name="bgp">
+router bgp {{ asn }}
+<group name="vrfs">
+ vrf {{ vrf }}
+<extend template="../gottp-repros/issue74_router_id.extended"/>
+</group>
+</group>

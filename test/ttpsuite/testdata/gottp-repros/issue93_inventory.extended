@@ -1,0 +1,20 @@
+<input name="core" load="text">
+hostname core1
+</input>
+<input name="edge" load="text">
+hostname edge1
+</input>
+<lookup name="roles" load="yaml">
+core1: core
+edge1: edge
+</lookup>
+<lookup name="sites" load="yaml">
+core1: lon
+edge1: par
+</lookup>
+<group name="hosts">
+hostname {{ hostname | lookup("roles", add_field="role") | lookup("sites", add_field="site") }}
+</group>
+<group name="other">
+hostname {{ other }}
+</group>

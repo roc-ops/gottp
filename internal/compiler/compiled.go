@@ -243,17 +243,9 @@ func CompileText(templateText string) (*CompiledTemplate, error) {
 	return ct, nil
 }
 
-// CompileTemplate compiles a parsed template into a CompiledTemplate
-// It resolves extend tags before compilation
+// CompileTemplate compiles a parsed template into a CompiledTemplate. The
+// parser has expanded its <extend> tags.
 func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, error) {
-	// Resolve extend tags first
-	resolver := NewExtendResolver(tmpl.BasePath, nil)
-	resolved, err := resolver.ResolveExtends(tmpl)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve extends: %w", err)
-	}
-	tmpl = resolved
-
 	compiled := &CompiledTemplate{
 		Name:            tmpl.Name,
 		BasePath:        tmpl.BasePath,

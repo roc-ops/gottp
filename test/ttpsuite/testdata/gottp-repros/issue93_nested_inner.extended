@@ -1,0 +1,7 @@
+<vars>
+role = "inner"
+</vars>
+<group name="vlans">
+vlan {{ vlan }}
+ name {{ name }}
+</group>

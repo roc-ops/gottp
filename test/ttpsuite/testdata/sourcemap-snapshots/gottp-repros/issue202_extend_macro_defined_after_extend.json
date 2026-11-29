@@ -1,0 +1,9 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"l2","PatternIndex":0,"Variables":{"vlan":{"StartCol":5,"EndCol":7}},"ResultPath":"l2"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"l2","PatternIndex":1,"Variables":{"name":{"StartCol":6,"EndCol":7}},"ResultPath":"l2"}]},
+   {"LineNumber":2,"Matched":false,"Matches":[]}
+  ]
+ }
+}

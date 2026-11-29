@@ -185,8 +185,11 @@ Template structure
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-validate-fields-259>`__).
 * Group functions after ``itemize`` without a path run on an empty record
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-functions-after-itemize-without-a-path>`__).
-* Several text-only ``<extend>`` tags give the text of all of them
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#several-text-only-extend-tags-deliberate>`__).
+* ``<extend>`` keeps template content that TTP drops while it expands the tag (the lines after the tag, an
+  ``<extend>`` right after one that adds no tags, the tags of a template an extended template extends), and
+  expands two cases where TTP fails: an ``<extend>`` inside ``<g>`` or ``<grp>``, and a filtered or in-group
+  ``<extend>`` of a template that extends a text-only template
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#extend-keeps-what-ttp-drops-deliberate>`__).
 
 Outputs and numbers
 -------------------
@@ -229,7 +232,7 @@ Outputs and numbers
 Other open differences
 ----------------------
 
-``<extend vars=...>``, ``include=`` files,
+YAML ``<vars>`` with a repeated key, ``include=`` files,
 YAML formatter text, the group ``validate=`` attribute and more are tracked as
 issues.
 See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#other-open-differences>`__ and the

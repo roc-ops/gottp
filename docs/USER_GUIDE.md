@@ -328,11 +328,7 @@ Templates can include other templates:
 <extend template="base_template.txt"/>
 ```
 
-`<extend>` takes the filters `groups`, `inputs`, `outputs`, `vars` and `lookups`. These differ from TTP:
-
-- A named `<vars name="...">` tag in the extended file doesn't reach the result, and the `vars=` filter keeps variables by their own name: gottp's `vars="x"` keeps the unnamed `<vars>` variable `x`, where TTP's keeps only `<vars name="x">` tags ([#93](https://github.com/roc-ops/gottp/issues/93)). The other filters work.
-- `<extend>` inside a `<group>` is ignored ([#74](https://github.com/roc-ops/gottp/issues/74)).
-- `<extend macro=...>` is ignored ([#202](https://github.com/roc-ops/gottp/issues/202)).
+The extended template's tags load as if they were written in place of the `<extend>` tag, as in TTP. `<extend>` takes the filters `groups`, `inputs`, `outputs`, `vars` (by `<vars name="...">` tag) and `lookups`, and `macro=` runs a macro on the extended template's text before it loads. Inside a `<group>`, only the extended template's groups load. A relative path is relative to the working directory, then to `TTP_TEMPLATES_DIR`. gottp keeps some template content TTP drops while it expands the tag ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md#extend-keeps-what-ttp-drops-deliberate)).
 
 See `docs/source/Extend Tag/`.
 

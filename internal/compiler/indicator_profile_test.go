@@ -45,13 +45,7 @@ type ttpTemplateProfile struct {
 var profileSkips = map[string]string{
 	// gottp copies the extended file's lines into the anonymous group; TTP
 	// nests the extended group under it. Results agree, the structure doesn't.
-	"ttpsuite/test_extend_tag/test_extend_tag_from_file_anonymous":                     "extend into an anonymous template inlines the group",
-	"ttpsuite/test_extend_tag/test_extend_tag_from_file_nested_group_filter":           "#74 <extend> inside a <group> is ignored",
-	"ttpsuite/test_extend_tag/test_extend_tag_within_group":                            "#74 <extend> inside a <group> is ignored",
-	"ttpsuite/test_extend_tag/test_extend_tag_within_group_with_anonymous_group":       "#74 <extend> inside a <group> is ignored",
-	"ttpsuite/test_extend_tag/test_extend_tag_within_group_with_child_groups_above":    "#74 <extend> inside a <group> is ignored",
-	"ttpsuite/test_extend_tag/test_extend_tag_within_group_with_multiple_groups":       "#74 <extend> inside a <group> is ignored",
-	"ttpsuite/test_extend_tag/test_extend_tag_within_group_with_non_hierarch_template": "#74 <extend> inside a <group> is ignored",
+	"ttpsuite/test_extend_tag/test_extend_tag_from_file_anonymous": "extend into an anonymous template inlines the group",
 }
 
 func loadTTPProfiles(t *testing.T) map[string]ttpTemplateProfile {

@@ -1,0 +1,4 @@
+<group name="interfaces">
+interface {{ interface }}
+<extend template="../gottp-repros/issue74_vlans.extended"/>
+</group>
