@@ -257,6 +257,11 @@ The comparison test suite includes:
 - **Python TTP 0.10.1:** gives the file's path for an input loaded from a file. gottp's inputs are always text.
 - **Test status:** `gottp-repros/issue182_getfilename`.
 
+### Inputs' groups: `Parse` data under an `<input>` tag's name, and `add_input(groups=...)` (#197)
+- **gottp:** `CompiledTemplate.Parse` and `ParseStream` take a map of inputs; data under an `<input>` tag's name fills that tag's input, so the input keeps the tag's `groups=`. `AddInput` (the Python-style API) has no `groups` argument: added data always has `groups=["all"]`, and it joins a tag's `groups=` as in TTP.
+- **Python TTP 0.10.1:** has no map of inputs: `add_input` adds its `groups` (default `["all"]`) to the input's, so data added under a tag's name with the default `groups` makes that input's groups every group without `input=`. `add_input(groups=["a"])` picks group `a`.
+- **Test status:** `gottp-repros/issue197_*` (through `AddInput`).
+
 ## Recent Fixes and Improvements
 
 ### Fixed During Testing (2024)

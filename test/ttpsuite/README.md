@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 149 / skipped-by-issue 46 / design 5 of 200
-gottp repros: pass 428 / skipped-by-issue 4 / design 7 of 439
-source-map parity: same 642 / diverge 0 of 642
-stream snapshots: 361 streamable of 642 cases
+gottp repros: pass 441 / skipped-by-issue 4 / design 7 of 452
+source-map parity: same 655 / diverge 0 of 655
+stream snapshots: 373 streamable of 655 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -492,6 +492,19 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue208_group_exclude_val_compares_values` | `exclude_val=` compares by type and value, as TTP's `data[key] == value`: `"x, 12"` doesn't drop the text `12`, `"x, '1'"` doesn't drop `12`, a missing key keeps the record | passes |
 | `issue208_wide_int_vars_python` | a Python `<vars>` int beyond int64 keeps every digit and compares equal to the same literal (#208) | passes |
 | `issue208_wide_int_greaterthan` | `greaterthan`/`lessthan` compare 20-digit integers exactly | passes |
+| `issue197_named_input_parsed_only_by_its_groups` | an input a group names in `input=` is parsed only by that group; a group without `input=` parses the other inputs (#197's repro, `per_input`) | passes |
+| `issue197_named_input_parsed_only_by_its_groups_per_template` | the same with `results="per_template"` (#197) | passes |
+| `issue197_two_groups_name_same_input` | two groups name `x`: both parse it, in template order, and the group without `input=` parses `y` and `Default_Input` only (#197) | passes |
+| `issue197_group_names_default_input` | a group naming `Default_Input` takes it from the groups without `input=`, which parse the `x` tag only (#197) | passes |
+| `issue197_nested_child_groups` | a parent naming `x` parses it with its child (whose own `input=` is ignored); the parent without `input=` and its child parse `Default_Input` only (#197) | passes |
+| `issue197_input_groups_attribute` | `<input groups="h2, top.sub">` is parsed by those groups only, matched on TTP's group name (`/top.sub` is `top.sub`); `Default_Input` gets every group (#197) | passes |
+| `issue197_input_groups_skip_group_with_input` | `<input groups="g, h">` leaves out `g`, which has an `input=` naming another input (#197) | passes |
+| `issue197_input_groups_matches_nothing` | `<input groups="nope">` is parsed by no group and gives `{}` with `per_input` (#197) | passes |
+| `issue197_input_groups_named_input_wins` | a group naming `x` overrides `x`'s `groups=` (#197) | passes |
+| `issue197_input_groups_with_added_data_is_all` | `<input load="text" groups="g">` (`Default_Input`) plus added `Default_Input` data: `add_input`'s `groups=["all"]` joins the tag's, so both datums get every group (#197) | passes |
+| `issue197_anonymous_group_input_groups` | `<input groups="_anonymous_*">` names the unnamed group (#197) | passes |
+| `issue209_empty_input_attribute` | a group with `input=""` parses no input (#209's repro) | passes |
+| `issue209_empty_input_attribute_per_template` | the same with `per_template` and a second input (#209) | passes |
 
 ## Source-map parity
 

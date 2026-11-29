@@ -473,16 +473,26 @@ func (r *Runtime) ParseStream(
 
 	// --- Drive parseGroupStream for each top-level group ---
 
+	// Skip nested groups — they're processed within their parent group.
+	// (Streamable templates have none, but guard for safety.)
+	var tops []*compiler.CompiledGroup
 	for _, g := range r.compiled.Groups {
-		// Skip nested groups — they're processed within their parent group.
-		// (Streamable templates have none, but guard for safety.)
-		if g.IsNested {
-			continue
+		if !g.IsNested {
+			tops = append(tops, g)
 		}
+	}
+	// parsedBy[gi] lists the datums top group gi parses (routeDatums).
+	parsedBy := make([][]inputDatum, len(tops))
+	for di, idx := range r.routeDatums(tops, datums) {
+		for _, gi := range idx {
+			parsedBy[gi] = append(parsedBy[gi], datums[di])
+		}
+	}
 
+	for gi, g := range tops {
 		r.collectGroupKeys(g)
 
-		for _, d := range groupDatums(g, datums) {
+		for _, d := range parsedBy[gi] {
 			r.usePathResolverFor(d.key)
 			dvars, ok := dvarsOf[d.key]
 			if !ok {
