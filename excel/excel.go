@@ -214,11 +214,10 @@ func format(data interface{}, args []string, kwargs map[string]interface{}) (int
 			if err != nil {
 				return nil, fmt.Errorf("excel formatter: %w", err)
 			}
-			counts, err := lastCellRows(existing)
-			if err != nil {
-				f.Close()
-				return nil, fmt.Errorf("excel formatter: %s: %w", existing, err)
-			}
+			// A workbook whose parts lastCellRows can't find (an unusual
+			// layout openpyxl and excelize still open) falls back to
+			// excelize's row count for each sheet, below.
+			counts, _ := lastCellRows(existing)
 			for name, n := range counts {
 				next[name] = n + 1
 			}

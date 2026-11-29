@@ -19,6 +19,13 @@ func TestStrftime(t *testing.T) {
 	if got != want {
 		t.Errorf("Strftime\n got %q\nwant %q", got, want)
 	}
+	// Flags, modifiers and the BSD extensions, also as macOS writes them,
+	// so CI (Linux) covers them too.
+	got = Strftime("%-d|%_H|%0e|%Ey|%-z|%r|%v|%+|%Od|x%-", tm)
+	want = "30| 3|30|25|-600|03:41:01 AM|30-Nov-2025|Sun Nov 30 03:41:01 CST 2025|30|x-"
+	if got != want {
+		t.Errorf("Strftime flags\n got %q\nwant %q", got, want)
+	}
 }
 
 func TestPathJoin(t *testing.T) {

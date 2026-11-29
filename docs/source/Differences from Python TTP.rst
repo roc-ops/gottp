@@ -188,7 +188,10 @@ Outputs and numbers
 * The ``file`` and ``syslog`` returners and the ``excel`` formatter write
   and send what TTP does, with these differences: the time in a filename is
   taken when the output runs rather than when the template loads, so a
-  compiled template reused across parses writes a new file each time; dict
+  compiled template reused across parses writes a new file each time; a
+  filename's ``strftime`` directives are written as macOS writes them on
+  every platform, so on Linux, where TTP uses glibc, unknown directives,
+  ``%+``, ``%v``, field widths and the ``^`` and ``#`` flags differ; dict
   keys are sorted in the text written and sent; and in the browser (js/wasm)
   build ``file`` and ``syslog`` do nothing. The ``excel`` formatter is
   opt-in, ``import _ "github.com/roc-ops/gottp/excel"``, as TTP's needs
