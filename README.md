@@ -23,7 +23,7 @@ Supported:
 - Template parsing, match variables, indicators (`_start_`, `_end_`, `_line_`, `_headers_`, ...), groups, nested groups, dynamic paths
 - `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>`, `<doc>`
 - Input loaders: text, yaml, json, csv, file, directory, url, database
-- Output formatters: raw, json, yaml, csv, table, pprint, tabulate, excel, jinja2 (not `n2g`)
+- Output formatters: raw, json, yaml, csv, table, pprint, tabulate. Not working in this release: `excel` writes no workbook ([#254](https://github.com/roc-ops/gottp/issues/254)), `jinja2` always fails ([#80](https://github.com/roc-ops/gottp/issues/80)), and `n2g` isn't implemented. Only the `self` and `terminal` returners work; `file` and `syslog` do nothing (#254).
 - Match, group, input and output functions, except these TTP functions, which are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)). They warn in `functions=`/`chain=`, but not when written as attributes ([#251](https://github.com/roc-ops/gottp/issues/251))
 - Compile warnings for constructs gottp skips or reads differently (`GetWarnings()`)
 
