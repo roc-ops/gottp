@@ -129,8 +129,10 @@ A: Inline ``<input load="text">`` data and data passed to ``Parse``. An
 
 **Q: What output formatters are supported?**
 
-A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table``, ``tabulate``,
-``excel``, ``jinja2`` and ``n2g``. See :doc:`Outputs/Formatters`.
+A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table``, ``tabulate``
+and ``excel``. ``jinja2`` and ``n2g`` fail in this release
+(`#80 <https://github.com/roc-ops/gottp/issues/80>`_). See
+:doc:`Outputs/Formatters`.
 
 **Q: What returners are supported?**
 

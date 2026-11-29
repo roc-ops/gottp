@@ -39,7 +39,8 @@ Not supported
   ``lookup()`` works.
 * Output ``validate``, ``validate_yangson`` and ``deepdiff`` are skipped with
   a warning (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-validate_yangson-and-deepdiff-80>`__).
-  For YANG, see :doc:`YANG Validation`.
+  For YANG, see :doc:`YANG Validation`. The ``n2g`` formatter and an inline
+  ``jinja2`` template fail the parse (#80 too).
 * An ``<input>`` tag doesn't load files: ``url``, ``extensions`` and
   ``filters`` are ignored (`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
   `#94 <https://github.com/roc-ops/gottp/issues/94>`_). Pass the text to

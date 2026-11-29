@@ -67,7 +67,8 @@ GoTTP reads TTP templates and aims to give the same results as Python TTP
   errors.
 
 There is no command-line tool and no multiprocessing mode; use goroutines
-instead. All of TTP's output formatters and returners are implemented. An
+instead. All of TTP's returners and most of its output formatters work
+(``jinja2`` and ``n2g`` don't yet, #80). An
 ``<input>`` tag doesn't load files yet
 (`#246 <https://github.com/roc-ops/gottp/issues/246>`_); pass the text to
 ``Parse``.

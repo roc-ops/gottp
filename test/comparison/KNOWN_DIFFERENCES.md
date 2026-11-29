@@ -16,7 +16,8 @@ Each of these compiles with a `GetWarnings()` entry ("is a Python TTP function t
 - **Workaround:** the match variable function `lookup()` works as in TTP. Tracked in #75.
 
 ### Output `validate`, `validate_yangson` and `deepdiff` (#80)
-- **gottp:** skipped. For YANG validation use a group's `yang=` attribute with `ParseWithValidation` (see `docs/source/YANG Validation.rst`).
+- **Also #80:** `format="n2g"` fails the parse with `unknown output format: n2g`, and `format="jinja2"` with its template in the tag body fails with `jinja2 formatter requires template content`.
+- **gottp:** the three functions are skipped. For YANG validation use a group's `yang=` attribute with `ParseWithValidation` (see `docs/source/YANG Validation.rst`).
 - **Python TTP 0.10.1:** runs them (cerberus, yangson and deepdiff). Tracked in #80.
 
 ### Python macros (`-tags python`) don't build (#104)

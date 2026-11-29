@@ -39,28 +39,24 @@ Examples
 .. code-block:: xml
 
    <output format="json" returner="terminal"/>
-   </output>
 
 **YAML Output to File**
 
 .. code-block:: xml
 
    <output format="yaml" returner="file" url="/path/to/output" filename="results.yaml"/>
-   </output>
 
 **CSV Output**
 
 .. code-block:: xml
 
    <output format="csv" returner="file" url="/path/to/output" filename="results.csv"/>
-   </output>
 
 **Raw Output**
 
 .. code-block:: xml
 
    <output format="raw" returner="self"/>
-   </output>
 
 Output Attributes
 -----------------
@@ -94,3 +90,17 @@ Output Attributes
    Returners
    Functions
 
+
+Known differences
+-----------------
+
+These open issues affect outputs:
+
+* formatter output from ``<output>`` gets an extra list level
+  (`#98 <https://github.com/roc-ops/gottp/issues/98>`_);
+* a group's ``output=`` results are merged into the main result instead of
+  added as a separate item (`#110 <https://github.com/roc-ops/gottp/issues/110>`_);
+* an ``<output>`` with its settings in the tag body is ignored
+  (`#101 <https://github.com/roc-ops/gottp/issues/101>`_);
+* ``format_attributes`` is ignored (`#102 <https://github.com/roc-ops/gottp/issues/102>`_);
+* returner and ``condition=`` semantics (`#145 <https://github.com/roc-ops/gottp/issues/145>`_).

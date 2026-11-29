@@ -40,7 +40,6 @@ If format is raw, no formatting will be applied and native Go structure will be 
 .. code-block:: xml
 
    <output format="raw" returner="self"/>
-   </output>
 
 yaml
 ----
@@ -52,7 +51,6 @@ This formatter will run results through YAML encoder to produce YAML structured 
 .. code-block:: xml
 
    <output format="yaml" returner="terminal"/>
-   </output>
 
 json
 ----
@@ -69,12 +67,15 @@ A whole number read from a JSON ``<lookup>``, ``<vars load="json">`` or JSON inp
 
 Where gottp's text can differ from TTP's: a macro that returns a dict with int keys gets them written as their digits but sorted as strings (``"10"``, ``"100"``, ``"9"``), where Python sorts them as numbers (``"9"``, ``"10"``, ``"100"``), since a Go map key is a string. Other non-string keys are written as Python writes them: ``"true"``, ``"false"``, ``"null"`` and a float's repr.
 
+This is the ``<output format="json">`` formatter only. ``Parse`` results
+marshalled with Go's ``encoding/json`` are Go's text, not TTP's (``3`` for a
+whole float, ``\u003c`` for ``<``, and so on).
+
 **Example:**
 
 .. code-block:: xml
 
    <output format="json" returner="terminal"/>
-   </output>
 
 csv
 ---
@@ -86,7 +87,6 @@ Uses table formatter results to emit CSV spreadsheet format.
 .. code-block:: xml
 
    <output format="csv" returner="file" url="/path/to/output" filename="results.csv"/>
-   </output>
 
 table
 -----
@@ -98,7 +98,6 @@ Results transformed into a list of lists, each list representing table row. Used
 .. code-block:: xml
 
    <output format="table" returner="terminal"/>
-   </output>
 
 excel
 -----
@@ -129,6 +128,12 @@ jinja2
 
 Results rendered using Jinja2-style templates. Template should be enclosed in output tag content.
 
+.. warning::
+
+   In this release gottp doesn't read the template from the tag body, so the
+   example below fails the parse with ``jinja2 formatter requires template
+   content`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
+
 **Prerequisites:** Go pongo2 library (automatically included)
 
 Within the template, the whole parsing results are passed in ``_data_`` variable.
@@ -149,6 +154,13 @@ n2g
 ---
 
 Results formatted as network diagram XML. Supports GraphML (yEd) and draw.io formats.
+
+.. warning::
+
+   ``format="n2g"`` isn't wired up in this release: the parse fails with
+   ``unknown output format: n2g`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
+   The settings in the example are in the tag body, which gottp ignores for
+   every format (`#101 <https://github.com/roc-ops/gottp/issues/101>`_).
 
 **Prerequisites:** None (pure Go implementation)
 

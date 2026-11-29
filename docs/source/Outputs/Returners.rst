@@ -28,7 +28,6 @@ Default returner, data processed by output returned back to GoTTP for further pr
 .. code-block:: xml
 
    <output format="json" returner="self"/>
-   </output>
 
 terminal
 --------
@@ -40,7 +39,6 @@ Results will be printed to terminal screen (stdout).
 .. code-block:: xml
 
    <output format="json" returner="terminal"/>
-   </output>
 
 file
 ----
@@ -66,7 +64,6 @@ Results will be saved to text file on local file system. One file will be produc
 .. code-block:: xml
 
    <output format="json" returner="file" url="/path/to/output" filename="results_%Y-%m-%d_%H-%M-%S.json"/>
-   </output>
 
 syslog
 ------
@@ -85,5 +82,4 @@ Results will be sent over UDP to Syslog server.
 .. code-block:: xml
 
    <output format="json" returner="syslog" host="syslog.example.com" port="514"/>
-   </output>
 

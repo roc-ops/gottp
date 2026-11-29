@@ -33,7 +33,6 @@ Formatter name to use. Supported formatters:
 .. code-block:: xml
 
    <output format="json" returner="terminal"/>
-   </output>
 
 returner
 --------
@@ -52,7 +51,6 @@ Returner name to use. Supported returners:
 .. code-block:: xml
 
    <output format="json" returner="file" url="/path/to/output" filename="results.json"/>
-   </output>
 
 path
 ----
@@ -66,7 +64,6 @@ Dot-separated path to results data to format. If not specified, all results are 
 .. code-block:: xml
 
    <output format="json" returner="terminal" path="interfaces"/>
-   </output>
 
 functions
 ---------
@@ -87,7 +84,6 @@ File path for file returner. Directory where file should be stored.
 .. code-block:: xml
 
    <output format="json" returner="file" url="/path/to/output" filename="results.json"/>
-   </output>
 
 filename
 --------
@@ -101,5 +97,4 @@ Filename for file returner. Can contain time formatters (similar to Python strft
 .. code-block:: xml
 
    <output format="json" returner="file" url="/path/to/output" filename="results_%Y-%m-%d.json"/>
-   </output>
 
