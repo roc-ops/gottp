@@ -190,7 +190,10 @@ Python TTP drops some template content while it expands ``<extend>`` tags; gottp
   nothing), which TTP skips;
 * the ``<vars>``, ``<input>``, ``<lookup>``, ``<output>`` and ``<macro>`` tags of a template that a top-level
   extended template extends, which TTP drops as if that ``<extend>`` were inside a group;
-* an ``<extend>`` inside a ``<g>`` or ``<grp>`` group, which TTP doesn't expand.
+* an ``<extend>`` inside a ``<g>`` or ``<grp>`` group, which TTP fails on (it exits, reading the tag as a
+  match variable line);
+* a filtered or in-group ``<extend>`` of a template that itself extends a text-only template, which TTP fails on
+  (``AttributeError``); gottp ignores the text, with a warning.
 
 Note: Extend functionality requires that the base template file is accessible at the specified path.
 

@@ -43,10 +43,12 @@ const maxExtendDepth = 32
 // TTP_TEMPLATES_DIR environment variable names. Python TTP reads
 // "ttp://path" from the ttp_templates package, which gottp doesn't have:
 // gottp looks for the path without "ttp://" in those places.
-var readExtendTemplate = func(path string) (string, error) {
+func readExtendTemplate(path string) (string, error) {
 	p := strings.TrimPrefix(path, "ttp://")
 	candidates := []string{p}
-	if dir := os.Getenv("TTP_TEMPLATES_DIR"); dir != "" {
+	// os.path.join keeps an absolute path as it is, so only a relative
+	// one is looked for in TTP_TEMPLATES_DIR.
+	if dir := os.Getenv("TTP_TEMPLATES_DIR"); dir != "" && !filepath.IsAbs(p) {
 		candidates = append(candidates, filepath.Join(dir, p))
 	}
 	for _, c := range candidates {
@@ -64,7 +66,7 @@ var readExtendTemplate = func(path string) (string, error) {
 	}
 	if runtime.GOOS == "js" {
 		// The browser editor (editor/wasm) has no file system.
-		return "", fmt.Errorf("no file at path %q: gottp in the browser can't read files, so <extend> works only where gottp runs with a file system", path)
+		return "", fmt.Errorf("no file at path %q (in the browser gottp can't read files, so <extend> works only where gottp runs with a file system)", path)
 	}
 	return "", fmt.Errorf("no file at path %q (Python TTP: \"template.extend: failed load extend tag content at path: %s\")", path, path)
 }
@@ -332,10 +334,12 @@ func filterExtend(children []xmlElement, attrs map[string]string, top bool) (kep
 func (x *extender) runMacro(name, content string) (string, error) {
 	if x.registry == nil {
 		x.registry = macro.NewMacroRegistry()
-		x.language = "starlark"
-		for i, m := range x.macros {
+		// The macro language is the first block's that names one, as
+		// the runtime's macroLanguage reads it.
+		x.language = ""
+		for _, m := range x.macros {
 			lang := m.Attrs["language"]
-			if i == 0 && lang != "" {
+			if x.language == "" && lang != "" {
 				x.language = lang
 			}
 			// A macro block that doesn't load fails the compile later
@@ -343,6 +347,9 @@ func (x *extender) runMacro(name, content string) (string, error) {
 			// functions are just missing.
 			_ = x.registry.RegisterMacro(lang, "", m.Content)
 		}
+	}
+	if x.language == "" {
+		x.language = "starlark"
 	}
 	res, err := x.registry.ExecuteMacro(x.language, name, content, nil)
 	if err != nil {

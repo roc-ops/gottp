@@ -185,9 +185,10 @@ Template structure
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-validate-fields-259>`__).
 * Group functions after ``itemize`` without a path run on an empty record
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-functions-after-itemize-without-a-path>`__).
-* ``<extend>`` keeps template content that TTP drops while it expands the tag: the lines after the tag, an
-  ``<extend>`` right after one that adds no tags, the tags of a template an extended template extends, and an
-  ``<extend>`` inside ``<g>`` or ``<grp>``
+* ``<extend>`` keeps template content that TTP drops while it expands the tag (the lines after the tag, an
+  ``<extend>`` right after one that adds no tags, the tags of a template an extended template extends), and
+  expands two cases where TTP fails: an ``<extend>`` inside ``<g>`` or ``<grp>``, and a filtered or in-group
+  ``<extend>`` of a template that extends a text-only template
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#extend-keeps-what-ttp-drops-deliberate>`__).
 
 Outputs and numbers

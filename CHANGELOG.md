@@ -58,7 +58,7 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 - **`<extend>` inside a group works.** The extended template's groups become child groups, at any depth, and an extended template that is only text adds its lines to the group. Only its `<group>` and `<extend>` tags load there, as in TTP, with a warning naming the tags it ignores, and `groups=` filters them. It used to be ignored. gottp keeps the template lines after the tag, which TTP drops ([KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md)). [#74](https://github.com/roc-ops/gottp/issues/74)
 - **An extended template's named `<vars>` reach the results.** A `<vars name="...">` tag in the extended template is saved in the results under its name, as in the template itself. [#93](https://github.com/roc-ops/gottp/issues/93)
 - **`<extend macro=...>` runs the macro.** The macro gets the extended template's text before it loads and returns the text to use, as in TTP. It comes from the template's own `<macro>` tags; a name that no macro block defines is skipped, and a macro that fails or returns something other than text fails the compile. [#202](https://github.com/roc-ops/gottp/issues/202)
-- **A template that extends itself fails to compile** with an error saying so, as TTP raises `RecursionError`; it used to crash the program with a stack overflow. [#93](https://github.com/roc-ops/gottp/issues/93)
+- **A template that extends itself fails to compile** with an error saying so, as TTP raises `RecursionError`; it used to crash the program with a stack overflow.
 
 ## [v0.1.14] - 2026-11-29
 

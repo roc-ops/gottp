@@ -152,3 +152,27 @@ func hasWarning(warnings []string, want string) bool {
 	}
 	return false
 }
+
+// An absolute path isn't looked for in TTP_TEMPLATES_DIR: Python's
+// os.path.join keeps it as it is.
+func TestExtendAbsolutePathNotInTemplatesDir(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"tdir/abs_only.txt": "<group name=\"env\">\na {{ a }}\n</group>\n"})
+	t.Setenv("TTP_TEMPLATES_DIR", filepath.Join(dir, "tdir"))
+	_, err := ParseTemplate(`<extend template="/abs_only.txt"/>`)
+	if err == nil || !strings.Contains(err.Error(), `no file at path "/abs_only.txt"`) {
+		t.Fatalf("got error %v, want no file at /abs_only.txt", err)
+	}
+}
+
+// macro= uses the template's macro language as the runtime does: the first
+// macro block that names one, not only the first block.
+func TestExtendMacroLanguageFromFirstNamingBlock(t *testing.T) {
+	writeFiles(t, map[string]string{"ext.txt": "<group name=\"a\">\na {{ x }}\n</group>\n"})
+	tmpl, err := ParseTemplate("<macro>\ndef other(t):\n    return t\n</macro>\n<macro language=\"javascript\">\nfunction ren(t) { return t.replace('name=\"a\"', 'name=\"js\"'); }\n</macro>\n<extend template=\"ext.txt\" macro=\"ren\"/>\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tmpl.Groups) != 1 || tmpl.Groups[0].Name != "js" {
+		t.Fatalf("got groups %v, want one named js", tmpl.Groups)
+	}
+}
