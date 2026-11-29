@@ -171,6 +171,17 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 			wantPython: `[[{"c":{"c":"one"}},{"d":{"d":"two"}}]]`,
 		},
 		{
+			// A root <input> tag's data reaches the child templates' groups,
+			// as on v0.1.13. TTP gives [[]] (with child templates it ignores
+			// the root's tags); gottp keeps the data (KNOWN_DIFFERENCES.md,
+			// "Child templates").
+			name:       "root_input_reaches_child_templates",
+			tpl:        "<template>\n<input load=\"text\">i a</input>\n<template name=\"t1\">\n<group name=\"g\">\ni {{ n }}\n</group>\n</template>\n<template name=\"t2\">\n<group name=\"k\" input=\"Default_Input\">\ni {{ k }}\n</group>\n<group name=\"j\">\ni {{ j }}\n</group>\n</template>\n</template>\n",
+			want:       `[{"g":{"n":"a"},"k":{"k":"a"}}]`,
+			wantStream: `[["g",{"n":"a"}],["k",{"k":"a"}]]`,
+			wantPython: `[[{"g":{"n":"a"},"k":{"k":"a"}}]]`,
+		},
+		{
 			// #241: both tags' data is parsed, each by the union of the
 			// tags' groups= (TTP's update_input adds the second tag's
 			// groups to the input's). TTP: [[{"c":{"c":"one"},
