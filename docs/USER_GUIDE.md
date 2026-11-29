@@ -428,6 +428,8 @@ Source maps don't change the parsed data or the YANG validation results.
 - **`MatchMapping.StartCol`/`EndCol`**: the character range of the match (0-indexed, end exclusive). `EndCol` includes the line's trailing whitespace.
 - **`MatchMapping.GroupName`**: the group that matched
 - **`MatchMapping.ResultPath`**: the path in the result (e.g. `interfaces[0]`). A `.` or `*` inside a key, and a `\`, get a `\` before them, so `interfaces.Gi0/0\.10` is the key `Gi0/0.10` under `interfaces`. A record merged into the root of the results (a top group named `_`) has an empty path.
+
+  A group with `output=` saves its records in an item of its own, added to the input's result after the other groups' results, as in Python TTP. The paths of its records, and of its child groups' records, are relative to that item. So with `<group name="a" output="o">` and `<group name="b">`, the input's result is `[{"b": ...}, {"a": ...}]`, and `a[0]` means index 0 of `a` in the second item. Tell the items apart by the path's first key, which is the top group's name. That doesn't work if two top groups have the same name and only one has `output=`: both get paths starting with `a`.
 - **`MatchMapping.Variables`**: map of variable names to their character ranges
 
 ### Performance

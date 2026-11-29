@@ -211,7 +211,14 @@ type MatchMapping struct {
 	GroupName    string                 // group name that matched
 	PatternIndex int                    // pattern index within group
 	Variables    map[string]*VarRange   // variable name -> character range
-	ResultPath   string                 // path in result structure (e.g., "interfaces[0]"); a ".", "*" or "\" inside a key is escaped with "\"
+	// ResultPath is the path in the result structure (e.g., "interfaces[0]");
+	// a ".", "*" or "\" inside a key is escaped with "\". A top group with
+	// output= saves its records (and its child groups') in an item of its
+	// own in the input's result, so their paths are relative to that item.
+	// The path's first key, the top group's name, tells the items apart;
+	// two top groups with the same name, only one with output=, both get
+	// paths starting with that name.
+	ResultPath string
 }
 
 // VarRange represents the character range for a variable within a match
@@ -235,9 +242,15 @@ type VarRange struct {
 //   - options: Parse options (can be nil for defaults)
 //
 // Returns:
-//   - Parsed results: a []interface{} with one item per input (TTP's
-//     per_input results), or the merged map for a template with
-//     results="per_template"
+//   - Parsed results, shaped as Python TTP shapes one template's results:
+//     a []interface{} with one item per input (TTP's per_input results),
+//     or for a template with results="per_template" the merged map, or a
+//     []interface{} when the results are a list (an anonymous group, or a
+//     group with output=: the other groups' results first, then one item
+//     per such group). With a global <output format=...>, the formatter's
+//     value replaces them: a string (json, yaml, csv, pprint, tabulate,
+//     ...) or, for format="table", a []interface{} of rows, headers
+//     first.
 //   - error if parsing fails
 //
 // Example:

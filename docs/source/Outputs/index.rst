@@ -10,9 +10,17 @@ An output runs on the template's results as a whole: with
 functions run first, then its formatter, and what it returns replaces the
 template's results. So with a formatter, the template's item in ``Result()`` is
 the formatted text itself: ``["<json text>"]`` for one template, as in Python
-TTP. Several outputs run in turn, each on what the one before returned. With
-``returner="terminal"`` the formatted text is printed, and the results are
-left as they were before the output.
+TTP. Several outputs run in turn, each on what the one before returned.
+
+``returner`` is a comma-separated list, as in Python TTP. The output returns
+what its functions and formatter made only when the list includes ``self``
+(the default); otherwise it returns its data as it came in. So with
+``returner="terminal"`` the formatted text is printed, followed by a newline,
+and the results are left as they were before the output; without a format,
+the results are printed as Python's ``str()`` prints them, with dict keys
+sorted. An unknown returner is ignored. ``file`` and ``syslog`` write nothing
+in this release (#254), so as an exception an output with either returns what
+it made, as ``self`` does.
 
 A group's ``output=`` attribute runs outputs on that group's results only; see
 :doc:`../Groups/Attributes`.
@@ -115,4 +123,6 @@ These open issues affect outputs:
 * an ``<output>`` with its settings in the tag body is ignored
   (`#101 <https://github.com/roc-ops/gottp/issues/101>`_);
 * ``format_attributes`` is ignored (`#102 <https://github.com/roc-ops/gottp/issues/102>`_);
-* returner and ``condition=`` semantics (`#145 <https://github.com/roc-ops/gottp/issues/145>`_).
+* the output ``condition=`` attribute is ignored, and ``functions="json"``
+  runs the json formatter, where TTP ignores it
+  (`#145 <https://github.com/roc-ops/gottp/issues/145>`_).
