@@ -25,7 +25,7 @@ Formatter name to use. Supported formatters:
 * ``pprint`` - Pretty-print format
 * ``tabulate`` - Plain-text table format
 * ``excel`` - Excel spreadsheet format (.xlsx); writes no workbook in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
-* ``jinja2`` - Jinja2 template rendering (an inline template fails in this release, #80)
+* ``jinja2`` - Jinja2 template rendering; always fails in this release (`#80 <https://github.com/roc-ops/gottp/issues/80>`_)
 * ``n2g`` - Not implemented in this release (#80)
 
 **Example:**
@@ -46,7 +46,7 @@ Returner name to use. Supported returners:
 * ``file`` - Save to file; does nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
 * ``syslog`` - Send to Syslog server; does nothing in this release (#254)
 
-**Example:**
+**Example** (writes nothing in this release, #254):
 
 .. code-block:: xml
 
@@ -79,7 +79,7 @@ url
 
 File path for file returner. Directory where file should be stored.
 
-**Example:**
+**Example** (writes nothing in this release, #254):
 
 .. code-block:: xml
 
@@ -92,7 +92,7 @@ filename
 
 Filename for file returner. Can contain time formatters (similar to Python strftime).
 
-**Example:**
+**Example** (writes nothing in this release, #254):
 
 .. code-block:: xml
 

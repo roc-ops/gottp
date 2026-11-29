@@ -45,7 +45,7 @@ Selective Extension
 -------------------
 
 These attributes include only some elements of the extended template. gottp
-applies the ``groups``, ``inputs`` and ``lookups`` filters, and loads the
+applies the ``groups``, ``inputs``, ``outputs`` and ``lookups`` filters, and loads the
 extended file's ``<vars>`` (Python literals or ``load="yaml"``). Not yet
 (`#93 <https://github.com/roc-ops/gottp/issues/93>`_): a named
 ``<vars name="...">`` tag in the extended file doesn't reach the result, and
@@ -108,7 +108,6 @@ Example
 
 .. code-block:: xml
 
-   <template name="base">
    <vars>
    default_vrf = "default"
    </vars>
@@ -121,7 +120,6 @@ Example
    interface {{ interface }}
     ip address {{ ip }}
    </group>
-   </template>
 
 **Extended Template:**
 
@@ -141,6 +139,10 @@ plus its own ``vlans`` group. In Python TTP, ``vars="default_vrf"`` picks only a
 ``<vars name="default_vrf">`` tag, so the base's unnamed ``<vars>`` isn't
 loaded and ``default_vrf`` stays undefined. gottp ignores the ``vars`` filter
 and loads it (#93).
+
+A base file wrapped in ``<template>`` becomes a child template in TTP. TTP
+then parses only the child template, so the extended template's own ``vlans``
+group gives nothing; gottp gives both groups.
 
 Note: Extend functionality requires that the base template file is accessible at the specified path.
 

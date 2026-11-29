@@ -24,8 +24,8 @@ Basic Example
      Description: {{ description | PHRASE }}
    </group>
 
-Handling Multiple Interfaces
-----------------------------
+Parsing a Routing Table
+-----------------------
 
 **Show IP Route Output:**
 

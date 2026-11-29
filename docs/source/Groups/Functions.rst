@@ -48,9 +48,9 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``to_ip`` ✅
      - Transform given values in IP address object
    * - ``cerberus`` ✅
-     - Filter results using schema-based validation (Cerberus-compatible). The schema is read from a template variable named ``schema``; the ``schema='x'`` keyword is ignored (`#195 <https://github.com/roc-ops/gottp/issues/195>`_)
-   * - ``validate`` ✅
-     - Add validation information to results without filtering. Same schema caveat (#195). As an attribute (``validate="..."``) it isn't applied (`#114 <https://github.com/roc-ops/gottp/issues/114>`_)
+     - Filter results using schema-based validation (Cerberus-compatible). A template variable named ``schema``, if there is one, is used instead of the one named, and the ``schema='x'`` keyword is ignored (`#195 <https://github.com/roc-ops/gottp/issues/195>`_)
+   * - ``validate``
+     - Add validation information to results without filtering. gottp adds ``_validation_valid_`` and ``_validation_errors_`` fields where TTP adds ``valid`` (or ``result=``), ``info=`` and ``errors=`` (`#259 <https://github.com/roc-ops/gottp/issues/259>`_). Same schema caveat (#195). As an attribute (``validate="..."``) it isn't applied (`#114 <https://github.com/roc-ops/gottp/issues/114>`_)
    * - ``macro`` ✅
      - Run the record through a macro; see :doc:`../Macro Tag/Macro Tag`
    * - ``void`` ✅

@@ -19,6 +19,10 @@ Compiling templates
 
    func (ct *CompiledTemplate) GetWarnings() []string
 
+``ValidateTemplate`` only checks that the text has a ``<template>`` or
+``<group>`` tag (`#245 <https://github.com/roc-ops/gottp/issues/245>`_); to
+check a template, use ``CompileTemplate`` and ``GetWarnings()``.
+
 A ``CompiledTemplate`` is immutable and safe for concurrent use.
 ``CompileOptions.Functions`` adds custom functions to the compiled template
 (see `Custom functions`_).
@@ -34,9 +38,11 @@ and ``str_to_unicode`` and the output functions ``validate``, ``deepdiff`` and
 ``validate_yangson``. The same functions written as attributes
 (``<group lookup="...">``, ``<output validate="x"/>``) are skipped with no
 warning (`#251 <https://github.com/roc-ops/gottp/issues/251>`_). Group
-``functions="validate('x')"`` gives no warning either: the group ``validate``
-function is registered and does nothing
-(`#114 <https://github.com/roc-ops/gottp/issues/114>`_).
+``functions="validate(...)"`` gives no warning either, but it isn't TTP's: it
+adds ``_validation_valid_`` and ``_validation_errors_`` where TTP adds
+``valid`` (or ``result=``), ``info=`` and ``errors=``
+(`#259 <https://github.com/roc-ops/gottp/issues/259>`_). The ``validate=``
+attribute isn't applied (`#114 <https://github.com/roc-ops/gottp/issues/114>`_).
 
 A ``|`` inside quotes splits the function chain, as in TTP. If a piece can't be
 read, as in ``replace("a|b", "x")``, that is a compile error; its message

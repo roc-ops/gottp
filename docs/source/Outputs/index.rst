@@ -40,17 +40,17 @@ Examples
 
    <output format="json" returner="terminal"/>
 
-**YAML Output to File**
+**YAML Output to Terminal**
 
 .. code-block:: xml
 
-   <output format="yaml" returner="file" url="/path/to/output" filename="results.yaml"/>
+   <output format="yaml" returner="terminal"/>
 
-**CSV Output**
+**CSV Output to Terminal**
 
 .. code-block:: xml
 
-   <output format="csv" returner="file" url="/path/to/output" filename="results.csv"/>
+   <output format="csv" returner="terminal"/>
 
 **Raw Output**
 

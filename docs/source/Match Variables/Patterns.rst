@@ -44,8 +44,8 @@ These are TTP's patterns, with the same regexes:
      - ``IPV6`` + ``/[0-9]{1,3}``
      - An IPv6 prefix
    * - ``MAC``
-     - see ``internal/pattern/engine.go``
-     - A MAC address as ``aa:bb:cc:dd:ee:ff``, ``aabb.ccdd.eeff`` or with ``-``
+     - ``(?:[0-9a-fA-F]{2}(:|\.|\-)){5}([0-9a-fA-F]{2})|(?:[0-9a-fA-F]{4}(:|\.|\-)){2}([0-9a-fA-F]{4})``
+     - A MAC address as ``aa:bb:cc:dd:ee:ff``, ``aabb.ccdd.eeff`` or with ``-``. gottp writes the groups as non-capturing ``(?:...)``; it matches the same text
    * - ``_line_``
      - ``.+``
      - Any line; see :doc:`Indicators`

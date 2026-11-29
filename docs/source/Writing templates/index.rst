@@ -47,7 +47,7 @@ Common Patterns
 .. code-block:: xml
 
    <group name="routes">
-   {{ prefix | IP }} via {{ next_hop | IP }} {{ interface }}
+   {{ prefix | PREFIX }} via {{ next_hop | IP }} {{ interface }}
    </group>
 
 **Multi-line Patterns:**

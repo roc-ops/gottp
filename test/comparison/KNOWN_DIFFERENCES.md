@@ -317,6 +317,11 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Python TTP 0.10.1:** raises on each of these.
 - **gottp only:** another variable on the `_headers_` line, no headers before it, two headers with the same name, a header named `ignore`, `_start_`, `_end_`, `_line_`, `_exact_` or `_exact_space_`, and `columns` without an integer argument are compile errors. A column wider than 1000 characters fails to compile (#177).
 
+### Group `validate()` fields (#259)
+- **gottp:** `functions="validate('sch', info='{interface} checked', result='ok', errors='errs')"` adds `_validation_valid_` (true or false) and, for an invalid record, `_validation_errors_` (a list of `{"error", "field", "message"}` dicts). The `result=`, `info=` and `errors=` arguments are ignored. It gives no warning.
+- **Python TTP 0.10.1:** adds `valid` (or the `result=` name), `info=` and `errors=`. For the call above, on `interface Lo0` (no description) and `interface Lo1` / ` description d` with `sch` requiring `description`, TTP gives `{"interface": "Lo0", "ok": false, "info": "Lo0 checked", "errs": {"description": ["required field"]}}` and `{"interface": "Lo1", "description": "d", "ok": true, "info": "Lo1 checked", "errs": {}}`.
+- **Test status:** documented only. Tracked in #259.
+
 ### Group functions after `itemize` without a path
 - **gottp:** after `itemize` without a path, the record is the itemized value, and the functions after it run on an empty record. They can only drop the item: `contains`, `containsall` and another `itemize` always drop it, while `del`, `set` or a macro have no effect.
 - **Python TTP 0.10.1:** the functions after it get the value itself. For a string value, `contains('x')` tests whether `x` is a substring, and functions that expect a dict raise an error.
@@ -343,7 +348,7 @@ These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite ca
 - `<extend>` inside a `<group>` is ignored (#74); `<extend>`: a named `<vars name=...>` tag in the extended file doesn't reach the result, and the `vars=` filter is not applied (#93); `<extend macro=...>` is ignored (#202).
 - `<input url=...>` naming a file loads nothing, and input parameters in a `load="python"`/`"yaml"`/`"json"` body are ignored (#246); one pointing at a directory loads nothing (#94); a group's `input=` naming a file path doesn't load it (#240); `include=` on `<vars>` and on a CSV `<lookup>` doesn't load the file (#96); a template given as a file name isn't loaded from `TTP_TEMPLATES_DIR` (#95).
 - Formatter output from `<output>` gets an extra list level (#98); `format_attributes` is ignored (#102); an `<output>` with its settings in the tag body is ignored (#101); a group's `output=` results are merged into the main result (#110); returner and `condition=` semantics (#145).
-- The group `validate=` attribute is not applied (#114); group `cerberus()`/`validate()` read the schema from a variable named `schema`, and the `schema='x'` keyword is ignored (#195).
+- The group `validate=` attribute is not applied (#114); in group `cerberus()`/`validate()`, a template variable named `schema`, if there is one, is used instead of the one named, and the `schema='x'` keyword is ignored (#195).
 - `to_ip` doesn't accept `"address netmask"` (#92).
 - Inputs are processed group by group, not input by input, so `record`/`set` values carry across inputs differently (#163).
 - The Python-style API lacks most of `ttp()`'s entry points and differs in result accumulation and `add_vars` order (#198, #199).

@@ -36,7 +36,7 @@ The function accepts arguments in multiple formats:
 
 1. **Positional argument**: ``traverse('interfaces')`` - The first argument is treated as the path
 2. **Keyword arguments**: ``traverse(path='interfaces', strict=True)`` - Explicit parameter names
-3. **Mixed format**: ``traverse("path='interfaces'", "strict=True")`` - String arguments with parameter names
+3. **Mixed format** (gottp only; TTP raises ``KeyError``): ``traverse('path=interfaces', 'strict=True')`` - String arguments with parameter names
 
 **Return Value:**
 
@@ -58,7 +58,8 @@ The function returns the data at the specified path. When traversing nested list
    <!-- With strict mode -->
    <output functions="traverse(path='interfaces', strict=False)"/>
 
-   <!-- In function chain -->
+   <!-- gottp only: in a function chain with the json formatter;
+        TTP logs unknown output function "json" -->
    <output functions="traverse('interfaces') | json"/>
 
 dict_to_list

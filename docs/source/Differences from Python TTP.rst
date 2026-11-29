@@ -151,6 +151,10 @@ Template structure
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#-var--ignore--243>`__).
 * ``_headers_`` works in some cases where TTP raises, and has a few extra
   compile errors (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#_headers_-where-ttp-raises-deliberate>`__).
+* Group ``functions="validate(...)"`` adds ``_validation_valid_`` and
+  ``_validation_errors_`` where TTP adds ``valid`` (or ``result=``), ``info=``
+  and ``errors=`` (`#259 <https://github.com/roc-ops/gottp/issues/259>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-validate-fields-259>`__).
 * Group functions after ``itemize`` without a path run on an empty record
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-functions-after-itemize-without-a-path>`__).
 * Several text-only ``<extend>`` tags give the text of all of them

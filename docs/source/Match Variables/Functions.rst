@@ -101,8 +101,8 @@ Action functions transform match results into desired state.
      - Replace an IP address or prefix with a dict of facts about it (version, network, netmask, ...)
    * - ``dns``, ``rdns`` ✅
      - DNS forward and reverse lookups; they need network access
-   * - ``geoip_lookup`` ✅
-     - GeoIP2 lookup; needs a GeoIP2 database, and gives empty fields without one
+   * - ``geoip_lookup``
+     - A placeholder: gives empty fields for every IP, with or without a database, and turns the value into a dict (into an empty string for a single field name, such as ``geoip_lookup("city")``). TTP leaves the value unchanged without a database
    * - ``gpvlookup`` ✅
      - Glob-pattern lookup in a lookup table
    * - ``to_unicode`` ✅

@@ -14,7 +14,8 @@ The simplest form is a single name:
    interface {{ interface }}
    </group>
 
-This creates a list of results under the "interfaces" key.
+This puts the results under the "interfaces" key: a list when several records
+match, and a dict when only one does.
 
 Nested Names
 ------------

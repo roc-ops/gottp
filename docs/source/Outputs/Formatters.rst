@@ -82,7 +82,7 @@ csv
 
 Uses table formatter results to emit CSV spreadsheet format.
 
-**Example:**
+**Example** (writes nothing in this release, #254):
 
 .. code-block:: xml
 
@@ -109,8 +109,6 @@ excel
    rest of this section describes TTP's formatter.
 
 Results formatted as Excel spreadsheet (.xlsx file). Supports multiple tabs, custom headers, and styling.
-
-**Prerequisites:** Go excelize library (automatically included)
 
 This formatter uses the table formatter to construct table structure, then writes it to an Excel file.
 
@@ -167,8 +165,6 @@ Results formatted as network diagram XML. Supports GraphML (yEd) and draw.io for
    ``unknown output format: n2g`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
    The settings in the example are in the tag body, which gottp ignores for
    every format (`#101 <https://github.com/roc-ops/gottp/issues/101>`_).
-
-**Prerequisites:** None (pure Go implementation)
 
 This formatter takes structured data (list of dictionaries with nodes/links) and generates network topology diagrams.
 

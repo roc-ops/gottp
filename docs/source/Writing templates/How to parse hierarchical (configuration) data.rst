@@ -132,10 +132,10 @@ Results:
      {"description": "Peer to AS65002", "neighbor": "10.0.0.2", "remote_as": "65002"}
    ]}}
 
-Using _start_ and _end_ with Nested Groups
--------------------------------------------
+Using _start_ to Start a Block
+------------------------------
 
-When using ``_start_`` indicators in nested groups, patterns after the ``_start_`` pattern will only match within blocks started by the ``_start_`` pattern:
+With a ``_start_`` indicator in a group, patterns after the ``_start_`` pattern will only match within blocks started by the ``_start_`` pattern:
 
 .. code-block:: xml
 

@@ -30,7 +30,7 @@ Group attributes control group behavior and result formation.
    * - ``containsall``, ``contains``, ``exclude``, ``excludeall``, ``equal``, ``del``, ``set``, ``record``, ``to_int``, ``to_ip``, ``itemize``, ``expand``, ``items2dict``, ``contains_val``, ``exclude_val``, ``sformat``, ``cerberus``
      - Group functions given as attributes; see :doc:`Functions`
    * - ``validate``
-     - Not applied as an attribute (`#114 <https://github.com/roc-ops/gottp/issues/114>`_); use ``functions="validate(...)"``
+     - Not applied as an attribute (`#114 <https://github.com/roc-ops/gottp/issues/114>`_). ``functions="validate(...)"`` runs, but adds different fields from TTP's (`#259 <https://github.com/roc-ops/gottp/issues/259>`_)
    * - ``lookup``
      - Not supported (`#75 <https://github.com/roc-ops/gottp/issues/75>`_); skipped with no warning (``functions="lookup(...)"`` warns)
    * - ``yang``
@@ -142,9 +142,8 @@ void
 ``void=""`` discards the group's records. Python TTP raises ``TypeError`` for
 any other value; gottp also accepts ``true``, ``True`` and ``TRUE``, and
 ignores any other value (so ``void="False"`` keeps the records). A void child
-group still takes the lines it matches from its sibling groups; top-level
-groups are not affected, and another top-level group still matches the same
-lines.
+group still takes the lines it matches away from its sibling groups. Other
+top-level groups are not affected: they still match the same lines.
 
 **Example:**
 

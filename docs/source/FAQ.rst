@@ -99,8 +99,10 @@ output ``validate``, ``validate_yangson`` and ``deepdiff``
 **Q: Where are my template's problems reported?**
 
 A: Broken syntax is a compile error from ``CompileTemplate``. Problems gottp
-can work around are in ``GetWarnings()``. ``ValidateTemplate(text)`` checks a
-template without keeping it.
+can work around are in ``GetWarnings()``. ``ValidateTemplate`` only checks
+that the text has a ``<template>`` or ``<group>`` tag
+(`#245 <https://github.com/roc-ops/gottp/issues/245>`_); use
+``CompileTemplate`` and ``GetWarnings()``.
 
 Performance
 -----------

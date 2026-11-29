@@ -42,7 +42,7 @@ To stamp records with a time you choose, pass it as a variable (in
    collection_time = "2024-01-01T12:00:00Z"
    </vars>
 
-   <group name="metrics" set="collection_time, collection_time">
+   <group name="metrics" set="collection_time">
    interface {{ interface }}
     packets: {{ packets | to_int }}
    </group>

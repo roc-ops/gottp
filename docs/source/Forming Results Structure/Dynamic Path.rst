@@ -25,10 +25,43 @@ Combine multiple variables:
 .. code-block:: xml
 
    <group name="devices.{{ device }}.interfaces.{{ interface }}">
-   interface {{ interface }}
+   device {{ device }} interface {{ interface }}
+    mtu {{ mtu }}
    </group>
 
-This creates a nested structure organized by device and interface.
+With this data:
+
+.. code-block:: text
+
+   device R1 interface Gi1
+    mtu 1500
+   device R1 interface Gi2
+    mtu 9000
+   device R2 interface Gi1
+    mtu 1500
+
+both gottp and Python TTP give a nested structure organized by device and
+interface:
+
+.. code-block:: json
+
+   [
+       {
+           "devices": {
+               "R1": {
+                   "interfaces": {
+                       "Gi1": {"mtu": "1500"},
+                       "Gi2": {"mtu": "9000"}
+                   }
+               },
+               "R2": {
+                   "interfaces": {
+                       "Gi1": {"mtu": "1500"}
+                   }
+               }
+           }
+       }
+   ]
 
 How a Record's Path Is Formed
 -----------------------------
