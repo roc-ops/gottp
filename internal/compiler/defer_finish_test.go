@@ -29,6 +29,8 @@ func TestFinishAfterAllMatched(t *testing.T) {
 		{"vars name without a writer", "<vars name=\"info\">x=1</vars>\n<group name=\"a\">\ni {{ n }}\n</group>", false, false},
 		{"custom group functions with a writer", "<group name=\"a\">\ni {{ n | count(var=\"c\") }}\n</group>", true, true},
 		{"custom group functions without a writer", "<group name=\"a\">\ni {{ n }}\n</group>", true, false},
+		{"match record read by a default()", "<group name=\"a\">\na {{ x }}\nq {{ w | default(\"v\") }}\n</group>\n<group name=\"b\">\nb {{ y | record(\"v\") }}\n</group>", false, true},
+		{"count read by a default()", "<group name=\"a\">\na {{ x }}\nq {{ w | default(\"v\") }}\n</group>\n<group name=\"b\">\nb {{ y | count(var=\"v\") }}\n</group>", false, true},
 		{"nested reader", "<group name=\"a\">\ni {{ n | count(var=\"c\") }}\n<group name=\"k\">\n k {{ k }}\n {{ x | set(\"c\") }}\n</group>\n</group>", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

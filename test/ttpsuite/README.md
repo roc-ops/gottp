@@ -9,10 +9,10 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 145 / skipped-by-issue 48 / design 7 of 200
-gottp repros: pass 355 / skipped-by-issue 0 / design 7 of 362
-source-map parity: same 565 / diverge 0 of 565
-stream snapshots: 326 streamable of 565 cases
+TTP 0.10.1 suite: pass 147 / skipped-by-issue 46 / design 7 of 200
+gottp repros: pass 412 / skipped-by-issue 0 / design 7 of 419
+source-map parity: same 622 / diverge 0 of 622
+stream snapshots: 353 streamable of 622 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -289,6 +289,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue159_count_before_first_start_line` | passes; a match before the group's first start line isn't counted: run_re doesn't run that regex there (#159) |
 | `issue159_count_in_child_group` | passes; the same in a child group (#159) |
 | `issue159_count_read_through_chain_var` | passes; a group whose `chain=` names a `<vars>` variable holding functions that read a `count` total sees the total; `ParseStream` refuses the group instead of streaming it without the total (#159, #221 review) |
+| `issue159_count_read_by_match_default` | passes; a match variable's `default("v")` names a variable a later group's `count(var="v")` adds to, and gets the total, as TTP resolves defaults once every group matched; `ParseStream` refuses the group |
 | `issue151_vars_python_literal_escapes` | passes; a `<vars>` dict or list is read as a Python literal before JSON, so `x\/y` keeps its backslash (#151 item 3) |
 | `issue151_vars_two_unnamed_tags` | passes; every `<vars>` tag adds its variables, a later one replacing an earlier one's (#151) |
 | `issue151_vars_named_tag_is_template_var` | passes; a `<vars name>` tag's variables are template variables too, as TTP's `parse_vars` adds them (#151) |
@@ -311,6 +312,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue73_match_record_seen_by_next_input_default` | passes; with `per_template`, a match `record()` in the first input is seen by the second input's `set()` default, through TTP's `global_vars` (#73, #221 review) |
 | `issue73_sformat_and_set_read_recorded_var` | passes; group `set=` and `sformat=` read a variable an earlier input's `record=` wrote, as TTP's read `global_vars` under the input's variables (#73, #221 review) |
 | `issue73_dynamic_path_ignores_earlier_input_record_per_input` | passes; a dynamic path reads only the input's own variables (TTP's `form_path` reads `self.variables`), so a group `record=` from an earlier input never names it (#73, #221 review) |
+| `issue73_match_default_reads_later_group_record` | passes; a match variable's `default("v")` gets the value a later group's match `record("v")` wrote in the same input, for each input; `ParseStream` refuses the group |
 | `issue73_dynamic_path_ignores_earlier_input_record_per_template` | passes; the same with `per_template` (#73, #221 review) |
 | `issue73_group_equal_ignores_count_globvar` | passes; group `equal=` reads only the input's variables, as TTP's `_ttp_["vars"].get`, so a `count(globvar=...)` total isn't its value (#73, #159, #221 review) |
 | `issue191_default_record_to_int` | passes; a `default=` record runs `to_int` (#191) |

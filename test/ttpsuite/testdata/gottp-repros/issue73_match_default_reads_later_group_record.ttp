@@ -1,0 +1,13 @@
+<template results="per_input">
+<input name="first" load="text">
+a 1
+b 2
+</input>
+<group name="a">
+a {{ x }}
+q {{ w | default("v") }}
+</group>
+<group name="b">
+b {{ y | record("v") }}
+</group>
+</template>

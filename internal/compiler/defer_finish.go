@@ -162,13 +162,31 @@ var nonReadingGroupAttrs = map[string]bool{
 }
 
 // readsAtFinish reports whether g reads one of the written variables when
-// its records are made: a default naming it, a dynamic path naming it, or
+// its records are made: a default (or a match variable's default())
+// naming it, a dynamic path naming it, or
 // a group function attribute (or the variable a chain= or functions=
 // names) mentioning it.
 func readsAtFinish(g *CompiledGroup, written map[string]bool, vars map[string]interface{}) bool {
 	for _, v := range g.Defaults {
 		if s, ok := v.(string); ok && written[s] {
 			return true
+		}
+	}
+	// A match variable's default("v") naming a written variable: TTP
+	// resolves it with the group's other defaults (update_groups_runs),
+	// once every group of the input matched.
+	for _, p := range g.Patterns {
+		for _, v := range p.Variables {
+			for _, c := range v.Calls().All {
+				if c.Name != "default" {
+					continue
+				}
+				for _, a := range c.Args {
+					if s, ok := a.(string); ok && written[s] {
+						return true
+					}
+				}
+			}
 		}
 	}
 	for _, m := range dynPathVarRe.FindAllStringSubmatch(g.Name, -1) {

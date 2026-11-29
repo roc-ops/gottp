@@ -119,7 +119,7 @@ func TestCountStreamability(t *testing.T) {
 			}
 			found := false
 			for _, r := range reasons {
-				if strings.Contains(r, "reads a variable count adds to") {
+				if strings.Contains(r, "reads a variable count or record() writes") {
 					found = true
 				}
 			}

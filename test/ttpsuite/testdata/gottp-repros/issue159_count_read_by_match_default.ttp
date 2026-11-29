@@ -1,0 +1,7 @@
+<group name="a">
+a {{ x }}
+q {{ w | default("v") }}
+</group>
+<group name="b">
+b {{ y | count(var="v") }}
+</group>

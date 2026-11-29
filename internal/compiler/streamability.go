@@ -238,10 +238,20 @@ func countReader(g *CompiledGroup, counted map[string]bool, vars map[string]inte
 				continue
 			}
 			for _, c := range v.Calls().All {
+				// A macro() argument names a macro, not a variable (#147).
+				if c.Name == "macro" {
+					continue
+				}
 				targets := map[string]bool{}
-				if c.Name == "count" {
+				switch c.Name {
+				case "count":
 					for _, t := range countTargets(c) {
 						targets[t] = true
+					}
+				case "record":
+					// record()'s last argument is the variable it writes.
+					if len(c.Strs) > 0 {
+						targets[c.Strs[len(c.Strs)-1]] = true
 					}
 				}
 				args := append([]interface{}{}, c.Args...)
@@ -284,16 +294,28 @@ func countReader(g *CompiledGroup, counted map[string]bool, vars map[string]inte
 }
 
 // markCountReaders makes each top group (or descendant) that reads a
-// variable some group's count adds to non-streamable (countReader).
+// variable some group's count adds to, or a match record() writes,
+// non-streamable (countReader).
 func markCountReaders(groups []*CompiledGroup, vars map[string]interface{}) {
 	counted := countedVars(groups)
+	// A match record() writes the input's variables too, and Parse reads
+	// them once every group matched (FinishAfterAllMatched), so its
+	// readers don't stream either. A group record= is refused by rule 6.
+	if matchWritten, _ := WrittenVars(groups, vars); len(matchWritten) > 0 {
+		if counted == nil {
+			counted = make(map[string]bool, len(matchWritten))
+		}
+		for k := range matchWritten {
+			counted[k] = true
+		}
+	}
 	if counted == nil {
 		return
 	}
 	var walk func(g *CompiledGroup)
 	walk = func(g *CompiledGroup) {
 		if how := countReader(g, counted, vars); how != "" {
-			g.NonStreamableReasons = append(g.NonStreamableReasons, fmt.Sprintf("group %q reads a variable count adds to: %s (its total is known only after the whole input)", g.Name, how))
+			g.NonStreamableReasons = append(g.NonStreamableReasons, fmt.Sprintf("group %q reads a variable count or record() writes: %s (its value is known only after the whole input)", g.Name, how))
 			g.Streamable = false
 		}
 		for _, child := range g.Groups {
