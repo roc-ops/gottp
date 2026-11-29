@@ -118,7 +118,7 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **Group `lookup` is not supported** ([#75](https://github.com/roc-ops/gottp/issues/75)), nor are output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)).
 - **`<template pathchar=...>` is ignored** ([#239](https://github.com/roc-ops/gottp/issues/239)).
 - **Nested `<template>` children are merged into one result** ([#77](https://github.com/roc-ops/gottp/issues/77)).
-- **`<extend>`**: `<vars>` from the extended file are not loaded, some filters (for example `groups=` naming a group with a dynamic path) don't select what TTP selects, `<extend>` inside a `<group>` is ignored, and `<extend macro=...>` is ignored ([#93](https://github.com/roc-ops/gottp/issues/93), [#74](https://github.com/roc-ops/gottp/issues/74), [#202](https://github.com/roc-ops/gottp/issues/202)).
+- **`<extend>`**: a named `<vars name="...">` from the extended file doesn't reach the result and the `vars=` filter is ignored, `<extend>` inside a `<group>` is ignored, and `<extend macro=...>` is ignored ([#93](https://github.com/roc-ops/gottp/issues/93), [#74](https://github.com/roc-ops/gottp/issues/74), [#202](https://github.com/roc-ops/gottp/issues/202)).
 - **Formatter output from `<output>`** gets an extra list level ([#98](https://github.com/roc-ops/gottp/issues/98)), and a group's `output=` results are merged into the main result ([#110](https://github.com/roc-ops/gottp/issues/110)).
 
 Compile each template and read `GetWarnings()`. GoTTP warns about many constructs it reads differently from TTP, or not at all.
@@ -345,7 +345,7 @@ compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 | Python macros | ✅ | ⚠️ | Run as Starlark; `_ttp_` is empty; some syntax unsupported |
 | JavaScript macros | ❌ | ✅ | GoTTP only |
 | Go functions | ❌ | ✅ | `CompileOptions.Functions` / `ParseOptions.Functions` |
-| Template extension | ✅ | ⚠️ | Some filters, `<vars>` from the extended file, and `<extend>` in a group |
+| Template extension | ✅ | ⚠️ | Named `<vars>` from the extended file, the `vars=` filter, and `<extend>` in a group |
 | YANG validation | `validate_yangson` | `ParseWithValidation` | Different features; see the User Guide |
 | Stateless parsing | ❌ | ✅ | |
 | Saved compiled templates | ❌ | ✅ | gob, JSON, YAML |
