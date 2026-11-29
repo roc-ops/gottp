@@ -1,0 +1,2 @@
+<extend template="../gottp-repros/issue202_macros.extended"/>
+<extend template="../gottp-repros/issue74_vlans.extended" macro="rename"/>

@@ -1,0 +1,13 @@
+[
+ [
+  {
+   "site_info": {
+    "region": "emea"
+   },
+   "devices": {
+    "hostname": "r1",
+    "role": "role"
+   }
+  }
+ ]
+]

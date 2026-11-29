@@ -1,0 +1,8 @@
+<macro>
+def rename(text):
+    return text.replace('name="vlans"', 'name="l2"')
+</macro>
+<group name="interfaces">
+interface {{ interface }}
+<extend template="../gottp-repros/issue74_vlans.extended" macro="rename"/>
+</group>

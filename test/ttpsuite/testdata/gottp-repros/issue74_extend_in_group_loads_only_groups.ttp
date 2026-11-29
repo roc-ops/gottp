@@ -1,0 +1,4 @@
+<group name="bgp">
+router bgp {{ asn }}
+<extend template="../gottp-repros/issue74_peer_groups.extended"/>
+</group>

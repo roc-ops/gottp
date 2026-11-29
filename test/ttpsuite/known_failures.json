@@ -32,6 +32,9 @@
   "gottp-repros/issue64_default_matches_text_with_spaces": {
    "reason": "design: a default() variable without a regex matches any text, also with spaces, where TTP uses WORD (#64)"
   },
+  "gottp-repros/issue74_lines_after_extend_in_group_are_kept": {
+   "reason": "design: the template lines after an <extend> in a group are kept; TTP loses them when it replaces the tag"
+  },
   "gottp-repros/issue80_deepdiff_in_order_reordered": {
    "reason": "design: deepdiff lists added and removed dict keys (verbose_level 0 and 1) in sorted key order, where DeepDiff lists them in the dict's insertion order; gottp's dicts keep no insertion order (#80)"
   },
@@ -44,6 +47,9 @@
   },
   "gottp-repros/issue80_jinja2_unsupported_macro": {
    "reason": "design: format=\"jinja2\" renders a subset of Jinja2; a {% macro %} tag is outside it, so the template fails to compile rather than render differently (#80)"
+  },
+  "gottp-repros/issue93_nested_extend_loads_all_tags": {
+   "reason": "design: a template that a top-level extended template extends loads all its tags; TTP loads only its <group> and <extend> tags"
   },
   "gottp-repros/issue98_yaml_output_is_the_result": {
    "issue": 263,
@@ -67,47 +73,15 @@
    "reason": "design: python macro (the macro block uses \"import ipaddress\")"
   },
   "test_extend_tag/test_extend_tag_from_file_lookups_filter": {
-   "issue": 93,
-   "reason": "<vars> from the extended file are not loaded"
-  },
-  "test_extend_tag/test_extend_tag_from_file_nested_group_filter": {
-   "issue": 74,
-   "reason": "<extend> inside a <group> is ignored"
+   "issue": 289,
+   "reason": "the extended file's <vars load=\"yaml\"> repeats a key, which gottp's YAML loader rejects"
   },
   "test_extend_tag/test_extend_tag_from_file_vars_and_lookup": {
-   "issue": 93,
-   "reason": "<vars> from the extended file are not loaded"
-  },
-  "test_extend_tag/test_extend_tag_from_file_vars_filter": {
-   "issue": 93,
-   "reason": "<extend vars=...> filter: the selected <vars> are not loaded"
+   "issue": 289,
+   "reason": "the extended file's <vars load=\"yaml\"> repeats a key, which gottp's YAML loader rejects"
   },
   "test_extend_tag/test_extend_tag_from_file_with_macro": {
    "reason": "design: python macro (the macro uses an f-string)"
-  },
-  "test_extend_tag/test_extend_tag_from_file_with_vars_inputs_filter": {
-   "issue": 93,
-   "reason": "<vars> from the extended file are not loaded"
-  },
-  "test_extend_tag/test_extend_tag_within_group": {
-   "issue": 74,
-   "reason": "<extend> inside a <group> is ignored"
-  },
-  "test_extend_tag/test_extend_tag_within_group_with_anonymous_group": {
-   "issue": 74,
-   "reason": "<extend> inside a <group> is ignored"
-  },
-  "test_extend_tag/test_extend_tag_within_group_with_child_groups_above": {
-   "issue": 74,
-   "reason": "<extend> inside a <group> is ignored"
-  },
-  "test_extend_tag/test_extend_tag_within_group_with_multiple_groups": {
-   "issue": 74,
-   "reason": "<extend> inside a <group> is ignored"
-  },
-  "test_extend_tag/test_extend_tag_within_group_with_non_hierarch_template": {
-   "issue": 74,
-   "reason": "<extend> inside a <group> is ignored"
   },
   "test_group_functions/test_group_validate_function": {
    "issue": 114,

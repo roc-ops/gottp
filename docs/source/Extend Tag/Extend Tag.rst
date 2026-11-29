@@ -1,7 +1,15 @@
 Extend Tag
 ==========
 
-Extend tag helps to extend template with other templates to facilitate re-use of templates. This allows you to include groups, inputs, outputs, variables, lookups, and macros from other templates.
+Extend tag helps to extend template with other templates to facilitate re-use of templates. The tags of the
+extended template are loaded as if they were written in place of the ``<extend>`` tag, so their order counts as
+it does in Python TTP: ``<vars>`` after the ``<extend>`` override the extended template's variables, and the
+extended template's ``<vars>`` override those before it.
+
+An ``<extend>`` can be inside a group, at any depth. There only the extended template's ``<group>`` and
+``<extend>`` tags are loaded, as in Python TTP; its ``<vars>``, ``<input>``, ``<lookup>``, ``<output>`` and
+``<macro>`` tags are ignored, with a warning (``GetWarnings()``), and of the filters only ``groups`` applies. An
+extended template that is only text adds its text to the group's own text, before the group's first child tag.
 
 Extend Attributes
 -----------------
@@ -21,18 +29,23 @@ Extend Attributes
    * - ``outputs``
      - Comma-separated list of output names to include
    * - ``vars``
-     - Comma-separated list of variable names to include
+     - Comma-separated list of ``<vars name="...">`` tag names to include
    * - ``lookups``
      - Comma-separated list of lookup names to include
    * - ``macro``
-     - Comma-separated list of macro names to include
+     - Name of a macro to run on the extended template's text before it loads
 
 template
 --------
 
 ``template="/path/to/template.ttp"``
 
-Path to template file to extend from. This is a required attribute.
+Path to template file to extend from. This is a required attribute. As in Python TTP, a relative path is
+relative to the working directory, not to the template's ``base_path``; a path that isn't a file there is looked
+up in the directory the ``TTP_TEMPLATES_DIR`` environment variable names. Python TTP reads a
+``ttp://path`` from the ttp_templates package, which gottp doesn't have: gottp looks for the path without
+``ttp://`` in those two places. A path that names no file fails the compile. gottp in the browser (the editor's
+WebAssembly build) can't read files, so an ``<extend>`` there fails the compile.
 
 **Example:**
 
@@ -44,15 +57,12 @@ Path to template file to extend from. This is a required attribute.
 Selective Extension
 -------------------
 
-These attributes include only some elements of the extended template. gottp
-applies the ``groups``, ``inputs``, ``outputs`` and ``lookups`` filters, and loads the
-extended file's ``<vars>`` (Python literals or ``load="yaml"``). Not yet
-(`#93 <https://github.com/roc-ops/gottp/issues/93>`_): a named
-``<vars name="...">`` tag in the extended file doesn't reach the result, and
-the ``vars`` filter keeps variables by their own name: gottp's ``vars="x"``
-keeps the unnamed ``<vars>`` variable ``x``, where TTP's keeps only the
-``<vars name="x">`` tags. An ``<extend>`` inside
-a ``<group>`` is ignored (`#74 <https://github.com/roc-ops/gottp/issues/74>`_).
+These attributes include only some elements of the extended template. Each filter keeps the tags of its kind
+whose ``name`` it lists, and every tag of a kind without a filter is kept. ``groups`` also takes a group's index
+among the extended template's groups, from 0. ``vars`` filters ``<vars>`` tags by their ``name``, as in Python
+TTP: ``vars="x"`` keeps ``<vars name="x">`` and drops a ``<vars>`` tag without a name, so it doesn't pick a
+single variable. A named ``<vars>`` tag that is kept is saved in the results under its name, as in the template
+itself.
 
 **Include Specific Groups:**
 
@@ -81,7 +91,10 @@ a ``<group>`` is ignored (`#74 <https://github.com/roc-ops/gottp/issues/74>`_).
 
 **Run a Macro on the Template Text:**
 
-In Python TTP, ``macro`` names one macro, which gets the extended template's text before it loads and returns the text to use. gottp reads the attribute but doesn't run the macro yet (`#202 <https://github.com/roc-ops/gottp/issues/202>`_).
+``macro`` names one macro, which gets the extended template's text before it loads and returns the text to
+use, as in Python TTP. The macro comes from the template's own ``<macro>`` tags, before or after the
+``<extend>``; a macro an extended template defines can't be used. A name that no macro block defines is
+skipped, and a macro that fails, or returns something other than text, fails the compile.
 
 .. code-block:: xml
 
@@ -136,14 +149,48 @@ Example
    </template>
 
 The extended template gets the ``interfaces`` group from the base template,
-plus its own ``vlans`` group. In Python TTP, ``vars="default_vrf"`` picks only a
+plus its own ``vlans`` group. ``vars="default_vrf"`` picks only a
 ``<vars name="default_vrf">`` tag, so the base's unnamed ``<vars>`` isn't
-loaded and ``default_vrf`` stays undefined. gottp's ``vars`` filter keeps
-variables by their own name, so it keeps ``default_vrf`` (#93).
+loaded and ``default_vrf`` stays undefined.
 
 A base file wrapped in ``<template>`` becomes a child template in TTP. TTP
 then parses only the child template, so the extended template's own ``vlans``
-group gives nothing; gottp gives both groups.
+group gives nothing; gottp gives both groups (`#77 <https://github.com/roc-ops/gottp/issues/77>`_).
+
+Extending inside a group
+------------------------
+
+**peers.ttp:**
+
+.. code-block:: xml
+
+   <group name="peers">
+    neighbor {{ peer }} remote-as {{ asn }}
+   </group>
+
+**Template:**
+
+.. code-block:: xml
+
+   <group name="bgp">
+   router bgp {{ asn }}
+   <extend template="peers.ttp"/>
+   </group>
+
+``peers`` becomes a child group of ``bgp``.
+
+Where gottp differs
+-------------------
+
+Python TTP drops some template content while it expands ``<extend>`` tags; gottp keeps it (see
+`KNOWN_DIFFERENCES.md <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#extend-keeps-what-ttp-drops-deliberate>`__):
+
+* the template lines after an ``<extend>`` tag, which TTP loses;
+* an ``<extend>`` right after an ``<extend>`` that adds no tags (a text-only template, or a filter that keeps
+  nothing), which TTP skips;
+* the ``<vars>``, ``<input>``, ``<lookup>``, ``<output>`` and ``<macro>`` tags of a template that a top-level
+  extended template extends, which TTP drops as if that ``<extend>`` were inside a group;
+* an ``<extend>`` inside a ``<g>`` or ``<grp>`` group, which TTP doesn't expand.
 
 Note: Extend functionality requires that the base template file is accessible at the specified path.
 

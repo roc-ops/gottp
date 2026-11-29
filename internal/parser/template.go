@@ -29,18 +29,7 @@ type Template struct {
 	Lookups       []*Lookup
 	Macros        []*Macro
 	Templates     []*Template // child templates
-	Extends       []*Extend
 
-	// TopText is the template's text outside any child tag, kept while the
-	// template's only child tags are <extend>: Python TTP appends the text
-	// of an extended template that is only text to it, and makes it an
-	// implicit _anonymous_ group only if no tag is left (see
-	// TopTextPending and applyTopText).
-	TopText string
-	// TopTextPending reports that the template's only child tags are
-	// <extend>, so whether TopText becomes an implicit _anonymous_ group is
-	// decided when the extends are resolved.
-	TopTextPending bool
 	// Warnings lists non-fatal issues found while parsing, such as text
 	// outside any <group> that is ignored.
 	Warnings []string
@@ -158,18 +147,6 @@ type Lookup struct {
 type Macro struct {
 	Language   string // "starlark", "javascript", "python" (default: "starlark")
 	Content    string
-	Attributes map[string]string
-}
-
-// Extend represents an extend tag
-type Extend struct {
-	Template   string
-	Macro      string
-	Groups     []string
-	Inputs     []string
-	Vars       []string
-	Lookups    []string
-	Outputs    []string
 	Attributes map[string]string
 }
 
@@ -761,6 +738,66 @@ func isKnownTagStart(text string, i int) bool {
 
 // ParseTemplate parses a TTP template from XML text
 func ParseTemplate(templateText string) (*Template, error) {
+	root, stray, shortTagWarnings, err := parseRoot(templateText)
+	if err != nil {
+		return nil, err
+	}
+	// Python TTP replaces each <extend> tag with the extended template's
+	// tags before it reads the template (handle_extend).
+	extendWarnings, err := expandExtends(&root)
+	if err != nil {
+		return nil, err
+	}
+
+	tmpl := &Template{
+		Name:          "_root_template_",
+		ResultsMethod: "per_input",
+		PathChar:      ".",
+		Vars:          make(map[string]interface{}),
+		Groups:        []*Group{},
+		Inputs:        []*Input{},
+		Outputs:       []*Output{},
+		Lookups:       []*Lookup{},
+		Macros:        []*Macro{},
+		Templates:     []*Template{},
+	}
+
+	// Extract template attributes
+	for key, value := range root.Attrs {
+		switch key {
+		case "name":
+			tmpl.Name = value
+		case "base_path":
+			tmpl.BasePath = value
+		case "results":
+			tmpl.ResultsMethod = value
+		case "pathchar":
+			tmpl.PathChar = value
+		}
+	}
+
+	// Parse child elements
+	if err := tmpl.parseElements(root.Children); err != nil {
+		return nil, err
+	}
+
+	tmpl.applyTopText(root.Content, root.Children, false)
+	// Text beside the top-level tags (e.g. after a top-level <group> or
+	// <template>): Python TTP wraps the template in <template>, where that
+	// text sits beside tags, so it is ignored.
+	if line := FirstTextLine(stray); line != "" {
+		tmpl.Warnings = append(tmpl.Warnings, TopTextIgnoredWarning(line))
+	}
+	warnings := append(shortTagWarnings, extendWarnings...)
+	tmpl.Warnings = append(warnings, tmpl.Warnings...)
+
+	return tmpl, nil
+}
+
+// parseRoot reads a template's text into its root <template> element. It
+// returns the text beside the top-level elements, when the template isn't
+// one <template> element, and the warnings of the short tag scan.
+func parseRoot(templateText string) (xmlElement, string, []string, error) {
 	// Escape bare < and > inside <macro> and <doc> blocks before XML parsing
 	templateText, shortTagWarnings := escapeContentBlocks(templateText)
 
@@ -798,7 +835,7 @@ func ParseTemplate(templateText string) (*Template, error) {
 					break
 				}
 				if err2 != nil {
-					return nil, fmt.Errorf("failed to parse template XML: %w", err2)
+					return xmlElement{}, "", nil, fmt.Errorf("failed to parse template XML: %w", err2)
 				}
 				switch t := tok2.(type) {
 				case xml.StartElement:
@@ -892,50 +929,7 @@ doneParsingRoot:
 			Children: []xmlElement{root},
 		}
 	}
-
-	tmpl := &Template{
-		Name:          "_root_template_",
-		ResultsMethod: "per_input",
-		PathChar:      ".",
-		Vars:          make(map[string]interface{}),
-		Groups:        []*Group{},
-		Inputs:        []*Input{},
-		Outputs:       []*Output{},
-		Lookups:       []*Lookup{},
-		Macros:        []*Macro{},
-		Templates:     []*Template{},
-		Extends:       []*Extend{},
-	}
-
-	// Extract template attributes
-	for key, value := range root.Attrs {
-		switch key {
-		case "name":
-			tmpl.Name = value
-		case "base_path":
-			tmpl.BasePath = value
-		case "results":
-			tmpl.ResultsMethod = value
-		case "pathchar":
-			tmpl.PathChar = value
-		}
-	}
-
-	// Parse child elements
-	if err := tmpl.parseElements(root.Children); err != nil {
-		return nil, err
-	}
-
-	tmpl.applyTopText(root.Content, root.Children, false)
-	// Text beside the top-level tags (e.g. after a top-level <group> or
-	// <template>): Python TTP wraps the template in <template>, where that
-	// text sits beside tags, so it is ignored.
-	if line := FirstTextLine(strayText.String()); line != "" {
-		tmpl.Warnings = append(tmpl.Warnings, TopTextIgnoredWarning(line))
-	}
-	tmpl.Warnings = append(shortTagWarnings, tmpl.Warnings...)
-
-	return tmpl, nil
+	return root, strayText.String(), shortTagWarnings, nil
 }
 
 // TopTextIgnoredWarning is the compile warning for text outside any
@@ -982,10 +976,9 @@ func NewImplicitAnonymousGroup(text string) *Group {
 // child tags at all. With any tag present (<vars>, <macro>, <doc>,
 // <input>, <group>, ...) the text is ignored, and a warning says so.
 //
-// When the only child tags are <extend>, the decision waits for extend
-// resolution: TTP appends the text of an extended template that is only
-// text to this text and removes the tag, and other extended templates add
-// tags.
+// The <extend> tags are expanded by then (expandExtends): an extended
+// template that is only text added its text, and other extended templates
+// added their tags.
 //
 // A nested <template> never gets an implicit group: TTP builds it from
 // ET.tostring(element, encoding="UTF-8"), bytes that construct_etree
@@ -1007,9 +1000,6 @@ func (t *Template) applyTopText(text string, children []xmlElement, nested bool)
 		t.Warnings = append(t.Warnings, TopTextIgnoredWarning(line))
 	case len(children) == 0:
 		t.Groups = append(t.Groups, NewImplicitAnonymousGroup(text))
-	case onlyExtendTags(children):
-		t.TopText = text
-		t.TopTextPending = true
 	default:
 		t.Warnings = append(t.Warnings, TopTextIgnoredWarning(line))
 	}
@@ -1032,16 +1022,6 @@ func unknownTag(text string) string {
 		}
 	}
 	return ""
-}
-
-// onlyExtendTags reports whether every element is an <extend> tag.
-func onlyExtendTags(elements []xmlElement) bool {
-	for _, elem := range elements {
-		if strings.ToLower(elem.XMLName.Local) != "extend" {
-			return false
-		}
-	}
-	return true
 }
 
 // parseElements parses child XML elements
@@ -1100,13 +1080,6 @@ func (t *Template) parseElements(elements []xmlElement) error {
 
 		case "doc":
 			t.Doc += elem.Content + "\n"
-
-		case "extend":
-			extend, err := t.parseExtend(elem)
-			if err != nil {
-				return err
-			}
-			t.Extends = append(t.Extends, extend)
 
 		default:
 			// Unknown tag, log warning but continue
@@ -1513,52 +1486,6 @@ func (t *Template) parseMacro(elem xmlElement) (*Macro, error) {
 	return macro, nil
 }
 
-// parseExtend parses an extend element
-func (t *Template) parseExtend(elem xmlElement) (*Extend, error) {
-	extend := &Extend{
-		Attributes: make(map[string]string),
-	}
-
-	// Extract attributes
-	for key, value := range elem.Attrs {
-		extend.Attributes[key] = value
-
-		switch key {
-		case "template":
-			extend.Template = value
-		case "macro":
-			extend.Macro = value
-		case "groups":
-			extend.Groups = strings.Split(value, ",")
-			for i := range extend.Groups {
-				extend.Groups[i] = strings.TrimSpace(extend.Groups[i])
-			}
-		case "inputs":
-			extend.Inputs = strings.Split(value, ",")
-			for i := range extend.Inputs {
-				extend.Inputs[i] = strings.TrimSpace(extend.Inputs[i])
-			}
-		case "vars":
-			extend.Vars = strings.Split(value, ",")
-			for i := range extend.Vars {
-				extend.Vars[i] = strings.TrimSpace(extend.Vars[i])
-			}
-		case "lookups":
-			extend.Lookups = strings.Split(value, ",")
-			for i := range extend.Lookups {
-				extend.Lookups[i] = strings.TrimSpace(extend.Lookups[i])
-			}
-		case "outputs":
-			extend.Outputs = strings.Split(value, ",")
-			for i := range extend.Outputs {
-				extend.Outputs[i] = strings.TrimSpace(extend.Outputs[i])
-			}
-		}
-	}
-
-	return extend, nil
-}
-
 // parseVars parses a vars element, as Python TTP's parse_vars does: the
 // tag's variables (load= picks the format, Python by default) update the
 // template's variables, so a later tag overrides an earlier one, and a tag
@@ -1611,9 +1538,16 @@ func (t *Template) parseVars(elem xmlElement) error {
 
 // parseChildTemplate parses a child template element
 func parseChildTemplate(elem xmlElement) (*Template, error) {
+	// Python TTP builds a nested template as a template of its own, which
+	// expands its own <extend> tags with its own macros.
+	extendWarnings, err := expandExtends(&elem)
+	if err != nil {
+		return nil, err
+	}
 	// Instead of re-serializing to XML and re-parsing (which loses child elements),
 	// directly build the Template struct from the already-parsed xmlElement.
 	childTmpl := &Template{
+		Warnings:      extendWarnings,
 		Name:          "_root_template_",
 		ResultsMethod: "per_input",
 		PathChar:      ".",
@@ -1624,7 +1558,6 @@ func parseChildTemplate(elem xmlElement) (*Template, error) {
 		Lookups:       []*Lookup{},
 		Macros:        []*Macro{},
 		Templates:     []*Template{},
-		Extends:       []*Extend{},
 	}
 
 	// Extract template attributes

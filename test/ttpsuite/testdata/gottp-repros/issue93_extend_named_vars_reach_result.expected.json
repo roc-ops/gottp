@@ -1,0 +1,16 @@
+[
+ [
+  {
+   "owner_info": {
+    "team": "neteng"
+   },
+   "site_info": {
+    "region": "emea"
+   },
+   "devices": {
+    "hostname": "r1",
+    "role": "core"
+   }
+  }
+ ]
+]

@@ -1,0 +1,5 @@
+<group name="bgp">
+router bgp {{ asn }}
+<extend template="../gottp-repros/issue74_router_id.extended"/>
+ bgp log-neighbor-changes {{ log_changes | set(True) }}
+</group>

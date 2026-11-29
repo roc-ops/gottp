@@ -1,0 +1,10 @@
+<vars>
+role = "core"
+site = "ext"
+</vars>
+<vars name="site_info">
+region = "emea"
+</vars>
+<vars name="owner_info">
+team = "neteng"
+</vars>

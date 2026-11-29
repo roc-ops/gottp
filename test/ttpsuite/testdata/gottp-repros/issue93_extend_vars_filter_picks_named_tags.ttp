@@ -1,0 +1,5 @@
+<extend template="../gottp-repros/issue93_site_vars.extended" vars="site_info"/>
+<group name="devices">
+hostname {{ hostname }}
+{{ role | set(role) }}
+</group>

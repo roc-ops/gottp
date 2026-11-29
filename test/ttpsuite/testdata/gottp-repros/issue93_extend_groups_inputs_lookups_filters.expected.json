@@ -1,0 +1,10 @@
+[
+ [
+  {
+   "hosts": {
+    "hostname": "edge1",
+    "site": "par"
+   }
+  }
+ ]
+]

@@ -1,0 +1,14 @@
+[
+ [
+  {
+   "vlans": {
+    "name": "a",
+    "vlan": "10"
+   },
+   "devices": {
+    "hostname": "r1",
+    "role": "role"
+   }
+  }
+ ]
+]

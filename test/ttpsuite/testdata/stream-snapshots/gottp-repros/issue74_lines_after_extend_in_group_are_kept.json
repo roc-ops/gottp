@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"bgp","src_range":[0,62],"record":{"asn":"65100","log_changes":true,"rid":"1.1.1.1"}}
+ ]
+}

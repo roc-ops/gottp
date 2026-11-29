@@ -1,0 +1,5 @@
+router bgp 65100
+ vrf A
+ router-id 1.1.1.1
+ vrf B
+ router-id 2.2.2.2

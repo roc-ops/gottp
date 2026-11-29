@@ -118,7 +118,7 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **Group `lookup` is not supported** ([#75](https://github.com/roc-ops/gottp/issues/75)), nor is output `validate` ([#80](https://github.com/roc-ops/gottp/issues/80)). Output `validate_yangson` and `format="n2g"` fail the parse ([#276](https://github.com/roc-ops/gottp/issues/276), [#277](https://github.com/roc-ops/gottp/issues/277)).
 - **`<template pathchar=...>` is ignored** ([#239](https://github.com/roc-ops/gottp/issues/239)).
 - **Nested `<template>` children are merged into one result** ([#77](https://github.com/roc-ops/gottp/issues/77)).
-- **`<extend>`**: a named `<vars name="...">` from the extended file doesn't reach the result; the `vars=` filter keeps variables by their own name, where TTP's `vars="x"` keeps the `<vars name="x">` tag; `<extend>` inside a `<group>` is ignored; and `<extend macro=...>` is ignored ([#93](https://github.com/roc-ops/gottp/issues/93), [#74](https://github.com/roc-ops/gottp/issues/74), [#202](https://github.com/roc-ops/gottp/issues/202)).
+- **`<extend>`** keeps template content that TTP drops while it expands the tag: the template lines after the tag, an `<extend>` right after one that adds no tags, and the `<vars>`, `<input>`, `<lookup>`, `<output>` and `<macro>` tags of a template that an extended template extends ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)).
 - **Short tag names** (`<o>`, `<out>`, `<i>`, `<in>`, `<v>`, `<g>`, `<grp>`) are tags only where their long form would make sense. In a data line (`<i>` inside a group, `{{` in an attribute TTP doesn't read such as `id`, a `<g>` among markup lines such as `<svg>`, other text on the line) or a `<macro>`, `<doc>`, `<input>`, `<vars>` or `<lookup>` body they are template text, as in v0.1.14, and `GetWarnings()` names the line; TTP reads them as tags and fails or gives other results. If the short tags left don't all nest as XML tags, all of them are text. Check `GetWarnings()` for a template with `<i>`, `<g>` or `<o>` in its data lines.
 - **`format="yaml"`** text differs from PyYAML's: quoting and indentation ([#263](https://github.com/roc-ops/gottp/issues/263)).
 - **A group's `output=` with `results="per_template"`** and several inputs: gottp keeps every input's records in the first item of the result and adds the group's output results after it. TTP adds the later inputs' records to the last group output result.
@@ -347,7 +347,7 @@ compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 | Python macros | ✅ | ⚠️ | Run as Starlark; `_ttp_` is empty; some syntax unsupported |
 | JavaScript macros | ❌ | ✅ | GoTTP only |
 | Go functions | ❌ | ✅ | `CompileOptions.Functions` / `ParseOptions.Functions` |
-| Template extension | ✅ | ⚠️ | The `vars=` filter, named `<vars>` from the extended file, and `<extend>` in a group |
+| Template extension | ✅ | ✅ | gottp keeps some template content TTP drops; `ttp://` paths aren't read from the ttp_templates package |
 | YANG validation | `validate_yangson` | `ParseWithValidation` | Different features; see the User Guide |
 | Stateless parsing | ❌ | ✅ | |
 | Saved compiled templates | ❌ | ✅ | gob, JSON, YAML |

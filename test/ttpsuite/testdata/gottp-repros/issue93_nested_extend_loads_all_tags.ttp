@@ -1,0 +1,5 @@
+<extend template="../gottp-repros/issue93_nested.extended"/>
+<group name="devices">
+hostname {{ hostname }}
+{{ role | set(role) }}
+</group>

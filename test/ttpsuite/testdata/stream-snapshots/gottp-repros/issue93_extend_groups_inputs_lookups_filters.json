@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"hosts","src_range":[1,16],"record":{"hostname":"edge1","site":"par"}}
+ ]
+}

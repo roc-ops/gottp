@@ -1,0 +1,5 @@
+<extend template="../gottp-repros/issue74_vlans.extended" macro="rename"/>
+<macro>
+def rename(text):
+    return text.replace('name="vlans"', 'name="l2"')
+</macro>

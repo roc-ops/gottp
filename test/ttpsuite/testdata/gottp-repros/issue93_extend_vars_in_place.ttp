@@ -1,0 +1,12 @@
+<vars>
+role = "top_before"
+</vars>
+<extend template="../gottp-repros/issue93_site_vars.extended"/>
+<vars>
+site = "top_after"
+</vars>
+<group name="devices">
+hostname {{ hostname }}
+{{ role | set(role) }}
+{{ site | set(site) }}
+</group>
