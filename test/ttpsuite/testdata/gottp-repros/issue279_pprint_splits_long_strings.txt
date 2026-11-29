@@ -1,0 +1,4 @@
+interface GigabitEthernet1/0/1
+ description uplink to the core switch in the main distribution frame, rack 12, it's port 48
+interface GigabitEthernet1/0/2
+ description short

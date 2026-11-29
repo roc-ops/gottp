@@ -10,9 +10,9 @@ import (
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/jinja2"
+	"github.com/roc-ops/gottp/internal/pyfmt"
 	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/tabulate"
-	"gopkg.in/yaml.v3"
 )
 
 // Function represents an output function
@@ -323,13 +323,16 @@ func formatJSON(data interface{}, args []string, kwargs map[string]interface{}) 
 	return s, nil
 }
 
-// formatYAML converts data to YAML string
+// formatYAML is Python TTP's yaml formatter
+// (ttp/formatters/yaml_formatter.py): PyYAML's
+// yaml.dump(data, default_flow_style=False), which pyfmt.YAMLDump writes
+// byte for byte (#263).
 func formatYAML(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	yamlBytes, err := yaml.Marshal(data)
+	s, err := pyfmt.YAMLDump(data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal YAML: %w", err)
 	}
-	return string(yamlBytes), nil
+	return s, nil
 }
 
 // formatTable is Python TTP's table formatter (ttp/formatters/table_formatter.py),
@@ -786,12 +789,11 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 	return result, nil
 }
 
-// formatPPrint converts data to pretty-printed string (similar to Python pprint)
-// Python TTP uses pprint.pformat() which produces Python dict representation
+// formatPPrint is Python TTP's pprint formatter
+// (ttp/formatters/pprint_formatter.py): pprint.pformat(data, indent=4),
+// which pyfmt.PFormat writes byte for byte (#279).
 func formatPPrint(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	// Python's pprint produces Python dict representation, not JSON
-	// pprint.pformat() sorts dict keys alphabetically
-	return pythonLikeString(data, true), nil
+	return pyfmt.PFormat(data)
 }
 
 // formatTabulate is Python TTP's tabulate formatter

@@ -1,0 +1,17 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,6],"record":{"n":"yes"}},
+  {"group_path":"g","src_range":[6,12],"record":{"n":"Off"}},
+  {"group_path":"g","src_range":[12,18],"record":{"n":"007"}},
+  {"group_path":"g","src_range":[18,24],"record":{"n":"1.5"}},
+  {"group_path":"g","src_range":[24,37],"record":{"n":"2024-01-01"}},
+  {"group_path":"g","src_range":[37,44],"record":{"n":"null"}},
+  {"group_path":"g","src_range":[44,48],"record":{"n":"~"}},
+  {"group_path":"g","src_range":[48,55],"record":{"n":"a: b"}},
+  {"group_path":"g","src_range":[55,62],"record":{"n":"a #b"}},
+  {"group_path":"g","src_range":[62,68],"record":{"n":"- x"}},
+  {"group_path":"g","src_range":[68,75],"record":{"n":"it's"}},
+  {"group_path":"g","src_range":[75,83],"record":{"n":"café"}},
+  {"group_path":"g","src_range":[83,89],"record":{"n":"[x]"}}
+ ]
+}

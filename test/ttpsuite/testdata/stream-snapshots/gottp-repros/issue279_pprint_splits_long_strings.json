@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[0,124],"record":{"description":"uplink to the core switch in the main distribution frame, rack 12, it's port 48","name":"GigabitEthernet1/0/1"}},
+  {"group_path":"interfaces","src_range":[124,174],"record":{"description":"short","name":"GigabitEthernet1/0/2"}}
+ ]
+}

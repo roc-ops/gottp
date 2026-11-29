@@ -72,7 +72,7 @@ GoTTP supports the following output formatters:
 * **json** - Results transformed into JSON structured, multi-line text
 * **csv** - Results transformed into CSV spreadsheet format
 * **table** - Results transformed into a list of lists, each list representing table row
-* **pprint** - Results formatted in a pretty-printed, human-readable format
+* **pprint** - Results formatted as Python's ``pprint.pformat(data, indent=4)``
 * **tabulate** - Results formatted as a plain-text table with aligned columns
 * **excel** - Excel workbook (.xlsx), saved by the file returner
 * **jinja2** - Results rendered with a Jinja2 template from the output tag's text (a subset of Jinja2)
@@ -153,11 +153,3 @@ Output Attributes
    Returners
    Functions
 
-
-Known differences
------------------
-
-These open issues affect outputs:
-
-* ``format="yaml"`` text differs from PyYAML's
-  (`#263 <https://github.com/roc-ops/gottp/issues/263>`_).

@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 169 / skipped-by-issue 25 / design 6 of 200
-gottp repros: pass 642 / skipped-by-issue 3 / design 14 of 659
-source-map parity: same 862 / diverge 0 of 862
-stream snapshots: 536 streamable of 862 cases
+gottp repros: pass 648 / skipped-by-issue 1 / design 14 of 663
+source-map parity: same 866 / diverge 0 of 866
+stream snapshots: 540 streamable of 866 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -529,7 +529,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue98_table_output_two_inputs` | ...one table for both inputs (#98) | passes |
 | `issue98_pprint_output_is_the_result` | `format="pprint"` (#98) | passes |
 | `issue98_pprint_output_two_inputs` | ...with two inputs (#98) | passes |
-| `issue98_yaml_output_is_the_result` | `format="yaml"` (#98) | #263 (PyYAML's text) |
+| `issue98_yaml_output_is_the_result` | `format="yaml"` (#98) | passes |
 | `issue98_two_json_outputs_chain` | a second `<output format="json"/>` formats the first one's text (#98) | passes |
 | `issue98_raw_output_keeps_result` | `format="raw"` leaves the result as it is (#98) | passes |
 | `issue110_group_output_separate_item` | a group's `output=` result is an item of its own after the other groups' results (#110) | passes |
@@ -540,7 +540,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue110_group_output_group_not_matched` | the group with `output=` didn't match: the result is the other groups' dict (#110) | passes |
 | `issue110_group_output_filtered_out` | the group matched but its record was filtered out: its item is `{}` (#110) | passes |
 | `issue110_group_output_filtered_out_json` | ...and `"{}"` with `format="json"` (#110) | passes |
-| `issue110_group_output_and_global_output` | a group-specific output and a template `<output format="yaml"/>` (#110) | #263 (PyYAML's text) |
+| `issue110_group_output_and_global_output` | a group-specific output and a template `<output format="yaml"/>` (#110) | passes |
 | `issue110_group_output_and_global_json_two_inputs` | the template's `<output format="json"/>` formats both inputs' lists (#110) | passes |
 | `issue110_group_output_anonymous_main_group` | the other groups' results keep `_anonymous_` as a key (#110) | passes |
 | `issue110_group_output_anonymous_group` | an anonymous group with `output=` (#110) | passes |
@@ -687,6 +687,10 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue275_dict_to_list_positional_args` | `dict_to_list('k', 'y')`: positional `key_name` and `path` (#275) | passes |
 | `issue266_traverse_arg_is_not_a_var` | `traverse="x"` with a `<vars>` variable `x` is the key `x`, as TTP doesn't read output function arguments as template variables (#266) | passes |
 | `issue275_dict_to_list_arg_is_not_a_var` | the same for `dict_to_list('k', 'x')` with a `<vars>` variable `k` (#275) | passes |
+| `issue263_yaml_scalar_quoting` | `format="yaml"` quotes strings YAML 1.1 reads as another type (`'yes'`, `'007'`, `'null'`), indicators (`'a: b'`, `'- x'`) and non-ASCII (`"caf\xE9"`) as PyYAML does (#263) | passes |
+| `issue263_json_then_yaml_output` | a `format="yaml"` output after a `format="json"` one writes the JSON text as a double-quoted string (#263) | passes |
+| `issue279_pprint_wraps_at_width_80` | `format="pprint"` wraps at width 80 and indents by 4 (#279's repro) | passes |
+| `issue279_pprint_splits_long_strings` | a long string is split into adjacent literals (#279) | passes |
 
 ## Source-map parity
 
@@ -749,7 +753,7 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 25 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 3 repros listed by issue are `issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output`, which wait on #263 (YAML formatter text), and `issue80_deepdiff_template_before` (#77). The table is built from `known_failures.json`; recount it from there when it changes.
+That is 25 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 1 repro listed by issue is `issue80_deepdiff_template_before` (#77). The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

@@ -1,0 +1,5 @@
+<group name="g">
+v {{ x }}
+</group>
+<output format="json"/>
+<output format="yaml"/>

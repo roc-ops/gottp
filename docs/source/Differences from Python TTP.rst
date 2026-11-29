@@ -221,9 +221,16 @@ Outputs and numbers
   openpyxl installed; without the import a template with ``format="excel"``
   fails to compile
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#file-and-syslog-returners-and-the-excel-formatter-254>`__).
-* Formatters that need a Python library in TTP (YAML, N2G) and
-  the table formatter are not compared by the test suite (``excel``
-  workbooks are compared cell by cell when openpyxl is installed); jinja2 is
+* The ``yaml`` and ``pprint`` formatters write PyYAML's and pprint's text,
+  compared value by value, except that ``yaml`` never writes anchors and
+  aliases for an object met twice, and an address from ``to_ip`` or
+  ``to_net`` is written as a string, where TTP writes its Python
+  ``ipaddress`` object
+  (`#293 <https://github.com/roc-ops/gottp/issues/293>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#yaml-and-pprint-formatters-263-279>`__).
+* The N2G formatter and the table formatter are not compared by the test
+  suite (``excel`` workbooks are compared cell by cell when openpyxl is
+  installed); jinja2 is
   compared template by template with Jinja2 3.1.6; the tabulate
   formatter is a port of python-tabulate 0.9.0, compared table by table, that
   doesn't support ``maxcolwidths``
@@ -232,9 +239,8 @@ Outputs and numbers
 Other open differences
 ----------------------
 
-YAML ``<vars>`` with a repeated key, ``include=`` files,
-YAML formatter text, the group ``validate=`` attribute and more are tracked as
-issues.
+YAML ``<vars>`` with a repeated key, ``include=`` files, the group
+``validate=`` attribute and more are tracked as issues.
 See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#other-open-differences>`__ and the
 `v0.2 TTP parity milestone <https://github.com/roc-ops/gottp/milestone/2>`_.
 
