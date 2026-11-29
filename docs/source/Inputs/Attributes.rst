@@ -8,7 +8,7 @@ name
 
 ``name="string"``
 
-Uniquely identifies input within template. Default value is "Default_Input" and is used internally to store set of data that should be parsed by all groups.
+Uniquely identifies input within template. Default value is "Default_Input", the input that is parsed by every top-level group without an ``input=`` attribute (as the input's ``groups=`` allows).
 
 **Example:**
 
@@ -36,68 +36,28 @@ Comma-separated string of group names that should be used to parse given input d
 load
 ----
 
-``load="loader_name"``
+``load="text"``
 
-Loader name that should be used to load text data from input tag. Supported loaders:
-
-* ``text`` - Plain text (default)
-* ``yaml`` - YAML structured data
-* ``json`` - JSON structured data
-* ``csv`` - CSV formatted data
-* ``file`` - Load from file
-* ``directory`` - Load from directory
+``load="text"`` makes the tag's text the input data. gottp doesn't yet read a
+``python``, ``yaml`` or ``json`` body as input parameters, as TTP does
+(`#246 <https://github.com/roc-ops/gottp/issues/246>`_).
 
 **Example:**
 
 .. code-block:: xml
 
-   <input load="yaml">
-   interfaces:
-     - name: Loopback0
+   <input name="config" load="text">
+   interface Loopback0
    </input>
 
-url
----
+url, extensions, filters
+------------------------
 
-``url="path"`` or ``url="path1, path2"``
+``url="path"``, ``extensions="txt, log"``, ``filters="regex"``
 
-Single or list of URLs (file paths) of data location. Used with ``file`` or ``directory`` loaders.
-
-**Example:**
-
-.. code-block:: xml
-
-   <input name="config" load="file" url="/path/to/config.txt">
-   </input>
-
-   <input name="configs" load="directory" url="/path/to/configs">
-   </input>
-
-extensions
-----------
-
-``extensions="ext1, ext2"``
-
-Single or list of file extensions to load. Used with ``directory`` loader to filter files by extension.
-
-**Example:**
-
-.. code-block:: xml
-
-   <input name="configs" load="directory" url="/path/to/configs" extensions="txt,conf,log">
-   </input>
-
-filters
--------
-
-``filters="pattern1, pattern2"``
-
-Single or list of regular expressions to filter file names. Used with ``directory`` loader.
-
-**Example:**
-
-.. code-block:: xml
-
-   <input name="configs" load="directory" url="/path/to/configs" filters="router.*, switch.*">
-   </input>
-
+In Python TTP these name the files or directories to load, filtered by
+extension or by a regex on the file name. gottp reads these attributes but
+doesn't load any files in this release
+(`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
+`#94 <https://github.com/roc-ops/gottp/issues/94>`_). Pass the files' text to
+``Parse`` instead.

@@ -5,7 +5,7 @@ Input functions can be used to process input data before parsing.
 
 GoTTP supports the following input functions:
 
-* **extract_commands** - Extract command output from text data
+* **extract_commands** - Keep only the output of given commands (a no-op in gottp, #211)
 * **test** - Test function for debugging
 * **macro** - Run input data through macro functions
 * **functions** - Pipe-separated list of input functions
@@ -17,7 +17,9 @@ extract_commands
 
 ``extract_commands="command1, command2, ..."``
 
-Extracts command output from text data. Requires hostname in the data.
+In Python TTP, keeps only the output of the given commands, found by the
+device prompt in the data. In gottp it is a no-op: the data is parsed whole
+(`#211 <https://github.com/roc-ops/gottp/issues/211>`_).
 
 **Example:**
 
@@ -37,8 +39,8 @@ test
 
 Test function that prints information about input data (for debugging).
 
-functions
----------
+functions attribute
+-------------------
 
 ``functions="function1('args') | function2('args')"``
 

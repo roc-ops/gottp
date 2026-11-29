@@ -1,186 +1,187 @@
 FAQ
 ===
 
-Frequently Asked Questions about GoTTP.
-
-General Questions
------------------
+General
+-------
 
 **Q: Is GoTTP compatible with Python TTP templates?**
 
-A: Yes! GoTTP is designed to be 100% compatible with Python TTP template syntax. Templates written for Python TTP should work with GoTTP without modification.
+A: GoTTP reads TTP templates and aims to give the results Python TTP 0.10.1
+gives. Most templates work unchanged. The known differences are summarised in
+:doc:`Differences from Python TTP`. After compiling a template, check
+``GetWarnings()``: gottp warns about most constructs it reads differently.
 
-**Q: What are the main advantages of GoTTP over Python TTP?**
+**Q: What does GoTTP add?**
 
-A: GoTTP provides several advantages:
+A: Compiled templates that are immutable and safe for concurrent use, saved
+templates (gob, JSON or YAML bytes), compile warnings, YANG validation, source
+maps, streaming, and custom functions written in Go.
 
-* **Stateless compiled templates**: Compile once, use many times without reset
-* **Thread-safe**: Compiled templates can be used concurrently
-* **Better performance**: Leverages Go's compiled nature
-* **Template serialization**: Save/load compiled templates
-* **Multi-language macros**: Starlark (default), JavaScript, and Python support
+**Q: How do I migrate from Python TTP?**
 
-**Q: Can I use GoTTP in production?**
+A: See the
+`migration guide <https://github.com/roc-ops/gottp/blob/main/docs/MIGRATION_GUIDE.md>`_.
+The template usually stays the same; the calling code changes. Note that
+``Parse`` returns one result per input, where TTP's ``result()`` wraps that list
+once more per template.
 
-A: GoTTP is actively developed and most core features are implemented. However, some advanced features may still be in progress. Check the :doc:`Differences from Python TTP` page for current status.
+**Q: Is there a command-line tool?**
 
-**Q: How do I migrate from Python TTP to GoTTP?**
+A: No. GoTTP is a Go library.
 
-A: See the :doc:`../MIGRATION_GUIDE` for detailed migration instructions. In most cases, templates work without modification, but the API usage differs.
+Upgrading to v0.1.14
+--------------------
 
-Template Questions
-------------------
+**Q: My captured values now end with spaces.**
 
-**Q: What template syntax is supported?**
+A: A greedy capture keeps trailing whitespace, as in TTP
+(`#33 <https://github.com/roc-ops/gottp/issues/33>`_):
+``{{ x | re(".*") }}`` on ``name foo bar  `` gives ``"foo bar  "``. Add
+``| strip`` (or ``| rstrip``) to remove it.
 
-A: GoTTP supports all standard TTP template syntax including:
-* Match variables: ``{{ variable }}``
-* Match functions: ``{{ variable | function }}``
-* Groups, inputs, outputs, lookups, macros, etc.
+**Q: An indented template line no longer matches.**
+
+A: Indented template lines now match only the same indent, as in TTP
+(`#30 <https://github.com/roc-ops/gottp/issues/30>`_). A template line indented
+with two spaces matches data indented with exactly two spaces; a tab matches
+only a tab. Make the template's indent match the data.
+
+**Q: A pattern now matches blank lines.**
+
+A: Blank data lines are matched like other lines, as in TTP
+(`#162 <https://github.com/roc-ops/gottp/issues/162>`_), so ``re(".*")`` and
+``_line_`` can match them.
+
+**Q: Parse no longer reports YANG errors.**
+
+A: Only ``ParseWithValidation`` validates YANG
+(`#58 <https://github.com/roc-ops/gottp/issues/58>`_). See
+:doc:`YANG Validation`.
+
+**Q: ``split``, ``strip`` or ``upper`` behave differently.**
+
+A: They are Python's ``str`` methods now, as in TTP: ``split()`` without an
+argument splits on runs of whitespace, and ``strip(chars)`` strips those
+characters.
+
+The CHANGELOG lists every change.
+
+Templates
+---------
 
 **Q: Can I use Python code in macros?**
 
-A: Yes, but Python macro support requires:
-1. Building with the ``python`` build tag
-2. Python 3.x development headers
-3. CGO enabled
+A: Yes, as Starlark. A ``<macro>`` without a ``language`` attribute runs as
+Starlark, which has Python's syntax for most code. gottp adds Python built-ins
+Starlark lacks and rewrites some Python-only syntax. f-strings, ``import``,
+``try``, ``with``, ``while`` and ``class`` still fail to compile
+(`#228 <https://github.com/roc-ops/gottp/issues/228>`_). The ``python`` build
+tag, which was meant to run CPython, doesn't build in this release
+(`#104 <https://github.com/roc-ops/gottp/issues/104>`_).
 
-Alternatively, you can use Starlark (default) which has Python-like syntax, or JavaScript.
+**Q: Can a macro read template variables through ``_ttp_``?**
 
-**Q: Are all match functions available?**
+A: Not yet. ``_ttp_`` is an empty dict in gottp
+(`#206 <https://github.com/roc-ops/gottp/issues/206>`_). See
+:doc:`Macro Tag/Macro Tag`.
 
-A: Most match functions are implemented. See :doc:`Match Variables/Functions` for a complete list. Some specialized functions may not be available yet.
+**Q: Are all TTP functions available?**
 
-**Q: Are all group functions available?**
+A: Most are. ``geoip_lookup`` is a placeholder that returns empty fields for
+every IP, and ``to_ip`` doesn't read the "address netmask" form
+(`#92 <https://github.com/roc-ops/gottp/issues/92>`_). These are not
+available: group ``lookup`` and
+``str_to_unicode`` (`#75 <https://github.com/roc-ops/gottp/issues/75>`_), and
+output ``validate``, ``validate_yangson`` and ``deepdiff``
+(`#80 <https://github.com/roc-ops/gottp/issues/80>`_). They are skipped; the
+``functions=`` form warns at compile time, the attribute form doesn't.
 
-A: Core group functions are implemented. See :doc:`Groups/Functions` for details.
+**Q: Where are my template's problems reported?**
 
-Performance Questions
----------------------
+A: Broken syntax is a compile error from ``CompileTemplate``. Problems gottp
+can work around are in ``GetWarnings()``. ``ValidateTemplate`` only checks
+that the text has a ``<template>`` or ``<group>`` tag
+(`#245 <https://github.com/roc-ops/gottp/issues/245>`_); use
+``CompileTemplate`` and ``GetWarnings()``.
+
+Performance
+-----------
 
 **Q: Is GoTTP faster than Python TTP?**
 
-A: GoTTP can be faster for repeated parsing due to compiled templates and Go's performance characteristics. However, initial compilation may take slightly longer.
+A: Yes, in the benchmarks on the :doc:`Performance` page. Those numbers are
+dated; measure your own templates.
 
 **Q: Can I use GoTTP concurrently?**
 
-A: Yes! Compiled templates are immutable and thread-safe. You can safely use the same compiled template from multiple goroutines.
+A: Yes. Use one ``CompiledTemplate`` from many goroutines.
 
-**Q: How do I improve parsing performance?**
+**Q: How do I parse large inputs?**
 
-A: 
-* Compile templates once and reuse them
-* Use template serialization to pre-compile templates
-* Use goroutines for parallel parsing (GoTTP templates are thread-safe)
+A: Compile once and reuse the template. For very large inputs, ``ParseStream``
+returns records one at a time instead of building the whole result.
 
-API Questions
--------------
-
-**Q: What's the difference between the Go-idiomatic API and Python-compatible API?**
-
-A: 
-* **Go-idiomatic API**: Stateless, compile once, use many times
-* **Python-compatible API**: Stateful, similar to Python TTP's API
-
-**Q: Can I save compiled templates?**
-
-A: Yes! Use ``SaveCompiledTemplate()`` to save in gob, JSON, or YAML format. Use ``LoadCompiledTemplate()`` to load them later.
-
-**Q: How do I handle errors?**
-
-A: GoTTP functions return errors in the standard Go way. Always check errors:
-
-.. code-block:: go
-
-   compiled, err := gottp.CompileTemplate(template)
-   if err != nil {
-       // Handle error
-   }
-
-Input/Output Questions
-----------------------
+Inputs and outputs
+------------------
 
 **Q: What input loaders are supported?**
 
-A: Text, YAML, JSON, CSV, File, and Directory loaders are supported.
+A: Inline ``<input load="text">`` data and data passed to ``Parse``. An
+``<input url=...>`` doesn't load files yet
+(`#246 <https://github.com/roc-ops/gottp/issues/246>`_). ``<vars>`` and
+``<lookup>`` read ``python``, ``yaml``, ``json``, ``csv`` and ``ini`` text. See
+:doc:`Inputs/index`.
 
 **Q: What output formatters are supported?**
 
-A: JSON, YAML, Raw, CSV, and Table formatters are implemented. Excel, Tabulate, Jinja2, N2G, and PPrint are planned.
+A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table`` and
+``tabulate``. ``excel`` writes no workbook in this release
+(`#254 <https://github.com/roc-ops/gottp/issues/254>`_). ``jinja2`` and ``n2g`` fail in this release
+(`#80 <https://github.com/roc-ops/gottp/issues/80>`_). See
+:doc:`Outputs/Formatters`.
 
 **Q: What returners are supported?**
 
-A: Terminal, File, and Syslog returners are implemented.
+A: ``self`` (the default) and ``terminal``. ``file`` and ``syslog`` are
+accepted but do nothing in this release
+(`#254 <https://github.com/roc-ops/gottp/issues/254>`_): write the result
+``Parse`` returns yourself.
 
-**Q: Can I load data from files?**
-
-A: Yes, use the file or directory input loaders, or load data manually and pass it to ``Parse()``.
-
-Macro Questions
----------------
+Macros
+------
 
 **Q: What macro languages are supported?**
 
-A: 
-* **Starlark** (default): Python-like syntax, safe and fast
-* **JavaScript**: Using goja runtime
-* **Python**: Optional, requires build tag
+A: Starlark (the default) and JavaScript (``language="js"``). Python
+(``language="python"``) needs the ``python`` build tag, which doesn't build in
+this release.
 
-**Q: How do I specify macro language?**
+**Q: How do I set the macro language?**
 
-A: Use the ``language`` attribute in the ``<macro>`` tag:
+A: Use the ``language`` attribute. Leave it out for Starlark:
 
 .. code-block:: xml
 
-   <macro language="starlark">
+   <macro>
    def process_data(data):
        return data.upper()
    </macro>
 
-**Q: What's available in the ``_ttp_`` context?**
-
-A: The ``_ttp_`` dictionary provides access to:
-* Groups
-* Match functions
-* Input functions
-* Output functions
-* Variables
-* Lookup tables
-
-See :doc:`Macro Tag/Macro Tag` for details.
-
 Troubleshooting
 ---------------
 
-**Q: Template parsing fails, what should I check?**
+**Q: My results are empty.**
 
-A: 
-1. Verify template syntax is valid XML
-2. Check that all match variables use ``{{ }}`` syntax
-3. Ensure group tags are properly closed
-4. Check error messages for specific issues
+A: Check that:
 
-**Q: Macro execution fails, what's wrong?**
+1. each template line matches its data line exactly, including the indent;
+2. the ``Inputs`` are passed as ``{name: text}``, and with ``NewParser()``,
+   ``AddInput(data, name)`` gets the data first;
+3. no group function or ``contains=`` filter drops every record;
+4. ``GetWarnings()`` reports nothing unexpected.
 
-A: 
-1. Verify macro language is supported
-2. Check macro syntax (Starlark vs Python differences)
-3. Ensure ``_ttp_`` context is used correctly
-4. Check error messages for details
+**Q: A macro fails.**
 
-**Q: Results are empty, why?**
-
-A: 
-1. Verify input data matches template patterns
-2. Check group functions aren't filtering everything out
-3. Ensure match variables are correctly named
-4. Verify input mapping is correct
-
-**Q: Performance is slow, how to improve?**
-
-A: 
-1. Compile templates once and reuse
-2. Use template serialization
-3. Check for inefficient regex patterns
-4. Consider using goroutines for parallel parsing
-
+A: Check the error and the compile warnings: a macro block that doesn't
+compile is skipped with a warning. Python-only syntax that Starlark lacks is
+the usual cause.

@@ -16,11 +16,11 @@ import sys
 # -- Project information -----------------------------------------------------
 
 project = 'GoTTP'
-copyright = '2025, GoTTP Contributors'
+copyright = '2025-2026, GoTTP Contributors'
 author = 'GoTTP Contributors'
 
 # The full version, including alpha/beta/rc tags
-release = '0.1.0'
+release = '0.1.14'
 
 # -- General configuration ---------------------------------------------------
 
@@ -64,7 +64,7 @@ else:
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
-html_static_path = ['_static']
+html_static_path = []
 
 # to make crossreferencing section names between documents work
 autosectionlabel_prefix_document = True

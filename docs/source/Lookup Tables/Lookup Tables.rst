@@ -1,7 +1,7 @@
 Lookup Tables
 =============
 
-Lookup tables allow to define a lookup dictionary that can be used to enrich results with additional information or reference results across different templates or groups to combine them. Lookup table can be called from match variable using ``lookup`` function or from group using ``lookup`` group function.
+Lookup tables allow to define a lookup dictionary that can be used to enrich results with additional information or reference results across different templates or groups to combine them. Lookup tables are used by the match variable functions ``lookup``, ``rlookup`` and ``gpvlookup``. Python TTP's group ``lookup`` function isn't supported in gottp (`#75 <https://github.com/roc-ops/gottp/issues/75>`_).
 
 Lookup Table Attributes
 -----------------------
@@ -21,7 +21,7 @@ Lookup Table Attributes
    * - ``key``
      - If CSV loader used, ``key`` specifies column name to use as a key
    * - ``database``
-     - Name of database loader to use to load lookup data (not yet implemented)
+     - Not supported in templates. Load tables in Go and pass them in ``ParseOptions.Lookups`` instead
 
 name
 ----
@@ -47,7 +47,7 @@ Name of the loader to use to render supplied variables data. Default is ``python
 
 Supported loaders:
 
-* ``python`` - Uses Python-style dictionary format
+* ``python`` - ``name = value`` lines. A body that is one bare dict literal loads nothing in gottp, where TTP reads it (`#247 <https://github.com/roc-ops/gottp/issues/247>`_); use ``json`` for that
 * ``yaml`` - Relies on YAML parser to load YAML structured data
 * ``json`` - Used to load JSON formatted variables data
 * ``ini`` - INI structured file (using configparser)
@@ -69,7 +69,9 @@ include
 
 ``include="path"``
 
-Specifies location of the file to load lookup table from.
+Specifies location of the file to load lookup table from. A YAML file loads; a
+CSV file doesn't in this release
+(`#96 <https://github.com/roc-ops/gottp/issues/96>`_).
 
 **Example:**
 
@@ -98,8 +100,6 @@ If CSV loader is used, ``key`` specifies column name to use as a key for lookup 
 Using Lookup Tables
 -------------------
 
-Lookup tables can be used in match variables and group functions.
-
 **Match Variable Lookup**
 
 .. code-block:: xml
@@ -114,39 +114,34 @@ Lookup tables can be used in match variables and group functions.
     ip address {{ ip | lookup("ip_table", add_field="hostname") }}
    </group>
 
-**Group Function Lookup**
+On ``interface Gi1`` / `` ip address 10.0.0.1`` this gives
+``{"hostname": "host1", "interface": "Gi1", "ip": "10.0.0.1"}``, in TTP and
+gottp. Without ``add_field`` the looked-up value replaces the match. With a
+CSV table the added field is the row's other columns:
 
 .. code-block:: xml
 
-   <lookup name="ip_table" load="yaml">
-   '10.0.0.1': 'host1'
-   '10.0.0.2': 'host2'
+   <lookup name="ip_table" load="csv" key="ip_address">
+   ip_address,hostname,location
+   10.0.0.1,host1,dc1
    </lookup>
 
-   <group name="interfaces" functions="lookup('ip', name='ip_table', add_field='hostname')">
-   interface {{ interface }}
-    ip address {{ ip }}
-   </group>
+gives ``"info": {"hostname": "host1", "location": "dc1"}`` with
+``lookup("ip_table", add_field="info")``.
 
-Lookup Parameters
------------------
+**Group Function Lookup (not supported)**
 
-Lookup functions support the following parameters:
+Python TTP's group ``lookup`` (``functions="lookup('ip', name='ip_table',
+add_field='hostname')"``, with its ``template``, ``group``, ``replace`` and
+``update`` parameters) is not supported in gottp
+(`#75 <https://github.com/roc-ops/gottp/issues/75>`_). It is skipped, so the
+field isn't added. The ``functions=`` form warns at compile time; the
+``lookup=`` attribute doesn't. Use the match variable
+``lookup`` above.
 
-* ``key`` - Name of match variable to use for lookup
-* ``name`` - Dot-separated path to lookup table data location
-* ``template`` - Dot-separated path to template results to use for lookups
-* ``group`` - Dot-separated path to group results to use for lookups
-* ``add_field`` - String of new field/key name to assign lookup results to
-* ``replace`` - Boolean, if True, lookup results will replace looked up value
-* ``update`` - Boolean, if lookup result is a dictionary and update set to True, that dictionary will be merged with group results
+Lookup tables from Go
+---------------------
 
-**Example:**
-
-.. code-block:: xml
-
-   <group name="interfaces" functions="lookup('ip', name='ip_table', add_field='hostname', replace=False)">
-   interface {{ interface }}
-    ip address {{ ip }}
-   </group>
-
+``ParseOptions.Lookups`` adds tables at parse time; a table there replaces a
+``<lookup>`` with the same name. ``LoadLookupFromJSON``, ``LoadLookupFromYAML``,
+``LoadLookupFromCSV`` and ``MergeLookups`` build them. See :doc:`../API reference`.

@@ -1,7 +1,7 @@
 Returners
 =========
 
-GoTTP has ``self``, ``terminal``, ``file``, and ``syslog`` returners. The purpose of returner is to return or emit or save data to certain destination.
+The purpose of a returner is to return, emit or save data to a destination. GoTTP's ``self`` and ``terminal`` returners work. ``file`` and ``syslog`` are accepted but do nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_): write the result ``Parse`` returns yourself.
 
 .. list-table:: Returners
    :widths: 10 90
@@ -13,10 +13,10 @@ GoTTP has ``self``, ``terminal``, ``file``, and ``syslog`` returners. The purpos
      - Return result to calling function (default)
    * - ``terminal`` ✅
      - Print results to terminal screen
-   * - ``file`` ✅
-     - Save results to file
-   * - ``syslog`` ✅
-     - Send results over UDP to Syslog server
+   * - ``file``
+     - Save results to file. Does nothing in this release (#254)
+   * - ``syslog``
+     - Send results over UDP to Syslog server. Does nothing in this release (#254)
 
 self
 ----
@@ -28,7 +28,6 @@ Default returner, data processed by output returned back to GoTTP for further pr
 .. code-block:: xml
 
    <output format="json" returner="self"/>
-   </output>
 
 terminal
 --------
@@ -40,10 +39,15 @@ Results will be printed to terminal screen (stdout).
 .. code-block:: xml
 
    <output format="json" returner="terminal"/>
-   </output>
 
 file
 ----
+
+.. note::
+
+   In this release ``returner="file"`` writes no file (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). The
+   output's result is returned as with ``self``; write it to a file yourself.
+   The rest of this section describes TTP's returner.
 
 Results will be saved to text file on local file system. One file will be produced per template to contain all the results for all the inputs and groups of this template.
 
@@ -66,10 +70,14 @@ Results will be saved to text file on local file system. One file will be produc
 .. code-block:: xml
 
    <output format="json" returner="file" url="/path/to/output" filename="results_%Y-%m-%d_%H-%M-%S.json"/>
-   </output>
 
 syslog
 ------
+
+.. note::
+
+   In this release ``returner="syslog"`` sends nothing (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). The
+   rest of this section describes TTP's returner.
 
 Results will be sent over UDP to Syslog server.
 
@@ -85,5 +93,4 @@ Results will be sent over UDP to Syslog server.
 .. code-block:: xml
 
    <output format="json" returner="syslog" host="syslog.example.com" port="514"/>
-   </output>
 

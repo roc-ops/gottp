@@ -16,15 +16,27 @@ Group attributes control group behavior and result formation.
    * - ``output``
      - Output name(s) to use for this group's results
    * - ``method``
-     - Result formation method: "table" or "dict" (default)
+     - ``"group"`` (default) or ``"table"``
    * - ``functions``
-     - Comma-separated list of group functions to apply
+     - ``|``-separated list of group functions to apply
    * - ``chain``
      - Reference to variable containing function chain
    * - ``macro``
      - Comma-separated list of macro function names
    * - ``void``
-     - If "True", group results are discarded
+     - ``void=""``: the group's records are discarded
+   * - ``default``
+     - Default value for every variable of the group that a record lacks
+   * - ``containsall``, ``contains``, ``exclude``, ``excludeall``, ``equal``, ``del``, ``set``, ``record``, ``to_int``, ``to_ip``, ``itemize``, ``expand``, ``items2dict``, ``contains_val``, ``exclude_val``, ``sformat``, ``cerberus``
+     - Group functions given as attributes; see :doc:`Functions`
+   * - ``validate``
+     - Not applied as an attribute (`#114 <https://github.com/roc-ops/gottp/issues/114>`_). ``functions="validate(...)"`` runs, but adds different fields from TTP's (`#259 <https://github.com/roc-ops/gottp/issues/259>`_)
+   * - ``lookup``
+     - Not supported (`#75 <https://github.com/roc-ops/gottp/issues/75>`_); skipped with no warning (``functions="lookup(...)"`` warns)
+   * - ``yang``
+     - gottp only: YANG path to validate the group's records against; see :doc:`../YANG Validation`
+   * - ``keys``
+     - gottp only: comma-separated key field names, returned in ``ParseResult.KeyFields``
 
 A group function given as an attribute is called with the attribute as its arguments, as in Python TTP. An empty attribute is a call without arguments: ``contains=""`` and ``excludeall=""`` drop every record, ``containsall=""``, ``exclude=""``, ``del=""``, ``to_int=""`` and ``expand=""`` keep it, and a function with required arguments (``set=""``, ``record=""``, ``sformat=""``, ``equal=""``, ``items2dict=""``, ``to_ip=""``, ``contains_val=""``, ``exclude_val=""``, ``itemize=""``) fails the parse with Python's ``TypeError`` when it runs on a record.
 
@@ -84,14 +96,8 @@ method
 
 Controls how group patterns are treated:
 
-* ``group`` (default): Only the first pattern is a start pattern; subsequent patterns merge into the current match
-* ``table``: All patterns are treated as start patterns; each pattern match is saved as a separate result entry (not merged)
-
-**With method="table":**
-* Each pattern in the group is treated as a start pattern
-* Each pattern match creates a separate result entry
-* Patterns are not merged together (unlike default "group" method)
-* Useful for parsing table-like data where each line is independent
+* ``group`` (default): the first line (and any ``_start_`` line) starts a record; the other lines add to it.
+* ``table``: every line is a start line, so each matched data line is its own record. This suits tables where each line stands alone.
 
 **Example:**
 
@@ -102,7 +108,8 @@ Controls how group patterns are treated:
     ip address {{ ip }}
    </group>
 
-With this template, each line (interface and ip address) will produce a separate result entry, rather than merging them into a single entry per interface.
+On ``interface Gi1`` / `` ip address 1.1.1.1`` this gives two records,
+``[{"interface": "Gi1"}, {"ip": "1.1.1.1"}]``, in TTP and gottp.
 
 functions
 ---------
@@ -115,7 +122,7 @@ Group functions to apply to group results, separated by ``|`` as in Python TTP. 
 
 .. code-block:: xml
 
-   <group name="interfaces" functions="contains('ip') | record('last_interface')">
+   <group name="interfaces" functions="contains('ip') | record('interface', 'last_interface')">
    interface {{ interface }}
     ip address {{ ip }}
    </group>
@@ -130,15 +137,19 @@ Reference to a variable containing a function chain string.
 void
 ----
 
-``void="True"``
+``void=""``
 
-If set to "True", group results are discarded and not included in final results.
+``void=""`` discards the group's records. Python TTP raises ``TypeError`` for
+any other value; gottp also accepts ``true``, ``True`` and ``TRUE``, and
+ignores any other value (so ``void="False"`` keeps the records). A void child
+group still takes the lines it matches away from its sibling groups. Other
+top-level groups are not affected: they still match the same lines.
 
 **Example:**
 
 .. code-block:: xml
 
-   <group name="ignored" void="True">
+   <group name="ignored" void="">
    ! {{ comment }}
    </group>
 

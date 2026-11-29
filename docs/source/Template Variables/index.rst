@@ -28,9 +28,17 @@ Examples
    default_vrf = "default"
    </vars>
 
-Values are read as Python literals written on one line (plus multi-line dicts and lists). In a string, an escape Python doesn't know, such as ``\s`` or ``\d``, stays as written, ``\\`` becomes ``\``, and ``r"..."`` keeps every backslash. So ``"\s+\d+"``, ``"\\s+\\d+"`` and ``r"\s+\d+"`` are the same regex for ``re("NAME")`` and ``ignore("NAME")``.
+Each line is ``name = value``, and a value is a Python literal. A dict, list or
+tuple may span several lines. The body can't be a bare dict literal, which
+Python TTP accepts (`#247 <https://github.com/roc-ops/gottp/issues/247>`_);
+use ``load="json"`` for that. In a string, an escape Python doesn't know, such as ``\s`` or ``\d``, stays as written, ``\\`` becomes ``\``, and ``r"..."`` keeps every backslash. So ``"\s+\d+"``, ``"\\s+\\d+"`` and ``r"\s+\d+"`` are the same regex for ``re("NAME")`` and ``ignore("NAME")``.
 
-Not supported, unlike Python TTP: triple-quoted strings or tuples spread over several lines, ``\N{...}`` escapes, ``b"..."`` bytes, expressions such as ``1 + 2``, and errors for invalid literals (TTP drops the whole ``<vars>`` block; gottp keeps the value as written).
+Not supported, unlike Python TTP: triple-quoted strings, ``\N{...}`` escapes,
+and errors for
+invalid literals (TTP drops the whole ``<vars>`` block; gottp keeps the value
+as written). An expression such as ``1 + 2`` is kept as its text
+(``"1 + 2"``), with no warning. A bytes literal ``b"x"`` comes back as the text
+``b"x`` (`#242 <https://github.com/roc-ops/gottp/issues/242>`_).
 
 A dict or list is read as a Python literal first, so ``{"a": "x\/y"}`` keeps ``x\/y`` as Python does. One that is JSON but not Python (``{"a": true, "b": null}``), and a bare ``true``, ``false``, ``null`` or ``none``, is read as JSON with a warning from ``GetWarnings()``: Python TTP fails to load such a block (gottp extension).
 
@@ -80,6 +88,11 @@ A ``<vars>`` tag with a ``name`` attribute also saves its variables in the resul
    default_vrf,default
    </vars>
 
+gottp gives the rows as a list under ``_items_``
+(``{"_items_": [{"key": "hostname", "value": "router1"}, ...]}``). Python TTP
+keys each row by its first column (``{"hostname": {"value": "router1"}, ...}``)
+(`#250 <https://github.com/roc-ops/gottp/issues/250>`_).
+
 **INI Format**
 
 .. code-block:: xml
@@ -90,6 +103,8 @@ A ``<vars>`` tag with a ``name`` attribute also saves its variables in the resul
    default_vrf=default
    </vars>
 
+Each section is a dict: ``{"defaults": {"hostname": "router1", ...}}``.
+
 **Include from File**
 
 .. code-block:: xml
@@ -97,15 +112,25 @@ A ``<vars>`` tag with a ``name`` attribute also saves its variables in the resul
    <vars load="yaml" include="/path/to/variables.yaml">
    </vars>
 
+``include=`` on ``<vars>`` doesn't load the file in this release
+(`#96 <https://github.com/roc-ops/gottp/issues/96>`_).
+
 Using Variables
 ---------------
 
 Variables can be used in:
 
-* Match variable functions (e.g., ``set``, ``record``)
-* Group functions
-* Dynamic path formation
-* Macros (via ``_ttp_["vars"]``)
+* match variable functions (``set``, ``re``, ``ignore``, ...);
+* group functions (``set``, ``sformat``, ...);
+* dynamic paths (``name="{{ hostname }}.interfaces"``).
+
+Macros can't read them: ``_ttp_`` is empty in gottp
+(`#206 <https://github.com/roc-ops/gottp/issues/206>`_).
+
+Variables come from the template's ``<vars>``, from the ``vars`` argument of
+``Parse``, and from ``ParseOptions.Vars``, in that order of precedence (the
+last wins). Each input gets its own copy, as in TTP; :doc:`Getters` describes
+what ``record`` changes and where.
 
 **Example:**
 
@@ -115,10 +140,12 @@ Variables can be used in:
    default_vrf = "default"
    </vars>
 
-   <group name="interfaces" functions="set('vrf', 'default_vrf')">
+   <group name="interfaces" set="default_vrf, vrf">
    interface {{ interface }}
     ip address {{ ip }}
    </group>
+
+Each record gets ``"vrf": "default"``.
 
 .. toctree::
    :maxdepth: 2

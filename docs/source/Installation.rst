@@ -1,59 +1,51 @@
 Installation
 ============
 
-GoTTP is a Go module and can be installed using standard Go tooling.
+GoTTP is a Go module. Install it with the standard Go tools.
 
 Prerequisites
 -------------
 
-* Go 1.18 or later
-* For Python macro support (optional): Python 3.x development headers and CGO enabled
+* Go 1.24 or later (see ``go.mod``).
 
-Installation
-------------
-
-Install GoTTP using ``go get``:
+Adding GoTTP to a module
+------------------------
 
 .. code-block:: bash
 
-   go get github.com/roc-ops/gottp
+   go get github.com/roc-ops/gottp@latest
 
-Or add to your ``go.mod`` file:
+This adds a line like this to your ``go.mod``:
 
-.. code-block:: go
+.. code-block:: text
 
-   require github.com/roc-ops/gottp v0.1.0
+   require github.com/roc-ops/gottp v0.1.14
 
 Dependencies
 ------------
 
-GoTTP uses the following dependencies:
+``go get`` fetches these for you:
 
-* `starlark-go <https://github.com/google/starlark-go>`_ - Starlark macro execution
-* `goja <https://github.com/dop251/goja>`_ - JavaScript macro execution
-* `yaml.v3 <https://gopkg.in/yaml.v3>`_ - YAML parsing
-* Standard Go libraries (encoding/json, encoding/csv, etc.)
+* `starlark-go <https://github.com/google/starlark-go>`_: Starlark macros (the default macro language)
+* `goja <https://github.com/dop251/goja>`_: JavaScript macros
+* `goyang <https://github.com/openconfig/goyang>`_: YANG validation
+* `yaml.v3 <https://gopkg.in/yaml.v3>`_: YAML inputs, lookups and saved templates
+* `pongo2 <https://github.com/flosch/pongo2>`_: the ``jinja2`` output formatter (not working yet, `#80 <https://github.com/roc-ops/gottp/issues/80>`_)
+* `excelize <https://github.com/xuri/excelize>`_: the ``excel`` output formatter (not working yet, `#254 <https://github.com/roc-ops/gottp/issues/254>`_)
 
-Optional Dependencies
----------------------
+GoTTP needs no CGO and no Python at run time.
 
-**Python Macro Support** (requires build tag):
+Python macros (not buildable in this release)
+---------------------------------------------
 
-To enable Python macro support, you need:
+The ``python`` build tag (``go build -tags python``) was meant to run macros in
+CPython through CGO. It doesn't compile in this release
+(`#104 <https://github.com/roc-ops/gottp/issues/104>`_). You don't need it to
+run TTP macros: a ``<macro>`` without a ``language`` attribute runs as
+Starlark, which accepts most Python macro code. See :doc:`Macro Tag/Macro Tag`.
 
-1. Python 3.x development headers installed
-2. Build with the ``python`` tag:
-
-.. code-block:: bash
-
-   go build -tags python
-
-Note: Python macro support requires CGO and may not be available on all platforms.
-
-Verification
-------------
-
-Verify installation by importing the package:
+Checking the install
+--------------------
 
 .. code-block:: go
 
@@ -61,10 +53,15 @@ Verify installation by importing the package:
 
    import (
        "fmt"
+
        "github.com/roc-ops/gottp"
    )
 
    func main() {
-       fmt.Println("GoTTP version:", gottp.Version)
+       compiled, err := gottp.CompileTemplate("interface {{ name }}")
+       if err != nil {
+           panic(err)
+       }
+       result, err := compiled.Parse(gottp.Inputs{"Default_Input": "interface Lo0"}, nil, nil)
+       fmt.Println(result, err) // [map[name:Lo0]] <nil>
    }
-

@@ -11,6 +11,13 @@ GoTTP supports the following output functions:
 * **macro** - Pass the whole results through a macro function
 * **functions** - Pipe-separated list of output functions
 
+Not supported: Python TTP's ``validate`` (cerberus), ``validate_yangson`` and
+``deepdiff`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_). They
+are skipped. ``functions="validate(...)"`` and the other ``functions=`` forms
+warn at compile time; the attribute forms (``validate="x"``,
+``deepdiff="..."``, ``validate_yangson="x"``) are skipped with no warning. For YANG validation use the group
+``yang`` attribute; see :doc:`../YANG Validation`.
+
 traverse
 --------
 
@@ -21,7 +28,7 @@ Walks the results tree to the given path and returns data at that location.
 **Arguments:**
 
 * **path** (string, required): Dot-separated path to traverse (e.g., ``'interfaces'`` or ``'interfaces.Loopback0'``)
-* **strict** (bool, optional): If ``True`` (default), returns empty dict if path not found. If ``False``, returns empty dict on failure.
+* **strict** (bool, optional): in Python TTP, ``True`` (the default) raises ``KeyError`` when a path item is missing, and ``False`` gives ``{}``. gottp gives ``{}`` in both cases (``[{}]`` with the default ``per_input`` results).
 
 **Argument Order:**
 
@@ -29,7 +36,7 @@ The function accepts arguments in multiple formats:
 
 1. **Positional argument**: ``traverse('interfaces')`` - The first argument is treated as the path
 2. **Keyword arguments**: ``traverse(path='interfaces', strict=True)`` - Explicit parameter names
-3. **Mixed format**: ``traverse("path='interfaces'", "strict=True")`` - String arguments with parameter names
+3. **Mixed format** (gottp only; TTP raises ``KeyError``): ``traverse('path=interfaces', 'strict=True')`` - String arguments with parameter names
 
 **Return Value:**
 
@@ -51,7 +58,8 @@ The function returns the data at the specified path. When traversing nested list
    <!-- With strict mode -->
    <output functions="traverse(path='interfaces', strict=False)"/>
 
-   <!-- In function chain -->
+   <!-- gottp only: in a function chain with the json formatter;
+        TTP logs unknown output function "json" -->
    <output functions="traverse('interfaces') | json"/>
 
 dict_to_list
@@ -114,8 +122,8 @@ Runs a macro defined in a ``<macro>`` tag (or a native Go macro) on the whole re
 
 With data ``item a`` / ``item b`` the result is ``[{"items": [{"name": "a"}, {"name": "b"}]}, {"flag": true}]``.
 
-functions
----------
+functions attribute
+-------------------
 
 ``functions="function1('args') | function2('args')"``
 

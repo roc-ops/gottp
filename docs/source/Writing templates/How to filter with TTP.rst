@@ -10,7 +10,7 @@ Use ``contains`` to filter groups:
 
 .. code-block:: xml
 
-   <group name="interfaces" functions="contains('ip')">
+   <group name="interfaces" contains="ip">
    interface {{ interface }}
     ip address {{ ip }}
     description {{ description }}
@@ -39,7 +39,7 @@ Use macros for complex filtering:
 
 .. code-block:: xml
 
-   <macro language="starlark">
+   <macro>
    def filter_interface(data):
        if data.get("ip", "").startswith("192.168"):
            return True

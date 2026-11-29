@@ -1,35 +1,37 @@
 Null Path Name Attribute
-=========================
+========================
 
-Groups with an empty ``name`` attribute (``name=""``) are treated similarly to anonymous groups - their results are merged into the parent group without creating a new level.
-
-Usage
------
+A child group named ``_`` adds its values to the parent's record instead of
+making a level of its own:
 
 .. code-block:: xml
 
    <group name="interfaces">
    interface {{ interface }}
-    <group name="">
+    <group name="_">
     ip address {{ ip }}
     </group>
    </group>
 
-Results:
+On ``interface Loopback0`` / `` ip address 192.168.0.1`` / ``interface Vlan100``
+/ `` ip address 10.0.0.1`` this gives, in TTP and gottp:
 
 .. code-block:: json
 
    {
      "interfaces": [
-       {
-         "interface": "Loopback0",
-         "ip": "192.168.0.1"
-       }
+       {"interface": "Loopback0", "ip": "192.168.0.1"},
+       {"interface": "Vlan100", "ip": "10.0.0.1"}
      ]
    }
 
-Difference from Anonymous Groups
----------------------------------
+A ``_`` segment never appears in a result path or a source map's
+``ResultPath``.
 
-Both anonymous groups and groups with ``name=""`` merge results into the parent. The difference is mainly semantic - ``name=""`` explicitly indicates the intent to merge.
+``name=""`` is not the null path
+--------------------------------
 
+An empty name is different. Python TTP saves the child's records under the key
+``""`` (``[{"": {"ip": ...}, "interface": "Loopback0"}]``). gottp saves them as
+sibling records of the parent's instead
+(`#244 <https://github.com/roc-ops/gottp/issues/244>`_). Use ``name="_"``.

@@ -57,12 +57,6 @@ Multiple doc tags can be used throughout a template:
 Accessing Documentation
 -----------------------
 
-Documentation from doc tags is stored in the template's ``Doc`` field and can be accessed programmatically:
-
-.. code-block:: go
-
-   compiled, _ := gottp.CompileTemplate(template)
-   // Documentation is available in compiled.Doc
-
-Note: Doc tags are primarily for documentation purposes and do not affect template execution or results.
-
+The ``<doc>`` text is kept in the compiled template (and in a saved template),
+but the public API has no accessor for it. It doesn't affect parsing or
+results.

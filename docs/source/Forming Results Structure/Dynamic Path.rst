@@ -15,7 +15,7 @@ Use match variables in group names:
     ip address {{ ip }}
    </group>
 
-This creates a dictionary where each interface name is a key.
+This creates a dictionary where each interface name is a key. ``interface`` is removed from each record, since it is the key: ``{"interfaces": {"Loopback0": {"ip": "192.168.0.1"}}}``.
 
 Complex Dynamic Paths
 ---------------------
@@ -25,10 +25,43 @@ Combine multiple variables:
 .. code-block:: xml
 
    <group name="devices.{{ device }}.interfaces.{{ interface }}">
-   interface {{ interface }}
+   device {{ device }} interface {{ interface }}
+    mtu {{ mtu }}
    </group>
 
-This creates a nested structure organized by device and interface.
+With this data:
+
+.. code-block:: text
+
+   device R1 interface Gi1
+    mtu 1500
+   device R1 interface Gi2
+    mtu 9000
+   device R2 interface Gi1
+    mtu 1500
+
+both gottp and Python TTP give a nested structure organized by device and
+interface:
+
+.. code-block:: json
+
+   [
+       {
+           "devices": {
+               "R1": {
+                   "interfaces": {
+                       "Gi1": {"mtu": "1500"},
+                       "Gi2": {"mtu": "9000"}
+                   }
+               },
+               "R2": {
+                   "interfaces": {
+                       "Gi1": {"mtu": "1500"}
+                   }
+               }
+           }
+       }
+   ]
 
 How a Record's Path Is Formed
 -----------------------------
@@ -43,13 +76,7 @@ As in Python TTP, each record forms its own path when it is saved:
 Path Character
 --------------
 
-The default path separator is ``.`` (dot). This can be changed using the template ``pathchar`` attribute:
-
-.. code-block:: xml
-
-   <template pathchar="_">
-   <group name="interfaces_{{ interface }}">
-   interface {{ interface }}
-   </group>
-   </template>
-
+Python TTP's template ``pathchar`` attribute changes the path separator. gottp
+ignores it and always splits on ``.``
+(`#239 <https://github.com/roc-ops/gottp/issues/239>`_). See
+:doc:`../Template Tag/Template Tag`.

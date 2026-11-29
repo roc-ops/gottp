@@ -24,8 +24,8 @@ Basic Example
      Description: {{ description | PHRASE }}
    </group>
 
-Handling Multiple Interfaces
-----------------------------
+Parsing a Routing Table
+-----------------------
 
 **Show IP Route Output:**
 
@@ -43,10 +43,8 @@ Handling Multiple Interfaces
    {{ code }}    {{ prefix }}/{{ mask }} {{ rest | ROW }}
    </group>
 
-Using Indicators
-----------------
-
-**Multi-line Show Command:**
+Multi-line Output
+-----------------
 
 .. code-block:: text
 
@@ -60,18 +58,28 @@ Using Indicators
 .. code-block:: xml
 
    <group name="version">
-   {{ _start_ }}
    Cisco IOS Software, Version {{ version }}
-   Copyright (c) {{ copyright }}
-   Compiled {{ compiled_date }} by {{ compiled_by }}
-   {{ _end_ }}
+   Copyright (c) {{ copyright | ORPHRASE }}
+   Compiled {{ compiled_date | ORPHRASE }} by {{ compiled_by }}
    </group>
+
+The group's first line starts the record, and the other lines add to it. A
+plain variable is one word, so the values with spaces need ``ORPHRASE``. The
+result, in TTP and gottp:
+
+.. code-block:: json
+
+   {"version": {"compiled_by": "prod_rel_team", "compiled_date": "Wed 22-Aug-12 10:18",
+                "copyright": "1986-2012 by Cisco Systems, Inc.", "version": "15.1(4)M4"}}
+
+Don't put ``{{ _start_ }}`` and ``{{ _end_ }}`` on lines of their own: such a
+line matches only a blank line, so this group would give ``{}``.
 
 Tips
 ----
 
 1. Use ``ROW`` pattern for remaining line content
-2. Use ``_start_`` and ``_end_`` for multi-line patterns
+2. Use ``ORPHRASE`` or ``PHRASE`` for values with spaces
 3. Use ``ignore`` to skip unwanted lines
 4. Test with actual command output
 

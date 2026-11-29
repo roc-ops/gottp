@@ -5,18 +5,31 @@ Input system is used to define various input data sources, help to retrieve data
 
 Input tags can be defined within templates or data can be provided programmatically via the API.
 
-Input Loaders
+Inline text
+-----------
+
+An ``<input>`` tag's text is input data when ``load="text"`` (TTP's default
+is ``python``, so give ``load="text"`` explicitly):
+
+.. code-block:: xml
+
+   <input name="config" load="text">
+   interface Loopback0
+    ip address 192.168.0.1/24
+   </input>
+
+Data passed to ``Parse`` under the same name replaces the tag's text.
+
+Loading files
 -------------
 
-GoTTP supports the following input loaders:
-
-* **text** - Plain text data (default)
-* **yaml** - YAML structured data
-* **json** - JSON structured data
-* **csv** - CSV formatted data
-* **file** - Load data from file
-* **directory** - Load data from directory
-* **url** - Load data from HTTP/HTTPS URL ✅
+In this release, gottp doesn't load files for an ``<input>`` tag. An input
+whose ``url`` names a file or a directory loads nothing, and so does one whose
+parameters (``url``, ``extensions``, ``filters``) are in a ``load="python"``,
+``"yaml"`` or ``"json"`` body. Python TTP loads them
+(`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
+`#94 <https://github.com/roc-ops/gottp/issues/94>`_). Read the files in Go and
+pass their text to ``Parse`` instead.
 
 Input Attributes
 ----------------
@@ -28,76 +41,23 @@ Input Attributes
    * - Attribute
      - Description
    * - ``name``
-     - Uniquely identifies input within template (default: "Default_Input")
+     - Identifies the input (default: ``Default_Input``)
    * - ``groups``
      - Comma-separated list of group(s) that should be used to parse input data
    * - ``load``
-     - Loader name that should be used to load text data from input tag
-   * - ``url``
-     - Single or list of URLs of data location (file paths)
-   * - ``extensions``
-     - Single or list of file extensions to load (e.g., "txt", "log", "conf")
-   * - ``filters``
-     - Single or list of regular expressions to filter file names
-
-Examples
---------
-
-**Text Input**
-
-.. code-block:: xml
-
-   <input load="text">
-   interface Loopback0
-    ip address 192.168.0.1/24
-   </input>
-
-**File Input**
-
-.. code-block:: xml
-
-   <input name="config" load="file" url="/path/to/config.txt">
-   </input>
-
-**Directory Input**
-
-.. code-block:: xml
-
-   <input name="configs" load="directory" url="/path/to/configs" extensions="txt,conf">
-   </input>
-
-**YAML Input**
-
-.. code-block:: xml
-
-   <input name="data" load="yaml">
-   interfaces:
-     - name: Loopback0
-       ip: 192.168.0.1
-   </input>
-
-**JSON Input**
-
-.. code-block:: xml
-
-   <input name="data" load="json">
-   {"interfaces": [{"name": "Loopback0", "ip": "192.168.0.1"}]}
-   </input>
-
-**CSV Input**
-
-.. code-block:: xml
-
-   <input name="data" load="csv">
-   interface,ip,mask
-   Loopback0,192.168.0.1,24
-   Vlan100,10.0.0.1,24
-   </input>
+     - ``text`` makes the tag's text the input data
+   * - ``url``, ``extensions``, ``filters``
+     - Read but not used yet (#246, #94)
+   * - ``functions``, ``macro``, ``extract_commands``
+     - Input functions; see :doc:`Functions`
 
 Programmatic Input
 ------------------
 
-Inputs can also be provided programmatically:
+Inputs are usually passed to ``Parse``. ``Inputs`` maps a name to its text,
+so each name holds one input. To add several inputs under one name, use the
+Python-compatible API: ``AddInput`` with a name that was already added keeps
+both inputs, as TTP does.
 
 .. code-block:: go
 

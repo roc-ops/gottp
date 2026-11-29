@@ -24,16 +24,15 @@ Formatter name to use. Supported formatters:
 * ``table`` - Table format (list of lists)
 * ``pprint`` - Pretty-print format
 * ``tabulate`` - Plain-text table format
-* ``excel`` - Excel spreadsheet format (.xlsx)
-* ``jinja2`` - Jinja2 template rendering
-* ``n2g`` - Network diagram XML format (GraphML or draw.io)
+* ``excel`` - Excel spreadsheet format (.xlsx); writes no workbook in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
+* ``jinja2`` - Jinja2 template rendering; always fails in this release (`#80 <https://github.com/roc-ops/gottp/issues/80>`_)
+* ``n2g`` - Not implemented in this release (#80)
 
 **Example:**
 
 .. code-block:: xml
 
    <output format="json" returner="terminal"/>
-   </output>
 
 returner
 --------
@@ -44,15 +43,14 @@ Returner name to use. Supported returners:
 
 * ``self`` - Return to calling function (default)
 * ``terminal`` - Print to terminal
-* ``file`` - Save to file
-* ``syslog`` - Send to Syslog server
+* ``file`` - Save to file; does nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
+* ``syslog`` - Send to Syslog server; does nothing in this release (#254)
 
-**Example:**
+**Example** (writes nothing in this release, #254):
 
 .. code-block:: xml
 
    <output format="json" returner="file" url="/path/to/output" filename="results.json"/>
-   </output>
 
 path
 ----
@@ -66,14 +64,13 @@ Dot-separated path to results data to format. If not specified, all results are 
 .. code-block:: xml
 
    <output format="json" returner="terminal" path="interfaces"/>
-   </output>
 
 functions
 ---------
 
-``functions="function1, function2"``
+``functions="function1 | function2"``
 
-Comma-separated list of output functions to apply. Currently not implemented in GoTTP.
+A ``|``-separated list of output functions to apply; see :doc:`Functions`.
 
 url
 ---
@@ -82,12 +79,11 @@ url
 
 File path for file returner. Directory where file should be stored.
 
-**Example:**
+**Example** (writes nothing in this release, #254):
 
 .. code-block:: xml
 
    <output format="json" returner="file" url="/path/to/output" filename="results.json"/>
-   </output>
 
 filename
 --------
@@ -96,10 +92,9 @@ filename
 
 Filename for file returner. Can contain time formatters (similar to Python strftime).
 
-**Example:**
+**Example** (writes nothing in this release, #254):
 
 .. code-block:: xml
 
    <output format="json" returner="file" url="/path/to/output" filename="results_%Y-%m-%d.json"/>
-   </output>
 
