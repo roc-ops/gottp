@@ -67,11 +67,16 @@ func (o *Options) set(key string, v interface{}) error {
 	case "tabular_data":
 		return fmt.Errorf("TypeError: tabulate() got multiple values for argument 'tabular_data'")
 	case "tablefmt":
-		s, ok := v.(string)
-		if !ok {
+		// tabulate looks the value up in a dict: an unhashable value
+		// raises, and any other non-string draws "simple".
+		switch s := v.(type) {
+		case string:
+			o.TableFmt = s
+		case []interface{}, map[string]interface{}:
 			return typeErr(key, v)
+		default:
+			o.TableFmt = "simple"
 		}
-		o.TableFmt = s
 	case "floatfmt":
 		o.FloatFmt, o.FloatFmtList, err = strList(key, v)
 	case "intfmt":

@@ -49,7 +49,7 @@ const minPadding = 2
 const defaultAlign = "default"
 
 // Options are tabulate()'s keyword arguments. Use NewOptions for the
-// defaults, or FromKwargs to read them from Python values.
+// defaults, or FromCall to read them from Python values.
 type Options struct {
 	// TableFmt is the table format's name; an unknown name draws "simple".
 	TableFmt string
@@ -652,6 +652,10 @@ func isIntString(s string) bool {
 func parseFloat(s string) (float64, bool) {
 	s = pymethod.ASCIIDecimals(pyStrip(s))
 	if pyInfNaN.MatchString(s) {
+		// Go's ParseFloat rejects a sign on NaN; Python's float accepts it.
+		if strings.Contains(strings.ToLower(s), "nan") {
+			return math.NaN(), true
+		}
 		f, _ := strconv.ParseFloat(s, 64)
 		return f, true
 	}

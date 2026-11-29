@@ -104,13 +104,16 @@ tabulate
 
 Uses the table formatter's rows to draw a plain-text table, as TTP does with
 the `tabulate <https://pypi.org/project/tabulate/>`_ module: gottp has a Go
-port of python-tabulate 0.9.0, so the text is the same byte for byte. The
+port of python-tabulate 0.9.0, so the text is the same except where
+KNOWN_DIFFERENCES says otherwise (dict key order in cells, ``"\x01"`` rows and
+wide characters). The
 first row is the headers. Number columns (``1``, ``-2.5``, ``1.50``, ``1e3``)
-are aligned on the decimal point, other columns to the left, each column is
-at least two wider than its header, trailing spaces are stripped and the text
+are aligned on the decimal point, other columns to the left, a column is
+usually two wider than its header (``pretty`` adds no padding), trailing spaces are stripped and the text
 has no final newline. A float column prints with ``floatfmt`` (``g`` by
 default, so ``1.50`` prints as ``1.5``). A cell that holds a dict or a list
-prints as Python's ``str()`` of it (``{'ip': '1.1.1.1'}``). Widths count
+prints much as Python's ``str()`` of it (``{'ip': '1.1.1.1'}``; key order and
+string escaping are #265). Widths count
 characters, as tabulate does without the optional ``wcwidth`` module, so a
 wide East Asian character counts as one column.
 

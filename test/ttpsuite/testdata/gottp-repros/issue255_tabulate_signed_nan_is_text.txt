@@ -1,0 +1,3 @@
+i -nan x
+i +NaN z
+i 1 y
