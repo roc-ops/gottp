@@ -80,7 +80,14 @@ func marshalsItself(t reflect.Type) bool {
 // whole finite float64 held in an interface{} is a pyFloat. Only what the
 // encoders write is copied: unexported struct fields are left zero, and a
 // value that marshals itself is shared, not copied. v is not changed.
-func encodableCopy(v reflect.Value) reflect.Value {
+// With a non-nil ys (YAML), each string yaml.v3 can't write as a block
+// scalar it reads back is replaced by a placeholder (see yamlStrings).
+func encodableCopy(v reflect.Value, ys *yamlStrings) reflect.Value {
+	if ys != nil {
+		if r, ok := ys.replace(v); ok {
+			return r
+		}
+	}
 	switch v.Kind() {
 	case reflect.Interface:
 		if v.IsNil() {
@@ -98,14 +105,14 @@ func encodableCopy(v reflect.Value) reflect.Value {
 			out.Set(reflect.ValueOf(pyBigInt{e.Interface().(*big.Int)}))
 			return out
 		}
-		out.Set(encodableCopy(e))
+		out.Set(encodableCopy(e, ys))
 		return out
 	case reflect.Pointer:
 		if v.IsNil() || marshalsItself(v.Type().Elem()) {
 			return v
 		}
 		p := reflect.New(v.Type().Elem())
-		p.Elem().Set(encodableCopy(v.Elem()))
+		p.Elem().Set(encodableCopy(v.Elem(), ys))
 		return p
 	case reflect.Struct:
 		if marshalsItself(v.Type()) {
@@ -114,7 +121,7 @@ func encodableCopy(v reflect.Value) reflect.Value {
 		out := reflect.New(v.Type()).Elem()
 		for i := 0; i < v.NumField(); i++ {
 			if v.Type().Field(i).IsExported() {
-				out.Field(i).Set(encodableCopy(v.Field(i)))
+				out.Field(i).Set(encodableCopy(v.Field(i), ys))
 			}
 		}
 		return out
@@ -125,7 +132,7 @@ func encodableCopy(v reflect.Value) reflect.Value {
 		out := reflect.MakeMapWithSize(v.Type(), v.Len())
 		iter := v.MapRange()
 		for iter.Next() {
-			out.SetMapIndex(iter.Key(), encodableCopy(iter.Value()))
+			out.SetMapIndex(encodableCopy(iter.Key(), ys), encodableCopy(iter.Value(), ys))
 		}
 		return out
 	case reflect.Slice:
@@ -134,13 +141,13 @@ func encodableCopy(v reflect.Value) reflect.Value {
 		}
 		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
 		for i := 0; i < v.Len(); i++ {
-			out.Index(i).Set(encodableCopy(v.Index(i)))
+			out.Index(i).Set(encodableCopy(v.Index(i), ys))
 		}
 		return out
 	case reflect.Array:
 		out := reflect.New(v.Type()).Elem()
 		for i := 0; i < v.Len(); i++ {
-			out.Index(i).Set(encodableCopy(v.Index(i)))
+			out.Index(i).Set(encodableCopy(v.Index(i), ys))
 		}
 		return out
 	}
