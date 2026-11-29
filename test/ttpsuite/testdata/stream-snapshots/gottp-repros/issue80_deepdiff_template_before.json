@@ -1,3 +1,6 @@
 {
- "error": "Parse: failed to process output functions: output function deepdiff failed: template_before='before' is not supported by gottp: it compares with the results of another template, and gottp merges child templates into one result (#77)"
+ "records": [
+  {"group_path":"interfaces","src_range":[1,32],"record":{"description":"Foo","interface":"Gi1"}},
+  {"group_path":"interfaces","src_range":[1,32],"record":{"description":"Bar","interface":"Gi1"}}
+ ]
 }

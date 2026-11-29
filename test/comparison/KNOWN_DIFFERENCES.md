@@ -29,11 +29,11 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **gottp:** `deepdiff` runs DeepDiff 8.6's algorithm (`internal/deepdiff`, tested against DeepDiff 8.6.2 on 4000 generated comparisons) and gives the same report keys, values and `root[...]` paths, with these differences:
   - `old_type` and `new_type` in `type_changes` are the text Python prints for the type, such as `"<class 'int'>"`. A Go result can't hold a Python type, and TTP's own `json` formatter fails on one.
   - With `verbose_level` 0 or 1, `dictionary_item_added` and `dictionary_item_removed` are lists of paths (DeepDiff's ordered sets). gottp's dicts keep no insertion order, so the walk visits a dict's keys in sorted order: when several keys of one dict are added or removed, their paths come sorted, where DeepDiff lists them in insertion order. TTP's insertion order is the order its results added the keys, which isn't always the input's line order.
-  - `template_before` fails the parse: it compares with another child template's results, and gottp merges child templates into one result (#77).
+  - `template_before` compares with the results of an earlier template (an earlier child template, or a template added earlier to the Python-style API). Naming a later template, or the output's own, fails the parse: gottp parses a template and runs its outputs together, where TTP runs every template's outputs after all of them are parsed, so it compares with that template's results before its outputs.
   - `input_before` with `results="per_template"`, and a `mode` other than `bulk` and `iterate`, fail the parse, where TTP logs an error and returns the results with no comparison.
   - DeepDiff arguments other than `ignore_order`, `verbose_level`, `threshold_to_diff_deeper`, `cutoff_distance_for_pairs`, `cutoff_intersection_for_pairs`, `max_passes` and `view="text"` (`exclude_paths`, `significant_digits`, `report_repetition`, `ignore_numeric_type_changes`, ...) fail the parse, unless they have their default value. An argument DeepDiff doesn't take fails as in DeepDiff (`ValueError`).
 - **Python TTP 0.10.1:** runs Python's DeepDiff with any of its arguments.
-- **Test status:** the three `test_*_deepdiff_*` cases in `test/ttpsuite` pass, and so do the `issue80_deepdiff_*` repros except `issue80_deepdiff_in_order_reordered` (key order), `issue80_deepdiff_per_template_input_before` and `issue80_deepdiff_template_before` (#77).
+- **Test status:** the three `test_*_deepdiff_*` cases in `test/ttpsuite` pass, and so do the `issue80_deepdiff_*` repros except `issue80_deepdiff_in_order_reordered` (key order) and `issue80_deepdiff_per_template_input_before`. `TestChildTemplatesDeepdiffTemplateBefore` pins the error for a later template.
 
 ### Python macros (`-tags python`) don't build (#104)
 - **gottp:** the `python` build tag was meant to run macros in CPython through CGO. It doesn't compile in this release: `initPythonEngine` is defined twice, and cgo can't resolve CPython macros. Starlark is the default, and a `<macro>` without a `language` attribute runs Python macro code as Starlark (see the Starlark entries below). Tracked in #104.
@@ -53,10 +53,15 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Python TTP 0.10.1:** has no map of inputs: `add_input` adds its data after the tags' and its `groups` (default `["all"]`) to the input's, so data added under a tag's name with the default `groups` makes that input's groups every group without `input=`, and the tag's data is still parsed. `add_input(groups=["a"])` picks group `a`.
 - **Test status:** `gottp-repros/issue197_*` (through `AddInput`); `TestGroupInputRoutingMapAPI` (map API, child templates).
 
-### Child templates: the root template's own groups and inputs, and grandchild templates (#197)
-- **gottp:** in a template with child `<template>` tags, the root template's own groups and `<input>` tags are parsed as a template of their own (they route among themselves), and a child template's own child `<template>`s have their groups and inputs hoisted into the child's: they parse, routed with the child's groups and inputs. A root `<input>` tag's data also reaches every child template, as data passed by the caller does (it adds `groups="all"` there, and a child group's `input=` naming it picks it). gottp keeps the data: v0.1.13 parsed it, and dropping it would lose records silently.
-- **Python TTP 0.10.1:** with child templates, `add_template` uses only the child templates (`template_obj.templates`), so the root template's own groups and `<input>` tags give nothing, and a child's own child `<template>`s are dropped. For `<template><input name="r" load="text">i root</input><group name="rg">i {{ rg }}</group><template name="t1"><group name="c">i {{ c }}</group><template name="t1a"><group name="gc">i {{ gc }}</group></template></template></template>` with `add_input("i A", template_name="_all_")`, TTP gives only `c` (`[[{"c":{"c":"A"}}]]`); gottp also gives `rg` (for `i root` and `i A`) and `gc`.
-- **Test status:** documented only (TTP drops the data; gottp parses it).
+### Child templates: the root template's own groups, and grandchild templates (#197, #77)
+- **gottp:** in a template with child `<template>` tags, each child is a template of its own with its own results, as in TTP (#77), and the children's results are TTP's, in TTP's positions. Where TTP drops records, gottp keeps them, after TTP's:
+  - The root template's own groups are parsed as a template of their own, with the root's own `<input>`, `<vars>`, `<lookup>`, `<macro>` and `<output>` tags: the last item of the results, after every child's, named by the root's `name` (`_root_template_` without one). Under `Structure: "dictionary"` it never replaces a child's results of the same name. None of those tags reach the child templates (#281); the root's `<input>` data is parsed by the root's own groups only. A root without groups of its own has its `<input>`, `<vars>`, `<lookup>`, `<macro>` and `<output>` tags ignored, as in TTP. `GetWarnings()` says which applies.
+  - A child template's own child `<template>`s have their groups and inputs hoisted into the child's: they parse, routed with the child's groups and inputs, and their records are part of the child's results.
+  - Data passed to `Parse` or `AddInput` reaches every child template, as TTP's `add_input(template_name="_all_")` does. TTP's `add_input` default adds it to the root template only, which it drops.
+
+  gottp keeps the root's and grandchildren's records: v0.1.13 parsed them, and dropping them would lose records silently. The root's own results come last so that code ported from TTP, which reads the children's results by position, gets the same items.
+- **Python TTP 0.10.1:** with child templates, `add_template` uses only the child templates (`template_obj.templates`), so the root template's own groups and `<input>` tags give nothing, and a child's own child `<template>`s are dropped. For `<template><input name="r" load="text">i root</input><group name="rg">i {{ rg }}</group><template name="t1"><group name="c">i {{ c }}</group><template name="t1a"><group name="gc">i {{ gc }}</group></template></template></template>` with `add_input("i A", template_name="_all_")`, TTP gives only `c` (`[[{"c":{"c":"A"}}]]`); gottp gives `[[{"c":{"c":"A"},"gc":{"gc":"A"}}],[{"rg":{"rg":"root"}},{"rg":{"rg":"A"}}]]`.
+- **Test status:** `gottp-repros/issue77_root_groups_alongside_children` (listed as `design:`), `gottp-repros/issue77_root_input_without_root_groups` (passes); `TestChildTemplatesRootGroups`, `TestChildTemplatesRootInputGoesToOwn`, `TestChildTemplatesRootOwnNameClash`, `TestGroupInputRoutingMapAPI` (`root_input_ignored_by_child_templates`).
 
 ## Features Requiring External Dependencies
 
@@ -335,10 +340,6 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Test status:** `gottp-repros/issue182_getfilename`.
 
 ## Template structure
-
-### Nested `<template>` tags are merged into one result (#77)
-- **gottp:** the groups of all child `<template>` tags go into one result: `[{"interfaces": ..., "vlans": ...}]`.
-- **Python TTP 0.10.1:** each child template has its own result: `[[{"interfaces": ...}], [{"vlans": ...}]]`. Tracked in #77.
 
 ### A child `<group name="">` (#244)
 - **gottp:** the child's records are saved as sibling records of the parent's: `<group name="i">` with a child `<group name="">` gives `{"i": [{"interface": "Loopback0"}, {"ip": "1.1.1.1"}]}`.

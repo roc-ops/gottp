@@ -69,6 +69,7 @@ type Runtime struct {
 
 	runtimeLookups   map[string]map[string]interface{} // per-parse runtime lookup tables from ParseOptions
 	runtimeFunctions *RuntimeFunctions                 // per-parse custom function overrides from ParseOptions
+	templateResults  TemplateResults                   // per-parse results of the templates parsed before (ParseOptions)
 	compileFunctions *RuntimeFunctions                 // compile-time custom function overrides from CompileOptions
 	smObs            *smObserver                       // source-map observer for this parse; nil when source maps are off
 	// treeResults is the results map of the input being parsed, where a
@@ -373,6 +374,10 @@ type ParseOptions struct {
 	Lookups         map[string]map[string]interface{} // Runtime lookup tables
 	Vars            map[string]interface{}            // Runtime variables
 	Functions       *RuntimeFunctions                 // Custom function overrides
+	// TemplateResults gives the results of the templates parsed before
+	// this one, for the deepdiff output function's template_before; nil
+	// when there are none.
+	TemplateResults TemplateResults
 }
 
 // Parse executes the compiled template with given inputs and variables.
@@ -484,14 +489,8 @@ func (r *Runtime) ParseStream(
 	if r.compiled == nil {
 		return fmt.Errorf("ParseStream: compiled template is nil")
 	}
-	if !r.compiled.Streamable {
-		var reasons []string
-		for _, g := range r.compiled.Groups {
-			if !g.Streamable {
-				reasons = append(reasons, g.NonStreamableReasons...)
-			}
-		}
-		return wrapNotStreamableError(reasons)
+	if err := r.staticStreamGate(); err != nil {
+		return err
 	}
 
 	// --- Setup: shared with Parse ---
@@ -503,24 +502,8 @@ func (r *Runtime) ParseStream(
 	r = run
 
 	vars = r.applyParseOptions(vars, options)
-
-	// Custom group functions given as group attributes are known only now
-	// (compile-time or per-parse functions), as are the parse's vars a chain
-	// can name; streaming does not apply functions outside the allowlist.
-	var reasons []string
-	for _, g := range r.compiled.Groups {
-		if g.IsNested {
-			continue
-		}
-		for _, attr := range r.customAttrGroupFunctions(g) {
-			reasons = append(reasons, fmt.Sprintf("group %q uses the custom group function attribute %s=, which streaming does not apply", g.Name, attr))
-		}
-		// A chain= naming a template variable was checked at compile time
-		// against the template's <vars>; the parse's vars can override it.
-		reasons = append(reasons, compiler.NonStreamableChainReasons(g, vars)...)
-	}
-	if len(reasons) > 0 {
-		return wrapNotStreamableError(reasons)
+	if err := r.parseStreamGate(vars); err != nil {
+		return err
 	}
 
 	datums := r.mapDatums(inputs)
@@ -578,6 +561,62 @@ func (r *Runtime) ParseStream(
 		}
 	}
 
+	return nil
+}
+
+// CheckStream returns the stream-gate error (StreamGateReasons) ParseStream
+// would return for vars and options before it emits any record, or nil
+// when the template streams. It parses nothing. gottp.ParseStream checks
+// every child template of a template with child templates before it
+// streams any, so a child that can't stream stops the parse before the
+// callback runs.
+func (r *Runtime) CheckStream(vars map[string]interface{}, options *ParseOptions) error {
+	if r.compiled == nil {
+		return fmt.Errorf("ParseStream: compiled template is nil")
+	}
+	if err := r.staticStreamGate(); err != nil {
+		return err
+	}
+	run := r.beginParse()
+	return run.parseStreamGate(run.applyParseOptions(vars, options))
+}
+
+// staticStreamGate is the compile-time half of ParseStream's gate: every
+// top-level group must be streamable.
+func (r *Runtime) staticStreamGate() error {
+	if r.compiled.Streamable {
+		return nil
+	}
+	var reasons []string
+	for _, g := range r.compiled.Groups {
+		if !g.Streamable {
+			reasons = append(reasons, g.NonStreamableReasons...)
+		}
+	}
+	return wrapNotStreamableError(reasons)
+}
+
+// parseStreamGate is the parse-time half of ParseStream's gate, on a
+// per-parse copy with the parse's vars.
+func (r *Runtime) parseStreamGate(vars map[string]interface{}) error {
+	// Custom group functions given as group attributes are known only now
+	// (compile-time or per-parse functions), as are the parse's vars a chain
+	// can name; streaming does not apply functions outside the allowlist.
+	var reasons []string
+	for _, g := range r.compiled.Groups {
+		if g.IsNested {
+			continue
+		}
+		for _, attr := range r.customAttrGroupFunctions(g) {
+			reasons = append(reasons, fmt.Sprintf("group %q uses the custom group function attribute %s=, which streaming does not apply", g.Name, attr))
+		}
+		// A chain= naming a template variable was checked at compile time
+		// against the template's <vars>; the parse's vars can override it.
+		reasons = append(reasons, compiler.NonStreamableChainReasons(g, vars)...)
+	}
+	if len(reasons) > 0 {
+		return wrapNotStreamableError(reasons)
+	}
 	return nil
 }
 

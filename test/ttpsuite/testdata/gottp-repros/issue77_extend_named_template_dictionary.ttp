@@ -1,0 +1,8 @@
+<template>
+<extend template="../gottp-repros/issue77_extend_named_template.extended"/>
+<template name="c2">
+<group name="b">
+B {{ y }}
+</group>
+</template>
+</template>

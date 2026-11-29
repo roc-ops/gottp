@@ -1,0 +1,11 @@
+<template>
+<vars>mode = "test"</vars>
+<template name="t1">
+<vars>mode = "prod"</vars>
+<group name="a">
+i {{ n }}
+{{ m | set("mode") }}
+</group>
+<output condition="mode, prod" format="json"/>
+</template>
+</template>

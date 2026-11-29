@@ -2,6 +2,7 @@ package gottp
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/roc-ops/gottp/api/python"
 	"github.com/roc-ops/gottp/internal/compiled"
@@ -164,10 +165,89 @@ type CompiledTemplate struct {
 	// shares (built on first use); nil (a CompiledTemplate built by hand)
 	// gives every parse its own.
 	pipelines *compiled.PipelineCache
+	// children are the child templates a template with child <template>s
+	// parses, each as a template of its own (compiled.ChildTemplates); nil
+	// for a template without.
+	children []*compiled.ChildTemplate
 }
 
 func newCompiledTemplate(ct *compiler.CompiledTemplate) *CompiledTemplate {
-	return &CompiledTemplate{compiled: ct, pipelines: compiled.NewPipelineCache()}
+	return &CompiledTemplate{compiled: ct, pipelines: compiled.NewPipelineCache(), children: compiled.ChildTemplates(ct)}
+}
+
+// childTemplates returns ct's child templates (compiled.ChildTemplates),
+// making them when ct was built by hand.
+func (ct *CompiledTemplate) childTemplates() []*compiled.ChildTemplate {
+	if ct.children == nil && ct.compiled != nil && len(ct.compiled.Templates) > 0 {
+		return compiled.ChildTemplates(ct.compiled)
+	}
+	return ct.children
+}
+
+// HasChildTemplates reports whether the template has child <template>s.
+// Python TTP parses each child as a template of its own, so Parse returns
+// one result per child (see Parse) rather than the results of one
+// template; both are an interface{}, so code that handles either shape
+// checks this, or sets ParseOptions.Structure.
+func (ct *CompiledTemplate) HasChildTemplates() bool {
+	return ct.compiled != nil && len(ct.compiled.Templates) > 0
+}
+
+// TemplateNames returns the names of the templates a parse gives results
+// for, in order: the template's name attribute ("_root_template_" when it
+// has none) for a template without child templates, else each child's
+// name attribute, or its index ("0", "1", ...) when it has none, and then,
+// for a top template with groups of its own, the top template's name
+// (its own results, which Python TTP doesn't have, come last). They are
+// the keys of ParseOptions{Structure: "dictionary"}'s results, where the
+// top template's own results never replace a child's of the same name.
+func (ct *CompiledTemplate) TemplateNames() []string {
+	if ct.compiled == nil {
+		return nil
+	}
+	children := ct.childTemplates()
+	if children == nil {
+		return []string{ct.compiled.Name}
+	}
+	names := make([]string, len(children))
+	for i, c := range children {
+		names[i] = c.Name
+	}
+	return names
+}
+
+// parseTarget is one template a parse runs: the template itself, or one of
+// its child templates.
+type parseTarget struct {
+	name   string
+	rt     *compiled.Runtime
+	groups []*compiler.CompiledGroup
+	// own is set for the root template's own tags, parsed after the child
+	// templates (compiled.ChildTemplate.Own).
+	own bool
+}
+
+// targets returns the templates a parse of ct runs, with a new Runtime
+// each, and whether they are ct's child templates.
+func (ct *CompiledTemplate) targets() ([]parseTarget, bool) {
+	children := ct.childTemplates()
+	if children == nil {
+		return []parseTarget{{
+			name:   ct.compiled.Name,
+			rt:     compiled.NewRuntimeWithCache(ct.compiled, ct.compileFunctions, ct.pipelines),
+			groups: ct.compiled.Groups,
+		}}, false
+	}
+	targets := make([]parseTarget, len(children))
+	for i, c := range children {
+		targets[i] = parseTarget{
+			name:   c.Name,
+			rt:     compiled.NewRuntimeWithCache(c.Compiled, ct.compileFunctions, c.Pipelines),
+			groups: c.Compiled.Groups,
+			own:    c.Own,
+		}
+	}
+	return targets, true
 }
 
 // GetWarnings returns the compile warnings: problems that don't stop the
@@ -226,6 +306,13 @@ type MatchMapping struct {
 	// two top groups with the same name, only one with output=, both get
 	// paths starting with that name.
 	ResultPath string
+	// Template is the name of the child template whose group matched
+	// (CompiledTemplate.TemplateNames), or the top template's name for a
+	// match of the top template's own groups, for a template with child
+	// <template>s; ResultPath is then a path in that template's results for
+	// the input. It is "" (and left out of JSON) for a template without
+	// child templates.
+	Template string `json:",omitempty"`
 }
 
 // VarRange represents the character range for a variable within a match
@@ -258,6 +345,18 @@ type VarRange struct {
 //     list includes self (the default), the formatter's value replaces them: a string (json, yaml, csv, pprint, tabulate,
 //     ...) or, for format="table", a []interface{} of rows, headers
 //     first.
+//   - For a template with child <template>s, a []interface{} with one
+//     item per child template, in template order, each that child's
+//     results shaped as above: Python TTP's result(), which parses each
+//     child as a template of its own, with its own inputs, vars, lookups,
+//     macros and outputs. The data passed in inputs goes to every child.
+//     The top template's own tags don't reach the children. Without
+//     groups of its own they are ignored, as in TTP; with groups of its
+//     own, Python TTP ignores them too, and gottp parses them as a
+//     template of their own (its <input> tags' data included), the last
+//     item, after the children's, which stay TTP's. A compile warning
+//     says which applies. HasChildTemplates tells the two shapes apart,
+//     and ParseOptions.Structure picks another shape.
 //   - error if parsing fails
 //
 // Example:
@@ -268,8 +367,8 @@ type VarRange struct {
 //		nil,
 //	)
 func (ct *CompiledTemplate) Parse(inputs Inputs, vars Vars, options *ParseOptions) (interface{}, error) {
-	rt := compiled.NewRuntimeWithCache(ct.compiled, ct.compileFunctions, ct.pipelines)
-	result, err := parseWith(rt, ct.compiled.Groups, inputs, vars, options, false)
+	targets, children := ct.targets()
+	result, err := parseTargets(targets, children, inputs, vars, options, false)
 	if err != nil {
 		return nil, err
 	}
@@ -304,8 +403,6 @@ func (ct *CompiledTemplate) ParseStream(
 		return fmt.Errorf("ParseStream: callback is nil")
 	}
 
-	r := compiled.NewRuntimeWithCache(ct.compiled, ct.compileFunctions, ct.pipelines)
-
 	// Convert Inputs to map[string]string
 	inputMap := make(map[string]string)
 	for k, v := range inputs {
@@ -326,18 +423,42 @@ func (ct *CompiledTemplate) ParseStream(
 			return &TemplateNotStreamableError{Reasons: reasons}
 		}
 	}
+	if _, err := structureOf(options); err != nil {
+		return err
+	}
 	opts, err := internalParseOptions(options, false)
 	if err != nil {
 		return err
 	}
 
-	err = r.ParseStream(inputMap, varMap, opts, fn)
-
-	// Translate the internal stream-gate error into the public one.
-	if reasons := compiled.StreamGateReasons(err); reasons != nil {
-		return &TemplateNotStreamableError{Reasons: reasons}
+	targets, children := ct.targets()
+	if children {
+		// Every child template must stream before any streams, so fn is
+		// never called for a template that can't stream.
+		var reasons []string
+		for _, t := range targets {
+			err := t.rt.CheckStream(varMap, opts)
+			if r := compiled.StreamGateReasons(err); r != nil {
+				reasons = append(reasons, r...)
+			} else if err != nil {
+				return err
+			}
+		}
+		if len(reasons) > 0 {
+			return &TemplateNotStreamableError{Reasons: reasons}
+		}
 	}
-	return err
+	for _, t := range targets {
+		err := t.rt.ParseStream(inputMap, varMap, opts, fn)
+		// Translate the internal stream-gate error into the public one.
+		if reasons := compiled.StreamGateReasons(err); reasons != nil {
+			return &TemplateNotStreamableError{Reasons: reasons}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ParseWithValidation parses like Parse and, when options.YANGModules is
@@ -356,15 +477,23 @@ func (ct *CompiledTemplate) ParseStream(
 // &YANGModules{} counts as modules set, so every yang= group gets an entry
 // (a path error, with no modules to find the path in).
 func (ct *CompiledTemplate) ParseWithValidation(inputs Inputs, vars Vars, options *ParseOptions) (*ParseResult, error) {
-	rt := compiled.NewRuntimeWithCache(ct.compiled, ct.compileFunctions, ct.pipelines)
-	return parseWith(rt, ct.compiled.Groups, inputs, vars, options, true)
+	targets, children := ct.targets()
+	return parseTargets(targets, children, inputs, vars, options, true)
 }
 
-// parseWith runs one parse on rt. With validate set and YANG modules
-// supplied it loads them, validates the yang= groups and gives each of
-// groups' yang= groups an entry in ValidationResults; without, the modules
-// are not loaded.
-func parseWith(rt *compiled.Runtime, groups []*compiler.CompiledGroup, inputs Inputs, vars Vars, options *ParseOptions, validate bool) (*ParseResult, error) {
+// parseTargets runs one parse of each of targets, in order: the template,
+// or, with children set, each of its child templates. With validate set
+// and YANG modules supplied it loads them once, validates the yang= groups
+// and gives each yang= group an entry in ValidationResults; without, the
+// modules are not loaded.
+//
+// For child templates the results are one item per child (or, with
+// ParseOptions.Structure "dictionary", keyed by child name), each child's
+// ValidationResults keys are prefixed with its name and "/", its KeyFields
+// are merged into one map, and its source map is merged into one, each
+// match naming its child (MatchMapping.Template). Each child's deepdiff
+// template_before can name an earlier child.
+func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool) (*ParseResult, error) {
 	inputMap := make(map[string]string, len(inputs))
 	for k, v := range inputs {
 		inputMap[k] = v
@@ -374,37 +503,151 @@ func parseWith(rt *compiled.Runtime, groups []*compiler.CompiledGroup, inputs In
 		varMap[k] = v
 	}
 
+	structure, err := structureOf(options)
+	if err != nil {
+		return nil, err
+	}
 	opts, err := internalParseOptions(options, validate)
 	if err != nil {
 		return nil, err
 	}
 
-	data, internalSourceMap, err := rt.ParseWithSourceMap(inputMap, varMap, opts)
+	if !children {
+		t := targets[0]
+		data, sm, validationResults, keyFields, err := runParse(t, inputMap, varMap, opts)
+		if err != nil {
+			return nil, err
+		}
+		return &ParseResult{
+			Data:              shapeResults(structure, false, targets, []interface{}{data}),
+			ValidationResults: validationResults,
+			SourceMap:         convertSourceMap(sm),
+			KeyFields:         keyFields,
+		}, nil
+	}
+
+	names := make([]string, len(targets))
+	datas := make([]interface{}, len(targets))
+	result := &ParseResult{
+		ValidationResults: make(map[string]*yang.ValidationResult),
+		KeyFields:         make(map[string][]string),
+	}
+	var merged *compiled.SourceMap
+	for i, t := range targets {
+		names[i] = t.name
+		o := &compiled.ParseOptions{}
+		if opts != nil {
+			*o = *opts
+		}
+		o.TemplateResults = func(name string) (interface{}, bool) {
+			for j := 0; j < i; j++ {
+				if names[j] == name {
+					return datas[j], true
+				}
+			}
+			return nil, false
+		}
+		data, sm, validationResults, keyFields, err := runParse(t, inputMap, varMap, o)
+		if err != nil {
+			return nil, fmt.Errorf("template %q: %w", t.name, err)
+		}
+		datas[i] = data
+		for key, v := range validationResults {
+			result.ValidationResults[t.name+"/"+key] = v
+		}
+		for group, keys := range keyFields {
+			for _, k := range keys {
+				if !slices.Contains(result.KeyFields[group], k) {
+					result.KeyFields[group] = append(result.KeyFields[group], k)
+				}
+			}
+		}
+		if sm != nil {
+			if merged == nil {
+				merged = &compiled.SourceMap{}
+			}
+			compiled.MergeSourceMap(merged, sm, t.name)
+		}
+	}
+	result.Data = shapeResults(structure, true, targets, datas)
+	result.SourceMap = convertSourceMap(merged)
+	return result, nil
+}
+
+// runParse runs one parse of t's template and returns its data, source map
+// (nil with source maps off), YANG validation results and key fields.
+func runParse(t parseTarget, inputMap map[string]string, varMap map[string]interface{}, opts *compiled.ParseOptions) (interface{}, *compiled.SourceMap, map[string]*yang.ValidationResult, map[string][]string, error) {
+	data, sourceMap, err := t.rt.ParseWithSourceMap(inputMap, varMap, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 
-	validationResults, validated := rt.GetYANGResults()
+	validationResults, validated := t.rt.GetYANGResults()
 	if opts != nil && opts.YANGModuleSet != nil {
-		addMissingYANGEntries(groups, validated, yang.NewValidator(opts.YANGModuleSet), validationResults)
+		addMissingYANGEntries(t.groups, validated, yang.NewValidator(opts.YANGModuleSet), validationResults)
 	}
 
-	var sourceMap *SourceMap
-	if internalSourceMap != nil {
-		sourceMap = convertSourceMap(internalSourceMap)
-	}
-
-	keyFields := rt.GetKeyFields()
+	keyFields := t.rt.GetKeyFields()
 	if keyFields == nil {
 		keyFields = make(map[string][]string)
 	}
+	return data, sourceMap, validationResults, keyFields, nil
+}
 
-	return &ParseResult{
-		Data:              data,
-		ValidationResults: validationResults,
-		SourceMap:         sourceMap,
-		KeyFields:         keyFields,
-	}, nil
+// Structures ParseOptions.Structure accepts.
+const (
+	// StructureList gives a []interface{} with one item per template:
+	// the template's results, or, for a template with child templates,
+	// each child's (Python TTP's result(structure="list")), then the top
+	// template's own for one with groups of its own.
+	StructureList = "list"
+	// StructureDictionary gives a map[string]interface{} from each
+	// template's name to its results (TemplateNames; Python TTP's
+	// result(structure="dictionary")): the template's name attribute
+	// ("_root_template_" when it has none), or for a template with child
+	// templates each child's name, or its index when it has none. Of two
+	// children with one name the later one's results are kept, as in TTP.
+	// A top template with groups of its own adds its own results under its
+	// name, unless a child has that name: they never replace a child's.
+	StructureDictionary = "dictionary"
+)
+
+// structureOf returns options' Structure, checked.
+func structureOf(options *ParseOptions) (string, error) {
+	if options == nil {
+		return "", nil
+	}
+	switch options.Structure {
+	case "", StructureList, StructureDictionary:
+		return options.Structure, nil
+	}
+	return "", fmt.Errorf("unsupported ParseOptions.Structure %q (supported: %q, %q)", options.Structure, StructureList, StructureDictionary)
+}
+
+// shapeResults shapes the results of the templates a parse ran (targets
+// and datas, one each) for structure (ParseOptions.Structure). With the
+// default structure ("") one template without child templates gives its
+// results as they are, and child templates give a list.
+func shapeResults(structure string, children bool, targets []parseTarget, datas []interface{}) interface{} {
+	switch structure {
+	case StructureDictionary:
+		m := make(map[string]interface{}, len(targets))
+		for i, t := range targets {
+			// TTP's result() skips a template whose name is empty. The
+			// root's own results, which TTP doesn't have, never replace a
+			// child's.
+			if _, taken := m[t.name]; t.name != "" && !(t.own && taken) {
+				m[t.name] = datas[i]
+			}
+		}
+		return m
+	case StructureList:
+		return datas
+	}
+	if !children {
+		return datas[0]
+	}
+	return datas
 }
 
 // internalParseOptions converts options for the runtime, loading the YANG
@@ -634,6 +877,16 @@ type ParseOptions struct {
 	// Functions provides custom functions injected at parse time, organized by scope.
 	// Custom functions override built-in functions with the same name.
 	Functions *Functions
+
+	// Structure shapes the results as Python TTP's result(structure=...)
+	// does. "" (the default) gives the template's results as they are, or,
+	// for a template with child <template>s, a []interface{} with one item
+	// per child. StructureList ("list") gives that list for a template
+	// without child templates too: one item. StructureDictionary
+	// ("dictionary") gives a map[string]interface{} from each template's
+	// name (TemplateNames) to its results. Any other value fails the parse.
+	// ParseStream checks it and ignores it.
+	Structure string
 }
 
 // Runtime provides access to the underlying runtime for advanced operations
@@ -641,11 +894,28 @@ type ParseOptions struct {
 type Runtime struct {
 	runtime *compiled.Runtime
 	groups  []*compiler.CompiledGroup // the template's groups, for YANG entries
+	name    string
+	// children are the runtimes of the template's child templates, which
+	// a parse runs instead of runtime (CompiledTemplate.Parse); nil for a
+	// template without.
+	children []parseTarget
+}
+
+// targets returns the templates a parse on r runs, and whether they are
+// child templates.
+func (r *Runtime) targets() ([]parseTarget, bool) {
+	if r.children != nil {
+		return r.children, true
+	}
+	return []parseTarget{{name: r.name, rt: r.runtime, groups: r.groups}}, false
 }
 
 // MacroRegistry provides access to register native Go macros
 type MacroRegistry struct {
 	registry *macro.MacroRegistry
+	// children are the macro registries of the template's child templates,
+	// which get each macro too.
+	children []*macro.MacroRegistry
 }
 
 // RegisterGoMacro registers a native Go macro function.
@@ -659,20 +929,28 @@ type MacroRegistry struct {
 // to work for backward compatibility.
 func (mr *MacroRegistry) RegisterGoMacro(name string, fn func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error)) {
 	mr.registry.RegisterGoMacro(name, macro.GoMacroFunc(fn))
+	for _, reg := range mr.children {
+		reg.RegisterGoMacro(name, macro.GoMacroFunc(fn))
+	}
 }
 
 // GetMacroRegistry returns the macro registry for registering Go macros
 // This allows you to register native Go macros for high-performance execution
 func (r *Runtime) GetMacroRegistry() *MacroRegistry {
-	return &MacroRegistry{
+	mr := &MacroRegistry{
 		registry: r.runtime.GetMacroRegistry(),
 	}
+	for _, c := range r.children {
+		mr.children = append(mr.children, c.rt.GetMacroRegistry())
+	}
+	return mr
 }
 
 // Parse executes the runtime with given inputs and variables. Like
 // CompiledTemplate.Parse it does not validate.
 func (r *Runtime) Parse(inputs Inputs, vars Vars, options *ParseOptions) (interface{}, error) {
-	result, err := parseWith(r.runtime, r.groups, inputs, vars, options, false)
+	targets, children := r.targets()
+	result, err := parseTargets(targets, children, inputs, vars, options, false)
 	if err != nil {
 		return nil, err
 	}
@@ -682,7 +960,8 @@ func (r *Runtime) Parse(inputs Inputs, vars Vars, options *ParseOptions) (interf
 // ParseWithValidation parses and returns both data and validation results,
 // as CompiledTemplate.ParseWithValidation does.
 func (r *Runtime) ParseWithValidation(inputs Inputs, vars Vars, options *ParseOptions) (*ParseResult, error) {
-	return parseWith(r.runtime, r.groups, inputs, vars, options, true)
+	targets, children := r.targets()
+	return parseTargets(targets, children, inputs, vars, options, true)
 }
 
 // NewRuntime creates a reusable Runtime instance for a compiled template.
@@ -693,10 +972,15 @@ func (r *Runtime) ParseWithValidation(inputs Inputs, vars Vars, options *ParseOp
 // precedence handling. The RegisterGoMacro API continues to work for backward
 // compatibility.
 func (ct *CompiledTemplate) NewRuntime() *Runtime {
-	return &Runtime{
+	r := &Runtime{
 		runtime: compiled.NewRuntimeWithCache(ct.compiled, ct.compileFunctions, ct.pipelines),
 		groups:  ct.compiled.Groups,
+		name:    ct.compiled.Name,
 	}
+	if targets, children := ct.targets(); children {
+		r.children = targets
+	}
+	return r
 }
 
 // NewParser creates a new Python-compatible parser (stateful API)
@@ -740,9 +1024,20 @@ func (p *PythonParser) Parse() error {
 }
 
 // Result returns the results in Python TTP's shape: one item per template,
-// each holding that template's per-input results.
+// each holding that template's per-input results. A template with child
+// <template>s gives one item per child template, as in TTP.
 func (p *PythonParser) Result() []interface{} {
 	return p.parser.Result()
+}
+
+// ResultDictionary returns the results keyed by template name, as Python
+// TTP's result(structure="dictionary"): a template's name attribute
+// ("_root_template_" when it has none), or for a child template without
+// one its index among its parent's child templates ("0", "1", ...). A top
+// template's own results (a template with child templates and groups of
+// its own) never replace another template's under one name.
+func (p *PythonParser) ResultDictionary() map[string]interface{} {
+	return p.parser.ResultDictionary()
 }
 
 // ClearInput clears inputs
@@ -883,6 +1178,7 @@ func convertSourceMap(internal *compiled.SourceMap) *SourceMap {
 					GroupName:    internalMatch.GroupName,
 					PatternIndex: internalMatch.PatternIndex,
 					ResultPath:   internalMatch.ResultPath,
+					Template:     internalMatch.Template,
 					Variables:    make(map[string]*VarRange),
 				}
 

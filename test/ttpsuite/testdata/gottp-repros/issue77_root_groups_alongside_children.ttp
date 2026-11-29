@@ -1,0 +1,14 @@
+<template>
+<input load="text">
+A root
+</input>
+<group name="rg">
+A {{ rg }}
+</group>
+<output format="json"/>
+<template name="t1">
+<group name="c">
+A {{ c }}
+</group>
+</template>
+</template>

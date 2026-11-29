@@ -1,0 +1,18 @@
+<template>
+<template name="c1">
+<vars>mode = "prod"</vars>
+<vars name="info">site = "s1"</vars>
+<group name="a">
+A {{ x }}
+{{ m | set("mode") }}
+</group>
+</template>
+<template name="c2">
+<group name="b">
+B {{ y }}
+{{ m | set("mode") }}
+{{ s | set("site") }}
+</group>
+<output condition="mode, prod" format="json"/>
+</template>
+</template>

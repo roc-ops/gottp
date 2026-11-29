@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[0,53],"record":{"ip":"192.168.1.1","mask":"32","name":"Lo0"}},
+  {"group_path":"vlans","src_range":[33,53],"record":{"id":"100","vlan_name":"MGMT"}}
+ ]
+}

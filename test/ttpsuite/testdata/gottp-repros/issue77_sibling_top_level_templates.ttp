@@ -1,0 +1,13 @@
+<template name="intf">
+<group name="interfaces*">
+interface {{ name }}
+ ip {{ ip }}/{{ mask }}
+</group>
+</template>
+
+<template>
+<group name="vlans*">
+vlan {{ id }}
+ name {{ vlan_name }}
+</group>
+</template>

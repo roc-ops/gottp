@@ -23,7 +23,10 @@ API
   ``add_input``, ``parse``, ``result``, ``clear_input`` and ``clear_result``,
   but not its other entry points (`#198 <https://github.com/roc-ops/gottp/issues/198>`_, `#199 <https://github.com/roc-ops/gottp/issues/199>`_). See :doc:`API reference`.
 * ``Parse`` returns one result per input. TTP's ``result()`` wraps that list
-  once more, one item per template.
+  once more, one item per template. For a template with child
+  ``<template>`` tags ``Parse`` returns one item per child template, as
+  ``result()`` does; ``ParseOptions.Structure`` gives TTP's
+  ``structure="list"`` or ``"dictionary"`` shape for any template.
 * Errors are Go errors. A function call gottp can't read is a compile error,
   where TTP stops with ``SystemExit`` or ``TypeError``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#broken-function-calls-are-compile-errors>`__). An unknown
@@ -49,7 +52,8 @@ Not supported
   (``"<class 'int'>"``), lists added and removed dict keys in sorted order
   (TTP lists them in the order its results added them, which isn't
   always the order of the lines),
-  and fails the parse for ``template_before`` (#77) and for DeepDiff
+  fails the parse for a ``template_before`` that names a later template
+  (TTP compares with its results before its outputs), and for DeepDiff
   arguments it doesn't port
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-deepdiff-type-names-key-order-and-unported-arguments>`__).
 * ``format="jinja2"`` renders a subset of Jinja2 and fails on the rest, and
@@ -156,14 +160,14 @@ Template structure
 * Input routing: data passed to ``Parse`` under an ``<input>`` tag's name
   replaces the tag's data and keeps its ``groups=``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#inputs-groups-parse-data-under-an-input-tags-name-and-add_inputgroups-197>`__).
-  With child ``<template>`` tags, gottp also parses the root template's own
-  groups and inputs, and a root ``<input>`` tag's data reaches every child
-  template; TTP drops them
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#child-templates-the-root-templates-own-groups-and-inputs-and-grandchild-templates-197>`__).
-* Nested ``<template>`` tags are merged into one result (`#77 <https://github.com/roc-ops/gottp/issues/77>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#nested-template-tags-are-merged-into-one-result-77>`__).
-* ``<template pathchar>`` is ignored (`#239 <https://github.com/roc-ops/gottp/issues/239>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#template-pathchar-is-ignored-239>`__).
+* Child ``<template>`` tags: each child has its own results, inputs, vars,
+  lookups, macros and outputs, as in TTP, and the children's results are
+  TTP's, in TTP's positions. gottp also parses the root template's own
+  groups, with the root's own ``<input>`` data (as a template of their own,
+  the last item of the results), sends the data passed to ``Parse`` or
+  ``AddInput`` to every child, and keeps a child's own child templates'
+  records; TTP drops them
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#child-templates-the-root-templates-own-groups-and-grandchild-templates-197-77>`__).
 * A child ``<group name="">`` gives sibling records; use ``name="_"`` for the
   null path (`#244 <https://github.com/roc-ops/gottp/issues/244>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-child-group-name-244>`__).
 * Short tag names (``<g>``, ``<o>``, ``<i>`` and the others) in a data line,

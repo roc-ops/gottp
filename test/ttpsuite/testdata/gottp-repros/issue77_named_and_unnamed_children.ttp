@@ -1,0 +1,12 @@
+<template>
+<template name="t1">
+<group name="a">
+A {{ x }}
+</group>
+</template>
+<template>
+<group name="b">
+B {{ y }}
+</group>
+</template>
+</template>

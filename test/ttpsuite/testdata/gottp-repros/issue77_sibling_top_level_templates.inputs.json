@@ -1,0 +1,7 @@
+[
+ {
+  "name": "Default_Input",
+  "data": "interface Lo0\n ip 192.168.1.1/32\nvlan 100\n name MGMT\n",
+  "template_name": "_all_"
+ }
+]

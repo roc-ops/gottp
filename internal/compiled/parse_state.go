@@ -61,6 +61,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.pipelines = nil
 	run.parseVars = nil
 	run.parseOptVars = nil
+	run.templateResults = nil
 	run.lastDatumVars = nil
 	run.raised = &methodRaise{}
 	return &run

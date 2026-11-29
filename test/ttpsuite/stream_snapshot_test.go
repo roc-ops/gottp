@@ -218,6 +218,8 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue80_jinja2_group_output":                                                 "<output format=jinja2> turns the group's results into text",
 	"gottp-repros/issue80_jinja2_namespace_counts":                                             "<output format=jinja2> turns Parse's result into text",
 	"gottp-repros/issue80_deepdiff_verbose0":                                                   "<output deepdiff> replaces Parse's result with the comparison",
+	"gottp-repros/issue77_root_groups_alongside_children":                                      "the top template's <output format=json> turns its own item of Parse's result into text",
+	"gottp-repros/issue80_deepdiff_template_before":                                            "<output deepdiff add_field> adds the comparison with the earlier child template to Parse's result",
 	"gottp-repros/issue266_dict_to_list_then_deepdiff":                                         "<output deepdiff> adds the comparison to Parse's result",
 	"gottp-repros/issue266_is_equal_attr":                                                      "<output is_equal> replaces Parse's result with the comparison's outcome",
 	"gottp-repros/issue266_macro_then_traverse":                                                "<output macro> replaces Parse's result",

@@ -43,6 +43,23 @@ type CompiledTemplate struct {
 	// Child templates
 	Templates []*CompiledTemplate
 
+	// ChildrenNamedByIndex is set on a template with child templates
+	// compiled since child templates got their own results (#77): a child
+	// without a name attribute has its index ("0", "1", ...) as its Name,
+	// as Python TTP names it. A template saved before named such a child
+	// "_root_template_" (compiled.ChildTemplates gives it its index). It is
+	// unset, and not saved, for a template without child templates.
+	ChildrenNamedByIndex bool `json:",omitempty" yaml:",omitempty"`
+
+	// Own is the template's own tags (its groups, inputs, outputs,
+	// lookups, macros and vars, without its child templates') compiled as
+	// a template of their own, for a template with child templates and
+	// groups of its own; nil, and not saved, otherwise. Python TTP ignores
+	// those tags when a template has child templates; gottp parses them,
+	// after every child template (compiled.ChildTemplates), so their
+	// records aren't lost (#77).
+	Own *CompiledTemplate `json:",omitempty" yaml:",omitempty"`
+
 	// Variables (pre-parsed)
 	Vars map[string]interface{}
 
@@ -246,7 +263,43 @@ func CompileText(templateText string) (*CompiledTemplate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile template: %w", err)
 	}
+	if w := IgnoredRootTagsWarning(tmpl); w != "" {
+		ct.Warnings = append(ct.Warnings, w)
+	}
 	return ct, nil
+}
+
+// IgnoredRootTagsWarning returns the compile warning for a template with
+// child <template>s whose root also has <group>, <input>, <output>,
+// <vars>, <lookup> or <macro> tags, or "" when it has none. Python TTP
+// parses each child template as a template of its own and drops the root:
+// its tags give no results and don't reach the children (#77, #281).
+// gottp's children don't get them either, so their results are TTP's.
+// With groups of its own, gottp parses the root's tags as a template of
+// their own, after every child template (CompiledTemplate.Own), rather
+// than lose their records; without, they are ignored, as in TTP.
+func IgnoredRootTagsWarning(tmpl *parser.Template) string {
+	if len(tmpl.Templates) == 0 {
+		return ""
+	}
+	if len(tmpl.Groups) > 0 {
+		return "the top <template> has child <template>s and <group>s of its own: Python TTP ignores the top template's own tags then; gottp parses them as a template of their own, the last item of the results, after the child templates' (which are Python TTP's), and its <input>, <vars>, <lookup>, <macro> and <output> tags don't reach the child templates"
+	}
+	var tags []string
+	add := func(n int, tag string) {
+		if n > 0 {
+			tags = append(tags, tag)
+		}
+	}
+	add(len(tmpl.Inputs), "<input>")
+	add(len(tmpl.Outputs), "<output>")
+	add(len(tmpl.Vars)+len(tmpl.VarsWithName), "<vars>")
+	add(len(tmpl.Lookups), "<lookup>")
+	add(len(tmpl.Macros), "<macro>")
+	if len(tags) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("the top <template> has child <template>s and no <group>s of its own, so its own %s tags are ignored, as in Python TTP: each child template is parsed as a template of its own", strings.Join(tags, ", "))
 }
 
 // CompileTemplate compiles a parsed template into a CompiledTemplate. The
@@ -497,12 +550,12 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		}
 	}
 
-	// Compile child templates
-	// Python TTP behavior: when a document has multiple <template> sections,
-	// each is processed independently against the same inputs, and their results
-	// are merged. We flatten child template groups into the root template so
-	// the runtime processes them all together. This matches the behavior for
-	// the common case where all templates share the same input data.
+	// Compile child templates. Python TTP parses each child template as a
+	// template of its own, with its own results (#77); the parse runs each
+	// one on its own (compiled.ChildTemplates). Their groups, inputs,
+	// outputs, lookups, macros and vars are also hoisted into this
+	// template, as they always were: the streamability gate and the YANG
+	// and key-field walks look at every group through the root.
 	for ti, childTmpl := range tmpl.Templates {
 		compiledChild, err := c.CompileTemplate(childTmpl)
 		if err != nil {
@@ -540,6 +593,21 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 
 		// Merge child template VarsWithName
 		compiled.VarsWithName = append(compiled.VarsWithName, compiledChild.VarsWithName...)
+	}
+
+	compiled.ChildrenNamedByIndex = len(tmpl.Templates) > 0
+
+	// A template with child templates and groups of its own parses its own
+	// tags as a template of their own (Own).
+	if len(tmpl.Templates) > 0 && len(tmpl.Groups) > 0 {
+		own := *tmpl
+		own.Templates = nil
+		own.Warnings = nil
+		compiledOwn, err := c.CompileTemplate(&own)
+		if err != nil {
+			return nil, err
+		}
+		compiled.Own = compiledOwn
 	}
 
 	// Analyze streamability for all top-level groups (and their descendants),

@@ -20,9 +20,9 @@ import (
 // reaches child templates only with template_name="_all_", and the repros
 // have one input), so their wants are hard-coded from TTP 0.10.1, given in
 // the comments, with each list API input added with template_name="_all_".
-// gottp merges the child templates' results into one (#77), so only which
-// records exist is TTP's; they also run through NewParser/AddInput
-// (wantPython).
+// Each child template has its own results, as in TTP (#77), so the wants
+// are TTP's where gottp's map API routes as TTP does; they also run
+// through NewParser/AddInput (wantPython).
 func TestGroupInputRoutingMapAPI(t *testing.T) {
 	const issue = "<group name=\"g\" input=\"x\">\ni {{ n }}\n</group>\n<group name=\"h\">\ni {{ m }}\n</group>\n"
 	const childInput = "<template>\n<template name=\"t1\">\n" + issue + "</template>\n" +
@@ -100,9 +100,9 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 			name:       "issue197_child_templates_group_input",
 			tpl:        childInput,
 			inputs:     gottp.Inputs{"x": "i a\n", "y": "i b\n"},
-			want:       `[{"g":{"n":"a"},"k":{"k":"a"}},{"h":{"m":"b"},"k":{"k":"b"}}]`,
+			want:       `[[{"g":{"n":"a"}},{"h":{"m":"b"}}],[{"k":{"k":"a"}},{"k":{"k":"b"}}]]`,
 			wantStream: `[["g",{"n":"a"}],["h",{"m":"b"}],["k",{"k":"a"}],["k",{"k":"b"}]]`,
-			wantPython: `[[{"g":{"n":"a"},"k":{"k":"a"}},{"h":{"m":"b"},"k":{"k":"b"}}]]`,
+			wantPython: `[[{"g":{"n":"a"}},{"h":{"m":"b"}}],[{"k":{"k":"a"}},{"k":{"k":"b"}}]]`,
 		},
 		{
 			// t1's <input name="x" groups="h"> is t1's alone: t2's k
@@ -110,9 +110,9 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 			// [[{"h":{"m":"z"}}],[]].
 			name:       "issue197_child_templates_input_groups",
 			tpl:        childGroups,
-			want:       `[{"h":{"m":"z"}}]`,
+			want:       `[[{"h":{"m":"z"}}],[]]`,
 			wantStream: `[["h",{"m":"z"}]]`,
-			wantPython: `[[{"h":{"m":"z"}}]]`,
+			wantPython: `[[{"h":{"m":"z"}}],[]]`,
 		},
 		{
 			// A passed y reaches every group without input= in both
@@ -121,9 +121,9 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 			name:       "issue197_child_templates_input_groups_passed_input",
 			tpl:        childGroups,
 			inputs:     gottp.Inputs{"y": "i b\n"},
-			want:       `[{"h":{"m":"z"}},{"g":{"n":"b"},"h":{"m":"b"},"j":{"j":"b"}}]`,
+			want:       `[[{"h":{"m":"z"}},{"g":{"n":"b"},"h":{"m":"b"}}],[{"j":{"j":"b"}}]]`,
 			wantStream: `[["g",{"n":"b"}],["h",{"m":"z"}],["h",{"m":"b"}],["j",{"j":"b"}]]`,
-			wantPython: `[[{"h":{"m":"z"}},{"g":{"n":"b"},"h":{"m":"b"},"j":{"j":"b"}}]]`,
+			wantPython: `[[{"h":{"m":"z"}},{"g":{"n":"b"},"h":{"m":"b"}}],[{"j":{"j":"b"}}]]`,
 		},
 		{
 			// A passed x joins t1's tag data (add_input adds groups all
@@ -134,18 +134,18 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 			name:       "issue197_child_templates_input_groups_passed_tag_input",
 			tpl:        childGroups,
 			inputs:     gottp.Inputs{"x": "i a\n"},
-			want:       `[{"h":{"m":"a"},"k":{"k":"a"}}]`,
+			want:       `[[{"h":{"m":"a"}}],[{"k":{"k":"a"}}]]`,
 			wantStream: `[["h",{"m":"a"}],["k",{"k":"a"}]]`,
-			wantPython: `[[{"g":{"n":"z"},"h":{"m":"z"}},{"g":{"n":"a"},"h":{"m":"a"},"k":{"k":"a"}}]]`,
+			wantPython: `[[{"g":{"n":"z"},"h":{"m":"z"}},{"g":{"n":"a"},"h":{"m":"a"}}],[{"k":{"k":"a"}}]]`,
 		},
 		{
 			// Each child template's <input name="x"> reaches its own groups
 			// only. TTP: [[{"c":{"c":"one"}}],[{"e":{"e":"two"}}]].
 			name:       "issue197_child_templates_same_input_name",
 			tpl:        childSameName,
-			want:       `[{"c":{"c":"one"}},{"e":{"e":"two"}}]`,
+			want:       `[[{"c":{"c":"one"}}],[{"e":{"e":"two"}}]]`,
 			wantStream: `[["c",{"c":"one"}],["e",{"e":"two"}]]`,
-			wantPython: `[[{"c":{"c":"one"}},{"e":{"e":"two"}}]]`,
+			wantPython: `[[{"c":{"c":"one"}}],[{"e":{"e":"two"}}]]`,
 		},
 		{
 			// A passed x: TTP's add_input (template_name="_all_") joins
@@ -157,29 +157,29 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 			name:       "issue197_child_templates_same_input_name_passed",
 			tpl:        childSameName,
 			inputs:     gottp.Inputs{"x": "i A\n"},
-			want:       `[{"c":{"c":"A"},"e":{"e":"A"}}]`,
+			want:       `[[{"c":{"c":"A"}}],[{"e":{"e":"A"}}]]`,
 			wantStream: `[["c",{"c":"A"}],["e",{"e":"A"}]]`,
-			wantPython: `[[{"c":{"c":"one"},"d":{"d":"one"}},{"e":{"e":"two"}},{"c":{"c":"A"},"d":{"d":"A"},"e":{"e":"A"}}]]`,
+			wantPython: `[[{"c":{"c":"one"},"d":{"d":"one"}},{"c":{"c":"A"},"d":{"d":"A"}}],[{"e":{"e":"two"}},{"e":{"e":"A"}}]]`,
 		},
 		{
 			// Same name, each tag with its own groups=. TTP:
 			// [[{"c":{"c":"one"}}],[{"d":{"d":"two"}}]].
 			name:       "issue197_child_templates_same_input_name_groups",
 			tpl:        childSameNameGroups,
-			want:       `[{"c":{"c":"one"}},{"d":{"d":"two"}}]`,
+			want:       `[[{"c":{"c":"one"}}],[{"d":{"d":"two"}}]]`,
 			wantStream: `[["c",{"c":"one"}],["d",{"d":"two"}]]`,
-			wantPython: `[[{"c":{"c":"one"}},{"d":{"d":"two"}}]]`,
+			wantPython: `[[{"c":{"c":"one"}}],[{"d":{"d":"two"}}]]`,
 		},
 		{
-			// A root <input> tag's data reaches the child templates' groups,
-			// as on v0.1.13. TTP gives [[]] (with child templates it ignores
-			// the root's tags); gottp keeps the data (KNOWN_DIFFERENCES.md,
-			// "Child templates").
-			name:       "root_input_reaches_child_templates",
+			// A root <input> tag's data doesn't reach the child templates'
+			// groups: with child templates TTP ignores the root's tags, and
+			// gives [[],[]]. (v0.1.13 gave every child the data; a compile
+			// warning now names the ignored <input>.)
+			name:       "root_input_ignored_by_child_templates",
 			tpl:        "<template>\n<input load=\"text\">i a</input>\n<template name=\"t1\">\n<group name=\"g\">\ni {{ n }}\n</group>\n</template>\n<template name=\"t2\">\n<group name=\"k\" input=\"Default_Input\">\ni {{ k }}\n</group>\n<group name=\"j\">\ni {{ j }}\n</group>\n</template>\n</template>\n",
-			want:       `[{"g":{"n":"a"},"k":{"k":"a"}}]`,
-			wantStream: `[["g",{"n":"a"}],["k",{"k":"a"}]]`,
-			wantPython: `[[{"g":{"n":"a"},"k":{"k":"a"}}]]`,
+			want:       `[[],[]]`,
+			wantStream: `null`,
+			wantPython: `[[],[]]`,
 		},
 		{
 			// #241: both tags' data is parsed, each by the union of the

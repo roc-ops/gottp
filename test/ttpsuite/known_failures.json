@@ -31,15 +31,14 @@
   "gottp-repros/issue74_lines_after_extend_in_group_are_kept": {
    "reason": "design: the template lines after an <extend> in a group are kept; TTP loses them when it replaces the tag"
   },
+  "gottp-repros/issue77_root_groups_alongside_children": {
+   "reason": "design: a top <template> with child templates and groups of its own has its own tags (its <input> included) parsed as a template of their own, an extra last item of the results after the child templates' (which are TTP's); TTP ignores them and drops their records"
+  },
   "gottp-repros/issue80_deepdiff_in_order_reordered": {
    "reason": "design: deepdiff lists added and removed dict keys (verbose_level 0 and 1) in sorted key order, where DeepDiff lists them in the dict's insertion order; gottp's dicts keep no insertion order (#80)"
   },
   "gottp-repros/issue80_deepdiff_per_template_input_before": {
    "reason": "design: deepdiff input_before with results=\"per_template\" fails the parse, where TTP logs an error and returns the results without a comparison (#80)"
-  },
-  "gottp-repros/issue80_deepdiff_template_before": {
-   "issue": 77,
-   "reason": "deepdiff template_before fails the parse: it needs another child template's results, and gottp merges child templates into one result"
   },
   "gottp-repros/issue80_jinja2_unsupported_macro": {
    "reason": "design: format=\"jinja2\" renders a subset of Jinja2; a {% macro %} tag is outside it, so the template fails to compile rather than render differently (#80)"
@@ -80,12 +79,18 @@
    "reason": "group validate= attribute is not applied"
   },
   "test_group_lookup/test_group_lookup_in_template_results_per_input_action_update": {
-   "issue": 77,
-   "reason": "nested <template> children with results= are merged"
+   "issue": 92,
+   "also": [
+    75
+   ],
+   "reason": "to_ip does not accept \"address netmask\"; then the group-level lookup= attribute is ignored"
   },
   "test_group_lookup/test_group_lookup_in_template_results_per_template_action_add_field": {
-   "issue": 77,
-   "reason": "nested <template> children with results= are merged"
+   "issue": 92,
+   "also": [
+    75
+   ],
+   "reason": "to_ip does not accept \"address netmask\"; then the group-level lookup= attribute is ignored"
   },
   "test_group_lookup/test_group_lookup_using_group_from_another_input_action_update": {
    "issue": 75,

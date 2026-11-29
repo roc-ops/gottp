@@ -222,9 +222,11 @@ def _run_ttp(ttp, case):
                  log_level="CRITICAL")
     for inp in case["inputs"]:
         if not inp.get("constructor"):
-            parser.add_input(inp["data"], input_name=inp["name"])
+            parser.add_input(inp["data"], input_name=inp["name"],
+                             template_name=inp.get("template_name", "_root_template_"))
     parser.parse()
-    return json.loads(json.dumps(parser.result(), default=_deepdiff_jsonable))
+    result = parser.result(structure=case.get("structure", "list"))
+    return json.loads(json.dumps(result, default=_deepdiff_jsonable))
 
 
 def _deepdiff_jsonable(o):
@@ -290,16 +292,26 @@ def _cmd_expect(args, ver):
 
 def repro_case(stem):
     """Build the case for testdata/gottp-repros/STEM.ttp + STEM.txt (or
-    STEM.inputs.json, a list of {"name", "data"} inputs), with STEM.env.json
-    when there is one, in the
-    same shape as testdata/cases/*.json (ttpsuite_test.go loadRepros)."""
+    STEM.inputs.json, a list of {"name", "data"} inputs, each with an
+    optional "template_name" for add_input), with STEM.env.json when there
+    is one, in the same shape as testdata/cases/*.json (ttpsuite_test.go
+    loadRepros). An optional STEM.options.json gives result()'s
+    "structure"."""
     with open(os.path.join(REPROS_DIR, stem + ".ttp"), encoding="utf-8") as f:
         tmpl = f.read()
     inputs_path = os.path.join(REPROS_DIR, stem + ".inputs.json")
     if os.path.exists(inputs_path):
         # Several named inputs, added in order (ttpsuite_test.go reproInputs).
+        # A template with child <template>s needs template_name="_all_"
+        # for the children to get the data: add_input's default adds it to
+        # the top template, which TTP drops when it has children.
         with open(inputs_path, encoding="utf-8") as f:
-            inputs = [{"name": i["name"], "data": i["data"]} for i in json.load(f)]
+            inputs = []
+            for i in json.load(f):
+                inp = {"name": i["name"], "data": i["data"]}
+                if "template_name" in i:
+                    inp["template_name"] = i["template_name"]
+                inputs.append(inp)
     else:
         with open(os.path.join(REPROS_DIR, stem + ".txt"), encoding="utf-8") as f:
             inputs = [{"name": "Default_Input", "data": f.read()}]
@@ -310,6 +322,10 @@ def repro_case(stem):
         # testdata/pytest (ttpsuite_test.go loadRepros).
         with open(env_path, encoding="utf-8") as f:
             case["env"] = json.load(f)
+    options_path = os.path.join(REPROS_DIR, stem + ".options.json")
+    if os.path.exists(options_path):
+        with open(options_path, encoding="utf-8") as f:
+            case["structure"] = json.load(f)["structure"]
     return case
 
 
