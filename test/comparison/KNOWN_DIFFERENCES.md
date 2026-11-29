@@ -79,7 +79,7 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Test Status**: Skipped in comparison tests (marked as known difference)
 
 ### Excel Formatter
-- **Status**: Writes no workbook in this release (#254): `format="excel"` returns the data as a string (`["[[g] [[map[v:1]]]]"]`), and `returner="file"` creates no file
+- **Status**: Writes no workbook in this release (#254): `format="excel"` returns the data as a string (`["[[g] [map[v:1]]]"]`), and `returner="file"` creates no file
 - **Reason**: Requires `openpyxl` library in Python TTP
 - **Test Status**: Skipped in comparison tests (marked as known difference)
 

@@ -247,8 +247,8 @@ type VarRange struct {
 //     or for a template with results="per_template" the merged map, or a
 //     []interface{} when the results are a list (an anonymous group, or a
 //     group with output=: the other groups' results first, then one item
-//     per such group). With a global <output format=...>, the formatter's
-//     value replaces them: a string (json, yaml, csv, pprint, tabulate,
+//     per such group). With a global <output format=...> whose returner
+//     list includes self (the default), the formatter's value replaces them: a string (json, yaml, csv, pprint, tabulate,
 //     ...) or, for format="table", a []interface{} of rows, headers
 //     first.
 //   - error if parsing fails

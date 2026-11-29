@@ -17,8 +17,8 @@ what its functions and formatter made only when the list includes ``self``
 (the default); otherwise it returns its data as it came in. So with
 ``returner="terminal"`` the formatted text is printed, followed by a newline,
 and the results are left as they were before the output; without a format,
-the results are printed as Python's ``str()`` prints them, with dict keys
-sorted. An unknown returner is ignored. ``file`` and ``syslog`` write nothing
+the results are printed much as Python's ``str()`` prints them, with dict
+keys sorted (quotes and backslashes inside strings aren't escaped yet). An unknown returner is ignored. ``file`` and ``syslog`` write nothing
 in this release (#254), so as an exception an output with either returns what
 it made, as ``self`` does.
 

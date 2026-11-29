@@ -54,7 +54,7 @@ func (r *Registry) registerBuiltins() {
 	r.Register("traverse", traverse)
 	r.Register("dict_to_list", dictToList)
 	r.Register("is_equal", isEqual)
-	
+
 	// Format functions
 	r.Register("json", formatJSON)
 	r.Register("yaml", formatYAML)
@@ -124,7 +124,7 @@ func traverse(data interface{}, args []string, kwargs map[string]interface{}) (i
 	}
 
 	result := traversePath(data, path, strict)
-	
+
 	// Python TTP's traverse function wraps the result in a list if the input was a nested list
 	// This preserves the per_input structure: [[{interfaces: {...}}]] -> [[{interface: ...}]]
 	// Check if input is nested list structure (per_input format)
@@ -156,7 +156,7 @@ func traverse(data interface{}, args []string, kwargs map[string]interface{}) (i
 			}
 		}
 	}
-	
+
 	return result, nil
 }
 
@@ -327,8 +327,8 @@ func isEqual(data interface{}, args []string, kwargs map[string]interface{}) (in
 	if expectedData == nil {
 		// No expected data provided, return comparison result as false
 		return map[string]interface{}{
-			"is_equal": false,
-			"output_name": "",
+			"is_equal":           false,
+			"output_name":        "",
 			"output_description": "",
 		}, nil
 	}
@@ -349,8 +349,8 @@ func isEqual(data interface{}, args []string, kwargs map[string]interface{}) (in
 	isEqual := deepEqual(data, expectedData)
 
 	return map[string]interface{}{
-		"is_equal":         isEqual,
-		"output_name":      outputName,
+		"is_equal":           isEqual,
+		"output_name":        outputName,
 		"output_description": outputDescription,
 	}, nil
 }
@@ -395,9 +395,10 @@ func formatYAML(data interface{}, args []string, kwargs map[string]interface{}) 
 //   - without headers, the headers are every row's keys, sorted;
 //   - a row's missing headers get missing.
 //
-// Where TTP raises (a strict path that isn't in the data, or a row that
-// isn't a dict) the item is skipped. TTP's dict_to_list keeps the dict's
-// key order; Go maps have none, so its rows are in sorted key order.
+// Where TTP raises (a strict path that isn't in the data, a path through a
+// value that isn't a dict, or a row that isn't a dict) an error is returned,
+// so no data is dropped silently. TTP's dict_to_list keeps the dict's key
+// order; Go maps have none, so its rows are in sorted key order.
 func formatTable(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	var path, headers []string
 	missing := ""
@@ -431,11 +432,10 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 	if k, ok := kwargs["key"].(string); ok {
 		key = k
 	}
-	switch s := kwargs["strict"].(type) {
-	case bool:
+	// An attribute value is a string, which Python takes as true whatever
+	// it says, so only a real bool turns strict off.
+	if s, ok := kwargs["strict"].(bool); ok {
 		strict = s
-	case string:
-		strict = !(s == "False" || s == "false" || s == "0")
 	}
 	for _, arg := range args {
 		name, value, ok := strings.Cut(arg, "=")
@@ -465,38 +465,42 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 		sourceData = []interface{}{v}
 	}
 	var rows []map[string]interface{}
-	addRow := func(v interface{}) {
-		if m, ok := v.(map[string]interface{}); ok {
-			rows = append(rows, m)
+	addRow := func(v interface{}) error {
+		m, ok := v.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("table row is not a dictionary: %v", v)
 		}
+		rows = append(rows, m)
+		return nil
 	}
 	for _, datum := range sourceData {
-		item := tableTraverse(datum, path, strict)
+		item, err := tableTraverse(datum, path, strict)
+		if err != nil {
+			return nil, err
+		}
 		if pythonFalsy(item) {
 			continue
 		}
 		switch v := item.(type) {
 		case []interface{}:
 			for _, row := range v {
-				addRow(row)
+				if err := addRow(row); err != nil {
+					return nil, err
+				}
 			}
 		case map[string]interface{}:
 			if key == "" {
-				addRow(v)
+				rows = append(rows, v)
 				continue
 			}
 			// dict_to_list: a value that isn't a dict makes TTP add
-			// the dict itself, whose keys then fail as rows.
+			// the dict's keys as rows, which then fail.
 			keys := make([]string, 0, len(v))
-			allMaps := true
 			for k, val := range v {
 				keys = append(keys, k)
 				if _, ok := val.(map[string]interface{}); !ok {
-					allMaps = false
+					return nil, fmt.Errorf("key=%q: value of %q is not a dictionary", key, k)
 				}
-			}
-			if !allMaps {
-				continue
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
@@ -529,10 +533,14 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 	}
 	table := [][]interface{}{headerRow}
 	for _, item := range rows {
+		// As TTP's headers.index(k), a value fills only the first column
+		// with its name.
 		row := make([]interface{}, len(headers))
+		filled := map[string]bool{}
 		for i, h := range headers {
-			if val, ok := item[h]; ok {
+			if val, ok := item[h]; ok && !filled[h] {
 				row[i] = val
+				filled[h] = true
 			} else {
 				row[i] = missing
 			}
@@ -544,35 +552,40 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 
 // tableTraverse is Python TTP's traverse output function as the table
 // formatter calls it: a dict is walked along path, a list is traversed item
-// by item, and anything else is returned as is. A key that isn't there
-// gives nil (TTP raises KeyError) with strict, and {} without.
-func tableTraverse(data interface{}, path []string, strict bool) interface{} {
+// by item, and anything else is returned as is. A key that isn't there is
+// an error (TTP's KeyError) with strict, and {} without; a path through a
+// value that isn't a dict is an error, as in TTP.
+func tableTraverse(data interface{}, path []string, strict bool) (interface{}, error) {
 	switch v := data.(type) {
 	case map[string]interface{}:
 		var result interface{} = v
 		for _, p := range path {
 			m, ok := result.(map[string]interface{})
 			if !ok {
-				return nil
+				return nil, fmt.Errorf("path %q: %q is not in a dictionary", strings.Join(path, "."), p)
 			}
 			val, ok := m[p]
 			if !ok {
 				if strict {
-					return nil
+					return nil, fmt.Errorf("path %q: key %q not found", strings.Join(path, "."), p)
 				}
 				val = map[string]interface{}{}
 			}
 			result = val
 		}
-		return result
+		return result, nil
 	case []interface{}:
 		result := make([]interface{}, len(v))
 		for i, item := range v {
-			result[i] = tableTraverse(item, path, strict)
+			r, err := tableTraverse(item, path, strict)
+			if err != nil {
+				return nil, err
+			}
+			result[i] = r
 		}
-		return result
+		return result, nil
 	}
-	return data
+	return data, nil
 }
 
 // pythonFalsy reports whether Python's "not v" is true for v.
@@ -598,7 +611,6 @@ func pythonFalsy(v interface{}) bool {
 	return false
 }
 
-
 // pythonLikeString converts a Go value to Python-like string representation
 // This is used for CSV and pprint output to match Python TTP's behavior
 // sortKeys: if true, sort dict keys alphabetically (for pprint), otherwise use custom order (for CSV)
@@ -608,7 +620,7 @@ func pythonLikeString(val interface{}, sortKeys bool) string {
 	if val == nil {
 		return "None"
 	}
-	
+
 	switch v := val.(type) {
 	case string:
 		// For simple strings, Python's str() returns the string as-is (not quoted)
@@ -657,7 +669,7 @@ func pythonLikeString(val interface{}, sortKeys bool) string {
 				// For common networking keys, use a specific order to match Python TTP
 				// This is a heuristic based on observed Python TTP behavior
 				order := map[string]int{
-					"ip":       1,
+					"ip":        1,
 					"interface": 2,
 				}
 				orderI, hasOrderI := order[keys[i]]
@@ -713,7 +725,7 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 			quote = q
 		}
 	}
-	
+
 	// Parse args
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "sep=") {
@@ -724,26 +736,26 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 			quote = strings.Trim(quote, `"'`)
 		}
 	}
-	
+
 	// Use table formatter first
 	table, err := formatTable(data, args, kwargs)
 	if err != nil {
 		return nil, err
 	}
-	
+
 	tableList := table.([][]interface{})
-	
+
 	// Convert to CSV
 	// Python TTP's CSV formatter manually formats rows (doesn't use Python's csv module)
 	// Format: "{quote}{value1}{quote}{sep}{quote}{value2}{quote}{quote}\n{quote}{value1}{quote}{sep}{quote}{value2}{quote}{quote}"
 	// Where sep is the separator wrapped in quotes (e.g., ",")
 	// And each row is wrapped in quotes
-	
+
 	// Create quoted separator: "," (separator wrapped in quotes)
 	sepQuoted := quote + sep + quote
 	// Row formatter: \n"{row_content}"
 	rowFormatter := "\n" + quote + "%s" + quote
-	
+
 	// Format header row
 	headerRow := make([]string, len(tableList[0]))
 	for i, val := range tableList[0] {
@@ -752,7 +764,7 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 	}
 	// Join with quoted separator and wrap in quotes
 	result := quote + strings.Join(headerRow, sepQuoted) + quote
-	
+
 	// Format data rows (TTP joins str() of each value)
 	for _, row := range tableList[1:] {
 		// Normal row formatting
@@ -764,7 +776,7 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 		// Join with quoted separator and wrap in quotes
 		result += fmt.Sprintf(rowFormatter, strings.Join(rowStr, sepQuoted))
 	}
-	
+
 	return result, nil
 }
 
@@ -783,20 +795,20 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 	if err != nil {
 		return nil, err
 	}
-	
+
 	tableList := table.([][]interface{})
 	if len(tableList) == 1 && len(tableList[0]) == 0 {
 		// tabulate([], headers=[]) is "".
 		return "", nil
 	}
-	
+
 	// Extract headers
 	headers := tableList[0]
 	rows := tableList[1:]
-	
+
 	// Convert to string table format (simple implementation)
 	var buf strings.Builder
-	
+
 	// Calculate column widths
 	colWidths := make([]int, len(headers))
 	for i, h := range headers {
@@ -810,7 +822,7 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 			}
 		}
 	}
-	
+
 	// Write header row
 	for i, h := range headers {
 		fmt.Fprintf(&buf, "%-*s", colWidths[i], fmt.Sprintf("%v", h))
@@ -819,7 +831,7 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 		}
 	}
 	buf.WriteString("\n")
-	
+
 	// Write separator
 	for i, width := range colWidths {
 		buf.WriteString(strings.Repeat("-", width))
@@ -828,7 +840,7 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 		}
 	}
 	buf.WriteString("\n")
-	
+
 	// Write data rows
 	for _, row := range rows {
 		for i, val := range row {
@@ -839,7 +851,7 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 		}
 		buf.WriteString("\n")
 	}
-	
+
 	return buf.String(), nil
 }
 
@@ -853,7 +865,7 @@ func formatExcel(data interface{}, args []string, kwargs map[string]interface{})
 	if err != nil {
 		return nil, err
 	}
-	
+
 	// Return table as string for now (tests may need adjustment)
 	return fmt.Sprintf("%v", table), nil
 }
@@ -868,11 +880,11 @@ func formatJinja2(data interface{}, args []string, kwargs map[string]interface{}
 			templateContent = t
 		}
 	}
-	
+
 	if templateContent == "" {
 		return "", fmt.Errorf("jinja2 formatter requires template content")
 	}
-	
+
 	// Use pongo2 (Jinja2-like) to render
 	// Note: This is a simplified implementation - full implementation would use pongo2
 	// For now, return placeholder
@@ -883,7 +895,6 @@ func formatJinja2(data interface{}, args []string, kwargs map[string]interface{}
 func formatRaw(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	return data, nil
 }
-
 
 // PythonStr is Python's str(v) for parsed results, as TTP's terminal
 // returner prints them: strings inside lists and dicts are quoted, None,

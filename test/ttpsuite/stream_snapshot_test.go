@@ -125,6 +125,7 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue98_csv_output_is_the_result":                 "<output format=csv> turns Parse's result into text",
 	"gottp-repros/issue98_pprint_output_is_the_result":              "<output format=pprint> turns Parse's result into text",
 	"gottp-repros/issue98_table_output_is_the_result":               "<output format=table> reshapes Parse's result",
+	"gottp-repros/issue98_table_duplicate_headers":                  "<output format=table> reshapes Parse's result",
 	"gottp-repros/issue98_two_json_outputs_chain":                   "<output format=json> turns Parse's result into text",
 	"gottp-repros/issue98_yaml_output_is_the_result":                "<output format=yaml> turns Parse's result into text",
 	"gottp-repros/issue110_group_output_and_global_output":          "<output format=yaml> turns Parse's result into text",

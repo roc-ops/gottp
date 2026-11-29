@@ -1,0 +1,7 @@
+<template>
+<group>
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output format="table" headers="ip,ip"/>
+</template>
