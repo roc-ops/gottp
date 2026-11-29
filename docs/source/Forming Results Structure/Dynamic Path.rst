@@ -15,7 +15,7 @@ Use match variables in group names:
     ip address {{ ip }}
    </group>
 
-This creates a dictionary where each interface name is a key.
+This creates a dictionary where each interface name is a key. ``interface`` is removed from each record, since it is the key: ``{"interfaces": {"Loopback0": {"ip": "192.168.0.1"}}}``.
 
 Complex Dynamic Paths
 ---------------------
@@ -43,13 +43,7 @@ As in Python TTP, each record forms its own path when it is saved:
 Path Character
 --------------
 
-The default path separator is ``.`` (dot). This can be changed using the template ``pathchar`` attribute:
-
-.. code-block:: xml
-
-   <template pathchar="_">
-   <group name="interfaces_{{ interface }}">
-   interface {{ interface }}
-   </group>
-   </template>
-
+Python TTP's template ``pathchar`` attribute changes the path separator. gottp
+ignores it and always splits on ``.``
+(`#239 <https://github.com/roc-ops/gottp/issues/239>`_). See
+:doc:`../Template Tag/Template Tag`.

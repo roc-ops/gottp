@@ -1,7 +1,7 @@
 Forming Results Structure
 =========================
 
-GoTTP provides flexible ways to form results structure using group names, dynamic paths, and path formatters.
+The results structure comes from group names, dynamic paths and path formatters, as in Python TTP. The examples use the data ``interface Loopback0`` / `` ip address 192.168.0.1`` / ``interface Vlan100`` / `` ip address 10.0.0.1``.
 
 Group Names
 -----------
@@ -25,7 +25,7 @@ Results:
        {"interface": "Loopback0"},
        {"interface": "Vlan100"}
      ]
-   ]
+   }
 
 **Nested Group Names:**
 
@@ -42,7 +42,8 @@ Results:
    {
      "devices": {
        "interfaces": [
-         {"interface": "Loopback0"}
+         {"interface": "Loopback0"},
+         {"interface": "Vlan100"}
        ]
      }
    }
@@ -50,7 +51,8 @@ Results:
 Dynamic Paths
 -------------
 
-Group names can contain match variables to form dynamic paths:
+Group names can contain match variables to form dynamic paths. A variable
+used in the path becomes a key and is removed from the record, as in TTP:
 
 .. code-block:: xml
 
@@ -65,94 +67,41 @@ Results:
 
    {
      "interfaces": {
-       "Loopback0": {"interface": "Loopback0", "ip": "192.168.0.1"},
-       "Vlan100": {"interface": "Vlan100", "ip": "10.0.0.1"}
+       "Loopback0": {"ip": "192.168.0.1"},
+       "Vlan100": {"ip": "10.0.0.1"}
      }
    }
 
 Path Formatters
 ---------------
 
-Special characters can be used in group names to control result structure:
-
-* ``*`` - Creates a list structure
-* ``**`` - Creates a dictionary structure
-
-**List Structure (*):**
+A ``*`` or ``**`` at the end of a path segment makes it a list or a dict:
 
 .. code-block:: xml
 
-   <group name="interfaces.*">
+   <group name="interfaces*">
    interface {{ interface }}
    </group>
 
-Results:
-
-.. code-block:: json
-
-   {
-     "interfaces": [
-       {"interface": "Loopback0"},
-       {"interface": "Vlan100"}
-     ]
-   }
-
-**Dictionary Structure (**):**
-
-.. code-block:: xml
-
-   <group name="interfaces.**">
-   interface {{ interface }}
-   </group>
-
-Results:
-
-.. code-block:: json
-
-   {
-     "interfaces": {
-       "0": {"interface": "Loopback0"},
-       "1": {"interface": "Vlan100"}
-     }
-   }
+gives a list even for one record. See :doc:`Path formatters`.
 
 Anonymous Groups
 ----------------
 
-Groups without names (anonymous groups) are merged into parent group results.
-
-.. code-block:: xml
-
-   <group name="interfaces">
-   interface {{ interface }}
-    <group>
-    ip address {{ ip }}
-    </group>
-   </group>
-
-Results:
-
-.. code-block:: json
-
-   {
-     "interfaces": [
-       {
-         "interface": "Loopback0",
-         "ip": "192.168.0.1"
-       }
-     ]
-   }
+A child group without a name is saved at its parent's path, as separate
+records, as in TTP. See :doc:`Anonymous group`.
 
 Null Path Name
 --------------
 
-Groups with empty name attribute are merged into parent results without creating a new level.
+A child group named ``_`` adds its values to the parent's record without a
+level of its own. See :doc:`Null path name attribute`.
 
 .. code-block:: xml
 
    <group name="interfaces">
    interface {{ interface }}
-    <group name="">
+    <group name="_">
     ip address {{ ip }}
     </group>
    </group>

@@ -1,7 +1,13 @@
 Anonymous Group
 ===============
 
-Anonymous groups are groups without a ``name`` attribute. They are merged into their parent group's results.
+Anonymous groups are groups without a ``name`` attribute.
+
+A child group without a name is saved at its parent's path, as separate
+records next to the parent's, not merged into the parent's record (as in
+Python TTP since v0.1.14, `#89 <https://github.com/roc-ops/gottp/issues/89>`_).
+To merge a child's values into the parent's record, name it ``_`` (see
+:doc:`Null path name attribute`).
 
 Usage
 -----
@@ -15,39 +21,26 @@ Usage
     </group>
    </group>
 
-Results:
+On ``interface Loopback0`` / `` ip address 192.168.0.1`` / ``interface Vlan100``
+/ `` ip address 10.0.0.1``, TTP and gottp give:
 
 .. code-block:: json
 
    {
      "interfaces": [
-       {
-         "interface": "Loopback0",
-         "ip": "192.168.0.1"
-       }
+       {"interface": "Loopback0"},
+       {"ip": "192.168.0.1"},
+       {"interface": "Vlan100"},
+       {"ip": "10.0.0.1"}
      ]
    }
-
-The anonymous group's results are merged into the parent group's results.
 
 Nested Anonymous Groups
 -----------------------
 
-Anonymous groups can be nested:
-
-.. code-block:: xml
-
-   <group name="interfaces">
-   interface {{ interface }}
-    <group>
-    ip address {{ ip }}
-     <group>
-     description {{ description }}
-     </group>
-    </group>
-   </group>
-
-All results are merged into the parent group.
+The same holds at every depth. With a nested anonymous group for
+``description {{ description }}``, each level's record is one more item in
+``interfaces``: ``[{"interface": "Lo0"}, {"ip": "1.1.1.1"}, {"description": "d"}]``.
 
 
 Top-Level Anonymous Group
