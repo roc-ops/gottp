@@ -160,6 +160,12 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **gottp:** `dict_to_list` lists a dict's values in the sorted order of its keys, since gottp's dicts keep no insertion order. A dict with a value that isn't a dict is returned unchanged.
 - **Python TTP 0.10.1:** lists them in the dict's insertion order. For a dict with a value that isn't a dict, it returns the dict, but adds `key_name` in place to the values that came before that value.
 
+### Custom output functions named `format` or `load` (#266)
+- **gottp:** a custom output function runs when an `<output>` setting names it, except one named `format` or `load` (and the settings TTP reads itself, such as `name` and `path`).
+- **Python TTP 0.10.1:** gives every output `format="raw"` and `load="python"`, so a custom output function named `format` or `load` runs on every output of every template, with `raw` or `python` as its argument.
+- **Reason:** kept deliberately: a function of either name would otherwise change the results of every output, including ones that never mention it. Name the function something else to run it as a setting.
+- **Test status:** `TestCustomOutputSetting` in `internal/compiler`.
+
 ### List Ordering
 - **Status**: Preserved
 - **Reason**: Order matters for lists in both implementations

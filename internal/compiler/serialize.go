@@ -117,11 +117,11 @@ func (t *CompiledTemplate) rebuildProfiles() {
 }
 
 // fillOutputSettingOrder sets CompiledOutput.SettingOrder on a loaded
-// template saved before it existed (gottp v0.1.13 and earlier), so the
-// output functions written as settings run as a fresh compile runs them:
-// that template's FuncAttrs held only the functions, macro, deepdiff and
-// validate_yangson tag attributes, so a traverse= attribute or a deepdiff
-// in the tag's body would be dropped. The order of its other settings
+// template saved before it existed (gottp v0.1.14 and earlier, which have
+// no FuncAttrs either, and unreleased builds whose FuncAttrs held only the
+// functions, macro, deepdiff and validate_yangson tag attributes), so the
+// output functions written as settings run as a fresh compile runs them,
+// and a traverse= attribute or a deepdiff in the tag's body isn't dropped. The order of its other settings
 // wasn't saved, so they follow the FuncAttrs (or the functions and macro
 // attributes, in the order MacroBeforeFunctions gives) in sorted order;
 // saving the template again from its text keeps the tag's order.
