@@ -136,6 +136,8 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue98_json_output_two_inputs":                   "<output format=json> turns Parse's result into text",
 	"gottp-repros/issue98_pprint_output_two_inputs":                 "<output format=pprint> turns Parse's result into text",
 	"gottp-repros/issue110_group_output_and_global_json_two_inputs": "<output format=json> turns Parse's result into text",
+	"gottp-repros/issue98_csv_output_skips_empty_input":             "<output format=csv> turns Parse's result into text",
+	"gottp-repros/issue145_returner_list_with_self":                 "<output format=json returner=\"terminal, self\"> turns Parse's result into text",
 	"gottp-repros/issue167_static_double_star_merges":               "a \"**\" path merges the records into one in Parse's result (#167)",
 	"gottp-repros/null_path_mid_list":                               "a mid-path \"_\" adds an empty \"_\" branch to Parse's result, as TTP's list_to_dict_fwd does",
 	"gottp-repros/null_path_twice":                                  "a \"_._\" path merges the later records into the root of Parse's result",

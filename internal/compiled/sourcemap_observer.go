@@ -35,8 +35,10 @@ type smObserver struct {
 	// smRecord, so a record merged into it (a "**" path) takes its path.
 	owners map[uintptr]*smRecord
 	// own holds, by input, the results map of each top group with a
-	// group-specific output (#110), which saves its records there instead
-	// of in the input's results; their paths are relative to it.
+	// group-specific output (#110), which saves its records (and its
+	// descendants') there instead of in the input's results; their paths
+	// are relative to it. It is keyed by the top group and by each of its
+	// descendant groups.
 	own map[string]map[*compiler.CompiledGroup]map[string]interface{}
 }
 
@@ -45,15 +47,25 @@ func newSMObserver() *smObserver {
 }
 
 // ownResults records that top group saves the current input's records in
-// results, a map of its own (a group with a group-specific output).
+// results, a map of its own (a group with a group-specific output), and so
+// do its descendant groups, which save under its records.
 func (o *smObserver) ownResults(group *compiler.CompiledGroup, results map[string]interface{}) {
 	if o.own == nil {
 		o.own = make(map[string]map[*compiler.CompiledGroup]map[string]interface{})
 	}
-	if o.own[o.input] == nil {
-		o.own[o.input] = make(map[*compiler.CompiledGroup]map[string]interface{})
+	byGroup := o.own[o.input]
+	if byGroup == nil {
+		byGroup = make(map[*compiler.CompiledGroup]map[string]interface{})
+		o.own[o.input] = byGroup
 	}
-	o.own[o.input][group] = results
+	var add func(g *compiler.CompiledGroup)
+	add = func(g *compiler.CompiledGroup) {
+		byGroup[g] = results
+		for _, child := range g.Groups {
+			add(child)
+		}
+	}
+	add(group)
 }
 
 // smRecord follows one record from the merge phase to the results.
@@ -293,14 +305,8 @@ func indexMaps(v interface{}, path string, out map[uintptr]string) {
 // and its path is relative to it.
 func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string) map[string]interface{}) {
 	resultsFor := func(rec *smRecord) map[string]interface{} {
-		if byGroup := o.own[rec.input]; byGroup != nil {
-			top := rec
-			for top.parent != nil {
-				top = top.parent
-			}
-			if m, ok := byGroup[top.group]; ok {
-				return m
-			}
+		if m, ok := o.own[rec.input][rec.group]; ok {
+			return m
 		}
 		return inputResults(rec.input)
 	}

@@ -32,7 +32,7 @@ func TestOutputResultShape(t *testing.T) {
 		templates int
 		inputs    [][2]string
 		want      string
-		stdout    string // what the terminal returner prints, newline trimmed
+		stdout    string // what the terminal returner prints
 	}{
 		{
 			name:      "json_two_templates",
@@ -54,7 +54,7 @@ func TestOutputResultShape(t *testing.T) {
 			templates: 1,
 			inputs:    [][2]string{{"Default_Input", "i a\n"}},
 			want:      `[[{"g": {"n": "a"}}]]`,
-			stdout:    "[\n    {\n        \"g\": {\n            \"n\": \"a\"\n        }\n    }\n]",
+			stdout:    "[\n    {\n        \"g\": {\n            \"n\": \"a\"\n        }\n    }\n]\n",
 		},
 		{
 			// The functions run and their result is printed, but the
@@ -64,7 +64,7 @@ func TestOutputResultShape(t *testing.T) {
 			templates: 1,
 			inputs:    [][2]string{{"Default_Input", "i a\n"}},
 			want:      `[[{"g": {"n": "a"}}]]`,
-			stdout:    "[\n    {\n        \"n\": \"a\"\n    }\n]",
+			stdout:    "[\n    {\n        \"n\": \"a\"\n    }\n]\n",
 		},
 		{
 			name:      "group_output_terminal_returner",
@@ -72,7 +72,37 @@ func TestOutputResultShape(t *testing.T) {
 			templates: 1,
 			inputs:    [][2]string{{"Default_Input", "i 1\nj 2\n"}},
 			want:      `[[[{"b": {"m": "2"}}, {"a": {"n": "1"}}]]]`,
-			stdout:    "{\n    \"a\": {\n        \"n\": \"1\"\n    }\n}",
+			stdout:    "{\n    \"a\": {\n        \"n\": \"1\"\n    }\n}\n",
+		},
+		{
+			// Without a format TTP prints str(data); gottp prints the
+			// same Python-style text, with dict keys sorted (TTP keeps
+			// insertion order, here also f before n).
+			name:      "terminal_returner_without_format",
+			template:  "<template>\n<group name=\"g\">\ni {{ n }}\nflag {{ f | set(True) }}\n</group>\n<output returner=\"terminal\"/>\n</template>",
+			templates: 1,
+			inputs:    [][2]string{{"Default_Input", "i a\nflag\n"}},
+			want:      `[[{"g": {"f": true, "n": "a"}}]]`,
+			stdout:    "[{'g': {'f': True, 'n': 'a'}}]\n",
+		},
+		{
+			name:      "terminal_and_self_returners",
+			template:  sprintf(jsonTpl, ` returner="terminal, self"`),
+			templates: 1,
+			inputs:    [][2]string{{"Default_Input", "i a\n"}},
+			want:      `[` + jsonA + `]`,
+			stdout:    "[\n    {\n        \"g\": {\n            \"n\": \"a\"\n        }\n    }\n]\n",
+		},
+		{
+			// A documented difference: TTP's file returner writes the
+			// file and returns the data; gottp's writes nothing yet
+			// (#254), so it returns the formatted value instead.
+			name:      "terminal_and_file_returners",
+			template:  sprintf(jsonTpl, ` returner="terminal, file"`),
+			templates: 1,
+			inputs:    [][2]string{{"Default_Input", "i a\n"}},
+			want:      `[` + jsonA + `]`,
+			stdout:    "[\n    {\n        \"g\": {\n            \"n\": \"a\"\n        }\n    }\n]\n",
 		},
 		{
 			// A documented difference: TTP gives
@@ -114,8 +144,8 @@ func TestOutputResultShape(t *testing.T) {
 			if jsonString(got) != jsonString(want) {
 				t.Errorf("Result()\n got %s\nwant %s", jsonString(got), jsonString(want))
 			}
-			if s := strings.TrimRight(stdout, "\n"); s != c.stdout {
-				t.Errorf("printed %q, want %q", s, c.stdout)
+			if stdout != c.stdout {
+				t.Errorf("printed %q, want %q", stdout, c.stdout)
 			}
 		})
 	}

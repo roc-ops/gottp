@@ -40,9 +40,11 @@ type Runtime struct {
 	yangValidated     map[*compiler.CompiledGroup]bool  // groups with a validation result in this parse
 	keyFields         map[string][]string               // group name -> key field names (from keys= attribute)
 	recordedVars      map[string]interface{}            // global recorded variables (from record() function)
-	// saveDatumVars saves the <vars name> tags of the datum being parsed;
-	// datumMatched calls it once, on the datum's first match.
-	saveDatumVars func() error
+	// saveDatumVars saves the <vars name> tags of the datum being parsed
+	// in a results map; datumMatched calls it on the first match saved in
+	// each results map of the datum while datumVarsPending is set.
+	saveDatumVars    func(results map[string]interface{}) error
+	datumVarsPending bool
 	// runDefaultVars are the recorded variables group defaults resolve
 	// against while a datum's records are made: recordedVars as they were
 	// once every group of the datum had matched (TTP's update_groups_runs
@@ -1921,9 +1923,13 @@ func (r *Runtime) runOutputs(outputs []*compiler.CompiledOutput, results interfa
 // of each input's results) and one group's results for a group-specific
 // output (#110).
 //
-// With returner="terminal" the formatted value is printed (a raw value is
-// not) and data is returned as it came in, before the output's functions:
-// TTP returns the unmodified data when the returners don't include "self".
+// The returner attribute is a comma-separated list, as in TTP. "terminal"
+// prints the value (see printTerminal). The value is returned only when the
+// list includes "self" (the default); otherwise data is returned as it came
+// in, before the output's functions, as TTP does. Unknown returners are
+// ignored, so returner="bogus" returns data too. "file" and "syslog" also
+// return the value: they write nothing yet (#254), so returning data would
+// drop the output entirely.
 func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars map[string]interface{}) (result interface{}, err error) {
 	result = data
 	if o.Macro != "" && o.MacroBeforeFunctions {
@@ -1996,24 +2002,50 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			}
 			formatted = list
 		}
-		if o.Returner == "terminal" {
-			switch f := formatted.(type) {
-			case string:
-				fmt.Print(f)
-			case []byte:
-				fmt.Print(string(f))
-			default:
-				fmt.Printf("%v", f)
-			}
-		}
 		result = formatted
 	}
-	if o.Returner == "terminal" {
-		// TTP returns the output's data unmodified when its returners
-		// don't include "self".
+	returnValue := false
+	for _, returner := range outputReturners(o.Returner) {
+		switch returner {
+		case "terminal":
+			printTerminal(result)
+		case "self", "file", "syslog":
+			returnValue = true
+		}
+	}
+	if !returnValue {
 		return data, nil
 	}
 	return result, nil
+}
+
+// outputReturners splits an output's returner attribute on commas, as TTP's
+// extract_returner does. An empty attribute is the default, "self".
+func outputReturners(attr string) []string {
+	if strings.TrimSpace(attr) == "" {
+		return []string{"self"}
+	}
+	parts := strings.Split(attr, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return parts
+}
+
+// printTerminal is TTP's terminal returner: print(value) for a string, and
+// print(str(value).replace("\\n", "\n")) for anything else, so the line
+// ends with a newline. str(value) is Python's repr of the value; gottp
+// prints its Python-style form (output.PythonStr), with dict keys sorted,
+// as Go maps keep no insertion order. The colour attributes are ignored.
+func printTerminal(value interface{}) {
+	switch v := value.(type) {
+	case string:
+		fmt.Println(v)
+	case []byte:
+		fmt.Println(string(v))
+	default:
+		fmt.Println(strings.ReplaceAll(output.PythonStr(v), `\n`, "\n"))
+	}
 }
 
 // runOutputMacroAttr runs an output's macro attribute, which Python TTP

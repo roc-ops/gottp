@@ -1,0 +1,6 @@
+<template>
+<group name="a">
+i {{ n }}
+</group>
+<output returner="terminal, self" format="json"/>
+</template>

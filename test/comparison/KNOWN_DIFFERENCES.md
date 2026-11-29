@@ -56,8 +56,8 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 ## Output Format Differences
 
 ### `file` and `syslog` returners do nothing (#254)
-- **gottp:** `returner="file"` and `returner="syslog"` are accepted, but nothing is written or sent: `<output format="json" returner="file" url="/tmp/out/" filename="r.json"/>` creates no file, and the output's result is returned as with `returner="self"`. Write the result `Parse` returns yourself. `self` and `terminal` work.
-- **Python TTP 0.10.1:** writes `r.json`, or sends the result to the syslog server.
+- **gottp:** `returner="file"` and `returner="syslog"` are accepted, but nothing is written or sent: `<output format="json" returner="file" url="/tmp/out/" filename="r.json"/>` creates no file, and the output's result is returned as with `returner="self"`, also when the list has other returners (`returner="terminal, file"`). Write the result `Parse` returns yourself. `self` and `terminal` work.
+- **Python TTP 0.10.1:** writes `r.json`, or sends the result to the syslog server, and the output returns its data unchanged, as for any returner list without `self`. gottp returns the formatted value instead so that the output isn't lost while nothing is written.
 - **Test Status**: documented only. Tracked in #254 (with the `excel` formatter).
 
 ### YAML Formatter (#263)
@@ -70,7 +70,7 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 
 ### Group-specific outputs with `results="per_template"`
 - **gottp:** with several inputs, every input's results from the groups without `output=` are in the first item of the result, and each group-specific output's result is added after it, input by input.
-- **Python TTP 0.10.1:** after the first input that a group with `output=` matched, the result is a list, and the next input's records are added to its last item, the previous group-specific output's result (`[{"b": {"m": "2"}}, {"a": {"n": "1"}, "b": {"m": "4"}}, {"a": {"n": "3"}}]`). That mixes records into another output's result, so gottp keeps them apart.
+- **Python TTP 0.10.1:** after the first input that a group with `output=` matched, the result is a list, and the next input's records are added to its last item, the previous group-specific output's result (`[{"b": {"m": "2"}}, {"a": {"n": "1"}, "b": {"m": "4"}}, {"a": {"n": "3"}}]`). That mixes records into another output's result, so gottp keeps them apart. When that output has a formatter, its result is text, and TTP drops the later inputs' records instead: with `<output name="o" format="json"/>` and inputs `i 1`/`j 2` and `i 3`/`j 4`, TTP gives `[{"b": {"m": "2"}}, "<a 1 json>", "<a 3 json>"]` and `b: 4` is lost; gottp gives `[{"b": [{"m": "2"}, {"m": "4"}]}, "<a 1 json>", "<a 3 json>"]`.
 - **Test Status**: `TestOutputResultShape/group_output_per_template_two_inputs` in `test/ttpsuite`.
 
 ### Tabulate Formatter

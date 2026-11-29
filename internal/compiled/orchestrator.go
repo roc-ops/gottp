@@ -521,11 +521,12 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 		resultsMap := getResultsMap(d.key)
 		r.treeResults = resultsMap
 		if len(r.compiled.VarsWithName) > 0 {
-			r.saveDatumVars = func() error { return r.storeVarsWithName(resultsMap, dvars) }
+			r.saveDatumVars = func(m map[string]interface{}) error { return r.storeVarsWithName(m, dvars) }
+			r.datumVarsPending = true
 		}
 		items, err := r.parseDatumGroups(parsedBy[i], processedInputData, dvars)
 		r.treeResults = nil
-		r.saveDatumVars = nil
+		r.saveDatumVars, r.datumVarsPending = nil, false
 		if err != nil {
 			return nil, err
 		}
@@ -795,6 +796,9 @@ func (r *Runtime) parseDatumGroupsWithOutputs(groups []*compiler.CompiledGroup, 
 			continue
 		}
 		r.treeResults = own[i]
+		// TTP's make_results saves the <vars name> tags in each group
+		// output's results map too, when the group matched (#264).
+		r.datumVarsPending = r.saveDatumVars != nil
 		if err := finish(i); err != nil {
 			return nil, err
 		}
