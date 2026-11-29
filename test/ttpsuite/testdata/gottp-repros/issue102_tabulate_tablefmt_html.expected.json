@@ -1,0 +1,3 @@
+[
+ "<table>\n<thead>\n<tr><th>description  </th><th>peer         </th><th style=\"text-align: right;\">  remote_as</th></tr>\n</thead>\n<tbody>\n<tr><td>vic-mel-core1</td><td>10.145.1.9   </td><td style=\"text-align: right;\">      65100</td></tr>\n<tr><td>qld-bri-core1</td><td>192.168.101.1</td><td style=\"text-align: right;\">          7</td></tr>\n</tbody>\n</table>"
+]

@@ -99,6 +99,69 @@ Results transformed into a list of lists, each list representing table row. Used
 
    <output format="table" returner="terminal"/>
 
+tabulate
+--------
+
+Uses the table formatter's rows to draw a plain-text table, as TTP does with
+the `tabulate <https://pypi.org/project/tabulate/>`_ module: gottp has a Go
+port of python-tabulate 0.9.0, so the text is the same byte for byte. The
+first row is the headers. Number columns (``1``, ``-2.5``, ``1.50``, ``1e3``)
+are aligned on the decimal point, other columns to the left, each column is
+at least two wider than its header, trailing spaces are stripped and the text
+has no final newline. A float column prints with ``floatfmt`` (``g`` by
+default, so ``1.50`` prints as ``1.5``). A cell that holds a dict or a list
+prints as Python's ``str()`` of it (``{'ip': '1.1.1.1'}``). Widths count
+characters, as tabulate does without the optional ``wcwidth`` module, so a
+wide East Asian character counts as one column.
+
+``format_attributes`` holds tabulate's keyword arguments, read as TTP reads
+them (a bare word is its own text, so ``tablefmt=grid`` works):
+
+* ``tablefmt`` - table format: ``plain``, ``simple`` (the default), ``grid``,
+  ``simple_grid``, ``rounded_grid``, ``heavy_grid``, ``mixed_grid``,
+  ``double_grid``, ``fancy_grid``, ``outline``, ``simple_outline``,
+  ``rounded_outline``, ``heavy_outline``, ``mixed_outline``,
+  ``double_outline``, ``fancy_outline``, ``github``, ``pipe``, ``orgtbl``,
+  ``jira``, ``presto``, ``pretty``, ``psql``, ``rst``, ``mediawiki``,
+  ``moinmoin``, ``youtrack``, ``html``, ``unsafehtml``, ``latex``,
+  ``latex_raw``, ``latex_booktabs``, ``latex_longtable``, ``textile``,
+  ``asciidoc`` and ``tsv``; an unknown name draws ``simple``;
+* ``floatfmt`` and ``intfmt`` - Python format specs (``'.2f'``, ``','``),
+  one for every column or a list with one per column;
+* ``numalign`` and ``stralign`` - ``right``, ``center``, ``decimal``,
+  ``left`` or ``None``;
+* ``colalign`` - a list of alignments, one per column;
+* ``missingval`` - the text for a ``None`` value (a missing cell is the
+  table formatter's ``missing``, ``""`` by default);
+* ``showindex`` - ``True`` or ``"always"`` adds a row-number column, a list
+  gives its values;
+* ``disable_numparse`` - ``True``, or a list of column numbers, to treat
+  numbers as text;
+* ``rowalign`` - vertical alignment of cells with line breaks.
+
+``maxcolwidths`` and ``maxheadercolwidths`` (text wrapping) are not supported
+and fail the parse (`#270 <https://github.com/roc-ops/gottp/issues/270>`_). So does an argument tabulate rejects (an unknown keyword,
+a positional argument, ``headers``), as in TTP.
+
+**Example:**
+
+.. code-block:: xml
+
+   <output path="bgp_config.peers" format="tabulate"
+           format_attributes="tablefmt='fancy_grid'"/>
+
+gives:
+
+.. code-block:: text
+
+   ╒═══════════════╤═══════════════╕
+   │ description   │ peer          │
+   ╞═══════════════╪═══════════════╡
+   │ vic-mel-core1 │ 10.145.1.9    │
+   ├───────────────┼───────────────┤
+   │ qld-bri-core1 │ 192.168.101.1 │
+   ╘═══════════════╧═══════════════╛
+
 excel
 -----
 

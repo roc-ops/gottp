@@ -1,0 +1,4 @@
+<group name="g">
+i {{ name }} {{ v }}
+</group>
+<output format="tabulate" path="g" format_attributes="colalign=(&apos;right&apos;, &apos;left&apos;), disable_numparse=True"/>

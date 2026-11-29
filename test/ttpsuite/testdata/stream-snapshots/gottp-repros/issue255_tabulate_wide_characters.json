@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,14],"record":{"name":"日本語","v":"1"}},
+  {"group_path":"g","src_range":[14,22],"record":{"name":"ü","v":"22"}}
+ ]
+}

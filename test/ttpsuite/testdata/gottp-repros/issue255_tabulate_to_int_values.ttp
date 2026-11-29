@@ -1,0 +1,4 @@
+<group name="g">
+i {{ v | to_int }} {{ f | to_float }}
+</group>
+<output format="tabulate" path="g"/>

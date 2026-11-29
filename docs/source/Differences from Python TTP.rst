@@ -178,8 +178,10 @@ Outputs and numbers
   nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#file-and-syslog-returners-do-nothing-254>`__). Write the
   result ``Parse`` returns yourself.
-* Formatters that need a Python library in TTP (YAML, tabulate, excel, jinja2,
-  N2G) and the table formatter are not compared by the test suite
+* Formatters that need a Python library in TTP (YAML, excel, jinja2, N2G) and
+  the table formatter are not compared by the test suite; the tabulate
+  formatter is a port of python-tabulate 0.9.0, compared table by table, that
+  doesn't support ``maxcolwidths``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-format-differences>`__).
 
 Other open differences

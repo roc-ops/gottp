@@ -1,0 +1,7 @@
+router bgp 65100
+  neighbor 10.145.1.9
+    description vic-mel-core1
+    remote-as 65100
+  neighbor 192.168.101.1
+    description qld-bri-core1
+    remote-as 7

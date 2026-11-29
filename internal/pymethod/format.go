@@ -832,3 +832,16 @@ func trimZeros(s string) string {
 	s = strings.TrimRight(s, "0")
 	return strings.TrimSuffix(s, ".")
 }
+
+// Format is Python's format(v, spec) for the values results hold: a
+// string, a bool, an int, a float, None, a list or a dict. An error is the
+// Python exception format raises (ValueError for a spec the type doesn't
+// take).
+func Format(v interface{}, spec string) (string, error) {
+	return formatValue(v, spec)
+}
+
+// Str is Python's str(v) for the same values; a dict's keys are sorted.
+func Str(v interface{}) string {
+	return pyStr(v)
+}

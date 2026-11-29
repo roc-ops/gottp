@@ -163,10 +163,6 @@
    "issue": 80,
    "reason": "format=\"jinja2\" with an inline template errors"
   },
-  "test_output_formatters/test_tabulate_formatter": {
-   "issue": 102,
-   "reason": "format_attributes (tablefmt) is ignored"
-  },
   "test_output_functions/test_cerberus_validate_per_input": {
    "issue": 80,
    "reason": "output function validate (cerberus) is not run"

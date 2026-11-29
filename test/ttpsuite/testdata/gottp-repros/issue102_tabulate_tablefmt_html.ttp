@@ -1,0 +1,9 @@
+<group name="bgp_config">
+router bgp {{ bgp_as }}
+ <group name="peers">
+  neighbor {{ peer }}
+    description {{ description }}
+    remote-as {{ remote_as }}
+ </group>
+</group>
+<output path="bgp_config.peers" format="tabulate" format_attributes="tablefmt='html'"/>

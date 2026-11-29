@@ -23,7 +23,7 @@ Formatter name to use. Supported formatters:
 * ``csv`` - CSV format
 * ``table`` - Table format (list of lists)
 * ``pprint`` - Pretty-print format
-* ``tabulate`` - Plain-text table format
+* ``tabulate`` - Plain-text table format, as python-tabulate draws it
 * ``excel`` - Excel spreadsheet format (.xlsx); writes no workbook in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
 * ``jinja2`` - Jinja2 template rendering; always fails in this release (`#80 <https://github.com/roc-ops/gottp/issues/80>`_)
 * ``n2g`` - Not implemented in this release (#80)
@@ -33,6 +33,21 @@ Formatter name to use. Supported formatters:
 .. code-block:: xml
 
    <output format="json" returner="terminal"/>
+
+format_attributes
+-----------------
+
+``format_attributes="tablefmt='grid', floatfmt='.2f'"``
+
+Arguments for the formatter, written as a Python call's arguments. The
+``tabulate`` formatter passes them to tabulate, as TTP does; see
+:doc:`Formatters`. Other formatters ignore them.
+
+**Example:**
+
+.. code-block:: xml
+
+   <output format="tabulate" format_attributes="tablefmt='fancy_grid'"/>
 
 returner
 --------

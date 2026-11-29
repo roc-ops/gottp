@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 156 / skipped-by-issue 38 / design 6 of 200
-gottp repros: pass 480 / skipped-by-issue 2 / design 7 of 489
-source-map parity: same 692 / diverge 0 of 692
-stream snapshots: 404 streamable of 692 cases
+TTP 0.10.1 suite: pass 157 / skipped-by-issue 37 / design 6 of 200
+gottp repros: pass 519 / skipped-by-issue 2 / design 7 of 528
+source-map parity: same 731 / diverge 0 of 731
+stream snapshots: 431 streamable of 731 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -555,6 +555,32 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue110_group_output_two_inputs` | each input's result is a list of its own (#110) | passes |
 | `issue110_group_output_two_inputs_one_without_match` | an input the group didn't match keeps a dict result (#110) | passes |
 | `issue110_group_output_per_template_one_input` | `results="per_template"` with one input (#110) | passes |
+| `issue255_tabulate_numbers_right_aligned` | `format="tabulate"` right-aligns numbers, the rule is as wide as the column plus 2, and there is no final newline (#255) | passes |
+| `issue255_tabulate_number_strings` | `1.50`, `1e3`, `-2`, `007`, `1_000` and `12345678` are numbers: a float column prints with `g` (#255) | passes |
+| `issue255_tabulate_decimal_alignment` | a float column is aligned on the decimal point (#255) | passes |
+| `issue255_tabulate_mixed_column_is_text` | a column with text in it is left-aligned and prints the numbers as they are (#255) | passes |
+| `issue255_tabulate_missing_cells` | a missing cell is empty (#255) | passes |
+| `issue255_tabulate_dict_and_list_cells` | a dict or list cell prints as Python's `str()` (#255) | passes |
+| `issue255_tabulate_wide_characters` | `日本語` counts three columns, as tabulate without `wcwidth` counts it (#255) | passes |
+| `issue255_tabulate_to_int_values` | `to_int` and `to_float` values (#255) | passes |
+| `issue255_tabulate_two_inputs` | one table for both inputs (#255) | passes |
+| `issue102_tabulate_tablefmt_grid` | `format_attributes="tablefmt='grid'"` (#102) | passes |
+| `issue102_tabulate_tablefmt_fancy_grid` | `format_attributes="tablefmt='fancy_grid'"` (#102) | passes |
+| `issue102_tabulate_tablefmt_pipe` | `format_attributes="tablefmt='pipe'"` (#102) | passes |
+| `issue102_tabulate_tablefmt_github` | `format_attributes="tablefmt='github'"` (#102) | passes |
+| `issue102_tabulate_tablefmt_psql` | `format_attributes="tablefmt='psql'"` (#102) | passes |
+| `issue102_tabulate_tablefmt_html` | `format_attributes="tablefmt='html'"` (#102) | passes |
+| `issue102_tabulate_tablefmt_rst` | `format_attributes="tablefmt='rst'"` (#102) | passes |
+| `issue102_tabulate_tablefmt_orgtbl` | `format_attributes="tablefmt='orgtbl'"` (#102) | passes |
+| `issue102_tabulate_tablefmt_presto` | `format_attributes="tablefmt='presto'"` (#102) | passes |
+| `issue102_tabulate_tablefmt_simple_grid` | `format_attributes="tablefmt='simple_grid'"` (#102) | passes |
+| `issue102_tabulate_tablefmt_bare_word` | `tablefmt=psql`: a bare word is its own text (#102) | passes |
+| `issue102_tabulate_floatfmt_numalign` | `floatfmt='.2f'` and `numalign='right'` (#102) | passes |
+| `issue102_tabulate_stralign_center` | `stralign='center'` (#102) | passes |
+| `issue102_tabulate_showindex` | `showindex=True` adds a row-number column (#102) | passes |
+| `issue102_tabulate_colalign_disable_numparse` | `colalign` and `disable_numparse=True` (#102) | passes |
+| `issue102_tabulate_group_output_tablefmt` | a group-specific output with `tablefmt='outline'` (#102) | passes |
+| `issue102_tabulate_unknown_tablefmt_is_simple` | an unknown `tablefmt` draws `simple` (#102) | passes |
 
 ## Source-map parity
 
@@ -614,11 +640,10 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #92 | 1 |  | to_ip does not accept "address netmask" |
 | #95 | 1 |  | A template given as a file name is not loaded from TTP_TEMPLATES_DIR |
 | #101 | 1 | 1 | <output> with its settings in the tag body is ignored |
-| #102 | 1 |  | format_attributes is ignored (tabulate tablefmt) |
 | #114 | 1 |  | Group validate= attribute is not applied |
 | #262 | 1 |  | Short tag names (<o>, <out>, <i>, <in>, <v>, <g>, <grp>) are dropped as text |
 
-That is 38 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 2 repros listed by issue (`issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output`) wait on #263 (YAML formatter text). The table is built from `known_failures.json`; recount it from there when it changes.
+That is 37 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 2 repros listed by issue (`issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output`) wait on #263 (YAML formatter text). The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

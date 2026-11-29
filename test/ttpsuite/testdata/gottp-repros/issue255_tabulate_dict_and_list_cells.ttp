@@ -1,0 +1,8 @@
+<group name="g">
+i {{ name }}
+ <group name="peer">
+ peer {{ ip }}
+ </group>
+ tags {{ tags | joinmatches | split(",") }}
+</group>
+<output format="tabulate" path="g"/>
