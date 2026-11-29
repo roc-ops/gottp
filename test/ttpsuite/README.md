@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 149 / skipped-by-issue 45 / design 6 of 200
-gottp repros: pass 443 / skipped-by-issue 4 / design 7 of 454
-source-map parity: same 657 / diverge 0 of 657
-stream snapshots: 373 streamable of 657 cases
+gottp repros: pass 444 / skipped-by-issue 4 / design 7 of 455
+source-map parity: same 658 / diverge 0 of 658
+stream snapshots: 373 streamable of 658 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -519,6 +519,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue209_empty_input_attribute_per_template` | the same with `per_template` and a second input (#209) | passes |
 | `issue258_items2dict_keywords` | group `items2dict="key_name='k', value_name='v'"`: the keyword form, as Python binds it (#258) | passes |
 | `issue258_items2dict_keywords_functions` | the same in `functions=`, keywords in the other order (#258) | passes |
+| `issue258_items2dict_positional_with_equals` | a positional argument whose text has `key_name=` stays positional (#258) | passes |
 
 ## Source-map parity
 
