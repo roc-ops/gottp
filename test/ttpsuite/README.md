@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -472,6 +472,26 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue157_re_no_args_is_literal_re` | `re()` is the regex `re`, TTP's fallback to the function name | passes |
 | `issue157_re_keyword_only_is_literal_re` | the same for `re(x=1)` | passes |
 | `issue157_re_char_keyword_is_literal_re` | the same for `re(char="-")` | passes |
+| `issue212_genexp_and_docstring_escape` | a macro block with a `\S` docstring and `any(c.isdigit() for c in s)` runs instead of being skipped (#212's repro) | passes |
+| `issue212_string_iteration` | a macro iterates a string by its characters: `for`, comprehensions, `list`, `sorted`, `set`, `zip`, `min`/`max`, `"-".join(s)`, `all`/`sum` of a generator expression (#212) | passes |
+| `issue212_invalid_escapes` | unknown escapes (`"\d+\.\S+"`, a triple-quoted `\s`) keep their backslash; raw strings and valid escapes are unchanged; `"\xe9\351"` is `éé` (#212) | passes |
+| `issue212_bin_oct_hex` | `sum(bin(int(x)).count("1") for x in mask.split("."))`, `oct`, `hex` and a negative `bin` (#212) | passes |
+| `issue200_json_output_escapes` | `<output format="json"/>` writes `&<>/` as they are and non-ASCII as `\uXXXX`, an emoji as a surrogate pair (#200) | #98 (the extra list level); `TestJSONOutputText` checks the text |
+| `issue208_json_output_whole_float` | `to_float` values in JSON output: `3.0`, `2.5`, `0.0`, `1e+16`, `1e-05` (#208) | #98; `TestJSONOutputText` checks the text |
+| `issue200_json_output_lookup_ints` | ints from a JSON `<lookup>` and a `<vars>` dict stay ints (`5`, not `5.0`) in JSON output, floats keep `.0` (#200, #208) | #98; `TestJSONOutputText` checks the text |
+| `issue200_json_output_macro_keys` | a macro's dict keys `True`, `False`, `None` and floats are written `"true"`, `"false"`, `"null"`, `"1.5"`, and `pow(2, 70)` is a number, in JSON output (#200) | #98; `TestJSONOutputText` checks the text |
+| `issue187_parent_macro_tail_line_sourcemap` | source map: a child group's `ResultPath` is right when the parent's macro returns a dict and a tail line follows (#187; data already matched) | passes |
+| `issue187_parent_macro_tail_line_nested_sourcemap` | the same with a dict child holding a list grandchild (#187) | passes |
+| `issue187_parent_macro_tail_line_reverse_sourcemap` | the parent's macro reverses the child list: each line's `ResultPath` follows its record to its new index (#187) | passes |
+| `issue187_parent_macro_tail_line_filter_sourcemap` | the parent's macro drops a child record: its line gets `""`, the others their new index (#187) | passes |
+| `issue187_parent_macro_tail_line_edit_child_sourcemap` | the parent's macro changes a child record's field: that record's line gets `""` (no copy has its saved contents), the others their paths (#187) | passes |
+| `issue187_parent_macro_tail_line_duplicate_sourcemap` | two equal child records and a reversed list: both lines get `""` (no unique match), the third its new index (#187) | passes |
+| `issue187_parent_macro_tail_line_reorder_grandchildren_sourcemap` | the parent's macro reverses each child's grandchild list: the child lines keep their paths (matched on their own fields), the grandchild lines follow their records (#187) | passes |
+| `issue208_wide_int_group_equal` | group `equal=` with an int literal beyond int64 against a JSON var holding it (a `*big.Int`): equal ints keep the record, a different int or the nearest float drops it (#208) | passes |
+| `issue208_wide_int_group_exclude_val` | the same for `exclude_val=`, with a literal and with the var's name (#208) | passes |
+| `issue208_group_exclude_val_compares_values` | `exclude_val=` compares by type and value, as TTP's `data[key] == value`: `"x, 12"` doesn't drop the text `12`, `"x, '1'"` doesn't drop `12`, a missing key keeps the record | passes |
+| `issue208_wide_int_vars_python` | a Python `<vars>` int beyond int64 keeps every digit and compares equal to the same literal (#208) | passes |
+| `issue208_wide_int_greaterthan` | `greaterthan`/`lessthan` compare 20-digit integers exactly | passes |
 
 ## Source-map parity
 
@@ -551,9 +571,9 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 ## Python macros (design)
 
-23 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 13 of the 23 pass.
+23 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 15 of the 23 pass. Two of them (`test_tail_match_no_group_functions_processing` and `test_interface_template_not_collecting_all_data_solution`) pass since #212, which reads a generator expression argument, an unknown escape and iterating a string as Python does, and adds `bin()`.
 
-- **7 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, `import re`, f-strings, `bin()`, a generator expression, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API).
+- **5 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, `import re`, f-strings, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API).
 - The other 3 fail first on #80 (`validate_yangson`).
 
 The `python` build tag doesn't help as it stands. `go build -tags python ./...` fails: cgo can't use CPython's type-check macros (`could not determine what C.PyBool_Check refers to` and five more in `internal/macro/python.go`), and `python_init.go` redefines `initPythonEngine`, which `starlark.go` already defines. Even when it builds, these templates would still run as Starlark, because they don't set `language="python"`. Whether TTP-style `<macro>` should run as Python is a policy decision for #60.

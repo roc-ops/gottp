@@ -1,0 +1,9 @@
+<macro>
+def m(data):
+    """Matches \S+ tokens."""
+    data["d"] = any(c.isdigit() for c in data["n"])
+    return data
+</macro>
+<group name="g" macro="m">
+x {{ n }}
+</group>

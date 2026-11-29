@@ -66,6 +66,9 @@ func TestPythonBuiltins(t *testing.T) {
 		{`map(lambda x: x * 2, [1, 2])`, `[2, 4]`}, {`map(lambda a, b: a + b, [1, 2, 3], [10, 20])`, `[11, 22]`},
 		{`map(str, [])`, `[]`}, {`map(None, [])`, `[]`},
 		{`filter(None, [0, 1, "", "a", None])`, `[1, "a"]`}, {`filter(lambda x: x > 1, (1, 2, 3))`, `[2, 3]`},
+		// bin, oct, hex
+		{`bin(5)`, `"0b101"`}, {`bin(-5)`, `"-0b101"`}, {`bin(0)`, `"0b0"`}, {`bin(True)`, `"0b1"`},
+		{`oct(8)`, `"0o10"`}, {`hex(255)`, `"0xff"`}, {`hex(-255)`, `"-0xff"`}, {`hex(1 << 70)`, `"0x400000000000000000"`},
 		// divmod
 		{`divmod(7, 2)`, `(3, 1)`}, {`divmod(-7, 2)`, `(-4, 1)`}, {`divmod(7, -2)`, `(-4, -1)`}, {`divmod(-7, -2)`, `(3, -1)`},
 		{`divmod(1, 0.1)`, `(9.0, 0.09999999999999995)`}, {`divmod(7.5, -2)`, `(-4.0, -0.5)`}, {`divmod(-0.0, 1)`, `(-0.0, 0.0)`},
@@ -106,6 +109,9 @@ func TestPythonBuiltinsErrors(t *testing.T) {
 		{`map(len)`, `TypeError: map() must have at least two arguments`},
 		{`map(None, [1])`, `TypeError: 'NoneType' object is not callable`},
 		{`filter(1)`, `TypeError: filter expected 2 arguments, got 1`},
+		{`bin(1.0)`, `TypeError: 'float' object cannot be interpreted as an integer`},
+		{`hex("1")`, `TypeError: 'str' object cannot be interpreted as an integer`},
+		{`bin()`, `TypeError: bin() takes exactly one argument (0 given)`},
 		{`divmod(7, 0)`, `ZeroDivisionError: integer division or modulo by zero`},
 		{`divmod(7.0, 0)`, `ZeroDivisionError: float divmod()`},
 		{`divmod("a", 1)`, `TypeError: unsupported operand type(s) for divmod(): 'str' and 'int'`},

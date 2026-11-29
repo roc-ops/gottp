@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,7],"record":{"found":true,"hex":"éé","n":"1\\.2","raw":"\\d+\\.\\S+","re":"\\d+\\.\\S+\\w","triple":"\\s\n\\z","valid":"a\tb\\c"}}
+ ]
+}

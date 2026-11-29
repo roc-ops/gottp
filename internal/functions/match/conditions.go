@@ -2,6 +2,8 @@ package match
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -298,31 +300,41 @@ func notdigit(value interface{}, args []string, kwargs map[string]interface{}) (
 	return &ConditionResult{Value: value, Condition: !pymethod.StripIsDigit(fmt.Sprintf("%v", value))}, nil
 }
 
+// compareNumericText compares two numbers written as text. Integers
+// (TTP's isdigit() case) compare exactly, at any size, as Python's int()
+// does; anything else is read as a float64. ok is false when either isn't a
+// number.
+func compareNumericText(a, b string) (int, bool) {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if ia, ok := new(big.Int).SetString(a, 10); ok {
+		if ib, ok := new(big.Int).SetString(b, 10); ok {
+			return ia.Cmp(ib), true
+		}
+	}
+	fa, err := strconv.ParseFloat(a, 64)
+	if err != nil {
+		return 0, false
+	}
+	fb, err := strconv.ParseFloat(b, 64)
+	if err != nil || math.IsNaN(fa) || math.IsNaN(fb) {
+		return 0, false
+	}
+	switch {
+	case fa < fb:
+		return -1, true
+	case fa > fb:
+		return 1, true
+	}
+	return 0, true
+}
+
 // greaterthan checks if value is greater than the given value (numeric comparison)
 func greaterthan(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	if len(args) == 0 {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
-	
-	// Convert value to float
-	valStr := strings.TrimSpace(fmt.Sprintf("%v", value))
-	valFloat, err := strconv.ParseFloat(valStr, 64)
-	if err != nil {
-		return &ConditionResult{Value: value, Condition: false}, nil
-	}
-	
-	// Convert threshold to float
-	thresholdStr := strings.TrimSpace(args[0])
-	thresholdFloat, err := strconv.ParseFloat(thresholdStr, 64)
-	if err != nil {
-		return &ConditionResult{Value: value, Condition: false}, nil
-	}
-	
-	if valFloat > thresholdFloat {
-		return &ConditionResult{Value: value, Condition: true}, nil
-	}
-	
-	return &ConditionResult{Value: value, Condition: false}, nil
+	c, ok := compareNumericText(fmt.Sprintf("%v", value), args[0])
+	return &ConditionResult{Value: value, Condition: ok && c == 1}, nil
 }
 
 // lessthan checks if value is less than the given value (numeric comparison)
@@ -330,26 +342,8 @@ func lessthan(value interface{}, args []string, kwargs map[string]interface{}) (
 	if len(args) == 0 {
 		return &ConditionResult{Value: value, Condition: true}, nil
 	}
-	
-	// Convert value to float
-	valStr := strings.TrimSpace(fmt.Sprintf("%v", value))
-	valFloat, err := strconv.ParseFloat(valStr, 64)
-	if err != nil {
-		return &ConditionResult{Value: value, Condition: false}, nil
-	}
-	
-	// Convert threshold to float
-	thresholdStr := strings.TrimSpace(args[0])
-	thresholdFloat, err := strconv.ParseFloat(thresholdStr, 64)
-	if err != nil {
-		return &ConditionResult{Value: value, Condition: false}, nil
-	}
-	
-	if valFloat < thresholdFloat {
-		return &ConditionResult{Value: value, Condition: true}, nil
-	}
-	
-	return &ConditionResult{Value: value, Condition: false}, nil
+	c, ok := compareNumericText(fmt.Sprintf("%v", value), args[0])
+	return &ConditionResult{Value: value, Condition: ok && c == -1}, nil
 }
 
 // isIP checks if value is a valid IP address

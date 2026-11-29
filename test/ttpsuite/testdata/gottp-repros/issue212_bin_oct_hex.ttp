@@ -1,0 +1,11 @@
+<macro>
+def mask_bits(data):
+    data["bits"] = sum(bin(int(x)).count("1") for x in data["mask"].split("."))
+    data["oct"] = oct(int(data["n"]))
+    data["hex"] = hex(int(data["n"]))
+    data["neg"] = bin(-int(data["n"]))
+    return data
+</macro>
+<group name="g" macro="mask_bits">
+ip {{ mask }} {{ n }}
+</group>

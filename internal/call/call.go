@@ -18,6 +18,7 @@ package call
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -448,6 +449,8 @@ func Str(v interface{}) string {
 		return "False"
 	case int:
 		return strconv.Itoa(x)
+	case *big.Int:
+		return x.String()
 	case float64:
 		return floatRepr(x)
 	}
@@ -477,7 +480,7 @@ func Repr(v interface{}) string {
 			parts[i] = stringRepr(k) + ": " + Repr(x[k])
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
-	case nil, bool, int, float64:
+	case nil, bool, int, *big.Int, float64:
 		return Str(v)
 	}
 	return fmt.Sprintf("%v", v)

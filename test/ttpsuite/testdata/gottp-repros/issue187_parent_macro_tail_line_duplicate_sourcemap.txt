@@ -1,0 +1,5 @@
+interface a
+ ipv4 address 1.1.1.1 255.0.0.0
+ ipv4 address 1.1.1.1 255.0.0.0
+ ipv4 address 1.1.1.2 255.0.0.0
+ description foo

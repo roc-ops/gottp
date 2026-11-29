@@ -1,6 +1,7 @@
 package yang
 
 import (
+	"math/big"
 	"strings"
 	"testing"
 )
@@ -351,4 +352,51 @@ func TestPathMatchingSomeFieldsIsNotAnError(t *testing.T) {
 	// Nothing to check is not an error either.
 	assertValid(t, v.Validate([]map[string]interface{}{}, "t-level:show", "cpu*"))
 	assertValid(t, v.Validate(map[string]interface{}{}, "t-level:show", "cpu*"))
+}
+
+// Integers beyond int64 come from JSON vars and macros as *big.Int and are
+// checked exactly against the type's range, as Python's ints are.
+const wideIntYANG = `
+module t-wide {
+  namespace "urn:t:wide"; prefix tw;
+  container c {
+    leaf u64 { type uint64; }
+    leaf i64 { type int64; }
+    leaf u8 { type uint8; }
+    leaf d { type decimal64 { fraction-digits 2; } }
+    leaf r { type uint64 { range "18446744073709551610..max"; } }
+  }
+}`
+
+func TestWideIntegers(t *testing.T) {
+	v := newTestValidator(t, "t-wide", wideIntYANG)
+	big := func(s string) *big.Int {
+		n, ok := new(big.Int).SetString(s, 10)
+		if !ok {
+			t.Fatalf("bad int %s", s)
+		}
+		return n
+	}
+	assertValid(t, v.Validate(map[string]interface{}{
+		"u64": big("18446744073709551615"),
+		"r":   big("18446744073709551611"),
+		"i64": int64(-9223372036854775808),
+	}, "t-wide:c", "g"))
+	cases := []struct {
+		name, field, want string
+		value             interface{}
+	}{
+		{"uint64 max+1", "u64", "out of range", big("18446744073709551616")},
+		{"uint64 negative", "u64", "invalid type", big("-18446744073709551616")},
+		{"int64 max+1", "i64", "out of range", big("9223372036854775808")},
+		{"int64 min-1", "i64", "out of range", big("-9223372036854775809")},
+		{"uint8 big", "u8", "out of range", big("18446744073709551616")},
+		{"uint8 256", "u8", "out of range", 256},
+		{"range below", "r", "out of range", big("18446744073709551609")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertInvalid(t, v.Validate(map[string]interface{}{tc.field: tc.value}, "t-wide:c", "g"), tc.field, tc.want)
+		})
+	}
 }

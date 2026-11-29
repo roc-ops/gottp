@@ -1,0 +1,11 @@
+<lookup name="lk" load="json">
+{"a": {"num": 5, "fl": 6.5, "whole": 7.0, "list": [1, 2.0]}}
+</lookup>
+<vars>
+d = {"i": 1, "f": 2.0}
+</vars>
+<group name="g">
+i {{ n | lookup("lk", add_field="info") }}
+{{ d | set(d) }}
+</group>
+<output format="json"/>

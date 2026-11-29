@@ -1,0 +1,4 @@
+<group name="g">
+i {{ n | ORPHRASE }}
+</group>
+<output format="json"/>

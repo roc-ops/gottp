@@ -1,0 +1,15 @@
+<macro>
+def esc(data):
+    data["re"] = "\d+\.\S+\w"
+    data["raw"] = r"\d+\.\S+"
+    data["valid"] = "a\tb\\c"
+    data["hex"] = "\xe9\351"
+    data["triple"] = """\s
+\z"""
+    # a comment with \S, "quotes" and for x in (
+    data["found"] = data["n"].find("\.") >= 0
+    return data
+</macro>
+<group name="g" macro="esc">
+x {{ n }}
+</group>

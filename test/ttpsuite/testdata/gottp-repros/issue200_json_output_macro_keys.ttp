@@ -1,0 +1,15 @@
+<template>
+<macro>
+def f(data):
+    data["b"] = {True: "t", False: "f"}
+    data["n"] = {None: 1}
+    data["fl"] = {1.5: "x", 1e16: "y"}
+    data["big"] = pow(2, 70)
+    data["negbig"] = -pow(2, 64)
+    return data
+</macro>
+<group name="r" macro="f">
+key {{ k }}
+</group>
+<output format="json"/>
+</template>

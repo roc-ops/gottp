@@ -598,8 +598,16 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		return nil
 	}
 	if target != nil {
+		var before *smShape
+		if smr != nil {
+			before = snapshotShape(target)
+		}
 		mergeRecursively(target, m)
 		if smr != nil {
+			// A macro on the record returns copies of the child records
+			// already saved in target, which the merge puts in their
+			// place (#187).
+			t.obs.rebindCopies(before, target)
 			if owner := t.obs.owners[mapID(target)]; owner != nil {
 				smr.alias = owner
 			} else {

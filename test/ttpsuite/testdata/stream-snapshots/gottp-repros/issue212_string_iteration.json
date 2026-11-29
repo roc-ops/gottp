@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,7],"record":{"all_digits":false,"comp":["b","a"],"dict_comp":{"2":3,"4":1,"a":2,"b":0},"digit_sum":6,"joined":"b-4-a-2","list":["b","4","a","2"],"loop":["B","4","A","2"],"min_max":["2","b"],"n":"b4a2","set_len":4,"sorted":["b","a","4","2"],"zipped":[["b","x"],["4","y"],["a","z"]]}},
+  {"group_path":"g","src_range":[7,13],"record":{"all_digits":false,"comp":["é"],"dict_comp":{"1":1,"é":0},"digit_sum":1,"joined":"é-1","list":["é","1"],"loop":["É","1"],"min_max":["1","é"],"n":"é1","set_len":2,"sorted":["é","1"],"zipped":[["é","x"],["1","y"]]}}
+ ]
+}

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/pyjson"
 	"gopkg.in/yaml.v3"
 )
 
@@ -361,14 +362,15 @@ func deepEqual(a, b interface{}) bool {
 	return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
 }
 
-// formatJSON converts data to JSON string
-// Matches Python TTP: json.dumps(data, sort_keys=True, indent=4, separators=(',', ': '))
+// formatJSON converts data to a JSON string as Python TTP's json formatter
+// does: json.dumps(data, sort_keys=True, indent=4, separators=(',', ': '))
+// with json.dumps's ensure_ascii, so the text matches TTP's (#200, #208).
 func formatJSON(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	jsonBytes, err := json.MarshalIndent(data, "", "    ")
+	s, err := pyjson.DumpsTTP(data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal JSON: %w", err)
 	}
-	return string(jsonBytes), nil
+	return s, nil
 }
 
 // formatYAML converts data to YAML string

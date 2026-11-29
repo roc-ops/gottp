@@ -84,6 +84,12 @@ The comparison test suite includes:
 - **Status**: Handled in normalization
 - **Reason**: Python may use different numeric types (int vs int64)
 - **Solution**: Types are normalized during JSON comparison
+- **`<output format="json"/>` text (#200, #208)**: written as TTP's `json.dumps(..., sort_keys=True, indent=4, separators=(",", ": "))`, so a float keeps its decimal point (`3.0`) and non-ASCII is `\uXXXX`. A whole number gottp holds as a float64 where TTP holds an int is written `5.0` where TTP writes `5`. JSON-loaded lookups, `<vars>` and inputs, `LoadLookupFromJSON`, the editor's lookups and vars panes, and a compiled template saved and loaded as JSON or YAML keep ints as ints, so this needs a float64 from elsewhere: a Go caller that fills `ParseOptions.Lookups` or the vars from `json.Unmarshal` (float64 values; TTP has no such input). gottp keeps a float64 a float, since a real `5.0` must be written `5.0`; decode with `UseNumber` or use `LoadLookupFromJSON` to keep ints. A macro's dict with int keys has them sorted as strings (`"10"` before `"9"`), where Python sorts them as numbers. Float keys sort as strings too: `{1.5: ..., 2.0: ..., 1e16: ..., 1e20: ...}` is written in the order `"1.5"`, `"1e+16"`, `"1e+20"`, `"2.0"`, where TTP writes `"1.5"`, `"2.0"`, `"1e+16"`, `"1e+20"`. A Go map key is a string, so the number is gone by the time the keys are sorted. `Parse` results marshalled with Go's `encoding/json` (the Go API, the editor's JSON view) still write `3` and are not TTP's text.
+
+### A compiled template saved as YAML loses integers beyond 64 bits
+- **gottp:** `SaveCompiledTemplate(ct, "yaml")` then `LoadCompiledTemplate` gives back an integer above 18446744073709551615 (2\*\*64-1) or below -9223372036854775808 (`-9223372036854775809` and lower), from a JSON `<lookup>` or `<vars>` or a template literal, as a float64: `18446744073709551616` becomes `1.8446744073709552e+19`. One from 2\*\*63 to 2\*\*64-1 comes back whole. The YAML decoder reads such a scalar as a float before gottp sees it.
+- **JSON and gob** keep every digit. Python TTP has no compiled-template format.
+- **Test status:** `TestSaveLoadWideIntegers` (`serialize_numbers_test.go`).
 
 ### Group `to_int` with nan, inf and wide integers (deliberate, #72)
 - **gottp:** group `to_int` tries Python's `int()`, then `float()`, as TTP does, but keeps `"nan"`, `"inf"`, `"-Infinity"` and `"1e999"` (which overflows to inf) as strings, and an integer wider than 64 bits (`"99999999999999999999"`) too.
@@ -128,6 +134,12 @@ The comparison test suite includes:
 - **Status**: Fully implemented
 - **Note**: Should match Python TTP behavior exactly
 - **Functions called from a block's top-level code**: Python TTP runs a `<macro>` block with `exec(source, globals, locals)` (`load_python_exec`), so while the block runs, a function it defines can't see the block's other functions. A block whose top-level code calls `b()`, where `b` calls `a()`, fails TTP's template load with `NameError: name 'a' is not defined`. gottp loads it and `b` finds `a`. Once the block has loaded, macros see each other in both.
+- **Python-only syntax (#212)**: gottp rewrites a generator expression that is a call's only argument into a list comprehension, keeps the backslash of an escape Python doesn't know, and iterates strings by character in `for` loops, comprehensions, `sep.join(s)` and `list`/`tuple`/`set`/`sorted`/`reversed`/`enumerate`/`zip`/`any`/`all`/`min`/`max`, as Python does. What is left:
+  - The items of a rewritten generator expression are all computed before the call, so `any(f(x) for x in y)` calls `f` on every item where Python stops at the first true one. Only a side effect or an exception in `f` shows it (#228).
+  - A generator expression anywhere else (`g = (x for x in y)`, `f(a, (x for x in y))`), f-strings, `\N{name}` escapes, implicit string concatenation, `import`, `class`, `try`, `with` and `while` still fail to compile, so the block is skipped with a compile warning, where TTP runs it (open, #228).
+  - Unpacking a string (`a, b = "ab"`, `f(*s)`) raises in gottp.
+  - A compile error's column can be off by the characters the rewrite inserted earlier on its line; line numbers are exact.
+  - **Test status:** `gottp-repros/issue212_*`; `TestPythonSource` and `TestPythonSourceDifferential` (Python 3.12, with `GOTTP_PYTHON`) in `internal/macro`.
 
 ### JavaScript
 - **Status**: Implemented using goja

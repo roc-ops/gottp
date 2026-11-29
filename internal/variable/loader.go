@@ -2,12 +2,12 @@ package variable
 
 import (
 	"encoding/csv"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/pyjson"
 	"gopkg.in/yaml.v3"
 )
 
@@ -187,18 +187,20 @@ func (l *Loader) parsePythonValue(key, value string) (interface{}, error) {
 	}
 
 	if strings.HasPrefix(value, "{") && strings.HasSuffix(value, "}") {
-		var result map[string]interface{}
-		if err := json.Unmarshal([]byte(l.pythonDictToJSON(value)), &result); err == nil {
-			l.warnLenient(key, value)
-			return result, nil
+		if v, err := pyjson.Loads([]byte(l.pythonDictToJSON(value))); err == nil {
+			if result, ok := v.(map[string]interface{}); ok {
+				l.warnLenient(key, value)
+				return result, nil
+			}
 		}
 		return nil, fmt.Errorf("failed to parse dictionary")
 	}
 	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
-		var result []interface{}
-		if err := json.Unmarshal([]byte(l.pythonListToJSON(value)), &result); err == nil {
-			l.warnLenient(key, value)
-			return result, nil
+		if v, err := pyjson.Loads([]byte(l.pythonListToJSON(value))); err == nil {
+			if result, ok := v.([]interface{}); ok {
+				l.warnLenient(key, value)
+				return result, nil
+			}
 		}
 		return nil, fmt.Errorf("failed to parse list")
 	}
@@ -258,10 +260,15 @@ func (l *Loader) LoadYAML(data string) (map[string]interface{}, error) {
 }
 
 // LoadJSON loads JSON-formatted variables
+// with integers as ints, as Python's json.loads reads them.
 func (l *Loader) LoadJSON(data string) (map[string]interface{}, error) {
-	var result map[string]interface{}
-	if err := json.Unmarshal([]byte(data), &result); err != nil {
+	v, err := pyjson.Loads([]byte(data))
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse JSON: %w", err)
+	}
+	result, ok := v.(map[string]interface{})
+	if !ok && v != nil {
+		return nil, fmt.Errorf("failed to parse JSON: want an object, got %T", v)
 	}
 	return result, nil
 }

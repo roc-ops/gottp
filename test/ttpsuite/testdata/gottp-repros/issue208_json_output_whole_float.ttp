@@ -1,0 +1,4 @@
+<group name="g">
+v {{ x | to_float }}
+</group>
+<output format="json"/>

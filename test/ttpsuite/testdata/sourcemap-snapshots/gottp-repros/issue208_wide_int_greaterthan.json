@@ -1,0 +1,11 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":23,"GroupName":"gt*","PatternIndex":0,"Variables":{"n":{"StartCol":3,"EndCol":23}},"ResultPath":"gt[0]"}]},
+   {"LineNumber":1,"Matched":false,"Matches":[]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":23,"GroupName":"lt*","PatternIndex":0,"Variables":{"n":{"StartCol":3,"EndCol":23}},"ResultPath":"lt[0]"}]},
+   {"LineNumber":3,"Matched":false,"Matches":[]},
+   {"LineNumber":4,"Matched":false,"Matches":[]}
+  ]
+ }
+}

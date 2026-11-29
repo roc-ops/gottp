@@ -615,39 +615,40 @@ func containsVal(data map[string]interface{}, args []string, kwargs map[string]i
 	return data, false, nil
 }
 
-// excludeVal checks if a certain key contains a certain value (inverse of containsVal)
+// excludeVal drops the record when its key equals value, as TTP's
+// exclude_val(data, key, value): value names a template variable, or is
+// itself the value, and the two compare by type and value (call.Equal), so
+// "12" doesn't equal 12 and "1" doesn't exclude "12". A missing key keeps
+// the record. The pipeline passes the arguments as Python reads them in
+// kwargs["_args"]; without them (a direct call) the value's text is
+// compared with args[1], a quoted args[1] unquoted.
 func excludeVal(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
 	if len(args) < 2 {
 		return data, true, nil // No key/value to exclude, so valid
 	}
-
 	key := args[0]
-	excludedValue := args[1]
-
-	// Resolve excludedValue from template variables if it's a variable name
-	// First check if it's a quoted string (remove quotes)
-	if (strings.HasPrefix(excludedValue, `"`) && strings.HasSuffix(excludedValue, `"`)) ||
-		(strings.HasPrefix(excludedValue, `'`) && strings.HasSuffix(excludedValue, `'`)) {
-		excludedValue = strings.Trim(excludedValue, `"'`)
-	} else if kwargs != nil {
-		// Check if it's a template variable
-		if varValue, ok := kwargs[excludedValue]; ok {
-			excludedValue = fmt.Sprintf("%v", varValue)
-		}
-	}
-
 	value, exists := data[key]
 	if !exists {
-		return data, true, nil // Key doesn't exist, so valid
+		return data, true, nil
 	}
-
-	// Check if value contains the excluded value (as string)
-	valueStr := fmt.Sprintf("%v", value)
-	if strings.Contains(valueStr, excludedValue) {
-		return data, false, nil // Contains excluded value, invalidate
+	pyArgs, typed := kwargs["_args"].([]interface{})
+	if !typed || len(pyArgs) < 2 {
+		expected := args[1]
+		if len(expected) >= 2 && (expected[0] == '"' || expected[0] == '\'') && expected[len(expected)-1] == expected[0] {
+			expected = expected[1 : len(expected)-1]
+		} else if v, ok := kwargs[expected]; ok {
+			expected = fmt.Sprintf("%v", v)
+		}
+		return data, fmt.Sprintf("%v", value) != expected, nil
 	}
-
-	return data, true, nil
+	expected := pyArgs[1]
+	if name, ok := expected.(string); ok && !strings.HasPrefix(name, "_") {
+		// _ttp_["vars"].get(value, value)
+		if v, ok := kwargs[name]; ok {
+			expected = v
+		}
+	}
+	return data, !call.Equal(value, expected), nil
 }
 
 // sformat formats a string using data values and template variables

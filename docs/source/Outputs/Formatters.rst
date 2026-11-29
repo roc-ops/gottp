@@ -59,6 +59,16 @@ json
 
 This formatter will run results through JSON encoder to produce JSON structured results.
 
+The text is what Python TTP's formatter writes, ``json.dumps(data, sort_keys=True, indent=4, separators=(",", ": "))`` (#200, #208):
+
+* keys sorted, four spaces of indent per level, ``[]`` and ``{}`` for an empty list and dict;
+* ``&``, ``<``, ``>`` and ``/`` as they are, and every character after ``~`` (U+007E) as a ``\uXXXX`` escape, a surrogate pair above U+FFFF (``é`` is ``\u00e9``), as ``json.dumps`` does by default;
+* a float as Python writes it: ``3.0``, ``2.5``, ``1e+16``, ``1e-05``, and ``NaN``, ``Infinity`` and ``-Infinity`` for nan and inf (not valid JSON, as in Python).
+
+A whole number read from a JSON ``<lookup>``, ``<vars load="json">`` or JSON input stays an int (``5``), as Python's ``json.loads`` keeps it. So does a lookup table loaded with the Go functions ``LoadLookupFromJSON`` or ``LoadLookupsFromJSON``, and the editor's lookups and vars panes. An integer too large for int64 keeps every digit. A float64 that a Go caller puts in ``ParseOptions.Lookups`` or the vars (for example from ``json.Unmarshal``) is a float, so a whole one is written ``5.0``.
+
+Where gottp's text can differ from TTP's: a macro that returns a dict with int keys gets them written as their digits but sorted as strings (``"10"``, ``"100"``, ``"9"``), where Python sorts them as numbers (``"9"``, ``"10"``, ``"100"``), since a Go map key is a string. Other non-string keys are written as Python writes them: ``"true"``, ``"false"``, ``"null"`` and a float's repr.
+
 **Example:**
 
 .. code-block:: xml

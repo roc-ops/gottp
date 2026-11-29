@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,21],"record":{"bits":24,"hex":"0xff","mask":"255.255.255.0","n":"255","neg":"-0b11111111","oct":"0o377"}},
+  {"group_path":"g","src_range":[21,40],"record":{"bits":20,"hex":"0x8","mask":"255.255.240.0","n":"8","neg":"-0b1000","oct":"0o10"}}
+ ]
+}

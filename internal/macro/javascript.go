@@ -2,6 +2,7 @@ package macro
 
 import (
 	"fmt"
+	"math/big"
 	"sync"
 
 	"github.com/dop251/goja"
@@ -161,6 +162,16 @@ func (e *JavaScriptEngine) goToJS(vm *goja.Runtime, v interface{}) goja.Value {
 		return vm.ToValue(val)
 	case float64:
 		return vm.ToValue(val)
+	case uint64:
+		// A counter above int64 (to_int): a number, rounded beyond 2**53.
+		return vm.ToValue(float64(val))
+	case *big.Int:
+		// An int beyond int64 (a JSON var or lookup, a template literal)
+		// is a JS number, rounded to the nearest float64, as it was when
+		// gottp read such ints as float64. Not a BigInt: JS arithmetic
+		// mixing a BigInt with a number throws.
+		f, _ := new(big.Float).SetInt(val).Float64()
+		return vm.ToValue(f)
 	case bool:
 		return vm.ToValue(val)
 	case []interface{}:

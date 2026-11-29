@@ -1,0 +1,39 @@
+[
+ [
+  {
+   "interfaces": [
+    {
+     "name": "a",
+     "t": "x",
+     "ipv4": {
+      "ip": "1.1.1.1",
+      "mask": "255.0.0.0",
+      "opts": [
+       {
+        "opt": "x"
+       },
+       {
+        "opt": "y"
+       }
+      ]
+     },
+     "description": "foo"
+    },
+    {
+     "name": "b",
+     "t": "x",
+     "ipv4": {
+      "ip": "2.2.2.2",
+      "mask": "255.0.0.0",
+      "opts": [
+       {
+        "opt": "z"
+       }
+      ]
+     },
+     "description": "bar"
+    }
+   ]
+  }
+ ]
+]

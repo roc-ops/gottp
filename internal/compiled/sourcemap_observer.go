@@ -421,6 +421,60 @@ func (o *smObserver) aliasMacroRenames(root func(*smRecord) *smRecord) {
 	}
 }
 
+// smShape is the shape of a saved value before a merge changes it in
+// place: each dict and list in it, by identity, with a deep copy of what it
+// held (val).
+type smShape struct {
+	id    uintptr // the dict's identity; 0 for a list
+	val   interface{}
+	kids  map[string]*smShape
+	elems []*smShape
+}
+
+// snapshotShape records the dicts and lists inside v and a copy of what each
+// holds, or returns nil for any other value.
+func snapshotShape(v interface{}) *smShape {
+	s, _ := snapshotValue(v)
+	return s
+}
+
+// snapshotValue returns v's shape and a deep copy of v. A child's copy is
+// shared with its parent's, so the whole value is copied once.
+func snapshotValue(v interface{}) (*smShape, interface{}) {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		c := make(map[string]interface{}, len(t))
+		s := &smShape{id: mapID(t), val: c, kids: make(map[string]*smShape, len(t))}
+		for k, e := range t {
+			ks, ec := snapshotValue(e)
+			c[k] = ec
+			if ks != nil {
+				s.kids[k] = ks
+			}
+		}
+		return s, c
+	case []interface{}:
+		c := make([]interface{}, len(t))
+		s := &smShape{val: c, elems: make([]*smShape, len(t))}
+		for i, e := range t {
+			s.elems[i], c[i] = snapshotValue(e)
+		}
+		return s, c
+	}
+	return nil, v
+}
+
+// rebindMap moves the record saved as the map with identity old to its
+// copy b, unless b is already some record's map.
+func (o *smObserver) rebindMap(old uintptr, b map[string]interface{}) {
+	id := mapID(b)
+	if owner := o.owners[old]; owner != nil && o.owners[id] == nil {
+		owner.final = b
+		o.owners[id] = owner
+		delete(o.owners, old)
+	}
+}
+
 // locateStored returns the paths of the last n values stored at keys (a
 // dotted path split into keys, formatters removed) in results, just after
 // they were stored there. A list met on the way is entered at its last

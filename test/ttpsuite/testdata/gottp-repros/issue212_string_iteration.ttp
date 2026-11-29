@@ -1,0 +1,22 @@
+<macro>
+def chars(data):
+    s = data["n"]
+    out = []
+    for c in s:
+        out.append(c.upper())
+    data["loop"] = out
+    data["comp"] = [c for c in s if c.isalpha()]
+    data["dict_comp"] = {c: i for i, c in enumerate(s)}
+    data["list"] = list(s)
+    data["sorted"] = sorted(s, reverse=True)
+    data["set_len"] = len(set(s))
+    data["joined"] = "-".join(s)
+    data["zipped"] = list(zip(s, "xyz"))
+    data["min_max"] = [min(s), max(s)]
+    data["all_digits"] = all(c.isdigit() for c in s)
+    data["digit_sum"] = sum(int(c) for c in s if c.isdigit())
+    return data
+</macro>
+<group name="g" macro="chars">
+x {{ n }}
+</group>
