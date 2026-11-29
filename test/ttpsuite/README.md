@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192):
+Current result (baseline clusters 6, 2, 3 and 4: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #203):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 138 / skipped-by-issue 56 / design 6 of 200
-gottp repros: pass 272 / skipped-by-issue 2 / design 3 of 277
-source-map parity: same 480 / diverge 0 of 480
-stream snapshots: 247 streamable of 480 cases
+gottp repros: pass 278 / skipped-by-issue 2 / design 3 of 283
+source-map parity: same 486 / diverge 0 of 486
+stream snapshots: 253 streamable of 486 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -78,6 +78,12 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue97_group_macro_chain_none_then_dict` | passes; with `macro="f, g"`, `g` gets the data `f` changed and returned None for (#97) |
 | `issue97_group_macro_inplace_then_true` | passes; in-place changes from two chained macros, the second returning True (#97) |
 | `issue97_group_macro_missing_then_inplace` | passes; a macro name that isn't defined is skipped, and the next macro still runs (#97) |
+| `issue203_isinstance_match_macro` | passes; a match variable macro calls `isinstance(data, str)` (#203) |
+| `issue203_round_match_macro` | passes; match variable macros return `round(x)`, `round(x, 1)` and `round(x, 2)`: half to even, from the float's binary value (#203) |
+| `issue203_group_macro_round` | passes; a group macro rounds floats and ints, with negative, keyword and `None` ndigits (#203) |
+| `issue203_group_macro_isinstance` | passes; `isinstance` with each type and with nested tuples of types; `bool` counts as `int` (#203) |
+| `issue203_group_macro_sum_map_filter` | passes; `sum` with and without `start`, float sums, and `map` and `filter` as lists (#203) |
+| `issue203_group_macro_divmod_pow` | passes; `divmod` of ints and floats, and two- and three-argument `pow` (#203) |
 | `issue97_group_macro_string_passed_to_next` | passes; a macro's string result is the next macro's data (#97) |
 | `issue97_group_macro_nested_inplace_change` | passes; an in-place change to a nested dict and list (#97) |
 | `issue97_group_macro_inplace_delete` | passes; an in-place `pop` (#97) |

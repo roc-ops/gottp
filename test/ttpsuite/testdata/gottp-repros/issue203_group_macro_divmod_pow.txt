@@ -1,0 +1,2 @@
+uptime 3725
+uptime 10

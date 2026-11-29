@@ -1,0 +1,58 @@
+[
+ [
+  {
+   "g": [
+    {
+     "n": "3725",
+     "divmod": [
+      62,
+      5
+     ],
+     "divmod_neg": [
+      -533,
+      6
+     ],
+     "divmod_float": [
+      9.0,
+      0.09999999999999995
+     ],
+     "divmod_float_neg": [
+      -4.0,
+      -0.5
+     ],
+     "pow": 32,
+     "pow_neg": 0.25,
+     "pow_float": 6.25,
+     "pow_mod": 5,
+     "pow_mod_neg": -2,
+     "pow_inverse": 3
+    },
+    {
+     "n": "10",
+     "divmod": [
+      0,
+      10
+     ],
+     "divmod_neg": [
+      -2,
+      4
+     ],
+     "divmod_float": [
+      9.0,
+      0.09999999999999995
+     ],
+     "divmod_float_neg": [
+      -4.0,
+      -0.5
+     ],
+     "pow": 1024,
+     "pow_neg": 0.25,
+     "pow_float": 6.25,
+     "pow_mod": 4,
+     "pow_mod_neg": -2,
+     "pow_inverse": 3
+    }
+   ]
+  }
+ ]
+]

@@ -1,0 +1,11 @@
+<template>
+<macro>
+def normalize(data):
+    if isinstance(data, str):
+        return data.lower()
+    return data
+</macro>
+<group name="g">
+interface {{ name | macro('normalize') }}
+</group>
+</template>

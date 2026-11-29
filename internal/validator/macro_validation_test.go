@@ -267,3 +267,16 @@ func TestValidateMacroSource_EdgeCases(t *testing.T) {
 	}
 }
 
+
+// TestValidateMacroSource_PythonBuiltins checks a macro calling the Python
+// built-ins gottp adds to Starlark compiles without a warning (#203).
+func TestValidateMacroSource_PythonBuiltins(t *testing.T) {
+	source := `def f(data):
+    if isinstance(data, str):
+        return round(float(data), 1)
+    return sum(map(int, filter(None, data))) + divmod(7, 2)[0] + pow(2, 3)
+`
+	if warnings := ValidateMacroSource(source, "starlark"); len(warnings) != 0 {
+		t.Errorf("warnings = %v, want none", warnings)
+	}
+}

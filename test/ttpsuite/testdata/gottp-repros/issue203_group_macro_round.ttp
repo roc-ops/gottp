@@ -1,0 +1,18 @@
+<template>
+<macro>
+def rnd(data):
+    x = float(data["x"])
+    n = int(data["n"])
+    data["half_even"] = round(x)
+    data["two"] = round(x, 2)
+    data["neg"] = round(x, -1)
+    data["int_neg"] = round(n, -1)
+    data["int_pos"] = round(n, 2)
+    data["kw"] = round(x, ndigits=1)
+    data["none"] = round(x, None)
+    data["bool"] = round(True)
+</macro>
+<group name="g" macro="rnd">
+x {{ x }} n {{ n }}
+</group>
+</template>

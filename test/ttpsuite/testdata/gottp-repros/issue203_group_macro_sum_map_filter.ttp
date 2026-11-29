@@ -1,0 +1,24 @@
+<template>
+<macro>
+def agg(data):
+    nums = list(map(int, data["vals"].split(",")))
+    data["total"] = sum(nums)
+    data["total_start"] = sum(nums, 100)
+    data["total_kw"] = sum(nums, start=10)
+    data["floats"] = sum([0.1] * 10)
+    data["mixed"] = sum([1, 0.1, 0.2, 0.3])
+    data["lists"] = sum([[1], [2, 3]], [])
+    data["doubled"] = list(map(lambda v: v * 2, nums))
+    data["pairs"] = list(map(lambda a, b: a + b, nums, [10, 20]))
+    data["even"] = list(filter(lambda v: v % 2 == 0, nums))
+    data["truthy"] = list(filter(None, [0, 1, "", "a", None, 2]))
+    data["count"] = len(list(map(str, nums)))
+    out = []
+    for v in map(str, nums):
+        out.append(v)
+    data["iter"] = out
+</macro>
+<group name="g" macro="agg">
+vals {{ vals }}
+</group>
+</template>

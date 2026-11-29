@@ -9,6 +9,7 @@ import (
 	"github.com/roc-ops/gottp/internal/errors"
 	"github.com/roc-ops/gottp/internal/functions/group"
 	"github.com/roc-ops/gottp/internal/functions/match"
+	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/parser"
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
@@ -286,7 +287,8 @@ func ValidateMacroSource(source, language string) []string {
 	// becomes permanently unavailable with no visible error at all.
 	// See https://github.com/roc-ops/gottp/issues/26.
 	thread := &starlark.Thread{Name: "macro-validation"}
-	predeclared := starlark.StringDict{"_ttp_": starlark.NewDict(0)}
+	predeclared := macro.PythonBuiltins() // round, isinstance, ... (#203)
+	predeclared["_ttp_"] = starlark.NewDict(0)
 	if _, err := starlark.ExecFileOptions(syntax.LegacyFileOptions(), thread, "<macro>", source, predeclared); err != nil {
 		warnings = append(warnings, fmt.Sprintf("macro failed to compile as Starlark and will not be available at parse time: %v", err))
 	}

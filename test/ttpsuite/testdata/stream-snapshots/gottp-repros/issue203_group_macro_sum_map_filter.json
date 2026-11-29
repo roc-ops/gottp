@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,13],"record":{"count":4,"doubled":[2,4,6,8],"even":[2,4],"floats":1,"iter":["1","2","3","4"],"lists":[1,2,3],"mixed":1.6,"pairs":[11,22],"total":10,"total_kw":20,"total_start":110,"truthy":[1,"a",2],"vals":"1,2,3,4"}},
+  {"group_path":"g","src_range":[13,23],"record":{"count":2,"doubled":[10,20],"even":[10],"floats":1,"iter":["5","10"],"lists":[1,2,3],"mixed":1.6,"pairs":[15,30],"total":15,"total_kw":25,"total_start":115,"truthy":[1,"a",2],"vals":"5,10"}}
+ ]
+}
