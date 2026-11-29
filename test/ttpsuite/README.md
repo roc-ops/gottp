@@ -9,7 +9,7 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 149 / skipped-by-issue 46 / design 5 of 200
+TTP 0.10.1 suite: pass 149 / skipped-by-issue 45 / design 6 of 200
 gottp repros: pass 441 / skipped-by-issue 4 / design 7 of 452
 source-map parity: same 655 / diverge 0 of 655
 stream snapshots: 373 streamable of 655 cases
@@ -580,9 +580,8 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #101 | 1 | 1 | <output> with its settings in the tag body is ignored |
 | #102 | 1 |  | format_attributes is ignored (tabulate tablefmt) |
 | #114 | 1 |  | Group validate= attribute is not applied |
-| #154 | 1 |  | conditional set() on a line with text (closed; `test_misc/test_hierarch_template` still differs: a `set()` variable matches a line with more text, `allowas-in 1`, where TTP's regex doesn't) |
 
-That is 46 cases. The 4 repros listed by issue (`issue200_*` and `issue208_*`) all wait on #98. The table is built from `known_failures.json`; recount it from there when it changes.
+That is 45 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 4 repros listed by issue (`issue200_*` and `issue208_*`) all wait on #98. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 
