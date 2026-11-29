@@ -7,7 +7,7 @@ This guide covers two things:
 
 ## Upgrading to v0.1.14
 
-v0.1.14 makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely. Several changes alter the results of existing templates. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many templates that now behave differently also produce a warning. The complete list is in [CHANGELOG.md](../CHANGELOG.md).
+v0.1.14 makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely. Several changes alter the results of existing templates. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many templates that now behave differently also produce a warning. This section lists the changes most likely to affect you; [CHANGELOG.md](../CHANGELOG.md#v0114---2026-11-29) lists every change, and its Breaking changes section the ones most likely to change a working template.
 
 Templates saved with `SaveCompiledTemplate` keep the regexes they were compiled with. Compile them again from the template text to get the new matching.
 
@@ -17,8 +17,8 @@ Templates saved with `SaveCompiledTemplate` keep the regexes they were compiled 
 - **Indented template lines match the exact indent** ([#30](https://github.com/roc-ops/gottp/issues/30)). A template line indented by two spaces used to match any indent. Now it matches exactly two spaces, and a tab matches only a tab. Make the template's indent match the data. Whitespace inside a line still matches any run of spaces and tabs.
 - **A template with no tags keeps its first line's indent.** ` Core {{ c }}` matches ` Core 1` but not `Core 1`.
 - **Blank data lines are matched** ([#162](https://github.com/roc-ops/gottp/issues/162)). A template line whose regex can match the blank line now matches it: `{{ x | re(".*") }}` matches an empty line, and `_line_` or `re("[ ]+")` matches a line of only spaces.
-- **One template line per data line.** When several template lines match the same data line, only one is used, as in TTP. A `_start_` line wins first, then other start lines, then ordinary lines, then `_line_` lines.
-- **Regexes are Python's** ([#151](https://github.com/roc-ops/gottp/issues/151)). `\d`, `\s` and `\w` match Unicode characters. Strings in function arguments use Python's escapes.
+- **One template line per data line.** When several template lines match the same data line, only one is used, as in TTP. A `_start_` line wins first, then other start lines, then ordinary and `_end_` lines (`_end_` first), then `_line_` lines.
+- **Regexes are Python's** ([#151](https://github.com/roc-ops/gottp/issues/151)). `\d`, `\s` and `\w` match Unicode characters. `{,n}` is a repeat count (it was literal text), and `[[:alpha:]]` is a set of characters followed by `]`, not a POSIX class. Strings in function arguments use Python's escapes.
 
 ### Functions and Arguments
 
@@ -118,7 +118,7 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **Group `lookup` is not supported** ([#75](https://github.com/roc-ops/gottp/issues/75)), nor are output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)).
 - **`<template pathchar=...>` is ignored** ([#239](https://github.com/roc-ops/gottp/issues/239)).
 - **Nested `<template>` children are merged into one result** ([#77](https://github.com/roc-ops/gottp/issues/77)).
-- **`<extend>`**: a named `<vars name="...">` from the extended file doesn't reach the result and the `vars=` filter is ignored, `<extend>` inside a `<group>` is ignored, and `<extend macro=...>` is ignored ([#93](https://github.com/roc-ops/gottp/issues/93), [#74](https://github.com/roc-ops/gottp/issues/74), [#202](https://github.com/roc-ops/gottp/issues/202)).
+- **`<extend>`**: a named `<vars name="...">` from the extended file doesn't reach the result; the `vars=` filter keeps variables by their own name, where TTP's `vars="x"` keeps the `<vars name="x">` tag; `<extend>` inside a `<group>` is ignored; and `<extend macro=...>` is ignored ([#93](https://github.com/roc-ops/gottp/issues/93), [#74](https://github.com/roc-ops/gottp/issues/74), [#202](https://github.com/roc-ops/gottp/issues/202)).
 - **Formatter output from `<output>`** gets an extra list level ([#98](https://github.com/roc-ops/gottp/issues/98)), and a group's `output=` results are merged into the main result ([#110](https://github.com/roc-ops/gottp/issues/110)).
 
 Compile each template and read `GetWarnings()`. GoTTP warns about many constructs it reads differently from TTP, or not at all.
@@ -345,7 +345,7 @@ compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 | Python macros | ✅ | ⚠️ | Run as Starlark; `_ttp_` is empty; some syntax unsupported |
 | JavaScript macros | ❌ | ✅ | GoTTP only |
 | Go functions | ❌ | ✅ | `CompileOptions.Functions` / `ParseOptions.Functions` |
-| Template extension | ✅ | ⚠️ | Named `<vars>` from the extended file, the `vars=` filter, and `<extend>` in a group |
+| Template extension | ✅ | ⚠️ | The `vars=` filter, named `<vars>` from the extended file, and `<extend>` in a group |
 | YANG validation | `validate_yangson` | `ParseWithValidation` | Different features; see the User Guide |
 | Stateless parsing | ❌ | ✅ | |
 | Saved compiled templates | ❌ | ✅ | gob, JSON, YAML |
