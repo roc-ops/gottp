@@ -711,7 +711,14 @@ type PythonParser struct {
 	parser *python.Parser
 }
 
-// AddTemplate adds a template
+// AddTemplate adds a template. As in Python TTP, template is the path of a
+// template file when there is a file at it, absolute or relative to the
+// working directory, or else inside the directory the TTP_TEMPLATES_DIR
+// environment variable names; otherwise it is the template text.
+// CompileTemplate takes template text only: use it for template text from
+// an untrusted source, which AddTemplate would let read any file the
+// process can (and quote it in errors and warnings). A directory is an
+// error (#296).
 func (p *PythonParser) AddTemplate(template string) error {
 	return p.parser.AddTemplate(template)
 }

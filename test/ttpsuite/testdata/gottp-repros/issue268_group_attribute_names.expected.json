@@ -1,0 +1,30 @@
+[
+ [
+  {
+   "other": [
+    {
+     "name": "Gi9"
+    },
+    {
+     "desc": "nine"
+    }
+   ]
+  },
+  {
+   "intf": {
+    "Gi1": {
+     "desc": "up",
+     "down": "none"
+    },
+    "Gi2": {
+     "desc": "down",
+     "down": "none"
+    }
+   },
+   "vlans": {
+    "desc": "up",
+    "name": "Gi1"
+   }
+  }
+ ]
+]

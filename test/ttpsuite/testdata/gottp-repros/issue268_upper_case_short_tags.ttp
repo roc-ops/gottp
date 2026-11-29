@@ -1,0 +1,7 @@
+<G name="a">
+interface {{ name }}
+</G>
+<Grp name="b">
+ vlan {{ vlan }}
+</Grp>
+<O format="json"/>

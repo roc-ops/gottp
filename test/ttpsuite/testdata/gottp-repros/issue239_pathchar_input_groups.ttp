@@ -1,0 +1,9 @@
+<template pathchar="/">
+<input name="x" load="text" groups="a.b">interface Gi9</input>
+<group name="a/b">
+interface {{ name }}
+</group>
+<group name="c">
+interface {{ other }}
+</group>
+</template>

@@ -1,0 +1,12 @@
+<template>
+<TEMPLATE name="t1">
+<input load="text">
+interface Gi1
+ description up
+ vlan 10
+</input>
+<group name="intf">
+interface {{ name }}
+</group>
+</TEMPLATE>
+</template>

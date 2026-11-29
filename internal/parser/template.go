@@ -168,6 +168,57 @@ var knownTags = []string{
 // where its long form would make sense (see scanShortTags).
 var shortTags = []string{"v", "g", "grp", "i", "in", "o", "out"}
 
+// caseTags are the tag names TTP reads in any case: _template_class's
+// collect_tags looks up child.tag.lower(), and construct_etree takes a root
+// whose tag.lower() is "template". (TTP compares "extend" without
+// lower(), so <Extend> is no extend tag.) gottp reads such a name written
+// in another case than lower case (<Group>, <OUTPUT>, <G>) by the rules of
+// the short tag names (see scanShortTags), as it can well be data too.
+var caseTags = []string{
+	"template", "group", "vars", "variables", "input", "output", "lookup",
+	"macro", "doc", "v", "g", "grp", "i", "in", "o", "out",
+}
+
+// caseTagAt returns the tag name in caseTags that text has at i (just
+// after '<' or '</') written in another case than lower case, followed by
+// whitespace, '>' or '/', as written (raw) and in lower case (name), or "".
+func caseTagAt(text string, i int) (raw, name string) {
+	rest := text[i:]
+	for _, tag := range caseTags {
+		if len(rest) < len(tag) || rest[:len(tag)] == tag || !strings.EqualFold(rest[:len(tag)], tag) {
+			continue
+		}
+		if len(tag) < len(rest) && strings.IndexByte(" \t\n\r>/", rest[len(tag)]) < 0 {
+			continue
+		}
+		return rest[:len(tag)], tag
+	}
+	return "", ""
+}
+
+// caseTagName returns the lower-case name of the tag name not in lower
+// case that text has at i (see caseTagAt), or "".
+func caseTagName(text string, i int) string {
+	_, name := caseTagAt(text, i)
+	return name
+}
+
+// longName returns the long form of a tag name (see longTagName).
+func longName(name string) string {
+	if long, ok := longTagName[name]; ok {
+		return long
+	}
+	return name
+}
+
+// topLevelTags are the tag names TTP reads only at a template's top
+// level: in a group, every child tag is a child group.
+var topLevelTags = map[string]bool{
+	"i": true, "in": true, "o": true, "out": true, "v": true,
+	"input": true, "output": true, "vars": true, "variables": true,
+	"lookup": true, "macro": true, "doc": true, "template": true,
+}
+
 // escapeContentBlocks escapes bare < characters that are not part of known TTP
 // XML tags. It scans the template text in a single pass, checking each '<' to
 // see if it starts a recognized tag. Bare '<' (from re() patterns, Starlark
@@ -253,10 +304,11 @@ type bodyName struct {
 
 // scanTag is a tag found by scanShortTags.
 type scanTag struct {
-	name    string
-	start   int // offset of '<'
-	end     int // offset just after '>'
-	short   bool
+	name    string // as written: XML end tags match their start tag's case
+	canon   string // name in lower case
+	start   int    // offset of '<'
+	end     int    // offset just after '>'
+	short   bool   // a short tag name, or a tag name not in lower case (see caseTags)
 	closing bool
 	self    bool   // <name .../>
 	text    string // why a short tag is read as text, or ""
@@ -266,10 +318,6 @@ type scanTag struct {
 	closedAt int
 	folded   bool
 }
-
-// topLevelShortTags are the short names of tags that TTP reads only at a
-// template's top level (<input>, <output> and <vars>), never in a group.
-var topLevelShortTags = map[string]bool{"i": true, "in": true, "o": true, "out": true, "v": true}
 
 // scanShortTags decides which short tag names (see shortTags) in text are
 // tags, and returns the offsets of their '<', each mapped to the offset
@@ -355,6 +403,10 @@ func scanShortTags(text string) (map[int]int, []string) {
 		if name == "" {
 			name, isShort = tagNameAt(text, nameAt, shortTags), true
 		}
+		canon := name
+		if name == "" {
+			name, canon = caseTagAt(text, nameAt)
+		}
 		if name == "" {
 			continue
 		}
@@ -381,11 +433,11 @@ func scanShortTags(text string) (map[int]int, []string) {
 			}
 			continue
 		}
-		tag := scanTag{name: name, start: i, end: end + 1, short: isShort, closing: closing,
+		tag := scanTag{name: name, canon: canon, start: i, end: end + 1, short: isShort, closing: closing,
 			self: !closing && text[end-1] == '/', closedAt: -1}
 		tokens = append(tokens, tag)
 		cover(tag.start, tag.end)
-		if !closing && !tag.self && !isShort && dataBodyTags[name] {
+		if !closing && !tag.self && (!isShort || name != canon) && dataBodyTags[canon] {
 			// The body is text or data (Python code, documentation, an
 			// input's text, vars, a lookup table): skip to the closing tag.
 			for j := tag.end; j < len(text); j++ {
@@ -394,8 +446,8 @@ func scanShortTags(text string) (map[int]int, []string) {
 					break
 				}
 				skipped[j] = true
-				if name != "macro" && name != "doc" && text[j] == '<' && tagNameAt(text, j+1, shortTags) != "" {
-					inBody = append(inBody, bodyName{j, name})
+				if canon != "macro" && canon != "doc" && text[j] == '<' && tagNameAt(text, j+1, shortTags) != "" {
+					inBody = append(inBody, bodyName{j, canon})
 				}
 				if j == len(text)-1 {
 					i = j
@@ -412,8 +464,8 @@ func scanShortTags(text string) (map[int]int, []string) {
 			continue
 		}
 		if !tag.closing {
-			if attr := nonTTPTemplateAttr(text[tag.start:tag.end], tag.name); attr != "" {
-				tag.text = fmt.Sprintf("its attribute %s, which TTP doesn't read on <%s>, holds {{", attr, longTagName[tag.name])
+			if attr := nonTTPTemplateAttr(text[tag.start:tag.end], tag.canon); attr != "" {
+				tag.text = fmt.Sprintf("its attribute %s, which TTP doesn't read on <%s>, holds {{", attr, longName(tag.canon))
 				continue
 			}
 		}
@@ -476,7 +528,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 	// text (<svg>, then <g> in it).
 	for k := range tokens {
 		tag := &tokens[k]
-		if !tag.short || tag.closing || tag.text != "" || !groupTagNames[tag.name] {
+		if !tag.short || tag.closing || tag.text != "" || !groupTagNames[tag.canon] {
 			continue
 		}
 		for _, m := range markup {
@@ -510,7 +562,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 		textOpen := make(map[string][]*scanTag) // short start tags read as text, by name
 		inGroup := func() bool {
 			for _, open := range stack {
-				if groupTagNames[tokens[open].name] || tokens[open].name == "group" {
+				if groupTagNames[tokens[open].canon] || tokens[open].canon == "group" {
 					return true
 				}
 			}
@@ -530,7 +582,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 				}
 			}
 			parent[k] = top()
-			if tag.short && tag.text == "" && topLevelShortTags[tag.name] && inGroup() {
+			if tag.short && tag.text == "" && topLevelTags[tag.canon] && inGroup() {
 				tag.text = "it is inside a group (TTP reads it only at a template's top level)"
 			}
 			if tag.short && tag.text == "" && tag.closing && len(textOpen[tag.name]) > 0 &&
@@ -597,7 +649,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 		changed := false
 		for k := range tokens {
 			tag := &tokens[k]
-			if !tag.short || tag.closing || tag.text != "" || !groupTagNames[tag.name] {
+			if !tag.short || tag.closing || tag.text != "" || !groupTagNames[tag.canon] {
 				continue
 			}
 			if m, ok := markupIn[parent[k]]; ok {
@@ -621,10 +673,18 @@ func scanShortTags(text string) (map[int]int, []string) {
 	for _, b := range inBody {
 		asText = append(asText, textName{b.off, fmt.Sprintf("it is in the body of <%s>, which is data; Python TTP drops a closed one from the body and fails to load an unclosed one", b.tag)})
 	}
+	cased := false // a tag name not in lower case is among the tags
+	for _, tag := range tokens {
+		cased = cased || tag.name != tag.canon
+	}
 	var starts map[int]int
 	var warnings []string
 	if mismatch != "" {
-		warnings = append(warnings, fmt.Sprintf("short tag names (<g>, <i>, <o>, ...) are all read as text, not as tags, because they don't nest as XML tags: %s (Python TTP fails to parse this template: \"mismatched tag\")", mismatch))
+		names := "short tag names (<g>, <i>, <o>, ...)"
+		if cased {
+			names = "short tag names (<g>, <i>, <o>, ...) and tag names not in lower case (<Group>, <OUTPUT>, ...)"
+		}
+		warnings = append(warnings, fmt.Sprintf("%s are all read as text, not as tags, because they don't nest as XML tags: %s (Python TTP fails to parse this template: \"mismatched tag\")", names, mismatch))
 	}
 	for _, tag := range tokens {
 		switch {
@@ -653,11 +713,15 @@ func scanShortTags(text string) (map[int]int, []string) {
 			continue
 		}
 		lastLine = line
-		name := tagNameAt(text, t.off+1, shortTags)
-		if name == "" {
-			name = tagNameAt(text, t.off+2, shortTags)
+		nameAt := t.off + 1
+		if strings.HasPrefix(text[t.off:], "</") {
+			nameAt++
 		}
-		warnings = append(warnings, fmt.Sprintf("short tag name <%s> at line %d is read as text, not as a tag, because %s: %q (Python TTP reads it as a tag)", name, line, t.reason, lineText(text, t.off)))
+		kind, name := "short tag name", tagNameAt(text, nameAt, shortTags)
+		if name == "" {
+			kind, name = "tag name", text[nameAt:nameAt+len(caseTagName(text, nameAt))]
+		}
+		warnings = append(warnings, fmt.Sprintf("%s <%s> at line %d is read as text, not as a tag, because %s: %q (Python TTP reads it as a tag)", kind, name, line, t.reason, lineText(text, t.off)))
 	}
 	return starts, warnings
 }
@@ -802,7 +866,8 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 	templateText, shortTagWarnings := escapeContentBlocks(templateText)
 
 	// Wrap in <template> tag if not present
-	trimmed := strings.TrimSpace(templateText)
+	// (<Template> and <GROUP> too: TTP reads tag names in any case.)
+	trimmed := strings.ToLower(strings.TrimSpace(templateText))
 	if !strings.HasPrefix(trimmed, "<template") && !strings.HasPrefix(trimmed, "<group") {
 		templateText = "<template>\n" + templateText + "\n</template>"
 	}
@@ -922,7 +987,7 @@ doneParsingRoot:
 	}
 
 	// Ensure root is template tag
-	if root.XMLName.Local != "template" {
+	if strings.ToLower(root.XMLName.Local) != "template" {
 		// Wrap content in template tag
 		root = xmlElement{
 			XMLName:  xml.Name{Local: "template"},
@@ -1089,8 +1154,78 @@ func (t *Template) parseElements(elements []xmlElement) error {
 	return nil
 }
 
+// groupOptions, inputOptions and outputOptions are the attribute names
+// Python TTP reads in any case on <group>, <input> and <output>: the
+// get_attributes of _group_class, _input_class and _outputter_class look
+// up attr_name.lower() in their options and functions dicts. Any other
+// attribute name (a group function such as contains=, an output function
+// such as traverse=, an output's format=) is read only in lower case.
+// TTP's _input_class sets load= and groups= defaults on the element
+// before it reads the attributes, so a Load= or Groups= is overridden by
+// the default: they are left out.
+var (
+	groupOptions = map[string]bool{
+		"method": true, "input": true, "output": true, "name": true,
+		"default": true, "chain": true, "functions": true,
+	}
+	inputOptions = map[string]bool{
+		"name": true, "extensions": true, "filters": true, "url": true,
+		"functions": true, "extract_commands": true,
+	}
+	outputOptions = map[string]bool{
+		"name": true, "returner": true, "filename": true, "format_attributes": true,
+		"path": true, "headers": true, "condition": true, "functions": true,
+	}
+)
+
+// foldAttrNames returns attrs and their order with each name whose lower
+// case is in options in lower case. Of two names that are then the same
+// (Name= and name=), the later one's value wins, as TTP reads them in
+// order; the name keeps the first one's place.
+func foldAttrNames[V any](attrs map[string]V, order []string, options map[string]bool) (map[string]V, []string) {
+	folded := false
+	for _, key := range order {
+		if lower := strings.ToLower(key); lower != key && options[lower] {
+			folded = true
+			break
+		}
+	}
+	if !folded {
+		return attrs, order
+	}
+	newAttrs := make(map[string]V, len(attrs))
+	newOrder := make([]string, 0, len(order))
+	for _, key := range order {
+		name := key
+		if lower := strings.ToLower(key); options[lower] {
+			name = lower
+		}
+		if _, seen := newAttrs[name]; !seen {
+			newOrder = append(newOrder, name)
+		}
+		newAttrs[name] = attrs[key]
+	}
+	return newAttrs, newOrder
+}
+
 // parseGroup parses a group element
 func (t *Template) parseGroup(elem xmlElement) (*Group, error) {
+	// TTP adds up a group's name, functions and chain options when one
+	// is written twice in different case (<group Name="x" name="y"> is
+	// the path x.y); gottp would keep only one, so it fails instead of
+	// changing the results.
+	seenOpt := map[string]string{}
+	for _, key := range elem.AttrOrder {
+		lower := strings.ToLower(key)
+		if lower != "name" && lower != "functions" && lower != "chain" {
+			continue
+		}
+		if prev, dup := seenOpt[lower]; dup {
+			return nil, fmt.Errorf("<group> has both %s= and %s=: Python TTP combines them, gottp doesn't; write the option once", prev, key)
+		}
+		seenOpt[lower] = key
+	}
+	elem.Attrs, elem.AttrOrder = foldAttrNames(elem.Attrs, elem.AttrOrder, groupOptions)
 	group := &Group{
 		Attributes: make(map[string]string),
 		Groups:     []*Group{},
@@ -1147,6 +1282,7 @@ func (t *Template) parseGroup(elem xmlElement) (*Group, error) {
 
 // parseInput parses an input element
 func (t *Template) parseInput(elem xmlElement) (*Input, error) {
+	elem.Attrs, elem.AttrOrder = foldAttrNames(elem.Attrs, elem.AttrOrder, inputOptions)
 	input := &Input{
 		Name:       "Default_Input",
 		Groups:     []string{"all"},
@@ -1250,6 +1386,9 @@ func (t *Template) parseOutput(elem xmlElement) (*Output, error) {
 			}
 		}
 	}
+	// TTP reads the attributes and the body's settings together
+	// (get_attributes(self.attributes)), so their names fold together.
+	output.Settings, order = foldAttrNames(output.Settings, order, outputOptions)
 
 	for _, key := range order {
 		value := output.Settings[key]

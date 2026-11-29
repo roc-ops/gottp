@@ -337,7 +337,13 @@ func markCountReaders(groups []*CompiledGroup, vars map[string]interface{}) {
 // vars are the template's <vars>, used to resolve a chain= or functions=
 // attribute that names a template variable.
 func analyzeStreamability(g *CompiledGroup, vars map[string]interface{}) {
-	g.NormalizedPath = strings.TrimSuffix(g.Name, "*")
+	name := g.Name
+	if g.PathChar != "" && g.PathChar != "." {
+		// The callback's path is TTP's group name: the path split on the
+		// pathchar, joined with ".".
+		name = strings.Join(g.SplitPath(name), ".")
+	}
+	g.NormalizedPath = strings.TrimSuffix(name, "*")
 	if g.NormalizedPath == "_anonymous_" {
 		// The implicit group of a template without group tags is named
 		// "_anonymous_", as in Python TTP (#62). It streams like an unnamed

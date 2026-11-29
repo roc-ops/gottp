@@ -1,0 +1,6 @@
+<template pathchar="::">
+<group name="a::b.c::{{ name }}">
+interface {{ name }}
+ vlan {{ vlan }}
+</group>
+</template>

@@ -1,0 +1,7 @@
+<group name="g">
+interface {{ name }}
+</group>
+<Output format="json"/>
+<GROUP name="h">
+ vlan {{ vlan }}
+</GROUP>

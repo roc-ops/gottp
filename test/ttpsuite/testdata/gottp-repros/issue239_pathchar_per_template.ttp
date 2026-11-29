@@ -1,0 +1,6 @@
+<template pathchar="/" results="per_template">
+<group name="intf/{{ name }}">
+interface {{ name }}
+ vlan {{ vlan }}
+</group>
+</template>

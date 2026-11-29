@@ -111,6 +111,16 @@ func loadRepros(t *testing.T) []ttpCase {
 		if err := json.Unmarshal(exp, &c.Expected); err != nil {
 			t.Fatalf("%s.expected.json: %v", stem, err)
 		}
+		// STEM.env.json sets environment variables, as a case's "env":
+		// paths relative to testdata/pytest. record.py's repro_case reads
+		// it the same way.
+		if b, err := os.ReadFile(stem + ".env.json"); err == nil {
+			if err := json.Unmarshal(b, &c.Env); err != nil {
+				t.Fatalf("%s.env.json: %v", stem, err)
+			}
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 		all = append(all, c)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Name < all[j].Name })

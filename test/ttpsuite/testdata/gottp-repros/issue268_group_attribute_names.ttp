@@ -1,0 +1,20 @@
+<vars>
+keep_up = "contains('desc')"
+</vars>
+<group NAME="intf.{{ name }}" Default="none">
+interface {{ name }}
+ description {{ desc }}
+ shutdown {{ down }}
+</group>
+<group Name="vlans" CHAIN="keep_up">
+interface {{ name }}
+ description {{ desc | equal("up") }}
+</group>
+<input name="x" load="text">
+interface Gi9
+ description nine
+</input>
+<group name="other" Input="x" Method="table">
+interface {{ name }}
+ description {{ desc }}
+</group>

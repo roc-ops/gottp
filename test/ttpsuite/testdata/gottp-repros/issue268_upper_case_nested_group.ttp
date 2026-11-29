@@ -1,0 +1,9 @@
+<group name="intf.{{ name }}">
+interface {{ name }}
+<Group name="cfg">
+ vlan {{ vlan }}
+</Group>
+<GRP name="desc">
+ description {{ desc }}
+</GRP>
+</group>

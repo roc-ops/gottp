@@ -1,0 +1,9 @@
+<Input name="x" load="text">
+interface Gi9
+</Input>
+<IN name="y" load="text">
+interface Gi8
+</IN>
+<group name="intf" input="x, y">
+interface {{ name }}
+</group>

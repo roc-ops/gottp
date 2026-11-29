@@ -1,0 +1,5 @@
+<Template results="per_template">
+<Group name="intf">
+interface {{ name }}
+</Group>
+</Template>

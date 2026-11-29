@@ -1,0 +1,12 @@
+<input Name="x" load="text" Functions="test()">
+interface Gi9
+</input>
+<input name="y" load="text" Groups="nope">
+interface Gi8
+</input>
+<group name="intf" input="x">
+interface {{ name }}
+</group>
+<group name="other">
+interface {{ name }}
+</group>

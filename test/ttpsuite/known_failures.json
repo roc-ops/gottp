@@ -129,10 +129,6 @@
   "test_misc/test_inner_group_strange_parsing_results": {
    "reason": "design: python macro (uses _ttp_[\"match\"][\"to_ip\"], str.format and the ipaddress object API)"
   },
-  "test_misc/test_ttp_templates_dir_env_variable": {
-   "issue": 95,
-   "reason": "template given as a file name is not loaded from TTP_TEMPLATES_DIR"
-  },
   "test_output_formatters/test_jinja2_formatter": {
    "issue": 265,
    "reason": "{{ _data_ }} prints the results' dicts with their keys in sorted order, where TTP prints them in insertion order"

@@ -1,0 +1,12 @@
+<Vars name="info">
+site = "a"
+</Vars>
+<VARIABLES name="more">
+rack = "b"
+</VARIABLES>
+<V name="last">
+row = "c"
+</V>
+<group name="intf">
+interface {{ name }}
+</group>

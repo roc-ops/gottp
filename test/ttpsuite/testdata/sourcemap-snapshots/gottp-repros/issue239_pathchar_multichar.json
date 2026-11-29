@@ -1,0 +1,13 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"a::b.c::{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"a.b\\.c.Gi1"}]},
+   {"LineNumber":1,"Matched":false,"Matches":[]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"a::b.c::{{ name }}","PatternIndex":1,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"a.b\\.c.Gi1"}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"a::b.c::{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"a.b\\.c.Gi2"}]},
+   {"LineNumber":4,"Matched":false,"Matches":[]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"a::b.c::{{ name }}","PatternIndex":1,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"a.b\\.c.Gi2"}]},
+   {"LineNumber":6,"Matched":false,"Matches":[]}
+  ]
+ }
+}
