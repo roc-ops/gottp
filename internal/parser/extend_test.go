@@ -176,3 +176,20 @@ func TestExtendMacroLanguageFromFirstNamingBlock(t *testing.T) {
 		t.Fatalf("got groups %v, want one named js", tmpl.Groups)
 	}
 }
+
+// A group option written twice in different case fails: TTP combines
+// name, functions and chain (Name="x" name="y" is the path x.y).
+func TestGroupOptionTwiceInDifferentCase(t *testing.T) {
+	for _, tpl := range []string{
+		"<group Name=\"x\" name=\"y\">\ni {{ n }}\n</group>",
+		"<group name=\"g\" Functions=\"del('n')\" functions=\"contains('n')\">\ni {{ n }}\n</group>",
+		"<group name=\"g\" chain=\"a\" CHAIN=\"b\">\ni {{ n }}\n</group>",
+	} {
+		if _, err := ParseTemplate(tpl); err == nil || !strings.Contains(err.Error(), "write the option once") {
+			t.Errorf("%q: err = %v, want the option-twice error", tpl, err)
+		}
+	}
+	if _, err := ParseTemplate("<group Name=\"x\">\ni {{ n }}\n</group>"); err != nil {
+		t.Errorf("one Name=: %v", err)
+	}
+}

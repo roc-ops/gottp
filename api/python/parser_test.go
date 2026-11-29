@@ -68,3 +68,19 @@ func TestAddTemplateFromFile(t *testing.T) {
 		t.Errorf("AddTemplate(ttp://nowhere/x.txt) = %v, want an error naming ttp_templates", err)
 	}
 }
+
+// A directory is an error until gottp loads a directory of templates
+// (#296); Python TTP loads each file in it.
+func TestAddTemplateDirectoryIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.ttp"), []byte("<group name=\"x\">\ni {{ n }}\n</group>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	t.Setenv("TTP_TEMPLATES_DIR", "")
+	for _, template := range []string{dir, "."} {
+		if err := NewParser().AddTemplate(template); err == nil || !strings.Contains(err.Error(), "is a directory") {
+			t.Errorf("AddTemplate(%q) = %v, want a directory error", template, err)
+		}
+	}
+}

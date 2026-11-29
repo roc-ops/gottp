@@ -2,6 +2,8 @@ package python
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/compiled"
@@ -40,7 +42,9 @@ func NewParser() *Parser {
 // (parser.ReadTemplateFile: a path absolute or relative to the working
 // directory, then one inside TTP_TEMPLATES_DIR), and as template text
 // otherwise. It compiles the template as gottp.CompileTemplate does
-// (compiler.CompileText).
+// (compiler.CompileText). So template text from an untrusted source can
+// make it read any file the process can (and quote it in errors and
+// warnings): use gottp.CompileTemplate for untrusted text.
 func (p *Parser) AddTemplate(template string) error {
 	templateText := template
 	content, found, err := parser.ReadTemplateFile(template)
@@ -49,6 +53,10 @@ func (p *Parser) AddTemplate(template string) error {
 		return fmt.Errorf("template file %q: %w", template, err)
 	case found:
 		templateText = content
+	case isTemplateDir(template):
+		// Python TTP loads each file of a directory as a template
+		// (#296); gottp would read the path as template text.
+		return fmt.Errorf("template %q is a directory: gottp doesn't load a directory of templates yet (#296); add each file", template)
 	case strings.HasPrefix(template, "ttp://"):
 		// Python TTP reads it from the ttp_templates package.
 		return fmt.Errorf("template %q: no file at path %q; gottp has no ttp_templates package, so it looks for the path without \"ttp://\" as a file", template, strings.TrimPrefix(template, "ttp://"))
@@ -59,6 +67,24 @@ func (p *Parser) AddTemplate(template string) error {
 	}
 	p.templates = append(p.templates, &parserTemplate{compiled: ct, pipelines: compiled.NewPipelineCache()})
 	return nil
+}
+
+// isTemplateDir reports whether template, a one-line string, names a
+// directory, as given or inside TTP_TEMPLATES_DIR.
+func isTemplateDir(template string) bool {
+	if template == "" || strings.ContainsAny(template, "\r\n") {
+		return false
+	}
+	candidates := []string{template}
+	if dir := os.Getenv("TTP_TEMPLATES_DIR"); dir != "" && !filepath.IsAbs(template) {
+		candidates = append(candidates, filepath.Join(dir, template))
+	}
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // AddInput adds input data to the parser, under inputName ("Default_Input"

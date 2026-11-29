@@ -97,7 +97,7 @@ result := parser.Result()
 parser.ClearInput()
 ```
 
-As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. `CompileTemplate` takes template text only.
+As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. A directory is an error, where TTP loads each file in it ([#296](https://github.com/roc-ops/gottp/issues/296)). `CompileTemplate` takes template text only: use it for template text from an untrusted source, since `AddTemplate` would let that text read any file the process can, and quote it in errors and warnings.
 
 It covers `add_template`, `add_input`, `add_vars`, `parse`, `result()` with no arguments, `clear_input` and `clear_result`. TTP's other entry points and `result()` arguments are not there ([#199](https://github.com/roc-ops/gottp/issues/199)).
 

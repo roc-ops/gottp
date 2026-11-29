@@ -167,6 +167,12 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Reason:** kept deliberately: a function of either name would otherwise change the results of every output, including ones that never mention it. Name the function something else to run it as a setting.
 - **Test status:** `TestCustomOutputSetting` in `internal/compiler`.
 
+### A group option written twice in different case
+- **gottp:** `<group Name="x" name="y">`, or `functions=`/`chain=` written twice in different case, fails to compile, saying to write the option once.
+- **Python TTP 0.10.1:** adds them up: the path is `x.y`, and both function lists run.
+- **Reason:** gottp reads one value per option, so it fails rather than silently dropping one.
+- **Test status:** `TestGroupOptionTwiceInDifferentCase` in `internal/parser`.
+
 ### List Ordering
 - **Status**: Preserved
 - **Reason**: Order matters for lists in both implementations

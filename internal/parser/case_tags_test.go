@@ -68,7 +68,7 @@ func TestCaseTagNames(t *testing.T) {
 // <group>, <input> and <output>. Other attribute names keep their case.
 func TestCaseAttributeNames(t *testing.T) {
 	tmpl, err := ParseTemplate(`<input Name="x" Load="text" Groups="g" Functions="test()">i z</input>
-<group NAME="a" name="b" Default="d" Contains="n" Method="table">
+<group NAME="b" Default="d" Contains="n" Method="table">
 i {{ n }}
 </group>
 <output Name="o" Format="json" Traverse="'a'" Returner="self">
@@ -79,7 +79,6 @@ Functions = "traverse('b')"
 		t.Fatal(err)
 	}
 	g := tmpl.Groups[0]
-	// Of NAME= and name=, the later wins.
 	if g.Name != "b" || g.Method != "table" || g.Attributes["default"] != "d" || g.Attributes["Contains"] != "n" {
 		t.Errorf("group = name %q, method %q, attributes %v", g.Name, g.Method, g.Attributes)
 	}

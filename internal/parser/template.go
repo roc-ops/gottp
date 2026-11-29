@@ -1210,6 +1210,21 @@ func foldAttrNames[V any](attrs map[string]V, order []string, options map[string
 
 // parseGroup parses a group element
 func (t *Template) parseGroup(elem xmlElement) (*Group, error) {
+	// TTP adds up a group's name, functions and chain options when one
+	// is written twice in different case (<group Name="x" name="y"> is
+	// the path x.y); gottp would keep only one, so it fails instead of
+	// changing the results.
+	seenOpt := map[string]string{}
+	for _, key := range elem.AttrOrder {
+		lower := strings.ToLower(key)
+		if lower != "name" && lower != "functions" && lower != "chain" {
+			continue
+		}
+		if prev, dup := seenOpt[lower]; dup {
+			return nil, fmt.Errorf("<group> has both %s= and %s=: Python TTP combines them, gottp doesn't; write the option once", prev, key)
+		}
+		seenOpt[lower] = key
+	}
 	elem.Attrs, elem.AttrOrder = foldAttrNames(elem.Attrs, elem.AttrOrder, groupOptions)
 	group := &Group{
 		Attributes: make(map[string]string),
