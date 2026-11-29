@@ -34,8 +34,7 @@ Python TTP accepts (`#247 <https://github.com/roc-ops/gottp/issues/247>`_);
 use ``load="json"`` for that. In a string, an escape Python doesn't know, such as ``\s`` or ``\d``, stays as written, ``\\`` becomes ``\``, and ``r"..."`` keeps every backslash. So ``"\s+\d+"``, ``"\\s+\\d+"`` and ``r"\s+\d+"`` are the same regex for ``re("NAME")`` and ``ignore("NAME")``.
 
 Not supported, unlike Python TTP: triple-quoted strings, ``\N{...}`` escapes,
-hex and underscore ints (``0xFF``, ``1_000``,
-`#236 <https://github.com/roc-ops/gottp/issues/236>`_), and errors for
+and errors for
 invalid literals (TTP drops the whole ``<vars>`` block; gottp keeps the value
 as written). An expression such as ``1 + 2`` is kept as its text
 (``"1 + 2"``), with no warning. A bytes literal ``b"x"`` comes back as the text

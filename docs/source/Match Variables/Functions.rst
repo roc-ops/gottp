@@ -80,13 +80,13 @@ Action functions transform match results into desired state.
    * - ``default`` ✅
      - Default value for a record without the variable. A matched value is kept, also an empty one, as in TTP. A ``default()`` variable without a regex of its own matches a missing last column, which takes the default; several such variables at the end of a line fill from the right when fewer values are there (gottp extension, #64; see :doc:`../Differences from Python TTP`)
    * - ``unrange`` ✅
-     - Expand range notation (e.g., "1-5" -> ["1", "2", "3", "4", "5"])
+     - Expand range notation into a joined string (e.g., ``unrange("-", ",")`` on "1-3,5" -> "1,2,3,5")
    * - ``uptimeparse`` ✅
      - Parse uptime string and convert to seconds
    * - ``truncate`` ✅
      - Truncate string to specified length
    * - ``to_cidr`` ✅
-     - Transform netmask to CIDR notation (e.g., "255.255.255.0" -> "24")
+     - Transform netmask to CIDR notation (e.g., "255.255.255.0" -> the integer 24)
    * - ``replaceall`` ✅
      - Run string replace for all given value pairs (old1, new1, old2, new2, ...)
    * - ``resuball`` ✅

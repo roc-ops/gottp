@@ -128,7 +128,9 @@ del
 ``del="key1, key2"``
 
 Deletes given keys from group results. gottp also accepts ``delete``, which
-Python TTP doesn't know (it logs ``unknown group function``).
+Python TTP doesn't know: it logs ``unknown group function`` for
+``functions="delete('mask')"``, and the attribute form ``delete="mask"``
+raises ``KeyError: 'delete'``.
 
 **Example:**
 

@@ -44,10 +44,13 @@ Path to template file to extend from. This is a required attribute.
 Selective Extension
 -------------------
 
-In Python TTP, these attributes include only some elements of the extended
-template. **gottp doesn't apply the** ``groups``, ``inputs``, ``vars`` **and**
-``lookups`` **filters yet**, and doesn't load ``<vars>`` from the extended file
-(`#93 <https://github.com/roc-ops/gottp/issues/93>`_). An ``<extend>`` inside
+These attributes include only some elements of the extended template. gottp
+applies the ``groups``, ``inputs`` and ``lookups`` filters, and loads the
+extended file's ``<vars>`` (Python literals or ``load="yaml"``). Not yet
+(`#93 <https://github.com/roc-ops/gottp/issues/93>`_): a named
+``<vars name="...">`` tag in the extended file doesn't reach the result, and
+the ``vars`` filter isn't applied. TTP's ``vars="x"`` keeps only the
+``<vars name="x">`` tags; gottp loads all of the file's unnamed ``<vars>``. An ``<extend>`` inside
 a ``<group>`` is ignored (`#74 <https://github.com/roc-ops/gottp/issues/74>`_).
 
 **Include Specific Groups:**
@@ -133,10 +136,11 @@ Example
    </group>
    </template>
 
-In Python TTP, the extended template gets the ``interfaces`` group and the
-``default_vrf`` variable from the base template, plus its own ``vlans`` group.
-In gottp the filters aren't applied and the base's ``<vars>`` aren't loaded
-(#93).
+The extended template gets the ``interfaces`` group from the base template,
+plus its own ``vlans`` group. In Python TTP, ``vars="default_vrf"`` picks only a
+``<vars name="default_vrf">`` tag, so the base's unnamed ``<vars>`` isn't
+loaded and ``default_vrf`` stays undefined. gottp ignores the ``vars`` filter
+and loads it (#93).
 
 Note: Extend functionality requires that the base template file is accessible at the specified path.
 

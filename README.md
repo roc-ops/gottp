@@ -4,39 +4,32 @@ A Go implementation of the Template Text Parser (TTP) library, providing semi-st
 
 ## Features
 
-- **Full TTP Compatibility**: Compatible with Python TTP templates and syntax
-- **Stateless Compiled Templates**: Compile templates once, use many times without state resets ✅
-- **Multi-Language Macros**: Support for Starlark (default), JavaScript, and Python (optional, requires build tag)
-- **Dual API Design**: Python-compatible API for easy porting, plus Go-idiomatic API ✅
-- **Thread-Safe**: Compiled templates are immutable and safe for concurrent use ✅
-- **High Performance**: Leverages Go's compiled nature for better performance
-- **Source Maps**: Optional source map generation to track which input lines/characters matched which template patterns (useful for editor visualization and debugging)
+- **TTP templates**: reads Python TTP 0.10.1 templates and syntax. Most templates give the same results; the known differences are in [KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md).
+- **Stateless compiled templates**: compile once, parse many times, with no state to reset.
+- **Thread-safe**: compiled templates are immutable and safe for concurrent use.
+- **Macros**: Starlark (the default) and JavaScript. A TTP `<macro>` with no `language` attribute runs as Starlark, with Python built-ins and some Python-only syntax added. Python macros (`-tags python`) don't build in this release ([#104](https://github.com/roc-ops/gottp/issues/104)).
+- **Two APIs**: a Go API (`CompileTemplate`, `Parse`) and a Python-style API (`NewParser`, `AddInput`, `Result`).
+- **Go functions**: register Go match, group, input, output and macro functions (`CompileTemplateWithOptions`, `ParseOptions.Functions`).
+- **YANG validation**: check group results against YANG modules with `ParseWithValidation` (see the [User Guide](docs/USER_GUIDE.md#yang-validation)).
+- **Source maps**: optionally record which input lines and characters matched which template lines, for editors and debugging.
+- **Streaming**: `ParseStream` emits records one at a time for large inputs.
 
 ## Status
 
-**Core Features Complete** ✅
-- Template parsing (XML-based)
-- Pattern engine (regex generation)
-- Compiled template system
-- Stateless parsing execution
-- Multi-line pattern matching (_start_, _end_, _line_ indicators)
-- Template extension (<extend> tag)
-- All match functions (52/52) ✅
-- All group functions (21/21) ✅
-- All input loaders (8/8: text, yaml, json, csv, file, directory, url, database) ✅
-- All output formatters (10/10: raw, json, yaml, csv, table, pprint, tabulate, excel, jinja2, n2g) ✅
-- Macro execution engines (Starlark, JavaScript, Python) ✅
-- Python-compatible API ✅
-- Comprehensive test suite (102 comparison tests passing) ✅
-- Complete documentation (Sphinx + Markdown) ✅
+The compliance measure is [test/ttpsuite](test/ttpsuite/README.md): TTP 0.10.1's own test suite and the gottp issue repros, replayed through gottp. Its README has the current counts.
 
-**Not Applicable** (Go-specific)
-- Multi-processing support (Go uses goroutines - not needed)
-- Lazy loader system (not needed in Go's compiled environment)
+Supported:
 
-**Future Enhancements** 📋
-- Enhanced error messages with detailed context
-- Additional template validation options
+- Template parsing, match variables, indicators (`_start_`, `_end_`, `_line_`, `_headers_`, ...), groups, nested groups, dynamic paths
+- `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>`, `<doc>`
+- Input loaders: text, yaml, json, csv, file, directory, url, database
+- Output formatters: raw, json, yaml, csv, table, pprint, tabulate, excel, jinja2 (not `n2g`)
+- Match, group, input and output functions, except these TTP functions, which are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)). They warn in `functions=`/`chain=`, but not when written as attributes ([#251](https://github.com/roc-ops/gottp/issues/251))
+- Compile warnings for constructs gottp skips or reads differently (`GetWarnings()`)
+
+Regexes are read as Python regexes and run on Go's RE2 engine, so backreferences and lookaround are compile errors.
+
+Not applicable in Go: TTP's multiprocessing (use goroutines) and its lazy function loader.
 
 ## Quick Start
 
@@ -86,6 +79,14 @@ interface Vlan778
 }
 ```
 
+Output:
+
+```
+[map[interfaces:[map[description:Router-id-loopback interface:Loopback0 ip:192.168.0.113 mask:24] map[description:CPE_Acces_Vlan interface:Vlan778 ip:2002::fd37 mask:124]]]]
+```
+
+`Parse` returns a list with one item per input. Check `compiled.GetWarnings()` after compiling: unknown functions and constructs gottp reads differently are reported there, not as errors.
+
 ## Streaming mode (ParseStream)
 
 For templates with high-cardinality output (thousands of records) and a clear repeating record boundary, `ParseStream` emits records one at a time via callback, bounding peak heap usage:
@@ -97,7 +98,7 @@ err := compiled.ParseStream(inputs, nil, nil,
     })
 ```
 
-Returns `*TemplateNotStreamableError` (matching `errors.Is(err, gottp.ErrTemplateNotStreamable)`) on templates that don't meet the streamability criteria. Use `gottp.WhyNotStreamable(compiled)` to audit a template before calling.
+Returns `*TemplateNotStreamableError` (matching `errors.Is(err, gottp.ErrTemplateNotStreamable)`) on templates that don't meet the streamability criteria, and when `ParseOptions.YANGModules` is set and a group has `yang=` (streaming doesn't validate). Use `gottp.WhyNotStreamable(compiled)` (it returns `(bool, []string)`: whether the template can stream, and the reasons if not) to audit a template before calling.
 
 Streamability requires: top-level group, no nested children, no `joinmatches`, a record boundary (`_start_` indicator or fully line-anchored patterns) with every pattern line-anchored, and per-record group functions only in `functions=`/`chain=` (no `itemize` / `expand`). The streaming path applies only `functions=`/`chain=` and `macro=`, so a group is also not streamable when it uses a group function as an attribute (`contains=`, `record=`, `expand=`, ...), `default=`, `void`, `method="table"`, `set()` defaults on a line without text, a dynamic path (`{{ var }}` in `name=`), or `default()` on its start line. A group attribute that names a custom group function (from `CompileOptions` or `ParseOptions`) makes `ParseStream` return `*TemplateNotStreamableError` too. A template either streams the records `Parse` would return, or fails up front. The one exception is merging: under a path ending in `**` (or the null path `_`) `Parse` merges the records saved at one key, as TTP does, while `ParseStream` emits each record. In a group with an `_end_` line, `ParseStream` first runs only the `_start_` and `_end_` patterns' regexes over the input to find where TTP's `run_re` cuts the group (TTP drops the `_line_` records more than one line past the last `_end_`), then streams with the cut known, so memory stays bounded and records arrive as they're matched. The first pass stops at each pattern's last match, scanning backward from the end of the input. When an `_end_` line never matches, it reads the whole input (about 7% more time on a typical template).
 
@@ -113,10 +114,13 @@ go get github.com/roc-ops/gottp
 
 ## Documentation
 
-- [User Guide](docs/USER_GUIDE.md) - Complete usage guide
-- [Migration Guide](docs/MIGRATION_GUIDE.md) - Migrating from Python TTP
-- [Macros](docs/source/Macro%20Tag/Macro%20Tag.rst) - Starlark, JavaScript and Go macros (the `python` build tag does not build in this release, #104)
-- [API Documentation](https://pkg.go.dev/github.com/roc-ops/gottp) - Go package documentation
+- [User Guide](docs/USER_GUIDE.md): usage, warnings, custom functions, source maps, YANG validation
+- [Migration Guide](docs/MIGRATION_GUIDE.md): upgrading to v0.1.14, and migrating from Python TTP
+- [Reference documentation](docs/source/) (Sphinx; build it with `cd docs && make html`): template syntax, functions, macros ([Macro Tag](docs/source/Macro%20Tag/))
+- [Known differences from Python TTP](test/comparison/KNOWN_DIFFERENCES.md)
+- [TTP test suite results](test/ttpsuite/README.md)
+- [CHANGELOG](CHANGELOG.md)
+- [API documentation](https://pkg.go.dev/github.com/roc-ops/gottp)
 
 ## Online Editor
 

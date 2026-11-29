@@ -57,7 +57,7 @@ Variables can be recorded during parsing using the ``record`` match function or 
     ip address {{ ip }}
    </group>
 
-The recorded variable ``last_interface`` can then be accessed in other groups or macros. As in Python TTP, ``record`` writes two places:
+The recorded variable ``last_interface`` can then be accessed in other groups (macros can't read it, `#206 <https://github.com/roc-ops/gottp/issues/206>`_). As in Python TTP, ``record`` writes two places:
 
 * the input's variables, which dynamic paths, ``<vars name>`` results and the group functions ``equal``, ``contains_val`` and ``exclude_val`` read for the rest of that input;
 * the parse-wide recorded variables, which group defaults (``set()`` on a line without text, ``default=``), and the group functions ``set`` and ``sformat`` read in later inputs too.

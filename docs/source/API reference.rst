@@ -25,10 +25,24 @@ A ``CompiledTemplate`` is immutable and safe for concurrent use.
 
 A broken function call (an unterminated quote, a positional argument after a
 keyword one, ...) is a compile error. Problems gottp can work around are
-warnings instead: an unknown function name, a ``|`` inside quotes, a Python TTP
-function gottp doesn't support (in ``functions=``; not as an attribute), and
-so on. Call ``GetWarnings()`` after
-compiling to see them.
+warnings instead, such as an unknown function name. Call ``GetWarnings()``
+after compiling to see them.
+
+A Python TTP function gottp doesn't support gives a warning only in the
+``functions=`` or ``chain=`` form, and only for the group functions ``lookup``
+and ``str_to_unicode`` and the output functions ``validate``, ``deepdiff`` and
+``validate_yangson``. The same functions written as attributes
+(``<group lookup="...">``, ``<output validate="x"/>``) are skipped with no
+warning (`#251 <https://github.com/roc-ops/gottp/issues/251>`_). Group
+``functions="validate('x')"`` gives no warning either: the group ``validate``
+function is registered and does nothing
+(`#114 <https://github.com/roc-ops/gottp/issues/114>`_).
+
+A ``|`` inside quotes splits the function chain, as in TTP. If a piece can't be
+read, as in ``replace("a|b", "x")``, that is a compile error; its message
+points to a warning, which you can't read because the compile failed. If the
+pieces can be read (``replace("a|b","x")``, with no space), the template
+compiles with warnings for them.
 
 Parsing
 -------
@@ -79,7 +93,10 @@ result, which bounds memory on large inputs. Templates that need the whole
 result (for example ``yang=`` groups when ``YANGModules`` is set) return a
 ``*TemplateNotStreamableError`` before ``fn`` is called;
 ``errors.Is(err, ErrTemplateNotStreamable)`` matches it. ``WhyNotStreamable(ct)``
-gives the reasons up front.
+gives the reasons up front, except the ``yang=`` refusal, which depends on
+``ParseOptions``: for a ``yang=`` group ``WhyNotStreamable`` returns
+``true, []``, but ``ParseStream`` refuses the template when ``YANGModules`` is
+set.
 
 .. code-block:: go
 

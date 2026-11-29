@@ -87,7 +87,10 @@ A: Not yet. ``_ttp_`` is an empty dict in gottp
 
 **Q: Are all TTP functions available?**
 
-A: All match variable functions are. These are not: group ``lookup`` and
+A: Most are. ``geoip_lookup`` is a placeholder that returns empty fields for
+every IP, and ``to_ip`` doesn't read the "address netmask" form
+(`#92 <https://github.com/roc-ops/gottp/issues/92>`_). These are not
+available: group ``lookup`` and
 ``str_to_unicode`` (`#75 <https://github.com/roc-ops/gottp/issues/75>`_), and
 output ``validate``, ``validate_yangson`` and ``deepdiff``
 (`#80 <https://github.com/roc-ops/gottp/issues/80>`_). They are skipped; the
@@ -129,14 +132,18 @@ A: Inline ``<input load="text">`` data and data passed to ``Parse``. An
 
 **Q: What output formatters are supported?**
 
-A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table``, ``tabulate``
-and ``excel``. ``jinja2`` and ``n2g`` fail in this release
+A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table`` and
+``tabulate``. ``excel`` writes no workbook in this release
+(`#254 <https://github.com/roc-ops/gottp/issues/254>`_). ``jinja2`` and ``n2g`` fail in this release
 (`#80 <https://github.com/roc-ops/gottp/issues/80>`_). See
 :doc:`Outputs/Formatters`.
 
 **Q: What returners are supported?**
 
-A: ``self`` (the default), ``terminal``, ``file`` and ``syslog``.
+A: ``self`` (the default) and ``terminal``. ``file`` and ``syslog`` are
+accepted but do nothing in this release
+(`#254 <https://github.com/roc-ops/gottp/issues/254>`_): write the result
+``Parse`` returns yourself.
 
 Macros
 ------

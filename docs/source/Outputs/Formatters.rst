@@ -23,10 +23,10 @@ GoTTP supports a number of output formatters.
      - Results formatted in a pretty-printed, human-readable format (similar to Python pprint)
    * - ``tabulate`` ✅
      - Results formatted as a plain-text table with aligned columns
-   * - ``excel`` ✅
-     - Results formatted as Excel spreadsheet (.xlsx) with multiple tabs support
-   * - ``jinja2``
-     - Results rendered using Jinja2-style templates. An inline template fails in this release (#80)
+   * - ``excel``
+     - Excel spreadsheet (.xlsx). Writes no workbook in this release (#254)
+   * - ``jinja2`` ❌
+     - Results rendered using Jinja2-style templates. ``format="jinja2"`` always fails in this release (#80)
    * - ``n2g`` ❌
      - Not implemented: ``format="n2g"`` fails with ``unknown output format: n2g`` (#80). The section below describes TTP's formatter
 
@@ -101,6 +101,12 @@ Results transformed into a list of lists, each list representing table row. Used
 
 excel
 -----
+
+.. note::
+
+   In this release ``format="excel"`` writes no workbook (`#254 <https://github.com/roc-ops/gottp/issues/254>`_): it
+   returns the data as a string, and ``returner="file"`` writes nothing. The
+   rest of this section describes TTP's formatter.
 
 Results formatted as Excel spreadsheet (.xlsx file). Supports multiple tabs, custom headers, and styling.
 

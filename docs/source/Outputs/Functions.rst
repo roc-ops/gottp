@@ -28,7 +28,7 @@ Walks the results tree to the given path and returns data at that location.
 **Arguments:**
 
 * **path** (string, required): Dot-separated path to traverse (e.g., ``'interfaces'`` or ``'interfaces.Loopback0'``)
-* **strict** (bool, optional): in Python TTP, ``True`` (the default) raises ``KeyError`` when a path item is missing, and ``False`` gives ``{}``. gottp gives ``{}`` in both cases.
+* **strict** (bool, optional): in Python TTP, ``True`` (the default) raises ``KeyError`` when a path item is missing, and ``False`` gives ``{}``. gottp gives ``{}`` in both cases (``[{}]`` with the default ``per_input`` results).
 
 **Argument Order:**
 

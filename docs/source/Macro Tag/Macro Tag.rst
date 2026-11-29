@@ -26,6 +26,10 @@ Leave ``language`` out for TTP macros:
        return data.upper()
    </macro>
 
+A JavaScript macro sets ``language="js"``:
+
+.. code-block:: xml
+
    <macro language="js">
    function processData(data) {
        return data.toUpperCase();
@@ -75,8 +79,10 @@ Return values are handled as in Python TTP
 * ``None``, ``True`` or a number equal to ``True`` (``1``) keeps the data,
   **including changes the macro made to it in place**. A macro can change
   ``data`` and return nothing.
-* Anything else replaces the data. For a group macro that is usually a dict,
-  but a string or list is saved as TTP saves it.
+* Anything else replaces the data. For a group macro that is usually a dict.
+  A list of key/value pairs (``[["a", 1]]``) is saved as a dict, as in TTP; a
+  string, or a list that isn't key/value pairs, fails the parse in both
+  engines (``ValueError`` or ``TypeError`` from the dict update).
 * A match variable macro that returns a two-item tuple whose second item is a
   dict, ``(value, {"field": ...})``, sets the variable to ``value`` and adds
   the dict's fields.

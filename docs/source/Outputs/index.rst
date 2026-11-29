@@ -17,8 +17,8 @@ GoTTP supports the following output formatters:
 * **table** - Results transformed into a list of lists, each list representing table row
 * **pprint** - Results formatted in a pretty-printed, human-readable format
 * **tabulate** - Results formatted as a plain-text table with aligned columns
-* **excel** - Results formatted as Excel spreadsheet (.xlsx) with multiple tabs support
-* **jinja2** - Results rendered using Jinja2-style templates (an inline template fails in this release, #80)
+* **excel** - Excel spreadsheet (.xlsx); writes no workbook in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
+* **jinja2** - Results rendered using Jinja2-style templates; ``format="jinja2"`` always fails in this release (#80)
 * **n2g** - Not implemented: ``format="n2g"`` fails with ``unknown output format: n2g`` (#80)
 
 Output Returners
@@ -28,8 +28,8 @@ GoTTP supports the following returners:
 
 * **self** - Return result to calling function (default)
 * **terminal** - Print results to terminal screen
-* **file** - Save results to file
-* **syslog** - Send results over UDP to Syslog server
+* **file** - Save results to file; does nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
+* **syslog** - Send results over UDP to Syslog server; does nothing in this release (#254)
 
 Examples
 --------
@@ -72,11 +72,11 @@ Output Attributes
    * - ``format``
      - Formatter name (raw, json, yaml, csv, table, pprint, tabulate, excel, jinja2, n2g)
    * - ``returner``
-     - Returner name (self, terminal, file, syslog)
+     - Returner name (self, terminal; file and syslog do nothing in this release, #254)
    * - ``path``
      - Path to results data to format
    * - ``functions``
-     - Comma-separated list of output functions to apply
+     - ``|``-separated list of output functions to apply; see :doc:`Functions`
    * - ``url``
      - File path for file returner
    * - ``filename``

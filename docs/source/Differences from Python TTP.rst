@@ -39,8 +39,8 @@ Not supported
   ``lookup()`` works.
 * Output ``validate``, ``validate_yangson`` and ``deepdiff`` are skipped (with a
   warning in the ``functions=`` form only) (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-validate_yangson-and-deepdiff-80>`__).
-  For YANG, see :doc:`YANG Validation`. The ``n2g`` formatter and an inline
-  ``jinja2`` template fail the parse (#80 too).
+  For YANG, see :doc:`YANG Validation`. The ``n2g`` and ``jinja2`` formatters
+  always fail the parse (#80 too).
 * An ``<input>`` tag doesn't load files: ``url``, ``extensions`` and
   ``filters`` are ignored (`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
   `#94 <https://github.com/roc-ops/gottp/issues/94>`_;
@@ -84,7 +84,7 @@ Matching and regexes
 * ``set()`` on a line with other text sets the variable whenever the line
   matches; TTP needs the data line to equal the text
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#set-on-a-line-with-text-gottp-extension-154>`__,
-  `variables after it <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#variables-after-a-set-on-a-line-with-text-open-213>`__).
+  `variables after it <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#variables-after-a-set-on-a-line-with-text-deliberate-213>`__).
 * ``void`` saves ``null`` instead of discarding the line's match
   (`#248 <https://github.com/roc-ops/gottp/issues/248>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-variable-void-248>`__).
@@ -132,6 +132,13 @@ Template variables
 Template structure
 ------------------
 
+* Input routing: data passed to ``Parse`` under an ``<input>`` tag's name
+  replaces the tag's data and keeps its ``groups=``
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#inputs-groups-parse-data-under-an-input-tags-name-and-add_inputgroups-197>`__).
+  With child ``<template>`` tags, gottp also parses the root template's own
+  groups and inputs, and a root ``<input>`` tag's data reaches every child
+  template; TTP drops them
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#child-templates-the-root-templates-own-groups-and-inputs-and-grandchild-templates-197>`__).
 * Nested ``<template>`` tags are merged into one result (`#77 <https://github.com/roc-ops/gottp/issues/77>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#nested-template-tags-are-merged-into-one-result-77>`__).
 * ``<template pathchar>`` is ignored (`#239 <https://github.com/roc-ops/gottp/issues/239>`_;
@@ -159,9 +166,14 @@ Outputs and numbers
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-compiled-template-saved-as-yaml-loses-integers-beyond-64-bits>`__).
 * Group ``to_int`` keeps ``nan``, ``inf`` and wide integers as strings
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-to_int-with-nan-inf-and-wide-integers-deliberate-72>`__).
-* ``geoip_lookup`` needs a GeoIP2 database and returns empty fields without
-  one (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#geoip-lookup>`__). Database and URL loaders:
-  `database <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#database-loaders>`__, `URL <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#url-loader>`__.
+* ``geoip_lookup`` is a placeholder: it returns empty fields for every IP,
+  with or without a database, and changes the value's shape; TTP leaves the
+  value unchanged (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#geoip-lookup>`__). Loading data from a
+  database or a URL is not available (`#246 <https://github.com/roc-ops/gottp/issues/246>`_).
+* The ``file`` and ``syslog`` returners and the ``excel`` formatter write
+  nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#file-and-syslog-returners-do-nothing-254>`__). Write the
+  result ``Parse`` returns yourself.
 * Formatters that need a Python library in TTP (YAML, tabulate, excel, jinja2,
   N2G) and the table formatter are not compared by the test suite
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-format-differences>`__).
@@ -169,7 +181,7 @@ Outputs and numbers
 Other open differences
 ----------------------
 
-``<extend>`` filters, ``include=`` files, formatter list levels, group
+``<extend vars=...>``, ``include=`` files, formatter list levels, group
 ``output=``, the group ``validate=`` attribute and more are tracked as issues.
 See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#other-open-differences>`__ and the
 `v0.2 TTP parity milestone <https://github.com/roc-ops/gottp/milestone/2>`_.

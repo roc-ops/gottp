@@ -8,7 +8,7 @@ name
 
 ``name="string"``
 
-Uniquely identifies input within template. Default value is "Default_Input" and is used internally to store set of data that should be parsed by all groups.
+Uniquely identifies input within template. Default value is "Default_Input", the input that is parsed by every top-level group without an ``input=`` attribute (as the input's ``groups=`` allows).
 
 **Example:**
 
@@ -23,7 +23,7 @@ groups
 
 ``groups="group1, group2, ... , groupN"``
 
-Comma-separated string of group names that should be used to parse given input data. Default value is ``all``.
+Comma-separated string of group names that should be used to parse given input data. Default value is ``all``. Names are matched against top-level groups' names as TTP forms them (``name="/a.b"`` is ``a.b``; a group without a name is ``_anonymous_*``), and only groups without an ``input=`` attribute can be picked. When any group names this input in its ``input=``, those groups parse it and ``groups=`` is ignored. Data added to the same input name through ``AddInput`` (TTP's ``add_input``) adds ``all`` to its groups, as in TTP; data passed to ``Parse`` under a tag's name keeps the tag's ``groups=``. Routing applies within each ``<template>``: an ``<input>`` tag in a child ``<template>`` belongs to that template, so its data and ``groups=`` reach only that template's groups, and only that template's groups' ``input=`` can claim it. Names are split on the template's ``pathchar`` (``pathchar="/"`` and ``name="a/b"`` is ``a.b``).
 
 **Example:**
 

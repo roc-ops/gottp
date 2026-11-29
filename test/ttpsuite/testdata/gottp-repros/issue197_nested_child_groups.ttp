@@ -1,0 +1,16 @@
+<input name="x" load="text">
+p 1
+c a
+</input>
+<group name="g" input="x">
+p {{ p }}
+<group name="kid" input="Default_Input">
+c {{ c }}
+</group>
+</group>
+<group name="h">
+p {{ p }}
+<group name="kid">
+c {{ c }}
+</group>
+</group>

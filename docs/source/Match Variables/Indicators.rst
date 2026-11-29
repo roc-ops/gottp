@@ -22,23 +22,23 @@ records too. Lines that aren't start lines only add to the current record.
    !{{ _end_ }}
    </group>
 
-On this data, both TTP and gottp give two records and drop `` vrf X``, which
-comes after the first ``!``:
+On this data, both TTP and gottp give two records and drop
+`` description late``, which comes after the first ``!``. Without the
+``!{{ _end_ }}`` line, both add ``description: late`` to the ``Gi1`` record.
 
 .. code-block:: text
 
    interface Gi1
     ip address 1.1.1.1
-    description up
    !
-    vrf X
+    description late
    interface Gi2
     ip address 2.2.2.2
    !
 
 .. code-block:: json
 
-   {"config": [{"description": "up", "interface": "Gi1", "ip": "1.1.1.1"},
+   {"config": [{"interface": "Gi1", "ip": "1.1.1.1"},
                {"interface": "Gi2", "ip": "2.2.2.2"}]}
 
 A ``{{ _start_ }}`` or ``{{ _end_ }}`` line with no other text matches only a

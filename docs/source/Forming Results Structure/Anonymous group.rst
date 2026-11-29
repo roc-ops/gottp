@@ -5,7 +5,7 @@ Anonymous groups are groups without a ``name`` attribute.
 
 A child group without a name is saved at its parent's path, as separate
 records next to the parent's, not merged into the parent's record (as in
-Python TTP since v0.1.14, `#89 <https://github.com/roc-ops/gottp/issues/89>`_).
+Python TTP; gottp since v0.1.14, `#89 <https://github.com/roc-ops/gottp/issues/89>`_).
 To merge a child's values into the parent's record, name it ``_`` (see
 :doc:`Null path name attribute`).
 

@@ -1,0 +1,7 @@
+<input name="x" load="text" groups="g, h">i a</input>
+<group name="g" input="y">
+i {{ n }}
+</group>
+<group name="h">
+i {{ m }}
+</group>

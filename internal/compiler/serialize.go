@@ -83,6 +83,7 @@ func LoadCompiledTemplate(r io.Reader, format SerializationFormat) (*CompiledTem
 	// saved under older rules also gets the current (Python TTP) ones.
 	compiled.rebuildProfiles()
 	compiled.fillNamedVars()
+	compiled.fillTemplateIndex()
 	return compiled, nil
 }
 
@@ -109,6 +110,60 @@ func (t *CompiledTemplate) rebuildProfiles() {
 	}
 	for _, child := range t.Templates {
 		child.rebuildProfiles()
+	}
+}
+
+// fillTemplateIndex sets CompiledGroup.Template and CompiledInput.Template
+// on a loaded template as CompileTemplate sets them, so a template saved
+// before they existed (gottp v0.1.13 and earlier) routes its inputs within
+// each child <template> too, as a fresh compile does. The layout gives them:
+// CompileTemplate appends each child's Groups and Inputs, in child order,
+// after the template's own, so the last len(Templates[i].Groups) groups
+// before those of the later children are child i's (Template i+1), and the
+// rest are the template's own (Template 0). A child's own child templates'
+// groups are among the child's, so they get i+1 too. It sets every index,
+// so it is idempotent and runs on every load.
+func (t *CompiledTemplate) fillTemplateIndex() {
+	ownGroups, ownInputs := len(t.Groups), len(t.Inputs)
+	for _, child := range t.Templates {
+		ownGroups -= len(child.Groups)
+		ownInputs -= len(child.Inputs)
+	}
+	if ownGroups < 0 || ownInputs < 0 {
+		return // not CompileTemplate's layout
+	}
+	for _, g := range t.Groups[:ownGroups] {
+		g.Template = 0
+	}
+	for _, in := range t.Inputs[:ownInputs] {
+		in.Template = 0
+	}
+	gi, ii := ownGroups, ownInputs
+	for ci, child := range t.Templates {
+		child.setTemplateIndex(ci + 1)
+		for _, g := range t.Groups[gi : gi+len(child.Groups)] {
+			g.Template = ci + 1
+		}
+		for _, in := range t.Inputs[ii : ii+len(child.Inputs)] {
+			in.Template = ci + 1
+		}
+		gi += len(child.Groups)
+		ii += len(child.Inputs)
+	}
+}
+
+// setTemplateIndex sets the Template of every group and input of t and of
+// its child templates to index, as CompileTemplate's hoisting into t's
+// parent leaves them.
+func (t *CompiledTemplate) setTemplateIndex(index int) {
+	for _, g := range t.Groups {
+		g.Template = index
+	}
+	for _, in := range t.Inputs {
+		in.Template = index
+	}
+	for _, child := range t.Templates {
+		child.setTemplateIndex(index)
 	}
 }
 

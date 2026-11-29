@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 149 / skipped-by-issue 46 / design 5 of 200
-gottp repros: pass 428 / skipped-by-issue 4 / design 7 of 439
-source-map parity: same 642 / diverge 0 of 642
-stream snapshots: 361 streamable of 642 cases
+TTP 0.10.1 suite: pass 149 / skipped-by-issue 45 / design 6 of 200
+gottp repros: pass 441 / skipped-by-issue 4 / design 7 of 452
+source-map parity: same 655 / diverge 0 of 655
+stream snapshots: 373 streamable of 655 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -38,10 +38,10 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | Repro | Issue |
 |---|---|
 | `issue28_parent_start_line_without_variables` | passes; #28 is fixed |
-| `issue29_joinmatches_on_start_line` | #29 |
+| `issue29_joinmatches_on_start_line` | passes; #29 is fixed |
 | `issue30_indented_line_matches_any_indentation` | passes; #30 is fixed |
-| `issue31_ignore_vars_name` | #31 |
-| `issue32_one_line_fills_several_template_lines` | #32 |
+| `issue31_ignore_vars_name` | passes; #31 is fixed |
+| `issue32_one_line_fills_several_template_lines` | passes; #32 is fixed |
 | `issue33_trailing_ignore_with_trailing_whitespace` | passes; #33 is fixed |
 | `issue33_vlan_name_keeps_trailing_space` | passes; a greedy `re()` keeps the line's trailing space (#33) |
 | `issue33_re_dotstar_keeps_trailing_spaces` | passes; `re(".*")` keeps trailing spaces (#33) |
@@ -49,8 +49,8 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue33_untagged_indented_first_line_matches` | passes; a template with no tags keeps its first line's indent (#33) |
 | `issue33_untagged_indented_first_line_no_unindented_match` | passes; ...so it doesn't match the line without the indent (#33) |
 | `issue33_untagged_leading_blank_lines_keep_indent` | passes; leading blank lines are dropped, the first real line keeps its indent (#33) |
-| `issue34_split_joinmatches` | #34 |
-| `issue35_strip_characters_argument` | #35 |
+| `issue34_split_joinmatches` | passes; #34 is fixed |
+| `issue35_strip_characters_argument` | passes; #35 is fixed |
 | `issue36_unknown_function_falls_back_to_str_method` | passes; #36 is fixed (refactor F2: Python type methods) |
 | `sourcemap_void_group` | passes; covers `void` for source-map parity (#108) |
 | `issue60_first_line_starts_record_after_start_indicator` | passes; the first line starts a record even after a `_start_` line (refactor B, #60) |
@@ -58,6 +58,18 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue60_tail_start_line_starts_own_record` | passes; a `_start_` line after a child group starts its own record (#60) |
 | `issue128_end_line_values_are_saved` | passes; #128 is fixed |
 | `issue128_end_line_values_no_children` | passes; #128 in a group without children |
+| `issue60_asm_table_first_pattern_wins` | passes; in a `method="table"` group the first matching line wins (#60) |
+| `issue88_itemize_child_group` | passes; #88 is fixed (`itemize` on a child group) |
+| `issue88_itemize_path_argument` | passes; #88 is fixed (`itemize` path argument) |
+| `issue89_anonymous_child_groups` | passes; #89 is fixed (anonymous child groups are separate records) |
+| `issue89_group_with_only_child_groups` | passes; #89 is fixed (a group with only child groups) |
+| `issue91_child_group_defaults_without_match` | passes; #91 is fixed (a child group's defaults without a match) |
+| `issue99_record_and_set_across_groups` | passes; #99 is fixed |
+| `issue100_void_sibling_startempty_joinmatches` | passes; #100 is fixed |
+| `issue118_joinmatches_stops_at_sibling_start` | passes; #118 is fixed |
+| `issue119_second_start_line_stays_in_own_section` | passes; #119 is fixed |
+| `issue120_sibling_groups_same_name` | passes; #120 is fixed |
+| `issue162_user_lazy_re_default_matches_blank` | passes; #162 is fixed (a lazy `re()` with `default()` matches a blank line) |
 | `issue112_group_chain_list_var` | passes; a group `chain=` naming a `<vars>` list written over several lines (#112) |
 | `issue112_group_functions_list_var` | passes; the same for `functions=`, with a trailing comma (#112) |
 | `issue112_group_chain_list_item_with_pipe` | passes; a list item with a `\|` is split into its functions (#112) |
@@ -492,6 +504,19 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue208_group_exclude_val_compares_values` | `exclude_val=` compares by type and value, as TTP's `data[key] == value`: `"x, 12"` doesn't drop the text `12`, `"x, '1'"` doesn't drop `12`, a missing key keeps the record | passes |
 | `issue208_wide_int_vars_python` | a Python `<vars>` int beyond int64 keeps every digit and compares equal to the same literal (#208) | passes |
 | `issue208_wide_int_greaterthan` | `greaterthan`/`lessthan` compare 20-digit integers exactly | passes |
+| `issue197_named_input_parsed_only_by_its_groups` | an input a group names in `input=` is parsed only by that group; a group without `input=` parses the other inputs (#197's repro, `per_input`) | passes |
+| `issue197_named_input_parsed_only_by_its_groups_per_template` | the same with `results="per_template"` (#197) | passes |
+| `issue197_two_groups_name_same_input` | two groups name `x`: both parse it, in template order, and the group without `input=` parses `y` and `Default_Input` only (#197) | passes |
+| `issue197_group_names_default_input` | a group naming `Default_Input` takes it from the groups without `input=`, which parse the `x` tag only (#197) | passes |
+| `issue197_nested_child_groups` | a parent naming `x` parses it with its child (whose own `input=` is ignored); the parent without `input=` and its child parse `Default_Input` only (#197) | passes |
+| `issue197_input_groups_attribute` | `<input groups="h2, top.sub">` is parsed by those groups only, matched on TTP's group name (`/top.sub` is `top.sub`); `Default_Input` gets every group (#197) | passes |
+| `issue197_input_groups_skip_group_with_input` | `<input groups="g, h">` leaves out `g`, which has an `input=` naming another input (#197) | passes |
+| `issue197_input_groups_matches_nothing` | `<input groups="nope">` is parsed by no group and gives `{}` with `per_input` (#197) | passes |
+| `issue197_input_groups_named_input_wins` | a group naming `x` overrides `x`'s `groups=` (#197) | passes |
+| `issue197_input_groups_with_added_data_is_all` | `<input load="text" groups="g">` (`Default_Input`) plus added `Default_Input` data: `add_input`'s `groups=["all"]` joins the tag's, so both datums get every group (#197) | passes |
+| `issue197_anonymous_group_input_groups` | `<input groups="_anonymous_*">` names the unnamed group (#197) | passes |
+| `issue209_empty_input_attribute` | a group with `input=""` parses no input (#209's repro) | passes |
+| `issue209_empty_input_attribute_per_template` | the same with `per_template` and a second input (#209) | passes |
 
 ## Source-map parity
 
@@ -541,31 +566,22 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 | Issue | Cases | Also | Title |
 |---|---|---|---|
-| #68 | 13 |  | _headers_ (and columns) indicator is unimplemented |
-| #63 | 10 | 1 | set(True) / set(False) (and any literal argument) is a string |
-| #80 | 9 | 2 | Missing output features |
-| #64 | 6 |  | A variable with default() captures the leading space |
+| #80 | 8 | 2 | Missing output features |
 | #74 | 6 |  | <extend> inside a <group> is ignored |
-| #93 | 6 |  | <extend>: <vars> from the extended file and the groups=/vars=/inputs=/lookups= filters are not applied |
 | #98 | 6 |  | Formatter output from <output> gets an extra list level |
 | #75 | 5 |  | Group-level lookup= attribute is ignored (replace, add_field, update) |
-| #70 | 4 | 1 | Several inline <input load="text"> tags without names: only the first is parsed |
-| #97 | 3 |  | A group macro that returns None loses its in-place changes, and the next chained macro gets None |
+| #93 | 4 |  | <extend>: <vars> from the extended file and the groups=/vars=/inputs=/lookups= filters are not applied |
 | #110 | 4 |  | Group-specific output= results are merged into the main result instead of added as a separate item |
-| #88 | 3 |  | itemize on a child group drops its values, and the path argument is ignored |
 | #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
-| #91 | 2 | 1 | A group with no matching lines does not emit its default values |
-| #113 | 2 | 1 | macro() inside a group chain= is not run |
 | #77 | 2 |  | Nested <template> children are merged into one result |
 | #96 | 2 |  | include= on <vars> and on a CSV <lookup> does not load the file |
-| #65 | 1 | 2 | The default() value isn't filled in when the line is absent |
-| #101 | 1 | 1 | <output> with its settings in the tag body is ignored |
-| #27 | 1 |  | Without a <template> wrapper, only the first top-level group's results are returned |
-| #90 | 1 |  | A multi-line <vars> dict with a trailing comma is not parsed |
 | #92 | 1 |  | to_ip does not accept "address netmask" |
 | #95 | 1 |  | A template given as a file name is not loaded from TTP_TEMPLATES_DIR |
+| #101 | 1 | 1 | <output> with its settings in the tag body is ignored |
 | #102 | 1 |  | format_attributes is ignored (tabulate tablefmt) |
 | #114 | 1 |  | Group validate= attribute is not applied |
+
+That is 45 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 4 repros listed by issue (`issue200_*` and `issue208_*`) all wait on #98. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

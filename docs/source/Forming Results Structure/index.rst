@@ -112,10 +112,8 @@ Results:
 
    {
      "interfaces": [
-       {
-         "interface": "Loopback0",
-         "ip": "192.168.0.1"
-       }
+       {"interface": "Loopback0", "ip": "192.168.0.1"},
+       {"interface": "Vlan100", "ip": "10.0.0.1"}
      ]
    }
 

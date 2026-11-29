@@ -1,0 +1,10 @@
+<input name="x" load="text" groups="h2, top.sub">i a</input>
+<group name="h1">
+i {{ m }}
+</group>
+<group name="h2">
+i {{ m }}
+</group>
+<group name="/top.sub">
+i {{ m }}
+</group>

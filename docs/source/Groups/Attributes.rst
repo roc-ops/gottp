@@ -24,7 +24,7 @@ Group attributes control group behavior and result formation.
    * - ``macro``
      - Comma-separated list of macro function names
    * - ``void``
-     - Any value: the group's records are discarded
+     - ``void=""``: the group's records are discarded
    * - ``default``
      - Default value for every variable of the group that a record lacks
    * - ``containsall``, ``contains``, ``exclude``, ``excludeall``, ``equal``, ``del``, ``set``, ``record``, ``to_int``, ``to_ip``, ``itemize``, ``expand``, ``items2dict``, ``contains_val``, ``exclude_val``, ``sformat``, ``cerberus``
@@ -69,7 +69,7 @@ input
 
 ``input="input_name1, input_name2"``
 
-Specifies which input(s) should be parsed by this group. If not specified, group parses all inputs.
+Specifies which input(s) should be parsed by this group. An input named by any group's ``input=`` is parsed by those groups only; groups without ``input=`` parse every other input (as the input's ``groups=`` allows). An empty ``input=""`` names no input, so the group parses nothing. Only top-level groups read this attribute; a child group's ``input=`` is ignored. Routing applies within each ``<template>``: in a template with child ``<template>`` tags, a group's ``input=`` takes the input from the other groups of its own child template only, as in TTP, where each child template is a template of its own.
 
 **Example:**
 
@@ -139,9 +139,12 @@ void
 
 ``void=""``
 
-The group's records are discarded. The value doesn't matter: ``void=""`` and
-``void="True"`` are the same, as in TTP. A void group still consumes the lines
-it matches, so other groups don't match them.
+``void=""`` discards the group's records. Python TTP raises ``TypeError`` for
+any other value; gottp also accepts ``true``, ``True`` and ``TRUE``, and
+ignores any other value (so ``void="False"`` keeps the records). A void child
+group still takes the lines it matches from its sibling groups; top-level
+groups are not affected, and another top-level group still matches the same
+lines.
 
 **Example:**
 

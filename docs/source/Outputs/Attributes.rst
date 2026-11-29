@@ -24,7 +24,7 @@ Formatter name to use. Supported formatters:
 * ``table`` - Table format (list of lists)
 * ``pprint`` - Pretty-print format
 * ``tabulate`` - Plain-text table format
-* ``excel`` - Excel spreadsheet format (.xlsx)
+* ``excel`` - Excel spreadsheet format (.xlsx); writes no workbook in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
 * ``jinja2`` - Jinja2 template rendering (an inline template fails in this release, #80)
 * ``n2g`` - Not implemented in this release (#80)
 
@@ -43,8 +43,8 @@ Returner name to use. Supported returners:
 
 * ``self`` - Return to calling function (default)
 * ``terminal`` - Print to terminal
-* ``file`` - Save to file
-* ``syslog`` - Send to Syslog server
+* ``file`` - Save to file; does nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_)
+* ``syslog`` - Send to Syslog server; does nothing in this release (#254)
 
 **Example:**
 
@@ -68,9 +68,9 @@ Dot-separated path to results data to format. If not specified, all results are 
 functions
 ---------
 
-``functions="function1, function2"``
+``functions="function1 | function2"``
 
-Comma-separated list of output functions to apply. Currently not implemented in GoTTP.
+A ``|``-separated list of output functions to apply; see :doc:`Functions`.
 
 url
 ---
