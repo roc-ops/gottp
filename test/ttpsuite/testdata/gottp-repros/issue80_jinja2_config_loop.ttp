@@ -1,0 +1,22 @@
+<group name="interfaces*">
+interface {{ interface }}
+ description {{ description | ORPHRASE }}
+ ip address {{ ip }} {{ mask }}
+ mtu {{ mtu | to_int }}
+</group>
+
+<output format="jinja2">
+{% for result in _data_ %}
+{% for i in result.interfaces %}
+interface {{ i.interface | upper }}
+  {% if i.description is defined %}
+  description "{{ i.description | title }}"
+  {% endif %}
+  {%- if i.ip %}
+  ip address {{ i.ip }} {{ i.mask | default('255.255.255.255') }}
+  {% endif %}
+  mtu {{ i.mtu | default(1500) }}{{ " (jumbo)" if i.mtu is defined and i.mtu > 1500 }}
+{% endfor %}
+interfaces: {{ result.interfaces | map(attribute='interface') | join(', ') }} ({{ result.interfaces | length }})
+{% endfor %}
+</output>

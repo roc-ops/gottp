@@ -1,0 +1,13 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"motd","PatternIndex":0,"Variables":{},"ResultPath":"motd"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"motd","PatternIndex":1,"Variables":{"text":{"StartCol":1,"EndCol":9}},"ResultPath":"motd"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"motd","PatternIndex":1,"Variables":{"text":{"StartCol":1,"EndCol":7}},"ResultPath":"motd"}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"motd","PatternIndex":1,"Variables":{"text":{"StartCol":1,"EndCol":11}},"ResultPath":"motd"}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"motd","PatternIndex":1,"Variables":{"text":{"StartCol":1,"EndCol":10}},"ResultPath":"motd"}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"motd","PatternIndex":2,"Variables":{},"ResultPath":"motd"}]},
+   {"LineNumber":6,"Matched":false,"Matches":[]}
+  ]
+ }
+}

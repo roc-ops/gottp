@@ -1,0 +1,3 @@
+[
+ "\ninterface GI1\n  description \"Uplink To Core\"\n  ip address 10.0.0.1 255.255.255.0\n  mtu 9000 (jumbo)\ninterface GI2\n  ip address 10.0.1.1 255.255.255.252\n  mtu 1500\ninterface LO0\n  mtu 1500\ninterfaces: Gi1, Gi2, Lo0 (3)\n"
+]

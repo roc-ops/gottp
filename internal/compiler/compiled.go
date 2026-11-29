@@ -10,8 +10,8 @@ import (
 	"github.com/roc-ops/gottp/internal/call"
 	macroengine "github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/parser"
-	"github.com/roc-ops/gottp/internal/pyre"
 	"github.com/roc-ops/gottp/internal/pattern"
+	"github.com/roc-ops/gottp/internal/pyre"
 	"github.com/roc-ops/gottp/internal/validator"
 	"github.com/roc-ops/gottp/internal/variable"
 )
@@ -168,16 +168,18 @@ type CompiledInput struct {
 
 // CompiledOutput represents a compiled output configuration
 type CompiledOutput struct {
-	Name       string
-	Format     string
-	Functions  string
-	Path       string
-	Returner   string
-	Headers    string
+	Name      string
+	Format    string
+	Functions string
+	Path      string
+	Returner  string
+	Headers   string
 	// Macro and MacroBeforeFunctions: see parser.Output.
 	Macro                string
 	MacroBeforeFunctions bool
-	Attributes           map[string]string
+	// FuncAttrs: see parser.Output.
+	FuncAttrs  []string
+	Attributes map[string]string
 	// Settings and TagLoad: see parser.Output.
 	Settings map[string]interface{}
 	TagLoad  interface{}
@@ -383,6 +385,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 
 			Macro:                output.Macro,
 			MacroBeforeFunctions: output.MacroBeforeFunctions,
+			FuncAttrs:            output.FuncAttrs,
 		}
 		compiled.Outputs = append(compiled.Outputs, compiledOutput)
 	}

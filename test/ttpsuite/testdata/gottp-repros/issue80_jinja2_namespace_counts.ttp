@@ -1,0 +1,12 @@
+<group name="ifs*">
+interface {{ name }}
+ shutdown {{ down | set(True) }}
+</group>
+
+<output format="jinja2">
+{%- set ns = namespace(up=0, down=0) -%}
+{%- for r in _data_ -%}{%- for i in r.ifs -%}
+{%- if i.down | default(false) %}{% set ns.down = ns.down + 1 %}{% else %}{% set ns.up = ns.up + 1 %}{% endif -%}
+{%- endfor -%}{%- endfor -%}
+up={{ ns.up }} down={{ ns.down }} {{ (_data_[0].ifs | selectattr('down', 'defined') | map(attribute='name') | list) }}
+</output>

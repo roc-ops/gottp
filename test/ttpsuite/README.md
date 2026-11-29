@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 159 / skipped-by-issue 35 / design 6 of 200
-gottp repros: pass 554 / skipped-by-issue 2 / design 9 of 565
-source-map parity: same 768 / diverge 0 of 768
-stream snapshots: 464 streamable of 768 cases
+TTP 0.10.1 suite: pass 161 / skipped-by-issue 33 / design 6 of 200
+gottp repros: pass 566 / skipped-by-issue 3 / design 12 of 581
+source-map parity: same 784 / diverge 0 of 784
+stream snapshots: 479 streamable of 784 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -619,6 +619,22 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue254_file_returner_with_self_returns_text` | `returner="file, self"` writes the file and returns the json text (#254) | passes |
 | `issue254_file_returner_default_url_and_filename` | a named output without `url` or `filename` writes `./Output/<name>_output_<time>.txt` and returns its data (#254) | passes |
 | `issue254_excel_with_file_returner_returns_data` | `format="excel"` with `returner="file"` saves the workbook and returns the data (#254) | passes |
+| `issue80_deepdiff_input_before_after` | `deepdiff` compares the results of two named inputs, with a third input between them (#80) | passes |
+| `issue80_deepdiff_add_field_verbose2` | positional input names, `add_field` and `verbose_level=2`: the results get the comparison as one more item (#80) | passes |
+| `issue80_deepdiff_verbose0` | `verbose_level=0`: no `values_changed`, an added key as a list of paths (#80) | passes |
+| `issue80_deepdiff_iterate` | `mode='iterate'`: the first input's results against each result of an input added twice (#80) | passes |
+| `issue80_deepdiff_ignore_order` | `ignore_order=True` pairs a reordered and changed record by its distance (#80) | passes |
+| `issue80_deepdiff_in_order_reordered` | the same without `ignore_order`: two keys added to one dict | design (sorted key order) |
+| `issue80_deepdiff_functions_attribute` | `functions="deepdiff(...)"` (#80) | passes |
+| `issue80_deepdiff_macro_then_deepdiff` | `macro=` before `deepdiff=` runs first, in attribute order (#80) | passes |
+| `issue80_deepdiff_var_before_types` | `var_before` with `type_changes` from `to_int` and `None` (#80) | passes |
+| `issue80_deepdiff_multiline_diff` | a multi-line string's change has DeepDiff's unified `diff` (#80) | passes |
+| `issue80_deepdiff_per_template_input_before` | `input_before` with `results="per_template"` fails the parse; TTP logs an error and returns the results | design |
+| `issue80_deepdiff_template_before` | `template_before` with child templates fails the parse | #77 |
+| `issue80_jinja2_config_loop` | `format="jinja2"` with a multi-line template: loops, `if`, filters, tests and whitespace control (#80) | passes |
+| `issue80_jinja2_group_output` | a group-specific jinja2 output, with `sort(attribute=...)` and `%` formatting (#80) | passes |
+| `issue80_jinja2_namespace_counts` | `namespace()` counters and `selectattr('down', 'defined')` (#80) | passes |
+| `issue80_jinja2_unsupported_macro` | a `{% macro %}` tag fails the compile | design (outside the subset) |
 
 ## Source-map parity
 
@@ -668,18 +684,21 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 | Issue | Cases | Also | Title |
 |---|---|---|---|
-| #80 | 10 |  | Missing output features |
 | #74 | 6 |  | <extend> inside a <group> is ignored |
 | #75 | 5 |  | Group-level lookup= attribute is ignored (replace, add_field, update) |
 | #93 | 4 |  | <extend>: <vars> from the extended file and the groups=/vars=/inputs=/lookups= filters are not applied |
+| #276 | 4 |  | Output function validate_yangson (yangson YANG validation) is not ported |
 | #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
 | #77 | 2 |  | Nested <template> children are merged into one result |
+| #80 | 2 |  | Missing output features (cerberus `validate`) |
 | #96 | 2 |  | include= on <vars> and on a CSV <lookup> does not load the file |
 | #92 | 1 |  | to_ip does not accept "address netmask" |
 | #95 | 1 |  | A template given as a file name is not loaded from TTP_TEMPLATES_DIR |
 | #114 | 1 |  | Group validate= attribute is not applied |
+| #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
+| #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 35 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 2 repros listed by issue (`issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output`) wait on #263 (YAML formatter text). The table is built from `known_failures.json`; recount it from there when it changes.
+That is 33 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). The 3 repros listed by issue are `issue98_yaml_output_is_the_result` and `issue110_group_output_and_global_output`, which wait on #263 (YAML formatter text), and `issue80_deepdiff_template_before` (#77). The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 
@@ -688,7 +707,7 @@ That is 35 cases. Six more TTP suite cases are deliberate differences (`design:`
 23 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 15 of the 23 pass. Two of them (`test_tail_match_no_group_functions_processing` and `test_interface_template_not_collecting_all_data_solution`) pass since #212, which reads a generator expression argument, an unknown escape and iterating a string as Python does, and adds `bin()`.
 
 - **5 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, `import re`, f-strings, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API).
-- The other 3 fail first on #80 (`validate_yangson`).
+- The other 3 fail first on #276 (`validate_yangson`).
 
 The `python` build tag doesn't help as it stands. `go build -tags python ./...` fails: cgo can't use CPython's type-check macros (`could not determine what C.PyBool_Check refers to` and five more in `internal/macro/python.go`), and `python_init.go` redefines `initPythonEngine`, which `starlark.go` already defines. Even when it builds, these templates would still run as Starlark, because they don't set `language="python"`. Whether TTP-style `<macro>` should run as Python is a policy decision for #60.
 

@@ -1,0 +1,10 @@
+[
+ {
+  "name": "before",
+  "data": "interface Gi1\n description uplink\n ip address 10.0.0.1 255.255.255.0\n mtu 1500\ninterface Gi2\n ip address 10.0.1.1 255.255.255.0\n"
+ },
+ {
+  "name": "after",
+  "data": "interface Gi1\n description uplink to core\n ip address 10.0.0.1 255.255.255.252\n mtu 9000\ninterface Gi2\n ip address 10.0.1.1 255.255.255.0\ninterface Gi3\n description new\n"
+ }
+]

@@ -500,6 +500,10 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) []inputDatum, vars map[str
 	var globalOutputs []*compiler.CompiledOutput
 	r.groupOutputs, globalOutputs = resolveGroupOutputs(r.compiled)
 	r.outputVars = vars
+	r.datumNames = make([]string, len(datums))
+	for i, d := range datums {
+		r.datumNames[i] = d.name
+	}
 	var groupItems map[string][]interface{}
 
 	for i, d := range datums {

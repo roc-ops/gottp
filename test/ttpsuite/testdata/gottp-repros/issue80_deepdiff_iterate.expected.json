@@ -1,0 +1,110 @@
+[
+ [
+  {
+   "interfaces": [
+    {
+     "mtu": 1500,
+     "ip": "10.0.0.1",
+     "mask": "255.255.255.0",
+     "description": "uplink",
+     "interface": "Gi1"
+    },
+    {
+     "ip": "10.0.1.1",
+     "mask": "255.255.255.0",
+     "interface": "Gi2"
+    }
+   ]
+  },
+  {
+   "interfaces": [
+    {
+     "mtu": 9000,
+     "ip": "10.0.0.1",
+     "mask": "255.255.255.252",
+     "description": "uplink to core",
+     "interface": "Gi1"
+    },
+    {
+     "ip": "10.0.1.1",
+     "mask": "255.255.255.0",
+     "interface": "Gi2"
+    },
+    {
+     "description": "new",
+     "interface": "Gi3"
+    }
+   ]
+  },
+  {
+   "interfaces": [
+    {
+     "ip": "10.0.1.1",
+     "mask": "255.255.255.0",
+     "interface": "Gi2"
+    },
+    {
+     "mtu": 1500,
+     "ip": "10.0.0.2",
+     "mask": "255.255.255.0",
+     "description": "uplink",
+     "interface": "Gi1"
+    }
+   ]
+  },
+  {
+   "diff": [
+    {
+     "values_changed": {
+      "root['interfaces'][0]['mtu']": {
+       "new_value": 9000,
+       "old_value": 1500
+      },
+      "root['interfaces'][0]['mask']": {
+       "new_value": "255.255.255.252",
+       "old_value": "255.255.255.0"
+      },
+      "root['interfaces'][0]['description']": {
+       "new_value": "uplink to core",
+       "old_value": "uplink"
+      }
+     },
+     "iterable_item_added": {
+      "root['interfaces'][2]": {
+       "description": "new",
+       "interface": "Gi3"
+      }
+     }
+    },
+    {
+     "dictionary_item_added": {
+      "root['interfaces'][1]['mtu']": 1500,
+      "root['interfaces'][1]['description']": "uplink"
+     },
+     "dictionary_item_removed": {
+      "root['interfaces'][0]['mtu']": 1500,
+      "root['interfaces'][0]['description']": "uplink"
+     },
+     "values_changed": {
+      "root['interfaces'][0]['ip']": {
+       "new_value": "10.0.1.1",
+       "old_value": "10.0.0.1"
+      },
+      "root['interfaces'][0]['interface']": {
+       "new_value": "Gi2",
+       "old_value": "Gi1"
+      },
+      "root['interfaces'][1]['ip']": {
+       "new_value": "10.0.0.2",
+       "old_value": "10.0.1.1"
+      },
+      "root['interfaces'][1]['interface']": {
+       "new_value": "Gi1",
+       "old_value": "Gi2"
+      }
+     }
+    }
+   ]
+  }
+ ]
+]

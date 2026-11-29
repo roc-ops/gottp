@@ -1,0 +1,6 @@
+interface Gi1
+ description uplink
+ mtu 1500
+interface Gi2
+ mtu 9000
+ ip address 10.0.0.1

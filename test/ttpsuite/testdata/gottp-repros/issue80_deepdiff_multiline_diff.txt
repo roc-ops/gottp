@@ -1,0 +1,6 @@
+banner motd
+ line one
+ line 2
+ line three
+ line four
+end

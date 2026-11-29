@@ -25,10 +25,10 @@ GoTTP supports a number of output formatters.
      - Results formatted as a plain-text table with aligned columns
    * - ``excel`` ✅
      - Excel workbook (.xlsx), saved by ``returner="file"``
-   * - ``jinja2`` ❌
-     - Results rendered using Jinja2-style templates. ``format="jinja2"`` always fails in this release (#80)
+   * - ``jinja2`` ✅
+     - Results rendered with a Jinja2 template from the output tag's text. gottp renders a subset of Jinja2 and fails on the rest (see below)
    * - ``n2g`` ❌
-     - Not implemented: ``format="n2g"`` fails with ``unknown output format: n2g`` (#80). The section below describes TTP's formatter
+     - Not ported: ``format="n2g"`` fails the parse (#277). The section below describes TTP's formatter
 
 raw
 ---
@@ -213,29 +213,178 @@ With ``returner="self"`` the result is the workbook, whose JSON form lists each 
 jinja2
 ------
 
-Results rendered using Jinja2-style templates. Template should be enclosed in output tag content.
+Results rendered with a Jinja2 template, written in the output tag's text.
+Within the template, the whole results are in the ``_data_`` variable: with
+the default ``per_input`` results, a list with one item per input. For a
+group-specific output (``<group output="name">``), ``_data_`` is that group's
+results. The output's value is the rendered text.
 
-.. warning::
-
-   In this release gottp doesn't read the template from the tag body, so the
-   example below fails the parse with ``jinja2 formatter requires template
-   content`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
-
-**Prerequisites:** Go pongo2 library (automatically included)
-
-Within the template, the whole parsing results are passed in ``_data_`` variable.
+As in Python TTP, the environment has ``trim_blocks`` and ``lstrip_blocks``
+on, so a block tag alone on its line leaves no blank line, and one trailing
+newline of the template is dropped.
 
 **Example:**
 
 .. code-block:: xml
 
-   <output format="jinja2" returner="terminal">
-   {% for input_result in _data_ %}
-   {% for item in input_result %}
-   Interface: {{ item.interface }}, IP: {{ item.ip }}
+   <group name="interfaces*">
+   interface {{ interface }}
+    ip address {{ ip }} {{ mask }}
+   </group>
+
+   <output format="jinja2">
+   {% for result in _data_ %}
+   {% for i in result.interfaces %}
+   interface {{ i.interface | upper }}
+     ip address {{ i.ip }} {{ i.mask | default('255.255.255.255') }}
    {% endfor %}
    {% endfor %}
    </output>
+
+gottp doesn't use Python's Jinja2. It has its own renderer for the parts of
+Jinja2 3.1 that templates of results use. A template that uses anything else
+fails to compile (or, for a Python method or value it finds only at run
+time, fails the parse).
+
+It is tested against Jinja2 3.1.6 (``internal/jinja2/testdata``, from
+``gen_cases.py``). There are 817 templates: the tags, loops, whitespace
+control, literals and number syntax, methods, ``%`` formatting, slices,
+``tojson``, ``{% filter %}`` blocks, and the errors (``{% set loop %}`` in a
+loop, ``{% set true = 1 %}``, ``{{ 01 }}``, ...). gottp must match each one
+byte for byte, or raise the same kind of error. There is also a matrix of
+29,525 cases:
+
+* every filter below, with a few argument sets each, and every test, on 51
+  values (undefined, ``None``, booleans, ints, a big int, floats, strings,
+  lists, tuples, dicts, ranges, a generator and dict views);
+* 15 operators on each pair of 21 operands (but ``**`` to a large power);
+* 10 slices of each of the 51 values, inside ``{{ }}``, in a ``set``, in a
+  test and as a loop's sequence;
+* ``tojson`` results with each operator and operand, each ``str`` method,
+  each filter and each test;
+* a ``{% filter %}`` block and a block ``set`` with each filter;
+* assignments to ``loop``, ``self``, the constants and the globals;
+* where Jinja2's compiler folds constants (below), slice steps, range
+  slices with big ints, generators, and ints past 4300 digits.
+
+A third set, ``fuzz.json`` (from ``gen_fuzz.py``, with a fixed seed), has
+7,000 random templates: expressions, tags, filters, tests, slices,
+literals, dict building, ``tojson``'s result, number literals and folded
+constants. For each matrix and fuzz case, gottp gives Jinja2's text, fails
+where Jinja2 raises, or fails as unsupported. With ``GOTTP_PYTHON`` pointing at a Python
+with Jinja2 3.1.6, the tests also render a fresh set of random templates
+with it (``GOTTP_JINJA2_FUZZ_SEED`` picks the seed).
+
+As in Jinja2, an expression of constants is computed when the template
+compiles, where Jinja2's compiler computes it: a ``{{ }}``, and the
+operators, filters, tests, subscripts and calls under a tag (a literal
+list or dict directly in a ``{% set %}`` isn't computed itself). A
+constant that Jinja2 writes into its code as ``inf`` or ``nan`` (``{% set
+q = 'inf'|float %}{{ q }}``, ``{{ [1e1000, i] }}``) raises NameError when it
+runs, as in Jinja2, and an int of more than 4300 digits fails to print or
+to compile (ValueError), as in Python 3.12 (``{{ 10**5000 }}``).
+
+The filters that return a generator (``map``, ``select``, ``reject``,
+``selectattr``, ``rejectattr``, ``unique``, ``items``) and ``reverse`` give
+one that runs as it is read and can be read once, as in Python:
+``{% set g = l|select %}{{ g|first }}{{ g|list }}`` lists the items after
+the first, and ``(1)|map('upper')`` fails only when it is read. A block
+``{% set x | f(v) %}`` fails to compile where ``v`` isn't used in its body
+or the tags around it, as in Jinja2 3.1.6 (AssertionError).
+
+Where Jinja2 renders, gottp also fails in a few places outside the subset:
+
+* printing a generator (``map`` and the other filters that return one,
+  without ``list``) or a dict view, and a set operation on a dict view;
+* reading a generator inside a ``{% for %}`` loop over it (gottp reads the
+  loop's items first);
+* a string or list over 2**26 items (MemoryError, such as
+  ``'x' * 10**12``), and a range whose start, stop or step is past 2**60;
+* a dict key that isn't a string (``{{ {(1)[1:]: 1} }}`` prints
+  ``{Undefined: 1}`` in Jinja2);
+* a Python attribute that starts with ``__`` (``{{ x.__class__ }}``);
+* ``sameas`` with a value other than ``none``, ``true`` or ``false``;
+* ``str.format`` with an int of more than 4300 digits;
+* a constant expression Jinja2 computes when it compiles, where gottp
+  can't compute it (one of the above, in constants);
+* assigning (``set``, a loop variable) a variable the template is
+  rendered with, such as ``{% set _data_ = ... %}``;
+* the uses of ``tojson``'s result listed below, and the global ``self``.
+
+As in Jinja2, a ``{% for %}`` loop's body and its ``{% else %}`` body are
+each their own scope: a ``set`` inside them is gone after the loop.
+
+The one difference that renders is the key order of the results' dicts
+(below).
+
+Supported:
+
+* ``{{ ... }}``, ``{# ... #}``, ``{% raw %}``, and whitespace control with
+  ``-`` and ``+`` on any tag.
+* ``{% if %}`` / ``{% elif %}`` / ``{% else %}``; ``{% for %}`` with tuple
+  unpacking, an ``if`` filter, ``{% else %}`` and ``loop`` (``index``,
+  ``index0``, ``revindex``, ``revindex0``, ``first``, ``last``, ``length``,
+  ``previtem``, ``nextitem``, ``depth``, ``depth0``, ``cycle()``);
+  ``{% set %}``, including block ``{% set %}`` and ``namespace()``
+  attributes; ``{% filter %}``. A ``{% filter %}`` or block ``{% set %}``
+  body is a scope of its own: a ``set`` inside it isn't seen after it. The
+  filters of a ``{% filter %}`` block must return a string, as in Jinja2,
+  which raises TypeError for ``{% filter list %}``, ``{% filter length %}``,
+  ``{% filter int %}`` or ``{% filter first %}`` on an empty block.
+* Expressions: literals (strings, numbers, lists, tuples, dicts with string
+  keys), attribute and item lookup (a Python attribute first, as in Jinja2),
+  slices, ``and``/``or``/``not``, comparisons, ``in``, ``+ - * / // % **``,
+  ``~``, ``x if y else z``, and ``%`` string formatting. A dict the template
+  builds (a literal, ``dict()``) keeps its keys in the order the template
+  gives them. A slice works as in Python: a range gives a range, and
+  slicing a number, a dict or ``None`` raises. As in Jinja2, an expression
+  of constants is computed when the template compiles. There, a slice that
+  fails gives an undefined value: ``{{ (1)[1:] }}`` prints nothing.
+* The globals ``range()``, ``dict()`` and ``namespace()``, and the Python
+  methods of ``str``, ``int`` and ``float``, and ``get``, ``items``,
+  ``keys``, ``values`` and ``copy`` of a dict and ``count``, ``index`` and
+  ``copy`` of a list.
+* Filters: ``abs``, ``capitalize``, ``center``, ``count``, ``d``/``default``,
+  ``dictsort``, ``first``, ``float``, ``format``, ``indent``, ``int``,
+  ``items``, ``join``, ``last``, ``length``, ``list``, ``lower``, ``map``,
+  ``max``, ``min``, ``reject``, ``rejectattr``, ``replace``, ``reverse``,
+  ``round``, ``select``, ``selectattr``, ``sort``, ``string``, ``sum``,
+  ``title``, ``tojson``, ``trim``, ``truncate``, ``unique``, ``upper``,
+  ``wordcount``.
+* Tests: ``boolean``, ``defined``, ``divisibleby``, ``eq``/``equalto``/``==``,
+  ``even``, ``false``, ``float``, ``ge``/``>=``, ``gt``/``greaterthan``/``>``,
+  ``in``, ``integer``, ``iterable``, ``le``/``<=``, ``lower``,
+  ``lt``/``lessthan``/``<``, ``mapping``, ``ne``/``!=``, ``none``, ``number``,
+  ``odd``, ``sameas`` (with ``none``, ``true`` or ``false``), ``sequence``,
+  ``string``, ``true``, ``undefined``, ``upper``.
+
+Not supported, so the template fails: ``{% macro %}``, ``{% call %}``,
+``{% include %}``, ``{% import %}``, ``{% extends %}``, ``{% block %}``,
+``{% with %}``, ``{% autoescape %}``, recursive loops and ``loop.changed()``;
+the filters ``attr``, ``batch``, ``escape``/``e``, ``filesizeformat``,
+``forceescape``, ``groupby``, ``pprint``, ``random``, ``safe``, ``slice``,
+``striptags``, ``urlencode``, ``urlize``, ``wordwrap`` and ``xmlattr``; the
+tests ``callable``, ``escaped``, ``filter`` and ``test``; ``cycler()``,
+``joiner()`` and ``lipsum()``; Python methods that change a value in place
+(``list.append``, ``dict.update``, ...); printing a value Jinja2 prints
+as a Python object's repr, such as a method, a generator (``map`` without
+``list``) or ``dict.items()``; the global ``self`` (a variable you set
+named ``self`` works); a string escape of a lone surrogate (``"\ud83d"``);
+and most uses of ``tojson``'s result. That result is a Markup string, and
+Markup escapes the other operand of its operators and methods
+(``(1|tojson) + '<'`` is ``1&lt;``). gottp prints it, on its own or inside
+a list, dict or tuple (as ``Markup('1')``), assigns it, joins it with
+``~``, tests it with ``if``, ``defined``, ``undefined`` and ``none``, and
+passes it through ``default``. Anything else fails: an operator, a
+method, another filter or test, a subscript, or a loop over it.
+
+One difference renders: gottp's results keep no insertion order, so a
+result's dict walks its keys in sorted order. A printed dict
+(``{{ _data_ }}``) lists a record's fields alphabetically. So do
+``.items()``, ``.keys()`` and ``.values()``, ``{% for k in d %}``, and
+``|join``, ``|list``, ``|first`` and the other filters that iterate a dict.
+TTP gives the order it added the keys (#265). A dict the template builds
+keeps the template's order, as in Jinja2.
 
 n2g
 ---
@@ -244,8 +393,10 @@ Results formatted as network diagram XML. Supports GraphML (yEd) and draw.io for
 
 .. warning::
 
-   ``format="n2g"`` isn't implemented in this release: the parse fails with
-   ``unknown output format: n2g`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
+   ``format="n2g"`` isn't ported: Python TTP draws the diagram with the N2G
+   library. gottp warns when the template compiles, and the parse fails with
+   ``output format n2g is not supported by gottp``
+   (`#277 <https://github.com/roc-ops/gottp/issues/277>`_).
 
 This formatter takes structured data (list of dictionaries with nodes/links) and generates network topology diagrams.
 

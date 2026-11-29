@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[0,87],"record":{"description":"uplink to core","interface":"Gi1","ip":"10.0.0.1","mask":"255.255.255.0","mtu":9000}},
+  {"group_path":"interfaces","src_range":[87,138],"record":{"interface":"Gi2","ip":"10.0.1.1","mask":"255.255.255.252"}},
+  {"group_path":"interfaces","src_range":[138,162],"record":{"interface":"Lo0","mtu":1500}}
+ ]
+}

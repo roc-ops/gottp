@@ -1,0 +1,9 @@
+<template results="per_template">
+<group name="interfaces*">
+interface {{ interface }}
+ description {{ description | ORPHRASE }}
+ ip address {{ ip }} {{ mask }}
+ mtu {{ mtu | to_int }}
+</group>
+<output deepdiff="input_before='before'"/>
+</template>

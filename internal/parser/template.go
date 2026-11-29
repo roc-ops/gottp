@@ -111,7 +111,11 @@ type Output struct {
 	// the functions attribute in the tag. Python TTP runs output functions
 	// in attribute order (ttp/ttp.py _outputter_class.get_attributes).
 	MacroBeforeFunctions bool
-	Content              string
+	// FuncAttrs are the attributes that are output functions Python TTP
+	// runs (functions, macro, deepdiff, validate_yangson), in the order the
+	// tag writes them, which is the order TTP runs them in.
+	FuncAttrs []string
+	Content   string
 	// Attributes holds every setting as text (see Settings).
 	Attributes map[string]string
 	// Settings holds every setting as Python TTP's _outputter_class
@@ -123,6 +127,9 @@ type Output struct {
 	// with: the body loaded as a dict, or else the body's text.
 	TagLoad interface{}
 }
+
+// OutputFuncAttrs are the output attributes FuncAttrs lists.
+var OutputFuncAttrs = map[string]bool{"functions": true, "macro": true, "deepdiff": true, "validate_yangson": true}
 
 // Lookup represents a lookup table
 type Lookup struct {
@@ -1285,6 +1292,12 @@ func (t *Template) parseOutput(elem xmlElement) (*Output, error) {
 				}
 				output.Headers = strings.Join(parts, ",")
 			}
+		}
+	}
+
+	for _, key := range elem.AttrOrder {
+		if OutputFuncAttrs[key] {
+			output.FuncAttrs = append(output.FuncAttrs, key)
 		}
 	}
 

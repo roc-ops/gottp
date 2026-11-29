@@ -1,0 +1,5 @@
+<group name="ifs*">
+interface {{ name }}
+</group>
+
+<output format="jinja2">{% macro show(i) %}if {{ i.name }}{% endmacro %}{% for i in _data_[0].ifs %}{{ show(i) }};{% endfor %}</output>

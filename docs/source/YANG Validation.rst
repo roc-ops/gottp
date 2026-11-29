@@ -3,8 +3,9 @@ YANG Validation
 
 GoTTP can check a group's records against a YANG schema. This is a gottp
 feature. Python TTP's nearest equivalent is the output function
-``validate_yangson``, which gottp doesn't implement
-(`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
+``validate_yangson``, which gottp doesn't port: a template that uses it
+compiles with a warning and fails the parse
+(`#276 <https://github.com/roc-ops/gottp/issues/276>`_).
 
 Turning it on
 -------------

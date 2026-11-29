@@ -1,0 +1,8 @@
+interface Gi1
+ description uplink to core
+ ip address 10.0.0.1 255.255.255.0
+ mtu 9000
+interface Gi2
+ ip address 10.0.1.1 255.255.255.252
+interface Lo0
+ mtu 1500

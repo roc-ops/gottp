@@ -1,0 +1,30 @@
+[
+ {
+  "dictionary_item_added": [
+   "root[0]['interfaces'][1]['mtu']",
+   "root[0]['interfaces'][1]['description']"
+  ],
+  "dictionary_item_removed": [
+   "root[0]['interfaces'][0]['mtu']",
+   "root[0]['interfaces'][0]['description']"
+  ],
+  "values_changed": {
+   "root[0]['interfaces'][0]['ip']": {
+    "new_value": "10.0.1.1",
+    "old_value": "10.0.0.1"
+   },
+   "root[0]['interfaces'][0]['interface']": {
+    "new_value": "Gi2",
+    "old_value": "Gi1"
+   },
+   "root[0]['interfaces'][1]['ip']": {
+    "new_value": "10.0.0.2",
+    "old_value": "10.0.1.1"
+   },
+   "root[0]['interfaces'][1]['interface']": {
+    "new_value": "Gi1",
+    "old_value": "Gi2"
+   }
+  }
+ }
+]

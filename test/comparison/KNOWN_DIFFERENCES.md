@@ -8,17 +8,32 @@ For current pass counts (TTP suite, repros, comparison tests), see [`test/ttpsui
 
 ## Python TTP functions gottp doesn't support
 
-Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as an attribute (`<group lookup="...">`, `<group str_to_unicode="">`, `<output validate="x"/>`, `<output deepdiff="..."/>`, `<output validate_yangson="x"/>`) it is skipped with no warning.
+Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as an attribute (`<group lookup="...">`, `<group str_to_unicode="">`, `<output validate="x"/>`) it is skipped with no warning. Output `validate_yangson` and `format="n2g"` aren't skipped: they fail the parse (see below).
 
 ### Group `lookup` and `str_to_unicode` (#75)
 - **gottp:** `functions="lookup(...)"` and the `lookup=` attribute are skipped, so no field is added or replaced. `str_to_unicode` is skipped too (Go strings are already Unicode).
 - **Python TTP 0.10.1:** `lookup('ip', name='ip_table', add_field='hostname')` adds `hostname` from the lookup table.
 - **Workaround:** the match variable function `lookup()` works as in TTP. Tracked in #75.
 
-### Output `validate`, `validate_yangson` and `deepdiff` (#80)
-- **Also #80:** `format="n2g"` fails the parse with `unknown output format: n2g`, and `format="jinja2"` with its template in the tag body fails with `jinja2 formatter requires template content`.
-- **gottp:** the three functions are skipped. For YANG validation use a group's `yang=` attribute with `ParseWithValidation` (see `docs/source/YANG Validation.rst`).
-- **Python TTP 0.10.1:** runs them (cerberus, yangson and deepdiff). Tracked in #80.
+### Output `validate` (#80)
+- **gottp:** the cerberus function `validate` is skipped, and the results are returned without `{"valid", "info", "errors"}`.
+- **Python TTP 0.10.1:** validates each input's results with Cerberus. Tracked in #80.
+- **Test status:** `test_output_functions/test_cerberus_validate_per_input` and `test_cerberus_validate_per_template` in `test/ttpsuite`.
+
+### Output `validate_yangson` and the `n2g` formatter fail the parse (#276, #277)
+- **gottp:** both wrap large Python libraries (yangson, N2G) that gottp doesn't port. A template that uses `validate_yangson` (as an attribute or in `functions=`) or `format="n2g"` compiles with a `GetWarnings()` entry, and the parse fails with `output function validate_yangson is not supported by gottp` or `output format n2g is not supported by gottp`. Before v0.2, `validate_yangson` was skipped silently and `n2g` failed with `unknown output format: n2g`. For YANG validation use a group's `yang=` attribute with `ParseWithValidation` (see `docs/source/YANG Validation.rst`).
+- **Python TTP 0.10.1:** validates the results with yangson (#276), or draws a yEd or draw.io diagram with N2G (#277).
+- **Test status:** the `test_yangson_*` cases and `test_N2G_formatter/test_n2g_formatter` in `test/ttpsuite`. Three `test_yangson_*` cases write `validate_yangson` in the output tag's body, which gottp reads since #101, so they fail the parse too.
+
+### Output `deepdiff`: type names, key order and unported arguments
+- **gottp:** `deepdiff` runs DeepDiff 8.6's algorithm (`internal/deepdiff`, tested against DeepDiff 8.6.2 on 4000 generated comparisons) and gives the same report keys, values and `root[...]` paths, with these differences:
+  - `old_type` and `new_type` in `type_changes` are the text Python prints for the type, such as `"<class 'int'>"`. A Go result can't hold a Python type, and TTP's own `json` formatter fails on one.
+  - With `verbose_level` 0 or 1, `dictionary_item_added` and `dictionary_item_removed` are lists of paths (DeepDiff's ordered sets). gottp's dicts keep no insertion order, so the walk visits a dict's keys in sorted order: when several keys of one dict are added or removed, their paths come sorted, where DeepDiff lists them in insertion order. TTP's insertion order is the order its results added the keys, which isn't always the input's line order.
+  - `template_before` fails the parse: it compares with another child template's results, and gottp merges child templates into one result (#77).
+  - `input_before` with `results="per_template"`, and a `mode` other than `bulk` and `iterate`, fail the parse, where TTP logs an error and returns the results with no comparison.
+  - DeepDiff arguments other than `ignore_order`, `verbose_level`, `threshold_to_diff_deeper`, `cutoff_distance_for_pairs`, `cutoff_intersection_for_pairs`, `max_passes` and `view="text"` (`exclude_paths`, `significant_digits`, `report_repetition`, `ignore_numeric_type_changes`, ...) fail the parse, unless they have their default value. An argument DeepDiff doesn't take fails as in DeepDiff (`ValueError`).
+- **Python TTP 0.10.1:** runs Python's DeepDiff with any of its arguments.
+- **Test status:** the three `test_*_deepdiff_*` cases in `test/ttpsuite` pass, and so do the `issue80_deepdiff_*` repros except `issue80_deepdiff_in_order_reordered` (key order), `issue80_deepdiff_per_template_input_before` and `issue80_deepdiff_template_before` (#77).
 
 ### Python macros (`-tags python`) don't build (#104)
 - **gottp:** the `python` build tag was meant to run macros in CPython through CGO. It doesn't compile in this release: `initPythonEngine` is defined twice, and cgo can't resolve CPython macros. Starlark is the default, and a `<macro>` without a `language` attribute runs Python macro code as Starlark (see the Starlark entries below). Tracked in #104.
@@ -90,14 +105,13 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Test Status**: `test/returners_ttp_test.go` compares workbooks with TTP's when openpyxl is installed. `TestOutputFormatterExcel` in `test/comparison` stays skipped: its template has no `table`, so TTP exits.
 
 ### Jinja2 Formatter
-- **Status**: Not working: nothing sets the formatter's template content, so every `format="jinja2"` output fails the parse with `jinja2 formatter requires template content` (#80)
-- **Reason**: Requires `jinja2` library in Python TTP
-- **Test Status**: Skipped in comparison tests (marked as known difference)
+- **Status**: Implemented for a subset of Jinja2 3.1 (`internal/jinja2`), with TTP's environment (`trim_blocks`, `lstrip_blocks`) and the results as `_data_`. Everything outside the subset (macros, includes, `with`, the `escape`/`safe`/`groupby`/`batch`/... filters, methods that change a value in place, printing a Python object such as a generator) fails, at compile time when it can be found then. The list is in `docs/source/Outputs/Formatters.rst`.
+- **Difference**: a dict of the results walks its keys in sorted order wherever the template walks it: printing it (`{{ _data_ }}` lists each record's fields alphabetically), `.items()`, `.keys()` and `.values()`, `{% for k in d %}`, and `|join`, `|list`, `|first` and the other filters that iterate one. TTP gives the order its results added the keys (#265). A dict the template builds (a literal, `dict()`) keeps the template's order, as in Jinja2. Where Jinja2 renders, gottp also fails on: printing a generator or a dict view; a set operation on a dict view; reading a generator inside a `{% for %}` loop over it; a string or list over 2**26 items (MemoryError, `'x' * 10**12`); a range past 2**60; a dict key that isn't a string (`{{ {(1)[1:]: 1} }}`, `{Undefined: 1}` in Jinja2); a Python attribute starting with `__`; `sameas` with a value other than `none`, `true` or `false`; `str.format` with an int of more than 4300 digits; a constant expression Jinja2 computes when it compiles that gottp can't; the global `self`; assigning a variable the template is rendered with (`{% set _data_ = ... %}`); a lone surrogate escape (`"\ud83d"`); and any use of `tojson`'s result (a Markup string, whose operators and methods escape the other operand) other than printing it (alone or inside a list, dict or tuple, as `Markup('1')`), assigning it, `~`, `if`, the tests `defined`/`undefined`/`none` and the `default` filter.
+- **Test Status**: `internal/jinja2` compares 817 templates with Jinja2 3.1.6 byte for byte, or the error it raises (`testdata/cases.json`). It also runs a matrix of 29,525 cases (`testdata/matrix.json`): every filter of the subset with a few argument sets, and every test, on 51 values; 15 operators on 21×21 operands (but `**` to a large power); 10 slices of each value in `{{ }}`, a `set`, a test and a loop; `tojson` results with every operator and operand, `str` method, filter and test; `{% filter %}` and block `set` with every filter; assignments to `loop`, `self`, the constants and the globals; and constant folding, slice steps, range slices, generators and ints past 4300 digits. In each, gottp gives Jinja2's text, fails where Jinja2 raises, or fails as unsupported (both from `testdata/gen_cases.py`). `testdata/fuzz.json` (`gen_fuzz.py`, fixed seed) adds 7,000 random templates (expressions, tags, filters, tests, slices, literals, dict building, `tojson`, number literals, folded constants) with the same check; with `GOTTP_PYTHON` pointing at a Python with Jinja2 3.1.6, the test also renders a fresh set with it (`GOTTP_JINJA2_FUZZ_SEED`). Their dicts have sorted keys, so they don't exercise the results' key order. `test/ttpsuite` runs `test_jinja2_formatter` (key order, #265) and the `issue80_jinja2_*` repros.
 
 ### N2G Formatter
-- **Status**: Not implemented (not registered as an output format): `format="n2g"` fails the parse with `unknown output format: n2g` (#80)
-- **Reason**: Requires `n2g` library in Python TTP
-- **Test Status**: Skipped in comparison tests (marked as known difference)
+- **Status**: Not ported: `format="n2g"` compiles with a warning and fails the parse with `output format n2g is not supported by gottp` (#277)
+- **Reason**: Requires the `N2G` library in Python TTP
 
 ## Type Conversion Differences
 

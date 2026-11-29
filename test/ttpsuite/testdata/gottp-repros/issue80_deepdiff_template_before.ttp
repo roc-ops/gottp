@@ -1,0 +1,23 @@
+<template>
+<template name="before">
+<input load="text">
+interface Gi1
+ description Foo
+</input>
+<group name="interfaces*">
+interface {{ interface }}
+ description {{ description }}
+</group>
+</template>
+<template name="after">
+<input load="text">
+interface Gi1
+ description Bar
+</input>
+<group name="interfaces*">
+interface {{ interface }}
+ description {{ description }}
+</group>
+<output deepdiff="template_before='before', add_field='diff'"/>
+</template>
+</template>

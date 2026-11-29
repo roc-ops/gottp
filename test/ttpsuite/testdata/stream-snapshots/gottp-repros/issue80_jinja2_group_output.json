@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"vlans","src_range":[0,20],"record":{"name":"users","vlan":20}},
+  {"group_path":"vlans","src_range":[20,39],"record":{"name":"mgmt","vlan":10}}
+ ]
+}

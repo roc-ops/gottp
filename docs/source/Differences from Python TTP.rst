@@ -37,10 +37,26 @@ Not supported
   are skipped (with a warning in the ``functions=`` form only) (`#75 <https://github.com/roc-ops/gottp/issues/75>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-lookup-and-str_to_unicode-75>`__). The match variable
   ``lookup()`` works.
-* Output ``validate``, ``validate_yangson`` and ``deepdiff`` are skipped (with a
-  warning in the ``functions=`` form only) (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-validate_yangson-and-deepdiff-80>`__).
-  For YANG, see :doc:`YANG Validation`. The ``n2g`` and ``jinja2`` formatters
-  always fail the parse (#80 too).
+* Output ``validate`` (cerberus) is skipped (with a warning in the
+  ``functions=`` form only) (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-80>`__).
+* Output ``validate_yangson`` and the ``n2g`` formatter aren't ported: the
+  template compiles with a warning and the parse fails
+  (`#276 <https://github.com/roc-ops/gottp/issues/276>`_, `#277 <https://github.com/roc-ops/gottp/issues/277>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate_yangson-and-the-n2g-formatter-fail-the-parse-276-277>`__).
+  For YANG, see :doc:`YANG Validation`.
+* Output ``deepdiff`` gives a type in ``type_changes`` as text
+  (``"<class 'int'>"``), lists added and removed dict keys in sorted order
+  (TTP lists them in the order its results added them, which isn't
+  always the order of the lines),
+  and fails the parse for ``template_before`` (#77) and for DeepDiff
+  arguments it doesn't port
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-deepdiff-type-names-key-order-and-unported-arguments>`__).
+* ``format="jinja2"`` renders a subset of Jinja2 and fails on the rest, and
+  walks the keys of a dict of the results in sorted order, when it prints
+  one and when it iterates one (``.items()``, ``.keys()``, ``for k in d``,
+  ``|join``, ``|list``), where TTP uses insertion order (a dict the
+  template builds keeps its order) (#265;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#jinja2-formatter>`__).
 * An ``<input>`` tag doesn't load files: ``url``, ``extensions`` and
   ``filters`` are ignored (`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
   `#94 <https://github.com/roc-ops/gottp/issues/94>`_;
@@ -198,9 +214,10 @@ Outputs and numbers
   openpyxl installed; without the import a template with ``format="excel"``
   fails to compile
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#file-and-syslog-returners-and-the-excel-formatter-254>`__).
-* Formatters that need a Python library in TTP (YAML, jinja2, N2G) and
+* Formatters that need a Python library in TTP (YAML, N2G) and
   the table formatter are not compared by the test suite (``excel``
-  workbooks are compared cell by cell when openpyxl is installed); the tabulate
+  workbooks are compared cell by cell when openpyxl is installed); jinja2 is
+  compared template by template with Jinja2 3.1.6; the tabulate
   formatter is a port of python-tabulate 0.9.0, compared table by table, that
   doesn't support ``maxcolwidths``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-format-differences>`__).

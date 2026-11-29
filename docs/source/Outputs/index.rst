@@ -75,8 +75,8 @@ GoTTP supports the following output formatters:
 * **pprint** - Results formatted in a pretty-printed, human-readable format
 * **tabulate** - Results formatted as a plain-text table with aligned columns
 * **excel** - Excel workbook (.xlsx), saved by the file returner
-* **jinja2** - Results rendered using Jinja2-style templates; ``format="jinja2"`` always fails in this release (#80)
-* **n2g** - Not implemented: ``format="n2g"`` fails with ``unknown output format: n2g`` (#80)
+* **jinja2** - Results rendered with a Jinja2 template from the output tag's text (a subset of Jinja2)
+* **n2g** - Not ported: ``format="n2g"`` fails the parse (#277)
 
 Output Returners
 ----------------

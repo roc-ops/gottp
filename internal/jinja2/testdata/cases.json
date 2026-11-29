@@ -1,0 +1,4465 @@
+{
+"contexts": {
+"main": {
+"_data_": [
+[
+{
+"interfaces": [
+{
+"description": "uplink to core",
+"interface": "Gi1",
+"ip": "10.0.0.1",
+"mask": "24",
+"mtu": 9000
+},
+{
+"interface": "Gi2",
+"ip": "10.0.1.1",
+"mask": "30"
+},
+{
+"description": "",
+"interface": "Lo0",
+"ip": "1.1.1.1",
+"mask": "32",
+"mtu": 1500,
+"vrf": "MGMT"
+}
+]
+}
+],
+[
+{
+"interfaces": [
+{
+"interface": "Gi2",
+"ip": "10.0.1.1",
+"mask": "30"
+},
+{
+"description": "",
+"interface": "Lo0",
+"ip": "1.1.1.1",
+"mask": "32",
+"mtu": 1500,
+"vrf": "MGMT"
+}
+]
+}
+]
+],
+"n": null,
+"b": true,
+"f": 1.0,
+"i": 3,
+"neg": -7,
+"s": "aBc dEf",
+"e": "",
+"l": [
+"a",
+1,
+null,
+2.5,
+true
+],
+"nums": [
+3,
+1,
+2,
+10,
+-4
+],
+"strs": [
+"b",
+"A",
+"c",
+"a"
+],
+"d": {
+"a": 1,
+"b": "two",
+"c": [
+1,
+2
+],
+"items": "key named items"
+},
+"t": [
+"x",
+2
+],
+"ml": "line one\n  line two\n\nline four",
+"big": 1180591620717411303424,
+"fl": [
+0.5,
+1.5,
+2.5,
+2.675,
+-0.5
+],
+"quote": "it's \"q\" \\ \t",
+"recs": [
+{
+"name": "b",
+"v": 2
+},
+{
+"name": "A",
+"v": 1
+},
+{
+"name": "a",
+"v": 3
+}
+]
+}
+},
+"tuples": [
+"t"
+],
+"cases": [
+{
+"template": "{{ _data_ }}",
+"ctx": "main",
+"expected": "[[{'interfaces': [{'description': 'uplink to core', 'interface': 'Gi1', 'ip': '10.0.0.1', 'mask': '24', 'mtu': 9000}, {'interface': 'Gi2', 'ip': '10.0.1.1', 'mask': '30'}, {'description': '', 'interface': 'Lo0', 'ip': '1.1.1.1', 'mask': '32', 'mtu': 1500, 'vrf': 'MGMT'}]}], [{'interfaces': [{'interface': 'Gi2', 'ip': '10.0.1.1', 'mask': '30'}, {'description': '', 'interface': 'Lo0', 'ip': '1.1.1.1', 'mask': '32', 'mtu': 1500, 'vrf': 'MGMT'}]}]]"
+},
+{
+"template": "{{ _data_[0][0].interfaces[0] }}",
+"ctx": "main",
+"expected": "{'description': 'uplink to core', 'interface': 'Gi1', 'ip': '10.0.0.1', 'mask': '24', 'mtu': 9000}"
+},
+{
+"template": "{% for i in _data_[0][0].interfaces %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Unexpected end of template. Jinja was looking for the following tags: 'endfor' or 'else'. The innermost block that needs to be closed is 'for'."
+},
+{
+"template": "interface {{ i.interface }}",
+"ctx": "main",
+"expected": "interface "
+},
+{
+"template": "{% if i.description %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Unexpected end of template. Jinja was looking for the following tags: 'elif' or 'else' or 'endif'. The innermost block that needs to be closed is 'if'."
+},
+{
+"template": " description {{ i.description }}",
+"ctx": "main",
+"expected": " description "
+},
+{
+"template": "{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": " ip address {{ i.ip }}/{{ i.mask }}",
+"ctx": "main",
+"expected": " ip address /"
+},
+{
+"template": "{% endfor %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endfor'."
+},
+{
+"template": "{%- for item in _data_ -%}{%- for res in item -%}{% for i in res.interfaces %}{{ i.interface }}{% if not loop.last %},{% endif %}{% endfor %};{%- endfor -%}{%- endfor -%}",
+"ctx": "main",
+"expected": "Gi1,Gi2,Lo0;Gi2,Lo0;"
+},
+{
+"template": "{{ n }}|{{ b }}|{{ f }}|{{ i }}|{{ s }}|{{ e }}|{{ big }}",
+"ctx": "main",
+"expected": "None|True|1.0|3|aBc dEf||1180591620717411303424"
+},
+{
+"template": "{{ l }}|{{ d }}|{{ t }}|{{ nums }}|{{ fl }}",
+"ctx": "main",
+"expected": "['a', 1, None, 2.5, True]|{'a': 1, 'b': 'two', 'c': [1, 2], 'items': 'key named items'}|('x', 2)|[3, 1, 2, 10, -4]|[0.5, 1.5, 2.5, 2.675, -0.5]"
+},
+{
+"template": "{{ quote }}|{{ [quote] }}|{{ (quote,) }}",
+"ctx": "main",
+"expected": "it's \"q\" \\ \t|['it\\'s \"q\" \\\\ \\t']|('it\\'s \"q\" \\\\ \\t',)"
+},
+{
+"template": "{% for x in l %}{{ x }},{% endfor %}",
+"ctx": "main",
+"expected": "a,1,None,2.5,True,"
+},
+{
+"template": "{% for k, v in d.items() %}{{ k }}={{ v }};{% endfor %}",
+"ctx": "main",
+"expected": "a=1;b=two;c=[1, 2];items=key named items;"
+},
+{
+"template": "{% for k in d %}{{ k }} {% endfor %}",
+"ctx": "main",
+"expected": "a b c items "
+},
+{
+"template": "{% for x in l %}{{ loop.index }}/{{ loop.length }}/{{ loop.index0 }}/{{ loop.revindex }}/{{ loop.revindex0 }}{% if loop.first %}F{% endif %}{% if loop.last %}L{% endif %} {% endfor %}",
+"ctx": "main",
+"expected": "1/5/0/5/4F 2/5/1/4/3 3/5/2/3/2 4/5/3/2/1 5/5/4/1/0L "
+},
+{
+"template": "{% for x in nums %}{{ loop.previtem }}<{{ x }}>{{ loop.nextitem }} {% endfor %}",
+"ctx": "main",
+"expected": "<3>1 3<1>2 1<2>10 2<10>-4 10<-4> "
+},
+{
+"template": "{% for x in nums %}{{ loop.cycle('odd', 'even') }} {% endfor %}",
+"ctx": "main",
+"expected": "odd even odd even odd "
+},
+{
+"template": "{% for x in [] %}a{% else %}empty{% endfor %}",
+"ctx": "main",
+"expected": "empty"
+},
+{
+"template": "{% for x in nums if x > 1 %}{{ x }}:{{ loop.index }}/{{ loop.length }} {% else %}none{% endfor %}",
+"ctx": "main",
+"expected": "3:1/3 2:2/3 10:3/3 "
+},
+{
+"template": "{% for a, b in [(1, 2), (3, 4)] %}{{ a + b }} {% endfor %}",
+"ctx": "main",
+"expected": "3 7 "
+},
+{
+"template": "{% for c in s %}[{{ c }}]{% endfor %}",
+"ctx": "main",
+"expected": "[a][B][c][ ][d][E][f]"
+},
+{
+"template": "{% for i in range(3) %}{{ i }}{% endfor %}|{% for i in range(1, 10, 3) %}{{ i }}{% endfor %}|{{ range(5) }}|{{ range(2, 8, 2) }}",
+"ctx": "main",
+"expected": "012|147|range(0, 5)|range(2, 8, 2)"
+},
+{
+"template": "{% if i > 1 %}big{% elif i == 1 %}one{% else %}small{% endif %}",
+"ctx": "main",
+"expected": "big"
+},
+{
+"template": "{% if n %}y{% elif e %}e{% else %}neither{% endif %}",
+"ctx": "main",
+"expected": "neither"
+},
+{
+"template": "{% if undefined_v %}x{% else %}undef is false{% endif %}",
+"ctx": "main",
+"expected": "undef is false"
+},
+{
+"template": "{{ l | join(', ') }}|{{ nums | join }}|{{ _data_[0][0].interfaces | join(',', attribute='interface') }}",
+"ctx": "main",
+"expected": "a, 1, None, 2.5, True|31210-4|Gi1,Gi2,Lo0"
+},
+{
+"template": "{{ s | upper }} {{ s | lower }} {{ s | title }} {{ s | capitalize }} {{ \"it's a-b (c) [d]\" | title }}",
+"ctx": "main",
+"expected": "ABC DEF abc def Abc Def Abc def It's A-B (C) [D]"
+},
+{
+"template": "{{ undef_v | default('dflt') }} {{ n | default('dflt') }} {{ n | default('dflt', true) }} {{ e | d('empty', boolean=True) }} {{ undef_v | d }}|",
+"ctx": "main",
+"expected": "dflt None dflt empty |"
+},
+{
+"template": "{{ l | length }} {{ s | length }} {{ d | length }} {{ s | count }} {{ undef_v | length }}",
+"ctx": "main",
+"expected": "5 7 4 7 0"
+},
+{
+"template": "{{ l | first }} {{ l | last }} {{ s | first }} {{ [] | first }}|{{ d | first }}",
+"ctx": "main",
+"expected": "a True a |a"
+},
+{
+"template": "{{ f | int }} {{ i | float }} {{ i | string }} {{ \"42.7\" | int }} {{ \"x\" | int }} {{ \"x\" | int(7) }} {{ \"0x1A\" | int(0, 16) }} {{ \"ff\" | int(base=16) }} {{ \" 12 \" | int }} {{ \"3.5\" | float }} {{ \"q\" | float }} {{ n | float(2.5) }} {{ true | int }}",
+"ctx": "main",
+"expected": "1 3.0 3 42 0 7 26 255 12 3.5 0.0 2.5 1"
+},
+{
+"template": "{{ \"_1\" | int(9, 0) }} {{ \"0x_1f\" | int(0, 0) }} {{ \"0x_1f\" | int(0, 16) }} {{ \"012\" | int(9, 0) }} {{ \"00\" | int(9, 0) }} {{ \"1_0\" | int }} {{ \"0b101\" | int(0, 2) }} {{ \"1e3\" | int }} {{ \"inf\" | float }} {{ \"-nan\" | float }} {{ \"1_000.5\" | float }}",
+"ctx": "main",
+"expected": "9 31 31 12 0 10 5 1000 inf nan 1000.5"
+},
+{
+"template": "{{ '%s-%d' % ('a', 3) }}|{{ '%5s|%-5s|%.2s' % ('ab', 'cd', 'efgh') }}|{{ '%05.1f|%+d|% d|%x|%X|%#x|%o|%#o|%e|%g|%c' % (3.14159, 7, 7, 255, 255, 255, 8, 8, 12345.678, 0.0001, 65) }}",
+"ctx": "main",
+"expected": "a-3|   ab|cd   |ef|003.1|+7| 7|ff|FF|0xff|10|0o10|1.234568e+04|0.0001|A"
+},
+{
+"template": "{{ '%(a)s and %(b)r' % {'a': 1, 'b': 'x'} }}|{{ '%s' % [1, 2] }}|{{ '%s' % n }}|{{ '100%%' % () }}|{{ \"%d\" % 3.9 }}|{{ \"%s\" % (1,) }}",
+"ctx": "main",
+"expected": "1 and 'x'|[1, 2]|None|100%|3|1"
+},
+{
+"template": "{{ \"%s %s\"|format(1, 'two') }}|{{ \"%(x)s\"|format(x='kw') }}",
+"ctx": "main",
+"expected": "1 two|kw"
+},
+{
+"template": "{{ 'x' ~ i ~ n ~ undef_v }}|{{ s ~ ' ' ~ (i + 1) }}",
+"ctx": "main",
+"expected": "x3None|aBc dEf 4"
+},
+{
+"template": "{{ 7 / 2 }} {{ 7 // 2 }} {{ 7 % 3 }} {{ 2 ** 10 }} {{ -i }} {{ +i }} {{ 7 // -2 }} {{ -7 % 3 }} {{ 7.5 // 2 }} {{ 2 ** -1 }} {{ 1 + 2.0 }} {{ 10 / 5 }} {{ -7.5 % 2 }} {{ 2 ** 0.5 }}",
+"ctx": "main",
+"expected": "3.5 3 1 1024 -3 3 -4 2 3.0 0.5 3.0 2.0 0.5 1.4142135623730951"
+},
+{
+"template": "{{ i + b }} {{ b * 3 }} {{ 'ab' * 3 }} {{ 3 * 'ab' }} {{ [1] * 2 }} {{ [1] + [2] }} {{ (1,) + (2,) }} {{ 'a' + 'b' }} {{ 2 ** 70 }} {{ big * big }}",
+"ctx": "main",
+"expected": "4 3 ababab ababab [1, 1] [1, 2] (1, 2) ab 1180591620717411303424 1393796574908163946345982392040522594123776"
+},
+{
+"template": "{{ i if b else 'no' }}|{{ i if n else 'no' }}|{{ i if n }}|{{ 'yes' if 'a' in l }}",
+"ctx": "main",
+"expected": "3|no||yes"
+},
+{
+"template": "{{ 'a' in l }} {{ 3 not in l }} {{ 'B' in s }} {{ 'a' in d }} {{ 'zz' in d }} {{ 1 in [1.0] }} {{ true in [1] }} {{ 'x' in undef_v }}",
+"ctx": "main",
+"expected": "True True True True False True True False"
+},
+{
+"template": "{{ 1 == 1.0 }} {{ True == 1 }} {{ n is none }} {{ 'a' < 'b' }} {{ [1, 2] < [1, 3] }} {{ (1, 2) == (1, 2) }} {{ [1, 2] == (1, 2) }} {{ 1 < 2 < 3 }} {{ 3 > 2 > 2 }} {{ d == {'a': 1, 'b': 'two', 'c': [1, 2], 'items': 'key named items'} }}",
+"ctx": "main",
+"expected": "True True True True True True False True False True"
+},
+{
+"template": "{{ d.a }} {{ d['b'] }} {{ d.get('a') }} {{ d.get('zz') }} {{ d.get('zz', 'q') }} {{ d['items'] }} {{ d.c[1] }} {{ d.c.0 }}",
+"ctx": "main",
+"expected": "1 two 1 None q key named items 2 1"
+},
+{
+"template": "{{ d.keys() | list }} {{ d.values() | list }} {{ d.items() | list }}",
+"ctx": "main",
+"expected": "['a', 'b', 'c', 'items'] [1, 'two', [1, 2], 'key named items'] [('a', 1), ('b', 'two'), ('c', [1, 2]), ('items', 'key named items')]"
+},
+{
+"template": "{{ s.split() }} {{ s.split('d') }} {{ s.replace('B', 'X') }} {{ s.startswith('aB') }} {{ s.upper() }} {{ s.strip('af') }} {{ s.find('c') }} {{ s.count('c') }} {{ s.title() }} {{ \"{} and {}\".format(1, 'x') }} {{ \"a,b\".partition(\",\") }} {{ s.zfill(10) }} {{ 'x'.join(['1', '2']) }} {{ '  pad '.rstrip() }}|",
+"ctx": "main",
+"expected": "['aBc', 'dEf'] ['aBc ', 'Ef'] aXc dEf True ABC DEF Bc dE 2 1 Abc Def 1 and x ('a', ',', 'b') 000aBc dEf 1x2   pad|"
+},
+{
+"template": "{{ l | list }} {{ l | reverse | list }} {{ s | reverse }} {{ (nums | reverse | list)[0] }}",
+"ctx": "main",
+"expected": "['a', 1, None, 2.5, True] [True, 2.5, None, 1, 'a'] fEd cBa -4"
+},
+{
+"template": "{{ nums | sort }} {{ strs | sort }} {{ strs | sort(case_sensitive=true) }} {{ strs | sort(reverse=true) }} {{ _data_[0][0].interfaces | sort(attribute='mask') | map(attribute='interface') | join(',') }}",
+"ctx": "main",
+"expected": "[-4, 1, 2, 3, 10] ['A', 'a', 'b', 'c'] ['A', 'a', 'b', 'c'] ['c', 'b', 'A', 'a'] Gi1,Gi2,Lo0"
+},
+{
+"template": "{{ d | dictsort }} {{ {'B': 1, 'a': 2} | dictsort }} {{ {'B': 1, 'a': 2} | dictsort(true) }} {{ {'x': 2, 'y': 1} | dictsort(by='value') }} {{ {'x': 2, 'y': 1} | dictsort(reverse=true) }}",
+"ctx": "main",
+"expected": "[('a', 1), ('b', 'two'), ('c', [1, 2]), ('items', 'key named items')] [('a', 2), ('B', 1)] [('B', 1), ('a', 2)] [('y', 1), ('x', 2)] [('y', 1), ('x', 2)]"
+},
+{
+"template": "{{ s | replace('B', 'Y') }} {{ \"aaa\" | replace('a', 'b', 2) }} {{ '  x  ' | trim }}| {{ 'xxhixx' | trim('x') }}",
+"ctx": "main",
+"expected": "aYc dEf bba x| hi"
+},
+{
+"template": "{{ l | unique | list }} {{ strs | unique | list }} {{ strs | unique(case_sensitive=true) | list }}",
+"ctx": "main",
+"expected": "['a', 1, None, 2.5] ['b', 'A', 'c'] ['b', 'A', 'c', 'a']"
+},
+{
+"template": "{{ 1.5 | round }} {{ 2.5 | round }} {{ 2.567 | round(2) }} {{ 2.675 | round(2) }} {{ -3 | abs }} {{ -2.5 | abs }} {{ 3 | round }} {{ 1234 | round(-2) }} {{ 2.1 | round(0, 'ceil') }} {{ 2.9 | round(method='floor') }} {{ fl | map('round') | list }}",
+"ctx": "main",
+"expected": "2.0 2.0 2.57 2.67 3 2.5 3 1200 3.0 2.0 [0.0, 2.0, 2.0, 3.0, -0.0]"
+},
+{
+"template": "{{ nums | sum }} {{ nums | max }} {{ nums | min }} {{ strs | max }} {{ strs | min }} {{ strs | min(case_sensitive=true) }} {{ [] | max }}| {{ fl | sum(start=10) }} {{ _data_[0][0].interfaces | sum(attribute='mtu', start=0) if false else 0 }}",
+"ctx": "main",
+"expected": "12 10 -4 c A A | 16.675 0"
+},
+{
+"template": "{% set z = 5 %}{{ z }}{% set a, b2 = 1, 2 %}{{ a }}{{ b2 }}",
+"ctx": "main",
+"expected": "512"
+},
+{
+"template": "{% set c = 0 %}{% for x in nums %}{% set c = c + x %}{{ c }},{% endfor %}{{ c }}",
+"ctx": "main",
+"expected": "3,1,2,10,-4,0"
+},
+{
+"template": "{% set ns = namespace(total=0, names=[]) %}{% for x in nums %}{% set ns.total = ns.total + x %}{% endfor %}{{ ns.total }}",
+"ctx": "main",
+"expected": "12"
+},
+{
+"template": "{% set block %}inner {{ i }}{% endset %}[{{ block }}]",
+"ctx": "main",
+"expected": "[inner 3]"
+},
+{
+"template": "{% set upper_block | upper %}shout {{ s }}{% endset %}{{ upper_block }}",
+"ctx": "main",
+"expected": "SHOUT ABC DEF"
+},
+{
+"template": "{% filter upper %}filtered {{ s }}{% endfilter %}",
+"ctx": "main",
+"expected": "FILTERED ABC DEF"
+},
+{
+"template": "{% filter trim | title %}   spaced out   {% endfilter %}|",
+"ctx": "main",
+"expected": "Spaced Out|"
+},
+{
+"template": "line1\n{% if b %}\n  yes\n{% endif %}\nend\n",
+"ctx": "main",
+"expected": "line1\n  yes\nend"
+},
+{
+"template": "  {% for x in [1,2] %}\n  - {{ x }}\n  {% endfor %}\ndone\n",
+"ctx": "main",
+"expected": "  - 1\n  - 2\ndone"
+},
+{
+"template": "a {%- if b %} B {% endif -%} c",
+"ctx": "main",
+"expected": "a B c"
+},
+{
+"template": "a {%+ if b %}B{% endif +%}\nc\n",
+"ctx": "main",
+"expected": "a B\nc"
+},
+{
+"template": "  {%+ if b %}keep indent{% endif %}",
+"ctx": "main",
+"expected": "  keep indent"
+},
+{
+"template": "x  {# comment #}  y\n  {# own line comment #}\nz\n{#- trimmed -#}   after\n{% raw %}{{ x }} {% if %}{% endraw %}\n",
+"ctx": "main",
+"expected": "x    y\nzafter\n{{ x }} {% if %}"
+},
+{
+"template": "  {% raw %}\n  {{ raw }}\n  {% endraw %}\ntail\n",
+"ctx": "main",
+"expected": "\n  {{ raw }}\ntail"
+},
+{
+"template": "{{ s | center(11) }}|{{ s | center }}|",
+"ctx": "main",
+"expected": "  aBc dEf  |                                    aBc dEf                                     |"
+},
+{
+"template": "{{ 'abc'[1:] }} {{ l[0] }} {{ l[-1] }} {{ l[1:3] }} {{ l[::-1] }} {{ 'abcdef'[::-2] }} {{ t[0] }} {{ l[9] }}|{{ s[100:] }}|{{ (1, 2, 3)[1:] }}",
+"ctx": "main",
+"expected": "bc a True [1, None] [True, 2.5, None, 1, 'a'] fdb x ||(2, 3)"
+},
+{
+"template": "{{ ml | indent }}|{{ ml | indent(2, true) }}|{{ ml | indent(width='> ', blank=true) }}|{{ ml | indent(first=True) }}",
+"ctx": "main",
+"expected": "line one\n      line two\n\n    line four|  line one\n    line two\n\n  line four|line one\n>   line two\n> \n> line four|    line one\n      line two\n\n    line four"
+},
+{
+"template": "{{ d | tojson }} {{ \"<a href='x'>&</a>\" | tojson }} {{ l | tojson }} {{ \"é\\n\" | tojson }} {{ fl | tojson }} {{ t | tojson }}",
+"ctx": "main",
+"expected": "{\"a\": 1, \"b\": \"two\", \"c\": [1, 2], \"items\": \"key named items\"} \"\\u003ca href=\\u0027x\\u0027\\u003e\\u0026\\u003c/a\\u003e\" [\"a\", 1, null, 2.5, true] \"\\u00e9\\n\" [0.5, 1.5, 2.5, 2.675, -0.5] [\"x\", 2]"
+},
+{
+"template": "{{ l | map('upper') | list }} {{ _data_[0][0].interfaces | map(attribute='mtu', default=0) | list }} {{ nums | map('string') | join('-') }}",
+"ctx": "main",
+"expected": "['A', '1', 'NONE', '2.5', 'TRUE'] [9000, 0, 1500] 3-1-2-10--4"
+},
+{
+"template": "{{ _data_[0][0].interfaces | selectattr('description') | map(attribute='interface') | list }} {{ _data_[0][0].interfaces | rejectattr('description') | map(attribute='interface') | list }} {{ _data_[0][0].interfaces | selectattr('mask', 'equalto', '30') | map(attribute='ip') | list }}",
+"ctx": "main",
+"expected": "['Gi1'] ['Gi2', 'Lo0'] ['10.0.1.1']"
+},
+{
+"template": "{{ nums | select('odd') | list }} {{ nums | reject('odd') | list }} {{ nums | select('>', 2) | list }} {{ nums | select | list }} {{ l | select('number') | list }} {{ nums | select('divisibleby', 2) | list }} {{ l | select('string') | list }}",
+"ctx": "main",
+"expected": "[3, 1] [2, 10, -4] [3, 10] [3, 1, 2, 10, -4] [1, 2.5, True] [2, 10, -4] ['a']"
+},
+{
+"template": "{{ \"the quick  brown\\tfox\" | wordcount }} {{ \"hello world hello\" | truncate(9) }} {{ \"hello world hello\" | truncate(11, True) }} {{ \"hello world hello\" | truncate(5, end='~', leeway=0) }} {{ \"short\" | truncate(3, leeway=10) }}",
+"ctx": "main",
+"expected": "4 hello... hello wo... hell~ short"
+},
+{
+"template": "{{ undef_v is defined }} {{ undef_v is undefined }} {{ s is string }} {{ i is number }} {{ b is number }} {{ b is boolean }} {{ i is integer }} {{ b is integer }} {{ f is float }} {{ d is mapping }} {{ l is iterable }} {{ i is iterable }} {{ s is sequence }} {{ d is sequence }} {{ n is none }} {{ b is true }} {{ 1 is true }} {{ e is false }} {{ i is odd }} {{ i is even }} {{ 9 is divisibleby 3 }} {{ 'a' is in l }} {{ 'x' is lower }} {{ 'X' is upper }} {{ n is sameas none }} {{ b is sameas true }} {{ i is eq 3 }} {{ i is ne 3 }} {{ i is lt 4 }} {{ i is le 3 }} {{ i is gt 1 }} {{ i is ge 4 }} {{ i is greaterthan 2 }} {{ i is lessthan 2 }} {{ i is not none }}",
+"ctx": "main",
+"expected": "False True True True True True True False True True True False True True True True False False True False True True True True True True True False True True True False True False True"
+},
+{
+"template": "{{ d.nope }}|{{ d[1] }}|{{ l[9] }}|{{ n.x }}|{{ s.nope }}|{{ undef_v }}|{{ loop }}|",
+"ctx": "main",
+"expected": "|||||||"
+},
+{
+"template": "{{ (1,) }} {{ () }} {{ (1, 2) }} {{ 1, 2 }} {{ [1, (2, 'a')] }} {{ {'k': (1,)} }}",
+"ctx": "main",
+"expected": "(1,) () (1, 2) (1, 2) [1, (2, 'a')] {'k': (1,)}"
+},
+{
+"template": "{{ true }} {{ True }} {{ none }} {{ None }} {{ false and 'x' }} {{ 0 or 'y' }} {{ '' or 0 }} {{ 1 and 2 }} {{ not 0 }}",
+"ctx": "main",
+"expected": "True True None None False y 0 2 True"
+},
+{
+"template": "{{ \"adjacent\" \" strings\" 'joined' }}",
+"ctx": "main",
+"expected": "adjacent stringsjoined"
+},
+{
+"template": "{% raw %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{ 1_000 }} {{ 1.5e3 }} {{ 0x1F }} {{ 0b101 }} {{ 0o17 }} {{ 1e-5 }} {{ 3.0 }} {{ 1e16 }} {{ 0.1 + 0.2 }}",
+"ctx": "main",
+"expected": "1000 1500.0 31 5 15 1e-05 3.0 1e+16 0.30000000000000004"
+},
+{
+"template": "{{ \"a\\nb\\tc\\\\d\\x41é\\101\" }}|{{ 'q\\'s' }}",
+"ctx": "main",
+"expected": "a\nb\tc\\dAéA|q's"
+},
+{
+"template": "{{ dict(a=1, b=2) }} {{ dict() }} {{ i | int(base='x') }}",
+"ctx": "main",
+"expected": "{'a': 1, 'b': 2} {} 3"
+},
+{
+"template": "{{ d | items | list }}",
+"ctx": "main",
+"expected": "[('a', 1), ('b', 'two'), ('c', [1, 2]), ('items', 'key named items')]"
+},
+{
+"template": "{{ s.isupper() }} {{ \"12\".isdigit() }} {{ i.real }} {{ f.is_integer() }} {{ 255.bit_length() if false else (255).bit_length() }}",
+"ctx": "main",
+"expected": "False True 3 True 8"
+},
+{
+"template": "{% for x in d.c %}{{ x }}{% endfor %}{% for x in undef_v %}never{% else %}undef loop{% endfor %}",
+"ctx": "main",
+"expected": "12undef loop"
+},
+{
+"template": "{% for row in _data_ %}{% set outer = loop.index %}{% for r in row %}{% for i in r.interfaces %}{{ outer }}.{{ loop.index }}={{ i.interface }} {% endfor %}{% endfor %}{% endfor %}",
+"ctx": "main",
+"expected": "1.1=Gi1 1.2=Gi2 1.3=Lo0 2.1=Gi2 2.2=Lo0 "
+},
+{
+"template": "{%- if true -%}\n   trimmed both\n{%- endif -%}\n!\n",
+"ctx": "main",
+"expected": "trimmed both!"
+},
+{
+"template": "   {%- for x in [1] %}\n   {{ x }}\n   {%- endfor %}\n",
+"ctx": "main",
+"expected": "   1"
+},
+{
+"template": "{{- '  left' }}|{{ 'right  ' -}}   |",
+"ctx": "main",
+"expected": "  left|right  |"
+},
+{
+"template": "{{ 's' | indent(-5) }} {{ 'x' | int(base=1) }} {{ '10' | int(base=37) }} {{ -0.0 | round(1, 'ceil') }} {{ -0.4 | round(0, 'ceil') }} {{ missing is sequence }} {{ range(3)[0] }} {{ range(3)[-1] }} {{ range(3)[5] }}|",
+"ctx": "main",
+"expected": "s 0 10 0.0 0.0 True 0 2 |"
+},
+{
+"template": "{{ d.items() == d.items() }} {{ d.keys() == d.keys() }} {{ d.values() == d.values() }} {{ d.keys() == ['a', 'b', 'c', 'items'] }} {{ d.items() != d.items() }} {{ {'a': 1}.items() == {'a': 2}.items() }}",
+"ctx": "main",
+"expected": "True True False False False False"
+},
+{
+"template": "{% set v = i if b else 'no' %}{{ v }}|{% set w = i if n else 'no' %}{{ w }}|{% set x2 = 'yes' if 'a' in l %}{{ x2 }}|{% set y, z = (1, 2) if b else (3, 4) %}{{ y }}{{ z }}",
+"ctx": "main",
+"expected": "3|no|yes|12"
+},
+{
+"template": "{{ l | truncate(3) }} {{ d | truncate(3) }} {{ t | truncate(3) }} {{ range(2) | truncate(3) }} {{ missing | truncate(3) }}|{{ 'abc' | truncate(3.5) }}",
+"ctx": "main",
+"expected": "['a', 1, None, 2.5, True] {'a': 1, 'b': 'two', 'c': [1, 2], 'items': 'key named items'} ('x', 2) range(0, 2) |abc"
+},
+{
+"template": "{{ false | map('upper') | list }} {{ e | map('upper') | list }} {{ n | select('odd') | list }} {{ 0 | reject | list }} {{ strs | sort(attribute='name') }} {{ fl | sum }} {{ fl | sum(start=1) }} {{ [missing, 1] }}",
+"ctx": "main",
+"expected": "[] [] [] [] ['b', 'A', 'c', 'a'] 6.675 7.675 [Undefined, 1]"
+},
+{
+"template": "{{ ('c', [1, 2]) in d.items() }} {{ [1, 2] in d.items() }} {{ 'x' in d.items() }} {{ 0 / -2 }} {{ '%s|' % missing }} {{ 'x' % [] }}",
+"ctx": "main",
+"expected": "True False False -0.0 | x"
+},
+{
+"template": "{{ _data_[0][0].interfaces | sort(attribute='mtu,interface') | map(attribute='interface') | join(',') }} {{ _data_[0][0].interfaces | map(attribute='mtu', default=none) | list }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'dict object' has no attribute 'mtu'"
+},
+{
+"template": "{{ {'z': 1, 'a': [2]} }}|{% for k in {'b': 1, 'a': 2} %}{{ k }}{% endfor %}|{{ {'b': 1, 'a': 2, 'b': 3} | list }}|{{ dict(b=1, a=2) }}|{{ {'b': 1, 'a': 2}.items() | list }}|{{ {'b': 1, 'a': 2} | dictsort }}|{{ {'b': 1, 'a': 2} | tojson }}",
+"ctx": "main",
+"expected": "{'z': 1, 'a': [2]}|ba|['b', 'a']|{'b': 1, 'a': 2}|[('b', 1), ('a', 2)]|[('a', 2), ('b', 1)]|{\"a\": 2, \"b\": 1}"
+},
+{
+"template": "{% set v = {'z': 1, 'a': [2]} %}{{ v }}|{{ v.keys() | list }}|{{ v.values() | list }}|{{ v | first }}|{{ v.copy() }}|{{ v | items | list }}|{{ v | string }}|{{ [v, d] }}|{{ '%(a)s' % v }}|{{ v == {'a': [2], 'z': 1} }}",
+"ctx": "main",
+"expected": "{'z': 1, 'a': [2]}|['z', 'a']|[1, [2]]|z|{'z': 1, 'a': [2]}|[('z', 1), ('a', [2])]|{'z': 1, 'a': [2]}|[{'z': 1, 'a': [2]}, {'a': 1, 'b': 'two', 'c': [1, 2], 'items': 'key named items'}]|[2]|True"
+},
+{
+"template": "{{ range(5)[1:3] }}|{{ range(3)[::-1] }}|{{ range(10)[2:8:3] }}|{{ range(1, 10, 2)[::-2] }}|{{ range(5, 0, -1)[1:3] }}|{{ range(0)[1:] }}|{{ range(3)[10 ** 30:] }}|{{ l[10 ** 30:] }}|{{ l[:-10 ** 30] }}|{{ l[true:] }}",
+"ctx": "main",
+"expected": "range(1, 3)|range(2, -1, -1)|range(2, 8, 3)|range(9, -1, -4)|range(4, 2, -1)|range(0, 0)|range(3, 3)|[]|['a', 1, None, 2.5, True]|[1, None, 2.5, True]"
+},
+{
+"template": "{% for x in range(5)[1:3] %}{{ x }}{% endfor %}|{% if range(3)[1:] %}T{% endif %}|{{ (1)[1:] }}|{{ 'abc'[1.0:] }}|{{ {'a': 1}[1:] }}|{{ [(1)[1:], 2] }}|{% if (1)[1:] is defined %}T{% else %}F{% endif %}|{{ ((1)[::-1]) | default('dflt') }}",
+"ctx": "main",
+"expected": "12|T||||[Undefined, 2]|F|dflt"
+},
+{
+"template": "{{ 1|tojson }}|{{ [1|tojson, 'a'|tojson] }}|{{ (1, 'a'|tojson) }}|{{ {'a': 1|tojson} }}|{% set x = 'a'|tojson %}{{ x }}{{ [x] }}|{% set y | tojson %}a<{% endset %}{{ y }}{{ [y] }}|{{ [(1|tojson) | default('x')] }}|{{ (1|tojson) is defined }}|{{ (1|tojson) ~ '<' }}|{% if 1|tojson %}T{% endif %}",
+"ctx": "main",
+"expected": "1|[Markup('1'), Markup('\"a\"')]|(1, Markup('\"a\"'))|{'a': Markup('1')}|\"a\"[Markup('\"a\"')]|\"a\\u003c\"[Markup('\"a\\\\u003c\"')]|[Markup('1')]|True|1<|T"
+},
+{
+"template": "{% filter tojson %}a<{% endfilter %}|{% filter upper %}{% set y = 2 %}{{ y }}{% endfilter %}{{ y }}|{% set y = 1 %}{% filter replace('1', y) %}1{% set y = 'Q' %}{% endfilter %}|{% set y = 'R' %}{% filter replace('1', y) %}1{% if false %}{% set y = 'Q' %}{% endif %}{% endfilter %}|{% set q | replace('1', y) %}1{% set y = 'Q' %}{% endset %}{{ q }}",
+"ctx": "main",
+"expected": "\"a\\u003c\"|2|Q|R|Q"
+},
+{
+"template": "{{ 1_0 }}|{{ 0_0 }}|{{ 00 }}|{{ 0x_ff }}|{{ 01.5 }}|{{ 0_1.5 }}|{{ 1_0e1_0 }}|{{ 1e400 }}|{{ 0b1_1 }}|{{ 1E5 }}|{{ 1.e5 }}|{{ t.0.5 }}|{{ [[1, 2]].0.1 }}|{{ [1, 2].0x1 }}",
+"ctx": "main",
+"expected": "10|0|0|255|1.5|1.5|100000000000.0|inf|3|100000.0|||2|2"
+},
+{
+"template": "{% set self = 1 %}{{ self }}|{% for self in [2] %}{{ self }}{% endfor %}|{% set loop = 3 %}{{ loop }}|{% set a, loop = 1, 2 %}{{ loop }}|{% set (a, c,) = 1, 2 %}{{ c }}|{% set () = [] %}|{% set ((a)) = 1 %}{{ a }}|{% for (a,) in [[1]] %}{{ a }}{% endfor %}|{% set ns = namespace() %}{% set a, ns.x = 1, 2 %}{{ ns.x }}",
+"ctx": "main",
+"expected": "1|2|3|2|2||1|1|2"
+},
+{
+"template": "{% if b -%}{# c #}{%- set q = 2 -%}{%+ if b %}{%- if b %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%- if b %}x{# c #}{% raw %}r{% endraw %}{% if b -%}{{- i }}{#+ c #}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "xr3"
+},
+{
+"template": "{% if b +%}{#+ c #}\n{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%- if b %}{%- if b %}{#- c -#}\n\n{% endif %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{ i -}}{{ i -}}  {% if b %}{% endif %}\n",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{%+ set q = 3 +%}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{- i -}}{{- i -}}{%- if b %}{#+ c #}{#- c -#}x{% if b %}{% endif %}{%+ set q = 3 +%}{% endif %}\n",
+"ctx": "main",
+"expected": "33x"
+},
+{
+"template": "{% endif %}{# c #}{%- if b %}{%- endif -%}{%+ set q = 3 +%} {% if b +%}{{ i }}{{ i -}}{% if b %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- set q = 2 -%}{% set q = 1 %}x{%- endif -%} {% if b -%}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "\tx\n\n {#+ c #}{{ i -}}{%- if b %}{% endif %}{%- set q = 2 -%}x{# c #}",
+"ctx": "main",
+"expected": "\tx\n\n 3x"
+},
+{
+"template": "{% raw %}r{% endraw %}{% if b +%}\n{% endif %}{%+ if b %}\n{% endif %}\n",
+"ctx": "main",
+"expected": "r\n"
+},
+{
+"template": "{% if b -%}{# c +#}\n{% raw %}r{% endraw %}\t  \n{% endif %}",
+"ctx": "main",
+"expected": "\nr\t  \n"
+},
+{
+"template": "{%- endif -%}{% if b %}{{- i -}}{%- raw -%} r {%- endraw -%}{# c #}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b +%}{{ i }}{#- c -#}\n\n{#- c -#}{# c #}{%- raw -%} r {%- endraw -%}{% if b %}{% raw %}r{% endraw %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3rr"
+},
+{
+"template": "{{ i -}}\t{#- c -#}x{{- i -}}{%- if b %}{% if b -%}{%+ if b %}x{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "3x3x"
+},
+{
+"template": "  {%- if b %}{{ i }}{# c #}{{ i -}}{{ i -}}{% if b %}{#+ c #}{{- i -}}{%- if b %}{#+ c #}\n\n{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3333\n"
+},
+{
+"template": "{%- set q = 2 -%}\n\n\n{%- raw -%} r {%- endraw -%}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "\t{%- raw -%} r {%- endraw -%}{% if b +%}{{ i -}}x{%- raw -%} r {%- endraw -%}{%- set q = 2 -%}{%- set q = 2 -%}{% endif %}\n\n\t",
+"ctx": "main",
+"expected": "r3xr\n\t"
+},
+{
+"template": "{{ i }}{#+ c #}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": " {{ i }}{{ i -}}{% if b %}{%- set q = 2 -%}{% raw %}r{% endraw %}{% if b %}  {% if b %}\n\n{{- i }}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": " 33r  3"
+},
+{
+"template": "{%+ if b %}{# c +#}{% if b -%}{# c #}  {%- raw -%} r {%- endraw -%}{% if b +%}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{#+ c #}{#- c -#}x{# c +#}  x{%- raw -%} r {%- endraw -%}",
+"ctx": "main",
+"expected": "x  xr"
+},
+{
+"template": "{{ i }}{% raw %}r{% endraw %}{# c +#}\n{#+ c #}{{- i -}}{{- i -}}{{ i -}}",
+"ctx": "main",
+"expected": "3r\n333"
+},
+{
+"template": "{%+ if b %}{%+ set q = 3 +%}{# c +#}{#- c -#}\n{# c #}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{- i }}{# c #}\n\n\t{% raw %}r{% endraw %}{%- if b %}x{% set q = 1 %}{% endif %}",
+"ctx": "main",
+"expected": "3\nrx"
+},
+{
+"template": "{{- i }}{% if b -%}{#- c -#}{% if b +%}{%+ set q = 3 +%}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "  {% if b -%}  {%- if b %}{%- set q = 2 -%}{% raw %}r{% endraw %}{% endif %}{{- i }}\n\n{% endif %}",
+"ctx": "main",
+"expected": "r3\n\n"
+},
+{
+"template": "{{- i -}}{%- raw -%} r {%- endraw -%}{%- set q = 2 -%}\n",
+"ctx": "main",
+"expected": "3r"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}\t\t{%+ set q = 3 +%}x{% if b -%}  {%+ if b %} {%- set q = 2 -%}{%+ set q = 3 +%}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "rx"
+},
+{
+"template": "{% if b %}{{- i -}}{%+ set q = 3 +%}\n\t\t {% endif %}",
+"ctx": "main",
+"expected": "3\n"
+},
+{
+"template": "{%+ if b %}{{- i }}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{#- c -#}\n\n\n{#- c -#}{% set q = 1 %}{%+ set q = 3 +%}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{ i -}}{%- endif -%}  x\t{# c +#} {% if b -%}{% if b +%}  {% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- if b %}{#+ c #}  \n\n{% endif %}",
+"ctx": "main",
+"expected": "  \n\n"
+},
+{
+"template": "{%+ set q = 3 +%}\n\nx{{- i -}}{%- if b %}{#+ c #}{% raw %}r{% endraw %}{% set q = 1 %}{{ i }}{%+ set q = 3 +%}{{- i -}}{%- if b %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "\n\nx3r33"
+},
+{
+"template": "{%- endif -%}{%- if b %}\n\n{#+ c #}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- if b %}{%- set q = 2 -%}{%+ if b %}\n{% raw %}r{% endraw %}{%+ set q = 3 +%}{{- i -}}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r3"
+},
+{
+"template": "x{%+ if b %} \n\n  {#+ c #}\t{#- c -#}{%+ set q = 3 +%}{% endif %}\n",
+"ctx": "main",
+"expected": "x \n\n  "
+},
+{
+"template": "{% set q = 1 %}{% if b +%}{{ i -}}{%+ if b %}\t{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "3\t"
+},
+{
+"template": "{{- i -}}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{% raw %}r{% endraw %}{# c #}{{- i -}}{# c #}{% if b +%}{{ i }}{% if b %} {% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r33 "
+},
+{
+"template": "{%- if b %}\t{{- i }}\n\n\t{% endif %}",
+"ctx": "main",
+"expected": "3\n\n"
+},
+{
+"template": "{% if b -%}\t{#+ c #}{{ i }}\t{% raw %}r{% endraw %}{%- raw -%} r {%- endraw -%}{# c #}{% endif %}\n",
+"ctx": "main",
+"expected": "3\trr"
+},
+{
+"template": "\n{%+ set q = 3 +%}{{ i -}}\n\n{%+ set q = 3 +%}  {% if b -%}{% endif %}\n",
+"ctx": "main",
+"expected": "\n3  "
+},
+{
+"template": "{% if b %}{{- i -}}{{ i }}{%+ set q = 3 +%}\t  {%- if b %}{% if b +%}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{{- i -}}{% set q = 1 %}{{ i }}{#+ c #}{{- i -}}{% if b %}{# c +#}{% endif %}\n",
+"ctx": "main",
+"expected": "333"
+},
+{
+"template": "{%- set q = 2 -%}{% if b +%}{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% if b -%}   {%+ if b %}{% if b -%}{# c +#}{% endif %}{% if b %}\t{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\t"
+},
+{
+"template": "  \n\n{{- i -}}{{ i }}\n\n",
+"ctx": "main",
+"expected": "33\n"
+},
+{
+"template": "{{ i -}}{#- c -#}{{ i -}}{% if b +%}{{ i }}{{ i }}{% endif %}\n",
+"ctx": "main",
+"expected": "3333"
+},
+{
+"template": "{# c #}\t{{- i -}}{{ i }}{% if b -%}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{%- endif -%}{% raw %}r{% endraw %}{%- if b %}{%- if b %}{%- raw -%} r {%- endraw -%}{%+ if b %}{# c +#}{% if b -%}\n{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{{- i -}}\n\n{{- i }}{{ i }}{% if b %}\t{%- raw -%} r {%- endraw -%}x{#+ c #}{%+ set q = 3 +%}{% endif %}",
+"ctx": "main",
+"expected": "333rx"
+},
+{
+"template": "{% if b +%} {% endif %}{# c +#}{{- i }}{%- raw -%} r {%- endraw -%}{# c +#}{%+ set q = 3 +%}{%+ if b %}{# c +#} {%+ set q = 3 +%}{% endif %}",
+"ctx": "main",
+"expected": " 3r "
+},
+{
+"template": "x{% if b -%}x\t{%- if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "xx"
+},
+{
+"template": "{{- i -}}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "  {{ i }}\n{#+ c #}{%- set q = 2 -%}{% if b -%}{# c +#}{% endif %}",
+"ctx": "main",
+"expected": "  3\n"
+},
+{
+"template": "{{ i }}{% if b %}\n{% if b +%}{% if b -%}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%- endif -%}{% if b -%}x{{ i -}}{%- if b %}{#- c -#}{% endif %}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- if b %}{#+ c #}{% if b +%}{{- i }}{# c +#}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{{ i }}{%- if b %}{%- endif -%}{% set q = 1 %}{% raw %}r{% endraw %}x{% if b -%}{{ i -}}{# c +#}{%- endif -%}x{{ i }}",
+"ctx": "main",
+"expected": "3rx3x3"
+},
+{
+"template": "{{- i -}}{% if b %}{#- c -#}{{- i -}}{#+ c #}\n{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "\t{% raw %}r{% endraw %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{% set q = 1 %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "\n{% raw %}r{% endraw %}",
+"ctx": "main",
+"expected": "\nr"
+},
+{
+"template": "{%+ set q = 3 +%}{% set q = 1 %}{%- raw -%} r {%- endraw -%}\t{{ i }}{%+ if b %} {{ i -}}{%- if b %}  {% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r3 3  "
+},
+{
+"template": "{% if b %}{% if b +%}\t{% endif %}\t\t{% endif %}{# c +#}{{- i -}} \n",
+"ctx": "main",
+"expected": "\t\t\t3"
+},
+{
+"template": "x{%- set q = 2 -%}{{ i }}",
+"ctx": "main",
+"expected": "x3"
+},
+{
+"template": "xx{#- c -#}{% raw %}r{% endraw %}{#+ c #}{# c #}   {% if b +%}{{ i -}}{{ i }}\t{% endif %}",
+"ctx": "main",
+"expected": "xxr   33\t"
+},
+{
+"template": "\n\n{% if b -%}{% endif %}",
+"ctx": "main",
+"expected": "\n\n"
+},
+{
+"template": "{% if b %}{# c +#}{% if b +%}{# c #}\n\n{{ i -}} {# c +#}\n\n{%+ if b %}{#- c -#}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\n3\n\n"
+},
+{
+"template": "\n\n",
+"ctx": "main",
+"expected": "\n"
+},
+{
+"template": "{{ i -}}\t{#- c -#}x {% endif %} {%- if b %}\t\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b %}\n{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{- i -}}{#- c -#}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{# c #}{%- raw -%} r {%- endraw -%}{# c #}{#- c -#}{{- i }}\n{{ i -}}{%+ set q = 3 +%}{%- set q = 2 -%}{% if b %}{# c +#}{% endif %}",
+"ctx": "main",
+"expected": "r3\n3"
+},
+{
+"template": "{{ i -}}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}{% if b +%}{{ i -}}{%+ set q = 3 +%}\n\n{%- set q = 2 -%}{# c #}{% raw %}r{% endraw %}{% endif %}\n",
+"ctx": "main",
+"expected": "r3r"
+},
+{
+"template": "{%- if b %}{%- raw -%} r {%- endraw -%}{%- endif -%}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{# c #} {%- endif -%}{% set q = 1 %}{%- if b %}{% endif %}{%+ if b %}{{ i }}{% if b %}{%- endif -%}{{ i }}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "\n{%+ if b %}{%+ set q = 3 +%}{% endif %}",
+"ctx": "main",
+"expected": "\n"
+},
+{
+"template": "\n\n",
+"ctx": "main",
+"expected": "\n"
+},
+{
+"template": "{{ i -}} {{- i -}}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{{ i }}{#+ c #}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{#- c -#}{% raw %}r{% endraw %}{# c #}x{% if b -%}{%+ set q = 3 +%}{# c +#}{# c +#}\t\t{%- set q = 2 -%}{% endif %}\n",
+"ctx": "main",
+"expected": "rx"
+},
+{
+"template": "{%- if b %}{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% endif %}{{ i -}}{% set q = 1 %}{% if b +%}{%+ if b %}{{ i }}{% set q = 1 %}{% if b +%}{% endif %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{# c #}{% if b +%}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% raw %}r{% endraw %}{%- if b %}\t{{- i }}{%- if b %}{%+ if b %}{%+ set q = 3 +%}{% if b %}{% if b -%}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "r3"
+},
+{
+"template": "{{- i }}{%+ set q = 3 +%}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "\tx{#+ c #}\n{%- raw -%} r {%- endraw -%}\n\n\n",
+"ctx": "main",
+"expected": "\txr"
+},
+{
+"template": "\n{%+ if b %}{% endif %}{% if b -%}{{ i }}{% set q = 1 %}{%- set q = 2 -%}{% endif %}",
+"ctx": "main",
+"expected": "\n3"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}{# c #}{% if b %}{#+ c #}{% if b -%}{% if b -%}{%- if b %}  {% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r  "
+},
+{
+"template": "{#- c -#}\n\n {{ i }}{% if b +%}{%- if b %}{%- endif -%}{% endif %}{%- if b %}{% endif %}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{% if b -%}{% set q = 1 %}{%+ set q = 3 +%}\t{{- i -}}{# c +#}\n\n{% if b -%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3\n\n"
+},
+{
+"template": "{% if b +%}{{ i }}{%+ if b %}{% if b +%}{%- endif -%}{#+ c #}x{% raw %}r{% endraw %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3xr"
+},
+{
+"template": "{{ i }}{#- c -#}\n{%+ if b %}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}{%- endif -%}\n{%+ if b %}{# c #}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%+ if b %}{% if b -%}{% set q = 1 %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{ i }}{#- c -#}{%- endif -%}{%- set q = 2 -%}{# c #}{% if b +%}{{ i }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b %}{# c +#}{# c +#}{% set q = 1 %}{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% if b +%}{% set q = 1 %}{{ i -}}{% set q = 1 %}{%+ set q = 3 +%}{% if b %}{#+ c #}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}{% endif %}{%- if b %}\t{# c +#}x{#- c -#}{#- c -#}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- if b %}\n{#- c -#}    {%- raw -%} r {%- endraw -%}\n{%- endif -%}\n\t",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{{ i -}}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{#+ c #}{%- raw -%} r {%- endraw -%}{%- if b %}{%- if b %}{% raw %}r{% endraw %}x{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "rrx"
+},
+{
+"template": "{%+ if b %}{% if b +%} {# c #}{%+ if b %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": " "
+},
+{
+"template": "\n  {%- endif -%}{%+ if b %}{{ i }}{{- i -}}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% set q = 1 %} {# c +#}{#- c -#}{% set q = 1 %}{#- c -#}",
+"ctx": "main",
+"expected": " "
+},
+{
+"template": "{%+ set q = 3 +%}{% if b +%}{% if b -%}{{- i }}{%- endif -%}\t{% endif %}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%- if b %}{#- c -#}{% endif %}{%- if b %}  {%- if b %}{% if b -%}{% raw %}r{% endraw %}\t{#- c -#}{%- if b %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{{ i -}}{{ i }}{%- if b %}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": " {{ i }}{% if b %}{% endif %}",
+"ctx": "main",
+"expected": " 3"
+},
+{
+"template": "{{ i -}}{%- set q = 2 -%}{# c +#}{% if b -%}{%- set q = 2 -%}{% if b %}{%- set q = 2 -%}   {% if b -%}{{- i -}}{# c +#}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{{ i }}{%+ if b %}{% endif %}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{{ i -}}{% if b -%}{{- i }}{%+ if b %}{%- if b %}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{#+ c #}{%- if b %}{% set q = 1 %}{%+ if b %}\n{%- if b %}{{- i }}{{- i }}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{{ i -}}{{ i }}{%- if b %}{% if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{%- endif -%}{# c #}{{- i }}{{- i -}}\t{% endif %}\n{{- i -}}{%+ set q = 3 +%}{% if b +%}{%+ if b %}{{ i }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b +%}  {%- endif -%} ",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{#+ c #}{%- endif -%}  {%+ set q = 3 +%}{% if b %}{%- if b %}\n{% endif %}{# c #}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{{ i }}{%+ if b %}{%+ if b %}\n{% set q = 1 %}{% raw %}r{% endraw %}{%+ set q = 3 +%}{{- i -}}{# c +#}\t{# c +#}{{- i -}}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3r3\t3"
+},
+{
+"template": "{{ i -}}{% if b -%}{{- i }}{% if b %}{%+ if b %}x{#+ c #}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33x"
+},
+{
+"template": "{% if b -%}{%- raw -%} r {%- endraw -%}{# c +#} {# c #}{# c +#}{% endif %}",
+"ctx": "main",
+"expected": "r "
+},
+{
+"template": "{%+ set q = 3 +%}{% endif %}\n{% if b -%}\n{% raw %}r{% endraw %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "x{# c #}{%- set q = 2 -%}{%- endif -%}{{ i -}}{%+ if b %}{%+ if b %}x{{- i }}{{- i }}{% endif %}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": " {{ i }}{{ i }}{%- raw -%} r {%- endraw -%}{%+ set q = 3 +%}{%- raw -%} r {%- endraw -%}x",
+"ctx": "main",
+"expected": " 33rrx"
+},
+{
+"template": "{{ i -}}{% set q = 1 %}{#- c -#}{{ i }}{% raw %}r{% endraw %}{% if b -%}{% set q = 1 %}{%+ if b %}{# c +#}{% if b %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33r"
+},
+{
+"template": "\t\t\t",
+"ctx": "main",
+"expected": "\t\t\t"
+},
+{
+"template": "{% if b +%}{%+ set q = 3 +%}{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% set q = 1 %}{{ i }}{{ i }}{% set q = 1 %}{{ i -}}",
+"ctx": "main",
+"expected": "333"
+},
+{
+"template": "{% raw %}r{% endraw %}\n\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{% if b +%} {{ i }}\n{%- if b %}{{- i -}}{% endif %}\n\nx{% if b -%} {% endif %}{% endif %}",
+"ctx": "main",
+"expected": " 33\nx"
+},
+{
+"template": "{%+ if b %}{% endif %}\n\n{%- raw -%} r {%- endraw -%}{{- i -}}{%- set q = 2 -%}",
+"ctx": "main",
+"expected": "r3"
+},
+{
+"template": "{%+ set q = 3 +%}{% endif %}\n{% set q = 1 %}{%+ if b %}{{ i }}{%- raw -%} r {%- endraw -%}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{#- c -#}{%- set q = 2 -%}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% endif %}{#- c -#}{{ i -}}{% endif %}{%- if b %}{%- if b %}{%+ set q = 3 +%}{% if b -%}{% set q = 1 %}  {% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{{- i -}}{{ i -}}{%- if b %}{{ i -}}{%+ set q = 3 +%}\n\n{{- i -}}{% endif %}",
+"ctx": "main",
+"expected": "3333"
+},
+{
+"template": "{# c #}{%- if b %}{% if b %}{% raw %}r{% endraw %}{{ i -}}{#- c -#}x{{- i -}}{% if b %}{{- i }}{%- endif -%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r3x33"
+},
+{
+"template": "{# c #}{{ i }}x{%+ if b %}x\n\n{%- if b %}{{- i -}}{% endif %}\n{%- if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3xx3"
+},
+{
+"template": "{%- set q = 2 -%}{% if b -%}{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{# c #}{% if b +%}{%- endif -%}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{# c #}x\n\n",
+"ctx": "main",
+"expected": "x\n"
+},
+{
+"template": "{%- set q = 2 -%}{%+ set q = 3 +%}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{ i }}{%- raw -%} r {%- endraw -%}x\n",
+"ctx": "main",
+"expected": "3rx"
+},
+{
+"template": "{% endif %}\t{{ i -}}{# c +#}{% raw %}r{% endraw %} {{ i }}{%- set q = 2 -%}{#+ c #}{% if b +%} ",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{#+ c #}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%- set q = 2 -%}{{ i }}{#+ c #} {% if b -%}{% endif %}{% if b -%}{% raw %}r{% endraw %}{% if b %}{{- i }}{% if b -%}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "3 r3"
+},
+{
+"template": "\n  {% if b +%}{%- if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\n"
+},
+{
+"template": "{% if b -%}{%- if b %}{%+ set q = 3 +%}{# c +#}{% if b -%}{%- raw -%} r {%- endraw -%}{% raw %}r{% endraw %}{% if b -%}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "rr"
+},
+{
+"template": "{% raw %}r{% endraw %}{%- raw -%} r {%- endraw -%}{%- raw -%} r {%- endraw -%} {%- set q = 2 -%}{{- i -}}",
+"ctx": "main",
+"expected": "rrr3"
+},
+{
+"template": "{% if b %}{% if b -%} {% if b +%}  {# c #}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "  "
+},
+{
+"template": "{%- set q = 2 -%}{#+ c #}{# c +#}{%- if b %}{#+ c #}{% if b -%}{{- i }}{{- i -}}\n{%- raw -%} r {%- endraw -%}\n{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33r"
+},
+{
+"template": "{% raw %}r{% endraw %} {{- i -}}{% if b -%}{%- if b %}{{- i -}}{%- raw -%} r {%- endraw -%}\t{# c +#}{#- c -#}{%- set q = 2 -%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r33r"
+},
+{
+"template": " {%- set q = 2 -%}{% if b +%}{%+ if b %}{# c #}\tx{% raw %}r{% endraw %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\txr"
+},
+{
+"template": "{% if b %}{# c #}  {{ i }}\n\n{#- c -#}{% if b +%}\n{%+ if b %}{# c +#}{% set q = 1 %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "  3\n"
+},
+{
+"template": "{{- i }}{% set q = 1 %}{% if b -%}{% if b +%}\n\n{% set q = 1 %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3\n\n"
+},
+{
+"template": "\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "\n{%- set q = 2 -%}{%- endif -%}{%- if b %}\t{{- i }}{% raw %}r{% endraw %}\n\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- if b %}{% set q = 1 %}{% raw %}r{% endraw %}{% endif %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{# c +#}{%- endif -%}{% set q = 1 %}{% if b -%}  {% if b +%}{{ i }}{% endif %}{% if b %}\n{{ i -}}{#- c -#}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "x{%- if b %}{{- i -}}{{- i -}}{% if b +%}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "x33"
+},
+{
+"template": "{% if b +%}{%- raw -%} r {%- endraw -%}{#- c -#}{{ i -}}{%+ if b %}\n\n{%- raw -%} r {%- endraw -%}{%- if b %}\t{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r3r\t"
+},
+{
+"template": "{%+ if b %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "\t{%- set q = 2 -%}{%- raw -%} r {%- endraw -%}\n{%- endif -%}{#+ c #}{% raw %}r{% endraw %}{%- if b %}{%+ set q = 3 +%}{%+ set q = 3 +%}{{- i -}}{{ i }}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%+ if b %}x{{- i }}{{ i -}}{% endif %}",
+"ctx": "main",
+"expected": "x33"
+},
+{
+"template": "{% if b +%}x{{ i }}{% if b +%}{{ i }}x{%+ if b %} {% endif %}{#- c -#}{% if b +%}{{- i -}}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x33x 3"
+},
+{
+"template": "{% if b -%}{%+ set q = 3 +%}{# c +#}x{% endif %}{{- i }}\n",
+"ctx": "main",
+"expected": "x3"
+},
+{
+"template": "x{%- set q = 2 -%}\n\n{%+ if b %}{% if b %} {% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x "
+},
+{
+"template": "{% raw %}r{% endraw %}\nx\t{#- c -#}{#+ c #}{% if b %}{% set q = 1 %}{% if b -%}{{ i }}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "rx3"
+},
+{
+"template": "{%+ set q = 3 +%}{#- c -#}{%- set q = 2 -%}x{% set q = 1 %}\n\n{%- endif -%}{%+ set q = 3 +%}\n{% if b %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{{- i }}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{#- c -#}{%- raw -%} r {%- endraw -%}\n\n{% if b -%} {% endif %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{# c +#}\t\n",
+"ctx": "main",
+"expected": "\t"
+},
+{
+"template": "{# c +#}{{ i }}{# c #}{%- set q = 2 -%}{# c +#}  {% if b %}{#+ c #}{#+ c #}\n  {% endif %}",
+"ctx": "main",
+"expected": "3  "
+},
+{
+"template": "{{ i }}{{ i -}}{{- i }}{%- endif -%}{%- raw -%} r {%- endraw -%}{%- raw -%} r {%- endraw -%}{% if b -%}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{#- c -#}{# c +#}{%- endif -%}{% raw %}r{% endraw %}\n\n{#+ c #}{% if b +%}{% if b -%}{%+ set q = 3 +%}{%- endif -%}{% if b +%}{% endif %}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{{ i -}}{%+ set q = 3 +%}  {% if b -%}{#+ c #}x\t{#- c -#}\n\n{% if b %}\n\n{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3  x\n"
+},
+{
+"template": "{% set q = 1 %}{% if b -%}{%+ set q = 3 +%}\n\n{% endif %}\n",
+"ctx": "main",
+"expected": "\n\n"
+},
+{
+"template": "{{- i }}{{- i }}\n",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{%- endif -%}{{- i -}}{%- set q = 2 -%}{{ i -}}{#- c -#}{%- if b %}{%- if b %}{% endif %}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b +%}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{ i }}{#- c -#}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{# c #}{{ i -}}{%+ set q = 3 +%}{{- i -}}\n{% if b -%}{#- c -#}{%- raw -%} r {%- endraw -%}\n\n{%- set q = 2 -%}{% if b -%}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "33r"
+},
+{
+"template": "{% set q = 1 %}{# c +#}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% if b -%}{% if b +%}{% set q = 1 %}{{ i -}}{% raw %}r{% endraw %}{% if b %}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "3r"
+},
+{
+"template": "{% if b %}{%- raw -%} r {%- endraw -%}{% endif %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{{- i }}{%- endif -%}{{ i }}{%- if b %}{{ i -}}\t",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b -%}{% endif %}{# c #}{{- i -}}{{ i }}{{- i -}}\n\n \n{#+ c #}\n",
+"ctx": "main",
+"expected": "333"
+},
+{
+"template": "{#+ c #}x{# c +#}{#+ c #}{%- if b %}{{- i -}}{% endif %}",
+"ctx": "main",
+"expected": "x3"
+},
+{
+"template": " \n\n{%+ if b %}{#- c -#} \n{%+ set q = 3 +%}{%- if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": " \n\n"
+},
+{
+"template": "{{ i -}}{%- raw -%} r {%- endraw -%}{%- raw -%} r {%- endraw -%}{% raw %}r{% endraw %}{% if b -%}\t{%- set q = 2 -%}{% if b -%}{{- i }}\t{%- if b %}\t{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3rrr3\t"
+},
+{
+"template": "{%- endif -%}{%+ set q = 3 +%}{{- i -}}{%+ set q = 3 +%}{{- i -}}{%+ if b %}{# c +#}{% if b +%}{% endif %}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "  {#+ c #}{# c #}{%+ if b %}{% endif %}\n",
+"ctx": "main",
+"expected": "  "
+},
+{
+"template": "{% raw %}r{% endraw %}{{- i }}\n",
+"ctx": "main",
+"expected": "r3"
+},
+{
+"template": "{% if b -%}{%+ set q = 3 +%}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% set q = 1 %}  \t{%+ set q = 3 +%}{%- set q = 2 -%}   {%- raw -%} r {%- endraw -%}\n",
+"ctx": "main",
+"expected": "  \tr"
+},
+{
+"template": "{%- endif -%}{% if b +%}{% raw %}r{% endraw %}{% endif %}{{- i -}}{% if b -%}{{ i -}}{%+ set q = 3 +%}{{ i }}{% if b +%}{%- endif -%}{% if b -%}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- set q = 2 -%}\t{% if b -%}\n\n\n\n{%+ set q = 3 +%}{{- i -}}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{{ i -}}{%- raw -%} r {%- endraw -%}{# c #}{%- if b %}{{ i -}}{{- i }}{{ i -}}{# c +#}\t{% endif %}",
+"ctx": "main",
+"expected": "3r333\t"
+},
+{
+"template": "{% if b -%}{%- set q = 2 -%}{%+ set q = 3 +%}{%+ set q = 3 +%}{# c #} {% if b +%}\n{% endif %}{% endif %}",
+"ctx": "main",
+"expected": " \n"
+},
+{
+"template": "\n{{ i }}{# c +#}{{- i }} {%- endif -%}{{- i -}}{% if b -%}{{- i }}{% if b %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%+ if b %}{%+ if b %}\n{%- set q = 2 -%}{% if b +%}{{- i -}}{% if b -%}{%- if b %}{#- c -#}x{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3x"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "  {{- i }}{{- i }}{% if b %}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{#- c -#}{#+ c #}{% set q = 1 %}{{ i }}{% if b -%}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{#- c -#}{{ i }}{%- endif -%}{% raw %}r{% endraw %}\t{% if b -%}\n\n\n {%+ if b %}{% set q = 1 %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% raw %}r{% endraw %}  \n\n{#- c -#}{% if b +%}{% endif %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": " {%- set q = 2 -%}\t{%- if b %}{#- c -#}{% endif %} {%- if b %}{{- i }}{{- i }}{#- c -#}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{%+ if b %}{{- i -}}x {{- i -}}{% endif %}\n",
+"ctx": "main",
+"expected": "3x3"
+},
+{
+"template": "{%+ if b %}{%+ set q = 3 +%}\n{% endif %}",
+"ctx": "main",
+"expected": "\n"
+},
+{
+"template": "{# c #}{%- endif -%}  {% if b %}{% set q = 1 %}{% set q = 1 %}{% if b %}{% if b -%}\n\n x{{ i -}}{% endif %}{% endif %}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{# c +#}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "\n{{ i -}}{% endif %}{{- i -}}{# c +#}{% raw %}r{% endraw %}{%- if b %}{%+ set q = 3 +%}{% if b -%}{% if b %}{%+ if b %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% raw %}r{% endraw %}\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{% raw %}r{% endraw %}{% if b +%}{%+ if b %}{#+ c #}\t{% if b -%}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "r\t"
+},
+{
+"template": "  {{- i -}}{%- raw -%} r {%- endraw -%}{% if b -%}{{- i }}{% endif %}",
+"ctx": "main",
+"expected": "3r3"
+},
+{
+"template": "{{- i -}}{{ i }}{% if b %}{% if b %}{% endif %}x{% if b -%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33x"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%} {%- raw -%} r {%- endraw -%}{%- if b %}{% endif %}\n",
+"ctx": "main",
+"expected": "rr"
+},
+{
+"template": " \t{# c #}{# c #}{%+ if b %}{#- c -#}{{- i -}} \t{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "  {{ i -}}{{ i -}}{# c +#}{% if b +%}{%+ if b %}{# c #}{% raw %}r{% endraw %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "  33r"
+},
+{
+"template": "{%+ set q = 3 +%}{% endif %}    {{ i -}}{{ i -}}{{ i -}}\n\n \n{% if b +%}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- if b %}{% raw %}r{% endraw %}{#+ c #}{{ i }}{{ i }}{% endif %}",
+"ctx": "main",
+"expected": "r33"
+},
+{
+"template": "{{- i }}\n\n{%+ set q = 3 +%}{%- if b %}{% endif %}",
+"ctx": "main",
+"expected": "3\n\n"
+},
+{
+"template": "{%- if b %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{#- c -#}{%- raw -%} r {%- endraw -%}{% raw %}r{% endraw %}{%- endif -%}{% raw %}r{% endraw %}{{- i -}}{% if b +%}{% if b %}{% endif %}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{# c +#}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% if b %}\t{%+ set q = 3 +%}{%- set q = 2 -%}{% endif %}",
+"ctx": "main",
+"expected": "\t"
+},
+{
+"template": "{% if b +%} {#- c -#}{% if b +%}{#- c -#}\n\n{# c +#}{% raw %}r{% endraw %}{% if b -%}{% set q = 1 %}\n\n{% set q = 1 %}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "r\n"
+},
+{
+"template": "{% if b +%}{%- set q = 2 -%}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}\t{#- c -#}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{%+ set q = 3 +%}{% if b %}{{ i -}}{# c #}{%- set q = 2 -%}\n{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "\n\n\n{%- raw -%} r {%- endraw -%}\n\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "\n{% if b -%}{% if b +%}{%- raw -%} r {%- endraw -%}{%+ set q = 3 +%}{{- i }}{% if b -%}\t\n\n{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "\nr3"
+},
+{
+"template": "{{ i -}}{% if b -%}{% if b %}{% if b +%}x{{- i }}{% if b %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3x3"
+},
+{
+"template": "{%- set q = 2 -%}x\n",
+"ctx": "main",
+"expected": "x"
+},
+{
+"template": "{%+ set q = 3 +%}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "  {{- i -}}{{- i -}}{%- set q = 2 -%}{% if b -%}{% set q = 1 %}{% if b %}{# c #}{%+ if b %}\n\n{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33\n"
+},
+{
+"template": "{{- i }}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "\n\n{{ i }}{% raw %}r{% endraw %}",
+"ctx": "main",
+"expected": "\n\n3r"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{# c #}{{ i -}}{# c #}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "x{% if b %}{%- set q = 2 -%}{% if b %}{#- c -#}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "x"
+},
+{
+"template": "{%+ set q = 3 +%}{# c #}{% if b %}x{{ i }}{% endif %}\n",
+"ctx": "main",
+"expected": "x3"
+},
+{
+"template": "{% if b -%}{% if b +%}x{{ i }}{%+ set q = 3 +%}{%- set q = 2 -%}{%+ if b %} {% if b -%}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x3 "
+},
+{
+"template": "{%- set q = 2 -%}{%- if b %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "      ",
+"ctx": "main",
+"expected": "      "
+},
+{
+"template": "{#+ c #}{% if b -%}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "\n{{ i -}}{# c +#}{% raw %}r{% endraw %}{%+ if b %}x\n{{ i -}}{% endif %}\n",
+"ctx": "main",
+"expected": "\n3rx\n3"
+},
+{
+"template": "{{ i -}}{%- raw -%} r {%- endraw -%}{{ i -}}{%- raw -%} r {%- endraw -%} ",
+"ctx": "main",
+"expected": "3r3r"
+},
+{
+"template": "\n{% set q = 1 %}\n\n{# c +#}{{- i }}{{ i }}{{ i }}{%- raw -%} r {%- endraw -%}{#+ c #}{%+ if b %}\n\n{% endif %}",
+"ctx": "main",
+"expected": "\n\n333r\n"
+},
+{
+"template": "{% set q = 1 %}{{- i -}}  \n{%- raw -%} r {%- endraw -%}{% if b %}{% endif %}",
+"ctx": "main",
+"expected": "3r"
+},
+{
+"template": " {% set q = 1 %}{%+ if b %}{% if b %}{% if b -%}{% raw %}r{% endraw %}\t{#+ c #}{{ i -}}{{ i }}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r\t33"
+},
+{
+"template": "{% if b %}{# c #}{{ i -}}{#+ c #}x{% endif %}",
+"ctx": "main",
+"expected": "3x"
+},
+{
+"template": "x{%- endif -%}{% if b -%}{# c +#}{% raw %}r{% endraw %}{%- if b %}\n\n{%- endif -%}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%+ if b %}\nx     {# c +#}{% if b %}  {#+ c #}{%- set q = 2 -%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x       "
+},
+{
+"template": "{%+ if b %}x{{ i }}{%- raw -%} r {%- endraw -%}{% endif %}",
+"ctx": "main",
+"expected": "x3r"
+},
+{
+"template": "{% if b -%} {{- i }} \t{% if b +%}{% if b -%}{{- i -}}{# c #}  {{ i }}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3 \t3  3"
+},
+{
+"template": "{%+ if b %}x{% if b -%}{%- if b %}{#- c -#}{% if b -%}{{ i -}}{{- i }}{{- i -}}{%- endif -%}{#- c -#}{% if b -%}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x333"
+},
+{
+"template": "{% raw %}r{% endraw %}{# c #}{% if b %}  {%- endif -%}{#- c -#}{{ i }}",
+"ctx": "main",
+"expected": "r3"
+},
+{
+"template": "{% if b %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{# c #}{% if b -%}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "x  {# c +#}\t{% raw %}r{% endraw %}{# c #}{{- i -}}",
+"ctx": "main",
+"expected": "x  \tr3"
+},
+{
+"template": "{%- if b %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% set q = 1 %}{#+ c #}{#- c -#}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "\t{% if b +%}{% if b %}{% if b +%}{%- endif -%}x\n\n{# c +#}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "x\n\n"
+},
+{
+"template": "{{ i -}}{# c #}{# c #}x{%+ set q = 3 +%}{%- set q = 2 -%}\n\n  \n",
+"ctx": "main",
+"expected": "3x"
+},
+{
+"template": "{% if b +%}{% set q = 1 %}x{% if b %}{#- c -#}{{ i }}{% if b +%}{% set q = 1 %}{{ i }}  {%- set q = 2 -%}{{ i }}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "x333"
+},
+{
+"template": "\n{% if b +%}{% if b %}{% if b -%}{#+ c #}x{{- i -}}{% set q = 1 %}{% raw %}r{% endraw %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\nx3r"
+},
+{
+"template": "\n\n\n{{ i }}",
+"ctx": "main",
+"expected": "\n\n\n3"
+},
+{
+"template": "{% if b +%}{% if b %}\n\n\n{%- if b %}{% if b +%}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{#- c -#}{%+ set q = 3 +%}{%+ if b %}{# c #}{% if b +%}{%+ if b %}{%- endif -%}\n{% endif %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% endif %}\nx{% if b +%}{%- if b %}{%- endif -%}{#+ c #}{#- c -#}  ",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- set q = 2 -%}{% set q = 1 %}{# c #}{# c +#}\n\n{%- raw -%} r {%- endraw -%}\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": " {%+ if b %}{% endif %}",
+"ctx": "main",
+"expected": " "
+},
+{
+"template": "{#- c -#}{#+ c #}{# c +#}{{- i -}}{{- i -}}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{{ i -}}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": " ",
+"ctx": "main",
+"expected": " "
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}{{- i -}}{% if b %}{#- c -#}{%+ set q = 3 +%}{{ i -}}{%- raw -%} r {%- endraw -%}{{- i }}{% endif %}",
+"ctx": "main",
+"expected": "r33r3"
+},
+{
+"template": "{# c +#}{# c +#} {%- raw -%} r {%- endraw -%}{%- if b %} {%+ if b %}\n{% raw %}r{% endraw %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r r"
+},
+{
+"template": "{{- i }}{# c #}{# c #}{{- i }}{{- i -}}",
+"ctx": "main",
+"expected": "333"
+},
+{
+"template": "{% if b +%}{#+ c #}{{- i }}\t{{ i -}}{%- endif -%} \n",
+"ctx": "main",
+"expected": "3\t3"
+},
+{
+"template": "{{- i }}{%- raw -%} r {%- endraw -%}{%- if b %}\n\n{% endif %}",
+"ctx": "main",
+"expected": "3r\n"
+},
+{
+"template": "{#+ c #}{%- set q = 2 -%}{#- c -#}{% raw %}r{% endraw %}\t{#+ c #}",
+"ctx": "main",
+"expected": "r\t"
+},
+{
+"template": "{% if b %}  {% endif %}\n",
+"ctx": "main",
+"expected": "  "
+},
+{
+"template": "{# c #}\n  \n{% raw %}r{% endraw %}{% if b -%}{{ i }}{% set q = 1 %}{% endif %}",
+"ctx": "main",
+"expected": "  \nr3"
+},
+{
+"template": "{%- set q = 2 -%} ",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{- i }}{% endif %}{% if b %}{%- if b %}\n\n{% if b -%}{%- raw -%} r {%- endraw -%}{%- if b %}x{% endif %}{{ i }}\n\n{% endif %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% set q = 1 %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "  \t{% raw %}r{% endraw %}{# c #}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{{- i -}}{% endif %}{%- if b %}x{%- set q = 2 -%}{%+ if b %}  {%- endif -%}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{{ i -}}{{- i }}\n{%+ if b %}{% endif %}",
+"ctx": "main",
+"expected": "33\n"
+},
+{
+"template": "{%- if b %}{% if b -%}   {% endif %}{% if b +%}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "x{%- if b %}{%+ set q = 3 +%}{{- i -}}{% set q = 1 %}{{ i -}}{%+ set q = 3 +%}{%- endif -%}{%+ if b %}{%- set q = 2 -%}{# c #}\n{% endif %}",
+"ctx": "main",
+"expected": "x33"
+},
+{
+"template": "{% if b +%}{% if b -%}{% if b %}x{# c #}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x"
+},
+{
+"template": "{%- set q = 2 -%}{% if b -%}{% if b -%}{%- raw -%} r {%- endraw -%}{%- set q = 2 -%}{%- if b %}{% endif %}{%- set q = 2 -%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "\n{#+ c #}",
+"ctx": "main",
+"expected": "\n"
+},
+{
+"template": "{% if b +%}{#+ c #}{# c +#}x{% endif %}",
+"ctx": "main",
+"expected": "x"
+},
+{
+"template": "{%+ set q = 3 +%}{# c +#}{% endif %}{% if b %}{#- c -#}\n\n\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{#- c -#}{%- set q = 2 -%}{%+ set q = 3 +%}{% if b %}{{ i }}{{ i }}{{ i }}{% endif %}",
+"ctx": "main",
+"expected": "333"
+},
+{
+"template": "{# c +#}{% if b %}{%- if b %}{{- i -}}{# c +#}{{ i }}{%+ if b %}{% if b +%}{% raw %}r{% endraw %}{%- endif -%}{%- raw -%} r {%- endraw -%}{%- set q = 2 -%}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "33rr"
+},
+{
+"template": "\n{%- raw -%} r {%- endraw -%}\t {#+ c #}x{% raw %}r{% endraw %}{%+ set q = 3 +%}{% if b +%}{#+ c #}{% endif %}",
+"ctx": "main",
+"expected": "rxr"
+},
+{
+"template": "{%+ if b %}{%- raw -%} r {%- endraw -%}{% endif %}\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{#- c -#}{% if b +%}{%+ set q = 3 +%}xx{%- if b %}{% set q = 1 %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "xx"
+},
+{
+"template": "{{ i }}{% if b -%}\t{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%- if b %}    {% endif %}{# c +#}{% if b -%}{%- endif -%}{%+ if b %}{# c +#}x{%+ if b %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "    x"
+},
+{
+"template": "{%+ if b %}{%- if b %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{# c +#}{%+ if b %}{{- i }}x{{ i -}}\n\n{%- endif -%}{{- i }}\t{% if b %} {% endif %}\n",
+"ctx": "main",
+"expected": "3x33\t "
+},
+{
+"template": "{# c #}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% if b +%}{# c #}\t{%+ set q = 3 +%}\n\n{%+ if b %}{%- if b %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\t\n\n"
+},
+{
+"template": "{#+ c #}{# c +#}\n{{ i -}}{{- i -}}{% set q = 1 %}\n\n{# c +#}{# c #}{{ i }}\n",
+"ctx": "main",
+"expected": "\n33\n3"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}  {%- if b %}{#- c -#}{%- set q = 2 -%}{% if b %}\n{{ i -}}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "r3"
+},
+{
+"template": "  {{- i -}}{#- c -#}{%+ if b %}{#+ c #}\t{%- if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{% set q = 1 %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{- i -}}{{ i -}}{% endif %}\n{% if b %}  {%+ if b %}{%- set q = 2 -%}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{{ i -}}{% if b %}{{- i }}{% if b +%}{% if b +%}  {%+ set q = 3 +%}{#+ c #}{{- i }}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33  3"
+},
+{
+"template": " {{- i -}}{%- set q = 2 -%}{% set q = 1 %}{#+ c #}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{% if b +%}{#+ c #}{% if b %}{# c +#}{% if b +%}{%- if b %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% if b -%}{% if b %}{# c #} {#+ c #}\t{% endif %}{% endif %}",
+"ctx": "main",
+"expected": " \t"
+},
+{
+"template": "{# c +#}{%- set q = 2 -%}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{- i -}} {%- set q = 2 -%}{% set q = 1 %}{#+ c #}\n\n{%- raw -%} r {%- endraw -%}{% set q = 1 %}{% if b %}{%- raw -%} r {%- endraw -%}{{- i }}{% endif %}",
+"ctx": "main",
+"expected": "3rr3"
+},
+{
+"template": "{% if b %}{%- set q = 2 -%}{{- i }}x{% set q = 1 %}{%- endif -%}  {{ i }}{% set q = 1 %}{%+ set q = 3 +%}{%+ set q = 3 +%}{%+ if b %}{% endif %}\n",
+"ctx": "main",
+"expected": "3x3"
+},
+{
+"template": "{%- endif -%}{% if b +%}\nx{%- endif -%}{% if b %}{% raw %}r{% endraw %}{% set q = 1 %}{{- i }}x\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%+ if b %}x\t{%- if b %}  {# c +#}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x  "
+},
+{
+"template": "    {{ i -}}{{- i -}}\n",
+"ctx": "main",
+"expected": "    33"
+},
+{
+"template": "{%- set q = 2 -%}{{- i -}}{%- set q = 2 -%}{%- if b %} \n\n{{- i -}}{% set q = 1 %}{% endif %}\n",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": " {# c #}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": " {% endif %}{%+ set q = 3 +%}{# c #}{#+ c #}{% set q = 1 %}{% if b %}{{- i -}}{% if b -%}x{% endif %}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- set q = 2 -%}{%- set q = 2 -%}{% if b %}{{- i }}{%+ if b %}{% if b -%}x{%+ if b %}{# c +#}\t{#+ c #}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3x\t"
+},
+{
+"template": "{% set q = 1 %}{%- raw -%} r {%- endraw -%}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "x{{ i }}{#+ c #}{%- endif -%}  {% if b %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}{% if b -%}{% raw %}r{% endraw %}  {# c #}{% if b %}{%- raw -%} r {%- endraw -%}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "rr  r"
+},
+{
+"template": "{%- endif -%}\t{{- i -}}{% if b +%}\n\n{#+ c #}\nx",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b %}\n\n{%- set q = 2 -%}{% if b +%}{% if b %}{%- set q = 2 -%}{{- i }}\t{# c #}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3\t"
+},
+{
+"template": "x{{- i -}}{{ i }}{% if b +%}\n\n{%+ if b %}{% set q = 1 %}{%- if b %}{% if b %}\n{% raw %}r{% endraw %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x33\n\nr"
+},
+{
+"template": "{# c +#}{# c +#}{# c #} {% if b %}{% if b -%}{#- c -#}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": " "
+},
+{
+"template": "{# c +#}{%+ set q = 3 +%}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{# c #}{#- c -#}{#+ c #}{% if b %}{#- c -#}{#- c -#}{{- i }}{% raw %}r{% endraw %}{#+ c #}x{% if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3rx"
+},
+{
+"template": "{% if b +%}{%- set q = 2 -%}{%- set q = 2 -%}{{- i }}  {% set q = 1 %}{% endif %}",
+"ctx": "main",
+"expected": "3  "
+},
+{
+"template": "{{ i -}}{% if b +%}{%+ set q = 3 +%}{%+ if b %}{{- i }}{%- raw -%} r {%- endraw -%}\t{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33r"
+},
+{
+"template": "{{- i -}}{%- set q = 2 -%}{%+ if b %}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{#- c -#}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "  {{ i }}{#+ c #}{# c #} {{ i -}}{%- set q = 2 -%}{% if b %}{%+ if b %}{# c #}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "  3 3"
+},
+{
+"template": "{{ i -}}{% raw %}r{% endraw %}{% endif %}{% raw %}r{% endraw %}{% raw %}r{% endraw %}{%- if b %} {% if b -%}{% if b +%}{#- c -#}{% endif %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b +%}{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% raw %}r{% endraw %}\n{# c #}{%+ if b %}{{ i }}{{- i }}{% if b %}\t{{- i -}}\t{%+ if b %}{% set q = 1 %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r333"
+},
+{
+"template": "{%+ set q = 3 +%}  {{- i }}{% raw %}r{% endraw %}{{- i -}}{# c +#}{# c +#} \n\n",
+"ctx": "main",
+"expected": "3r3 \n"
+},
+{
+"template": "\n  {% endif %}{# c #}{{ i -}}{%- if b %}{% set q = 1 %} {%- raw -%} r {%- endraw -%}{# c #}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b %}{# c #}{# c #}{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% if b +%}{%- endif -%}{{- i }} {%- endif -%}{% if b %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%+ set q = 3 +%}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "\n\n{%+ set q = 3 +%}{{- i }}{{- i }}\n\n\n\n {% endif %}{% raw %}r{% endraw %}{% if b -%}\t\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%+ set q = 3 +%}{%+ if b %}{%- set q = 2 -%}{%+ set q = 3 +%}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% raw %}r{% endraw %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{% set q = 1 %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%+ if b %}{{ i -}}\n\n{{ i -}} {% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{% if b %}{# c #}{%+ set q = 3 +%}{# c +#} {%+ if b %}  {% if b %}{%- endif -%}\n{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "   "
+},
+{
+"template": "\t{# c +#}\t\n",
+"ctx": "main",
+"expected": "\t"
+},
+{
+"template": "{{ i -}}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%- set q = 2 -%}{%- set q = 2 -%}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": " {%+ set q = 3 +%}",
+"ctx": "main",
+"expected": " "
+},
+{
+"template": "{% if b %}{%+ set q = 3 +%}{% if b +%}\t{# c +#}{% if b +%}{{ i -}}{% if b %}{% if b +%}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\t3"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "x{%- endif -%}{# c +#}  {%- raw -%} r {%- endraw -%}{% raw %}r{% endraw %}{% if b %}{# c +#}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "\n\n\n",
+"ctx": "main",
+"expected": "\n\n"
+},
+{
+"template": "{% endif %}{% if b %}{#- c -#}{#- c -#}{{- i }}{%- if b %}x{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% raw %}r{% endraw %}{# c #}{% if b %}{{- i -}}{# c +#}{% if b -%}{% set q = 1 %}{%- raw -%} r {%- endraw -%}{%+ if b %}{%+ set q = 3 +%}{%+ if b %}{% endif %}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "r3r"
+},
+{
+"template": "\t{{ i }}{{- i -}}\t{% if b -%}  \n\t{%+ set q = 3 +%}  {{- i }}{% endif %}",
+"ctx": "main",
+"expected": "\t333"
+},
+{
+"template": "x{# c +#}{% if b %}\n{# c +#}{{- i -}}{%+ if b %} {%- if b %}{%+ if b %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x3"
+},
+{
+"template": "{{ i }}{{- i -}}{#- c -#}{# c +#}{% if b -%}{% raw %}r{% endraw %}x{% endif %}\n",
+"ctx": "main",
+"expected": "33rx"
+},
+{
+"template": "  {% raw %}r{% endraw %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{% set q = 1 %}{{ i }}{#+ c #}{# c #}{{- i -}}{%- set q = 2 -%}{%+ if b %}{#+ c #} x  {% endif %}\n",
+"ctx": "main",
+"expected": "33 x  "
+},
+{
+"template": "{% if b +%}{%- if b %}{% if b -%}{%+ if b %}{%+ if b %}\n\n{%- set q = 2 -%}\t{# c +#}{{- i -}}{%+ set q = 3 +%}{%+ if b %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{% raw %}r{% endraw %}{% if b +%}{% if b -%}{% if b +%}  {{ i }}{% if b %}{% raw %}r{% endraw %}x\t{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "r  3rx\t"
+},
+{
+"template": "{% raw %}r{% endraw %}{% if b %}{#- c -#}\t{%- if b %}  \n{% if b +%}{#- c -#}{{ i -}}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "r  \n3"
+},
+{
+"template": "{%- set q = 2 -%}{{ i }}{# c #}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "x{%- if b %}{%- raw -%} r {%- endraw -%} {% set q = 1 %}{%- if b %}x\n{% if b +%}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "xrx\n"
+},
+{
+"template": "{%- if b %}{% if b %}  {{ i }}{% endif %}{{- i }}\n\n{{- i }}x{#+ c #}{% endif %}",
+"ctx": "main",
+"expected": "  333x"
+},
+{
+"template": "{{- i -}}{% endif %}{% if b %}{% endif %}\t{# c +#}{% if b %}{%+ if b %}  {% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "x{{- i }}",
+"ctx": "main",
+"expected": "x3"
+},
+{
+"template": "\t{%+ if b %}{%+ set q = 3 +%}{% endif %}",
+"ctx": "main",
+"expected": "\t"
+},
+{
+"template": "{{- i }}{{ i -}}{#+ c #}{%+ if b %} {%- set q = 2 -%}{%- raw -%} r {%- endraw -%}{% if b +%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33r"
+},
+{
+"template": "{% endif %}{% if b %}{%+ if b %}\n{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{{- i }}{% if b %}{% if b -%}{%- endif -%}{# c #}{# c #}x{% endif %}",
+"ctx": "main",
+"expected": "3x"
+},
+{
+"template": "{%- if b %}\n\n{{ i -}}{# c #}{# c #}{% if b +%}{%- if b %}\t{{- i -}}{%- if b %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\n33"
+},
+{
+"template": "x{% if b %}{{- i }}{%- raw -%} r {%- endraw -%}{% set q = 1 %} {% if b %}{#- c -#}x{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x3r x"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}{% if b +%}{{ i }}{% endif %}",
+"ctx": "main",
+"expected": "r3"
+},
+{
+"template": "x  {%+ set q = 3 +%}{#- c -#}{# c #}\n",
+"ctx": "main",
+"expected": "x  "
+},
+{
+"template": "x{% if b %}  \n{%- raw -%} r {%- endraw -%}{# c #}{{- i }}  {% endif %}",
+"ctx": "main",
+"expected": "xr3  "
+},
+{
+"template": "{#+ c #}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "\n{{- i -}}{# c #}{% raw %}r{% endraw %}{{ i -}}\n\n{%- endif -%}{% if b +%}{% if b %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{# c +#}{% if b %}{%- endif -%}\n\n\n\n\n\n{#- c -#}{{ i }}{{ i -}}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{%+ set q = 3 +%}\n{# c +#}{%- if b %}  {{- i }}x{% if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\n3x"
+},
+{
+"template": "{% raw %}r{% endraw %}{% set q = 1 %}{{ i }}{#- c -#}",
+"ctx": "main",
+"expected": "r3"
+},
+{
+"template": "{# c #}{%- if b %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "x{%- raw -%} r {%- endraw -%}{% raw %}r{% endraw %}{% if b +%}{# c #} {# c +#}{% raw %}r{% endraw %}\n{% set q = 1 %}{% endif %}",
+"ctx": "main",
+"expected": "xrr r"
+},
+{
+"template": "{%+ set q = 3 +%}{%- raw -%} r {%- endraw -%}x{%- raw -%} r {%- endraw -%}{#+ c #}{% raw %}r{% endraw %}{% set q = 1 %}\t{%- if b %}{% endif %}",
+"ctx": "main",
+"expected": "rxrr"
+},
+{
+"template": " {#+ c #}{#- c -#}{% raw %}r{% endraw %}{% endif %}{% if b +%}{% if b +%}{{ i -}}\n{{ i -}}\t{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% set q = 1 %}{# c +#}{# c #}{{ i }}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{% set q = 1 %}{# c +#} ",
+"ctx": "main",
+"expected": " "
+},
+{
+"template": "  {#- c -#}{%+ if b %}{% if b %}{%- if b %}{{ i }}{% if b -%}\n\n{#+ c #}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{# c +#}{{- i -}}{%+ if b %}{#- c -#}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%+ if b %}{{- i -}}{%+ set q = 3 +%}\t{% if b -%}{{ i }}x\n\n{%- raw -%} r {%- endraw -%}x{%- raw -%} r {%- endraw -%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3\t3xrxr"
+},
+{
+"template": "{%- set q = 2 -%}{{ i -}}{%+ if b %}\n{% endif %}{% if b +%}{%- if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{# c #}{% raw %}r{% endraw %}\n\n\n{%+ set q = 3 +%}{% if b -%}{#+ c #}{%- set q = 2 -%} {# c +#}{{- i -}}{%+ set q = 3 +%}{% endif %}",
+"ctx": "main",
+"expected": "r\n\n3"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}{%+ if b %}\nx{%- if b %}{# c #}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "rx"
+},
+{
+"template": " {#- c -#}{%+ if b %}{%- raw -%} r {%- endraw -%}{#- c -#}{% endif %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{# c +#}{%- set q = 2 -%}\n\n{%- raw -%} r {%- endraw -%}{% endif %}{%- if b %}{%- raw -%} r {%- endraw -%}{% set q = 1 %}{%+ set q = 3 +%}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% endif %}{%+ if b %}{% raw %}r{% endraw %}{% if b %}{% set q = 1 %}{%- endif -%}\n\n{%+ set q = 3 +%}{# c +#}{% if b -%} {% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%+ set q = 3 +%}\t{# c +#}{% set q = 1 %}{%- raw -%} r {%- endraw -%}{#- c -#}{%- raw -%} r {%- endraw -%}{% if b +%}\n\n{%- set q = 2 -%}{% if b -%}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "\trr"
+},
+{
+"template": "{{ i }}{# c +#}{% if b +%}{{ i }}{% set q = 1 %}{{ i -}}{{- i }}{%- if b %}{%+ if b %}\n{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "3333"
+},
+{
+"template": "{%- if b %}{{- i }}{#- c -#}{%- raw -%} r {%- endraw -%}{% endif %}",
+"ctx": "main",
+"expected": "3r"
+},
+{
+"template": "{#- c -#}{%- if b %}{%- if b %}{%- endif -%}{%+ set q = 3 +%}{{ i }}{# c +#}{%- raw -%} r {%- endraw -%}  {% endif %}",
+"ctx": "main",
+"expected": "3r"
+},
+{
+"template": "  {{ i -}}{#+ c #}",
+"ctx": "main",
+"expected": "  3"
+},
+{
+"template": "{% if b +%}{% raw %}r{% endraw %}{% if b -%}  {%+ set q = 3 +%}{%- raw -%} r {%- endraw -%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "rr"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}\n{% if b +%}{% if b -%}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{%+ set q = 3 +%}{%- set q = 2 -%}{%- endif -%}{%- set q = 2 -%}{%- if b %}{% if b %}{% if b +%}{% if b %}{% if b %}{% if b +%}{#- c -#}{%- if b %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% set q = 1 %}{%- raw -%} r {%- endraw -%}{%- if b %}  {# c #}{% endif %}",
+"ctx": "main",
+"expected": "r  "
+},
+{
+"template": "{#- c -#}{%- if b %}{%+ set q = 3 +%}{% if b %}{{ i -}}{{- i }}{{- i -}}{%- set q = 2 -%}{%- endif -%}{% if b +%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "333"
+},
+{
+"template": "{%+ if b %}{% if b +%}{% if b %}{#- c -#}{% if b %}{% set q = 1 %}{# c #}\t\t{{- i -}}{% if b %}\n\n{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3\n"
+},
+{
+"template": "{%- set q = 2 -%}{% set q = 1 %}{%+ set q = 3 +%}{% if b -%}{%- raw -%} r {%- endraw -%}{% raw %}r{% endraw %}{% endif %}",
+"ctx": "main",
+"expected": "rr"
+},
+{
+"template": "{% if b +%}\n{# c #}{{ i }}{#- c -#}{% endif %}\n",
+"ctx": "main",
+"expected": "\n3"
+},
+{
+"template": "{{- i -}}{#+ c #}{%+ if b %}\n{%+ set q = 3 +%}{{- i }}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{%+ if b %}{% endif %}x{% if b +%}{% endif %}\n",
+"ctx": "main",
+"expected": "x"
+},
+{
+"template": "{% set q = 1 %}{{- i -}}{%+ set q = 3 +%}{% set q = 1 %}   {% set q = 1 %}{% raw %}r{% endraw %}\n\n\t\n",
+"ctx": "main",
+"expected": "3   r\n\t"
+},
+{
+"template": "{%+ if b %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{#- c -#}{% if b +%}{{- i }}  {{- i }}{%- set q = 2 -%}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "\n\n\n{{ i -}}{{- i -}}{{- i -}}\t{%- set q = 2 -%} {# c +#}{% if b -%}{% endif %}",
+"ctx": "main",
+"expected": "\n\n\n333"
+},
+{
+"template": "{% set q = 1 %}  \t\n{%- raw -%} r {%- endraw -%}{#- c -#}{%+ set q = 3 +%}\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{{ i }}{%- set q = 2 -%}{% set q = 1 %}{# c #}{% set q = 1 %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{% if b %}\n{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% endif %}{{ i }}{%+ if b %}\n{%- if b %}{% endif %}\n\n{#- c -#}\n{%+ set q = 3 +%}{%- raw -%} r {%- endraw -%}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% set q = 1 %}{{- i -}}{{ i }}{% if b %}{{- i }}{%- raw -%} r {%- endraw -%}{{- i }}{{- i -}}{%+ set q = 3 +%}{% endif %}",
+"ctx": "main",
+"expected": "333r33"
+},
+{
+"template": "{% endif %}{% set q = 1 %}{{ i -}}{% set q = 1 %}{# c +#} {%+ if b %}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "\n\n{{- i -}}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{#+ c #}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": " {# c #}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%- set q = 2 -%}{{ i -}}{{ i }}{% if b +%}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": " {%- set q = 2 -%}{% if b +%}{# c +#}{% set q = 1 %}\t{% endif %}",
+"ctx": "main",
+"expected": "\t"
+},
+{
+"template": "{%- raw -%} r {%- endraw -%}\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "  \t",
+"ctx": "main",
+"expected": "  \t"
+},
+{
+"template": "\t{#+ c #}  {{- i -}}{%- raw -%} r {%- endraw -%}",
+"ctx": "main",
+"expected": "\t3r"
+},
+{
+"template": "{%- endif -%}{% if b -%}{#- c -#}{%+ if b %}{{- i -}}{% if b +%}{{ i -}}{{ i }}{%- set q = 2 -%}{# c +#}{%- endif -%}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{%+ if b %}{% if b +%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% if b %}{{- i -}}{% endif %}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "\n\n{#+ c #}{%- set q = 2 -%}\n\n{%- if b %}{%- if b %}{#+ c #}{% if b -%}\n\n{{- i -}}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\n\n3"
+},
+{
+"template": "{{- i }}{# c +#}{#+ c #}{# c #}{#- c -#}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%- set q = 2 -%}{{- i }}\n\n{# c #}{{ i }}\t{%- endif -%}{% if b +%}{%- if b %}  {% if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "\t{{ i -}}{% if b %}{% if b %} {%- set q = 2 -%}{%- set q = 2 -%}{%- set q = 2 -%}{%- if b %}{% if b -%}{%+ set q = 3 +%}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\t3"
+},
+{
+"template": "{{ i }}{% raw %}r{% endraw %}{#+ c #}{% if b +%}{%- if b %}{% if b -%}{%+ set q = 3 +%}{%+ if b %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3r"
+},
+{
+"template": "{{ i -}}{{- i -}}{% raw %}r{% endraw %}{% if b %}{# c +#}{%- raw -%} r {%- endraw -%}{%- raw -%} r {%- endraw -%}{% endif %}",
+"ctx": "main",
+"expected": "33rrr"
+},
+{
+"template": "  {%+ if b %}{% endif %}",
+"ctx": "main",
+"expected": "  "
+},
+{
+"template": "{#+ c #}\n\n\n\n{%+ if b %}{# c +#}{% endif %}",
+"ctx": "main",
+"expected": "\n\n\n"
+},
+{
+"template": "{%+ set q = 3 +%}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%+ if b %}{%+ if b %}{{- i -}}\n\n{% set q = 1 %}{#- c -#}{# c +#}{%+ set q = 3 +%}\n{% if b +%}x{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3\nx"
+},
+{
+"template": "{{ i -}}{# c #}{% if b -%}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{% set q = 1 %} \t",
+"ctx": "main",
+"expected": " \t"
+},
+{
+"template": "{%+ set q = 3 +%}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%- set q = 2 -%}{{ i -}}{# c #}{{- i }}{%- if b %}{% endif %}\n",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{#- c -#}x",
+"ctx": "main",
+"expected": "x"
+},
+{
+"template": "{{ i }}\n\n{% set q = 1 %}",
+"ctx": "main",
+"expected": "3\n\n"
+},
+{
+"template": "{{ i -}}{% if b +%}{{ i -}}\n{%- endif -%}\n\n",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{%- set q = 2 -%}{%- if b %}{#+ c #} {%- if b %}\n{% endif %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{# c +#}{#+ c #}{% set q = 1 %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%- if b %}{#- c -#}  {% if b %}{% set q = 1 %}{{- i -}}{% if b %}{{- i -}}\n{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "\n\n\n",
+"ctx": "main",
+"expected": "\n\n"
+},
+{
+"template": "{{ i -}}{{- i }}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{{- i }}{{ i -}}{% if b %}x{% if b %}{%+ if b %}{% if b %}{%+ if b %}{{- i -}}\n{%+ set q = 3 +%}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33x3"
+},
+{
+"template": "{# c +#}{% if b -%}{{ i }}{% set q = 1 %}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{{ i }}{#+ c #}{{- i }}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": " {%- if b %}{%- set q = 2 -%}{% set q = 1 %}{% endif %}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% if b -%}x{# c #}{{- i -}}{% endif %}",
+"ctx": "main",
+"expected": "x3"
+},
+{
+"template": "  \n  x{# c +#}{% if b +%}{{- i -}}{{- i -}}{%- endif -%}x{% set q = 1 %}",
+"ctx": "main",
+"expected": "  \n  x33x"
+},
+{
+"template": " \n{%+ if b %}\n{{ i }}{% if b %}{%- set q = 2 -%}{% endif %}{# c #}\n\n{% endif %}",
+"ctx": "main",
+"expected": " \n3\n"
+},
+{
+"template": "{#+ c #}{% set q = 1 %}\n\n{% if b -%}\nx{#+ c #}{#- c -#}{{- i }}\t{% endif %}\n",
+"ctx": "main",
+"expected": "\nx3\t"
+},
+{
+"template": " {%+ if b %}{% endif %}",
+"ctx": "main",
+"expected": " "
+},
+{
+"template": "{{ i -}}\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{{- i -}}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%- endif -%}{%+ if b %}{%- set q = 2 -%}{% set q = 1 %}{% set q = 1 %}{%- raw -%} r {%- endraw -%}\n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{{- i -}}{% raw %}r{% endraw %}",
+"ctx": "main",
+"expected": "3r"
+},
+{
+"template": "{# c +#}{% if b %}{# c +#}{{- i -}}{%- set q = 2 -%}{%- set q = 2 -%}\n\n{% raw %}r{% endraw %}{% if b -%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3r"
+},
+{
+"template": "{%- if b %}{%- set q = 2 -%}{#- c -#}{#- c -#}{{ i }}{{ i -}}{%+ if b %}{% raw %}r{% endraw %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33r"
+},
+{
+"template": "{%- if b %}{%- endif -%}{% set q = 1 %}{{- i -}}x\n\n",
+"ctx": "main",
+"expected": "3x\n"
+},
+{
+"template": "{%+ set q = 3 +%}{#- c -#}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{{ i }} {% raw %}r{% endraw %}\n{{ i -}}{{- i }}{%- raw -%} r {%- endraw -%}  {% if b %}{% endif %}",
+"ctx": "main",
+"expected": "3 r33r"
+},
+{
+"template": "\t{# c #}{% if b +%}{{ i -}}{%+ set q = 3 +%}{%- if b %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{# c +#} ",
+"ctx": "main",
+"expected": " "
+},
+{
+"template": "x{%- raw -%} r {%- endraw -%}{%- raw -%} r {%- endraw -%}{%+ if b %}{%- set q = 2 -%}{% if b %} {# c +#}{#+ c #}{%+ set q = 3 +%}{{- i -}}{% raw %}r{% endraw %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "xrr 3r"
+},
+{
+"template": "{#- c -#}{% if b -%}  {#+ c #}{%- set q = 2 -%}\n{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "\t{%- endif -%}{{ i }}{%+ if b %}{%- if b %}{% if b +%}{{ i -}} \n{#- c -#}{% endif %}{% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b -%}\n\n{% if b %}{% if b -%}x{{- i -}}  {{ i }}{{ i -}}{% raw %}r{% endraw %}{#- c -#}{% endif %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "x333r"
+},
+{
+"template": "{{- i -}}{#+ c #}{#- c -#}{{ i -}}x",
+"ctx": "main",
+"expected": "33x"
+},
+{
+"template": "{{- i }}{# c #}\n\n",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "\t{% if b -%}{# c +#}{# c +#}{#+ c #}{%+ if b %}\n\n{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\n"
+},
+{
+"template": "{# c +#}\n{% if b %}{{- i }}   {% endif %}",
+"ctx": "main",
+"expected": "\n3   "
+},
+{
+"template": "{#+ c #}{# c #}{% if b +%}{% raw %}r{% endraw %}{%- set q = 2 -%}{% endif %}",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{{- i -}}\n\n{% raw %}r{% endraw %}{# c +#}\n{%- if b %}{% raw %}r{% endraw %}{%+ set q = 3 +%}  {#- c -#}{%- raw -%} r {%- endraw -%}{% endif %}\n",
+"ctx": "main",
+"expected": "3rrr"
+},
+{
+"template": "{# c #}{%- if b %}{{ i -}}{%+ set q = 3 +%}{# c #}{% set q = 1 %}{% raw %}r{% endraw %}{% endif %}",
+"ctx": "main",
+"expected": "3r"
+},
+{
+"template": "{% endif %}{%- set q = 2 -%}{%+ set q = 3 +%}\n\n{%+ if b %}  \n\n{{ i -}}{% raw %}r{% endraw %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% set q = 1 %}{% raw %}r{% endraw %}{#+ c #}{%- raw -%} r {%- endraw -%}{{- i -}}  {% if b +%}{%- raw -%} r {%- endraw -%}\t{%- if b %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "rr3r"
+},
+{
+"template": "{%- set q = 2 -%}{%- if b %}x{%- raw -%} r {%- endraw -%}{#- c -#}{% set q = 1 %}{% set q = 1 %}{{- i }}{#- c -#}{% endif %}{# c #}{% if b +%}{% endif %}",
+"ctx": "main",
+"expected": "xr3"
+},
+{
+"template": "{%+ set q = 3 +%}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{% if b +%}{{ i -}}{% endif %}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{%- if b %}{% if b +%}\t{% if b -%}{{- i }}{% if b +%}{% endif %}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "\t3"
+},
+{
+"template": "{% set q = 1 %}{# c +#}{%- set q = 2 -%}{#+ c #}x",
+"ctx": "main",
+"expected": "x"
+},
+{
+"template": "{#- c -#}\n\n{%+ if b %}{{- i -}}{# c #}{{- i -}}{% if b +%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33"
+},
+{
+"template": "{% if b -%}{{ i }}{{- i }}{{- i }}{{ i }}{{ i -}}{% if b -%}\n\t\t{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33333"
+},
+{
+"template": "{# c #}{% raw %}r{% endraw %}{% set q = 1 %}{%+ if b %}{%- set q = 2 -%}{%- endif -%}\n\n{# c #}{%+ set q = 3 +%}\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{% set q = 1 %}{{ i }}{%- if b %}\t{{- i }}{% raw %}r{% endraw %}{# c +#}{{ i -}}\n{%- raw -%} r {%- endraw -%}{% if b +%}{{ i -}}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33r3r3"
+},
+{
+"template": "x\t",
+"ctx": "main",
+"expected": "x\t"
+},
+{
+"template": "{%+ set q = 3 +%}{%+ set q = 3 +%}{{- i }}{%+ if b %}{# c #}{{- i -}}x{% if b %}{%+ set q = 3 +%}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "33x"
+},
+{
+"template": "{% if b +%}{% if b %}{%+ set q = 3 +%}\t{# c +#}{{ i }}\n{% raw %}r{% endraw %}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "\t3\nr"
+},
+{
+"template": "{%- set q = 2 -%}\t{% if b %}{%- set q = 2 -%}{# c #}{%- if b %}  x{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "  x"
+},
+{
+"template": "{#- c -#}  {% raw %}r{% endraw %}{%- if b %}{% raw %}r{% endraw %}{% if b %}x{%+ if b %}{% if b -%}{%- raw -%} r {%- endraw -%}{#- c -#}{#- c -#}{% endif %}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "rrxr"
+},
+{
+"template": "{%- set q = 2 -%}{% set q = 1 %}x{%+ if b %}{% endif %}",
+"ctx": "main",
+"expected": "x"
+},
+{
+"template": "\t{#- c -#}{{ i -}}",
+"ctx": "main",
+"expected": "3"
+},
+{
+"template": "{{- i -}}x{# c +#}{%- if b %}{%+ if b %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "3x"
+},
+{
+"template": "{%+ if b %}{% set q = 1 %}{% set q = 1 %}{#+ c #}{{ i }}{%+ if b %}{%- raw -%} r {%- endraw -%} {#- c -#}{% endif %}{% endif %}",
+"ctx": "main",
+"expected": "3r"
+},
+{
+"template": "{%- if b %}{% endif %}\n",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%- set q = 2 -%}\n\n{%- if b %}{%- set q = 2 -%}{% if b +%}\n\n{{ i -}}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": "\n\n3"
+},
+{
+"template": "{% if b %}{% endif %}{% raw %}r{% endraw %}{# c #}x{%- raw -%} r {%- endraw -%}{#+ c #}{% if b +%}  {%- set q = 2 -%}{%+ set q = 3 +%}{% endif %}",
+"ctx": "main",
+"expected": "rxr"
+},
+{
+"template": "{{ i -}}{#- c -#}{{ i -}}{# c +#}{% set q = 1 %}{% set q = 1 %}{% raw %}r{% endraw %}",
+"ctx": "main",
+"expected": "33r"
+},
+{
+"template": "{%+ if b %}{{- i }}{{ i -}}{# c +#}\n\n\t{{ i -}}{%- endif -%}{%- raw -%} r {%- endraw -%}{{ i -}}{%+ set q = 3 +%}{% if b +%}{% endif %}",
+"ctx": "main",
+"expected": "33\n\n\t3r3"
+},
+{
+"template": "  {{ i -}}{%- endif -%}{% if b +%}{% if b %} {% endif %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{% if b +%} {% if b +%}{{ i }}{%+ if b %}{% endif %}{% endif %}{% endif %}\n",
+"ctx": "main",
+"expected": " 3"
+},
+{
+"template": "{% set q = 1 %}{%- set q = 2 -%}\t\n\n{# c +#}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "  \t{% raw %}r{% endraw %}{# c #}\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": "{# c +#}\n{%- if b %}{% raw %}r{% endraw %}{#- c -#}\n{%+ if b %}{%- endif -%}{% endif %}\n",
+"ctx": "main",
+"expected": "r"
+},
+{
+"template": " {#+ c #}{{ i -}}{{ i -}}{%- if b %}{{- i }}{%- endif -%}",
+"ctx": "main",
+"expected": " 333"
+},
+{
+"template": "{#+ c #}",
+"ctx": "main",
+"expected": ""
+},
+{
+"template": "{%- endif -%}{%+ if b %}  \n",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endif'."
+},
+{
+"template": "{{ x.y }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'x' is undefined"
+},
+{
+"template": "{{ undef_v + 1 }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'undef_v' is undefined"
+},
+{
+"template": "{{ d.nope.deeper }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'dict object' has no attribute 'nope'"
+},
+{
+"template": "{{ \"a\" < 1 }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'<' not supported between instances of 'str' and 'int'"
+},
+{
+"template": "{{ 1 / 0 }}",
+"ctx": "main",
+"error": "ZeroDivisionError",
+"message": "division by zero"
+},
+{
+"template": "{{ 1 // 0 }}",
+"ctx": "main",
+"error": "ZeroDivisionError",
+"message": "integer division or modulo by zero"
+},
+{
+"template": "{{ 5 % 0 }}",
+"ctx": "main",
+"error": "ZeroDivisionError",
+"message": "integer modulo by zero"
+},
+{
+"template": "{{ [1, 2] | sum(start='x') }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "sum() can't sum strings [use ''.join(seq) instead]"
+},
+{
+"template": "{% for a, b in [1, 2] %}{% endfor %}",
+"ctx": "main",
+"error": "TypeError",
+"message": "cannot unpack non-iterable int object"
+},
+{
+"template": "{% for a, b in [(1, 2, 3)] %}{% endfor %}",
+"ctx": "main",
+"error": "ValueError",
+"message": "too many values to unpack (expected 2)"
+},
+{
+"template": "{{ i() }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'int' object is not callable"
+},
+{
+"template": "{{ undef_v() }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'undef_v' is undefined"
+},
+{
+"template": "{{ 'x' | nosuchfilter }}",
+"ctx": "main",
+"error": "TemplateAssertionError",
+"message": "No filter named 'nosuchfilter'."
+},
+{
+"template": "{{ x is nosuchtest }}",
+"ctx": "main",
+"error": "TemplateAssertionError",
+"message": "No test named 'nosuchtest'."
+},
+{
+"template": "{% nosuchtag %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'nosuchtag'."
+},
+{
+"template": "{% if %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Expected an expression, got 'end of statement block'"
+},
+{
+"template": "{% for %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Expected an expression, got 'end of statement block'"
+},
+{
+"template": "{% if b %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Unexpected end of template. Jinja was looking for the following tags: 'elif' or 'else' or 'endif'. The innermost block that needs to be closed is 'if'."
+},
+{
+"template": "{{ 'unclosed",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "unexpected char \"'\" at 3"
+},
+{
+"template": "{{ s.index('zz') }}",
+"ctx": "main",
+"error": "ValueError",
+"message": "substring not found"
+},
+{
+"template": "{{ '%d' % 'x' }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "%d format: a real number is required, not str"
+},
+{
+"template": "{{ '%s %s' % (1,) }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "not enough arguments for format string"
+},
+{
+"template": "{{ '%s' % (1, 2) }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "not all arguments converted during string formatting"
+},
+{
+"template": "{{ nums | select('select') | list }}",
+"ctx": "main",
+"error": "TemplateRuntimeError",
+"message": "No test named 'select'."
+},
+{
+"template": "{{ i in 3 }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "argument of type 'int' is not iterable"
+},
+{
+"template": "{{ 1 in 'abc' }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'in <string>' requires string as left operand, not int"
+},
+{
+"template": "{{ [1, 2] | dictsort }}",
+"ctx": "main",
+"error": "AttributeError",
+"message": "'list' object has no attribute 'items'"
+},
+{
+"template": "{{ {} | first + 1 }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "No first item, sequence was empty."
+},
+{
+"template": "{{ 3 | items | list }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "Can only get item pairs from a mapping."
+},
+{
+"template": "{{ x is defined(1) }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "test_defined() takes 1 positional argument but 2 were given"
+},
+{
+"template": "{{ 'a' | round }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "type str doesn't define __round__ method"
+},
+{
+"template": "{{ (nums | select('odd')) | length }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "object of type 'generator' has no len()"
+},
+{
+"template": "{{ l | sort }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'<' not supported between instances of 'int' and 'str'"
+},
+{
+"template": "{{ x is defined is string }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "You cannot chain multiple tests with is"
+},
+{
+"template": "{% raw %}x",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Missing end of raw directive"
+},
+{
+"template": "{% endfor %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'endfor'."
+},
+{
+"template": "{% else %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Encountered unknown tag 'else'."
+},
+{
+"template": "{{ 1 if }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "unexpected 'end of print statement'"
+},
+{
+"template": "{{ [1, 2][1 2] }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "expected token ',', got 'integer'"
+},
+{
+"template": "{% set %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "Expected an expression, got 'end of statement block'"
+},
+{
+"template": "{{ \"x\" | truncate(1) }}",
+"ctx": "main",
+"error": "AssertionError",
+"message": "expected length >= 3, got 1"
+},
+{
+"template": "{{ loop.index }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'loop' is undefined"
+},
+{
+"template": "{{ range(1, 2, 0) }}",
+"ctx": "main",
+"error": "ValueError",
+"message": "range() arg 3 must not be zero"
+},
+{
+"template": "{{ missing | int }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'missing' is undefined"
+},
+{
+"template": "{{ d.missing | float }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'dict object' has no attribute 'missing'"
+},
+{
+"template": "{{ (i if false) | float }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "the inline if-expression on line 1 evaluated to false and no else section was defined."
+},
+{
+"template": "{{ missing | int(base=2) }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'missing' is undefined"
+},
+{
+"template": "{{ i | indent }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "unsupported operand type(s) for +=: 'int' and 'str'"
+},
+{
+"template": "{{ n | indent }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "unsupported operand type(s) for +=: 'NoneType' and 'str'"
+},
+{
+"template": "{{ b | indent }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "unsupported operand type(s) for +=: 'bool' and 'str'"
+},
+{
+"template": "{{ l | indent }}",
+"ctx": "main",
+"error": "AttributeError",
+"message": "'list' object has no attribute 'splitlines'"
+},
+{
+"template": "{{ d | indent }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "unsupported operand type(s) for +=: 'dict' and 'str'"
+},
+{
+"template": "{{ range(2) | indent }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "unsupported operand type(s) for +=: 'range' and 'str'"
+},
+{
+"template": "{{ missing | indent }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'missing' is undefined"
+},
+{
+"template": "{{ s | indent(2.0) }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "can't multiply sequence by non-int of type 'float'"
+},
+{
+"template": "{{ i | truncate(3) }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "object of type 'int' has no len()"
+},
+{
+"template": "{{ f | truncate(3) }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "object of type 'float' has no len()"
+},
+{
+"template": "{{ n | truncate(3) }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "object of type 'NoneType' has no len()"
+},
+{
+"template": "{{ ml | truncate(3, end=5) }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "object of type 'int' has no len()"
+},
+{
+"template": "{{ (10 ** 400) | float }}",
+"ctx": "main",
+"error": "OverflowError",
+"message": "int too large to convert to float"
+},
+{
+"template": "{{ 10 ** 400 / 1 }}",
+"ctx": "main",
+"error": "OverflowError",
+"message": "integer division result too large for a float"
+},
+{
+"template": "{{ '%e' % 10 ** 400 }}",
+"ctx": "main",
+"error": "OverflowError",
+"message": "int too large to convert to float"
+},
+{
+"template": "{{ '%f' % 10 ** 400 }}",
+"ctx": "main",
+"error": "OverflowError",
+"message": "int too large to convert to float"
+},
+{
+"template": "{{ '%c' % 1114112 }}",
+"ctx": "main",
+"error": "OverflowError",
+"message": "%c arg not in range(0x110000)"
+},
+{
+"template": "{{ 10 ** 400 * 1.0 }}",
+"ctx": "main",
+"error": "OverflowError",
+"message": "int too large to convert to float"
+},
+{
+"template": "{{ 2.0 ** 10000 }}",
+"ctx": "main",
+"error": "OverflowError",
+"message": "(34, 'Result too large')"
+},
+{
+"template": "{{ 10 ** 400.0 }}",
+"ctx": "main",
+"error": "OverflowError",
+"message": "(34, 'Result too large')"
+},
+{
+"template": "{{ 1 | round(1, 'up') }}",
+"ctx": "main",
+"error": "FilterArgumentError",
+"message": "method must be common, ceil or floor"
+},
+{
+"template": "{{ 'x' | sum(start='') }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "sum() can't sum strings [use ''.join(seq) instead]"
+},
+{
+"template": "{{ (nums | select('odd')) | tojson }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "Object of type generator is not JSON serializable"
+},
+{
+"template": "{{ d.items() | unique | list }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "unhashable type: 'list'"
+},
+{
+"template": "{{ d.keys() in d }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "unhashable type: 'dict_keys'"
+},
+{
+"template": "{{ ([1], 2) in d.items() }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "unhashable type: 'list'"
+},
+{
+"template": "{% set v = i if %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "unexpected 'end of statement block'"
+},
+{
+"template": "{{ 01 }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "expected token 'end of print statement', got 'integer'"
+},
+{
+"template": "{{ 0_1 }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "expected token 'end of print statement', got '_1'"
+},
+{
+"template": "{{ 007 }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "expected token 'end of print statement', got 'integer'"
+},
+{
+"template": "{{ 0b12 }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "expected token 'end of print statement', got 'integer'"
+},
+{
+"template": "{{ 1__0 }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "expected token 'end of print statement', got '__0'"
+},
+{
+"template": "{{ 1_ }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "expected token 'end of print statement', got '_'"
+},
+{
+"template": "{{ 0x }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "expected token 'end of print statement', got 'x'"
+},
+{
+"template": "{{ 1e }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "expected token 'end of print statement', got 'e'"
+},
+{
+"template": "{{ \"\\U00110000\" }}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "illegal Unicode character"
+},
+{
+"template": "{% for x in [1] %}{% set loop = 3 %}{% endfor %}",
+"ctx": "main",
+"error": "TemplateAssertionError",
+"message": "Can't assign to special loop variable in for-loop target"
+},
+{
+"template": "{% for loop in [1] %}{% endfor %}",
+"ctx": "main",
+"error": "TemplateAssertionError",
+"message": "Can't assign to special loop variable in for-loop target"
+},
+{
+"template": "{% for a, loop in [(1, 2)] %}{% endfor %}",
+"ctx": "main",
+"error": "TemplateAssertionError",
+"message": "Can't assign to special loop variable in for-loop target"
+},
+{
+"template": "{% for x in [1] %}{% for loop in [2] %}{% endfor %}{% endfor %}",
+"ctx": "main",
+"error": "TemplateAssertionError",
+"message": "Can't assign to special loop variable in for-loop target"
+},
+{
+"template": "{% for x in [1] %}{% if true %}{% set loop = 1 %}{% endif %}{% endfor %}",
+"ctx": "main",
+"error": "TemplateAssertionError",
+"message": "Can't assign to special loop variable in for-loop target"
+},
+{
+"template": "{% for x in [] %}{% else %}{% set loop = 1 %}{% endfor %}",
+"ctx": "main",
+"error": "TemplateAssertionError",
+"message": "Can't assign to special loop variable in for-loop target"
+},
+{
+"template": "{% for x in [1] %}{% filter upper %}{% set loop = 1 %}{% endfilter %}{% endfor %}",
+"ctx": "main",
+"error": "TemplateAssertionError",
+"message": "Can't assign to special loop variable in for-loop target"
+},
+{
+"template": "{% for x in [1] %}{% set loop %}a{% endset %}{% endfor %}",
+"ctx": "main",
+"error": "TemplateAssertionError",
+"message": "Can't assign to special loop variable in for-loop target"
+},
+{
+"template": "{% set true = 5 %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "can't assign to 'const'"
+},
+{
+"template": "{% set True = 1 %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "can't assign to 'const'"
+},
+{
+"template": "{% set none = 1 %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "can't assign to 'const'"
+},
+{
+"template": "{% set None = 1 %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "can't assign to 'const'"
+},
+{
+"template": "{% set false = 1 %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "can't assign to 'const'"
+},
+{
+"template": "{% set False = 1 %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "can't assign to 'const'"
+},
+{
+"template": "{% for true in [1] %}{% endfor %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "can't assign to 'const'"
+},
+{
+"template": "{% set a, true = 1, 2 %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "can't assign to 'tuple'"
+},
+{
+"template": "{% set a, = [1] %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "unexpected '='"
+},
+{
+"template": "{% set a, b, = 1, 2 %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "unexpected '='"
+},
+{
+"template": "{% for a, in [[1]] %}{% endfor %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "expected token 'in', got '['"
+},
+{
+"template": "{% set ns = namespace() %}{% set (ns.x) = 1 %}",
+"ctx": "main",
+"error": "TemplateSyntaxError",
+"message": "can't assign to 'getattr'"
+},
+{
+"template": "{% filter list %}ab{% endfilter %}",
+"ctx": "main",
+"error": "TypeError",
+"message": "sequence item 0: expected str instance, list found"
+},
+{
+"template": "{% filter length %}ab{% endfilter %}",
+"ctx": "main",
+"error": "TypeError",
+"message": "sequence item 0: expected str instance, int found"
+},
+{
+"template": "{% filter int %}12{% endfilter %}",
+"ctx": "main",
+"error": "TypeError",
+"message": "sequence item 0: expected str instance, int found"
+},
+{
+"template": "{% filter first %}{% endfilter %}",
+"ctx": "main",
+"error": "TypeError",
+"message": "sequence item 0: expected str instance, Undefined found"
+},
+{
+"template": "{% filter map('upper') %}ab{% endfilter %}",
+"ctx": "main",
+"error": "TypeError",
+"message": "sequence item 0: expected str instance, generator found"
+},
+{
+"template": "{% filter float %}1{% endfilter %}",
+"ctx": "main",
+"error": "TypeError",
+"message": "sequence item 0: expected str instance, float found"
+},
+{
+"template": "{% filter wordcount %}a b{% endfilter %}",
+"ctx": "main",
+"error": "TypeError",
+"message": "sequence item 0: expected str instance, int found"
+},
+{
+"template": "{{ i[1:] }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'int' object is not subscriptable"
+},
+{
+"template": "{{ f[::-1] }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'float' object is not subscriptable"
+},
+{
+"template": "{{ b[1:2] }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'bool' object is not subscriptable"
+},
+{
+"template": "{{ n[1:] }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'NoneType' object is not subscriptable"
+},
+{
+"template": "{{ d[1:] }}",
+"ctx": "main",
+"error": "KeyError",
+"message": "slice(1, None, None)"
+},
+{
+"template": "{{ d.keys()[1:] }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'dict_keys' object is not subscriptable"
+},
+{
+"template": "{{ d.values()[1:] }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'dict_values' object is not subscriptable"
+},
+{
+"template": "{{ (l | select)[1:] }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'generator' object is not subscriptable"
+},
+{
+"template": "{{ missing[1:] }}",
+"ctx": "main",
+"error": "UndefinedError",
+"message": "'missing' is undefined"
+},
+{
+"template": "{{ range(5)[::0] }}",
+"ctx": "main",
+"error": "ValueError",
+"message": "slice step cannot be zero"
+},
+{
+"template": "{{ 'abc'[missing:] }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "slice indices must be integers or None or have an __index__ method"
+},
+{
+"template": "{{ namespace(a=1)[1:] }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'Namespace' object is not subscriptable"
+},
+{
+"template": "{{ d.get[1:] }}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'builtin_function_or_method' object is not subscriptable"
+},
+{
+"template": "{% for x in (1)[1:] %}{% endfor %}",
+"ctx": "main",
+"error": "TypeError",
+"message": "'int' object is not subscriptable"
+},
+{
+"template": "{% set v = [[1e-7, 0], ({})[1:]] %}",
+"ctx": "main",
+"error": "KeyError",
+"message": "slice(1, None, None)"
+},
+{
+"template": "{% macro m() %}x{% endmacro %}",
+"ctx": "main",
+"unsupported": true,
+"expected": ""
+},
+{
+"template": "{% include 'x' %}",
+"ctx": "main",
+"unsupported": true,
+"error": "TypeError",
+"message": "cannot create weak reference to 'str' object"
+},
+{
+"template": "{% extends 'x' %}",
+"ctx": "main",
+"unsupported": true,
+"error": "TypeError",
+"message": "cannot create weak reference to 'str' object"
+},
+{
+"template": "{% with a = 1 %}{{ a }}{% endwith %}",
+"ctx": "main",
+"unsupported": true,
+"expected": "1"
+},
+{
+"template": "{{ s | e }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "aBc dEf"
+},
+{
+"template": "{{ s | safe }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "aBc dEf"
+},
+{
+"template": "{{ l | batch(2) | list }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "[['a', 1], [None, 2.5], [True]]"
+},
+{
+"template": "{{ l | slice(2) | list }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "[['a', 1, None], [2.5, True]]"
+},
+{
+"template": "{{ IFS | groupby('mask') }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "[]"
+},
+{
+"template": "{{ s | wordwrap(3) }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "aBc\ndEf"
+},
+{
+"template": "{{ s | urlencode }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "aBc%20dEf"
+},
+{
+"template": "{{ nums | map('upper') }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "<generator object sync_do_map at 0x109791040>"
+},
+{
+"template": "{{ d.items() }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "dict_items([('a', 1), ('b', 'two'), ('c', [1, 2]), ('items', 'key named items')])"
+},
+{
+"template": "{{ d.items }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "<built-in method items of dict object at 0x1098149c0>"
+},
+{
+"template": "{{ loop.changed(1) }}",
+"ctx": "main",
+"unsupported": true,
+"error": "UndefinedError",
+"message": "'loop' is undefined"
+},
+{
+"template": "{% for x in l recursive %}{% endfor %}",
+"ctx": "main",
+"unsupported": true,
+"expected": ""
+},
+{
+"template": "{{ d.update({'x': 1}) }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "None"
+},
+{
+"template": "{{ l.append(1) }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "None"
+},
+{
+"template": "{{ cycler(1, 2) }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "<jinja2.utils.Cycler object at 0x1097970e0>"
+},
+{
+"template": "{{ joiner(',') }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "<jinja2.utils.Joiner object at 0x109796f60>"
+},
+{
+"template": "{{ lipsum() }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "<p>Sollicitudin ad penatibus nam magnis auctor adipiscing, pulvinar pede class enim natoque turpis vel, metus aptent tempus tincidunt. Volutpat maecenas diam eros auctor consequat, mattis habitant egestas facilisis.</p>\n<p>Gravida facilisi consequat tellus nunc cras egestas, proin luctus suspendisse ullamcorper venenatis blandit, vitae primis dignissim sociis, ridiculus luctus rhoncus. Justo hac ultricies vulputate duis dolor, cubilia fermentum proin ullamcorper enim nibh, ridiculus donec potenti magna mus, platea aenean. Quisque venenatis nullam mus ullamcorper suscipit, enim consequat habitasse aptent praesent sodales a, ipsum bibendum sociosqu mi semper viverra,. Id iaculis felis cursus nibh ad class, mi posuere at dolor torquent, primis praesent accumsan scelerisque tellus, magna tempor. Aliquam cubilia congue tincidunt vitae congue dui blandit, class pellentesque cras purus mi sit, ridiculus. Est suspendisse hac ipsum placerat id.</p>\n<p>Habitant auctor dui quis magnis lorem, tristique felis nostra eu, orci enim amet arcu libero conubia enim, pede quisque ac tempus hendrerit.</p>\n<p>Purus ac consequat libero pellentesque curabitur, sollicitudin hymenaeos magnis pulvinar faucibus, facilisis feugiat gravida at in, commodo urna. Ad dictum quisque orci ad, molestie felis parturient nascetur nulla aenean, dictumst mattis nunc ac. Habitant posuere scelerisque sed aliquam mauris, proin aenean magna eu ornare porttitor vel, curabitur nam mollis et curae,. Nascetur hac ut egestas fusce consequat fringilla, cras mollis bibendum duis platea, iaculis sapien nam leo malesuada. Adipiscing volutpat platea dui proin, varius habitant mi sit interdum dui, pretium convallis auctor diam.</p>\n<p>Ante ullamcorper ac auctor facilisis felis vel nonummy, et nam eleifend nascetur mattis, feugiat morbi potenti platea erat vehicula, risus. Cum porttitor sem condimentum vivamus, pede nonummy erat quam litora, sollicitudin tortor inceptos neque sem libero ipsum sapien, ornare. Hymenaeos egestas quisque accumsan pellentesque dapibus litora, praesent natoque fusce volutpat vehicula nascetur, magnis libero lacinia erat. Euismod cum ornare dis malesuada cum tellus.</p>"
+},
+{
+"template": "{{ {1: 'int key'} }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "{1: 'int key'}"
+},
+{
+"template": "{{ l[1, 2] }}",
+"ctx": "main",
+"unsupported": true,
+"expected": ""
+},
+{
+"template": "{{ s.encode() }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "b'aBc dEf'"
+},
+{
+"template": "{{ d.__class__ }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "<class 'dict'>"
+},
+{
+"template": "{{ f(*l) }}",
+"ctx": "main",
+"unsupported": true,
+"error": "TypeError",
+"message": "'float' object is not callable"
+},
+{
+"template": "{{ \"%a\" % 'x' }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "'x'"
+},
+{
+"template": "{{ x is callable }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "True"
+},
+{
+"template": "{{ 'x' is sameas 'x' }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "True"
+},
+{
+"template": "{{ \"%.3d\" % 5 }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "005"
+},
+{
+"template": "{{ (1).to_bytes(1, 'big') }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "b'\\x01'"
+},
+{
+"template": "{{ nums | reverse }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "<list_reverseiterator object at 0x1097f1ae0>"
+},
+{
+"template": "{{ d | map }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "<generator object sync_do_map at 0x109790340>"
+},
+{
+"template": "{% if self %}y{% endif %}",
+"ctx": "main",
+"unsupported": true,
+"expected": "y"
+},
+{
+"template": "{{ self }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "<TemplateReference None>"
+},
+{
+"template": "{{ self is defined }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "True"
+},
+{
+"template": "{{ [self] }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "[<TemplateReference None>]"
+},
+{
+"template": "{{ (1|tojson) + '<' }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "1&lt;"
+},
+{
+"template": "{{ '<' + (1|tojson) }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "&lt;1"
+},
+{
+"template": "{{ ('%s'|tojson) % '<' }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "\"&lt;\""
+},
+{
+"template": "{{ (s|tojson).replace('a', '<') }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "\"&lt;Bc dEf\""
+},
+{
+"template": "{{ ('{}'|tojson).format('<') }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "\"&lt;\""
+},
+{
+"template": "{{ ('a'|tojson).join(['<', '>']) }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "&lt;\"a\"&gt;"
+},
+{
+"template": "{{ ('%s'|tojson) | format('<') }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "\"&lt;\""
+},
+{
+"template": "{{ [('a'|tojson) | upper] }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "[Markup('\"A\"')]"
+},
+{
+"template": "{{ [('a'|tojson)[0]] }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "[Markup('\"')]"
+},
+{
+"template": "{{ [('a'|tojson)[1:]] }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "[Markup('a\"')]"
+},
+{
+"template": "{{ ['a'|tojson, 'b'] | sort }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "[Markup('\"a\"'), 'b']"
+},
+{
+"template": "{{ '%s|%r' % ((1|tojson), (1|tojson)) }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "1|Markup('1')"
+},
+{
+"template": "{{ '{}|{!r}'.format(1|tojson, 1|tojson) }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "1|Markup('1')"
+},
+{
+"template": "{{ (1|tojson) == '1' }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "True"
+},
+{
+"template": "{% for c in 'ab'|tojson %}{{ c }}{% endfor %}",
+"ctx": "main",
+"unsupported": true,
+"expected": "\"ab\""
+},
+{
+"template": "{{ ['\\ud83d'] }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "['\\ud83d']"
+},
+{
+"template": "{{ \"\\ud83d\\ude00\" | length }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "2"
+},
+{
+"template": "{{ dict[1:] }}",
+"ctx": "main",
+"unsupported": true,
+"expected": "dict[slice(1, None, None)]"
+}
+]
+}

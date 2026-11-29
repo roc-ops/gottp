@@ -1,0 +1,3 @@
+{
+ "error": "CompileTemplate: failed to compile template: output 1: format=\"jinja2\": jinja2 line 1: the {% macro %} tag is not supported by gottp"
+}
