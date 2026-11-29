@@ -150,8 +150,9 @@ Template structure
 * A child ``<group name="">`` gives sibling records; use ``name="_"`` for the
   null path (`#244 <https://github.com/roc-ops/gottp/issues/244>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-child-group-name-244>`__).
 * Short tag names (``<g>``, ``<o>``, ``<i>`` and the others) in a data line,
-  such as ``<i>`` inside a group, ``<g id="{{ id }}">`` or
-  ``<td><i>{{ name }}</i></td>``, and in a ``<macro>`` or ``<doc>`` body, are
+  such as ``<i>`` inside a group, ``<g id="{{ id }}">``, a ``<g>`` among
+  ``<svg>`` markup lines or ``<td><i>{{ name }}</i></td>``, and in a
+  ``<macro>``, ``<doc>``, ``<input>``, ``<vars>`` or ``<lookup>`` body, are
   template text, with a warning; so are all of them when the rest don't nest
   as XML tags. TTP reads them as tags and fails or gives other results
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#short-tag-names-in-data-lines-gottp-extension-262>`__).

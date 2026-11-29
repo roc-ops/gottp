@@ -135,7 +135,32 @@ func TestShortTagTextRules(t *testing.T) {
 			[]string{`<out> at line 2 is read as text, not as a tag, because it is inside a group`}},
 		// {{ in the attributes.
 		{"<group name=\"s\">\n<g id=\"{{ id }}\">\nx {{ w }}\n</g>\n</group>",
-			[]string{`<g> at line 2 is read as text, not as a tag, because its attributes hold {{ (so is its </g> at line 4)`}},
+			[]string{`<g> at line 2 is read as text, not as a tag, because its attribute id, which TTP doesn't read on <group>, holds {{ (so is its </g> at line 4)`}},
+		{"<group name=\"s\">\n<i class=\"{{ c }}\">\nx {{ w }}\n</i>\n</group>",
+			[]string{`<i> at line 2 is read as text, not as a tag, because its attribute class, which TTP doesn't read on <input>, holds {{`}},
+		// {{ in a TTP attribute: a dynamic path, a tag (no warning).
+		{"<g name=\"ifs.{{ ifname }}\">\ninterface {{ ifname }}\n</g>", nil},
+		{"<group name=\"ifs\">\ninterface {{ ifname }}\n<g NAME=\"ips.{{ ip }}\" contains=\"ip\">\n ip {{ ip }}\n</g>\n</group>", nil},
+		// A short group tag in markup (B2): its parent's lines, or the
+		// top-level lines, have an unknown start tag.
+		{"<group name=\"shapes\">\n<svg id=\"{{ id }}\">\n<g>\n<rect width=\"{{ w }}\"/>\n</g>\n</svg>\n</group>",
+			[]string{`<g> at line 3 is read as text, not as a tag, because it is inside markup (<svg> at line 2) (so is its </g> at line 5)`}},
+		{"<svg id=\"{{ id }}\">\n<g>\n<rect width=\"{{ w }}\"/>\n</g>\n</svg>",
+			[]string{`<g> at line 2 is read as text, not as a tag, because it is inside markup (<svg> at line 1) (so is its </g> at line 4)`}},
+		{"<group name=\"t\">\n<g>\nx {{ x }}\n</g>\n<td>{{ y }}</td>\n</group>",
+			[]string{`<g> at line 2 is read as text, not as a tag, because the template text around it is markup (<td> at line 5) (so is its </g> at line 4)`}},
+		// Nested markup groups are text, inner ones too (one warning per
+		// tag).
+		{"<svg>\n<g>\n<g>\n<rect/>\n</g>\n</g>\n</svg>",
+			[]string{`<g> at line 2 is read as text`, `<g> at line 3 is read as text`}},
+		// Plain text around <g>, and nested <g>: TTP's groups.
+		{"<group name=\"g\">\nA {{ x }}\n<g>\nB {{ y }}\n</g>\n</group>", nil},
+		{"<group name=\"g\">\nA {{ x }}\n<g name=\"h\">\nB {{ y }}\n<g name=\"k\">\n<rect {{ z }}/>\n</g>\n</g>\n</group>", nil},
+		// Short names in an <input>, <vars> or <lookup> body are data (F1).
+		{"<input name=\"i1\" load=\"text\">\nName ann\n<i>\nName joe\n</i>\n</input>",
+			[]string{`<i> at line 3 is read as text, not as a tag, because it is in the body of <input>, which is data`}},
+		{"<vars>\na = \"<v>\"\n</vars>\n<lookup name=\"l\" load=\"csv\">\nk,v\n<g>,1\n</lookup>",
+			[]string{`<v> at line 2 is read as text, not as a tag, because it is in the body of <vars>`, `<g> at line 6 is read as text, not as a tag, because it is in the body of <lookup>`}},
 		// Text on the line.
 		{"<group name=\"g\">\n<td><i>{{ name }}</i></td>\n</group>",
 			[]string{`<i> at line 2 is read as text, not as a tag, because its line has text besides tags`}},

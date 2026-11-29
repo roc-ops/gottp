@@ -1,0 +1,4 @@
+interface Gi1
+ description up
+interface Gi2
+ description down

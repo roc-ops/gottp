@@ -248,6 +248,12 @@ func ShortTagSpans(text string) [][2]int {
 	return out
 }
 
+// bodyName is a short start tag name in a body that scanShortTags skips.
+type bodyName struct {
+	off int    // offset of '<'
+	tag string // the long tag whose body it is in
+}
+
 // scanTag is a tag found by scanShortTags.
 type scanTag struct {
 	name    string
@@ -276,15 +282,24 @@ var topLevelShortTags = map[string]bool{"i": true, "in": true, "o": true, "out":
 // short name is a tag only where its long form would make sense:
 //
 //   - It must be well formed: <name ...>, <name .../> or </name>.
-//     CDATA sections, comments and the bodies of <macro> and <doc> are
-//     skipped: their short names are text.
+//     CDATA sections, comments and the bodies of <macro>, <doc>, <input>,
+//     <vars>, <variables> and <lookup> are skipped: their short names are
+//     text (code, documentation or data). A short start tag in an input,
+//     vars or lookup body gets a warning, as TTP drops it from the body.
 //   - It is text when it is <i>, <in>, <o>, <out> or <v> inside a group
 //     (TTP's input, output and vars tags only mean something at a
-//     template's top level), when its attributes hold "{{", or when its
-//     line has other text once the tags are taken out of it (<td>, words):
-//     text before a start tag or after a closing tag. The body between
-//     them doesn't count, so <out ...>"a","b"</out> is a tag. A closing
-//     tag that closes such a start tag is text too.
+//     template's top level); when one of its attributes that TTP doesn't
+//     read on its long form holds "{{" (see ttpAttributes: <g id="{{ id
+//     }}"> is SVG, <g name="ifs.{{ ifname }}"> is TTP's dynamic path); or
+//     when its line has other text once the tags are taken out of it
+//     (<td>, words): text before a start tag or after a closing tag. The
+//     body between them doesn't count, so <out ...>"a","b"</out> is a tag.
+//     A closing tag that closes such a start tag is text too.
+//   - A <g> or <grp> start tag is text when the template text directly
+//     around it is markup: it sits between a line-leading start tag that
+//     TTP doesn't know (<svg>, <rect>, <td>) and that tag's end tag, or its
+//     enclosing template text (its parent group's own lines, or the
+//     top-level lines) has a line that starts with such a tag.
 //   - The short tags left are paired with each other and with the long
 //     tags (<group>, <input>, ...) on one stack, innermost first, as XML
 //     nests them. If they all nest, they are all tags. If not (an unclosed
@@ -298,8 +313,10 @@ func scanShortTags(text string) (map[int]int, []string) {
 	var (
 		tokens   []scanTag
 		covered  = make([]bool, len(text)) // bytes of tags and comments
+		skipped  = make([]bool, len(text)) // bytes of skipped bodies (dataBodyTags)
 		loose    []int                     // offsets of short names that are not well formed
 		mismatch string                    // the first nesting problem
+		inBody   []bodyName                // short start tags in skipped data bodies
 	)
 	cover := func(from, to int) {
 		for k := from; k < to && k < len(text); k++ {
@@ -371,13 +388,17 @@ func scanShortTags(text string) (map[int]int, []string) {
 			self: !closing && text[end-1] == '/', closedAt: -1}
 		tokens = append(tokens, tag)
 		cover(tag.start, tag.end)
-		if !closing && !tag.self && !isShort && (name == "macro" || name == "doc") {
-			// The body is text (Python code, documentation): skip to the
-			// closing tag.
+		if !closing && !tag.self && !isShort && dataBodyTags[name] {
+			// The body is text or data (Python code, documentation, an
+			// input's text, vars, a lookup table): skip to the closing tag.
 			for j := tag.end; j < len(text); j++ {
 				if strings.HasPrefix(text[j:], "</") && tagNameAt(text, j+2, []string{name}) != "" {
 					i = j - 1
 					break
+				}
+				skipped[j] = true
+				if name != "macro" && name != "doc" && text[j] == '<' && tagNameAt(text, j+1, shortTags) != "" {
+					inBody = append(inBody, bodyName{j, name})
 				}
 				if j == len(text)-1 {
 					i = j
@@ -386,16 +407,18 @@ func scanShortTags(text string) (map[int]int, []string) {
 		}
 	}
 
-	// A short tag whose attributes hold "{{", or whose line has text
-	// besides tags, is text.
+	// A short tag with an attribute that TTP doesn't read holding "{{", or
+	// whose line has text besides tags, is text.
 	for k := range tokens {
 		tag := &tokens[k]
 		if !tag.short {
 			continue
 		}
-		if !tag.closing && strings.Contains(text[tag.start:tag.end], "{{") {
-			tag.text = "its attributes hold {{"
-			continue
+		if !tag.closing {
+			if attr := nonTTPTemplateAttr(text[tag.start:tag.end], tag.name); attr != "" {
+				tag.text = fmt.Sprintf("its attribute %s, which TTP doesn't read on <%s>, holds {{", attr, longTagName[tag.name])
+				continue
+			}
 		}
 		// The text before a start tag and after a closing tag counts;
 		// a tag's body, which may follow the start tag on its line
@@ -418,74 +441,161 @@ func scanShortTags(text string) (map[int]int, []string) {
 		}
 	}
 
-	// Pair the tags, innermost first.
-	var stack []*scanTag
-	textOpen := make(map[string][]*scanTag) // short start tags read as text, by name
-	inGroup := func() bool {
-		for _, open := range stack {
-			if open.name == "group" || open.name == "g" || open.name == "grp" {
-				return true
-			}
-		}
-		return false
+	// Markup: lines that start with a tag TTP doesn't know (<svg ...>,
+	// <rect .../>, <td>), outside comments and skipped bodies.
+	type markupLine struct {
+		off  int
+		name string
 	}
+	var markup []markupLine
+	for ls := 0; ls < len(text); {
+		p := ls
+		for p < len(text) && (text[p] == ' ' || text[p] == '\t') {
+			p++
+		}
+		if name := markupTagName(text, p); name != "" && !covered[p] && !skipped[p] {
+			markup = append(markup, markupLine{p, name})
+		}
+		nl := strings.IndexByte(text[ls:], '\n')
+		if nl < 0 {
+			break
+		}
+		ls += nl + 1
+	}
+	// A short group tag between a markup start tag and its end tag is
+	// text (<svg>, then <g> in it).
 	for k := range tokens {
 		tag := &tokens[k]
-		if tag.short && tag.text == "" && topLevelShortTags[tag.name] && inGroup() {
-			tag.text = "it is inside a group (TTP reads it only at a template's top level)"
-		}
-		if tag.short && tag.text == "" && tag.closing && len(textOpen[tag.name]) > 0 &&
-			(len(stack) == 0 || stack[len(stack)-1].name != tag.name) {
-			tag.text = fmt.Sprintf("it closes a <%s> read as text", tag.name)
-		}
-		if tag.text != "" {
-			open := textOpen[tag.name]
-			switch {
-			case tag.closing && len(open) > 0:
-				open[len(open)-1].closedAt = tag.start
-				tag.folded = true
-				textOpen[tag.name] = open[:len(open)-1]
-			case !tag.closing && !tag.self:
-				textOpen[tag.name] = append(open, tag)
-			}
+		if !tag.short || tag.closing || tag.text != "" || !groupTagNames[tag.name] {
 			continue
 		}
-		switch {
-		case tag.self:
-			// Nothing to pair.
-		case !tag.closing:
-			stack = append(stack, tag)
-		case len(stack) > 0 && stack[len(stack)-1].name == tag.name:
-			stack = stack[:len(stack)-1]
-		case tag.short:
-			if len(stack) == 0 {
-				fail("</%s> at line %d closes no tag", tag.name, lineOf(tag.start))
-			} else {
-				top := stack[len(stack)-1]
-				fail("</%s> at line %d closes <%s> from line %d", tag.name, lineOf(tag.start), top.name, lineOf(top.start))
+		for _, m := range markup {
+			if m.off >= tag.start {
+				break
 			}
-		default:
-			// A long closing tag: pop to its start tag, if there is one.
-			// Short tags left open in between don't nest. A long tag that
-			// doesn't nest is the XML decoder's to report.
-			for j := len(stack) - 1; j >= 0; j-- {
-				if stack[j].name != tag.name || stack[j].short {
-					continue
-				}
-				for _, open := range stack[j+1:] {
-					if open.short {
-						fail("<%s> at line %d is not closed before </%s> at line %d", open.name, lineOf(open.start), tag.name, lineOf(tag.start))
-						break
-					}
-				}
-				stack = stack[:j]
+			if end := markupEndTag(text, m.off, m.name); end > tag.start {
+				tag.text = fmt.Sprintf("it is inside markup (<%s> at line %d)", m.name, lineOf(m.off))
 				break
 			}
 		}
 	}
-	for _, open := range stack {
-		if open.short {
-			fail("<%s> at line %d is never closed", open.name, lineOf(open.start))
+	base := make([]string, len(tokens))
+	for k := range tokens {
+		base[k] = tokens[k].text
+	}
+
+	// Pair the tags, innermost first. A short group tag whose enclosing
+	// template text (its parent group's own lines, or the top-level lines)
+	// has a markup line is text, as on main (<svg id="{{ id }}"> then
+	// <g>): that can make more such tags text, so pair until none changes.
+	for {
+		for k := range tokens {
+			tokens[k].text, tokens[k].closedAt, tokens[k].folded = base[k], -1, false
+		}
+		mismatch = ""
+		parent := make([]int, len(tokens))   // index of each tag's enclosing start tag, or -1
+		markupIn := make(map[int]markupLine) // enclosing start tag (or -1) -> its first markup line
+		var stack []int
+		next := 0                               // the next markup line
+		textOpen := make(map[string][]*scanTag) // short start tags read as text, by name
+		inGroup := func() bool {
+			for _, open := range stack {
+				if groupTagNames[tokens[open].name] || tokens[open].name == "group" {
+					return true
+				}
+			}
+			return false
+		}
+		top := func() int {
+			if len(stack) == 0 {
+				return -1
+			}
+			return stack[len(stack)-1]
+		}
+		for k := range tokens {
+			tag := &tokens[k]
+			for ; next < len(markup) && markup[next].off < tag.start; next++ {
+				if _, ok := markupIn[top()]; !ok {
+					markupIn[top()] = markup[next]
+				}
+			}
+			parent[k] = top()
+			if tag.short && tag.text == "" && topLevelShortTags[tag.name] && inGroup() {
+				tag.text = "it is inside a group (TTP reads it only at a template's top level)"
+			}
+			if tag.short && tag.text == "" && tag.closing && len(textOpen[tag.name]) > 0 &&
+				(len(stack) == 0 || tokens[top()].name != tag.name) {
+				tag.text = fmt.Sprintf("it closes a <%s> read as text", tag.name)
+			}
+			if tag.text != "" {
+				open := textOpen[tag.name]
+				switch {
+				case tag.closing && len(open) > 0:
+					open[len(open)-1].closedAt = tag.start
+					tag.folded = true
+					textOpen[tag.name] = open[:len(open)-1]
+				case !tag.closing && !tag.self:
+					textOpen[tag.name] = append(open, tag)
+				}
+				continue
+			}
+			switch {
+			case tag.self:
+				// Nothing to pair.
+			case !tag.closing:
+				stack = append(stack, k)
+			case len(stack) > 0 && tokens[top()].name == tag.name:
+				stack = stack[:len(stack)-1]
+			case tag.short:
+				if len(stack) == 0 {
+					fail("</%s> at line %d closes no tag", tag.name, lineOf(tag.start))
+				} else {
+					open := tokens[top()]
+					fail("</%s> at line %d closes <%s> from line %d", tag.name, lineOf(tag.start), open.name, lineOf(open.start))
+				}
+			default:
+				// A long closing tag: pop to its start tag, if there is
+				// one. Short tags left open in between don't nest. A long
+				// tag that doesn't nest is the XML decoder's to report.
+				for j := len(stack) - 1; j >= 0; j-- {
+					open := tokens[stack[j]]
+					if open.name != tag.name || open.short {
+						continue
+					}
+					for _, o := range stack[j+1:] {
+						if tokens[o].short {
+							fail("<%s> at line %d is not closed before </%s> at line %d", tokens[o].name, lineOf(tokens[o].start), tag.name, lineOf(tag.start))
+							break
+						}
+					}
+					stack = stack[:j]
+					break
+				}
+			}
+		}
+		for ; next < len(markup); next++ {
+			if _, ok := markupIn[top()]; !ok {
+				markupIn[top()] = markup[next]
+			}
+		}
+		for _, open := range stack {
+			if tokens[open].short {
+				fail("<%s> at line %d is never closed", tokens[open].name, lineOf(tokens[open].start))
+				break
+			}
+		}
+		changed := false
+		for k := range tokens {
+			tag := &tokens[k]
+			if !tag.short || tag.closing || tag.text != "" || !groupTagNames[tag.name] {
+				continue
+			}
+			if m, ok := markupIn[parent[k]]; ok {
+				base[k] = fmt.Sprintf("the template text around it is markup (<%s> at line %d)", m.name, lineOf(m.off))
+				changed = true
+			}
+		}
+		if !changed {
 			break
 		}
 	}
@@ -497,6 +607,9 @@ func scanShortTags(text string) (map[int]int, []string) {
 	var asText []textName
 	for _, off := range loose {
 		asText = append(asText, textName{off, "it is not a well-formed tag"})
+	}
+	for _, b := range inBody {
+		asText = append(asText, textName{b.off, fmt.Sprintf("it is in the body of <%s>, which is data (Python TTP drops the tag and its text from the body)", b.tag)})
 	}
 	var starts map[int]int
 	var warnings []string
@@ -1197,6 +1310,19 @@ func (t *Template) loadOutputBody(content, load string) (interface{}, error) {
 		if err == nil && len(body) > 0 {
 			// gottp reads the name = value lines and skips the rest, as
 			// for <vars>; Python TTP execs the body, which fails.
+			for _, nl := range loader.NotLiteral {
+				if strings.ContainsAny(nl.Value, "\"';") {
+					// Quotes or ';' that don't make a literal
+					// (missing = "-"; sep = ";"): reading the value as
+					// text would give garbage, so the line is skipped.
+					if v, ok := body[nl.Key]; ok && (v == nl.Value || v == strings.Trim(nl.Value, `"'`)) {
+						delete(body, nl.Key)
+					}
+					t.Warnings = append(t.Warnings, fmt.Sprintf("<output> body line %q has a value that is not a Python literal; gottp can't read it, so it skips the line and applies the body's other settings (Python TTP execs the body as Python code)", nl.Line))
+					continue
+				}
+				t.Warnings = append(t.Warnings, fmt.Sprintf("<output> body line %q has a value that is not a Python literal; gottp reads it as the text %q, but Python TTP can't run the body (it ignores the body on a SyntaxError and fails the parse on any other error)", nl.Line, strings.Trim(nl.Value, `"'`)))
+			}
 			for _, line := range loader.Skipped {
 				t.Warnings = append(t.Warnings, fmt.Sprintf("<output> body line %q is not a Python name = value line; gottp skips it and applies the body's other settings, but Python TTP can't run the body (it ignores the body on a SyntaxError and fails the parse on any other error)", line))
 			}

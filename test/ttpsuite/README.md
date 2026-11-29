@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 159 / skipped-by-issue 35 / design 6 of 200
-gottp repros: pass 551 / skipped-by-issue 2 / design 9 of 562
-source-map parity: same 765 / diverge 0 of 765
-stream snapshots: 464 streamable of 765 cases
+gottp repros: pass 554 / skipped-by-issue 2 / design 9 of 565
+source-map parity: same 768 / diverge 0 of 768
+stream snapshots: 464 streamable of 768 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -611,6 +611,9 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue262_short_input_tag` | `<i>` and `<in>` are inputs (#262) | passes |
 | `issue262_short_tag_quoted_gt` | a quoted `>` in a short tag's attribute (`<g name="b>c">`) doesn't end the tag (#262) | passes |
 | `issue262_short_output_tag_quoted_gt` | the same for `<out format="json" description="a>b"/>` (#262) | passes |
+| `issue262_short_group_dynamic_path` | `{{` in a `<g>`'s `name` is TTP's dynamic path (`<g name="ifs.{{ ifname }}">`), not text (#262) | passes |
+| `issue262_nested_short_group_dynamic_path` | the same for a `<g name="ips.{{ ip }}">` child of a `<group>` (#262) | passes |
+| `issue262_short_group_between_text_lines` | a `<g>` with no attributes between plain template lines is a child group (#262) | passes |
 | `issue262_short_input_name_in_group_is_text` | an `<i>` on its own lines inside a group is text, as on main, where TTP reads an input tag and matches each line on its own (#262) | design |
 | `issue262_short_tag_after_text_is_text` | `name <i>{{ name }}</i>` is text, as on main, where TTP's group matches nothing (#262) | design |
 

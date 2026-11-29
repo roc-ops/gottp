@@ -20,6 +20,17 @@ type Loader struct {
 	// Skipped holds the lines LoadPython skipped because they are not a
 	// name = value line (Python's exec would run them, or fail).
 	Skipped []string
+	// NotLiteral holds the name = value lines LoadPython read whose value
+	// is not a Python literal, in order; it keeps such a value as its
+	// text (Python's exec would evaluate it, or fail).
+	NotLiteral []NotLiteralLine
+	fellBack   bool // set by parsePythonValue when it keeps a value as text
+}
+
+// NotLiteralLine is a name = value line whose value is not a Python
+// literal (see Loader.NotLiteral).
+type NotLiteralLine struct {
+	Key, Value, Line string
 }
 
 // NewLoader creates a new variable loader
@@ -100,6 +111,7 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 			continue
 		}
 
+		l.fellBack = false
 		parsed, err := l.parsePythonValue(key, value)
 		switch {
 		case err == nil:
@@ -110,6 +122,9 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 		default:
 			// Remove quotes if present and use as string
 			result[key] = strings.Trim(value, `"'`)
+		}
+		if err != nil || l.fellBack {
+			l.NotLiteral = append(l.NotLiteral, NotLiteralLine{Key: key, Value: value, Line: line})
 		}
 	}
 
@@ -211,6 +226,7 @@ func (l *Loader) parsePythonValue(key, value string) (interface{}, error) {
 
 	// Anything else (a name, an expression) is kept as its text, without
 	// quotes.
+	l.fellBack = true
 	return strings.Trim(value, `"'`), nil
 }
 

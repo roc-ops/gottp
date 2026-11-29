@@ -1,0 +1,4 @@
+<g name="ifs.{{ ifname }}">
+interface {{ ifname }}
+ description {{ desc }}
+</g>
