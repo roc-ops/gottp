@@ -130,7 +130,8 @@ func TestShortTagTextRules(t *testing.T) {
 		// <i>, <in>, <o>, <out> and <v> in a group; the closing tag is
 		// named in its start tag's warning.
 		{"<group name=\"g\">\n<i>\n<name>{{ name }}</name>\n</i>\n</group>",
-			[]string{`<i> at line 2 is read as text, not as a tag, because it is inside a group (TTP reads it only at a template's top level) (so is its </i> at line 4)`}},
+			[]string{`<i> at line 2 is read as text, not as a tag, because it is inside a group, where Python TTP reads it as a child group (so is its </i> at line 4)`,
+				`group "g": tag <name> is read as text, not as a tag: "<name>{{ name }}</name>"`}},
 		{"<g name=\"g\">\n<out/>\nx {{ n }}\n</g>",
 			[]string{`<out> at line 2 is read as text, not as a tag, because it is inside a group`}},
 		// {{ in the attributes.
@@ -144,11 +145,13 @@ func TestShortTagTextRules(t *testing.T) {
 		// A short group tag in markup (B2): its parent's lines, or the
 		// top-level lines, have an unknown start tag.
 		{"<group name=\"shapes\">\n<svg id=\"{{ id }}\">\n<g>\n<rect width=\"{{ w }}\"/>\n</g>\n</svg>\n</group>",
-			[]string{`<g> at line 3 is read as text, not as a tag, because it is inside markup (<svg> at line 2) (so is its </g> at line 5)`}},
+			[]string{`<g> at line 3 is read as text, not as a tag, because it is inside markup (<svg> at line 2) (so is its </g> at line 5)`,
+				`group "shapes": tag <svg> is read as text, not as a tag: "<svg id=\"{{ id }}\">" (and 1 more line)`}},
 		{"<svg id=\"{{ id }}\">\n<g>\n<rect width=\"{{ w }}\"/>\n</g>\n</svg>",
 			[]string{`<g> at line 2 is read as text, not as a tag, because it is inside markup (<svg> at line 1) (so is its </g> at line 4)`}},
 		{"<group name=\"t\">\n<g>\nx {{ x }}\n</g>\n<td>{{ y }}</td>\n</group>",
-			[]string{`<g> at line 2 is read as text, not as a tag, because the template text around it is markup (<td> at line 5) (so is its </g> at line 4)`}},
+			[]string{`<g> at line 2 is read as text, not as a tag, because the template text around it is markup (<td> at line 5) (so is its </g> at line 4)`,
+				`group "t": tag <td> is read as text`}},
 		// Nested markup groups are text, inner ones too (one warning per
 		// tag).
 		{"<svg>\n<g>\n<g>\n<rect/>\n</g>\n</g>\n</svg>",
@@ -163,7 +166,8 @@ func TestShortTagTextRules(t *testing.T) {
 			[]string{`<v> at line 2 is read as text, not as a tag, because it is in the body of <vars>`, `<g> at line 6 is read as text, not as a tag, because it is in the body of <lookup>`}},
 		// Text on the line.
 		{"<group name=\"g\">\n<td><i>{{ name }}</i></td>\n</group>",
-			[]string{`<i> at line 2 is read as text, not as a tag, because its line has text besides tags`}},
+			[]string{`<i> at line 2 is read as text, not as a tag, because its line has text besides tags`,
+				`group "g": tag <td> is read as text`}},
 		{"x <g name=\"a\">\ny {{ n }}\n</g>",
 			[]string{`<g> at line 1 is read as text, not as a tag, because its line has text besides tags (so is its </g> at line 3)`}},
 		// <macro> and <doc> bodies are text.

@@ -1,0 +1,10 @@
+<lookup name="L" load="ini">
+[desc]
+uplink = core
+</lookup>
+<group name="intf">
+interface {{ name }}
+<group name="d" lookup="'d', name='L.desc', add_field='role'">
+ description {{ d }}
+</group>
+</group>

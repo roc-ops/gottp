@@ -23,8 +23,8 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
      - Expand match variable dot-separated name to dictionary
    * - ``itemize`` ✅
      - Produce list of items extracted out of group match results dictionary
-   * - ``lookup`` ❌
-     - Not supported (`#75 <https://github.com/roc-ops/gottp/issues/75>`_): skipped. The ``functions=``/``chain=`` form warns at compile time; the attribute form is skipped with no warning. Use the match variable ``lookup()`` instead
+   * - ``lookup`` ✅
+     - Add a value from a lookup table to the record. The ``template=`` and ``group=`` sources aren't supported (`#306 <https://github.com/roc-ops/gottp/issues/306>`_)
    * - ``str_to_unicode`` ❌
      - Not supported: skipped (Go strings are already Unicode). The ``functions=``/``chain=`` form warns at compile time; the attribute form is skipped with no warning.
    * - ``containsall`` ✅
@@ -199,12 +199,29 @@ Produces list of items extracted out of group match results dictionary.
 lookup
 ------
 
-Not supported in gottp (`#75 <https://github.com/roc-ops/gottp/issues/75>`_).
-``functions="lookup(...)"`` compiles with a warning and is skipped; the
-``lookup=`` attribute is skipped with no warning. No field is added. In Python TTP,
-``lookup('ip', name='ip_table', add_field='hostname')`` adds ``hostname`` from
-the table. Use the match variable function instead:
-``{{ ip | lookup("ip_table", add_field="hostname") }}``.
+``lookup="key, name='table', add_field=False, replace=True, update=False"``
+
+Looks up the record's value of ``key`` in a lookup table and adds what it
+finds: as the field ``add_field``, merged into the record with
+``update=True`` (for a dict), or else in place of the key's value, as in
+Python TTP:
+
+.. code-block:: xml
+
+   <lookup name="apps" load="ini">
+   [ips]
+   10.0.0.1 = app_1
+   </lookup>
+
+   <group name="arp" lookup="'ip', name='apps.ips', add_field='app'">
+   Internet {{ ip }} {{ mac }}
+   </group>
+
+``Internet 10.0.0.1 aaaa.bbbb.cccc`` gives
+``{"arp": {"ip": "10.0.0.1", "mac": "aaaa.bbbb.cccc", "app": "app_1"}}``.
+See :doc:`../Lookup Tables/Lookup Tables` for every argument. The
+``template=`` and ``group=`` sources (another template's or group's results)
+aren't supported (`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
 
 Function Chaining
 -----------------

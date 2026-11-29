@@ -218,8 +218,12 @@ func longName(name string) string {
 	return name
 }
 
-// topLevelTags are the tag names TTP reads only at a template's top
-// level: in a group, every child tag is a child group.
+// topLevelTags are the tag names that mean something only at a
+// template's top level: in a group, TTP reads every child tag as a child
+// group. gottp reads them there as child groups when they are in lower
+// case and long (<output>, <input>), which are always tags, and as text,
+// with a warning, when they are short or not in lower case (<o>, <Output>),
+// which can well be data (#262, #305).
 var topLevelTags = map[string]bool{
 	"i": true, "in": true, "o": true, "out": true, "v": true,
 	"input": true, "output": true, "vars": true, "variables": true,
@@ -590,7 +594,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 			}
 			parent[k] = top()
 			if tag.short && tag.text == "" && topLevelTags[tag.canon] && inGroup() {
-				tag.text = "it is inside a group (TTP reads it only at a template's top level)"
+				tag.text = "it is inside a group, where Python TTP reads it as a child group"
 			}
 			if tag.short && tag.text == "" && tag.closing && len(textOpen[tag.name]) > 0 &&
 				(len(stack) == 0 || tokens[top()].name != tag.name) {
@@ -1268,23 +1272,107 @@ func (t *Template) parseGroup(elem xmlElement) (*Group, error) {
 	group.Pattern = elem.Content
 	group.TailStart = -1
 
-	// Parse nested groups
+	// Every child element is a child group, whatever its tag, as in TTP's
+	// get_children: <output name="x">, <input> or <macro> inside a group
+	// is a child group too (#305). The elements gottp's XML reading sees
+	// here are <group>, <g> and <grp> and the lower-case long tags; the
+	// short and not lower-case tag names (<o>, <Output>) and the tags TTP
+	// doesn't know (<b>, <td>) are text (see scanShortTags and
+	// unknownTagWarning).
 	for childIdx, child := range elem.Children {
-		if strings.ToLower(child.XMLName.Local) == "group" ||
-			strings.ToLower(child.XMLName.Local) == "g" ||
-			strings.ToLower(child.XMLName.Local) == "grp" {
-			if group.TailStart < 0 && childIdx < len(elem.ChildOffsets) {
-				group.TailStart = elem.ChildOffsets[childIdx]
-			}
-			nestedGroup, err := t.parseGroup(child)
-			if err != nil {
-				return nil, err
-			}
-			group.Groups = append(group.Groups, nestedGroup)
+		if group.TailStart < 0 && childIdx < len(elem.ChildOffsets) {
+			group.TailStart = elem.ChildOffsets[childIdx]
 		}
+		nestedGroup, err := t.parseGroup(child)
+		if err != nil {
+			return nil, err
+		}
+		group.Groups = append(group.Groups, nestedGroup)
+	}
+	if w := unknownTagWarning(group.Name, elem.Content); w != "" {
+		t.Warnings = append(t.Warnings, w)
 	}
 
 	return group, nil
+}
+
+// elementStartRe finds an XML start tag: <name>, <name/>, or the same with
+// attributes written name="value" or name='value'.
+var elementStartRe = regexp.MustCompile(`<([A-Za-z_][\w.-]*)(?:\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*\s*(/?)>`)
+
+// unknownTagWarning returns the warning for the tags in a group's text
+// that TTP doesn't know (<b>, <td>, <svg>, <br/>), or "". gottp reads such
+// a tag as text, so a template can match HTML-like data lines
+// (<td>{{ v }}</td>), while Python TTP's XML parser reads every tag inside
+// a group as a child group, whose lines then match on their own (#305).
+// A tag counts when it is an element: self-closing, or with its end tag
+// later in the text. The warning names the first such line and how many
+// other lines have one.
+func unknownTagWarning(groupName, text string) string {
+	var first, firstTag string
+	others := 0
+	seen := map[string]bool{}
+	lastEnd := map[string]int{} // offset of the name's last end tag, or -1
+	for _, m := range elementStartRe.FindAllStringSubmatchIndex(text, -1) {
+		name := text[m[2]:m[3]]
+		if tagNameAt(strings.ToLower(name), 0, caseTags) != "" || tagNameAt(name, 0, knownTags) != "" {
+			// A TTP tag name read as text has a warning of its own
+			// (scanShortTags).
+			continue
+		}
+		if m[4] == m[5] { // not self-closing: its end tag must follow
+			end, ok := lastEnd[name]
+			if !ok {
+				end = lastEndTag(text, name)
+				lastEnd[name] = end
+			}
+			if end < m[1] {
+				continue
+			}
+		}
+		line := strings.TrimSpace(lineText(text, m[0]))
+		if seen[line] {
+			continue
+		}
+		seen[line] = true
+		if first == "" {
+			first, firstTag = line, name
+			continue
+		}
+		others++
+	}
+	if first == "" {
+		return ""
+	}
+	more := ""
+	switch others {
+	case 0:
+	case 1:
+		more = " (and 1 more line)"
+	default:
+		more = fmt.Sprintf(" (and %d more lines)", others)
+	}
+	return fmt.Sprintf("group %q: tag <%s> is read as text, not as a tag: %q%s (Python TTP reads every tag inside a group as a child group, whose lines match on their own)", groupName, firstTag, first, more)
+}
+
+// lastEndTag returns the offset of the last end tag </name> (with optional
+// whitespace before '>') in text, or -1.
+func lastEndTag(text, name string) int {
+	for i := len(text); i > 0; {
+		j := strings.LastIndex(text[:i], "</"+name)
+		if j < 0 {
+			return -1
+		}
+		k := j + 2 + len(name)
+		for k < len(text) && strings.IndexByte(" \t\r\n", text[k]) >= 0 {
+			k++
+		}
+		if k < len(text) && text[k] == '>' {
+			return j
+		}
+		i = j
+	}
+	return -1
 }
 
 // parseInput parses an input element as Python TTP's _input_class reads

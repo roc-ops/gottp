@@ -37,10 +37,13 @@ API
 Not supported
 -------------
 
-* Group ``lookup`` (function and ``lookup=`` attribute) and ``str_to_unicode``
-  are skipped (with a warning in the ``functions=`` form only) (`#75 <https://github.com/roc-ops/gottp/issues/75>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-lookup-and-str_to_unicode-75>`__). The match variable
-  ``lookup()`` works.
+* Group ``str_to_unicode`` is skipped (with a warning in the ``functions=``
+  form only)
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-str_to_unicode>`__).
+* ``lookup``'s ``template=`` and ``group=`` sources (another template's or
+  group's results), in the match and the group function, are ignored; the
+  group function warns
+  (`#306 <https://github.com/roc-ops/gottp/issues/306>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-lookup-with-the-template-or-group-source-306>`__).
 * Output ``validate`` (cerberus) is skipped, with a warning
   (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-80>`__).
 * Output ``validate_yangson`` and the ``n2g`` formatter aren't ported: the
@@ -148,7 +151,7 @@ Template variables
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#include-that-names-no-file-and-csv-tables-gottp-cant-key-96-250>`__).
 * A quoted CSV field that spans lines keeps its newline, which TTP drops
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-csv-field-with-a-newline-keeps-it-250>`__).
-* A lookup's result is a copy, so a macro that edits it doesn't edit the
+* A lookup's result is a copy (the match and the group function's), so a macro that edits it doesn't edit the
   table, where TTP's edit shows in every match of the row and in later parses
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-lookups-result-is-a-copy>`__).
 * ``lookup("a.b")`` finds a lookup named ``a.b`` when there is no lookup
@@ -179,8 +182,14 @@ Template structure
   ``AddInput`` to every child, and keeps a child's own child templates'
   records; TTP drops them
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#child-templates-the-root-templates-own-groups-and-grandchild-templates-197-77>`__).
-* A child ``<group name="">`` gives sibling records; use ``name="_"`` for the
-  null path (`#244 <https://github.com/roc-ops/gottp/issues/244>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-child-group-name-244>`__).
+* A tag TTP doesn't know inside a group (``<td>{{ v }}</td>``, ``<b>``,
+  ``<br/>``) is template text, with a warning; TTP reads every tag inside a
+  group as a child group
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#tags-ttp-doesnt-know-inside-a-group-gottp-extension-305>`__).
+* An unknown group attribute (``Contains=``, ``foo=``) fails the parse with
+  ``KeyError`` when the group saves a record, as in TTP, and also warns when
+  the template compiles
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#unknown-group-attributes-fail-the-parse-when-a-record-is-saved-298>`__).
 * Short tag names (``<g>``, ``<o>``, ``<i>`` and the others) in a data line,
   such as ``<i>`` inside a group, ``<g id="{{ id }}">``, a ``<g>`` among
   ``<svg>`` markup lines or ``<td><i>{{ name }}</i></td>``, and in a

@@ -32,13 +32,13 @@ Group attributes control group behavior and result formation.
    * - ``validate``
      - Not applied as an attribute (`#114 <https://github.com/roc-ops/gottp/issues/114>`_). ``functions="validate(...)"`` runs, but adds different fields from TTP's (`#259 <https://github.com/roc-ops/gottp/issues/259>`_)
    * - ``lookup``
-     - Not supported (`#75 <https://github.com/roc-ops/gottp/issues/75>`_); skipped with no warning (``functions="lookup(...)"`` warns)
+     - Group function ``lookup``: adds a value from a lookup table to the record; see :doc:`../Lookup Tables/Lookup Tables`
    * - ``yang``
      - gottp only: YANG path to validate the group's records against; see :doc:`../YANG Validation`
    * - ``keys``
      - gottp only: comma-separated key field names, returned in ``ParseResult.KeyFields``
 
-A group function given as an attribute is called with the attribute as its arguments, as in Python TTP. An empty attribute is a call without arguments: ``contains=""`` and ``excludeall=""`` drop every record, ``containsall=""``, ``exclude=""``, ``del=""``, ``to_int=""`` and ``expand=""`` keep it, and a function with required arguments (``set=""``, ``record=""``, ``sformat=""``, ``equal=""``, ``items2dict=""``, ``to_ip=""``, ``contains_val=""``, ``exclude_val=""``, ``itemize=""``) fails the parse with Python's ``TypeError`` when it runs on a record.
+A group function given as an attribute is called with the attribute as its arguments, as in Python TTP. The options (``name``, ``input``, ``output``, ``method``, ``default``, ``chain``, ``functions``) are read in any case (``Name=``), but a group function only in lower case. Any other attribute, such as ``Contains=``, ``Void=`` or a typo, is called as a group function of that name, as in TTP, so the parse fails with ``KeyError: 'Contains'`` when the group saves a record; the template compiles with a warning naming it. A custom group function of that name (``CompileOptions.Functions`` or ``ParseOptions.Functions``) runs instead, and gottp's own ``yang`` and ``keys`` (and ``delete``) are read as above. An empty attribute is a call without arguments: ``contains=""`` and ``excludeall=""`` drop every record, ``containsall=""``, ``exclude=""``, ``del=""``, ``to_int=""`` and ``expand=""`` keep it, and a function with required arguments (``set=""``, ``record=""``, ``sformat=""``, ``equal=""``, ``items2dict=""``, ``to_ip=""``, ``contains_val=""``, ``exclude_val=""``, ``itemize=""``) fails the parse with Python's ``TypeError`` when it runs on a record.
 
 Default record
 --------------
@@ -51,6 +51,8 @@ name
 ``name="group_name"``
 
 Group name is used to form the result path. It can contain dynamic parts using match variables: ``{{ variable }}``.
+
+A child group without ``name`` saves its records as records of their own at its parent's path. A child group's ``name=""`` is the key ``""``, as in TTP: its records go under ``""`` in the parent's record (``{"p": {"i": "a", "": {"d": "x"}}}``). A top group's ``name=""`` is anonymous, like a top group without ``name``.
 
 **Examples:**
 

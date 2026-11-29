@@ -1,0 +1,10 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"arp","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"arp[0]"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"arp","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"arp[1]"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"arp","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"arp[2]"}]},
+   {"LineNumber":3,"Matched":false,"Matches":[]}
+  ]
+ }
+}

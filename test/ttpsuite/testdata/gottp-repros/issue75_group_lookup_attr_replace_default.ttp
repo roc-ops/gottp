@@ -1,0 +1,8 @@
+<lookup name="L" load="ini">
+[ips]
+10.0.0.1 = app_1
+10.0.0.3 = app_3
+</lookup>
+<group name="arp" lookup="'ip', name='L.ips'">
+Internet {{ ip }} {{ mac }}
+</group>

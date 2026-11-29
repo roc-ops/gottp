@@ -1,0 +1,6 @@
+<group name="i">
+interface {{ name }}
+<Output name="x">
+ description {{ d }}
+</Output>
+</group>

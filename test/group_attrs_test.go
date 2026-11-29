@@ -1,0 +1,209 @@
+package test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/roc-ops/gottp"
+)
+
+// An attribute that is no group option and no group function (#298):
+// Python TTP calls it as a group function of that exact name and its parse
+// fails with KeyError when the group saves a record. gottp warns when the
+// template compiles and fails the parse the same way.
+func TestUnknownGroupAttributeKeyError(t *testing.T) {
+	for _, c := range []struct {
+		tmpl, data, key, hint string
+	}{
+		{"<group name=\"g\" Contains=\"m\">\ni {{ n }}\n</group>", "i a\n", "Contains", "write contains="},
+		{"<group name=\"g\" Void=\"\">\ni {{ n }}\n</group>", "i a\n", "Void", "write void="},
+		{"<group name=\"g\" Lookup=\"n, name='t'\">\ni {{ n }}\n</group>", "i a\n", "Lookup", "write lookup="},
+		{"<group name=\"g\" foo=\"x\">\ni {{ n }}\n</group>", "i a\n", "foo", ""},
+		{"<group name=\"g\" contians=\"n\">\ni {{ n }}\n</group>", "i a\n", "contians", "the most similar: contains"},
+		// A child group's attribute, and an <input> inside a group, which
+		// is a child group whose load= is such an attribute (#305).
+		{"<group name=\"g\">\ni {{ n }}\n<group name=\"c\" Yang=\"x\">\n j {{ m }}\n</group>\n</group>", "i a\n j b\n", "Yang", ""},
+		{"<group name=\"g\">\ni {{ n }}\n<input load=\"text\">\n j {{ m }}\n</input>\n</group>", "i a\n j b\n", "load", ""},
+	} {
+		ct, err := gottp.CompileTemplate(c.tmpl)
+		if err != nil {
+			t.Fatalf("%q: compile: %v", c.tmpl, err)
+		}
+		warned := false
+		for _, w := range ct.GetWarnings() {
+			if strings.Contains(w, "attribute "+c.key+"= is not a group option or a group function") && strings.Contains(w, "KeyError: '"+c.key+"'") && strings.Contains(w, c.hint) {
+				warned = true
+			}
+		}
+		if !warned {
+			t.Errorf("%q: warnings %q lack one for %s=", c.tmpl, ct.GetWarnings(), c.key)
+		}
+		_, err = ct.Parse(gottp.Inputs{"Default_Input": c.data}, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), "KeyError: '"+c.key+"'") {
+			t.Errorf("%q: parse error = %v, want KeyError: '%s'", c.tmpl, err, c.key)
+		}
+	}
+}
+
+// Group options in any case, TTP's group functions and gottp's own
+// attributes (yang=, keys=, delete=) are known: no warning, no error.
+func TestKnownGroupAttributesNoKeyError(t *testing.T) {
+	tmpl := "<group NAME=\"g\" Method=\"group\" DEFAULT=\"d\" keys=\"n\" delete=\"x\" contains=\"n\" void=\"false\">\ni {{ n }}\n</group>"
+	ct, err := gottp.CompileTemplate(tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range ct.GetWarnings() {
+		if strings.Contains(w, "is not a group option") {
+			t.Errorf("unexpected warning %q", w)
+		}
+	}
+	if _, err := ct.Parse(gottp.Inputs{"Default_Input": "i a\n"}, nil, nil); err != nil {
+		t.Errorf("parse: %v", err)
+	}
+}
+
+// A custom group function of the attribute's name runs instead: from
+// CompileOptions (which drops the warning) or from ParseOptions.
+func TestUnknownGroupAttributeCustomFunction(t *testing.T) {
+	mark := func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
+		data["marked"] = true
+		return data, true, nil
+	}
+	fns := &gottp.Functions{Group: map[string]gottp.GroupFunc{"Mark": mark}}
+	tmpl := "<group name=\"g\" Mark=\"\">\ni {{ n }}\n</group>"
+
+	ct, err := gottp.CompileTemplateWithOptions(tmpl, &gottp.CompileOptions{Functions: fns})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range ct.GetWarnings() {
+		if strings.Contains(w, "Mark=") {
+			t.Errorf("compile-time function: unexpected warning %q", w)
+		}
+	}
+	res, err := ct.Parse(gottp.Inputs{"Default_Input": "i a\n"}, nil, nil)
+	if err != nil || !strings.Contains(toJSON(res), `"marked":true`) {
+		t.Errorf("compile-time function: result %s, error %v", toJSON(res), err)
+	}
+
+	ct, err = gottp.CompileTemplate(tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = ct.Parse(gottp.Inputs{"Default_Input": "i a\n"}, nil, &gottp.ParseOptions{Functions: fns})
+	if err != nil || !strings.Contains(toJSON(res), `"marked":true`) {
+		t.Errorf("per-parse function: result %s, error %v", toJSON(res), err)
+	}
+}
+
+// The group function lookup (#75) fails as TTP's does on a call Python
+// can't bind, warns about the template= and group= sources gottp doesn't
+// support (#306), and reads ParseOptions.Lookups.
+func TestGroupLookupErrorsAndSources(t *testing.T) {
+	for attr, want := range map[string]string{
+		`lookup=""`:                         "TypeError: lookup() missing 1 required positional argument: 'key'",
+		`lookup="'n', name='t', foo=1"`:     "TypeError: lookup() got an unexpected keyword argument 'foo'",
+		`lookup="'n', 't', name='t'"`:       "TypeError: lookup() got multiple values for argument 'name'",
+		`functions="lookup(name='t')"`:      "TypeError: lookup() missing 1 required positional argument: 'key'",
+		`lookup="'n', 1, 2, 3, 4, 5, 6, 7"`: "TypeError: lookup() takes from 2 to 8 positional arguments but 9 were given",
+	} {
+		tmpl := "<group name=\"g\" " + attr + ">\ni {{ n }}\n</group>"
+		ct, err := gottp.CompileTemplate(tmpl)
+		if err != nil {
+			t.Fatalf("%s: compile: %v", attr, err)
+		}
+		if _, err := ct.Parse(gottp.Inputs{"Default_Input": "i a\n"}, nil, nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: parse error = %v, want %s", attr, err, want)
+		}
+	}
+
+	for _, source := range []string{"template", "group"} {
+		tmpl := "<group name=\"g\" lookup=\"'n', " + source + "='x'\">\ni {{ n }}\n</group>"
+		ct, err := gottp.CompileTemplate(tmpl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		warned := false
+		for _, w := range ct.GetWarnings() {
+			warned = warned || strings.Contains(w, "the "+source+"= source") && strings.Contains(w, "#306")
+		}
+		if !warned {
+			t.Errorf("%s=: warnings %q lack the unsupported source", source, ct.GetWarnings())
+		}
+		res, err := ct.Parse(gottp.Inputs{"Default_Input": "i a\n"}, nil, nil)
+		if err != nil || toJSON(res) != `[{"g":{"n":"a"}}]` {
+			t.Errorf("%s=: result %s, error %v", source, toJSON(res), err)
+		}
+	}
+
+	ct, err := gottp.CompileTemplate("<group name=\"g\" lookup=\"'n', name='t.x', add_field='f'\">\ni {{ n }}\n</group>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range ct.GetWarnings() {
+		if strings.Contains(w, "lookup") {
+			t.Errorf("unexpected warning %q", w)
+		}
+	}
+	res, err := ct.Parse(gottp.Inputs{"Default_Input": "i a\n"}, nil, &gottp.ParseOptions{
+		Lookups: map[string]map[string]interface{}{"t": {"x": map[string]interface{}{"a": "found"}}},
+	})
+	if err != nil || toJSON(res) != `[{"g":{"f":"found","n":"a"}}]` {
+		t.Errorf("ParseOptions.Lookups: result %s, error %v", toJSON(res), err)
+	}
+}
+
+// A looked-up dict is a copy: a group macro that edits it doesn't edit the
+// table, so the next record and the next parse see the table unchanged.
+func TestGroupLookupResultIsCopy(t *testing.T) {
+	tmpl := `<lookup name="t" load="yaml">
+a:
+  role: core
+</lookup>
+<macro>
+def m(data):
+    data["info"]["role"] = data["info"]["role"] + "!"
+    return data
+</macro>
+<group name="g*" lookup="'n', name='t', add_field='info'" macro="m">
+i {{ n }}
+</group>`
+	ct, err := gottp.CompileTemplate(tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		res, err := ct.Parse(gottp.Inputs{"Default_Input": "i a\ni a\n"}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := toJSON(res); got != `[{"g":[{"info":{"role":"core!"},"n":"a"},{"info":{"role":"core!"},"n":"a"}]}]` {
+			t.Errorf("parse %d: %s", i, got)
+		}
+	}
+}
+
+// A custom group function named lookup replaces TTP's.
+func TestGroupLookupCustomOverride(t *testing.T) {
+	fns := &gottp.Functions{Group: map[string]gottp.GroupFunc{"lookup": func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
+		data["custom"] = strings.Join(args, ",")
+		return data, true, nil
+	}}}
+	for _, attr := range []string{`lookup="'n'"`, `functions="lookup('n')"`} {
+		ct, err := gottp.CompileTemplateWithOptions("<group name=\"g\" "+attr+">\ni {{ n }}\n</group>", &gottp.CompileOptions{Functions: fns})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := ct.Parse(gottp.Inputs{"Default_Input": "i a\n"}, nil, nil)
+		if err != nil || toJSON(res) != `[{"g":{"custom":"n","n":"a"}}]` {
+			t.Errorf("%s: result %s, error %v", attr, toJSON(res), err)
+		}
+	}
+}
+
+func toJSON(v interface{}) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}

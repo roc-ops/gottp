@@ -1,0 +1,6 @@
+<group name="p">
+int {{ i }}
+<group name="">
+ desc {{ d }}
+</group>
+</group>

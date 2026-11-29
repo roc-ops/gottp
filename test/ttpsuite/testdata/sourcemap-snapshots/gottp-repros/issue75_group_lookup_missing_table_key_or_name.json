@@ -1,0 +1,10 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"a","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"a[0]"},{"StartCol":0,"EndCol":32,"GroupName":"b","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"b[0]"},{"StartCol":0,"EndCol":32,"GroupName":"c","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"c[0]"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"a","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"a[1]"},{"StartCol":0,"EndCol":32,"GroupName":"b","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"b[1]"},{"StartCol":0,"EndCol":32,"GroupName":"c","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"c[1]"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"a","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"a[2]"},{"StartCol":0,"EndCol":32,"GroupName":"b","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"b[2]"},{"StartCol":0,"EndCol":32,"GroupName":"c","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"c[2]"}]},
+   {"LineNumber":3,"Matched":false,"Matches":[]}
+  ]
+ }
+}

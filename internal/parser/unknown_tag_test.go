@@ -33,3 +33,62 @@ func TestUnknownTagIgnoresTopText(t *testing.T) {
 		}
 	}
 }
+
+// Every child element of a group is a child group, as in TTP's
+// get_children (#305): <output>, <input>, <macro> and the other lower-case
+// TTP tags too, with their name= as the child's name.
+func TestTagsInGroupAreChildGroups(t *testing.T) {
+	tmpl, err := ParseTemplate(`<group name="i">
+interface {{ name }}
+<output name="o"> description {{ d }}</output>
+<input name="in">
+ mtu {{ mtu }}
+</input>
+<macro>
+ speed {{ s }}
+</macro>
+ tail {{ t }}
+</group>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tmpl.Groups) != 1 || len(tmpl.Outputs)+len(tmpl.Inputs)+len(tmpl.Macros) != 0 {
+		t.Fatalf("groups %d, outputs %d, inputs %d, macros %d", len(tmpl.Groups), len(tmpl.Outputs), len(tmpl.Inputs), len(tmpl.Macros))
+	}
+	g := tmpl.Groups[0]
+	var names []string
+	for _, c := range g.Groups {
+		names = append(names, c.Name+":"+strings.TrimSpace(c.Pattern))
+	}
+	if got := strings.Join(names, "|"); got != "o:description {{ d }}|in:mtu {{ mtu }}|:speed {{ s }}" {
+		t.Errorf("child groups = %s", got)
+	}
+	if g.TailStart < 0 || !strings.Contains(g.Pattern[g.TailStart:], "tail {{ t }}") {
+		t.Errorf("TailStart %d in %q", g.TailStart, g.Pattern)
+	}
+	for _, w := range tmpl.Warnings {
+		t.Errorf("unexpected warning %q", w)
+	}
+}
+
+// A tag TTP doesn't know inside a group is text, with one warning per group
+// naming its first line (#305); a '<' that starts no element (a {{ }} in the
+// tag, a bare '<', a start tag without its end tag) gets none.
+func TestUnknownTagInGroupWarning(t *testing.T) {
+	for _, c := range []struct {
+		tmpl, want string
+	}{
+		{"<group name=\"r\">\n<td>{{ v }}</td>\n</group>", `group "r": tag <td> is read as text, not as a tag: "<td>{{ v }}</td>" (Python TTP reads every tag inside a group as a child group`},
+		{"<group name=\"r\">\n<b>\n x {{ v }}\n</b>\n<br/>\n<p class=\"a\">{{ w }}</p>\n</group>", `group "r": tag <b> is read as text, not as a tag: "<b>" (and 2 more lines)`},
+		{"<group name=\"r\">\nfor <{{ vr }}> x\n<rect {{ z }}/>\n<td>{{ v }}\n</group>", ""},
+	} {
+		tmpl, err := ParseTemplate(c.tmpl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(tmpl.Warnings, "\n")
+		if c.want == "" && got != "" || !strings.Contains(got, c.want) {
+			t.Errorf("%q: warnings %q, want %q", c.tmpl, got, c.want)
+		}
+	}
+}

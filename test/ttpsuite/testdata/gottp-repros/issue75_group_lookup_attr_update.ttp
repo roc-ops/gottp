@@ -1,0 +1,10 @@
+<lookup name="L" load="yaml">
+ips:
+  10.0.0.1:
+    app: app_1
+    mac: from-table
+  10.0.0.2: plain
+</lookup>
+<group name="arp" lookup="'ip', name='L.ips', update=True">
+Internet {{ ip }} {{ mac }}
+</group>

@@ -1,0 +1,4 @@
+interface Gi1
+ description uplink
+interface Gi2
+ description other

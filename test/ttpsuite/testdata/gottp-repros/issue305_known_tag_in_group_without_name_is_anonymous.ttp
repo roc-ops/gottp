@@ -1,0 +1,7 @@
+<group name="i">
+interface {{ name }}
+<output>
+ description {{ d }}
+</output>
+ mtu {{ mtu }}
+</group>

@@ -1,0 +1,21 @@
+[
+ [
+  {
+   "arp": [
+    {
+     "ip": "10.0.0.1",
+     "mac": "from-table",
+     "app": "app_1"
+    },
+    {
+     "ip": "plain",
+     "mac": "aaaa.bbbb.dddd"
+    },
+    {
+     "ip": "10.0.0.3",
+     "mac": "aaaa.bbbb.eeee"
+    }
+   ]
+  }
+ ]
+]

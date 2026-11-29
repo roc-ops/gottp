@@ -70,7 +70,14 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 	var build func(cg *compiler.CompiledGroup, parent *treeGroup) *treeGroup
 	build = func(cg *compiler.CompiledGroup, parent *treeGroup) *treeGroup {
 		tg := &treeGroup{cg: cg, parent: parent, yang: cg.Attributes["yang"], void: isVoidGroup(cg)}
-		anonymous := cg.Name == ""
+		// A child group without a name= is anonymous: its records are
+		// records of their own at its parent's path. A child's name=""
+		// is not: TTP's extract_name adds the segment "" to the path, so
+		// its records go under the key "" in the parent's record (#244).
+		// A top group's name="" is anonymous, as in TTP
+		// (set_anonymous_path), which topPathSegments handles.
+		_, named := cg.Attributes["name"]
+		anonymous := cg.Name == "" && (parent == nil || !named)
 		switch {
 		case parent == nil:
 			tg.path = topPathSegments(cg)

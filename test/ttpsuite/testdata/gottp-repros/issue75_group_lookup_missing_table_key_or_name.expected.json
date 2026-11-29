@@ -1,0 +1,48 @@
+[
+ [
+  {
+   "a": [
+    {
+     "ip": "10.0.0.1",
+     "mac": "aaaa.bbbb.cccc"
+    },
+    {
+     "ip": "10.0.0.2",
+     "mac": "aaaa.bbbb.dddd"
+    },
+    {
+     "ip": "10.0.0.3",
+     "mac": "aaaa.bbbb.eeee"
+    }
+   ],
+   "b": [
+    {
+     "ip": "10.0.0.1",
+     "mac": "aaaa.bbbb.cccc"
+    },
+    {
+     "ip": "10.0.0.2",
+     "mac": "aaaa.bbbb.dddd"
+    },
+    {
+     "ip": "10.0.0.3",
+     "mac": "aaaa.bbbb.eeee"
+    }
+   ],
+   "c": [
+    {
+     "ip": "10.0.0.1",
+     "mac": "aaaa.bbbb.cccc"
+    },
+    {
+     "ip": "10.0.0.2",
+     "mac": "aaaa.bbbb.dddd"
+    },
+    {
+     "ip": "10.0.0.3",
+     "mac": "aaaa.bbbb.eeee"
+    }
+   ]
+  }
+ ]
+]

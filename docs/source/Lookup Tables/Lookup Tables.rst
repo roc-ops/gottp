@@ -1,7 +1,7 @@
 Lookup Tables
 =============
 
-Lookup tables allow to define a lookup dictionary that can be used to enrich results with additional information or reference results across different templates or groups to combine them. Lookup tables are used by the match variable functions ``lookup``, ``rlookup`` and ``gpvlookup``. Python TTP's group ``lookup`` function isn't supported in gottp (`#75 <https://github.com/roc-ops/gottp/issues/75>`_).
+Lookup tables allow to define a lookup dictionary that can be used to enrich results with additional information or reference results across different templates or groups to combine them. Lookup tables are used by the match variable functions ``lookup``, ``rlookup`` and ``gpvlookup`` and by the group function ``lookup``.
 
 Lookup Table Attributes
 -----------------------
@@ -163,15 +163,48 @@ The looked-up value is a copy: a macro or output function that edits it edits
 only that match's result, not the table, which every parse shares. In TTP the
 edit shows in every match of the row.
 
-**Group Function Lookup (not supported)**
+**Group Function Lookup**
 
-Python TTP's group ``lookup`` (``functions="lookup('ip', name='ip_table',
-add_field='hostname')"``, with its ``template``, ``group``, ``replace`` and
-``update`` parameters) is not supported in gottp
-(`#75 <https://github.com/roc-ops/gottp/issues/75>`_). It is skipped, so the
-field isn't added. The ``functions=`` form warns at compile time; the
-``lookup=`` attribute doesn't. Use the match variable
-``lookup`` above.
+The group function ``lookup`` looks up the value of one of the record's keys
+and adds what it finds to the record, as Python TTP's does. It is written as
+the group attribute ``lookup=`` or in ``functions=``:
+
+.. code-block:: xml
+
+   <lookup name="apps" load="ini">
+   [ips]
+   10.0.0.1 = app_1
+   </lookup>
+
+   <group name="arp" lookup="'ip', name='apps.ips', add_field='app'">
+   Internet {{ ip }} {{ mac }}
+   </group>
+
+For the data ``Internet 10.0.0.1 aaaa.bbbb.cccc`` this gives
+``{"arp": {"ip": "10.0.0.1", "mac": "aaaa.bbbb.cccc", "app": "app_1"}}``.
+
+``lookup(key, name=None, template=None, group=None, add_field=False,
+replace=True, update=False)`` takes TTP's arguments, by position or by
+keyword:
+
+* ``key``: the record's key whose value is looked up. A record without it, or
+  a value the table doesn't have, is kept as it is.
+* ``name``: the table, a dotted path into the lookups as for the match
+  function above (``apps.ips`` is the section ``ips`` of the lookup ``apps``),
+  or a ``ParseOptions.Lookups`` table. Without ``name`` the record is kept as
+  it is.
+* ``add_field``: adds the value found as this field.
+* ``update=True``: merges a dict found into the record.
+* ``replace``: otherwise, and by default, the value found replaces the key's
+  value. ``replace=False`` without ``add_field`` or ``update`` does nothing.
+
+The value found is a copy, as for the match function. A call Python can't
+bind to these parameters (``lookup=""``, an unknown keyword) fails the parse
+with TTP's ``TypeError`` when it runs on a record. The ``template`` and
+``group`` sources (the results of another template, or of a group) are not
+supported (`#306 <https://github.com/roc-ops/gottp/issues/306>`_): gottp warns
+when the template compiles and keeps the record as it is. ``ParseStream``
+refuses a group with ``lookup=``.
 
 Lookup tables from Go
 ---------------------

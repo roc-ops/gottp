@@ -8,12 +8,14 @@ For current pass counts (TTP suite, repros, comparison tests), see [`test/ttpsui
 
 ## Python TTP functions gottp doesn't support
 
-Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as a group attribute (`<group lookup="...">`, `<group str_to_unicode="">`) it is skipped with no warning; written as an output attribute (`<output validate="x"/>`) it gets the same warning as in `functions=`. Output `validate_yangson` and `format="n2g"` aren't skipped: they fail the parse (see below).
+Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as a group attribute (`<group str_to_unicode="">`) it is skipped with no warning; written as an output attribute (`<output validate="x"/>`) it gets the same warning as in `functions=`. Output `validate_yangson` and `format="n2g"` aren't skipped: they fail the parse (see below).
 
-### Group `lookup` and `str_to_unicode` (#75)
-- **gottp:** `functions="lookup(...)"` and the `lookup=` attribute are skipped, so no field is added or replaced. `str_to_unicode` is skipped too (Go strings are already Unicode).
-- **Python TTP 0.10.1:** `lookup('ip', name='ip_table', add_field='hostname')` adds `hostname` from the lookup table.
-- **Workaround:** the match variable function `lookup()` works as in TTP. Tracked in #75.
+### Group `str_to_unicode`
+- **gottp:** `str_to_unicode` is skipped (Go strings are already Unicode).
+
+### Group `lookup` with the `template=` or `group=` source (#306)
+- **gottp:** the group function `lookup` (`lookup=` or `functions="lookup(...)"`) reads its table from `name=` only. With `template=` or `group=` and no `name=`, it compiles with a warning and keeps the record as it is.
+- **Python TTP 0.10.1:** looks the value up in another template's results (`template=`, its first input's) or in a group's results so far (`group=`). Tracked in #306, with the match function's `template=` and `group=`.
 
 ### Output `validate` (#80)
 - **gottp:** the cerberus function `validate` is skipped, and the results are returned without `{"valid", "info", "errors"}`. `functions="validate(...)"` and the attribute `validate="..."` compile with a warning.
@@ -341,11 +343,11 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **gottp:** `lookup()`, `gpvlookup()` and `rlookup()` give a copy of the table's value, so a macro or output function that edits a looked-up dict edits only that match's result.
 - **Python TTP 0.10.1:** gives the table's own dict, so the edit shows in every match of that row (a macro that appends `!` gives `one!!` to both of two matches) and in later parses with the same parser.
 - **Why:** a compiled template's tables are shared by every `Parse`, also by parses running at once; an edit that reached them would change later results and race.
-- **Test status:** `TestLookupResultIsACopy`, `TestLookupConcurrentParsesEditResults`.
+- **Test status:** `TestLookupResultIsACopy`, `TestLookupConcurrentParsesEditResults`; the group function `lookup` gives a copy too (`TestGroupLookupResultIsCopy`).
 
 ### `lookup()` finds a lookup whose name has a dot
 - **gottp:** `lookup("a.b")` uses the lookup `a`'s table `b` when there is a lookup `a`, as TTP does; when there isn't, it uses a lookup named `a.b` (`<lookup name="a.b">`, or `ParseOptions.Lookups["a.b"]`).
-- **Python TTP 0.10.1:** reads the name only as a path, so a lookup named `a.b` is never found and the match is kept, silently.
+- **Python TTP 0.10.1:** reads the name only as a path, so a lookup named `a.b` is never found and the match is kept, silently. The group function `lookup`'s `name=` is read the same way in both.
 - **Why:** matching TTP would drop the lookup silently; tables in `ParseOptions.Lookups` may have dotted names.
 - **Test status:** `TestLookupTableAt` in `internal/functions/match`.
 
@@ -367,13 +369,15 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 
 ## Template structure
 
-### A child `<group name="">` (#244)
-- **gottp:** the child's records are saved as sibling records of the parent's: `<group name="i">` with a child `<group name="">` gives `{"i": [{"interface": "Loopback0"}, {"ip": "1.1.1.1"}]}`.
-- **Python TTP 0.10.1:** saves them under the key `""` in the parent record: `{"i": {"interface": "Loopback0", "": {"ip": "1.1.1.1"}}}`. TTP's null path is `name="_"`, which works the same in both. Tracked in #244.
+### Tags TTP doesn't know inside a group (gottp extension, #305)
+- **gottp:** a tag TTP doesn't know inside a group (`<td>{{ v }}</td>`, `<b>`, `<svg>`, `<br/>`) is template text, so a line can match HTML-like data: `<td>{{ v }}</td>` matches `<td>a</td>` and gives `a`. The group gets one `GetWarnings()` entry naming the first line with such a tag (an element: self-closing, or with its end tag later in the group's text) and how many other lines have one. TTP's own tags inside a group are child groups, as in TTP, when they are long and in lower case (`<output name="x">`, `<input>`, `<vars>`, `<lookup>`, `<macro>`, `<doc>`, `<template>`); a short or not lower-case name (`<o>`, `<Output>`) is text by the rules below.
+- **Python TTP 0.10.1:** reads every tag inside a group as a child group, whatever its name. So `<td>{{ v }}</td>` is a child group whose line is `{{ v }}`, which matches every line, whole (`gottp-repros/issue305_unknown_tag_in_group_is_text`), and an `<Output>` is a child group named by its `name=` (`gottp-repros/issue305_case_tag_in_group_is_text`). A tag that closes itself (`<br/>`, `<group name="x"/>`) fails the template load with `AttributeError`; gottp reads `<br/>` as text and `<group .../>` as a child group that matches nothing.
+- **Why:** reading markup as child groups would make HTML-like data templates match every line, and an unclosed tag (an HTML `<INPUT>`, which needs no end tag) would break the template. Reading it as text keeps the line's meaning, and the warning says TTP reads it otherwise.
+- **Test status:** `TestUnknownTagInGroupWarning` and `TestTagsInGroupAreChildGroups` in `internal/parser/unknown_tag_test.go`; `gottp-repros/issue305_*`.
 
 ### Short tag names in data lines (gottp extension, #262)
 - **gottp:** TTP's short tag names `<o>`, `<out>`, `<i>`, `<in>`, `<v>`, `<g>` and `<grp>` are tags only where their long form would make sense. A short name is template text, as before gottp read short names, when:
-  - it is `<i>`, `<in>`, `<o>`, `<out>` or `<v>` inside a group (TTP's input, output and vars tags only mean something at a template's top level);
+  - it is `<i>`, `<in>`, `<o>`, `<out>` or `<v>` inside a group, where TTP reads it as a child group (the long, lower-case names, such as `<output>`, are child groups in gottp too, #305);
   - one of its attributes that TTP doesn't read on the long form holds `{{` (`<g id="{{ id }}">` in an SVG data line, `<i class="{{ c }}">`). `{{` in an attribute TTP reads is TTP's, so `<g name="ifs.{{ ifname }}">` is a group with a dynamic path. The attributes TTP reads are, for `<g>`/`<grp>`, TTP's group options (`name`, `input`, `output`, `method`, `default`, `chain`, `functions`), its group functions (`contains`, `del`, `set`, `macro`, `to_int`, ...) and gottp's `yang` and `keys`; for `<o>`/`<out>`, `<i>`/`<in>` and `<v>`, the options, functions and settings TTP's outputter, formatters, returners, input and loaders read (`format`, `returner`, `load`, `groups`, `url`, `include`, ...). Attribute names are compared without case, as TTP does;
   - it is `<g>` or `<grp>` and the template text directly around it is markup: it sits between a line-leading start tag that TTP doesn't know (`<svg>`, `<rect>`, `<td>`, ...) and that tag's end tag, or its enclosing template text (its parent group's own lines, or the top-level lines) has a line that starts with such a tag. So `<svg id="{{ id }}">` / `<g>` / `<rect width="{{ w }}"/>` / `</g>` / `</svg>` in a group is one group of text lines, as on main, but `A {{ x }}` / `<g>` / `B {{ y }}` / `</g>` in a group is TTP's child group;
   - its line has other text once the tags are taken out of it: text before its start tag or after its end tag (`name <i>{{ name }}</i>`, `<td><i>{{ name }}</i></td>`, `</g> end of a`). The body between the two doesn't count, so `<out ...>"a","b"</out>` is a tag. Several short tags on one line, such as `<v>a = "1"</v><v>b = "2"</v>`, are text too: each has the other's text on its line;
@@ -381,13 +385,13 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
   - it isn't a well-formed tag (`<i` with no `>`).
 
   An end tag that closes a start tag read as text is text too. The short tags left are paired on one stack with each other and with the long tags (`<group>`, `<input>`, ...), innermost first, as XML nests them. When they all nest, they are all tags, as in TTP. When one doesn't (an unclosed `<g>`, a stray `</g>`, `<g>` closed by `</group>`), none is: every short name in the template is text, a well-formed `<out .../>` included. `GetWarnings()` names each line whose short name is read as text and why (for a start tag read as text, the same warning names its end tag's line), and, when the short tags don't nest, says where.
-- **Python TTP 0.10.1:** reads the whole template as XML, so every short name is a tag. A data line with one fails or gives garbage: `<i><b>{{ name }}</b></i>` in a group raises `AttributeError`, `<g id="{{ id }}">` raises `TypeError`, an `<i>` on its own lines in a group is an input tag and each line matches on its own (`gottp-repros/issue262_short_input_name_in_group_is_text`), and `name <i>{{ name }}</i>` matches nothing (`gottp-repros/issue262_short_tag_after_text_is_text`). TTP fails on the SVG example above (with `{{` in the `<svg>` and `<rect>` attributes it logs a `TypeError`; without, it raises `AttributeError`); read as a tag, it would split each `<svg>` record from its `<rect>` records. Short names that don't nest fail to load (`ParseError: mismatched tag`). A `<i>` in a macro's code (`"<i>" + data["i"]`) is a tag, which cuts the macro's text, so the macro doesn't run. A `<i>` in an `<input load="text">` body is a child element, so the lines in it (`Name joe`) are dropped from the input's text; gottp keeps them, with a warning. `<v>a = "1"</v><v>b = "2"</v>` gives two vars tags.
+- **Python TTP 0.10.1:** reads the whole template as XML, so every short name is a tag. A data line with one fails or gives garbage: `<i><b>{{ name }}</b></i>` in a group raises `AttributeError`, `<g id="{{ id }}">` raises `TypeError`, an `<i>` on its own lines in a group is a child group (and a `<name>` tag in it a grandchild group) (`gottp-repros/issue262_short_input_name_in_group_is_text`), and `name <i>{{ name }}</i>` matches nothing (`gottp-repros/issue262_short_tag_after_text_is_text`). TTP fails on the SVG example above (with `{{` in the `<svg>` and `<rect>` attributes it logs a `TypeError`; without, it raises `AttributeError`); read as a tag, it would split each `<svg>` record from its `<rect>` records. Short names that don't nest fail to load (`ParseError: mismatched tag`). A `<i>` in a macro's code (`"<i>" + data["i"]`) is a tag, which cuts the macro's text, so the macro doesn't run. A `<i>` in an `<input load="text">` body is a child element, so the lines in it (`Name joe`) are dropped from the input's text; gottp keeps them, with a warning. `<v>a = "1"</v><v>b = "2"</v>` gives two vars tags.
 - **Why:** gottp reads a bare `<` as text so that a template line can hold one. Where a short name is data (an HTML or SVG line, a word in a data line, an input's text, macro code), reading it as a tag fails, as in TTP, or silently drops or splits data; reading it as text keeps the results main gave, and the warnings show that TTP reads it otherwise. Where TTP's reading is the template's meaning (a `<g>` between plain template lines, `{{` in a group's `name`), gottp reads it as TTP does.
 - **Not warned:** a top-level `<i>Name joe</i>` is an input whose body gottp's python loader can't read, so it gives no data, with no warning; TTP logs `Unable to load Python formatted data`.
 - **Test status:** `TestShortTagNameInDataStaysText`, `TestShortTagNamesThatDontNestAreText`, `TestShortTagTextRules` and `TestShortTagStarts` in `internal/parser/short_tags_output_body_test.go`; `TestShortTagNamesInDataAreText`, `TestShortTagReviewCases` and `TestShortTagInInputBodyIsData` in `short_tags_text_test.go`; `gottp-repros/issue262_*`.
 
 ### Tag names not in lower case in data lines (gottp extension, #268)
-- **gottp:** TTP reads the template-level tag names in any case: `<Group>`, `<GROUP>`, `<Output>`, `<Vars>`, `<VARIABLES>`, `<Input>`, `<Lookup>`, `<Macro>`, `<Doc>`, `<Template>` and the short names `<G>`, `<Grp>`, `<I>`, `<In>`, `<O>`, `<Out>`, `<V>`. gottp reads such a name by the rules of the short tag names above, since it can well be data (`<I>` in an HTML line): it is text inside a group unless it is a group tag (`<Input>` in a group is text), text when its line has other text, and text when the tags don't nest. An end tag must match its start tag's case (`<GROUP>` ... `</GROUP>`), as in XML. `<Extend>` is not a tag, as in TTP, whose `handle_extend` compares `child.tag == "extend"`.
+- **gottp:** TTP reads the template-level tag names in any case: `<Group>`, `<GROUP>`, `<Output>`, `<Vars>`, `<VARIABLES>`, `<Input>`, `<Lookup>`, `<Macro>`, `<Doc>`, `<Template>` and the short names `<G>`, `<Grp>`, `<I>`, `<In>`, `<O>`, `<Out>`, `<V>`. gottp reads such a name by the rules of the short tag names above, since it can well be data (`<I>` in an HTML line): it is text inside a group unless it is a group tag (`<Input>` in a group is text, where TTP reads it as a child group), text when its line has other text, and text when the tags don't nest. An end tag must match its start tag's case (`<GROUP>` ... `</GROUP>`), as in XML. `<Extend>` is not a tag, as in TTP, whose `handle_extend` compares `child.tag == "extend"`.
 - **Python TTP 0.10.1:** reads the whole template as XML, so each of them is a tag, and one in a data line fails or gives garbage, as for short names.
 - **Test status:** `TestCaseTagNames` and `TestCaseAttributeNames` in `internal/parser/case_tags_test.go`; `gottp-repros/issue268_*`.
 
@@ -440,6 +444,12 @@ Inside a group, both load only the extended template's `<group>` and `<extend>` 
 - **gottp:** a call it can't read is a compile error: an unterminated quote or unbalanced brackets in the arguments, an empty argument (`f(a,,b)`), a positional argument after a keyword one, a repeated keyword, `macro()` with a keyword argument, and an output `macro()` or `macro=""` without a name.
 - **Python TTP 0.10.1:** stops with `SystemExit` or raises `TypeError`, at load or parse time.
 
+### Unknown group attributes fail the parse when a record is saved (#298)
+- **gottp:** a group attribute that is none of TTP's group options (in any case), TTP's group functions (in lower case) or gottp's `yang`, `keys` and `delete` (`Contains=`, `Void=`, `foo=`, `load=` on an `<input>` inside a group) compiles with a `GetWarnings()` entry naming it, and fails the parse with `KeyError: 'Contains'` when the group saves a record, as in TTP. A custom group function of the name runs instead.
+- **Python TTP 0.10.1:** the same, without the warning: the template loads, and the parse fails when the group saves a record. A group that saves no record gives its results.
+- **Why the parse, not the compile:** a custom group function given only to `Parse` (`ParseOptions.Functions`) can be written as an attribute, as TTP's `add_function` can be called after the template loads.
+- **Test status:** `TestUnknownGroupAttributeKeyError`, `TestUnknownGroupAttributeCustomFunction` in `test/group_attrs_test.go`; `gottp-repros/issue298_*`.
+
 ### Unknown function names are compile warnings
 - **gottp:** an unknown function name is a `GetWarnings()` entry when the template compiles, with TTP's "most similar" suggestions, and the function is skipped. An output's `format=` that names no formatter (`format="nosuch"`, `format="traverse"`) is a warning too, and the output's data goes through unformatted (#273). A custom output function of that name is used as the formatter, without the warning.
 - **Python TTP 0.10.1:** logs the name (with its `guess` suggestions) when it meets it while parsing; for a format, it logs `output.run: unsupported formatter 'nosuch', use one of: [...]` when the output runs, and returns the data unformatted.
@@ -448,10 +458,9 @@ Inside a group, both load only the extended template's `<group>` and `<extend>` 
 
 These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
 
-- `lookup(template=...)` and `lookup(group=...)` are ignored (#306).
+- `lookup(template=...)` and `lookup(group=...)` are ignored, in the match and the group function (#306).
 - The `ini` loader doesn't follow configparser: `[DEFAULT]` keys aren't added to every section, and `%(name)s` interpolation and continuation lines aren't read (#307).
 - `include=` on an `<output>` doesn't load the file (#308).
-- An unknown group attribute (`Contains=`, `foo=`) is ignored silently, where TTP fails with `KeyError` (#298).
 - `<output traverse=";"/>` compiles, where TTP fails to read the value as call arguments, and `traverse="1"` fails with another message (#297).
 - The group `validate=` attribute is not applied (#114); in group `cerberus()`/`validate()`, a template variable named `schema`, if there is one, is used instead of the one named, and the `schema='x'` keyword is ignored (#195).
 - `to_ip` doesn't accept `"address netmask"` (#92).

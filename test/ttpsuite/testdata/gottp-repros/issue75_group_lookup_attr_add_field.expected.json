@@ -1,0 +1,25 @@
+[
+ [
+  {
+   "arp": [
+    {
+     "ip": "10.0.0.1",
+     "mac": "aaaa.bbbb.cccc",
+     "APP": "app_1"
+    },
+    {
+     "ip": "10.0.0.2",
+     "mac": "aaaa.bbbb.dddd",
+     "APP": {
+      "app": "app_2",
+      "owner": "t2"
+     }
+    },
+    {
+     "ip": "10.0.0.3",
+     "mac": "aaaa.bbbb.eeee"
+    }
+   ]
+  }
+ ]
+]

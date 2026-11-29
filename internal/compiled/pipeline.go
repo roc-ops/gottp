@@ -47,6 +47,7 @@ const (
 	stepMacro                   // macro= or macro(...): run macros by name
 	stepVoid                    // void: reject the record
 	stepItemize                 // itemize= or itemize(...)
+	stepLookup                  // lookup= or lookup(...)
 )
 
 // groupStep is one function of a group's function list.
@@ -78,6 +79,9 @@ type groupStep struct {
 
 	// macro
 	macros []string
+
+	// lookup
+	lookup *groupLookup
 }
 
 // groupPipeline is a group's per-record processing.
@@ -180,6 +184,41 @@ func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]inter
 	r.buildDefaults(pl, g, vars)
 
 	custom := r.customAttrGroupFunctions(g)
+	// addFunc adds a group function given as the attribute name=value.
+	addFunc := func(name, value string) {
+		builtin := isBuiltinAttrGroupFunc(name)
+		if !builtin && !slices.Contains(custom, name) {
+			if compiler.UnknownGroupAttr(name) {
+				// No group function has the name: TTP's parse fails
+				// with KeyError when the group saves a record (#298).
+				pl.steps = append(pl.steps, groupStep{kind: stepFunc, name: name, missing: compiler.UnknownGroupAttrError(name)})
+			}
+			return
+		}
+		// An empty attribute is a call without arguments, as in TTP:
+		// contains="" drops every record, set="" raises TypeError (#194).
+		fn, ok := r.getGroupFunc(name)
+		if !ok {
+			return
+		}
+		// TTP reads the attribute as the call name(value).
+		c, err := call.Parse(name + "(" + value + ")")
+		if err != nil {
+			// The compiler rejects this for a built-in function; a
+			// custom one is skipped.
+			return
+		}
+		step := groupStep{
+			kind:    stepFunc,
+			name:    name,
+			fn:      fn,
+			builtin: slices.Contains(builtinAttrGroupFunctions, name),
+			custom:  !builtin,
+			nonDict: r.portsNonDict(name),
+		}
+		r.bindGroupStep(&step, c)
+		pl.steps = append(pl.steps, step)
+	}
 	addAttr := func(name string) {
 		value, ok := g.Attributes[name]
 		if !ok {
@@ -204,34 +243,16 @@ func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]inter
 			if c, err := call.Parse("itemize(" + value + ")"); err == nil {
 				pl.addItemize(c)
 			}
+		case "lookup":
+			if r.groupFuncOverridden("lookup") {
+				addFunc(name, value)
+				return
+			}
+			if c, err := call.Parse("lookup(" + value + ")"); err == nil {
+				pl.addLookup(c)
+			}
 		default:
-			builtin := isBuiltinAttrGroupFunc(name)
-			if !builtin && !slices.Contains(custom, name) {
-				return
-			}
-			// An empty attribute is a call without arguments, as in TTP:
-			// contains="" drops every record, set="" raises TypeError (#194).
-			fn, ok := r.getGroupFunc(name)
-			if !ok {
-				return
-			}
-			// TTP reads the attribute as the call name(value).
-			c, err := call.Parse(name + "(" + value + ")")
-			if err != nil {
-				// The compiler rejects this for a built-in function; a
-				// custom one is skipped.
-				return
-			}
-			step := groupStep{
-				kind:    stepFunc,
-				name:    name,
-				fn:      fn,
-				builtin: slices.Contains(builtinAttrGroupFunctions, name),
-				custom:  !builtin,
-				nonDict: r.portsNonDict(name),
-			}
-			r.bindGroupStep(&step, c)
-			pl.steps = append(pl.steps, step)
+			addFunc(name, value)
 		}
 	}
 
@@ -450,6 +471,9 @@ var groupSignatures = map[string]groupFuncSig{
 	"to_int":       {"to_int", call.Signature{VarArgs: true, KwOnly: []string{"intlist"}, KwOnlyDefaults: []interface{}{false}}},
 	"expand":       {"expand", call.Signature{}},
 	"itemize":      {"itemize", call.Signature{Params: []string{"key", "path"}, Defaults: []interface{}{""}}},
+	// lookup is a stepLookup (addLookup), not a stepFunc, unless a parse
+	// or compile option overrides it; newGroupLookup binds with this.
+	"lookup": {"lookup", call.Signature{Params: compiler.GroupLookupParams, Defaults: []interface{}{nil, nil, nil, false, true, false}}},
 }
 
 // bindGroupStep sets step's arguments from the call c. A built-in function
@@ -567,6 +591,12 @@ func (pl *groupPipeline) addChain(r *Runtime, chain string, vars map[string]inte
 				pl.steps = append(pl.steps, groupStep{kind: stepVoid, name: "void"})
 			case "itemize":
 				pl.addItemize(c)
+			case "lookup":
+				if !r.groupFuncOverridden("lookup") {
+					pl.addLookup(c)
+					continue
+				}
+				fallthrough
 			default:
 				fn, ok := r.getGroupFunc(c.Name)
 				if !ok {
@@ -630,6 +660,13 @@ func (pl *groupPipeline) addMacro(r *Runtime, names []string) {
 		return
 	}
 	pl.steps = append(pl.steps, groupStep{kind: stepMacro, name: "macro", macros: names})
+}
+
+// addLookup adds lookup(key, name=None, ...), TTP's group function (see
+// groupLookup). A call Python can't bind fails when it runs on a record.
+func (pl *groupPipeline) addLookup(c *call.Call) {
+	lk, err := newGroupLookup(c)
+	pl.steps = append(pl.steps, groupStep{kind: stepLookup, name: "lookup", lookup: lk, missing: err})
 }
 
 // addItemize adds itemize(key, path="").
@@ -777,6 +814,14 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 				value = v
 				continue
 			}
+		case stepLookup:
+			if step.missing != nil {
+				return nil, false, false, fmt.Errorf("group function lookup failed: %w", step.missing)
+			}
+			out, err = step.lookup.run(r, data)
+			if err != nil {
+				return nil, false, false, fmt.Errorf("group function lookup failed: %w", err)
+			}
 		case stepItemize:
 			if step.missing != nil {
 				return nil, false, false, fmt.Errorf("group function itemize failed: %w", step.missing)
@@ -828,10 +873,12 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 // fails with the Python exception TTP raises. gottp's own group functions
 // take a dict, so a custom function or one an option overrides fails.
 func (r *Runtime) runNonDictStep(step *groupStep, value interface{}, vars, defaults map[string]interface{}, ic *itemizeCtx) (bool, error) {
-	if step.missing != nil && (step.kind == stepItemize || step.kind == stepFunc) {
+	if step.missing != nil && (step.kind == stepItemize || step.kind == stepFunc || step.kind == stepLookup) {
 		return false, fmt.Errorf("group function %s failed: %w", step.name, step.missing)
 	}
 	switch step.kind {
+	case stepLookup:
+		return false, fmt.Errorf("group function lookup failed: a group macro returned a value of type %s, and gottp passes only a dict to this function", pyTypeName(value))
 	case stepItemize:
 		if step.key == "" {
 			return false, nil
