@@ -84,3 +84,25 @@ func TestAddTemplateDirectoryIsAnError(t *testing.T) {
 		}
 	}
 }
+
+// The own results of a root with groups and child templates come after
+// every added template's, so a template added later keeps TTP's position.
+func TestResultOwnResultsLastAcrossTemplates(t *testing.T) {
+	t1 := "<template>\n<group name=\"root_own\">\nhostname {{ host }}\n</group>\n<template>\n<group name=\"i\">\ninterface {{ name }}\n</group>\n</template>\n<template name=\"v\">\n<group name=\"vl\">\nvlan {{ id }}\n</group>\n</template>\n</template>"
+	t6 := "<template>\n<template name=\"a\">\n<group name=\"i\">\ninterface {{ name }}\n</group>\n</template>\n<template>\n<group name=\"vl\">\nvlan {{ id }}\n</group>\n</template>\n</template>"
+	p := NewParser()
+	for _, tpl := range []string{t1, t6} {
+		if err := p.AddTemplate(tpl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.AddInput("interface Gi1\nvlan 10\nhostname R1\n", "")
+	if err := p.Parse(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(p.Result())
+	want := `[[{"i":{"name":"Gi1"}}],[{"vl":{"id":"10"}}],[{"i":{"name":"Gi1"}}],[{"vl":{"id":"10"}}],[{"root_own":{"host":"R1"}}]]`
+	if string(got) != want {
+		t.Errorf("Result = %s\nwant     %s", got, want)
+	}
+}

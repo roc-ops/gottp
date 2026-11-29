@@ -53,7 +53,7 @@ func NewParser() *Parser {
 // child <template>s adds each child as a template of its own, as Python
 // TTP's add_template does (compiled.ChildTemplates): each gets its own
 // item in Result. A root with groups of its own adds its own tags too,
-// after the children.
+// whose results Result gives after every template's.
 func (p *Parser) AddTemplate(template string) error {
 	templateText := template
 	content, found, err := parser.ReadTemplateFile(template)
@@ -155,9 +155,27 @@ func (p *Parser) Parse() error {
 
 // Result returns parsing results, one item per template: Python TTP's
 // result(), whose structure is "list". A template with child <template>s
-// gives one item per child.
+// gives one item per child. The own results of root templates that have
+// groups of their own, which Python TTP doesn't have, come after every
+// other template's, so those keep TTP's positions.
 func (p *Parser) Result() []interface{} {
-	return p.results
+	hasOwn := false
+	for _, t := range p.templates {
+		hasOwn = hasOwn || t.own
+	}
+	if !hasOwn {
+		return p.results
+	}
+	out := make([]interface{}, 0, len(p.results))
+	var own []interface{}
+	for i, r := range p.results {
+		if i < len(p.templates) && p.templates[i].own {
+			own = append(own, r)
+			continue
+		}
+		out = append(out, r)
+	}
+	return append(out, own...)
 }
 
 // ResultDictionary returns parsing results keyed by template name: Python

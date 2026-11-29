@@ -1,6 +1,6 @@
 # Migration Guide
 
-This guide covers two things:
+This guide covers three things:
 
 - [Upgrading from v0.1.14](#upgrading-from-v0114) to the next release.
 - [Upgrading to v0.1.14](#upgrading-to-v0114) from an earlier GoTTP release.
@@ -124,7 +124,7 @@ It covers `add_template`, `add_input`, `add_vars`, `parse`, `result()` with no a
 
 - `CompiledTemplate.Parse` returns a list with one item per input: `[{"interfaces": [...]}]`. TTP's `result()` wraps that in one more list, one item per template: `[[{"interfaces": [...]}]]`. `PythonParser.Result()` returns TTP's shape.
 - With `<template results="per_template">`, `Parse` returns the merged dict, not a list.
-- A template with child `<template>` tags (or several top-level `<template>` tags) gives one result per child template, as TTP's `result()` does: `Parse` returns `[[{"interfaces": [...]}], [{"vlans": [...]}]]`, one item per child, each that child's results. `ParseOptions{Structure: "dictionary"}` and `PythonParser.ResultDictionary()` key them by template name, as `result(structure="dictionary")` does. Each child has its own inputs, vars, lookups, macros and outputs.
+- A template with child `<template>` tags (or several top-level `<template>` tags) gives one result per child template, as TTP's `result()` does: `Parse` returns `[[{"interfaces": [...]}], [{"vlans": [...]}]]`, one item per child, each that child's results. `ParseOptions{Structure: "dictionary"}` and `PythonParser.ResultDictionary()` key them by template name, as `result(structure="dictionary")` does. Each child has its own inputs, vars, lookups, macros and outputs. With `PythonParser`, the own results of a root template that has groups of its own (which TTP ignores) come after every added template's results, so the templates TTP has keep its positions.
 - Go's `encoding/json` sorts map keys. TTP keeps insertion order.
 
 ### Templates
