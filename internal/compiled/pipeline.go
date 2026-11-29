@@ -56,6 +56,10 @@ type groupStep struct {
 	args    []string
 	builtin bool // a built-in group function: gets _recorded_vars and _defaults
 	custom  bool // a custom attribute function (for its error message)
+	// nonDict is set for a gottp built-in function that runs on a group
+	// macro's result that is not a dict as TTP's does (nonDictGroupFunc),
+	// rather than a function a parse or compile option overrides.
+	nonDict bool
 	// pyArgs are the positional arguments as Python values, for equal,
 	// which compares by type and value (kwargs["_args"]).
 	pyArgs []interface{}
@@ -194,7 +198,10 @@ func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]inter
 			if !builtin && !slices.Contains(custom, name) {
 				return
 			}
-			if builtin && value == "" && name != "expand" {
+			// An empty attribute is a call without arguments, which TTP makes
+			// for every function; gottp makes it only for expand and to_int
+			// (every key), whose argument-less forms it ports.
+			if builtin && value == "" && name != "expand" && name != "to_int" {
 				return
 			}
 			fn, ok := r.getGroupFunc(name)
@@ -216,6 +223,7 @@ func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]inter
 				builtin: slices.Contains(builtinAttrGroupFunctions, name),
 				custom:  !builtin,
 				pyArgs:  groupPyArgs(c),
+				nonDict: r.portsNonDict(name),
 			})
 		}
 	}
@@ -432,10 +440,31 @@ func (pl *groupPipeline) addChain(r *Runtime, chain string, vars map[string]inte
 					args:    groupArgs(c),
 					builtin: slices.Contains(builtinAttrGroupFunctions, c.Name),
 					pyArgs:  groupPyArgs(c),
+					nonDict: r.portsNonDict(c.Name),
 				})
 			}
 		}
 	}
+}
+
+// portsNonDict reports whether the group function name is gottp's built-in
+// one, not overridden by a parse or compile option, and nonDictGroupFunc
+// ports what TTP's does with a value that is not a dict.
+func (r *Runtime) portsNonDict(name string) bool {
+	if !nonDictFuncs[name] {
+		return false
+	}
+	if r.runtimeFunctions != nil {
+		if _, ok := r.runtimeFunctions.Group[name]; ok {
+			return false
+		}
+	}
+	if r.compileFunctions != nil {
+		if _, ok := r.compileFunctions.Group[name]; ok {
+			return false
+		}
+	}
+	return true
 }
 
 // splitMacroNames splits macro arguments into names: TTP's macro() takes
@@ -543,6 +572,18 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 	for i := range pl.steps {
 		step := &pl.steps[i]
 		data, isMap := value.(map[string]interface{})
+		if !isMap && !itemized && step.kind != stepVoid && step.kind != stepMacro {
+			// A group macro's result that is not a dict (#97): TTP passes it
+			// as it is to the functions after the macro.
+			keep, err := r.runNonDictStep(step, value, vars, defaults, ic)
+			if err != nil {
+				return nil, false, false, err
+			}
+			if !keep {
+				return nil, false, false, nil
+			}
+			continue
+		}
 		if !isMap {
 			// After itemize without a path the record is the itemized value;
 			// the functions after it can only reject it.
@@ -618,6 +659,43 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 	// A macro's result that is not a dict is saved as it is, as TTP saves
 	// it (saveCurElementsAt).
 	return value, true, itemized, nil
+}
+
+// runNonDictStep runs one step on value, a group macro's result that is not
+// a dict (#97), as TTP runs it: it reports whether the value is kept, or
+// fails with the Python exception TTP raises. gottp's own group functions
+// take a dict, so a custom function or one an option overrides fails.
+func (r *Runtime) runNonDictStep(step *groupStep, value interface{}, vars, defaults map[string]interface{}, ic *itemizeCtx) (bool, error) {
+	switch step.kind {
+	case stepItemize:
+		if step.key == "" {
+			return false, nil
+		}
+		var dyn map[string]interface{}
+		if ic != nil {
+			dyn = ic.dyn
+		}
+		keep, err := nonDictItemize(value, step.key, step.path != nil, dyn)
+		if err != nil {
+			return false, fmt.Errorf("group function itemize failed: %w", err)
+		}
+		return keep, nil
+	case stepFunc:
+		if !step.nonDict {
+			kind := "group function"
+			if step.custom {
+				kind = "custom group function"
+			}
+			return false, fmt.Errorf("%s %s failed: a group macro returned a value of type %s, and gottp passes only a dict to this function", kind, step.name, pyTypeName(value))
+		}
+		kwargs := r.groupKwargs(vars, false, nil)
+		keep, err := nonDictGroupFunc(step.name, value, step.args, kwargs, defaults)
+		if err != nil {
+			return false, fmt.Errorf("group function %s failed: %w", step.name, err)
+		}
+		return keep, nil
+	}
+	return true, nil
 }
 
 // itemizeToPath saves an itemized value at path in the input's results, as
@@ -704,6 +782,11 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 			}
 			sv = arg
 			if !starlarkKeepsData(res) {
+				if hasStarlarkTuple(res) {
+					// gottp turns a tuple into its text (#146), which would
+					// be saved, or fail, as a string.
+					return nil, false, fmt.Errorf("group macro %s failed: it returned a tuple, which gottp doesn't support yet as a group macro's result (#146); return a list instead", name)
+				}
 				sv = res
 			}
 			continue
@@ -749,6 +832,22 @@ func starlarkKeepsData(v starlark.Value) bool {
 		return ok && i == 1
 	case starlark.Float:
 		return x == 1
+	}
+	return false
+}
+
+// hasStarlarkTuple reports whether v, a group macro's result that is not a
+// dict, is a tuple or a list holding one (at any depth).
+func hasStarlarkTuple(v starlark.Value) bool {
+	switch x := v.(type) {
+	case starlark.Tuple:
+		return true
+	case *starlark.List:
+		for i := 0; i < x.Len(); i++ {
+			if hasStarlarkTuple(x.Index(i)) {
+				return true
+			}
+		}
 	}
 	return false
 }

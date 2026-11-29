@@ -953,6 +953,11 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 		return true, nil
 	}
 	smr.rel = locatePath(root, segmentKeys(at))
+	if _, isMap := data.(map[string]interface{}); !isMap && saved == saveStored {
+		// A value that is not a dict can't be found by identity: its slot
+		// finds it once a later record turns a dict on its path into a list.
+		smr.slot = locateSlot(root, segmentKeys(at))
+	}
 	return true, nil
 }
 

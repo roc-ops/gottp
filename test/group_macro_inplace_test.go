@@ -232,46 +232,128 @@ i {{ n }}
 }
 
 func TestGroupMacroNonDict_ParseStream(t *testing.T) {
-	// ParseStream emits dict records, so a macro's non-empty string fails
-	// the stream (Parse keeps it in the group's list). An empty string adds
-	// nothing to Parse's result and is skipped.
-	tpl := func(ret string) string {
-		return `<macro>
+	// ParseStream emits dict records, so a macro's result that is not a
+	// dict fails the stream, falsy ones too: Parse keeps "", [] and 0 in
+	// the group's list when the path already holds a record (TTP's
+	// value_to_list doesn't check that the value is truthy), and the
+	// stream can't know where the value would land.
+	for _, ret := range []string{`"s"`, `""`, `[]`, `0`} {
+		ct, err := gottp.CompileTemplate(`<macro>
 def f(data):
-    return ` + ret + `
+    return ` + ret + ` if data["n"] == "b" else data
 </macro>
 <group name="g" macro="f">
 i {{ n }}
-</group>`
+</group>`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		err = ct.ParseStream(gottp.Inputs{"Default_Input": "i a\ni b\ni c\n"}, nil, nil, func(m map[string]interface{}, _ [2]int, _ string) error {
+			got = append(got, m["n"].(string))
+			return nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "ParseStream can't emit") {
+			t.Errorf("%s: got error %v, want a ParseStream error", ret, err)
+		}
+		if strings.Join(got, ",") != "a" {
+			t.Errorf("%s: emitted %v before the error, want [a]", ret, got)
+		}
 	}
-	ct, err := gottp.CompileTemplate(tpl(`"s" if data["n"] == "b" else data`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	err = ct.ParseStream(gottp.Inputs{"Default_Input": "i a\ni b\ni c\n"}, nil, nil, func(m map[string]interface{}, _ [2]int, _ string) error {
-		got = append(got, m["n"].(string))
-		return nil
-	})
-	if err == nil || !strings.Contains(err.Error(), "ParseStream can't emit") {
-		t.Errorf("got error %v, want a ParseStream error", err)
-	}
-	if strings.Join(got, ",") != "a" {
-		t.Errorf("emitted %v before the error, want [a]", got)
-	}
+}
 
-	ct, err = gottp.CompileTemplate(tpl(`"" if data["n"] == "b" else data`))
+func TestGroupMacroNonDict_GroupFunctionsRaiseWhereTTPDoes(t *testing.T) {
+	// A group function after the macro gets the macro's result as it is,
+	// as in TTP (#97 review). Where TTP's function raises on it, the parse
+	// fails with Python's error; each case was checked against TTP 0.10.1.
+	// The cases TTP keeps are issue97_group_macro_nondict_func_* repros.
+	tests := []struct {
+		ret, attrs, want string
+	}{
+		{`"xnx"`, `del="n"`, "group function del failed: AttributeError: 'str' object has no attribute 'pop'"},
+		{`["n"]`, `del="n"`, "TypeError: 'str' object cannot be interpreted as an integer"},
+		{`0`, `contains="n"`, "group function contains failed: TypeError: argument of type 'int' is not iterable"},
+		{`1.5`, `exclude="n"`, "TypeError: argument of type 'float' is not iterable"},
+		{`"str"`, `set="n"`, "AttributeError: 'str' object has no attribute 'update'"},
+		{`"str"`, `to_int="n"`, "TypeError: string indices must be integers, not 'str'"},
+		{`[1]`, `to_int="n"`, "TypeError: list indices must be integers or slices, not str"},
+		{`5`, `to_int="n"`, "TypeError: 'int' object is not subscriptable"},
+		{`"str"`, `to_int=""`, "AttributeError: 'str' object has no attribute 'keys'"},
+		{`[]`, `equal="n, b"`, "AttributeError: 'list' object has no attribute 'get'"},
+		{`""`, `contains_val="n, b"`, "AttributeError: 'str' object has no attribute 'get'"},
+		{`""`, `exclude_val="n, b"`, "TypeError: string indices must be integers, not 'str'"},
+		{`0`, `sformat="'x{n}', add_field='y'"`, "TypeError: str.format() argument after ** must be a mapping, not int"},
+		{`"xnx"`, `record="n"`, "TypeError: string indices must be integers, not 'str'"},
+		{`"xnx"`, `to_ip="n, n"`, "TypeError: string indices must be integers, not 'str'"},
+		{`"kv"`, `items2dict="k, v"`, "AttributeError: 'str' object has no attribute 'pop'"},
+		{`"xnx"`, `itemize="n"`, "ValueError: dictionary update sequence element #0 has length 1; 2 is required"},
+		{`0`, `itemize="n"`, "TypeError: argument of type 'int' is not iterable"},
+		{`"xnx"`, `contains="n" default="z"`, "TypeError: string indices must be integers, not 'str'"},
+		{`"xnx"`, `functions="macro('f') | cerberus('S')"`, "DocumentError: 'xnx' is not a document, must be a dict"},
+		{`[1, "a"]`, `functions="macro('f') | validate('S')"`, "DocumentError: '[1, 'a']' is not a document, must be a dict"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.ret+" "+tt.attrs, func(t *testing.T) {
+			attrs := tt.attrs
+			if !strings.HasPrefix(attrs, "functions=") {
+				attrs = `macro="f" ` + attrs
+			}
+			_, err := parseGroupMacro(t, `<vars>
+S = {"n": {"type": "string"}}
+</vars>
+<macro>
+def f(data):
+    return `+tt.ret+` if data["n"] == "b" else data
+</macro>
+<group name="g" `+attrs+`>
+i {{ n }}
+</group>`, "i a\ni b\ni c\n", nil)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got error %v, want one containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestGroupMacroNonDict_CustomGroupFunctionFails(t *testing.T) {
+	// gottp's custom group functions take a dict, so one after a macro
+	// whose result isn't a dict fails rather than getting an empty dict.
+	tpl := `<macro>
+def f(data):
+    return "s" if data["n"] == "b" else data
+</macro>
+<group name="g" macro="f" myfn="">
+i {{ n }}
+</group>`
+	ct, err := gottp.CompileTemplateWithOptions(tpl, &gottp.CompileOptions{Functions: &gottp.Functions{
+		Group: map[string]gottp.GroupFunc{
+			"myfn": func(data map[string]interface{}, _ []string, _ map[string]interface{}) (map[string]interface{}, bool, error) {
+				return data, true, nil
+			},
+		},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got = nil
-	if err := ct.ParseStream(gottp.Inputs{"Default_Input": "i a\ni b\ni c\n"}, nil, nil, func(m map[string]interface{}, _ [2]int, _ string) error {
-		got = append(got, m["n"].(string))
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	_, err = ct.Parse(gottp.Inputs{"Default_Input": "i a\ni b\n"}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "custom group function myfn failed: a group macro returned a value of type str") {
+		t.Errorf("got error %v, want a custom group function error", err)
 	}
-	if strings.Join(got, ",") != "a,c" {
-		t.Errorf("emitted %v, want [a c]", got)
+}
+
+func TestGroupMacroNonDict_TupleIsNotSupported(t *testing.T) {
+	// gottp turns a Starlark tuple into its text (#146), so a group macro
+	// that returns one, or a list holding one, fails with a pointer there.
+	for _, ret := range []string{`("k", "v")`, `[("k", "v")]`} {
+		_, err := parseGroupMacro(t, `<macro>
+def f(data):
+    return `+ret+`
+</macro>
+<group name="g" macro="f">
+i {{ n }}
+</group>`, "i a\n", nil)
+		if err == nil || !strings.Contains(err.Error(), "returned a tuple, which gottp doesn't support yet") || !strings.Contains(err.Error(), "#146") {
+			t.Errorf("%s: got error %v, want the tuple error", ret, err)
+		}
 	}
 }

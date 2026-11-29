@@ -1,3 +1,3 @@
 {
- "records": []
+ "error": "ParseStream: group \"g\": a macro returned a value of type str, which ParseStream can't emit as a record (Parse saves it as TTP does)"
 }

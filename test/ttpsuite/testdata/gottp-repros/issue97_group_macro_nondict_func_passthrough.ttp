@@ -1,0 +1,9 @@
+<template>
+<macro>
+def f(data):
+    return "str" if data["n"] == "b" else data
+</macro>
+<group name="g" macro="f" expand="" record="n" to_ip="k, v" exclude="k" excludeall="n, k">
+i {{ n }}
+</group>
+</template>

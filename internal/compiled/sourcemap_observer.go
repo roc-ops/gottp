@@ -51,6 +51,51 @@ type smRecord struct {
 	final   map[string]interface{} // the map stored in the results, matched by identity
 	rel     string                 // fallback path: relative to parent, or the full path at top level
 	dropped bool                   // not stored (filtered out, void, empty)
+	// slot is where a value that is not a dict (a group macro's result,
+	// #97, or an itemized value) was stored, so its path is found once a
+	// later record turns a dict on the way into a list; nil otherwise.
+	slot *smSlot
+}
+
+// smSlot is the place of a stored value that is not a dict: the key of
+// the dict that holds it (or the list it is in), and its index in that
+// list (-1 when the value is the key's value itself). Lists only grow, so
+// the index stays right; the dict is found by identity.
+type smSlot struct {
+	holder map[string]interface{}
+	key    string
+	index  int
+}
+
+// locateSlot is the slot of the value just stored at keys in results,
+// walked as locateStored walks it, or nil.
+func locateSlot(results map[string]interface{}, keys []string) *smSlot {
+	var cur interface{} = results
+	for i, key := range keys {
+		m, ok := cur.(map[string]interface{})
+		if !ok {
+			return nil
+		}
+		v, ok := m[key]
+		if !ok {
+			return nil
+		}
+		l, isList := v.([]interface{})
+		if i == len(keys)-1 {
+			if isList {
+				if len(l) == 0 {
+					return nil
+				}
+				return &smSlot{holder: m, key: key, index: len(l) - 1}
+			}
+			return &smSlot{holder: m, key: key, index: -1}
+		}
+		cur = v
+		if isList && len(l) > 0 {
+			cur = l[len(l)-1]
+		}
+	}
+	return nil
 }
 
 // smMatch is one match a record consumed.
@@ -268,6 +313,9 @@ func (o *smObserver) build(sourceMap *SourceMap, resultsFor func(input string) m
 				p, found = t[mapID(rec.final)]
 			}
 		}
+		if !found && rec.slot != nil {
+			p, found = slotPath(rec.slot, resultsFor(rec.input), tableFor(rec.input))
+		}
 		if !found {
 			switch {
 			case rec.parent != nil:
@@ -415,6 +463,38 @@ func locateStored(results map[string]interface{}, keys []string, n int) []string
 		paths[j] = b.String()
 	}
 	return paths
+}
+
+// slotPath is the path of the value at slot, with t the paths of the maps
+// in results (indexMaps). It reports false when the slot's dict is no
+// longer in results or the slot no longer holds a value.
+func slotPath(slot *smSlot, results map[string]interface{}, t map[uintptr]string) (string, bool) {
+	if results == nil || t == nil {
+		return "", false
+	}
+	var base string
+	if mapID(slot.holder) != mapID(results) {
+		var ok bool
+		if base, ok = t[mapID(slot.holder)]; !ok {
+			return "", false
+		}
+	}
+	v, ok := slot.holder[slot.key]
+	if !ok {
+		return "", false
+	}
+	p := escapePathKey(slot.key)
+	if base != "" {
+		p = base + "." + p
+	}
+	if slot.index >= 0 {
+		l, ok := v.([]interface{})
+		if !ok || slot.index >= len(l) {
+			return "", false
+		}
+		p += "[" + strconv.Itoa(slot.index) + "]"
+	}
+	return p, true
 }
 
 // locatePath is the path of the value just stored at keys in results (see

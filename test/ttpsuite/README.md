@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 133 / skipped-by-issue 61 / design 6 of 200
-gottp repros: pass 247 / skipped-by-issue 2 / design 3 of 252
-source-map parity: same 455 / diverge 0 of 455
-stream snapshots: 240 streamable of 455 cases
+gottp repros: pass 257 / skipped-by-issue 2 / design 3 of 262
+source-map parity: same 465 / diverge 0 of 465
+stream snapshots: 242 streamable of 465 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -97,6 +97,16 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue97_group_macro_nondict_child_group` | passes; a child group's macro string is saved in the child's list (#97) |
 | `issue97_group_macro_nondict_parent_string_drops_children` | passes; a parent's macro string is saved, and its child records are saved nowhere, as TTP's `dict_by_path` finds no dict for them (#97) |
 | `issue97_group_macro_nondict_per_template` | passes; the same with `results="per_template"` (#97) |
+| `issue97_group_macro_nondict_zero_later` | passes; `0` for a later record is saved in the list, though it is falsy: `value_to_list` doesn't check (#97) |
+| `issue97_group_macro_nondict_empty_list_later` | passes; the same for `[]` (#97) |
+| `issue97_group_macro_nondict_child_slot` | passes; a child's macro string or `0`, saved while the parent is still one dict, keeps its place when later parent records turn the parent into a list; the source map follows it (#97) |
+| `issue97_group_macro_nondict_child_star_slot` | passes; the same with a `c*` child path whose first value is the string (#97) |
+| `issue97_group_macro_nondict_func_contains_substring` | passes; `contains` after the macro gets its string, so `"n" in "xnx"` is a substring test that keeps it (#97) |
+| `issue97_group_macro_nondict_func_contains_missing` | passes; a string without the key is dropped by `contains` (#97) |
+| `issue97_group_macro_nondict_func_containsall_member` | passes; `containsall` on a list is a membership test (#97) |
+| `issue97_group_macro_nondict_func_exclude_substring` | passes; `exclude` drops a string holding the key (#97) |
+| `issue97_group_macro_nondict_func_passthrough` | passes; `expand`, `record`, `to_ip`, `exclude` and `excludeall` keep a string without their keys as it is (#97) |
+| `issue97_group_macro_nondict_func_itemize_missing` | passes; `itemize` drops a list without its key (#97) |
 | `issue64_default_no_leading_space` | passes; a `default()` variable doesn't capture the space before it (#64) |
 | `issue64_start_end_spacing` | passes; `_start_`/`_end_` lines with extra spaces (#64) |
 | `issue64_default_only_line_and_blank_lines` | passes; a line of only `default()` variables doesn't match blank lines (#64, #162) |

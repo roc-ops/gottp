@@ -1044,11 +1044,10 @@ func (r *Runtime) parseGroupStream(
 		if !isMap {
 			// A group macro's result that is not a dict (#97). Parse saves
 			// it as TTP does, in a list of the group's records or failing
-			// where TTP raises; a stream emits dicts, so it fails. An empty
-			// string or list adds nothing to Parse's result.
-			if !truthy(value) {
-				return nil
-			}
+			// where TTP raises; a stream emits dicts, so it fails. That
+			// includes an empty string or list and 0: where Parse puts
+			// one depends on the records around it (TTP's value_to_list
+			// adds it to a list without checking it is truthy).
 			return fmt.Errorf("group %q: a macro returned a value of type %s, which ParseStream can't emit as a record (Parse saves it as TTP does)", group.Name, pyTypeName(value))
 		}
 		if len(filtered) == 0 {

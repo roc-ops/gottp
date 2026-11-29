@@ -34,20 +34,39 @@ func pyTypeName(v interface{}) string {
 	return fmt.Sprintf("%T", v)
 }
 
+// pyExc is a Python exception, as "Kind: message".
+func pyExc(kind, format string, args ...interface{}) error {
+	return fmt.Errorf("%s: %s", kind, fmt.Sprintf(format, args...))
+}
+
 // saveRaise is the error TTP raises saving a group's result.
 func saveRaise(kind, format string, args ...interface{}) error {
-	return fmt.Errorf("saving group result: %s: %s", kind, fmt.Sprintf(format, args...))
+	return fmt.Errorf("saving group result: %w", pyExc(kind, format, args...))
+}
+
+// noAttrRaw is the AttributeError Python raises reading the attribute attr
+// of v, which has none (a dict method called on a value that isn't a dict).
+func noAttrRaw(v interface{}, attr string) error {
+	return pyExc("AttributeError", "'%s' object has no attribute '%s'", pyTypeName(v), attr)
 }
 
 // noAttr is the AttributeError Python raises calling a dict method on v.
 func noAttr(v interface{}, attr string) error {
-	return saveRaise("AttributeError", "'%s' object has no attribute '%s'", pyTypeName(v), attr)
+	return fmt.Errorf("saving group result: %w", noAttrRaw(v, attr))
 }
 
 // pyDictUpdate ports Python's el.update(v): a dict's items, or the pairs
 // of a sequence (each an iterable of two items, the key and its value), go
 // into el. Anything else raises, as it does in TTP.
 func pyDictUpdate(el map[string]interface{}, v interface{}) error {
+	if err := pyUpdate(el, v); err != nil {
+		return fmt.Errorf("saving group result: %w", err)
+	}
+	return nil
+}
+
+// pyUpdate is dict.update(v) on el, failing with the bare Python error.
+func pyUpdate(el map[string]interface{}, v interface{}) error {
 	switch x := v.(type) {
 	case map[string]interface{}:
 		for k, val := range x {
@@ -58,31 +77,31 @@ func pyDictUpdate(el map[string]interface{}, v interface{}) error {
 		if x == "" {
 			return nil
 		}
-		return saveRaise("ValueError", "dictionary update sequence element #0 has length 1; 2 is required")
+		return pyExc("ValueError", "dictionary update sequence element #0 has length 1; 2 is required")
 	case []interface{}:
 		for i, item := range x {
 			var key, val interface{}
 			switch p := item.(type) {
 			case []interface{}:
 				if len(p) != 2 {
-					return saveRaise("ValueError", "dictionary update sequence element #%d has length %d; 2 is required", i, len(p))
+					return pyExc("ValueError", "dictionary update sequence element #%d has length %d; 2 is required", i, len(p))
 				}
 				key, val = p[0], p[1]
 			case string:
 				r := []rune(p)
 				if len(r) != 2 {
-					return saveRaise("ValueError", "dictionary update sequence element #%d has length %d; 2 is required", i, len(r))
+					return pyExc("ValueError", "dictionary update sequence element #%d has length %d; 2 is required", i, len(r))
 				}
 				key, val = string(r[0]), string(r[1])
 			case map[string]interface{}:
 				if len(p) != 2 {
-					return saveRaise("ValueError", "dictionary update sequence element #%d has length %d; 2 is required", i, len(p))
+					return pyExc("ValueError", "dictionary update sequence element #%d has length %d; 2 is required", i, len(p))
 				}
 				// Iterating a dict gives its keys, in insertion order, which
 				// a Go map doesn't keep.
-				return saveRaise("TypeError", "gottp can't update a dict from a dict's keys (element #%d)", i)
+				return pyExc("TypeError", "gottp can't update a dict from a dict's keys (element #%d, #193)", i)
 			default:
-				return saveRaise("TypeError", "cannot convert dictionary update sequence element #%d to a sequence", i)
+				return pyExc("TypeError", "cannot convert dictionary update sequence element #%d to a sequence", i)
 			}
 			k, err := pyDictKey(key)
 			if err != nil {
@@ -92,7 +111,7 @@ func pyDictUpdate(el map[string]interface{}, v interface{}) error {
 		}
 		return nil
 	}
-	return saveRaise("TypeError", "'%s' object is not iterable", pyTypeName(v))
+	return pyExc("TypeError", "'%s' object is not iterable", pyTypeName(v))
 }
 
 // pyDictKey is a Python dict key as gottp's results hold it: a string, or
@@ -113,7 +132,7 @@ func pyDictKey(k interface{}) (string, error) {
 	case float64:
 		return call.Str(x), nil
 	}
-	return "", saveRaise("TypeError", "unhashable type: '%s'", pyTypeName(k))
+	return "", pyExc("TypeError", "unhashable type: '%s'", pyTypeName(k))
 }
 
 // nonDictPathCheck ports what form_path does with a non-dict record (rec):
