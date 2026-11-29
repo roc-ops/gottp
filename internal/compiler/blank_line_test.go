@@ -31,6 +31,8 @@ func TestRegexMatchesBlank(t *testing.T) {
 		{`  {{ x | default("none") }}`, false},
 		{`{{ a | default("x") }} {{ b | re("[ ]*") }}`, false},
 		{`{{ a | default("x") }} {{ b | default("y") }}`, false},
+		{`{{ a | default("x") }} {{ b | default("y") }} {{ c | default("z") }}`, false},
+		{`  {{ a | default("x") }}	{{ b | default("y") }}`, false},
 		{`description {{ d | default("") }}`, false},
 		{"{{ _start_ }}", true},
 		{"  {{ _start_ }}", true},

@@ -10,8 +10,11 @@
   "gottp-repros/issue154_set_line_without_extra_text": {
    "reason": "design: a set() on a line with text is set whenever the line matches, also when the data line has more text (\"mtu 9000\" for \"mtu {{ mtu | set(...) }}\"), where TTP sets it only for the exact text (#154)"
   },
+  "gottp-repros/issue166_trailing_defaults_fill_from_right": {
+   "reason": "design: trailing default() columns with fewer values than columns are filled from the right, so a blank column before the last stays blank (\"49155 US 0 <blank> 0\" gives scn \"\", asfid \"0\"), where TTP drops the line (#64, #166)"
+  },
   "gottp-repros/issue166_two_defaults_missing_columns": {
-   "reason": "design: two trailing default() variables also match a line with one column or none (the defaults fill the rest) and the last takes any further text, where TTP drops the line (#64, #166)"
+   "reason": "design: two trailing default() variables also match a line with one column or none (the values fill the last columns, the defaults the rest) and the last takes any further text, where TTP drops the line (#64, #166)"
   },
   "gottp-repros/issue64_default_last_column_empty": {
    "reason": "design: a trailing default() variable matches an empty or missing last column, where TTP drops the line (#64)"

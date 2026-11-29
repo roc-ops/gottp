@@ -1,0 +1,3 @@
+k gold	0  
+k	silver   1	
+k  bronze 	 2

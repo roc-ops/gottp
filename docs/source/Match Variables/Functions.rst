@@ -80,7 +80,7 @@ Action functions transform match results into desired state.
    * - ``raise`` ✅
      - Raises error with message provided
    * - ``default`` ✅
-     - Default value for a record without the variable. A matched value is kept, also an empty one, as in TTP. A ``default()`` variable without a regex of its own gets ``.*?`` and matches a missing last column, which takes the default (gottp extension, #64; see :doc:`../Differences from Python TTP`)
+     - Default value for a record without the variable. A matched value is kept, also an empty one, as in TTP. A ``default()`` variable without a regex of its own matches a missing last column, which takes the default; several such variables at the end of a line fill from the right when fewer values are there (gottp extension, #64; see :doc:`../Differences from Python TTP`)
    * - ``unrange`` ✅
      - Expand range notation (e.g., "1-5" -> ["1", "2", "3", "4", "5"])
    * - ``uptimeparse`` ✅

@@ -5,23 +5,35 @@ import (
 	"testing"
 )
 
-// Only the last default() variable of a line without a pattern of its own
-// keeps the .*? fallback; the others are \S* (#166). The fallback still
-// matches a missing last column (#64).
-func TestDefaultFallbackOnlyLast(t *testing.T) {
+// default() variables without a pattern of their own (#64, #166):
+//   - Two or more that end the line, separated only by blanks, split all
+//     their columns as TTP's WORDs do; when fewer values are there, the
+//     values fill the last columns (a blank column before the last one stays
+//     blank). The last one also takes any further text.
+//   - Elsewhere only the last such variable of a line keeps the .*?
+//     fallback; the others are \S*.
+func TestDefaultFallbackColumns(t *testing.T) {
 	e := NewEngine()
 	tests := []struct {
 		line string
 		data map[string][]string // data line -> captures
 	}{
 		{`{{ a | default("x") }} {{ b | default("y") }}`, map[string][]string{
-			"foo bar": {"foo", "bar"}, "foo": {"foo", ""}, "": {"", ""},
+			"foo bar": {"foo", "bar"}, "foo": {"", "foo"}, "": {"", ""},
+			"0": {"", "0"}, "gold 0": {"gold", "0"}, "gold\t0": {"gold", "0"},
+			"0   ": {"", "0"}, "gold 0 \t ": {"gold", "0"}, "foo bar baz": {"foo", "bar baz"},
 		}},
 		{`{{ a }} {{ b | default("x") }}`, map[string][]string{
 			"foo bar": {"foo", "bar"}, "foo": {"foo", ""},
 		}},
 		{`q {{ a | default("x") }} {{ b | default("y") }} {{ c | default("z") }}`, map[string][]string{
-			"q 1 2 3": {"1", "2", "3"}, "q 1 2": {"1", "2", ""}, "q 1": {"1", "", ""},
+			"q 1 2 3": {"1", "2", "3"}, "q 1 2": {"", "1", "2"}, "q 1": {"", "", "1"}, "q": {"", "", ""},
+			"q\t1\t2  ": {"", "1", "2"}, "q 1 2 3 4": {"1", "2", "3 4"},
+		}},
+		{`{{ sfid }} {{ dir }} {{ rate }} {{ scn | default("") }} {{ asfid | default("") }}`, map[string][]string{
+			"49155    US  0                                              0": {"49155", "US", "0", "", "0"},
+			"49156    DS  0     gold    7":                                  {"49156", "DS", "0", "gold", "7"},
+			"49157    DS  0":                                                {"49157", "DS", "0", "", ""},
 		}},
 		{`vrf {{ v | default("d") }} rd {{ w | default("e") }}`, map[string][]string{
 			"vrf red rd blue": {"red", "blue"},

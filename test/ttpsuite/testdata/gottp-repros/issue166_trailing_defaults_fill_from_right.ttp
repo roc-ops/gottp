@@ -1,0 +1,3 @@
+<group name="q*">
+{{ sfid }} {{ dir }} {{ rate }} {{ scn | default("") }} {{ asfid | default("") }}
+</group>

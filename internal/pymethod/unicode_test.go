@@ -79,3 +79,14 @@ func TestStripIsDigit(t *testing.T) {
 		}
 	}
 }
+
+// int() and float() read any Unicode decimal digit as its ASCII digit.
+func TestASCIIDecimals(t *testing.T) {
+	for in, want := range map[string]string{
+		"12": "12", "١٢": "12", "٣.٥": "3.5", "５": "5", "𝟗": "9", "²": "²", "a٣b": "a3b",
+	} {
+		if got := ASCIIDecimals(in); got != want {
+			t.Errorf("ASCIIDecimals(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -201,3 +201,40 @@ func StripIsDigit(s string) bool {
 	}
 	return true
 }
+
+// ASCIIDecimals replaces each Unicode decimal digit of s (str.isdecimal(),
+// such as ٣ or ５) with its ASCII digit, as Python's int() and float() read
+// their argument (_PyUnicode_TransformDecimalAndSpaceToASCII). Other
+// characters are kept.
+func ASCIIDecimals(s string) string {
+	ascii := true
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0x80 && isDecimal(r) {
+			b.WriteRune('0' + decimalValue(r))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// decimalValue is the value of the decimal digit r. Unicode keeps decimal
+// digits in runs of ten, 0 to 9, so the value is r's offset in its run of
+// consecutive decimals, modulo 10.
+func decimalValue(r rune) rune {
+	start := r
+	for isDecimal(start - 1) {
+		start--
+	}
+	return (r - start) % 10
+}

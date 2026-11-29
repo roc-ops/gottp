@@ -1,0 +1,8 @@
+{
+ "records": [
+  {"group_path":"q","src_range":[0,62],"record":{"asfid":"0","dir":"US","rate":"0","scn":"","sfid":"49155"}},
+  {"group_path":"q","src_range":[62,91],"record":{"asfid":"7","dir":"DS","rate":"0","scn":"gold","sfid":"49156"}},
+  {"group_path":"q","src_range":[91,106],"record":{"asfid":"","dir":"DS","rate":"0","scn":"","sfid":"49157"}},
+  {"group_path":"q","src_range":[106,123],"record":{"asfid":"5","dir":"US","rate":"0","scn":"","sfid":"49158"}}
+ ]
+}

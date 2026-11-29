@@ -409,6 +409,8 @@ func TestPyIntOrFloat(t *testing.T) {
 	}{
 		{"12", 12, true}, {" -7 ", -7, true}, {"1_000", 1000, true}, {"007", 7, true},
 		{"9200.0", 9200.0, true}, {"-3.5e2", -350.0, true}, {".5", 0.5, true}, {"5.", 5.0, true},
+		{"١٢", 12, true}, {"٣.٥", 3.5, true}, {"\u3000５\u2003", 5, true}, {"1٢_٣", 123, true},
+		{"²", nil, false},
 		{"1_0.2_5", 10.25, true}, {true, 1, true}, {false, 0, true}, {9.7, 9, true}, {3, 3, true},
 		{"1__0", nil, false}, {"0x10", nil, false}, {"ABC", nil, false}, {"", nil, false},
 		{"nan", nil, false}, {"inf", nil, false}, {"-Infinity", nil, false}, {"1e999", nil, false},

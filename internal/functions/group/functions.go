@@ -519,7 +519,7 @@ func pyIntOrFloat(v interface{}) (interface{}, bool) {
 		}
 		return nil, false
 	case string:
-		s := strings.TrimFunc(t, pymethod.IsSpace)
+		s := pymethod.ASCIIDecimals(strings.TrimFunc(t, pymethod.IsSpace))
 		if pyIntSyntax.MatchString(s) {
 			s = strings.ReplaceAll(s, "_", "")
 			if i, err := strconv.ParseInt(s, 10, 64); err == nil {
@@ -541,8 +541,8 @@ func pyIntOrFloat(v interface{}) (interface{}, bool) {
 	return nil, false
 }
 
-// Python's int() and float() syntax for a string (after strip()): digits
-// may be grouped with single underscores. float()'s inf and nan are left
+// Python's int() and float() syntax for a string (after strip(), with
+// Unicode decimal digits read as ASCII ones): digits may be grouped with single underscores. float()'s inf and nan are left
 // out on purpose (see pyIntOrFloat).
 var (
 	pyIntSyntax   = regexp.MustCompile(`^[+-]?[0-9](?:_?[0-9])*$`)

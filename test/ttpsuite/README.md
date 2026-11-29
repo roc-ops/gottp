@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 145 / skipped-by-issue 48 / design 7 of 200
-gottp repros: pass 334 / skipped-by-issue 0 / design 6 of 340
-source-map parity: same 543 / diverge 0 of 543
-stream snapshots: 304 streamable of 543 cases
+gottp repros: pass 336 / skipped-by-issue 0 / design 7 of 343
+source-map parity: same 546 / diverge 0 of 546
+stream snapshots: 307 streamable of 546 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -183,6 +183,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue66_copy_several_and_list_value` | passes; several `copy()` calls in one chain, a copy of a list, and a later `let()` of the variable's own name (#66) |
 | `issue72_group_to_int_float_fallback` | passes; group `to_int` reads Python `int()` then `float()` syntax (`9200.0`, `-3.5e2`, `1_000`, `.5`), turns `True` into `1`, and with `intlist=True` converts list items (#72) |
 | `issue72_group_to_int_key_float` | passes; `to_int="mtu"` with a float value (#72) |
+| `issue72_group_to_int_unicode_digits` | passes; group `to_int` reads Unicode decimal digits as Python's `int()` and `float()` do (`١٢` is `12`, `٣.٥` is `3.5`); `²` isn't decimal and stays a string (#72) |
 | `issue159_isdigit_notdigit_unicode_digits` | passes; `isdigit` and `notdigit` read Unicode digits (`²`, `٣٤`, `߁`) as Python's `str.isdigit` does (#159) |
 | `issue140_joinmatches_char_keyword_ignored` | passes; `joinmatches(char=",")` joins with `"\n"`, as TTP ignores the keyword (#140) |
 | `issue67_raw_string_arguments` | passes; `r"…"` arguments to `resub`, `contains_re`, `exclude_re`, `re`, `endswith_re`, `notstartswith_re`, `sformat` and `joinmatches` (#67) |
@@ -192,7 +193,9 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue166_two_trailing_defaults` | passes; ` vrf {{ v \| default }} {{ w \| default }}`, and a record without the line gets both defaults (#166) |
 | `issue166_three_defaults` | passes; three adjacent `default()` variables (#166) |
 | `issue166_default_before_word_variable` | passes; a `default()` variable before a plain one (#166) |
-| `issue166_two_defaults_missing_columns` | `design:`; two trailing `default()` variables also match a line with one column or none, and the last takes further text, where TTP drops the line (#64, #166) |
+| `issue166_two_defaults_missing_columns` | `design:`; two trailing `default()` variables also match a line with one column or none (the value fills the last column), and the last takes further text, where TTP drops the line (#64, #166) |
+| `issue166_trailing_defaults_tabs_and_trailing_spaces` | passes; two trailing `default()` columns, both present, separated by tabs and runs of spaces, with trailing blanks (#166) |
+| `issue166_trailing_defaults_fill_from_right` | `design:`; trailing `default()` columns with a blank column before the last: `49155 US 0 <blank> 0` gives `scn: "", asfid: "0"`, where TTP drops the line (#64, #166) |
 | `issue162_line_matches_whitespace_only` | passes; `_line_` matches a line of only spaces (#162) |
 | `issue162_joinmatches_line_keeps_blank` | passes; `_line_ \| joinmatches` keeps a blank line (#162) |
 | `issue162_re_spaces_matches_blank` | passes; `re("[ ]+")` matches a blank line (#162) |

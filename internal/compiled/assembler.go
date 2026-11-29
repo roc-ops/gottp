@@ -239,7 +239,10 @@ func (a *assembler) resolve() error {
 	cands := a.pending
 	// Lines TTP has no regex for (an unconditional set() line) match
 	// nothing: their value is a group default, which fills the record
-	// when it is saved (#71).
+	// when it is saved (#71). tree.go no longer runs such lines, so this
+	// filter is defensive: it keeps a match of one, should any reach the
+	// assembler, out of choosing the winner (the assembler tests feed it
+	// such matches directly).
 	n := 0
 	for _, c := range cands {
 		if a.pat(c).none {

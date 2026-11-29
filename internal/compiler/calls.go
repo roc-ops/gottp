@@ -186,6 +186,9 @@ func (c *callChecker) group(g *CompiledGroup) error {
 		if w := conditionalSetWarning(scope, cp); w != "" {
 			c.warnings = append(c.warnings, w)
 		}
+		if w := afterSetWarning(scope, cp); w != "" {
+			c.warnings = append(c.warnings, w)
+		}
 	}
 	// Function attributes are read as name(value), as TTP's
 	// extract_function reads them.
@@ -535,7 +538,17 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 	before := ""
 	for _, name := range cp.VariableOrder {
 		v := cp.Variables[name]
-		if v == nil || pattern.IsNonCapturingVar(name) || hasFunction(v, "ignore") {
+		if v == nil {
+			continue
+		}
+		// {{ ignore }} matches text without saving it, which makes the
+		// matched text differ from the line's text just as a capturing
+		// variable does.
+		if name == pattern.VarIgnore {
+			before = name
+			continue
+		}
+		if pattern.IsNonCapturingVar(name) || hasFunction(v, "ignore") {
 			continue
 		}
 		if hasFunction(v, "set") {
@@ -545,6 +558,32 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 			continue
 		}
 		before = name
+	}
+	return ""
+}
+
+// afterSetWarning warns about a capturing variable after a set() variable on
+// a line with text (#213). TTP cuts such a line's regex at the set()
+// variable, so it never captures the later variables; gottp captures them.
+func afterSetWarning(scope string, cp *pattern.CompiledPattern) string {
+	if strings.TrimSpace(variableSyntax.ReplaceAllString(cp.Original, "")) == "" {
+		return "" // an unconditional set(): a group default
+	}
+	set := ""
+	for _, name := range cp.VariableOrder {
+		v := cp.Variables[name]
+		if v == nil || pattern.IsNonCapturingVar(name) || hasFunction(v, "ignore") {
+			continue
+		}
+		if hasFunction(v, "set") {
+			if set == "" {
+				set = name
+			}
+			continue
+		}
+		if set != "" {
+			return fmt.Sprintf("%s, line %q: not portable to Python TTP: gottp captures %q, but TTP doesn't, because it comes after the set() variable %q (TTP cuts the regex of a line with text at its set() variable)", scope, strings.TrimSpace(cp.Original), name, set)
+		}
 	}
 	return ""
 }
