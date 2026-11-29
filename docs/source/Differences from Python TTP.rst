@@ -187,8 +187,9 @@ Outputs and numbers
   database or a URL is not available (`#246 <https://github.com/roc-ops/gottp/issues/246>`_).
 * The ``file`` and ``syslog`` returners and the ``excel`` formatter write
   nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#file-and-syslog-returners-do-nothing-254>`__). Write the
-  result ``Parse`` returns yourself.
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#file-and-syslog-returners-do-nothing-254>`__). As in TTP, an
+  output without ``self`` returns its data unchanged: add ``self`` to the
+  returners and write the result ``Parse`` returns yourself.
 * Formatters that need a Python library in TTP (YAML, excel, jinja2, N2G) and
   the table formatter are not compared by the test suite; the tabulate
   formatter is a port of python-tabulate 0.9.0, compared table by table, that

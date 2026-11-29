@@ -1,7 +1,7 @@
 Returners
 =========
 
-The purpose of a returner is to return, emit or save data to a destination. GoTTP's ``self`` and ``terminal`` returners work. ``file`` and ``syslog`` are accepted but do nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_): write the result ``Parse`` returns yourself.
+The purpose of a returner is to return, emit or save data to a destination. GoTTP's ``self`` and ``terminal`` returners work. ``file`` and ``syslog`` are accepted but do nothing in this release (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). As in TTP, an output without ``self`` returns its data unchanged, so add ``self`` (``returner="file, self"``) and write the result ``Parse`` returns yourself.
 
 .. list-table:: Returners
    :widths: 10 90
@@ -45,9 +45,10 @@ file
 
 .. note::
 
-   In this release ``returner="file"`` writes no file (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). The
-   output's result is returned as with ``self``; write it to a file yourself.
-   The rest of this section describes TTP's returner.
+   In this release ``returner="file"`` writes no file (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). As in
+   TTP, the output returns its data unchanged (unless the returners include
+   ``self``), so use ``returner="self"`` and write the result yourself. The
+   compiler warns. The rest of this section describes TTP's returner.
 
 Results will be saved to text file on local file system. One file will be produced per template to contain all the results for all the inputs and groups of this template.
 
@@ -76,8 +77,10 @@ syslog
 
 .. note::
 
-   In this release ``returner="syslog"`` sends nothing (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). The
-   rest of this section describes TTP's returner.
+   In this release ``returner="syslog"`` sends nothing (`#254 <https://github.com/roc-ops/gottp/issues/254>`_). As in
+   TTP, the output returns its data unchanged (unless the returners include
+   ``self``). The compiler warns. The rest of this section describes TTP's
+   returner.
 
 Results will be sent over UDP to Syslog server.
 

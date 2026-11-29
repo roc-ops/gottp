@@ -1,0 +1,7 @@
+<template>
+<vars>mode = "prod"</vars>
+<group name="a">
+i {{ n }}
+</group>
+<output condition="" format="json"/>
+</template>

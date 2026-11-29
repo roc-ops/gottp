@@ -1,0 +1,7 @@
+<template>
+<vars>level = 1</vars>
+<group name="a">
+i {{ n }}
+</group>
+<output condition="level, '1'" format="json"/>
+</template>

@@ -1,0 +1,7 @@
+<template>
+<vars>host = "gethostname"</vars>
+<group name="a">
+i {{ n }}
+</group>
+<output condition="host, gethostname" format="json"/>
+</template>

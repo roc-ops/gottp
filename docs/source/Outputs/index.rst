@@ -19,8 +19,13 @@ what its functions and formatter made only when the list includes ``self``
 and the results are left as they were before the output; without a format,
 the results are printed much as Python's ``str()`` prints them, with dict
 keys sorted (quotes and backslashes inside strings aren't escaped yet). An unknown returner is ignored. ``file`` and ``syslog`` write nothing
-in this release (#254), so as an exception an output with either returns what
-it made, as ``self`` does.
+in this release (#254), and, as in Python TTP, an output with either (and
+without ``self``) returns its data unchanged, so what it made is not kept; the
+compiler warns about them.
+
+``condition="name, value"`` runs the output only when the template variable
+``name`` equals ``value``; otherwise the output is skipped and returns its data
+unchanged. See :doc:`Attributes`.
 
 A group's ``output=`` attribute runs outputs on that group's results only; see
 :doc:`../Groups/Attributes`.
@@ -130,6 +135,8 @@ Output Attributes
      - Path to results data to format
    * - ``functions``
      - ``|``-separated list of output functions to apply; see :doc:`Functions`
+   * - ``condition``
+     - ``"name, value"``: run the output only when template variable ``name`` equals ``value``
    * - ``format_attributes``
      - The formatter's arguments; for ``tabulate``, tabulate's keyword arguments such as ``tablefmt='grid'``; see :doc:`Formatters`
    * - ``url``
@@ -153,6 +160,5 @@ These open issues affect outputs:
 
 * ``format="yaml"`` text differs from PyYAML's
   (`#263 <https://github.com/roc-ops/gottp/issues/263>`_);
-* the output ``condition=`` attribute is ignored, and ``functions="json"``
-  runs the json formatter, where TTP ignores it
-  (`#145 <https://github.com/roc-ops/gottp/issues/145>`_).
+* the ``file`` and ``syslog`` returners write nothing
+  (`#254 <https://github.com/roc-ops/gottp/issues/254>`_).

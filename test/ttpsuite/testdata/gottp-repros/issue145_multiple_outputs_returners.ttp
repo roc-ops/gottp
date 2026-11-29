@@ -1,0 +1,12 @@
+<template>
+<macro>
+def m(data):
+    return {"replaced": 1}
+</macro>
+<group name="a">
+i {{ n }}
+</group>
+<output macro="m" returner="terminal"/>
+<output format="json"/>
+<output macro="m" returner="file" url="/tmp/gottp-issue145-out/" filename="x.txt"/>
+</template>

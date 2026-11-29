@@ -1,0 +1,7 @@
+<template>
+<vars>on = True</vars>
+<group name="a">
+i {{ n }}
+</group>
+<output condition="on, True" format="json"/>
+</template>

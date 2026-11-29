@@ -94,14 +94,14 @@ func TestOutputResultShape(t *testing.T) {
 			stdout:    "[\n    {\n        \"g\": {\n            \"n\": \"a\"\n        }\n    }\n]\n",
 		},
 		{
-			// A documented difference: TTP's file returner writes the
-			// file and returns the data; gottp's writes nothing yet
-			// (#254), so it returns the formatted value instead.
+			// As in TTP, the output returns its data: the list has no
+			// "self". TTP's file returner also writes the file; gottp's
+			// writes nothing yet (#254, the compiler warns).
 			name:      "terminal_and_file_returners",
 			template:  sprintf(jsonTpl, ` returner="terminal, file"`),
 			templates: 1,
 			inputs:    [][2]string{{"Default_Input", "i a\n"}},
-			want:      `[` + jsonA + `]`,
+			want:      `[[{"g": {"n": "a"}}]]`,
 			stdout:    "[\n    {\n        \"g\": {\n            \"n\": \"a\"\n        }\n    }\n]\n",
 		},
 		{

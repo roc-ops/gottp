@@ -182,7 +182,8 @@ type CompiledOutput struct {
 	Settings map[string]interface{}
 	TagLoad  interface{}
 
-	calls atomic.Pointer[[]*call.Call] // Functions read as calls (Calls)
+	calls     atomic.Pointer[[]*call.Call]     // Functions read as calls (Calls)
+	condition atomic.Pointer[outputCondition] // condition= read (Condition)
 }
 
 // Setting returns the output's setting key: its value from Settings, or
