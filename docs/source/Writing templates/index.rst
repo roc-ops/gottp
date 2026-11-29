@@ -24,6 +24,10 @@ Best Practices
 4. **Keep Patterns Simple**: Simple patterns are easier to maintain and debug
 5. **Test Incrementally**: Test templates with small data samples first
 6. **Document Templates**: Use doc tags to document template purpose and usage
+7. **Check the Warnings**: Read ``GetWarnings()`` after compiling; gottp
+   warns about unknown functions and constructs it reads differently from TTP
+8. **Match the Indent**: an indented template line matches only data with the
+   same indent
 
 Common Patterns
 ---------------
@@ -35,7 +39,7 @@ Common Patterns
    <group name="interfaces">
    interface {{ interface }}
     ip address {{ ip }}/{{ mask }}
-    description {{ description | PHRASE }}
+    description {{ description | ORPHRASE }}
    </group>
 
 **Table Parsing:**
@@ -51,9 +55,8 @@ Common Patterns
 .. code-block:: xml
 
    <group name="config">
-   {{ _start_ }}
-   interface {{ interface }}
+   interface {{ interface | _start_ }}
     ip address {{ ip }}
-   {{ _end_ }}
+   !{{ _end_ }}
    </group>
 

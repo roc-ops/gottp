@@ -1,7 +1,7 @@
 How to Parse Text Tables
-=========================
+========================
 
-This guide shows how to parse text tables using GoTTP.
+This guide shows how to parse text tables with GoTTP.
 
 Basic Table
 -----------
@@ -19,49 +19,65 @@ Basic Table
 .. code-block:: xml
 
    <group name="interfaces">
-   {{ interface }} {{ ip }} {{ ok }} {{ method }} {{ status }} {{ protocol }}
+   {{ interface }} {{ ip | IP }} {{ ok }} {{ method }} {{ status }} {{ protocol }}
    </group>
 
-Skip Header Row
----------------
+A run of spaces in the template matches any run of spaces in the data, so the
+column widths don't matter. Each data line is one record:
 
-Use ``_line_`` indicator or ignore pattern:
+.. code-block:: json
+
+   {"interfaces": [
+     {"interface": "GigabitEthernet0/0", "ip": "192.168.1.1", "method": "NVRAM",
+      "ok": "YES", "protocol": "up", "status": "up"},
+     {"interface": "GigabitEthernet0/1", "ip": "10.0.0.1", "method": "NVRAM",
+      "ok": "YES", "protocol": "up", "status": "up"}
+   ]}
+
+Skip the Header Row
+-------------------
+
+A pattern that the header can't match skips it. Above, ``IP`` doesn't match
+``IP-Address``. With ``{{ ip }}`` (``WORD``) instead, the header row becomes a
+record too, in TTP and gottp alike.
+
+Rest of the Line
+----------------
+
+``ROW`` takes the rest of the line, spaces included:
 
 .. code-block:: xml
 
    <group name="interfaces">
-   {{ _line_0 | ignore }}
-   {{ interface }} {{ ip }} {{ ok }} {{ method }} {{ status }} {{ protocol }}
+   {{ interface }} {{ ip | IP }} {{ rest | ROW }}
    </group>
 
-Or use a separate group for header:
+gives ``"rest": "YES NVRAM  up                    up"``. ``PHRASE`` needs two
+or more words separated by single spaces, so it doesn't fit a one-word column
+like ``GigabitEthernet0/0``.
 
-.. code-block:: xml
+Fixed-width Columns
+-------------------
 
-   <group name="header" void="True">
-   Interface          IP-Address      OK? Method Status                Protocol
-   </group>
-
-   <group name="interfaces">
-   {{ interface }} {{ ip }} {{ ok }} {{ method }} {{ status }} {{ protocol }}
-   </group>
-
-Variable Width Columns
-----------------------
-
-Use flexible whitespace matching:
+For a table whose columns can be empty or hold spaces, use ``_headers_`` (see
+:doc:`../Match Variables/Indicators`): the header row gives the column widths
+and names.
 
 .. code-block:: xml
 
    <group name="interfaces">
-   {{ interface | PHRASE }} {{ ip | IP }} {{ rest | ROW }}
+   Interface          IP-Address      OK? Method Status                Protocol {{ _headers_ }}
    </group>
+
+gives records keyed by the headers
+(``{"Interface": "GigabitEthernet0/0", "IP-Address": "192.168.1.1", "OK?": "YES", ...}``).
+gottp accepts headers that aren't Python identifiers, such as ``IP-Address``
+and ``OK?``; Python TTP raises on them.
 
 Tips
 ----
 
-1. Use ``ROW`` pattern for remaining columns
-2. Use ``PHRASE`` for text that may contain spaces
-3. Use ``ignore`` or ``void`` groups to skip header rows
-4. Test with actual table output
-
+1. Use a specific pattern (``IP``, ``DIGIT``, ``MAC``) for one column so the
+   header row doesn't match.
+2. Use ``ROW`` for the remaining columns.
+3. Use ``_headers_`` for fixed-width tables.

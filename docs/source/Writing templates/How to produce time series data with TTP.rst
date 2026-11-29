@@ -1,33 +1,40 @@
 How to Produce Time Series Data with GoTTP
-===========================================
+==========================================
 
-This guide shows how to produce time series data using GoTTP templates and macros.
+This guide shows how to add timestamps to records.
 
-Adding Timestamps
+Timestamp getters
 -----------------
 
-Use macros to add timestamps:
+A ``<vars>`` variable whose value is a getter name takes the current time for
+each input (see :doc:`../Template Variables/Getters`). A ``set()`` line copies
+it into every record:
 
 .. code-block:: xml
 
-   <macro language="starlark">
-   def add_timestamp(data):
-       import time
-       data["timestamp"] = time.time()
-       return data
-   </macro>
+   <vars>
+   collected_at = "get_timestamp_iso"
+   </vars>
 
-   <group name="metrics" macro="add_timestamp">
+   <group name="metrics">
    interface {{ interface }}
     packets: {{ packets | to_int }}
+    {{ timestamp | set("collected_at") }}
    </group>
 
-Note: Starlark may have limited time functions. Consider using JavaScript or Python macros for time operations.
+On ``interface Gi1`` / `` packets: 42`` this gives
+``{"interface": "Gi1", "packets": 42, "timestamp": "2026-11-29T13:33:42.778595+00:00"}``,
+as in TTP. The other getters are ``get_time``, ``get_date``, ``get_timestamp``,
+``get_timestamp_ms`` and ``get_time_ns``.
 
-Using Variables
----------------
+Starlark macros can't ``import time``, so use a getter rather than a macro.
 
-Record timestamps in variables:
+A fixed timestamp
+-----------------
+
+To stamp records with a time you choose, pass it as a variable (in
+``<vars>``, ``Parse``'s ``vars`` or ``ParseOptions.Vars``) and copy it with the
+``set`` group function:
 
 .. code-block:: xml
 
@@ -35,29 +42,9 @@ Record timestamps in variables:
    collection_time = "2024-01-01T12:00:00Z"
    </vars>
 
-   <group name="metrics">
+   <group name="metrics" set="collection_time, collection_time">
    interface {{ interface }}
     packets: {{ packets | to_int }}
-    collection_time: {{ collection_time }}
    </group>
 
-Formatting Time
----------------
-
-Use match functions to format time:
-
-.. code-block:: xml
-
-   <group name="metrics">
-   interface {{ interface }}
-    timestamp: {{ timestamp | sformat("{}") }}
-   </group>
-
-Tips
-----
-
-1. Use macros for dynamic timestamps
-2. Use variables for static timestamps
-3. Format timestamps appropriately for your use case
-4. Consider timezone handling
-
+Each record gets ``"collection_time": "2024-01-01T12:00:00Z"``.

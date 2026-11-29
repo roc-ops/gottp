@@ -44,7 +44,11 @@ Path to template file to extend from. This is a required attribute.
 Selective Extension
 -------------------
 
-You can selectively include specific elements from the extended template:
+In Python TTP, these attributes include only some elements of the extended
+template. **gottp doesn't apply the** ``groups``, ``inputs``, ``vars`` **and**
+``lookups`` **filters yet**, and doesn't load ``<vars>`` from the extended file
+(`#93 <https://github.com/roc-ops/gottp/issues/93>`_). An ``<extend>`` inside
+a ``<group>`` is ignored (`#74 <https://github.com/roc-ops/gottp/issues/74>`_).
 
 **Include Specific Groups:**
 
@@ -129,10 +133,10 @@ Example
    </group>
    </template>
 
-The extended template will have access to:
-* The ``interfaces`` group from the base template
-* The ``default_vrf`` variable from the base template
-* Its own ``vlans`` group
+In Python TTP, the extended template gets the ``interfaces`` group and the
+``default_vrf`` variable from the base template, plus its own ``vlans`` group.
+In gottp the filters aren't applied and the base's ``<vars>`` aren't loaded
+(#93).
 
 Note: Extend functionality requires that the base template file is accessible at the specified path.
 
