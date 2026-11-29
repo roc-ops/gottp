@@ -1,12 +1,61 @@
-# Migration Guide: Python TTP to GoTTP
+# Migration Guide
 
-This guide helps you migrate from Python TTP to GoTTP.
+This guide covers two things:
 
-## Key Differences
+- [Upgrading to v0.1.14](#upgrading-to-v0114) from an earlier GoTTP release.
+- [Migrating from Python TTP](#migrating-from-python-ttp) to GoTTP.
 
-### 1. Stateless Design
+## Upgrading to v0.1.14
+
+v0.1.14 makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely. Several changes alter the results of existing templates. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many templates that now behave differently also produce a warning. The complete list is in [CHANGELOG.md](../CHANGELOG.md).
+
+Templates saved with `SaveCompiledTemplate` keep the regexes they were compiled with. Compile them again from the template text to get the new matching.
+
+### Matching
+
+- **Captures keep trailing whitespace** ([#33](https://github.com/roc-ops/gottp/issues/33)). `{{ x | re(".*") }}` on `a 1  ` gives `"1  "`; it used to give `"1"`. A trailing `{{ ignore(".*") }}` now matches a line with trailing whitespace. Add `| strip` (or `rstrip`) where you relied on the trimming.
+- **Indented template lines match the exact indent** ([#30](https://github.com/roc-ops/gottp/issues/30)). A template line indented by two spaces used to match any indent. Now it matches exactly two spaces, and a tab matches only a tab. Make the template's indent match the data. Whitespace inside a line still matches any run of spaces and tabs.
+- **A template with no tags keeps its first line's indent.** ` Core {{ c }}` matches ` Core 1` but not `Core 1`.
+- **Blank data lines are matched** ([#162](https://github.com/roc-ops/gottp/issues/162)). A template line whose regex can match the blank line now matches it: `{{ x | re(".*") }}` matches an empty line, and `_line_` or `re("[ ]+")` matches a line of only spaces.
+- **One template line per data line.** When several template lines match the same data line, only one is used, as in TTP. A `_start_` line wins first, then other start lines, then ordinary lines, then `_line_` lines.
+- **Regexes are Python's** ([#151](https://github.com/roc-ops/gottp/issues/151)). `\d`, `\s` and `\w` match Unicode characters. Strings in function arguments use Python's escapes.
+
+### Functions and Arguments
+
+- **Function arguments are Python literals.** `default(False)` is `false`, `default(5)` is the number `5`, and `equal(1)` no longer matches the text `1` until `to_int` turns it into a number. A broken call (an unterminated quote, unbalanced brackets, `f(a,,b)`) is a compile error.
+- **`upper`, `lower`, `strip`, `lstrip`, `rstrip`, `split`, `replace`, `startswith` and `endswith` are Python's `str` methods.** `split()` without an argument splits on whitespace; it used to split on `,`. `split` no longer trims each part. `strip(chars)` strips those characters.
+- **A `|` inside quotes splits the function chain**, as in TTP, and now warns. `re("UP|DOWN")` is two broken calls. Put the regex in `<vars>` and pass its name.
+- **Unknown function names warn and are skipped**, including the TTP functions GoTTP doesn't support (group `lookup` and `str_to_unicode`; output `validate`, `validate_yangson` and `deepdiff`). Written as attributes (`lookup="..."`, `<output validate="..."/>`), these are skipped without a warning ([#251](https://github.com/roc-ops/gottp/issues/251)).
+- **Several `re()` or pattern names on one variable are alternatives**, as in TTP. GoTTP used to use the first.
+
+### Groups and Results
+
+- **Defaults are filled before group functions run**, and group function attributes run in template order.
+- **`record=` no longer merges records**; it records the variable for later groups, as TTP's `record` does.
+- **A group macro's in-place changes are kept.** A group macro returning `False` drops the record; `True` or `None` keeps it with its changes.
+- **Child group functions no longer see the parent's values.** A child's `default=`, `contains_val=`, `exclude_val=`, `macro=` and `set=` resolve names against template variables, recorded values and the parse's vars, as in TTP. `record` a parent value in the parent to use it in a child.
+- **Child groups only see their parent's region** of the input, and records are saved at their own paths, as in TTP.
+- **Values on an `_end_` line are discarded**, and matches past the last `_end_` are dropped.
+- **A repeated start line starts a new record**, and a start line rejected by a condition ends the current record.
+- **Top-level anonymous groups have TTP's result shape** (one more list level), and every input keeps its own entry.
+- **Text outside any `<group>`** is parsed only in a template with no XML tags at all.
+- **There is no line-gap limit.** A line more than 100 lines after its record's start line is now added to the record.
+- **`_headers_` is new** ([#68](https://github.com/roc-ops/gottp/issues/68)). `{{ _headers_ }}` parses fixed-width tables, with TTP's rules. Some templates that compiled before now fail: another variable on the `_headers_` line, or two headers with the same name.
+
+### API
+
+- **`Parse` no longer validates YANG** ([#58](https://github.com/roc-ops/gottp/issues/58)). `CompiledTemplate.Parse` and `Runtime.Parse` used to run YANG validation and drop the results. They now ignore `ParseOptions.YANGModules`. Use `ParseWithValidation` to get `ValidationResults`. See [YANG Validation](USER_GUIDE.md#yang-validation).
+- **YANG validation is stricter.** `pattern`, `enumeration` and `identityref` are checked. Leaves under `choice`/`case` are type-checked, and only one case may be present. A `yang=` path one level too high (the container instead of the list) is an error. Integer leaves reject fractions. `length` counts characters.
+- **`ParseStream` refuses more templates.** Templates that use group features the streaming path doesn't implement, or a `yang=` group with `YANGModules` set, now return `*TemplateNotStreamableError` instead of streaming records that differ from `Parse`.
+- **The Python-style API keeps every input**, even under a repeated name ([#192](https://github.com/roc-ops/gottp/issues/192)).
+- **Source maps**: a match's `EndCol` includes the line's trailing whitespace.
+
+## Migrating from Python TTP
+
+### Stateless Design
 
 **Python TTP** (stateful):
+
 ```python
 from ttp import ttp
 
@@ -19,130 +68,103 @@ parser.clear_input()  # Must reset for next parse
 ```
 
 **GoTTP** (stateless):
+
 ```go
 import "github.com/roc-ops/gottp"
 
 // Compile once
 compiled, _ := gottp.CompileTemplate(template)
 
-// Parse multiple times - no reset needed!
+// Parse multiple times - no reset needed
 result1, _ := compiled.Parse(gottp.Inputs{"input": data1}, nil, nil)
 result2, _ := compiled.Parse(gottp.Inputs{"input": data2}, nil, nil)
 ```
 
-### 2. API Structure
+### Python-Style API
 
-**Python TTP**:
-```python
-parser = ttp(data=data, template=template)
-parser.parse()
-result = parser.result(format="json")
-```
-
-**GoTTP**:
-```go
-compiled, _ := gottp.CompileTemplate(template)
-result, _ := compiled.Parse(
-    gottp.Inputs{"Default_Input": data},
-    nil, // vars
-    nil, // options
-)
-```
-
-### 3. Python-Compatible API
-
-GoTTP also provides a Python-compatible stateful API for easier migration:
+GoTTP also has a stateful API close to TTP's. Note the argument order of `AddInput`: the data comes first, then the input name.
 
 ```go
 parser := gottp.NewParser()
-parser.AddTemplate(template)
+if err := parser.AddTemplate(template); err != nil {
+	log.Fatal(err)
+}
 parser.AddInput(data, "Default_Input")
-parser.Parse()
+if err := parser.Parse(); err != nil {
+	log.Fatal(err)
+}
 result := parser.Result()
-parser.ClearInput()  // Still available for compatibility
+parser.ClearInput()
 ```
 
-## Template Compatibility
+It covers `add_template`, `add_input`, `add_vars`, `parse`, `result()` with no arguments, `clear_input` and `clear_result`. TTP's other entry points and `result()` arguments are not there ([#199](https://github.com/roc-ops/gottp/issues/199)).
 
-GoTTP is **fully compatible** with Python TTP templates. Your existing templates will work without modification:
+### Result Shape
 
-```xml
-<!-- This works in both Python TTP and GoTTP -->
-<group name="interfaces">
-interface {{ interface }}
- ip address {{ ip }}/{{ mask }}
-</group>
-```
+- `CompiledTemplate.Parse` returns a list with one item per input: `[{"interfaces": [...]}]`. TTP's `result()` wraps that in one more list, one item per template: `[[{"interfaces": [...]}]]`. `PythonParser.Result()` returns TTP's shape.
+- With `<template results="per_template">`, `Parse` returns the merged dict, not a list.
+- Go's `encoding/json` sorts map keys. TTP keeps insertion order.
 
-## Function Compatibility
+### Templates
 
-Most Python TTP functions are available in GoTTP:
+GoTTP reads TTP templates, and most give the same results. These are the differences you are most likely to meet. The full list, with tests, is in [KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md).
 
-| Python TTP | GoTTP | Status |
-|------------|-------|--------|
-| `upper` | `upper` | ✅ |
-| `lower` | `lower` | ✅ |
-| `split` | `split` | ✅ |
-| `join` | `join` | ✅ |
-| `IP` | `IP` | ✅ |
-| `MAC` | `MAC` | ✅ |
-| `count` | `count` | ✅ |
-| `record` | `record` | ✅ |
-| `set` | `set` | ✅ |
+- **Regexes run on RE2.** Backreferences and lookaround fail to compile.
+- **`\r` is removed** from the end of each data line. With CRLF input, TTP's `.*` captures the `\r`; GoTTP's doesn't.
+- **`default()` without a regex** keeps a lazy `.*?` regex, so it also matches an empty or missing last column. TTP uses `WORD` and drops the line.
+- **`set()` on a line with text** is applied whenever the line matches. TTP applies it only when the line is exactly that text. GoTTP warns where the two differ.
+- **`{{ _start_ | re(...) }}`** applies the `re()`. TTP ignores it.
+- **`_ttp_` is empty in macros** ([#206](https://github.com/roc-ops/gottp/issues/206)).
+- **Group `lookup` is not supported** ([#75](https://github.com/roc-ops/gottp/issues/75)), nor are output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)).
+- **`<template pathchar=...>` is ignored** ([#239](https://github.com/roc-ops/gottp/issues/239)).
+- **Nested `<template>` children are merged into one result** ([#77](https://github.com/roc-ops/gottp/issues/77)).
+- **`<extend>`**: `<vars>` from the extended file are not loaded, some filters (for example `groups=` naming a group with a dynamic path) don't select what TTP selects, `<extend>` inside a `<group>` is ignored, and `<extend macro=...>` is ignored ([#93](https://github.com/roc-ops/gottp/issues/93), [#74](https://github.com/roc-ops/gottp/issues/74), [#202](https://github.com/roc-ops/gottp/issues/202)).
+- **Formatter output from `<output>`** gets an extra list level ([#98](https://github.com/roc-ops/gottp/issues/98)), and a group's `output=` results are merged into the main result ([#110](https://github.com/roc-ops/gottp/issues/110)).
 
-## Macro Compatibility
+Compile each template and read `GetWarnings()`. GoTTP warns about many constructs it reads differently from TTP, or not at all.
 
-### Python Macros
+### Functions
+
+Most TTP match, group, input and output functions are available with the same names and arguments. The exceptions are the unsupported functions listed above. See `docs/source/Match Variables/Functions.rst` and `docs/source/Groups/Functions.rst`.
+
+`IP`, `IPV6`, `MAC`, `PREFIX`, `WORD`, `PHRASE`, `ORPHRASE`, `DIGIT` and `ROW` are patterns, as in TTP: `{{ ip | IP }}` sets the regex, it doesn't validate the value after matching.
+
+### Macros
+
+A TTP `<macro>` usually runs unchanged. GoTTP runs a `<macro>` without a `language` attribute as Starlark, with Python built-ins added (`round`, `isinstance`, `sum`, `map`, `filter`, `divmod`, `pow`, `hex`, `bin`) and some Python-only syntax read as Python. You don't need to add a `language` attribute.
 
 **Python TTP**:
+
 ```xml
-<macro name="process">
+<macro>
 def process(data):
     return data.upper()
 </macro>
 ```
 
-**GoTTP** (Starlark - default):
-```xml
-<macro name="process" language="starlark">
-def process(data):
-    return data.upper()
-</macro>
-```
+**GoTTP**: the same text.
 
-**GoTTP** (Python - optional, requires -tags python):
-```xml
-<macro name="process" language="python">
-def process(data):
-    return data.upper()
-</macro>
-```
+Macros that won't run:
 
-Note: Python macro support requires building with `-tags python` and Python development headers. See [PYTHON_MACROS.md](PYTHON_MACROS.md) for setup instructions.
+- macros that read `_ttp_` ([#206](https://github.com/roc-ops/gottp/issues/206))
+- macros that use f-strings, `import`, `try`, `while`, classes or the other syntax Starlark lacks ([#228](https://github.com/roc-ops/gottp/issues/228), [#205](https://github.com/roc-ops/gottp/issues/205)). The block is skipped, and `GetWarnings()` says why.
 
-### JavaScript Macros
+`language="python"` needs a `-tags python` build, which doesn't compile in this release ([#104](https://github.com/roc-ops/gottp/issues/104)). Rewrite such macros for Starlark, or as Go functions with `CompileOptions.Functions.Macro`. See [Macro Tag](source/Macro%20Tag/).
 
-GoTTP supports JavaScript macros (not available in Python TTP):
+GoTTP also runs JavaScript macros (`language="javascript"`). TTP doesn't have them.
 
-```xml
-<macro name="process" language="javascript">
-function process(data) {
-    return data.toUpperCase();
-}
-</macro>
-```
+### Migration Steps
 
-## Migration Steps
-
-### Step 1: Install GoTTP
+#### Step 1: Install GoTTP
 
 ```bash
 go get github.com/roc-ops/gottp
 ```
 
-### Step 2: Convert Your Code
+#### Step 2: Convert Your Code
 
 **Before (Python)**:
+
 ```python
 from ttp import ttp
 
@@ -153,116 +175,110 @@ print(result)
 ```
 
 **After (Go)**:
+
 ```go
 package main
 
 import (
-    "encoding/json"
-    "fmt"
-    "os"
-    
-    "github.com/roc-ops/gottp"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/roc-ops/gottp"
 )
 
 func main() {
-    // Read template
-    template, _ := os.ReadFile("template.txt")
-    
-    // Compile
-    compiled, _ := gottp.CompileTemplate(string(template))
-    
-    // Read data
-    data, _ := os.ReadFile("config.txt")
-    
-    // Parse
-    result, _ := compiled.Parse(
-        gottp.Inputs{"Default_Input": string(data)},
-        nil,
-        nil,
-    )
-    
-    // Output
-    jsonData, _ := json.MarshalIndent(result, "", "  ")
-    fmt.Println(string(jsonData))
+	template, err := os.ReadFile("template.txt")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	compiled, err := gottp.CompileTemplate(string(template))
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, w := range compiled.GetWarnings() {
+		log.Println("warning:", w)
+	}
+
+	data, err := os.ReadFile("config.txt")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	result, err := compiled.Parse(gottp.Inputs{"Default_Input": string(data)}, nil, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	jsonData, _ := json.MarshalIndent(result, "", "  ")
+	fmt.Println(string(jsonData))
 }
 ```
 
-### Step 3: Use Python-Compatible API (Optional)
+#### Step 3: Compare the Results
 
-If you prefer the stateful API:
+Run both on the same inputs and compare. Remember that `Parse` returns one list level less than TTP's `result()`.
 
-```go
-parser := gottp.NewParser()
-parser.AddTemplate(string(template))
-parser.AddInput(string(data), "Default_Input")
-parser.Parse()
-result := parser.Result()
-
-jsonData, _ := json.MarshalIndent(result, "", "  ")
-fmt.Println(string(jsonData))
-```
-
-### Step 4: Optimize for Go
-
-Take advantage of GoTTP's stateless design:
+#### Step 4: Compile Once
 
 ```go
 // Compile once at startup
 var compiled *gottp.CompiledTemplate
 
 func init() {
-    template, _ := os.ReadFile("template.txt")
-    compiled, _ = gottp.CompileTemplate(string(template))
+	template, err := os.ReadFile("template.txt")
+	if err != nil {
+		log.Fatal(err)
+	}
+	compiled, err = gottp.CompileTemplate(string(template))
+	if err != nil {
+		log.Fatal(err)
+	}
 }
 
-// Use in request handlers (no state management needed!)
-func handleRequest(data string) {
-    result, _ := compiled.Parse(
-        gottp.Inputs{"Default_Input": data},
-        nil,
-        nil,
-    )
-    // process result
+// Use in request handlers - no state to manage
+func handleRequest(data string) (interface{}, error) {
+	return compiled.Parse(gottp.Inputs{"Default_Input": data}, nil, nil)
 }
 ```
 
-## Common Patterns
+### Common Patterns
 
-### Pattern 1: Batch Processing
+#### Batch Processing
 
 **Python TTP**:
+
 ```python
 parser = ttp(template=template)
-for data_file in data_files:
-    parser.clear_input()  # Reset required
-    parser.add_input(data_file)
+for data in data_list:
+    parser.clear_input()
+    parser.clear_result()
+    parser.add_input(data)
     parser.parse()
-    result = parser.result()
-    process(result)
+    process(parser.result())
 ```
 
 **GoTTP**:
+
 ```go
 compiled, _ := gottp.CompileTemplate(template)
 for _, data := range dataList {
-    result, _ := compiled.Parse(
-        gottp.Inputs{"Default_Input": data},
-        nil,
-        nil,
-    )
-    process(result)  // No reset needed!
+	result, _ := compiled.Parse(gottp.Inputs{"Default_Input": data}, nil, nil)
+	process(result)
 }
 ```
 
-### Pattern 2: Concurrent Processing
+#### Concurrent Processing
 
-**Python TTP** (requires multiprocessing):
+**Python TTP** (multiprocessing):
+
 ```python
 from multiprocessing import Pool
 
 def parse_data(data):
-    parser = ttp(template=template)
-    parser.add_input(data)
+    parser = ttp(data=data, template=template)
     parser.parse()
     return parser.result()
 
@@ -270,7 +286,8 @@ with Pool() as pool:
     results = pool.map(parse_data, data_list)
 ```
 
-**GoTTP** (native goroutines):
+**GoTTP** (goroutines):
+
 ```go
 compiled, _ := gottp.CompileTemplate(template)
 
@@ -278,109 +295,59 @@ var wg sync.WaitGroup
 results := make([]interface{}, len(dataList))
 
 for i, data := range dataList {
-    wg.Add(1)
-    go func(idx int, d string) {
-        defer wg.Done()
-        result, _ := compiled.Parse(
-            gottp.Inputs{"Default_Input": d},
-            nil,
-            nil,
-        )
-        results[idx] = result
-    }(i, data)
+	wg.Add(1)
+	go func(idx int, d string) {
+		defer wg.Done()
+		result, _ := compiled.Parse(gottp.Inputs{"Default_Input": d}, nil, nil)
+		results[idx] = result
+	}(i, data)
 }
 
 wg.Wait()
 ```
 
-### Pattern 3: Template Serialization
+#### Saving Compiled Templates
 
-**Python TTP**:
-```python
-# Not directly supported - templates are text files
-```
+TTP reads template text each time. GoTTP can also save a compiled template:
 
-**GoTTP**:
 ```go
-// Compile and save
 compiled, _ := gottp.CompileTemplate(template)
 data, _ := gottp.SaveCompiledTemplate(compiled, "gob")
 os.WriteFile("template.gob", data, 0644)
 
-// Load later
-data, _ := os.ReadFile("template.gob")
-compiled, _ := gottp.LoadCompiledTemplate(data, "gob")
+data, _ = os.ReadFile("template.gob")
+compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 ```
 
-## Performance Considerations
+### Troubleshooting
 
-### Compilation
+**A template doesn't match.** Check the indent of each template line against the data: it must match exactly. Read `GetWarnings()`. Check the differences listed above.
 
-- **Python TTP**: Templates are parsed on every run
-- **GoTTP**: Templates are compiled once and reused
+**A value has trailing spaces.** Greedy captures keep them, as in TTP. Add `| rstrip`.
 
-### Memory
+**A function doesn't work.** Read `GetWarnings()`: unknown and unsupported functions are reported there and skipped (except unsupported ones written as attributes, [#251](https://github.com/roc-ops/gottp/issues/251)).
 
-- **Python TTP**: State accumulates between parses (requires `clear_input()`)
-- **GoTTP**: Stateless design means no memory leaks
+**A macro doesn't run.** Read `GetWarnings()`: a macro block that fails to compile as Starlark is skipped. Check the macro name and that it doesn't read `_ttp_`.
 
-### Concurrency
+### Getting Help
 
-- **Python TTP**: Requires multiprocessing (heavyweight)
-- **GoTTP**: Native goroutines (lightweight)
+- The [User Guide](USER_GUIDE.md)
+- The [examples](../examples/)
+- The [API documentation](https://pkg.go.dev/github.com/roc-ops/gottp)
+- [KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)
 
-## Troubleshooting
-
-### Issue: Template not matching
-
-**Solution**: Check that your template syntax is correct. GoTTP uses the same syntax as Python TTP.
-
-### Issue: Functions not working
-
-**Solution**: Ensure function names match Python TTP conventions. Most functions are available.
-
-### Issue: Macros not executing
-
-**Solution**: 
-- Check macro language attribute (default is "starlark")
-- Ensure macro function name matches usage
-- Verify macro syntax for chosen language
-
-### Issue: Performance concerns
-
-**Solution**:
-- Compile templates once and reuse
-- Use code generation for production
-- Consider parallel parsing for large datasets
-
-## Getting Help
-
-- Check the [User Guide](USER_GUIDE.md)
-- Review [examples](examples/)
-- See [API documentation](https://pkg.go.dev/github.com/roc-ops/gottp)
-
-## Feature Parity
+### Feature Parity
 
 | Feature | Python TTP | GoTTP | Notes |
 |---------|------------|-------|-------|
-| Template parsing | ✅ | ✅ | Full compatibility |
-| Pattern matching | ✅ | ✅ | Full compatibility |
-| Functions | ✅ | ✅ | Most functions available |
-| Macros (Python) | ✅ | ✅ | Via Starlark or CGO |
-| Macros (JavaScript) | ❌ | ✅ | GoTTP exclusive |
-| Template extension | ✅ | ✅ | Full compatibility |
-| Stateless parsing | ❌ | ✅ | GoTTP advantage |
-| Code generation | ❌ | ✅ | GoTTP advantage |
-| Concurrent parsing | ⚠️ | ✅ | Native goroutines |
-
-## Conclusion
-
-GoTTP provides a smooth migration path from Python TTP while offering significant advantages:
-
-- **Stateless design** eliminates state management issues
-- **Better performance** through compilation
-- **Native concurrency** with goroutines
-- **Code generation** for production deployments
-
-Your existing templates will work without modification, making migration straightforward.
-
+| Template syntax | ✅ | ✅ | See the differences above |
+| Match, group, input, output functions | ✅ | ✅ | Except group `lookup`/`str_to_unicode` and output `validate`/`validate_yangson`/`deepdiff` |
+| Python macros | ✅ | ⚠️ | Run as Starlark; `_ttp_` is empty; some syntax unsupported |
+| JavaScript macros | ❌ | ✅ | GoTTP only |
+| Go functions | ❌ | ✅ | `CompileOptions.Functions` / `ParseOptions.Functions` |
+| Template extension | ✅ | ⚠️ | Some filters, `<vars>` from the extended file, and `<extend>` in a group |
+| YANG validation | `validate_yangson` | `ParseWithValidation` | Different features; see the User Guide |
+| Stateless parsing | ❌ | ✅ | |
+| Saved compiled templates | ❌ | ✅ | gob, JSON, YAML |
+| Streaming | ❌ | ✅ | `ParseStream` |
+| Concurrent parsing | ⚠️ | ✅ | Goroutines |

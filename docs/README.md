@@ -1,6 +1,13 @@
 # GoTTP Documentation
 
-This directory contains the Sphinx documentation for GoTTP.
+This directory holds GoTTP's documentation:
+
+- [USER_GUIDE.md](USER_GUIDE.md): the user guide (Markdown)
+- [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md): upgrading to v0.1.14, and migrating from Python TTP
+- `source/`: the reference documentation (Sphinx, reStructuredText)
+- [VIEWING_DOCS.md](VIEWING_DOCS.md): ways to read the documentation
+
+The Sphinx documentation follows the structure of Python TTP's documentation, and notes where GoTTP differs.
 
 ## Building the Documentation
 
@@ -40,7 +47,7 @@ The documentation is organized to mirror the original Python TTP documentation s
 - **Outputs** - Output formatters and returners
 - **Template Variables** - Variable system
 - **Lookup Tables** - Lookup table system
-- **Macro Tag** - Macro system (Starlark, JavaScript, Python)
+- **Macro Tag** - Macro system (Starlark, JavaScript; Python macros don't build in this release, #104)
 - **Template Tag** - Template container
 - **Extend Tag** - Template extension
 - **Doc Tag** - Documentation tags
@@ -56,7 +63,7 @@ When adding or updating documentation:
 
 1. Follow the existing RST format
 2. Include examples where appropriate
-3. Note any differences from Python TTP
+3. Note any differences from Python TTP, and add them to `test/comparison/KNOWN_DIFFERENCES.md` (the two lists must agree)
 4. Update the index.rst if adding new sections
 5. Test the build locally before committing
 

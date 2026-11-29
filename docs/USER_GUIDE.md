@@ -10,27 +10,33 @@
 6. [Functions](#functions)
 7. [Macros](#macros)
 8. [Template Extension](#template-extension)
-9. [Stateless Parsing](#stateless-parsing)
-10. [Code Generation](#code-generation)
-11. [Best Practices](#best-practices)
+9. [Warnings and Template Checks](#warnings-and-template-checks)
+10. [Custom Functions](#custom-functions)
+11. [Source Maps](#source-maps)
+12. [YANG Validation](#yang-validation)
+13. [Stateless Parsing](#stateless-parsing)
+14. [Streaming](#streaming)
+15. [Saving Compiled Templates](#saving-compiled-templates)
+16. [Best Practices](#best-practices)
 
 ## Introduction
 
-GoTTP is a Go implementation of the Template Text Parser (TTP) library. It allows you to parse semi-structured text data using templates, extracting structured information into Go data structures.
+GoTTP is a Go implementation of the Template Text Parser (TTP) library. It parses semi-structured text with templates and returns the extracted data as Go maps and slices.
 
-### Key Advantages
+### Key Points
 
-- **Stateless Design**: Compile once, use many times without state resets
-- **Thread-Safe**: Compiled templates are immutable and safe for concurrent use
-- **High Performance**: Leverages Go's compiled nature
-- **TTP Compatible**: Works with existing Python TTP templates
-- **Multi-Language Macros**: Support for Starlark, JavaScript, and Python
+- **Stateless design**: compile a template once, then parse many inputs with it. There is no state to reset.
+- **Thread-safe**: a compiled template is immutable and safe to use from several goroutines.
+- **TTP templates**: GoTTP reads Python TTP 0.10.1 templates. Most give the same results. The known differences are listed in [KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md).
+- **Macros**: Starlark (the default) and JavaScript. Python macros (`-tags python`) don't build in this release ([#104](https://github.com/roc-ops/gottp/issues/104)).
 
 ## Installation
 
 ```bash
 go get github.com/roc-ops/gottp
 ```
+
+GoTTP needs the Go version in `go.mod` (Go 1.24 or later).
 
 ## Quick Start
 
@@ -90,48 +96,61 @@ interface Vlan100
 ```
 
 Output:
+
 ```json
-{
-  "interfaces": [
-    {
-      "interface": "Loopback0",
-      "ip": "192.168.0.1",
-      "mask": "24",
-      "description": "Router-id-loopback"
-    },
-    {
-      "interface": "Vlan100",
-      "ip": "10.0.0.1",
-      "mask": "24",
-      "description": "Management-VLAN"
-    }
-  ]
-}
+[
+  {
+    "interfaces": [
+      {
+        "description": "Router-id-loopback",
+        "interface": "Loopback0",
+        "ip": "192.168.0.1",
+        "mask": "24"
+      },
+      {
+        "description": "Management-VLAN",
+        "interface": "Vlan100",
+        "ip": "10.0.0.1",
+        "mask": "24"
+      }
+    ]
+  }
+]
 ```
+
+`Parse` returns a list with one item per input (TTP's default `per_input` results). Go's `encoding/json` sorts map keys, so the keys are not in template order. With `<template results="per_template">`, `Parse` returns the merged dict itself, not a list.
+
+Python TTP's `result()` gives the same data wrapped in one more list, one item per template: `[[{"interfaces": [...]}]]`.
 
 ## Template Syntax
 
-Templates are XML-like structures with special tags:
+Templates are XML-like text with special tags.
 
 ### Basic Template Structure
 
 ```xml
 <template>
-  <group name="my_group">
-    <!-- patterns here -->
-  </group>
+<group name="my_group">
+interface {{ interface }}
+</group>
 </template>
 ```
 
+The `<template>` wrapper is optional. Without it, every top-level group's results are kept. A template with no tags at all is one implicit group.
+
 ### Template Tags
 
-- **`<template>`**: Root container (optional if only one group)
-- **`<group>`**: Pattern matching group
-- **`<input>`**: Input data source configuration
-- **`<output>`**: Output functions (`functions=`, `macro=`) and formatting configuration; see `docs/source/Outputs/`
-- **`<vars>`**: Template variables
-- **`<macro>`**: Macro function definitions
-- **`<extend>`**: Template extension
+- **`<template>`**: root container (optional)
+- **`<group>`**: a pattern matching group
+- **`<input>`**: input data source and input functions
+- **`<output>`**: output functions (`functions=`, `macro=`) and formatters; see `docs/source/Outputs/`
+- **`<vars>`**: template variables
+- **`<lookup>`**: lookup tables for the `lookup` match function
+- **`<macro>`**: macro function definitions
+- **`<extend>`**: include another template
+- **`<doc>`**: documentation text; it is ignored when parsing
+
+The full reference is the Sphinx documentation in [docs/source](source/).
 
 ## Pattern Matching
 
@@ -144,25 +163,27 @@ interface {{ interface }}
  ip address {{ ip }}/{{ mask }}
 ```
 
-### Pattern Attributes
+A variable with no pattern matches one word (`\S+`). Use a pattern name or `re()` for other text:
 
-Groups can have various attributes:
+```
+ description {{ description | ORPHRASE }}
+ address {{ ip | IP }}
+ name {{ name | re(".*") }}
+```
+
+`IP` matches an IPv4 address and `IPV6` an IPv6 address. `MAC`, `PREFIX`, `DIGIT`, `PHRASE` and `ORPHRASE` are the other common ones (`_line_` is an indicator, not a pattern); see `docs/source/Match Variables/Patterns.rst`.
+
+### Group Attributes
+
+Groups take attributes:
 
 ```xml
-<group name="interfaces" input="config" output="interfaces.json" method="table">
-  <!-- patterns -->
+<group name="interfaces" input="config" output="out1" method="table">
+interface {{ interface }}
 </group>
 ```
 
-### Multi-line Patterns
-
-Patterns can span multiple lines:
-
-```
-interface {{ interface }}
- ip address {{ ip }}/{{ mask }}
- description {{ description }}
-```
+`input` names an `<input>` tag and `output` names an `<output>` tag (not a file). `method="table"` makes every line a start line. See `docs/source/Groups/Attributes.rst` for the full list.
 
 ### Nested Groups
 
@@ -178,43 +199,89 @@ interface {{ interface }}
 </group>
 ```
 
+### Whitespace, Indentation and Blank Lines
+
+Each template line is one regex, matched against one data line at a time. These rules changed in v0.1.14 to match TTP. If you upgrade from an earlier version, see the [migration guide](MIGRATION_GUIDE.md#upgrading-to-v0114).
+
+- **A run of spaces or tabs between words** matches any run of spaces or tabs.
+- **Leading indent must match exactly** ([#30](https://github.com/roc-ops/gottp/issues/30)). The template line `  mtu {{ mtu }}` (two spaces) matches `  mtu 9000` but not ` mtu 1500` (one space) or `mtu 1500`.
+- **Trailing whitespace on a data line is allowed, and a greedy capture keeps it** ([#33](https://github.com/roc-ops/gottp/issues/33)). `name {{ name | re(".*") }}` on `name foo bar  ` gives `"foo bar  "`, with the two trailing spaces. A default `{{ var }}` (`\S+`) can't capture spaces, so it is not affected.
+- **Blank data lines are matched** ([#162](https://github.com/roc-ops/gottp/issues/162)). A template line that can match an empty string, such as `{{ b | re(".*") }}`, matches an empty line and saves `""`.
+- **A `\r` at the end of a data line is removed** before matching. TTP keeps it, so with CRLF input `re(".*")` captures the `\r` in TTP but not in GoTTP.
+
+Python TTP 0.10.1 gives the same results for the first four rules.
+
+### Regular Expressions
+
+Regexes in templates, in `re()` and in `<vars>` are read as Python regexes and run on Go's RE2 engine. `\d`, `\s` and `\w` match Unicode characters, as in Python. Write a regex as a Python string: `re("\\d+")` and `re(r"\d+")` are the same regex.
+
+RE2 has no backreferences and no lookaround. A template that uses them fails to compile:
+
+```
+failed to compile template: failed to compile regex: regex "^((\\w)\\1)[\\t ]*$": cannot refer to an open group at position 6
+```
+
 ## Functions
 
-Functions can be applied to matched variables:
-
-### Built-in Functions
-
-- **`upper`**: Convert to uppercase
-- **`lower`**: Convert to lowercase
-- **`strip`**: Remove whitespace
-- **`split(sep)`**: Split string by separator
-- **`join(sep)`**: Join list with separator
-- **`IP`**: Validate IP address
-- **`MAC`**: Validate MAC address
-- **`count`**: Count items
-- **`record`**: Record value for path formation
-- **`set`**: Set variable value
-
-### Function Pipeline
-
-Multiple functions can be chained:
+Functions are applied to a matched value in the order written:
 
 ```
-{{ value | upper | split(',') }}
+{{ value | ORPHRASE | split() }}
+{{ mtu | to_int }}
+{{ name | lower | replace("-", "_") }}
 ```
+
+Some common match variable functions:
+
+- **`upper`**, **`lower`**, **`strip`**, **`lstrip`**, **`rstrip`**, **`split`**, **`replace`**, **`startswith`**, **`endswith`**: Python 3.12's `str` methods, with Python's arguments. `split()` splits on runs of whitespace, `split(",")` on commas. `strip("-")` removes the characters `-`, not whitespace. A `str` method TTP doesn't define as a function (`title`, `zfill`, ...) also works, as in TTP.
+- **`to_int`**, **`to_float`**: convert the value.
+- **`default(value)`**: the value to use when the line is absent.
+- **`set(value)`**: set a variable without capturing it.
+- **`record(name)`**: save a value for later groups.
+- **`count`**, **`joinmatches`**, **`contains`**, **`exclude`**, **`equal`**, **`lookup`**, **`macro`**: see the reference.
+
+The full list, with GoTTP's differences, is in `docs/source/Match Variables/Functions.rst`. Group functions are in `docs/source/Groups/Functions.rst`.
+
+These TTP functions are not supported and are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate`, `validate_yangson` and `deepdiff` ([#80](https://github.com/roc-ops/gottp/issues/80)). In `functions=` or `chain=` they produce a compile warning. Written as an attribute (`lookup="..."`, `<output validate="..."/>`), they are skipped without a warning ([#251](https://github.com/roc-ops/gottp/issues/251)).
 
 ## Macros
 
-Macros allow custom processing logic. Supported languages:
+Macros let you run your own code on a value or a record.
 
 ### Starlark (Default)
 
+A `<macro>` without a `language` attribute runs as Starlark, a Python dialect. GoTTP adds Python built-ins that Starlark lacks (`round`, `isinstance`, `sum`, `map`, `filter`, `divmod`, `pow`, `hex`, `bin`, ...) and reads some Python-only syntax. So most TTP macros run unchanged. `language="starlark"` is the same.
+
+A match variable macro gets the value and returns the new value. A group macro gets the record as a dict:
+
 ```xml
-<macro name="process" language="starlark">
-def process(data):
-    return data.upper() + "_processed"
+<macro>
+def to_mbps(data):
+    return int(data) // 1000
 </macro>
+
+<macro>
+def classify(data):
+    if data["speed_mbps"] >= 1000:
+        data["class"] = "fast"
+    else:
+        data["class"] = "slow"
+    return data
+</macro>
+
+<group name="interfaces" macro="classify">
+interface {{ interface }} speed {{ speed_mbps | macro("to_mbps") }}
+</group>
 ```
+
+On `interface Gi1 speed 1000000` and `interface Fa2 speed 100000` this gives `{"class": "fast", "interface": "Gi1", "speed_mbps": 1000}` and `{"class": "slow", "interface": "Fa2", "speed_mbps": 100}`, as in TTP. See `examples/macro`.
+
+A group macro that returns `False` drops the record. `True` or `None` keeps the record with the macro's in-place changes. A dict replaces the record. A value that can't be a record, such as a string, fails the parse, as in TTP.
+
+What doesn't work yet:
+
+- **`_ttp_` is an empty dict** ([#206](https://github.com/roc-ops/gottp/issues/206)). TTP gives macros `_ttp_["vars"]`, `_ttp_["match"]` and so on. In GoTTP a group macro that reads `_ttp_["vars"]` fails the parse (`key "vars" not in dict`), and a match variable macro that does leaves the value unchanged. Pass values through `<vars>` and match or group functions instead.
+- **Some Python syntax doesn't compile in Starlark**: f-strings, `import`, `try`, `while`, classes, and the cases in [#228](https://github.com/roc-ops/gottp/issues/228) and [#205](https://github.com/roc-ops/gottp/issues/205). A macro block that fails to compile is skipped, as TTP skips a block with a `SyntaxError`, and `GetWarnings()` says why.
 
 ### JavaScript
 
@@ -226,96 +293,276 @@ function process(data) {
 </macro>
 ```
 
-### Using Macros in Patterns
+JavaScript macros are a GoTTP extension. TTP doesn't have them.
 
-```
-{{ value | macro('process') }}
-```
+### Python
+
+A `language="python"` macro needs a build with `-tags python` and CPython headers. That build fails in this release ([#104](https://github.com/roc-ops/gottp/issues/104)). Leave `language` off and let the macro run as Starlark.
+
+More detail is in [Macro Tag](source/Macro%20Tag/).
+
+### Go Functions as Macros
+
+To run Go code as a macro, register it with `CompileOptions.Functions.Macro` (see [Custom Functions](#custom-functions)).
 
 ## Template Extension
 
-Templates can extend other templates:
+Templates can include other templates:
 
 ```xml
-<extend template="base_template.txt" groups="common,advanced" />
+<extend template="base_template.txt"/>
 ```
 
-### Extension Filters
+`<extend>` takes the filters `groups`, `inputs`, `outputs`, `vars` and `lookups`. These differ from TTP:
 
-- **`groups`**: Filter groups to include
-- **`inputs`**: Filter inputs to include
-- **`outputs`**: Filter outputs to include
-- **`vars`**: Filter variables to include
-- **`lookups`**: Filter lookups to include
+- `<vars>` from the extended file are not loaded, and some filters (for example `groups=` naming a group with a dynamic path) don't select what TTP selects ([#93](https://github.com/roc-ops/gottp/issues/93)).
+- `<extend>` inside a `<group>` is ignored ([#74](https://github.com/roc-ops/gottp/issues/74)).
+- `<extend macro=...>` is ignored ([#202](https://github.com/roc-ops/gottp/issues/202)).
+
+See `docs/source/Extend Tag/`.
+
+## Warnings and Template Checks
+
+`CompileTemplate` returns an error for a template it can't use: malformed XML, a broken function call (an unterminated string, unbalanced brackets, an empty argument), or a regex RE2 can't compile.
+
+Other problems are compile warnings. The template compiles, and `GetWarnings()` lists them:
+
+```go
+compiled, err := gottp.CompileTemplate(`<group name="g">
+s {{ s | uper }}
+</group>`)
+if err != nil {
+	log.Fatal(err)
+}
+for _, w := range compiled.GetWarnings() {
+	fmt.Println("warning:", w)
+}
+```
+
+```
+warning: group "g", match variable "s": unknown match variable function "uper" is skipped
+```
+
+Warnings cover, among others: an unknown function name (with similar names when there are some), a `|` inside quotes that splits a function chain (as it does in TTP), an argument that isn't a Python literal, a `set()` that TTP would apply differently on a line with other text, a TTP function GoTTP doesn't support, and a macro block that failed to compile. TTP logs most of these and carries on. Check `GetWarnings()` after compiling a template you haven't used with GoTTP before.
+
+`gottp.ValidateTemplate` only checks that the text contains a `<template>` or `<group>` tag. It doesn't find the errors `CompileTemplate` finds ([#245](https://github.com/roc-ops/gottp/issues/245)). Use `CompileTemplate` and `GetWarnings()` to check a template.
+
+## Custom Functions
+
+Go functions can be used as match, group, input, output and macro functions. Functions given to `CompileTemplateWithOptions` apply to every parse:
+
+```go
+shout := func(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
+	s, _ := value.(string)
+	return strings.ToUpper(s) + "!", nil
+}
+
+compiled, err := gottp.CompileTemplateWithOptions(`
+<group name="interfaces">
+interface {{ interface | shout }}
+</group>
+`, &gottp.CompileOptions{
+	Functions: &gottp.Functions{
+		Match: map[string]gottp.MatchFunc{"shout": shout},
+	},
+})
+```
+
+On `interface gi1` this gives `[{"interfaces": {"interface": "GI1!"}}]`.
+
+`ParseOptions.Functions` gives functions for one parse. They take precedence over `CompileOptions.Functions`, which take precedence over the built-in functions. The function types are `MatchFunc`, `GroupFunc`, `InputFunc`, `OutputFunc` and `MacroFunc`.
+
+`ParseOptions` also takes:
+
+- **`Vars`**: variables for this parse. Precedence: the template's `<vars>`, then the `vars` argument of `Parse`, then `ParseOptions.Vars`.
+- **`Lookups`**: lookup tables. A table here replaces a template `<lookup>` with the same name. `LoadLookupFromJSON`, `LoadLookupFromYAML`, `LoadLookupFromCSV`, `LoadLookupsFromJSON` and `MergeLookups` build them.
 
 ## Source Maps
 
-Source maps allow you to track which parts of the input text matched which template patterns. This is particularly useful for editor visualization and debugging. Source maps are optional and have zero overhead when disabled.
+Source maps record which parts of the input matched which template lines. They are useful for editors and debugging. They are off by default.
 
 ### Enabling Source Maps
 
-To enable source maps, use `ParseWithValidation` with `EnableSourceMap: true`:
+Use `ParseWithValidation` with `EnableSourceMap: true`:
 
 ```go
 parseResult, err := compiled.ParseWithValidation(
-    gottp.Inputs{"Default_Input": data},
-    nil, // vars
-    &gottp.ParseOptions{
-        EnableSourceMap: true,
-    },
+	gottp.Inputs{"Default_Input": data},
+	nil, // vars
+	&gottp.ParseOptions{
+		EnableSourceMap: true,
+	},
 )
 if err != nil {
-    log.Fatal(err)
+	log.Fatal(err)
 }
 
 // Access parsed data
 result := parseResult.Data
+_ = result
 
 // Access source map
 if parseResult.SourceMap != nil {
-    inputMap := parseResult.SourceMap.Inputs["Default_Input"]
-    for _, line := range inputMap.Lines {
-        if line.Matched {
-            fmt.Printf("Line %d matched\n", line.LineNumber+1)
-            for _, match := range line.Matches {
-                fmt.Printf("  Match: %s (cols %d-%d)\n", 
-                    match.GroupName, match.StartCol, match.EndCol)
-                fmt.Printf("  Result path: %s\n", match.ResultPath)
-            }
-        }
-    }
+	inputMap := parseResult.SourceMap.Inputs["Default_Input"]
+	for _, line := range inputMap.Lines {
+		if line.Matched {
+			fmt.Printf("Line %d matched\n", line.LineNumber+1)
+			for _, match := range line.Matches {
+				fmt.Printf("  Match: %s (cols %d-%d)\n",
+					match.GroupName, match.StartCol, match.EndCol)
+				fmt.Printf("  Result path: %s\n", match.ResultPath)
+			}
+		}
+	}
 }
 ```
 
+Source maps don't change the parsed data or the YANG validation results.
+
 ### Source Map Structure
 
-The source map provides detailed information about matches:
-
-- **`SourceMap.Inputs`**: Map of input name to input source map
-- **`InputSourceMap.Lines`**: Array of line mappings, one per input line
-- **`LineMapping.Matched`**: Whether the line matched any pattern
-- **`LineMapping.Matches`**: Array of matches on this line
-- **`MatchMapping.StartCol`/`EndCol`**: Character range of the match (0-indexed)
-- **`MatchMapping.GroupName`**: Name of the group that matched
-- **`MatchMapping.ResultPath`**: Path in result structure (e.g., "interfaces[0]"). A `.` or `*` inside a key, and a `\`, get a `\` before them, so `interfaces.Gi0/0\.10` is the key `Gi0/0.10` under `interfaces`. A record merged into the root of the results (a top group named `_`) has an empty path.
-- **`MatchMapping.Variables`**: Map of variable names to their character ranges
-
-### Use Cases
-
-Source maps are useful for:
-
-- **Editor Visualization**: Highlight which input lines matched in a text editor
-- **Debugging**: Understand why certain lines matched or didn't match
-- **Error Reporting**: Show users exactly which parts of their input were processed
-- **Interactive Tools**: Enable click-to-navigate between input and output
+- **`SourceMap.Inputs`**: map of input name to input source map
+- **`InputSourceMap.Lines`**: one entry per input line
+- **`LineMapping.Matched`**: whether the line matched a template line
+- **`LineMapping.Matches`**: the matches on this line
+- **`MatchMapping.StartCol`/`EndCol`**: the character range of the match (0-indexed, end exclusive). `EndCol` includes the line's trailing whitespace.
+- **`MatchMapping.GroupName`**: the group that matched
+- **`MatchMapping.ResultPath`**: the path in the result (e.g. `interfaces[0]`). A `.` or `*` inside a key, and a `\`, get a `\` before them, so `interfaces.Gi0/0\.10` is the key `Gi0/0.10` under `interfaces`. A record merged into the root of the results (a top group named `_`) has an empty path.
+- **`MatchMapping.Variables`**: map of variable names to their character ranges
 
 ### Performance
 
-Source maps have minimal overhead when enabled, but for maximum performance in production, leave them disabled unless needed.
+Source maps cost time and memory when on. Leave them off unless you need them.
+
+## YANG Validation
+
+GoTTP can check each group's records against a YANG schema. Python TTP does this with the output function `validate_yangson`, which GoTTP doesn't implement ([#80](https://github.com/roc-ops/gottp/issues/80)). GoTTP's validation is a separate feature with its own rules, described here.
+
+### Enabling It
+
+Add a `yang` attribute to the group, and pass the modules to `ParseWithValidation`:
+
+```go
+const ifsModule = `module ifs {
+  namespace "urn:example:ifs";
+  prefix ifs;
+  container interfaces {
+    list interface {
+      key "name";
+      leaf name { type string; }
+      leaf mtu { type uint16 { range "68..9216"; } }
+      leaf vrf { type string; mandatory true; }
+    }
+  }
+}`
+
+compiled, err := gottp.CompileTemplate(`<group name="interfaces" yang="ifs:interfaces/interface">
+interface {{ name }}
+ mtu {{ mtu | to_int }}
+ vrf {{ vrf }}
+</group>`)
+if err != nil {
+	log.Fatal(err)
+}
+
+result, err := compiled.ParseWithValidation(
+	gottp.Inputs{"Default_Input": "interface Gi1\n mtu 1500\n vrf mgmt\n"},
+	nil,
+	&gottp.ParseOptions{
+		YANGModules: &gottp.YANGModules{
+			Modules: map[string]string{"ifs": ifsModule},
+		},
+	},
+)
+if err != nil {
+	log.Fatal(err) // includes modules that fail to load
+}
+
+for group, v := range result.ValidationResults {
+	fmt.Println(group, "valid:", v.Valid)
+	for _, e := range v.Errors {
+		fmt.Println("  error:", e.Message)
+	}
+	for _, w := range v.Warnings {
+		fmt.Println("  warning:", w.Message)
+	}
+}
+```
+
+This prints `interfaces valid: true`.
+
+### Which Calls Validate
+
+- **Only `ParseWithValidation` validates** ([#58](https://github.com/roc-ops/gottp/issues/58)). `Parse` and `Runtime.Parse` ignore `YANGModules` and don't load the modules, so a broken module is not an error there.
+- **`ParseStream`** returns `*TemplateNotStreamableError` when `YANGModules` is set and the template has a `yang=` group, because validation needs the whole result. Pass no `YANGModules` to stream without validation.
+- **Validation doesn't change `Data`**. Invalid records are still returned.
+- Without `YANGModules`, `ValidationResults` is empty. An empty `&YANGModules{}` counts as set: each `yang=` group gets an error, since the module can't be found.
+
+### Supplying Modules
+
+`YANGModules` has three fields, and you can use any of them together:
+
+- `Modules`: a map of name to module text
+- `Files`: file paths
+- `URLs`: URLs to fetch
+
+Submodules are accepted. A submodule is registered under its `belongs-to` module, and that module must be loaded too. A submodule sees the typedefs and groupings of its module and of sibling submodules. It doesn't see identities, features or extensions from a parent or sibling it doesn't include. A module that fails to parse makes `ParseWithValidation` return an error (`failed to load YANG modules: ...`).
+
+### The `yang` Path
+
+- The path is `<module-or-prefix>:<path/to/node>`, for example `ifs:interfaces/interface`.
+- It names **data nodes**. `choice` and `case` are not data nodes, so leave them out: in `container sys { choice mode { case a { container alpha {...} } } }`, the path is `p:sys/alpha`.
+- **It must name the node each record maps to**: the `list`, not its container. One level too high is an error:
+
+  ```
+  YANG path 'ifs:interfaces' defines none of the fields mtu, name; the path must name the node each match maps to (a list, not its container): did you mean ifs:interfaces/interface?
+  ```
+
+- A path that doesn't exist is an error too (`YANG path not found: ...`).
+- A prefix that several loaded modules use is an error in a path. Use the module name instead.
+
+### Results
+
+`ParseResult.ValidationResults` is a `map[string]*yang.ValidationResult` (an internal type: read its fields), keyed by group name. A nested group's key adds the parent record's index, for example `interfaces[0]`. Each result has:
+
+- `Valid`: false when there is at least one error
+- `Errors` and `Warnings`: `[]*yang.ValidationError`, with `GroupName`, `Path`, `Field` and `Message`. `Line` and `Column` are always 0; errors don't point to the input.
+
+Every `yang=` group gets an entry, even one that produced no records. Its path is still checked. With several inputs, a group's results are merged into one entry. It is valid only if every input's records are valid.
+
+### What Is Checked
+
+Values are checked as JSON values. A captured value is a string, so an integer leaf needs `to_int`:
+
+```
+Field 'mtu' has invalid type string in item 0, expected uint16
+```
+
+Errors:
+
+- a missing `mandatory` leaf (`Required field 'vrf' is missing in item 1`)
+- the type of each leaf. Integer leaves reject fractions. Integers past the int64 range, up to the uint64 maximum, are compared exactly.
+- `range` (`Field 'mtu' value is out of range in item 1`)
+- `length`, counted in characters, not bytes: `héllo wörld` is 11 long
+- `pattern`, as a whole-value match. A pattern RE2 can't express gives a warning and is not checked.
+- `enumeration` names (`Field 'state' has invalid value "testing" in item 1, expected one of up, down`)
+- `identityref` values (an identity derived from the base)
+- `choice`/`case`: only one case may be present, and the mandatory nodes of the present case must be there
+
+Warnings:
+
+- a field the schema doesn't define (`Field 'extra' not defined in YANG schema`)
+
+Not checked:
+
+- list keys and key uniqueness (two records with `name: Gi1` pass)
+- `unique`, `min-elements`, `max-elements`
+- `when`, `must` and `default`
+- `mandatory` inside a container that is absent
 
 ## Stateless Parsing
 
-One of GoTTP's key features is stateless parsing. Unlike Python TTP, you don't need to reset state between parses:
+A compiled template has no parse state. You don't reset it between parses:
 
 ```go
 // Compile once
@@ -325,69 +572,80 @@ compiled, _ := gottp.CompileTemplate(template)
 result1, _ := compiled.Parse(gottp.Inputs{"input": data1}, nil, nil)
 result2, _ := compiled.Parse(gottp.Inputs{"input": data2}, nil, nil)
 result3, _ := compiled.Parse(gottp.Inputs{"input": data3}, nil, nil)
-
-// No reset needed!
 ```
 
 ### Concurrent Parsing
 
-Compiled templates are thread-safe. For concurrent parsing:
+Compiled templates are safe for concurrent use:
 
 ```go
 var wg sync.WaitGroup
-for i := 0; i < 10; i++ {
-    wg.Add(1)
-    go func(data string) {
-        defer wg.Done()
-        result, _ := compiled.Parse(
-            gottp.Inputs{"input": data},
-            nil,
-            nil,
-        )
-        // process result
-    }(dataList[i])
+for _, data := range dataList {
+	wg.Add(1)
+	go func(data string) {
+		defer wg.Done()
+		result, _ := compiled.Parse(gottp.Inputs{"input": data}, nil, nil)
+		_ = result // process result
+	}(data)
 }
 wg.Wait()
 ```
 
-## Code Generation
+`Inputs` is a map, so each input name holds one input. The Python-style API (`NewParser`, `AddInput(data, inputName)`) keeps every input you add, even under a repeated name.
 
-Use `gottp-gen` to embed templates at compile time:
+## Streaming
 
-### Installation
+For large inputs with many records, `ParseStream` calls a function for each record instead of building the whole result:
 
-```bash
-go install github.com/roc-ops/gottp/cmd/gottp-gen@latest
-```
-
-### Usage
-
-1. Create a template file (`template.txt`):
-```
-<group name="test">{{ value }}</group>
-```
-
-2. Add a `//go:generate` directive:
 ```go
-//go:generate gottp-gen -template=template.txt -var=MyTemplate -format=gob
+err := compiled.ParseStream(inputs, nil, nil,
+	func(record map[string]interface{}, srcRange [2]int, groupPath string) error {
+		fmt.Println(groupPath, record)
+		return nil
+	})
 ```
 
-3. Run `go generate`:
-```bash
-go generate
-```
+Not every template can stream. `gottp.WhyNotStreamable(compiled)` returns whether it can stream and, if not, the reasons (`(bool, []string)`), and `ParseStream` returns `*TemplateNotStreamableError` (`errors.Is(err, gottp.ErrTemplateNotStreamable)`) for it. The rules are in the [README](../README.md#streaming-mode-parsestream).
 
-4. Use the embedded template:
+## Saving Compiled Templates
+
+A compiled template can be saved as bytes and loaded later. Formats are `"gob"`, `"json"` and `"yaml"`.
+
 ```go
-result, err := MyTemplate.Parse(inputs, vars, nil)
+// Save compiled template
+data, _ := gottp.SaveCompiledTemplate(compiled, "gob")
+os.WriteFile("template.gob", data, 0644)
+
+// Load later
+data, _ = os.ReadFile("template.gob")
+compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 ```
 
-### Benefits
+There is no code generator. To ship a precompiled template inside your binary, save it with a small program and embed the file:
 
-- Templates compiled at build time
-- No runtime compilation overhead
-- No need to ship template files
-- Type-safe access
+```go
+// ./save is a small program that compiles template.ttp and writes template.gob.
+//go:generate go run ./save
+
+//go:embed template.gob
+var templateGob []byte
+
+var parser *gottp.CompiledTemplate
+
+func init() {
+	var err error
+	parser, err = gottp.LoadCompiledTemplate(templateGob, "gob")
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+Notes:
+
+- Save and load with the same GoTTP version. A template saved by an older version may lack information newer code uses.
+- YAML doesn't keep integers beyond 64 bits in `<vars>` and lookups. Use gob or JSON for those.
+- Compiling is fast. Precompiling mostly saves shipping the template text.
 
 ## Best Practices
 
@@ -397,77 +655,59 @@ result, err := MyTemplate.Parse(inputs, vars, nil)
 // Good: Compile once
 compiled, _ := gottp.CompileTemplate(template)
 for _, data := range dataList {
-    result, _ := compiled.Parse(gottp.Inputs{"input": data}, nil, nil)
+	result, _ := compiled.Parse(gottp.Inputs{"input": data}, nil, nil)
+	_ = result
 }
 
 // Bad: Compiling repeatedly
 for _, data := range dataList {
-    compiled, _ := gottp.CompileTemplate(template) // Don't do this!
-    result, _ := compiled.Parse(gottp.Inputs{"input": data}, nil, nil)
+	compiled, _ := gottp.CompileTemplate(template) // Don't do this!
+	result, _ := compiled.Parse(gottp.Inputs{"input": data}, nil, nil)
+	_ = result
 }
 ```
 
-### 2. Use Code Generation for Production
-
-For production applications, use code generation to embed templates:
-
-```go
-//go:generate gottp-gen -template=production.template -var=ProdTemplate
-```
-
-### 3. Handle Errors
-
-Always check for errors:
+### 2. Check Errors and Warnings
 
 ```go
 compiled, err := gottp.CompileTemplate(template)
 if err != nil {
-    log.Fatalf("Failed to compile: %v", err)
+	log.Fatalf("Failed to compile: %v", err)
+}
+for _, w := range compiled.GetWarnings() {
+	log.Printf("template warning: %s", w)
 }
 
 result, err := compiled.Parse(inputs, vars, nil)
 if err != nil {
-    log.Fatalf("Failed to parse: %v", err)
+	log.Fatalf("Failed to parse: %v", err)
 }
 ```
 
-### 4. Use Variables for Reusability
+### 3. Use Variables for Reusability
 
 ```go
 vars := gottp.Vars{
-    "site": "datacenter1",
-    "region": "us-east",
+	"site":   "datacenter1",
+	"region": "us-east",
 }
 
 result, _ := compiled.Parse(inputs, vars, nil)
 ```
 
-### 5. Serialize Templates for Distribution
-
-```go
-// Save compiled template
-data, _ := gottp.SaveCompiledTemplate(compiled, "gob")
-os.WriteFile("template.gob", data, 0644)
-
-// Load later
-data, _ := os.ReadFile("template.gob")
-compiled, _ := gottp.LoadCompiledTemplate(data, "gob")
-```
-
 ## Examples
 
-See the `examples/` directory for complete working examples:
+The `examples/` directory has complete programs:
 
-- `basic/`: Basic template parsing
-- `serialize/`: Template serialization
-- `codegen/`: Code generation usage
-- `python-api/`: Python-compatible API usage
+- `basic/`: basic template parsing
+- `macro/`: a match variable macro and a group macro
+- `serialize/`: saving and loading a compiled template
+- `python-api/`: the Python-style API
 
 ## Migration from Python TTP
 
-If you're migrating from Python TTP, see [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for detailed migration instructions.
+If you're migrating from Python TTP, or upgrading from an earlier GoTTP, see [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
 
 ## API Reference
 
-See [godoc](https://pkg.go.dev/github.com/roc-ops/gottp) for complete API documentation.
-
+See [pkg.go.dev](https://pkg.go.dev/github.com/roc-ops/gottp) for the API.

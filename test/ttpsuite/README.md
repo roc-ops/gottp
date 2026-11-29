@@ -38,10 +38,10 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | Repro | Issue |
 |---|---|
 | `issue28_parent_start_line_without_variables` | passes; #28 is fixed |
-| `issue29_joinmatches_on_start_line` | #29 |
+| `issue29_joinmatches_on_start_line` | passes; #29 is fixed |
 | `issue30_indented_line_matches_any_indentation` | passes; #30 is fixed |
-| `issue31_ignore_vars_name` | #31 |
-| `issue32_one_line_fills_several_template_lines` | #32 |
+| `issue31_ignore_vars_name` | passes; #31 is fixed |
+| `issue32_one_line_fills_several_template_lines` | passes; #32 is fixed |
 | `issue33_trailing_ignore_with_trailing_whitespace` | passes; #33 is fixed |
 | `issue33_vlan_name_keeps_trailing_space` | passes; a greedy `re()` keeps the line's trailing space (#33) |
 | `issue33_re_dotstar_keeps_trailing_spaces` | passes; `re(".*")` keeps trailing spaces (#33) |
@@ -49,8 +49,8 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue33_untagged_indented_first_line_matches` | passes; a template with no tags keeps its first line's indent (#33) |
 | `issue33_untagged_indented_first_line_no_unindented_match` | passes; ...so it doesn't match the line without the indent (#33) |
 | `issue33_untagged_leading_blank_lines_keep_indent` | passes; leading blank lines are dropped, the first real line keeps its indent (#33) |
-| `issue34_split_joinmatches` | #34 |
-| `issue35_strip_characters_argument` | #35 |
+| `issue34_split_joinmatches` | passes; #34 is fixed |
+| `issue35_strip_characters_argument` | passes; #35 is fixed |
 | `issue36_unknown_function_falls_back_to_str_method` | passes; #36 is fixed (refactor F2: Python type methods) |
 | `sourcemap_void_group` | passes; covers `void` for source-map parity (#108) |
 | `issue60_first_line_starts_record_after_start_indicator` | passes; the first line starts a record even after a `_start_` line (refactor B, #60) |
@@ -58,6 +58,18 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue60_tail_start_line_starts_own_record` | passes; a `_start_` line after a child group starts its own record (#60) |
 | `issue128_end_line_values_are_saved` | passes; #128 is fixed |
 | `issue128_end_line_values_no_children` | passes; #128 in a group without children |
+| `issue60_asm_table_first_pattern_wins` | passes; in a `method="table"` group the first matching line wins (#60) |
+| `issue88_itemize_child_group` | passes; #88 is fixed (`itemize` on a child group) |
+| `issue88_itemize_path_argument` | passes; #88 is fixed (`itemize` path argument) |
+| `issue89_anonymous_child_groups` | passes; #89 is fixed (anonymous child groups are separate records) |
+| `issue89_group_with_only_child_groups` | passes; #89 is fixed (a group with only child groups) |
+| `issue91_child_group_defaults_without_match` | passes; #91 is fixed (a child group's defaults without a match) |
+| `issue99_record_and_set_across_groups` | passes; #99 is fixed |
+| `issue100_void_sibling_startempty_joinmatches` | passes; #100 is fixed |
+| `issue118_joinmatches_stops_at_sibling_start` | passes; #118 is fixed |
+| `issue119_second_start_line_stays_in_own_section` | passes; #119 is fixed |
+| `issue120_sibling_groups_same_name` | passes; #120 is fixed |
+| `issue162_user_lazy_re_default_matches_blank` | passes; #162 is fixed (a lazy `re()` with `default()` matches a blank line) |
 | `issue112_group_chain_list_var` | passes; a group `chain=` naming a `<vars>` list written over several lines (#112) |
 | `issue112_group_functions_list_var` | passes; the same for `functions=`, with a trailing comma (#112) |
 | `issue112_group_chain_list_item_with_pipe` | passes; a list item with a `\|` is split into its functions (#112) |
@@ -554,31 +566,23 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 | Issue | Cases | Also | Title |
 |---|---|---|---|
-| #68 | 13 |  | _headers_ (and columns) indicator is unimplemented |
-| #63 | 10 | 1 | set(True) / set(False) (and any literal argument) is a string |
-| #80 | 9 | 2 | Missing output features |
-| #64 | 6 |  | A variable with default() captures the leading space |
+| #80 | 8 | 2 | Missing output features |
 | #74 | 6 |  | <extend> inside a <group> is ignored |
-| #93 | 6 |  | <extend>: <vars> from the extended file and the groups=/vars=/inputs=/lookups= filters are not applied |
 | #98 | 6 |  | Formatter output from <output> gets an extra list level |
 | #75 | 5 |  | Group-level lookup= attribute is ignored (replace, add_field, update) |
-| #70 | 4 | 1 | Several inline <input load="text"> tags without names: only the first is parsed |
-| #97 | 3 |  | A group macro that returns None loses its in-place changes, and the next chained macro gets None |
+| #93 | 4 |  | <extend>: <vars> from the extended file and the groups=/vars=/inputs=/lookups= filters are not applied |
 | #110 | 4 |  | Group-specific output= results are merged into the main result instead of added as a separate item |
-| #88 | 3 |  | itemize on a child group drops its values, and the path argument is ignored |
 | #94 | 3 |  | <input url=...> pointing at a directory loads nothing |
-| #91 | 2 | 1 | A group with no matching lines does not emit its default values |
-| #113 | 2 | 1 | macro() inside a group chain= is not run |
 | #77 | 2 |  | Nested <template> children are merged into one result |
 | #96 | 2 |  | include= on <vars> and on a CSV <lookup> does not load the file |
-| #65 | 1 | 2 | The default() value isn't filled in when the line is absent |
-| #101 | 1 | 1 | <output> with its settings in the tag body is ignored |
-| #27 | 1 |  | Without a <template> wrapper, only the first top-level group's results are returned |
-| #90 | 1 |  | A multi-line <vars> dict with a trailing comma is not parsed |
 | #92 | 1 |  | to_ip does not accept "address netmask" |
 | #95 | 1 |  | A template given as a file name is not loaded from TTP_TEMPLATES_DIR |
+| #101 | 1 | 1 | <output> with its settings in the tag body is ignored |
 | #102 | 1 |  | format_attributes is ignored (tabulate tablefmt) |
 | #114 | 1 |  | Group validate= attribute is not applied |
+| #154 | 1 |  | conditional set() on a line with text (closed; `test_misc/test_hierarch_template` still differs: a `set()` variable matches a line with more text, `allowas-in 1`, where TTP's regex doesn't) |
+
+That is 46 cases. The 4 repros listed by issue (`issue200_*` and `issue208_*`) all wait on #98. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

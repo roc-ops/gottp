@@ -1,8 +1,10 @@
-// Package gottp provides a Go implementation of the Template Text Parser (TTP) library.
+// Package gottp is a Go implementation of the Template Text Parser (TTP)
+// library.
 //
-// GoTTP is a semi-structured text parsing library that uses templates to extract
-// structured data from text. It is compatible with Python TTP templates and provides
-// enhanced features including stateless compiled templates and multi-language macro support.
+// GoTTP parses semi-structured text with templates and returns the
+// extracted data as Go maps and slices. It reads Python TTP 0.10.1
+// templates, and most give the same results; the known differences are
+// listed in test/comparison/KNOWN_DIFFERENCES.md in the repository.
 //
 // # Quick Start
 //
@@ -10,11 +12,12 @@
 //
 //	import (
 //		"fmt"
+//		"log"
+//
 //		"github.com/roc-ops/gottp"
 //	)
 //
 //	func main() {
-//		// Compile a template
 //		template := `
 //	<group name="interfaces">
 //	interface {{ interface }}
@@ -24,80 +27,56 @@
 //
 //		compiled, err := gottp.CompileTemplate(template)
 //		if err != nil {
-//			panic(err)
+//			log.Fatal(err)
+//		}
+//		for _, w := range compiled.GetWarnings() {
+//			log.Println("warning:", w)
 //		}
 //
-//		// Parse data (can be called repeatedly without reset)
 //		data := `
 //	interface Loopback0
 //	 ip address 192.168.0.1/24
 //	!`
 //
-//		result, err := compiled.Parse(
-//			gottp.Inputs{"Default_Input": data},
-//			nil, // vars
-//			nil, // options
-//		)
+//		// Parse can be called repeatedly, and concurrently, without a reset.
+//		result, err := compiled.Parse(gottp.Inputs{"Default_Input": data}, nil, nil)
 //		if err != nil {
-//			panic(err)
+//			log.Fatal(err)
 //		}
-//
 //		fmt.Printf("%+v\n", result)
-//
-//		// With source maps enabled:
-//		parseResult, err := compiled.ParseWithValidation(
-//			gottp.Inputs{"Default_Input": data},
-//			nil, // vars
-//			&gottp.ParseOptions{EnableSourceMap: true},
-//		)
-//		if err != nil {
-//			panic(err)
-//		}
-//
-//		// Access parsed data
-//		fmt.Printf("Data: %+v\n", parseResult.Data)
-//
-//		// Access source map to see which input lines matched
-//		if parseResult.SourceMap != nil {
-//			inputMap := parseResult.SourceMap.Inputs["Default_Input"]
-//			for _, line := range inputMap.Lines {
-//				if line.Matched {
-//					fmt.Printf("Line %d matched\n", line.LineNumber+1)
-//				}
-//			}
-//		}
+//		// [map[interfaces:map[interface:Loopback0 ip:192.168.0.1 mask:24]]]
 //	}
 //
-// # Key Features
+// Parse returns a list with one item per input. With
+// <template results="per_template"> it returns the merged dict instead.
 //
-//   - Stateless Compiled Templates: Compile once, use many times without state resets
-//   - Full TTP Compatibility: Works with existing Python TTP templates
-//   - Multi-Language Macros: Support for Starlark, JavaScript, and Python macros
-//   - Thread-Safe: Compiled templates are immutable and safe for concurrent use
-//   - High Performance: Leverages Go's compiled nature for better performance
-//   - Source Maps: Track which parts of input text matched which template patterns (optional)
+// # Warnings
+//
+// CompileTemplate returns an error for a template it can't use (malformed
+// XML, a broken function call, a regex RE2 can't compile). Other problems,
+// such as an unknown function name or a TTP function gottp doesn't support,
+// are compile warnings: read them with CompiledTemplate.GetWarnings.
 //
 // # Stateless Design
 //
-// Unlike Python TTP, GoTTP's compiled templates are stateless. The Parse() method
-// takes all necessary parameters and has no internal state, allowing for:
-//
-//   - Repeated calls without reset
-//   - Concurrent execution from multiple goroutines
-//   - Better performance and memory efficiency
+// A CompiledTemplate holds no parse state. Parse takes all its inputs as
+// arguments, so a template can be parsed repeatedly without a reset and
+// from several goroutines at once.
 //
 // # Template Syntax
 //
-// GoTTP uses the same template syntax as Python TTP. Templates are XML-like structures
-// with special tags:
+// GoTTP uses Python TTP's template syntax. Templates are XML-like text with
+// these tags:
 //
-//   - <template>: Root template container
-//   - <group>: Pattern matching group
-//   - <input>: Input data source configuration
-//   - <output>: Output formatting configuration
-//   - <vars>: Template variables
-//   - <macro>: Macro function definitions
-//   - <extend>: Template extension
+//   - <template>: root container (optional)
+//   - <group>: pattern matching group
+//   - <input>: input data source configuration
+//   - <output>: output functions and formatters
+//   - <vars>: template variables
+//   - <lookup>: lookup tables
+//   - <macro>: macro function definitions
+//   - <extend>: template extension
+//   - <doc>: documentation text
 //
 // # Pattern Matching
 //
@@ -106,43 +85,57 @@
 //	interface {{ interface }}
 //	 ip address {{ ip }}/{{ mask }}
 //
-// Variables can have functions applied:
+// A variable can take a pattern name (IP, MAC, ORPHRASE, ...) and functions:
 //
 //	{{ ip | IP }}
-//	{{ mac | MAC }}
-//	{{ value | upper | split(',') }}
+//	{{ description | ORPHRASE }}
+//	{{ mtu | to_int }}
+//
+// An indented template line matches only the same indent, and greedy
+// captures keep trailing whitespace, as in Python TTP. Regexes are read as
+// Python regexes and run on Go's RE2 engine, so backreferences and
+// lookaround are compile errors.
 //
 // # Macros
 //
-// Macros allow custom processing logic. Supported languages:
+// Supported macro languages:
 //
-//   - Starlark (default): Python-like, safe for embedding, no dependencies
-//   - JavaScript: Using goja runtime, no external dependencies
-//   - Python: Using CGO (optional, requires -tags python build flag and Python runtime)
+//   - Starlark (the default): a <macro> with no language attribute runs as
+//     Starlark, with Python built-ins and some Python-only syntax added, so
+//     most Python TTP macros run unchanged. The _ttp_ dict is empty.
+//   - JavaScript: language="javascript", using the goja runtime.
+//   - Python: language="python" needs a build with -tags python, which does
+//     not compile in this release.
+//
+// Go functions can be registered as macros with CompileOptions.Functions.
 //
 // Example:
 //
-//	<macro name="process_data" language="starlark">
+//	<macro>
 //	def process_data(data):
 //	    return data.upper()
 //	</macro>
 //
-// # Template Extension
+// # Custom Functions
 //
-// Templates can extend other templates using the <extend> tag:
+// CompileTemplateWithOptions and ParseOptions.Functions register Go match,
+// group, input, output and macro functions. ParseOptions.Functions take
+// precedence over CompileOptions.Functions, which take precedence over the
+// built-in functions.
 //
-//	<extend template="base_template.txt" groups="common,advanced" />
+// # YANG Validation
 //
-// # Code Generation
+// A group with a yang="module:path/to/list" attribute is validated against
+// the modules in ParseOptions.YANGModules by ParseWithValidation. Parse does
+// not validate, and ParseStream refuses such a template when YANGModules is
+// set.
 //
-// Use the gottp-gen tool to embed templates at compile time:
+// # Saving Compiled Templates
 //
-//	//go:generate gottp-gen -template=template.txt -var=MyTemplate
-//
-// Then run: go generate
+// SaveCompiledTemplate and LoadCompiledTemplate save a compiled template as
+// gob, JSON or YAML bytes, for example to embed with go:embed.
 //
 // # Examples
 //
-// See the examples/ directory for complete working examples.
+// See the examples/ directory in the repository for complete programs.
 package gottp
-
