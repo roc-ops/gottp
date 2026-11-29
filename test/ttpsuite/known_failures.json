@@ -22,10 +22,6 @@
    "issue": 80,
    "reason": "format=\"n2g\" is not supported"
   },
-  "test_anonymous_group/test_anonymous_group_with_child_group_empty_absolute_path": {
-   "issue": 70,
-   "reason": "several inline <input> tags with the same name: only one is parsed"
-  },
   "test_answers_and_docs/test_docs_ttp_dictionary_usage_example": {
    "reason": "design: python macro (uses _ttp_[\"match\"][\"to_ip\"] and the ipaddress object API)"
   },
@@ -98,14 +94,6 @@
    "issue": 74,
    "reason": "<extend> inside a <group> is ignored"
   },
-  "test_group_functions/test_child_group_default_referencing_variable": {
-   "issue": 70,
-   "reason": "several inline <input> tags without names: only the first is parsed"
-  },
-  "test_group_functions/test_group_default_referencing_variable_parent_group_no_re_two_inputs": {
-   "issue": 70,
-   "reason": "several inline <input> tags without names: only the first is parsed"
-  },
   "test_group_functions/test_group_to_int_for_non_integer": {
    "issue": 72,
    "reason": "group to_int has no float fallback"
@@ -118,13 +106,8 @@
    "issue": 114,
    "reason": "group validate= attribute is not applied",
    "also": [
-    70,
     73
    ]
-  },
-  "test_group_functions/test_top_group_default_referencing_variable_dictionary": {
-   "issue": 70,
-   "reason": "several inline <input> tags without names: only the first is parsed"
   },
   "test_group_lookup/test_group_lookup_in_template_results_per_input_action_update": {
    "issue": 77,
@@ -287,10 +270,6 @@
   "test_output_functions/test_yangson_validate_yang_lib_in_output_tag_data": {
    "issue": 80,
    "reason": "output function validate_yangson is not registered"
-  },
-  "test_structure/test_list_structure": {
-   "issue": 70,
-   "reason": "several inline <input> tags without names: only the first is parsed"
   },
   "test_template_variables/test_include_attribute_with_yaml_loader": {
    "issue": 96,

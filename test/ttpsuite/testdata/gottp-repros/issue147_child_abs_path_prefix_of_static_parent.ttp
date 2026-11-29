@@ -1,0 +1,6 @@
+<group name="intf.e">
+interface {{ name }}
+<group name="/intf">
+ vlan {{ v }}
+</group>
+</group>

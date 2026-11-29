@@ -190,6 +190,21 @@ func NewCompiler() *Compiler {
 	}
 }
 
+// CompileText parses and compiles a template's text. It is the one compile
+// path behind gottp.CompileTemplate and the Python-style API's AddTemplate,
+// so both read every template form the same way (#147).
+func CompileText(templateText string) (*CompiledTemplate, error) {
+	tmpl, err := parser.ParseTemplate(templateText)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse template: %w", err)
+	}
+	ct, err := NewCompiler().CompileTemplate(tmpl)
+	if err != nil {
+		return nil, fmt.Errorf("failed to compile template: %w", err)
+	}
+	return ct, nil
+}
+
 // CompileTemplate compiles a parsed template into a CompiledTemplate
 // It resolves extend tags before compilation
 func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, error) {

@@ -1,0 +1,5 @@
+interface e1
+ vlan 10
+ vlan 11
+interface e2
+ vlan 20

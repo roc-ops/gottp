@@ -1,0 +1,6 @@
+<input load="text">
+i e
+</input>
+<group name="g">
+i {{ n }}
+</group>

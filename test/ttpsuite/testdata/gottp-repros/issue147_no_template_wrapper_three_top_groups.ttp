@@ -1,0 +1,20 @@
+<vars>
+k = "v"
+</vars>
+<macro>
+def m(data):
+    data["m"] = 1
+    return data
+</macro>
+<group name="a" macro="m">
+A {{ x }}
+</group>
+<group name="b">
+B {{ y }}
+<group name="c">
+ C {{ z }}
+</group>
+</group>
+<group name="d">
+D {{ w }}
+</group>
