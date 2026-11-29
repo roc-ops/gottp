@@ -108,6 +108,94 @@ func TestInputBodyNotParameters(t *testing.T) {
 	}
 }
 
+// A body that loads as a value that isn't a dict fails the compile, as
+// Python TTP's get_attributes fails on it with an AttributeError; a falsy
+// value, and a Python body that is one string literal (a docstring, which
+// exec gives as {"__doc__": ...}), are ignored, as in TTP.
+func TestInputBodyNotDict(t *testing.T) {
+	g := "\n<group name=\"i\">\ninterface {{ name }}\n</group>"
+	for _, body := range []string{
+		"<input load=\"yaml\">\njust a string\n</input>",
+		"<input load=\"yaml\">\n- a\n- b\n</input>",
+		"<input load=\"yaml\">\n5\n</input>",
+		"<input load=\"json\">\n[\"a\"]\n</input>",
+		"<input>\n[1, 2]\n</input>",
+		"<input>\nTrue\n</input>",
+	} {
+		_, err := CompileTemplate(body + g)
+		if err == nil || !strings.Contains(err.Error(), "AttributeError") {
+			t.Errorf("CompileTemplate(%q) error = %v, want an AttributeError", body, err)
+		}
+	}
+	for _, body := range []string{
+		"<input>\n\"abc\"\n</input>",
+		"<input>\n[]\n</input>",
+		"<input load=\"yaml\">\na: [\n</input>",
+		"<input>\ninterface Lo1\n</input>",
+	} {
+		ct, err := CompileTemplate(body + g)
+		if err != nil {
+			t.Errorf("CompileTemplate(%q): %v", body, err)
+			continue
+		}
+		res, err := ct.Parse(Inputs{"Default_Input": "interface Lo1\n"}, nil, nil)
+		got, _ := json.Marshal(res)
+		if err != nil || string(got) != `[{"i":{"name":"Lo1"}}]` {
+			t.Errorf("%q: Parse = %s, %v", body, got, err)
+		}
+	}
+}
+
+// A load="text" tag without a body reads its url, as Python TTP's
+// load_data does; with a body, the body is its data. load is read without
+// the spaces around it.
+func TestInputLoadTextURL(t *testing.T) {
+	writeInputFiles(t, map[string]string{"a.txt": "interface Lo1\n"})
+	g := "\n<group name=\"i\">\ninterface {{ name }}\n</group>"
+	for template, want := range map[string]string{
+		`<input load="text" url="a.txt"/>` + g:                           `[{"i":{"name":"Lo1"}}]`,
+		"<input load=\"text\" url=\"a.txt\">\ninterface B\n</input>" + g: `[{"i":{"name":"B"}}]`,
+		"<input load=\"text \">\ninterface S\n</input>" + g:              `[{"i":{"name":"S"}}]`,
+	} {
+		ct, err := CompileTemplate(template)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := ct.Parse(nil, nil, nil)
+		got, _ := json.Marshal(res)
+		if err != nil || string(got) != want {
+			t.Errorf("%q: Parse = %s, %v; want %s", template, got, err, want)
+		}
+	}
+}
+
+// A child template has the top template's base_path unless it sets its
+// own, as Python TTP passes base_path to its child templates.
+func TestInputChildTemplateBasePath(t *testing.T) {
+	dir := writeInputFiles(t, map[string]string{
+		"a.txt":       "interface Lo1\n",
+		"d/other.txt": "interface D3\n",
+		"own/a.txt":   "interface Own\n",
+	})
+	g := "\n<group name=\"i\">\ninterface {{ name }}\n</group>"
+	ct, err := CompileTemplate(`<template base_path="` + dir + `/">` +
+		`<template name="t1"><input url="a.txt"/>` + g + `</template>` +
+		`<template name="t2"><group name="i" input="d/other.txt">` + "\ninterface {{ name }}\n</group></template>" +
+		`<template name="t3" base_path="` + dir + `/own/"><input url="a.txt"/>` + g + `</template>` +
+		`</template>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ct.Parse(nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(res)
+	if want := `[[{"i":{"name":"Lo1"}}],[{"i":{"name":"D3"}}],[{"i":{"name":"Own"}}]]`; string(got) != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
 // A source map covers each file's lines, under keys of their own.
 func TestInputFilesSourceMap(t *testing.T) {
 	writeInputFiles(t, map[string]string{"d/a": "interface A\n", "d/b": "interface B\n"})

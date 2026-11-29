@@ -48,6 +48,8 @@ func TestListFiles(t *testing.T) {
 		{"d", []string{"log"}, []string{`2`}, nil, true},
 		// TTP_TEMPLATES_DIR is searched for files.
 		{"in.txt", nil, nil, []string{filepath.Join(dir, "tpl", "in.txt")}, true},
+		// Joined as os.path.join: "./" stays, as getfilename gives it.
+		{"./in.txt", nil, nil, []string{dir + "/tpl/./in.txt"}, true},
 		{"nope", nil, nil, nil, false},
 		{"d/*.txt", nil, nil, nil, false},
 	} {
@@ -59,6 +61,10 @@ func TestListFiles(t *testing.T) {
 		if found != c.found || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("ListFiles(%q, %v, %v) = %q, %v; want %q, %v", c.path, c.ext, c.filter, got, found, c.want, c.found)
 		}
+	}
+	// ListDir is the directory part of ListFiles.
+	if got, err := ListDir("d", []string{"txt"}, nil); err != nil || !reflect.DeepEqual(got, []string{"d/data_2.txt", "d/other.txt"}) {
+		t.Errorf("ListDir(d, txt) = %q, %v", got, err)
 	}
 	if _, _, err := ListFiles("d", nil, []string{"("}); err == nil {
 		t.Error("ListFiles with an invalid filter: no error")

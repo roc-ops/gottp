@@ -110,7 +110,7 @@ func compileTemplate(templateText string) ([]*parserTemplate, error) {
 // addTemplateDir adds each file in the directory dir as a template, in
 // name order, as Python TTP's load_files(read=True) reads a directory.
 func (p *Parser) addTemplateDir(dir string) error {
-	files, _, err := input.ListFiles(dir, nil, nil)
+	files, err := input.ListDir(dir, nil, nil)
 	if err != nil {
 		return fmt.Errorf("template directory %q: %w", dir, err)
 	}

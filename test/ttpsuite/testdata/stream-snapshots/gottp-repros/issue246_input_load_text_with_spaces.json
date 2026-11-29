@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[1,40],"record":{"description":"spaced load","name":"Gi7"}}
+ ]
+}

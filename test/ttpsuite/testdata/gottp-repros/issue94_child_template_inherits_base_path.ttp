@@ -1,0 +1,15 @@
+<template base_path="../gottp-repros/">
+<template name="t1">
+<input url="issue246_interfaces.extended"/>
+<group name="interfaces">
+interface {{ name }}
+ description {{ description | ORPHRASE }}
+</group>
+</template>
+<template name="t2">
+<group name="hosts.{{ host }}" input="issue94_dir.extended/notes.log">
+hostname {{ host }}
+interface {{ interface }}
+</group>
+</template>
+</template>

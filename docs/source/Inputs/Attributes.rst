@@ -43,8 +43,12 @@ the tag's text as input parameters (``url``, ``extensions``, ``filters``,
 ``groups``, ``functions``, ``extract_commands``, ...), as if they were
 attributes, as Python TTP does; one given both ways takes the body's value. A
 ``python`` body is ``name = value`` lines whose values are Python literals.
-A body that isn't parameters is ignored, as in TTP, and ``GetWarnings()``
-says so: give ``load="text"`` to make it data.
+A body that loads as a value that isn't a dict (a ``yaml`` or ``json``
+string, a list, a number) fails the compile, as Python TTP fails on it with an
+``AttributeError``. A body the loader can't read (Python that doesn't compile,
+invalid YAML or JSON), or that loads as an empty value, is ignored, as in
+TTP, and ``GetWarnings()`` says so. Give ``load="text"`` to make the body
+data. ``load`` is read without the spaces around it, as in TTP.
 
 **Example:**
 
@@ -64,7 +68,9 @@ each an input datum, read in name order. A relative path is relative to the
 working directory, after the template's ``base_path``, which is put in front of
 it as text. In the tag's body ``url`` can be a list of paths. A ``url`` that
 names no file or directory fails the parse (Python TTP parses the path as
-text).
+text). A ``load="text"`` tag reads its ``url`` when it has no body, as in
+Python TTP; with a body, the body is the data. Data passed to ``Parse`` (the
+map of inputs) under the tag's name replaces the files: they are not read.
 
 ``extensions`` keeps a directory's files whose last ``.``-separated name part
 is one of them; ``extensions="txt, log"`` is two extensions (in Python TTP the

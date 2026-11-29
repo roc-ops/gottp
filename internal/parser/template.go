@@ -1103,7 +1103,7 @@ func (t *Template) parseElements(elements []xmlElement) error {
 
 		switch tagName {
 		case "template":
-			childTmpl, err := parseChildTemplate(elem, len(t.Templates))
+			childTmpl, err := parseChildTemplate(elem, len(t.Templates), t.BasePath)
 			if err != nil {
 				return err
 			}
@@ -1327,12 +1327,16 @@ func (t *Template) parseInput(elem xmlElement) (*Input, error) {
 	}
 	for _, key := range order {
 		if key == "load" {
-			input.Load = elem.Attrs["load"]
+			// Python TTP strips the load attribute (extract_load), so
+			// load="text " is load="text".
 			if _, ok := elem.Attrs["load"]; ok {
+				input.Load = load
 				input.Attributes["load"] = elem.Attrs["load"]
 			}
 			if load != "text" {
-				t.applyInputBody(input, elem.Content, load)
+				if err := t.applyInputBody(input, elem.Content, load); err != nil {
+					return nil, err
+				}
 			}
 			continue
 		}
@@ -1349,20 +1353,30 @@ func (t *Template) parseInput(elem xmlElement) (*Input, error) {
 
 // applyInputBody reads the parameters in an <input> tag's body with the
 // loader load and sets them on input. Python TTP ignores a body that
-// doesn't load as a dict, and logs why.
-func (t *Template) applyInputBody(input *Input, content, load string) {
+// doesn't load (a Python SyntaxError, invalid YAML or JSON) or loads as an
+// empty value, and logs why; a body that loads as any other value that
+// isn't a dict (a YAML string, a list, a number) fails, as TTP's
+// get_attributes fails on it with an AttributeError.
+func (t *Template) applyInputBody(input *Input, content, load string) error {
 	if strings.TrimSpace(content) == "" {
-		return
+		return nil
 	}
 	loaded, err := t.loadTagBody("input", content, strings.ToLower(load))
 	if err != nil {
 		t.Warnings = append(t.Warnings, fmt.Sprintf("<input> body not loaded: %v (Python TTP ignores it too)", err))
-		return
+		return nil
+	}
+	if _, ok := loaded.(map[string]interface{}); !ok && !isEmptyValue(loaded) {
+		// A python body that is one string literal is a docstring:
+		// exec gives the dict {"__doc__": ...}, which sets no parameter.
+		if _, isStr := loaded.(string); !(isStr && strings.ToLower(load) == "python") {
+			return fmt.Errorf("<input name=%q> body loads with load=%q as a %s, not as input parameters (Python TTP fails with AttributeError: '%s' object has no attribute 'items'); add load=\"text\" to parse the body as data", input.Name, load, pyTypeName(loaded), pyTypeName(loaded))
+		}
 	}
 	body, _ := loaded.(map[string]interface{})
 	if len(body) == 0 {
-		t.Warnings = append(t.Warnings, fmt.Sprintf("<input name=%q> body is not input parameters with load=%q, so it is ignored, as in Python TTP; add load=\"text\" to parse it as data", input.Name, load))
-		return
+		t.Warnings = append(t.Warnings, fmt.Sprintf("<input name=%q> body is not input parameters with load=%q, so it is ignored, as Python TTP ignores it; add load=\"text\" to parse it as data", input.Name, load))
+		return nil
 	}
 	// TTP reads the body's parameters as it reads attributes, whose
 	// names fold to lower case.
@@ -1373,6 +1387,7 @@ func (t *Template) applyInputBody(input *Input, content, load string) {
 		input.Attributes[key] = settingString(value)
 		t.setInputParam(input, key, value)
 	}
+	return nil
 }
 
 // setInputParam sets the input parameter key, an attribute's text or a
@@ -1818,8 +1833,10 @@ func PythonLineWarnings(tag string, loader *variable.Loader) []string {
 
 // parseChildTemplate parses a child template element, the index-th child
 // <template> of its parent. A child without a name attribute is named by
-// its index ("0", "1", ...), as Python TTP's parse_template names it.
-func parseChildTemplate(elem xmlElement, index int) (*Template, error) {
+// its index ("0", "1", ...), as Python TTP's parse_template names it. It
+// has its parent's base_path unless it sets its own, as Python TTP passes
+// the parent's base_path to its child templates.
+func parseChildTemplate(elem xmlElement, index int, basePath string) (*Template, error) {
 	// Python TTP builds a nested template as a template of its own, which
 	// expands its own <extend> tags with its own macros.
 	extendWarnings, err := expandExtends(&elem)
@@ -1831,6 +1848,7 @@ func parseChildTemplate(elem xmlElement, index int) (*Template, error) {
 	childTmpl := &Template{
 		Warnings:      extendWarnings,
 		Name:          strconv.Itoa(index),
+		BasePath:      basePath,
 		ResultsMethod: "per_input",
 		PathChar:      ".",
 		Vars:          make(map[string]interface{}),
@@ -1926,4 +1944,25 @@ func parseXMLElement(start xml.StartElement, decoder *xml.Decoder) xmlElement {
 
 	elem.Content = strings.Join(contentParts, "")
 	return elem
+}
+
+// pyTypeName is Python's type name for a value a tag's body loads as.
+func pyTypeName(v interface{}) string {
+	switch v.(type) {
+	case nil:
+		return "NoneType"
+	case bool:
+		return "bool"
+	case string:
+		return "str"
+	case int, int64:
+		return "int"
+	case float64:
+		return "float"
+	case []interface{}:
+		return "list"
+	case map[string]interface{}:
+		return "dict"
+	}
+	return fmt.Sprintf("%T", v)
 }

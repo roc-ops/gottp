@@ -43,7 +43,9 @@ file system's order), and its subdirectories are skipped. With
 ``getfilename`` variable getter gives the file's path. gottp reads files as
 UTF-8, with ``\r\n`` line ends read as ``\n``, as Python does. A ``url`` that
 names no file or directory fails the parse; Python TTP parses the path itself
-as text data.
+as text data. Data passed to ``Parse`` (the map of inputs) under the tag's
+name replaces the files, which are then not read, as it replaces a
+``load="text"`` tag's text.
 
 The parameters can be written in the tag's body instead, read with the
 ``load`` attribute's loader: ``python`` (the default, ``name = value`` lines),
@@ -73,11 +75,14 @@ extension or filter). A name that is neither, such as an input name passed to
 
 .. warning::
 
-   A template that names files makes gottp read them, with the process's
-   permissions, and their text can reach the results, errors and warnings.
-   Don't compile and parse template text from an untrusted source where that
-   matters. In the browser editor, which has no file system, a ``url`` fails
-   the parse and a group's ``input=`` loads nothing.
+   Template text from an untrusted source is not safe to compile or parse,
+   as in Python TTP: its ``<input url=...>``, group ``input=``,
+   ``<extend template=...>``, ``<vars include=...>`` and
+   ``<lookup include=...>`` read any file the process can, and the file's
+   text can show in the results, errors and warnings.
+   `#283 <https://github.com/roc-ops/gottp/issues/283>`_ tracks an option to
+   turn such reads off. In the browser editor, which has no file system, a
+   ``url`` fails the parse and a group's ``input=`` loads nothing.
 
 Input Attributes
 ----------------

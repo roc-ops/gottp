@@ -1,0 +1,8 @@
+<input load="text ">
+interface Gi7
+ description spaced load
+</input>
+<group name="interfaces">
+interface {{ name }}
+ description {{ description | ORPHRASE }}
+</group>

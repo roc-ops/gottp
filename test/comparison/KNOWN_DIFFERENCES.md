@@ -46,7 +46,7 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
   - A `url` that names no file or directory fails the parse. TTP parses the path itself as text data, which no template means. A group's `input=` that names nothing loads nothing, as in TTP (it names an input the caller passes data to); a glob names nothing in both.
   - `extensions="txt,log"` as an attribute is two extensions. TTP reads the string as one extension, `txt,log`, and loads no file. A list in the body (`extensions = ["txt", "log"]`) is the same in both. `filters` is one regex, as in TTP.
   - A `load="python"` body is read as `name = value` lines with Python literal values, as `<vars>` are; TTP runs it as Python code.
-  - An `<input>` body that isn't input parameters (data without `load="text"`) is ignored, as in TTP, and `GetWarnings()` says so.
+  - An `<input>` body (without `load="text"`) the loader can't read, or that loads as an empty value, is ignored, as in TTP, and `GetWarnings()` says so; one that loads as a value that isn't a dict (a YAML or JSON string, a list, a number) fails the compile, as TTP fails with an `AttributeError`.
   - `AddTemplate` with a directory found only inside `TTP_TEMPLATES_DIR` fails. TTP reads the path as template text.
   - Without a file system (`GOOS=js`, the browser editor), a `url` fails the parse, and a group's `input=` loads nothing.
   - TTP's `ttp(base_path=...)` argument and an `add_input` given a file or directory path have no counterpart: use the template's `base_path` attribute, and pass the files' text (#199, #311).

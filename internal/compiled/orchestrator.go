@@ -99,9 +99,10 @@ func (r *Runtime) groupInputNames() []groupInput {
 	return names
 }
 
-// templateBasePath returns the base_path attribute of template t (0 for
+// templateBasePath returns the base_path of template t (0 for
 // the root, i for its i-th child <template>; CompiledGroup.Template). A
-// child template parsed on its own (ChildTemplates) is r.compiled.
+// child template parsed on its own (ChildTemplates) is r.compiled. A child
+// without a base_path attribute has its parent's (parseChildTemplate).
 func (r *Runtime) templateBasePath(t int) string {
 	if t > 0 && t <= len(r.compiled.Templates) {
 		return r.compiled.Templates[t-1].BasePath
@@ -245,7 +246,8 @@ func (r *Runtime) tagTemplates(name, data string) map[int]bool {
 // collectDatums' order with the passed inputs sorted by name (Go maps have
 // no order, so that keeps the result deterministic). Data passed under an
 // <input> tag's name fills that tag (fillsTag): it replaces the tag's
-// load="text" data, and in every <template> with a tag of that name it is
+// load="text" data, or the files its url names (which are then not read),
+// and in every <template> with a tag of that name it is
 // parsed by the tag's groups=. Each <input load="text"> tag whose name was
 // not passed gives its own datum, parsed by its own template only, so two
 // child templates' same-named tags each reach their own groups, and two
@@ -334,11 +336,14 @@ func (r *Runtime) collectDatums(inputs []Input, fillTags bool) ([]inputDatum, er
 	for _, in := range r.compiled.Inputs {
 		filled := fillTags && passed[in.Name] != nil
 		switch {
-		case in.Load == "text":
-			if in.Data != "" && !filled {
-				add(in.Name, &entry{data: in.Data})
-			} else {
+		case in.Load == "text" && in.Data != "":
+			// Python TTP's load_data takes a load="text" tag's body as
+			// its data only when there is one; otherwise it loads the
+			// tag's urls.
+			if filled {
 				add(in.Name, nil)
+			} else {
+				add(in.Name, &entry{data: in.Data})
 			}
 		case len(inputURLs(in)) > 0 && !filled:
 			files, err := loadInputURLs(in, r.templateBasePath(in.Template))

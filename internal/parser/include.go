@@ -5,8 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/input"
 )
 
 // readIncludeFiles reads the files the include= attribute of a <vars> or
@@ -25,21 +26,13 @@ func readIncludeFiles(tag, path string) ([]string, error) {
 		return []string{content}, nil
 	}
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
-		entries, err := os.ReadDir(path)
+		files, err := input.ListDir(path, nil, nil)
 		if err != nil {
 			return nil, fmt.Errorf("<%s include=%q>: %w", tag, path, err)
 		}
-		names := make([]string, 0, len(entries))
-		for _, e := range entries {
-			// os.Stat follows a symlink, as TTP's os.path.isfile does.
-			if fi, err := os.Stat(filepath.Join(path, e.Name())); err == nil && fi.Mode().IsRegular() {
-				names = append(names, e.Name())
-			}
-		}
-		sort.Strings(names)
-		texts := make([]string, 0, len(names))
-		for _, n := range names {
-			b, err := os.ReadFile(filepath.Join(path, n))
+		texts := make([]string, 0, len(files))
+		for _, f := range files {
+			b, err := os.ReadFile(f)
 			if err != nil {
 				return nil, fmt.Errorf("<%s include=%q>: %w", tag, path, err)
 			}

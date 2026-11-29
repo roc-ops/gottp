@@ -27,7 +27,9 @@ command is found, the data is kept whole.
 
 As in TTP, a command is a regex: ``.`` matches any character, and a ``|`` (as
 in ``show run | section interface``) splits the regex, so escape it
-(``show run \| section interface``).
+(``show run \| section interface``). The prompt's hostname goes in the
+regex as it is too, not escaped, so a ``.`` in it (``r1.lab#``) matches any
+character, as in TTP.
 
 **Example:**
 

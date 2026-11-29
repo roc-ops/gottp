@@ -9,10 +9,10 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 174 / skipped-by-issue 20 / design 6 of 200
-gottp repros: pass 723 / skipped-by-issue 0 / design 15 of 738
-source-map parity: same 941 / diverge 0 of 941
-stream snapshots: 592 streamable of 941 cases
+TTP 0.10.1 suite: pass 177 / skipped-by-issue 17 / design 6 of 200
+gottp repros: pass 753 / skipped-by-issue 0 / design 15 of 768
+source-map parity: same 971 / diverge 0 of 971
+stream snapshots: 613 streamable of 971 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -748,6 +748,10 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue94_input_url_directory_all_files` | every file of a url directory, not its subdirectory (#94) | passes |
 | `issue94_input_url_directory_extensions` | a url directory's files kept by `extensions` (#94) | passes |
 | `issue94_input_url_template_base_path` | the template's `base_path` before the url (#94) | passes |
+| `issue94_child_template_inherits_base_path` | a child `<template>`'s url and group `input=` use the top template's `base_path` (#94) | passes |
+| `issue94_child_template_own_base_path` | a child `<template>`'s own `base_path` overrides its parent's (#94) | passes |
+| `issue246_input_load_text_without_body_reads_url` | a `load="text"` tag without a body reads its url (#246) | passes |
+| `issue246_input_load_text_with_spaces` | `load="text "` is read as `load="text"` (#246) | passes |
 | `issue94_input_url_getfilename` | `getfilename` gives a url file's path (#94) | passes |
 | `issue94_input_url_several_urls` | a `url` list in the body: a file and a directory (#94) | passes |
 | `issue240_group_input_file` | a group's `input=` naming a file parses it (#240's repro) | passes |

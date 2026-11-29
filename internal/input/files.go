@@ -47,7 +47,8 @@ func ListFiles(path string, extensions, filters []string) (files []string, found
 	if dir := os.Getenv("TTP_TEMPLATES_DIR"); dir != "" {
 		p := path
 		if !filepath.IsAbs(path) {
-			p = filepath.Join(dir, path)
+			// As Python's os.path.join: "./a.txt" stays as it is.
+			p = pyJoin(dir, path)
 		}
 		if isFile(p) {
 			return []string{p}, true, nil
@@ -57,21 +58,35 @@ func ListFiles(path string, extensions, filters []string) (files []string, found
 	if err != nil || !info.IsDir() {
 		return nil, false, nil
 	}
+	files, err = ListDir(path, extensions, filters)
+	return files, true, err
+}
+
+// ListDir returns the files in the directory dir (not its subdirectories,
+// and not recursively; a symbolic link to a file counts, as Python's
+// os.path.isfile follows it) whose last "."-separated name part is one of
+// extensions (when there are any) and in which every regex in filters
+// finds a match (Python's re.search). The names are dir joined with each
+// file's name as Python's os.path.join joins them, sorted by name: Python
+// TTP takes os.listdir's order, which is the file system's. An invalid
+// filters regex is an error, as Python's re raises.
+func ListDir(dir string, extensions, filters []string) ([]string, error) {
 	res := make([]*pyre.Regexp, 0, len(filters))
 	for _, f := range filters {
 		re, err := pyre.Compile(f)
 		if err != nil {
-			return nil, true, fmt.Errorf("filters regex %q: %w", f, err)
+			return nil, fmt.Errorf("filters regex %q: %w", f, err)
 		}
 		res = append(res, re)
 	}
-	entries, err := os.ReadDir(path)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
+	var files []string
 	for _, e := range entries {
 		name := e.Name()
-		full := pyJoin(path, name)
+		full := pyJoin(dir, name)
 		if !isFile(full) {
 			continue
 		}
@@ -89,7 +104,7 @@ func ListFiles(path string, extensions, filters []string) (files []string, found
 			files = append(files, full)
 		}
 	}
-	return files, true, nil
+	return files, nil
 }
 
 // ReadTextFile reads the file path names as Python's open(path, "r",
