@@ -90,51 +90,6 @@ func (r *Runtime) groupInputNames() []string {
 	return names
 }
 
-// templateInputNames returns the template's <input> tag names in template
-// order, then groupInputNames.
-func (r *Runtime) templateInputNames() []string {
-	names := make([]string, 0, len(r.compiled.Inputs))
-	for _, in := range r.compiled.Inputs {
-		names = append(names, in.Name)
-	}
-	return append(names, r.groupInputNames()...)
-}
-
-// prepareInputs adds the data of the template's <input load="text"> tags to
-// inputs (passed data wins over embedded data) and returns the input order:
-// the template's inputs in template order, then the names in top-level
-// groups' input= attributes (see groupInputNames), then the other passed
-// inputs sorted by name. Every input gets a result entry, even one no group
-// reads.
-func (r *Runtime) prepareInputs(inputs map[string]string) []string {
-	for _, in := range r.compiled.Inputs {
-		if in.Load == "text" && in.Data != "" {
-			if _, exists := inputs[in.Name]; !exists {
-				inputs[in.Name] = in.Data
-			}
-		}
-	}
-
-	seen := make(map[string]bool, len(inputs))
-	inputOrder := make([]string, 0, len(inputs))
-	for _, name := range r.templateInputNames() {
-		if _, exists := inputs[name]; exists && !seen[name] {
-			seen[name] = true
-			inputOrder = append(inputOrder, name)
-		}
-	}
-	// Go maps have no order, so passed inputs that aren't template inputs
-	// are added sorted by name, which keeps the result deterministic.
-	passed := make([]string, 0, len(inputs))
-	for name := range inputs {
-		if !seen[name] {
-			passed = append(passed, name)
-		}
-	}
-	sort.Strings(passed)
-	return append(inputOrder, passed...)
-}
-
 // Input is one datum of a named input, as Python TTP's add_input adds it.
 // Several may share a name: TTP appends each to that input's data
 // (_template_class.update_input), and parses every one.
@@ -180,39 +135,63 @@ func (r *Runtime) tagTemplates(name, data string) map[int]bool {
 	return tags
 }
 
-// mapDatums is the datums of a map of inputs: one per input, in
-// prepareInputs' order.
+// mapDatums is the datums of a map of inputs (the map API), in
+// collectDatums' order with the passed inputs sorted by name (Go maps have
+// no order, so that keeps the result deterministic). Data passed under an
+// <input> tag's name fills that tag (fillsTag): it replaces the tag's
+// load="text" data, and in every <template> with a tag of that name it is
+// parsed by the tag's groups=. Each <input load="text"> tag whose name was
+// not passed gives its own datum, parsed by its own template only, so two
+// child templates' same-named tags each reach their own groups, and two
+// same-named tags in one template are both parsed (#241). Every input
+// gets a result entry, even one no group reads.
 func (r *Runtime) mapDatums(inputs map[string]string) []inputDatum {
-	passed := make(map[string]bool, len(inputs))
+	names := make([]string, 0, len(inputs))
 	for name := range inputs {
-		passed[name] = true
+		names = append(names, name)
 	}
-	order := r.prepareInputs(inputs)
-	datums := make([]inputDatum, len(order))
-	for i, name := range order {
-		d := inputDatum{key: name, name: name, data: inputs[name], passed: passed[name], fillsTag: true}
-		if !d.passed {
-			d.tags = r.tagTemplates(name, d.data)
-		}
-		datums[i] = d
+	sort.Strings(names)
+	list := make([]Input, len(names))
+	for i, name := range names {
+		list[i] = Input{Name: name, Data: inputs[name]}
 	}
-	return datums
+	return r.collectDatums(list, true)
 }
 
-// listDatums is the datums of a list of inputs in Python TTP's order. A
-// template's inputs dict holds, in insertion order:
+// listDatums is the datums of a list of inputs in Python TTP's order (see
+// collectDatums): data passed under an <input load="text"> tag's name is
+// parsed after the tag's data.
+func (r *Runtime) listDatums(inputs []Input) []inputDatum {
+	return r.collectDatums(inputs, false)
+}
+
+// collectDatums is the datums of the passed inputs and the template's
+// <input load="text"> tags, in Python TTP's order. A template's inputs dict
+// holds, in insertion order:
 //   - the template's <input> tags, in template order;
 //   - then each name in a top-level group's input= attribute, group by
 //     group, that isn't a tag (_template_class.update_inputs_with_groups,
 //     ttp.py:1053, which runs at template load, before any add_input);
 //   - then each other input name in the order it was first added.
 //
-// Each input's data lists its <input load="text"> data (when it has any)
-// and then every datum added under its name, in order, skipping one equal
-// to a datum the input already holds (_template_class.update_input,
+// Each input's data lists its <input load="text"> tags' data and then
+// every datum passed under its name, in order, skipping one equal to a
+// datum the input already holds (_template_class.update_input,
 // ttp.py:1024, and _input_class.load_data's "if not d_item in self.data").
-// An input with no data is not parsed.
-func (r *Runtime) listDatums(inputs []Input) []inputDatum {
+// With fillTags (the map API), a passed name's tags give no data: the
+// passed datum fills them instead. An input with no data is not parsed.
+//
+// The first datum of a name is keyed by the name and the i-th after it by
+// name+"\x00"+i; the NUL keeps the key apart from real input names.
+func (r *Runtime) collectDatums(inputs []Input, fillTags bool) []inputDatum {
+	// passed holds each passed datum, by input name.
+	passed := make(map[string]map[string]bool, len(inputs))
+	for i := range inputs {
+		if passed[inputs[i].Name] == nil {
+			passed[inputs[i].Name] = make(map[string]bool)
+		}
+		passed[inputs[i].Name][inputs[i].Data] = true
+	}
 	var order []string
 	data := make(map[string][]string)
 	add := func(name string, d *string) {
@@ -231,7 +210,7 @@ func (r *Runtime) listDatums(inputs []Input) []inputDatum {
 		data[name] = append(data[name], *d)
 	}
 	for _, in := range r.compiled.Inputs {
-		if in.Load == "text" && in.Data != "" {
+		if in.Load == "text" && in.Data != "" && !(fillTags && passed[in.Name] != nil) {
 			add(in.Name, &in.Data)
 		} else {
 			add(in.Name, nil)
@@ -243,23 +222,14 @@ func (r *Runtime) listDatums(inputs []Input) []inputDatum {
 	for i := range inputs {
 		add(inputs[i].Name, &inputs[i].Data)
 	}
-	// passed holds each passed datum, by input name.
-	passed := make(map[string]map[string]bool, len(inputs))
-	for i := range inputs {
-		if passed[inputs[i].Name] == nil {
-			passed[inputs[i].Name] = make(map[string]bool)
-		}
-		passed[inputs[i].Name][inputs[i].Data] = true
-	}
 	var datums []inputDatum
 	for _, name := range order {
 		for i, d := range data[name] {
 			key := name
 			if i > 0 {
-				// The NUL keeps the key apart from real input names.
 				key = name + "\x00" + strconv.Itoa(i)
 			}
-			datum := inputDatum{key: key, name: name, data: d, passed: passed[name][d]}
+			datum := inputDatum{key: key, name: name, data: d, passed: passed[name][d], fillsTag: fillTags}
 			if !datum.passed {
 				datum.tags = r.tagTemplates(name, d)
 			}

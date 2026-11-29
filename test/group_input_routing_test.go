@@ -32,6 +32,23 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 		"<group name=\"g\">\ni {{ n }}\n</group>\n<group name=\"h\">\ni {{ m }}\n</group>\n</template>\n" +
 		"<template name=\"t2\">\n<group name=\"k\" input=\"x\">\ni {{ k }}\n</group>\n" +
 		"<group name=\"j\">\ni {{ j }}\n</group>\n</template>\n</template>\n"
+	// Two child templates with same-named <input> tags: each tag's data is
+	// its own template's.
+	const childSameName = "<template>\n<template name=\"t1\">\n" +
+		"<input name=\"x\" load=\"text\" groups=\"c\">i one</input>\n" +
+		"<group name=\"c\">\ni {{ c }}\n</group>\n<group name=\"d\">\ni {{ d }}\n</group>\n</template>\n" +
+		"<template name=\"t2\">\n<input name=\"x\" load=\"text\">i two</input>\n" +
+		"<group name=\"e\" input=\"x\">\ni {{ e }}\n</group>\n</template>\n</template>\n"
+	const childSameNameGroups = "<template>\n<template name=\"t1\">\n" +
+		"<input name=\"x\" load=\"text\" groups=\"c\">i one</input>\n" +
+		"<group name=\"c\">\ni {{ c }}\n</group>\n<group name=\"d\">\ni {{ d }}\n</group>\n</template>\n" +
+		"<template name=\"t2\">\n<input name=\"x\" load=\"text\" groups=\"d\">i two</input>\n" +
+		"<group name=\"c\">\ni {{ c }}\n</group>\n<group name=\"d\">\ni {{ d }}\n</group>\n</template>\n</template>\n"
+	// Two same-named <input> tags in one template (#241).
+	const sameName = "<input name=\"x\" load=\"text\" groups=\"c\">i one</input>\n" +
+		"<input name=\"x\" load=\"text\" groups=\"d\">i two</input>\n" +
+		"<group name=\"c\">\ni {{ c }}\n</group>\n<group name=\"d\">\ni {{ d }}\n</group>\n" +
+		"<group name=\"e\">\ni {{ e }}\n</group>\n"
 	for _, tt := range []struct {
 		name       string
 		tpl        string
@@ -122,6 +139,49 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 			wantPython: `[[{"g":{"n":"z"},"h":{"m":"z"}},{"g":{"n":"a"},"h":{"m":"a"},"k":{"k":"a"}}]]`,
 		},
 		{
+			// Each child template's <input name="x"> reaches its own groups
+			// only. TTP: [[{"c":{"c":"one"}}],[{"e":{"e":"two"}}]].
+			name:       "issue197_child_templates_same_input_name",
+			tpl:        childSameName,
+			want:       `[{"c":{"c":"one"}},{"e":{"e":"two"}}]`,
+			wantStream: `[["c",{"c":"one"}],["e",{"e":"two"}]]`,
+			wantPython: `[[{"c":{"c":"one"}},{"e":{"e":"two"}}]]`,
+		},
+		{
+			// A passed x: TTP's add_input (template_name="_all_") joins
+			// both tags' data and adds groups all: [[{"c":{"c":"one"},
+			// "d":{"d":"one"}},{"c":{"c":"A"},"d":{"d":"A"}}],
+			// [{"e":{"e":"two"}},{"e":{"e":"A"}}]]. The map API's x fills
+			// both templates' tags instead (KNOWN_DIFFERENCES.md): t1's
+			// groups="c" and t2's e input="x".
+			name:       "issue197_child_templates_same_input_name_passed",
+			tpl:        childSameName,
+			inputs:     gottp.Inputs{"x": "i A\n"},
+			want:       `[{"c":{"c":"A"},"e":{"e":"A"}}]`,
+			wantStream: `[["c",{"c":"A"}],["e",{"e":"A"}]]`,
+			wantPython: `[[{"c":{"c":"one"},"d":{"d":"one"}},{"e":{"e":"two"}},{"c":{"c":"A"},"d":{"d":"A"},"e":{"e":"A"}}]]`,
+		},
+		{
+			// Same name, each tag with its own groups=. TTP:
+			// [[{"c":{"c":"one"}}],[{"d":{"d":"two"}}]].
+			name:       "issue197_child_templates_same_input_name_groups",
+			tpl:        childSameNameGroups,
+			want:       `[{"c":{"c":"one"}},{"d":{"d":"two"}}]`,
+			wantStream: `[["c",{"c":"one"}],["d",{"d":"two"}]]`,
+			wantPython: `[[{"c":{"c":"one"}},{"d":{"d":"two"}}]]`,
+		},
+		{
+			// #241: both tags' data is parsed, each by the union of the
+			// tags' groups= (TTP's update_input adds the second tag's
+			// groups to the input's). TTP: [[{"c":{"c":"one"},
+			// "d":{"d":"one"}},{"c":{"c":"two"},"d":{"d":"two"}}]].
+			name:       "issue241_same_input_name_one_template",
+			tpl:        sameName,
+			want:       `[{"c":{"c":"one"},"d":{"d":"one"}},{"c":{"c":"two"},"d":{"d":"two"}}]`,
+			wantStream: `[["c",{"c":"one"}],["c",{"c":"two"}],["d",{"d":"one"}],["d",{"d":"two"}]]`,
+			wantPython: `[[{"c":{"c":"one"},"d":{"d":"one"}},{"c":{"c":"two"},"d":{"d":"two"}}]]`,
+		},
+		{
 			// groups= names a group by its path split on the template's
 			// pathchar and joined with ".". TTP: [[{"a":{"b":{"n":"z"}}}]];
 			// gottp ignores pathchar in result paths, so the record is
@@ -186,5 +246,89 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 				t.Errorf("NewParser = %s, want %s", b, tt.wantPython)
 			}
 		})
+	}
+}
+
+// stripTemplateIndex deletes every "Template" key (CompiledGroup.Template,
+// CompiledInput.Template) from a decoded JSON compiled template, the shape
+// gottp v0.1.13 saved.
+func stripTemplateIndex(v interface{}) {
+	switch v := v.(type) {
+	case map[string]interface{}:
+		delete(v, "Template")
+		for _, x := range v {
+			stripTemplateIndex(x)
+		}
+	case []interface{}:
+		for _, x := range v {
+			stripTemplateIndex(x)
+		}
+	}
+}
+
+// A compiled template saved before CompiledGroup.Template and
+// CompiledInput.Template existed (v0.1.13) routes inputs within each child
+// <template> after loading, as a fresh compile does (#197).
+func TestGroupInputRoutingSavedWithoutTemplateIndex(t *testing.T) {
+	const childGroups = "<template>\n<template name=\"t1\">\n" +
+		"<input name=\"x\" load=\"text\" groups=\"h\">i z</input>\n" +
+		"<group name=\"g\">\ni {{ n }}\n</group>\n<group name=\"h\">\ni {{ m }}\n</group>\n</template>\n" +
+		"<template name=\"t2\">\n<group name=\"k\" input=\"x\">\ni {{ k }}\n</group>\n" +
+		"<group name=\"j\">\ni {{ j }}\n</group>\n" +
+		"<template name=\"t3\">\n<input name=\"w\" load=\"text\">i w</input>\n" +
+		"<group name=\"q\" input=\"w\">\ni {{ q }}\n</group>\n</template>\n</template>\n" +
+		"<template name=\"t4\">\n<input name=\"x\" load=\"text\">i four</input>\n" +
+		"<group name=\"e\" input=\"x\">\ni {{ e }}\n</group>\n</template>\n</template>\n"
+	fresh, err := gottp.CompileTemplate(childGroups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := gottp.SaveCompiledTemplate(fresh, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var blob interface{}
+	if err := json.Unmarshal(saved, &blob); err != nil {
+		t.Fatal(err)
+	}
+	stripTemplateIndex(blob)
+	old, err := json.Marshal(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := gottp.LoadCompiledTemplate(old, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, inputs := range []gottp.Inputs{{}, {"x": "i a\n"}, {"y": "i b\n"}, {"x": "i a\n", "w": "i c\n"}} {
+		run := func(ct *gottp.CompiledTemplate) (string, string) {
+			in := gottp.Inputs{}
+			for k, v := range inputs {
+				in[k] = v
+			}
+			got, err := ct.Parse(in, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stream [][]interface{}
+			err = ct.ParseStream(in, nil, nil, func(record map[string]interface{}, _ [2]int, groupPath string) error {
+				stream = append(stream, []interface{}{groupPath, record})
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := json.Marshal(got)
+			s, _ := json.Marshal(stream)
+			return string(b), string(s)
+		}
+		wantParse, wantStream := run(fresh)
+		gotParse, gotStream := run(loaded)
+		if gotParse != wantParse {
+			t.Errorf("inputs %v: loaded Parse = %s, fresh %s", inputs, gotParse, wantParse)
+		}
+		if gotStream != wantStream {
+			t.Errorf("inputs %v: loaded ParseStream = %s, fresh %s", inputs, gotStream, wantStream)
+		}
 	}
 }
