@@ -1,0 +1,9 @@
+<template>
+<macro>
+def f(data):
+    return 0 if data["n"] == "b" else 2.5 if data["n"] == "c" else data
+</macro>
+<group name="g" macro="f">
+i {{ n }}
+</group>
+</template>

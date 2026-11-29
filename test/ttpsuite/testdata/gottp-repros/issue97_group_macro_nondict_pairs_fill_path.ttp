@@ -1,0 +1,9 @@
+<template>
+<macro>
+def f(data):
+    return [["k", "v"]]
+</macro>
+<group name="g" macro="f">
+i {{ n }}
+</group>
+</template>

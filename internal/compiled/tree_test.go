@@ -96,7 +96,11 @@ func TestSaveCurElements(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := map[string]interface{}{}
 			for i, s := range tt.saves {
-				if got := saveCurElements(root, s.path, s.data); got != s.want {
+				got, err := saveCurElements(root, s.path, s.data)
+				if err != nil {
+					t.Fatalf("save %d: %v", i, err)
+				}
+				if got != s.want {
 					t.Errorf("save %d: result %d, want %d", i, got, s.want)
 				}
 			}
@@ -110,7 +114,9 @@ func TestSaveCurElements(t *testing.T) {
 func TestSaveCurElementsKeepsRecordIdentity(t *testing.T) {
 	root := map[string]interface{}{}
 	rec := map[string]interface{}{"a": "1"}
-	saveCurElements(root, pp("c", "d"), rec)
+	if _, err := saveCurElements(root, pp("c", "d"), rec); err != nil {
+		t.Fatal(err)
+	}
 	if mapID(root["c"].(map[string]interface{})["d"].(map[string]interface{})) != mapID(rec) {
 		t.Fatal("the record saved at a new path is not the stored map; the source map finds records by identity")
 	}

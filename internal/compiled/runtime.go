@@ -602,6 +602,7 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 	fs := r.newFlatSaver(group, vars)
 	var records []map[string]interface{}
 	var items []interface{}
+	keptNonDict := false
 	asm := newAssembler(newAsmGroup(group), obs != nil, func(rec asmRecord) error {
 		r.matchCollector.Clear()
 		var smr *smRecord
@@ -619,15 +620,26 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 			return nil
 		}
 		if itemized {
-			if fs.saveItem(value, smr) {
+			saved, err := fs.saveItem(value, smr)
+			if saved {
 				items = append(items, value)
 			}
-			return nil
+			return err
 		}
-		if m, ok := value.(map[string]interface{}); ok && fs.save(m, smr) {
+		m, isMap := value.(map[string]interface{})
+		if !isMap {
+			// A group macro's result that is not a dict (#97).
+			saved, err := fs.saveNonDict(value, smr)
+			if saved {
+				keptNonDict = true
+			}
+			return err
+		}
+		saved, err := fs.save(m, smr)
+		if saved {
 			records = append(records, m)
 		}
-		return nil
+		return err
 	})
 	for i, m := range allMatches {
 		if err := asm.add(asmMatch{idx: i, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result}); err != nil {
@@ -646,7 +658,7 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 		}
 		return items, nil, nil
 	}
-	return r.finishFlat(group, pl, fs, records)
+	return r.finishFlat(group, pl, fs, records, keptNonDict)
 }
 
 // flatSaver saves the records of a top group without children, each at its
@@ -683,8 +695,9 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 
 // save saves the record m (smr is its smRecord, nil when source maps are
 // off). It reports whether m's path could be formed: a record that is then
-// not stored (an empty record a list leaves out) still counts as kept.
-func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) bool {
+// not stored (an empty record a list leaves out) still counts as kept. It
+// fails where TTP raises saving it (saveCurElementsAt).
+func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error) {
 	parts := fs.static
 	if parts == nil {
 		var taken map[string]interface{}
@@ -696,28 +709,51 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) bool {
 			if smr != nil {
 				smr.dropped = true
 			}
-			return false
+			return false, nil
 		}
 		fs.pathVals.note(m, taken)
 	}
-	saveAt(fs.results, parts, m, smr, fs.obs)
-	return true
+	_, err := saveAt(fs.results, parts, m, smr, fs.obs)
+	return err == nil, err
+}
+
+// saveNonDict saves a group macro's result that is not a dict (#97) as TTP
+// saves it: form_path looks for the path's variables in it, then
+// save_curelements adds it to a list like a record, or raises
+// (nonDictPathCheck, saveCurElementsAt). It reports whether the value's
+// path could be formed.
+func (fs *flatSaver) saveNonDict(value interface{}, smr *smRecord) (bool, error) {
+	parts := fs.static
+	if parts == nil {
+		if err := fs.r.nonDictPathCheck(fs.segs, value, fs.vars); err != nil {
+			return false, err
+		}
+		var ok bool
+		if parts, ok = fs.r.formPath(fs.segs, nil, fs.vars); !ok {
+			if smr != nil {
+				smr.dropped = true
+			}
+			return false, nil
+		}
+	}
+	_, err := saveAt(fs.results, parts, value, smr, fs.obs)
+	return err == nil, err
 }
 
 // saveItem saves an itemized value: TTP's itemize makes the path's last
 // segment end in a single "*", so the values form a list there. It reports
 // whether the value's path could be formed.
-func (fs *flatSaver) saveItem(value interface{}, smr *smRecord) bool {
+func (fs *flatSaver) saveItem(value interface{}, smr *smRecord) (bool, error) {
 	parts, ok := fs.r.formPath(fs.segs, nil, fs.vars)
 	if !ok {
 		if smr != nil {
 			smr.dropped = true
 		}
-		return false
+		return false, nil
 	}
 	parts[len(parts)-1].formatter = "*"
-	saveAt(fs.results, parts, value, smr, fs.obs)
-	return true
+	_, err := saveAt(fs.results, parts, value, smr, fs.obs)
+	return err == nil, err
 }
 
 // inputLines is one input's data split into lines, with each line's offset
@@ -854,25 +890,29 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 // saved: a group that kept no record gets one from default= or its start
 // line's default() values (saved like any other, unless the group is void),
 // and the group's YANG validation is set up. It returns the group's records.
-func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, fs *flatSaver, records []map[string]interface{}) (interface{}, []yangJob, error) {
+func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, fs *flatSaver, records []map[string]interface{}, keptNonDict bool) (interface{}, []yangJob, error) {
 	obs := r.smObs
 	void := isVoidGroup(group)
+	var saveErr error
 	saveDefault := func(m map[string]interface{}) {
-		if void {
+		if void || saveErr != nil {
 			return
 		}
 		var smr *smRecord
 		if obs != nil {
 			smr = obs.newRecord(group)
 		}
-		if fs.save(m, smr) {
+		saved, err := fs.save(m, smr)
+		if saved {
 			records = append(records, m)
 		}
+		saveErr = err
 	}
 
 	// A group that kept no record, with a default= string, gives a record
 	// of every variable set to it (Python TTP's default start).
-	if len(records) == 0 && pl.hasDefaultStr && len(pl.defaultVars) > 0 {
+	// A macro's result that is not a dict counts as a kept record.
+	if len(records) == 0 && !keptNonDict && pl.hasDefaultStr && len(pl.defaultVars) > 0 {
 		m := make(map[string]interface{}, len(pl.defaultVars))
 		for _, name := range pl.defaultVars {
 			m[name] = pl.defaultString
@@ -889,10 +929,13 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 
 	// A group that kept no record, with default() on its start line, gives
 	// a record of those defaults (TTP's has_start_re_default).
-	if len(records) == 0 {
+	if len(records) == 0 && !keptNonDict {
 		if defaultMatch := startLineDefaultsRecord(group); defaultMatch != nil {
 			saveDefault(defaultMatch)
 		}
+	}
+	if saveErr != nil {
+		return nil, nil, saveErr
 	}
 	if len(records) == 0 {
 		return nil, jobs, nil
@@ -994,10 +1037,20 @@ func (r *Runtime) parseGroupStream(
 		if itemized {
 			return fmt.Errorf("parseGroupStream: group %q itemizes its records; streamability classifier bug", group.Name)
 		}
-		filtered, _ := value.(map[string]interface{})
+		filtered, isMap := value.(map[string]interface{})
 		// The record survived the chain and macro, so Parse would not make
 		// its record of start-line defaults, even if the record is empty.
 		kept = true
+		if !isMap {
+			// A group macro's result that is not a dict (#97). Parse saves
+			// it as TTP does, in a list of the group's records or failing
+			// where TTP raises; a stream emits dicts, so it fails. An empty
+			// string or list adds nothing to Parse's result.
+			if !truthy(value) {
+				return nil
+			}
+			return fmt.Errorf("group %q: a macro returned a value of type %s, which ParseStream can't emit as a record (Parse saves it as TTP does)", group.Name, pyTypeName(value))
+		}
 		if len(filtered) == 0 {
 			// Parse keeps an empty record only where TTP's
 			// save_curelements does; a stream has no use for one.

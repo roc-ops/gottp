@@ -600,7 +600,9 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 			if ic == nil {
 				return nil, false, false, fmt.Errorf("itemize with a path is not supported here")
 			}
-			r.itemizeToPath(ic, step.path, data, v, vars)
+			if err := r.itemizeToPath(ic, step.path, data, v, vars); err != nil {
+				return nil, false, false, err
+			}
 			out = data
 		}
 		if !ok {
@@ -613,28 +615,9 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 			value = out
 		}
 	}
-	if _, isMap := value.(map[string]interface{}); !isMap && !itemized {
-		// TTP fails when it saves a group result that is not a dict.
-		return nil, false, false, fmt.Errorf("group macro returned %s, not a dict", macroResultKind(value))
-	}
+	// A macro's result that is not a dict is saved as it is, as TTP saves
+	// it (saveCurElementsAt).
 	return value, true, itemized, nil
-}
-
-// macroResultKind names the kind of a group macro's result for an error.
-func macroResultKind(v interface{}) string {
-	switch v.(type) {
-	case string:
-		return "a string"
-	case []interface{}:
-		return "a list"
-	case int64, float64:
-		return "a number"
-	case bool:
-		return "a bool"
-	case nil:
-		return "None"
-	}
-	return fmt.Sprintf("%T", v)
 }
 
 // itemizeToPath saves an itemized value at path in the input's results, as
@@ -643,17 +626,18 @@ func macroResultKind(v interface{}) string {
 // (Runtime.formPath: the record's values, removed from the record, else the
 // dynamic-path cache's, the recorded vars' or the parse's vars'). A path
 // that can't be formed saves nothing.
-func (r *Runtime) itemizeToPath(ic *itemizeCtx, path []string, rec map[string]interface{}, value interface{}, vars map[string]interface{}) {
+func (r *Runtime) itemizeToPath(ic *itemizeCtx, path []string, rec map[string]interface{}, value interface{}, vars map[string]interface{}) error {
 	if ic.root == nil || len(path) == 0 {
-		return
+		return nil
 	}
 	segs := append([]string(nil), path...)
 	segs[len(segs)-1] = strings.TrimRight(segs[len(segs)-1], "*") + "*"
 	parts, ok := r.formPath(segs, rec, vars)
 	if !ok {
-		return
+		return nil
 	}
-	saveCurElements(ic.root, parts, value)
+	_, err := saveCurElements(ic.root, parts, value)
+	return err
 }
 
 // runMacros runs the named macros on one record, as TTP's group macro()
@@ -682,7 +666,7 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 			res, err := r.macroRegistry.ExecuteMacro("go", name, value, nil)
 			if err != nil {
 				if !macroErrorIsNotFound(err) {
-					return nil, false, fmt.Errorf("macro %s failed: %w", name, err)
+					return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
 				}
 				continue
 			}
@@ -727,7 +711,7 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 		res, err := r.macroRegistry.ExecuteMacro(pl.macroLang, name, value, nil)
 		if err != nil {
 			if !macroErrorIsNotFound(err) {
-				return nil, false, fmt.Errorf("macro %s failed: %w", name, err)
+				return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
 			}
 			continue // not found: skipped, as in TTP
 		}

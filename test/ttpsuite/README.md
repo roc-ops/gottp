@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 133 / skipped-by-issue 61 / design 6 of 200
-gottp repros: pass 235 / skipped-by-issue 2 / design 3 of 240
-source-map parity: same 443 / diverge 0 of 443
-stream snapshots: 231 streamable of 443 cases
+gottp repros: pass 247 / skipped-by-issue 2 / design 3 of 252
+source-map parity: same 455 / diverge 0 of 455
+stream snapshots: 240 streamable of 455 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are five:
@@ -85,6 +85,18 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue97_group_macro_inplace_then_contains` | passes; a group function after the macro sees its in-place change (#97) |
 | `issue97_group_macro_none_parent_and_child` | passes; in-place changes in a parent group's macro and a child group's macro (#97) |
 | `issue97_group_macro_after_itemize` | passes; a macro after `itemize` gets the itemized value (#97) |
+| `issue97_group_macro_nondict_string_later` | passes; a macro's string for a later record is saved in the group's list, as TTP's `save_curelements` saves it (#97) |
+| `issue97_group_macro_nondict_string_last` | passes; the same for the last record (#97) |
+| `issue97_group_macro_nondict_number_later` | passes; `0` and `2.5` for later records are saved in the list too (#97) |
+| `issue97_group_macro_nondict_empty_every_record` | passes; an empty string or list for every record leaves the path's empty dict: `dict.update` adds nothing (#97) |
+| `issue97_group_macro_nondict_empty_after_record` | passes; an empty list after a record turns the path into a list holding it; an empty string after that is not added to the list (#97) |
+| `issue97_group_macro_nondict_pairs_fill_path` | passes; a list of pairs as the first record fills the path's dict (`dict.update`); later it is saved in the list as a list (#97) |
+| `issue97_group_macro_nondict_star_path` | passes; with a `g*` path a string is added to the list even as the first record, and `0` is not added (#97) |
+| `issue97_group_macro_nondict_null_path_pairs` | passes; with the `_` path a list of pairs (a two-letter string is a pair) is merged into the results, and an empty string adds nothing (#97) |
+| `issue97_group_macro_nondict_dynamic_path` | passes; with a `{{ n }}` path a non-dict takes `n` from the last record (the dynamic-path cache) and updates that record's dict (#97) |
+| `issue97_group_macro_nondict_child_group` | passes; a child group's macro string is saved in the child's list (#97) |
+| `issue97_group_macro_nondict_parent_string_drops_children` | passes; a parent's macro string is saved, and its child records are saved nowhere, as TTP's `dict_by_path` finds no dict for them (#97) |
+| `issue97_group_macro_nondict_per_template` | passes; the same with `results="per_template"` (#97) |
 | `issue64_default_no_leading_space` | passes; a `default()` variable doesn't capture the space before it (#64) |
 | `issue64_start_end_spacing` | passes; `_start_`/`_end_` lines with extra spaces (#64) |
 | `issue64_default_only_line_and_blank_lines` | passes; a line of only `default()` variables doesn't match blank lines (#64, #162) |
