@@ -51,7 +51,7 @@ The text is what Python TTP's formatter writes, PyYAML's ``yaml.dump(data, defau
 * keys sorted, block style with two spaces of indent, a list in a dict not indented under its key, and ``[]`` and ``{}`` for an empty list and dict;
 * a string plain where YAML 1.1 reads it back as a string; otherwise single-quoted (``'yes'``, ``'no'``, ``'null'``, ``'~'``, ``'007'``, ``'1.5'``, ``'2024-01-01'``, ``'a: b'``, ``'a #b'``, ``'- x'``, ``''``, and a string with leading or trailing spaces);
 * double-quoted with escapes where single quotes can't hold it: a non-ASCII character (``"caf\xE9"``, ``"\u65E5"``), a tab or control character, and spaces next to a line break; a multi-line string is single- or double-quoted, never a ``|`` block;
-* a long string folded at a space past column 80, and a key of 123 characters or more written as ``? key``;
+* a long string folded at a space past column 80, and a key of 123 characters or more, an empty key or a multi-line key written as ``? key``;
 * ``null``, ``true`` and ``false``; a float as Python's repr, lower-cased (``1.0e+17``, ``.nan``, ``.inf``, ``-.inf``);
 * ``...`` after a lone plain value at the top (a value from another formatter, ``yaml.dump("text")``).
 
