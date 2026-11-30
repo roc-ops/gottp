@@ -55,7 +55,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run := *r
 	run.validationResults = make(map[string]*yang.ValidationResult)
 	run.yangValidated = make(map[*compiler.CompiledGroup]bool)
-	run.yangPlaces, run.yangPlaceOrder, run.yangCounted, run.yangInput = nil, nil, nil, ""
+	run.yangPlaces, run.yangPlaceOrder, run.yangCounted, run.yangInput, run.yangListInfo = nil, nil, nil, "", nil
 	run.keyFields = make(map[string][]string)
 	run.recordedVars = make(map[string]interface{})
 	run.cerberus = &cerberusCache{}

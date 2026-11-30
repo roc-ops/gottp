@@ -363,6 +363,7 @@ func (w *walker) checkRecordCount(entry *yang.Entry, yangPath string, n int) {
 // instances in the results (#343).
 type EntryLimits struct {
 	List     string // the list's name
+	Key      string // the list's schema path, the same for every yang= path naming it
 	Min, Max uint64 // Max is math.MaxUint64 when unbounded
 }
 
@@ -385,5 +386,5 @@ func (v *Validator) EntryLimits(yangPath string) (EntryLimits, bool) {
 	if p.skip {
 		return EntryLimits{}, false
 	}
-	return EntryLimits{List: entry.Name, Min: p.min, Max: p.max}, true
+	return EntryLimits{List: entry.Name, Key: entry.Path(), Min: p.min, Max: p.max}, true
 }

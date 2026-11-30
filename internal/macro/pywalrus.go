@@ -36,9 +36,9 @@ import (
 // rewriteWalrus raises Python's SyntaxErrors (PEP 572): a walrus that
 // rebinds a comprehension's iteration variable, or that is in a
 // comprehension's iterable. pythonSource refuses a walrus in a generator
-// expression (gottp computes it as a list, so the name would end bound to
-// another item's value than in Python, where the generator stops when its
-// consumer does).
+// expression whose name is used outside it (gottp computes the generator
+// as a list, so the name would end bound to another item's value than in
+// Python, where the generator stops when its consumer does; walrusUnread).
 
 // Helpers of the walrus rewrite.
 const (

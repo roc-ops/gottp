@@ -122,6 +122,12 @@ var pythonSyntaxCases = []string{
 	"def f():\n    x = 0\n    return [x := x + 1 for _ in range(3)] + [x]\n",
 	"def f():\n    y = [[(acc := i) for i in range(n)] for n in range(1, 4)]\n    return [y, acc]\n",
 	"def f():\n    return [lambda: (i := 1) for i in [1]][0]() \n",
+	// a walrus in a generator expression whose name isn't used outside
+	// it: the result can't differ from Python's
+	"def f():\n    d = ['a', '', 'b']\n    return sum(1 for c in d if (t := c))\n",
+	"def f():\n    d = [3, 0, 5]\n    return [any((w := c) > 4 for c in d), max(w2 * 2 for c in d if (w2 := c + 1) > 1)]\n",
+	"def f():\n    d = [1, 2, 3]\n    return list((p := c) + p for c in d)\n",
+	"def f():\n    g = lambda v: v * 2\n    return sum(g(n := v) for v in [1, 2])\n",
 }
 
 // pythonSyntaxMessages are cases whose exception must also have Python's
@@ -284,7 +290,12 @@ func TestPythonSyntaxRefused(t *testing.T) {
 		{"def f(d):\n    a = d[2 ** 2] = 1\n    return a\n", "chained assignment"},
 		{"def f(d):\n    d[2 ** 2] = b = 1\n    return b\n", "chained assignment"},
 		{"def f(x):\n    if any((n := v) > 1 for v in x):\n        return n\n", "generator expression"},
-		{"def f(x):\n    return sum(g(n := v) for v in x)\n", "generator expression"},
+		// the name is used outside the generator: read, in an f-string,
+		// declared global, rebound, or the generator has a lambda
+		{"def f(x):\n    s = sum(1 for v in x if (n := v))\n    return f'{n}'\n", "generator expression"},
+		{"def f(x):\n    s = sum(1 for v in x if (n := v))\n    n = 1\n", "generator expression"},
+		{"def f(x):\n    return list((lambda: n) for v in x if (n := v))\n", "generator expression"},
+		{"def f(x):\n    return sum(1 for v in x if (n := v))\ndef g():\n    return n\n", "generator expression"},
 		{"def f(x):\n    a, (b, *c) = x\n    return c\n", "starred target inside a target in brackets"},
 		{"def f(x):\n    [(a, *b)] = x\n    return b\n", "starred target inside a target in brackets"},
 		{"def f(x):\n    for (a, *b), c in x:\n        pass\n", "starred target inside a target in brackets"},

@@ -12,22 +12,37 @@ import (
 // Entry counts of a yang= group's list, per list instance (#343).
 //
 // A top group's records are entries of the list its yang= path names.
-// Each record is saved at its path in the results, and the records (of
-// this group, and of any other group) saved at one place there are the
-// entries of one instance of the list. So the runtime notes, for each
-// record a top yang= group saves, where it went: the dict that holds the
-// path's last key, and the key. When the parse has saved everything (and
-// before outputs run), it counts the entries at each such place in the
-// final results, after merges, filters and macros, and checks them
-// against the list's min-elements and max-elements (yang.EntryLimits): a
-// count beyond them is an error.
+// Each record is saved at its path in the results, and the records saved
+// at one place there are entries of one instance of the list. So, while
+// a template has a top yang= group whose records are counted, the runtime
+// notes, for each record any group saves, where it went (the dict that
+// holds the path's last key, and the key) and which group saved it. When
+// the parse has saved everything (and before outputs run), it counts the
+// entries at each place a counted group saved to, in the final results,
+// after merges, filters and macros, and checks them against the list's
+// min-elements and max-elements (yang.EntryLimits).
 //
-// Where the count can't be known for certain it is a warning, as before
-// v0.3, that says why: the results at the place hold values that aren't
-// records (an itemized value, a macro's result that isn't a dict), the
-// place is no longer in the results, or the path has a null segment
-// ("_"), which merges a record into another element. The group's own
-// number of records there is then what is compared.
+// yang= says each record is an entry of the list; it doesn't say the
+// results' paths mirror the YANG tree, so one list may be split across
+// several places. A false error is the worst outcome, so a count beyond
+// the limits is an error only where it is certain:
+//
+//   - more than max-elements: when every record at the place was saved by
+//     a group whose yang= names the same list (a place's count of the
+//     list's entries can't exceed the list's total);
+//   - fewer than min-elements: when, besides that, the place holds the
+//     whole list: every group of the template whose yang= names the list
+//     is a top group saving to this one static path (no dynamic or null
+//     segment), and the records there matched input (not only a default=
+//     placeholder).
+//
+// Otherwise the breach is a warning that says why. Where the entries
+// can't be counted at all it is a warning, as before v0.3, comparing the
+// group's own number of records there: the results at the place hold
+// values that aren't records (an itemized value, a macro's result that
+// isn't a dict), the place is no longer in the results, the path has a
+// null segment ("_"), which merges a record into another element, or the
+// place is "_anonymous_", which holds every anonymous group's records.
 //
 // Not counted, as before: a group whose path ends in a dynamic segment
 // ("interfaces.{{ name }}"), whose records each have a place of their own,
@@ -37,24 +52,124 @@ import (
 // check counts); and itemized groups, whose records aren't saved.
 // ParseStream doesn't validate.
 
-// yangPlace is a place in the results where a top yang= group saved
-// records.
+// yangPlace is a place in the results where groups saved records.
 type yangPlace struct {
-	group     *compiler.CompiledGroup
 	container map[string]interface{} // the dict holding key
 	key       string
 	path      string  // the path's keys, joined with "."
 	input     string  // the input, for per_input results; "" otherwise
 	root      uintptr // the results map the place is in
-	saved     int     // the group's records saved there
+	// saves are the groups that saved records there, in order.
+	saves []*yangSaves
+	// counted is set when a counted group saved there.
+	counted bool
 	// uncertain says why the entries there can't be counted, or "".
 	uncertain string
 }
 
+// yangSaves is what one group saved at a place.
+type yangSaves struct {
+	group *compiler.CompiledGroup
+	saved int // records saved
+	// placeholders are the records saved that matched no input: a
+	// default= record of a group whose start lines matched nothing.
+	placeholders int
+}
+
 type yangPlaceKey struct {
-	group     *compiler.CompiledGroup
 	container uintptr
 	key       string
+}
+
+// yangList is what the template's groups say about one YANG list.
+type yangList struct {
+	lim yang.EntryLimits
+	// whole is the static path (topPathSegments, joined with ".") of the
+	// one place that holds every entry of the list: set when every group
+	// of the template whose yang= names the list is a top group with
+	// this path, with no dynamic or null segment.
+	whole string
+	// groups is the number of the template's groups whose yang= names
+	// the list, and why says why no place holds the whole list.
+	groups int
+	why    string
+}
+
+// yangLists is the template's groups' YANG lists, found once per parse.
+type yangLists struct {
+	byPath map[string]*yangList // by yang= path; nil when it names no list with limits
+	// counting is set when a top group's record places are counted:
+	// every group's saves are then noted.
+	counting bool
+}
+
+// yangListsOf returns the YANG lists of the template's groups.
+func (r *Runtime) yangListsOf() *yangLists {
+	if r.yangListInfo != nil {
+		return r.yangListInfo
+	}
+	ls := &yangLists{byPath: map[string]*yangList{}}
+	r.yangListInfo = ls
+	if r.yangValidator == nil || r.compiled == nil {
+		return ls
+	}
+	byKey := map[string]*yangList{}
+	var visit func(g *compiler.CompiledGroup, top bool)
+	visit = func(g *compiler.CompiledGroup, top bool) {
+		if p := g.Attributes["yang"]; p != "" {
+			l, seen := ls.byPath[p]
+			if !seen {
+				if lim, ok := r.yangValidator.EntryLimits(p); ok {
+					if l = byKey[lim.Key]; l == nil {
+						l = &yangList{lim: lim}
+						byKey[lim.Key] = l
+					}
+				}
+				ls.byPath[p] = l
+			}
+			if l != nil {
+				segs := topPathSegments(g)
+				path := strings.Join(segs, ".")
+				l.groups++
+				switch {
+				case l.why != "":
+				case !top:
+					l.why = fmt.Sprintf("group '%s', a child group, saves entries of this list in its parent's records", g.Name)
+				case !staticPath(segs):
+					l.why = fmt.Sprintf("group '%s' has a dynamic or null segment in its path, so the list's entries can be split across several places", g.Name)
+				case l.groups > 1 && path != l.whole:
+					l.why = fmt.Sprintf("group '%s' saves entries of this list at '%s' too", g.Name, path)
+				default:
+					l.whole = path
+				}
+				if l.why != "" {
+					l.whole = ""
+				}
+				if top && r.countsPlaces(g, segs) {
+					ls.counting = true
+				}
+			}
+		}
+		for _, c := range g.Groups {
+			visit(c, false)
+		}
+	}
+	for _, g := range r.compiled.Groups {
+		visit(g, true)
+	}
+	return ls
+}
+
+// staticPath reports whether a group's path has no dynamic, null or
+// anonymous segment.
+func staticPath(segs []string) bool {
+	for _, s := range segs {
+		k := strings.TrimRight(s, "*")
+		if dynPathVarRe.MatchString(s) || k == "_" || strings.HasPrefix(k, "_anonymous_") {
+			return false
+		}
+	}
+	return true
 }
 
 // countsPlaces reports whether a top group's records are counted per
@@ -66,38 +181,64 @@ func (r *Runtime) countsPlaces(group *compiler.CompiledGroup, segs []string) boo
 	return !dynPathVarRe.MatchString(segs[len(segs)-1])
 }
 
+// notesPlaces reports whether the places of the records groups save are
+// noted.
+func (r *Runtime) notesPlaces() bool {
+	return r.yangValidator != nil && r.yangListsOf().counting
+}
+
 func mapPtr(m map[string]interface{}) uintptr { return reflect.ValueOf(m).Pointer() }
 
-// noteYANGPlace notes that group saved a record at parts below root.
-func (r *Runtime) noteYANGPlace(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart) {
+// noteYANGPlace notes that group saved a record at parts below root;
+// counts is set when the group's places are counted (countsPlaces), and
+// placeholder when the record matched no input (a default= record).
+func (r *Runtime) noteYANGPlace(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, counts, placeholder bool) {
 	container, key, uncertain := placeOf(root, parts)
 	if container == nil {
 		return
 	}
-	k := yangPlaceKey{group: group, container: mapPtr(container), key: key}
+	k := yangPlaceKey{container: mapPtr(container), key: key}
 	p := r.yangPlaces[k]
 	if p == nil {
 		keys := make([]string, len(parts))
 		for i, part := range parts {
 			keys[i] = part.key
 		}
-		p = &yangPlace{group: group, container: container, key: key, path: strings.Join(keys, "."), input: r.yangInput, root: mapPtr(root), uncertain: uncertain}
+		p = &yangPlace{container: container, key: key, path: strings.Join(keys, "."), input: r.yangInput, root: mapPtr(root), uncertain: uncertain}
 		if r.yangPlaces == nil {
 			r.yangPlaces = map[yangPlaceKey]*yangPlace{}
 		}
 		r.yangPlaces[k] = p
 		r.yangPlaceOrder = append(r.yangPlaceOrder, p)
+	}
+	var s *yangSaves
+	for _, x := range p.saves {
+		if x.group == group {
+			s = x
+			break
+		}
+	}
+	if s == nil {
+		s = &yangSaves{group: group}
+		p.saves = append(p.saves, s)
+	}
+	s.saved++
+	if placeholder {
+		s.placeholders++
+	}
+	if counts {
+		p.counted = true
 		if r.yangCounted == nil {
 			r.yangCounted = map[*compiler.CompiledGroup]bool{}
 		}
 		r.yangCounted[group] = true
 	}
-	p.saved++
 }
 
 // placeOf returns the dict that holds a record just saved at parts below
 // root, and its key there: dictByPath's walk, entering the last item of
-// a list. uncertain is set for a path with a null segment.
+// a list. uncertain is set for a path with a null segment, and for the
+// "_anonymous_" place.
 func placeOf(root map[string]interface{}, parts []pathPart) (map[string]interface{}, string, string) {
 	cur := root
 	for i, part := range parts {
@@ -105,6 +246,9 @@ func placeOf(root map[string]interface{}, parts []pathPart) (map[string]interfac
 			return root, part.key, "its path has a null segment ('_'), which merges a record into another element"
 		}
 		if i == len(parts)-1 {
+			if strings.HasPrefix(part.key, "_anonymous_") {
+				return cur, part.key, "it has no name, so its records are saved under '_anonymous_' with every other anonymous group's"
+			}
 			return cur, part.key, ""
 		}
 		switch v := cur[part.key].(type) {
@@ -162,8 +306,10 @@ func (r *Runtime) checkYANGCounts(root map[string]interface{}) {
 			keep = append(keep, p)
 			continue
 		}
-		delete(r.yangPlaces, yangPlaceKey{group: p.group, container: mapPtr(p.container), key: p.key})
-		r.checkYANGPlace(p)
+		delete(r.yangPlaces, yangPlaceKey{container: mapPtr(p.container), key: p.key})
+		if p.counted {
+			r.checkYANGPlace(p)
+		}
 	}
 	for i := len(keep); i < len(r.yangPlaceOrder); i++ {
 		r.yangPlaceOrder[i] = nil
@@ -171,46 +317,118 @@ func (r *Runtime) checkYANGCounts(root map[string]interface{}) {
 	r.yangPlaceOrder = keep
 }
 
-// checkYANGPlace checks the entries at p against the limits of its
-// group's list.
+// checkYANGPlace checks the entries at p against the limits of the lists
+// of the counted groups that saved there.
 func (r *Runtime) checkYANGPlace(p *yangPlace) {
-	yangPath := p.group.Attributes["yang"]
-	lim, ok := r.yangValidator.EntryLimits(yangPath)
-	if !ok {
-		return
+	ls := r.yangListsOf()
+	done := map[*yangList]bool{}
+	for _, s := range p.saves {
+		l := ls.byPath[s.group.Attributes["yang"]]
+		if l == nil || done[l] || !r.yangCounted[s.group] {
+			continue
+		}
+		done[l] = true
+		r.checkYANGList(p, l)
+	}
+}
+
+// checkYANGList checks the entries at p against the limits of the list
+// l, for the groups at p whose yang= names it.
+func (r *Runtime) checkYANGList(p *yangPlace, l *yangList) {
+	ls := r.yangListsOf()
+	lim := l.lim
+	var mine []*yangSaves
+	var other *compiler.CompiledGroup
+	saved, placeholders := 0, 0
+	for _, s := range p.saves {
+		if ls.byPath[s.group.Attributes["yang"]] == l {
+			mine = append(mine, s)
+			saved += s.saved
+			placeholders += s.placeholders
+		} else if other == nil {
+			other = s.group
+		}
 	}
 	where := fmt.Sprintf("at '%s'", p.path)
 	if p.input != "" {
 		where += fmt.Sprintf(" of input '%s'", p.input)
 	}
-	res := &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
 	n, why := p.entries()
-	if why == "" {
-		var msg string
-		switch {
-		case n > 0 && uint64(n) > lim.Max:
-			msg = fmt.Sprintf("List '%s' has %d %s in the results %s, more than its max-elements %d", lim.List, n, plural(n, "entry", "entries"), where, lim.Max)
-		case n > 0 && uint64(n) < lim.Min:
-			msg = fmt.Sprintf("List '%s' has %d %s in the results %s, fewer than its min-elements %d", lim.List, n, plural(n, "entry", "entries"), where, lim.Min)
-		default:
-			return
+	errs := false
+	var msg string
+	if why != "" {
+		n = saved
+		if len(mine) == 1 {
+			why = "its entries there can't be counted: " + why
+		} else {
+			why = "the entries there can't be counted: " + why
 		}
-		res.Valid = false
-		res.Errors = append(res.Errors, &yang.ValidationError{GroupName: p.group.Name, Path: yangPath, Message: msg})
-	} else {
-		n = p.saved
-		var msg string
 		switch {
 		case uint64(n) > lim.Max:
-			msg = fmt.Sprintf("The group saved %d %s for list '%s' %s, more than its max-elements %d; not an error, as its entries there can't be counted: %s", n, plural(n, "record", "records"), lim.List, where, lim.Max, why)
+			msg = fmt.Sprintf("%s %d %s for list '%s' %s, more than its max-elements %d; not an error, as %s", savedBy(mine), n, plural(n, "record", "records"), lim.List, where, lim.Max, why)
 		case uint64(n) < lim.Min:
-			msg = fmt.Sprintf("The group saved %d %s for list '%s' %s, fewer than its min-elements %d; not an error, as its entries there can't be counted: %s", n, plural(n, "record", "records"), lim.List, where, lim.Min, why)
+			msg = fmt.Sprintf("%s %d %s for list '%s' %s, fewer than its min-elements %d; not an error, as %s", savedBy(mine), n, plural(n, "record", "records"), lim.List, where, lim.Min, why)
 		default:
 			return
 		}
-		res.Warnings = append(res.Warnings, &yang.ValidationError{GroupName: p.group.Name, Path: yangPath, Message: msg})
+	} else {
+		has := fmt.Sprintf("List '%s' has %d %s in the results %s", lim.List, n, plural(n, "entry", "entries"), where)
+		otherWhy := ""
+		if other != nil {
+			otherWhy = fmt.Sprintf("group '%s', whose records may not be entries of this list, saves records there too", other.Name)
+		}
+		switch {
+		case n > 0 && uint64(n) > lim.Max:
+			msg = fmt.Sprintf("%s, more than its max-elements %d", has, lim.Max)
+			if otherWhy != "" {
+				msg += "; not an error, as " + otherWhy
+			} else {
+				errs = true
+			}
+		case n > 0 && uint64(n) < lim.Min:
+			msg = fmt.Sprintf("%s, fewer than its min-elements %d", has, lim.Min)
+			switch {
+			case otherWhy != "":
+				msg += "; not an error, as " + otherWhy
+			case l.whole == "":
+				msg += "; not an error, as the place may not hold the whole list: " + l.why
+			case placeholders > 0:
+				msg += "; not an error, as the records there matched no input: a group's default= record"
+			default:
+				errs = true
+			}
+		default:
+			return
+		}
 	}
-	r.validationResults[p.group.Name] = yang.MergeResults(r.validationResults[p.group.Name], res)
+	reported := map[string]bool{}
+	for _, s := range mine {
+		if reported[s.group.Name] {
+			continue
+		}
+		reported[s.group.Name] = true
+		res := &yang.ValidationResult{Valid: !errs, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
+		e := &yang.ValidationError{GroupName: s.group.Name, Path: s.group.Attributes["yang"], Message: msg}
+		if errs {
+			res.Errors = append(res.Errors, e)
+		} else {
+			res.Warnings = append(res.Warnings, e)
+		}
+		r.validationResults[s.group.Name] = yang.MergeResults(r.validationResults[s.group.Name], res)
+	}
+}
+
+// savedBy is the subject of a count warning: "The group saved", or, for
+// several groups, "Groups 'a' and 'b' saved".
+func savedBy(saves []*yangSaves) string {
+	if len(saves) == 1 {
+		return "The group saved"
+	}
+	names := make([]string, len(saves))
+	for i, s := range saves {
+		names[i] = "'" + s.group.Name + "'"
+	}
+	return "Groups " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " saved"
 }
 
 func plural(n int, one, many string) string {

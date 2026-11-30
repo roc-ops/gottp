@@ -619,7 +619,7 @@ func TestRecordCountWarning(t *testing.T) {
 func TestEntryLimits(t *testing.T) {
 	v := clusterValidator(t)
 	lim, ok := v.EntryLimits("t-cluster:lims/lim")
-	if !ok || lim != (EntryLimits{List: "lim", Min: 2, Max: 3}) {
+	if !ok || lim != (EntryLimits{List: "lim", Key: "/t-cluster/lims/lim", Min: 2, Max: 3}) {
 		t.Errorf("lims/lim: %+v, %v", lim, ok)
 	}
 	if _, ok := v.EntryLimits("t-cluster:lims"); ok {

@@ -355,11 +355,32 @@ records saved at one place in the results are the entries of one instance of
 that list. So the ``min-elements`` and ``max-elements`` of the list are checked
 per place, against the final results: when the parse has saved every record,
 before outputs run, gottp counts the entries at each place where the group
-saved records. A count beyond the limits is an error:
+saved records. A count beyond the limits is an error where it is certain:
 
 .. code-block:: text
 
    List 'interface' has 3 entries in the results at 'interfaces.interface' of input 'in', more than its max-elements 2
+
+``yang`` says that each record is an entry of the list, not that the results'
+paths mirror the YANG tree: one list can be split across several places (two
+groups ``ifs.phys`` and ``ifs.log`` naming the same list, or
+``name="{{ kind }}.ifs"``). A place can't hold more of the list's entries than
+the list has, but it can hold fewer. So:
+
+* more than ``max-elements`` is an error when every record at the place was
+  saved by a group whose ``yang`` names the list (records of a group without
+  ``yang``, or naming another node, may not be its entries);
+* fewer than ``min-elements`` is an error only when, besides, the place holds
+  the whole list: every group of the template whose ``yang`` names the list is
+  a top group saving to this one path, with no dynamic, null (``_``) or
+  anonymous segment, and the records there matched input (not only the
+  ``default=`` record of a group whose start lines matched nothing).
+
+Otherwise the breach is a warning that says why: ``List 'intf' has 1 entry in
+the results at 'lo.ifs' of input 'in', fewer than its min-elements 2; not an
+error, as the place may not hold the whole list: group '{{ kind }}.ifs' has a
+dynamic or null segment in its path, so the list's entries can be split across
+several places``.
 
 The count is of the results, after merges, filters and macros, as yangson would
 count the list's entries there:
@@ -368,12 +389,18 @@ count the list's entries there:
   ``False``, ...) drops isn't counted.
 * Records a ``**`` path merges into one dict are one entry.
 * Records another group saves at the same place count too, with or without a
-  ``yang`` attribute of its own.
+  ``yang`` attribute of its own (with a warning, not an error, unless its
+  ``yang`` names the same list, see above).
 * With ``per_input`` results (the default), each input's results are their own
   instance, and the message names the input. With ``per_template``, the
   records of every input saved at one place are one instance.
 * A path with a dynamic segment before its last one
-  (``name="{{ host }}.interfaces"``) has a place, so an instance, per value.
+  (``name="{{ host }}.interfaces"``) has a place per value, counted against
+  ``max-elements`` (``min-elements`` is a warning there).
+* A record whose fields ``del`` or a macro removed is still an entry: a
+  record collapsed to ``{}`` counts.
+* Records an ``output`` (of the group or of the template) drops are counted:
+  the count is of the results before outputs run.
 * A group with an ``output`` of its own is counted in its results before the
   output runs.
 * A place without records is not checked: the list's parent may not exist
@@ -390,6 +417,8 @@ value, or a macro's result that isn't a dict)``. That is so when:
   values, or a group macro's result that isn't a dict;
 * the path has a null segment (``_``), which merges a record into another
   element;
+* the group has no name, so its records are saved under ``_anonymous_`` with
+  every other anonymous group's;
 * the place is no longer in the results.
 
 Not counted at all, as before: a group whose path ends in a dynamic segment
