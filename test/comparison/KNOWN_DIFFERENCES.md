@@ -168,7 +168,7 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 ### Group `to_int` with nan and inf (deliberate, #72)
 - **gottp:** group `to_int` tries Python's `int()`, then `float()`, as TTP does, but keeps `"nan"`, `"inf"`, `"-Infinity"` and `"1e999"` (which overflows to inf) as strings. An integer of any size converts, as in TTP (#278).
 - **Python TTP 0.10.1:** turns them into float nan and inf, which `json.dumps` writes as `NaN` and `Infinity` (not JSON).
-- **Why:** JSON has no nan or inf, and gottp's results are JSON values. Agreed in the baseline (#60, cluster 5).
+- **Why:** JSON has no nan or inf, and gottp's results are JSON values. Agreed in the baseline (#60).
 - **Test status:** `TestPyIntOrFloat` in `internal/functions/group`; the other values are in `gottp-repros/issue72_group_to_int_float_fallback` and `issue72_group_to_int_unicode_digits`.
 
 ## String Handling
@@ -323,7 +323,7 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 - **Why:** such templates exist in real use (8 DH templates). Refusing them broke working gottp templates for no benefit.
 - **Test status:** `TestRawTextArguments` in `test/function_calls_test.go`; `TestParseRawArgs` in `internal/call`.
 
-### Arguments that are Python expressions (D1, deliberate)
+### Arguments that are Python expressions (deliberate)
 - **gottp:** an argument that is a Python expression rather than a literal, such as `set(1+2)`, `sformat("a"+"b")`, `x.upper()`, an f-string with a replacement field (`f"{x}"`; one without is its text, #217), `1e400`, `"\N{...}"`, a set, `*args` or a comprehension, is passed as its raw source text (`"1+2"`). `GetWarnings()` says that Python TTP evaluates it and gottp passes the raw text.
 - **Python TTP 0.10.1:** evaluates it with `eval`, so `set(1+2)` is `3`.
 - **Why:** gottp reads literals, not Python. Only broken syntax (an unterminated quote, unbalanced brackets) and the calls TTP raises `TypeError` on are compile errors.
@@ -335,23 +335,23 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 - **Why:** no template has a use for bytes; failing the compile says so instead of passing the raw text, which matched nothing.
 - **Test status:** `TestMatchFunctionBytesArgument` in `match_function_semantics_test.go`; `TestParseFStringAndBytes` in `internal/call`.
 
-### Type methods that change the value in place (F2, deliberate)
+### Type methods that change the value in place (deliberate)
 - **gottp:** a match variable function that is a Python list or dict method changing the value in place (`sort`, `reverse`, `pop`, `extend`, `insert`, `remove`, `clear`, `update`, `setdefault`, `popitem`) isn't ported. `GetWarnings()` names it at compile time and the value is kept unchanged.
 - **Python TTP 0.10.1:** calls the method through its `getattr` fallback (`ttp.py:2464`). The method returns `None`, which TTP saves as the value: `{{ v | split(",") | sort }}` saves `null`.
 - **Why:** the fallback is meant for methods that return a new value; saving `None` is never what a template wants.
 - **Test status:** `TestTypeMethodWarnings` in `test/function_calls_test.go`; `TestListMethods` and `TestDictMethods` in `internal/pymethod`.
 
-### Type method results with no JSON form (F2)
+### Type method results with no JSON form
 - **gottp:** `str.encode`, `int.to_bytes` (bytes), and the class methods `int.from_bytes`, `float.fromhex` and `dict.fromkeys` aren't ported; they warn at compile time and keep the value. `keys()`, `values()` and `items()` on a dict (an `ip_info` value) give lists, `items()` as `[key, value]` lists, in key order (gottp's maps keep no order).
 - **Python TTP 0.10.1:** saves the bytes or the `dict_keys`/`dict_values`/`dict_items` object, in insertion order. Its JSON and YAML outputs can't write them (`TypeError: Object of type dict_keys is not JSON serializable`).
 - **Test status:** `TestDictMethods` in `internal/pymethod`.
 
-### `get(x)` as a match variable function (F2)
+### `get(x)` as a match variable function
 - **gottp:** runs `dict.get(x)` on a dict value; on any other value it is skipped (the value is kept).
 - **Python TTP 0.10.1:** reads `get(x)` as `re(x)`: its pattern lookup (`ttp/patterns/get_pattern.py`) looks the name up in its own module, where `get` is the lookup function, so `x` becomes the variable's regex. `get` without arguments fails with `TypeError`. `dict.get` is never reached.
 - **Test status:** `TestDictMethods` in `internal/pymethod`.
 
-### Type method arguments (F2)
+### Type method arguments
 - **gottp:** a dict literal's keys are strings, so `translate({97: "x"})` maps the key `"97"` (the code point 97) and `dict.get(1)` finds nothing.
 - **Python TTP 0.10.1:** keeps int keys.
 
@@ -395,10 +395,10 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 - **Python TTP 0.10.1:** keeps `1` and `"1"` as two keys; the string `"1"` finds `"1"`'s value and the int 1 finds `1`'s.
 - **Test status:** `TestUnmarshalYAMLPyYAMLKeys`, `TestPythonDictEqualKeys` and `TestPyKeys` in `internal/variable`; `gottp-repros/lookup_match_key_by_python_value`, `gottp-repros/issue75_group_lookup_int_and_str_keys`.
 
-### `<vars>` values that are JSON, not Python (gottp extension, cluster 5)
+### `<vars>` values that are JSON, not Python (gottp extension)
 - **gottp:** a `<vars>` dict or list is read as a Python literal first. One that is JSON but not Python (`{"a": true, "b": null}`), and a bare `true`, `false`, `null` or `none`, is read as JSON, and `GetWarnings()` says that Python TTP fails to load the block.
 - **Python TTP 0.10.1:** loads `<vars>` with `exec`, without built-ins, so `true` raises (`TypeError: 'NoneType' object is not subscriptable`) and the template fails to load.
-- **Why:** the decision for cluster 5 (#60): such templates load in gottp today; the warning gives the Python spelling (`True`, `None`) that works in both.
+- **Why:** the baseline decision (#60): such templates load in gottp today; the warning gives the Python spelling (`True`, `None`) that works in both.
 - **Test status:** `TestVarsJSONFallbackWarns` in `test/vars_store_test.go`; `gottp-repros/issue151_vars_python_literal_escapes` pins the Python-first reading.
 
 ### `<output>` settings in the tag body (#101)
@@ -488,7 +488,7 @@ Inside a group, both load only the extended template's `<group>` and `<extend>` 
 
 ## Other open differences
 
-These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
+These are tracked as issues in the "v0.3 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
 
 - `lookup(template=...)` and `lookup(group=...)` are ignored, in the match and the group function (#306).
 - The `ini` loader doesn't follow configparser: `[DEFAULT]` keys aren't added to every section, and `%(name)s` interpolation and continuation lines aren't read (#307).
@@ -500,6 +500,5 @@ These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite ca
 - Every string argument of a match function that names a template variable is that variable's value; TTP reads only the positional arguments of its `get_arg_from_vars` functions so (#327).
 - `rlookup` and `gpvlookup` differ from TTP's (#328).
 - A `set()` without a value on a line with no text loads, where TTP fails with `IndexError` (#329).
-- Inputs are processed group by group, not input by input, so `record`/`set` values carry across inputs differently (#163).
-- The Python-style API lacks most of `ttp()`'s entry points and differs in result accumulation and `add_vars` order (#198, #199).
-- The full list is the [v0.2 TTP parity milestone](https://github.com/roc-ops/gottp/milestone/2).
+- The Python-style API has no counterpart for `get_input_load`, `get_template`, `add_function`'s `returners`, `formatters` and `variable` scopes (#347), or `ttp()`'s `base_path` and `dynamic_path_key_to_int` (#348).
+- The full list is the [v0.3 TTP parity milestone](https://github.com/roc-ops/gottp/milestone/3).

@@ -256,7 +256,7 @@ TTP uses a template-based approach to parse text data. Here are some key concept
 * `group`: Single result (dict)
 * `group**`: Nested groups
 
-For more detailed TTP documentation, visit the [GoTTP User Guide](../USER_GUIDE.md).
+For more detailed TTP documentation, visit the [GoTTP User Guide](../docs/USER_GUIDE.md).
 
 ## Development
 

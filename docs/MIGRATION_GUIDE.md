@@ -2,13 +2,67 @@
 
 This guide covers three things:
 
-- [Upgrading from v0.1.14](#upgrading-from-v0114) to the next release.
+- [Upgrading from v0.1.14 to v0.2.0](#upgrading-from-v0114-to-v020).
 - [Upgrading to v0.1.14](#upgrading-to-v0114) from an earlier GoTTP release.
 - [Migrating from Python TTP](#migrating-from-python-ttp) to GoTTP.
 
-## Upgrading from v0.1.14
+## Upgrading from v0.1.14 to v0.2.0
 
-These changes are not released yet; [CHANGELOG.md](../CHANGELOG.md#unreleased) lists them all.
+v0.2.0 brings GoTTP to parity with Python TTP 0.10.1 for the features it ports. Many of its changes make results, errors and formatter text follow TTP, so a template that worked in v0.1.14 can give different results or fail. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many of the templates that now behave differently also get a warning. This section lists the changes most likely to affect you; [CHANGELOG.md](../CHANGELOG.md#v020---2026-11-30) lists every change.
+
+### Checklist
+
+Work through these first. They are the changes most likely to break a template or the code that calls GoTTP:
+
+1. **Templates with child templates give one result per child.** Code that reads the `Parse` result of a template with child `<template>` tags must read the new shape, or use `ParseOptions.Structure` ([Child templates](#templates-with-child-templates)).
+2. **Outputs return TTP's values.** A formatter's text is the template's result, not a list holding it; `returner="file"` and `returner="syslog"` now write files and send packets; the excel formatter needs `import _ "github.com/roc-ops/gottp/excel"` ([Outputs](#outputs)).
+3. **Match and group functions raise where TTP raises.** `to_float`, `to_ip`, `join`, `greaterthan`/`lessthan`, `{{ v | ignore }}`, a call with an argument the function doesn't take, and a list or dict argument to group `equal`, `contains_val`, `exclude_val` or `set` fail the parse; group `set="a, b"` sets the text `"a"`. Check templates that use these ([Match functions](#match-functions), [Groups](#groups)).
+4. **Group `validate` adds TTP's fields.** `_validation_valid_` and `_validation_errors_` are gone: read `valid` (or the `result=` name) and pass `errors='name'` ([Cerberus validation](#cerberus-validation)).
+5. **`PythonParser` works as TTP's `ttp()` class.** `AddInput` feeds only the templates named `_root_template_` and returns an error, and results add up across `Parse` calls until `ClearResult` ([The Python-style API](#the-python-style-api)).
+6. **CSV data is keyed as TTP keys it.** `LoadLookupFromCSV` and `<lookup load="csv">` rows no longer hold the key column, and `<vars load="csv">` no longer gives `_items_` ([`<vars>` and `<lookup>` data](#vars-and-lookup-data)).
+7. **YANG validation is stricter.** A `yang=` group that was `Valid` can now have errors ([YANG validation](#yang-validation)).
+8. **Recompile saved templates.** Compile templates saved with `SaveCompiledTemplate` again from their text; some changes, Cerberus schemas among them, apply only then ([Saved compiled templates](#saved-compiled-templates)).
+9. **Template text from an untrusted source needs `CompileOptions.Sandbox`.** Templates now read and write files, so compiling or parsing untrusted text without it is not safe ([Templates from an untrusted source](#templates-from-an-untrusted-source)).
+
+### Outputs
+
+Outputs now return what Python TTP's return ([#98](https://github.com/roc-ops/gottp/issues/98), [#110](https://github.com/roc-ops/gottp/issues/110), [#145](https://github.com/roc-ops/gottp/issues/145), [#254](https://github.com/roc-ops/gottp/issues/254), [#274](https://github.com/roc-ops/gottp/issues/274), [#275](https://github.com/roc-ops/gottp/issues/275)):
+
+- **A formatter's text is the template's result.** With `<output format="json">`, `Parse` returns the text, not a one-item list holding it, and the template's item in `Result()` is `["<json text>"]`, not `[["<json text>"]]`. A formatter runs once, on every input's results together, so several inputs give one text or one table.
+- **Formatter text is Python's.** The `tabulate`, `yaml` and `pprint` formatters write python-tabulate's, PyYAML's and `pprint.pformat`'s text, byte for byte, so code that compares their text needs updating.
+- **The csv, table, tabulate and excel formatters fail where TTP raises**, such as a `path=` that isn't in the results; v0.1.14 dropped that input's results silently.
+- **A group's `output=` runs on the group's results only**, and its result is added to the input's result as an item of its own, so the input's result becomes a list.
+- **Returners follow TTP.** Without `self` in `returner=`, the output returns its data unchanged: `returner="terminal"` prints the value and leaves the results as they were. `returner="file"` writes the output to `url/filename` and `returner="syslog"` sends it, where v0.1.14 did nothing; an output without `name` or `filename` fails the parse.
+- **The excel formatter is opt-in.** Add `import _ "github.com/roc-ops/gottp/excel"` to a program that uses `format="excel"`; without it the template fails to compile. It now writes a workbook, where v0.1.14 returned Go's text of the table.
+- **`traverse` and `dict_to_list` keep the results' list level** (`[[[...]]]` in `Result()`). `traverse` fails on a missing key unless `strict=False`, and on a path through a value that isn't a dict.
+- **Output functions get their arguments as written.** A string argument that names a template variable is that string, for built-in and custom output functions, so `traverse('x')` uses the key `x`, not the variable's value. A built-in output function given an argument it doesn't take fails the parse, and `traverse('path=x')` is the key `path=x`: write `traverse(path='x')`.
+- **Output function attributes run**, in the tag's attribute order: `<output format="csv" traverse="x"/>` now writes the rows at `x`. An unknown `format=` warns and skips the formatter, where v0.1.14 failed the parse; `validate_yangson` and `format="n2g"` fail the parse, where `validate_yangson` was skipped silently.
+
+### Templates, tags and `<extend>`
+
+- **Tag names in any case are tags** ([#268](https://github.com/roc-ops/gottp/issues/268)). `<Group>`, `<Output>` and `<G>` are read as TTP reads them; v0.1.14 matched them as template text.
+- **A tag that its own end tag doesn't close fails the compile** ([#305](https://github.com/roc-ops/gottp/issues/305)), as TTP fails to load the template: an `<input>` inside a group without `</input>`, or a `<group>` without `</group>`. Close the tag where it ends; v0.1.14 closed it at the next end tag, so the lines after it went into it.
+- **`<template pathchar=...>` splits group paths** ([#239](https://github.com/roc-ops/gottp/issues/239)): with `pathchar="/"`, `<group name="intf/{{ name }}">` gives `{"intf": {"Gi1": ...}}`, and a `.` in the name is part of a key.
+- **`<extend>` follows TTP** ([#93](https://github.com/roc-ops/gottp/issues/93)): the extended template's tags load where the `<extend>` tag is, so a later `<vars>` overrides its variables; `vars="x"` keeps its `<vars name="x">` tag; and a relative `template=` path starts from the working directory, not `base_path`.
+
+#### `set()` on a line of text
+
+A template line of text whose only variables are `set()` variables now matches, and sets them, only when the data line is the line's text, as in Python TTP ([#291](https://github.com/roc-ops/gottp/issues/291)). v0.1.14 matched any data line its regex matched, which reads digits as `\d+` and takes any text at the `set()` variable:
+
+- ` mtu 9000 {{ jumbo | set(True) }}` no longer matches ` mtu 1500`, and ` shutdown {{ disabled | set(True) }}` no longer matches ` shutdown now`. Another line of the group can now match such a line.
+- Trailing whitespace and the width of the runs of spaces and tabs inside the line still don't matter: ` mtu  9000` matches.
+- Lines with a capturing variable before the `set()` variable, or text or a variable after it, match as before. `GetWarnings()` says once per template that text or a variable after a `set()` variable isn't portable to Python TTP.
+
+To find the templates it affects, look for lines of text that end with `set()` variables whose data lines can have other digits or more text.
+
+#### `default()` and `_exact_`
+
+Two match-variable cases now give TTP's values, or the raw default ([#218](https://github.com/roc-ops/gottp/issues/218), [#219](https://github.com/roc-ops/gottp/issues/219)):
+
+- **A `default()` variable without a regex next to a `PHRASE`, `ORPHRASE`, `ROW`, `_line_` or a `re()` that can match a space** splits the line as TTP's `WORD` does when TTP matches the line: ` {{ a | default("x") }} {{ b | PHRASE }}` gives `a: "p"`, `b: "q r"` for ` p q r`, where it gave `a: "x"`, `b: "p q r"`, and ` desc {{ b | ORPHRASE }} {{ a | default("x") }}` gives `b: "p q"`, `a: "r"` for ` desc p q r`, where it gave `b: "p"`, `a: "q r"`. A line TTP drops matches as before. Give the variable a regex of its own (`{{ a | ORPHRASE | default("x") }}`) if it should take more than a word.
+- **A missing last column's default skips the functions after `default()`**: `{{ d | default("abc") | upper }}` gives `"abc"` for a missing column, as for a record without the line, where it gave `"ABC"`. This changes the type too: `{{ n | default("0") | to_int }}` gives the string `"0"` for a missing column, where it gave the integer `0`. Put the function before `default()`, or write the default as you want it saved (`default(0)` gives the integer).
+
+A standalone `{{ _exact_ }}` or `{{ _exact_space_ }}` still captures nothing, and no longer needs a space before it: `mtu {{ x }} {{ _exact_ }}` now matches `mtu 1500`, where it matched only `mtu 1500` with trailing spaces. The template gets one warning that it isn't portable to Python TTP ([#160](https://github.com/roc-ops/gottp/issues/160)).
 
 ### Templates with child templates
 
@@ -19,105 +73,71 @@ A template with child `<template>` tags (or several top-level `<template>` tags)
   - `Structure: "dictionary"` gives a `map[string]interface{}` from template name to results, as TTP's `result(structure="dictionary")`. `ct.TemplateNames()` lists the keys: each child's `name` attribute, or its index (`"0"`, `"1"`, ...) when it has none, and the template's own name for a template without child templates. Use it to read one child's results by name.
   - `Structure: "list"` gives a `[]interface{}` with one item per template for every template: one item for a template without child templates, one per child otherwise.
 - **A top template with groups of its own** gives its own results as the last item, after the children's (TTP drops them). The children's items are TTP's, at TTP's positions, so code ported from TTP that reads `result[0]` gets the first child's results.
-- **The top template's tags don't reach the children**, as in TTP: a child sees only its own `<vars>`, `<lookup>`, `<macro>` and `<output>` tags, and the top template's `<input>` data is parsed only by the top template's own groups. Data and vars passed to `Parse` reach every child.
+- **The top template's tags don't reach the children**, as in TTP ([#281](https://github.com/roc-ops/gottp/issues/281)): a child sees only its own `<vars>`, `<lookup>`, `<macro>` and `<output>` tags, and the top template's `<input>` data is parsed only by the top template's own groups. Data and vars passed to `Parse` reach every child.
 - **`ParseWithValidation`** prefixes each `ValidationResults` key with the child's name and `/` (`"t1/interfaces"`), and a source-map `ResultPath` is a path in the results of the child that `MatchMapping.Template` names.
 
-A compiled template saved by v0.1.14 loads and parses with the new shape; there is no need to compile it again for this change.
-
-### `<vars>` and `<lookup>` data
-
-CSV tables and `lookup()`'s `add_field` now give TTP's data ([#250](https://github.com/roc-ops/gottp/issues/250)):
-
-- **`LoadLookupFromCSV` rows no longer hold the key column.** As in a `<lookup load="csv">` table, a row is keyed by its key column and holds the other columns: `asn,as_name` / `65100,Subs` gives `{"65100": {"as_name": "Subs"}}`, where it gave `{"65100": {"asn": "65100", "as_name": "Subs"}}`. Read the key from the match, or use `add_field` to keep the match next to the row. It loads CSV as the tag does, so a short row now loads and a blank row is skipped.
-- **`<vars load="csv">` no longer gives `_items_`.** The rows are a dict keyed by their first column (or the `key=` column), each its other columns: `key,value` / `hostname,router1` gives the variable `hostname` = `{"value": "router1"}`, where it gave `{"_items_": [{"key": "hostname", "value": "router1"}]}`. Read `vars["hostname"]["value"]`, or write the vars in another loader.
-- **`add_field` keeps every field of the looked-up dict.** gottp dropped a field whose value equalled the match. That changes the results of tables from any loader, JSON and YAML tables and `ParseOptions.Lookups` too: a row `{"Gi1": {"name": "Gi1", "desc": "uplink"}}` now adds `{"name": "Gi1", "desc": "uplink"}`, where it added `{"desc": "uplink"}`.
-- **A lookup's result is a copy**, so a macro that edits it no longer changes the table for later parses.
-
-Templates compiled and saved by v0.1.14 keep their loaded tables; compile them again from the template text to get the new tables.
+A compiled template saved by v0.1.14 loads and parses with the new shape, but an unnamed child, which v0.1.14 named `_root_template_`, can't be told from one really named `_root_template_`; compile such a template again from its text.
 
 ### Templates that name files
 
 A template's `<input url=...>`, a top-level group's `input=` naming a path, and an `<input>` body with `url = ...` (in a `load="python"`, `"yaml"` or `"json"` body) now read the files they name, as Python TTP does ([#246](https://github.com/roc-ops/gottp/issues/246), [#94](https://github.com/roc-ops/gottp/issues/94), [#240](https://github.com/roc-ops/gottp/issues/240)). v0.1.14 ignored them, so such a template gave no results from them.
 
 - **Results change** for a template that names files: each file is an input datum of its own (a directory's files in name order), so with `results="per_input"` the result has one item per file. A `url` that names no file or directory now fails the parse.
-- **Body parameters apply.** An `<input>` body is read as input parameters unless the tag has `load="text"`, so a `groups = "..."` or `extract_commands = "..."` there now takes effect, and a body that is data without `load="text"` fails the compile when it loads as a value that isn't a dict (a YAML or JSON string, a list, a number), as TTP fails, and otherwise gets a `GetWarnings()` entry and is ignored, as in TTP. Give such a body `load="text"`.
-- **Files are read with the process's permissions** by `CompileTemplate` and `Parse` too, relative paths from the working directory. Template text from an untrusted source is not safe to compile or parse by default: its `<extend template=...>`, `<vars include=...>`, `<lookup include=...>`, `<input url=...>` and group `input=` read any file the process can. Compile such text with `CompileOptions{Sandbox: true}`, which turns these reads and the template's other side effects off (see [Templates from an untrusted source](#templates-from-an-untrusted-source)).
+- **Body parameters apply.** An `<input>` body is read as input parameters unless the tag has `load="text"`, so a `groups = "..."` or `extract_commands = "..."` there now takes effect. A body that is data without `load="text"` fails the compile when it loads as a value that isn't a dict (a YAML or JSON string, a list, a number), as TTP fails, and otherwise gets a `GetWarnings()` entry and is ignored, as in TTP. Give such a body `load="text"`.
+- **`include=` that names no file fails the compile** ([#96](https://github.com/roc-ops/gottp/issues/96)), on `<vars>` too, where v0.1.14 read nothing without a word.
 - **`extract_commands` works** ([#211](https://github.com/roc-ops/gottp/issues/211)): an input with it keeps only the named commands' output, where v0.1.14 parsed the whole data. Remove the attribute if you relied on the whole data being parsed.
-- **`AddTemplate` with a directory** adds each file in it as a template ([#296](https://github.com/roc-ops/gottp/issues/296)); it used to fail.
+- **Files are read with the process's permissions**, relative paths from the working directory, by `CompileTemplate` and `Parse` too. See [Templates from an untrusted source](#templates-from-an-untrusted-source).
 
-A compiled template saved by v0.1.14 loads and reads the files its inputs name; its `<input>` bodies were read when it was compiled, so compile it again to apply body parameters.
+### `<vars>` and `<lookup>` data
 
-### The Python-style API
+CSV tables and `lookup()` now give TTP's data ([#250](https://github.com/roc-ops/gottp/issues/250), [#75](https://github.com/roc-ops/gottp/issues/75)):
 
-`PythonParser` now works as Python TTP's `ttp()` class ([#198](https://github.com/roc-ops/gottp/issues/198), [#199](https://github.com/roc-ops/gottp/issues/199), [#311](https://github.com/roc-ops/gottp/issues/311)). Code that adds one template, then its input, then parses once gets the same results, unless the template has a `name` attribute or child templates. Check these:
+- **`LoadLookupFromCSV` rows no longer hold the key column.** As in a `<lookup load="csv">` table, a row is keyed by its key column and holds the other columns: `asn,as_name` / `65100,Subs` gives `{"65100": {"as_name": "Subs"}}`, where it gave `{"65100": {"asn": "65100", "as_name": "Subs"}}`. Read the key from the match, or use `add_field` to keep the match next to the row. It loads CSV as the tag does, so a short row now loads and a blank row is skipped.
+- **`<vars load="csv">` no longer gives `_items_`.** The rows are a dict keyed by their first column (or the `key=` column), each its other columns: `key,value` / `hostname,router1` gives the variable `hostname` = `{"value": "router1"}`, where it gave `{"_items_": [{"key": "hostname", "value": "router1"}]}`. Read `vars["hostname"]["value"]`, or write the vars in another loader.
+- **`add_field` keeps every field of the looked-up dict.** gottp dropped a field whose value equalled the match. That changes the results of tables from any loader, JSON and YAML tables and `ParseOptions.Lookups` too: a row `{"Gi1": {"name": "Gi1", "desc": "uplink"}}` now adds `{"name": "Gi1", "desc": "uplink"}`, where it added `{"desc": "uplink"}`.
+- **`lookup()` finds a value by its Python value**, as in TTP. A value after `to_int` no longer finds an ini, csv or json table's key, or a `ParseOptions.Lookups` key, which are strings; drop the `to_int` before the lookup, or write the table's keys as ints in a python or yaml table. A string match no longer finds a yaml table's int key (`65100:`); quote the key (`"65100":`).
+- **A lookup's result is a copy**, so a macro that edits it no longer changes the table for later parses.
 
-- **An input goes only to the templates named `"_root_template_"`**, as TTP's `add_input` default does. It used to go to every template. A template with a `name` attribute, or child `<template>` tags, now gets no data from `AddInput`, so its results are empty: add the input with `AddInputWithOptions(data, &gottp.InputOptions{InputName: name, TemplateName: gottp.AllTemplates})`, or the template's name. `GetWarnings()` reports an input added to no template.
-- **An input goes only to the templates added before it.** Call `AddTemplate` first. An input added before any template is parsed by none.
-- **Results add up across `Parse` calls**, as in TTP: a second `Parse` adds its results to the first's. Call `ClearResult()` before parsing new data if you read `Result()` after each parse.
-- **Variables added before a template are defaults** that the template's `<vars>` override. Variables added after the template still override its `<vars>`. Call `AddVars` after `AddTemplate` to keep the old precedence.
-- **`ClearInput` also clears the template's own `<input>` data**, so a later `Parse` reads only inputs added after it.
-- **`AddInput` returns an error**, and reads a file or directory when the data is the path of one. Calls that ignore the result still compile; a method value of type `func(string, string)` doesn't. It returns an error wrapping `gottp.ErrInputNotBound` when the input goes to no template (`errors.Is(err, gottp.ErrInputNotBound)`), where TTP logs and goes on; ignore that error to keep TTP's behaviour.
-- **`ClearInput` and `ClearResult` take template names** (`ClearInput(names ...string)`), so a method value of type `func()` no longer compiles.
-- **`ValidateTemplate` compiles the template**, so it costs as much as `CompileTemplate`, and fails on everything `CompileTemplate` fails on. A parser made with `ParserOptions{Sandbox: true}` takes the data only as text.
-- **`ClearInput` and `ClearResult` take template names** (`...string`); calls with none clear every template, as before.
+### Groups
 
-### `set()` on a line of text
+Groups read their attributes, child tags and function arguments as Python TTP does:
 
-A template line of text whose only variables are `set()` variables now matches, and sets them, only when the data line is the line's text, as in Python TTP ([#291](https://github.com/roc-ops/gottp/issues/291)). v0.1.14 matched any data line its regex matched, which reads digits as `\d+` and takes any text at the `set()` variable:
+- **An attribute that is not a group option or a group function fails the parse** ([#298](https://github.com/roc-ops/gottp/issues/298)). `<group Contains="m">`, `Void=""`, `Macro=` or a typo such as `contians=` fails `Parse` with `KeyError: 'Contains'` once the group saves a record, as in TTP; gottp ignored the attribute, so the function didn't run. Look for `GetWarnings()` entries saying `is not a group option or a group function` before you upgrade: write group functions in lower case, fix the name, or pass a custom group function of that name in `CompileOptions.Functions` or `ParseOptions.Functions`. The options (`name`, `input`, `output`, `method`, `default`, `chain`, `functions`) are still read in any case, and `yang=`, `keys=` and `delete=` still work.
+- **`<output>`, `<input>`, `<vars>`, `<lookup>`, `<macro>`, `<doc>` and `<template>` inside a group are child groups** ([#305](https://github.com/roc-ops/gottp/issues/305)). gottp dropped such a tag, and its lines, without a warning; now its lines match as a child group's, with its `name=` as the path. Move a tag that was meant for the template out of the group. Other attributes on it (`load=`, `format=`) fail the parse as above.
+- **A child `<group name="">` gives the key `""`** ([#244](https://github.com/roc-ops/gottp/issues/244)). Its records go under `""` in the parent's record, not beside the parent's records. Leave out `name=` to keep them as records of their own.
+- **The `lookup=` attribute and `functions="lookup(...)"` run** ([#75](https://github.com/roc-ops/gottp/issues/75)), so a template that had them gets the looked-up values, and `ParseStream` refuses a group with `lookup=`.
 
-- ` mtu 9000 {{ jumbo | set(True) }}` no longer matches ` mtu 1500`, and ` shutdown {{ disabled | set(True) }}` no longer matches ` shutdown now`. Another line of the group can now match such a line.
-- Trailing whitespace and the width of the runs of spaces and tabs inside the line still don't matter: ` mtu  9000` matches.
-- Lines with a capturing variable before the `set()` variable, or text or a variable after it, match as before. `GetWarnings()` says once per template that text or a variable after a `set()` variable isn't portable to Python TTP.
+#### Group function arguments
 
-To find the templates it affects, look for lines of text that end with `set()` variables whose data lines can have other digits or more text.
-
-### Match variables that change values
-
-Two match-variable cases now give TTP's values, or the raw default ([#218](https://github.com/roc-ops/gottp/issues/218), [#219](https://github.com/roc-ops/gottp/issues/219)):
-
-- **A `default()` variable without a regex next to a `PHRASE`, `ORPHRASE`, `ROW`, `_line_` or a `re()` that can match a space** splits the line as TTP's `WORD` does when TTP matches the line: ` {{ a | default("x") }} {{ b | PHRASE }}` gives `a: "p"`, `b: "q r"` for ` p q r`, where it gave `a: "x"`, `b: "p q r"`, and ` desc {{ b | ORPHRASE }} {{ a | default("x") }}` gives `b: "p q"`, `a: "r"` for ` desc p q r`, where it gave `b: "p"`, `a: "q r"`. A line TTP drops matches as before. Give the variable a regex of its own (`{{ a | ORPHRASE | default("x") }}`) if it should take more than a word.
-- **A missing last column's default skips the functions after `default()`**: `{{ d | default("abc") | upper }}` gives `"abc"` for a missing column, as for a record without the line, where it gave `"ABC"`. This changes the type too: `{{ n | default("0") | to_int }}` gives the string `"0"` for a missing column, where it gave the integer `0`. Put the function before `default()`, or write the default as you want it saved (`default(0)` gives the integer).
-
-A standalone `{{ _exact_ }}` or `{{ _exact_space_ }}` still captures nothing, and no longer needs a space before it: `mtu {{ x }} {{ _exact_ }}` now matches `mtu 1500`, where it matched only `mtu 1500` with trailing spaces. The template gets one warning that it isn't portable to Python TTP ([#160](https://github.com/roc-ops/gottp/issues/160)).
-
-### `ValidateTemplate`
-
-`ValidateTemplate` now compiles the template and returns `CompileTemplate`'s error ([#245](https://github.com/roc-ops/gottp/issues/245)). It used to return an error only for text without a `<template>` or `<group>` tag, so it now rejects broken templates it passed, and accepts text with no tag (top-level match variables, as TTP does). `ValidateTemplateWithOptions` also returns the warnings.
-
-### Integers past 64 bits
-
-`to_int` (the match variable function and the group function) now gives an integer of any size, as Python's `int()` does ([#278](https://github.com/roc-ops/gottp/issues/278)). Code that reads its results in Go sees these types:
-
-- match `to_int`: an `int64`; a `uint64` from 2\*\*63 to 2\*\*64-1; a `*big.Int` (from `math/big`) above 2\*\*64-1 or below -2\*\*63. Such a value used to stay a `string`.
-- group `to_int=`: an `int`; a `uint64` from 2\*\*63 to 2\*\*64-1; a `*big.Int` past that.
-
-A type switch over the results needs a `*big.Int` case (`v.String()` gives the digits). `encoding/json` writes a `*big.Int` as a JSON number, and the text formatters write its digits, as TTP does; the excel formatter writes it as a float (`1e+20`), as openpyxl does. A JSON `<vars>` or `<lookup>` value past the int64 range was already a `*big.Int`.
-
-### Group function arguments
-
-The built-in group functions now take their arguments as their Python definitions do ([#261](https://github.com/roc-ops/gottp/issues/261)): by position or keyword, and a call Python rejects fails the parse with TTP's `TypeError`. A template that passed an extra argument, such as `equal="k, a, b"` or `expand="k"`, or an unknown keyword, such as `to_int="k, foo=1"`, now fails; drop the argument. `set`'s third positional argument is now its default, and `contains_val` with an unquoted number (`contains_val="n, 1"`) raises `TypeError`, as in TTP; quote it (`'1'`). A list or dict value for `equal`, `contains_val`, `exclude_val` or `set` (`equal="a, [1]"`) raises `TypeError: unhashable type`, as in TTP.
+The built-in group functions now take their arguments as their Python definitions do ([#261](https://github.com/roc-ops/gottp/issues/261), [#220](https://github.com/roc-ops/gottp/issues/220)): by position or keyword, and a call Python rejects fails the parse with TTP's `TypeError`. A template that passed an extra argument, such as `equal="k, a, b"` or `expand="k"`, or an unknown keyword, such as `to_int="k, foo=1"`, now fails; drop the argument. `set`'s third positional argument is now its default, and `contains_val` with an unquoted number (`contains_val="n, 1"`) raises `TypeError`, as in TTP; quote it (`'1'`). A list or dict value for `equal`, `contains_val`, `exclude_val` or `set` (`equal="a, [1]"`) raises `TypeError: unhashable type`, as in TTP.
 
 - **`set` with a target no longer reads the record.** `set="a, b"` on a record that matched `a`, with no template variable, recorded variable or default named `a`, sets `b` to the text `"a"`, as TTP does; v0.1.14 set it to the record's `a`. To copy a field, use a macro, or `record="a"` in one group and `set="a, b"` in a later one. `set="a"` without a target still keeps the record's `a`.
 
-### Match functions that drop records or fail the parse
+### Cerberus validation
 
-Several match variable functions now follow TTP, and some templates that worked in v0.1.14 lose records or fail:
+The group functions `validate` and `cerberus` and the output function `validate` now run Cerberus 1.3.8 as Python TTP does ([#80](https://github.com/roc-ops/gottp/issues/80), [#114](https://github.com/roc-ops/gottp/issues/114), [#195](https://github.com/roc-ops/gottp/issues/195), [#259](https://github.com/roc-ops/gottp/issues/259)):
 
-- **`greaterthan` and `lessthan` pass digits only** ([#235](https://github.com/roc-ops/gottp/issues/235)). The match and the argument, stripped, must be digits, so a record whose value is `-5`, `+5`, `1.5`, `3.0` or `1e1` no longer passes `greaterthan("2")` or `lessthan("100")`; v0.1.14 compared them as numbers. To compare such values, use a macro.
-- **`to_int | greaterthan("100")` fails the parse** with TTP's `AttributeError: 'int' object has no attribute 'strip'`, since `greaterthan` reads only a string. Drop `to_int` (`greaterthan` reads the digits itself), or put `greaterthan` first: `greaterthan("100") | to_int`. An unquoted argument, `greaterthan(100)`, fails the same way on a digit match; quote it.
-- **`join` returns a value that isn't a list unchanged** ([#234](https://github.com/roc-ops/gottp/issues/234)): `to_int | join(",")` keeps the int, where v0.1.14 gave a string.
-- **A function that raises fails the parse**, as in TTP, where v0.1.14 dropped the variable or went on: `to_list | to_int` (`TypeError`: `int()` of a list) and `to_int | to_list | join(",")` (`TypeError`: `join` of ints). Convert after joining (`to_list | join(",")`), or drop `to_int`.
+- **Group `validate` adds TTP's fields** ([#259](https://github.com/roc-ops/gottp/issues/259)). `functions="validate('sch')"` adds `valid` (or the `result=` name), `info` (with `info=`) and the `errors=` field, holding Cerberus's errors dict (`{"description": ["required field"]}`). v0.1.14 added `_validation_valid_` and, for an invalid record, `_validation_errors_` (a list of `{"error", "field", "message"}` dicts). Code that reads `_validation_valid_` reads `valid` now; to get the errors, pass `errors='name'` and read Cerberus's dict under that name.
+- **The `validate=` and `cerberus=` attributes run** ([#114](https://github.com/roc-ops/gottp/issues/114), [#195](https://github.com/roc-ops/gottp/issues/195)); v0.1.14 ignored them, so `cerberus="s"` now drops the records that don't validate.
+- **The schema is the variable the `schema` argument names** ([#195](https://github.com/roc-ops/gottp/issues/195)). `cerberus(schema='s1')` validates against `s1`, and a `<vars>` variable that happens to be named `schema` no longer replaces the one named. A name with no variable leaves the records as they are.
+- **The rules are Cerberus's.** v0.1.14 checked a few rules its own way: `min` and `max` compared a string's length, an unknown `type` passed, and any other rule was ignored. Now every rule follows Cerberus 1.3.8 (`min: 5` on a string never fails; `minlength` does), so some records validate differently.
+- **A schema Cerberus rejects fails the compile**, with Cerberus's `SchemaError` (an unknown type or rule, a constraint of the wrong type), as does a schema with Python code in it (a lambda), which gottp's `<vars>` can't hold. v0.1.14 ran such a schema without a word.
+- **A schema gottp can't run as Cerberus does fails too**: a `regex` with a lookaround, a backreference or a possessive quantifier (Go's RE2 can't express them) fails the compile. A record that has two fields of a rename chain or collision (both `desc` and `descr` with `{'desc': {'rename': 'description'}, 'descr': {'rename': 'description'}}`), whose renamed result depends on the record's field order, fails the parse, naming the fields and the record. A schema passed in `Parse` vars is a Go map, with no order, so it also fails the parse when a field has a rule that can stop its other rules (`dependencies`, `schema`, `items`, `keysrules`, `valuesrules`, `anyof` and the other logical rules) and another rule besides `nullable`, `readonly`, `type` and `empty`: put such a schema in `<vars>`, which keeps its written order.
+- **Output `validate` runs** ([#80](https://github.com/roc-ops/gottp/issues/80)): `<output validate="sch"/>` replaces the results with `{"valid": ..., "info": ..., "errors": ...}` per input, where v0.1.14 warned and returned them unchanged.
 
-### Match function arguments and results
+### Match functions
 
-Match variable functions now bind their arguments as their Python definitions do, and several follow TTP's results ([#317](https://github.com/roc-ops/gottp/issues/317), [#243](https://github.com/roc-ops/gottp/issues/243), [#248](https://github.com/roc-ops/gottp/issues/248), [#318](https://github.com/roc-ops/gottp/issues/318), [#92](https://github.com/roc-ops/gottp/issues/92), [#217](https://github.com/roc-ops/gottp/issues/217)). A template that worked in v0.1.14 can fail the parse or lose records. No `.ttp` file in the gottp repository is affected except the cases below; check your own templates for these calls:
+Match variable functions now bind their arguments as their Python definitions do, and several follow TTP's results ([#317](https://github.com/roc-ops/gottp/issues/317), [#234](https://github.com/roc-ops/gottp/issues/234), [#235](https://github.com/roc-ops/gottp/issues/235), [#243](https://github.com/roc-ops/gottp/issues/243), [#248](https://github.com/roc-ops/gottp/issues/248), [#318](https://github.com/roc-ops/gottp/issues/318), [#92](https://github.com/roc-ops/gottp/issues/92), [#290](https://github.com/roc-ops/gottp/issues/290), [#217](https://github.com/roc-ops/gottp/issues/217)). A template that worked in v0.1.14 can fail the parse or lose records. Check your templates for these calls:
 
 - **A call with arguments the function doesn't take fails the parse** with TTP's `TypeError`, when a match reaches it: `to_int(5)`, `to_int(foo=1)`, `lessthan("2", "3")`. Remove the extra argument.
 - **`join` needs its argument.** `join` alone fails with `join() missing 1 required positional argument: 'char'`; v0.1.14 joined with `,`. Write `join(",")`.
 - **`unrange` needs both arguments.** Write `unrange("-", ",")`; `unrange` alone fails.
 - **Keyword arguments are used.** `resub(old="a", new="X")`, `item(item_index=0)`, `equal(value="x")` and the like now pass the argument, where v0.1.14 ignored it. A keyword argument is never a template variable's name, so `equal(value="V")` compares with the text `V`; write `equal("V")` to compare with the variable `V`.
-- **`{{ v | ignore }}` fails the parse** with `KeyError: 'v'`. Write `{{ ignore }}` (or `{{ ignore("regex") }}`) to skip a value.
-- **`void` drops the line's match.** v0.1.14 saved the variable as `null` and kept the line's other values. Remove `void` to keep them.
+- **`greaterthan` and `lessthan` pass digits only** ([#235](https://github.com/roc-ops/gottp/issues/235)). The match and the argument, stripped, must be digits, so a record whose value is `-5`, `+5`, `1.5`, `3.0` or `1e1` no longer passes `greaterthan("2")` or `lessthan("100")`; v0.1.14 compared them as numbers. To compare such values, use a macro.
+- **`to_int | greaterthan("100")` fails the parse** with TTP's `AttributeError: 'int' object has no attribute 'strip'`, since `greaterthan` reads only a string. Drop `to_int` (`greaterthan` reads the digits itself), or put `greaterthan` first: `greaterthan("100") | to_int`. An unquoted argument, `greaterthan(100)`, fails the same way on a digit match; quote it.
+- **`join` returns a value that isn't a list unchanged** ([#234](https://github.com/roc-ops/gottp/issues/234)): `to_int | join(",")` keeps the int, where v0.1.14 gave a string.
+- **A function that raises fails the parse**, as in TTP, where v0.1.14 dropped the variable or went on: `to_list | to_int` (`TypeError`: `int()` of a list) and `to_int | to_list | join(",")` (`TypeError`: `join` of ints). Convert after joining (`to_list | join(",")`), or drop `to_int`.
+- **`to_ip` reads "address netmask" and fails on text that isn't an IP address.** `10.0.0.1 255.255.255.0` gives `10.0.0.1/24`, as TTP's `ip_interface` does, and `abc` fails the parse with TTP's `ValueError`, where v0.1.14 kept the text. `is_ip` now accepts IPv6 and rejects leading zeros (`010.0.0.1`).
 - **`to_float` fails on text that isn't a number** (`ValueError`), as `to_ip` does on text that isn't an IP address. For a column that is sometimes text (a value with a `!` suffix, `N/A`), drop `to_float` and convert in a macro that checks the text first. gottp runs macros in Starlark, which has no `try`, so a macro written with `try: float(data) except ValueError:` doesn't compile: gottp skips the macro block with only a `GetWarnings()` warning and the value stays text. Check instead, which works the same in TTP and gottp:
 
   ```
@@ -133,6 +153,8 @@ Match variable functions now bind their arguments as their Python definitions do
   ```
 
   On `1.5`, `-`, `-3.2!`, `N/A` and `.5` it gives `1.5`, `"-"`, `-3.2`, `"N/A"` and `0.5` in both. A `re=` guard before `to_float` also avoids the error, but drops the rows whose value isn't a number.
+- **`{{ v | ignore }}` fails the parse** with `KeyError: 'v'`. Write `{{ ignore }}` (or `{{ ignore("regex") }}`) to skip a value.
+- **`void` drops the line's match.** v0.1.14 saved the variable as `null` and kept the line's other values. Remove `void` to keep them.
 - **`truncate(n)` keeps `n` words**, not `n` characters. For characters, use a macro or `re()`.
 - **`raise` fails the parse** with `RuntimeError`, as in TTP; v0.1.14 dropped the variable.
 - **`contains` without arguments drops the match.**
@@ -141,29 +163,14 @@ Match variable functions now bind their arguments as their Python definitions do
 
 A function that `CompileOptions.Functions` or `ParseOptions.Functions` overrides gets its call as written, unchecked. A compiled template saved by v0.1.14 binds its calls when it loads, so it gets these changes without compiling it again.
 
-### Group attributes and tags inside groups
+#### Integers past 64 bits
 
-Groups read their attributes and child tags as Python TTP does:
+`to_int` (the match variable function and the group function) now gives an integer of any size, as Python's `int()` does ([#278](https://github.com/roc-ops/gottp/issues/278)). Code that reads its results in Go sees these types:
 
-- **An attribute that is not a group option or a group function fails the parse** ([#298](https://github.com/roc-ops/gottp/issues/298)). `<group Contains="m">`, `Void=""`, `Macro=` or a typo such as `contians=` fails `Parse` with `KeyError: 'Contains'` once the group saves a record, as in TTP; gottp ignored the attribute, so the function didn't run. Look for `GetWarnings()` entries saying `is not a group option or a group function` before you upgrade: write group functions in lower case, fix the name, or pass a custom group function of that name in `CompileOptions.Functions` or `ParseOptions.Functions`. The options (`name`, `input`, `output`, `method`, `default`, `chain`, `functions`) are still read in any case, and `yang=`, `keys=` and `delete=` still work.
-- **`<output>`, `<input>`, `<vars>`, `<lookup>`, `<macro>`, `<doc>` and `<template>` inside a group are child groups** ([#305](https://github.com/roc-ops/gottp/issues/305)). gottp dropped such a tag, and its lines, without a warning; now its lines match as a child group's, with its `name=` as the path. Move a tag that was meant for the template out of the group. Other attributes on it (`load=`, `format=`) fail the parse as above.
-- **A child `<group name="">` gives the key `""`** ([#244](https://github.com/roc-ops/gottp/issues/244)). Its records go under `""` in the parent's record, not beside the parent's records. Leave out `name=` to keep them as records of their own.
-- **The `lookup=` attribute and `functions="lookup(...)"` run** ([#75](https://github.com/roc-ops/gottp/issues/75)), so a template that had them gets the looked-up values, and `ParseStream` refuses a group with `lookup=`.
-- **`lookup()` finds a value by its Python value** ([#75](https://github.com/roc-ops/gottp/issues/75)), as in TTP. A value after `to_int` no longer finds an ini, csv or json table's key, or a `ParseOptions.Lookups` key, which are strings; drop the `to_int` before the lookup, or write the table's keys as ints in a python or yaml table. A string match no longer finds a yaml table's int key (`65100:`); quote the key (`"65100":`).
-- **A tag that its own end tag doesn't close fails the compile** ([#305](https://github.com/roc-ops/gottp/issues/305)), as TTP fails to load the template: an `<input>` inside a group without `</input>`, or a `<group>` without `</group>`. Close the tag where it ends; v0.1.14 closed it at the next end tag, so the lines after it went into it.
+- match `to_int`: an `int64`; a `uint64` from 2\*\*63 to 2\*\*64-1; a `*big.Int` (from `math/big`) above 2\*\*64-1 or below -2\*\*63. Such a value used to stay a `string`.
+- group `to_int=`: an `int`; a `uint64` from 2\*\*63 to 2\*\*64-1; a `*big.Int` past that.
 
-### Cerberus validation
-
-The group functions `validate` and `cerberus` and the output function `validate` now run Cerberus as Python TTP does ([#80](https://github.com/roc-ops/gottp/issues/80), [#114](https://github.com/roc-ops/gottp/issues/114), [#195](https://github.com/roc-ops/gottp/issues/195), [#259](https://github.com/roc-ops/gottp/issues/259)):
-
-- **Group `validate` adds TTP's fields** ([#259](https://github.com/roc-ops/gottp/issues/259)). `functions="validate('sch')"` adds `valid` (or the `result=` name), `info` (with `info=`) and the `errors=` field, holding Cerberus's errors dict (`{"description": ["required field"]}`). v0.1.14 added `_validation_valid_` and, for an invalid record, `_validation_errors_` (a list of `{"error", "field", "message"}` dicts). Code that reads `_validation_valid_` reads `valid` now; to get the errors, pass `errors='name'` and read Cerberus's dict under that name.
-- **The `validate=` and `cerberus=` attributes run** ([#114](https://github.com/roc-ops/gottp/issues/114), [#195](https://github.com/roc-ops/gottp/issues/195)); v0.1.14 ignored them, so `cerberus="s"` now drops the records that don't validate.
-- **The schema is the variable the `schema` argument names** ([#195](https://github.com/roc-ops/gottp/issues/195)). `cerberus(schema='s1')` validates against `s1`, and a `<vars>` variable that happens to be named `schema` no longer replaces the one named. A name with no variable leaves the records as they are.
-- **The rules are Cerberus's.** v0.1.14 checked a few rules its own way: `min` and `max` compared a string's length, an unknown `type` passed, and any other rule was ignored. Now every rule follows Cerberus 1.3.8 (`min: 5` on a string never fails; `minlength` does), so some records validate differently.
-- **A schema Cerberus rejects fails the compile**, with Cerberus's `SchemaError` (an unknown type or rule, a constraint of the wrong type), as does a schema with Python code in it (a lambda), which gottp's `<vars>` can't hold. v0.1.14 ran such a schema without a word.
-- **A schema gottp can't run as Cerberus does fails the compile too**: a `regex` with a lookaround, a backreference or a possessive quantifier (Go's RE2 can't express them). A record that has two fields of a rename chain or collision (both `desc` and `descr` with `{'desc': {'rename': 'description'}, 'descr': {'rename': 'description'}}`), whose renamed result depends on the record's field order, fails the parse, naming the fields and the record. A schema passed in `Parse` vars is a Go map, with no order, so it also fails the parse when a field has a rule that can stop its other rules (`dependencies`, `schema`, `items`, `keysrules`, `valuesrules`, `anyof` and the other logical rules) and another rule besides `nullable`, `readonly`, `type` and `empty`: put such a schema in `<vars>`, which keeps its written order.
-- **Recompile saved templates that use Cerberus validation.** A template saved with `SaveCompiledTemplate` by an earlier gottp doesn't keep the written order of its `<vars>` dicts, so a schema whose rules order matters (such as `{'a': {'schema': {...}, 'maxlength': 1}}`) fails every parse, telling to recompile. Compile it again from its text, and save it again.
-- **Output `validate` runs** ([#80](https://github.com/roc-ops/gottp/issues/80)): `<output validate="sch"/>` replaces the results with `{"valid": ..., "info": ..., "errors": ...}` per input, where v0.1.14 warned and returned them unchanged.
+A type switch over the results needs a `*big.Int` case (`v.String()` gives the digits). `encoding/json` writes a `*big.Int` as a JSON number, and the text formatters write its digits, as TTP does; the excel formatter writes it as a float (`1e+20`), as openpyxl does. A JSON `<vars>` or `<lookup>` value past the int64 range was already a `*big.Int`.
 
 ### Macros
 
@@ -190,6 +197,35 @@ A `uses` statement's `refine` is honoured: a refine's `presence`, `mandatory fal
 A missing list key is a new warning, which leaves `Valid` as it is: `List key 'name' is missing in 120 of 400 items (first: item 3); YANG requires it in instance data`. For a nested group it is counted per parent result (`name[N]`). With `ParseOptions.YANGStrictListKeys: true` it is an error per entry and turns `Valid` false.
 
 One check is gone: a mandatory node under `when` or `if-feature` is no longer reported missing. Warnings now come in the same order on every run, so code that compared them as a set can compare them as a list.
+
+### The Python-style API
+
+`PythonParser` now works as Python TTP's `ttp()` class ([#198](https://github.com/roc-ops/gottp/issues/198), [#199](https://github.com/roc-ops/gottp/issues/199), [#311](https://github.com/roc-ops/gottp/issues/311)). Code that adds one template, then its input, then parses once gets the same results, unless the template has a `name` attribute or child templates. Check these:
+
+- **An input goes only to the templates named `"_root_template_"`**, as TTP's `add_input` default does. It used to go to every template. A template with a `name` attribute, or child `<template>` tags, now gets no data from `AddInput`, so its results are empty: add the input with `AddInputWithOptions(data, &gottp.InputOptions{InputName: name, TemplateName: gottp.AllTemplates})`, or the template's name. `GetWarnings()` reports an input added to no template.
+- **An input goes only to the templates added before it.** Call `AddTemplate` first. An input added before any template is parsed by none.
+- **Results add up across `Parse` calls**, as in TTP: a second `Parse` adds its results to the first's. Call `ClearResult()` before parsing new data if you read `Result()` after each parse.
+- **Variables added before a template are defaults** that the template's `<vars>` override. Variables added after the template still override its `<vars>`. Call `AddVars` after `AddTemplate` to keep the old precedence.
+- **`ClearInput` also clears the template's own `<input>` data**, so a later `Parse` reads only inputs added after it.
+- **`AddInput` returns an error**, and reads a file or directory when the data is the path of one; a parser made with `ParserOptions{Sandbox: true}` takes the data only as text. Calls that ignore the result still compile; a method value of type `func(string, string)` doesn't. It returns an error wrapping `gottp.ErrInputNotBound` when the input goes to no template (`errors.Is(err, gottp.ErrInputNotBound)`), where TTP logs and goes on; ignore that error to keep TTP's behaviour.
+- **`ClearInput` and `ClearResult` take template names** (`ClearInput(names ...string)`); calls with none clear every template, as before, but a method value of type `func()` no longer compiles.
+- **`AddTemplate` with a directory** adds each file in it as a template ([#296](https://github.com/roc-ops/gottp/issues/296)); it used to fail.
+
+#### `ValidateTemplate`
+
+`ValidateTemplate` now compiles the template and returns `CompileTemplate`'s error ([#245](https://github.com/roc-ops/gottp/issues/245)), so it costs as much as `CompileTemplate`. It used to return an error only for text without a `<template>` or `<group>` tag, so it now rejects broken templates it passed, and accepts text with no tag (top-level match variables, as TTP does). `ValidateTemplateWithOptions` also returns the warnings.
+
+### Saved compiled templates
+
+Compile templates saved with `SaveCompiledTemplate` by v0.1.14 again from their text, and save them again. A saved template still loads, but:
+
+- **Cerberus schemas** whose rule order matters (a field with `dependencies`, `schema`, `items`, `anyof` or the like and another rule after it, such as `{'a': {'schema': {...}, 'maxlength': 1}}`) fail every parse, with an error telling to recompile, since a saved template doesn't keep the written order of its `<vars>` dicts.
+- **`<vars>` and `<lookup>` tables** keep the data they loaded when they were compiled, so they don't get the new CSV keys or `add_field` behaviour.
+- **`<input>` bodies** were read when the template was compiled, so their parameters apply only after compiling again. The files an input's `url` names are read in either case.
+- **Output function attributes** (`traverse=` and the others) run after the `functions` and `macro` attributes, in alphabetical order, instead of in the tag's order.
+- **An unnamed child template** gets its index name when it loads; a save can't tell it from a child really named `_root_template_`.
+
+A template with child templates gets the new result shape, and match function calls are bound to TTP's arguments when the template loads, without compiling it again.
 
 ## Upgrading to v0.1.14
 
@@ -340,8 +376,8 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 
 - **Regexes run on RE2.** Backreferences and lookaround fail to compile.
 - **`\r` is removed** from the end of each data line. With CRLF input, TTP's `.*` captures the `\r`; GoTTP's doesn't.
-- **`default()` without a regex** keeps a lazy `.*?` regex, so it also matches an empty or missing last column. TTP uses `WORD` and drops the line.
-- **`set()` on a line with text** is applied whenever the line matches. TTP applies it only when the line is exactly that text. GoTTP warns where the two differ.
+- **`default()` without a regex** keeps a lazy `.*?` regex, so it also matches an empty or missing last column. TTP uses `WORD` and drops the line. Next to a variable that can match spaces, gottp tries TTP's regex first.
+- **`set()` on a line with text** after a capturing variable is applied whenever the line matches, and text or variables after a `set()` variable must match too, and capture. TTP applies `set()` only when the line is exactly that text, and ends the line's regex at the `set()` variable. A line of only text and `set()` variables matches only its text in both. GoTTP warns where the two differ.
 - **`{{ _start_ | re(...) }}`** applies the `re()`. TTP ignores it.
 - **`_ttp_` in macros** holds `vars`, `global_vars`, `macro` and `python_major_version`, read-only, but not TTP's functions (`_ttp_["match"]["to_ip"]`) or Python objects ([#206](https://github.com/roc-ops/gottp/issues/206)).
 - **Group `lookup`'s `template=` and `group=` sources are not supported** ([#306](https://github.com/roc-ops/gottp/issues/306)). Output `validate_yangson` and `format="n2g"` fail the parse ([#276](https://github.com/roc-ops/gottp/issues/276), [#277](https://github.com/roc-ops/gottp/issues/277)).
@@ -572,8 +608,8 @@ compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 | Feature | Python TTP | GoTTP | Notes |
 |---------|------------|-------|-------|
 | Template syntax | ✅ | ✅ | See the differences above |
-| Match, group, input, output functions | ✅ | ✅ | Except group `str_to_unicode` and output `validate_yangson` |
-| Python macros | ✅ | ⚠️ | Run as Starlark; `_ttp_` is empty; some syntax unsupported |
+| Match, group, input, output functions | ✅ | ✅ | Except group `str_to_unicode`, group `lookup`'s `template=` and `group=` sources, output `validate_yangson` and the `n2g` formatter |
+| Python macros | ✅ | ⚠️ | Run as Starlark; `_ttp_` has no TTP functions or objects; some syntax unsupported |
 | JavaScript macros | ❌ | ✅ | GoTTP only |
 | Go functions | ❌ | ✅ | `CompileOptions.Functions` / `ParseOptions.Functions` |
 | Template extension | ✅ | ✅ | gottp keeps some template content TTP drops; `ttp://` paths aren't read from the ttp_templates package |
