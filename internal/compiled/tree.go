@@ -3,6 +3,7 @@ package compiled
 import (
 	"fmt"
 	"github.com/roc-ops/gottp/internal/call"
+	"slices"
 	"sort"
 	"strings"
 
@@ -291,6 +292,10 @@ type treeRun struct {
 
 	count  map[*treeGroup]int       // records saved per group
 	lastSM map[*treeGroup]*smRecord // the smRecord of each group's last record
+	// savedOrder is the key order (asmRecord.order) of each record saved
+	// whose group asks for one, keyed by the saved map's identity: a
+	// merge_with_last record rebuilt on it gets its keys first (#376).
+	savedOrder map[uintptr][]string
 
 	// ic is where itemize with a path saves (the input's results).
 	ic itemizeCtx
@@ -557,7 +562,16 @@ func (t *treeRun) save(rec asmRecord) error {
 	}
 
 	pl := r.pipelineFor(tg.cg, t.vars)
-	value, keep, itemized, err := r.runPipeline(pl, result, t.vars, rec.mergeWithLast, &t.ic)
+	order := rec.order
+	if rec.group.keyOrder {
+		if target != nil {
+			order = mergedOrder(t.savedOrder[mapID(target)], target, rec.order)
+		}
+		// The record's defaults follow its values, in template order, as
+		// processgrp adds them.
+		order = appendMissing(slices.Clip(order), pl.varOrder)
+	}
+	value, keep, itemized, err := r.runPipeline(pl, result, t.vars, rec.mergeWithLast, &t.ic, order)
 	if err != nil {
 		return err
 	}
@@ -571,9 +585,55 @@ func (t *treeRun) save(rec asmRecord) error {
 		return t.saveItem(tg, value, smr)
 	}
 	if m, ok := value.(map[string]interface{}); ok {
+		if rec.group.keyOrder {
+			if t.savedOrder == nil {
+				t.savedOrder = make(map[uintptr][]string)
+			}
+			id := mapID(m)
+			if target != nil {
+				id = mapID(target)
+			}
+			t.savedOrder[id] = order
+		}
 		return t.saveRecord(tg, m, smr, target)
 	}
 	return t.saveNonDict(tg, value, smr, rec.mergeWithLast)
+}
+
+// mergedOrder is the key order of a merge_with_last record rebuilt on
+// target, the group's last saved record, as TTP's reconstruct_last_element
+// rebuilds it (target.copy(), then update with the record): target's keys
+// first, in the order it was saved with (last; nil when unknown), then its
+// others (a child group's, a macro's), sorted, then the record's new keys
+// in its own order (#376).
+func mergedOrder(last []string, target map[string]interface{}, own []string) []string {
+	order := make([]string, 0, len(target)+len(own))
+	for _, k := range last {
+		if _, ok := target[k]; ok && !slices.Contains(order, k) {
+			order = append(order, k)
+		}
+	}
+	if len(order) < len(target) {
+		var rest []string
+		for k := range target {
+			if !slices.Contains(order, k) {
+				rest = append(rest, k)
+			}
+		}
+		slices.Sort(rest)
+		order = append(order, rest...)
+	}
+	return appendMissing(order, own)
+}
+
+// appendMissing appends to order the keys of more it lacks.
+func appendMissing(order, more []string) []string {
+	for _, k := range more {
+		if !slices.Contains(order, k) {
+			order = append(order, k)
+		}
+	}
+	return order
 }
 
 // saveNonDict saves a group macro's result that is not a dict (#97) at

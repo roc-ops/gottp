@@ -1,0 +1,19 @@
+<macro>
+def m(data):
+    data["keys"] = list(data.keys())
+    return data
+</macro>
+<group name="intf" macro="m">
+interface {{ intf }} {{ unit }}
+ switchport vlan {{ vlan }}
+ description {{ desc | joinmatches(" ") }}
+ mtu {{ mtu | lookup("t", add_field="info") }}
+ <group name="ip" macro="m">
+ ip address {{ ip }} {{ mask }}
+ ip helper {{ helper }}
+ </group>
+</group>
+<lookup name="t" load="csv">
+k,v
+9000,jumbo
+</lookup>

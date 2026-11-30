@@ -1,0 +1,10 @@
+interface Gi1 0
+ switchport vlan 10
+ description a
+ description b
+ mtu 9000
+ ip address 1.1.1.1 255.0.0.0
+ ip helper 2.2.2.2
+interface Gi2 1
+ mtu 1500
+ switchport vlan 20

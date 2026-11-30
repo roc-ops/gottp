@@ -1,0 +1,48 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "mtu": "9000",
+     "info": {
+      "v": "jumbo"
+     },
+     "vlan": "10",
+     "intf": "Gi1",
+     "unit": "0",
+     "desc": "a b",
+     "keys": [
+      "mtu",
+      "info",
+      "vlan",
+      "intf",
+      "unit",
+      "desc"
+     ],
+     "ip": {
+      "helper": "2.2.2.2",
+      "ip": "1.1.1.1",
+      "mask": "255.0.0.0",
+      "keys": [
+       "helper",
+       "ip",
+       "mask"
+      ]
+     }
+    },
+    {
+     "vlan": "20",
+     "mtu": "1500",
+     "intf": "Gi2",
+     "unit": "1",
+     "keys": [
+      "vlan",
+      "mtu",
+      "intf",
+      "unit"
+     ]
+    }
+   ]
+  }
+ ]
+]

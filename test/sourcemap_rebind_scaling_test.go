@@ -86,10 +86,11 @@ func TestSourceMapRebindScalesLinearly(t *testing.T) {
 			func(n, k int) string { return fmt.Sprintf("[0].ipv4[%d]", n-k) }},
 		{"NaN unchanged", "    pass", " | to_float", rebindNaNInput,
 			func(n, k int) string { return fmt.Sprintf("[0].ipv4[%d]", k-1) }},
-		// Two kinds of record, reordered: no unique copy, so no path. Before
-		// sameValue, each NaN record opened its own class and this was
-		// quadratic.
-		{"NaN reversed", "    if \"ipv4\" in data:\n        data[\"ipv4\"] = list(reversed(data[\"ipv4\"]))", " | to_float", rebindNaNInput,
+		// Two kinds of record, reordered and copied (dict(x): a reversed
+		// list of the records themselves keeps their identity, #383): no
+		// unique copy, so no path. Before sameValue, each NaN record opened
+		// its own class and this was quadratic.
+		{"NaN reversed", "    if \"ipv4\" in data:\n        data[\"ipv4\"] = [dict(x) for x in reversed(data[\"ipv4\"])]", " | to_float", rebindNaNInput,
 			func(n, k int) string { return "" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

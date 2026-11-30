@@ -1,0 +1,14 @@
+<lookup name="t" load="csv">
+k,v
+Gi1,one
+</lookup>
+<macro><![CDATA[
+def m(d):
+    d["x"]["self"] = d["x"]
+    if d["id"] == "3":
+        return False
+    return {"ok": d["id"]}
+]]></macro>
+<group name="g" macro="m">
+interface {{ n | lookup("t", add_field="x") }} {{ id }}
+</group>

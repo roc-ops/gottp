@@ -313,7 +313,8 @@ print(json.dumps(out))
 			t.Errorf("case %d: f(): %v\n%s", i, err, src)
 			continue
 		}
-		b, _ := json.Marshal(e.StarlarkToGo(v))
+		gv, _ := e.StarlarkToGo(v)
+		b, _ := json.Marshal(gv)
 		var got interface{}
 		_ = json.Unmarshal(b, &got)
 		if !reflect.DeepEqual(got, want[i]) {

@@ -21,12 +21,17 @@ type StarlarkModule struct {
 	globals map[string]starlark.Value
 	// limits bound each macro call (SetLimits), with guard.
 	limits Limits
+	budget *ParseBudget
 	guard  guard
 }
 
 // SetLimits sets the limits of the module's macro calls, resolved
 // (ResolveLimits). A new module has DefaultMaxDepth only.
 func (m *StarlarkModule) SetLimits(l Limits) { m.limits = l }
+
+// SetBudget sets the parse's budget, which the module's macro calls share
+// (nil for none).
+func (m *StarlarkModule) SetBudget(b *ParseBudget) { m.budget = b }
 
 // starlarkBlock is a registered macro block: its program, and the globals
 // of its run at registration when every parse may share them (shared).
@@ -147,7 +152,7 @@ func (e *StarlarkEngine) NewModule(ttp func() starlark.Value) (*StarlarkModule, 
 // ExecuteMacroStarlarkOn is StarlarkEngine.ExecuteMacroStarlarkOn on the
 // module's globals, with the module's limits.
 func (m *StarlarkModule) ExecuteMacroStarlarkOn(thread *starlark.Thread, name string, dataVal starlark.Value) (starlark.Value, error) {
-	return callMacro(thread, name, m.globals[name], dataVal, m.limits, &m.guard)
+	return callMacro(thread, name, m.globals[name], dataVal, m.limits, m.budget, &m.guard)
 }
 
 // ExecuteMacro runs macro name on data, a Go value, and returns its result
@@ -157,22 +162,28 @@ func (m *StarlarkModule) ExecuteMacro(name string, data interface{}) (interface{
 	if err != nil {
 		return nil, err
 	}
-	return m.engine.starlarkToGo(res), nil
+	return macroResult(name, res)
 }
 
 // GoToStarlark converts a Go value to a Starlark value.
 func (m *StarlarkModule) GoToStarlark(v interface{}) starlark.Value { return m.engine.goToStarlark(v) }
 
-// StarlarkToGo converts a Starlark value to a Go value.
-func (m *StarlarkModule) StarlarkToGo(v starlark.Value) interface{} { return m.engine.starlarkToGo(v) }
+// StarlarkToGo converts a Starlark value to a Go value. A value that holds
+// itself fails with ErrCyclicResult.
+func (m *StarlarkModule) StarlarkToGo(v starlark.Value) (interface{}, error) {
+	return m.engine.starlarkToGo(v)
+}
 
 // callMacro calls fn, the value of the macro name (nil when no block
 // defines it, which fails with ErrMacroNotFound), on dataVal, on thread (a
-// new one when nil), with limits (resolved), enforced by g (a new guard
-// when nil).
-func callMacro(thread *starlark.Thread, name string, fn starlark.Value, dataVal starlark.Value, limits Limits, g *guard) (starlark.Value, error) {
+// new one when nil), with limits (resolved) and the parse's budget b (nil
+// for none), enforced by g (a new guard when nil).
+func callMacro(thread *starlark.Thread, name string, fn starlark.Value, dataVal starlark.Value, limits Limits, b *ParseBudget, g *guard) (starlark.Value, error) {
 	if fn == nil {
 		return nil, notFound(name)
+	}
+	if err := b.Err(); err != nil {
+		return nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
 	}
 	if thread == nil {
 		thread = &starlark.Thread{Name: "macro"}
@@ -185,7 +196,7 @@ func callMacro(thread *starlark.Thread, name string, fn starlark.Value, dataVal 
 	if g == nil {
 		g = &guard{}
 	}
-	g.arm(thread, limits)
+	g.arm(thread, limits, b)
 	result, err := starlark.Call(thread, callable, starlark.Tuple{dataVal}, nil)
 	if err = g.done(thread, err); err != nil {
 		return nil, fmt.Errorf("failed to call macro function %s: %w", name, nameError(err))

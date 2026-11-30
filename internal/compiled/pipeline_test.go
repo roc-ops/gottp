@@ -81,7 +81,7 @@ interface {{ name }}
 	}
 
 	rec := map[string]interface{}{"name": "A"}
-	value, keep, itemized, err := r.runPipeline(pl, rec, nil, false, nil)
+	value, keep, itemized, err := r.runPipeline(pl, rec, nil, false, nil, nil)
 	if err != nil || !keep || itemized {
 		t.Fatalf("runPipeline: keep=%v itemized=%v err=%v", keep, itemized, err)
 	}
@@ -90,7 +90,7 @@ interface {{ name }}
 	}
 
 	// A merge_with_last record gets no defaults.
-	value, _, _, _ = r.runPipeline(pl, map[string]interface{}{"mtu": "9"}, nil, true, nil)
+	value, _, _, _ = r.runPipeline(pl, map[string]interface{}{"mtu": "9"}, nil, true, nil, nil)
 	if got := value.(map[string]interface{}); !reflect.DeepEqual(got, map[string]interface{}{"mtu": "9"}) {
 		t.Errorf("merge_with_last record = %v", got)
 	}

@@ -271,19 +271,20 @@ interface {{ intf }}
 }
 
 // TestMacroDataKeyOrder: a group macro's data dict has its keys in one
-// order, sorted, on every parse, in Starlark and JavaScript (#365).
+// order on every parse (#365): in Starlark Python TTP's, the order the
+// record's values were added (#376); in JavaScript, which TTP doesn't
+// have, sorted.
 func TestMacroDataKeyOrder(t *testing.T) {
-	for lang, block := range map[string]string{
-		"starlark": "<macro>\ndef m(data):\n    data['keys'] = list(data.keys())\n    data['s'] = str({k: 0 for k in data if k != 'keys'})\n    return data\n</macro>",
-		"js":       "<macro language=\"js\">\nfunction m(data) { data.keys = Object.keys(data); return data; }\n</macro>",
+	for lang, c := range map[string]struct{ block, keys, s string }{
+		"starlark": {"<macro>\ndef m(data):\n    data['keys'] = list(data.keys())\n    data['s'] = str({k: 0 for k in data if k != 'keys'})\n    return data\n</macro>",
+			`"keys":["z","a","m","b"]`, `"s":"{'z': 0, 'a': 0, 'm': 0, 'b': 0}"`},
+		"js": {"<macro language=\"js\">\nfunction m(data) { data.keys = Object.keys(data); return data; }\n</macro>",
+			`"keys":["a","b","m","z"]`, ""},
 	} {
 		for i := 0; i < 20; i++ {
-			got := parseJSON(t, block+"\n<group name=\"g\" macro=\"m\">\n{{ z }} {{ a }} {{ m }} {{ b }}\n</group>\n", "1 2 3 4\n")
-			if !strings.Contains(got, `"keys":["a","b","m","z"]`) {
-				t.Fatalf("%s, parse %d: %s, want keys a, b, m, z", lang, i, got)
-			}
-			if lang == "starlark" && !strings.Contains(got, `"s":"{'a': 0, 'b': 0, 'm': 0, 'z': 0}"`) {
-				t.Fatalf("%s, parse %d: %s, want str(data) in sorted order", lang, i, got)
+			got := parseJSON(t, c.block+"\n<group name=\"g\" macro=\"m\">\n{{ z }} {{ a }} {{ m }} {{ b }}\n</group>\n", "1 2 3 4\n")
+			if !strings.Contains(got, c.keys) || !strings.Contains(got, c.s) {
+				t.Fatalf("%s, parse %d: %s, want %s %s", lang, i, got, c.keys, c.s)
 			}
 		}
 	}

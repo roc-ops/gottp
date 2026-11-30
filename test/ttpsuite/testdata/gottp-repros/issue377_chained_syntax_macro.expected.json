@@ -1,0 +1,46 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "vlan": "10",
+     "intf": "Gi1",
+     "in_range": true,
+     "band": "low",
+     "same": [
+      "Gi1"
+     ],
+     "cfg": {
+      "mtu": 9000,
+      "vlan": 10
+     },
+     "first": "G",
+     "rest": [
+      "i",
+      "1",
+      "!"
+     ]
+    },
+    {
+     "vlan": "200",
+     "intf": "Gi2",
+     "in_range": true,
+     "band": "high",
+     "same": [
+      "Gi2"
+     ],
+     "cfg": {
+      "mtu": 9000,
+      "vlan": 200
+     },
+     "first": "G",
+     "rest": [
+      "i",
+      "2",
+      "!"
+     ]
+    }
+   ]
+  }
+ ]
+]

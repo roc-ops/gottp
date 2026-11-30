@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"intf","src_range":[0,34],"record":{"band":"low","cfg":{"mtu":9000,"vlan":10},"first":"G","in_range":true,"intf":"Gi1","rest":["i","1","!"],"same":["Gi1"],"vlan":"10"}},
+  {"group_path":"intf","src_range":[34,69],"record":{"band":"high","cfg":{"mtu":9000,"vlan":200},"first":"G","in_range":true,"intf":"Gi2","rest":["i","2","!"],"same":["Gi2"],"vlan":"200"}}
+ ]
+}

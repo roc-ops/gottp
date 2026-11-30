@@ -1,0 +1,24 @@
+<macro><![CDATA[
+def m(data):
+    calls = []
+    def g(v):
+        calls.append(v)
+        return v
+    r = {}
+    r["short"] = 0 < len(data["intf"]) < 5
+    r["once"] = 1 < g(len(data["intf"])) < 99 > g(0)
+    r["stop"] = 9 < g(1) < g(2)
+    r["a"] = r["b"] = n = g(len(calls))
+    t = *data["intf"][:2], n
+    def tail():
+        return *t, 0
+    first, *rest, = tail()
+    d = {(1, 2): "x", "k": "y", "j": "z"}
+    del d[1, 2]
+    del (d["k"]), r["b"]
+    data["r"] = str([r, list(t), first, rest, d, calls])
+    return data
+]]></macro>
+<group name="intf" macro="m">
+interface {{ intf }}
+</group>

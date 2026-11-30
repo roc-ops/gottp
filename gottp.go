@@ -1,6 +1,7 @@
 package gottp
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"reflect"
@@ -127,7 +128,7 @@ type CompileOptions struct {
 	//
 	// Sandbox doesn't bound the memory a parse takes. It does tighten
 	// the default MacroLimits: each macro call may run 100,000,000
-	// Starlark steps and 2 seconds.
+	// Starlark steps and 2 seconds, and a whole parse 30 seconds.
 	Sandbox bool
 
 	// MacroLimits bound each macro call of the template's parses; nil
@@ -158,21 +159,27 @@ type CompileOptions struct {
 
 // MacroLimits bound each call of a Starlark or JavaScript macro in a
 // parse: a group, match, input or output macro, with every function it
-// calls. A call that runs past MaxSteps or Timeout fails the parse with an
-// error that matches ErrMacroLimit; one that recurses past MaxDepth fails
-// it with Python's RecursionError, as Python TTP's parse fails.
+// calls (MaxSteps, Timeout, MaxDepth), and a whole parse (ParseSteps,
+// ParseTimeout). A call or parse that runs past a step or time limit
+// fails the parse with an error that matches ErrMacroLimit; a call that
+// recurses past MaxDepth fails it with Python's RecursionError, as Python
+// TTP's parse fails. ParseOptions.Context cancels a parse too.
 //
 // A zero field takes the default, and a negative one turns the limit off.
 // The defaults are MaxDepth 1000, Python's recursion limit, and no step
 // or time limit, as in Python TTP, where a macro that never finishes
 // hangs the parse; with the Sandbox option they are MaxSteps 100,000,000
-// (about 0.7 s of Starlark) and Timeout 2 s. Each field of
-// ParseOptions.MacroLimits overrides CompileOptions.MacroLimits', which
+// (about 0.7 s of Starlark), Timeout 2 s and ParseTimeout 30 s. Each field
+// of ParseOptions.MacroLimits overrides CompileOptions.MacroLimits', which
 // overrides the default.
 //
-// None of the limits bound a call's memory (x = "a" * 10**9). A macro block's top-level code
-// has its own limit, which is always on: 200,000,000 Starlark steps, at the
-// compile and in each parse that runs it again.
+// None of the limits bound memory (x = "a" * 10**9, or s = s + s in a
+// loop, which doubles every few steps): neither go.starlark.net nor goja
+// counts allocations. Run templates from an untrusted source in a
+// process with an OS memory limit (a cgroup, ulimit -v, or GOMEMLIMIT
+// with a watchdog). A macro block's top-level code has its own limit,
+// which is always on: 200,000,000 Starlark steps, at the compile and in
+// each parse that runs it again.
 type MacroLimits struct {
 	// MaxSteps is the most Starlark execution steps one call may take,
 	// about 150 million a second. JavaScript has no step count.
@@ -185,18 +192,43 @@ type MacroLimits struct {
 	// checks it every few hundred steps, so a recursion can go a little
 	// deeper before it fails.
 	MaxDepth int
+	// ParseSteps is the most Starlark execution steps all the macro calls
+	// of one parse may take together, so that a parse of many records
+	// can't take many times MaxSteps. JavaScript has no step count.
+	ParseSteps int64
+	// ParseTimeout is the longest one whole parse may run, macros or not:
+	// the parse checks it between records, and a running macro call
+	// checks it as it checks Timeout (a JavaScript call is interrupted).
+	// Matching a group's lines against the input isn't checked, so a
+	// parse can run past ParseTimeout by as long as that takes. The time
+	// a ParseStream callback takes doesn't count. With child templates it
+	// bounds them all, and the outputs after them, together. It fails the
+	// parse with an error that matches ErrMacroLimit and
+	// context.DeadlineExceeded.
+	ParseTimeout time.Duration
 }
 
 // ErrMacroLimit is the error (errors.Is) a parse fails with when a macro
-// call runs past MacroLimits.MaxSteps or MacroLimits.Timeout.
+// call runs past MacroLimits.MaxSteps or MacroLimits.Timeout, the parse's
+// macros run past MacroLimits.ParseSteps, the parse runs past
+// MacroLimits.ParseTimeout, or ParseOptions.Context is done (that error
+// also matches the context's error: context.Canceled or
+// context.DeadlineExceeded).
 var ErrMacroLimit = macro.ErrLimit
+
+// ErrMacroCyclicResult is the error (errors.Is) a parse fails with when a
+// Starlark or JavaScript macro's result holds itself (d["self"] = d):
+// Python TTP keeps such a value, but a gottp result is plain Go data,
+// which can't (#396). A dict the records share that a macro makes hold
+// itself fails the parse only when a result holds it.
+var ErrMacroCyclicResult = macro.ErrCyclicResult
 
 // internalLimits is l for the runtime; the zero Limits for nil.
 func (l *MacroLimits) internalLimits() macro.Limits {
 	if l == nil {
 		return macro.Limits{}
 	}
-	return macro.Limits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth}
+	return macro.Limits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth, ParseSteps: l.ParseSteps, ParseTimeout: l.ParseTimeout}
 }
 
 // ErrSandbox is the error (errors.Is) a template fails to compile, load or
@@ -703,6 +735,7 @@ func (ct *CompiledTemplate) ParseStream(
 	if err != nil {
 		return err
 	}
+	defer opts.Shared.Release()
 
 	targets, children := ct.targets()
 	if children {
@@ -802,6 +835,7 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 	if err != nil {
 		return nil, err
 	}
+	defer opts.Shared.Release()
 
 	names := make([]string, len(targets))
 	for i, t := range targets {
@@ -1022,9 +1056,13 @@ func shapeResults(structure string, children bool, targets []parseTarget, datas 
 
 // internalParseOptions converts options for the runtime, loading the YANG
 // modules only when validate is set.
+//
+// The options are never nil: they hold the context and step budget the
+// call's parses share (compiled.ParseShared, #363), which the caller
+// releases (opts.Shared.Release).
 func internalParseOptions(options *ParseOptions, validate bool) (*compiled.ParseOptions, error) {
 	if options == nil {
-		return nil, nil
+		return &compiled.ParseOptions{Shared: compiled.NewParseShared()}, nil
 	}
 	opts := &compiled.ParseOptions{
 		EnableSourceMap: options.EnableSourceMap,
@@ -1032,6 +1070,8 @@ func internalParseOptions(options *ParseOptions, validate bool) (*compiled.Parse
 		Vars:            options.Vars,
 		Functions:       convertFunctions(options.Functions),
 		MacroLimits:     options.MacroLimits.internalLimits(),
+		Context:         options.Context,
+		Shared:          compiled.NewParseShared(),
 	}
 	if options.DynamicPathKeyToInt {
 		opts.IntKeys = compiled.NewIntKeys()
@@ -1358,6 +1398,15 @@ type ParseOptions struct {
 	// MacroLimits bound each macro call of this parse, field by field
 	// over CompileOptions.MacroLimits (see MacroLimits); nil keeps those.
 	MacroLimits *MacroLimits
+
+	// Context, when not nil, cancels the parse (#363): once it is done,
+	// the parse stops at its next record, or in the macro call running
+	// then (Starlark checks it every few hundred steps; a JavaScript call
+	// is interrupted), and fails with an error that matches ErrMacroLimit
+	// and the context's error (context.Canceled or
+	// context.DeadlineExceeded). A call stuck in one long built-in stops
+	// when that returns.
+	Context context.Context
 }
 
 // Runtime provides access to the underlying runtime for advanced operations

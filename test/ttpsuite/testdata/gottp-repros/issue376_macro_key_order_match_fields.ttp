@@ -1,0 +1,27 @@
+<vars>
+myv = "VV"
+</vars>
+<lookup name="t" load="csv">
+k,v,w
+Gi1,one,two
+</lookup>
+<macro>
+def m(data):
+    data["_keys"] = ",".join(list(data.keys()))
+    return data
+def mm(x):
+    return x, {"from_mm": "1", "aa_mm": "2"}
+</macro>
+<group name="a" macro="m" default="DEF" del="drop">
+interface {{ intf | lookup("t", add_field="lk") }} {{ drop }}
+ desc {{ d | macro("mm") }}
+ x {{ x | to_int | record("rx") }}
+ y {{ y | set("myv") }}
+ w {{ w | _line_ | joinmatches }}
+ q {{ q | count(var="cnt") }}
+ r {{ r1 }} {{ r2 | to_list }}
+ {{ q2 | _exact_ }} zz
+ s {{ s }} {{ ignore }}
+ t {{ tt }} {{ tt2 }}
+ e {{ ex }}
+</group>

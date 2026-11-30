@@ -1,8 +1,10 @@
 package macro
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"go.starlark.net/starlark"
@@ -28,6 +30,14 @@ type Limits struct {
 	// RecursionError. Starlark checks it every few hundred steps, so a
 	// recursion may go a little deeper before it fails.
 	MaxDepth int
+	// ParseSteps is the most Starlark execution steps all the macro calls
+	// of one parse may take together (#363). JavaScript macros have no
+	// step count.
+	ParseSteps int64
+	// ParseTimeout is the longest one whole parse may run, with or without
+	// macros: the parse checks it between records and its macro calls
+	// while they run, as they check a cancelled ParseBudget context.
+	ParseTimeout time.Duration
 }
 
 // Default limits (ResolveLimits).
@@ -40,18 +50,28 @@ const (
 	// 0.7 s of Starlark computation, and 2 s.
 	SandboxMaxSteps = 100_000_000
 	SandboxTimeout  = 2 * time.Second
+	// SandboxParseTimeout is the ParseTimeout of a parse with the Sandbox
+	// option.
+	SandboxParseTimeout = 30 * time.Second
 )
 
 // ResolveLimits returns the limits a parse's macro calls run with: each
 // field from the last of layers that sets it (non-zero), else the
-// default: DefaultMaxDepth always, and SandboxMaxSteps and SandboxTimeout
-// with sandbox. A negative field turns the limit off (zero in the result).
+// default: DefaultMaxDepth always, and SandboxMaxSteps, SandboxTimeout and
+// SandboxParseTimeout with sandbox. A negative field turns the limit off
+// (zero in the result).
 func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 	l := Limits{MaxDepth: DefaultMaxDepth}
 	if sandbox {
-		l.MaxSteps, l.Timeout = SandboxMaxSteps, SandboxTimeout
+		l.MaxSteps, l.Timeout, l.ParseTimeout = SandboxMaxSteps, SandboxTimeout, SandboxParseTimeout
 	}
 	for _, x := range layers {
+		if x.ParseSteps != 0 {
+			l.ParseSteps = x.ParseSteps
+		}
+		if x.ParseTimeout != 0 {
+			l.ParseTimeout = x.ParseTimeout
+		}
 		if x.MaxSteps != 0 {
 			l.MaxSteps = x.MaxSteps
 		}
@@ -71,7 +91,98 @@ func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 	if l.MaxDepth < 0 {
 		l.MaxDepth = 0
 	}
+	if l.ParseSteps < 0 {
+		l.ParseSteps = 0
+	}
+	if l.ParseTimeout < 0 {
+		l.ParseTimeout = 0
+	}
 	return l
+}
+
+// callLimits are l's per-call limits, without the per-parse ones, which a
+// ParseBudget enforces.
+func (l Limits) callLimits() Limits {
+	l.ParseSteps, l.ParseTimeout = 0, 0
+	return l
+}
+
+// ParseBudget is what one parse's macro calls share (#363): the parse's
+// context, which cancels a running call, and what is left of its
+// ParseSteps. A nil ParseBudget bounds nothing. It is safe for concurrent
+// use.
+type ParseBudget struct {
+	ctx     context.Context
+	limited bool
+	steps   atomic.Int64 // left, when limited
+	max     int64
+}
+
+// NewParseBudget returns the budget of a parse that ctx cancels (nil for
+// none) and whose macro calls may take steps Starlark steps together
+// (0 for no limit), or nil when neither bounds anything.
+func NewParseBudget(ctx context.Context, steps int64) *ParseBudget {
+	if ctx != nil && ctx.Done() == nil {
+		ctx = nil // context.Background(): never cancelled
+	}
+	if ctx == nil && steps <= 0 {
+		return nil
+	}
+	b := &ParseBudget{ctx: ctx, limited: steps > 0, max: steps}
+	b.steps.Store(steps)
+	return b
+}
+
+// Err returns the error of the parse's context once it is done, else
+// nil: it wraps ErrLimit and the context's error (context.Canceled or
+// context.DeadlineExceeded), and its message is the context's cause.
+func (b *ParseBudget) Err() error {
+	if b == nil || b.ctx == nil {
+		return nil
+	}
+	select {
+	case <-b.ctx.Done():
+		cause, err := context.Cause(b.ctx), b.ctx.Err()
+		var t *parseTimeout
+		if errors.As(cause, &t) {
+			// The parse's ParseTimeout timer (compiled.ParseShared)
+			// cancelled it: a deadline.
+			err = context.DeadlineExceeded
+		}
+		return &ctxError{cause: cause, err: err}
+	default:
+		return nil
+	}
+}
+
+// ctxError is a ParseBudget's error for its done context.
+type ctxError struct{ cause, err error }
+
+func (e *ctxError) Error() string {
+	if e.cause != nil && e.cause != e.err {
+		return e.cause.Error()
+	}
+	return fmt.Sprintf("parse stopped: %v", e.err)
+}
+
+func (e *ctxError) Is(target error) bool {
+	return target == ErrLimit || errors.Is(e.err, target)
+}
+
+func (e *ctxError) Unwrap() error { return e.err }
+
+// ParseTimeoutError is the cause of a parse's context that ran past its
+// ParseTimeout d (context.WithTimeoutCause), which wraps ErrLimit.
+func ParseTimeoutError(d time.Duration) error {
+	return &parseTimeout{limitError{fmt.Sprintf("parse ran for %s without finishing, gottp's limit (MacroLimits.ParseTimeout)", d), ErrLimit}}
+}
+
+// parseTimeout is ParseTimeoutError's error, which ParseBudget.Err reports
+// as context.DeadlineExceeded.
+type parseTimeout struct{ limitError }
+
+func parseStepsError(n int64) error {
+	return &limitError{fmt.Sprintf("the parse's macros ran %d Starlark steps without finishing, gottp's limit (MacroLimits.ParseSteps)", n), ErrLimit}
 }
 
 // compileLimits are the limits of a macro run at the compile (an
@@ -122,6 +233,8 @@ const timeEvery = 64
 // the next call once done; it isn't safe for concurrent use.
 type guard struct {
 	l         Limits
+	b         *ParseBudget
+	left      int64  // the budget's steps left when the call began
 	base      uint64 // the thread's steps when the call began
 	baseDepth int
 	deadline  time.Time
@@ -130,12 +243,17 @@ type guard struct {
 	fn        func(*starlark.Thread) // check, as the hook
 }
 
-// arm sets l on thread for one call; done must follow when it returns.
-// Limits with no field set do nothing.
-func (g *guard) arm(thread *starlark.Thread, l Limits) {
-	g.l, g.hit, g.checks = l, nil, 0
-	if l == (Limits{}) {
+// arm sets l (its per-call limits) and b, the parse's budget (nil for
+// none), on thread for one call; done must follow when it returns.
+// Limits with no field set and no budget do nothing.
+func (g *guard) arm(thread *starlark.Thread, l Limits, b *ParseBudget) {
+	l = l.callLimits()
+	g.l, g.b, g.hit, g.checks = l, b, nil, 0
+	if l == (Limits{}) && b == nil {
 		return
+	}
+	if b != nil && b.limited {
+		g.left = b.steps.Load()
 	}
 	g.base, g.baseDepth = thread.Steps, thread.CallStackDepth()
 	if l.Timeout > 0 {
@@ -151,8 +269,11 @@ func (g *guard) arm(thread *starlark.Thread, l Limits) {
 // done clears the limits off thread, so it can run another call, and
 // returns err, the call's error, or the limit's when the call hit one.
 func (g *guard) done(thread *starlark.Thread, err error) error {
-	if g.l == (Limits{}) {
+	if g.l == (Limits{}) && g.b == nil {
 		return err
+	}
+	if g.b != nil && g.b.limited {
+		g.b.steps.Add(-int64(thread.Steps - g.base))
 	}
 	thread.OnMaxSteps = nil
 	thread.SetMaxExecutionSteps(^uint64(0))
@@ -166,11 +287,20 @@ func (g *guard) done(thread *starlark.Thread, err error) error {
 // next is the step count of the guard's next check.
 func (g *guard) next(thread *starlark.Thread) uint64 {
 	n := ^uint64(0)
-	if g.l.MaxDepth > 0 || g.l.Timeout > 0 {
+	if g.l.MaxDepth > 0 || g.l.Timeout > 0 || g.b != nil && g.b.ctx != nil {
 		n = thread.Steps + guardEvery
 	}
 	if g.l.MaxSteps > 0 {
 		if end := g.base + uint64(g.l.MaxSteps); end < n {
+			n = end
+		}
+	}
+	if g.b != nil && g.b.limited {
+		left := g.left
+		if left < 0 {
+			left = 0
+		}
+		if end := g.base + uint64(left); end < n {
 			n = end
 		}
 	}
@@ -181,8 +311,12 @@ func (g *guard) check(thread *starlark.Thread) {
 	switch {
 	case g.l.MaxSteps > 0 && thread.Steps-g.base >= uint64(g.l.MaxSteps):
 		g.hit = stepsError(g.l.MaxSteps)
+	case g.b != nil && g.b.limited && int64(thread.Steps-g.base) >= g.left:
+		g.hit = parseStepsError(g.b.max)
 	case g.l.MaxDepth > 0 && thread.CallStackDepth()-g.baseDepth > g.l.MaxDepth:
 		g.hit = depthError(g.l.MaxDepth)
+	case g.b != nil && g.b.Err() != nil:
+		g.hit = g.b.Err()
 	case g.l.Timeout > 0:
 		g.checks++
 		if g.checks%timeEvery == 0 && time.Now().After(g.deadline) {

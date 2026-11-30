@@ -1,0 +1,19 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"a","PatternIndex":0,"Variables":{"drop":{"StartCol":14,"EndCol":15},"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"a"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"a","PatternIndex":4,"Variables":{"w":{"StartCol":3,"EndCol":8}},"ResultPath":"a"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"a","PatternIndex":10,"Variables":{"ex":{"StartCol":3,"EndCol":4}},"ResultPath":"a"}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":6,"GroupName":"a","PatternIndex":6,"Variables":{"r1":{"StartCol":3,"EndCol":4},"r2":{"StartCol":5,"EndCol":6}},"ResultPath":"a"}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"a","PatternIndex":1,"Variables":{"d":{"StartCol":6,"EndCol":11}},"ResultPath":"a"}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"a","PatternIndex":4,"Variables":{"w":{"StartCol":3,"EndCol":8}},"ResultPath":"a"}]},
+   {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"a","PatternIndex":2,"Variables":{"x":{"StartCol":3,"EndCol":4}},"ResultPath":"a"}]},
+   {"LineNumber":7,"Matched":false,"Matches":[]},
+   {"LineNumber":8,"Matched":true,"Matches":[{"StartCol":0,"EndCol":6,"GroupName":"a","PatternIndex":9,"Variables":{"tt":{"StartCol":3,"EndCol":4},"tt2":{"StartCol":5,"EndCol":6}},"ResultPath":"a"}]},
+   {"LineNumber":9,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"a","PatternIndex":8,"Variables":{"s":{"StartCol":3,"EndCol":4}},"ResultPath":"a"}]},
+   {"LineNumber":10,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"a","PatternIndex":5,"Variables":{"from_mm":{"StartCol":3,"EndCol":4},"q":{"StartCol":3,"EndCol":4}},"ResultPath":"a"}]},
+   {"LineNumber":11,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"a","PatternIndex":7,"Variables":{"q2":{"StartCol":1,"EndCol":4}},"ResultPath":"a"}]},
+   {"LineNumber":12,"Matched":false,"Matches":[]}
+  ]
+ }
+}

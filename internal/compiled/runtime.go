@@ -1,10 +1,12 @@
 package compiled
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/roc-ops/gottp/internal/variable"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -137,9 +139,24 @@ type Runtime struct {
 	// parseMacroLimits the parse's (ParseOptions.MacroLimits), unresolved
 	// (macro.ResolveLimits; see callLimits).
 	macroLimits, parseMacroLimits macro.Limits
+	// parseBudget is the parse's context and macro step budget (#363), and
+	// releaseParse releases a ParseShared the parse made itself; both nil
+	// on a Runtime not made by beginParse, or a parse that has neither.
+	parseBudget  *macro.ParseBudget
+	releaseParse func()
+	// parseShared is the ParseShared parseBudget is from, whose
+	// ParseTimeout clock stops while a ParseStream callback runs.
+	parseShared *ParseShared
 	// dictOrders are the group macro dicts' key orders the parse recorded
 	// (recordDictOrders); nil on a Runtime not made by beginParse.
 	dictOrders *dictOrderSet
+	// sharedCycle is set once a Starlark group macro made a dict the
+	// records share hold itself (macro.Converter.Cyclic): from then on a
+	// record that holds it fails the parse (checkSharedCycle). resultRoots
+	// returns the results saved so far, to check them then; nil when
+	// unknown.
+	sharedCycle bool
+	resultRoots func() []interface{}
 	// sharedCopies are the parse's copies of lookup table values and
 	// template variables' values, shared by every record that holds one
 	// (match.SharedCopies, shareCopy); nil on a Runtime not made by
@@ -656,6 +673,14 @@ type ParseOptions struct {
 	// IntKeys). Pass the same table to RunOutputs for the results the
 	// parse returned.
 	IntKeys *IntKeys
+	// Context, when not nil, stops the parse once it is done (#363): it is
+	// checked between records and while a macro runs.
+	Context context.Context
+	// Shared, when not nil, is the context and step budget the parses of
+	// one call share (a template's child templates, and its outputs run
+	// after them), made by the first; the caller releases it. A parse
+	// without one makes its own.
+	Shared *ParseShared
 }
 
 // Parse executes the compiled template with given inputs and variables.
@@ -797,6 +822,10 @@ func (r *Runtime) ParseStream(
 		if err := r.raised.get(); err != nil {
 			return err
 		}
+		// The caller's time with the record doesn't count against
+		// ParseTimeout (#363).
+		r.parseShared.pause()
+		defer r.parseShared.resume()
 		return fn(record, srcRange, groupPath)
 	}
 
@@ -863,7 +892,11 @@ func (r *Runtime) CheckStream(vars map[string]interface{}, options *ParseOptions
 		return err
 	}
 	run := r.beginParse()
-	return run.parseStreamGate(run.applyParseOptions(vars, options))
+	vars = run.applyParseOptions(vars, options)
+	if run.releaseParse != nil {
+		defer run.releaseParse()
+	}
+	return run.parseStreamGate(vars)
 }
 
 // staticStreamGate is the compile-time half of ParseStream's gate: every
@@ -930,7 +963,10 @@ type patternMatch struct {
 	spanStart  int
 	spanEnd    int
 	result     map[string]interface{}
-	sm         *smMatchInfo // submatch indices, for the source map; nil when it is off
+	// order is result's keys in the order TTP's has them, when a match
+	// function added a field (extractMatchTTP); nil otherwise.
+	order []string
+	sm    *smMatchInfo // submatch indices, for the source map; nil when it is off
 }
 
 // groupFinish is the second half of parsing a top group: assembling the
@@ -1077,8 +1113,8 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 	fr := &flatRecords{}
 	// process runs the group's pipeline on one record and saves the result
 	// (TTP's processgrp and save_curelements).
-	process := func(rec map[string]interface{}, smr *smRecord) error {
-		value, keep, itemized, err := r.runPipeline(pl, rec, vars, false, ic)
+	process := func(rec map[string]interface{}, smr *smRecord, order []string) error {
+		value, keep, itemized, err := r.runPipeline(pl, rec, vars, false, ic, order)
 		if err != nil {
 			return err
 		}
@@ -1119,10 +1155,10 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 		if obs != nil {
 			smr = obs.recordTree(group, allMatches, rec.used)
 		}
-		return process(rec.result, smr)
+		return process(rec.result, smr, rec.order)
 	})
 	for i, m := range allMatches {
-		if err := asm.add(asmMatch{idx: i, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result}); err != nil {
+		if err := asm.add(asmMatch{idx: i, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result, order: m.order}); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -1338,7 +1374,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 			if sc != nil && !sc.evaluated(patternIdx, spanStart) {
 				continue
 			}
-			result, raise := r.extractMatchTTP(match, compiledPattern, vars)
+			result, order, raise := r.extractMatchTTP(match, compiledPattern, vars)
 			if sc != nil {
 				sc.observe(patternIdx, spanStart, spanEnd, in.offsets[lineIdx]+len(in.lines[lineIdx]), raise)
 			} else if raise != nil {
@@ -1353,6 +1389,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 				spanStart:  spanStart,
 				spanEnd:    spanEnd,
 				result:     result,
+				order:      order,
 				sm:         info,
 			})
 		}
@@ -1382,7 +1419,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 		if sc != nil && !sc.evaluated(patternIdx, lo+indices[0]) {
 			continue
 		}
-		result, raise := r.extractMatchTTP(matchGroups, compiledPattern, vars)
+		result, order, raise := r.extractMatchTTP(matchGroups, compiledPattern, vars)
 		if sc != nil {
 			sc.observe(patternIdx, lo+indices[0], lo+indices[1], lo+indices[1], raise)
 		} else if raise != nil {
@@ -1401,6 +1438,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 			spanStart:  lo + indices[0],
 			spanEnd:    lo + indices[1],
 			result:     result,
+			order:      order,
 			sm:         info,
 		})
 	}
@@ -1414,7 +1452,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 // any other record (process, #191), and the
 // group's YANG validation is set up. It returns the group's result: its
 // itemized values when it itemizes without a path, else its records.
-func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, fs *flatSaver, fr *flatRecords, startFound bool, process func(map[string]interface{}, *smRecord) error) (interface{}, []yangJob, error) {
+func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, fs *flatSaver, fr *flatRecords, startFound bool, process func(map[string]interface{}, *smRecord, []string) error) (interface{}, []yangJob, error) {
 	obs := r.smObs
 	saveDefault := func(m map[string]interface{}) error {
 		if err := r.datumMatched(); err != nil {
@@ -1424,7 +1462,7 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 		if obs != nil {
 			smr = obs.newRecord(group)
 		}
-		return process(m, smr)
+		return process(m, smr, nil)
 	}
 
 	// A group whose start lines matched nothing gets one default record when
@@ -1541,7 +1579,7 @@ func (r *Runtime) parseGroupStream(
 		// The same per-record steps Parse runs (pipeline.go). The
 		// streamability gate keeps out itemize, whose result is not a
 		// stream of records.
-		value, keep, itemized, err := r.runPipeline(pl, rec.result, vars, false, nil)
+		value, keep, itemized, err := r.runPipeline(pl, rec.result, vars, false, nil, rec.order)
 		if err != nil {
 			return err
 		}
@@ -1635,7 +1673,7 @@ func (r *Runtime) parseGroupStream(
 				continue
 			}
 
-			result, raise := r.extractMatchTTP(match, compiledPattern, vars)
+			result, order, raise := r.extractMatchTTP(match, compiledPattern, vars)
 			sc.observe(patternIdx, lineStartOffset, lineStartOffset+len(line), lineStartOffset+len(rawLine), raise)
 			if result == nil && !prof.StartsRecord(patternIdx) {
 				continue
@@ -1653,6 +1691,7 @@ func (r *Runtime) parseGroupStream(
 				start:   lineStartOffset,
 				end:     lineEnd,
 				result:  result,
+				order:   order,
 			}); err != nil {
 				return err
 			}
@@ -1679,7 +1718,7 @@ func (r *Runtime) parseGroupStream(
 	// [0, 0] at the start of the input (the same range whether or not the
 	// input is empty); groupPath is the group's path, as for any record.
 	if !startFound && (pl.hasDefaultStr && len(pl.defaultVars) > 0 || startLineDefaultsRecord(group) != nil) {
-		value, keep, _, err := r.runPipeline(pl, map[string]interface{}{}, vars, false, nil)
+		value, keep, _, err := r.runPipeline(pl, map[string]interface{}{}, vars, false, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -1724,7 +1763,8 @@ func (r *Runtime) templateVars(vars map[string]interface{}) map[string]interface
 //
 // newFields collects the fields a macro adds to the match by returning a
 // (value, dict) tuple; the caller adds them after the variable's value, as
-// TTP's check_matches does.
+// TTP's check_matches does; newOrder gets their names in the order they
+// were added (#376).
 //
 // bound holds each call bound to its built-in function's Python signature
 // (match.Bind), done when the calls were read: a call Python's binding
@@ -1741,7 +1781,7 @@ func (r *Runtime) templateVars(vars map[string]interface{}) map[string]interface
 // reaches it against the line's text, as TTP's set_func does with
 // data.rstrip() == match_line, so a function before set() that changes
 // the text, or a second set(), drops the match (#394).
-func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound []*match.Binding, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback, setUncalled bool, setLine string, newFields *map[string]interface{}) (interface{}, error) {
+func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound []*match.Binding, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback, setUncalled bool, setLine string, newFields *map[string]interface{}, newOrder *[]string) (interface{}, error) {
 	result := value
 
 	// Pre-allocate kwargs map only if needed (for functions that require vars)
@@ -1804,7 +1844,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			if isIP {
 				in = text
 			}
-			v, keep, fields, err := r.runMatchMacro(in, c, varName)
+			v, keep, fields, fieldOrder, err := r.runMatchMacro(in, c, varName)
 			if s, isStr := v.(string); err == nil && keep && isIP && isStr && s == text {
 				v = result
 			}
@@ -1821,6 +1861,11 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 				}
 				for k, fv := range fields {
 					(*newFields)[k] = fv
+				}
+				for _, k := range fieldOrder {
+					if !slices.Contains(*newOrder, k) {
+						*newOrder = append(*newOrder, k)
+					}
 				}
 			}
 			continue
@@ -1875,6 +1920,9 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 						fieldValue = r.sharedCopies.Share(nil, fieldValue)
 					}
 					(*newFields)[field] = fieldValue
+					if !slices.Contains(*newOrder, field) {
+						*newOrder = append(*newOrder, field)
+					}
 				}
 				continue
 			}
@@ -2251,7 +2299,12 @@ func matchArgTypeError(name string, args []interface{}, value interface{}) error
 // the assembler's join can tell a list value from a single one. raise is
 // the first Python exception a type method raised (the variable is then
 // left out); whether it fails the parse is the caller's to decide.
-func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.CompiledPattern, vars map[string]interface{}) (result map[string]interface{}, raise error) {
+//
+// order is result's keys in the order TTP's check_matches adds them, when a
+// match function added a field: each variable's value, then the fields its
+// functions added (#376). It is nil when there is none, the order then
+// being the line's variables'.
+func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.CompiledPattern, vars map[string]interface{}) (result map[string]interface{}, order []string, raise error) {
 	// Use the preserved variable order from the pattern
 	varNames := compiledPattern.VariableOrder
 	if len(varNames) == 0 {
@@ -2268,14 +2321,66 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 	// template line's text; set_func's False flag rejects the match
 	// otherwise (#291).
 	if compiledPattern.SetMatchLine != "" && !pattern.SetLineMatches(match[0], compiledPattern.SetMatchLine) {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	result = make(map[string]interface{}, len(varNames))
 	varIndex := 1 // First capture group is at index 1 (index 0 is full match)
 
+	// account notes the keys the last variable added, when a function of
+	// it added a field: order then lists every key (see order above).
+	// newOrder is the fields a macro, let or copy added, in that order;
+	// a field a function wrote into result itself (lookup's add_field)
+	// comes before them, sorted with the others such.
+	var (
+		known    int // len(result) when the last variable was noted
+		done     int // varNames started
+		newOrder []string
+	)
+	account := func() {
+		processed := varNames[:done]
+		if order == nil && len(newOrder) == 0 && len(result)-known <= 1 {
+			known = len(result)
+			return
+		}
+		if order == nil {
+			order = make([]string, 0, len(result)+len(varNames))
+			for _, v := range processed[:len(processed)-1] {
+				if _, ok := result[v]; ok && !slices.Contains(order, v) {
+					order = append(order, v)
+				}
+			}
+		}
+		if v := processed[len(processed)-1]; !slices.Contains(order, v) {
+			if _, ok := result[v]; ok {
+				order = append(order, v)
+			}
+		}
+		if n := len(order) + len(newOrder); n < len(result) {
+			var direct []string
+			for k := range result {
+				if !slices.Contains(order, k) && !slices.Contains(newOrder, k) {
+					direct = append(direct, k)
+				}
+			}
+			slices.Sort(direct)
+			order = append(order, direct...)
+		}
+		for _, k := range newOrder {
+			if _, ok := result[k]; ok && !slices.Contains(order, k) {
+				order = append(order, k)
+			}
+		}
+		known = len(result)
+		newOrder = newOrder[:0]
+	}
+
 	// Extract values in order
 	for _, varName := range varNames {
+		if done > 0 {
+			account()
+		}
+		done++
 		variable, ok := compiledPattern.Variables[varName]
 		if !ok {
 			continue
@@ -2301,7 +2406,7 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 				err := pymethod.Raise("KeyError", "%s", call.Repr(varName))
 				raise = &pyRaise{fmt.Errorf("match variable %q: ignore: %w (Python TTP's parse fails with this exception)", varName, err)}
 			}
-			return nil, raise
+			return nil, nil, raise
 		} else if pattern.IsNonCapturingVar(varName) {
 			// Skip special variables that don't save values
 			// Note: _line_ should NOT be skipped - it captures the line content when used with joinmatches
@@ -2341,6 +2446,7 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 			bound = nil
 		}
 		var newFields map[string]interface{}
+		newOrder = newOrder[:0]
 		// A default() after set() keeps the set value, empty or not, as
 		// in TTP, where default() is no function of the chain: the empty
 		// capture default() takes (#64) is never a set() variable's value.
@@ -2349,7 +2455,7 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 			// TTP's set_func gets the matched text, "\n" first (#394).
 			value = "\n" + match[0]
 		}
-		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, defaultFallback, compiledPattern.SetUncalled, compiledPattern.SetMatchLine, &newFields)
+		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, defaultFallback, compiledPattern.SetUncalled, compiledPattern.SetMatchLine, &newFields, &newOrder)
 		// An ipaddress object a function left (to_ip, to_net, ...) is
 		// kept as its text (#324), in the fields a function added too.
 		processedValue = textify(processedValue)
@@ -2370,7 +2476,7 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 					continue
 				}
 				// Reject entire match
-				return nil, raise
+				return nil, nil, raise
 			}
 			if raise == nil {
 				raise = asPyRaise(err)
@@ -2413,7 +2519,10 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		varIndex++
 	}
 
-	return result, raise
+	if done > 0 {
+		account()
+	}
+	return result, order, raise
 }
 
 // setExtensionLine reports whether cp is one of gottp's set() extension
@@ -2453,10 +2562,12 @@ func (r *Runtime) matchFuncOverridden(name string) bool {
 //
 // The name is the call's argument as written: TTP doesn't read it as a
 // template variable (#147).
-func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string) (result interface{}, keep bool, fields map[string]interface{}, err error) {
+//
+// fieldOrder is fields' keys in the order the macro's dict has them.
+func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string) (result interface{}, keep bool, fields map[string]interface{}, fieldOrder []string, err error) {
 	name := strings.TrimSpace(compiler.MacroName(c))
 	if name == "" {
-		return value, true, nil, nil
+		return value, true, nil, nil, nil
 	}
 	fail := func(err error) error {
 		return &pyRaise{fmt.Errorf("match variable %q: macro %s failed: %w%s", varName, name, err, raiseNote(err))}
@@ -2470,51 +2581,68 @@ func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string)
 		}
 	}
 	if err := r.pythonMacroCall(name); err != nil {
-		return nil, false, nil, fail(err)
+		return nil, false, nil, nil, fail(err)
 	}
 	if lang != "starlark" || isGo {
 		res, _, err := r.execMacro(lang, name, value)
 		if err != nil {
 			err = r.pythonNotFound(name, err)
 			if macroErrorIsNotFound(err) || macro.IsKeyError(err) {
-				return value, true, nil, nil
+				return value, true, nil, nil, nil
 			}
-			return nil, false, nil, fail(err)
+			return nil, false, nil, nil, fail(err)
 		}
 		switch v := res.(type) {
 		case nil:
-			return value, true, nil, nil
+			return value, true, nil, nil, nil
 		case bool:
-			return value, v, nil, nil
+			return value, v, nil, nil, nil
 		}
-		return res, true, nil, nil
+		return res, true, nil, nil, nil
 	}
 	engine, err := r.starlarkMacros()
 	if err != nil {
-		return nil, false, nil, fail(err)
+		return nil, false, nil, nil, fail(err)
 	}
 	res, err := engine.ExecuteMacroStarlarkOn(nil, name, engine.GoToStarlark(value))
 	if err != nil {
 		err = r.pythonNotFound(name, err)
 		if macroErrorIsNotFound(err) || macro.IsKeyError(err) {
-			return value, true, nil, nil
+			return value, true, nil, nil, nil
 		}
-		return nil, false, nil, fail(err)
+		return nil, false, nil, nil, fail(err)
 	}
 	switch v := res.(type) {
 	case starlark.NoneType:
-		return value, true, nil, nil
+		return value, true, nil, nil, nil
 	case starlark.Bool:
-		return value, bool(v), nil, nil
+		return value, bool(v), nil, nil, nil
 	case starlark.Tuple:
 		if len(v) == 2 {
 			if d, ok := v[1].(*starlark.Dict); ok {
-				fields, _ := engine.StarlarkToGo(d).(map[string]interface{})
-				return engine.StarlarkToGo(v[0]), true, fields, nil
+				f, err := engine.StarlarkToGo(d)
+				if err != nil {
+					return nil, false, nil, nil, fail(err)
+				}
+				fields, _ := f.(map[string]interface{})
+				x, err := engine.StarlarkToGo(v[0])
+				if err != nil {
+					return nil, false, nil, nil, fail(err)
+				}
+				for _, k := range d.Keys() {
+					if ks, ok := k.(starlark.String); ok {
+						fieldOrder = append(fieldOrder, string(ks))
+					}
+				}
+				return x, true, fields, fieldOrder, nil
 			}
 		}
 	}
-	return engine.StarlarkToGo(res), true, nil, nil
+	x, err := engine.StarlarkToGo(res)
+	if err != nil {
+		return nil, false, nil, nil, fail(err)
+	}
+	return x, true, nil, nil, nil
 }
 
 // hasIgnoreFunction reports whether v has an ignore function.
@@ -2679,7 +2807,7 @@ func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, er
 		}
 		switch sv.(type) {
 		case starlark.String, starlark.Bool, starlark.NoneType:
-			res = m.StarlarkToGo(sv)
+			res, _ = m.StarlarkToGo(sv) // a scalar: no error
 		default:
 			typeName = macro.PyTypeName(sv)
 		}
@@ -3215,9 +3343,13 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 		}
 		if res == starlark.None {
 			// The macro may have changed its argument in place.
-			return engine.StarlarkToGo(dataVal), nil
+			res = dataVal
 		}
-		return engine.StarlarkToGo(res), nil
+		out, err := engine.StarlarkToGo(res)
+		if err != nil {
+			return nil, fmt.Errorf("output macro %s failed: %w", name, err)
+		}
+		return out, nil
 	}
 
 	res, arg, err := r.execMacro(macroLang, name, data)

@@ -1,0 +1,12 @@
+<macro>
+def m(data):
+    data["_keys"] = data.get("_keys", "") + "|" + ",".join([k for k in data.keys() if k != "_keys"])
+    return data
+</macro>
+<group name="p" macro="m">
+router {{ r }}
+ <group name="c1">
+ neighbor {{ nb }}
+ </group>
+ asn {{ asn }}
+</group>

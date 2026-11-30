@@ -8,9 +8,9 @@ import (
 )
 
 // TestGroupMacro_InvalidSyntaxWarnsAtCompileTime covers
-// https://github.com/roc-ops/gottp/issues/26. `del data[key]` isn't valid
-// syntax in this version of go.starlark.net at all, so the macro source
-// fails to compile at registration time - which is intentionally
+// https://github.com/roc-ops/gottp/issues/26. A walrus (n := x) isn't valid
+// syntax in Starlark, and gottp doesn't rewrite it (#377), so the macro
+// source fails to compile at registration time - which is intentionally
 // non-fatal (matching Python TTP's "an unavailable macro is silently
 // skipped" behavior). Previously that compile failure was swallowed with
 // no visible error anywhere: CompileTemplate produced no warning, and the
@@ -21,8 +21,8 @@ func TestGroupMacro_InvalidSyntaxWarnsAtCompileTime(t *testing.T) {
 	template := `<template>
 <macro>
 def relabel(data):
-    data["name"] = data["ifname"]
-    del data["ifname"]
+    if (n := data["ifname"]):
+        data["name"] = n
     return data
 </macro>
 <group name="interfaces*" macro="relabel">

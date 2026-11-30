@@ -192,7 +192,7 @@ const (
 
 // pyHelpers are the predeclared helpers of rewritePython.
 func pyHelpers() starlark.StringDict {
-	return starlark.StringDict{
+	h := starlark.StringDict{
 		pyIndexName:     starlark.NewBuiltin(pyIndexName, pyIndexBuiltin),
 		pySliceName:     starlark.NewBuiltin(pySliceName, pySliceBuiltin),
 		pyPercentName:   starlark.NewBuiltin(pyPercentName, pyPercentBuiltin),
@@ -204,6 +204,10 @@ func pyHelpers() starlark.StringDict {
 		pyPowName:       starlark.NewBuiltin(pyPowName, pyPow),
 		pySetName:       starlark.Universe["set"],
 	}
+	for k, v := range syntaxHelpers() {
+		h[k] = v
+	}
+	return h
 }
 
 // x[y]: a non-ASCII string's character y, else Starlark's x[y].

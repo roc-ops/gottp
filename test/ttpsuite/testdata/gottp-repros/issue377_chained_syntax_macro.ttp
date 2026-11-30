@@ -1,0 +1,21 @@
+<macro>
+def m(data):
+    n = int(data["vlan"])
+    data["in_range"] = 4094 >= n > 1
+    data["band"] = "low" if 100 > n > 0 else "high"
+    a = b = []
+    a.append(data["intf"])
+    data["same"] = b
+    base = {"kind": "access", "mtu": 1500}
+    data["cfg"] = {**base, "mtu": 9000, "vlan": n}
+    first, *rest = data["intf"]
+    data["first"] = first
+    data["rest"] = [*rest, "!"]
+    del data["cfg"]["kind"]
+    assert n > 0, "vlan must be positive"
+    return data
+</macro>
+<group name="intf" macro="m">
+interface {{ intf }}
+ switchport vlan {{ vlan }}
+</group>

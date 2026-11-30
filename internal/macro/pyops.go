@@ -24,13 +24,19 @@ import (
 //
 // A ** that isn't a binary operator (f(**kw), def f(**kw)) is left alone,
 // as is a dict display, {} included, and {**d}, which Starlark rejects.
-func pythonOperators(src string) (string, pyMarks) {
+func pythonOperators(src string) (string, pyMarks, error) {
 	toks := pyTokens(src)
 	if len(toks) == 0 {
-		return src, nil
+		return src, nil, nil
 	}
 	match := matchBrackets(toks)
-	var edits []opEdit
+	se, err := pythonSyntax(src, toks, match)
+	if err != nil {
+		return "", nil, err
+	}
+	// pythonSyntax's opening edits go first at an offset, its closing ones
+	// last (the sort below is stable).
+	edits := append([]opEdit(nil), se.pre...)
 	for i, t := range toks {
 		switch {
 		case t.kind == tokName && t.text == "is":
@@ -59,7 +65,7 @@ func pythonOperators(src string) (string, pyMarks) {
 				opEdit{at: toks[right].end, s: ")", closing: true})
 		case t.kind == tokOpen && t.text == "{":
 			j := match[i]
-			if j < 0 || !isSetDisplay(toks, match, i, j) {
+			if j < 0 || se.sets[i] || !isSetDisplay(toks, match, i, j) {
 				continue
 			}
 			edits = append(edits,
@@ -67,8 +73,18 @@ func pythonOperators(src string) (string, pyMarks) {
 				opEdit{at: toks[j].start, del: 1, s: "])"})
 		}
 	}
+	edits = append(edits, se.post...)
 	if len(edits) == 0 {
-		return src, nil
+		return src, nil, nil
+	}
+	// A span a rewrite moves (the targets of a = b = v) must have no other
+	// edit in it.
+	for _, m := range se.moved {
+		for _, e := range edits {
+			if e.at > m[0] && e.at < m[1] {
+				return "", nil, unsupported(src, m[0], "a chained assignment (a = b = v) whose later targets need rewriting themselves is not supported in gottp's macros; assign the value to a name first, then each target")
+			}
+		}
 	}
 	// At one offset, a ")" that closes a call goes before a "pow(" that
 	// opens one, and insertions go before a replacement; otherwise the
@@ -116,7 +132,7 @@ func pythonOperators(src string) (string, pyMarks) {
 		last = e.at + e.del
 	}
 	write(src[last:])
-	return b.String(), marks
+	return b.String(), marks, nil
 }
 
 // pyMark is what an operator pythonOperators rewrote was.
