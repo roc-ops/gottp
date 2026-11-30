@@ -199,6 +199,14 @@ var pySemanticsCases = []struct{ expr, want string }{
 	{"type(None).__name__", "'NoneType'"},
 	{"type(1)(\"7\")", "7"},
 	{"isinstance(\"a\", type(\"b\"))", "True"},
+	{"[type(x) for x in [1, \"a\"]] == [int, str]", "True"},
+	{"str in [type(1), type(\"a\")]", "True"},
+	{"len({type(1), type(2), int})", "1"},
+	{"{int: \"i\"}[type(1)]", "'i'"},
+	{"type(1) is int", "True"},
+	{"str(int)", "\"<class 'int'>\""},
+	{"str(type(int))", "\"<class 'type'>\""},
+	{"isinstance(True, int)", "True"},
 }
 
 // evalMacroExpr returns repr() of expr's value in a Starlark macro, or

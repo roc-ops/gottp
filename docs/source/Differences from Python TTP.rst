@@ -96,7 +96,8 @@ Macros
 
 * A ``<macro>`` without ``language`` is Starlark with Python built-ins and some
   Python-only syntax added, ``is``, ``**`` and set literals among it
-  (`#364 <https://github.com/roc-ops/gottp/issues/364>`_). f-strings,
+  (`#364 <https://github.com/roc-ops/gottp/issues/364>`_); ``is`` with a str
+  or number literal fails the compile, as CPython warns there. f-strings,
   ``import``, ``try``, ``with``, ``class``, ``global``, chained comparisons
   and chained assignment still fail to compile
   (`#377 <https://github.com/roc-ops/gottp/issues/377>`_). A generator expression

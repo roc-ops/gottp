@@ -60,7 +60,7 @@ func newStarlarkBlock(prog *starlark.Program, source string, globals starlark.St
 // immutable reports whether nothing can change v (see newStarlarkBlock).
 func immutable(v starlark.Value) bool {
 	switch v := v.(type) {
-	case starlark.NoneType, starlark.Bool, starlark.Int, starlark.Float, starlark.String, starlark.Bytes, *starlark.Builtin:
+	case starlark.NoneType, starlark.Bool, starlark.Int, starlark.Float, starlark.String, starlark.Bytes, *starlark.Builtin, *pyTypeObj:
 		return true
 	case starlark.Tuple:
 		for _, x := range v {

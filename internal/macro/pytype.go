@@ -14,11 +14,15 @@ import (
 // pyTypeObj is what type(x) returns in a macro (#367): Python's type
 // object, as far as a macro can see one. str(type("a")) is <class 'str'>,
 // type("a").__name__ is 'str', and calling it makes a value, as the
-// built-in of the same name does (type(x)("5")). It equals another type
-// object of the same type, and, through the comparisons rewritePython
-// rewrites (type(x) == str, type(x) == "dict", type(x) in (...)), the type
-// built-in and Starlark's name of the type, so that a macro written for
-// gottp, when type() returned that name, keeps working.
+// built-in of the same name does (type(x)("5")). The type built-ins (str,
+// int, float, bool, list, tuple, dict, set and bytes) are type objects
+// themselves, so type(1) == int, and type(1) in {int} and {int: 1}[type(1)]
+// work anywhere, as in Python: a type object equals, and hashes as, any
+// other of the same type. Through the comparisons rewritePython rewrites
+// (type(x) == "dict", type(x) in ("int", "float")) it also equals
+// Starlark's name of the type, so that a macro written for gottp, when
+// type() returned that name, keeps working. Starlark's hash() takes only
+// strings and bytes, so hash(int) fails, as hash(1) does.
 type pyTypeObj struct {
 	starName string // Starlark's name: "string", "dict", ...
 	pyName   string // Python's: "str", "dict", ...

@@ -1,6 +1,8 @@
 package macro
 
 import (
+	"fmt"
+
 	"go.starlark.net/syntax"
 )
 
@@ -21,7 +23,9 @@ import (
 //   - x is y and x is not y (marked by pythonOperators, #364): == and !=
 //     when either is None, True or False, which are singletons, typeEqual
 //     when either is a type (type(x) is str), else Python's identity
-//     (pyIs);
+//     (pyIs); either a str, bytes or number literal (x is "a", x is 1) is
+//     refused (*UnsupportedSyntaxError), as CPython's answer depends on
+//     interning and it warns;
 //   - x %= y, Python's %, and x **= y (marked), Python's **, as x = x % y
 //     and x = x ** y (#367); the target is evaluated twice, so one with a
 //     call in it (d[f()] %= 1) is refused (*UnsupportedSyntaxError).
@@ -68,6 +72,36 @@ func isSingleton(e syntax.Expr) bool {
 	}
 	id, ok := e.(*syntax.Ident)
 	return ok && (id.Name == "None" || id.Name == "True" || id.Name == "False")
+}
+
+// valueLiteralKind returns Python's name of the kind of literal e is (a
+// str, bytes, int or float literal, perhaps signed or in parentheses), or
+// "" for any other expression; None, True and False are not.
+func valueLiteralKind(e syntax.Expr) string {
+	for {
+		switch x := e.(type) {
+		case *syntax.ParenExpr:
+			e = x.X
+			continue
+		case *syntax.UnaryExpr:
+			if x.X != nil && (x.Op == syntax.MINUS || x.Op == syntax.PLUS || x.Op == syntax.TILDE) {
+				e = x.X
+				continue
+			}
+		case *syntax.Literal:
+			switch x.Token {
+			case syntax.STRING:
+				return "str"
+			case syntax.BYTES:
+				return "bytes"
+			case syntax.INT:
+				return "int"
+			case syntax.FLOAT:
+				return "float"
+			}
+		}
+		return ""
+	}
 }
 
 // cloneRead returns a copy of e, an augmented assignment's target, to read
@@ -257,6 +291,25 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 		if typeIn {
 			c, ok := x.X.(*syntax.CallExpr)
 			typeIn = ok && rw.isTypeCall(c)
+		}
+		// x is "Gi1/0", x is 1001: CPython's answer depends on interning
+		// and its small-int cache (int("1001") is 1001 is False) and it
+		// warns, so gottp refuses it rather than guess.
+		if is != 0 && rw.err == nil {
+			for _, op := range [2]syntax.Expr{x.X, x.Y} {
+				if kind := valueLiteralKind(op); kind != "" {
+					word := "is"
+					if is == markIsNot {
+						word = "is not"
+					}
+					art := "a"
+					if kind == "int" {
+						art = "an"
+					}
+					rw.err = &UnsupportedSyntaxError{Pos: x.OpPos, Msg: fmt.Sprintf("%q with %s %s literal is not supported in gottp's macros: Python compares identity, which for %s %s depends on the interpreter, and warns; use == to compare values", word, art, kind, art, kind)}
+					break
+				}
+			}
 		}
 		// x is None, x is True: Starlark's ==, as None, True and False
 		// equal only themselves.

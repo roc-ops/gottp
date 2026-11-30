@@ -124,8 +124,8 @@ func writePyRepr(b *strings.Builder, v starlark.Value, seen []starlark.Value) {
 	}
 }
 
-// pyStr, pyRepr and pyLen are str, repr and len. pyStr is one value, so
-// that isinstance knows it as str.
+// pyStr, pyRepr and pyLen are str, repr and len. pyStr is what the str
+// type object (pyTypeObj) calls.
 var (
 	pyStr  = starlark.NewBuiltin("str", pyStrBuiltin)
 	pyRepr = starlark.NewBuiltin("repr", pyReprBuiltin)

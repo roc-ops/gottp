@@ -148,6 +148,7 @@ const (
 	tokOp
 	tokOpen
 	tokClose
+	tokNewline // the end of a logical line
 )
 
 type pyToken struct {
@@ -179,11 +180,15 @@ var (
 	}
 )
 
-// pyTokens returns src's tokens, without comments, line continuations and
-// newlines.
+// pyTokens returns src's tokens, without comments and line continuations.
+// A line break outside brackets that isn't continued with a backslash ends
+// a logical line, and is a tokNewline (one for a run of them), so that an
+// operand doesn't reach into the next statement: in x = g, then (2) ** 2
+// on the next line, the "(2)" is not a call of g.
 func pyTokens(src string) []pyToken {
 	nop := func(int, string, int) {}
 	var toks []pyToken
+	depth := 0
 	for i := 0; i < len(src); {
 		c := src[i]
 		switch {
@@ -191,7 +196,16 @@ func pyTokens(src string) []pyToken {
 			for i < len(src) && src[i] != '\n' {
 				i++
 			}
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\\':
+		case c == '\\' && i+1 < len(src) && src[i+1] == '\n':
+			i += 2
+		case c == '\\' && i+2 < len(src) && src[i+1] == '\r' && src[i+2] == '\n':
+			i += 3
+		case c == '\n':
+			if depth == 0 && len(toks) > 0 && toks[len(toks)-1].kind != tokNewline {
+				toks = append(toks, pyToken{kind: tokNewline, start: i, end: i + 1})
+			}
+			i++
+		case c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\\':
 			i++
 		case c == '"' || c == '\'':
 			end := scanPyString(src, i, i, nop)
@@ -217,8 +231,12 @@ func pyTokens(src string) []pyToken {
 			i = j
 		case c == '(' || c == '[' || c == '{':
 			toks = append(toks, pyToken{kind: tokOpen, start: i, end: i + 1, text: src[i : i+1]})
+			depth++
 			i++
 		case c == ')' || c == ']' || c == '}':
+			if depth > 0 {
+				depth--
+			}
 			toks = append(toks, pyToken{kind: tokClose, start: i, end: i + 1, text: src[i : i+1]})
 			i++
 		default:
@@ -276,6 +294,8 @@ func matchBrackets(toks []pyToken) []int {
 
 // primaryStart returns the index of the first token of the primary (an
 // atom and its trailers: a.b, f(x), x[i]) that ends at token k, or -1.
+// It stops at a tokNewline, which is no operand: a bracket that starts a
+// logical line is an atom, not a trailer of the line before.
 func primaryStart(toks []pyToken, match []int, k int) int {
 	for {
 		t := toks[k]
@@ -305,7 +325,7 @@ func primaryStart(toks []pyToken, match []int, k int) int {
 
 // unaryEnd returns the index of the last token of the unary expression
 // (unary +, - and ~ before a primary, which may be raised to a power)
-// that starts at token k, or -1.
+// that starts at token k, or -1. Its trailers stop at a tokNewline.
 func unaryEnd(toks []pyToken, match []int, k int) int {
 	for k < len(toks) && toks[k].kind == tokOp && (toks[k].text == "-" || toks[k].text == "+" || toks[k].text == "~") {
 		k++

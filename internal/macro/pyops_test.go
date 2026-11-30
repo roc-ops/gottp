@@ -29,6 +29,22 @@ func TestPythonOperators(t *testing.T) {
 		{`{x for x in y}`, S + `([x for x in y])`},
 		{`{(1, 2), f(a, {3})}`, S + `([(1, 2), f(a, ` + S + `([3]))])`},
 		{`{a ** 2}`, S + `([` + P + `(a , 2)])`},
+		// a logical line ends an operand: a bracket on the next line is an
+		// atom, not a call or subscript of the line before
+		{"x = g\n(2) ** 2", "x = g\n" + P + "((2) , 2)"},
+		{"y = x ** 2\n(a, b) = (y, 1)", "y = " + P + "(x , 2)\n(a, b) = (y, 1)"},
+		{"n = 2 ** 3\n[o.append(i) for i in r]", "n = " + P + "(2 , 3)\n[o.append(i) for i in r]"},
+		{"y = x ** 2  # c\n\n(a, b) = (y, 1)", "y = " + P + "(x , 2)  # c\n\n(a, b) = (y, 1)"},
+		{"x = f\r\n[1][0] ** 2", "x = f\r\n" + P + "([1][0] , 2)"},
+		{"s = g\n{1, 2}", "s = g\n" + S + "([1, 2])"},
+		{"t = a\n(b) is c", "t = a\n(b) == c"},
+		// but not inside brackets or after a backslash
+		{"f(x **\n  2)", "f(" + P + "(x ,\n  2))"},
+		{"f(x\n  [0] ** 2)", "f(" + P + "(x\n  [0] , 2))"},
+		{"c = 2 \\\n  ** 3", "c = " + P + "(2 \\\n  , 3)"},
+		{"e = x ** \\\n  y\\\n  [0]", "e = " + P + "(x , \\\n  y\\\n  [0])"},
+		{"k = (a\n  is b)", "k = (a\n  == b)"},
+		{"u = {a,\n  b}", "u = " + S + "([a,\n  b])"},
 		// left alone
 		{`{}`, `{}`},
 		{`{"a": 1, "b": {2: 3}}`, `{"a": 1, "b": {2: 3}}`},
@@ -74,7 +90,7 @@ func TestPythonOperatorsMacro(t *testing.T) {
 		{"def f(data):\n    data['n'] = 3\n    data['n'] **= 2\n    return data\n", "{'n': 9}"},
 		{"def f(data):\n    o = [data]\n    o[0]['s'] = '%s!'\n    o[0]['s'] %= 'hi'\n    return data\n", "{'s': 'hi!'}"},
 		// a mark after a rewrite that moved columns on its line
-		{"def f(data):\n    return [2 ** 3 is 8, {'é'} is not None, [1] is [1]]\n", "[True, True, False]"},
+		{"def f(data):\n    return [2 ** 3 is data, {'é'} is not None, [1] is [1]]\n", "[False, True, False]"},
 		// a block that binds is-like names keeps them
 		{"def f(data):\n    island, this = 1, 2\n    return island + this\n", "3"},
 	} {
@@ -105,6 +121,52 @@ func TestAugmentedAssignmentRefused(t *testing.T) {
 		if err == nil || !IsGottpRefusal(err) || !strings.Contains(err.Error(), ":2:") {
 			t.Errorf("%q: error %v, want gottp's refusal on line 2", src, err)
 		}
+	}
+}
+
+// TestIsLiteralRefused: is and is not against a str, bytes or number
+// literal fail the compile, naming the line, where CPython's answer
+// depends on interning (and it warns); against None, True and False they
+// compile.
+func TestIsLiteralRefused(t *testing.T) {
+	for _, expr := range []string{
+		`s is "Gi1/0"`, `int("1001") is 1001`, `s is not 1.5`, `b"x" is s`, `s is -1`, `s is ("a")`,
+	} {
+		src := "def f(s):\n    return " + expr + "\n"
+		_, err := LoadStarlarkSource(src, PythonBuiltins())
+		if err == nil || !IsGottpRefusal(err) || !strings.Contains(err.Error(), ":2:") || !strings.Contains(err.Error(), "use == to compare values") {
+			t.Errorf("%s: error %v, want gottp's refusal on line 2", expr, err)
+		}
+	}
+	for _, expr := range []string{`s is None`, `s is not True`, `s is (False)`, `s is s`, `type(s) is str`} {
+		src := "def f(s):\n    return " + expr + "\n"
+		if _, err := LoadStarlarkSource(src, PythonBuiltins()); err != nil {
+			t.Errorf("%s: %v", expr, err)
+		}
+	}
+}
+
+// TestTypeBuiltinsAreTypeObjects: the type built-ins are what type()
+// returns (#367), so they equal and hash as type(x) outside a rewritten
+// comparison; hash() itself takes only strings, as Starlark's does.
+func TestTypeBuiltinsAreTypeObjects(t *testing.T) {
+	for expr, want := range map[string]string{
+		`[type(x) for x in [1, "a"]] == [int, str]`: "True",
+		`str in [type(1), type("a")]`:              "True",
+		`len({type(1), type(2), int})`:             "1",
+		`{int: "i"}[type(1)]`:                      "'i'",
+		`(lambda t: t == int)(type(True))`:         "False",
+		`str(int)`:                                 `"<class 'int'>"`,
+		`int.__name__`:                             "'int'",
+		`int("ff", 16)`:                            "255",
+		`str(type(int))`:                           `"<class 'type'>"`,
+	} {
+		if got := evalMacroExpr(t, expr); got != want {
+			t.Errorf("%s: got %s, want %s", expr, got, want)
+		}
+	}
+	if got := evalMacroExpr(t, "hash(type(1))"); !strings.Contains(got, "want string or bytes") {
+		t.Errorf("hash(type(1)): got %s, want Starlark's error", got)
 	}
 }
 
