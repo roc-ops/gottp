@@ -21,7 +21,27 @@ import (
 // literal, json or yaml <vars> tag's (not a yaml mapping with a << merge
 // key or keys that aren't strings). A dict without an entry has no known
 // order.
+//
+// A list written as a tuple (a python literal's) is recorded too, at its
+// path, as TupleMark: gottp's values hold it as a list, which a Cerberus
+// schema must tell from a tuple.
 type KeyOrder map[string][]string
+
+// TupleMark is the KeyOrder entry of a list that was written as a tuple.
+var TupleMark = []string{"\x00tuple"}
+
+// IsTuple reports whether the list at path was written as a tuple.
+func (o KeyOrder) IsTuple(path []interface{}) bool {
+	if len(o) == 0 {
+		return false
+	}
+	keys, ok := o[KeyOrderPath(path)]
+	return ok && isTupleMark(keys)
+}
+
+func isTupleMark(keys []string) bool {
+	return len(keys) == 1 && keys[0] == TupleMark[0]
+}
 
 // VarsOrder is the KeyOrder of each of a set of variables, by name, with
 // paths from the variable's value: looking up one variable's order costs
@@ -48,6 +68,9 @@ func (o KeyOrder) Keys(path []interface{}) ([]string, bool) {
 		return nil, false
 	}
 	keys, ok := o[KeyOrderPath(path)]
+	if ok && isTupleMark(keys) {
+		return nil, false
+	}
 	return keys, ok
 }
 
@@ -158,6 +181,11 @@ func walkKeyOrder(v interface{}, path []interface{}, order map[uintptr][]string,
 			walkKeyOrder(child, append(append([]interface{}(nil), path...), k), order, record, depth+1)
 		}
 	case []interface{}:
+		if cap(x) > 0 {
+			if keys, ok := order[reflect.ValueOf(x).Pointer()]; ok && isTupleMark(keys) {
+				record(path, TupleMark)
+			}
+		}
 		for i, child := range x {
 			walkKeyOrder(child, append(append([]interface{}(nil), path...), i), order, record, depth+1)
 		}

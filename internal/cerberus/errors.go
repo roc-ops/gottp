@@ -2,7 +2,6 @@ package cerberus
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -283,47 +282,11 @@ func isTuple(v interface{}) bool {
 	return ok
 }
 
-// sortErrors is list.sort() on an ErrorList, as CPython 3.12 sorts a list
-// shorter than 64 items: count_run, reversing a descending run, then a
-// binary insertion sort. compare_paths_lt calls two equal paths each less
-// than the other, so the order of equal errors depends on the algorithm.
-// A longer list is sorted stably.
+// sortErrors is list.sort() on an ErrorList, as CPython 3.12 sorts it
+// (pySort). compare_paths_lt calls two equal paths each less than the
+// other, so the order of equal errors depends on the algorithm.
 func sortErrors(a []*verr) {
-	n := len(a)
-	if n < 2 {
-		return
-	}
-	if n >= 64 {
-		sort.SliceStable(a, func(i, j int) bool { return verrLt(a[i], a[j]) })
-		return
-	}
-	run := 2
-	if verrLt(a[1], a[0]) {
-		for run < n && verrLt(a[run], a[run-1]) {
-			run++
-		}
-		for i, j := 0, run-1; i < j; i, j = i+1, j-1 {
-			a[i], a[j] = a[j], a[i]
-		}
-	} else {
-		for run < n && !verrLt(a[run], a[run-1]) {
-			run++
-		}
-	}
-	for start := run; start < n; start++ {
-		pivot := a[start]
-		l, r := 0, start
-		for l < r {
-			p := l + (r-l)>>1
-			if verrLt(pivot, a[p]) {
-				r = p
-			} else {
-				l = p + 1
-			}
-		}
-		copy(a[l+1:start+1], a[l:start])
-		a[l] = pivot
-	}
+	pySort(a, verrLt)
 }
 
 // hasCode is `definition in error_list`.

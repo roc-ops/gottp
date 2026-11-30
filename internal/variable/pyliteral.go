@@ -1,6 +1,7 @@
 package variable
 
 import (
+	"reflect"
 	"errors"
 	"fmt"
 	"math"
@@ -241,6 +242,14 @@ func (p *pyLiteralParser) sequence(end byte) (interface{}, error) {
 				return items[0], nil
 			}
 			p.tuple = end == ')'
+			if p.tuple && p.order != nil {
+				// Record it, by its identity: a tuple keeps a
+				// backing array of its own even when empty.
+				if cap(items) == 0 {
+					items = make([]interface{}, 0, 1)
+				}
+				p.order[reflect.ValueOf(items).Pointer()] = TupleMark
+			}
 			return items, nil
 		}
 		v, err := p.value()

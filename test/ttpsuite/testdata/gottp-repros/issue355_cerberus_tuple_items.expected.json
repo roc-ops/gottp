@@ -1,0 +1,37 @@
+[
+ [
+  {
+   "g": [
+    {
+     "vals": [
+      "a",
+      "b"
+     ],
+     "interface": "Lo0",
+     "valid": false,
+     "e": {
+      "vals": [
+       {
+        "1": [
+         "must be of integer type"
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "vals": [
+      "a"
+     ],
+     "interface": "Lo1",
+     "valid": false,
+     "e": {
+      "vals": [
+       "length of list should be 2, it is 1"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+]

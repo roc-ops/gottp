@@ -253,6 +253,9 @@ func (c *converter) conv(v interface{}, path []interface{}) interface{} {
 		for i, e := range x {
 			out[i] = c.conv(e, c.sub(path, i))
 		}
+		if c.track && c.order.IsTuple(path) {
+			return tuple(out) // written as a tuple
+		}
 		return out
 	case map[string]interface{}:
 		var keys []string

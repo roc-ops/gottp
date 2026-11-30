@@ -1,0 +1,7 @@
+<vars>
+sch = {'vals': {'type': 'list', 'items': ({'type': 'string'}, {'type': 'integer'})}, 'interface': {'type': 'string', 'excludes': ()}}
+</vars>
+<group name="g*" validate="sch, errors='e'">
+interface {{ interface }}
+ vals {{ vals | split(",") }}
+</group>

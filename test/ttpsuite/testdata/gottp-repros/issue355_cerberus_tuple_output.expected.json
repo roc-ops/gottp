@@ -1,0 +1,21 @@
+[
+ [
+  {
+   "valid": false,
+   "info": "{valid}",
+   "e": {
+    "g": [
+     {
+      "0": [
+       {
+        "interface": [
+         "must be of ('boolean', 'integer') type"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+]

@@ -1,0 +1,7 @@
+<vars>
+sch = {'interface': {'type': ('boolean', 'dict')}, 'description': {'allowed': ('d', 'e')}}
+</vars>
+<group name="g*" validate="sch, errors='e'">
+interface {{ interface }}
+ description {{ description }}
+</group>

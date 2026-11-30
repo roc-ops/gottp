@@ -975,6 +975,11 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue259_group_validate_rule_order_json` | the same with `<vars load="json">` | passes |
 | `issue259_group_validate_rule_order_yaml` | the same with `<vars load="yaml">` | passes |
 | `issue259_group_validate_nonstring_keys` | `result=2.5` and `errors=True` add the keys `"2.5"` and `"true"`, as TTP's JSON has them (#259) | passes |
+| `issue355_cerberus_tuple_type_message` | a `<vars>` tuple is a tuple: `must be of ('boolean', 'dict') type`, and `allowed` with a tuple (#355) | passes |
+| `issue355_cerberus_tuple_hashable` | a tuple where Cerberus wants a hashable value (`rename`, `dependencies`) passes the schema check (#355) | passes |
+| `issue355_cerberus_tuple_items` | `items` given as a tuple of rules, and an empty tuple (#355) | passes |
+| `issue355_cerberus_tuple_output` | output `validate` with a tuple `type` (#355) | passes |
+| `issue355_cerberus_many_equal_errors` | 210 errors, three per field with equal paths, in Cerberus's order (#355) | passes |
 | `issue80_output_validate_nonstring_keys` | output `validate` with `result=None` and `errors=True` (#80) | passes |
 | `issue364_is_set_pow_macro` | a group macro with `is None`, `is not None`, `type(x) is str`, set displays and comprehensions, `**` and `**=` (#364) | passes |
 | `issue365_macro_data_key_order` | a macro's `data.keys()` is in TTP's order, the order the values were added, the same on every parse (#365, #376) | passes |

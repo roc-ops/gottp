@@ -316,3 +316,39 @@ func TestCerberusRegexFailsTheCompile(t *testing.T) {
 		}
 	}
 }
+
+// TestCerberusTupleSurvivesSaving: a <vars> tuple stays a tuple for
+// Cerberus in a saved template (#355).
+func TestCerberusTupleSurvivesSaving(t *testing.T) {
+	ct, err := CompileTemplate(`<vars>
+sch = {'interface': {'type': ('boolean', 'dict')}}
+</vars>
+<group name="g" validate="sch, errors='e'">
+interface {{ interface }}
+</group>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"g":{"e":{"interface":["must be of ('boolean', 'dict') type"]},"interface":"Lo0","valid":false}}]`
+	check := func(name string, ct *CompiledTemplate) {
+		got, err := ct.Parse(Inputs{"Default_Input": "interface Lo0\n"}, nil, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if b, _ := json.Marshal(got); string(b) != want {
+			t.Errorf("%s: result %s, want %s", name, b, want)
+		}
+	}
+	check("compiled", ct)
+	for _, f := range []SerializationFormat{FormatJSON, FormatYAML, FormatGob} {
+		data, err := SaveCompiledTemplateToBytes(ct, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := LoadCompiledTemplateFromBytes(data, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(fmt.Sprintf("saved as %v", f), loaded)
+	}
+}
