@@ -177,6 +177,26 @@ func TestEscapePathKey(t *testing.T) {
 	}
 }
 
+// TestIndexMapsNestedLists pins the path of a record in a list in a list:
+// every index follows the key ("a[0][1]"), which the editor's
+// parseResultPath reads as item 1 of item 0 of "a".
+func TestIndexMapsNestedLists(t *testing.T) {
+	x0 := map[string]interface{}{"x": "1"}
+	x1 := map[string]interface{}{"x": "2"}
+	k := map[string]interface{}{"v": "3"}
+	results := map[string]interface{}{
+		"a":     []interface{}{[]interface{}{x0, x1}},
+		"Gi[1]": []interface{}{[]map[string]interface{}{k}},
+	}
+	out := make(map[uintptr]string)
+	indexMaps(results, "", out)
+	for m, want := range map[*map[string]interface{}]string{&x0: "a[0][0]", &x1: "a[0][1]", &k: `Gi\[1][0][0]`} {
+		if got := out[mapID(*m)]; got != want {
+			t.Errorf("path of %v = %q, want %q", *m, got, want)
+		}
+	}
+}
+
 func compileTop(t *testing.T, tmpl string) *compiler.CompiledGroup {
 	t.Helper()
 	pt, err := parser.ParseTemplate(tmpl)

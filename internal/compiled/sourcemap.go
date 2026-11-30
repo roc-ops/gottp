@@ -36,6 +36,10 @@ type MatchMapping struct {
 	// Template is the name of the child template whose group matched, for
 	// a template with child templates (MergeSourceMap); "" otherwise.
 	Template string
+	// TemplateIndex is the child template's position among the children
+	// (CompiledTemplate.TemplateNames), set with Template; it tells apart
+	// two children with one name.
+	TemplateIndex int
 }
 
 // VarRange represents the character range for a variable within a match

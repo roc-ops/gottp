@@ -1819,7 +1819,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
             // Matched line - add gutter marker
             // Use range that spans the entire line (including wrapped parts) for proper glyph margin display
             const groupNames = lineMapping.Matches && lineMapping.Matches.length > 0
-                ? lineMapping.Matches.map(m => m.GroupName || 'unnamed').join(', ')
+                ? lineMapping.Matches.map(m => escapeMarkdown(m.GroupName || 'unnamed')).join(', ')
                 : 'matched';
             
             decorations.push({
@@ -2020,10 +2020,12 @@ function findResultPathAtPosition(model, position) {
     }
     
     // Try YAML key format
-    const yamlKeyRegex = /^(\s*)([^:]+):/;
-    const yamlMatch = line.match(yamlKeyRegex);
-    if (yamlMatch && column <= yamlMatch[0].length) {
-        const key = yamlMatch[2].trim();
+    // The key runs to the first ":" followed by whitespace, so a key with
+    // ":" in it ("lag-4:1629") is read whole; a quoted key is unquoted
+    // (yamlKeyOfLine).
+    const yamlKey = yamlKeyOfLine(line);
+    if (yamlKey && column <= yamlKey.end) {
+        const key = yamlKey.key;
         if (sourceMapNavigationData.resultPathToMatches[escapeResultPathKey(key)]) {
             return escapeResultPathKey(key);
         }

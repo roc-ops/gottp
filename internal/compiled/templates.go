@@ -230,15 +230,16 @@ func (d *DeferredTemplates) Discard() {
 }
 
 // MergeSourceMap adds src, the source map of child template template's
-// parse, to dst, the source map of the whole parse, and tags each of src's
-// matches with template (MatchMapping.Template). An input of src whose key
+// parse, the index-th child, to dst, the source map of the whole parse,
+// and tags each of src's matches with template and index
+// (MatchMapping.Template, TemplateIndex). An input of src whose key
 // dst has with the same text (data passed by the caller, which every child
 // parses, or two children's equal <input> tags) adds its matches to that
 // input's lines, after those already there. One whose key dst has with
 // other text (two children's <input> tags of one name) is added under the
 // next key of its input name that dst doesn't use, as the i-th datum of a
 // name is keyed (name, a NUL and i).
-func MergeSourceMap(dst, src *SourceMap, template string) {
+func MergeSourceMap(dst, src *SourceMap, template string, index int) {
 	if dst.Inputs == nil {
 		dst.Inputs = make(map[string]*InputSourceMap)
 	}
@@ -252,6 +253,7 @@ func MergeSourceMap(dst, src *SourceMap, template string) {
 		for _, line := range in.Lines {
 			for _, m := range line.Matches {
 				m.Template = template
+				m.TemplateIndex = index
 			}
 		}
 		name := key

@@ -13,6 +13,8 @@ The next release makes more of Starlark macros follow Python, adds limits to eac
 
 It also makes match variable functions follow Python TTP 0.10.1 for `ipaddress` values, for values and arguments that aren't strings, and for which arguments are template variables ([#324](https://github.com/roc-ops/gottp/issues/324), [#325](https://github.com/roc-ops/gottp/issues/325), [#326](https://github.com/roc-ops/gottp/issues/326), [#327](https://github.com/roc-ops/gottp/issues/327), [#328](https://github.com/roc-ops/gottp/issues/328), [#329](https://github.com/roc-ops/gottp/issues/329)). Most templates give the same results. A template whose functions TTP's Python code would raise on now fails the parse with TTP's exception, and a few calls give TTP's results where gottp gave others. Re-run your templates against known inputs, and read `CompiledTemplate.GetWarnings()`: a string argument that names a template variable but is now read as text gets a warning. [CHANGELOG.md](../CHANGELOG.md#unreleased) lists every change.
 
+Source maps change too: a `[` inside a result key is now escaped in `MatchMapping.ResultPath` (`Gi\[1]` is the key `Gi[1]`; `Gi[1]` is item 1 of `Gi`), and a match of a child template carries `MatchMapping.TemplateIndex`, the child's position, which tells apart two children of one name ([Source maps](#source-maps)).
+
 ### Checklist
 
 1. **Functions after `to_int`, `to_float` or `to_list`.** A function written for text raises on an int, a float or a list, as in TTP: `to_int | contains("1")`, `to_int | isdigit`, `to_int | uptimeparse`, `to_int | item(0)`, `to_list | contains_re("x")`, `to_list | replaceall("a", "b")`. Put the text functions before the conversion (`isdigit | to_int`), or convert back with `to_str` first ([Values that aren't strings](#values-that-arent-strings)).
@@ -21,6 +23,7 @@ It also makes match variable functions follow Python TTP 0.10.1 for `ipaddress` 
 4. **`rlookup` and `gpvlookup`.** They now do what TTP's do, which is not what gottp's did ([`rlookup` and `gpvlookup`](#rlookup-and-gpvlookup)).
 5. **Arguments that aren't strings.** `exclude(1)`, `contains(None)`, `sformat(1)`, `item("x")`, `resub(1, "X")` and a list or dict argument to `equal`, `contains` and the other functions that read a variable fail the parse, as in TTP. Quote the argument.
 6. **`set()` on a line of its own.** It needs a positional value: `{{ f | set("x") }}`, not `set(value="x")`, which fails the compile.
+7. **Code that reads source map ResultPaths.** Unescape `\[` as you unescape `\.`; only unescaped `[n]`s at a segment's end are indices, and a segment can have more than one (`a[0][1]`, a list in a list). To find a child template's item of the results, use `MatchMapping.TemplateIndex`, not a lookup of `Template` in `TemplateNames` ([Source maps](#source-maps)).
 
 ### Macros
 
@@ -130,7 +133,9 @@ Both are ports of TTP's now ([#328](https://github.com/roc-ops/gottp/issues/328)
 
 ### Source maps
 
-A `[` inside a result key is escaped in `MatchMapping.ResultPath`, as `.`, `*` and `\` are: the key `Gi[1]` is `Gi\[1]`, and `Gi[1]` is item 1 of `Gi` ([#184](https://github.com/roc-ops/gottp/issues/184)). Code that splits a ResultPath should unescape `\[`; only an unescaped `[n]` at a segment's end is an index.
+A `[` inside a result key is escaped in `MatchMapping.ResultPath`, as `.`, `*` and `\` are: the key `Gi[1]` is `Gi\[1]`, and `Gi[1]` is item 1 of `Gi` ([#184](https://github.com/roc-ops/gottp/issues/184)). Code that splits a ResultPath should unescape `\[`; only unescaped `[n]`s at a segment's end are indices (`a[0][1]` is item 1 of item 0 of `a`).
+
+For a template with child `<template>`s, each match now has `MatchMapping.TemplateIndex`, the position of its child among the children (`CompiledTemplate.TemplateNames`), which is the child's item of the results with the default `list` structure. Two children can have one name, so finding a child's item by `Template` takes the first of them; use `TemplateIndex`. It is 0, and left out of the JSON, for the first child and for a template without child templates. `Template` still names the child.
 
 ## Upgrading from v0.1.14 to v0.2.0
 

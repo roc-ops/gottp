@@ -133,8 +133,14 @@ func TestParseTemplateGivesTemplateNames(t *testing.T) {
 		if got != c.want {
 			t.Errorf("templateNames = %q, want %q", got, c.want)
 		}
-		if _, ok := res["sourceMap"]; !ok {
+		sm, ok := res["sourceMap"].(string)
+		if !ok {
 			t.Error("no source map")
+		}
+		// The second child's matches carry its position, which tells apart
+		// two children with one name.
+		if want := c.want != ""; strings.Contains(sm, `"TemplateIndex":1`) != want {
+			t.Errorf("sourceMap = %s, want TemplateIndex 1: %v", sm, want)
 		}
 	}
 }

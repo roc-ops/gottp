@@ -17,12 +17,14 @@
 
     /**
      * Parse a ResultPath into its segments: each segment's key, unescaped,
-     * and its array index, or null. Only an unescaped trailing "[n]" is an
-     * index, so "Gi\\[1]" is the key "Gi[1]" and "Gi[1]" is item 1 of "Gi".
-     * A key's trailing unescaped "*"s (path formatters) are dropped; escaped
-     * ones are kept. "" (the root) gives [].
+     * and its array indices. Only unescaped trailing "[n]"s are indices, so
+     * "Gi\\[1]" is the key "Gi[1]", "Gi[1]" is item 1 of "Gi", and "a[0][1]"
+     * is item 1 of item 0 of "a" (a list in a list). index is the last
+     * index, or null; indices are all of them, outermost first. A key's
+     * trailing unescaped "*"s (path formatters) are dropped; escaped ones
+     * are kept. "" (the root) gives [].
      * @param {string} path
-     * @returns {Array<{key: string, index: number|null}>}
+     * @returns {Array<{key: string, index: number|null, indices: number[]}>}
      */
     function parseResultPath(path) {
         if (!path) {
@@ -33,24 +35,29 @@
         // escaped.
         let chars = [];
         const end = () => {
-            let index = null;
+            const indices = [];
             let n = chars.length;
-            // An unescaped "[digits]" at the end is an array index.
-            if (n >= 3 && chars[n - 1].c === ']' && !chars[n - 1].esc) {
+            // Each unescaped "[digits]" at the end is an array index.
+            while (n >= 3 && chars[n - 1].c === ']' && !chars[n - 1].esc) {
                 let j = n - 2;
                 while (j >= 0 && !chars[j].esc && chars[j].c >= '0' && chars[j].c <= '9') {
                     j--;
                 }
-                if (j >= 0 && j < n - 2 && chars[j].c === '[' && !chars[j].esc) {
-                    index = parseInt(chars.slice(j + 1, n - 1).map(x => x.c).join(''), 10);
-                    n = j;
+                if (!(j >= 0 && j < n - 2 && chars[j].c === '[' && !chars[j].esc)) {
+                    break;
                 }
+                indices.unshift(parseInt(chars.slice(j + 1, n - 1).map(x => x.c).join(''), 10));
+                n = j;
             }
             // Trailing unescaped "*"s are path formatters.
             while (n > 0 && chars[n - 1].c === '*' && !chars[n - 1].esc) {
                 n--;
             }
-            segments.push({ key: chars.slice(0, n).map(x => x.c).join(''), index });
+            segments.push({
+                key: chars.slice(0, n).map(x => x.c).join(''),
+                index: indices.length > 0 ? indices[indices.length - 1] : null,
+                indices,
+            });
             chars = [];
         };
         for (let i = 0; i < path.length; i++) {
@@ -77,7 +84,7 @@
      * @returns {string[]}
      */
     function splitResultPath(path) {
-        return parseResultPath(path).map(s => s.index === null ? s.key : s.key + '[' + s.index + ']');
+        return parseResultPath(path).map(s => s.key + s.indices.map(i => '[' + i + ']').join(''));
     }
 
     /**
@@ -90,16 +97,22 @@
     }
 
     /**
-     * Join result keys into a ResultPath. A key may be given with an array
-     * index as {key, index}, which gives "key[index]" (an index of null
-     * gives the key alone).
-     * @param {Array<string|{key: string, index: number|null}>} keys
+     * Join result keys into a ResultPath. A key may be given with array
+     * indices as {key, indices} ("key[0][1]") or with one as {key, index}
+     * ("key[index]"; an index of null gives the key alone). indices, when
+     * given, wins over index.
+     * @param {Array<string|{key: string, index?: number|null, indices?: number[]}>} keys
      * @returns {string}
      */
     function joinResultPath(keys) {
-        return keys.map(k => (typeof k === 'object' && k !== null)
-            ? escapeResultPathKey(k.key) + (k.index === null || k.index === undefined ? '' : '[' + k.index + ']')
-            : escapeResultPathKey(k)).join('.');
+        return keys.map(k => {
+            if (typeof k !== 'object' || k === null) {
+                return escapeResultPathKey(k);
+            }
+            const indices = Array.isArray(k.indices) ? k.indices
+                : (k.index === null || k.index === undefined ? [] : [k.index]);
+            return escapeResultPathKey(k.key) + indices.map(i => '[' + i + ']').join('');
+        }).join('.');
     }
 
     /**
@@ -125,6 +138,8 @@
     /**
      * Split a segment's array index from its key: "smms[0]" gives
      * {key: "smms", index: 0}; "smms" gives {key: "smms", index: null}.
+     * Only the last index is split off: "a[0][1]" gives {key: "a[0]",
+     * index: 1}.
      * @param {string} segment - an unescaped segment
      */
     function segmentKeyAndIndex(segment) {
@@ -134,7 +149,8 @@
 
     // The last text scanJSONKeys scanned, its entries, and the entries by
     // line (keys only) and by path.
-    let scanCache = { text: null, entries: null, byLine: null, byPath: null };
+    // itemStarts[i] is where the i-th item of the outermost array starts.
+    let scanCache = { text: null, entries: null, byLine: null, byPath: null, itemStarts: null };
 
     /**
      * Scan pretty-printed (or any) JSON text for the position of every
@@ -162,6 +178,7 @@
             return scanCache;
         }
         const entries = [];
+        const itemStarts = [];
         const stack = [];
         let line = 1;
         let col = 1;
@@ -193,6 +210,12 @@
                 continue;
             }
             const top = stack[stack.length - 1];
+            // Where each item of the outermost array starts (a child
+            // template's results), even one without keys.
+            if (stack.length === 1 && top.type === 'arr' && itemStarts[top.idx] === undefined
+                && c !== ',' && c !== ']' && c !== ' ' && c !== '\t' && c !== '\r') {
+                itemStarts[top.idx] = { line, col };
+            }
             if (c === '"') {
                 let j = i + 1;
                 while (j < text.length && text[j] !== '"') {
@@ -248,13 +271,14 @@
             }
             byPath.get(e.path).push(e);
         }
-        scanCache = { text, entries, byLine, byPath };
+        scanCache = { text, entries, byLine, byPath, itemStarts };
         return scanCache;
     }
 
     /**
      * Where a ResultPath is in JSON text: its key, or the object of an
-     * indexed segment ("smms[0]"). "" (the root) is line 1. With matchOrder,
+     * indexed segment ("smms[0]"). "" (the root) is line 1, or with tpl the
+     * start of that child template's item (null when there's none). With matchOrder,
      * a path naming an array goes to that item of it. With tpl, only the
      * tpl-th item of the outermost array is searched: a child template's
      * results, for a match whose Template is that child (#301). Returns null
@@ -268,10 +292,10 @@
         const target = normalizeResultPath(path);
         if (target === '') {
             if (tpl !== null && tpl !== undefined) {
-                const first = scanJSONKeys(text).find(e => e.tpl === tpl);
-                if (first) {
-                    return { path: '', kind: 'root', line: first.line, col: 1, endCol: 1, tpl };
-                }
+                // A child template's root is its own item of the results,
+                // even an empty one; null when there's no such item.
+                const start = scanJSONIndex(text).itemStarts[tpl];
+                return start ? { path: '', kind: 'root', line: start.line, col: start.col, endCol: start.col, tpl } : null;
             }
             return { path: '', kind: 'root', line: 1, col: 1, endCol: 1 };
         }
@@ -317,30 +341,96 @@
 
     /**
      * The index of a source map match's child template in the results, for
-     * a template with child templates: the position of match.Template in
-     * templateNames (CompiledTemplate.TemplateNames). null when there are no
-     * child templates or the name isn't one of them. Of two children with
-     * one name, the first is taken.
-     * @param {{Template?: string}} match
+     * a template with child templates: match.TemplateIndex, the child's
+     * position in templateNames (CompiledTemplate.TemplateNames), which
+     * tells apart two children with one name. gottp leaves a TemplateIndex
+     * of 0 out of the JSON, so a match with a Template and no TemplateIndex
+     * is the first child's. null when there are no child templates, the
+     * match names no child or the index is out of range. match.Template is
+     * only for display.
+     * @param {{Template?: string, TemplateIndex?: number}} match
      * @param {string[]|null|undefined} templateNames
      * @returns {number|null}
      */
     function templateIndexOf(match, templateNames) {
-        if (!Array.isArray(templateNames) || !match || typeof match.Template !== 'string' || match.Template === '') {
+        if (!Array.isArray(templateNames) || !match) {
             return null;
         }
-        const i = templateNames.indexOf(match.Template);
-        return i >= 0 ? i : null;
+        const hasIndex = Number.isInteger(match.TemplateIndex);
+        if (!hasIndex && (typeof match.Template !== 'string' || match.Template === '')) {
+            return null;
+        }
+        const i = hasIndex ? match.TemplateIndex : 0;
+        return i >= 0 && i < templateNames.length ? i : null;
+    }
+
+    /**
+     * The mapping key a line of YAML starts with, unquoted, and the length
+     * of the line up to and including the key's ":", or null. A plain key
+     * runs to the first ":" followed by whitespace or the line's end, so
+     * "lag-4:1629: x" has the key "lag-4:1629" and "http://h/x:" the key
+     * "http://h/x"; a quoted key ('a: b' or "a\"b") is read whole. Sequence
+     * markers ("- ") before the key are skipped.
+     * @param {string} line
+     * @returns {{key: string, end: number}|null}
+     */
+    function yamlKeyOfLine(line) {
+        const lead = /^\s*(?:-\s+)*/.exec(line)[0].length;
+        const rest = line.slice(lead);
+        const q = rest[0];
+        if (q === '"' || q === "'") {
+            let j = 1;
+            while (j < rest.length) {
+                if (q === '"' && rest[j] === '\\') {
+                    j += 2;
+                } else if (q === "'" && rest[j] === "'" && rest[j + 1] === "'") {
+                    j += 2;
+                } else if (rest[j] === q) {
+                    break;
+                } else {
+                    j++;
+                }
+            }
+            if (j >= rest.length) {
+                return null;
+            }
+            const m = /^[ \t]*:(?=\s|$)/.exec(rest.slice(j + 1));
+            if (!m) {
+                return null;
+            }
+            const body = rest.slice(1, j);
+            let key;
+            if (q === "'") {
+                key = body.replace(/''/g, "'");
+            } else {
+                try {
+                    key = JSON.parse('"' + body + '"');
+                } catch (e) {
+                    key = body;
+                }
+            }
+            return { key, end: lead + j + 1 + m[0].length };
+        }
+        const m = /:(?=\s|$)/.exec(rest);
+        if (!m || m.index === 0) {
+            return null;
+        }
+        const key = rest.slice(0, m.index).trim();
+        return key === '' ? null : { key, end: lead + m.index + 1 };
     }
 
     /**
      * Escape text for a Monaco hover's markdown, so a result key such as
-     * "[x](http://...)" or "*bold*" shows as written (#184).
+     * "[x](http://...)" or "*bold*" shows as written (#184). Markdown
+     * punctuation gets a "\\"; "&", ":" and "@" become HTML entities, so
+     * no GFM autolink ("http://...", "www.x.y", "a@b.c") can form and an
+     * entity in the text shows as written.
      * @param {string} text
      * @returns {string}
      */
     function escapeMarkdown(text) {
-        return String(text).replace(/[\\`*_{}\[\]()#+\-.!|<>~]/g, '\\$&');
+        return String(text).replace(/[\\`*_{}\[\]()#+\-.!|<>~&:@]/g,
+            c => c === '&' ? '&amp;' : c === ':' ? '&#58;' : c === '@' ? '&#64;' : '\\' + c);
     }
 
     /**
@@ -359,6 +449,7 @@
         scanJSONIndex,
         templateIndexOf,
         escapeMarkdown,
+        yamlKeyOfLine,
         splitResultPath,
         escapeResultPathKey,
         joinResultPath,

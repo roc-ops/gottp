@@ -21,8 +21,8 @@
   "Default_Input\u00002": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
    {"LineNumber":1,"Matched":false,"Matches":[]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":72,"GroupName":"","PatternIndex":0,"Variables":{"age":{"StartCol":28,"EndCol":30},"interface":{"StartCol":56,"EndCol":72},"ip":{"StartCol":10,"EndCol":20},"mac":{"StartCol":33,"EndCol":47}},"ResultPath":"_anonymous_[0]","Template":"arp"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":75,"GroupName":"","PatternIndex":0,"Variables":{"age":{"StartCol":27,"EndCol":30},"interface":{"StartCol":56,"EndCol":75},"ip":{"StartCol":10,"EndCol":20},"mac":{"StartCol":33,"EndCol":47}},"ResultPath":"_anonymous_[1]","Template":"arp"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":72,"GroupName":"","PatternIndex":0,"Variables":{"age":{"StartCol":28,"EndCol":30},"interface":{"StartCol":56,"EndCol":72},"ip":{"StartCol":10,"EndCol":20},"mac":{"StartCol":33,"EndCol":47}},"ResultPath":"_anonymous_[0]","Template":"arp","TemplateIndex":1}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":75,"GroupName":"","PatternIndex":0,"Variables":{"age":{"StartCol":27,"EndCol":30},"interface":{"StartCol":56,"EndCol":75},"ip":{"StartCol":10,"EndCol":20},"mac":{"StartCol":33,"EndCol":47}},"ResultPath":"_anonymous_[1]","Template":"arp","TemplateIndex":1}]},
    {"LineNumber":4,"Matched":false,"Matches":[]}
   ]
  }
