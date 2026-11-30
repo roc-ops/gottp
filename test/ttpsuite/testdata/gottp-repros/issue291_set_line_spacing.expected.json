@@ -1,0 +1,20 @@
+[
+ [
+  {
+   "if": [
+    {
+     "down": true,
+     "name": "Gi1"
+    },
+    {
+     "name": "Gi2"
+    },
+    {
+     "down": true,
+     "jumbo": true,
+     "name": "Gi3"
+    }
+   ]
+  }
+ ]
+]

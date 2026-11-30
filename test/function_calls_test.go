@@ -198,7 +198,7 @@ func TestQuotedPipeViaVars(t *testing.T) {
 
 // TestPythonLiteralArguments: arguments are Python values.
 func TestPythonLiteralArguments(t *testing.T) {
-	res := parseOne(t, "<group name=\"g\">\nx {{ w | sformat(\"w={}\") }}\n y {{ v | set(True) }}\n {{ n | set(5) }}\n</group>\n", "x 2\n y\n")
+	res := parseOne(t, "<group name=\"g\">\nx {{ v | set(True) }} {{ w | sformat(\"w={}\") }}\n {{ n | set(5) }}\n</group>\n", "x 1 2\n")
 	want := "[map[g:map[n:5 v:true w:w=2]]]"
 	if got := fmt.Sprint(res); got != want {
 		t.Errorf("got %s, want %s", got, want)
@@ -319,8 +319,8 @@ func TestRawTextArguments(t *testing.T) {
 		},
 		{
 			name: "expression",
-			tmpl: "<group name=\"g\">\nx {{ w | sformat(\"a\"+\"{}\") }}\n y {{ v | set(1+2) }}\n</group>\n",
-			data: "x 2\n y\n",
+			tmpl: "<group name=\"g\">\nx {{ v | set(1+2) }} {{ w | sformat(\"a\"+\"{}\") }}\n</group>\n",
+			data: "x 1 2\n",
 			want: "[map[g:map[v:1+2 w:\"a\"+\"2\"]]]",
 			warn: []string{"is a Python expression, not a literal: Python TTP evaluates it; gottp passes its text \"1+2\" unevaluated"},
 		},

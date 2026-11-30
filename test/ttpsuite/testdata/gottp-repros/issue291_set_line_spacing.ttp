@@ -1,0 +1,5 @@
+<group name="if*">
+interface {{ name }}
+ mtu 9000 {{ jumbo | set(True) }}
+ shutdown {{ down | set(True) }}
+</group>

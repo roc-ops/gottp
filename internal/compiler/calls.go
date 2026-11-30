@@ -117,6 +117,9 @@ type callChecker struct {
 	vars     map[string]interface{}
 	unknown  []UnknownCall
 	warnings []string
+	// afterSetLines are the template lines with text or a variable after
+	// a set() variable (afterSet), warned about once per template.
+	afterSetLines []string
 }
 
 // checkCalls reads every function call of t's own groups, inputs and outputs
@@ -128,6 +131,9 @@ func checkCalls(t *CompiledTemplate) error {
 		if err := c.group(g, ""); err != nil {
 			return err
 		}
+	}
+	if w := afterSetWarning(c.afterSetLines); w != "" {
+		c.warnings = append(c.warnings, w)
 	}
 	for _, in := range t.Inputs {
 		scope := fmt.Sprintf("input %q", in.Name)
@@ -230,6 +236,9 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 		}
 		if w := conditionalSetWarning(scope, cp); w != "" {
 			c.warnings = append(c.warnings, w)
+		}
+		if afterSet(cp) {
+			c.afterSetLines = append(c.afterSetLines, fmt.Sprintf("%s, line %q", scope, strings.TrimSpace(cp.Original)))
 		}
 	}
 	// An attribute that is no option and no group function fails TTP's
@@ -853,16 +862,13 @@ var NonFunctionGroupAttrs = map[string]bool{
 	"chain": true, "functions": true, "macro": true,
 }
 
-// cutWarning is the warning for a variable that comes after the {{ _start_ }},
-// {{ _end_ }} or set() variable its line's regex is cut at
-// (pattern.CutVariables). It says what the variable gets, as in Python TTP:
-// nothing on a _start_ line (the line starts an empty record); on an _end_
-// or set() line with no capture left, the whole matched line, newline first
-// (TTP's check_matches with an empty groupdict); otherwise nothing.
+// cutWarning is the warning for a variable that comes after the {{ _start_ }}
+// or {{ _end_ }} its line's regex is cut at (pattern.CutVariables). It says
+// what the variable gets, as in Python TTP: nothing on a _start_ line (the
+// line starts an empty record); on an _end_ line with no capture left, the
+// whole matched line, newline first (TTP's check_matches with an empty
+// groupdict); otherwise nothing.
 func cutWarning(scope string, cp *pattern.CompiledPattern, indicator, name string) string {
-	if indicator != pattern.IndicatorStart && indicator != pattern.IndicatorEnd {
-		return setCutWarning(scope, cp, indicator, name)
-	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s, line %q: variable %q comes after {{ %s }}, where the line's regex ends (as in Python TTP), so it isn't captured from the data", scope, strings.TrimSpace(cp.Original), name, indicator)
 	if indicator == pattern.IndicatorEnd && cp.WholeMatch {
@@ -886,20 +892,6 @@ func cutWarning(scope string, cp *pattern.CompiledPattern, indicator, name strin
 	} else {
 		fmt.Fprintf(&b, ". Move {{ %s }} to the end of the line, or make it a function of the variable ({{ %s | %s }})", indicator, name, indicator)
 	}
-	return b.String()
-}
-
-// setCutWarning is cutWarning for a variable after the set() variable set
-// its line's regex is cut at (#338).
-func setCutWarning(scope string, cp *pattern.CompiledPattern, set, name string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s, line %q: variable %q comes after the set() variable %q, where the line's regex ends (as in Python TTP, which cuts the regex of a line with text at its set() variable), so it isn't captured from the data and the line matches only data that ends there", scope, strings.TrimSpace(cp.Original), name, set)
-	if cp.WholeMatch {
-		fmt.Fprintf(&b, ". The line has no capture left, so, as in Python TTP, %q is set to the whole matched line with a newline first", name)
-	} else {
-		b.WriteString(": it gets no value from the line")
-	}
-	fmt.Fprintf(&b, ". Move the set() variable to the end of the line, or put it on a line of its own")
 	return b.String()
 }
 
@@ -948,6 +940,52 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 		before = name
 	}
 	return ""
+}
+
+// afterSet reports whether cp, a line with text, has text or a variable
+// other than set() and {{ _exact_ }} after its first set() variable (#213,
+// #338). TTP cuts such a line's regex at the set() variable, so the line
+// matches data that ends there and the later variables capture nothing;
+// gottp keeps matching the whole line and capturing (gottp extension).
+// {{ ignore }} counts, since it still changes which lines gottp matches.
+func afterSet(cp *pattern.CompiledPattern) bool {
+	line := cp.Original
+	if strings.TrimSpace(variableSyntax.ReplaceAllString(line, "")) == "" {
+		return false // an unconditional set(): a group default
+	}
+	locs := variableSyntax.FindAllStringSubmatchIndex(line, -1)
+	for k, loc := range locs {
+		if !pattern.IsSetVariable(line[loc[2]:loc[3]]) {
+			continue
+		}
+		prev := loc[1]
+		for _, next := range locs[k+1:] {
+			if strings.TrimSpace(line[prev:next[0]]) != "" {
+				return true
+			}
+			inner := line[next[2]:next[3]]
+			name := strings.TrimSpace(strings.Split(inner, "|")[0])
+			if !pattern.IsSetVariable(inner) && name != pattern.IndicatorExact && name != pattern.IndicatorExactSpace {
+				return true
+			}
+			prev = next[1]
+		}
+		return strings.TrimSpace(line[prev:]) != ""
+	}
+	return false
+}
+
+// afterSetWarning is the one warning for a template's lines with text or a
+// variable after a set() variable (afterSet), or "" for none.
+func afterSetWarning(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	more := ""
+	if len(lines) > 1 {
+		more = fmt.Sprintf(" (and %d more lines)", len(lines)-1)
+	}
+	return fmt.Sprintf("%s%s: not portable to Python TTP: gottp matches the text and variables after a set() variable on a line with text, but TTP ends the line's regex at the set() variable, so the two can match different lines and give different values (#338)", lines[0], more)
 }
 
 // Issues that track the Python TTP output features gottp doesn't port.

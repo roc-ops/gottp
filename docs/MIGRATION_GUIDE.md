@@ -61,16 +61,15 @@ A compiled template saved by v0.1.14 loads and reads the files its inputs name; 
 - **`ValidateTemplate` compiles the template**, so it costs as much as `CompileTemplate`, and fails on everything `CompileTemplate` fails on. A parser made with `ParserOptions{Sandbox: true}` takes the data only as text.
 - **`ClearInput` and `ClearResult` take template names** (`...string`); calls with none clear every template, as before.
 
-### `set()` on a line with text
+### `set()` on a line of text
 
-A `set()` variable on a template line with other text now ends the line's regex, as in Python TTP ([#291](https://github.com/roc-ops/gottp/issues/291), [#338](https://github.com/roc-ops/gottp/issues/338)). v0.1.14 matched any text after it, so these lines now give different results:
+A template line of text whose only variables are `set()` variables now matches, and sets them, only when the data line is the line's text, as in Python TTP ([#291](https://github.com/roc-ops/gottp/issues/291)). v0.1.14 matched any data line its regex matched, which reads digits as `\d+` and takes any text at the `set()` variable:
 
-- **A data line with more text no longer matches.** ` shutdown {{ disabled | set(True) }}` matches ` shutdown` with trailing spaces, but not ` shutdown now`, and ` spanning-tree portfast {{ pf | set(True) }}` doesn't match ` spanning-tree portfast edge`. If you need both forms, write a template line for each: ` spanning-tree portfast edge {{ pf | set(True) }}`.
-- **The data line must be the template's text.** When no variable comes before the `set()`, the value is set only when the data line, without trailing spaces, is the template line's text; digits and runs of spaces in the template are matched as written. ` mtu 9000 {{ jumbo | set(True) }}` no longer matches ` mtu 1500`, and a line where the text differs is dropped.
-- **Variables after the `set()` capture nothing.** ` state {{ s | set("on") }} {{ rest }}` doesn't match ` state up` any more; `GetWarnings()` lists each such variable. Put the `set()` variable at the end of the line.
-- **A `set()` after a capturing variable** (`interface upstream {{ cn }} {{ lc | set("_physical_") }}`) is still set whenever the line matches, but the line no longer matches data with more text after `cn`.
+- ` mtu 9000 {{ jumbo | set(True) }}` no longer matches ` mtu 1500`, and ` shutdown {{ disabled | set(True) }}` no longer matches ` shutdown now`. Another line of the group can now match such a line.
+- Trailing whitespace and the width of the runs of spaces and tabs inside the line still don't matter: ` mtu  9000` matches.
+- Lines with a capturing variable before the `set()` variable, or text or a variable after it, match as before. `GetWarnings()` says once per template that text or a variable after a `set()` variable isn't portable to Python TTP.
 
-To find the templates it affects, look for template lines with text and a `set()` variable that isn't the last thing on the line, or whose data lines can have more text after the template's. Compiled templates saved by v0.1.14 keep their old regexes; compile them again from the template text.
+To find the templates it affects, look for lines of text that end with `set()` variables whose data lines can have other digits or more text.
 
 ### `ValidateTemplate`
 

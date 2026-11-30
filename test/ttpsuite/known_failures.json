@@ -25,6 +25,9 @@
   "gottp-repros/issue262_short_tag_after_text_is_text": {
    "reason": "design: a short tag name on a line with other text (\"name <i>{{ name }}</i>\") is text, as on main, with a warning, where TTP reads it as a tag and the group matches nothing (#262)"
   },
+  "gottp-repros/issue291_set_line_spacing": {
+   "reason": "design: a line of text with only set() variables matches a data line that is its text with other runs of spaces or tabs (\" mtu  9000\" for \" mtu 9000 {{ j | set(True) }}\"), where TTP's set_func compares the text as written and drops the line (#291)"
+  },
   "gottp-repros/issue305_case_tag_in_group_is_text": {
    "reason": "design: a TTP tag name not in lower case (<Output>) inside a group is text, as for the short tag names, with a warning, where TTP reads it as a child group (#305, #262)"
   },
@@ -32,7 +35,16 @@
    "reason": "design: a tag TTP doesn't know (<td>) inside a group is text, so the line matches HTML-like data, with a warning, where TTP reads it as a child group whose lines match on their own (#305)"
   },
   "gottp-repros/issue338_capture_before_set": {
-   "reason": "design: a set() on a line with text, after a variable, is set whenever the line matches (the line's regex is cut at the set(), as in TTP), where TTP never sets it (#154, #338; the compiler warns)"
+   "reason": "design: gottp matches the text and variables after a set() variable on a line with text, and a set() after a capture is set whenever the line matches (#154), where TTP ends the line's regex at the set() variable and never sets it (#338; the compiler warns)"
+  },
+  "gottp-repros/issue338_set_cuts_line_regex": {
+   "reason": "design: gottp matches the text and variables after a set() variable on a line with text (#338), so \"X {{ v }} {{ w | set(bogus=1) }} Y {{ z }}\" matches \"X 1 Y 2\" and the malformed set() call raises TypeError (#352); TTP ends the line's regex at the set() variable, so the line doesn't match"
+  },
+  "gottp-repros/issue338_text_after_set": {
+   "reason": "design: gottp matches the text after a set() variable on a line with text (\" spanning-tree portfast {{ pf | set(True) }} edge\" sets pf on \" spanning-tree portfast edge\"), where TTP ends the line's regex at the set() variable and then never sets it (#338; the compiler warns)"
+  },
+  "gottp-repros/issue338_variable_after_set_gets_whole_line": {
+   "reason": "design: gottp matches and captures a variable after a set() variable on a line with text (\" state up {{ up | set(True) }} {{ rest }}\" captures rest on \" state up since 3d\"), where TTP ends the line's regex at the set() variable and gives rest the whole line on \" state up\" (#213, #338; the compiler warns)"
   },
   "gottp-repros/issue64_default_last_column_empty": {
    "reason": "design: a trailing default() variable matches an empty or missing last column, where TTP drops the line (#64)"

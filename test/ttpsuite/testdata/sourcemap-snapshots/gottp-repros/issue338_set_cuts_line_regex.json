@@ -1,8 +1,3 @@
 {
- "inputs": {
-  "Default_Input": [
-   {"LineNumber":0,"Matched":false,"Matches":[]},
-   {"LineNumber":1,"Matched":false,"Matches":[]}
-  ]
- }
+ "error": "ParseWithValidation: match variable \"w\": set(bogus=1): TypeError: set_func() got an unexpected keyword argument 'bogus' (Python TTP's parse fails with this exception)"
 }

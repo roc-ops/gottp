@@ -31,12 +31,6 @@ func TestGenerateRegex_CutAtStartEnd(t *testing.T) {
 		{line: "interface {{ name | _start_ }} x", want: `^interface[ \t]+(\S+)[ \t]+x[\t ]*$`},
 		// {{ _start_ | re(...) }} keeps its regex (gottp extension)
 		{line: `interface {{ _start_ | re("Gi\\S+") }}`, want: `^interface[ \t]*(Gi\S+)[\t ]*$`},
-		// a set() variable on a line with text cuts it as _start_ does
-		// (#291, #338): \n shutdown[\t ]*(?=\n|\r\n)
-		{line: ` shutdown {{ x | set(True) }}`, want: `^ shutdown[\t ]*$`},
-		{line: `X {{ v }} {{ w | set(1) }} Y {{ z }}`, want: `^X[ \t]+(\S+)[\t ]*$`},
-		// a line of set() variables without text isn't cut
-		{line: ` {{ x | set(True) }}`, want: `^ (.*?)[\t ]*$`},
 	}
 	for _, tt := range tests {
 		got, _, err := e.GenerateRegex(tt.line, tt.exactSpace, false)
@@ -58,10 +52,7 @@ func TestCutVariables(t *testing.T) {
 	}{
 		{"interface {{ _start_ }}", "_start_", nil},
 		{"interface {{ name }} {{ _start_ }}", "_start_", nil},
-		{"interface {{ _start_ }} {{ name }} {{ ignore }} {{ x | set(1) }} {{ y | ignore }}", "_start_", []string{"name"}},
-		// a set() variable on a line with text cuts it (#338)
-		{`state {{ s | set("on") }} {{ rest }} {{ t | set(1) }}`, "s", []string{"rest"}},
-		{`{{ s | set("on") }} {{ rest }}`, "", nil},
+		{"interface {{ _start_ }} {{ name }} {{ ignore }} {{ x | set(1) }} {{ _exact_ }}", "_start_", []string{"name"}},
 		{"exit {{ _end_ }} {{ a }} {{ b }}", "_end_", []string{"a", "b"}},
 		// a name repeated after the cut is listed once
 		{"interface {{ _start_ }} {{ a }} {{ b }} {{ a }}", "_start_", []string{"a", "b"}},
@@ -103,10 +94,6 @@ func TestWholeMatch(t *testing.T) {
 		{"interface {{ _start_ }} {{ w }}", true},
 		{"exit {{ w | _end_ }}", false},
 		{`exit {{ _end_ | re("x") }} {{ w }}`, false},
-		// a line cut at a set() variable keeps the set() value
-		{` shutdown {{ x | set(True) }}`, true},
-		{` shutdown {{ n }} {{ x | set(True) }}`, false},
-		{` {{ x | set(True) }}`, false},
 	}
 	for _, tt := range tests {
 		cp, err := e.CompilePattern(tt.line, false, false)
@@ -139,5 +126,39 @@ func TestGenerateRegex_MixedBlankRun(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("%q: got %s, want %s", tt.line, got, tt.want)
 		}
+	}
+}
+
+// TestSetMatchLine: a line of text whose only variables are set() variables
+// (and _exact_) matches only data that is its text, as TTP's set_func checks
+// (#291). Text or a variable after the set() variable, or a capture before
+// it, keeps gottp's whole-line match (gottp extension).
+func TestSetMatchLine(t *testing.T) {
+	e := NewEngine()
+	tests := []struct {
+		line, want string
+	}{
+		{` shutdown {{ x | set(True) }}`, "\n shutdown"},
+		{` mtu  9000 {{ j | set(True) }}  `, "\n mtu 9000"},
+		{` shutdown{{ x | set(down) }}{{ _exact_ }}`, "\n shutdown"},
+		{` state {{ s | set("on") }} {{ t | set(1) }}`, "\n state"},
+		{` portfast {{ pf | set(True) }} edge`, ""},
+		{` state {{ s | set("on") }} {{ rest }}`, ""},
+		{` state {{ x }} {{ s | set("on") }}`, ""},
+		{` state {{ ignore }} {{ s | set("on") }}`, ""},
+		{` {{ x | set(True) }}`, ""},
+		{` mtu {{ x }}`, ""},
+	}
+	for _, tt := range tests {
+		cp, err := e.CompilePattern(tt.line, false, false)
+		if err != nil {
+			t.Fatalf("%q: %v", tt.line, err)
+		}
+		if cp.SetMatchLine != tt.want {
+			t.Errorf("%q: SetMatchLine = %q, want %q", tt.line, cp.SetMatchLine, tt.want)
+		}
+	}
+	if got := SetLineText(" mtu \t 9000\t "); got != "\n mtu 9000" {
+		t.Errorf("SetLineText = %q", got)
 	}
 }

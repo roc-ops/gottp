@@ -1917,6 +1917,14 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 
 	// Pre-size result map: most variables produce a single key, so VariableOrder
 	// length is a tight upper bound and avoids map growth/rehash for wide patterns.
+	// A line of text with only set() variables matches, as TTP's
+	// conditional set() (set_func) does, only when the data line is the
+	// template line's text; set_func's False flag rejects the match
+	// otherwise (#291).
+	if compiledPattern.SetMatchLine != "" && pattern.SetLineText(match[0]) != compiledPattern.SetMatchLine {
+		return nil, nil
+	}
+
 	result = make(map[string]interface{}, len(varNames))
 	varIndex := 1 // First capture group is at index 1 (index 0 is full match)
 
@@ -1938,13 +1946,6 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 				continue
 			}
 			value = "\n" + match[0]
-			// TTP's conditional set() (set_func) sets its value only when
-			// the matched line, trailing whitespace stripped, is the
-			// template line's text; otherwise its False flag rejects the
-			// match (#291).
-			if variable.HasSet && strings.TrimRightFunc(value.(string), pymethod.IsSpace) != compiledPattern.SetMatchLine {
-				return nil, raise
-			}
 		} else if variable.HasIgnore {
 			// {{ v | ignore }}: TTP leaves v out of the line's variables
 			// but its regex still has the group v, so check_matches

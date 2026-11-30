@@ -122,8 +122,14 @@ Matching and regexes
   optional; TTP uses ``WORD``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#default-without-a-regex-gottp-extension-64>`__).
 * ``set()`` after a capturing variable on a line with other text sets the
-  variable whenever the line matches; TTP never sets it
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#set-after-a-variable-on-a-line-with-text-gottp-extension-154>`__).
+  variable whenever the line matches, where TTP never sets it; on a line of
+  text and ``set()`` variables, the data line's spacing may differ from the
+  text's
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#set-on-a-line-with-text-gottp-extension-154>`__).
+* Text and variables after a ``set()`` variable on a line with text are
+  matched and captured; TTP ends the line's regex at the ``set()`` variable.
+  gottp warns once per template
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#text-and-variables-after-a-set-on-a-line-with-text-gottp-extension-213-338>`__).
 * ``to``, ``notstartswith`` and ``notendswith`` are gottp extensions
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-functions-only-gottp-has-gottp-extension>`__).
 * ``{{ _start_ | re(...) }}`` matches the ``re()``; TTP ignores it

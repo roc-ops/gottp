@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #338):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 182 / skipped-by-issue 13 / design 5 of 200
-gottp repros: pass 852 / skipped-by-issue 2 / design 19 of 873
-source-map parity: same 1076 / diverge 0 of 1076
-stream snapshots: 676 streamable of 1076 cases
+gottp repros: pass 850 / skipped-by-issue 2 / design 23 of 875
+source-map parity: same 1078 / diverge 0 of 1078
+stream snapshots: 678 streamable of 1078 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -206,7 +206,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue64_default_last_column_empty` | `design:`; a trailing `default("")` matches an empty last column, TTP drops the line (#64) |
 | `issue64_default_matches_text_with_spaces` | `design:`; a `default()` variable without a regex matches text with spaces (#64) |
 | `issue65_default_filled_when_line_absent` | passes; #65 is fixed |
-| `issue154_set_line_without_extra_text` | passes; a `set()` on a line with text matches only that text, so `mtu 9000` doesn't match `mtu {{ mtu \| set(...) }}` (#154, #291) |
+| `issue154_set_line_without_extra_text` | passes; a line of text and a `set()` variable matches only that text, so `mtu 9000` doesn't match `mtu {{ mtu \| set(...) }}` (#154, #291) |
 | `issue154_conditional_set_after_variable` | `design:`; a `set()` after a variable on a line with text is set whenever the line matches; TTP never sets it, and the compiler warns (#154) |
 | `issue71_let_not_overridden_by_set_line` | passes; a data line matched by no template line doesn't fill an unconditional `set()`, so the record keeps `let()`'s value (#71) |
 | `issue71_let_python_typed_arguments` | passes; `let()` values keep their Python types (`"5"`, `5`, `True`, `"True"`, `None`, `1.5`, a list); a field named as the variable wins over its value (#71) |
@@ -870,9 +870,11 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue291_set_line_with_word_after` | ` shutdown {{ x \| set(True) }}` doesn't match ` shutdown now`; trailing spaces are fine (#291's repro) | passes |
 | `issue291_set_lines_cisco_interfaces` | IOS interface flags: ` spanning-tree portfast edge`, ` switchport mode access trunk` and ` mtu 1500` (for ` mtu 9000 {{ j \| set(True) }}`) set nothing (#291) | passes |
 | `issue291_set_lines_junos` | a Junos flag line with a comment after it (`default-address-selection; # ...`) sets nothing (#291) | passes |
-| `issue338_set_cuts_line_regex` | `X {{ v }} {{ w \| set(bogus=1) }} Y {{ z }}` doesn't match `X 1 Y 2`: the regex ends at the `set()` (#338's repro) | passes |
-| `issue338_variable_after_set_gets_whole_line` | a variable after the `set()`, with no capture before it, gets the whole line, newline first (#338) | passes |
-| `issue338_capture_before_set` | a `set()` after a capture is set whenever the cut line matches; TTP never sets it (#154, #338) | design |
+| `issue291_set_line_spacing` | ` mtu  9000` matches ` mtu 9000 {{ j \| set(True) }}` (other spacing), TTP drops it; ` mtu 1500` and ` shutdown now` match neither (#291) | design |
+| `issue338_set_cuts_line_regex` | `X {{ v }} {{ w \| set(bogus=1) }} Y {{ z }}` matches `X 1 Y 2`, so the malformed `set()` raises (#352); TTP's regex ends at the `set()` (#338's repro) | design |
+| `issue338_variable_after_set_gets_whole_line` | a variable after the `set()` captures on gottp's whole-line match; TTP's line ends at the `set()` and the variable gets the whole line (#338) | design |
+| `issue338_capture_before_set` | text and a variable after a `set()` that follows a capture are matched; TTP's line ends at the `set()` and never sets it (#154, #338) | design |
+| `issue338_text_after_set` | ` spanning-tree portfast {{ pf \| set(True) }} edge` and ` admin-status {{ a \| set(True) }} up` set on their lines; TTP sets neither (#338) | design |
 
 ## Source-map parity
 
