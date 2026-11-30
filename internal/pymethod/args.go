@@ -5,6 +5,7 @@ import (
 	"math/big"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/pyipaddr"
 )
 
 // args are one call's arguments, read the way CPython's argument clinic
@@ -104,7 +105,7 @@ func (a *args) keywords(names ...string) (vals []interface{}, given []bool, err 
 
 // typeName is Python's type(v).__name__.
 func typeName(v interface{}) string {
-	switch v.(type) {
+	switch x := v.(type) {
 	case string:
 		return "str"
 	case bool:
@@ -119,6 +120,8 @@ func typeName(v interface{}) string {
 		return "dict"
 	case nil:
 		return "NoneType"
+	case pyipaddr.Value:
+		return x.PyType()
 	}
 	return "object"
 }

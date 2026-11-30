@@ -1,0 +1,6722 @@
+[
+{
+"ctor": "ip_address",
+"arg": "10.0.0.1",
+"repr": "IPv4Address('10.0.0.1')",
+"str": "10.0.0.1",
+"int": 167772161,
+"attrs": {
+"compressed": "10.0.0.1",
+"exploded": "10.0.0.1",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "1.0.0.10.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "10.0.0.1",
+"repr": "IPv4Interface('10.0.0.1/32')",
+"str": "10.0.0.1/32",
+"int": 167772161,
+"attrs": {
+"compressed": "10.0.0.1/32",
+"exploded": "10.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('10.0.0.1/32')",
+"reverse_pointer": "1/32.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.1/0.0.0.0",
+"with_netmask": "10.0.0.1/255.255.255.255",
+"with_prefixlen": "10.0.0.1/32"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "10.0.0.1",
+"repr": "IPv4Network('10.0.0.1/32')",
+"str": "10.0.0.1/32",
+"supernet": "IPv4Network('10.0.0.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('10.0.0.1')",
+"compressed": "10.0.0.1/32",
+"exploded": "10.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('10.0.0.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.1/0.0.0.0",
+"with_netmask": "10.0.0.1/255.255.255.255",
+"with_prefixlen": "10.0.0.1/32"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "10.0.0.1",
+"repr": "IPv4Address('10.0.0.1')",
+"str": "10.0.0.1",
+"int": 167772161,
+"attrs": {
+"compressed": "10.0.0.1",
+"exploded": "10.0.0.1",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "1.0.0.10.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "IPv6Address",
+"arg": "10.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "10.0.0.1",
+"repr": "IPv4Interface('10.0.0.1/32')",
+"str": "10.0.0.1/32",
+"int": 167772161,
+"attrs": {
+"compressed": "10.0.0.1/32",
+"exploded": "10.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('10.0.0.1/32')",
+"reverse_pointer": "1/32.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.1/0.0.0.0",
+"with_netmask": "10.0.0.1/255.255.255.255",
+"with_prefixlen": "10.0.0.1/32"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "10.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "10.0.0.1",
+"repr": "IPv4Network('10.0.0.1/32')",
+"str": "10.0.0.1/32",
+"supernet": "IPv4Network('10.0.0.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('10.0.0.1')",
+"compressed": "10.0.0.1/32",
+"exploded": "10.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('10.0.0.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.1/0.0.0.0",
+"with_netmask": "10.0.0.1/255.255.255.255",
+"with_prefixlen": "10.0.0.1/32"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "10.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "10.0.0.1/24",
+"error": "ValueError: '10.0.0.1/24' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "10.0.0.1/24",
+"repr": "IPv4Interface('10.0.0.1/24')",
+"str": "10.0.0.1/24",
+"int": 167772161,
+"attrs": {
+"compressed": "10.0.0.1/24",
+"exploded": "10.0.0.1/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"ip": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network": "IPv4Network('10.0.0.0/24')",
+"reverse_pointer": "1/24.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.1/0.0.0.255",
+"with_netmask": "10.0.0.1/255.255.255.0",
+"with_prefixlen": "10.0.0.1/24"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "10.0.0.1/24",
+"error": "ValueError: 10.0.0.1/24 has host bits set"
+},
+{
+"ctor": "IPv4Address",
+"arg": "10.0.0.1/24",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/24'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "10.0.0.1/24",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/24'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "10.0.0.1/24",
+"repr": "IPv4Interface('10.0.0.1/24')",
+"str": "10.0.0.1/24",
+"int": 167772161,
+"attrs": {
+"compressed": "10.0.0.1/24",
+"exploded": "10.0.0.1/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"ip": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network": "IPv4Network('10.0.0.0/24')",
+"reverse_pointer": "1/24.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.1/0.0.0.255",
+"with_netmask": "10.0.0.1/255.255.255.0",
+"with_prefixlen": "10.0.0.1/24"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "10.0.0.1/24",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "10.0.0.1/24",
+"error": "ValueError: 10.0.0.1/24 has host bits set"
+},
+{
+"ctor": "IPv6Network",
+"arg": "10.0.0.1/24",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "10.0.0.0/24",
+"error": "ValueError: '10.0.0.0/24' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "10.0.0.0/24",
+"repr": "IPv4Interface('10.0.0.0/24')",
+"str": "10.0.0.0/24",
+"int": 167772160,
+"attrs": {
+"compressed": "10.0.0.0/24",
+"exploded": "10.0.0.0/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"ip": "IPv4Address('10.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network": "IPv4Network('10.0.0.0/24')",
+"reverse_pointer": "0/24.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.0/0.0.0.255",
+"with_netmask": "10.0.0.0/255.255.255.0",
+"with_prefixlen": "10.0.0.0/24"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "10.0.0.0/24",
+"repr": "IPv4Network('10.0.0.0/24')",
+"str": "10.0.0.0/24",
+"supernet": "IPv4Network('10.0.0.0/23')",
+"attrs": {
+"broadcast_address": "IPv4Address('10.0.0.255')",
+"compressed": "10.0.0.0/24",
+"exploded": "10.0.0.0/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network_address": "IPv4Address('10.0.0.0')",
+"num_addresses": 256,
+"prefixlen": 24,
+"reverse_pointer": "0/24.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.0/0.0.0.255",
+"with_netmask": "10.0.0.0/255.255.255.0",
+"with_prefixlen": "10.0.0.0/24"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "10.0.0.0/24",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.0/24'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "10.0.0.0/24",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.0/24'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "10.0.0.0/24",
+"repr": "IPv4Interface('10.0.0.0/24')",
+"str": "10.0.0.0/24",
+"int": 167772160,
+"attrs": {
+"compressed": "10.0.0.0/24",
+"exploded": "10.0.0.0/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"ip": "IPv4Address('10.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network": "IPv4Network('10.0.0.0/24')",
+"reverse_pointer": "0/24.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.0/0.0.0.255",
+"with_netmask": "10.0.0.0/255.255.255.0",
+"with_prefixlen": "10.0.0.0/24"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "10.0.0.0/24",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.0'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "10.0.0.0/24",
+"repr": "IPv4Network('10.0.0.0/24')",
+"str": "10.0.0.0/24",
+"supernet": "IPv4Network('10.0.0.0/23')",
+"attrs": {
+"broadcast_address": "IPv4Address('10.0.0.255')",
+"compressed": "10.0.0.0/24",
+"exploded": "10.0.0.0/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network_address": "IPv4Address('10.0.0.0')",
+"num_addresses": 256,
+"prefixlen": 24,
+"reverse_pointer": "0/24.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.0/0.0.0.255",
+"with_netmask": "10.0.0.0/255.255.255.0",
+"with_prefixlen": "10.0.0.0/24"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "10.0.0.0/24",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.0'"
+},
+{
+"ctor": "ip_address",
+"arg": "10.0.0.1/255.255.255.0",
+"error": "ValueError: '10.0.0.1/255.255.255.0' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "10.0.0.1/255.255.255.0",
+"repr": "IPv4Interface('10.0.0.1/24')",
+"str": "10.0.0.1/24",
+"int": 167772161,
+"attrs": {
+"compressed": "10.0.0.1/24",
+"exploded": "10.0.0.1/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"ip": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network": "IPv4Network('10.0.0.0/24')",
+"reverse_pointer": "1/24.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.1/0.0.0.255",
+"with_netmask": "10.0.0.1/255.255.255.0",
+"with_prefixlen": "10.0.0.1/24"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "10.0.0.1/255.255.255.0",
+"error": "ValueError: 10.0.0.1/24 has host bits set"
+},
+{
+"ctor": "IPv4Address",
+"arg": "10.0.0.1/255.255.255.0",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/255.255.255.0'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "10.0.0.1/255.255.255.0",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/255.255.255.0'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "10.0.0.1/255.255.255.0",
+"repr": "IPv4Interface('10.0.0.1/24')",
+"str": "10.0.0.1/24",
+"int": 167772161,
+"attrs": {
+"compressed": "10.0.0.1/24",
+"exploded": "10.0.0.1/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"ip": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network": "IPv4Network('10.0.0.0/24')",
+"reverse_pointer": "1/24.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.1/0.0.0.255",
+"with_netmask": "10.0.0.1/255.255.255.0",
+"with_prefixlen": "10.0.0.1/24"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "10.0.0.1/255.255.255.0",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "10.0.0.1/255.255.255.0",
+"error": "ValueError: 10.0.0.1/24 has host bits set"
+},
+{
+"ctor": "IPv6Network",
+"arg": "10.0.0.1/255.255.255.0",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "10.0.0.1/0.0.0.255",
+"error": "ValueError: '10.0.0.1/0.0.0.255' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "10.0.0.1/0.0.0.255",
+"repr": "IPv4Interface('10.0.0.1/24')",
+"str": "10.0.0.1/24",
+"int": 167772161,
+"attrs": {
+"compressed": "10.0.0.1/24",
+"exploded": "10.0.0.1/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"ip": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network": "IPv4Network('10.0.0.0/24')",
+"reverse_pointer": "1/24.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.1/0.0.0.255",
+"with_netmask": "10.0.0.1/255.255.255.0",
+"with_prefixlen": "10.0.0.1/24"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "10.0.0.1/0.0.0.255",
+"error": "ValueError: 10.0.0.1/24 has host bits set"
+},
+{
+"ctor": "IPv4Address",
+"arg": "10.0.0.1/0.0.0.255",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/0.0.0.255'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "10.0.0.1/0.0.0.255",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/0.0.0.255'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "10.0.0.1/0.0.0.255",
+"repr": "IPv4Interface('10.0.0.1/24')",
+"str": "10.0.0.1/24",
+"int": 167772161,
+"attrs": {
+"compressed": "10.0.0.1/24",
+"exploded": "10.0.0.1/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"ip": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network": "IPv4Network('10.0.0.0/24')",
+"reverse_pointer": "1/24.0.0.10.in-addr.arpa",
+"version": 4,
+"with_hostmask": "10.0.0.1/0.0.0.255",
+"with_netmask": "10.0.0.1/255.255.255.0",
+"with_prefixlen": "10.0.0.1/24"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "10.0.0.1/0.0.0.255",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "10.0.0.1/0.0.0.255",
+"error": "ValueError: 10.0.0.1/24 has host bits set"
+},
+{
+"ctor": "IPv6Network",
+"arg": "10.0.0.1/0.0.0.255",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "127.0.0.1",
+"repr": "IPv4Address('127.0.0.1')",
+"str": "127.0.0.1",
+"int": 2130706433,
+"attrs": {
+"compressed": "127.0.0.1",
+"exploded": "127.0.0.1",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "1.0.0.127.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "127.0.0.1",
+"repr": "IPv4Interface('127.0.0.1/32')",
+"str": "127.0.0.1/32",
+"int": 2130706433,
+"attrs": {
+"compressed": "127.0.0.1/32",
+"exploded": "127.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('127.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('127.0.0.1/32')",
+"reverse_pointer": "1/32.0.0.127.in-addr.arpa",
+"version": 4,
+"with_hostmask": "127.0.0.1/0.0.0.0",
+"with_netmask": "127.0.0.1/255.255.255.255",
+"with_prefixlen": "127.0.0.1/32"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "127.0.0.1",
+"repr": "IPv4Network('127.0.0.1/32')",
+"str": "127.0.0.1/32",
+"supernet": "IPv4Network('127.0.0.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('127.0.0.1')",
+"compressed": "127.0.0.1/32",
+"exploded": "127.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('127.0.0.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.0.0.127.in-addr.arpa",
+"version": 4,
+"with_hostmask": "127.0.0.1/0.0.0.0",
+"with_netmask": "127.0.0.1/255.255.255.255",
+"with_prefixlen": "127.0.0.1/32"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "127.0.0.1",
+"repr": "IPv4Address('127.0.0.1')",
+"str": "127.0.0.1",
+"int": 2130706433,
+"attrs": {
+"compressed": "127.0.0.1",
+"exploded": "127.0.0.1",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "1.0.0.127.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "IPv6Address",
+"arg": "127.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '127.0.0.1'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "127.0.0.1",
+"repr": "IPv4Interface('127.0.0.1/32')",
+"str": "127.0.0.1/32",
+"int": 2130706433,
+"attrs": {
+"compressed": "127.0.0.1/32",
+"exploded": "127.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('127.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('127.0.0.1/32')",
+"reverse_pointer": "1/32.0.0.127.in-addr.arpa",
+"version": 4,
+"with_hostmask": "127.0.0.1/0.0.0.0",
+"with_netmask": "127.0.0.1/255.255.255.255",
+"with_prefixlen": "127.0.0.1/32"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "127.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '127.0.0.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "127.0.0.1",
+"repr": "IPv4Network('127.0.0.1/32')",
+"str": "127.0.0.1/32",
+"supernet": "IPv4Network('127.0.0.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('127.0.0.1')",
+"compressed": "127.0.0.1/32",
+"exploded": "127.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('127.0.0.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.0.0.127.in-addr.arpa",
+"version": 4,
+"with_hostmask": "127.0.0.1/0.0.0.0",
+"with_netmask": "127.0.0.1/255.255.255.255",
+"with_prefixlen": "127.0.0.1/32"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "127.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '127.0.0.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "169.254.1.1/16",
+"error": "ValueError: '169.254.1.1/16' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "169.254.1.1/16",
+"repr": "IPv4Interface('169.254.1.1/16')",
+"str": "169.254.1.1/16",
+"int": 2851995905,
+"attrs": {
+"compressed": "169.254.1.1/16",
+"exploded": "169.254.1.1/16",
+"hostmask": "IPv4Address('0.0.255.255')",
+"ip": "IPv4Address('169.254.1.1')",
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.0.0')",
+"network": "IPv4Network('169.254.0.0/16')",
+"reverse_pointer": "1/16.1.254.169.in-addr.arpa",
+"version": 4,
+"with_hostmask": "169.254.1.1/0.0.255.255",
+"with_netmask": "169.254.1.1/255.255.0.0",
+"with_prefixlen": "169.254.1.1/16"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "169.254.1.1/16",
+"error": "ValueError: 169.254.1.1/16 has host bits set"
+},
+{
+"ctor": "IPv4Address",
+"arg": "169.254.1.1/16",
+"error": "AddressValueError: Unexpected '/' in '169.254.1.1/16'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "169.254.1.1/16",
+"error": "AddressValueError: Unexpected '/' in '169.254.1.1/16'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "169.254.1.1/16",
+"repr": "IPv4Interface('169.254.1.1/16')",
+"str": "169.254.1.1/16",
+"int": 2851995905,
+"attrs": {
+"compressed": "169.254.1.1/16",
+"exploded": "169.254.1.1/16",
+"hostmask": "IPv4Address('0.0.255.255')",
+"ip": "IPv4Address('169.254.1.1')",
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.0.0')",
+"network": "IPv4Network('169.254.0.0/16')",
+"reverse_pointer": "1/16.1.254.169.in-addr.arpa",
+"version": 4,
+"with_hostmask": "169.254.1.1/0.0.255.255",
+"with_netmask": "169.254.1.1/255.255.0.0",
+"with_prefixlen": "169.254.1.1/16"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "169.254.1.1/16",
+"error": "AddressValueError: At least 3 parts expected in '169.254.1.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "169.254.1.1/16",
+"error": "ValueError: 169.254.1.1/16 has host bits set"
+},
+{
+"ctor": "IPv6Network",
+"arg": "169.254.1.1/16",
+"error": "AddressValueError: At least 3 parts expected in '169.254.1.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "224.0.0.1",
+"repr": "IPv4Address('224.0.0.1')",
+"str": "224.0.0.1",
+"int": 3758096385,
+"attrs": {
+"compressed": "224.0.0.1",
+"exploded": "224.0.0.1",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "1.0.0.224.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "224.0.0.1",
+"repr": "IPv4Interface('224.0.0.1/32')",
+"str": "224.0.0.1/32",
+"int": 3758096385,
+"attrs": {
+"compressed": "224.0.0.1/32",
+"exploded": "224.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('224.0.0.1')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('224.0.0.1/32')",
+"reverse_pointer": "1/32.0.0.224.in-addr.arpa",
+"version": 4,
+"with_hostmask": "224.0.0.1/0.0.0.0",
+"with_netmask": "224.0.0.1/255.255.255.255",
+"with_prefixlen": "224.0.0.1/32"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "224.0.0.1",
+"repr": "IPv4Network('224.0.0.1/32')",
+"str": "224.0.0.1/32",
+"supernet": "IPv4Network('224.0.0.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('224.0.0.1')",
+"compressed": "224.0.0.1/32",
+"exploded": "224.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('224.0.0.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.0.0.224.in-addr.arpa",
+"version": 4,
+"with_hostmask": "224.0.0.1/0.0.0.0",
+"with_netmask": "224.0.0.1/255.255.255.255",
+"with_prefixlen": "224.0.0.1/32"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "224.0.0.1",
+"repr": "IPv4Address('224.0.0.1')",
+"str": "224.0.0.1",
+"int": 3758096385,
+"attrs": {
+"compressed": "224.0.0.1",
+"exploded": "224.0.0.1",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "1.0.0.224.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "IPv6Address",
+"arg": "224.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '224.0.0.1'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "224.0.0.1",
+"repr": "IPv4Interface('224.0.0.1/32')",
+"str": "224.0.0.1/32",
+"int": 3758096385,
+"attrs": {
+"compressed": "224.0.0.1/32",
+"exploded": "224.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('224.0.0.1')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('224.0.0.1/32')",
+"reverse_pointer": "1/32.0.0.224.in-addr.arpa",
+"version": 4,
+"with_hostmask": "224.0.0.1/0.0.0.0",
+"with_netmask": "224.0.0.1/255.255.255.255",
+"with_prefixlen": "224.0.0.1/32"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "224.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '224.0.0.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "224.0.0.1",
+"repr": "IPv4Network('224.0.0.1/32')",
+"str": "224.0.0.1/32",
+"supernet": "IPv4Network('224.0.0.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('224.0.0.1')",
+"compressed": "224.0.0.1/32",
+"exploded": "224.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('224.0.0.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.0.0.224.in-addr.arpa",
+"version": 4,
+"with_hostmask": "224.0.0.1/0.0.0.0",
+"with_netmask": "224.0.0.1/255.255.255.255",
+"with_prefixlen": "224.0.0.1/32"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "224.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '224.0.0.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "240.0.0.1",
+"repr": "IPv4Address('240.0.0.1')",
+"str": "240.0.0.1",
+"int": 4026531841,
+"attrs": {
+"compressed": "240.0.0.1",
+"exploded": "240.0.0.1",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "1.0.0.240.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "240.0.0.1",
+"repr": "IPv4Interface('240.0.0.1/32')",
+"str": "240.0.0.1/32",
+"int": 4026531841,
+"attrs": {
+"compressed": "240.0.0.1/32",
+"exploded": "240.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('240.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('240.0.0.1/32')",
+"reverse_pointer": "1/32.0.0.240.in-addr.arpa",
+"version": 4,
+"with_hostmask": "240.0.0.1/0.0.0.0",
+"with_netmask": "240.0.0.1/255.255.255.255",
+"with_prefixlen": "240.0.0.1/32"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "240.0.0.1",
+"repr": "IPv4Network('240.0.0.1/32')",
+"str": "240.0.0.1/32",
+"supernet": "IPv4Network('240.0.0.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('240.0.0.1')",
+"compressed": "240.0.0.1/32",
+"exploded": "240.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('240.0.0.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.0.0.240.in-addr.arpa",
+"version": 4,
+"with_hostmask": "240.0.0.1/0.0.0.0",
+"with_netmask": "240.0.0.1/255.255.255.255",
+"with_prefixlen": "240.0.0.1/32"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "240.0.0.1",
+"repr": "IPv4Address('240.0.0.1')",
+"str": "240.0.0.1",
+"int": 4026531841,
+"attrs": {
+"compressed": "240.0.0.1",
+"exploded": "240.0.0.1",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "1.0.0.240.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "IPv6Address",
+"arg": "240.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '240.0.0.1'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "240.0.0.1",
+"repr": "IPv4Interface('240.0.0.1/32')",
+"str": "240.0.0.1/32",
+"int": 4026531841,
+"attrs": {
+"compressed": "240.0.0.1/32",
+"exploded": "240.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('240.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('240.0.0.1/32')",
+"reverse_pointer": "1/32.0.0.240.in-addr.arpa",
+"version": 4,
+"with_hostmask": "240.0.0.1/0.0.0.0",
+"with_netmask": "240.0.0.1/255.255.255.255",
+"with_prefixlen": "240.0.0.1/32"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "240.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '240.0.0.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "240.0.0.1",
+"repr": "IPv4Network('240.0.0.1/32')",
+"str": "240.0.0.1/32",
+"supernet": "IPv4Network('240.0.0.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('240.0.0.1')",
+"compressed": "240.0.0.1/32",
+"exploded": "240.0.0.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('240.0.0.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.0.0.240.in-addr.arpa",
+"version": 4,
+"with_hostmask": "240.0.0.1/0.0.0.0",
+"with_netmask": "240.0.0.1/255.255.255.255",
+"with_prefixlen": "240.0.0.1/32"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "240.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '240.0.0.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "0.0.0.0",
+"repr": "IPv4Address('0.0.0.0')",
+"str": "0.0.0.0",
+"int": 0,
+"attrs": {
+"compressed": "0.0.0.0",
+"exploded": "0.0.0.0",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": true,
+"max_prefixlen": 32,
+"reverse_pointer": "0.0.0.0.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "0.0.0.0",
+"repr": "IPv4Interface('0.0.0.0/32')",
+"str": "0.0.0.0/32",
+"int": 0,
+"attrs": {
+"compressed": "0.0.0.0/32",
+"exploded": "0.0.0.0/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('0.0.0.0/32')",
+"reverse_pointer": "0/32.0.0.0.in-addr.arpa",
+"version": 4,
+"with_hostmask": "0.0.0.0/0.0.0.0",
+"with_netmask": "0.0.0.0/255.255.255.255",
+"with_prefixlen": "0.0.0.0/32"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "0.0.0.0",
+"repr": "IPv4Network('0.0.0.0/32')",
+"str": "0.0.0.0/32",
+"supernet": "IPv4Network('0.0.0.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('0.0.0.0')",
+"compressed": "0.0.0.0/32",
+"exploded": "0.0.0.0/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": true,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('0.0.0.0')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "0/32.0.0.0.in-addr.arpa",
+"version": 4,
+"with_hostmask": "0.0.0.0/0.0.0.0",
+"with_netmask": "0.0.0.0/255.255.255.255",
+"with_prefixlen": "0.0.0.0/32"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "0.0.0.0",
+"repr": "IPv4Address('0.0.0.0')",
+"str": "0.0.0.0",
+"int": 0,
+"attrs": {
+"compressed": "0.0.0.0",
+"exploded": "0.0.0.0",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": true,
+"max_prefixlen": 32,
+"reverse_pointer": "0.0.0.0.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "IPv6Address",
+"arg": "0.0.0.0",
+"error": "AddressValueError: At least 3 parts expected in '0.0.0.0'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "0.0.0.0",
+"repr": "IPv4Interface('0.0.0.0/32')",
+"str": "0.0.0.0/32",
+"int": 0,
+"attrs": {
+"compressed": "0.0.0.0/32",
+"exploded": "0.0.0.0/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('0.0.0.0/32')",
+"reverse_pointer": "0/32.0.0.0.in-addr.arpa",
+"version": 4,
+"with_hostmask": "0.0.0.0/0.0.0.0",
+"with_netmask": "0.0.0.0/255.255.255.255",
+"with_prefixlen": "0.0.0.0/32"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "0.0.0.0",
+"error": "AddressValueError: At least 3 parts expected in '0.0.0.0'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "0.0.0.0",
+"repr": "IPv4Network('0.0.0.0/32')",
+"str": "0.0.0.0/32",
+"supernet": "IPv4Network('0.0.0.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('0.0.0.0')",
+"compressed": "0.0.0.0/32",
+"exploded": "0.0.0.0/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": true,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('0.0.0.0')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "0/32.0.0.0.in-addr.arpa",
+"version": 4,
+"with_hostmask": "0.0.0.0/0.0.0.0",
+"with_netmask": "0.0.0.0/255.255.255.255",
+"with_prefixlen": "0.0.0.0/32"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "0.0.0.0",
+"error": "AddressValueError: At least 3 parts expected in '0.0.0.0'"
+},
+{
+"ctor": "ip_address",
+"arg": "0.0.0.0/0",
+"error": "ValueError: '0.0.0.0/0' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "0.0.0.0/0",
+"repr": "IPv4Interface('0.0.0.0/0')",
+"str": "0.0.0.0/0",
+"int": 0,
+"attrs": {
+"compressed": "0.0.0.0/0",
+"exploded": "0.0.0.0/0",
+"hostmask": "IPv4Address('255.255.255.255')",
+"ip": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('0.0.0.0')",
+"network": "IPv4Network('0.0.0.0/0')",
+"reverse_pointer": "0/0.0.0.0.in-addr.arpa",
+"version": 4,
+"with_hostmask": "0.0.0.0/255.255.255.255",
+"with_netmask": "0.0.0.0/0.0.0.0",
+"with_prefixlen": "0.0.0.0/0"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "0.0.0.0/0",
+"repr": "IPv4Network('0.0.0.0/0')",
+"str": "0.0.0.0/0",
+"supernet": "IPv4Network('0.0.0.0/0')",
+"attrs": {
+"broadcast_address": "IPv4Address('255.255.255.255')",
+"compressed": "0.0.0.0/0",
+"exploded": "0.0.0.0/0",
+"hostmask": "IPv4Address('255.255.255.255')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('0.0.0.0')",
+"network_address": "IPv4Address('0.0.0.0')",
+"num_addresses": 4294967296,
+"prefixlen": 0,
+"reverse_pointer": "0/0.0.0.0.in-addr.arpa",
+"version": 4,
+"with_hostmask": "0.0.0.0/255.255.255.255",
+"with_netmask": "0.0.0.0/0.0.0.0",
+"with_prefixlen": "0.0.0.0/0"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "0.0.0.0/0",
+"error": "AddressValueError: Unexpected '/' in '0.0.0.0/0'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "0.0.0.0/0",
+"error": "AddressValueError: Unexpected '/' in '0.0.0.0/0'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "0.0.0.0/0",
+"repr": "IPv4Interface('0.0.0.0/0')",
+"str": "0.0.0.0/0",
+"int": 0,
+"attrs": {
+"compressed": "0.0.0.0/0",
+"exploded": "0.0.0.0/0",
+"hostmask": "IPv4Address('255.255.255.255')",
+"ip": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('0.0.0.0')",
+"network": "IPv4Network('0.0.0.0/0')",
+"reverse_pointer": "0/0.0.0.0.in-addr.arpa",
+"version": 4,
+"with_hostmask": "0.0.0.0/255.255.255.255",
+"with_netmask": "0.0.0.0/0.0.0.0",
+"with_prefixlen": "0.0.0.0/0"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "0.0.0.0/0",
+"error": "AddressValueError: At least 3 parts expected in '0.0.0.0'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "0.0.0.0/0",
+"repr": "IPv4Network('0.0.0.0/0')",
+"str": "0.0.0.0/0",
+"supernet": "IPv4Network('0.0.0.0/0')",
+"attrs": {
+"broadcast_address": "IPv4Address('255.255.255.255')",
+"compressed": "0.0.0.0/0",
+"exploded": "0.0.0.0/0",
+"hostmask": "IPv4Address('255.255.255.255')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('0.0.0.0')",
+"network_address": "IPv4Address('0.0.0.0')",
+"num_addresses": 4294967296,
+"prefixlen": 0,
+"reverse_pointer": "0/0.0.0.0.in-addr.arpa",
+"version": 4,
+"with_hostmask": "0.0.0.0/255.255.255.255",
+"with_netmask": "0.0.0.0/0.0.0.0",
+"with_prefixlen": "0.0.0.0/0"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "0.0.0.0/0",
+"error": "AddressValueError: At least 3 parts expected in '0.0.0.0'"
+},
+{
+"ctor": "ip_address",
+"arg": "100.64.1.1",
+"repr": "IPv4Address('100.64.1.1')",
+"str": "100.64.1.1",
+"int": 1681916161,
+"attrs": {
+"compressed": "100.64.1.1",
+"exploded": "100.64.1.1",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "1.1.64.100.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "100.64.1.1",
+"repr": "IPv4Interface('100.64.1.1/32')",
+"str": "100.64.1.1/32",
+"int": 1681916161,
+"attrs": {
+"compressed": "100.64.1.1/32",
+"exploded": "100.64.1.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('100.64.1.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('100.64.1.1/32')",
+"reverse_pointer": "1/32.1.64.100.in-addr.arpa",
+"version": 4,
+"with_hostmask": "100.64.1.1/0.0.0.0",
+"with_netmask": "100.64.1.1/255.255.255.255",
+"with_prefixlen": "100.64.1.1/32"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "100.64.1.1",
+"repr": "IPv4Network('100.64.1.1/32')",
+"str": "100.64.1.1/32",
+"supernet": "IPv4Network('100.64.1.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('100.64.1.1')",
+"compressed": "100.64.1.1/32",
+"exploded": "100.64.1.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('100.64.1.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.1.64.100.in-addr.arpa",
+"version": 4,
+"with_hostmask": "100.64.1.1/0.0.0.0",
+"with_netmask": "100.64.1.1/255.255.255.255",
+"with_prefixlen": "100.64.1.1/32"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "100.64.1.1",
+"repr": "IPv4Address('100.64.1.1')",
+"str": "100.64.1.1",
+"int": 1681916161,
+"attrs": {
+"compressed": "100.64.1.1",
+"exploded": "100.64.1.1",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "1.1.64.100.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "IPv6Address",
+"arg": "100.64.1.1",
+"error": "AddressValueError: At least 3 parts expected in '100.64.1.1'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "100.64.1.1",
+"repr": "IPv4Interface('100.64.1.1/32')",
+"str": "100.64.1.1/32",
+"int": 1681916161,
+"attrs": {
+"compressed": "100.64.1.1/32",
+"exploded": "100.64.1.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('100.64.1.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('100.64.1.1/32')",
+"reverse_pointer": "1/32.1.64.100.in-addr.arpa",
+"version": 4,
+"with_hostmask": "100.64.1.1/0.0.0.0",
+"with_netmask": "100.64.1.1/255.255.255.255",
+"with_prefixlen": "100.64.1.1/32"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "100.64.1.1",
+"error": "AddressValueError: At least 3 parts expected in '100.64.1.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "100.64.1.1",
+"repr": "IPv4Network('100.64.1.1/32')",
+"str": "100.64.1.1/32",
+"supernet": "IPv4Network('100.64.1.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('100.64.1.1')",
+"compressed": "100.64.1.1/32",
+"exploded": "100.64.1.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('100.64.1.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.1.64.100.in-addr.arpa",
+"version": 4,
+"with_hostmask": "100.64.1.1/0.0.0.0",
+"with_netmask": "100.64.1.1/255.255.255.255",
+"with_prefixlen": "100.64.1.1/32"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "100.64.1.1",
+"error": "AddressValueError: At least 3 parts expected in '100.64.1.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "100.64.0.0/10",
+"error": "ValueError: '100.64.0.0/10' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "100.64.0.0/10",
+"repr": "IPv4Interface('100.64.0.0/10')",
+"str": "100.64.0.0/10",
+"int": 1681915904,
+"attrs": {
+"compressed": "100.64.0.0/10",
+"exploded": "100.64.0.0/10",
+"hostmask": "IPv4Address('0.63.255.255')",
+"ip": "IPv4Address('100.64.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.192.0.0')",
+"network": "IPv4Network('100.64.0.0/10')",
+"reverse_pointer": "0/10.0.64.100.in-addr.arpa",
+"version": 4,
+"with_hostmask": "100.64.0.0/0.63.255.255",
+"with_netmask": "100.64.0.0/255.192.0.0",
+"with_prefixlen": "100.64.0.0/10"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "100.64.0.0/10",
+"repr": "IPv4Network('100.64.0.0/10')",
+"str": "100.64.0.0/10",
+"supernet": "IPv4Network('100.0.0.0/9')",
+"attrs": {
+"broadcast_address": "IPv4Address('100.127.255.255')",
+"compressed": "100.64.0.0/10",
+"exploded": "100.64.0.0/10",
+"hostmask": "IPv4Address('0.63.255.255')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.192.0.0')",
+"network_address": "IPv4Address('100.64.0.0')",
+"num_addresses": 4194304,
+"prefixlen": 10,
+"reverse_pointer": "0/10.0.64.100.in-addr.arpa",
+"version": 4,
+"with_hostmask": "100.64.0.0/0.63.255.255",
+"with_netmask": "100.64.0.0/255.192.0.0",
+"with_prefixlen": "100.64.0.0/10"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "100.64.0.0/10",
+"error": "AddressValueError: Unexpected '/' in '100.64.0.0/10'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "100.64.0.0/10",
+"error": "AddressValueError: Unexpected '/' in '100.64.0.0/10'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "100.64.0.0/10",
+"repr": "IPv4Interface('100.64.0.0/10')",
+"str": "100.64.0.0/10",
+"int": 1681915904,
+"attrs": {
+"compressed": "100.64.0.0/10",
+"exploded": "100.64.0.0/10",
+"hostmask": "IPv4Address('0.63.255.255')",
+"ip": "IPv4Address('100.64.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.192.0.0')",
+"network": "IPv4Network('100.64.0.0/10')",
+"reverse_pointer": "0/10.0.64.100.in-addr.arpa",
+"version": 4,
+"with_hostmask": "100.64.0.0/0.63.255.255",
+"with_netmask": "100.64.0.0/255.192.0.0",
+"with_prefixlen": "100.64.0.0/10"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "100.64.0.0/10",
+"error": "AddressValueError: At least 3 parts expected in '100.64.0.0'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "100.64.0.0/10",
+"repr": "IPv4Network('100.64.0.0/10')",
+"str": "100.64.0.0/10",
+"supernet": "IPv4Network('100.0.0.0/9')",
+"attrs": {
+"broadcast_address": "IPv4Address('100.127.255.255')",
+"compressed": "100.64.0.0/10",
+"exploded": "100.64.0.0/10",
+"hostmask": "IPv4Address('0.63.255.255')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.192.0.0')",
+"network_address": "IPv4Address('100.64.0.0')",
+"num_addresses": 4194304,
+"prefixlen": 10,
+"reverse_pointer": "0/10.0.64.100.in-addr.arpa",
+"version": 4,
+"with_hostmask": "100.64.0.0/0.63.255.255",
+"with_netmask": "100.64.0.0/255.192.0.0",
+"with_prefixlen": "100.64.0.0/10"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "100.64.0.0/10",
+"error": "AddressValueError: At least 3 parts expected in '100.64.0.0'"
+},
+{
+"ctor": "ip_address",
+"arg": "172.16.5.4/12",
+"error": "ValueError: '172.16.5.4/12' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "172.16.5.4/12",
+"repr": "IPv4Interface('172.16.5.4/12')",
+"str": "172.16.5.4/12",
+"int": 2886731012,
+"attrs": {
+"compressed": "172.16.5.4/12",
+"exploded": "172.16.5.4/12",
+"hostmask": "IPv4Address('0.15.255.255')",
+"ip": "IPv4Address('172.16.5.4')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.240.0.0')",
+"network": "IPv4Network('172.16.0.0/12')",
+"reverse_pointer": "4/12.5.16.172.in-addr.arpa",
+"version": 4,
+"with_hostmask": "172.16.5.4/0.15.255.255",
+"with_netmask": "172.16.5.4/255.240.0.0",
+"with_prefixlen": "172.16.5.4/12"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "172.16.5.4/12",
+"error": "ValueError: 172.16.5.4/12 has host bits set"
+},
+{
+"ctor": "IPv4Address",
+"arg": "172.16.5.4/12",
+"error": "AddressValueError: Unexpected '/' in '172.16.5.4/12'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "172.16.5.4/12",
+"error": "AddressValueError: Unexpected '/' in '172.16.5.4/12'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "172.16.5.4/12",
+"repr": "IPv4Interface('172.16.5.4/12')",
+"str": "172.16.5.4/12",
+"int": 2886731012,
+"attrs": {
+"compressed": "172.16.5.4/12",
+"exploded": "172.16.5.4/12",
+"hostmask": "IPv4Address('0.15.255.255')",
+"ip": "IPv4Address('172.16.5.4')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.240.0.0')",
+"network": "IPv4Network('172.16.0.0/12')",
+"reverse_pointer": "4/12.5.16.172.in-addr.arpa",
+"version": 4,
+"with_hostmask": "172.16.5.4/0.15.255.255",
+"with_netmask": "172.16.5.4/255.240.0.0",
+"with_prefixlen": "172.16.5.4/12"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "172.16.5.4/12",
+"error": "AddressValueError: At least 3 parts expected in '172.16.5.4'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "172.16.5.4/12",
+"error": "ValueError: 172.16.5.4/12 has host bits set"
+},
+{
+"ctor": "IPv6Network",
+"arg": "172.16.5.4/12",
+"error": "AddressValueError: At least 3 parts expected in '172.16.5.4'"
+},
+{
+"ctor": "ip_address",
+"arg": "192.168.1.1/32",
+"error": "ValueError: '192.168.1.1/32' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "192.168.1.1/32",
+"repr": "IPv4Interface('192.168.1.1/32')",
+"str": "192.168.1.1/32",
+"int": 3232235777,
+"attrs": {
+"compressed": "192.168.1.1/32",
+"exploded": "192.168.1.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('192.168.1.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('192.168.1.1/32')",
+"reverse_pointer": "1/32.1.168.192.in-addr.arpa",
+"version": 4,
+"with_hostmask": "192.168.1.1/0.0.0.0",
+"with_netmask": "192.168.1.1/255.255.255.255",
+"with_prefixlen": "192.168.1.1/32"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "192.168.1.1/32",
+"repr": "IPv4Network('192.168.1.1/32')",
+"str": "192.168.1.1/32",
+"supernet": "IPv4Network('192.168.1.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('192.168.1.1')",
+"compressed": "192.168.1.1/32",
+"exploded": "192.168.1.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('192.168.1.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.1.168.192.in-addr.arpa",
+"version": 4,
+"with_hostmask": "192.168.1.1/0.0.0.0",
+"with_netmask": "192.168.1.1/255.255.255.255",
+"with_prefixlen": "192.168.1.1/32"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "192.168.1.1/32",
+"error": "AddressValueError: Unexpected '/' in '192.168.1.1/32'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "192.168.1.1/32",
+"error": "AddressValueError: Unexpected '/' in '192.168.1.1/32'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "192.168.1.1/32",
+"repr": "IPv4Interface('192.168.1.1/32')",
+"str": "192.168.1.1/32",
+"int": 3232235777,
+"attrs": {
+"compressed": "192.168.1.1/32",
+"exploded": "192.168.1.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('192.168.1.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('192.168.1.1/32')",
+"reverse_pointer": "1/32.1.168.192.in-addr.arpa",
+"version": 4,
+"with_hostmask": "192.168.1.1/0.0.0.0",
+"with_netmask": "192.168.1.1/255.255.255.255",
+"with_prefixlen": "192.168.1.1/32"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "192.168.1.1/32",
+"error": "AddressValueError: At least 3 parts expected in '192.168.1.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "192.168.1.1/32",
+"repr": "IPv4Network('192.168.1.1/32')",
+"str": "192.168.1.1/32",
+"supernet": "IPv4Network('192.168.1.0/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('192.168.1.1')",
+"compressed": "192.168.1.1/32",
+"exploded": "192.168.1.1/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('192.168.1.1')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "1/32.1.168.192.in-addr.arpa",
+"version": 4,
+"with_hostmask": "192.168.1.1/0.0.0.0",
+"with_netmask": "192.168.1.1/255.255.255.255",
+"with_prefixlen": "192.168.1.1/32"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "192.168.1.1/32",
+"error": "AddressValueError: At least 3 parts expected in '192.168.1.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "8.8.8.8",
+"repr": "IPv4Address('8.8.8.8')",
+"str": "8.8.8.8",
+"int": 134744072,
+"attrs": {
+"compressed": "8.8.8.8",
+"exploded": "8.8.8.8",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "8.8.8.8.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "8.8.8.8",
+"repr": "IPv4Interface('8.8.8.8/32')",
+"str": "8.8.8.8/32",
+"int": 134744072,
+"attrs": {
+"compressed": "8.8.8.8/32",
+"exploded": "8.8.8.8/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('8.8.8.8')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('8.8.8.8/32')",
+"reverse_pointer": "8/32.8.8.8.in-addr.arpa",
+"version": 4,
+"with_hostmask": "8.8.8.8/0.0.0.0",
+"with_netmask": "8.8.8.8/255.255.255.255",
+"with_prefixlen": "8.8.8.8/32"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "8.8.8.8",
+"repr": "IPv4Network('8.8.8.8/32')",
+"str": "8.8.8.8/32",
+"supernet": "IPv4Network('8.8.8.8/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('8.8.8.8')",
+"compressed": "8.8.8.8/32",
+"exploded": "8.8.8.8/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('8.8.8.8')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "8/32.8.8.8.in-addr.arpa",
+"version": 4,
+"with_hostmask": "8.8.8.8/0.0.0.0",
+"with_netmask": "8.8.8.8/255.255.255.255",
+"with_prefixlen": "8.8.8.8/32"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "8.8.8.8",
+"repr": "IPv4Address('8.8.8.8')",
+"str": "8.8.8.8",
+"int": 134744072,
+"attrs": {
+"compressed": "8.8.8.8",
+"exploded": "8.8.8.8",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "8.8.8.8.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "IPv6Address",
+"arg": "8.8.8.8",
+"error": "AddressValueError: At least 3 parts expected in '8.8.8.8'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "8.8.8.8",
+"repr": "IPv4Interface('8.8.8.8/32')",
+"str": "8.8.8.8/32",
+"int": 134744072,
+"attrs": {
+"compressed": "8.8.8.8/32",
+"exploded": "8.8.8.8/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('8.8.8.8')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('8.8.8.8/32')",
+"reverse_pointer": "8/32.8.8.8.in-addr.arpa",
+"version": 4,
+"with_hostmask": "8.8.8.8/0.0.0.0",
+"with_netmask": "8.8.8.8/255.255.255.255",
+"with_prefixlen": "8.8.8.8/32"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "8.8.8.8",
+"error": "AddressValueError: At least 3 parts expected in '8.8.8.8'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "8.8.8.8",
+"repr": "IPv4Network('8.8.8.8/32')",
+"str": "8.8.8.8/32",
+"supernet": "IPv4Network('8.8.8.8/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('8.8.8.8')",
+"compressed": "8.8.8.8/32",
+"exploded": "8.8.8.8/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('8.8.8.8')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "8/32.8.8.8.in-addr.arpa",
+"version": 4,
+"with_hostmask": "8.8.8.8/0.0.0.0",
+"with_netmask": "8.8.8.8/255.255.255.255",
+"with_prefixlen": "8.8.8.8/32"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "8.8.8.8",
+"error": "AddressValueError: At least 3 parts expected in '8.8.8.8'"
+},
+{
+"ctor": "ip_address",
+"arg": "8.8.8.0/24",
+"error": "ValueError: '8.8.8.0/24' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "8.8.8.0/24",
+"repr": "IPv4Interface('8.8.8.0/24')",
+"str": "8.8.8.0/24",
+"int": 134744064,
+"attrs": {
+"compressed": "8.8.8.0/24",
+"exploded": "8.8.8.0/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"ip": "IPv4Address('8.8.8.0')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network": "IPv4Network('8.8.8.0/24')",
+"reverse_pointer": "0/24.8.8.8.in-addr.arpa",
+"version": 4,
+"with_hostmask": "8.8.8.0/0.0.0.255",
+"with_netmask": "8.8.8.0/255.255.255.0",
+"with_prefixlen": "8.8.8.0/24"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "8.8.8.0/24",
+"repr": "IPv4Network('8.8.8.0/24')",
+"str": "8.8.8.0/24",
+"supernet": "IPv4Network('8.8.8.0/23')",
+"attrs": {
+"broadcast_address": "IPv4Address('8.8.8.255')",
+"compressed": "8.8.8.0/24",
+"exploded": "8.8.8.0/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network_address": "IPv4Address('8.8.8.0')",
+"num_addresses": 256,
+"prefixlen": 24,
+"reverse_pointer": "0/24.8.8.8.in-addr.arpa",
+"version": 4,
+"with_hostmask": "8.8.8.0/0.0.0.255",
+"with_netmask": "8.8.8.0/255.255.255.0",
+"with_prefixlen": "8.8.8.0/24"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "8.8.8.0/24",
+"error": "AddressValueError: Unexpected '/' in '8.8.8.0/24'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "8.8.8.0/24",
+"error": "AddressValueError: Unexpected '/' in '8.8.8.0/24'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "8.8.8.0/24",
+"repr": "IPv4Interface('8.8.8.0/24')",
+"str": "8.8.8.0/24",
+"int": 134744064,
+"attrs": {
+"compressed": "8.8.8.0/24",
+"exploded": "8.8.8.0/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"ip": "IPv4Address('8.8.8.0')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network": "IPv4Network('8.8.8.0/24')",
+"reverse_pointer": "0/24.8.8.8.in-addr.arpa",
+"version": 4,
+"with_hostmask": "8.8.8.0/0.0.0.255",
+"with_netmask": "8.8.8.0/255.255.255.0",
+"with_prefixlen": "8.8.8.0/24"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "8.8.8.0/24",
+"error": "AddressValueError: At least 3 parts expected in '8.8.8.0'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "8.8.8.0/24",
+"repr": "IPv4Network('8.8.8.0/24')",
+"str": "8.8.8.0/24",
+"supernet": "IPv4Network('8.8.8.0/23')",
+"attrs": {
+"broadcast_address": "IPv4Address('8.8.8.255')",
+"compressed": "8.8.8.0/24",
+"exploded": "8.8.8.0/24",
+"hostmask": "IPv4Address('0.0.0.255')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.0')",
+"network_address": "IPv4Address('8.8.8.0')",
+"num_addresses": 256,
+"prefixlen": 24,
+"reverse_pointer": "0/24.8.8.8.in-addr.arpa",
+"version": 4,
+"with_hostmask": "8.8.8.0/0.0.0.255",
+"with_netmask": "8.8.8.0/255.255.255.0",
+"with_prefixlen": "8.8.8.0/24"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "8.8.8.0/24",
+"error": "AddressValueError: At least 3 parts expected in '8.8.8.0'"
+},
+{
+"ctor": "ip_address",
+"arg": "255.255.255.255",
+"repr": "IPv4Address('255.255.255.255')",
+"str": "255.255.255.255",
+"int": 4294967295,
+"attrs": {
+"compressed": "255.255.255.255",
+"exploded": "255.255.255.255",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "255.255.255.255.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "255.255.255.255",
+"repr": "IPv4Interface('255.255.255.255/32')",
+"str": "255.255.255.255/32",
+"int": 4294967295,
+"attrs": {
+"compressed": "255.255.255.255/32",
+"exploded": "255.255.255.255/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('255.255.255.255')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('255.255.255.255/32')",
+"reverse_pointer": "255/32.255.255.255.in-addr.arpa",
+"version": 4,
+"with_hostmask": "255.255.255.255/0.0.0.0",
+"with_netmask": "255.255.255.255/255.255.255.255",
+"with_prefixlen": "255.255.255.255/32"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "255.255.255.255",
+"repr": "IPv4Network('255.255.255.255/32')",
+"str": "255.255.255.255/32",
+"supernet": "IPv4Network('255.255.255.254/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('255.255.255.255')",
+"compressed": "255.255.255.255/32",
+"exploded": "255.255.255.255/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('255.255.255.255')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "255/32.255.255.255.in-addr.arpa",
+"version": 4,
+"with_hostmask": "255.255.255.255/0.0.0.0",
+"with_netmask": "255.255.255.255/255.255.255.255",
+"with_prefixlen": "255.255.255.255/32"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "255.255.255.255",
+"repr": "IPv4Address('255.255.255.255')",
+"str": "255.255.255.255",
+"int": 4294967295,
+"attrs": {
+"compressed": "255.255.255.255",
+"exploded": "255.255.255.255",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"reverse_pointer": "255.255.255.255.in-addr.arpa",
+"version": 4
+}
+},
+{
+"ctor": "IPv6Address",
+"arg": "255.255.255.255",
+"error": "AddressValueError: At least 3 parts expected in '255.255.255.255'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "255.255.255.255",
+"repr": "IPv4Interface('255.255.255.255/32')",
+"str": "255.255.255.255/32",
+"int": 4294967295,
+"attrs": {
+"compressed": "255.255.255.255/32",
+"exploded": "255.255.255.255/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"ip": "IPv4Address('255.255.255.255')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network": "IPv4Network('255.255.255.255/32')",
+"reverse_pointer": "255/32.255.255.255.in-addr.arpa",
+"version": 4,
+"with_hostmask": "255.255.255.255/0.0.0.0",
+"with_netmask": "255.255.255.255/255.255.255.255",
+"with_prefixlen": "255.255.255.255/32"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "255.255.255.255",
+"error": "AddressValueError: At least 3 parts expected in '255.255.255.255'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "255.255.255.255",
+"repr": "IPv4Network('255.255.255.255/32')",
+"str": "255.255.255.255/32",
+"supernet": "IPv4Network('255.255.255.254/31')",
+"attrs": {
+"broadcast_address": "IPv4Address('255.255.255.255')",
+"compressed": "255.255.255.255/32",
+"exploded": "255.255.255.255/32",
+"hostmask": "IPv4Address('0.0.0.0')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.255')",
+"network_address": "IPv4Address('255.255.255.255')",
+"num_addresses": 1,
+"prefixlen": 32,
+"reverse_pointer": "255/32.255.255.255.in-addr.arpa",
+"version": 4,
+"with_hostmask": "255.255.255.255/0.0.0.0",
+"with_netmask": "255.255.255.255/255.255.255.255",
+"with_prefixlen": "255.255.255.255/32"
+}
+},
+{
+"ctor": "IPv6Network",
+"arg": "255.255.255.255",
+"error": "AddressValueError: At least 3 parts expected in '255.255.255.255'"
+},
+{
+"ctor": "ip_address",
+"arg": "203.0.113.9/31",
+"error": "ValueError: '203.0.113.9/31' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "203.0.113.9/31",
+"repr": "IPv4Interface('203.0.113.9/31')",
+"str": "203.0.113.9/31",
+"int": 3405803785,
+"attrs": {
+"compressed": "203.0.113.9/31",
+"exploded": "203.0.113.9/31",
+"hostmask": "IPv4Address('0.0.0.1')",
+"ip": "IPv4Address('203.0.113.9')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.254')",
+"network": "IPv4Network('203.0.113.8/31')",
+"reverse_pointer": "9/31.113.0.203.in-addr.arpa",
+"version": 4,
+"with_hostmask": "203.0.113.9/0.0.0.1",
+"with_netmask": "203.0.113.9/255.255.255.254",
+"with_prefixlen": "203.0.113.9/31"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "203.0.113.9/31",
+"error": "ValueError: 203.0.113.9/31 has host bits set"
+},
+{
+"ctor": "IPv4Address",
+"arg": "203.0.113.9/31",
+"error": "AddressValueError: Unexpected '/' in '203.0.113.9/31'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "203.0.113.9/31",
+"error": "AddressValueError: Unexpected '/' in '203.0.113.9/31'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "203.0.113.9/31",
+"repr": "IPv4Interface('203.0.113.9/31')",
+"str": "203.0.113.9/31",
+"int": 3405803785,
+"attrs": {
+"compressed": "203.0.113.9/31",
+"exploded": "203.0.113.9/31",
+"hostmask": "IPv4Address('0.0.0.1')",
+"ip": "IPv4Address('203.0.113.9')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_unspecified": false,
+"max_prefixlen": 32,
+"netmask": "IPv4Address('255.255.255.254')",
+"network": "IPv4Network('203.0.113.8/31')",
+"reverse_pointer": "9/31.113.0.203.in-addr.arpa",
+"version": 4,
+"with_hostmask": "203.0.113.9/0.0.0.1",
+"with_netmask": "203.0.113.9/255.255.255.254",
+"with_prefixlen": "203.0.113.9/31"
+}
+},
+{
+"ctor": "IPv6Interface",
+"arg": "203.0.113.9/31",
+"error": "AddressValueError: At least 3 parts expected in '203.0.113.9'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "203.0.113.9/31",
+"error": "ValueError: 203.0.113.9/31 has host bits set"
+},
+{
+"ctor": "IPv6Network",
+"arg": "203.0.113.9/31",
+"error": "AddressValueError: At least 3 parts expected in '203.0.113.9'"
+},
+{
+"ctor": "ip_address",
+"arg": "::1",
+"repr": "IPv6Address('::1')",
+"str": "::1",
+"int": 1,
+"attrs": {
+"compressed": "::1",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0001",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "::1",
+"repr": "IPv6Interface('::1/128')",
+"str": "::1/128",
+"int": 1,
+"attrs": {
+"compressed": "::1/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::1/::",
+"with_netmask": "::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::1/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "::1",
+"repr": "IPv6Network('::1/128')",
+"str": "::1/128",
+"supernet": "IPv6Network('::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('::1')",
+"compressed": "::1/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::1/::",
+"with_netmask": "::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::1/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "::1",
+"error": "AddressValueError: Expected 4 octets in '::1'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "::1",
+"repr": "IPv6Address('::1')",
+"str": "::1",
+"int": 1,
+"attrs": {
+"compressed": "::1",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0001",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "::1",
+"error": "AddressValueError: Expected 4 octets in '::1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "::1",
+"repr": "IPv6Interface('::1/128')",
+"str": "::1/128",
+"int": 1,
+"attrs": {
+"compressed": "::1/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::1/::",
+"with_netmask": "::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::1/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "::1",
+"error": "AddressValueError: Expected 4 octets in '::1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "::1",
+"repr": "IPv6Network('::1/128')",
+"str": "::1/128",
+"supernet": "IPv6Network('::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('::1')",
+"compressed": "::1/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::1/::",
+"with_netmask": "::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::1/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "::",
+"repr": "IPv6Address('::')",
+"str": "::",
+"int": 0,
+"attrs": {
+"compressed": "::",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0000",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": true,
+"max_prefixlen": 128,
+"reverse_pointer": "0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "::",
+"repr": "IPv6Interface('::/128')",
+"str": "::/128",
+"int": 0,
+"attrs": {
+"compressed": "::/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0000/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('::')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": true,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('::/128')",
+"reverse_pointer": "8.2.1./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::/::",
+"with_netmask": "::/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "::",
+"repr": "IPv6Network('::/128')",
+"str": "::/128",
+"supernet": "IPv6Network('::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('::')",
+"compressed": "::/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0000/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": true,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('::')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::/::",
+"with_netmask": "::/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "::",
+"error": "AddressValueError: Expected 4 octets in '::'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "::",
+"repr": "IPv6Address('::')",
+"str": "::",
+"int": 0,
+"attrs": {
+"compressed": "::",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0000",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": true,
+"max_prefixlen": 128,
+"reverse_pointer": "0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "::",
+"error": "AddressValueError: Expected 4 octets in '::'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "::",
+"repr": "IPv6Interface('::/128')",
+"str": "::/128",
+"int": 0,
+"attrs": {
+"compressed": "::/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0000/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('::')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": true,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('::/128')",
+"reverse_pointer": "8.2.1./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::/::",
+"with_netmask": "::/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "::",
+"error": "AddressValueError: Expected 4 octets in '::'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "::",
+"repr": "IPv6Network('::/128')",
+"str": "::/128",
+"supernet": "IPv6Network('::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('::')",
+"compressed": "::/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0000/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": true,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('::')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::/::",
+"with_netmask": "::/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "::/0",
+"error": "ValueError: '::/0' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "::/0",
+"repr": "IPv6Interface('::/0')",
+"str": "::/0",
+"int": 0,
+"attrs": {
+"compressed": "::/0",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0000/0",
+"hostmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('::')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('::')",
+"network": "IPv6Network('::/0')",
+"reverse_pointer": "0./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "::/::",
+"with_prefixlen": "::/0"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "::/0",
+"repr": "IPv6Network('::/0')",
+"str": "::/0",
+"supernet": "IPv6Network('::/0')",
+"attrs": {
+"broadcast_address": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"compressed": "::/0",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0000/0",
+"hostmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('::')",
+"network_address": "IPv6Address('::')",
+"num_addresses": 340282366920938463463374607431768211456,
+"prefixlen": 0,
+"reverse_pointer": "0./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "::/::",
+"with_prefixlen": "::/0"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "::/0",
+"error": "AddressValueError: Unexpected '/' in '::/0'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "::/0",
+"error": "AddressValueError: Unexpected '/' in '::/0'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "::/0",
+"error": "AddressValueError: Expected 4 octets in '::'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "::/0",
+"repr": "IPv6Interface('::/0')",
+"str": "::/0",
+"int": 0,
+"attrs": {
+"compressed": "::/0",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0000/0",
+"hostmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('::')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('::')",
+"network": "IPv6Network('::/0')",
+"reverse_pointer": "0./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "::/::",
+"with_prefixlen": "::/0"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "::/0",
+"error": "AddressValueError: Expected 4 octets in '::'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "::/0",
+"repr": "IPv6Network('::/0')",
+"str": "::/0",
+"supernet": "IPv6Network('::/0')",
+"attrs": {
+"broadcast_address": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"compressed": "::/0",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0000/0",
+"hostmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('::')",
+"network_address": "IPv6Address('::')",
+"num_addresses": 340282366920938463463374607431768211456,
+"prefixlen": 0,
+"reverse_pointer": "0./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "::/::",
+"with_prefixlen": "::/0"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "::1/128",
+"error": "ValueError: '::1/128' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "::1/128",
+"repr": "IPv6Interface('::1/128')",
+"str": "::1/128",
+"int": 1,
+"attrs": {
+"compressed": "::1/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::1/::",
+"with_netmask": "::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::1/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "::1/128",
+"repr": "IPv6Network('::1/128')",
+"str": "::1/128",
+"supernet": "IPv6Network('::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('::1')",
+"compressed": "::1/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::1/::",
+"with_netmask": "::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::1/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "::1/128",
+"error": "AddressValueError: Unexpected '/' in '::1/128'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "::1/128",
+"error": "AddressValueError: Unexpected '/' in '::1/128'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "::1/128",
+"error": "AddressValueError: Expected 4 octets in '::1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "::1/128",
+"repr": "IPv6Interface('::1/128')",
+"str": "::1/128",
+"int": 1,
+"attrs": {
+"compressed": "::1/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::1/::",
+"with_netmask": "::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::1/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "::1/128",
+"error": "AddressValueError: Expected 4 octets in '::1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "::1/128",
+"repr": "IPv6Network('::1/128')",
+"str": "::1/128",
+"supernet": "IPv6Network('::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('::1')",
+"compressed": "::1/128",
+"exploded": "0000:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": true,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::1/::",
+"with_netmask": "::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::1/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "2001:db8::1",
+"repr": "IPv6Address('2001:db8::1')",
+"str": "2001:db8::1",
+"int": 42540766411282592856903984951653826561,
+"attrs": {
+"compressed": "2001:db8::1",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0001",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "2001:db8::1",
+"repr": "IPv6Interface('2001:db8::1/128')",
+"str": "2001:db8::1/128",
+"int": 42540766411282592856903984951653826561,
+"attrs": {
+"compressed": "2001:db8::1/128",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('2001:db8::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('2001:db8::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "2001:db8::1/::",
+"with_netmask": "2001:db8::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2001:db8::1/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "2001:db8::1",
+"repr": "IPv6Network('2001:db8::1/128')",
+"str": "2001:db8::1/128",
+"supernet": "IPv6Network('2001:db8::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('2001:db8::1')",
+"compressed": "2001:db8::1/128",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('2001:db8::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2001:db8::1/::",
+"with_netmask": "2001:db8::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2001:db8::1/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "2001:db8::1",
+"error": "AddressValueError: Expected 4 octets in '2001:db8::1'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "2001:db8::1",
+"repr": "IPv6Address('2001:db8::1')",
+"str": "2001:db8::1",
+"int": 42540766411282592856903984951653826561,
+"attrs": {
+"compressed": "2001:db8::1",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0001",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "2001:db8::1",
+"error": "AddressValueError: Expected 4 octets in '2001:db8::1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "2001:db8::1",
+"repr": "IPv6Interface('2001:db8::1/128')",
+"str": "2001:db8::1/128",
+"int": 42540766411282592856903984951653826561,
+"attrs": {
+"compressed": "2001:db8::1/128",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('2001:db8::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('2001:db8::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "2001:db8::1/::",
+"with_netmask": "2001:db8::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2001:db8::1/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "2001:db8::1",
+"error": "AddressValueError: Expected 4 octets in '2001:db8::1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "2001:db8::1",
+"repr": "IPv6Network('2001:db8::1/128')",
+"str": "2001:db8::1/128",
+"supernet": "IPv6Network('2001:db8::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('2001:db8::1')",
+"compressed": "2001:db8::1/128",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('2001:db8::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2001:db8::1/::",
+"with_netmask": "2001:db8::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2001:db8::1/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "2001:db8::1/64",
+"error": "ValueError: '2001:db8::1/64' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "2001:db8::1/64",
+"repr": "IPv6Interface('2001:db8::1/64')",
+"str": "2001:db8::1/64",
+"int": 42540766411282592856903984951653826561,
+"attrs": {
+"compressed": "2001:db8::1/64",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0001/64",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('2001:db8::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff::')",
+"network": "IPv6Network('2001:db8::/64')",
+"reverse_pointer": "4.6./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "2001:db8::1/::ffff:ffff:ffff:ffff",
+"with_netmask": "2001:db8::1/ffff:ffff:ffff:ffff::",
+"with_prefixlen": "2001:db8::1/64"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "2001:db8::1/64",
+"error": "ValueError: 2001:db8::1/64 has host bits set"
+},
+{
+"ctor": "IPv4Address",
+"arg": "2001:db8::1/64",
+"error": "AddressValueError: Unexpected '/' in '2001:db8::1/64'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "2001:db8::1/64",
+"error": "AddressValueError: Unexpected '/' in '2001:db8::1/64'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "2001:db8::1/64",
+"error": "AddressValueError: Expected 4 octets in '2001:db8::1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "2001:db8::1/64",
+"repr": "IPv6Interface('2001:db8::1/64')",
+"str": "2001:db8::1/64",
+"int": 42540766411282592856903984951653826561,
+"attrs": {
+"compressed": "2001:db8::1/64",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0001/64",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('2001:db8::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff::')",
+"network": "IPv6Network('2001:db8::/64')",
+"reverse_pointer": "4.6./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "2001:db8::1/::ffff:ffff:ffff:ffff",
+"with_netmask": "2001:db8::1/ffff:ffff:ffff:ffff::",
+"with_prefixlen": "2001:db8::1/64"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "2001:db8::1/64",
+"error": "AddressValueError: Expected 4 octets in '2001:db8::1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "2001:db8::1/64",
+"error": "ValueError: 2001:db8::1/64 has host bits set"
+},
+{
+"ctor": "ip_address",
+"arg": "2001:db8::/64",
+"error": "ValueError: '2001:db8::/64' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "2001:db8::/64",
+"repr": "IPv6Interface('2001:db8::/64')",
+"str": "2001:db8::/64",
+"int": 42540766411282592856903984951653826560,
+"attrs": {
+"compressed": "2001:db8::/64",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0000/64",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('2001:db8::')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff::')",
+"network": "IPv6Network('2001:db8::/64')",
+"reverse_pointer": "4.6./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "2001:db8::/::ffff:ffff:ffff:ffff",
+"with_netmask": "2001:db8::/ffff:ffff:ffff:ffff::",
+"with_prefixlen": "2001:db8::/64"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "2001:db8::/64",
+"repr": "IPv6Network('2001:db8::/64')",
+"str": "2001:db8::/64",
+"supernet": "IPv6Network('2001:db8::/63')",
+"attrs": {
+"broadcast_address": "IPv6Address('2001:db8::ffff:ffff:ffff:ffff')",
+"compressed": "2001:db8::/64",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0000/64",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff::')",
+"network_address": "IPv6Address('2001:db8::')",
+"num_addresses": 18446744073709551616,
+"prefixlen": 64,
+"reverse_pointer": "4.6./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2001:db8::/::ffff:ffff:ffff:ffff",
+"with_netmask": "2001:db8::/ffff:ffff:ffff:ffff::",
+"with_prefixlen": "2001:db8::/64"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "2001:db8::/64",
+"error": "AddressValueError: Unexpected '/' in '2001:db8::/64'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "2001:db8::/64",
+"error": "AddressValueError: Unexpected '/' in '2001:db8::/64'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "2001:db8::/64",
+"error": "AddressValueError: Expected 4 octets in '2001:db8::'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "2001:db8::/64",
+"repr": "IPv6Interface('2001:db8::/64')",
+"str": "2001:db8::/64",
+"int": 42540766411282592856903984951653826560,
+"attrs": {
+"compressed": "2001:db8::/64",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0000/64",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('2001:db8::')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff::')",
+"network": "IPv6Network('2001:db8::/64')",
+"reverse_pointer": "4.6./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "2001:db8::/::ffff:ffff:ffff:ffff",
+"with_netmask": "2001:db8::/ffff:ffff:ffff:ffff::",
+"with_prefixlen": "2001:db8::/64"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "2001:db8::/64",
+"error": "AddressValueError: Expected 4 octets in '2001:db8::'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "2001:db8::/64",
+"repr": "IPv6Network('2001:db8::/64')",
+"str": "2001:db8::/64",
+"supernet": "IPv6Network('2001:db8::/63')",
+"attrs": {
+"broadcast_address": "IPv6Address('2001:db8::ffff:ffff:ffff:ffff')",
+"compressed": "2001:db8::/64",
+"exploded": "2001:0db8:0000:0000:0000:0000:0000:0000/64",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff::')",
+"network_address": "IPv6Address('2001:db8::')",
+"num_addresses": 18446744073709551616,
+"prefixlen": 64,
+"reverse_pointer": "4.6./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2001:db8::/::ffff:ffff:ffff:ffff",
+"with_netmask": "2001:db8::/ffff:ffff:ffff:ffff::",
+"with_prefixlen": "2001:db8::/64"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "fe80::1%eth0",
+"repr": "IPv6Address('fe80::1%eth0')",
+"str": "fe80::1%eth0",
+"int": 338288524927261089654018896841347694593,
+"attrs": {
+"compressed": "fe80::1%eth0",
+"exploded": {
+"error": "AddressValueError: Only hex digits permitted in '1%eth0' in 'fe80::1%eth0'"
+},
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": {
+"error": "AddressValueError: Only hex digits permitted in '1%eth0' in 'fe80::1%eth0'"
+},
+"scope_id": "eth0",
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "fe80::1%eth0",
+"repr": "IPv6Interface('fe80::1%eth0/128')",
+"str": "fe80::1%eth0/128",
+"int": 338288524927261089654018896841347694593,
+"attrs": {
+"compressed": "fe80::1%eth0/128",
+"exploded": "fe80:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('fe80::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('fe80::1%eth0/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa",
+"scope_id": "eth0",
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "fe80::1/::",
+"with_netmask": "fe80::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "fe80::1/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "fe80::1%eth0",
+"repr": "IPv6Network('fe80::1%eth0/128')",
+"str": "fe80::1%eth0/128",
+"supernet": "IPv6Network('fe80::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('fe80::1')",
+"compressed": "fe80::1%eth0/128",
+"exploded": {
+"error": "AddressValueError: Only hex digits permitted in '1%eth0' in 'fe80::1%eth0'"
+},
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('fe80::1%eth0')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": {
+"error": "AddressValueError: Only hex digits permitted in '1%eth0' in 'fe80::1%eth0'"
+},
+"version": 6,
+"with_hostmask": "fe80::1%eth0/::",
+"with_netmask": "fe80::1%eth0/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "fe80::1%eth0/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "fe80::1%eth0",
+"error": "AddressValueError: Expected 4 octets in 'fe80::1%eth0'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "fe80::1%eth0",
+"repr": "IPv6Address('fe80::1%eth0')",
+"str": "fe80::1%eth0",
+"int": 338288524927261089654018896841347694593,
+"attrs": {
+"compressed": "fe80::1%eth0",
+"exploded": {
+"error": "AddressValueError: Only hex digits permitted in '1%eth0' in 'fe80::1%eth0'"
+},
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": {
+"error": "AddressValueError: Only hex digits permitted in '1%eth0' in 'fe80::1%eth0'"
+},
+"scope_id": "eth0",
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "fe80::1%eth0",
+"error": "AddressValueError: Expected 4 octets in 'fe80::1%eth0'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "fe80::1%eth0",
+"repr": "IPv6Interface('fe80::1%eth0/128')",
+"str": "fe80::1%eth0/128",
+"int": 338288524927261089654018896841347694593,
+"attrs": {
+"compressed": "fe80::1%eth0/128",
+"exploded": "fe80:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('fe80::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('fe80::1%eth0/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa",
+"scope_id": "eth0",
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "fe80::1/::",
+"with_netmask": "fe80::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "fe80::1/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "fe80::1%eth0",
+"error": "AddressValueError: Expected 4 octets in 'fe80::1%eth0'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "fe80::1%eth0",
+"repr": "IPv6Network('fe80::1%eth0/128')",
+"str": "fe80::1%eth0/128",
+"supernet": "IPv6Network('fe80::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('fe80::1')",
+"compressed": "fe80::1%eth0/128",
+"exploded": {
+"error": "AddressValueError: Only hex digits permitted in '1%eth0' in 'fe80::1%eth0'"
+},
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('fe80::1%eth0')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": {
+"error": "AddressValueError: Only hex digits permitted in '1%eth0' in 'fe80::1%eth0'"
+},
+"version": 6,
+"with_hostmask": "fe80::1%eth0/::",
+"with_netmask": "fe80::1%eth0/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "fe80::1%eth0/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "fe80::1%eth0/64",
+"error": "ValueError: 'fe80::1%eth0/64' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "fe80::1%eth0/64",
+"repr": "IPv6Interface('fe80::1%eth0/64')",
+"str": "fe80::1%eth0/64",
+"int": 338288524927261089654018896841347694593,
+"attrs": {
+"compressed": "fe80::1%eth0/64",
+"exploded": "fe80:0000:0000:0000:0000:0000:0000:0001/64",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('fe80::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff::')",
+"network": "IPv6Network('fe80::/64')",
+"reverse_pointer": "4.6./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa",
+"scope_id": "eth0",
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "fe80::1/::ffff:ffff:ffff:ffff",
+"with_netmask": "fe80::1/ffff:ffff:ffff:ffff::",
+"with_prefixlen": "fe80::1/64"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "fe80::1%eth0/64",
+"error": "ValueError: fe80::1%eth0/64 has host bits set"
+},
+{
+"ctor": "IPv4Address",
+"arg": "fe80::1%eth0/64",
+"error": "AddressValueError: Unexpected '/' in 'fe80::1%eth0/64'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "fe80::1%eth0/64",
+"error": "AddressValueError: Unexpected '/' in 'fe80::1%eth0/64'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "fe80::1%eth0/64",
+"error": "AddressValueError: Expected 4 octets in 'fe80::1%eth0'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "fe80::1%eth0/64",
+"repr": "IPv6Interface('fe80::1%eth0/64')",
+"str": "fe80::1%eth0/64",
+"int": 338288524927261089654018896841347694593,
+"attrs": {
+"compressed": "fe80::1%eth0/64",
+"exploded": "fe80:0000:0000:0000:0000:0000:0000:0001/64",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('fe80::1')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff::')",
+"network": "IPv6Network('fe80::/64')",
+"reverse_pointer": "4.6./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa",
+"scope_id": "eth0",
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "fe80::1/::ffff:ffff:ffff:ffff",
+"with_netmask": "fe80::1/ffff:ffff:ffff:ffff::",
+"with_prefixlen": "fe80::1/64"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "fe80::1%eth0/64",
+"error": "AddressValueError: Expected 4 octets in 'fe80::1%eth0'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "fe80::1%eth0/64",
+"error": "ValueError: fe80::1%eth0/64 has host bits set"
+},
+{
+"ctor": "ip_address",
+"arg": "fe80::/10",
+"error": "ValueError: 'fe80::/10' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "fe80::/10",
+"repr": "IPv6Interface('fe80::/10')",
+"str": "fe80::/10",
+"int": 338288524927261089654018896841347694592,
+"attrs": {
+"compressed": "fe80::/10",
+"exploded": "fe80:0000:0000:0000:0000:0000:0000:0000/10",
+"hostmask": "IPv6Address('3f:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('fe80::')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffc0::')",
+"network": "IPv6Network('fe80::/10')",
+"reverse_pointer": "0.1./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "fe80::/3f:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "fe80::/ffc0::",
+"with_prefixlen": "fe80::/10"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "fe80::/10",
+"repr": "IPv6Network('fe80::/10')",
+"str": "fe80::/10",
+"supernet": "IPv6Network('fe80::/9')",
+"attrs": {
+"broadcast_address": "IPv6Address('febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"compressed": "fe80::/10",
+"exploded": "fe80:0000:0000:0000:0000:0000:0000:0000/10",
+"hostmask": "IPv6Address('3f:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffc0::')",
+"network_address": "IPv6Address('fe80::')",
+"num_addresses": 332306998946228968225951765070086144,
+"prefixlen": 10,
+"reverse_pointer": "0.1./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa",
+"version": 6,
+"with_hostmask": "fe80::/3f:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "fe80::/ffc0::",
+"with_prefixlen": "fe80::/10"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "fe80::/10",
+"error": "AddressValueError: Unexpected '/' in 'fe80::/10'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "fe80::/10",
+"error": "AddressValueError: Unexpected '/' in 'fe80::/10'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "fe80::/10",
+"error": "AddressValueError: Expected 4 octets in 'fe80::'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "fe80::/10",
+"repr": "IPv6Interface('fe80::/10')",
+"str": "fe80::/10",
+"int": 338288524927261089654018896841347694592,
+"attrs": {
+"compressed": "fe80::/10",
+"exploded": "fe80:0000:0000:0000:0000:0000:0000:0000/10",
+"hostmask": "IPv6Address('3f:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('fe80::')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffc0::')",
+"network": "IPv6Network('fe80::/10')",
+"reverse_pointer": "0.1./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "fe80::/3f:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "fe80::/ffc0::",
+"with_prefixlen": "fe80::/10"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "fe80::/10",
+"error": "AddressValueError: Expected 4 octets in 'fe80::'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "fe80::/10",
+"repr": "IPv6Network('fe80::/10')",
+"str": "fe80::/10",
+"supernet": "IPv6Network('fe80::/9')",
+"attrs": {
+"broadcast_address": "IPv6Address('febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"compressed": "fe80::/10",
+"exploded": "fe80:0000:0000:0000:0000:0000:0000:0000/10",
+"hostmask": "IPv6Address('3f:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"is_global": false,
+"is_link_local": true,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffc0::')",
+"network_address": "IPv6Address('fe80::')",
+"num_addresses": 332306998946228968225951765070086144,
+"prefixlen": 10,
+"reverse_pointer": "0.1./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa",
+"version": 6,
+"with_hostmask": "fe80::/3f:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "fe80::/ffc0::",
+"with_prefixlen": "fe80::/10"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "fec0::1",
+"repr": "IPv6Address('fec0::1')",
+"str": "fec0::1",
+"int": 338620831926207318622244848606417780737,
+"attrs": {
+"compressed": "fec0::1",
+"exploded": "fec0:0000:0000:0000:0000:0000:0000:0001",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": true,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.c.e.f.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "fec0::1",
+"repr": "IPv6Interface('fec0::1/128')",
+"str": "fec0::1/128",
+"int": 338620831926207318622244848606417780737,
+"attrs": {
+"compressed": "fec0::1/128",
+"exploded": "fec0:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('fec0::1')",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": true,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('fec0::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.c.e.f.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "fec0::1/::",
+"with_netmask": "fec0::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "fec0::1/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "fec0::1",
+"repr": "IPv6Network('fec0::1/128')",
+"str": "fec0::1/128",
+"supernet": "IPv6Network('fec0::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('fec0::1')",
+"compressed": "fec0::1/128",
+"exploded": "fec0:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": true,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('fec0::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.c.e.f.ip6.arpa",
+"version": 6,
+"with_hostmask": "fec0::1/::",
+"with_netmask": "fec0::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "fec0::1/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "fec0::1",
+"error": "AddressValueError: Expected 4 octets in 'fec0::1'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "fec0::1",
+"repr": "IPv6Address('fec0::1')",
+"str": "fec0::1",
+"int": 338620831926207318622244848606417780737,
+"attrs": {
+"compressed": "fec0::1",
+"exploded": "fec0:0000:0000:0000:0000:0000:0000:0001",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": true,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.c.e.f.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "fec0::1",
+"error": "AddressValueError: Expected 4 octets in 'fec0::1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "fec0::1",
+"repr": "IPv6Interface('fec0::1/128')",
+"str": "fec0::1/128",
+"int": 338620831926207318622244848606417780737,
+"attrs": {
+"compressed": "fec0::1/128",
+"exploded": "fec0:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('fec0::1')",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": true,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('fec0::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.c.e.f.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "fec0::1/::",
+"with_netmask": "fec0::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "fec0::1/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "fec0::1",
+"error": "AddressValueError: Expected 4 octets in 'fec0::1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "fec0::1",
+"repr": "IPv6Network('fec0::1/128')",
+"str": "fec0::1/128",
+"supernet": "IPv6Network('fec0::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('fec0::1')",
+"compressed": "fec0::1/128",
+"exploded": "fec0:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": true,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('fec0::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.c.e.f.ip6.arpa",
+"version": 6,
+"with_hostmask": "fec0::1/::",
+"with_netmask": "fec0::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "fec0::1/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "ff02::1",
+"repr": "IPv6Address('ff02::1')",
+"str": "ff02::1",
+"int": 338963523518870617245727861364146307073,
+"attrs": {
+"compressed": "ff02::1",
+"exploded": "ff02:0000:0000:0000:0000:0000:0000:0001",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.2.0.f.f.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "ff02::1",
+"repr": "IPv6Interface('ff02::1/128')",
+"str": "ff02::1/128",
+"int": 338963523518870617245727861364146307073,
+"attrs": {
+"compressed": "ff02::1/128",
+"exploded": "ff02:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('ff02::1')",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('ff02::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.2.0.f.f.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "ff02::1/::",
+"with_netmask": "ff02::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "ff02::1/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "ff02::1",
+"repr": "IPv6Network('ff02::1/128')",
+"str": "ff02::1/128",
+"supernet": "IPv6Network('ff02::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('ff02::1')",
+"compressed": "ff02::1/128",
+"exploded": "ff02:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('ff02::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.2.0.f.f.ip6.arpa",
+"version": 6,
+"with_hostmask": "ff02::1/::",
+"with_netmask": "ff02::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "ff02::1/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "ff02::1",
+"error": "AddressValueError: Expected 4 octets in 'ff02::1'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "ff02::1",
+"repr": "IPv6Address('ff02::1')",
+"str": "ff02::1",
+"int": 338963523518870617245727861364146307073,
+"attrs": {
+"compressed": "ff02::1",
+"exploded": "ff02:0000:0000:0000:0000:0000:0000:0001",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.2.0.f.f.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "ff02::1",
+"error": "AddressValueError: Expected 4 octets in 'ff02::1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "ff02::1",
+"repr": "IPv6Interface('ff02::1/128')",
+"str": "ff02::1/128",
+"int": 338963523518870617245727861364146307073,
+"attrs": {
+"compressed": "ff02::1/128",
+"exploded": "ff02:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('ff02::1')",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('ff02::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.2.0.f.f.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "ff02::1/::",
+"with_netmask": "ff02::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "ff02::1/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "ff02::1",
+"error": "AddressValueError: Expected 4 octets in 'ff02::1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "ff02::1",
+"repr": "IPv6Network('ff02::1/128')",
+"str": "ff02::1/128",
+"supernet": "IPv6Network('ff02::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('ff02::1')",
+"compressed": "ff02::1/128",
+"exploded": "ff02:0000:0000:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": true,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('ff02::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.2.0.f.f.ip6.arpa",
+"version": 6,
+"with_hostmask": "ff02::1/::",
+"with_netmask": "ff02::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "ff02::1/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "::ffff:10.0.0.1",
+"repr": "IPv6Address('::ffff:a00:1')",
+"str": "::ffff:a00:1",
+"int": 281470849515521,
+"attrs": {
+"compressed": "::ffff:a00:1",
+"exploded": "0000:0000:0000:0000:0000:ffff:0a00:0001",
+"ipv4_mapped": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.a.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "::ffff:10.0.0.1",
+"repr": "IPv6Interface('::ffff:a00:1/128')",
+"str": "::ffff:a00:1/128",
+"int": 281470849515521,
+"attrs": {
+"compressed": "::ffff:a00:1/128",
+"exploded": "0000:0000:0000:0000:0000:ffff:0a00:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('::ffff:a00:1')",
+"ipv4_mapped": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('::ffff:a00:1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.a.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::ffff:a00:1/::",
+"with_netmask": "::ffff:a00:1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::ffff:a00:1/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "::ffff:10.0.0.1",
+"repr": "IPv6Network('::ffff:a00:1/128')",
+"str": "::ffff:a00:1/128",
+"supernet": "IPv6Network('::ffff:a00:0/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('::ffff:a00:1')",
+"compressed": "::ffff:a00:1/128",
+"exploded": "0000:0000:0000:0000:0000:ffff:0a00:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('::ffff:a00:1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.a.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::ffff:a00:1/::",
+"with_netmask": "::ffff:a00:1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::ffff:a00:1/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "::ffff:10.0.0.1",
+"error": "AddressValueError: Only decimal digits permitted in '::ffff:10' in '::ffff:10.0.0.1'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "::ffff:10.0.0.1",
+"repr": "IPv6Address('::ffff:a00:1')",
+"str": "::ffff:a00:1",
+"int": 281470849515521,
+"attrs": {
+"compressed": "::ffff:a00:1",
+"exploded": "0000:0000:0000:0000:0000:ffff:0a00:0001",
+"ipv4_mapped": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.a.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "::ffff:10.0.0.1",
+"error": "AddressValueError: Only decimal digits permitted in '::ffff:10' in '::ffff:10.0.0.1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "::ffff:10.0.0.1",
+"repr": "IPv6Interface('::ffff:a00:1/128')",
+"str": "::ffff:a00:1/128",
+"int": 281470849515521,
+"attrs": {
+"compressed": "::ffff:a00:1/128",
+"exploded": "0000:0000:0000:0000:0000:ffff:0a00:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('::ffff:a00:1')",
+"ipv4_mapped": "IPv4Address('10.0.0.1')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('::ffff:a00:1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.a.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::ffff:a00:1/::",
+"with_netmask": "::ffff:a00:1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::ffff:a00:1/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "::ffff:10.0.0.1",
+"error": "AddressValueError: Only decimal digits permitted in '::ffff:10' in '::ffff:10.0.0.1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "::ffff:10.0.0.1",
+"repr": "IPv6Network('::ffff:a00:1/128')",
+"str": "::ffff:a00:1/128",
+"supernet": "IPv6Network('::ffff:a00:0/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('::ffff:a00:1')",
+"compressed": "::ffff:a00:1/128",
+"exploded": "0000:0000:0000:0000:0000:ffff:0a00:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('::ffff:a00:1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.a.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::ffff:a00:1/::",
+"with_netmask": "::ffff:a00:1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::ffff:a00:1/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "::ffff:8.8.8.8",
+"repr": "IPv6Address('::ffff:808:808')",
+"str": "::ffff:808:808",
+"int": 281470816487432,
+"attrs": {
+"compressed": "::ffff:808:808",
+"exploded": "0000:0000:0000:0000:0000:ffff:0808:0808",
+"ipv4_mapped": "IPv4Address('8.8.8.8')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "8.0.8.0.8.0.8.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "::ffff:8.8.8.8",
+"repr": "IPv6Interface('::ffff:808:808/128')",
+"str": "::ffff:808:808/128",
+"int": 281470816487432,
+"attrs": {
+"compressed": "::ffff:808:808/128",
+"exploded": "0000:0000:0000:0000:0000:ffff:0808:0808/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('::ffff:808:808')",
+"ipv4_mapped": "IPv4Address('8.8.8.8')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('::ffff:808:808/128')",
+"reverse_pointer": "8.2.1./.8.0.8.0.8.0.8.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::ffff:808:808/::",
+"with_netmask": "::ffff:808:808/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::ffff:808:808/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "::ffff:8.8.8.8",
+"repr": "IPv6Network('::ffff:808:808/128')",
+"str": "::ffff:808:808/128",
+"supernet": "IPv6Network('::ffff:808:808/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('::ffff:808:808')",
+"compressed": "::ffff:808:808/128",
+"exploded": "0000:0000:0000:0000:0000:ffff:0808:0808/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('::ffff:808:808')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.8.0.8.0.8.0.8.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::ffff:808:808/::",
+"with_netmask": "::ffff:808:808/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::ffff:808:808/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "::ffff:8.8.8.8",
+"error": "AddressValueError: Only decimal digits permitted in '::ffff:8' in '::ffff:8.8.8.8'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "::ffff:8.8.8.8",
+"repr": "IPv6Address('::ffff:808:808')",
+"str": "::ffff:808:808",
+"int": 281470816487432,
+"attrs": {
+"compressed": "::ffff:808:808",
+"exploded": "0000:0000:0000:0000:0000:ffff:0808:0808",
+"ipv4_mapped": "IPv4Address('8.8.8.8')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "8.0.8.0.8.0.8.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "::ffff:8.8.8.8",
+"error": "AddressValueError: Only decimal digits permitted in '::ffff:8' in '::ffff:8.8.8.8'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "::ffff:8.8.8.8",
+"repr": "IPv6Interface('::ffff:808:808/128')",
+"str": "::ffff:808:808/128",
+"int": 281470816487432,
+"attrs": {
+"compressed": "::ffff:808:808/128",
+"exploded": "0000:0000:0000:0000:0000:ffff:0808:0808/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('::ffff:808:808')",
+"ipv4_mapped": "IPv4Address('8.8.8.8')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('::ffff:808:808/128')",
+"reverse_pointer": "8.2.1./.8.0.8.0.8.0.8.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "::ffff:808:808/::",
+"with_netmask": "::ffff:808:808/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::ffff:808:808/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "::ffff:8.8.8.8",
+"error": "AddressValueError: Only decimal digits permitted in '::ffff:8' in '::ffff:8.8.8.8'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "::ffff:8.8.8.8",
+"repr": "IPv6Network('::ffff:808:808/128')",
+"str": "::ffff:808:808/128",
+"supernet": "IPv6Network('::ffff:808:808/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('::ffff:808:808')",
+"compressed": "::ffff:808:808/128",
+"exploded": "0000:0000:0000:0000:0000:ffff:0808:0808/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": true,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('::ffff:808:808')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.8.0.8.0.8.0.8.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+"version": 6,
+"with_hostmask": "::ffff:808:808/::",
+"with_netmask": "::ffff:808:808/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "::ffff:808:808/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "2002:c000:204::1",
+"repr": "IPv6Address('2002:c000:204::1')",
+"str": "2002:c000:204::1",
+"int": 42549574682102084431821433448024768513,
+"attrs": {
+"compressed": "2002:c000:204::1",
+"exploded": "2002:c000:0204:0000:0000:0000:0000:0001",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.4.0.2.0.0.0.0.c.2.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": "IPv4Address('192.0.2.4')",
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "2002:c000:204::1",
+"repr": "IPv6Interface('2002:c000:204::1/128')",
+"str": "2002:c000:204::1/128",
+"int": 42549574682102084431821433448024768513,
+"attrs": {
+"compressed": "2002:c000:204::1/128",
+"exploded": "2002:c000:0204:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('2002:c000:204::1')",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('2002:c000:204::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.4.0.2.0.0.0.0.c.2.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": "IPv4Address('192.0.2.4')",
+"teredo": null,
+"version": 6,
+"with_hostmask": "2002:c000:204::1/::",
+"with_netmask": "2002:c000:204::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2002:c000:204::1/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "2002:c000:204::1",
+"repr": "IPv6Network('2002:c000:204::1/128')",
+"str": "2002:c000:204::1/128",
+"supernet": "IPv6Network('2002:c000:204::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('2002:c000:204::1')",
+"compressed": "2002:c000:204::1/128",
+"exploded": "2002:c000:0204:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('2002:c000:204::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.4.0.2.0.0.0.0.c.2.0.0.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2002:c000:204::1/::",
+"with_netmask": "2002:c000:204::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2002:c000:204::1/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "2002:c000:204::1",
+"error": "AddressValueError: Expected 4 octets in '2002:c000:204::1'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "2002:c000:204::1",
+"repr": "IPv6Address('2002:c000:204::1')",
+"str": "2002:c000:204::1",
+"int": 42549574682102084431821433448024768513,
+"attrs": {
+"compressed": "2002:c000:204::1",
+"exploded": "2002:c000:0204:0000:0000:0000:0000:0001",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.4.0.2.0.0.0.0.c.2.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": "IPv4Address('192.0.2.4')",
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "2002:c000:204::1",
+"error": "AddressValueError: Expected 4 octets in '2002:c000:204::1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "2002:c000:204::1",
+"repr": "IPv6Interface('2002:c000:204::1/128')",
+"str": "2002:c000:204::1/128",
+"int": 42549574682102084431821433448024768513,
+"attrs": {
+"compressed": "2002:c000:204::1/128",
+"exploded": "2002:c000:0204:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('2002:c000:204::1')",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('2002:c000:204::1/128')",
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.4.0.2.0.0.0.0.c.2.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": "IPv4Address('192.0.2.4')",
+"teredo": null,
+"version": 6,
+"with_hostmask": "2002:c000:204::1/::",
+"with_netmask": "2002:c000:204::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2002:c000:204::1/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "2002:c000:204::1",
+"error": "AddressValueError: Expected 4 octets in '2002:c000:204::1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "2002:c000:204::1",
+"repr": "IPv6Network('2002:c000:204::1/128')",
+"str": "2002:c000:204::1/128",
+"supernet": "IPv6Network('2002:c000:204::/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('2002:c000:204::1')",
+"compressed": "2002:c000:204::1/128",
+"exploded": "2002:c000:0204:0000:0000:0000:0000:0001/128",
+"hostmask": "IPv6Address('::')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('2002:c000:204::1')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.4.0.2.0.0.0.0.c.2.0.0.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2002:c000:204::1/::",
+"with_netmask": "2002:c000:204::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2002:c000:204::1/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"repr": "IPv6Address('2001:0:4136:e378:8000:63bf:3fff:fdd2')",
+"str": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"int": 42540488182158724593221357832373272018,
+"attrs": {
+"compressed": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"exploded": "2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "2.d.d.f.f.f.f.3.f.b.3.6.0.0.0.8.8.7.3.e.6.3.1.4.0.0.0.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": [
+"IPv4Address('65.54.227.120')",
+"IPv4Address('192.0.2.45')"
+],
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"repr": "IPv6Interface('2001:0:4136:e378:8000:63bf:3fff:fdd2/128')",
+"str": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128",
+"int": 42540488182158724593221357832373272018,
+"attrs": {
+"compressed": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128",
+"exploded": "2001:0000:4136:e378:8000:63bf:3fff:fdd2/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('2001:0:4136:e378:8000:63bf:3fff:fdd2')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('2001:0:4136:e378:8000:63bf:3fff:fdd2/128')",
+"reverse_pointer": "8.2.1./.2.d.d.f.f.f.f.3.f.b.3.6.0.0.0.8.8.7.3.e.6.3.1.4.0.0.0.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": [
+"IPv4Address('65.54.227.120')",
+"IPv4Address('192.0.2.45')"
+],
+"version": 6,
+"with_hostmask": "2001:0:4136:e378:8000:63bf:3fff:fdd2/::",
+"with_netmask": "2001:0:4136:e378:8000:63bf:3fff:fdd2/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"repr": "IPv6Network('2001:0:4136:e378:8000:63bf:3fff:fdd2/128')",
+"str": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128",
+"supernet": "IPv6Network('2001:0:4136:e378:8000:63bf:3fff:fdd2/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('2001:0:4136:e378:8000:63bf:3fff:fdd2')",
+"compressed": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128",
+"exploded": "2001:0000:4136:e378:8000:63bf:3fff:fdd2/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('2001:0:4136:e378:8000:63bf:3fff:fdd2')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.2.d.d.f.f.f.f.3.f.b.3.6.0.0.0.8.8.7.3.e.6.3.1.4.0.0.0.0.1.0.0.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2001:0:4136:e378:8000:63bf:3fff:fdd2/::",
+"with_netmask": "2001:0:4136:e378:8000:63bf:3fff:fdd2/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"error": "AddressValueError: Expected 4 octets in '2001:0:4136:e378:8000:63bf:3fff:fdd2'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"repr": "IPv6Address('2001:0:4136:e378:8000:63bf:3fff:fdd2')",
+"str": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"int": 42540488182158724593221357832373272018,
+"attrs": {
+"compressed": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"exploded": "2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "2.d.d.f.f.f.f.3.f.b.3.6.0.0.0.8.8.7.3.e.6.3.1.4.0.0.0.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": [
+"IPv4Address('65.54.227.120')",
+"IPv4Address('192.0.2.45')"
+],
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"error": "AddressValueError: Expected 4 octets in '2001:0:4136:e378:8000:63bf:3fff:fdd2'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"repr": "IPv6Interface('2001:0:4136:e378:8000:63bf:3fff:fdd2/128')",
+"str": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128",
+"int": 42540488182158724593221357832373272018,
+"attrs": {
+"compressed": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128",
+"exploded": "2001:0000:4136:e378:8000:63bf:3fff:fdd2/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('2001:0:4136:e378:8000:63bf:3fff:fdd2')",
+"ipv4_mapped": null,
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('2001:0:4136:e378:8000:63bf:3fff:fdd2/128')",
+"reverse_pointer": "8.2.1./.2.d.d.f.f.f.f.3.f.b.3.6.0.0.0.8.8.7.3.e.6.3.1.4.0.0.0.0.1.0.0.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": [
+"IPv4Address('65.54.227.120')",
+"IPv4Address('192.0.2.45')"
+],
+"version": 6,
+"with_hostmask": "2001:0:4136:e378:8000:63bf:3fff:fdd2/::",
+"with_netmask": "2001:0:4136:e378:8000:63bf:3fff:fdd2/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"error": "AddressValueError: Expected 4 octets in '2001:0:4136:e378:8000:63bf:3fff:fdd2'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+"repr": "IPv6Network('2001:0:4136:e378:8000:63bf:3fff:fdd2/128')",
+"str": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128",
+"supernet": "IPv6Network('2001:0:4136:e378:8000:63bf:3fff:fdd2/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('2001:0:4136:e378:8000:63bf:3fff:fdd2')",
+"compressed": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128",
+"exploded": "2001:0000:4136:e378:8000:63bf:3fff:fdd2/128",
+"hostmask": "IPv6Address('::')",
+"is_global": false,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": true,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('2001:0:4136:e378:8000:63bf:3fff:fdd2')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.2.d.d.f.f.f.f.3.f.b.3.6.0.0.0.8.8.7.3.e.6.3.1.4.0.0.0.0.1.0.0.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2001:0:4136:e378:8000:63bf:3fff:fdd2/::",
+"with_netmask": "2001:0:4136:e378:8000:63bf:3fff:fdd2/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2001:0:4136:e378:8000:63bf:3fff:fdd2/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "2606:4700::1111",
+"repr": "IPv6Address('2606:4700::1111')",
+"str": "2606:4700::1111",
+"int": 50543257672059871404715951523469725969,
+"attrs": {
+"compressed": "2606:4700::1111",
+"exploded": "2606:4700:0000:0000:0000:0000:0000:1111",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.1.1.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.6.0.6.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "ip_interface",
+"arg": "2606:4700::1111",
+"repr": "IPv6Interface('2606:4700::1111/128')",
+"str": "2606:4700::1111/128",
+"int": 50543257672059871404715951523469725969,
+"attrs": {
+"compressed": "2606:4700::1111/128",
+"exploded": "2606:4700:0000:0000:0000:0000:0000:1111/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('2606:4700::1111')",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('2606:4700::1111/128')",
+"reverse_pointer": "8.2.1./.1.1.1.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.6.0.6.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "2606:4700::1111/::",
+"with_netmask": "2606:4700::1111/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2606:4700::1111/128"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "2606:4700::1111",
+"repr": "IPv6Network('2606:4700::1111/128')",
+"str": "2606:4700::1111/128",
+"supernet": "IPv6Network('2606:4700::1110/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('2606:4700::1111')",
+"compressed": "2606:4700::1111/128",
+"exploded": "2606:4700:0000:0000:0000:0000:0000:1111/128",
+"hostmask": "IPv6Address('::')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('2606:4700::1111')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.1.1.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.6.0.6.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2606:4700::1111/::",
+"with_netmask": "2606:4700::1111/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2606:4700::1111/128"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "2606:4700::1111",
+"error": "AddressValueError: Expected 4 octets in '2606:4700::1111'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "2606:4700::1111",
+"repr": "IPv6Address('2606:4700::1111')",
+"str": "2606:4700::1111",
+"int": 50543257672059871404715951523469725969,
+"attrs": {
+"compressed": "2606:4700::1111",
+"exploded": "2606:4700:0000:0000:0000:0000:0000:1111",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"reverse_pointer": "1.1.1.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.6.0.6.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6
+}
+},
+{
+"ctor": "IPv4Interface",
+"arg": "2606:4700::1111",
+"error": "AddressValueError: Expected 4 octets in '2606:4700::1111'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "2606:4700::1111",
+"repr": "IPv6Interface('2606:4700::1111/128')",
+"str": "2606:4700::1111/128",
+"int": 50543257672059871404715951523469725969,
+"attrs": {
+"compressed": "2606:4700::1111/128",
+"exploded": "2606:4700:0000:0000:0000:0000:0000:1111/128",
+"hostmask": "IPv6Address('::')",
+"ip": "IPv6Address('2606:4700::1111')",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network": "IPv6Network('2606:4700::1111/128')",
+"reverse_pointer": "8.2.1./.1.1.1.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.6.0.6.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "2606:4700::1111/::",
+"with_netmask": "2606:4700::1111/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2606:4700::1111/128"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "2606:4700::1111",
+"error": "AddressValueError: Expected 4 octets in '2606:4700::1111'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "2606:4700::1111",
+"repr": "IPv6Network('2606:4700::1111/128')",
+"str": "2606:4700::1111/128",
+"supernet": "IPv6Network('2606:4700::1110/127')",
+"attrs": {
+"broadcast_address": "IPv6Address('2606:4700::1111')",
+"compressed": "2606:4700::1111/128",
+"exploded": "2606:4700:0000:0000:0000:0000:0000:1111/128",
+"hostmask": "IPv6Address('::')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')",
+"network_address": "IPv6Address('2606:4700::1111')",
+"num_addresses": 1,
+"prefixlen": 128,
+"reverse_pointer": "8.2.1./.1.1.1.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.6.0.6.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2606:4700::1111/::",
+"with_netmask": "2606:4700::1111/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+"with_prefixlen": "2606:4700::1111/128"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "2606:4700::/32",
+"error": "ValueError: '2606:4700::/32' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "2606:4700::/32",
+"repr": "IPv6Interface('2606:4700::/32')",
+"str": "2606:4700::/32",
+"int": 50543257672059871404715951523469721600,
+"attrs": {
+"compressed": "2606:4700::/32",
+"exploded": "2606:4700:0000:0000:0000:0000:0000:0000/32",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('2606:4700::')",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff::')",
+"network": "IPv6Network('2606:4700::/32')",
+"reverse_pointer": "2.3./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.6.0.6.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "2606:4700::/::ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "2606:4700::/ffff:ffff::",
+"with_prefixlen": "2606:4700::/32"
+}
+},
+{
+"ctor": "ip_network",
+"arg": "2606:4700::/32",
+"repr": "IPv6Network('2606:4700::/32')",
+"str": "2606:4700::/32",
+"supernet": "IPv6Network('2606:4700::/31')",
+"attrs": {
+"broadcast_address": "IPv6Address('2606:4700:ffff:ffff:ffff:ffff:ffff:ffff')",
+"compressed": "2606:4700::/32",
+"exploded": "2606:4700:0000:0000:0000:0000:0000:0000/32",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff:ffff:ffff')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff::')",
+"network_address": "IPv6Address('2606:4700::')",
+"num_addresses": 79228162514264337593543950336,
+"prefixlen": 32,
+"reverse_pointer": "2.3./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.6.0.6.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2606:4700::/::ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "2606:4700::/ffff:ffff::",
+"with_prefixlen": "2606:4700::/32"
+}
+},
+{
+"ctor": "IPv4Address",
+"arg": "2606:4700::/32",
+"error": "AddressValueError: Unexpected '/' in '2606:4700::/32'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "2606:4700::/32",
+"error": "AddressValueError: Unexpected '/' in '2606:4700::/32'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "2606:4700::/32",
+"error": "AddressValueError: Expected 4 octets in '2606:4700::'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "2606:4700::/32",
+"repr": "IPv6Interface('2606:4700::/32')",
+"str": "2606:4700::/32",
+"int": 50543257672059871404715951523469721600,
+"attrs": {
+"compressed": "2606:4700::/32",
+"exploded": "2606:4700:0000:0000:0000:0000:0000:0000/32",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff:ffff:ffff')",
+"ip": "IPv6Address('2606:4700::')",
+"ipv4_mapped": null,
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff::')",
+"network": "IPv6Network('2606:4700::/32')",
+"reverse_pointer": "2.3./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.6.0.6.2.ip6.arpa",
+"scope_id": null,
+"sixtofour": null,
+"teredo": null,
+"version": 6,
+"with_hostmask": "2606:4700::/::ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "2606:4700::/ffff:ffff::",
+"with_prefixlen": "2606:4700::/32"
+}
+},
+{
+"ctor": "IPv4Network",
+"arg": "2606:4700::/32",
+"error": "AddressValueError: Expected 4 octets in '2606:4700::'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "2606:4700::/32",
+"repr": "IPv6Network('2606:4700::/32')",
+"str": "2606:4700::/32",
+"supernet": "IPv6Network('2606:4700::/31')",
+"attrs": {
+"broadcast_address": "IPv6Address('2606:4700:ffff:ffff:ffff:ffff:ffff:ffff')",
+"compressed": "2606:4700::/32",
+"exploded": "2606:4700:0000:0000:0000:0000:0000:0000/32",
+"hostmask": "IPv6Address('::ffff:ffff:ffff:ffff:ffff:ffff')",
+"is_global": true,
+"is_link_local": false,
+"is_loopback": false,
+"is_multicast": false,
+"is_private": false,
+"is_reserved": false,
+"is_site_local": false,
+"is_unspecified": false,
+"max_prefixlen": 128,
+"netmask": "IPv6Address('ffff:ffff::')",
+"network_address": "IPv6Address('2606:4700::')",
+"num_addresses": 79228162514264337593543950336,
+"prefixlen": 32,
+"reverse_pointer": "2.3./.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.6.0.6.2.ip6.arpa",
+"version": 6,
+"with_hostmask": "2606:4700::/::ffff:ffff:ffff:ffff:ffff:ffff",
+"with_netmask": "2606:4700::/ffff:ffff::",
+"with_prefixlen": "2606:4700::/32"
+}
+},
+{
+"ctor": "ip_address",
+"arg": "1.1.1.1/33",
+"error": "ValueError: '1.1.1.1/33' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "1.1.1.1/33",
+"error": "ValueError: '1.1.1.1/33' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "1.1.1.1/33",
+"error": "ValueError: '1.1.1.1/33' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "1.1.1.1/33",
+"error": "AddressValueError: Unexpected '/' in '1.1.1.1/33'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "1.1.1.1/33",
+"error": "AddressValueError: Unexpected '/' in '1.1.1.1/33'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "1.1.1.1/33",
+"error": "NetmaskValueError: '33' is not a valid netmask"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "1.1.1.1/33",
+"error": "AddressValueError: At least 3 parts expected in '1.1.1.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "1.1.1.1/33",
+"error": "NetmaskValueError: '33' is not a valid netmask"
+},
+{
+"ctor": "IPv6Network",
+"arg": "1.1.1.1/33",
+"error": "AddressValueError: At least 3 parts expected in '1.1.1.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "abc",
+"error": "ValueError: 'abc' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "abc",
+"error": "ValueError: 'abc' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "abc",
+"error": "ValueError: 'abc' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "abc",
+"error": "AddressValueError: Expected 4 octets in 'abc'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "abc",
+"error": "AddressValueError: At least 3 parts expected in 'abc'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "abc",
+"error": "AddressValueError: Expected 4 octets in 'abc'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "abc",
+"error": "AddressValueError: At least 3 parts expected in 'abc'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "abc",
+"error": "AddressValueError: Expected 4 octets in 'abc'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "abc",
+"error": "AddressValueError: At least 3 parts expected in 'abc'"
+},
+{
+"ctor": "ip_address",
+"arg": "10.0.0.300",
+"error": "ValueError: '10.0.0.300' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "10.0.0.300",
+"error": "ValueError: '10.0.0.300' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "10.0.0.300",
+"error": "ValueError: '10.0.0.300' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "10.0.0.300",
+"error": "AddressValueError: Octet 300 (> 255) not permitted in '10.0.0.300'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "10.0.0.300",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.300'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "10.0.0.300",
+"error": "AddressValueError: Octet 300 (> 255) not permitted in '10.0.0.300'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "10.0.0.300",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.300'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "10.0.0.300",
+"error": "AddressValueError: Octet 300 (> 255) not permitted in '10.0.0.300'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "10.0.0.300",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.300'"
+},
+{
+"ctor": "ip_address",
+"arg": "010.0.0.1",
+"error": "ValueError: '010.0.0.1' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "010.0.0.1",
+"error": "ValueError: '010.0.0.1' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "010.0.0.1",
+"error": "ValueError: '010.0.0.1' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "010.0.0.1",
+"error": "AddressValueError: Leading zeros are not permitted in '010' in '010.0.0.1'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "010.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '010.0.0.1'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "010.0.0.1",
+"error": "AddressValueError: Leading zeros are not permitted in '010' in '010.0.0.1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "010.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '010.0.0.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "010.0.0.1",
+"error": "AddressValueError: Leading zeros are not permitted in '010' in '010.0.0.1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "010.0.0.1",
+"error": "AddressValueError: At least 3 parts expected in '010.0.0.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "1.2.3",
+"error": "ValueError: '1.2.3' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "1.2.3",
+"error": "ValueError: '1.2.3' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "1.2.3",
+"error": "ValueError: '1.2.3' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "1.2.3",
+"error": "AddressValueError: Expected 4 octets in '1.2.3'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "1.2.3",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "1.2.3",
+"error": "AddressValueError: Expected 4 octets in '1.2.3'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "1.2.3",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "1.2.3",
+"error": "AddressValueError: Expected 4 octets in '1.2.3'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "1.2.3",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3'"
+},
+{
+"ctor": "ip_address",
+"arg": "1:2:3:4:5:6:7:8:9",
+"error": "ValueError: '1:2:3:4:5:6:7:8:9' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "1:2:3:4:5:6:7:8:9",
+"error": "ValueError: '1:2:3:4:5:6:7:8:9' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "1:2:3:4:5:6:7:8:9",
+"error": "ValueError: '1:2:3:4:5:6:7:8:9' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "1:2:3:4:5:6:7:8:9",
+"error": "AddressValueError: Expected 4 octets in '1:2:3:4:5:6:7:8:9'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "1:2:3:4:5:6:7:8:9",
+"error": "AddressValueError: Exactly 8 parts expected without '::' in '1:2:3:4:5:6:7:8:9'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "1:2:3:4:5:6:7:8:9",
+"error": "AddressValueError: Expected 4 octets in '1:2:3:4:5:6:7:8:9'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "1:2:3:4:5:6:7:8:9",
+"error": "AddressValueError: Exactly 8 parts expected without '::' in '1:2:3:4:5:6:7:8:9'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "1:2:3:4:5:6:7:8:9",
+"error": "AddressValueError: Expected 4 octets in '1:2:3:4:5:6:7:8:9'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "1:2:3:4:5:6:7:8:9",
+"error": "AddressValueError: Exactly 8 parts expected without '::' in '1:2:3:4:5:6:7:8:9'"
+},
+{
+"ctor": "ip_address",
+"arg": "1::2::3",
+"error": "ValueError: '1::2::3' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "1::2::3",
+"error": "ValueError: '1::2::3' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "1::2::3",
+"error": "ValueError: '1::2::3' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "1::2::3",
+"error": "AddressValueError: Expected 4 octets in '1::2::3'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "1::2::3",
+"error": "AddressValueError: At most one '::' permitted in '1::2::3'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "1::2::3",
+"error": "AddressValueError: Expected 4 octets in '1::2::3'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "1::2::3",
+"error": "AddressValueError: At most one '::' permitted in '1::2::3'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "1::2::3",
+"error": "AddressValueError: Expected 4 octets in '1::2::3'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "1::2::3",
+"error": "AddressValueError: At most one '::' permitted in '1::2::3'"
+},
+{
+"ctor": "ip_address",
+"arg": "10.0.0.1/24/1",
+"error": "ValueError: '10.0.0.1/24/1' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "10.0.0.1/24/1",
+"error": "ValueError: '10.0.0.1/24/1' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "10.0.0.1/24/1",
+"error": "ValueError: '10.0.0.1/24/1' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "10.0.0.1/24/1",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/24/1'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "10.0.0.1/24/1",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/24/1'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "10.0.0.1/24/1",
+"error": "AddressValueError: Only one '/' permitted in '10.0.0.1/24/1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "10.0.0.1/24/1",
+"error": "AddressValueError: Only one '/' permitted in '10.0.0.1/24/1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "10.0.0.1/24/1",
+"error": "AddressValueError: Only one '/' permitted in '10.0.0.1/24/1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "10.0.0.1/24/1",
+"error": "AddressValueError: Only one '/' permitted in '10.0.0.1/24/1'"
+},
+{
+"ctor": "ip_address",
+"arg": "10.0.0.1/x",
+"error": "ValueError: '10.0.0.1/x' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "10.0.0.1/x",
+"error": "ValueError: '10.0.0.1/x' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "10.0.0.1/x",
+"error": "ValueError: '10.0.0.1/x' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "10.0.0.1/x",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/x'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "10.0.0.1/x",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/x'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "10.0.0.1/x",
+"error": "NetmaskValueError: 'x' is not a valid netmask"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "10.0.0.1/x",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "10.0.0.1/x",
+"error": "NetmaskValueError: 'x' is not a valid netmask"
+},
+{
+"ctor": "IPv6Network",
+"arg": "10.0.0.1/x",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "10.0.0.1/255.0.255.0",
+"error": "ValueError: '10.0.0.1/255.0.255.0' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "10.0.0.1/255.0.255.0",
+"error": "ValueError: '10.0.0.1/255.0.255.0' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "10.0.0.1/255.0.255.0",
+"error": "ValueError: '10.0.0.1/255.0.255.0' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "10.0.0.1/255.0.255.0",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/255.0.255.0'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "10.0.0.1/255.0.255.0",
+"error": "AddressValueError: Unexpected '/' in '10.0.0.1/255.0.255.0'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "10.0.0.1/255.0.255.0",
+"error": "NetmaskValueError: '255.0.255.0' is not a valid netmask"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "10.0.0.1/255.0.255.0",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "10.0.0.1/255.0.255.0",
+"error": "NetmaskValueError: '255.0.255.0' is not a valid netmask"
+},
+{
+"ctor": "IPv6Network",
+"arg": "10.0.0.1/255.0.255.0",
+"error": "AddressValueError: At least 3 parts expected in '10.0.0.1'"
+},
+{
+"ctor": "ip_address",
+"arg": ":1:2::3",
+"error": "ValueError: ':1:2::3' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": ":1:2::3",
+"error": "ValueError: ':1:2::3' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": ":1:2::3",
+"error": "ValueError: ':1:2::3' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": ":1:2::3",
+"error": "AddressValueError: Expected 4 octets in ':1:2::3'"
+},
+{
+"ctor": "IPv6Address",
+"arg": ":1:2::3",
+"error": "AddressValueError: Leading ':' only permitted as part of '::' in ':1:2::3'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": ":1:2::3",
+"error": "AddressValueError: Expected 4 octets in ':1:2::3'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": ":1:2::3",
+"error": "AddressValueError: Leading ':' only permitted as part of '::' in ':1:2::3'"
+},
+{
+"ctor": "IPv4Network",
+"arg": ":1:2::3",
+"error": "AddressValueError: Expected 4 octets in ':1:2::3'"
+},
+{
+"ctor": "IPv6Network",
+"arg": ":1:2::3",
+"error": "AddressValueError: Leading ':' only permitted as part of '::' in ':1:2::3'"
+},
+{
+"ctor": "ip_address",
+"arg": "1:2::3:",
+"error": "ValueError: '1:2::3:' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "1:2::3:",
+"error": "ValueError: '1:2::3:' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "1:2::3:",
+"error": "ValueError: '1:2::3:' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "1:2::3:",
+"error": "AddressValueError: Expected 4 octets in '1:2::3:'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "1:2::3:",
+"error": "AddressValueError: Trailing ':' only permitted as part of '::' in '1:2::3:'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "1:2::3:",
+"error": "AddressValueError: Expected 4 octets in '1:2::3:'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "1:2::3:",
+"error": "AddressValueError: Trailing ':' only permitted as part of '::' in '1:2::3:'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "1:2::3:",
+"error": "AddressValueError: Expected 4 octets in '1:2::3:'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "1:2::3:",
+"error": "AddressValueError: Trailing ':' only permitted as part of '::' in '1:2::3:'"
+},
+{
+"ctor": "ip_address",
+"arg": "g::1",
+"error": "ValueError: 'g::1' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "g::1",
+"error": "ValueError: 'g::1' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "g::1",
+"error": "ValueError: 'g::1' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "g::1",
+"error": "AddressValueError: Expected 4 octets in 'g::1'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "g::1",
+"error": "AddressValueError: Only hex digits permitted in 'g' in 'g::1'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "g::1",
+"error": "AddressValueError: Expected 4 octets in 'g::1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "g::1",
+"error": "AddressValueError: Only hex digits permitted in 'g' in 'g::1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "g::1",
+"error": "AddressValueError: Expected 4 octets in 'g::1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "g::1",
+"error": "AddressValueError: Only hex digits permitted in 'g' in 'g::1'"
+},
+{
+"ctor": "ip_address",
+"arg": "12345::1",
+"error": "ValueError: '12345::1' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "12345::1",
+"error": "ValueError: '12345::1' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "12345::1",
+"error": "ValueError: '12345::1' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "12345::1",
+"error": "AddressValueError: Expected 4 octets in '12345::1'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "12345::1",
+"error": "AddressValueError: At most 4 characters permitted in '12345' in '12345::1'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "12345::1",
+"error": "AddressValueError: Expected 4 octets in '12345::1'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "12345::1",
+"error": "AddressValueError: At most 4 characters permitted in '12345' in '12345::1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "12345::1",
+"error": "AddressValueError: Expected 4 octets in '12345::1'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "12345::1",
+"error": "AddressValueError: At most 4 characters permitted in '12345' in '12345::1'"
+},
+{
+"ctor": "ip_address",
+"arg": "",
+"error": "ValueError: '' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "",
+"error": "ValueError: '' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "",
+"error": "ValueError: '' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "",
+"error": "AddressValueError: Address cannot be empty"
+},
+{
+"ctor": "IPv6Address",
+"arg": "",
+"error": "AddressValueError: Address cannot be empty"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "",
+"error": "AddressValueError: Address cannot be empty"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "",
+"error": "AddressValueError: Address cannot be empty"
+},
+{
+"ctor": "IPv4Network",
+"arg": "",
+"error": "AddressValueError: Address cannot be empty"
+},
+{
+"ctor": "IPv6Network",
+"arg": "",
+"error": "AddressValueError: Address cannot be empty"
+},
+{
+"ctor": "ip_address",
+"arg": "1.1.1.1/",
+"error": "ValueError: '1.1.1.1/' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "1.1.1.1/",
+"error": "ValueError: '1.1.1.1/' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "1.1.1.1/",
+"error": "ValueError: '1.1.1.1/' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "1.1.1.1/",
+"error": "AddressValueError: Unexpected '/' in '1.1.1.1/'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "1.1.1.1/",
+"error": "AddressValueError: Unexpected '/' in '1.1.1.1/'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "1.1.1.1/",
+"error": "NetmaskValueError: '' is not a valid netmask"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "1.1.1.1/",
+"error": "AddressValueError: At least 3 parts expected in '1.1.1.1'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "1.1.1.1/",
+"error": "NetmaskValueError: '' is not a valid netmask"
+},
+{
+"ctor": "IPv6Network",
+"arg": "1.1.1.1/",
+"error": "AddressValueError: At least 3 parts expected in '1.1.1.1'"
+},
+{
+"ctor": "ip_address",
+"arg": "fe80::1%",
+"error": "ValueError: 'fe80::1%' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "fe80::1%",
+"error": "ValueError: 'fe80::1%' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "fe80::1%",
+"error": "ValueError: 'fe80::1%' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "fe80::1%",
+"error": "AddressValueError: Expected 4 octets in 'fe80::1%'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "fe80::1%",
+"error": "AddressValueError: Invalid IPv6 address: \"'fe80::1%'\""
+},
+{
+"ctor": "IPv4Interface",
+"arg": "fe80::1%",
+"error": "AddressValueError: Expected 4 octets in 'fe80::1%'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "fe80::1%",
+"error": "AddressValueError: Invalid IPv6 address: \"'fe80::1%'\""
+},
+{
+"ctor": "IPv4Network",
+"arg": "fe80::1%",
+"error": "AddressValueError: Expected 4 octets in 'fe80::1%'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "fe80::1%",
+"error": "AddressValueError: Invalid IPv6 address: \"'fe80::1%'\""
+},
+{
+"ctor": "ip_address",
+"arg": "1::/129",
+"error": "ValueError: '1::/129' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "1::/129",
+"error": "ValueError: '1::/129' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "1::/129",
+"error": "ValueError: '1::/129' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "1::/129",
+"error": "AddressValueError: Unexpected '/' in '1::/129'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "1::/129",
+"error": "AddressValueError: Unexpected '/' in '1::/129'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "1::/129",
+"error": "AddressValueError: Expected 4 octets in '1::'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "1::/129",
+"error": "NetmaskValueError: '129' is not a valid netmask"
+},
+{
+"ctor": "IPv4Network",
+"arg": "1::/129",
+"error": "AddressValueError: Expected 4 octets in '1::'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "1::/129",
+"error": "NetmaskValueError: '129' is not a valid netmask"
+},
+{
+"ctor": "ip_address",
+"arg": "1.2.3.4.5",
+"error": "ValueError: '1.2.3.4.5' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "1.2.3.4.5",
+"error": "ValueError: '1.2.3.4.5' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "1.2.3.4.5",
+"error": "ValueError: '1.2.3.4.5' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "1.2.3.4.5",
+"error": "AddressValueError: Expected 4 octets in '1.2.3.4.5'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "1.2.3.4.5",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3.4.5'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "1.2.3.4.5",
+"error": "AddressValueError: Expected 4 octets in '1.2.3.4.5'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "1.2.3.4.5",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3.4.5'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "1.2.3.4.5",
+"error": "AddressValueError: Expected 4 octets in '1.2.3.4.5'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "1.2.3.4.5",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3.4.5'"
+},
+{
+"ctor": "ip_address",
+"arg": "1.2.3.a",
+"error": "ValueError: '1.2.3.a' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "1.2.3.a",
+"error": "ValueError: '1.2.3.a' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "1.2.3.a",
+"error": "ValueError: '1.2.3.a' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "1.2.3.a",
+"error": "AddressValueError: Only decimal digits permitted in 'a' in '1.2.3.a'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "1.2.3.a",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3.a'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "1.2.3.a",
+"error": "AddressValueError: Only decimal digits permitted in 'a' in '1.2.3.a'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "1.2.3.a",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3.a'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "1.2.3.a",
+"error": "AddressValueError: Only decimal digits permitted in 'a' in '1.2.3.a'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "1.2.3.a",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3.a'"
+},
+{
+"ctor": "ip_address",
+"arg": "1.2.3.1234",
+"error": "ValueError: '1.2.3.1234' does not appear to be an IPv4 or IPv6 address"
+},
+{
+"ctor": "ip_interface",
+"arg": "1.2.3.1234",
+"error": "ValueError: '1.2.3.1234' does not appear to be an IPv4 or IPv6 interface"
+},
+{
+"ctor": "ip_network",
+"arg": "1.2.3.1234",
+"error": "ValueError: '1.2.3.1234' does not appear to be an IPv4 or IPv6 network"
+},
+{
+"ctor": "IPv4Address",
+"arg": "1.2.3.1234",
+"error": "AddressValueError: At most 3 characters permitted in '1234' in '1.2.3.1234'"
+},
+{
+"ctor": "IPv6Address",
+"arg": "1.2.3.1234",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3.1234'"
+},
+{
+"ctor": "IPv4Interface",
+"arg": "1.2.3.1234",
+"error": "AddressValueError: At most 3 characters permitted in '1234' in '1.2.3.1234'"
+},
+{
+"ctor": "IPv6Interface",
+"arg": "1.2.3.1234",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3.1234'"
+},
+{
+"ctor": "IPv4Network",
+"arg": "1.2.3.1234",
+"error": "AddressValueError: At most 3 characters permitted in '1234' in '1.2.3.1234'"
+},
+{
+"ctor": "IPv6Network",
+"arg": "1.2.3.1234",
+"error": "AddressValueError: At least 3 parts expected in '1.2.3.1234'"
+}
+]

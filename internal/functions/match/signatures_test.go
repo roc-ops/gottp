@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/pymethod"
 )
 
 // Bind binds a call as Python binds func(data, *args, **kwargs), with
@@ -92,8 +93,8 @@ func TestToIPForms(t *testing.T) {
 		{value: "2001:db8::1/64", args: []string{"ipv6"}, want: "2001:db8::1/64"},
 		{value: "abc", err: "ValueError: 'abc' does not appear to be an IPv4 or IPv6 address"},
 		{value: "10.0.0.1 abc", err: "ValueError: '10.0.0.1/abc' does not appear to be an IPv4 or IPv6 interface"},
-		{value: "2001:db8::1", args: []string{"ipv4"}, err: "AddressValueError: '2001:db8::1' is not a valid IPv4 address or interface"},
-		{value: "2001:db8::1 64", args: []string{"ipv6"}, err: "AddressValueError: '2001:db8::1 64' is not a valid IPv6 address or interface"},
+		{value: "2001:db8::1", args: []string{"ipv4"}, err: "AddressValueError: Expected 4 octets in '2001:db8::1'"},
+		{value: "2001:db8::1 64", args: []string{"ipv6"}, err: "AddressValueError: Only hex digits permitted in '1 64' in '2001:db8::1 64'"},
 	} {
 		got, err := toIP(tt.value, tt.args, nil)
 		if tt.err != "" {
@@ -102,7 +103,8 @@ func TestToIPForms(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || got != tt.want {
+		// to_ip returns an ipaddress object (#324); its str() is the text.
+		if err != nil || pymethod.Str(got) != tt.want {
 			t.Errorf("to_ip(%q, %v) = %v, %v, want %q", tt.value, tt.args, got, err, tt.want)
 		}
 	}

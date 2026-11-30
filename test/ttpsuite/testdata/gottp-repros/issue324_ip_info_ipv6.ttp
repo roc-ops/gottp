@@ -1,0 +1,4 @@
+<group name="g">
+a {{ a | ip_info }}
+b {{ b | to_ip | ip_info }}
+</group>

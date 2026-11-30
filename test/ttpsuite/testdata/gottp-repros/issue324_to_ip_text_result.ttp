@@ -1,0 +1,6 @@
+<group name="g">
+a {{ a | to_ip | to_list | to_str }}
+b {{ b | PHRASE | to_ip | to_str | copy("c") }}
+d {{ d | PHRASE | to_ip | sformat("ip {}") }}
+f {{ f | to_ip | to_int }}
+</group>

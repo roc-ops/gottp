@@ -64,15 +64,15 @@ var cases = [][2]interface{}{
 func TestInterface(t *testing.T) {
 	for _, c := range cases {
 		s := c[0].(string)
-		got, ok := Interface(s)
+		got, ok := InterfaceString(s)
 		if c[1] == nil {
 			if ok {
-				t.Errorf("Interface(%q) = %q, want ValueError", s, got)
+				t.Errorf("InterfaceString(%q) = %q, want ValueError", s, got)
 			}
 			continue
 		}
 		if want := c[1].(string); !ok || got != want {
-			t.Errorf("Interface(%q) = %q, %v, want %q", s, got, ok, want)
+			t.Errorf("InterfaceString(%q) = %q, %v, want %q", s, got, ok, want)
 		}
 	}
 }

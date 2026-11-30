@@ -1,0 +1,9 @@
+{
+ "records": [
+  {"group_path":"private","src_range":[0,12],"record":{"ip":"10.1.1.1"}},
+  {"group_path":"private","src_range":[23,38],"record":{"ip":"192.168.0.1"}},
+  {"group_path":"private","src_range":[57,68],"record":{"ip":"fd00::1"}},
+  {"group_path":"public","src_range":[12,23],"record":{"ip":"8.8.8.8"}},
+  {"group_path":"public","src_range":[38,57],"record":{"ip":"2606:4700::1111"}}
+ ]
+}

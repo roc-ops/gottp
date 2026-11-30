@@ -1,0 +1,12 @@
+<vars>
+P = "eth"
+R = "^eth\\d+"
+F = "[{}]"
+</vars>
+<group name="g">
+a {{ a | contains(P) }}
+b {{ b | contains_re(R) }}
+c {{ c | sformat(F) }}
+d {{ d | append(P) }}
+e {{ e | equal(P) }}
+</group>

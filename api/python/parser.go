@@ -299,7 +299,9 @@ func looksLikePath(template string) bool {
 // opts' name and filters applied as Python TTP's _template_class applies
 // them.
 func (p *Parser) compileTemplate(templateText string, opts TemplateOptions) ([]*parserTemplate, error) {
-	ct, err := compiler.CompileTextWithOptions(templateText, compiler.Options{Sandbox: p.sandbox, Custom: p.customFunction})
+	// TTP builds the template with the parser's variables, so a match
+	// variable's chain() can name them (#357).
+	ct, err := compiler.CompileTextWithOptions(templateText, compiler.Options{Sandbox: p.sandbox, Custom: p.customFunction, Vars: maps.Clone(p.vars)})
 	if err != nil {
 		return nil, err
 	}

@@ -519,6 +519,9 @@ func Repr(v interface{}) string {
 		return "{" + strings.Join(parts, ", ") + "}"
 	case nil, bool, int, *big.Int, float64:
 		return Str(v)
+	case interface{ PyRepr() string }:
+		// An ipaddress object (package pyipaddr).
+		return x.PyRepr()
 	}
 	return fmt.Sprintf("%v", v)
 }

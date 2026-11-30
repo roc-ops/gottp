@@ -793,7 +793,7 @@ func toIP(data map[string]interface{}, args []string, kwargs map[string]interfac
 	if !ok {
 		return data, true, nil
 	}
-	if v, ok := pyipaddr.Interface(pymethod.Str(ip) + "/" + pymethod.Str(mask)); ok {
+	if v, ok := pyipaddr.InterfaceString(pymethod.Str(ip) + "/" + pymethod.Str(mask)); ok {
 		data[args[0]] = v
 	}
 	return data, true, nil

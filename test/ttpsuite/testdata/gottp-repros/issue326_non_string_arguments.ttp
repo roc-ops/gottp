@@ -1,0 +1,7 @@
+<group name="g">
+a {{ a | item(1.5) }}
+b {{ b | to_cidr }}
+c {{ c | to_list | prepend(None) }}
+d {{ d | to_int | to_net | to_str }}
+e {{ e | to_list | contains(1) }}
+</group>

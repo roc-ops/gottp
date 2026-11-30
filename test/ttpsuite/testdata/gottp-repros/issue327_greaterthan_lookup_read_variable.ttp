@@ -1,0 +1,13 @@
+<vars>
+MIN = "100"
+TABLE = "aux"
+</vars>
+<lookup name="aux" load="python">
+eth0 = "uplink"
+</lookup>
+<group name="mtu">
+mtu {{ mtu | greaterthan(MIN) }}
+</group>
+<group name="intf">
+intf {{ intf | lookup(TABLE) }}
+</group>

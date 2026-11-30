@@ -1,0 +1,8 @@
+a eth0
+a lo0
+b eth1
+b xeth1
+c v
+d x
+e eth
+e lo

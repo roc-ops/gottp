@@ -1,0 +1,17 @@
+<lookup name="domains" load="python">
+networks = {
+    "Core": ["*-cr-*", "*-core-*"],
+    "Distribution": ["*-dr-*", "*-dist-*", "*-core-*"],
+    "Edge": ["*-e?-*", "*[0-9]-x"],
+}
+</lookup>
+<group name="first">
+f {{ f | gpvlookup("domains.networks") }}
+</group>
+<group name="all">
+m {{ m | gpvlookup("domains.networks", multimatch=True, add_field="domains") }}
+</group>
+<group name="recorded">
+r {{ r | gpvlookup("domains.networks", record="dom") }}
+{{ d | set("dom") }}
+</group>

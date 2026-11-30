@@ -11,6 +11,17 @@ This guide covers four things:
 
 The next release makes more of Starlark macros follow Python, adds limits to each macro call, fixes macro behaviour where gottp differed from TTP, and makes YANG validation evaluate `when` and `if-feature` and check list uniqueness and counts. Templates whose macros print lists, dicts or floats, index or measure non-ASCII text, compare `type(x)` with a type, recurse more than 1,000 calls deep, return a non-text value from an input macro, or read `_ttp_["global_vars"]` across child templates can give different results, and so can `yang=` groups (see [YANG validation](#yang-validation)); check those. Re-run templates with `macro=` or `yang=` against known inputs before you upgrade; [CHANGELOG.md](../CHANGELOG.md#unreleased) lists every change.
 
+It also makes match variable functions follow Python TTP 0.10.1 for `ipaddress` values, for values and arguments that aren't strings, and for which arguments are template variables ([#324](https://github.com/roc-ops/gottp/issues/324), [#325](https://github.com/roc-ops/gottp/issues/325), [#326](https://github.com/roc-ops/gottp/issues/326), [#327](https://github.com/roc-ops/gottp/issues/327), [#328](https://github.com/roc-ops/gottp/issues/328), [#329](https://github.com/roc-ops/gottp/issues/329)). Most templates give the same results. A template whose functions TTP's Python code would raise on now fails the parse with TTP's exception, and a few calls give TTP's results where gottp gave others. Re-run your templates against known inputs, and read `CompiledTemplate.GetWarnings()`: a string argument that names a template variable but is now read as text gets a warning. [CHANGELOG.md](../CHANGELOG.md#unreleased) lists every change.
+
+### Checklist
+
+1. **Functions after `to_int`, `to_float` or `to_list`.** A function written for text raises on an int, a float or a list, as in TTP: `to_int | contains("1")`, `to_int | isdigit`, `to_int | uptimeparse`, `to_int | item(0)`, `to_list | contains_re("x")`, `to_list | replaceall("a", "b")`. Put the text functions before the conversion (`isdigit | to_int`), or convert back with `to_str` first ([Values that aren't strings](#values-that-arent-strings)).
+2. **Functions after `to_ip` and `to_net`.** They now get an `ipaddress` object: its attributes work (`to_ip | network | to_str`), and a function written for text raises on it (`to_ip | contains("10")`). Put `to_str` after `to_ip` to work on the text ([`ipaddress` objects](#ipaddress-objects)).
+3. **String arguments that name a template variable.** Only the functions TTP reads them for (`contains`, `contains_re`, `exclude`, `exclude_re`, `startswith_re`, `endswith_re`, `notstartswith_re`, `notendswith_re`, `equal`, `notequal`, `sformat`) and gottp's `greaterthan`, `lessthan` and lookup table names still read the variable. Check the compile warnings ([Template variables as arguments](#template-variables-as-arguments)).
+4. **`rlookup` and `gpvlookup`.** They now do what TTP's do, which is not what gottp's did ([`rlookup` and `gpvlookup`](#rlookup-and-gpvlookup)).
+5. **Arguments that aren't strings.** `exclude(1)`, `contains(None)`, `sformat(1)`, `item("x")`, `resub(1, "X")` and a list or dict argument to `equal`, `contains` and the other functions that read a variable fail the parse, as in TTP. Quote the argument.
+6. **`set()` on a line of its own.** It needs a positional value: `{{ f | set("x") }}`, not `set(value="x")`, which fails the compile.
+
 ### Macros
 
 - **`str()`, `repr()`, `%` and `str.format` write Python's text** ([#332](https://github.com/roc-ops/gottp/issues/332)). A macro that builds a key, a description or a field from `str()` of a list or dict, `repr()` of a string, `"%s" % [...]` or `"{}".format({...})` now gives Python's quotes (`['a', 1]`, `{'k': 'v'}`, `'a'`), where it gave Starlark's (`["a", 1]`, `{"k": "v"}`, `"a"`); a set is `{1, 2}` or `set()`, not `set([1, 2])`; and a float is Python's `repr` (`1000000.0`, `1e+16`), where Starlark wrote `1e+06` from 1e6 up. Code downstream that matches the old text needs updating. `%` widths and flags (`"%-10s"`, `"%05.1f"`) and format specs (`"{:>8}"`) now work, where they failed the parse.
@@ -40,6 +51,60 @@ New warnings, which leave `Valid` as it is:
 - more records than the `max-elements` of the list the `yang=` path names, or fewer (but some) than its `min-elements`.
 
 Neither record-level warning is given for a group with a dynamic path, or one whose path names a list under another list: their records are normally entries of several list instances.
+
+### Values that aren't strings
+
+TTP's match functions are written for a `str` value and `str` arguments; on another type Python raises, and TTP's parse fails. gottp formatted the value or the argument as text and went on; now it does what Python does ([#326](https://github.com/roc-ops/gottp/issues/326)):
+
+- **Raises:** `contains`, `exclude`, `contains_re`, `exclude_re`, `startswith_re`, `endswith_re`, `notstartswith_re`, `notendswith_re`, `isdigit`, `notdigit`, `uptimeparse`, `truncate`, `replaceall`, `resub`, `resuball`, `unrange` and `item` on an int or a float (`TypeError` or `AttributeError`), and the regex ones and `isdigit`, `replaceall`, `uptimeparse` on a list. `{{ mtu | to_int | isdigit }}` fails with `AttributeError: 'int' object has no attribute 'strip'`: write `{{ mtu | isdigit | to_int }}`.
+- **Keeps the value:** `append`, `prepend` and `join` on an int (`to_int | append("x")` stays the int `3`), `cidr_match` on an int, `to_cidr` on a value it can't read.
+- **Python's result:** `to_list | append(1)` adds the int, `to_float | to_str` is `"3.0"`, `to_list | to_str` is `"['3']"`, `to_list | to_list` nests the list, `to_list | contains("x")` tests list membership, `item(1.5)` is `item(1)`, `to_cidr` sums the 1 bits of each `.`-separated part (`"3"` is `2`; `"10.0.0.0/24"` is kept, where gottp gave `24`).
+- **Arguments:** an int, `None`, list or dict argument raises where Python does: `exclude(1)` (`TypeError: 'in <string>' requires string as left operand, not int`), `contains_re(1)` and `resub(1, "X")` (`first argument must be string or compiled pattern`), `sformat(1)` (`AttributeError`), `item("x")` (`ValueError`), `item(None)`, `resub("a", 1)`, `replaceall(1)`, `unrange("-", 1)`, `to_list | join(1)`, and a list or dict argument of a function that reads a variable (`equal([1])`: `TypeError: unhashable type: 'list'`).
+
+`unrange` also follows TTP on text: an item before the range character that `int()` can't read raises `ValueError` (`unrange("-", ",")` on `abc-def`), and items keep their spaces (`1, 3-5` gives `1, 3,4,5`). `item` keeps a dict, and reads a string by character.
+
+### `ipaddress` objects
+
+`to_ip` and `to_net` return Python's `ipaddress` objects, as TTP does ([#324](https://github.com/roc-ops/gottp/issues/324), [#325](https://github.com/roc-ops/gottp/issues/325)):
+
+- **Attributes work.** `{{ ip | PHRASE | to_ip | network | to_str }}`, `{{ ip | to_ip | version }}`, `{{ ip | PHRASE | to_ip | with_netmask }}`, `{{ net | to_net | broadcast_address | to_str }}`, `{{ net | to_net | num_addresses }}`. A `True`/`False` attribute filters: `{{ ip | to_ip | is_private }}` keeps private addresses only. These names used to be skipped with a warning, keeping the text.
+- **Text functions raise.** `to_ip | contains("10")`, `to_ip | isdigit`, `to_ip | resub(...)` fail the parse with TTP's exception. Write `to_ip | to_str | contains("10")`.
+- **The results hold text.** Once the variable's functions are done, the object is kept as its text, `10.0.0.1/24`, as before. So `to_ip` at the end of a chain gives the same results, and group functions, macros and outputs see the text.
+- **gottp extensions keep working:** `is_ip`, `equal`, `notequal`, the lookups, `record` and `macro` read the object as its text, as they did, where TTP's reading drops the match or finds nothing.
+- **`to_net` and `cidr_match` raise on what isn't a network.** `to_net` of `abc` or of `10.0.0.1/8` (host bits set) and `cidr_match("abc")` or `cidr_match("10.0.0.1/8")` fail with TTP's `ValueError`. Use `to_ip | network` for an interface's network, and `cidr_match("10.0.0.0/8")`.
+- **`cidr_match` checks networks.** IPv6 values and prefixes are checked, and a value with its own mask matches when its network overlaps the prefix.
+
+### Template variables as arguments
+
+TTP reads a string argument of a match function as a template variable only for `contains`, `contains_re`, `exclude`, `exclude_re`, `startswith_re`, `endswith_re`, `notstartswith_re`, `notendswith_re`, `equal`, `notequal` and `sformat`; `append`, `prepend`, `cidr_match`, `resub`, `resuball`, `replaceall` and `set` look their argument up themselves. gottp read every string argument as a variable; now it follows TTP ([#327](https://github.com/roc-ops/gottp/issues/327)). With
+
+```
+<vars>
+V = "-"
+N = "1"
+</vars>
+```
+
+- `unrange(V, ",")` uses the text `V` as the range character (so `1-3` stays `1-3`), `join(V)` joins with `V`, `item(N)` fails with `ValueError: invalid literal for int() with base 10: 'N'`, `to_ip(T)` doesn't read `T`'s `"ipv4"`, `uptimeparse(F)` and `raise(M)` use the text. Write the value itself: `unrange("-", ",")`.
+- `replaceall("X", V)` replaces nothing when `V` is a string variable (only a list or dict variable is used), and `replaceall(V, "a")` replaces `a` with the text `V`.
+- `contains(L)` with a list variable `L` fails the parse: TTP searches for the list itself.
+
+The compiler warns for each argument that names a variable but is read as text (`GetWarnings()`: "... names a template variable, but Python TTP's unrange reads it as the text ..."). As a gottp extension, `greaterthan`, `lessthan` and the table name of `lookup`, `rlookup` and `gpvlookup` still read the variable, since TTP's reading drops every match or finds no table.
+
+### `rlookup` and `gpvlookup`
+
+Both are ports of TTP's now ([#328](https://github.com/roc-ops/gottp/issues/328)):
+
+- `rlookup("table")` gives the **value** of the first key of the table found in the match (a substring of it); gottp gave the key, and also matched keys as globs. `add_field="f"` adds the value as `f`. A key whose value is `None` counts as no match.
+- `gpvlookup("table")` reads the table as keys to **lists of glob patterns** and gives the **list** of the first key with a pattern that matches: `["Core"]`. `multimatch=True` gives every matching key, `record="name"` saves the list in that template variable, `add_field` adds it as a field. gottp read a second positional argument as a glob of the table's keys and returned a key's value.
+- TTP takes the keys in the order the table is written. gottp knows that order for a dict inside a `python`, `yaml` or `json` lookup (`gpvlookup("domains.networks")`), not for a lookup's top level (`rlookup("aux")`) or an `ini` section: there, more than one matching key that would change the result fails the parse. Put the table in a dict (`<lookup name="aux" load="python">table = {...}</lookup>`, then `rlookup("aux.table")`).
+
+### `set()`, `chain()` and trailing `default()`
+
+- A `set()` on a line of its own needs a positional value, as in TTP: `{{ f | set(value="x") }}` and `{{ f | set }}` fail the compile with `IndexError` ([#329](https://github.com/roc-ops/gottp/issues/329)).
+- A `set()` after a capture whose call TTP would reject (`set(bogus=1)`) is skipped, with a warning; it failed the parse ([#352](https://github.com/roc-ops/gottp/issues/352)).
+- With the Python-style API, a match variable's `chain("name")` can name a variable from `ParserOptions.Vars` or `AddVars` before `AddTemplate`, as TTP's `vars=` allows; one added after `AddTemplate`, or passed only to `Parse`, is too late, as in TTP ([#357](https://github.com/roc-ops/gottp/issues/357)).
+- Two or more regex-less `default()` columns ending a line after a `PHRASE`, `ORPHRASE` or `re()` that can match spaces split as TTP does when every column is there (`desc: "foo bar", a: "1", b: "2"` for `D foo bar 1 2`); a line with missing columns keeps gottp's right-aligned columns ([#351](https://github.com/roc-ops/gottp/issues/351)).
 
 ## Upgrading from v0.1.14 to v0.2.0
 

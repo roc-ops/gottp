@@ -117,6 +117,15 @@ func Bind(c *call.Call) *Binding {
 	if c.Name == "set" {
 		kwargs = append(withoutKwarg(kwargs, "match_line"), call.Kwarg{Key: "match_line", Value: ""})
 	}
+	if getArgFromVars[c.Name] {
+		// get_arg_from_vars looks each positional argument up in a dict:
+		// a list or a dict raises when TTP builds the template.
+		for _, a := range c.Args {
+			if unhashable(a) {
+				return &Binding{Err: unhashableError(a)}
+			}
+		}
+	}
 	bound, extra, err := s.sig.Bind(s.py, c.Args, kwargs)
 	if err != nil {
 		return &Binding{Err: pymethod.Raise("TypeError", "%s", err.Error())}
@@ -151,6 +160,63 @@ func Bind(c *call.Call) *Binding {
 	}
 	args = append(args, extra...)
 	return &Binding{Call: c.WithArgs(args, kwargs, literal)}
+}
+
+// argFromVars are the functions whose positional string arguments are
+// read as template variables: TTP's get_arg_from_vars list (ttp.py), and,
+// as gottp's extension, greaterthan, lessthan and the lookups' table
+// names. With those, Python TTP reads the argument as text, which drops
+// the match (greaterthan, lessthan) or finds no table (lookup); gottp
+// kept reading a variable there, which v0.3 keeps (#327).
+var argFromVars = map[string]bool{
+	"contains_re": true, "startswith_re": true, "endswith_re": true, "notstartswith_re": true,
+	"notendswith_re": true, "exclude_re": true, "exclude": true, "contains": true,
+	"equal": true, "notequal": true, "sformat": true,
+	"greaterthan": true, "lessthan": true, "lookup": true, "rlookup": true, "gpvlookup": true,
+}
+
+// BoundArgs returns c's arguments bound to the parameters of TTP's match
+// function of its name, defaults filled in; nil when c isn't one of TTP's
+// functions or Python's binding rejects it.
+func BoundArgs(c *call.Call) map[string]interface{} {
+	s, ok := signatures[c.Name]
+	if !ok {
+		return nil
+	}
+	bound, _, err := s.sig.Bind(s.py, c.Args, c.Kwargs)
+	if err != nil {
+		return nil
+	}
+	return bound
+}
+
+// getArgFromVars is TTP's get_arg_from_vars list.
+var getArgFromVars = map[string]bool{
+	"contains_re": true, "startswith_re": true, "endswith_re": true, "notstartswith_re": true,
+	"notendswith_re": true, "exclude_re": true, "exclude": true, "contains": true,
+	"equal": true, "notequal": true, "sformat": true,
+}
+
+// ArgFromVars reports whether the built-in match function name reads its
+// positional string arguments as template variables (argFromVars).
+func ArgFromVars(name string) bool { return argFromVars[name] }
+
+// ArgReadAsText reports whether the built-in match function name reads a
+// positional string argument as text even when it names a template
+// variable, as Python TTP does, where gottp before v0.3 read the
+// variable's value (#327): every built-in function but those in
+// argFromVars and those that read a variable themselves (set, append,
+// prepend, cidr_match, resub, resuball, replaceall) or never did (record,
+// copy, let, count, macro).
+func ArgReadAsText(name string) bool {
+	if _, ok := signatures[name]; !ok || argFromVars[name] {
+		return false
+	}
+	switch name {
+	case "set", "append", "prepend", "cidr_match", "resub", "resuball", "replaceall", "record", "copy", "let", "count", "macro":
+		return false
+	}
+	return true
 }
 
 // selfLookup maps the functions that look one parameter up among the

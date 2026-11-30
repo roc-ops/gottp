@@ -258,6 +258,10 @@ type CompiledLookup struct {
 	// or yaml table's 1: or True:), so a lookup finds a value by its
 	// Python value. Nil when all keys are strings.
 	PyKeys variable.PyKeys `json:",omitempty" yaml:",omitempty"`
+	// KeyOrder is the written order of the dicts inside Data (a python,
+	// yaml or json table's), which rlookup and gpvlookup take their keys
+	// in (#328). Nil when none is known.
+	KeyOrder variable.VarsOrder `json:",omitempty" yaml:",omitempty"`
 }
 
 // CompiledMacro represents a compiled macro (metadata only, source stored)
@@ -282,6 +286,10 @@ type Compiler struct {
 	patternEngine *pattern.Engine
 	// quiet is Options.Quiet.
 	quiet bool
+	// vars is Options.Vars.
+	vars map[string]interface{}
+	// warnings collects compileGroup's warnings for the template.
+	warnings []string
 }
 
 // NewCompiler creates a new template compiler
@@ -312,6 +320,11 @@ type Options struct {
 	// option does, for a compile that only checks the template. The
 	// compiled template's macros then print nothing either.
 	Quiet bool
+	// Vars are variables the template gets besides its <vars>, which
+	// override them: Python TTP's vars= and the variables add_vars added
+	// before add_template. TTP builds a template with them, so a match
+	// variable's chain() and re() can name them (#357).
+	Vars map[string]interface{}
 }
 
 // CompileTextWithOptions is CompileText with options.
@@ -322,6 +335,7 @@ func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplat
 	}
 	c := NewCompiler()
 	c.quiet = opts.Quiet
+	c.vars = opts.Vars
 	ct, err := c.CompileTemplate(tmpl)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile template: %w", err)
@@ -466,8 +480,21 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 
 	// Compile groups (pass vars for chain() support)
 	// Only add top-level groups to compiled.Groups - nested groups are stored in parent's Groups field
+	// The groups see the variables the template is built with (Options.
+	// Vars), which its <vars> override.
+	groupVars := compiled.Vars
+	if len(c.vars) > 0 {
+		groupVars = make(map[string]interface{}, len(c.vars)+len(compiled.Vars))
+		for k, v := range c.vars {
+			groupVars[k] = v
+		}
+		for k, v := range compiled.Vars {
+			groupVars[k] = v
+		}
+	}
+	c.warnings = nil
 	for _, group := range tmpl.Groups {
-		compiledGroup, err := c.compileGroup(group, compiled.Vars, false) // false = not nested (top-level)
+		compiledGroup, err := c.compileGroup(group, groupVars, false) // false = not nested (top-level)
 		if err != nil {
 			return nil, err
 		}
@@ -478,6 +505,8 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		}
 		compiled.Groups = append(compiled.Groups, compiledGroup)
 	}
+	compiled.Warnings = append(compiled.Warnings, c.warnings...)
+	c.warnings = nil
 
 	// Compile inputs
 	for _, input := range tmpl.Inputs {
@@ -529,6 +558,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	for _, lookup := range tmpl.Lookups {
 		var lookupData interface{}
 		var pyKeys variable.PyKeys
+		var keyOrder variable.VarsOrder
 		var err error
 
 		// Load the tag's text, and the files include= names, with the
@@ -542,6 +572,9 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			loader := variable.NewLoader()
 			lookupData, err = loader.LoadTag(lookup.Content, lookup.Included, loadType, lookup.Key)
 			pyKeys = loader.PyKeys
+			if m, ok := lookupData.(map[string]interface{}); ok && err == nil {
+				keyOrder = loader.KeyOrder(m)
+			}
 			for _, w := range loader.Warnings {
 				compiled.Warnings = append(compiled.Warnings, strings.Replace(w, "<vars>", "<lookup>", 1))
 			}
@@ -573,6 +606,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			Data:       lookupData,
 			Attributes: lookup.Attributes,
 			PyKeys:     pyKeys,
+			KeyOrder:   keyOrder,
 		}
 		compiled.Lookups = append(compiled.Lookups, compiledLookup)
 	}
@@ -827,10 +861,31 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 					varName := strings.TrimSpace(parts[0])
 					for _, part := range call.Split(strings.Join(parts[1:], "|")) {
 						if cl, err := call.Parse(part); err == nil && cl.Name == "set" {
-							if len(cl.Args) > 0 {
-								compiled.Defaults[varName] = cl.Args[0]
+							if len(cl.Args) == 0 {
+								// extract_set reads data["args"][0] (#329): a
+								// tuple for a call with parentheses, a list
+								// for a bare name.
+								kind := "list"
+								if strings.Contains(cl.Text, "(") {
+									kind = "tuple"
+								}
+								return nil, fmt.Errorf("group %q, match variable %q: %s: IndexError: %s index out of range (Python TTP fails to load the template with this exception: a set() on a line without text takes its value as a positional argument)", group.Name, varName, cl.Text, kind)
 							}
+							compiled.Defaults[varName] = cl.Args[0]
 							break
+						}
+					}
+				}
+			}
+
+			// A chain() naming no variable the template is built with is
+			// dropped, as TTP's extract_chain drops it (#357).
+			for _, varMatch := range re.FindAllStringSubmatch(line, -1) {
+				parts := strings.Split(varMatch[1], "|")
+				for _, part := range call.Split(strings.Join(parts[1:], "|")) {
+					if cl, err := call.Parse(part); err == nil && cl.Name == "chain" && len(cl.Strs) > 0 {
+						if _, ok := templateVars[cl.Strs[0]]; !ok {
+							c.warnings = append(c.warnings, fmt.Sprintf("group %q, match variable %q: %s names no variable the template is built with, so it is dropped, as in Python TTP: give the variable in <vars>, or with the Python-style API as ParserOptions.Vars or AddVars before AddTemplate (TTP's vars= and add_vars before add_template); a variable passed only when parsing comes too late", group.Name, strings.TrimSpace(parts[0]), cl.Text))
 						}
 					}
 				}

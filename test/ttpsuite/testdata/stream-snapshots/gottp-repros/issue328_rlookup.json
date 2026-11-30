@@ -1,0 +1,10 @@
+{
+ "records": [
+  {"group_path":"a","src_range":[0,6],"record":{"a":{"x":1}}},
+  {"group_path":"a","src_range":[6,14],"record":{"a":"Melbourne"}},
+  {"group_path":"a","src_range":[14,60],"record":{"a":"other"}},
+  {"group_path":"b","src_range":[22,60],"record":{"b":"abc","f":{"x":1}}},
+  {"group_path":"c","src_range":[28,44],"record":{"c":"vic-mel-core1","location":"7 Name St, Melbourne"}},
+  {"group_path":"c","src_range":[44,60],"record":{"c":"nsw-syd-core1"}}
+ ]
+}
