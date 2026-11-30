@@ -1,0 +1,4 @@
+int a
+ desc x
+int b
+ desc y

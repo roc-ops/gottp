@@ -1,0 +1,13 @@
+<lookup name="L" load="ini">
+[ips]
+10.0.0.1 = app_1
+</lookup>
+<group name="a" lookup="'ip', name='L.nope'">
+Internet {{ ip }} {{ mac }}
+</group>
+<group name="b" lookup="'zz', name='L.ips'">
+Internet {{ ip }} {{ mac }}
+</group>
+<group name="c" lookup="ip">
+Internet {{ ip }} {{ mac }}
+</group>

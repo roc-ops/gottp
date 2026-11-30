@@ -96,7 +96,7 @@ var scopeNames = sync.OnceValue(func() map[Scope]knownNames {
 	matchExtra = append(matchExtra, pattern.NewEngine().PatternNames()...)
 	return map[Scope]knownNames{
 		ScopeMatch: build(ScopeMatch, match.NewRegistry().Names(), matchExtra...),
-		ScopeGroup: build(ScopeGroup, group.NewRegistry().Names(), "macro", "void", "itemize"),
+		ScopeGroup: build(ScopeGroup, group.NewRegistry().Names(), "macro", "void", "itemize", "lookup"),
 		ScopeInput: build(ScopeInput, input.NewRegistry().Names(), "macro"),
 		// macro and deepdiff are run by the runtime (runOutput), and
 		// validate_yangson fails the parse (UnportedOutput).
@@ -125,7 +125,7 @@ type callChecker struct {
 func checkCalls(t *CompiledTemplate) error {
 	c := &callChecker{vars: t.Vars}
 	for _, g := range t.Groups {
-		if err := c.group(g); err != nil {
+		if err := c.group(g, ""); err != nil {
 			return err
 		}
 	}
@@ -213,8 +213,11 @@ func checkCalls(t *CompiledTemplate) error {
 	return nil
 }
 
-func (c *callChecker) group(g *CompiledGroup) error {
-	scope := fmt.Sprintf("group %q", g.Name)
+// group checks g, whose parent's label (parser.GroupLabel) is parent, ""
+// for a top group.
+func (c *callChecker) group(g *CompiledGroup, parent string) error {
+	_, named := g.Attributes["name"]
+	scope := parser.GroupLabel(g.Name, named, parent)
 	for _, cp := range g.Patterns {
 		for _, name := range variableNames(cp) {
 			if err := c.variable(scope, cp.Variables[name]); err != nil {
@@ -232,6 +235,23 @@ func (c *callChecker) group(g *CompiledGroup) error {
 			c.warnings = append(c.warnings, w)
 		}
 	}
+	// An attribute that is no option and no group function fails TTP's
+	// parse (#298); a custom group function of that name drops the
+	// warning, as for an unknown name in functions=.
+	attrNames := g.AttrOrder
+	if attrNames == nil {
+		for name := range g.Attributes {
+			attrNames = append(attrNames, name)
+		}
+		slices.Sort(attrNames)
+	}
+	for _, name := range attrNames {
+		if UnknownGroupAttr(name) {
+			w := unknownGroupAttrWarning(scope, name)
+			c.unknown = append(c.unknown, UnknownCall{Scope: ScopeGroup, Name: name, Warning: w})
+			c.warnings = append(c.warnings, w)
+		}
+	}
 	// Function attributes are read as name(value), as TTP's
 	// extract_function reads them.
 	for name, value := range g.Attributes {
@@ -243,6 +263,14 @@ func (c *callChecker) group(g *CompiledGroup) error {
 			return fmt.Errorf("%s: attribute %s=%q: %v", scope, name, value, err)
 		}
 		c.notes(fmt.Sprintf("%s, attribute %s", scope, name), cl)
+	}
+	if value, ok := g.Attributes["lookup"]; ok {
+		cl, err := call.Parse("lookup(" + value + ")")
+		if err != nil {
+			return fmt.Errorf("%s: attribute lookup=%q: %v", scope, value, err)
+		}
+		c.notes(scope+", attribute lookup", cl)
+		c.lookupSource(scope+", attribute lookup", cl)
 	}
 	if value, ok := g.Attributes["macro"]; ok && value != "" {
 		mc, err := call.Parse("macro(" + value + ")")
@@ -265,14 +293,68 @@ func (c *callChecker) group(g *CompiledGroup) error {
 					return err
 				}
 			}
+			if cl.Name == "lookup" {
+				c.lookupSource(scope, cl)
+			}
 		}
 	}
 	for _, child := range g.Groups {
-		if err := c.group(child); err != nil {
+		if err := c.group(child, scope); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// lookupSource warns about a group lookup() that reads its table from the
+// results of another template or group (template=, group=), which gottp
+// doesn't support (#306).
+func (c *callChecker) lookupSource(scope string, cl *call.Call) {
+	vals := map[string]interface{}{}
+	for i, a := range cl.Args {
+		if i < len(GroupLookupParams) {
+			vals[GroupLookupParams[i]] = a
+		}
+	}
+	for _, kw := range cl.Kwargs {
+		vals[kw.Key] = kw.Value
+	}
+	if pyTruthy(vals["name"]) {
+		return
+	}
+	for _, source := range []string{"template", "group"} {
+		if pyTruthy(vals[source]) {
+			c.warnings = append(c.warnings, fmt.Sprintf("%s: %s: the %s= source (another %s's results) is not supported by gottp (#306); the lookup is skipped and the record is kept as it is", scope, cl.Text, source, source))
+			return
+		}
+	}
+}
+
+// GroupLookupParams are the group function lookup()'s parameters after
+// data, in order (TTP's ttp/group/lookup.py).
+var GroupLookupParams = []string{"key", "name", "template", "group", "add_field", "replace", "update"}
+
+// pyTruthy is Python's bool(v) for a call argument.
+func pyTruthy(v interface{}) bool {
+	switch t := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return t
+	case string:
+		return t != ""
+	case int:
+		return t != 0
+	case int64:
+		return t != 0
+	case float64:
+		return t != 0
+	case []interface{}:
+		return len(t) > 0
+	case map[string]interface{}:
+		return len(t) > 0
+	}
+	return true
 }
 
 // variableNames returns the pattern's variable names in order.
@@ -695,6 +777,66 @@ func CheckCustomOutputAttrCalls(t *CompiledTemplate, isCustom func(name string) 
 		}
 	}
 	return nil
+}
+
+// groupOptionNames are the group attributes TTP's _group_class reads as
+// options, in any case (get_attributes); every other attribute is a group
+// function call by that exact name.
+var groupOptionNames = map[string]bool{
+	"method": true, "input": true, "output": true, "name": true,
+	"default": true, "chain": true, "functions": true,
+}
+
+// GroupAttrExtensions are the group attributes only gottp reads: yang=
+// (YANG validation), keys= (ParseResult.KeyFields) and delete=, gottp's
+// alias of the group function del.
+var GroupAttrExtensions = map[string]bool{"yang": true, "keys": true, "delete": true}
+
+// UnknownGroupAttr reports whether a group attribute is none of TTP's group
+// options (in any case), TTP's group functions (by its exact name) or
+// gottp's own attributes (GroupAttrExtensions). Python TTP calls such an
+// attribute as a group function of that name, and fails the parse with
+// KeyError when the group saves a record (#298): Contains=, Void=, foo=.
+// A custom group function of that name (CompileOptions.Functions,
+// ParseOptions.Functions) runs instead.
+func UnknownGroupAttr(name string) bool {
+	if groupOptionNames[strings.ToLower(name)] || GroupAttrExtensions[name] {
+		return false
+	}
+	return !slices.Contains(ttpFunctionNames[ScopeGroup], name)
+}
+
+// UnknownGroupAttrError is the error a group attribute UnknownGroupAttr
+// reports fails the parse with when the group saves a record, as Python
+// TTP's does.
+func UnknownGroupAttrError(name string) error {
+	return fmt.Errorf("KeyError: %s", pyStrRepr(name))
+}
+
+// pyStrRepr is Python's repr of a str of printable characters.
+func pyStrRepr(s string) string {
+	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
+		return `"` + s + `"`
+	}
+	return "'" + strings.ReplaceAll(s, "'", `\'`) + "'"
+}
+
+// unknownGroupAttrWarning is the compile warning for an attribute
+// UnknownGroupAttr reports.
+func unknownGroupAttrWarning(scope, name string) string {
+	msg := fmt.Sprintf("%s: attribute %s= is not a group option or a group function: Python TTP calls it as the group function %q and fails the parse with \"%v\" when the group saves a record, and so does gottp", scope, name, name, UnknownGroupAttrError(name))
+	candidates := append([]string(nil), ttpFunctionNames[ScopeGroup]...)
+	for opt := range groupOptionNames {
+		candidates = append(candidates, opt)
+	}
+	slices.Sort(candidates)
+	if lower := strings.ToLower(name); lower != name && slices.Contains(ttpFunctionNames[ScopeGroup], lower) {
+		return msg + fmt.Sprintf("; TTP reads group function names in lower case only: write %s=", lower)
+	}
+	if similar := call.Guess(name, candidates); len(similar) > 0 {
+		msg += "; the most similar: " + strings.Join(similar, ", ")
+	}
+	return msg
 }
 
 // NonFunctionGroupAttrs are group attributes that are never a custom group

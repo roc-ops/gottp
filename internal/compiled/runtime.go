@@ -3,6 +3,7 @@ package compiled
 import (
 	"errors"
 	"fmt"
+	"github.com/roc-ops/gottp/internal/variable"
 	"maps"
 	"sort"
 	"strings"
@@ -1570,12 +1571,15 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 			if funcName == "lookup" || funcName == "gpvlookup" || funcName == "rlookup" {
 				// Build lookup tables map from compiled lookups
 				lookupTables := make(map[string]map[string]interface{})
+				// The keys of each table that aren't Python strings.
+				lookupKeys := make(map[string]variable.PyKeys)
 				if r.compiled.Lookups != nil {
 					for _, lookup := range r.compiled.Lookups {
 						if lookup.Data != nil {
 							// Type assert lookup.Data to map[string]interface{}
 							if dataMap, ok := lookup.Data.(map[string]interface{}); ok {
 								lookupTables[lookup.Name] = dataMap
+								lookupKeys[lookup.Name] = lookup.PyKeys
 							}
 						}
 					}
@@ -1584,9 +1588,11 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 				if r.runtimeLookups != nil {
 					for name, data := range r.runtimeLookups {
 						lookupTables[name] = data
+						delete(lookupKeys, name)
 					}
 				}
 				kwargs["_lookup_tables"] = lookupTables
+				kwargs["_lookup_keys"] = lookupKeys
 				if funcName == "lookup" {
 					setLookupCallArgs(kwargs, c, args)
 				}

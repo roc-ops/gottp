@@ -33,7 +33,7 @@ func TestTTPFunctionNames(t *testing.T) {
 		slices.Sort(got[s])
 	}
 	wantUnsupported := map[Scope][]string{
-		ScopeGroup:  {"lookup", "str_to_unicode"},
+		ScopeGroup:  {"str_to_unicode"},
 		ScopeOutput: {"validate"},
 	}
 	if !reflect.DeepEqual(got, wantUnsupported) {
@@ -43,8 +43,8 @@ func TestTTPFunctionNames(t *testing.T) {
 
 // TestUnsupportedTTPFunctionWarning: a Python TTP function gottp doesn't
 // implement is "not supported by gottp", with no suggestions, not unknown.
-// deepdiff is supported (#80); validate_yangson warns that the parse fails
-// (#276).
+// deepdiff (#80) and the group function lookup (#75) are supported;
+// validate_yangson warns that the parse fails (#276).
 func TestUnsupportedTTPFunctionWarning(t *testing.T) {
 	ct := compileText(t, `<group name="g" functions="lookup('x') | str_to_unicode">
 v {{ x }}
@@ -59,10 +59,13 @@ v {{ x }}
 			}
 		}
 	}
-	if n != 4 {
-		t.Errorf("got %d 'not supported' warnings, want 4: %q", n, ct.Warnings)
+	if n != 3 {
+		t.Errorf("got %d 'not supported' warnings, want 3: %q", n, ct.Warnings)
 	}
 	for _, w := range ct.Warnings {
+		if strings.Contains(w, "lookup") {
+			t.Errorf("lookup is supported, but warns: %q", w)
+		}
 		if strings.Contains(w, "deepdiff") {
 			t.Errorf("deepdiff is supported, but warns: %q", w)
 		}

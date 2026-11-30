@@ -1,0 +1,11 @@
+<lookup name="L" load="ini">
+[ips]
+10.0.0.1 = app_1
+10.0.0.2 = app_2
+</lookup>
+<group name="a" functions="lookup('ip', name='L.ips', add_field='APP') | contains('APP')">
+Internet {{ ip }} {{ mac }}
+</group>
+<group name="b" lookup="ip, 'L.ips', None, None, 'X'">
+Internet {{ ip }} {{ mac }}
+</group>

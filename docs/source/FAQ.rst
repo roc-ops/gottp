@@ -90,9 +90,10 @@ A: Not yet. ``_ttp_`` is an empty dict in gottp
 A: Most are. ``geoip_lookup`` is a placeholder that returns empty fields for
 every IP, and ``to_ip`` doesn't read the "address netmask" form
 (`#92 <https://github.com/roc-ops/gottp/issues/92>`_). These are not
-available: group ``lookup`` and
-``str_to_unicode`` (`#75 <https://github.com/roc-ops/gottp/issues/75>`_), and
+available: group ``str_to_unicode``, and
 output ``validate`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
+``lookup``'s ``template=`` and ``group=`` sources are ignored
+(`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
 They are skipped; the ``functions=`` form warns at compile time, the
 attribute form doesn't. Output ``validate_yangson`` isn't ported either: the
 template compiles with a warning and the parse fails

@@ -49,6 +49,20 @@ After parsing this configuration data with that template results will be::
 
 As a result each interfaces group produced separate dictionary and all interfaces dictionaries were combined in a list under *interfaces* key which is derived from group name.
 
+Tags inside a group
+-------------------
+
+As in Python TTP, every tag inside a group is a child group, whatever its name: ``<output name="x">``, ``<input>``, ``<vars>``, ``<lookup>``, ``<macro>``, ``<doc>`` and ``<template>`` inside a group are child groups, with their ``name=`` as the path, and their other attributes are group attributes (see :doc:`Attributes`).
+
+gottp reads some tags inside a group as text instead, with a warning, so a template line can match data that looks like markup:
+
+* a tag TTP doesn't know (``<td>{{ v }}</td>``, ``<b>``, ``<svg>``, ``<br/>``). TTP reads it as a child group whose lines match on their own, so ``<td>{{ v }}</td>`` in TTP matches every line;
+* a short tag name other than ``<g>`` and ``<grp>`` (``<i>``, ``<in>``, ``<o>``, ``<out>``, ``<v>``), or a TTP tag name not in lower case other than a group's (``<Output>``, ``<INPUT>``), which TTP reads as a child group. Write the long, lower-case name (``<output>``) for a child group.
+
+A tag that closes itself (``<group name="x"/>``) is a child group that matches nothing; TTP fails to load such a template.
+
+A child tag must be closed by its own end tag. An ``<input>`` inside a group without ``</input>``, closed instead by the group's ``</group>``, or a ``<group>`` without ``</group>``, fails the compile with an error naming the tag and its line, as TTP fails to load the template (``mismatched tag``). Tag names in the body of a top-level ``<doc>``, ``<macro>``, ``<input>``, ``<vars>``, ``<lookup>`` or ``<output>`` are text, so ``<group>`` as a word in documentation or macro code is fine in gottp, though TTP fails to load it.
+
 Group Reference
 ---------------
 

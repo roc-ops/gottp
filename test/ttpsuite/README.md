@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 177 / skipped-by-issue 17 / design 6 of 200
-gottp repros: pass 781 / skipped-by-issue 0 / design 16 of 797
-source-map parity: same 1000 / diverge 0 of 1000
-stream snapshots: 620 streamable of 1000 cases
+TTP 0.10.1 suite: pass 180 / skipped-by-issue 14 / design 6 of 200
+gottp repros: pass 799 / skipped-by-issue 0 / design 18 of 817
+source-map parity: same 1020 / diverge 0 of 1020
+stream snapshots: 622 streamable of 1020 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -797,6 +797,26 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue235_greaterthan_digits_only` | `greaterthan("2")` passes digits only: not `-5`, `+5`, `1.5`, `3.0` or `1e1`; `007`, `٣` and a 20-digit int pass (#235's repro) | passes |
 | `issue235_lessthan_digits_only` | the same for `lessthan("2")` (#235) | passes |
 | `issue235_greaterthan_unicode_argument` | the argument may be a Unicode digit, `greaterthan("٢")` (#235) | passes |
+| `issue75_group_lookup_attr_replace_default` | group `lookup=` replaces the key's value by default (#75's repro) | passes |
+| `issue75_group_lookup_attr_add_field` | `add_field` adds the value, a dict too (#75) | passes |
+| `issue75_group_lookup_attr_update` | `update=True` merges a dict value; a value that isn't a dict replaces the key's (#75) | passes |
+| `issue75_group_lookup_replace_false_does_nothing` | `replace=False` without `add_field` or `update` does nothing (#75) | passes |
+| `issue75_group_lookup_missing_table_key_or_name` | a missing table, a missing key or no `name` keeps the record (#75) | passes |
+| `issue75_group_lookup_functions_and_positional` | `functions="lookup(...)"` and positional arguments (#75) | passes |
+| `issue75_group_lookup_runs_in_attribute_order` | `lookup=` runs in attribute order with `contains=` (#75) | passes |
+| `issue75_group_lookup_child_group` | `lookup=` on a child group (#75) | passes |
+| `issue75_group_lookup_key_by_python_value` | the key's value is looked up by its Python value: an int doesn't find an ini table's string key (#75) | passes |
+| `issue75_group_lookup_int_and_str_keys` | a python table's int, float, `True` and string keys, and a yaml table's int keys (#75) | passes |
+| `lookup_match_key_by_python_value` | the match `lookup()` finds a value by its Python value: `to_int`'s 1 finds a python or yaml table's int key 1, and the string `"1"` finds a string key only (#75) | passes |
+| `issue244_child_group_empty_name` | a child `<group name="">` saves under the key `""` (#244's repro) | passes |
+| `issue244_nested_empty_names` | nested `name=""` children, one with several records (#244) | passes |
+| `issue244_top_group_empty_name_is_anonymous` | a top group's `name=""` is anonymous (#244) | passes |
+| `issue298_unknown_attr_no_record_no_error` | an unknown group attribute on a group that saves no record doesn't fail the parse (#298) | passes |
+| `issue305_output_tag_in_group_is_child_group` | `<output name="x">` inside a group is a child group (#305's repro) | passes |
+| `issue305_known_tags_in_group_are_child_groups` | `<input>`, `<vars>`, `<lookup>`, `<macro>`, `<doc>`, `<template>` inside a group are child groups (#305) | passes |
+| `issue305_known_tag_in_group_without_name_is_anonymous` | such a child without `name=` is anonymous (#305) | passes |
+| `issue305_unknown_tag_in_group_is_text` | `<td>{{ v }}</td>` inside a group is text, with a warning; TTP reads it as a child group (#305) | design |
+| `issue305_case_tag_in_group_is_text` | `<Output>` inside a group is text, with a warning; TTP reads it as a child group (#305) | design |
 
 ## Source-map parity
 
@@ -846,15 +866,15 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 | Issue | Cases | Also | Title |
 |---|---|---|---|
-| #75 | 5 | 2 | Group-level lookup= attribute is ignored (replace, add_field, update) |
 | #276 | 4 |  | Output function validate_yangson (yangson YANG validation) is not ported |
 | #92 | 3 |  | to_ip does not accept "address netmask" |
+| #306 | 2 | 2 | lookup(template=...) and lookup(group=...) are ignored |
 | #80 | 2 |  | Missing output features (cerberus `validate`) |
 | #114 | 1 |  | Group validate= attribute is not applied |
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 20 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). No repros are listed by issue. The table is built from `known_failures.json`; recount it from there when it changes.
+That is 17 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`), among them `test_misc/test_hierarch_template` (#154: a `set()` on a line with text is set when the data line has more text, `allowas-in 1`). No repros are listed by issue. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

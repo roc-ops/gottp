@@ -20,10 +20,16 @@
    "reason": "design: group set(source) without a target reads the record's own source field before taking the text source, so set=\"k\" keeps the matched k; TTP sets the text \"k\", replacing the match"
   },
   "gottp-repros/issue262_short_input_name_in_group_is_text": {
-   "reason": "design: a short tag name (<i>) inside a group is text, as on main, with a warning, where TTP reads it as an <input> tag and matches each line on its own (\"<i>\", \"</i>\") (#262)"
+   "reason": "design: a short tag name (<i>) inside a group is text, as on main, with a warning, where TTP reads it as a child group (and <name> in it as a grandchild group) (#262, #305)"
   },
   "gottp-repros/issue262_short_tag_after_text_is_text": {
    "reason": "design: a short tag name on a line with other text (\"name <i>{{ name }}</i>\") is text, as on main, with a warning, where TTP reads it as a tag and the group matches nothing (#262)"
+  },
+  "gottp-repros/issue305_case_tag_in_group_is_text": {
+   "reason": "design: a TTP tag name not in lower case (<Output>) inside a group is text, as for the short tag names, with a warning, where TTP reads it as a child group (#305, #262)"
+  },
+  "gottp-repros/issue305_unknown_tag_in_group_is_text": {
+   "reason": "design: a tag TTP doesn't know (<td>) inside a group is text, so the line matches HTML-like data, with a warning, where TTP reads it as a child group whose lines match on their own (#305)"
   },
   "gottp-repros/issue64_default_last_column_empty": {
    "reason": "design: a trailing default() variable matches an empty or missing last column, where TTP drops the line (#64)"
@@ -76,36 +82,24 @@
   "test_group_lookup/test_group_lookup_in_template_results_per_input_action_update": {
    "issue": 92,
    "also": [
-    75
+    306
    ],
-   "reason": "to_ip does not accept \"address netmask\"; then the group-level lookup= attribute is ignored"
+   "reason": "to_ip does not accept \"address netmask\"; then group lookup= with the template= source is not supported"
   },
   "test_group_lookup/test_group_lookup_in_template_results_per_template_action_add_field": {
    "issue": 92,
    "also": [
-    75
+    306
    ],
-   "reason": "to_ip does not accept \"address netmask\"; then the group-level lookup= attribute is ignored"
+   "reason": "to_ip does not accept \"address netmask\"; then group lookup= with the template= source is not supported"
   },
   "test_group_lookup/test_group_lookup_using_group_from_another_input_action_update": {
-   "issue": 75,
-   "reason": "group-level lookup= attribute is ignored"
+   "issue": 306,
+   "reason": "group lookup= with the group= source (another group's results) is not supported; gottp warns and keeps the record"
   },
   "test_group_lookup/test_group_lookup_using_group_in_same_input_action_update": {
-   "issue": 75,
-   "reason": "group-level lookup= attribute is ignored"
-  },
-  "test_group_lookup/test_group_lookup_using_lookup_table_action_add_field": {
-   "issue": 75,
-   "reason": "group-level lookup= attribute is ignored"
-  },
-  "test_group_lookup/test_group_lookup_using_lookup_table_action_replace": {
-   "issue": 75,
-   "reason": "group-level lookup= attribute is ignored"
-  },
-  "test_group_lookup/test_group_lookup_using_lookup_table_action_update": {
-   "issue": 75,
-   "reason": "group-level lookup= attribute is ignored"
+   "issue": 306,
+   "reason": "group lookup= with the group= source (another group's results) is not supported; gottp warns and keeps the record"
   },
   "test_misc/test_hierarch_template": {
    "reason": "design: a set() on a line with text is set whenever the line matches, also when the data line has more text (allowas-in 1), where TTP's regex doesn't match it (#154)"

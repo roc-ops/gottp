@@ -108,8 +108,12 @@ interface {{ name }}
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	if err := c.ParseStream(gottp.Inputs{"Default_Input": "interface a\n"}, nil, nil, noop); err != nil {
-		t.Fatalf("without the custom function the template streams: %v", err)
+	// Without the custom function, mark= names no group function: the
+	// template streams, and the record fails as in Parse and in TTP
+	// (KeyError, #298).
+	err = c.ParseStream(gottp.Inputs{"Default_Input": "interface a\n"}, nil, nil, noop)
+	if errors.As(err, &gateErr) || err == nil || !strings.Contains(err.Error(), "KeyError: 'mark'") {
+		t.Fatalf("without the custom function: ParseStream error = %v, want KeyError: 'mark'", err)
 	}
 	err = c.ParseStream(gottp.Inputs{"Default_Input": "interface a\n"}, nil,
 		&gottp.ParseOptions{Functions: &gottp.Functions{Group: map[string]gottp.GroupFunc{"mark": mark}}}, noop)

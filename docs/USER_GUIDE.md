@@ -261,7 +261,7 @@ Some common match variable functions:
 
 The full list, with GoTTP's differences, is in `docs/source/Match Variables/Functions.rst`. Group functions are in `docs/source/Groups/Functions.rst`.
 
-These TTP functions are not supported and are skipped: group `lookup` and `str_to_unicode` ([#75](https://github.com/roc-ops/gottp/issues/75)), and output `validate` ([#80](https://github.com/roc-ops/gottp/issues/80)). In `functions=` or `chain=` they produce a compile warning. Written as an attribute (`lookup="..."`, `<output validate="..."/>`), they are skipped without a warning ([#251](https://github.com/roc-ops/gottp/issues/251)). Output `validate_yangson` isn't skipped: the template compiles with a warning and the parse fails ([#276](https://github.com/roc-ops/gottp/issues/276)). Output `deepdiff` is supported (`docs/source/Outputs/Functions.rst`).
+These TTP functions are not supported and are skipped: group `str_to_unicode`, and output `validate` ([#80](https://github.com/roc-ops/gottp/issues/80)). In `functions=` or `chain=` they produce a compile warning. Written as a group attribute (`str_to_unicode=""`), they are skipped without a warning ([#251](https://github.com/roc-ops/gottp/issues/251)). `lookup`'s `template=` and `group=` sources are ignored ([#306](https://github.com/roc-ops/gottp/issues/306)). A group attribute that is not a group option or a group function (`Contains=`, a typo) fails the parse with `KeyError` when the group saves a record, as in TTP ([#298](https://github.com/roc-ops/gottp/issues/298)). Output `validate_yangson` isn't skipped: the template compiles with a warning and the parse fails ([#276](https://github.com/roc-ops/gottp/issues/276)). Output `deepdiff` is supported (`docs/source/Outputs/Functions.rst`).
 
 ## Macros
 
@@ -442,7 +442,7 @@ Source maps don't change the parsed data or the YANG validation results.
 - **`LineMapping.Matches`**: the matches on this line
 - **`MatchMapping.StartCol`/`EndCol`**: the character range of the match (0-indexed, end exclusive). `EndCol` includes the line's trailing whitespace.
 - **`MatchMapping.GroupName`**: the group that matched
-- **`MatchMapping.ResultPath`**: the path in the result (e.g. `interfaces[0]`). A `.` or `*` inside a key, and a `\`, get a `\` before them, so `interfaces.Gi0/0\.10` is the key `Gi0/0.10` under `interfaces`. A record merged into the root of the results (a top group named `_`) has an empty path.
+- **`MatchMapping.ResultPath`**: the path in the result (e.g. `interfaces[0]`). A `.` or `*` inside a key, and a `\`, get a `\` before them, so `interfaces.Gi0/0\.10` is the key `Gi0/0.10` under `interfaces`. A record merged into the root of the results (a top group named `_`) has an empty path. A child `<group name="">` saves its records under the key `""` (#244), so its path ends in a `.` and an empty key: `p[0].` is the `""` key of `p`'s first record.
 
   A group with `output=` saves its records in an item of its own, added to the input's result after the other groups' results, as in Python TTP. The paths of its records, and of its child groups' records, are relative to that item. So with `<group name="a" output="o">` and `<group name="b">`, the input's result is `[{"b": ...}, {"a": ...}]`, and `a[0]` means index 0 of `a` in the second item. Tell the items apart by the path's first key, which is the top group's name. That doesn't work if two top groups have the same name and only one has `output=`: both get paths starting with `a`.
 - **`MatchMapping.Variables`**: map of variable names to their character ranges

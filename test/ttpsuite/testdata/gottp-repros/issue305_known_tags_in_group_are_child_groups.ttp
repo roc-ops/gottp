@@ -1,0 +1,24 @@
+<group name="i">
+interface {{ name }}
+<input name="inp">
+ description {{ d }}
+</input>
+<vars name="v">
+ mtu {{ mtu }}
+</vars>
+<lookup name="l">
+ vrf {{ vrf }}
+</lookup>
+<macro name="m">
+ speed {{ speed }}
+</macro>
+<doc name="dc">
+ duplex {{ duplex }}
+</doc>
+<template name="t">
+ shutdown {{ shut | set(True) }}
+</template>
+<group name="g">
+ ip {{ ip }}
+</group>
+</group>

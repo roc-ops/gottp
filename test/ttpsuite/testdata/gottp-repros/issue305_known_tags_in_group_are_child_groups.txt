@@ -1,0 +1,8 @@
+interface Gi1
+ description foo
+ mtu 9000
+ vrf blue
+ speed 100
+ duplex full
+ shutdown
+ ip 1.1.1.1

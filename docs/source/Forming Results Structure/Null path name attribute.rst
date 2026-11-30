@@ -31,7 +31,12 @@ A ``_`` segment never appears in a result path or a source map's
 ``name=""`` is not the null path
 --------------------------------
 
-An empty name is different. Python TTP saves the child's records under the key
-``""`` (``[{"": {"ip": ...}, "interface": "Loopback0"}]``). gottp saves them as
-sibling records of the parent's instead
-(`#244 <https://github.com/roc-ops/gottp/issues/244>`_). Use ``name="_"``.
+An empty name is different. As in Python TTP, a child ``<group name="">``
+saves its records under the key ``""`` in the parent's record
+(``[{"": {"ip": ...}, "interface": "Loopback0"}]``). Use ``name="_"`` for the
+null path. A top group's ``name=""`` is anonymous, like a group without
+``name``.
+
+In a source map, the ``ResultPath`` of such a child's match ends with the
+empty key after a ``.``: ``p[0].`` is the ``""`` key in the first record of
+the group ``p``.

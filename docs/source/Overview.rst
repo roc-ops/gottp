@@ -61,9 +61,9 @@ GoTTP reads TTP templates and aims to give the same results as Python TTP
   macro code.
 * ``_ttp_`` is empty in macros
   (`#206 <https://github.com/roc-ops/gottp/issues/206>`_).
-* Group ``lookup`` (`#75 <https://github.com/roc-ops/gottp/issues/75>`_) and
-  output ``validate`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_)
-  are not supported, and output ``validate_yangson``
+* Output ``validate`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_)
+  is not supported, ``lookup``'s ``template=`` and ``group=`` sources are
+  ignored (`#306 <https://github.com/roc-ops/gottp/issues/306>`_), and output ``validate_yangson``
   (`#276 <https://github.com/roc-ops/gottp/issues/276>`_) fails the parse.
 * Regexes run on Go's RE2 engine, so backreferences and lookaround are compile
   errors.

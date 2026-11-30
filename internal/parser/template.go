@@ -218,8 +218,12 @@ func longName(name string) string {
 	return name
 }
 
-// topLevelTags are the tag names TTP reads only at a template's top
-// level: in a group, every child tag is a child group.
+// topLevelTags are the tag names that mean something only at a
+// template's top level: in a group, TTP reads every child tag as a child
+// group. gottp reads them there as child groups when they are in lower
+// case and long (<output>, <input>), which are always tags, and as text,
+// with a warning, when they are short or not in lower case (<o>, <Output>),
+// which can well be data (#262, #305).
 var topLevelTags = map[string]bool{
 	"i": true, "in": true, "o": true, "out": true, "v": true,
 	"input": true, "output": true, "vars": true, "variables": true,
@@ -236,27 +240,169 @@ func escapeContentBlocks(text string) (string, []string) {
 	short, warnings := scanShortTags(text)
 	var b strings.Builder
 	b.Grow(len(text))
+	groupDepth := 0 // group tags open at i
 	for i := 0; i < len(text); i++ {
 		if text[i] == '<' {
-			// Skip CDATA sections entirely — content is literal
-			if strings.HasPrefix(text[i:], "<![CDATA[") {
-				end := strings.Index(text[i:], "]]>")
-				if end >= 0 {
-					b.WriteString(text[i : i+end+3])
-					i += end + 2 // loop increments i
+			// Skip CDATA sections and comments entirely — content is literal
+			if end := literalEnd(text, i); end >= 0 {
+				b.WriteString(text[i:end])
+				i = end - 1 // loop increments i
+				continue
+			}
+			_, isShort := short[i]
+			if !isShort && !isKnownTagStart(text, i) {
+				b.WriteString("&lt;")
+				continue
+			}
+			if groupDepth == 0 {
+				if bodyStart, bodyEnd := textBodyAt(text, i, isShort); bodyStart >= 0 {
+					// The body is text: every '<' in it but CDATA and
+					// comments is escaped, so the XML reader reads no
+					// tag in it.
+					b.WriteString(text[i:bodyStart])
+					writeTextBody(&b, text[bodyStart:bodyEnd])
+					i = bodyEnd - 1
 					continue
 				}
 			}
-			if _, ok := short[i]; ok || isKnownTagStart(text, i) {
-				b.WriteByte('<')
-			} else {
-				b.WriteString("&lt;")
-			}
+			groupDepth += groupTagDelta(text, i, short)
+			b.WriteByte('<')
 		} else {
 			b.WriteByte(text[i])
 		}
 	}
 	return b.String(), warnings
+}
+
+// textBodyTags are the tags whose body escapeContentBlocks reads as text,
+// not tags: the tags whose body the short tag rules skip (dataBodyTags),
+// and <output>, whose body is settings or text to format.
+var textBodyTags = map[string]bool{"output": true}
+
+func init() {
+	for tag := range dataBodyTags {
+		textBodyTags[tag] = true
+	}
+}
+
+// literalEnd returns the offset just after the CDATA section or comment
+// that starts at i, or -1 when none does (or it isn't closed).
+func literalEnd(text string, i int) int {
+	endTok := ""
+	switch {
+	case strings.HasPrefix(text[i:], "<![CDATA["):
+		endTok = "]]>"
+	case strings.HasPrefix(text[i:], "<!--"):
+		endTok = "-->"
+	default:
+		return -1
+	}
+	end := strings.Index(text[i+4:], endTok)
+	if end < 0 {
+		return -1
+	}
+	return i + 4 + end + len(endTok)
+}
+
+// textBodyAt returns the body [start, end) of the text-body tag (see
+// textBodyTags) whose start tag is at i, or -1, -1. The tag is a long tag
+// in lower case, or one in another case read as a tag (isShort: see
+// scanShortTags), that isn't self-closing; its body ends at its first own
+// end tag. A start tag without one has no body here, so the XML reader
+// reports it as not closed.
+//
+// gottp reads a text body's '<' as text, as the short tag rules do for
+// short names (#262, #269), so documentation, macro code or an input's
+// text can hold "<group>" as a word. Python TTP reads it as a tag, and
+// fails to load the template when it isn't closed ("mismatched tag").
+func textBodyAt(text string, i int, isShort bool) (int, int) {
+	if strings.HasPrefix(text[i:], "</") {
+		return -1, -1
+	}
+	name := tagNameAt(text, i+1, knownTags)
+	canon := name
+	if name == "" && isShort {
+		name, canon = caseTagAt(text, i+1)
+	}
+	if name == "" || !textBodyTags[canon] {
+		return -1, -1
+	}
+	gt := longTagEnd(text, i+1+len(name))
+	if gt < 0 || text[gt-1] == '/' {
+		return -1, -1
+	}
+	for j := gt + 1; j < len(text); {
+		k := strings.Index(text[j:], "</"+name)
+		if k < 0 {
+			break
+		}
+		k += j
+		e := k + 2 + len(name)
+		for e < len(text) && strings.IndexByte(" \t\r\n", text[e]) >= 0 {
+			e++
+		}
+		if e < len(text) && text[e] == '>' {
+			return gt + 1, k
+		}
+		j = k + 2
+	}
+	return -1, -1
+}
+
+// writeTextBody writes a text body (see textBodyAt), with each '<'
+// escaped but those of CDATA sections and comments.
+func writeTextBody(b *strings.Builder, body string) {
+	for i := 0; i < len(body); i++ {
+		if body[i] != '<' {
+			b.WriteByte(body[i])
+			continue
+		}
+		if end := literalEnd(body, i); end >= 0 {
+			b.WriteString(body[i:end])
+			i = end - 1
+			continue
+		}
+		b.WriteString("&lt;")
+	}
+}
+
+// groupTagDelta returns 1 for the start tag of a group (<group>, or a
+// short or not lower-case group tag read as a tag) at i, -1 for its end
+// tag, and 0 for any other tag or a self-closing one. short is
+// scanShortTags's.
+func groupTagDelta(text string, i int, short map[int]int) int {
+	closing := strings.HasPrefix(text[i:], "</")
+	nameAt := i + 1
+	if closing {
+		nameAt++
+	}
+	end, isShort := short[i]
+	switch {
+	case tagNameAt(text, nameAt, []string{"group"}) != "":
+		if !closing {
+			gt := longTagEnd(text, nameAt+len("group"))
+			if gt < 0 || text[gt-1] == '/' {
+				return 0
+			}
+		}
+	case isShort:
+		name := tagNameAt(text, nameAt, shortTags)
+		if name == "" {
+			name = caseTagName(text, nameAt)
+		}
+		if name != "group" && !groupTagNames[name] {
+			return 0
+		}
+		if !closing && text[end-2] == '/' {
+			return 0
+		}
+	default:
+		return 0
+	}
+	if closing {
+		return -1
+	}
+	return 1
 }
 
 // tagNameAt returns the tag name in tags that text has at i (just after
@@ -590,7 +736,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 			}
 			parent[k] = top()
 			if tag.short && tag.text == "" && topLevelTags[tag.canon] && inGroup() {
-				tag.text = "it is inside a group (TTP reads it only at a template's top level)"
+				tag.text = "it is inside a group, where Python TTP reads it as a child group"
 			}
 			if tag.short && tag.text == "" && tag.closing && len(textOpen[tag.name]) > 0 &&
 				(len(stack) == 0 || tokens[top()].name != tag.name) {
@@ -728,7 +874,12 @@ func scanShortTags(text string) (map[int]int, []string) {
 		if name == "" {
 			kind, name = "tag name", text[nameAt:nameAt+len(caseTagName(text, nameAt))]
 		}
-		warnings = append(warnings, fmt.Sprintf("%s <%s> at line %d is read as text, not as a tag, because %s: %q (Python TTP reads it as a tag)", kind, name, line, t.reason, lineText(text, t.off)))
+		ttp := " (Python TTP reads it as a tag)"
+		if strings.Contains(t.reason, "Python TTP") {
+			// The reason says how TTP reads it.
+			ttp = ""
+		}
+		warnings = append(warnings, fmt.Sprintf("%s <%s> at line %d is read as text, not as a tag, because %s: %q%s", kind, name, line, t.reason, lineText(text, t.off), ttp))
 	}
 	return starts, warnings
 }
@@ -875,16 +1026,18 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 	// Wrap in <template> tag if not present
 	// (<Template> and <GROUP> too: TTP reads tag names in any case.)
 	trimmed := strings.ToLower(strings.TrimSpace(templateText))
+	lineShift := 0 // lines put in front of the template's text
 	if !strings.HasPrefix(trimmed, "<template") && !strings.HasPrefix(trimmed, "<group") {
 		templateText = "<template>\n" + templateText + "\n</template>"
+		lineShift = 1
 	}
 
 	// Parse XML - collect all top-level elements to handle multiple <template> sections.
 	// Multiple sibling <template> elements are not valid XML (no single root), so we
 	// wrap them in a synthetic root element before parsing.
 	wrappedText := "<_root_>" + templateText + "</_root_>"
-	decoder := xml.NewDecoder(strings.NewReader(wrappedText))
-	decoder.Strict = false
+	reader := newXMLReader(wrappedText, lineShift)
+	decoder := reader.decoder
 
 	var topLevelElements []xmlElement
 	var strayText strings.Builder // text beside the top-level elements
@@ -899,8 +1052,8 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 			// again and starting over (as gottp once did) never ends,
 			// growing the text each time (#144).
 			topLevelElements = nil
-			decoder2 := xml.NewDecoder(strings.NewReader(templateText))
-			decoder2.Strict = false
+			reader = newXMLReader(templateText, lineShift)
+			decoder2 := reader.decoder
 			for {
 				tok2, err2 := decoder2.Token()
 				if err2 == io.EOF {
@@ -911,7 +1064,7 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 				}
 				switch t := tok2.(type) {
 				case xml.StartElement:
-					topLevelElements = append(topLevelElements, parseXMLElement(t, decoder2))
+					topLevelElements = append(topLevelElements, reader.parseXMLElement(t))
 				}
 			}
 			break
@@ -931,7 +1084,7 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 					}
 					switch it := innerTok.(type) {
 					case xml.StartElement:
-						topLevelElements = append(topLevelElements, parseXMLElement(it, decoder))
+						topLevelElements = append(topLevelElements, reader.parseXMLElement(it))
 					case xml.CharData:
 						strayText.Write(it)
 					case xml.EndElement:
@@ -941,11 +1094,14 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 					}
 				}
 			} else {
-				topLevelElements = append(topLevelElements, parseXMLElement(t, decoder))
+				topLevelElements = append(topLevelElements, reader.parseXMLElement(t))
 			}
 		}
 	}
 doneParsingRoot:
+	if reader.err != nil {
+		return xmlElement{}, "", nil, fmt.Errorf("failed to parse template XML: %w", reader.err)
+	}
 
 	// Handle the case where we found multiple top-level <template> elements.
 	// Python TTP behavior: multiple <template> tags create independent template sections,
@@ -1217,6 +1373,27 @@ func foldAttrNames[V any](attrs map[string]V, order []string, options map[string
 
 // parseGroup parses a group element
 func (t *Template) parseGroup(elem xmlElement) (*Group, error) {
+	return t.parseGroupIn(elem, "")
+}
+
+// GroupLabel names a group in a warning: group "name", or for a group
+// without a name, group "" (a child's name="") or anonymous group (no
+// name=), followed by "in" and its parent's label, when it has a parent.
+func GroupLabel(name string, named bool, parent string) string {
+	switch {
+	case name != "":
+		return fmt.Sprintf("group %q", name)
+	case named && parent != "":
+		return `group "" in ` + parent
+	case parent != "":
+		return "anonymous group in " + parent
+	}
+	return "anonymous group"
+}
+
+// parseGroupIn is parseGroup for a group whose parent's label (see
+// GroupLabel) is parent, "" for a top group.
+func (t *Template) parseGroupIn(elem xmlElement, parent string) (*Group, error) {
 	// TTP adds up a group's name, functions and chain options when one
 	// is written twice in different case (<group Name="x" name="y"> is
 	// the path x.y); gottp would keep only one, so it fails instead of
@@ -1267,24 +1444,110 @@ func (t *Template) parseGroup(elem xmlElement) (*Group, error) {
 	// Set pattern/content
 	group.Pattern = elem.Content
 	group.TailStart = -1
+	_, named := group.Attributes["name"]
+	label := GroupLabel(group.Name, named, parent)
 
-	// Parse nested groups
+	// Every child element is a child group, whatever its tag, as in TTP's
+	// get_children: <output name="x">, <input> or <macro> inside a group
+	// is a child group too (#305). The elements gottp's XML reading sees
+	// here are <group>, <g> and <grp> and the lower-case long tags; the
+	// short and not lower-case tag names (<o>, <Output>) and the tags TTP
+	// doesn't know (<b>, <td>) are text (see scanShortTags and
+	// unknownTagWarning).
 	for childIdx, child := range elem.Children {
-		if strings.ToLower(child.XMLName.Local) == "group" ||
-			strings.ToLower(child.XMLName.Local) == "g" ||
-			strings.ToLower(child.XMLName.Local) == "grp" {
-			if group.TailStart < 0 && childIdx < len(elem.ChildOffsets) {
-				group.TailStart = elem.ChildOffsets[childIdx]
-			}
-			nestedGroup, err := t.parseGroup(child)
-			if err != nil {
-				return nil, err
-			}
-			group.Groups = append(group.Groups, nestedGroup)
+		if group.TailStart < 0 && childIdx < len(elem.ChildOffsets) {
+			group.TailStart = elem.ChildOffsets[childIdx]
 		}
+		nestedGroup, err := t.parseGroupIn(child, label)
+		if err != nil {
+			return nil, err
+		}
+		group.Groups = append(group.Groups, nestedGroup)
+	}
+	if w := unknownTagWarning(label, elem.Content); w != "" {
+		t.Warnings = append(t.Warnings, w)
 	}
 
 	return group, nil
+}
+
+// elementStartRe finds an XML start tag: <name>, <name/>, or the same with
+// attributes written name="value" or name='value'.
+var elementStartRe = regexp.MustCompile(`<([A-Za-z_][\w.-]*)(?:\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*\s*(/?)>`)
+
+// unknownTagWarning returns the warning for the tags in a group's text
+// that TTP doesn't know (<b>, <td>, <svg>, <br/>), or "". gottp reads such
+// a tag as text, so a template can match HTML-like data lines
+// (<td>{{ v }}</td>), while Python TTP's XML parser reads every tag inside
+// a group as a child group, whose lines then match on their own (#305).
+// A tag counts when it is an element: self-closing, or with its end tag
+// later in the text. The warning names the first such line and how many
+// other lines have one.
+func unknownTagWarning(groupLabel, text string) string {
+	var first, firstTag string
+	others := 0
+	seen := map[string]bool{}
+	lastEnd := map[string]int{} // offset of the name's last end tag, or -1
+	for _, m := range elementStartRe.FindAllStringSubmatchIndex(text, -1) {
+		name := text[m[2]:m[3]]
+		if tagNameAt(strings.ToLower(name), 0, caseTags) != "" || tagNameAt(name, 0, knownTags) != "" {
+			// A TTP tag name read as text has a warning of its own
+			// (scanShortTags).
+			continue
+		}
+		if m[4] == m[5] { // not self-closing: its end tag must follow
+			end, ok := lastEnd[name]
+			if !ok {
+				end = lastEndTag(text, name)
+				lastEnd[name] = end
+			}
+			if end < m[1] {
+				continue
+			}
+		}
+		line := strings.TrimSpace(lineText(text, m[0]))
+		if seen[line] {
+			continue
+		}
+		seen[line] = true
+		if first == "" {
+			first, firstTag = line, name
+			continue
+		}
+		others++
+	}
+	if first == "" {
+		return ""
+	}
+	more := ""
+	switch others {
+	case 0:
+	case 1:
+		more = " (and 1 more line)"
+	default:
+		more = fmt.Sprintf(" (and %d more lines)", others)
+	}
+	return fmt.Sprintf("%s: tag <%s> is read as text, not as a tag: %q%s (Python TTP reads every tag inside a group as a child group, whose lines match on their own)", groupLabel, firstTag, first, more)
+}
+
+// lastEndTag returns the offset of the last end tag </name> (with optional
+// whitespace before '>') in text, or -1.
+func lastEndTag(text, name string) int {
+	for i := len(text); i > 0; {
+		j := strings.LastIndex(text[:i], "</"+name)
+		if j < 0 {
+			return -1
+		}
+		k := j + 2 + len(name)
+		for k < len(text) && strings.IndexByte(" \t\r\n", text[k]) >= 0 {
+			k++
+		}
+		if k < len(text) && text[k] == '>' {
+			return j
+		}
+		i = j
+	}
+	return -1
 }
 
 // parseInput parses an input element as Python TTP's _input_class reads
@@ -1896,8 +2159,69 @@ type xmlElement struct {
 	ChildOffsets []int
 }
 
+// xmlReader reads a template's elements from an XML decoder. The decoder
+// isn't strict, so where an element isn't closed by its own end tag it
+// makes one up: an ancestor's end tag (</group>) closes it, and every
+// element still open inside it. Python TTP fails to load such a template
+// ("mismatched tag"), and reading it on would put the lines after the
+// unclosed tag into it, so the reader keeps the first such element as an
+// error. src is the decoder's input; lineShift is the number of lines put
+// in front of the template's text.
+type xmlReader struct {
+	decoder   *xml.Decoder
+	src       string
+	lineShift int
+	err       error
+}
+
+func newXMLReader(src string, lineShift int) *xmlReader {
+	d := xml.NewDecoder(strings.NewReader(src))
+	d.Strict = false
+	return &xmlReader{decoder: d, src: src, lineShift: lineShift}
+}
+
+// line is the template's line number of the decoder's position.
+func (r *xmlReader) line() int {
+	line, _ := r.decoder.InputPos()
+	if line -= r.lineShift; line < 1 {
+		line = 1
+	}
+	return line
+}
+
+// checkEnd records an error when the end element just read is not the
+// element's own end tag (or the end of a self-closing tag), but one the
+// decoder made up. startLine is the element's line.
+func (r *xmlReader) checkEnd(name string, startLine int) {
+	if r.err != nil {
+		return
+	}
+	off := int(r.decoder.InputOffset())
+	if off > len(r.src) || strings.HasSuffix(r.src[:off], "/>") {
+		return
+	}
+	i := strings.LastIndex(r.src[:off], "</")
+	if i < 0 {
+		return
+	}
+	got := strings.TrimRight(r.src[i+2:off], " \t\r\n>")
+	if c := strings.LastIndexByte(got, ':'); c >= 0 {
+		got = got[c+1:]
+	}
+	if got == name {
+		return
+	}
+	if got == "_root_" || got == "template" && r.lineShift > 0 && off >= len(r.src)-len("\n</template></_root_>") {
+		r.err = fmt.Errorf("<%s> at line %d is never closed (Python TTP fails to load this template: \"mismatched tag\")", name, startLine)
+		return
+	}
+	r.err = fmt.Errorf("<%s> at line %d is not closed before </%s> at line %d (Python TTP fails to load this template: \"mismatched tag\")", name, startLine, got, r.line())
+}
+
 // parseXMLElement recursively parses an XML element
-func parseXMLElement(start xml.StartElement, decoder *xml.Decoder) xmlElement {
+func (r *xmlReader) parseXMLElement(start xml.StartElement) xmlElement {
+	decoder := r.decoder
+	startLine := r.line()
 	elem := xmlElement{
 		XMLName:  start.Name,
 		Attrs:    make(map[string]string),
@@ -1929,11 +2253,12 @@ func parseXMLElement(start xml.StartElement, decoder *xml.Decoder) xmlElement {
 			for _, part := range contentParts {
 				contentLen += len(part)
 			}
-			child := parseXMLElement(t, decoder)
+			child := r.parseXMLElement(t)
 			elem.Children = append(elem.Children, child)
 			elem.ChildOffsets = append(elem.ChildOffsets, contentLen)
 		case xml.EndElement:
 			if t.Name == start.Name {
+				r.checkEnd(start.Name.Local, startLine)
 				elem.Content = strings.Join(contentParts, "")
 				return elem
 			}

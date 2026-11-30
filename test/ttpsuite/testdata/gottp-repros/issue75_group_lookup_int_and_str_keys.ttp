@@ -1,0 +1,14 @@
+<lookup name="p" load="python">
+m = {1: "int-one", "2": "str-two", 3.0: "float-three", True: "true-one"}
+</lookup>
+<lookup name="y" load="yaml">
+m:
+  1: int-one
+  "2": str-two
+</lookup>
+<group name="int" lookup="v, name='p.m', add_field='p'" functions="lookup('v', name='y.m', add_field='y')">
+int {{ v | to_int }}
+</group>
+<group name="str" lookup="v, name='p.m', add_field='p'" functions="lookup('v', name='y.m', add_field='y')">
+str {{ v }}
+</group>

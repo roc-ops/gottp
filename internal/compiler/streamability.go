@@ -48,7 +48,7 @@ var streamableGroupFunctions = map[string]bool{
 var attributeGroupFunctions = []string{
 	"containsall", "contains", "del", "delete", "exclude", "excludeall", "equal",
 	"to_int", "contains_val", "exclude_val", "sformat", "itemize", "set",
-	"expand", "items2dict", "to_ip", "record",
+	"expand", "items2dict", "to_ip", "record", "lookup",
 }
 
 // parseGroupFunctionNames returns the names of the functions in a group's

@@ -1,0 +1,6 @@
+<lookup name="L" load="python">
+{"ips": {"10.0.0.1": "app_1", "10.0.0.2": {"app": "app_2", "owner": "t2"}}}
+</lookup>
+<group name="arp" lookup="'ip', name='L.ips', add_field='APP'">
+Internet {{ ip }} {{ mac }}
+</group>

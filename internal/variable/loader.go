@@ -24,6 +24,10 @@ type Loader struct {
 	// text (Python's exec would evaluate it, or fail).
 	NotLiteral []NotLiteralLine
 	fellBack   bool // set by parsePythonValue when it keeps a value as text
+	// PyKeys holds the keys of the data LoadTag loaded that aren't Python
+	// strings (nil when there are none).
+	PyKeys PyKeys
+	keys   keyTypes // collects them while LoadTag loads
 }
 
 // NotLiteralLine is a name = value line whose value is not a Python
@@ -63,6 +67,16 @@ func (l *Loader) Load(data string, format string) (map[string]interface{}, error
 // so the body's keys win. key is the csv key= column (the first column
 // when empty).
 func (l *Loader) LoadTag(body string, included []string, format, key string) (map[string]interface{}, error) {
+	l.keys = keyTypes{}
+	defer func() { l.keys = nil }()
+	result, err := l.loadTag(body, included, format, key)
+	if err == nil {
+		l.PyKeys = collectPyKeys(result, l.keys)
+	}
+	return result, err
+}
+
+func (l *Loader) loadTag(body string, included []string, format, key string) (map[string]interface{}, error) {
 	format = strings.ToLower(format)
 	if format == "ini" && len(included) > 0 {
 		result := map[string]interface{}{}
@@ -200,7 +214,7 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 func (l *Loader) loadPythonExpression(data string) (map[string]interface{}, error) {
 	l.Skipped = nil
 	text := strings.TrimSpace(data)
-	if v, ok := parsePythonLiteral(text); ok {
+	if v, ok := parsePythonLiteralKeys(text, l.keys); ok {
 		if m, ok := v.(map[string]interface{}); ok {
 			return m, nil
 		}
@@ -311,7 +325,7 @@ func scanPythonLine(s string) (depth, comment int) {
 func (l *Loader) parsePythonValue(key, value string) (interface{}, error) {
 	value = strings.TrimSpace(value)
 
-	if v, ok := parsePythonLiteral(value); ok {
+	if v, ok := parsePythonLiteralKeys(value, l.keys); ok {
 		return v, nil
 	}
 
@@ -393,7 +407,19 @@ func (l *Loader) pythonListToJSON(pythonList string) string {
 }
 
 // LoadYAML loads YAML-formatted variables
+// A mapping whose keys aren't all strings is read with its keys as
+// strings, and their types kept in PyKeys when LoadTag loads it.
 func (l *Loader) LoadYAML(data string) (map[string]interface{}, error) {
+	var v interface{}
+	if err := UnmarshalYAML([]byte(data), &v); err == nil {
+		switch m := stringKeyedYAML(v, l.keys, 0).(type) {
+		case map[string]interface{}:
+			return m, nil
+		case nil:
+			return nil, nil
+		}
+	}
+	// Not a mapping: yaml.v3's error says so.
 	var result map[string]interface{}
 	if err := UnmarshalYAML([]byte(data), &result); err != nil {
 		return nil, fmt.Errorf("failed to parse YAML: %w", err)
