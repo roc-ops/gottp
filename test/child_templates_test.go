@@ -361,6 +361,37 @@ func TestChildTemplatesSourceMap(t *testing.T) {
 	}
 }
 
+// Two child templates with one name are told apart by TemplateIndex, the
+// child's position (and its item of the results); Template names both.
+// An index of 0 is left out of the JSON.
+func TestChildTemplatesSourceMapTemplateIndex(t *testing.T) {
+	tpl := "<template name=\"t\">\n<group name=\"a\">\ni {{ n }}\n</group>\n</template>\n" +
+		"<template name=\"t\">\n<group name=\"a\">\ni {{ n }}\n</group>\n</template>"
+	ct, err := gottp.CompileTemplate(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ct.ParseWithValidation(gottp.Inputs{"Default_Input": "i x"}, nil, &gottp.ParseOptions{EnableSourceMap: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := res.SourceMap.Inputs["Default_Input"].Lines[0].Matches
+	if len(ms) != 2 {
+		t.Fatalf("matches = %s, want one per child", mustJSON(t, ms))
+	}
+	for i, m := range ms {
+		if m.Template != "t" || m.TemplateIndex != i || m.ResultPath != "a" {
+			t.Errorf("match %d = %s, want Template t, TemplateIndex %d, ResultPath a", i, mustJSON(t, m), i)
+		}
+	}
+	if s := mustJSON(t, ms[0]); strings.Contains(s, "TemplateIndex") {
+		t.Errorf("first child's match has a TemplateIndex in JSON: %s", s)
+	}
+	if s := mustJSON(t, ms[1]); !strings.Contains(s, `"TemplateIndex":1`) {
+		t.Errorf("second child's match JSON = %s, want TemplateIndex 1", s)
+	}
+}
+
 // A saved and loaded template parses its child templates as the compiled
 // one does.
 func TestChildTemplatesSaveLoad(t *testing.T) {

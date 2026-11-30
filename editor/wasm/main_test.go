@@ -106,3 +106,41 @@ func TestMarshalResultsNaN(t *testing.T) {
 		t.Errorf("format=json: %s, %v", b, err)
 	}
 }
+
+// A template with child templates gives the editor the children's names, so
+// it can tell apart two children's matches with one ResultPath (#301).
+func TestParseTemplateGivesTemplateNames(t *testing.T) {
+	tpl := "<template name=\"t1\">\n<group name=\"a\">\ni {{ n }}\n</group>\n</template>\n<template name=\"t2\">\n<group name=\"a\">\ni {{ n }}\n</group>\n</template>"
+	for _, c := range []struct {
+		tpl, want string
+	}{
+		{tpl, `["t1","t2"]`},
+		{"<group name=\"a\">\ni {{ n }}\n</group>", ""},
+	} {
+		ct, err := gottp.CompileTemplate(c.tpl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := gottp.SaveCompiledTemplate(ct, "json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := parseTemplate(js.Null(), []js.Value{js.ValueOf(string(saved)), js.ValueOf(`{"Default_Input": "i x"}`), js.ValueOf("null"), js.ValueOf("null"), js.ValueOf("null"), js.ValueOf("true")}).(map[string]interface{})
+		if res["error"] != nil {
+			t.Fatal(res["error"])
+		}
+		got, _ := res["templateNames"].(string)
+		if got != c.want {
+			t.Errorf("templateNames = %q, want %q", got, c.want)
+		}
+		sm, ok := res["sourceMap"].(string)
+		if !ok {
+			t.Error("no source map")
+		}
+		// The second child's matches carry its position, which tells apart
+		// two children with one name.
+		if want := c.want != ""; strings.Contains(sm, `"TemplateIndex":1`) != want {
+			t.Errorf("sourceMap = %s, want TemplateIndex 1: %v", sm, want)
+		}
+	}
+}

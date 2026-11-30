@@ -642,14 +642,16 @@ func locatePath(results map[string]interface{}, keys []string) string {
 
 // escapePathKey escapes a result key for a ResultPath: a "." or "*" in a key
 // (a dynamic path value such as "lag-4:1629.*", #76) gets a "\" before it,
-// as does a "\", so neither can be read as a separator or a path formatter.
+// as do a "\" and a "[", so none can be read as a separator, a path
+// formatter or an array index ("Gi[1]" is the key "Gi\[1]", not item 1 of
+// "Gi", #184).
 func escapePathKey(k string) string {
-	if !strings.ContainsAny(k, ".*\\") {
+	if !strings.ContainsAny(k, ".*\\[") {
 		return k
 	}
 	var b strings.Builder
 	for i := 0; i < len(k); i++ {
-		if c := k[i]; c == '.' || c == '*' || c == '\\' {
+		if c := k[i]; c == '.' || c == '*' || c == '\\' || c == '[' {
 			b.WriteByte('\\')
 		}
 		b.WriteByte(k[i])

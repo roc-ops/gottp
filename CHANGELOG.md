@@ -79,8 +79,13 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 - **A child template's compile warnings are the template's.** `GetWarnings` lists a child `<template>`'s macro, lookup and group warnings, where it listed only its function-call warnings.
 
+#### Source maps
+
+- **A `[` inside a result key is escaped in `MatchMapping.ResultPath`.** The key `Gi[1]` is `Gi\[1]`, so it can't be read as item 1 of `Gi`, which stays `Gi[1]`. Code that splits ResultPaths should unescape `\[` as it unescapes `\.`; a segment can end in more than one index (`a[0][1]`, a list in a list). [#184](https://github.com/roc-ops/gottp/issues/184)
+
 ### Added
 
+- **`MatchMapping.TemplateIndex` gives a child template match's child by position.** For a template with child `<template>`s, it is the child's index in `CompiledTemplate.TemplateNames` and its item of the results, so two children with one name are told apart; it is 0, and left out of the JSON, for the first child and for a template without child templates. [#301](https://github.com/roc-ops/gottp/issues/301)
 - **`MacroLimits` bounds each macro call.** `CompileOptions.MacroLimits` and `ParseOptions.MacroLimits` set `MaxSteps` (Starlark steps), `Timeout` and `MaxDepth` for every Starlark and JavaScript macro call of a parse; a call past `MaxSteps` or `Timeout` fails the parse with an error matching the new `ErrMacroLimit`. A negative field turns a limit off. [#330](https://github.com/roc-ops/gottp/issues/330)
 - **A JavaScript macro's `_ttp_` holds `vars`, `global_vars`, `macro` and `python_major_version`**, as a Starlark macro's does; it was an empty object. [#331](https://github.com/roc-ops/gottp/issues/331)
 - **YANG validation evaluates `when`** (RFC 7950 7.21.5) with a small subset of XPath 1.0: relative paths, comparisons, `and`/`or`, `not()`, `count()`, `derived-from()`, `derived-from-or-self()` and a few string functions. A `when` outside the subset (absolute paths, predicates, arithmetic, other functions), or one gottp and yangson could decide differently, is unknown and leaves the node unrequired. [#345](https://github.com/roc-ops/gottp/issues/345)
@@ -103,6 +108,11 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 ### Fixed
 
 - **The editor's YAML, table and CSV views are TTP's formatters.** They run the formatters an `<output format=...>` runs, so a table or CSV of nested results is no longer empty, and whole numbers stay ints. A table cell that isn't a string is Python's `str()` of it, as in the CSV view. Results that hold a NaN or an infinite float fail to show with a message saying to add `<output format="json"/>`, which writes them as TTP does. [#284](https://github.com/roc-ops/gottp/issues/284)
+- **The editor tells child templates' matches apart.** With two child `<template>`s that have a group of the same name, clicking a match of the second goes to the second template's record, and an output key goes to its own template's input lines, using `MatchMapping.TemplateIndex`, so two children with one name are told apart. A child with empty results goes to its own item of the results. [#301](https://github.com/roc-ops/gottp/issues/301)
+- **The editor's source-map lookups no longer slow down quadratically on big outputs.** Decorating 20,000 records took over a second; key lookups are now indexed by line and path. [#184](https://github.com/roc-ops/gottp/issues/184)
+- **The editor reads a result key with `[n]` in it as a key**, not as an array index, and reads every index of a list in a list (`a[0][1].x`). [#184](https://github.com/roc-ops/gottp/issues/184)
+- **The editor matches a result key with `:` in it whole.** `lag-4:1629` no longer matches a path of `lag-4`, in JSON or YAML output, and a quoted YAML key is unquoted. [#184](https://github.com/roc-ops/gottp/issues/184)
+- **Result keys and group names show as written in the editor's hovers.** Markdown in them (`[x](http://...)`, `*a*`), and a bare URL or e-mail address, is escaped instead of being rendered as a link or emphasis, in every hover including the gutter's. [#184](https://github.com/roc-ops/gottp/issues/184)
 - **A group macro's `[{k1: v1, k2: v2}]` as a path's first record saves `{k1: k2}`**, as TTP's `dict.update` reads the dict as its keys in order; the parse failed with a `TypeError`. [#193](https://github.com/roc-ops/gottp/issues/193)
 - **The macro validator warns only about real f-strings.** A dict key `data["f"]`, `x = 'f'` or an f-string inside another string or a comment no longer gives the f-string warning. [#232](https://github.com/roc-ops/gottp/issues/232)
 - **A JavaScript macro block's top-level code can read `_ttp_`.** The block failed to register, so its macros were skipped. [#331](https://github.com/roc-ops/gottp/issues/331)

@@ -1,7 +1,7 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"a","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3},"y":{"StartCol":4,"EndCol":5}},"ResultPath":"a","Template":"c1"},{"StartCol":0,"EndCol":5,"GroupName":"a","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3},"y":{"StartCol":4,"EndCol":5}},"ResultPath":"a","Template":"c2"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"a","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3},"y":{"StartCol":4,"EndCol":5}},"ResultPath":"a","Template":"c1"},{"StartCol":0,"EndCol":5,"GroupName":"a","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3},"y":{"StartCol":4,"EndCol":5}},"ResultPath":"a","Template":"c2","TemplateIndex":1}]},
    {"LineNumber":1,"Matched":false,"Matches":[]}
   ]
  }

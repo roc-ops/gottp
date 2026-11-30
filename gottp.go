@@ -477,7 +477,8 @@ type MatchMapping struct {
 	PatternIndex int                  // pattern index within group
 	Variables    map[string]*VarRange // variable name -> character range
 	// ResultPath is the path in the result structure (e.g., "interfaces[0]");
-	// a ".", "*" or "\" inside a key is escaped with "\". A top group with
+	// a ".", "*", "[" or "\" inside a key is escaped with "\", so "Gi\[1]"
+	// is the key "Gi[1]" and "Gi[1]" item 1 of "Gi". A top group with
 	// output= saves its records (and its child groups') in an item of its
 	// own in the input's result, so their paths are relative to that item.
 	// The path's first key, the top group's name, tells the items apart;
@@ -491,6 +492,12 @@ type MatchMapping struct {
 	// the input. It is "" (and left out of JSON) for a template without
 	// child templates.
 	Template string `json:",omitempty"`
+	// TemplateIndex is the position of Template's child among the
+	// children (CompiledTemplate.TemplateNames), which is the index of its
+	// item in the results with ParseOptions.Structure "list". It tells
+	// apart two children with one name. It is 0 (and left out of JSON) for
+	// the first child and for a template without child templates.
+	TemplateIndex int `json:",omitempty"`
 }
 
 // VarRange represents the character range for a variable within a match
@@ -775,7 +782,7 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 			if merged == nil {
 				merged = &compiled.SourceMap{}
 			}
-			compiled.MergeSourceMap(merged, sm, t.name)
+			compiled.MergeSourceMap(merged, sm, t.name, i)
 		}
 	}
 	datas, failed, err := deferred.RunOutputs()
@@ -1767,13 +1774,14 @@ func convertSourceMap(internal *compiled.SourceMap) *SourceMap {
 
 			for j, internalMatch := range internalLine.Matches {
 				publicMatch := &MatchMapping{
-					StartCol:     internalMatch.StartCol,
-					EndCol:       internalMatch.EndCol,
-					GroupName:    internalMatch.GroupName,
-					PatternIndex: internalMatch.PatternIndex,
-					ResultPath:   internalMatch.ResultPath,
-					Template:     internalMatch.Template,
-					Variables:    make(map[string]*VarRange),
+					StartCol:      internalMatch.StartCol,
+					EndCol:        internalMatch.EndCol,
+					GroupName:     internalMatch.GroupName,
+					PatternIndex:  internalMatch.PatternIndex,
+					ResultPath:    internalMatch.ResultPath,
+					Template:      internalMatch.Template,
+					TemplateIndex: internalMatch.TemplateIndex,
+					Variables:     make(map[string]*VarRange),
 				}
 
 				for varName, internalVarRange := range internalMatch.Variables {

@@ -267,6 +267,12 @@ class GottpWasmBridge {
             const sourceMap = resultObj.sourceMap 
                 ? JSON.parse(resultObj.sourceMap) 
                 : null;
+            // For a template with child <template>s, the children's names
+            // in result order: a source map match's Template is one, and
+            // its index is the child's item in the results (#301).
+            if (sourceMap && resultObj.templateNames) {
+                sourceMap.TemplateNames = JSON.parse(resultObj.templateNames);
+            }
 
             return {
                 data: data,

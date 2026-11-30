@@ -7,7 +7,7 @@
   ],
   "one\u00001": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"a*","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3}},"ResultPath":"a[0]","Template":"pi"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"a*","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3}},"ResultPath":"a[0]","Template":"pi","TemplateIndex":1}]},
    {"LineNumber":2,"Matched":false,"Matches":[]}
   ],
   "two": [
@@ -17,7 +17,7 @@
   ],
   "two\u00001": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"a*","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3}},"ResultPath":"a[0]","Template":"pi"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"a*","PatternIndex":0,"Variables":{"x":{"StartCol":2,"EndCol":3}},"ResultPath":"a[0]","Template":"pi","TemplateIndex":1}]},
    {"LineNumber":2,"Matched":false,"Matches":[]}
   ]
  }

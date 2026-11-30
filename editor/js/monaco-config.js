@@ -9,8 +9,9 @@ let outputEditor = null;
 
 // ResultPath helpers (splitResultPath, joinResultPath, locateResultPath, ...)
 // come from js/result-path.js, loaded before this file. A ResultPath escapes
-// a ".", "*" or "\" inside a key with "\" (interfaces.Gi0/0\.10), and ""
-// is the root of the results.
+// a ".", "*", "[" or "\" inside a key with "\" (interfaces.Gi0/0\.10,
+// ports.Gi\[1]), and "" is the root of the results. Text from the results
+// shown in a hover goes through escapeMarkdown.
 
 function escapeRegExp(s) {
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -334,8 +335,8 @@ async function initMonacoEditor() {
                         if (resultPath) {
                             // Highlight the key in output editor
                             const line = model.getLineContent(position.lineNumber);
-                            const pathSegs = splitResultPath(resultPath);
-                            const lastKey = segmentKeyAndIndex(pathSegs[pathSegs.length - 1] || '').key;
+                            const pathSegs = parseResultPath(resultPath);
+                            const lastKey = pathSegs.length > 0 ? pathSegs[pathSegs.length - 1].key : '';
                             const keyMatch = line.match(jsonKeyRegExp(lastKey));
                             if (keyMatch) {
                                 const keyStart = keyMatch.index + 1;
@@ -346,7 +347,7 @@ async function initMonacoEditor() {
                                     range: new monaco.Range(position.lineNumber, keyStart, position.lineNumber, keyEnd + 1),
                                     options: {
                                         className: 'source-map-hover-highlight',
-                                        hoverMessage: { value: `Click to navigate to input (Group: ${resultPath})` }
+                                        hoverMessage: { value: `Click to navigate to input (Group: ${escapeMarkdown(resultPath)})` }
                                     }
                                 }]);
                                 currentOutputHoverDecorations.push(...outputHoverDecs);
@@ -460,6 +461,10 @@ async function initMonacoEditor() {
                                     }
                                     
                                     const resultPath = normalizeResultPath(matchResultPath(match));
+                                    // The child template whose results hold
+                                    // the match, for a template with child
+                                    // templates (#301).
+                                    const tpl = templateIndexOf(match, sourceMapNavigationData.templateNames);
                                     {
                                         // Find the match order for this specific match
                                         // We need to find the match that corresponds to this exact input position
@@ -470,7 +475,8 @@ async function initMonacoEditor() {
                                             // Match by line number and start column to get the exact match
                                             for (let i = 0; i < matches.length; i++) {
                                                 if (matches[i].lineNumber === lineIndex + 1 && 
-                                                    matches[i].startCol === match.StartCol) {
+                                                    matches[i].startCol === match.StartCol &&
+                                                    matches[i].templateIndex === tpl) {
                                                     matchOrder = matches[i].matchOrder;
                                                     break;
                                                 }
@@ -482,10 +488,10 @@ async function initMonacoEditor() {
                                             // Construct path to the variable: resultPath.variableName
                                             // For array paths, we need to navigate to the specific array item first
                                             const variablePath = childResultPath(resultPath, clickedVariable);
-                                            navigateToResultPath(variablePath, matchOrder);
+                                            navigateToResultPath(variablePath, matchOrder, tpl);
                                         } else {
                                             // Navigate to the object/array itself
-                                            navigateToResultPath(resultPath, matchOrder);
+                                            navigateToResultPath(resultPath, matchOrder, tpl);
                                         }
                                     }
                                     break;
@@ -557,7 +563,10 @@ let sourceMapNavigationData = {
     resultPathToMatches: {}, // result path -> array of match info
     matchToResultPath: {}, // match key -> result path
     groupNameToResultPath: {}, // group name -> result path (for fallback)
-    lineToMatchOrder: null // Map from line index to match order for array indexing
+    lineToMatchOrder: null, // Map from line index to match order for array indexing
+    // For a template with child <template>s, the children's names in result
+    // order (CompiledTemplate.TemplateNames); null otherwise.
+    templateNames: null
 };
 
 // Global state for navigation decorations (exposed to window for cleanup)
@@ -583,6 +592,7 @@ function buildSourceMapNavigationData(sourceMap, inputName = 'Default_Input') {
     sourceMapNavigationData.matchToResultPath = {};
     sourceMapNavigationData.groupNameToResultPath = {};
     sourceMapNavigationData.lineToMatchOrder = null;
+    sourceMapNavigationData.templateNames = sourceMap && Array.isArray(sourceMap.TemplateNames) ? sourceMap.TemplateNames : null;
     
     if (!sourceMap || !sourceMap.Inputs || !sourceMap.Inputs[inputName]) {
         return;
@@ -645,6 +655,10 @@ function buildSourceMapNavigationData(sourceMap, inputName = 'Default_Input') {
                 const resultPath = normalizeResultPath(matchResultPath(match));
                 const isRoot = resultPath === '' && typeof match.ResultPath === 'string';
                 const groupName = match.GroupName || '';
+                // Two child templates can give the same path; each counts
+                // its own records (#301).
+                const templateIndex = templateIndexOf(match, sourceMapNavigationData.templateNames);
+                const orderKey = templateIndex === null ? resultPath : templateIndex + '\u0000' + resultPath;
                 const matchKey = `${lineIndex}-${matchIndex}`;
                 
                 // Create a unique match identifier for this specific match
@@ -664,14 +678,14 @@ function buildSourceMapNavigationData(sourceMap, inputName = 'Default_Input') {
                 // 3. There's a significant line gap (more than 1 line = likely new object)
                 let matchOrder = null;
                 if (resultPath || isRoot) {
-                    if (!matchOrderPerPath[resultPath]) {
-                        matchOrderPerPath[resultPath] = 0;
+                    if (!matchOrderPerPath[orderKey]) {
+                        matchOrderPerPath[orderKey] = 0;
                     }
                     
-                    const lastMatch = lastMatchInfoPerPath[resultPath];
+                    const lastMatch = lastMatchInfoPerPath[orderKey];
                     if (!lastMatch) {
                         // First match for this result path
-                        matchOrder = matchOrderPerPath[resultPath];
+                        matchOrder = matchOrderPerPath[orderKey];
                     } else {
                         // Check if this is a new object
                         const lineGap = lineIndex - lastMatch.lineIndex;
@@ -679,16 +693,16 @@ function buildSourceMapNavigationData(sourceMap, inputName = 'Default_Input') {
                         
                         // If pattern reset (went back to earlier pattern) or significant gap, it's a new object
                         if (patternReset || lineGap > 1) {
-                            matchOrderPerPath[resultPath]++;
-                            matchOrder = matchOrderPerPath[resultPath];
+                            matchOrderPerPath[orderKey]++;
+                            matchOrder = matchOrderPerPath[orderKey];
                         } else {
                             // Same object (pattern index increased), use the same matchOrder
-                            matchOrder = matchOrderPerPath[resultPath];
+                            matchOrder = matchOrderPerPath[orderKey];
                         }
                     }
                     
                     // Update last match info
-                    lastMatchInfoPerPath[resultPath] = {
+                    lastMatchInfoPerPath[orderKey] = {
                         lineIndex: lineIndex,
                         patternIndex: match.PatternIndex
                     };
@@ -702,7 +716,8 @@ function buildSourceMapNavigationData(sourceMap, inputName = 'Default_Input') {
                     groupName: match.GroupName,
                     patternIndex: match.PatternIndex,
                     matchId: matchId, // Unique identifier for this match
-                    matchOrder: matchOrder // Order within this result path (for array indexing)
+                    matchOrder: matchOrder, // Order within this result path (for array indexing)
+                    templateIndex: templateIndex // the child template's item in the results, or null
                 };
                 
                 if (resultPath || isRoot) {
@@ -781,15 +796,18 @@ function navigateInputToResult(lineNumber, column) {
     }
     
     if (targetMatch) {
-        navigateToResultPath(matchResultPath(targetMatch));
+        navigateToResultPath(matchResultPath(targetMatch), null, templateIndexOf(targetMatch, sourceMapNavigationData.templateNames));
     }
 }
 
 /**
  * Navigate to a result path in the output editor
  * @param {string} resultPath - Path in result structure (e.g., "interfaces[0]")
+ * @param {number|null} matchOrder - which item of an array path to go to
+ * @param {number|null} tpl - for a template with child templates, the
+ *     child's item in the results to look in (#301)
  */
-function navigateToResultPath(resultPath, matchOrder = null) {
+function navigateToResultPath(resultPath, matchOrder = null, tpl = null) {
     const outputEditor = getOutputEditor();
     if (!outputEditor || typeof resultPath !== 'string') {
         return;
@@ -810,9 +828,9 @@ function navigateToResultPath(resultPath, matchOrder = null) {
     // variable whose key isn't in the output (a path variable, which forms
     // the record's path) goes to the nearest record above it.
     {
-        const segs = splitResultPath(resultPath);
+        const segs = parseResultPath(resultPath);
         for (let n = segs.length; n >= 0; n--) {
-            const hit = locateResultPath(content, joinResultPath(segs.slice(0, n)), n === segs.length ? matchOrder : null);
+            const hit = locateResultPath(content, joinResultPath(segs.slice(0, n)), n === segs.length ? matchOrder : null, tpl);
             if (hit && (hit.kind !== 'root' || segs.length === 0)) {
                 revealOutputTarget(outputEditor, hit.line, hit.col, hit.kind === 'key' ? hit.endCol : null, resultPath);
                 return;
@@ -825,32 +843,33 @@ function navigateToResultPath(resultPath, matchOrder = null) {
     //   "show_system_detail.smms[0]" -> arrayName=smms, index=0, variableName=null
     //   "show_system_detail.smms[0].serial" -> arrayName=smms, index=0, variableName=serial
     //   "interfaces.Gi0/0\.10" -> ["interfaces", "Gi0/0.10"]
-    const pathSegments = splitResultPath(resultPath);
+    // Only an unescaped "[n]" is an index: the key "Gi[1]" is "Gi\[1]".
+    const parsedSegments = parseResultPath(resultPath);
     let arrayName = null;
     let arrayIndex = null;
     let variableName = null;
     let varPathParts = [];
     let arraySegIdx = -1;
-    for (let k = pathSegments.length - 1; k >= 0; k--) {
-        if (segmentKeyAndIndex(pathSegments[k]).index !== null) {
+    for (let k = parsedSegments.length - 1; k >= 0; k--) {
+        if (parsedSegments[k].index !== null) {
             arraySegIdx = k;
             break;
         }
     }
     if (arraySegIdx >= 0) {
-        const seg = segmentKeyAndIndex(pathSegments[arraySegIdx]);
+        const seg = parsedSegments[arraySegIdx];
         arrayName = seg.key;
         arrayIndex = seg.index;
-        varPathParts = pathSegments.slice(arraySegIdx + 1);
+        varPathParts = parsedSegments.slice(arraySegIdx + 1).map(seg => seg.key);
         variableName = varPathParts.length > 0 ? varPathParts[varPathParts.length - 1] : null;
     }
     
     // Check if the path contains a variable (for non-array paths)
-    const hasVariable = pathSegments.length > 1 && arraySegIdx < 0;
+    const hasVariable = parsedSegments.length > 1 && arraySegIdx < 0;
     if (hasVariable) {
-        variableName = pathSegments[pathSegments.length - 1];
+        variableName = parsedSegments[parsedSegments.length - 1].key;
     }
-    const baseKeys = (hasVariable ? pathSegments.slice(0, -1) : pathSegments).map(seg => segmentKeyAndIndex(seg).key);
+    const baseKeys = (hasVariable ? parsedSegments.slice(0, -1) : parsedSegments).map(seg => seg.key);
     
     // Strategy 1: If we have an array path like "smms[0]", find the array and navigate to the nth item
     let arrayKeyLine = -1;
@@ -858,13 +877,13 @@ function navigateToResultPath(resultPath, matchOrder = null) {
     if (arrayName !== null && arrayIndex !== null) {
         // First, find the parent context if the path has multiple parts
         // For "show_system_detail.smms[0]", we need to find "smms" inside "show_system_detail"
-        const parentParts = pathSegments.slice(0, arraySegIdx + 1);
+        const parentParts = parsedSegments.slice(0, arraySegIdx + 1);
         
         // If there's a parent context, find it first
         let searchStartLine = 0;
         if (parentParts.length > 1) {
             // Find the parent key first (e.g., "show_system_detail")
-            const parentKey = segmentKeyAndIndex(parentParts[0]).key;
+            const parentKey = parentParts[0].key;
             
             for (let i = 0; i < lines.length; i++) {
                 const line = lines[i];
@@ -1299,13 +1318,34 @@ function revealOutputTarget(outputEditor, targetLine, targetColumn, keyEnd, resu
         options: {
             className: 'source-map-hover-highlight',
             isWholeLine: keyEnd === null,
-            hoverMessage: { value: `Result path: ${resultPath === '' ? '(root)' : resultPath}` }
+            hoverMessage: { value: `Result path: ${resultPath === '' ? '(root)' : escapeMarkdown(resultPath)}` }
         }
     }]);
     // Remove highlight after 2 seconds
     setTimeout(() => {
         outputEditor.deltaDecorations(decorations, []);
     }, 2000);
+}
+
+/**
+ * The index of the item of the output's outermost array that line is in:
+ * for a template with child templates, the child template's results. null
+ * when the output isn't JSON or the line holds nothing of an item.
+ * @param {string} text - the output
+ * @param {number} line - 1-based
+ * @returns {number|null}
+ */
+function outputTemplateIndexAt(text, line) {
+    const { entries } = scanJSONIndex(text);
+    // The last entry at or before the line is in the same item.
+    let tpl = null;
+    for (const e of entries) {
+        if (e.line > line) {
+            break;
+        }
+        tpl = e.tpl;
+    }
+    return tpl;
 }
 
 /**
@@ -1316,12 +1356,12 @@ function revealOutputTarget(outputEditor, targetLine, targetColumn, keyEnd, resu
 function navigateResultToInput(resultPath, outputPosition = null) {
     // Compare paths by their segments (unescaped, formatters removed), so
     // an escaped "." in a key (interfaces.Gi0/0\.10) is not a separator.
-    const pathSegs = splitResultPath(resultPath);
-    const pathWithoutFormatters = joinResultPath(pathSegs);
+    const pathSegs = resultPathSegments(resultPath);
+    const pathWithoutFormatters = pathSegs.join('.');
     const sameSegs = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
     const endsWithSegs = (a, b) => b.length > 0 && a.length > b.length && sameSegs(a.slice(a.length - b.length), b);
     const startsWithSegs = (a, b) => a.length > b.length && sameSegs(a.slice(0, b.length), b);
-    const entries = Object.entries(sourceMapNavigationData.resultPathToMatches).map(([key, value]) => [splitResultPath(key), value]);
+    const entries = Object.entries(sourceMapNavigationData.resultPathToMatches).map(([key, value]) => [resultPathSegments(key), value]);
     
     // Try exact match first
     let matches = sourceMapNavigationData.resultPathToMatches[pathWithoutFormatters] || 
@@ -1355,14 +1395,14 @@ function navigateResultToInput(resultPath, outputPosition = null) {
     // Extract the last part of the path (group name)
     if (!matches || matches.length === 0) {
         if (pathSegs.length > 0) {
-            matches = sourceMapNavigationData.resultPathToMatches[joinResultPath(pathSegs.slice(-1))];
+            matches = sourceMapNavigationData.resultPathToMatches[pathSegs[pathSegs.length - 1]];
         }
     }
     
     // If still no match, try all keys that contain this path (very last resort)
     if (!matches || matches.length === 0) {
         for (const [keySegs, value] of entries) {
-            const keyPath = joinResultPath(keySegs);
+            const keyPath = keySegs.join('.');
             if (pathWithoutFormatters && keyPath && (keyPath.includes(pathWithoutFormatters) || 
                 pathWithoutFormatters.includes(keyPath))) {
                 matches = value;
@@ -1373,6 +1413,20 @@ function navigateResultToInput(resultPath, outputPosition = null) {
     
     if (!matches || matches.length === 0) {
         return [];
+    }
+    
+    // For a template with child templates, keep the matches of the child
+    // whose results hold the output position: two children can give the
+    // same path (#301).
+    if (outputPosition && sourceMapNavigationData.templateNames) {
+        const outputModel = getOutputEditor()?.getModel();
+        const tpl = outputModel ? outputTemplateIndexAt(outputModel.getValue(), outputPosition.lineNumber) : null;
+        if (tpl !== null) {
+            const own = matches.filter(m => m.templateIndex === tpl);
+            if (own.length > 0) {
+                matches = own;
+            }
+        }
     }
     
     // If we have multiple matches and an output position, try to find the best match
@@ -1467,8 +1521,8 @@ function navigateResultToInput(resultPath, outputPosition = null) {
                 // Try to find the result path that contains this group
                 for (const [key, value] of Object.entries(sourceMapNavigationData.resultPathToMatches)) {
                     if (key.includes('modem-entry') || key.includes('cms')) {
-                        const pathParts = splitResultPath(key);
-                        arrayKeyName = pathParts[0]; // e.g., "cms:show-cable-modem"
+                        const pathParts = parseResultPath(key);
+                        arrayKeyName = pathParts.length > 0 ? pathParts[0].key : null; // e.g., "cms:show-cable-modem"
                         break;
                     }
                 }
@@ -1654,8 +1708,8 @@ function navigateResultToInput(resultPath, outputPosition = null) {
     // A variable of a record at the root ("" ResultPath) has a one-segment
     // path, so any last segment that names one of the match's variables is
     // tried.
-    const pathParts = splitResultPath(resultPath);
-    const variableName = pathParts.length > 0 ? segmentKeyAndIndex(pathParts[pathParts.length - 1]).key : null;
+    const pathParts = parseResultPath(resultPath);
+    const variableName = pathParts.length > 0 ? pathParts[pathParts.length - 1].key : null;
     
     let highlightRange;
     if (variableName) {
@@ -1697,7 +1751,7 @@ function navigateResultToInput(resultPath, outputPosition = null) {
         range: highlightRange,
         options: {
             className: 'source-map-hover-highlight',
-            hoverMessage: { value: `Group: ${match.groupName || 'unnamed'}, Pattern: ${match.patternIndex}${variableName ? `, Variable: ${variableName}` : ''}` }
+            hoverMessage: { value: `Group: ${escapeMarkdown(match.groupName || 'unnamed')}, Pattern: ${match.patternIndex}${variableName ? `, Variable: ${escapeMarkdown(variableName)}` : ''}` }
         }
     }]);
     
@@ -1765,7 +1819,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
             // Matched line - add gutter marker
             // Use range that spans the entire line (including wrapped parts) for proper glyph margin display
             const groupNames = lineMapping.Matches && lineMapping.Matches.length > 0
-                ? lineMapping.Matches.map(m => m.GroupName || 'unnamed').join(', ')
+                ? lineMapping.Matches.map(m => escapeMarkdown(m.GroupName || 'unnamed')).join(', ')
                 : 'matched';
             
             decorations.push({
@@ -1792,14 +1846,14 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
                     if (endCol > startCol && startCol >= 0) {
                         // Match decoration with click handler
                         const resultPath = match.ResultPath || match.GroupName || '';
-                        const clickHandler = resultPath ? () => navigateToResultPath(resultPath) : null;
+                        const clickHandler = resultPath ? () => navigateToResultPath(resultPath, null, templateIndexOf(match, sourceMapNavigationData.templateNames)) : null;
                         
                         decorations.push({
                             range: new monaco.Range(lineNumber, startCol + 1, lineNumber, endCol + 1),
                             options: {
                                 className: 'source-map-match-highlight',
                                 hoverMessage: { 
-                                    value: `Group: ${match.GroupName || 'unnamed'}, Pattern: ${match.PatternIndex}${resultPath ? `, Path: ${resultPath}` : ''}\nClick to navigate to result` 
+                                    value: `Group: ${escapeMarkdown(match.GroupName || 'unnamed')}, Pattern: ${match.PatternIndex}${resultPath ? `, Path: ${escapeMarkdown(resultPath)}` : ''}\nClick to navigate to result` 
                                 },
                                 glyphMarginClassName: 'source-map-clickable',
                                 stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
@@ -1820,7 +1874,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
                                         range: new monaco.Range(lineNumber, varStartCol + 1, lineNumber, varEndCol + 1),
                                         options: {
                                             className: 'source-map-variable-highlight',
-                                            hoverMessage: { value: `Variable: ${varName}` }
+                                            hoverMessage: { value: `Variable: ${escapeMarkdown(varName)}` }
                                         }
                                     });
                                 }
@@ -1867,6 +1921,41 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
  * @param {Object} position - Position {lineNumber, column}
  * @returns {string|null} Result path or null
  */
+/**
+ * A source-map ResultPath with key as one of its keys. A path with the
+ * whole key comes first, so "lag-4:1629" finds the path of that key and not
+ * one of "lag-4" (#184); only when no path has it is a key read as its
+ * ":"-separated parts ("cms:show-cable-modem" for "cms"). With loose, a
+ * path a part of whose key contains key, or whose first part key contains,
+ * is taken last.
+ * @param {string} key - an unescaped key
+ * @param {boolean} loose
+ * @returns {string|null}
+ */
+function resultPathWithKey(key, loose) {
+    const paths = Object.keys(sourceMapNavigationData.resultPathToMatches);
+    const keysOf = paths.map(p => parseResultPath(p).map(seg => seg.key));
+    for (let i = 0; i < paths.length; i++) {
+        if (keysOf[i].includes(key)) {
+            return paths[i];
+        }
+    }
+    for (let i = 0; i < paths.length; i++) {
+        if (keysOf[i].flatMap(k => k.split(':')).includes(key)) {
+            return paths[i];
+        }
+    }
+    if (loose) {
+        for (let i = 0; i < paths.length; i++) {
+            const parts = keysOf[i].flatMap(k => k.split(':'));
+            if (keysOf[i].some(k => k.includes(key)) || (parts.length > 0 && key.includes(parts[0]))) {
+                return paths[i];
+            }
+        }
+    }
+    return null;
+}
+
 function findResultPathAtPosition(model, position) {
     if (!model || !position) {
         return null;
@@ -1921,17 +2010,9 @@ function findResultPathAtPosition(model, position) {
         // Try to match by checking if any result path contains this key
         // This handles nested paths like "cms:show-cable-modem.modem-entry*" where
         // the JSON has nested keys "cms" -> "show-cable-modem" -> "modem-entry*"
-        for (const [resultPath, matches] of Object.entries(sourceMapNavigationData.resultPathToMatches)) {
-            // Check if result path contains this key (handles nested paths)
-            const segs = splitResultPath(resultPath);
-            const pathParts = segs.flatMap(seg => seg.split(':'));
-            if (pathParts.includes(bestKey)) {
-                return resultPath;
-            }
-            // Also check if key matches any part of the path
-            if (segs.some(seg => seg.includes(bestKey)) || (pathParts.length > 0 && bestKey.includes(pathParts[0]))) {
-                return resultPath;
-            }
+        const found = resultPathWithKey(bestKey, true);
+        if (found !== null) {
+            return found;
         }
         
         // Return the key anyway - might match a group name
@@ -1939,10 +2020,12 @@ function findResultPathAtPosition(model, position) {
     }
     
     // Try YAML key format
-    const yamlKeyRegex = /^(\s*)([^:]+):/;
-    const yamlMatch = line.match(yamlKeyRegex);
-    if (yamlMatch && column <= yamlMatch[0].length) {
-        const key = yamlMatch[2].trim();
+    // The key runs to the first ":" followed by whitespace, so a key with
+    // ":" in it ("lag-4:1629") is read whole; a quoted key is unquoted
+    // (yamlKeyOfLine).
+    const yamlKey = yamlKeyOfLine(line);
+    if (yamlKey && column <= yamlKey.end) {
+        const key = yamlKey.key;
         if (sourceMapNavigationData.resultPathToMatches[escapeResultPathKey(key)]) {
             return escapeResultPathKey(key);
         }
@@ -1952,11 +2035,9 @@ function findResultPathAtPosition(model, position) {
         }
         
         // Try to match by checking if any result path contains this key
-        for (const [resultPath, matches] of Object.entries(sourceMapNavigationData.resultPathToMatches)) {
-            const pathParts = splitResultPath(resultPath).flatMap(seg => seg.split(':'));
-            if (pathParts.includes(key)) {
-                return resultPath;
-            }
+        const found = resultPathWithKey(key, false);
+        if (found !== null) {
+            return found;
         }
         
         return escapeResultPathKey(key);
@@ -2159,11 +2240,11 @@ function applySourceMapOutputDecorations(sourceMap, resultData) {
     
     const keysToSearch = new Set();
     resultPaths.forEach(resultPath => {
-        const pathParts = splitResultPath(resultPath);
+        const pathParts = parseResultPath(resultPath);
         if (pathParts.length > 0) {
-            // Add the last part (the actual property name), unescaped;
-            // handle array indices like "smms[0]" -> extract "smms"
-            keysToSearch.add(segmentKeyAndIndex(pathParts[pathParts.length - 1]).key);
+            // Add the last part (the actual property name), unescaped,
+            // without an array index ("smms[0]" -> "smms")
+            keysToSearch.add(pathParts[pathParts.length - 1].key);
         }
     });
     
@@ -2206,7 +2287,7 @@ function applySourceMapOutputDecorations(sourceMap, resultData) {
                             range: new monaco.Range(lineNumber, keyStart, lineNumber, keyEnd),
                             options: {
                                 className: 'source-map-clickable-key',
-                                hoverMessage: { value: `Click to navigate to input (${fullPath})` },
+                                hoverMessage: { value: `Click to navigate to input (${escapeMarkdown(fullPath)})` },
                                 stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
                             }
                         });

@@ -3,8 +3,8 @@
   "Default_Input": [
    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[0]","Template":"intf"}]},
    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":18,"GroupName":"interfaces*","PatternIndex":1,"Variables":{"ip":{"StartCol":4,"EndCol":15},"mask":{"StartCol":16,"EndCol":18}},"ResultPath":"interfaces[0]","Template":"intf"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"vlans*","PatternIndex":0,"Variables":{"id":{"StartCol":5,"EndCol":8}},"ResultPath":"vlans[0]","Template":"1"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"vlans*","PatternIndex":1,"Variables":{"vlan_name":{"StartCol":6,"EndCol":10}},"ResultPath":"vlans[0]","Template":"1"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"vlans*","PatternIndex":0,"Variables":{"id":{"StartCol":5,"EndCol":8}},"ResultPath":"vlans[0]","Template":"1","TemplateIndex":1}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"vlans*","PatternIndex":1,"Variables":{"vlan_name":{"StartCol":6,"EndCol":10}},"ResultPath":"vlans[0]","Template":"1","TemplateIndex":1}]},
    {"LineNumber":4,"Matched":false,"Matches":[]}
   ]
  }
