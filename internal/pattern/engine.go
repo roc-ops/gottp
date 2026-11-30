@@ -241,12 +241,12 @@ type CompiledPattern struct {
 	// variable after the cut, whose values TTP drops.
 	WholeMatch bool
 	// SetMatchLine is, for a line of text whose only variables are set()
-	// variables (and {{ _exact_ }} or {{ _exact_space_ }}), with no text
+	// variables (and indicators: {{ _start_ }}, {{ _exact_ }}), with no text
 	// after the first set() variable, the text Python TTP's conditional
 	// set() (set_func) compares the matched line with: the template line
 	// without its variables, trailing whitespace stripped, a newline
-	// first, its runs of spaces and tabs one space (see SetLineText). Such
-	// a line matches only when the data line's SetLineText is that text
+	// first, its runs of spaces and tabs one space. Such a line matches
+	// only when the data line is that text (SetLineMatches)
 	// (#291): " mtu 9000 {{ j | set(1) }}" doesn't match " mtu 1500",
 	// which its regex (digits are \d+) does. It is "" for other lines;
 	// text or a variable after the set() variable keeps gottp's
@@ -338,16 +338,18 @@ func setMatchLine(line string, vars map[string]*MatchVariable) string {
 		switch {
 		case v.HasSet && !hasFunctionNamed(v, VarIgnore):
 			hasSet = true
-		case name == IndicatorExact || name == IndicatorExactSpace:
+		case isLineIndicator(name):
+			// TTP's set_func runs on a line with an indicator too: its
+			// match_line is the line without any {{ variable }}.
 		default:
-			return "" // a capture or an indicator: not TTP's exact-text line
+			return "" // a capture: not TTP's exact-text line
 		}
 	}
 	if !hasSet {
 		return ""
 	}
 	for _, loc := range variableSyntaxRe.FindAllStringSubmatchIndex(line, -1) {
-		if !IsSetVariable(line[loc[2]:loc[3]]) {
+		if !IsSetVariable(line[loc[2]:loc[3]], vars) {
 			continue
 		}
 		if strings.TrimSpace(variableSyntaxRe.ReplaceAllString(line[loc[1]:], "")) != "" {
@@ -355,32 +357,97 @@ func setMatchLine(line string, vars map[string]*MatchVariable) string {
 		}
 		break
 	}
-	return SetLineText(text)
-}
-
-// SetLineText is the text of line (template text or a matched data line)
-// that TTP's conditional set() compares: trailing whitespace stripped, a
-// newline first. Runs of spaces and tabs are one space, where TTP compares
-// them as written: the line's regex matches any run ([ \t]+), and a data
-// line that differs from the template only in its spacing keeps gottp's
-// match (gottp extension), as it did before #291.
-func SetLineText(line string) string {
-	line = strings.TrimRightFunc(line, pymethod.IsSpace)
-	return "\n" + blankRun.ReplaceAllString(line, " ")
-}
-
-var blankRun = regexp.MustCompile(`[ \t]+`)
-
-// IsSetVariable reports whether the inside of a {{ variable }} has a set()
-// function.
-func IsSetVariable(inner string) bool {
-	parts := strings.Split(inner, "|")
-	for _, f := range parts[1:] {
-		if FunctionName(strings.TrimSpace(f)) == "set" {
-			return true
+	text = strings.TrimRightFunc(text, pymethod.IsSpace)
+	var b strings.Builder
+	b.Grow(len(text) + 1)
+	b.WriteByte('\n')
+	blank := false
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c == ' ' || c == '\t' {
+			blank = true
+			continue
 		}
+		if blank {
+			b.WriteByte(' ')
+			blank = false
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// isLineIndicator reports whether a variable named name marks its line
+// instead of capturing a value: _start_, _end_, _line_, _exact_ or
+// _exact_space_. A set() line's text check ignores it, as TTP's set_func
+// does, and so does the warning about text after a set() variable.
+func isLineIndicator(name string) bool {
+	switch name {
+	case IndicatorStart, IndicatorEnd, IndicatorLine, IndicatorExact, IndicatorExactSpace:
+		return true
 	}
 	return false
+}
+
+// IsLineIndicator is isLineIndicator for the inside of a {{ variable }}:
+// its name, without functions, is an indicator.
+func IsLineIndicator(inner string) bool {
+	name, _, _ := strings.Cut(inner, "|")
+	return isLineIndicator(strings.TrimSpace(name))
+}
+
+// SetLineMatches reports whether data, a matched data line, is setLine, a
+// CompiledPattern.SetMatchLine, as TTP's conditional set() (set_func)
+// checks with data.rstrip() == match_line: trailing whitespace doesn't
+// count. A run of spaces and tabs in data matches one space of setLine,
+// where TTP compares them as written: the line's regex matches any run
+// ([ \t]+), and a data line that differs from the template only in its
+// spacing keeps gottp's match (gottp extension), as it did before #291.
+// It runs for every match of such a line, so it compares in place.
+func SetLineMatches(data, setLine string) bool {
+	data = strings.TrimRightFunc(data, pymethod.IsSpace)
+	want := setLine[1:] // without the leading newline
+	i, j := 0, 0
+	for i < len(data) {
+		c := data[i]
+		if c == ' ' || c == '\t' {
+			if j >= len(want) || want[j] != ' ' {
+				return false
+			}
+			j++
+			for i < len(data) && (data[i] == ' ' || data[i] == '\t') {
+				i++
+			}
+			continue
+		}
+		if j >= len(want) || want[j] != c {
+			return false
+		}
+		i++
+		j++
+	}
+	return j == len(want)
+}
+
+// IsSetVariable reports whether inner, the inside of a {{ variable }} of a
+// line whose variables are vars, is a set() variable: it has a set()
+// function, or a chain() that brings one in (vars has the chain expanded).
+func IsSetVariable(inner string, vars map[string]*MatchVariable) bool {
+	parts := strings.Split(inner, "|")
+	chained := false
+	for _, f := range parts[1:] {
+		switch FunctionName(strings.TrimSpace(f)) {
+		case "set":
+			return true
+		case "chain", "functions":
+			chained = true
+		}
+	}
+	if !chained {
+		return false
+	}
+	v := vars[strings.TrimSpace(parts[0])]
+	return v != nil && v.HasSet && !hasFunctionNamed(v, VarIgnore)
 }
 
 func hasFunctionNamed(v *MatchVariable, name string) bool {

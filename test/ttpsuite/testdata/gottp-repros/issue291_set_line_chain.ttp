@@ -1,0 +1,7 @@
+<vars>
+s = "set(True)"
+</vars>
+<group name="g">
+interface {{ i }}
+ shutdown {{ d | chain("s") }}
+</group>

@@ -1921,7 +1921,7 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 	// conditional set() (set_func) does, only when the data line is the
 	// template line's text; set_func's False flag rejects the match
 	// otherwise (#291).
-	if compiledPattern.SetMatchLine != "" && pattern.SetLineText(match[0]) != compiledPattern.SetMatchLine {
+	if compiledPattern.SetMatchLine != "" && !pattern.SetLineMatches(match[0], compiledPattern.SetMatchLine) {
 		return nil, nil
 	}
 

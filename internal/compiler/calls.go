@@ -943,11 +943,13 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 }
 
 // afterSet reports whether cp, a line with text, has text or a variable
-// other than set() and {{ _exact_ }} after its first set() variable (#213,
-// #338). TTP cuts such a line's regex at the set() variable, so the line
-// matches data that ends there and the later variables capture nothing;
-// gottp keeps matching the whole line and capturing (gottp extension).
-// {{ ignore }} counts, since it still changes which lines gottp matches.
+// other than set() and indicators ({{ _start_ }}, {{ _exact_ }}) after its
+// first set() variable (#213, #338). TTP cuts such a line's regex at the
+// set() variable, so the line matches data that ends there and the later
+// variables capture nothing; gottp keeps matching the whole line and
+// capturing (gottp extension). An indicator after the set() changes
+// nothing TTP matches. {{ ignore }} counts, since it still changes which
+// lines gottp matches. A set() a chain() brings in counts as set().
 func afterSet(cp *pattern.CompiledPattern) bool {
 	line := cp.Original
 	if strings.TrimSpace(variableSyntax.ReplaceAllString(line, "")) == "" {
@@ -955,7 +957,7 @@ func afterSet(cp *pattern.CompiledPattern) bool {
 	}
 	locs := variableSyntax.FindAllStringSubmatchIndex(line, -1)
 	for k, loc := range locs {
-		if !pattern.IsSetVariable(line[loc[2]:loc[3]]) {
+		if !pattern.IsSetVariable(line[loc[2]:loc[3]], cp.Variables) {
 			continue
 		}
 		prev := loc[1]
@@ -964,8 +966,7 @@ func afterSet(cp *pattern.CompiledPattern) bool {
 				return true
 			}
 			inner := line[next[2]:next[3]]
-			name := strings.TrimSpace(strings.Split(inner, "|")[0])
-			if !pattern.IsSetVariable(inner) && name != pattern.IndicatorExact && name != pattern.IndicatorExactSpace {
+			if !pattern.IsSetVariable(inner, cp.Variables) && !pattern.IsLineIndicator(inner) {
 				return true
 			}
 			prev = next[1]

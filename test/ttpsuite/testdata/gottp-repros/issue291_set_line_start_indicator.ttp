@@ -1,0 +1,4 @@
+<group name="g">
+ vlan 10 {{ v | set(ten) }} {{ _start_ }}
+ name {{ n }}
+</group>

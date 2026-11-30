@@ -146,6 +146,9 @@ func TestSetMatchLine(t *testing.T) {
 		{` state {{ s | set("on") }} {{ rest }}`, ""},
 		{` state {{ x }} {{ s | set("on") }}`, ""},
 		{` state {{ ignore }} {{ s | set("on") }}`, ""},
+		{` vlan 10 {{ v | set(ten) }} {{ _start_ }}`, "\n vlan 10"},
+		{` exit {{ e | set(1) }} {{ _end_ }}`, "\n exit"},
+		{` portfast {{ pf | set(True) }} edge {{ _start_ }}`, ""},
 		{` {{ x | set(True) }}`, ""},
 		{` mtu {{ x }}`, ""},
 	}
@@ -158,7 +161,24 @@ func TestSetMatchLine(t *testing.T) {
 			t.Errorf("%q: SetMatchLine = %q, want %q", tt.line, cp.SetMatchLine, tt.want)
 		}
 	}
-	if got := SetLineText(" mtu \t 9000\t "); got != "\n mtu 9000" {
-		t.Errorf("SetLineText = %q", got)
+	matches := []struct {
+		data string
+		want bool
+	}{
+		{" mtu 9000", true},
+		{" mtu \t 9000\t ", true},
+		{"\t mtu 9000", true},
+		{" mtu 9000 x", false},
+		{" mtu 900", false},
+		{" mtu 90000", false},
+		{" mtu9000", false},
+		{"mtu 9000", false},
+		{" mtu 1500", false},
+		{"", false},
+	}
+	for _, m := range matches {
+		if got := SetLineMatches(m.data, "\n mtu 9000"); got != m.want {
+			t.Errorf("SetLineMatches(%q) = %v, want %v", m.data, got, m.want)
+		}
 	}
 }

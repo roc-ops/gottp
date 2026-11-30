@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 182 / skipped-by-issue 13 / design 5 of 200
-gottp repros: pass 850 / skipped-by-issue 2 / design 23 of 875
-source-map parity: same 1078 / diverge 0 of 1078
-stream snapshots: 678 streamable of 1078 cases
+gottp repros: pass 852 / skipped-by-issue 2 / design 23 of 877
+source-map parity: same 1080 / diverge 0 of 1080
+stream snapshots: 680 streamable of 1080 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -870,6 +870,8 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue291_set_line_with_word_after` | ` shutdown {{ x \| set(True) }}` doesn't match ` shutdown now`; trailing spaces are fine (#291's repro) | passes |
 | `issue291_set_lines_cisco_interfaces` | IOS interface flags: ` spanning-tree portfast edge`, ` switchport mode access trunk` and ` mtu 1500` (for ` mtu 9000 {{ j \| set(True) }}`) set nothing (#291) | passes |
 | `issue291_set_lines_junos` | a Junos flag line with a comment after it (`default-address-selection; # ...`) sets nothing (#291) | passes |
+| `issue291_set_line_start_indicator` | ` vlan 10 {{ v \| set(ten) }} {{ _start_ }}` starts a record only on ` vlan 10`, not ` vlan 11`: the text check runs on a line with an indicator (#291) | passes |
+| `issue291_set_line_chain` | ` shutdown {{ d \| chain("s") }}`, with `s = "set(True)"`, doesn't match ` shutdown now`: a `set()` from a `chain()` gets the text check (#291) | passes |
 | `issue291_set_line_spacing` | ` mtu  9000` matches ` mtu 9000 {{ j \| set(True) }}` (other spacing), TTP drops it; ` mtu 1500` and ` shutdown now` match neither (#291) | design |
 | `issue338_set_cuts_line_regex` | `X {{ v }} {{ w \| set(bogus=1) }} Y {{ z }}` matches `X 1 Y 2`, so the malformed `set()` raises (#352); TTP's regex ends at the `set()` (#338's repro) | design |
 | `issue338_variable_after_set_gets_whole_line` | a variable after the `set()` captures on gottp's whole-line match; TTP's line ends at the `set()` and the variable gets the whole line (#338) | design |

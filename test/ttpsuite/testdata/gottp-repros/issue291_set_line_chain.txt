@@ -1,0 +1,4 @@
+interface a
+ shutdown now
+interface b
+ shutdown
