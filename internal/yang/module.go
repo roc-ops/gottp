@@ -12,16 +12,18 @@ import (
 
 // ModuleSet manages a collection of YANG modules
 type ModuleSet struct {
-	mu             sync.RWMutex
-	modules        map[string]*yang.Module
-	schemas        map[string]*yang.Entry
-	mset           *yang.Modules         // Shared Modules instance for dependency resolution
-	addedModules   map[string]bool       // Track which modules we've added (for error messages)
-	prefixToModule map[string]string     // Map prefix to module name (e.g., "cms" -> "example-cable-modem-state")
-	patternUses    map[string]patternUse // pattern string -> whether it is used with invert-match
-	orphans        map[string][]string   // module not loaded -> loaded submodules that belong to it
-	ambiguous      map[string][]string   // prefix several modules claim -> those modules, sorted
-	deviated       map[*yang.Entry]bool  // entries a deviation changes
+	mu              sync.RWMutex
+	modules         map[string]*yang.Module
+	schemas         map[string]*yang.Entry
+	mset            *yang.Modules         // Shared Modules instance for dependency resolution
+	addedModules    map[string]bool       // Track which modules we've added (for error messages)
+	prefixToModule  map[string]string     // Map prefix to module name (e.g., "cms" -> "example-cable-modem-state")
+	patternUses     map[string]patternUse // pattern string -> whether it is used with invert-match
+	orphans         map[string][]string   // module not loaded -> loaded submodules that belong to it
+	ambiguous       map[string][]string   // prefix several modules claim -> those modules, sorted
+	deviated        map[*yang.Entry]bool  // entries a deviation changes
+	features        map[string]bool       // supported features ("module:feature"); nil: not evaluated (SetFeatures)
+	unknownFeatures []string              // the names SetFeatures was given that no module defines
 }
 
 // NewModuleSet creates a new empty ModuleSet
@@ -37,7 +39,7 @@ func NewModuleSet() *ModuleSet {
 
 // newModules returns an empty goyang module set that keeps each entry's
 // uses statements (Entry.Uses), so the validator can tell a node a uses
-// with a when or if-feature added (conditional).
+// with a when or if-feature added (addedConds).
 func newModules() *yang.Modules {
 	ms := yang.NewModules()
 	ms.ParseOptions.StoreUses = true

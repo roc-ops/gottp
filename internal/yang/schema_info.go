@@ -14,12 +14,17 @@ type entryInfo struct {
 	// names is the entry's Dir keys, sorted, so errors come in a stable
 	// order.
 	names []string
-	// conditional holds the children that exist only under a condition
-	// the validator doesn't evaluate: a when or if-feature on the node
-	// itself, or on the uses or augment that adds it (see conditional).
-	conditional map[string]bool
+	// conds holds the conditions of the children that exist only under
+	// one: a when or if-feature on the node itself, or on the uses,
+	// augment, choice or case that adds it (see conditions.go).
+	conds map[string]*condSet
+	// condsBelow is set when a node under the entry (at any depth) has
+	// conditions, so its data nodes are needed to evaluate them.
+	condsBelow bool
 	// keys holds the key leaves of a list entry (RFC 7950 7.8.2).
 	keys []string
+	// unique holds a list entry's key and unique constraints.
+	unique []uniqueConstraint
 	// absent is what is missing when the entry is a non-presence
 	// container whose parent exists but that the data doesn't hold.
 	absent []requirement
@@ -43,11 +48,20 @@ func (v *Validator) info(entry *yang.Entry) *entryInfo {
 	}
 	sort.Strings(ei.names)
 	for _, name := range ei.names {
-		if v.conditional(entry, name) {
-			if ei.conditional == nil {
-				ei.conditional = map[string]bool{}
+		if cs := v.conditionsOf(entry, name); cs != nil {
+			if ei.conds == nil {
+				ei.conds = map[string]*condSet{}
 			}
-			ei.conditional[name] = true
+			ei.conds[name] = cs
+		}
+	}
+	ei.condsBelow = len(ei.conds) > 0
+	for _, name := range ei.names {
+		if ei.condsBelow {
+			break
+		}
+		if child := entry.Dir[name]; child.Dir != nil && child != entry {
+			ei.condsBelow = v.condsBelow(child, 0)
 		}
 	}
 	if entry.IsList() && entry.Key != "" {
@@ -57,6 +71,9 @@ func (v *Validator) info(entry *yang.Entry) *entryInfo {
 			}
 			ei.keys = append(ei.keys, k)
 		}
+	}
+	if entry.IsList() {
+		ei.unique = v.listConstraints(entry, ei.keys)
 	}
 	if v.nonPresence(entry) {
 		ei.absent = v.absentRequirements(entry, "/"+entry.Name)
@@ -81,7 +98,7 @@ func (v *Validator) absentRequirements(container *yang.Entry, prefix string) []r
 	sort.Strings(ei.names)
 	for _, name := range ei.names {
 		child := container.Dir[name]
-		if v.conditional(container, name) {
+		if v.conditionsOf(container, name) != nil {
 			continue
 		}
 		p := v.props(child)
@@ -128,61 +145,18 @@ func (v *Validator) nonPresence(entry *yang.Entry) bool {
 	return entry.IsContainer() && !v.props(entry).presence
 }
 
-// conditional reports whether the child name of parent exists only under
-// a condition: a when or if-feature on the node itself, on a uses or an
-// augment that adds it to parent (directly, or through a uses inside a
-// grouping or an augment), or from a refine. gottp evaluates neither when
-// nor if-feature, so whether such a node exists, and with it whether its
-// mandatory nodes and min-elements apply, is not known. A node a refine
-// applies to that the validator can't apply (props.skip) counts as
-// conditional too, so nothing is required of it.
-func (v *Validator) conditional(parent *yang.Entry, name string) bool {
-	child := parent.Dir[name]
-	if child == nil {
-		return false
-	}
-	if p := v.props(child); p.cond || p.skip {
+// condsBelow reports whether entry or a node under it has children with
+// conditions. It doesn't use info, which calls it, to keep the recursion
+// out of the cache.
+func (v *Validator) condsBelow(entry *yang.Entry, depth int) bool {
+	if depth > 64 {
 		return true
 	}
-	return hasCondition(child.Node) || addedConditionally(parent, name, 0)
-}
-
-// addedConditionally reports whether a uses or augment of holder that adds
-// name carries a when or if-feature.
-func addedConditionally(holder *yang.Entry, name string, depth int) bool {
-	if holder == nil || depth > 32 {
-		return false
-	}
-	for _, u := range holder.Uses {
-		if u == nil || u.Grouping == nil || u.Grouping.Dir[name] == nil {
-			continue
-		}
-		if (u.Uses != nil && hasCondition(u.Uses)) || addedConditionally(u.Grouping, name, depth+1) {
+	for name, child := range entry.Dir {
+		if v.conditionsOf(entry, name) != nil {
 			return true
 		}
-	}
-	for _, a := range holder.Augmented {
-		if a == nil || a.Dir[name] == nil {
-			continue
-		}
-		if hasCondition(a.Node) || addedConditionally(a, name, depth+1) {
-			return true
-		}
-	}
-	return false
-}
-
-// hasCondition reports whether node has a when or if-feature substatement.
-func hasCondition(node yang.Node) bool {
-	if node == nil {
-		return false
-	}
-	st := node.Statement()
-	if st == nil {
-		return false
-	}
-	for _, s := range st.SubStatements() {
-		if s.Keyword == "when" || s.Keyword == "if-feature" {
+		if child.Dir != nil && v.condsBelow(child, depth+1) {
 			return true
 		}
 	}

@@ -5,6 +5,11 @@ module t-cluster {
 
   feature f;
 
+  identity if-type;
+  identity eth { base if-type; }
+  identity fast-eth { base eth; }
+  identity lag { base if-type; }
+
   grouping g-plain {
     container gp { leaf m { type string; mandatory true; } }
   }
@@ -68,7 +73,49 @@ module t-cluster {
       container r6 { uses rgc { refine c2 { mandatory false; } } }
       container r7 { uses rgm { refine ml { if-feature f; } } }
       container r8 { uses rgs { refine c3/s/s/a { mandatory false; } } }
+
+      // when (RFC 7950 7.21.5) in the forms IETF and OpenConfig modules
+      // use, and forms gottp doesn't evaluate.
+      leaf type { type identityref { base if-type; } }
+      container eth { when "derived-from-or-self(../type, 'tc:eth')"; leaf m { type string; mandatory true; } }
+      leaf n { type uint8; }
+      container big { when "../n > 3 and count(../tags) >= 1"; leaf m { type string; mandatory true; } }
+      container pw { when "../sub[k = 'x']"; leaf m { type string; mandatory true; } }
+      container up { when "../../flag = 'x'"; leaf m { type string; mandatory true; } }
+      choice wc {
+        case wca { when "name = 'c'"; leaf wca1 { type string; } }
+        case wcb { leaf wcb1 { type string; } }
+      }
+      choice sc {
+        leaf scl { when "../name = 's'"; type string; }
+        leaf scm { type string; }
+      }
+      // A path that climbs above a when's node and comes back down
+      // reaches the dummy node, not the node's value (RFC 7950 7.21.5).
+      container dc {
+        leaf c1 { when "../../dc/c1 != 'a'"; type string; }
+        leaf c2 { when "../../dc/c2 = 'a'"; type string; }
+        leaf-list dl { when "count(../../dc/dl) = 1"; type string; }
+        leaf-list dm { when "count(../../dc/dm) = 2"; type string; }
+        list dk { key k; when "count(../../dc/dk) = 1"; leaf k { type string; } }
+      }
+      // unique (RFC 7950 7.8.3)
+      // A union key: 1 and "1" are values of different member types.
+      list lu { key k; leaf k { type union { type uint8; type string; } } }
+      list uq {
+        key k;
+        unique "a b/c";
+        leaf k { type string; }
+        leaf a { type string; }
+        container b { leaf c { type string; } }
+      }
     }
+  }
+
+  // A list with entry limits, for the group record counts of #343.
+  container lims {
+    presence "p";
+    list lim { key id; min-elements 2; max-elements 3; leaf id { type uint8; } }
   }
 
   augment "/tc:top/tc:item" {

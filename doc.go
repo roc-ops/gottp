@@ -129,7 +129,11 @@
 // the modules in ParseOptions.YANGModules by ParseWithValidation. Parse does
 // not validate, and ParseStream refuses such a template when YANGModules is
 // set. A record or list entry without its list's key is a warning, one per
-// list and key, unless ParseOptions.YANGStrictListKeys makes it an error.
+// list and key, unless ParseOptions.YANGStrictListKeys makes it an error,
+// and so is a repeated key or unique value in a list inside a record. A when
+// is evaluated with an XPath subset, an if-feature against
+// YANGModules.Features when set; a condition gottp can't evaluate leaves its
+// node unrequired.
 //
 // # Saving Compiled Templates
 //

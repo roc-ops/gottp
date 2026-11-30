@@ -84,9 +84,10 @@ Modules
 .. code-block:: go
 
    type YANGModules struct {
-       Modules map[string]string // name -> module or submodule text
-       Files   []string
-       URLs    []string
+       Modules  map[string]string // name -> module or submodule text
+       Files    []string
+       URLs     []string
+       Features []string // supported features; nil: if-feature not evaluated
    }
 
 Submodules are accepted. Load the parent module together with every submodule
@@ -94,6 +95,21 @@ it includes. A submodule can use its module's and its siblings' typedefs and
 groupings without including them, as in YANG 1.1. Identities, features and
 extensions from a sibling it doesn't include are not linked, so such a
 submodule fails to load.
+
+``Features`` names the features the modules support (RFC 7950 7.20.1), as
+``"module:feature"`` or a feature name alone for that feature of every module
+that defines it. A name no loaded module defines is ignored, with a warning in
+each ``yang=`` group's results (``YANGModules.Features names x, which no loaded
+YANG module defines; ignored``), so one list can serve several module sets.
+See `when and if-feature`_ for what it changes.
+
+.. important::
+
+   ``Features: nil`` and ``Features: []string{}`` do different things. ``nil``
+   (the default) does not evaluate ``if-feature`` at all. Any non-nil list,
+   even an empty one, evaluates every ``if-feature``: a feature the list
+   doesn't name is unsupported, so data under it is an error. An empty list
+   says the device supports no feature.
 
 What is checked
 ---------------
@@ -125,7 +141,12 @@ Errors (``Valid`` is false):
   record) counts as one entry;
 * ``choice``/``case``: a mandatory choice needs a node from one case, nodes
   from two cases are an error, and the case that is present is checked like
-  its parent.
+  its parent;
+* data under a ``when`` that evaluates to false, or under an ``if-feature``
+  whose feature ``YANGModules.Features`` doesn't list (see `when and
+  if-feature`_);
+* a repeated key or ``unique`` value in a list inside a record, with
+  ``YANGStrictListKeys`` (see `List keys and unique`_).
 
 A ``uses`` statement's ``refine`` (RFC 7950 7.13.2) applies: a refine's
 ``presence``, ``mandatory``, ``if-feature``, ``min-elements`` and
@@ -136,14 +157,6 @@ the end, or a target a ``deviation`` also changes) leaves its target and the
 nodes under it out of these checks: nothing there is required, and entry
 counts aren't checked.
 
-gottp doesn't evaluate ``when`` or ``if-feature``. A node under either, on the
-node itself, on the ``uses`` or ``augment`` that adds it, or from a
-``refine``, is never required:
-its mandatory nodes and ``min-elements`` don't apply, as if the condition were
-false or the feature unsupported. Data that is present is still checked. So
-gottp passes some data that yangson rejects
-(`#345 <https://github.com/roc-ops/gottp/issues/345>`_).
-
 Records are validated as a full data tree, state data included, as yangson
 does with content type ``all`` (``validate_yangson``'s default in TTP). So a
 mandatory leaf under ``config false`` is required too, even when the template
@@ -153,10 +166,91 @@ Warnings (``Valid`` is unchanged):
 
 * a field the schema doesn't define (``Field 'extra' not defined in YANG
   schema``);
-* a missing list key, unless ``YANGStrictListKeys`` is set (see below).
+* a missing list key, unless ``YANGStrictListKeys`` is set (see below);
+* a repeated key or ``unique`` value in a list inside a record, unless
+  ``YANGStrictListKeys`` is set, and among a group's records (see `List keys
+  and unique`_);
+* more records than the ``max-elements`` of the list the path names, or fewer
+  (but some) than its ``min-elements`` (see `Entry counts of the path's
+  list`_).
 
-List keys
-~~~~~~~~~
+when and if-feature
+~~~~~~~~~~~~~~~~~~~
+
+A node under a ``when`` or an ``if-feature`` (RFC 7950 7.21.5, 7.20.2), on
+the node itself or on the ``uses``, ``augment``, ``choice`` or ``case`` that
+adds it, or added by a ``refine``, exists only while its conditions hold.
+gottp evaluates each condition for each data node to true, false or unknown:
+
+* **true**: the node's mandatory leaves, mandatory choices and
+  ``min-elements`` apply, as for any other node;
+* **false**: data for the node is an error (``Field 'ethernet' is present, but
+  its condition (when "derived-from-or-self(../type, 'ianaift:ethernetCsmacd')")
+  is false in item 0``), and nothing is required of it;
+* **unknown**: nothing is required of the node, and data for it is checked as
+  if it existed. This was gottp's behaviour for every condition before v0.3.
+
+A ``when`` is evaluated with a small subset of XPath 1.0. It covers the
+relative-path conditions common in IETF and OpenConfig modules, but not
+absolute paths or predicates, which some of their conditions use (those are
+unknown, see below):
+
+* relative paths of names, ``.`` and ``..`` (``../config/type``), and
+  ``current()`` followed by one; a name's prefix is ignored;
+* string and number literals, parentheses, ``and``, ``or``, ``=``, ``!=``,
+  ``<``, ``<=``, ``>`` and ``>=``, with XPath 1.0's comparison rules where
+  yangson follows them (see below);
+* ``not()``, ``true()``, ``false()``, ``boolean()``, ``count()``,
+  ``string()``, ``number()``, ``string-length()``, ``contains()``,
+  ``starts-with()``, ``current()``, ``derived-from()`` and
+  ``derived-from-or-self()``.
+
+A condition is unknown when:
+
+* the expression is outside the subset: absolute paths, predicates
+  (``../a[name = 'x']``), wildcards, axes, arithmetic, ``|``, and other
+  functions (``re-match()``, ``deref()``, ``enum-value()``, ...);
+* its path leaves the record (``..`` above the node the ``yang`` path names),
+  or names a node the schema doesn't have there;
+* it reaches a node the record doesn't hold. Another group, input or
+  processing step may provide it, a leaf may have a ``default`` (yangson
+  evaluates with it), and a non-presence container exists whenever its parent
+  does, so ``../type = 'x'`` decides nothing for a record without ``type``,
+  and nor does ``not(../shutdown)``;
+* it compares a value whose JSON form is not its XPath string: identityref
+  (use ``derived-from()``), decimal64, bits, binary, leafref,
+  instance-identifier, and unions with a non-string member type;
+* the record holds only some of its data (an itemized record of a group with
+  children, see `Which records are checked`_);
+* XPath 1.0 and yangson, which compares Python values, would decide it
+  differently: a node-set compared with a boolean (``../enabled = true()``);
+  ``=`` or ``!=`` between a number and a node that is not an integer leaf
+  (``../name = 1`` with ``name`` ``"1"``; a string that is no number at all
+  still compares unequal); ``=`` or ``!=`` between a string, number or boolean
+  of different types (``'1' = 1``); ``<`` and the like with a string that is
+  not plainly a number (``'Infinity'``, ``'1e3'``) or between two strings;
+  the boolean of NaN; and the string value of the dummy node a ``when`` on a
+  node is evaluated at (``. = ''``), which RFC 7950 gives none;
+* a path reaches more than 256 nodes, as a ``when`` that counts a long list's
+  sibling entries does: evaluating it for every entry would make validation
+  quadratic.
+
+A ``when`` on a data node is evaluated at a dummy node standing for the node
+(RFC 7950 7.21.5), whichever path reaches it: ``../../c/c1`` in a ``when`` of
+``c/c1`` reaches the dummy, not the record's value.
+
+An ``if-feature`` is unknown unless ``YANGModules.Features`` is set. With it
+set (even to an empty list, which supports no feature), a feature it lists is
+supported and any other is not, as in yangson's YANG library. Unknown is the
+default because gottp can't tell which features a device supports: assuming
+every feature would require nodes the device may not have, and assuming none
+would reject data it does have.
+
+Conditions under an absent non-presence container are not evaluated: nothing
+under one is required there.
+
+List keys and unique
+~~~~~~~~~~~~~~~~~~~~
 
 Every entry of a list with a ``key``, a record of the list the path names or
 an entry of a list inside a record, needs each key leaf (RFC 7950 7.8.2). A
@@ -191,20 +285,57 @@ without the key is then an error, so the group is not ``Valid``:
    //   List key 'name' is missing in item 0
    //   List key 'name' is missing in item 1
 
-Not checked:
+The entries of one list instance must have distinct keys (RFC 7950 7.8.2) and
+distinct values of each ``unique`` statement's leaves (7.8.3). gottp compares
+values as JSON gives them (``1`` and ``1.0`` are the same; ``"1"`` and ``1``
+too, except for a union or leafref leaf, where they may be values of different
+member types and count as different), and leaves out of a ``unique`` check an entry that lacks one of its
+leaves. A list a ``deviation`` changes has only its key checked.
 
-* the uniqueness of list keys, and ``unique``
-  (`#344 <https://github.com/roc-ops/gottp/issues/344>`_);
-* ``min-elements`` and ``max-elements`` of the list the path names, whose
-  entries are the group's records
-  (`#343 <https://github.com/roc-ops/gottp/issues/343>`_);
-* ``when`` and ``if-feature`` (`#345 <https://github.com/roc-ops/gottp/issues/345>`_),
-  ``must`` and ``default``.
+* **A list inside a record** (as a child group saves it) is one list instance.
+  A repeat is a warning by default, one per list and key or ``unique``, with a
+  count: ``List 'unit' has 1 entry that repeats the key (id) of an earlier
+  entry of the same list (first: entry 2 repeats entry 0, id="0" in item 0);
+  YANG requires them to differ``. With ``YANGStrictListKeys`` each repeating
+  entry is an error: ``List 'unit' entry 2 repeats the key (id) of entry 0:
+  id="0" in item 0``. The default is a warning for the same reason as a missing
+  key, and so that upgrading doesn't make a group that was ``Valid`` invalid.
+* **The records of a group** whose path names the list are its entries, but
+  not provably of one instance: a ``**`` path merges records that share a key
+  into one entry, another group or input may add entries to the same
+  instance, and ``per_input`` results keep each input apart. A repeat among
+  one input's records is therefore always a warning, also with
+  ``YANGStrictListKeys``:
+  ``1 of 3 records repeat the key (name) of an earlier record (first: item 1
+  repeats item 0, name="a"); if the records are entries of one list instance,
+  YANG requires them to differ``. Records of different inputs are not
+  compared. Nor are the records of a group with a dynamic path
+  (``name="interfaces.{{ name }}"``), or of one whose path names a list under
+  another list (``.../interface/subinterfaces/subinterface``): those are
+  normally entries of several instances, one per parent entry.
+
+Entry counts of the path's list
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For the same reasons, the ``min-elements`` and ``max-elements`` of the list
+the path names are checked against a group's records (per input) only as a
+warning: ``The group has 3 records for list 'interface', more than its
+max-elements 2; if they are entries of one list instance, YANG allows at most
+2``, or ``The group has 1 record for list 'lim', fewer than its min-elements
+2; unless other groups or inputs add entries to the same list instance, YANG
+requires at least 2``. A group without records gets no warning: the list's
+parent may not exist, and ``min-elements`` applies only when it does. Nor does
+a group with a dynamic path, or for a list under another list (see above).
+
+Not checked: ``must``, ``default``, ``if-feature`` on enums, bits and
+identities, and the uniqueness of keys and entry counts across groups and
+inputs.
 
 Errors and warnings come in the same order on every run. For each record,
-the order is: missing keys (with ``YANGStrictListKeys``), missing nodes and entry counts, then type errors
-by field name, then ``range``, ``length`` and ``pattern`` errors by field
-name.
+the order is: missing keys (with ``YANGStrictListKeys``), missing nodes and entry counts, then by field
+name a false condition, type errors and the repeats in the field's list,
+then ``range``, ``length`` and ``pattern`` errors by field name. The warnings
+about a group's records (repeats, counts) come after its records'.
 
 Which records are checked
 -------------------------

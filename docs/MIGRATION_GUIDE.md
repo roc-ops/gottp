@@ -9,7 +9,7 @@ This guide covers four things:
 
 ## Upgrading from v0.2.0
 
-The next release makes more of Starlark macros follow Python, adds limits to each macro call, and fixes macro behaviour where gottp differed from TTP. Templates whose macros print lists, dicts or floats, index or measure non-ASCII text, compare `type(x)` with a type, recurse more than 1,000 calls deep, return a non-text value from an input macro, or read `_ttp_["global_vars"]` across child templates can give different results; check those. Re-run templates with `macro=` against known inputs before you upgrade; [CHANGELOG.md](../CHANGELOG.md#unreleased) lists every change.
+The next release makes more of Starlark macros follow Python, adds limits to each macro call, fixes macro behaviour where gottp differed from TTP, and makes YANG validation evaluate `when` and `if-feature` and check list uniqueness and counts. Templates whose macros print lists, dicts or floats, index or measure non-ASCII text, compare `type(x)` with a type, recurse more than 1,000 calls deep, return a non-text value from an input macro, or read `_ttp_["global_vars"]` across child templates can give different results, and so can `yang=` groups (see [YANG validation](#yang-validation)); check those. Re-run templates with `macro=` or `yang=` against known inputs before you upgrade; [CHANGELOG.md](../CHANGELOG.md#unreleased) lists every change.
 
 ### Macros
 
@@ -22,6 +22,24 @@ The next release makes more of Starlark macros follow Python, adds limits to eac
 - **Child templates share `_ttp_["global_vars"]`** ([#339](https://github.com/roc-ops/gottp/issues/339)). A value one child `<template>` saves with `record()` or `count(globvar=)` is seen by the later children's macros and functions, as in TTP. A later child that read a variable of that name and got nothing now gets the value.
 - **A group macro's `[{"a": 1, "b": 2}]` as a path's first record saves `{"a": "b"}`**, as Python's `dict.update` reads a dict as its keys ([#193](https://github.com/roc-ops/gottp/issues/193)). It failed the parse.
 - **A JavaScript macro's `_ttp_` holds data** ([#331](https://github.com/roc-ops/gottp/issues/331)): `vars`, `global_vars`, `macro` and `python_major_version`, read-only, as a Starlark macro's. A JavaScript macro that read `_ttp_["vars"]` failed; one that wrote to `_ttp_` now throws a `TypeError`, which fails the parse. A JavaScript call's depth is limited to 1,000 too.
+
+### YANG validation
+
+YANG validation (`ParseWithValidation` with `yang=` groups) now evaluates `when`, can evaluate `if-feature`, and checks the uniqueness of list keys and `unique` and the entry counts of the list a `yang=` path names. See [YANG Validation](source/YANG%20Validation.rst).
+
+New errors, which can turn a group's `Valid` from true to false:
+
+- **A node under a `when` that evaluates to true is required like any other.** Its mandatory leaves, mandatory choices and `min-elements` now apply: `Required field 'speed' is missing in item 1` for an interface whose `type` makes `when "derived-from-or-self(../type, 'ianaift:ethernetCsmacd')"` true. Before, a node under any `when` was never required. A `when` gottp can't evaluate, including one that tests a node the record doesn't hold, still leaves the node unrequired.
+- **Data under a `when` that evaluates to false is an error:** `Field 'ethernet' is present, but its condition (when "...") is false in item 0`.
+- **With `YANGStrictListKeys`, a repeated key or `unique` value in a list inside a record is an error:** `List 'unit' entry 2 repeats the key (id) of entry 0: id="0" in item 0`. Without it, it is a warning.
+- **With `YANGModules.Features` set**, which is new, data under an `if-feature` whose feature it doesn't list is an error, and the mandatory nodes and `min-elements` under a listed feature apply. Without it (nil), `if-feature` is not evaluated, as before. Note that an empty list is not nil: `Features: []string{}` evaluates every `if-feature` and supports no feature, so all data under one is an error. A name no loaded module defines is ignored, with a warning.
+
+New warnings, which leave `Valid` as it is:
+
+- a repeated key or `unique` value in a list inside a record (without `YANGStrictListKeys`), or among a group's records (with or without it);
+- more records than the `max-elements` of the list the `yang=` path names, or fewer (but some) than its `min-elements`.
+
+Neither record-level warning is given for a group with a dynamic path, or one whose path names a list under another list: their records are normally entries of several list instances.
 
 ## Upgrading from v0.1.14 to v0.2.0
 

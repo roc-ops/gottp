@@ -12,7 +12,7 @@ import (
 )
 
 // The cases of #51, #123, #170, #171 and #185, against
-// testdata/t-cluster.yang. Each case is a record of the list
+// testdata/t-cluster.yang, and of #343, #344 and #345. Each case is a record of the list
 // t-cluster:top/item, the complete base record changed by edit. valid is
 // both gottp's verdict and yangson 1.6.7's for the instance
 // {"t-cluster:top": {"item": [record]}} with no features implemented,
@@ -27,8 +27,15 @@ type clusterCase struct {
 	// from errs: warns become errors.
 	strictErrs []string
 	// warns are the warnings gottp reports, as errs.
-	warns          []string
+	warns []string
+	// noFeatureErrs are the errors when the module supports no feature
+	// (ModuleSet.SetFeatures with none, as the oracle implements it),
+	// when they differ from errs.
+	noFeatureErrs  []string
 	yangsonInvalid string
+	// extra are more records, each the base record changed by its edit,
+	// validated with the first.
+	extra []func(r map[string]interface{})
 	// gottpOnly says why the record is not RFC 7951 JSON, which yangson
 	// can't read, when it isn't.
 	gottpOnly string
@@ -77,10 +84,52 @@ var clusterCases = []clusterCase{
 		errs: []string{"m: Required field 'm' is missing"}},
 	{name: "container with a false when", edit: set("name", "q")},
 	{name: "container with a true when", edit: set("name", "x"),
-		yangsonInvalid: "gottp doesn't evaluate when: w and wm are required when name is 'x'"},
+		errs: []string{"m: Required field 'm' is missing", "wm: Required field 'wm' is missing"}},
 	{name: "container under if-feature", edit: set()},
+	{name: "data under if-feature", edit: set("ff", map[string]interface{}{"m": "a"}),
+		noFeatureErrs:  []string{`ff: Field 'ff' is present, but its condition (if-feature "f") is false in item 0`},
+		yangsonInvalid: "an if-feature is not evaluated unless the features are set"},
 	{name: "uses with when", edit: set("name", "q")},
 	{name: "augment with when", edit: set("name", "q")},
+	{name: "uses with a true when", edit: set("name", "y"),
+		errs: []string{"m: Required field 'm' is missing"}},
+	{name: "augment with a true when", edit: set("name", "z"),
+		errs: []string{"m: Required field 'm' is missing"}},
+	{name: "data under a false when", edit: set("name", "q", "w", map[string]interface{}{"m": "a"}),
+		errs: []string{`w: Field 'w' is present, but its condition (when "../name = 'x'") is false in item 0`}},
+	{name: "data under a false when of an augment", edit: set("name", "q", "aw", map[string]interface{}{"m": "a"}),
+		errs: []string{`aw: Field 'aw' is present, but its condition (when "tc:name = 'z'") is false in item 0`}},
+	{name: "data under a when on a leaf the record lacks", edit: set("aw", map[string]interface{}{"m": "a"}),
+		yangsonInvalid: "a when on a node the record doesn't hold is unknown: another group may provide it"},
+	{name: "data under a true when", edit: set("name", "x", "w", map[string]interface{}{"m": "a"}, "wm", "v")},
+	{name: "derived identity makes a when true", edit: set("type", "t-cluster:fast-eth"),
+		errs: []string{"m: Required field 'm' is missing"}},
+	{name: "the identity itself, derived-from-or-self", edit: set("type", "t-cluster:eth", "eth", map[string]interface{}{"m": "a"})},
+	{name: "unrelated identity makes a when false", edit: set("type", "t-cluster:lag")},
+	{name: "data under a false identity when", edit: set("type", "t-cluster:lag", "eth", map[string]interface{}{"m": "a"}),
+		errs: []string{`eth: Field 'eth' is present, but its condition (when "derived-from-or-self(../type, 'tc:eth')") is false in item 0`}},
+	{name: "count and comparison true", edit: set("n", 5.0, "tags", []interface{}{"a"}),
+		errs: []string{"m: Required field 'm' is missing"}},
+	{name: "count false", edit: set("n", 5.0)},
+	{name: "comparison false", edit: set("n", 3.0, "tags", []interface{}{"a"})},
+	{name: "when with a predicate", edit: set("sub", []interface{}{map[string]interface{}{"k": "x"}}),
+		yangsonInvalid: "gottp doesn't evaluate a when with a predicate: pw is required"},
+	{name: "data under a when above the record", edit: set("up", map[string]interface{}{"m": "a"}),
+		yangsonInvalid: "gottp doesn't evaluate a when on data above the record: up is not allowed"},
+	{name: "case with a true when", edit: set("name", "c", "wca1", "v")},
+	{name: "case with a false when", edit: set("name", "q", "wca1", "v"),
+		errs: []string{`wca1: Field 'wca1' is present, but its condition (when "name = 'c'") is false in item 0`}},
+	{name: "shorthand case with a true when", edit: set("name", "s", "scl", "v")},
+	{name: "shorthand case with a false when", edit: set("name", "q", "scl", "v"),
+		errs: []string{`scl: Field 'scl' is present, but its condition (when "../name = 's'") is false in item 0`}},
+	{name: "climbing path reaches the dummy, !=", edit: set("dc", map[string]interface{}{"c1": "a"})},
+	{name: "climbing path counts the dummy, true", edit: set("dc", map[string]interface{}{"dl": []interface{}{"a", "b"}})},
+	{name: "climbing path counts the dummy, false", edit: set("dc", map[string]interface{}{"dm": []interface{}{"a", "b"}}),
+		errs: []string{`dm: Field 'dm' is present, but its condition (when "count(../../dc/dm) = 2") is false in item 0`}},
+	{name: "a list's when counts the dummy", edit: set("dc", map[string]interface{}{"dk": []interface{}{map[string]interface{}{"k": "a"}, map[string]interface{}{"k": "b"}}}),
+		yangsonInvalid: "yangson also evaluates a list's when inside each of its entries, which RFC 7950 7.21.5 doesn't; gottp accepts the data"},
+	{name: "climbing path reaches the dummy, =", edit: set("dc", map[string]interface{}{"c2": "a"}),
+		yangsonInvalid: "the dummy node's string value is unknown: RFC 7950 gives it none, yangson one that is not 'a'"},
 	{name: "nested uses with if-feature", edit: set()},
 	{name: "active case's np container", edit: set("a1", "v"),
 		errs: []string{"m: Required field 'm' is missing"}},
@@ -108,6 +157,36 @@ var clusterCases = []clusterCase{
 	{name: "leaf-list over max-elements", edit: set("tags", []interface{}{"a", "b", "c"}),
 		errs: []string{"tags: Field 'tags' has 3 entries, more than max-elements 2"}},
 	{name: "leaf-list at max-elements", edit: set("tags", []interface{}{"a", "b"})},
+	// #344: keys (RFC 7950 7.8.2) and unique (7.8.3) differ between the
+	// entries of a list instance. A repeat in a record's list is a warning
+	// unless StrictListKeys is set; across records, always a warning.
+	{name: "repeated key in a nested list", edit: set("sub", []interface{}{map[string]interface{}{"k": "a"}, map[string]interface{}{"k": "a"}}),
+		warns:          []string{`sub: List 'sub' has 1 entry that repeats the key (k) of an earlier entry of the same list (first: entry 1 repeats entry 0, k="a" in item 0); YANG requires them to differ`},
+		strictErrs:     []string{`sub: List 'sub' entry 1 repeats the key (k) of entry 0: k="a" in item 0`},
+		yangsonInvalid: "a repeated key is a warning unless StrictListKeys is set"},
+	{name: "union key values of different types", edit: set("lu", []interface{}{map[string]interface{}{"k": 1.0}, map[string]interface{}{"k": "1"}})},
+	{name: "repeated union key", edit: set("lu", []interface{}{map[string]interface{}{"k": 1.0}, map[string]interface{}{"k": 1.0}}),
+		warns:          []string{`lu: List 'lu' has 1 entry that repeats the key (k) of an earlier entry of the same list (first: entry 1 repeats entry 0, k=1 in item 0); YANG requires them to differ`},
+		strictErrs:     []string{`lu: List 'lu' entry 1 repeats the key (k) of entry 0: k=1 in item 0`},
+		yangsonInvalid: "a repeated key is a warning unless StrictListKeys is set"},
+	{name: "unique values that join alike", edit: set("uq", []interface{}{
+		map[string]interface{}{"k": "1", "a": "x\x00y", "b": map[string]interface{}{"c": "z"}},
+		map[string]interface{}{"k": "2", "a": "x", "b": map[string]interface{}{"c": "y\x00z"}}})},
+	{name: "repeated unique values", edit: set("uq", []interface{}{
+		map[string]interface{}{"k": "1", "a": "x", "b": map[string]interface{}{"c": "y"}},
+		map[string]interface{}{"k": "2", "a": "x", "b": map[string]interface{}{"c": "y"}}}),
+		warns:          []string{`uq: List 'uq' has 1 entry that repeats the unique (a b/c) of an earlier entry of the same list (first: entry 1 repeats entry 0, a="x", b/c="y" in item 0); YANG requires them to differ`},
+		strictErrs:     []string{`uq: List 'uq' entry 1 repeats the unique (a b/c) of entry 0: a="x", b/c="y" in item 0`},
+		yangsonInvalid: "repeated unique values are a warning unless StrictListKeys is set"},
+	{name: "unique values differ", edit: set("uq", []interface{}{
+		map[string]interface{}{"k": "1", "a": "x", "b": map[string]interface{}{"c": "y"}},
+		map[string]interface{}{"k": "2", "a": "x", "b": map[string]interface{}{"c": "z"}}})},
+	{name: "unique leaf absent", edit: set("uq", []interface{}{
+		map[string]interface{}{"k": "1", "a": "x"}, map[string]interface{}{"k": "2", "a": "x"}})},
+	{name: "repeated key across records", edit: set(), extra: []func(map[string]interface{}){set("name", "other")},
+		warns:          []string{`: 1 of 2 records repeat the key (id) of an earlier record (first: item 1 repeats item 0, id=1); if the records are entries of one list instance, YANG requires them to differ`},
+		yangsonInvalid: "repeated keys across a group's records are a warning, as the records may not be one list instance"},
+	{name: "distinct keys across records", edit: set(), extra: []func(map[string]interface{}){set("id", 2.0)}},
 	{name: "keyless config false list", edit: set("cnt", []interface{}{map[string]interface{}{"v": "a"}, map[string]interface{}{"v": "a"}})},
 
 	// #123: a union member's restrictions decide whether the value is of
@@ -162,16 +241,33 @@ func clusterRecord(c clusterCase) map[string]interface{} {
 	return r
 }
 
+// clusterRecords is the case's records: the first and the extra ones.
+func clusterRecords(c clusterCase) []map[string]interface{} {
+	recs := []map[string]interface{}{clusterRecord(c)}
+	for _, edit := range c.extra {
+		r := clusterBase()
+		edit(r)
+		recs = append(recs, r)
+	}
+	return recs
+}
+
 func TestClusterCases(t *testing.T) {
-	for _, strict := range []bool{false, true} {
+	for _, mode := range []string{"default", "strict", "no features"} {
 		v := clusterValidator(t)
-		v.StrictListKeys = strict
+		v.StrictListKeys = mode == "strict"
+		if mode == "no features" {
+			v.moduleSet.SetFeatures([]string{})
+		}
 		for _, c := range clusterCases {
-			t.Run(fmt.Sprintf("%s/strict=%v", c.name, strict), func(t *testing.T) {
-				res := v.Validate([]map[string]interface{}{clusterRecord(c)}, "t-cluster:top/item", "g")
+			t.Run(fmt.Sprintf("%s/%s", c.name, mode), func(t *testing.T) {
+				res := v.Validate(clusterRecords(c), "t-cluster:top/item", "g")
 				wantErrs, wantWarns := c.errs, c.warns
-				if strict && c.strictErrs != nil {
+				if mode == "strict" && c.strictErrs != nil {
 					wantErrs, wantWarns = c.strictErrs, nil
+				}
+				if mode == "no features" && c.noFeatureErrs != nil {
+					wantErrs = c.noFeatureErrs
 				}
 				if res.Valid != (len(wantErrs) == 0) {
 					t.Errorf("Valid = %v, errors %q", res.Valid, describe(res.Errors))
@@ -228,7 +324,9 @@ func TestListKeyWarningAggregated(t *testing.T) {
 	}
 
 	// A second input whose records have their keys adds to the count.
-	ok := v.Validate([]map[string]interface{}{clusterBase(), clusterBase()}, "t-cluster:top/item", "g")
+	r2 := clusterBase()
+	r2["id"] = 2.0
+	ok := v.Validate([]map[string]interface{}{clusterBase(), r2}, "t-cluster:top/item", "g")
 	merged := MergeResults(ok, res)
 	want = []string{"id: List key 'id' is missing in 997 of 1002 items (first: item 3); YANG requires it in instance data"}
 	if got := describe(merged.Warnings); !reflect.DeepEqual(got, want) {
@@ -269,13 +367,73 @@ func TestAbsentContainerErrorPaths(t *testing.T) {
 	}
 }
 
-// #170: a mandatory leaf with a when is not required (RFC 7950 7.21.5);
-// gottp doesn't evaluate the condition.
-func TestMandatoryLeafWithWhenNotRequired(t *testing.T) {
+// #345: a mandatory leaf with a when is required only while the when is
+// true (RFC 7950 7.21.5): not when it is false, nor when gottp can't
+// evaluate it.
+func TestMandatoryLeafWithWhen(t *testing.T) {
 	v := clusterValidator(t)
 	r := clusterBase()
-	r["name"] = "x"
+	r["name"] = "q"
 	assertValid(t, v.Validate(r, "t-cluster:top/item", "g"))
+	r["name"] = "x"
+	if res := v.Validate(r, "t-cluster:top/item", "g"); res.Valid {
+		t.Errorf("name 'x': want w and wm required, got valid")
+	}
+	// The record is incomplete: whether name is 'x' is not known.
+	res := v.ValidateRecords([]map[string]interface{}{r}, "t-cluster:top/item", "g", nil, func(int) bool { return true }, false)
+	assertValid(t, res)
+}
+
+// #345: with the supported features set, the nodes under a supported
+// feature are required like any other, and none under an unsupported one.
+func TestFeaturesSupported(t *testing.T) {
+	v := clusterValidator(t)
+	if unknown := v.moduleSet.SetFeatures([]string{"t-cluster:f"}); unknown != nil {
+		t.Fatal(unknown)
+	}
+	// Conditional nodes under an absent non-presence container are not
+	// required (absentRequirements), so r3 and r7 are present.
+	r := clusterBase()
+	r["r3"] = map[string]interface{}{}
+	r["r7"] = map[string]interface{}{}
+	res := v.Validate(r, "t-cluster:top/item", "g")
+	want := []string{
+		"m: Required field 'm' is missing", // ff
+		"m: Required field 'm' is missing", // gf (uses g-feature { if-feature f; })
+		"m: Required field 'm' is missing", // r3/gc (refine gc { if-feature f; })
+		"ml: Field 'ml' has 0 entries, fewer than min-elements 1",
+	}
+	var paths []string
+	for _, e := range res.Errors {
+		paths = append(paths, e.Path)
+	}
+	checkLines(t, "errors", describe(res.Errors), want)
+	if !reflect.DeepEqual(paths, []string{"t-cluster:top/item/ff", "t-cluster:top/item/gf", "t-cluster:top/item/r3/gc", "t-cluster:top/item/r7"}) {
+		t.Errorf("paths %q", paths)
+	}
+	// A bare feature name names it in every module defining it.
+	v = clusterValidator(t)
+	if unknown := v.moduleSet.SetFeatures([]string{"f"}); unknown != nil {
+		t.Fatal(unknown)
+	}
+	if res := v.Validate(r, "t-cluster:top/item", "g"); len(res.Errors) != 4 {
+		t.Errorf("bare name: %q", describe(res.Errors))
+	}
+	// Names no module defines are ignored, with a warning: f is still
+	// supported.
+	v = clusterValidator(t)
+	if unknown := v.moduleSet.SetFeatures([]string{"zz", "f", "t-cluster:nope"}); !reflect.DeepEqual(unknown, []string{"t-cluster:nope", "zz"}) {
+		t.Errorf("unknown features %q", unknown)
+	}
+	res = v.Validate(r, "t-cluster:top/item", "g")
+	if len(res.Errors) != 4 {
+		t.Errorf("with unknown names: %q", describe(res.Errors))
+	}
+	checkLines(t, "warnings", describe(res.Warnings), []string{
+		": YANGModules.Features names t-cluster:nope, zz, which no loaded YANG module defines; ignored"})
+	if got := describe(MergeResults(res, v.Validate(r, "t-cluster:top/item", "g")).Warnings); len(got) != 1 {
+		t.Errorf("merged warnings %q", got)
+	}
 }
 
 // TestYangsonOracle checks the cases' verdicts against yangson. Set
@@ -287,7 +445,11 @@ func TestYangsonOracle(t *testing.T) {
 	}
 	var docs []interface{}
 	for _, c := range clusterCases {
-		docs = append(docs, map[string]interface{}{"t-cluster:top": map[string]interface{}{"item": []interface{}{clusterRecord(c)}}})
+		var items []interface{}
+		for _, r := range clusterRecords(c) {
+			items = append(items, r)
+		}
+		docs = append(docs, map[string]interface{}{"t-cluster:top": map[string]interface{}{"item": items}})
 	}
 	in, err := json.Marshal(docs)
 	if err != nil {
@@ -308,7 +470,11 @@ func TestYangsonOracle(t *testing.T) {
 			continue
 		}
 		yangsonValid := lines[i] == "valid"
-		want := len(c.errs) == 0 && c.yangsonInvalid == ""
+		errs := c.errs
+		if c.noFeatureErrs != nil {
+			errs = c.noFeatureErrs
+		}
+		want := len(errs) == 0 && c.yangsonInvalid == ""
 		if yangsonValid != want {
 			t.Errorf("%s: yangson says %s, the case expects valid=%v", c.name, lines[i], want)
 		}
@@ -409,5 +575,40 @@ func BenchmarkValidateManyRecords(b *testing.B) {
 		if res := v.Validate(records, "t-cluster:top/item", "g"); !res.Valid {
 			b.Fatal(formatErrors(res))
 		}
+	}
+}
+
+// #343: a group's records for a list with min-elements or max-elements
+// are counted, but the count is a warning, as they may not be the entries
+// of one list instance. A group without records is not checked.
+func TestRecordCountWarning(t *testing.T) {
+	v := clusterValidator(t)
+	recs := func(n int) []map[string]interface{} {
+		out := []map[string]interface{}{}
+		for i := 0; i < n; i++ {
+			out = append(out, map[string]interface{}{"id": float64(i)})
+		}
+		return out
+	}
+	for n, want := range map[int]string{
+		0: "", 2: "", 3: "",
+		1: "The group has 1 record for list 'lim', fewer than its min-elements 2; unless other groups or inputs add entries to the same list instance, YANG requires at least 2",
+		4: "The group has 4 records for list 'lim', more than its max-elements 3; if they are entries of one list instance, YANG allows at most 3",
+	} {
+		res := v.Validate(recs(n), "t-cluster:lims/lim", "g")
+		if !res.Valid {
+			t.Errorf("%d records: Valid = false: %q", n, describe(res.Errors))
+		}
+		var got string
+		if len(res.Warnings) > 0 {
+			got = res.Warnings[0].Message
+		}
+		if len(res.Warnings) > 1 || got != want {
+			t.Errorf("%d records: warnings %q, want %q", n, describe(res.Warnings), want)
+		}
+	}
+	// A single record (a map) counts as one.
+	if res := v.Validate(map[string]interface{}{"id": 1.0}, "t-cluster:lims/lim", "g"); len(res.Warnings) != 1 {
+		t.Errorf("single record: %q", describe(res.Warnings))
 	}
 }

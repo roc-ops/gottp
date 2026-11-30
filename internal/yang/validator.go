@@ -27,7 +27,9 @@ type Validator struct {
 	// 7950 7.8.2 requires of instance data. By default it is a warning
 	// that doesn't affect Valid, one per list and key, since a parsed
 	// record may get its key from a later processing step. Set it before
-	// the first Validate.
+	// the first Validate. It also makes a repeated key or unique value in
+	// a list inside a record an error per entry rather than one warning per
+	// list (unique.go).
 	StrictListKeys bool
 }
 
@@ -63,7 +65,7 @@ func (v *Validator) Validate(data interface{}, yangPath, groupName string) *Vali
 // the field it is about, or of its record when the field has none (a
 // nested node, a missing field).
 func (v *Validator) ValidateWithLocator(data interface{}, yangPath, groupName string, loc Locator) *ValidationResult {
-	return v.ValidateRecords(data, yangPath, groupName, loc, nil)
+	return v.ValidateRecords(data, yangPath, groupName, loc, nil, false)
 }
 
 // ValidateRecords is ValidateWithLocator, where incomplete (when not nil)
@@ -71,15 +73,21 @@ func (v *Validator) ValidateWithLocator(data interface{}, yangPath, groupName st
 // hold only some of their data: an itemized record whose child groups'
 // data has nowhere to go. Of such a record, only the fields it holds are
 // checked: their types, constraints and the nodes under them, not the
-// keys and other nodes it lacks.
-func (v *Validator) ValidateRecords(data interface{}, yangPath, groupName string, loc Locator, incomplete func(item int) bool) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: loc, incomplete: incomplete, res: &ValidationResult{
+// keys and other nodes it lacks. dynamic is set for a group whose path is
+// dynamic, whose records are entries of several list instances: their
+// count and repeated keys are not checked (unique.go).
+func (v *Validator) ValidateRecords(data interface{}, yangPath, groupName string, loc Locator, incomplete func(item int) bool, dynamic bool) *ValidationResult {
+	w := &walker{v: v, group: groupName, loc: loc, incomplete: incomplete, dynamic: dynamic, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
 	}}
+	if fw := w.featureWarning(); fw != nil {
+		w.res.Warnings = append(w.res.Warnings, fw)
+	}
 	w.validate(data, yangPath)
 	w.finishKeyWarnings()
+	w.finishDupWarnings()
 	w.res.Warnings = dedupeOnce(w.res.Warnings)
 	return w.res
 }
@@ -195,7 +203,15 @@ type walker struct {
 	group      string
 	loc        Locator
 	incomplete func(item int) bool
+	dynamic    bool // the group's path is dynamic (ValidateRecords)
 	res        *ValidationResult
+	// dups counts the repeated keys and unique values of each list and
+	// constraint, in the order of their warnings (dupOrder).
+	dups     map[[3]string]*dupCount
+	dupOrder [][3]string
+	// ctx and dummy are reused by every when evaluation (evalCond).
+	ctx   xctx
+	dummy xnode
 }
 
 // lacking reports whether the nodes s's node lacks go unchecked: s is a
@@ -253,6 +269,10 @@ type scope struct {
 	index int    // the item messages name ("in item N"); -1 for none
 	item  int    // the validated record the node is in; -1 for a single record
 	top   string // the record's field the node is under; "" for the record itself
+	// node is the data node whose children are checked, for evaluating
+	// when conditions (set by validateItem); parent is the data node
+	// above it, nil above the record.
+	node, parent *xnode
 }
 
 // inItem is the suffix of a message about a node of item s.index.
@@ -266,7 +286,7 @@ func (s scope) inItem() string {
 // child is the scope of the node under field name of s's node. index is
 // the item the messages under it name.
 func (s scope) child(name string, index int) scope {
-	c := scope{path: s.path + "/" + name, index: index, item: s.item, top: s.top}
+	c := scope{path: s.path + "/" + name, index: index, item: s.item, top: s.top, parent: s.node}
 	if c.top == "" {
 		c.top = name
 	}
@@ -336,6 +356,16 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		for i, item := range d {
 			w.validateItem(item, schemaEntry, scope{path: yangPath, index: i, item: i})
 		}
+		if !w.recordsSpread(schemaEntry) {
+			w.checkRecordCount(schemaEntry, yangPath, len(d))
+		}
+		if len(d) > 1 && schemaEntry.IsList() && !w.recordsSpread(schemaEntry) {
+			indices := make([]int, len(d))
+			for i := range indices {
+				indices[i] = i
+			}
+			w.checkUnique(scope{path: yangPath, index: -1, item: -1}, schemaEntry.Name, schemaEntry, d, indices, true)
+		}
 		return
 	default:
 		// Try to convert to map
@@ -359,6 +389,9 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		result.Errors = append(result.Errors, e)
 	}
 	w.validateItem(item, schemaEntry, scope{path: yangPath, index: -1, item: -1})
+	if !w.recordsSpread(schemaEntry) {
+		w.checkRecordCount(schemaEntry, yangPath, 1)
+	}
 }
 
 // validateItem validates one data node, a record or a node inside one,
@@ -373,8 +406,10 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 		names = append(names, name)
 	}
 	sort.Strings(names)
-
 	info := w.v.info(schemaEntry)
+	if info.condsBelow {
+		s.node = &xnode{value: data, entry: schemaEntry, parent: s.parent}
+	}
 	lacking := w.lacking(s)
 	for _, k := range info.keys {
 		if lacking {
@@ -403,8 +438,8 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 // A choice is not a data node: it is satisfied by a node from any one of
 // its cases, nodes from two cases are an error, and the nodes a case must
 // hold apply only when that case is present (yangson behaves the same). A
-// node under a when or if-feature is not required, as gottp evaluates
-// neither (see conditional). Keys are checked by validateItem.
+// node under a when or if-feature is required only when its conditions
+// evaluate to true (see conditions.go). Keys are checked by validateItem.
 func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry, s scope) {
 	info := w.v.info(entry)
 	lacking := w.lacking(s)
@@ -418,7 +453,9 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 	}
 	for _, name := range info.names {
 		child := entry.Dir[name]
-		cond := info.conditional[name]
+		// cond reports whether the node's existence is not known to be
+		// true; it is evaluated only where it matters.
+		cond := func() bool { return w.condState(info.conds[name], name, child, s.node, s) != triTrue }
 		p := w.v.props(child)
 		if child.IsChoice() {
 			var active []*yang.Entry
@@ -432,7 +469,7 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			}
 			switch len(active) {
 			case 0:
-				if p.mandatory && !cond && !lacking {
+				if p.mandatory && !lacking && !cond() {
 					w.fail(s, name, missingChoiceMessage(child)+s.inItem())
 				}
 			case 1:
@@ -453,7 +490,7 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 		}
 		value, exists := data[name]
 		if !exists {
-			if cond || lacking {
+			if lacking || cond() {
 				continue
 			}
 			switch {
@@ -530,6 +567,7 @@ func sortedChildNames(entry *yang.Entry) []string {
 // against the schema, and the nodes under them.
 func (w *walker) validateFieldTypes(data map[string]interface{}, names []string, schemaEntry *yang.Entry, s scope) {
 	v := w.v
+	info := v.info(schemaEntry)
 	for _, name := range names {
 		value := data[name]
 		childEntry, exists := lookupChild(schemaEntry, name)
@@ -538,6 +576,10 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 			// For now, we'll just warn
 			w.warn(s, name, fmt.Sprintf("Field '%s' not defined in YANG schema", name), false)
 			continue
+		}
+
+		if c := w.falseCondition(info, schemaEntry, name, childEntry, s); c != nil {
+			w.fail(s, name, fmt.Sprintf("Field '%s' is present, but its condition (%s) is false", name, c.describe())+s.inItem())
 		}
 
 		// Validate type
@@ -570,10 +612,17 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 				w.validateItem(nestedMap, childEntry, s.child(name, s.index))
 			} else if nestedArray, ok := value.([]interface{}); ok && childEntry.ListAttr != nil {
 				// Validate list items
+				var entries []map[string]interface{}
+				var indices []int
 				for i, item := range nestedArray {
 					if itemMap, ok := item.(map[string]interface{}); ok {
 						w.validateItem(itemMap, childEntry, s.child(name, i))
+						entries = append(entries, itemMap)
+						indices = append(indices, i)
 					}
+				}
+				if childEntry.IsList() {
+					w.checkUnique(s, name, childEntry, entries, indices, false)
 				}
 			}
 		}
@@ -914,6 +963,44 @@ func lookupChild(entry *yang.Entry, name string) (*yang.Entry, bool) {
 		}
 	}
 	return nil, false
+}
+
+// falseCondition returns a condition of the data node name under entry
+// (on it, or on the choices and cases it is in) that evaluates to false in
+// s's node, or nil.
+func (w *walker) falseCondition(info *entryInfo, entry *yang.Entry, name string, child *yang.Entry, s scope) *condition {
+	if !info.condsBelow {
+		return nil
+	}
+	holder := entry
+	for depth := 0; depth < 64; depth++ {
+		if depth > 0 {
+			info = w.v.info(holder)
+		}
+		if holder.Dir[name] == child {
+			return w.falseCond(info.conds[name], name, child, s.node, s)
+		}
+		// Descend into the choice or case holding name.
+		var next *yang.Entry
+		for _, n := range info.names {
+			c := holder.Dir[n]
+			if !c.IsChoice() && !c.IsCase() {
+				continue
+			}
+			if found, ok := lookupChild(c, name); ok && found == child {
+				if cond := w.falseCond(info.conds[n], n, c, s.node, s); cond != nil {
+					return cond
+				}
+				next = c
+				break
+			}
+		}
+		if next == nil {
+			return nil
+		}
+		holder = next
+	}
+	return nil
 }
 
 // describeMismatch describes, for an error message, why value failed
