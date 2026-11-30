@@ -21,9 +21,8 @@ type nodeProps struct {
 	mandatory bool
 	// presence is set for a container with a presence statement.
 	presence bool
-	// cond is set when a refine adds an if-feature to the node, which
-	// then exists only under a condition gottp doesn't evaluate.
-	cond bool
+	// refineConds are the if-features refines add to the node.
+	refineConds []*condition
 	// min and max are a list's or leaf-list's min-elements and
 	// max-elements.
 	min, max uint64
@@ -71,8 +70,10 @@ func (v *Validator) props(entry *yang.Entry) *nodeProps {
 // when r has a property it can't apply.
 func (p *nodeProps) apply(r *yang.Refine, entry *yang.Entry) bool {
 	ok := true
-	if len(r.IfFeature) > 0 {
-		p.cond = true
+	for _, f := range r.IfFeature {
+		if f != nil {
+			p.refineConds = append(p.refineConds, newFeatureCond(r, f.Name))
+		}
 	}
 	if r.Presence != nil {
 		if entry.IsContainer() {

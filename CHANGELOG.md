@@ -18,10 +18,20 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 - **Child templates share `_ttp_["global_vars"]`.** A value one child `<template>` saves with `record()` or `count(globvar=)` is seen by the later children's macros and functions, as in TTP; each child had its own. Each `Parse` still starts with none. [#339](https://github.com/roc-ops/gottp/issues/339)
 - **A JavaScript macro's `_ttp_` holds the parse's data, read-only.** Writing to `_ttp_`, its `vars` or its `global_vars` throws a `TypeError`, which fails the parse. [#331](https://github.com/roc-ops/gottp/issues/331)
 
+#### YANG validation
+
+- **A node under a `when` that evaluates to true is required like any other.** YANG validation now applies its mandatory leaves, mandatory choices and `min-elements`, so a group that was `Valid` can fail with `Required field 'speed' is missing in item 1`. A `when` gottp can't evaluate still leaves the node unrequired. See [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#upgrading-from-v020). [#345](https://github.com/roc-ops/gottp/issues/345)
+- **Data under a `when` that evaluates to false is a YANG validation error:** `Field 'ethernet' is present, but its condition (when "...") is false in item 0`. [#345](https://github.com/roc-ops/gottp/issues/345)
+
 ### Added
 
 - **`MacroLimits` bounds each macro call.** `CompileOptions.MacroLimits` and `ParseOptions.MacroLimits` set `MaxSteps` (Starlark steps), `Timeout` and `MaxDepth` for every Starlark and JavaScript macro call of a parse; a call past `MaxSteps` or `Timeout` fails the parse with an error matching the new `ErrMacroLimit`. A negative field turns a limit off. [#330](https://github.com/roc-ops/gottp/issues/330)
 - **A JavaScript macro's `_ttp_` holds `vars`, `global_vars`, `macro` and `python_major_version`**, as a Starlark macro's does; it was an empty object. [#331](https://github.com/roc-ops/gottp/issues/331)
+- **YANG validation evaluates `when`** (RFC 7950 7.21.5) with a small subset of XPath 1.0: relative paths, comparisons, `and`/`or`, `not()`, `count()`, `derived-from()`, `derived-from-or-self()` and a few string functions. A `when` outside the subset (absolute paths, predicates, arithmetic, other functions), or one gottp and yangson could decide differently, is unknown and leaves the node unrequired. [#345](https://github.com/roc-ops/gottp/issues/345)
+- **`YANGModules.Features` names the YANG features the modules support.** When set, even to an empty list, `if-feature` is evaluated: data under an unsupported feature is an error, and nodes under supported features are required like any other. When nil, `if-feature` is not evaluated, as before. A name no loaded module defines is ignored with a warning. [#345](https://github.com/roc-ops/gottp/issues/345)
+- **YANG validation checks that the entries of a list inside a record have distinct keys and `unique` values** (RFC 7950 7.8.2-3): a repeat is a warning, or an error with `YANGStrictListKeys`. [#344](https://github.com/roc-ops/gottp/issues/344)
+- **YANG validation warns about a repeated key or `unique` value among a group's records,** which may not be one list instance. [#344](https://github.com/roc-ops/gottp/issues/344)
+- **YANG validation warns when a group has more records than the `max-elements` of the list its `yang=` path names, or fewer (but some) than its `min-elements`.** [#343](https://github.com/roc-ops/gottp/issues/343)
 
 ### Fixed
 

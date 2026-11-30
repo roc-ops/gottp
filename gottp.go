@@ -987,6 +987,8 @@ func loadYANGModules(yangMods *YANGModules) (*yang.ModuleSet, error) {
 	if err := moduleSet.ProcessAllModules(); err != nil {
 		return nil, err
 	}
+	// A name no module defines is a warning in each yang= group's results.
+	moduleSet.SetFeatures(yangMods.Features)
 
 	return moduleSet, nil
 }
@@ -1010,6 +1012,21 @@ type YANGModules struct {
 	Modules map[string]string // name -> content of a module or submodule
 	Files   []string          // file paths
 	URLs    []string          // URLs to fetch
+
+	// Features are the YANG features the modules support (RFC 7950
+	// 7.20.1), each "module:feature", or a feature name alone for that
+	// feature of every module defining it. A name no loaded module defines
+	// is ignored, with a warning in each yang= group's ValidationResults,
+	// so one list can serve several module sets.
+	//
+	// nil and an empty list differ. nil (the default) does not evaluate
+	// if-feature: nothing is required of the nodes under one, and their
+	// data is checked as if they existed. Any non-nil list, even
+	// []string{}, evaluates every if-feature: a node under a feature the
+	// list doesn't name does not exist, so its data is a validation error,
+	// and the mandatory nodes and min-elements of a node under listed
+	// features apply. []string{} thus says the modules support no feature.
+	Features []string
 }
 
 // MatchFunc is the signature for custom match functions.
@@ -1054,6 +1071,10 @@ type ParseOptions struct {
 	// requires of instance data. By default it is a warning that leaves
 	// Valid as it is, one per list and key, with a count: a later step
 	// often assigns the key (a sequence number, say) to parsed records.
+	// It also makes a repeated key or unique value in a list inside a
+	// record an error, one per repeating entry, rather than a warning. A
+	// repeat among a group's records, which may not be one list instance,
+	// stays a warning.
 	YANGStrictListKeys bool
 	EnableSourceMap    bool // Enable source map collection (zero overhead when false)
 

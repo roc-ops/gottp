@@ -7,7 +7,7 @@ import (
 )
 
 // newTestValidator loads one YANG module and returns a Validator for it.
-func newTestValidator(t *testing.T, name, src string) *Validator {
+func newTestValidator(t testing.TB, name, src string) *Validator {
 	t.Helper()
 	ms := NewModuleSet()
 	if err := ms.AddModule(name, src); err != nil {

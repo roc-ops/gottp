@@ -817,7 +817,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		return
 	}
 	for _, j := range jobs {
-		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecords(j.data, j.path, j.name, j.loc, j.incomplete))
+		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecords(j.data, j.path, j.name, j.loc, j.incomplete, dynPathVarRe.MatchString(j.group.Name)))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
