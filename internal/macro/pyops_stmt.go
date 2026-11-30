@@ -57,7 +57,7 @@ const (
 
 // syntaxHelpers are pythonSyntax's helpers, for pyHelpers.
 func syntaxHelpers() starlark.StringDict {
-	return starlark.StringDict{
+	h := starlark.StringDict{
 		pyDictName:    starlark.NewBuiltin(pyDictName, pyDictMerge),
 		pyListName:    starlark.NewBuiltin(pyListName, pyListConcat),
 		pySetListName: starlark.NewBuiltin(pySetListName, pyListConcat),
@@ -67,6 +67,10 @@ func syntaxHelpers() starlark.StringDict {
 		pyPutName:     starlark.NewBuiltin(pyPutName, pyChainPut),
 		pyGotName:     starlark.NewBuiltin(pyGotName, pyChainGot),
 	}
+	for k, v := range loopHelpers() {
+		h[k] = v
+	}
+	return h
 }
 
 // chainSlot is the thread-local key of the value pyChainPut keeps.
@@ -186,7 +190,7 @@ func pyDelItem(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ [
 	}
 	switch x := args[0].(type) {
 	case *starlark.Dict:
-		_, found, err := x.Delete(args[1])
+		_, found, err := x.Delete(pyDictKey(x, args[1]))
 		if err != nil {
 			return nil, err
 		}
@@ -195,7 +199,8 @@ func pyDelItem(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ [
 		}
 		return starlark.None, nil
 	case *starlark.List:
-		i, err := starlark.AsInt32(args[1])
+		k, _ := boolNumber(args[1])
+		i, err := starlark.AsInt32(k)
 		if err != nil {
 			return nil, fmt.Errorf("TypeError: list indices must be integers or slices, not %s", PyTypeName(args[1]))
 		}
@@ -253,6 +258,9 @@ func pythonSyntax(src string, toks []pyToken, match []int) (*syntaxEdits, error)
 		return nil, err
 	}
 	if err := se.chains(src, toks, match); err != nil {
+		return nil, err
+	}
+	if err := se.loops(src, toks, match); err != nil {
 		return nil, err
 	}
 	for _, st := range statements(toks, match) {
@@ -320,6 +328,11 @@ next:
 			continue
 		}
 		j := match[i]
+		// An assignment's or a for's target, [a, *b] = x and
+		// for (a, *b) in x, is no display (#407).
+		if (j+1 < len(toks) && isOpTok(toks[j+1], "=")) || (i > 0 && isKw(toks[i-1], "for")) {
+			continue
+		}
 		its := items(toks, match, i, j)
 		starred := false
 		for _, it := range its {
@@ -692,46 +705,7 @@ func (se *syntaxEdits) statement(src string, toks []pyToken, match []int, a, b i
 		se.post = append(se.post, opEdit{at: toks[b].end, s: "))", closing: true})
 		return nil
 	case isKw(first, "del"):
-		// del x[k], y[j]: each target ends in a subscript of a primary,
-		// perhaps in parentheses.
-		type delTarget struct{ start, open, close int }
-		var targets []delTarget
-		var parens []int
-		if a == b {
-			return nil
-		}
-		for _, tg := range splitTop(toks, match, a+1, b) {
-			s, e := tg[0], tg[1]
-			for s < e && toks[s].kind == tokOpen && toks[s].text == "(" && match[s] == e {
-				parens = append(parens, s, e)
-				s, e = s+1, e-1
-			}
-			if e <= s || toks[e].kind != tokClose || toks[e].text != "]" {
-				return nil
-			}
-			open := match[e]
-			if open <= s || !toks[open-1].endsOperand() || hasTopLevel(toks, match, open+1, e-1, ":") ||
-				open+1 == e || primaryStart(toks, match, e) != s {
-				return nil
-			}
-			targets = append(targets, delTarget{s, open, e})
-		}
-		se.pre = append(se.pre, opEdit{at: first.start, del: len("del") + spacesAt(src, first.end), s: ""})
-		for _, k := range parens {
-			se.pre = append(se.pre, opEdit{at: toks[k].start, del: 1, s: ""})
-		}
-		for _, tg := range targets {
-			// A key with a comma is a tuple: del d[1, 2] deletes (1, 2).
-			open, close := ", ", ")"
-			if hasTopLevel(toks, match, tg.open+1, tg.close-1, ",") {
-				open, close = ", (", "))"
-			}
-			se.pre = append(se.pre,
-				opEdit{at: toks[tg.start].start, s: pyDelName + "("},
-				opEdit{at: toks[tg.open].start, del: 1, s: open})
-			se.post = append(se.post, opEdit{at: toks[tg.close].start, del: 1, s: close})
-		}
-		return nil
+		return se.del(src, toks, match, a, b)
 	}
 	// Assignments: the "=" at the statement's own level.
 	var eqs []int
@@ -792,8 +766,13 @@ func (se *syntaxEdits) statement(src string, toks []pyToken, match []int, a, b i
 		se.post = append(se.post, opEdit{at: toks[b].end, s: tail.String(), closing: true})
 		return nil
 	}
-	// a, *b, c = x
+	// a, *b, c = x; [a, *b] = x and (a, *b) = x are the same.
 	targets := splitTop(toks, match, a, last-1)
+	bracketed := false
+	if len(targets) == 1 && toks[a].kind == tokOpen && (toks[a].text == "[" || toks[a].text == "(") && match[a] == last-1 && a+1 <= last-2 {
+		targets = splitTop(toks, match, a+1, last-2)
+		bracketed = true
+	}
 	star := -1
 	for n, tg := range targets {
 		if isOpTok(toks[tg[0]], "*") {
@@ -806,7 +785,7 @@ func (se *syntaxEdits) statement(src string, toks []pyToken, match []int, a, b i
 	if star < 0 || last+1 > b {
 		return nil
 	}
-	if isOpTok(toks[last-1], ",") {
+	if !bracketed && isOpTok(toks[last-1], ",") {
 		// a, *b, = x: Starlark wants a trailing comma's targets in
 		// parentheses.
 		se.pre = append(se.pre, opEdit{at: toks[a].start, s: "("})

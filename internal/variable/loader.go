@@ -236,12 +236,25 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 		}
 	}
 
+	if depth > 0 {
+		// A bracket still open at the end of the text: Python's compile
+		// raises SyntaxError, so Python TTP's load_python logs it and loads
+		// nothing from the tag (and a named tag then fails, see #413).
+		return nil, &PythonSyntaxError{Msg: fmt.Sprintf("%s = %s: a bracket is never closed", currentKey, shorten(currentValue.String(), 60))}
+	}
 	if len(result) == 0 {
 		return l.loadPythonExpression(data)
 	}
 	l.top = order
 	return result, nil
 }
+
+// PythonSyntaxError is the error of a python <vars> or <lookup> body that
+// Python's compile is sure to reject (a bracket left open): Python TTP's
+// load_python logs the SyntaxError and loads nothing from the tag.
+type PythonSyntaxError struct{ Msg string }
+
+func (e *PythonSyntaxError) Error() string { return "SyntaxError: " + e.Msg }
 
 // bytesVarError is the error for a variable whose value holds a bytes
 // literal (b"x"): Python makes bytes, which gottp has no value for, so

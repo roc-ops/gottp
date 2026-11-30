@@ -1,0 +1,7 @@
+<vars>
+a = 1
+b = [1,
+</vars>
+<group name="g">
+v {{ x | set("a") }}
+</group>

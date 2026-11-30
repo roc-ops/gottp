@@ -1941,7 +1941,13 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			// TTP's function on a value or arguments that aren't strings,
 			// as Python runs it (#326), and the functions PyCall ports
 			// entirely (to_ip, to_net, cidr_match, ...).
-			res, handled, err := match.PyCall(funcName, result, pyArgs, match.Env{Vars: vars, Global: r.recordedVars})
+			callArgs := pyArgs
+			switch funcName {
+			case "contains", "exclude", "sformat":
+				// Their errors name a tuple argument's type (#412).
+				callArgs = c.TupleArgs(pyArgs)
+			}
+			res, handled, err := match.PyCall(funcName, result, callArgs, match.Env{Vars: vars, Global: r.recordedVars})
 			if errors.Is(err, match.ErrNotPorted) {
 				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w", varName, c.Text, err)}
 			}
@@ -3014,7 +3020,7 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			fkwargs = maps.Clone(kwargs)
 			fkwargs["_template_content"] = o.JinjaTemplate()
 		}
-		if r.intKeys.Len() > 0 && (o.Format == "json" || o.Format == "yaml" || o.Format == "pprint") {
+		if r.intKeys.Len() > 0 && intKeyFormats[o.Format] {
 			fkwargs = maps.Clone(kwargs)
 			fkwargs[output.IntKeyArg] = r.intKeys.Lookup
 		}
@@ -3059,7 +3065,11 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			if err := r.policy().For(`returner="terminal" prints to stdout`).Check(); err != nil {
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
-			printTerminal(result)
+			if r.intKeys.Len() > 0 {
+				printTerminalIntKeys(result, r.intKeys.Lookup)
+			} else {
+				printTerminal(result)
+			}
 		case "file":
 			if !returners.Supported {
 				// The Sandbox option refuses the returner here too, as
@@ -3077,7 +3087,14 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			if dv == nil {
 				dv = vars
 			}
-			if err := returners.File(r.policy(), result, kwargs, returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
+			fileValue := result
+			if r.intKeys.Len() > 0 {
+				if _, isStr := result.(string); !isStr {
+					// Python's str() of the value, its int keys ints.
+					fileValue = output.PythonStrIntKeys(result, r.intKeys.Lookup)
+				}
+			}
+			if err := returners.File(r.policy(), fileValue, kwargs, returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
 		case "syslog":
@@ -3289,6 +3306,17 @@ func outputReturners(attr string, set bool) []string {
 // ends with a newline. str(value) is Python's repr of the value; gottp
 // prints its Python-style form (output.PythonStr), with dict keys sorted,
 // as Go maps keep no insertion order. The colour attributes are ignored.
+// printTerminalIntKeys is printTerminal with the results' int keys
+// (dynamic_path_key_to_int) written as ints (#406).
+func printTerminalIntKeys(value interface{}, intKey func(map[string]interface{}, string) (string, bool)) {
+	switch value.(type) {
+	case string, []byte:
+		printTerminal(value)
+	default:
+		fmt.Println(strings.ReplaceAll(output.PythonStrIntKeys(value, intKey), `\n`, "\n"))
+	}
+}
+
 func printTerminal(value interface{}) {
 	switch v := value.(type) {
 	case string:

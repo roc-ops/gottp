@@ -59,6 +59,18 @@ var pythonSyntaxCases = []string{
 	// after starred targets
 	"def f():\n    a = [1, 2]\n    x = *a, 3\n    y = 0, *'ab',\n    p, *q = *a, *a\n    m = n = *a, 9\n    def g():\n        return *a, *a, 4\n    return [x, y, p, q, m, n, g()]\n",
 	"def f():\n    a, *b, = [1, 2, 3]\n    *c, = 'xy'\n    return [a, b, c]\n",
+	// for and while loops' else, starred loop and bracketed targets, del of
+	// a name, a slice and several targets (#407)
+	"def f():\n    out = []\n    for x in [1, 2, 3]:\n        if x == 2:\n            break\n    else:\n        out.append(\"no break 1\")\n    for x in [1, 2, 3]:\n        pass\n    else:\n        out.append(\"else 2\")\n    n = 0\n    while n < 3:\n        n += 1\n        for y in [1]:\n            break\n    else:\n        out.append(\"while else\")\n    for x in []: break\n    else: out.append(\"empty else\")\n    for i in [1, 2]:\n        for j in [1, 2]:\n            pass\n        else:\n            break\n    else:\n        out.append(\"not here\")\n    for a, *b in [(1, 2, 3), (4,)]:\n        out.append([a, b])\n    out.append([b for a, *b in [[1, 2], [3]]])\n    out.append([(c, d) for *c, d in [\"xy\", \"zab\"]])\n    [p, *q] = (1, 2, 3)\n    (r, *s) = [4]\n    out.append([p, q, r, s])\n    l = [0, 1, 2, 3, 4, 5]\n    del l[1:3]\n    out.append(list(l))\n    del l[::2]\n    out.append(list(l))\n    d = {\"k\": 1, \"j\": 2}\n    z = 5\n    del d[\"k\"], z\n    out.append(d)\n    m = [1, 2, 3]\n    del m[-1:], m[0]\n    out.append(m)\n    return out\n\n",
+	"def f():\n    out = []\n    for x in [1, 2]: break\n    else: out.append('no')\n    while True:\n        def g():\n            for y in [1]:\n                break\n            else:\n                return 'g else'\n            return 'g broke'\n        out.append(g())\n        break\n    else:\n        out.append('never')\n    return out\n",
+	"def f():\n    def g(n):\n        for i in range(3):\n            if n > 0 and i == 1:\n                g(n - 1)\n            if n == 2 and i == 2:\n                break\n        else:\n            return 'done %d' % n\n        return 'broke %d' % n\n    return [g(0), g(1), g(2)]\n",
+	"def f():\n    for a, *b, c in [[1]]:\n        pass\n",
+	"def f():\n    for a, *b in [5]:\n        pass\n",
+	"def f():\n    x = 1\n    del x\n    return x + 1\n",
+	"def f():\n    x = [1]\n    del x\n    x = 2\n    return x\n",
+	"def f():\n    d = {}\n    del d[1:2]\n",
+	"def f():\n    s = 'ab'\n    del s[0:1]\n",
+	"def f():\n    [a, *b, c] = [1]\n",
 }
 
 // pythonSyntaxMessages are cases whose exception must also have Python's
@@ -73,6 +85,10 @@ var pythonSyntaxMessages = []string{
 	"def f():\n    return {*5}\n",
 	"def f():\n    return {**5}\n",
 	"def f():\n    a, *b = 5\n",
+	"def f():\n    x = 1\n    del x\n    return x + 1\n",
+	"def f():\n    for a, *b, c in [[1]]:\n        pass\n",
+	"def f():\n    d = {}\n    del d[1:2]\n",
+	"def f():\n    l = [1]\n    l.remove(2) if False else None\n    return l.index(3)\n",
 }
 
 func TestPythonSyntaxDifferential(t *testing.T) {
@@ -182,6 +198,7 @@ func TestPythonSyntaxRefused(t *testing.T) {
 	for _, c := range []struct{ src, want string }{
 		{"def f(d):\n    a = d[2 ** 2] = 1\n    return a\n", "chained assignment"},
 		{"def f(d):\n    d[2 ** 2] = b = 1\n    return b\n", "chained assignment"},
+		{"def f(x):\n    if (n := len(x)) > 1:\n        return n\n", "walrus"},
 	} {
 		_, err := LoadStarlarkSource(c.src, PythonBuiltins())
 		var u *UnsupportedSyntaxError

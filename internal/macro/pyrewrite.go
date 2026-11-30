@@ -227,8 +227,14 @@ func (rw *pyRewriter) params(params []syntax.Expr) {
 func (rw *pyRewriter) target(e syntax.Expr) syntax.Expr {
 	switch x := e.(type) {
 	case *syntax.IndexExpr:
+		container, safe := cloneRead(x.X)
+		keyed := !isStrLiteral(x.Y)
 		x.X = rw.expr(x.X)
 		x.Y = rw.expr(x.Y)
+		if keyed && safe {
+			// d[True] = v sets the key 1 d has (#416).
+			x.Y = helperCall(x.Y, pyKeyName, rw.expr(container), x.Y)
+		}
 	case *syntax.DotExpr:
 		x.X = rw.expr(x.X)
 	case *syntax.TupleExpr:
@@ -245,6 +251,40 @@ func (rw *pyRewriter) target(e syntax.Expr) syntax.Expr {
 		return rw.expr(e)
 	}
 	return e
+}
+
+// isStrLiteral reports whether e is a str or bytes literal, perhaps in
+// parentheses: no bool or int equals it.
+func isStrLiteral(e syntax.Expr) bool {
+	k := valueLiteralKind(e)
+	return k == "str" || k == "bytes"
+}
+
+// isKeywordArg reports whether the call argument e is name=value.
+func isKeywordArg(e syntax.Expr) bool {
+	b, ok := e.(*syntax.BinaryExpr)
+	return ok && b.Op == syntax.EQ
+}
+
+// boolEqOperands reports whether a == b could differ between Python and
+// Starlark: neither is a str literal or None (#416).
+func boolEqOperands(a, b syntax.Expr) bool {
+	for _, e := range [2]syntax.Expr{a, b} {
+		if isStrLiteral(e) {
+			return false
+		}
+		for {
+			p, ok := e.(*syntax.ParenExpr)
+			if !ok {
+				break
+			}
+			e = p.X
+		}
+		if id, ok := e.(*syntax.Ident); ok && id.Name == "None" {
+			return false
+		}
+	}
+	return true
 }
 
 // helperCall returns the call of the helper name with args, at e's position.
@@ -335,6 +375,18 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 			if x.Op == syntax.NOT_IN {
 				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
 			}
+		case (x.Op == syntax.EQL || x.Op == syntax.NEQ) && boolEqOperands(x.X, x.Y):
+			// 1 == True (#416).
+			out = helperCall(x, pyEqName, x.X, x.Y)
+			if x.Op == syntax.NEQ {
+				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
+			}
+		case (x.Op == syntax.IN || x.Op == syntax.NOT_IN) && !isStrLiteral(x.X) && !isStrLiteral(x.Y):
+			// True in [1] (#416).
+			out = helperCall(x, pyInName, x.X, x.Y)
+			if x.Op == syntax.NOT_IN {
+				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
+			}
 		case x.Op == syntax.PERCENT && !isNumberOrNeg(x.X):
 			// A number literal's remainder (7 % n) stays Starlark's; any
 			// other left side may be a format string ("%s" % 1.0 or
@@ -356,6 +408,13 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 		if dot, ok := x.Fn.(*syntax.DotExpr); ok {
 			recv := rw.expr(dot.X)
 			switch name := dot.Name.Name; {
+			case name == "get" && len(x.Args) > 0 && !isStrLiteral(x.Args[0]) && !isKeywordArg(x.Args[0]):
+				// d.get(True) finds the key 1 (#416).
+				return helperCall(x, pyGetName, append([]syntax.Expr{recv}, x.Args...)...)
+			case boolMethods[name] && len(x.Args) > 0 && !isStrLiteral(x.Args[0]):
+				// d.pop(True) finds the key 1 (#416).
+				lit := &syntax.Literal{Token: syntax.STRING, TokenPos: dot.Name.NamePos, Raw: `"` + name + `"`, Value: name}
+				return helperCall(x, pyBoolMethName, append([]syntax.Expr{recv, lit}, x.Args...)...)
 			case name == "format":
 				return helperCall(x, pyFormatName, append([]syntax.Expr{recv}, x.Args...)...)
 			case pyStrMethods[name]:
@@ -366,6 +425,10 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 			return x
 		}
 		x.Fn = rw.expr(x.Fn)
+		if id, ok := x.Fn.(*syntax.Ident); ok && (id.Name == pySetName || (id.Name == "dict" || id.Name == "set") && !rw.bound[id.Name]) {
+			// set([1, True]) has one item (#416).
+			return helperCall(x, pyBoolKeysName, x)
+		}
 		return x
 	case *syntax.DotExpr:
 		x.X = rw.expr(x.X)
@@ -404,11 +467,17 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 		}
 		return x
 	case *syntax.DictExpr:
+		strKeys := true
 		for _, item := range x.List {
 			if entry, ok := item.(*syntax.DictEntry); ok {
+				strKeys = strKeys && isStrLiteral(entry.Key)
 				entry.Key = rw.expr(entry.Key)
 				entry.Value = rw.expr(entry.Value)
 			}
+		}
+		if !strKeys {
+			// {1: "a", True: "b"} has one key (#416).
+			return helperCall(x, pyBoolKeysName, x)
 		}
 		return x
 	case *syntax.Comprehension:
@@ -421,6 +490,9 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 			case *syntax.IfClause:
 				cl.Cond = rw.expr(cl.Cond)
 			}
+		}
+		if _, isDict := x.Body.(*syntax.DictEntry); isDict {
+			return helperCall(x, pyBoolKeysName, x)
 		}
 		return x
 	case *syntax.LambdaExpr:

@@ -314,6 +314,14 @@ func (b *valBuilder) fillIntKeyDict(out *val, m map[string]interface{}, keys []s
 			}
 			return a.digits < c.digits
 		}
+		if b.less != nil {
+			if b.less(a.text, c.text) {
+				return true
+			}
+			if b.less(c.text, a.text) {
+				return false
+			}
+		}
 		return a.text < c.text
 	})
 	out.keys, out.items, out.intKeys = make([]string, len(ks)), make([]*val, len(ks)), make([]bool, len(ks))
@@ -403,10 +411,21 @@ func Str(data interface{}) (string, error) {
 // StrOrdered is Str with each dict's keys in less's order (sorted when
 // less is nil, or for keys less leaves equal).
 func StrOrdered(data interface{}, less func(a, b string) bool) (string, error) {
+	return StrWith(data, less, nil)
+}
+
+// StrWith is StrOrdered read with opts: a dict's int keys
+// (Options.IntKey) are written as ints, before its str keys, the ints in
+// order of value.
+func StrWith(data interface{}, less func(a, b string) bool, opts *Options) (string, error) {
 	if s, ok := data.(string); ok {
 		return s, nil
 	}
-	v, err := newValOrdered(data, 0, less)
+	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}, less: less}
+	if opts != nil {
+		b.intKey = opts.IntKey
+	}
+	v, err := b.val(data, 0)
 	if err != nil {
 		return "", err
 	}

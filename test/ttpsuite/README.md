@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277, #355, #272):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277, #355, #272, #402, #406, #407, #412, #413, #416):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -1091,6 +1091,21 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue272_format_attributes_concat` | `format_attributes="floatfmt='.'+'2f'"`: string concatenation (#272) | passes |
 | `issue272_format_attributes_dict_unpacking` | `format_attributes="**{'tablefmt':'grid'}"`: `**` dict unpacking (#272) | passes |
 | `issue272_traverse_conditional_expression` | `traverse="g if 1 else h"` walks `g`, as TTP evaluates it (#272) | passes |
+| `issue402_vars_ini_key_before_section` | a `<vars load="ini">` key before any `[section]` loads nothing, as configparser's `MissingSectionHeaderError` stops TTP's read, so `set("k")` sets the text (#402, fixed with #307) | passes |
+| `issue406_int_keys_csv_key_column` | `dynamic_path_key_to_int`: a csv `key=` column holds the int key (#406) | passes |
+| `issue406_int_keys_csv_dict_cell` | a csv cell holding a dict writes its int keys as ints (#406) | passes |
+| `issue406_int_keys_tabulate_key_column` | a tabulate `key=` column holds the int key (#406) | passes |
+| `issue406_int_keys_tabulate_int_headers` | int keys as tabulate headers, sorted by value (#406) | passes |
+| `issue406_int_keys_tabulate_dict_cell` | a tabulate cell holding a dict writes its int keys as ints (#406) | passes |
+| `issue406_int_keys_table_int_headers` | `format="table"`: int headers are ints (#406) | passes |
+| `issue406_int_keys_table_key_column` | `format="table"`: the `key=` column holds ints (#406) | passes |
+| `issue412_tuple_arg_startswith_re` | `startswith_re(("a",))` is the regex `^('a',)`: `a` is dropped, `'a',z` kept (#412) | passes |
+| `issue412_tuple_arg_endswith_re` | the same for `endswith_re` (#412) | passes |
+| `issue412_tuple_arg_notstartswith_re` | the same for `notstartswith_re` (#412) | passes |
+| `issue412_tuple_arg_notendswith_re` | the same for `notendswith_re` (#412) | passes |
+| `issue413_vars_python_unclosed_bracket_loads_nothing` | an unnamed `<vars>` with a bracket left open loads nothing, as TTP logs the `SyntaxError`; a named one fails the compile (#413, `TestNamedVarsUnreadablePythonAndTextFailCompile`) | passes |
+| `issue407_macro_loop_else_starred_del` | a macro block with `for ... else` at the top level and in a macro, a starred loop target, `first, *rest = x` and `del tmp[1:], first` (#407) | passes |
+| `issue416_macro_bool_is_int` | a macro with `n % 2 == 1 == True`, `True in [1, 2]`, `{1: "one"}.get(True)`, `d[True] = v` on `{1: ...}` and `[1, True, 0].count(1)` (#416) | passes |
 
 ## Source-map parity
 

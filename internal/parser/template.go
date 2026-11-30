@@ -2180,6 +2180,12 @@ func (t *Template) parseVars(elem xmlElement) error {
 		}
 	}
 
+	if strings.EqualFold(load, "text") && (elem.Content != "" || attrs["include"] != "") {
+		// load_text returns the text, and parse_vars's self.vars.update of
+		// a non-empty str raises (each element is one character).
+		return fmt.Errorf("<vars load=%q>: ValueError: dictionary update sequence element #0 has length 1; 2 is required: Python TTP's text loader returns the tag's text, which parse_vars can't add to the variables, so it fails when it loads the template", load)
+	}
+
 	parsed := make(map[string]interface{})
 	var order variable.VarsOrder
 	if strings.TrimSpace(elem.Content) != "" || included != nil {
@@ -2193,6 +2199,11 @@ func (t *Template) parseVars(elem xmlElement) error {
 			// Python TTP loads a bytes value, which gottp can't, and
 			// raises a configparser interpolation error.
 			return fmt.Errorf("<vars>: %w", err)
+		}
+		if _, named := elem.Attrs["name"]; named && strings.EqualFold(load, "python") {
+			if err := namedPythonVarsError(name, err, loader); err != nil {
+				return err
+			}
 		}
 		if err != nil {
 			// Python TTP logs the error and loads nothing from the tag.
@@ -2220,6 +2231,27 @@ func (t *Template) parseVars(elem xmlElement) error {
 			Attributes: attrs,
 			Vars:       parsed,
 		})
+	}
+	return nil
+}
+
+// namedPythonVarsError is the compile error of a named python <vars> tag
+// whose body gottp couldn't read in full (#413), or nil. Python TTP execs
+// the body: a syntax error makes load_python return None, and parse_vars
+// then raises reading a named tag's keys; other code runs and can set
+// variables gottp's name = value reading doesn't see. Either way TTP's
+// named variables (saved in the results) can't be what gottp loads, so
+// gottp fails the compile rather than save different ones. loadErr is the
+// loader's error.
+func namedPythonVarsError(name string, loadErr error, loader *variable.Loader) error {
+	var syn *variable.PythonSyntaxError
+	switch {
+	case errors.As(loadErr, &syn):
+		return fmt.Errorf("<vars name=%q>: AttributeError: 'NoneType' object has no attribute 'keys': its python body has a %v, so Python TTP's load_python loads None and parse_vars, which reads the keys a named tag loads, fails when it loads the template", name, loadErr)
+	case loadErr != nil:
+		return fmt.Errorf("<vars name=%q>: its python body doesn't load (%v); Python TTP runs it as Python code, and either fails when it loads the template (a syntax error loads None, whose keys a named tag reads) or saves variables gottp can't read, so gottp fails the compile", name, loadErr)
+	case len(loader.Skipped) > 0:
+		return fmt.Errorf("<vars name=%q>: line %q of its python body is not a name = value line gottp can read; Python TTP runs the body as Python code, and either fails when it loads the template (a syntax error loads None, whose keys a named tag reads) or saves variables gottp skips, so gottp fails the compile", name, loader.Skipped[0])
 	}
 	return nil
 }

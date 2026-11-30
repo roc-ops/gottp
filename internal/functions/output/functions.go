@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
@@ -426,18 +427,21 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 			strict = value == "True" || value == "true" || value == "1"
 		}
 	}
-	return buildTable(data, path, headers, missing, key, strict)
+	return buildTable(data, path, headers, missing, key, strict, intKeyFunc(kwargs))
 }
 
 // BuildTable is the table formatter with its settings read: the rows,
 // headers first, that format="table" makes of data. The excel formatter
 // makes each sheet's rows with it.
 func BuildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool) ([][]interface{}, error) {
-	return buildTable(data, path, headers, missing, key, strict)
+	return buildTable(data, path, headers, missing, key, strict, nil)
 }
 
-// buildTable is formatTable with its settings read.
-func buildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool) ([][]interface{}, error) {
+// buildTable is formatTable with its settings read. intKey reports the
+// results' int keys (dynamic_path_key_to_int, IntKeyArg), nil for none:
+// a key= column holds such a key as an int, and a header made of one is
+// an int, as in TTP (#406).
+func buildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool, intKey func(map[string]interface{}, string) (string, bool)) ([][]interface{}, error) {
 	var sourceData []interface{}
 	switch v := data.(type) {
 	case []interface{}:
@@ -446,12 +450,16 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 		sourceData = []interface{}{v}
 	}
 	var rows []map[string]interface{}
+	// srcs[i] is the results' map whose keys rows[i] has (rows[i] itself,
+	// or the record a key= row copies), where intKey finds its int keys.
+	var srcs []map[string]interface{}
 	addRow := func(v interface{}) error {
 		m, ok := v.(map[string]interface{})
 		if !ok {
 			return fmt.Errorf("table row is not a dictionary: %v", v)
 		}
 		rows = append(rows, m)
+		srcs = append(srcs, m)
 		return nil
 	}
 	for _, datum := range sourceData {
@@ -472,6 +480,7 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 		case map[string]interface{}:
 			if key == "" {
 				rows = append(rows, v)
+				srcs = append(srcs, v)
 				continue
 			}
 			// dict_to_list: a value that isn't a dict makes TTP add
@@ -484,6 +493,20 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 				}
 			}
 			sort.Strings(keys)
+			if intKey != nil {
+				// Int keys first, by value, as Python sorts them.
+				sort.SliceStable(keys, func(i, j int) bool {
+					a, aInt := intKey(v, keys[i])
+					b, bInt := intKey(v, keys[j])
+					if aInt != bInt || !aInt {
+						return aInt && !bInt
+					}
+					if len(a) != len(b) {
+						return len(a) < len(b)
+					}
+					return a < b
+				})
+			}
 			for _, k := range keys {
 				src := v[k].(map[string]interface{})
 				row := make(map[string]interface{}, len(src)+1)
@@ -491,15 +514,32 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 					row[rk] = rv
 				}
 				row[key] = k
+				if intKey != nil {
+					if d, ok := intKey(v, k); ok {
+						// dict_to_list sets the key itself: an int.
+						row[key] = digitsInt(d)
+					}
+				}
 				rows = append(rows, row)
+				srcs = append(srcs, src)
 			}
 		}
 	}
 
+	// intHeaders holds the headers that are int keys, with their digits.
+	var intHeaders map[string]string
 	if len(headers) == 0 {
 		seen := map[string]bool{}
-		for _, row := range rows {
+		for i, row := range rows {
 			for k := range row {
+				if intKey != nil {
+					if d, ok := intKey(srcs[i], k); ok {
+						if intHeaders == nil {
+							intHeaders = map[string]string{}
+						}
+						intHeaders[k] = d
+					}
+				}
 				if !seen[k] {
 					seen[k] = true
 					headers = append(headers, k)
@@ -507,10 +547,26 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 			}
 		}
 		sort.Strings(headers)
+		if len(intHeaders) > 0 {
+			if len(intHeaders) != len(headers) {
+				// TTP's sorted() of int and str headers.
+				return nil, fmt.Errorf("TypeError: '<' not supported between instances of 'str' and 'int' (the table's headers are the int keys %s and str keys, which Python TTP's table formatter can't sort)", strings.Join(sortedIntHeaders(intHeaders), ", "))
+			}
+			sort.Slice(headers, func(i, j int) bool {
+				a, b := intHeaders[headers[i]], intHeaders[headers[j]]
+				if len(a) != len(b) {
+					return len(a) < len(b)
+				}
+				return a < b
+			})
+		}
 	}
 	headerRow := make([]interface{}, len(headers))
 	for i, h := range headers {
 		headerRow[i] = h
+		if d, ok := intHeaders[h]; ok {
+			headerRow[i] = digitsInt(d)
+		}
 	}
 	table := [][]interface{}{headerRow}
 	for _, item := range rows {
@@ -529,6 +585,26 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 		table = append(table, row)
 	}
 	return table, nil
+}
+
+// digitsInt is the int of an int key's decimal digits: an int, or a
+// *big.Int when it doesn't fit.
+func digitsInt(d string) interface{} {
+	if n, err := strconv.Atoi(d); err == nil {
+		return n
+	}
+	n, _ := new(big.Int).SetString(d, 10)
+	return n
+}
+
+// sortedIntHeaders lists the int headers' digits in order, for an error.
+func sortedIntHeaders(h map[string]string) []string {
+	out := make([]string, 0, len(h))
+	for _, d := range h {
+		out = append(out, d)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // tableTraverse is Python TTP's traverse output function as the table
@@ -631,10 +707,15 @@ func pythonLikeString(val interface{}) string {
 
 // pyStrOrdered is pyfmt.StrOrdered of val, a Workbook its own text.
 func pyStrOrdered(val interface{}, less func(a, b string) bool) string {
+	return pyStrWith(val, less, nil)
+}
+
+// pyStrWith is pyStrOrdered read with opts (pyfmt.StrWith).
+func pyStrWith(val interface{}, less func(a, b string) bool, opts *pyfmt.Options) string {
 	if w, ok := val.(Workbook); ok {
 		return w.String()
 	}
-	s, err := pyfmt.StrOrdered(val, less)
+	s, err := pyfmt.StrWith(val, less, opts)
 	if err != nil {
 		// Results never hold themselves; a value that does is written
 		// as Go writes it rather than dropped.
@@ -693,6 +774,7 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 	}
 
 	tableList := table.([][]interface{})
+	ik := intKeyFunc(kwargs)
 
 	// Convert to CSV
 	// Python TTP's CSV formatter manually formats rows (doesn't use Python's csv module)
@@ -708,6 +790,10 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 	// Format header row
 	headerRow := make([]string, len(tableList[0]))
 	for i, val := range tableList[0] {
+		if _, isStr := val.(string); !isStr && ik != nil {
+			// sep.join(table[0]) of an int key's header.
+			return nil, fmt.Errorf("TypeError: sequence item %d: expected str instance, %s found", i, pyTypeName(val))
+		}
 		// Convert to Python-like string representation (CSV uses insertion order, not sorted)
 		headerRow[i] = pythonLikeString(val)
 	}
@@ -720,7 +806,7 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 		rowStr := make([]string, len(row))
 		for i, val := range row {
 			// Convert to Python-like string representation (CSV uses insertion order, not sorted)
-			rowStr[i] = pythonLikeString(val)
+			rowStr[i] = cellString(val, ik)
 		}
 		// Join with quoted separator and wrap in quotes
 		result += fmt.Sprintf(rowFormatter, strings.Join(rowStr, sepQuoted))
@@ -744,10 +830,25 @@ const IntKeyArg = "_int_key"
 
 // intKeyOptions reads IntKeyArg from kwargs.
 func intKeyOptions(kwargs map[string]interface{}) *pyfmt.Options {
-	if f, ok := kwargs[IntKeyArg].(func(map[string]interface{}, string) (string, bool)); ok {
+	if f := intKeyFunc(kwargs); f != nil {
 		return &pyfmt.Options{IntKey: f}
 	}
 	return nil
+}
+
+// intKeyFunc is IntKeyArg's function in kwargs, nil when there is none.
+func intKeyFunc(kwargs map[string]interface{}) func(map[string]interface{}, string) (string, bool) {
+	f, _ := kwargs[IntKeyArg].(func(map[string]interface{}, string) (string, bool))
+	return f
+}
+
+// cellString is pythonLikeString with the results' int keys (intKey, nil
+// for none) written as ints.
+func cellString(val interface{}, intKey func(map[string]interface{}, string) (string, bool)) string {
+	if intKey == nil {
+		return pythonLikeString(val)
+	}
+	return pyStrWith(val, cellKeyLess, &pyfmt.Options{IntKey: intKey})
 }
 
 // formatTabulate is Python TTP's tabulate formatter
@@ -794,7 +895,7 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 		for j, v := range row {
 			switch v.(type) {
 			case []interface{}, map[string]interface{}:
-				cells[j] = pythonLikeString(v)
+				cells[j] = cellString(v, intKeyFunc(kwargs))
 			default:
 				cells[j] = v
 			}
@@ -846,6 +947,13 @@ func formatRaw(data interface{}, args []string, kwargs map[string]interface{}) (
 // keep no insertion order).
 func PythonStr(v interface{}) string {
 	return pyStrOrdered(v, nil)
+}
+
+// PythonStrIntKeys is PythonStr with the results' int keys
+// (dynamic_path_key_to_int) written as ints: intKey reports them, as
+// pyfmt.Options.IntKey.
+func PythonStrIntKeys(v interface{}, intKey func(map[string]interface{}, string) (string, bool)) string {
+	return pyStrWith(v, nil, &pyfmt.Options{IntKey: intKey})
 }
 
 // Traverse is Python TTP's traverse output function

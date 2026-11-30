@@ -207,6 +207,38 @@ var pySemanticsCases = []struct{ expr, want string }{
 	{"str(int)", "\"<class 'int'>\""},
 	{"str(type(int))", "\"<class 'type'>\""},
 	{"isinstance(True, int)", "True"},
+	// Python's bool is an int (#416): ==, in, dict keys, index, count.
+	{"1 == True", "True"},
+	{"0 == False", "True"},
+	{"True != 1", "False"},
+	{"1.0 == True", "True"},
+	{"2 == True", "False"},
+	{"(lambda x: x % 2 == 1 == True)(3)", "True"},
+	{"[1, 2] == [True, 2]", "True"},
+	{"(1,) == (True,)", "True"},
+	{"{1: 'a'} == {True: 'a'}", "True"},
+	{"[[0]] != [[False]]", "False"},
+	{"True in [1, 2]", "True"},
+	{"1 in [True]", "True"},
+	{"0 not in [False]", "False"},
+	{"1 in {True: 'x'}", "True"},
+	{"True in set([1])", "True"},
+	{"True in (2, 3)", "False"},
+	{"{1: 'a'}[True]", "'a'"},
+	{"{True: 'a'}[1]", "'a'"},
+	{"{1: 'a'}.get(True)", "'a'"},
+	{"{1: 'a'}.get(False, 'd')", "'d'"},
+	{"[1, 2][True]", "2"},
+	{"{1: 'a', True: 'b'}", "{1: 'b'}"},
+	{"{True: 'a', 1: 'b'}", "{True: 'b'}"},
+	{"len(set([1, True, 1.0]))", "1"},
+	{"dict([(0, 'a'), (False, 'b')])", "{0: 'b'}"},
+	{"{k: 1 for k in [1, True]}", "{1: 1}"},
+	{"[1, True].count(1)", "2"},
+	{"[0, 1].index(True)", "1"},
+	{"(True, 1).index(1)", "0"},
+	{"sum([True, True])", "2"},
+	{"int(True)", "1"},
 }
 
 // evalMacroExpr returns repr() of expr's value in a Starlark macro, or
@@ -322,6 +354,56 @@ func TestPythonSemanticsShadowing(t *testing.T) {
 		}
 		if got := pyReprOf(v); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.src, got, c.want)
+		}
+	}
+}
+
+// TestBoolIntStatements: a dict key set or deleted through a bool or an
+// int keeps the key Python's dict has (#416).
+func TestBoolIntStatements(t *testing.T) {
+	src := `def f():
+    d = {1: "a"}
+    d[True] = "b"
+    d[True] += "c"
+    e = {False: 0}
+    e[0] += 1
+    l = [1, 2]
+    l[True] = 5
+    g = {1: "x", 2: "y"}
+    del g[True]
+    h = {1: "a", 2: "b"}
+    h.update({True: "x"})
+    p = {0: "z"}.pop(False)
+    m = [True, 1, 2]
+    m.remove(1)
+    t = set([1])
+    t.add(True)
+    return [d, e, l, g, h, p, m, len(t)]
+`
+	globals, err := LoadStarlarkSource(src, PythonBuiltins())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := starlark.Call(&starlark.Thread{}, globals["f"], nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Python 3.12 gives this.
+	if got, want := pyReprOf(v), "[{1: 'bc'}, {False: 1}, [1, 5], {2: 'y'}, {1: 'x', 2: 'b'}, 'z', [1, 2], 1]"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// TestBoolIntLoudFailures: arithmetic and ordering between a bool and an
+// int, which Python computes, fail the macro rather than give another
+// value (#416).
+func TestBoolIntLoudFailures(t *testing.T) {
+	for _, expr := range []string{
+		"True + 1", "True * 3", "1 - False", "True < 2", "sorted([True, 0, 2])",
+		"max(True, 0)", "-True", "abs(True)", "True & 1", "True // 1", `"ab" * True`,
+	} {
+		if got := evalMacroExpr(t, expr); !strings.HasPrefix(got, "RAISE ") {
+			t.Errorf("%s: got %s, want a failure", expr, got)
 		}
 	}
 }

@@ -1,0 +1,5 @@
+<group name="vlans.{{ vid }}">
+vlan {{ vid }}
+ name {{ name }}
+</group>
+<output format="tabulate"/>

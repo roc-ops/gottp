@@ -202,18 +202,20 @@ func (ik *IntKeys) keysIn(v interface{}) []string {
 }
 
 // intKeyFormats are the formats that write a result's int keys as TTP
-// does: json (as strings, as json.dumps does), yaml and pprint, and no
-// format or raw, which return the results themselves.
-var intKeyFormats = map[string]bool{"": true, "raw": true, "json": true, "yaml": true, "pprint": true}
+// does: json (as strings, as json.dumps does), yaml and pprint, and table,
+// csv and tabulate (an int key in a cell's dict, a key= column or a
+// header, #406). They get IntKeys.Lookup as output.IntKeyArg.
+var intKeyFormats = map[string]bool{"json": true, "yaml": true, "pprint": true, "table": true, "csv": true, "tabulate": true}
 
 // checkIntKeyOutput fails an output that would show the results' int keys
-// (IntKeys) otherwise than TTP: a format other than intKeyFormats, a
-// custom formatter or returner, an output function other than traverse
-// (one that copies or rebuilds the results loses which keys are ints),
-// and a returner that prints or writes a value that isn't text (Python's
-// str() of it, which gottp writes with str keys). steps are the output's
-// steps (outputSteps), returners its returner names; value is what the
-// output starts from.
+// (IntKeys) otherwise than TTP: a format other than intKeyFormats, no
+// format or raw (which return the results themselves), a custom formatter
+// or returner, an output function other than traverse (one that copies or
+// rebuilds the results loses which keys are ints), and the syslog
+// returner without a text format (each message's JSON, which gottp writes
+// with str keys). The terminal and file returners write Python's str() of
+// a value with its int keys. steps are the output's steps (outputSteps),
+// returners its returner names; value is what the output starts from.
 func (ik *IntKeys) checkIntKeyOutput(label, format string, customFormat bool, steps, returners []string, customReturner func(string) bool, value interface{}) error {
 	if ik.Len() == 0 {
 		return nil
@@ -225,7 +227,7 @@ func (ik *IntKeys) checkIntKeyOutput(label, format string, customFormat bool, st
 	fail := func(what string) error {
 		return fmt.Errorf("%s: %s with dynamic_path_key_to_int: Python TTP gives it the int keys %s, which gottp's results hold as strings; use format json, yaml or pprint", label, what, strings.Join(keys, ", "))
 	}
-	if customFormat || !intKeyFormats[format] {
+	if customFormat || (format != "" && format != "raw" && !intKeyFormats[format]) {
 		return fail(fmt.Sprintf("format %q", format))
 	}
 	for _, s := range steps {
@@ -237,7 +239,7 @@ func (ik *IntKeys) checkIntKeyOutput(label, format string, customFormat bool, st
 		if customReturner(rt) {
 			return fail(fmt.Sprintf("custom returner %q", rt))
 		}
-		if (rt == "terminal" || rt == "file" || rt == "syslog") && (format == "" || format == "raw") {
+		if rt == "syslog" && (format == "" || format == "raw") {
 			return fail(fmt.Sprintf("returner %q without a text format", rt))
 		}
 	}

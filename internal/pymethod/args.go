@@ -116,6 +116,8 @@ func typeName(v interface{}) string {
 		return "float"
 	case []interface{}:
 		return "list"
+	case call.Tuple:
+		return "tuple"
 	case map[string]interface{}:
 		return "dict"
 	case nil:
