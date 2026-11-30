@@ -29,6 +29,42 @@ once more per template.
 
 A: No. GoTTP is a Go library.
 
+Upgrading to v0.2.0
+-------------------
+
+The `migration guide
+<https://github.com/roc-ops/gottp/blob/main/docs/MIGRATION_GUIDE.md#upgrading-from-v0114-to-v020>`__
+has a checklist of the changes most likely to affect you.
+
+**Q: My template with child templates returns a different shape.**
+
+A: A template with child ``<template>`` tags gives one result per child, as
+Python TTP's ``result()`` does
+(`#77 <https://github.com/roc-ops/gottp/issues/77>`_). Use
+``ParseOptions.Structure`` (``"list"`` or ``"dictionary"``) for a shape that
+doesn't depend on the template, and ``HasChildTemplates()`` to find the
+templates it affects.
+
+**Q: A template that worked now fails the parse with a Python error.**
+
+A: Match and group functions raise where TTP raises: ``to_float`` and
+``to_ip`` on text they can't read, ``join`` on a list of ints, ``greaterthan``
+after ``to_int``, ``{{ v | ignore }}``, and a call with an argument the
+function doesn't take. The error names TTP's exception. See
+:doc:`Match Variables/Functions` and :doc:`Groups/Functions`.
+
+**Q: My output now returns text instead of a list, or writes a file.**
+
+A: A formatter's text is the template's result, as in TTP, and
+``returner="file"`` and ``returner="syslog"`` now write files and send
+messages. See :doc:`Outputs/index`.
+
+**Q: ``_validation_valid_`` is gone from my records.**
+
+A: Group ``validate`` adds TTP's fields: ``valid`` (or the ``result=`` name),
+and the ``errors=`` field with Cerberus's errors dict
+(`#259 <https://github.com/roc-ops/gottp/issues/259>`_).
+
 Upgrading to v0.1.14
 --------------------
 
@@ -92,10 +128,9 @@ variables, read-only. TTP's functions and Python objects in ``_ttp_``
 A: Most are. ``geoip_lookup`` is a placeholder that returns empty fields for
 every IP, and ``to_ip`` gives text, so the ``ipaddress`` attributes TTP
 reads after it aren't there
-(`#324 <https://github.com/roc-ops/gottp/issues/324>`_). These are not
-available: group ``str_to_unicode``, and
-output ``validate`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
-``lookup``'s ``template=`` and ``group=`` sources are ignored
+(`#324 <https://github.com/roc-ops/gottp/issues/324>`_). Group
+``str_to_unicode`` is not available, and ``lookup``'s ``template=`` and
+``group=`` sources are ignored
 (`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
 They are skipped; the ``functions=`` form warns at compile time, the
 attribute form doesn't. Output ``validate_yangson`` isn't ported either: the

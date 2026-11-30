@@ -3,7 +3,7 @@
 This directory holds GoTTP's documentation:
 
 - [USER_GUIDE.md](USER_GUIDE.md): the user guide (Markdown)
-- [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md): upgrading to v0.1.14, and migrating from Python TTP
+- [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md): upgrading from v0.1.14 to v0.2.0 and from earlier releases, and migrating from Python TTP
 - `source/`: the reference documentation (Sphinx, reStructuredText)
 - [VIEWING_DOCS.md](VIEWING_DOCS.md): ways to read the documentation
 

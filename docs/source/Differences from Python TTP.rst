@@ -124,6 +124,10 @@ Matching and regexes
   ``(a|)+``, matches as in Python but captures its last non-empty iteration,
   where Python captures a last empty one
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-repeated-group-that-can-match-empty-337>`__).
+* A scoped ``(?a:...)`` negated category at the start of a regex (``(?a:\S)``)
+  finds what Python's regex engine matches; CPython's ``re.search`` skips
+  some such matches through a search optimization bug
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#research-and-a-scoped-a-category-at-the-start-of-a-regex-cpython-quirk>`__).
 * ``resuball`` with a dict variable fails the parse when its replacements can
   interact and their order may change the result; TTP runs them in the dict's order
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#resuball-with-a-dict-variable-whose-replacements-may-depend-on-their-order-336>`__).
@@ -156,15 +160,15 @@ Function arguments and type methods
 * Arguments are Python literals. An expression (``set(1+2)``) is passed as its
   text, and an unquoted word TTP can't evaluate (``set(auto-decision)``) is its
   text, both with a warning
-  (`expressions <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#arguments-that-are-python-expressions-d1-deliberate>`__,
+  (`expressions <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#arguments-that-are-python-expressions-deliberate>`__,
   `unquoted words <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#unquoted-words-python-ttp-cant-evaluate-gottp-extension>`__).
 * Python type methods: in-place methods (``sort``, ``pop``, ...) and methods
   with no JSON result are not ported; ``get(x)`` is ``dict.get``; dict literal
   keys are strings
-  (`in place <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#type-methods-that-change-the-value-in-place-f2-deliberate>`__,
-  `no JSON form <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#type-method-results-with-no-json-form-f2>`__,
-  `get(x) <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#getx-as-a-match-variable-function-f2>`__,
-  `arguments <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#type-method-arguments-f2>`__).
+  (`in place <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#type-methods-that-change-the-value-in-place-deliberate>`__,
+  `no JSON form <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#type-method-results-with-no-json-form>`__,
+  `get(x) <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#getx-as-a-match-variable-function>`__,
+  `arguments <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#type-method-arguments>`__).
 
 Template variables
 ------------------
@@ -194,7 +198,7 @@ Template variables
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#keys-that-are-one-python-key-but-two-strings>`__).
 * ``<vars>`` values written as JSON (``true``, ``null``) are read, with a
   warning; TTP fails to load them
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-values-that-are-json-not-python-gottp-extension-cluster-5>`__).
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-values-that-are-json-not-python-gottp-extension>`__).
 * An ``<output>`` body is read with the ``<vars>`` loader, so the
   differences above apply to it too, and a body with a line Python can't run
   still gives the settings gottp can read, with a warning naming the line
@@ -231,6 +235,17 @@ Template structure
   template text, with a warning; so are all of them when the rest don't nest
   as XML tags. TTP reads them as tags and fails or gives other results
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#short-tag-names-in-data-lines-gottp-extension-262>`__).
+* Tag names not in lower case (``<Group>``, ``<Output>``, ``<I>``) are read
+  by the rules of the short tag names, so one in a data line is template
+  text, with a warning; TTP reads each as a tag
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#tag-names-not-in-lower-case-in-data-lines-gottp-extension-268>`__).
+  ``<extend>`` expansion compares tag names without case, where TTP skips
+  an ``<extend>`` inside a ``<Group>``, a ``<Macro>`` for ``macro=`` and
+  ``<Group>`` tags in a filter
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#extend-reads-tag-names-in-any-case-gottp-extension-268>`__).
+* A group option written twice in different case (``<group Name="x"
+  name="y">``) fails to compile; TTP adds the values up
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-group-option-written-twice-in-different-case>`__).
 * ``delete`` is a gottp alias of the group function ``del``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-delete-gottp-alias>`__).
 * Group ``set(source)`` without a ``target`` reads the record's own
@@ -259,6 +274,14 @@ Outputs and numbers
 * Output ``dict_to_list`` lists a dict's values in the sorted order of its
   keys, where TTP uses insertion order
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-dict_to_list-275>`__).
+* A group's ``output=`` with ``results="per_template"`` and several inputs
+  keeps every input's other results in the first item and adds the group's
+  output results after it; TTP adds the later inputs' records to the last
+  group output result
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-specific-outputs-with-resultsper_template>`__).
+* A custom output function named ``format`` or ``load`` runs only when a
+  setting names it; TTP runs it on every output
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#custom-output-functions-named-format-or-load-266>`__).
 * ``<output format="json"/>`` writes TTP's text, but a whole float64 from a Go
   caller is written ``5.0``, and int and float keys sort as strings
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#numeric-types>`__).
@@ -304,7 +327,7 @@ Other open differences
 ``lookup(template=...)``, ``include=`` on ``<output>`` and more are
 tracked as issues.
 See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#other-open-differences>`__ and the
-`v0.2 TTP parity milestone <https://github.com/roc-ops/gottp/milestone/2>`_.
+`v0.3 TTP parity milestone <https://github.com/roc-ops/gottp/milestone/3>`_.
 
 The comparison test suite also normalises
 `float precision <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#float-precision>`__,
@@ -312,6 +335,36 @@ The comparison test suite also normalises
 `error messages <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#error-messages>`__, and notes that
 `list order <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#list-ordering>`__ and
 `to_unicode <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#unicode>`__ match.
+
+Changed in v0.2.0 to match TTP
+------------------------------
+
+Earlier gottp versions differed from TTP here. v0.2.0 behaves as TTP does,
+which can change the results of existing templates. The
+`migration guide <https://github.com/roc-ops/gottp/blob/main/docs/MIGRATION_GUIDE.md#upgrading-from-v0114-to-v020>`__
+has the details:
+
+* A template with child ``<template>`` tags gives one result per child
+  (`#77 <https://github.com/roc-ops/gottp/issues/77>`_).
+* A formatter's text is the template's result, the ``tabulate``, ``yaml``
+  and ``pprint`` formatters write Python's text, and the ``file`` and
+  ``syslog`` returners write and send
+  (`#98 <https://github.com/roc-ops/gottp/issues/98>`_,
+  `#254 <https://github.com/roc-ops/gottp/issues/254>`_).
+* Match and group functions bind their arguments and raise as their Python
+  definitions do (`#261 <https://github.com/roc-ops/gottp/issues/261>`_,
+  `#317 <https://github.com/roc-ops/gottp/issues/317>`_).
+* A line of text and ``set()`` variables matches only its text
+  (`#291 <https://github.com/roc-ops/gottp/issues/291>`_).
+* Cerberus validation is Cerberus 1.3.8's, and group ``validate`` adds TTP's
+  fields (`#259 <https://github.com/roc-ops/gottp/issues/259>`_).
+* ``<input url>``, a group's ``input=`` path, ``include=`` and ``<extend>``
+  read files as TTP does
+  (`#246 <https://github.com/roc-ops/gottp/issues/246>`_,
+  `#96 <https://github.com/roc-ops/gottp/issues/96>`_,
+  `#93 <https://github.com/roc-ops/gottp/issues/93>`_).
+* ``PythonParser`` routes inputs and adds up results as ``ttp()`` does
+  (`#198 <https://github.com/roc-ops/gottp/issues/198>`_).
 
 Changed in v0.1.14 to match TTP
 -------------------------------

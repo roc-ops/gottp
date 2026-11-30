@@ -20,7 +20,7 @@ copyright = '2025-2026, GoTTP Contributors'
 author = 'GoTTP Contributors'
 
 # The full version, including alpha/beta/rc tags
-release = '0.1.14'
+release = '0.2.0'
 
 # -- General configuration ---------------------------------------------------
 

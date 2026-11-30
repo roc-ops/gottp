@@ -20,12 +20,12 @@ The compliance measure is [test/ttpsuite](test/ttpsuite/README.md): TTP 0.10.1's
 
 Supported:
 
-- Template parsing, match variables, indicators (`_start_`, `_end_`, `_line_`, `_headers_`, ...), groups, nested groups, dynamic paths
-- `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>`, `<doc>`
-- Input loaders: text, yaml, json, csv, file, directory, url, database
+- Template parsing, match variables, indicators (`_start_`, `_end_`, `_line_`, `_headers_`, ...), groups, nested groups, dynamic paths, `pathchar`
+- `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>` (also inside groups), `<doc>`, child `<template>` tags (one result per child), TTP's short tag names (`<g>`, `<i>`, `<o>`, `<v>`, ...) and tag names in any case
+- Data loaders: `<input>` bodies are text, or `python`, `yaml` or `json` parameters; an `<input>`'s `url`, a group's `input=` path and `NewParser().AddInput` read files and directories; `<vars>` and `<lookup>` load `python`, `yaml`, `json`, `ini` and `csv`, from the tag or an `include=` file. There is no database or HTTP loader ([KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md#database-and-url-loaders)).
 - Output formatters: raw, json, yaml, csv, table, pprint, tabulate, jinja2 (a subset of Jinja2; templates outside it fail to compile) and excel (opt-in: `import _ "github.com/roc-ops/gottp/excel"`). `n2g` isn't ported: the parse fails ([#277](https://github.com/roc-ops/gottp/issues/277)).
 - Returners: self, terminal, file, syslog. **As in TTP, `file` and `syslog` write files and send UDP messages whenever a template that uses them is parsed, from the Go library too**, so check templates from elsewhere before you parse with them. In the browser editor (js/wasm) they do nothing. Compiling a template reads files too: `<extend template=...>` and `include=` on `<vars>` and `<lookup>` read any file the process can, and its text can show in warnings, results and errors. For template text from an untrusted source, compile with `CompileOptions{Sandbox: true}` (or `NewParserWithOptions(&ParserOptions{Sandbox: true})`), which fails the compile of a template that would read or write files, use the network, print or run Python ([#283](https://github.com/roc-ops/gottp/issues/283)).
-- Match, group, input and output functions, including output `deepdiff`, except these TTP functions, which are skipped: group `str_to_unicode`, and output `validate` ([#80](https://github.com/roc-ops/gottp/issues/80)). They warn in `functions=`/`chain=`, but not when written as group attributes ([#251](https://github.com/roc-ops/gottp/issues/251)). `lookup`'s `template=` and `group=` sources are ignored ([#306](https://github.com/roc-ops/gottp/issues/306)). Output `validate_yangson` isn't ported: the parse fails ([#276](https://github.com/roc-ops/gottp/issues/276))
+- Match, group, input and output functions, including output `deepdiff` and `validate` and Cerberus validation, except group `str_to_unicode`, which is skipped ([KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md#group-str_to_unicode)). It warns in `functions=`/`chain=`, but not when written as a group attribute ([#251](https://github.com/roc-ops/gottp/issues/251)). `lookup`'s `template=` and `group=` sources are ignored ([#306](https://github.com/roc-ops/gottp/issues/306)). Output `validate_yangson` isn't ported: the parse fails ([#276](https://github.com/roc-ops/gottp/issues/276))
 - Compile warnings for constructs gottp skips or reads differently (`GetWarnings()`)
 
 Regexes are read as Python regexes and run on Go's RE2 engine, so backreferences and lookaround are compile errors.
@@ -116,7 +116,7 @@ go get github.com/roc-ops/gottp
 ## Documentation
 
 - [User Guide](docs/USER_GUIDE.md): usage, warnings, custom functions, source maps, YANG validation
-- [Migration Guide](docs/MIGRATION_GUIDE.md): upgrading to v0.1.14, and migrating from Python TTP
+- [Migration Guide](docs/MIGRATION_GUIDE.md): upgrading from v0.1.14 to v0.2.0 and from earlier releases, and migrating from Python TTP
 - [Reference documentation](docs/source/) (Sphinx; build it with `cd docs && make html`): template syntax, functions, macros ([Macro Tag](docs/source/Macro%20Tag/))
 - [Known differences from Python TTP](test/comparison/KNOWN_DIFFERENCES.md)
 - [TTP test suite results](test/ttpsuite/README.md)
