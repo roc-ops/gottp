@@ -53,12 +53,25 @@ var pythonBuiltins = func() starlark.StringDict {
 		"bin":        starlark.NewBuiltin("bin", pyIntString(2, "0b")),
 		"oct":        starlark.NewBuiltin("oct", pyIntString(8, "0o")),
 		"hex":        starlark.NewBuiltin("hex", pyIntString(16, "0x")),
-		"str":        pyStr,
 		"repr":       pyRepr,
 		"len":        pyLen,
+		"type":       starlark.NewBuiltin("type", pyTypeBuiltin),
+		"print":      starlark.NewBuiltin("print", pyPrintBuiltin),
 	}
 	for k, v := range pyHelpers() {
 		d[k] = v
+	}
+	// The type built-ins are the type objects type() returns (#367), so
+	// that type(1) == int, int in {type(1)}, {int: "i"}[type(1)] and
+	// hash(type(1)) are Python's everywhere, not only in the comparisons
+	// rewritePython rewrites. Called, each makes a value as the built-in
+	// of its name does.
+	for _, v := range []starlark.Value{
+		starlark.String(""), starlark.MakeInt(0), starlark.Float(0), starlark.False,
+		starlark.NewList(nil), starlark.Tuple(nil), starlark.NewDict(0), starlark.NewSet(0), starlark.Bytes(""),
+	} {
+		t := pyTypeOf(v)
+		d[t.pyName] = t
 	}
 	return d
 }()
@@ -327,7 +340,7 @@ func isInstanceOf(x, classinfo starlark.Value) (bool, error) {
 		}
 		return false, nil
 	}
-	name, ok := pyTypeNames[classinfo]
+	name, ok := typeObjName(classinfo)
 	if !ok {
 		return false, fmt.Errorf("TypeError: isinstance() arg 2 must be a type, a tuple of types, or a union")
 	}

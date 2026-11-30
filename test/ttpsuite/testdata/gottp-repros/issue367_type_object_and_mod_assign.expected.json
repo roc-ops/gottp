@@ -1,0 +1,15 @@
+[
+ [
+  {
+   "g": {
+    "v": "abc",
+    "n": 7,
+    "t": "<class 'str'>",
+    "name": "int",
+    "conv": 8,
+    "inst": true,
+    "s": "abc=007.0"
+   }
+  }
+ ]
+]

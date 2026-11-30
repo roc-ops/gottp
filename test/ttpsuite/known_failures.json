@@ -105,6 +105,9 @@
   "gottp-repros/issue93_nested_extend_loads_all_tags": {
    "reason": "design: a template that a top-level extended template extends loads all its tags; TTP loads only its <group> and <extend> tags"
   },
+  "gottp-repros/issue365_macro_data_key_order": {
+   "reason": "design: a macro's data dict has its keys sorted, the same on every parse, where TTP keeps the order the record's values were added (#365; #376 would keep TTP's order)"
+  },
   "test_N2G_formatter/test_n2g_formatter": {
    "issue": 277,
    "reason": "format=\"n2g\" is not ported: the parse fails"

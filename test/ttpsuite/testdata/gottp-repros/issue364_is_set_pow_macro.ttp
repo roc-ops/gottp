@@ -1,0 +1,20 @@
+<macro>
+def m(data):
+    if data.get("desc") is None:
+        data["desc"] = "none"
+    data["has_vlan"] = data.get("vlan") is not None
+    data["is_str"] = type(data["intf"]) is str
+    data["vlans"] = sorted({int(v) for v in data["vlan"].split(",")})
+    data["known"] = data["intf"] in {"Gi1", "Gi2"}
+    data["mtu"] = 2 ** 10 + 2 * 3 ** 2
+    n = int(data["vlan"].split(",")[0])
+    n **= 2
+    data["sq"] = n
+    data["neg"] = -2 ** 2
+    data["tower"] = 2 ** 3 ** 2
+    return data
+</macro>
+<group name="intf" macro="m">
+interface {{ intf }}
+ switchport vlan {{ vlan }}
+</group>

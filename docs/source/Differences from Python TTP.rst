@@ -95,17 +95,25 @@ Macros
 ------
 
 * A ``<macro>`` without ``language`` is Starlark with Python built-ins and some
-  Python-only syntax added. f-strings, ``import``, ``try``, ``with``,
-  ``class`` and ``global`` still fail to compile. A generator expression
+  Python-only syntax added, ``is``, ``**`` and set literals among it
+  (`#364 <https://github.com/roc-ops/gottp/issues/364>`_); ``is`` with a str
+  or number literal fails the compile, as CPython warns there. f-strings,
+  ``import``, ``try``, ``with``, ``class``, ``global``, chained comparisons
+  and chained assignment still fail to compile
+  (`#377 <https://github.com/roc-ops/gottp/issues/377>`_). A generator expression
   computes all its items at once, and one that isn't a call's argument
   (``g = (x for x in y)``) fails the compile (`#228 <https://github.com/roc-ops/gottp/issues/228>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#starlark>`__).
 * Starlark's ``str()``, ``repr()``, ``%``, ``str.format``, ``len()``, string
   indexing and slicing, and ``type(x) == str`` follow Python
   (`#332 <https://github.com/roc-ops/gottp/issues/332>`_,
-  `#341 <https://github.com/roc-ops/gottp/issues/341>`_); ``type(x)`` itself
-  is still Starlark's type name (``"string"``) and ``print`` writes Starlark's
-  text (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#starlark>`__).
+  `#341 <https://github.com/roc-ops/gottp/issues/341>`_), as do ``type(x)``,
+  ``print`` and ``%=`` (`#367 <https://github.com/roc-ops/gottp/issues/367>`_);
+  ``type(x) == "dict"`` is still ``True``, for macros written for gottp
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#starlark>`__).
+* A macro's ``data`` has its keys sorted; TTP's are in the order the values
+  were added (`#365 <https://github.com/roc-ops/gottp/issues/365>`_,
+  `#376 <https://github.com/roc-ops/gottp/issues/376>`_).
 * A macro's changes to its block's globals last for one ``Parse``; in TTP they
   carry over to the next parse of the same parser (`#190 <https://github.com/roc-ops/gottp/issues/190>`_).
 * Each macro call has limits (``MacroLimits``): recursion fails past about

@@ -174,6 +174,39 @@ var pySemanticsCases = []struct{ expr, want string }{
 	{"str == type(\"a\")", "True"},
 	{"type(\"a\") == type(\"b\")", "True"},
 	{"type(\"a\") == type(1)", "False"},
+	// #364
+	{"None is None", "True"},
+	{"[1] is [1]", "False"},
+	{"(lambda a: a is a)([1])", "True"},
+	{"(lambda a: a is not None)(0)", "True"},
+	{"type(\"a\") is str", "True"},
+	{"type(1) is not int", "False"},
+	{"2 ** 10", "1024"},
+	{"-2 ** 2", "-4"},
+	{"2 ** 3 ** 2", "512"},
+	{"2 ** -2", "0.25"},
+	{"0 ** -1", "RAISE ZeroDivisionError"},
+	{"\"a\" ** 2", "RAISE TypeError"},
+	{"(lambda n: n ** 2)(1.5)", "2.25"},
+	{"str({1, 2})", "'{1, 2}'"},
+	{"sorted({3, 1, 2})", "[1, 2, 3]"},
+	{"sorted({x % 3 for x in range(10)})", "[0, 1, 2]"},
+	{"len({\"a\", \"a\"})", "1"},
+	// #367
+	{"str(type(\"a\"))", "\"<class 'str'>\""},
+	{"repr(type([]))", "\"<class 'list'>\""},
+	{"type({}).__name__", "'dict'"},
+	{"type(None).__name__", "'NoneType'"},
+	{"type(1)(\"7\")", "7"},
+	{"isinstance(\"a\", type(\"b\"))", "True"},
+	{"[type(x) for x in [1, \"a\"]] == [int, str]", "True"},
+	{"str in [type(1), type(\"a\")]", "True"},
+	{"len({type(1), type(2), int})", "1"},
+	{"{int: \"i\"}[type(1)]", "'i'"},
+	{"type(1) is int", "True"},
+	{"str(int)", "\"<class 'int'>\""},
+	{"str(type(int))", "\"<class 'type'>\""},
+	{"isinstance(True, int)", "True"},
 }
 
 // evalMacroExpr returns repr() of expr's value in a Starlark macro, or
@@ -244,16 +277,22 @@ print(json.dumps(out))
 	}
 }
 
-// TestStarlarkTypeNameComparison: type() still returns Starlark's type
-// name, so a macro written for gottp that compares it with one
-// (type(x) == "dict") keeps working.
+// TestStarlarkTypeNameComparison: type() returns a type object (#367),
+// but a macro written for gottp when it returned Starlark's type name, and
+// that compares it with one (type(x) == "dict"), keeps working.
 func TestStarlarkTypeNameComparison(t *testing.T) {
 	for expr, want := range map[string]string{
-		`type({}) == "dict"`:          "True",
-		`type("a") == "string"`:       "True",
-		`type("a") != "string"`:       "False",
-		`type(1) in ("int", "float")`: "True",
-		`type("a")`:                   "'string'",
+		`type({}) == "dict"`:                "True",
+		`"dict" == type({})`:                "True",
+		`type("a") == "string"`:             "True",
+		`type("a") != "string"`:             "False",
+		`type("a") == "str"`:                "False",
+		`type(1) in ("int", "float")`:       "True",
+		`type(1) not in ["int", "float"]`:   "False",
+		`type(1) in {"int": 1}`:             "True",
+		`type([]) in ("dict", list)`:        "True",
+		`type("a")`:                         "<class 'str'>",
+		`(lambda t: t == "dict")(type({}))`: "False",
 	} {
 		if got := evalMacroExpr(t, expr); got != want {
 			t.Errorf("%s: got %s, want %s", expr, got, want)

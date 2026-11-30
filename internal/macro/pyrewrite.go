@@ -1,6 +1,8 @@
 package macro
 
 import (
+	"fmt"
+
 	"go.starlark.net/syntax"
 )
 
@@ -15,43 +17,148 @@ import (
 //   - x.find(...), rfind, index, rindex, count, startswith and endswith,
 //     whose offsets count characters;
 //   - a == b and a != b where a or b is a type built-in (str, int, ...) or
-//     a call of type(), and type(x) in (...) and not in, so that
-//     type("a") == str is True.
+//     a call of type(), and type(x) in ... and not in, so that
+//     type("a") == str is True (and type(x) == "dict", for macros written
+//     for gottp when type() returned Starlark's name of the type);
+//   - x is y and x is not y (marked by pythonOperators, #364): == and !=
+//     when either is None, True or False, which are singletons, typeEqual
+//     when either is a type (type(x) is str), else Python's identity
+//     (pyIs); either a str, bytes or number literal (x is "a", x is 1) is
+//     refused (*UnsupportedSyntaxError), as CPython's answer depends on
+//     interning and it warns;
+//   - x %= y, Python's %, and x **= y (marked), Python's **, as x = x % y
+//     and x = x ** y (#367); the target is evaluated twice, so one with a
+//     call in it (d[f()] %= 1) is refused (*UnsupportedSyntaxError).
 //
 // An assignment's target (x[i] = v, x[i] += 1) stays as it is. A name the
 // block binds itself (a function or variable called type or str) isn't a
 // built-in, so its comparisons stay as they are.
-func rewritePython(f *syntax.File) {
-	bound := boundNames(f)
-	rw := &pyRewriter{bound: bound}
+func rewritePython(f *syntax.File, marks pyMarks) error {
+	rw := &pyRewriter{bound: boundNames(f), marks: marks}
 	for _, stmt := range f.Stmts {
 		rw.stmt(stmt)
 	}
+	return rw.err
 }
 
 type pyRewriter struct {
 	bound map[string]bool
+	marks pyMarks
+	err   error // the first UnsupportedSyntaxError
 }
 
-// typeBuiltins are the built-ins type() == compares with, and the name
-// Starlark's type() gives for each.
-var typeBuiltins = map[string]string{
-	"str": "string", "int": "int", "float": "float", "bool": "bool", "list": "list",
-	"tuple": "tuple", "dict": "dict", "set": "set", "bytes": "bytes",
+// typeBuiltins are the built-ins type() == compares with.
+var typeBuiltins = map[string]bool{
+	"str": true, "int": true, "float": true, "bool": true, "list": true,
+	"tuple": true, "dict": true, "set": true, "bytes": true,
 }
 
-// typeNameLiteral returns e, a type built-in, as the literal of the name
-// type() gives for it, or nil when e isn't one.
-func (rw *pyRewriter) typeNameLiteral(e syntax.Expr) syntax.Expr {
+// mark returns what the operator at pos was in Python (pythonOperators).
+func (rw *pyRewriter) mark(pos syntax.Position) pyMark {
+	if rw.marks == nil {
+		return 0
+	}
+	return rw.marks[[2]int32{pos.Line, pos.Col}]
+}
+
+// isSingleton reports whether e is None, True or False.
+func isSingleton(e syntax.Expr) bool {
+	for {
+		p, ok := e.(*syntax.ParenExpr)
+		if !ok {
+			break
+		}
+		e = p.X
+	}
 	id, ok := e.(*syntax.Ident)
-	if !ok || rw.bound[id.Name] {
-		return nil
+	return ok && (id.Name == "None" || id.Name == "True" || id.Name == "False")
+}
+
+// valueLiteralKind returns Python's name of the kind of literal e is (a
+// str, bytes, int or float literal, perhaps signed or in parentheses), or
+// "" for any other expression; None, True and False are not.
+func valueLiteralKind(e syntax.Expr) string {
+	for {
+		switch x := e.(type) {
+		case *syntax.ParenExpr:
+			e = x.X
+			continue
+		case *syntax.UnaryExpr:
+			if x.X != nil && (x.Op == syntax.MINUS || x.Op == syntax.PLUS || x.Op == syntax.TILDE) {
+				e = x.X
+				continue
+			}
+		case *syntax.Literal:
+			switch x.Token {
+			case syntax.STRING:
+				return "str"
+			case syntax.BYTES:
+				return "bytes"
+			case syntax.INT:
+				return "int"
+			case syntax.FLOAT:
+				return "float"
+			}
+		}
+		return ""
 	}
-	name, ok := typeBuiltins[id.Name]
+}
+
+// cloneRead returns a copy of e, an augmented assignment's target, to read
+// it with, or false when evaluating it twice could differ from once: only
+// names, literals, and attributes and subscripts of those are safe.
+func cloneRead(e syntax.Expr) (syntax.Expr, bool) {
+	switch x := e.(type) {
+	case *syntax.Ident:
+		return &syntax.Ident{NamePos: x.NamePos, Name: x.Name}, true
+	case *syntax.Literal:
+		c := *x
+		return &c, true
+	case *syntax.ParenExpr:
+		in, ok := cloneRead(x.X)
+		return &syntax.ParenExpr{Lparen: x.Lparen, X: in, Rparen: x.Rparen}, ok
+	case *syntax.UnaryExpr:
+		if x.Op != syntax.MINUS && x.Op != syntax.PLUS || x.X == nil {
+			return nil, false
+		}
+		in, ok := cloneRead(x.X)
+		return &syntax.UnaryExpr{OpPos: x.OpPos, Op: x.Op, X: in}, ok
+	case *syntax.DotExpr:
+		in, ok := cloneRead(x.X)
+		return &syntax.DotExpr{X: in, Dot: x.Dot, NamePos: x.NamePos, Name: &syntax.Ident{NamePos: x.Name.NamePos, Name: x.Name.Name}}, ok
+	case *syntax.IndexExpr:
+		a, ok1 := cloneRead(x.X)
+		b, ok2 := cloneRead(x.Y)
+		return &syntax.IndexExpr{X: a, Lbrack: x.Lbrack, Y: b, Rbrack: x.Rbrack}, ok1 && ok2
+	}
+	return nil, false
+}
+
+// augmented rewrites s when it is x %= y or a marked x **= y, as
+// x = x % y or x = x ** y with the helper, and reports whether it was.
+func (rw *pyRewriter) augmented(s *syntax.AssignStmt) bool {
+	var name, op string
+	switch {
+	case s.Op == syntax.PERCENT_EQ:
+		name, op = pyPercentName, "%="
+	case s.Op == syntax.STAR_EQ && rw.mark(s.OpPos) == markPowAssign:
+		name, op = pyPowName, "**="
+	default:
+		return false
+	}
+	read, ok := cloneRead(s.LHS)
 	if !ok {
-		return nil
+		if rw.err == nil {
+			rw.err = &UnsupportedSyntaxError{Pos: s.OpPos, Msg: "an augmented assignment " + op + " whose target has a call in it, such as d[f()] " + op + " y, is not supported in gottp's macros: gottp evaluates the target twice; assign the key to a variable first"}
+		}
+		return true
 	}
-	return &syntax.Literal{Token: syntax.STRING, TokenPos: id.NamePos, Raw: `"` + name + `"`, Value: name}
+	rhs := rw.expr(s.RHS)
+	read = rw.expr(read)
+	s.LHS = rw.target(s.LHS)
+	s.Op = syntax.EQ
+	s.RHS = helperCall(s.RHS, name, read, rhs)
+	return true
 }
 
 // isNumber reports whether e is an int or float literal.
@@ -78,6 +185,9 @@ func (rw *pyRewriter) stmts(list []syntax.Stmt) {
 func (rw *pyRewriter) stmt(s syntax.Stmt) {
 	switch s := s.(type) {
 	case *syntax.AssignStmt:
+		if rw.augmented(s) {
+			return
+		}
 		s.LHS = rw.target(s.LHS)
 		s.RHS = rw.expr(s.RHS)
 	case *syntax.ExprStmt:
@@ -152,8 +262,7 @@ func helperCall(e syntax.Expr, name string, args ...syntax.Expr) *syntax.CallExp
 func (rw *pyRewriter) isTypeOperand(e syntax.Expr) bool {
 	switch x := e.(type) {
 	case *syntax.Ident:
-		_, ok := typeBuiltins[x.Name]
-		return ok && !rw.bound[x.Name]
+		return typeBuiltins[x.Name] && !rw.bound[x.Name]
 	case *syntax.CallExpr:
 		return rw.isTypeCall(x)
 	case *syntax.ParenExpr:
@@ -173,53 +282,38 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 		return nil
 	case *syntax.BinaryExpr:
 		// Read the operands before they are rewritten.
+		var is pyMark
+		if x.Op == syntax.EQL || x.Op == syntax.NEQ {
+			is = rw.mark(x.OpPos)
+		}
 		typeCmp := (x.Op == syntax.EQL || x.Op == syntax.NEQ) && (rw.isTypeOperand(x.X) || rw.isTypeOperand(x.Y))
 		typeIn := x.Op == syntax.IN || x.Op == syntax.NOT_IN
 		if typeIn {
 			c, ok := x.X.(*syntax.CallExpr)
 			typeIn = ok && rw.isTypeCall(c)
 		}
-		// type(x) == str is type(x) == "string", Starlark's name, which
-		// needs no helper; so is type(x) in (str, bytes).
-		if typeCmp {
-			if c, ok := x.X.(*syntax.CallExpr); ok && rw.isTypeCall(c) {
-				if lit := rw.typeNameLiteral(x.Y); lit != nil {
-					x.X, x.Y = rw.expr(x.X), lit
-					return x
-				}
-			}
-			if c, ok := x.Y.(*syntax.CallExpr); ok && rw.isTypeCall(c) {
-				if lit := rw.typeNameLiteral(x.X); lit != nil {
-					x.X, x.Y = lit, rw.expr(x.Y)
-					return x
-				}
-			}
-		}
-		if typeIn {
-			var items []syntax.Expr
-			switch y := x.Y.(type) {
-			case *syntax.TupleExpr:
-				items = y.List
-			case *syntax.ParenExpr:
-				if t, ok := y.X.(*syntax.TupleExpr); ok {
-					items = t.List
-				}
-			case *syntax.ListExpr:
-				items = y.List
-			}
-			lits := make([]syntax.Expr, len(items))
-			for i, item := range items {
-				if lits[i] = rw.typeNameLiteral(item); lits[i] == nil {
-					lits = nil
+		// x is "Gi1/0", x is 1001: CPython's answer depends on interning
+		// and its small-int cache (int("1001") is 1001 is False) and it
+		// warns, so gottp refuses it rather than guess.
+		if is != 0 && rw.err == nil {
+			for _, op := range [2]syntax.Expr{x.X, x.Y} {
+				if kind := valueLiteralKind(op); kind != "" {
+					word := "is"
+					if is == markIsNot {
+						word = "is not"
+					}
+					art := "a"
+					if kind == "int" {
+						art = "an"
+					}
+					rw.err = &UnsupportedSyntaxError{Pos: x.OpPos, Msg: fmt.Sprintf("%q with %s %s literal is not supported in gottp's macros: Python compares identity, which for %s %s depends on the interpreter, and warns; use == to compare values", word, art, kind, art, kind)}
 					break
 				}
 			}
-			if len(lits) > 0 {
-				copy(items, lits)
-				x.X = rw.expr(x.X)
-				return x
-			}
 		}
+		// x is None, x is True: Starlark's ==, as None, True and False
+		// equal only themselves.
+		singleton := is != 0 && (isSingleton(x.X) || isSingleton(x.Y))
 		x.X = rw.expr(x.X)
 		x.Y = rw.expr(x.Y)
 		var out syntax.Expr
@@ -227,6 +321,13 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 		case typeCmp:
 			out = helperCall(x, pyTypeEqName, x.X, x.Y)
 			if x.Op == syntax.NEQ {
+				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
+			}
+		case singleton:
+			return x
+		case is != 0:
+			out = helperCall(x, pyIsName, x.X, x.Y)
+			if is == markIsNot {
 				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
 			}
 		case typeIn:

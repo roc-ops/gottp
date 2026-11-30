@@ -207,6 +207,70 @@ def f():
         out.append(i)
         i += 1
     return N, fact(5), out`,
+	// #364: is and is not
+	`def f(d=None, e=[1]):
+    x = [1]
+    y = x
+    return [d is None, d is not None, x is y, x is [1], x is not [1], e is not None,
+        True is True, d is True, e is False, None is not None, (d) is (None),
+        type("a") is str, type(1) is not str, len is len, x is not y]`,
+	// #364: **, **= and %=
+	`def f():
+    a = 2 ** 10
+    b = -2 ** 2
+    x = 3
+    x **= 2
+    s = "%s-%s"
+    s %= ("a", [1])
+    n = 17
+    n %= 5
+    d = {"k": "%05.1f"}
+    d["k"] %= 3.14159
+    return [a, b, 2 ** -1, 2 ** 3 ** 2, (2 ** 3) ** 2, [1, 2][1] ** 2, 2 * 3 ** 2,
+        "%d" % 2 ** 3, x, 10 ** 20, 4 ** .5, 1e-1 ** 2, (-8) ** 2,
+        [i ** 2 for i in range(4)], -x**-1, True ** 2, s, n, d["k"]]`,
+	// #364: set displays and comprehensions
+	`def f():
+    s = {3, 1, 2}
+    t = {c for c in "abca"}
+    u = {1, 2} | {2, 3}
+    s.add(4)
+    return [sorted(s), sorted(t), sorted(u), len({1, 1, 1}), 2 in {1, 2},
+        {"a": {1, 2} == {2, 1}}, sorted({(1, 2), (1, 2)}), {}, {"k": 1}, {k: 0 for k in "a"}]`,
+	// #364: a ** operand, an is and a set display stop at the end of a
+	// logical line, but not inside brackets or after a backslash
+	`def f():
+    g = 3
+    x = g
+    (2) ** 2
+    y = x ** 2
+    (a, b) = (y, 1)
+    n = 2 ** 3
+    out = []
+    [out.append(i) for i in range(2)]
+    r = x ** 2  # a comment
+
+    [r]
+    z = [1]
+    w = z
+    (w) is z
+    k = (z
+        is w)
+    m = 2 ** n
+    {m, 1}
+    p = [3] \
+        [0] ** 2
+    q = 2 \
+        ** 3
+    u = {m,
+        1}
+    return [x, y, a, b, n, out, r, k, m, p, q, sorted(u), [i ** 2
+        for i in range(3)]]`,
+	// #367: type()
+	`def f():
+    return [str(type("a")), type([]).__name__, str(type(None)), type("x")(5),
+        isinstance(1, type(2)), "%s" % type(1.0), repr(type({})), type(1) == type(2),
+        type(1) != type(2.0), str(type(True))]`,
 }
 
 // TestPythonSourceDifferential runs each of pythonSourceCases in Python

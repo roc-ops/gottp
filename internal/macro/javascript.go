@@ -12,8 +12,13 @@ import (
 
 // JavaScriptEngine executes JavaScript macros
 type JavaScriptEngine struct {
-	mu         sync.RWMutex
-	macros     map[string]string // macro name -> source code
+	mu     sync.RWMutex
+	macros map[string]string // macro name -> source code, for RegisterMacro
+	// blocks are the sources RegisterMacroSource registered, in order.
+	// A call runs them all in its VM, so every block's functions exist and
+	// a later block's function replaces an earlier one's of the same name
+	// (#366), as with Starlark blocks.
+	blocks     []string
 	ttpContext map[string]interface{}
 }
 
@@ -40,18 +45,19 @@ func (e *JavaScriptEngine) RegisterMacro(name, source string) error {
 	return nil
 }
 
-// RegisterMacroSource registers macro source code directly
+// RegisterMacroSource registers a macro block: every function it defines
+// can be run as a macro, with those of the blocks registered before it.
+// The block is validated by running it after those blocks, as a call runs
+// it, so a top-level let or const that an earlier block declared too
+// fails here, not in every call.
 func (e *JavaScriptEngine) RegisterMacroSource(source string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	// Validate the source
-	if err := validateJS(source); err != nil {
+	if err := validateJS(append(e.blocks[:len(e.blocks):len(e.blocks)], source)...); err != nil {
 		return fmt.Errorf("failed to validate JavaScript macro source: %w", err)
 	}
-
-	// Store source
-	e.macros["_source_"] = source
+	e.blocks = append(e.blocks, source)
 	return nil
 }
 
@@ -59,10 +65,10 @@ func (e *JavaScriptEngine) RegisterMacroSource(source string) error {
 // run when it is registered, as MaxBlockSteps bounds a Starlark block's.
 const jsBlockTimeout = 2 * time.Second
 
-// validateJS runs a block's source in a new VM, with the load-time _ttp_
-// (jsLoadTimeTTP) that its top-level code sees when a macro call runs it,
-// and returns its error.
-func validateJS(source string) error {
+// validateJS runs blocks' sources, in order, in a new VM, with the
+// load-time _ttp_ (jsLoadTimeTTP) that their top-level code sees when a
+// macro call runs them, and returns the first error.
+func validateJS(sources ...string) error {
 	vm := goja.New()
 	vm.SetMaxCallStackSize(DefaultMaxDepth)
 	timer := time.AfterFunc(jsBlockTimeout, func() {
@@ -72,8 +78,12 @@ func validateJS(source string) error {
 	if err := vm.Set("_ttp_", jsLoadTimeTTP(vm)); err != nil {
 		return err
 	}
-	_, err := vm.RunString(source)
-	return err
+	for _, source := range sources {
+		if _, err := vm.RunString(source); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ExecuteMacro executes a JavaScript macro function
@@ -114,19 +124,20 @@ func (e *JavaScriptEngine) ExecuteMacroCall(name string, data interface{}, d TTP
 	}, limits)
 }
 
-// call runs macro name on data in a new VM: the block's source runs with
-// the load-time _ttp_ (empty vars, global_vars and macro, as a Starlark
-// block's top-level code sees), then the macro with the _ttp_ ttp makes,
-// given the block's functions.
+// call runs macro name on data in a new VM: the blocks' sources run, in
+// order, with the load-time _ttp_ (empty vars, global_vars and macro, as a
+// Starlark block's top-level code sees), then the macro with the _ttp_
+// ttp makes, given the blocks' functions. A macro RegisterMacro registered
+// by name runs its own source instead.
 func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja.Runtime, macros *goja.Object) (goja.Value, error), limits Limits) (result, arg interface{}, err error) {
 	// Find macro source
 	e.mu.RLock()
-	source, found := e.macros[name]
-	if !found {
-		source, found = e.macros["_source_"]
+	sources := e.blocks
+	if source, ok := e.macros[name]; ok {
+		sources = []string{source}
 	}
 	e.mu.RUnlock()
-	if !found {
+	if len(sources) == 0 {
 		return nil, nil, notFound(name)
 	}
 
@@ -156,8 +167,10 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	if err := vm.Set("_ttp_", jsLoadTimeTTP(vm)); err != nil {
 		return nil, nil, err
 	}
-	if _, err := vm.RunString(source); err != nil {
-		return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", limitErr(err))
+	for _, source := range sources {
+		if _, err := vm.RunString(source); err != nil {
+			return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", limitErr(err))
+		}
 	}
 
 	// Get the function. A name the source doesn't define is skipped, as
@@ -248,9 +261,11 @@ func (e *JavaScriptEngine) goToJS(vm *goja.Runtime, v interface{}) goja.Value {
 		}
 		return arr
 	case map[string]interface{}:
+		// Sorted, as a Starlark macro's dict, so that Object.keys and
+		// for...in give one order every time (#365).
 		obj := vm.NewObject()
-		for k, v := range val {
-			obj.Set(k, e.goToJS(vm, v))
+		for _, k := range sortedKeys(val) {
+			obj.Set(k, e.goToJS(vm, val[k]))
 		}
 		return obj
 	case nil:

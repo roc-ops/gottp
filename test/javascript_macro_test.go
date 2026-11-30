@@ -205,3 +205,86 @@ value=test
 	}
 }
 
+
+// parseJSON compiles template, parses data and returns the result as JSON.
+func parseJSON(t *testing.T, template, data string) string {
+	t.Helper()
+	compiled, err := gottp.CompileTemplate(template)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	result, err := compiled.Parse(gottp.Inputs{"Default_Input": data}, nil, nil)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	b, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestJavaScriptMacroSeveralBlocks: every JavaScript block's functions
+// can run, as every Starlark block's can (#366); a later block's function
+// replaces an earlier one's of the same name.
+func TestJavaScriptMacroSeveralBlocks(t *testing.T) {
+	got := parseJSON(t, `
+<macro language="js">
+function a(d) { d.a = 1; return d; }
+function c(d) { d.c = "first"; return d; }
+</macro>
+<macro language="js">
+function b(d) { d.b = 2; return d; }
+function c(d) { d.c = "second"; return d; }
+</macro>
+<group name="g" macro="a, b, c">
+interface {{ intf }}
+</group>
+`, "interface Gi1\n")
+	want := `[{"g":{"a":1,"b":2,"c":"second","intf":"Gi1"}}]`
+	if got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// TestJavaScriptMacroBlockRedeclares: a block whose top-level let repeats
+// an earlier block's is skipped, as a block that fails to load is, rather
+// than fail every call: its macro is not found, and the data is kept.
+func TestJavaScriptMacroBlockRedeclares(t *testing.T) {
+	got := parseJSON(t, `
+<macro language="js">
+let n = 1;
+function a(d) { d.a = n; return d; }
+</macro>
+<macro language="js">
+let n = 2;
+function b(d) { d.b = n; return d; }
+</macro>
+<group name="g" macro="a, b">
+interface {{ intf }}
+</group>
+`, "interface Gi1\n")
+	want := `[{"g":{"a":1,"intf":"Gi1"}}]`
+	if got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// TestMacroDataKeyOrder: a group macro's data dict has its keys in one
+// order, sorted, on every parse, in Starlark and JavaScript (#365).
+func TestMacroDataKeyOrder(t *testing.T) {
+	for lang, block := range map[string]string{
+		"starlark": "<macro>\ndef m(data):\n    data['keys'] = list(data.keys())\n    data['s'] = str({k: 0 for k in data if k != 'keys'})\n    return data\n</macro>",
+		"js":       "<macro language=\"js\">\nfunction m(data) { data.keys = Object.keys(data); return data; }\n</macro>",
+	} {
+		for i := 0; i < 20; i++ {
+			got := parseJSON(t, block+"\n<group name=\"g\" macro=\"m\">\n{{ z }} {{ a }} {{ m }} {{ b }}\n</group>\n", "1 2 3 4\n")
+			if !strings.Contains(got, `"keys":["a","b","m","z"]`) {
+				t.Fatalf("%s, parse %d: %s, want keys a, b, m, z", lang, i, got)
+			}
+			if lang == "starlark" && !strings.Contains(got, `"s":"{'a': 0, 'b': 0, 'm': 0, 'z': 0}"`) {
+				t.Fatalf("%s, parse %d: %s, want str(data) in sorted order", lang, i, got)
+			}
+		}
+	}
+}

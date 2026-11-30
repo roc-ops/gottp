@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"intf","src_range":[0,43],"record":{"desc":"none","has_vlan":true,"intf":"Gi1","is_str":true,"known":true,"mtu":1042,"neg":-4,"sq":900,"tower":512,"vlan":"30,10,20,10","vlans":[10,20,30]}},
+  {"group_path":"intf","src_range":[43,76],"record":{"desc":"none","has_vlan":true,"intf":"Gi9","is_str":true,"known":false,"mtu":1042,"neg":-4,"sq":25,"tower":512,"vlan":"5","vlans":[5]}}
+ ]
+}
