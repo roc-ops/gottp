@@ -32,6 +32,9 @@ API
   ``<template>`` tags ``Parse`` returns one item per child template, as
   ``result()`` does; ``ParseOptions.Structure`` gives TTP's
   ``structure="list"`` or ``"dictionary"`` shape for any template.
+  ``PythonParser.ResultWithOptions`` with a structure other than
+  ``list``, ``dictionary`` or ``flat_list`` returns an error, where TTP's
+  ``result()`` returns ``None``.
 * Errors are Go errors. A function call gottp can't read is a compile error,
   where TTP stops with ``SystemExit`` or ``TypeError``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#broken-function-calls-are-compile-errors>`__). An unknown
@@ -185,7 +188,9 @@ Template structure
   TTP's, in TTP's positions. gottp also parses the root template's own
   groups, with the root's own ``<input>`` data (as a template of their own,
   the last item of the results), sends the data passed to ``Parse`` to every
-  child (``AddInput`` sends it where TTP does), and keeps a child's own child templates'
+  child (``AddInput`` sends it where TTP does, except that with the default
+  template name it also reaches the root template's own groups, which TTP
+  ignores), and keeps a child's own child templates'
   records; TTP drops them
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#child-templates-the-root-templates-own-groups-and-grandchild-templates-197-77>`__).
 * A tag TTP doesn't know inside a group (``<td>{{ v }}</td>``, ``<b>``,

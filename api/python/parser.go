@@ -442,15 +442,22 @@ func (p *Parser) AddInputWithOptions(data string, options *InputOptions) error {
 	if err != nil {
 		return err
 	}
-	p.bindInput(in, inputOptions(options))
+	if !p.bindInput(in, inputOptions(options)) {
+		return fmt.Errorf("%w: %s", ErrInputNotBound, p.warnings[len(p.warnings)-1])
+	}
 	return nil
 }
 
-// bindInput adds in to the templates opts.TemplateName names.
-func (p *Parser) bindInput(in []compiled.Input, opts InputOptions) {
+// ErrInputNotBound is the error AddInputWithOptions wraps when the input
+// goes to no template (the warning GetWarnings also gives).
+var ErrInputNotBound = errors.New("input added to no template")
+
+// bindInput adds in to the templates opts.TemplateName names, and
+// reports whether any took it (else it adds a warning).
+func (p *Parser) bindInput(in []compiled.Input, opts InputOptions) bool {
 	if len(p.templates) == 0 {
 		p.warnings = append(p.warnings, "AddInput: no templates to add the input to, add templates first (Python TTP: \"ttp.add_input: no TTP templates to associate input data with, load template(s) first.\")")
-		return
+		return false
 	}
 	added := false
 	for _, t := range p.templates {
@@ -462,6 +469,7 @@ func (p *Parser) bindInput(in []compiled.Input, opts InputOptions) {
 	if !added {
 		p.warnings = append(p.warnings, fmt.Sprintf("AddInput: no template is named %q, so the input %q is added to none (give the template's name, or AllTemplates)", opts.TemplateName, opts.InputName))
 	}
+	return added
 }
 
 // inputOptions returns options with their defaults filled in.

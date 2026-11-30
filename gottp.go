@@ -2,6 +2,7 @@ package gottp
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/roc-ops/gottp/api/python"
@@ -130,6 +131,12 @@ type CompileOptions struct {
 // ErrSandbox is the error (errors.Is) a template fails to compile, load or
 // parse with when the Sandbox option refuses one of its side effects.
 var ErrSandbox = sandbox.ErrDisallowed
+
+// ErrInputNotBound is the error (errors.Is) PythonParser.AddInput and
+// AddInputWithOptions return when the input goes to no template: none is
+// added yet, or none has the name the input is for. Python TTP logs this
+// and goes on, so a caller that wants TTP's behaviour can ignore it.
+var ErrInputNotBound = python.ErrInputNotBound
 
 // compilerOptions returns the internal compile options of options.
 func compilerOptions(options *CompileOptions) compiler.Options {
@@ -364,10 +371,10 @@ func (ct *CompiledTemplate) GetWarnings() []string {
 
 // ParseResult contains the parsed results and validation results
 type ParseResult struct {
-	Data             interface{}                          // Parsed data
+	Data              interface{}                       // Parsed data
 	ValidationResults map[string]*yang.ValidationResult // YANG validation results by group name
-	SourceMap        *SourceMap                          // Source map tracking input positions to results (optional)
-	KeyFields        map[string][]string                // group name -> key field names (from keys= attribute on <group>)
+	SourceMap         *SourceMap                        // Source map tracking input positions to results (optional)
+	KeyFields         map[string][]string               // group name -> key field names (from keys= attribute on <group>)
 }
 
 // SourceMap tracks which parts of input text matched which template patterns
@@ -388,18 +395,18 @@ type InputSourceMap struct {
 
 // LineMapping represents the mapping for a single line of input
 type LineMapping struct {
-	LineNumber int            // 0-indexed line number
-	Matched    bool           // whether this line matched
+	LineNumber int             // 0-indexed line number
+	Matched    bool            // whether this line matched
 	Matches    []*MatchMapping // matches on this line
 }
 
 // MatchMapping represents a single match on a line
 type MatchMapping struct {
-	StartCol     int                    // start column (0-indexed)
-	EndCol       int                    // end column (exclusive)
-	GroupName    string                 // group name that matched
-	PatternIndex int                    // pattern index within group
-	Variables    map[string]*VarRange   // variable name -> character range
+	StartCol     int                  // start column (0-indexed)
+	EndCol       int                  // end column (exclusive)
+	GroupName    string               // group name that matched
+	PatternIndex int                  // pattern index within group
+	Variables    map[string]*VarRange // variable name -> character range
 	// ResultPath is the path in the result structure (e.g., "interfaces[0]");
 	// a ".", "*" or "\" inside a key is escaped with "\". A top group with
 	// output= saves its records (and its child groups') in an item of its
@@ -839,11 +846,11 @@ type Vars map[string]interface{}
 // All modules are parsed first, then processed together to resolve dependencies
 func loadYANGModules(yangMods *YANGModules) (*yang.ModuleSet, error) {
 	moduleSet := yang.NewModuleSet()
-	
+
 	// First, parse all modules (don't process yet to allow dependencies to be added)
 	// We'll collect parse errors but continue to parse all modules
 	var parseErrors []error
-	
+
 	// Load modules from strings
 	if yangMods.Modules != nil {
 		for name, content := range yangMods.Modules {
@@ -854,7 +861,7 @@ func loadYANGModules(yangMods *YANGModules) (*yang.ModuleSet, error) {
 			}
 		}
 	}
-	
+
 	// Load modules from files
 	if yangMods.Files != nil {
 		for _, filePath := range yangMods.Files {
@@ -874,7 +881,7 @@ func loadYANGModules(yangMods *YANGModules) (*yang.ModuleSet, error) {
 			}
 		}
 	}
-	
+
 	// Load modules from URLs
 	if yangMods.URLs != nil {
 		for _, url := range yangMods.URLs {
@@ -894,18 +901,18 @@ func loadYANGModules(yangMods *YANGModules) (*yang.ModuleSet, error) {
 			}
 		}
 	}
-	
+
 	// If we had parse errors, return them
 	if len(parseErrors) > 0 {
 		return nil, fmt.Errorf("failed to parse some YANG modules: %v", parseErrors)
 	}
-	
+
 	// Now process all modules together to resolve dependencies
 	// This ensures dependencies are available regardless of the order modules were added
 	if err := moduleSet.ProcessAllModules(); err != nil {
 		return nil, err
 	}
-	
+
 	return moduleSet, nil
 }
 
@@ -966,7 +973,7 @@ type ParseOptions struct {
 	// them; ParseStream refuses a template with yang= groups when they are
 	// set.
 	YANGModules     *YANGModules
-	EnableSourceMap bool          // Enable source map collection (zero overhead when false)
+	EnableSourceMap bool // Enable source map collection (zero overhead when false)
 
 	// Lookups provides runtime lookup tables merged with compiled lookups at parse time.
 	// Runtime lookups override compiled lookups with the same name.
@@ -1198,6 +1205,9 @@ type ResultOptions = python.ResultOptions
 //
 // TTP's parse(one, multi) choose single or multiple processes: gottp
 // parses in the calling goroutine, so they have no counterpart.
+//
+// A PythonParser is not safe for concurrent use: use one per goroutine.
+// A CompiledTemplate is.
 type PythonParser struct {
 	parser *python.Parser
 }
@@ -1362,6 +1372,9 @@ func (p *PythonParser) AddFunction(fn interface{}, scope, name string) error {
 	}
 	if !ok {
 		return fmt.Errorf("AddFunction: a %s function is a %s, not a %T", scope, functionTypeNames[scope], fn)
+	}
+	if v := reflect.ValueOf(fn); v.Kind() == reflect.Func && v.IsNil() {
+		return fmt.Errorf("AddFunction: the %s function %q is nil", scope, name)
 	}
 	p.parser.AddFunctions(convertFunctions(fns))
 	return nil
@@ -1613,4 +1626,3 @@ func convertSourceMap(internal *compiled.SourceMap) *SourceMap {
 
 	return public
 }
-

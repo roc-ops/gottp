@@ -93,7 +93,10 @@ func runAPICalls(t *testing.T, vars gottp.Vars, calls []apiCall) []interface{} {
 		case "add_template":
 			err = p.AddTemplateWithOptions(c.Template, &gottp.TemplateOptions{Name: c.Name, Filters: c.Filters})
 		case "add_input":
-			err = p.AddInputWithOptions(c.Data, &gottp.InputOptions{InputName: c.InputName, TemplateName: c.TemplateName, Groups: c.Groups})
+			// TTP logs an input that goes to no template and goes on.
+			if err = p.AddInputWithOptions(c.Data, &gottp.InputOptions{InputName: c.InputName, TemplateName: c.TemplateName, Groups: c.Groups}); errors.Is(err, gottp.ErrInputNotBound) {
+				err = nil
+			}
 		case "set_input":
 			err = p.SetInput(c.Data, &gottp.InputOptions{InputName: c.InputName, TemplateName: c.TemplateName, Groups: c.Groups})
 		case "clear_input":
@@ -171,8 +174,8 @@ const (
 )
 
 var (
-	addT = func(tpl string) apiCall { return apiCall{Op: "add_template", Template: tpl} }
-	addI = func(data string) apiCall { return apiCall{Op: "add_input", Data: data} }
+	addT   = func(tpl string) apiCall { return apiCall{Op: "add_template", Template: tpl} }
+	addI   = func(data string) apiCall { return apiCall{Op: "add_input", Data: data} }
 	parse  = apiCall{Op: "parse"}
 	result = apiCall{Op: "result"}
 )
@@ -455,5 +458,26 @@ func TestPythonParserOutputsOnAllResults(t *testing.T) {
 	got := p.Result()
 	if s, _ := got[0].(string); !strings.Contains(s, `"a"`) || !strings.Contains(s, `"b"`) {
 		t.Errorf("Result = %q, want both parses' results formatted", got)
+	}
+}
+
+// AddInput reports an input that goes to no template with
+// ErrInputNotBound, and AddFunction refuses a nil function.
+func TestPythonParserInputNotBoundAndNilFunction(t *testing.T) {
+	p := gottp.NewParser()
+	if err := p.AddInput("i a", ""); !errors.Is(err, gottp.ErrInputNotBound) {
+		t.Errorf("AddInput before AddTemplate: %v, want ErrInputNotBound", err)
+	}
+	if err := p.AddTemplate("<template name=\"t\">\n<group name=\"g\">\ni {{ n }}\n</group>\n</template>"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.AddInput("i a", ""); !errors.Is(err, gottp.ErrInputNotBound) {
+		t.Errorf("AddInput to a named template: %v, want ErrInputNotBound", err)
+	}
+	if err := p.AddInputWithOptions("i a", &gottp.InputOptions{TemplateName: "t"}); err != nil {
+		t.Errorf("AddInputWithOptions to t: %v", err)
+	}
+	if err := p.AddFunction(gottp.MatchFunc(nil), "match", "f"); err == nil {
+		t.Error("AddFunction(nil) succeeded")
 	}
 }

@@ -56,7 +56,9 @@ A compiled template saved by v0.1.14 loads and reads the files its inputs name; 
 - **Results add up across `Parse` calls**, as in TTP: a second `Parse` adds its results to the first's. Call `ClearResult()` before parsing new data if you read `Result()` after each parse.
 - **Variables added before a template are defaults** that the template's `<vars>` override. Variables added after the template still override its `<vars>`. Call `AddVars` after `AddTemplate` to keep the old precedence.
 - **`ClearInput` also clears the template's own `<input>` data**, so a later `Parse` reads only inputs added after it.
-- **`AddInput` returns an error**, and reads a file or directory when the data is the path of one. Calls that ignore the result still compile; a method value of type `func(string, string)` doesn't. A parser made with `ParserOptions{Sandbox: true}` takes the data only as text.
+- **`AddInput` returns an error**, and reads a file or directory when the data is the path of one. Calls that ignore the result still compile; a method value of type `func(string, string)` doesn't. It returns an error wrapping `gottp.ErrInputNotBound` when the input goes to no template (`errors.Is(err, gottp.ErrInputNotBound)`), where TTP logs and goes on; ignore that error to keep TTP's behaviour.
+- **`ClearInput` and `ClearResult` take template names** (`ClearInput(names ...string)`), so a method value of type `func()` no longer compiles.
+- **`ValidateTemplate` compiles the template**, so it costs as much as `CompileTemplate`, and fails on everything `CompileTemplate` fails on. A parser made with `ParserOptions{Sandbox: true}` takes the data only as text.
 - **`ClearInput` and `ClearResult` take template names** (`...string`); calls with none clear every template, as before.
 
 ### `ValidateTemplate`
