@@ -1,0 +1,21 @@
+[
+ [
+  {
+   "g": [
+    {
+     "n": "one",
+     "a": {
+      "x": 1,
+      "y": 2
+     },
+     "valid": false,
+     "errors": {
+      "a": [
+       "must be of dict type"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+]

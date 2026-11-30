@@ -28,6 +28,10 @@ type Loader struct {
 	// strings (nil when there are none).
 	PyKeys PyKeys
 	keys   keyTypes // collects them while LoadTag loads
+	// order and pathOrder collect the dicts' written order while Load
+	// loads (see KeyOrder).
+	order     map[uintptr][]string
+	pathOrder VarsOrder
 }
 
 // NotLiteralLine is a name = value line whose value is not a Python
@@ -43,13 +47,25 @@ func NewLoader() *Loader {
 
 // Load loads variables based on format
 func (l *Loader) Load(data string, format string) (map[string]interface{}, error) {
+	l.order, l.pathOrder = nil, nil
 	switch strings.ToLower(format) {
 	case "python":
+		l.order = map[uintptr][]string{}
 		return l.LoadPython(data)
 	case "yaml":
-		return l.LoadYAML(data)
+		v, err := l.LoadYAML(data)
+		if err == nil {
+			l.pathOrder = VarsOrder{}
+			yamlKeyOrder([]byte(data), v, l.pathOrder)
+		}
+		return v, err
 	case "json":
-		return l.LoadJSON(data)
+		v, err := l.LoadJSON(data)
+		if err == nil {
+			l.pathOrder = VarsOrder{}
+			jsonKeyOrder([]byte(data), v, l.pathOrder)
+		}
+		return v, err
 	case "csv":
 		return l.LoadCSV(data, "")
 	case "ini":
@@ -214,7 +230,7 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 func (l *Loader) loadPythonExpression(data string) (map[string]interface{}, error) {
 	l.Skipped = nil
 	text := strings.TrimSpace(data)
-	if v, ok := parsePythonLiteralKeys(text, l.keys); ok {
+	if v, ok := parsePythonLiteralOrder(text, l.keys, l.order); ok {
 		if m, ok := v.(map[string]interface{}); ok {
 			return m, nil
 		}
@@ -325,7 +341,7 @@ func scanPythonLine(s string) (depth, comment int) {
 func (l *Loader) parsePythonValue(key, value string) (interface{}, error) {
 	value = strings.TrimSpace(value)
 
-	if v, ok := parsePythonLiteralKeys(value, l.keys); ok {
+	if v, ok := parsePythonLiteralOrder(value, l.keys, l.order); ok {
 		return v, nil
 	}
 

@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,14],"record":{"errs":{"interface":["unallowed value Lo0"]},"info":"Lo0: False","interface":"Lo0","ok":false}},
+  {"group_path":"g","src_range":[14,43],"record":{"description":"d","errs":{},"info":"Lo1: True","interface":"Lo1","ok":true}}
+ ]
+}

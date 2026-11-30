@@ -1,0 +1,11 @@
+<vars load="python">
+sch = {'a': {'schema': {'type': 'string'}, 'maxlength': 1}, 'n': {'type': 'string'}}
+</vars>
+<macro>
+def shape(data):
+    data["a"] = {"x": 1, "y": 2}
+    return data
+</macro>
+<group name="g*" macro="shape" validate="sch, errors='errors'">
+item {{ n }}
+</group>

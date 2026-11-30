@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,37],"record":{"errors":{"name":["min length is 3"],"opts":[{"B":["value does not match regex '[a-z]+'","must be of integer type"]}],"peers":[{"1":["unallowed value 2.2.2.2"]}],"vid":["no definitions validate",{"anyof definition 0":["must be of string type"],"anyof definition 1":["min value is 10"]}]},"name":"ab","opts":{"B":"x","a":1},"peers":["1.1.1.1","2.2.2.2"],"valid":false,"vid":5}},
+  {"group_path":"g","src_range":[37,68],"record":{"errors":{"opts":[{"B":["value does not match regex '[a-z]+'","must be of integer type"]}]},"name":"abc","opts":{"B":"x","a":1},"peers":["1.1.1.1"],"valid":false,"vid":15}}
+ ]
+}

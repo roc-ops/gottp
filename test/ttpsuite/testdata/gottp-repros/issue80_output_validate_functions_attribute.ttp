@@ -1,0 +1,7 @@
+<vars>
+sch = {'g': {'required': True, 'type': 'list'}, 'x': {'required': True}}
+</vars>
+<group name="g*">
+interface {{ interface }}
+</group>
+<output functions="validate('sch', result='r', errors='e')"/>

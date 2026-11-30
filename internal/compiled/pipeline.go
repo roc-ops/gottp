@@ -10,6 +10,7 @@ import (
 	"go.starlark.net/starlark"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/cerberus"
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/functions/group"
 	"github.com/roc-ops/gottp/internal/macro"
@@ -471,6 +472,8 @@ var groupSignatures = map[string]groupFuncSig{
 	"to_ip":        {"to_ip", call.Signature{Params: []string{"ip_key", "mask_key"}}},
 	"to_int":       {"to_int", call.Signature{VarArgs: true, KwOnly: []string{"intlist"}, KwOnlyDefaults: []interface{}{false}}},
 	"expand":       {"expand", call.Signature{}},
+	"validate":     {"validate", cerberus.GroupValidateSignature},
+	"cerberus":     {"cerberus_validate", cerberus.GroupCerberusSignature},
 	"itemize":      {"itemize", call.Signature{Params: []string{"key", "path"}, Defaults: []interface{}{""}}},
 	// lookup is a stepLookup (addLookup), not a stepFunc, unless a parse
 	// or compile option overrides it; newGroupLookup binds with this.
@@ -532,6 +535,8 @@ var unhashableParams = map[string][]string{
 	"contains_val": {"value"},
 	"exclude_val":  {"value"},
 	"set":          {"source", "target"},
+	"validate":     {"schema"},
+	"cerberus":     {"schema"},
 }
 
 // unhashableArg returns Python's type name of c's argument for the
@@ -720,7 +725,7 @@ func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, default
 		kwargs[k] = v
 	}
 	if builtin {
-		in := &group.Internal{RecordedVars: r.recordedVars, DatumVars: vars, Defaults: defaults}
+		in := &group.Internal{RecordedVars: r.recordedVars, DatumVars: vars, Defaults: defaults, CerberusSchema: r.cerberusSchema}
 		if step != nil && step.pyArgs != nil {
 			in.Args = step.pyArgs
 			if step.name == "to_int" {
@@ -913,7 +918,7 @@ func (r *Runtime) runNonDictStep(step *groupStep, value interface{}, vars, defau
 			return false, fmt.Errorf("%s %s failed: a group macro returned a value of type %s, and gottp passes only a dict to this function", kind, step.name, pyTypeName(value))
 		}
 		kwargs := r.groupKwargs(vars, false, nil, nil)
-		keep, err := nonDictGroupFunc(step.name, value, step.args, kwargs, defaults)
+		keep, err := nonDictGroupFunc(step.name, value, step.args, step.pyArgs, kwargs, defaults, r.cerberusSchema)
 		if err != nil {
 			return false, fmt.Errorf("group function %s failed: %w", step.name, err)
 		}

@@ -1,0 +1,6 @@
+<vars>
+s1 = {"n": {"type": "integer"}}
+</vars>
+<group name="g" functions="cerberus(schema='s1')">
+i {{ n }}
+</group>

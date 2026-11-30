@@ -1,0 +1,74 @@
+[
+ [
+  {
+   "g": [
+    {
+     "vid": 5,
+     "peers": [
+      "1.1.1.1",
+      "2.2.2.2"
+     ],
+     "name": "ab",
+     "opts": {
+      "a": 1,
+      "B": "x"
+     },
+     "valid": false,
+     "errors": {
+      "name": [
+       "min length is 3"
+      ],
+      "opts": [
+       {
+        "B": [
+         "value does not match regex '[a-z]+'",
+         "must be of integer type"
+        ]
+       }
+      ],
+      "peers": [
+       {
+        "1": [
+         "unallowed value 2.2.2.2"
+        ]
+       }
+      ],
+      "vid": [
+       "no definitions validate",
+       {
+        "anyof definition 0": [
+         "must be of string type"
+        ],
+        "anyof definition 1": [
+         "min value is 10"
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "vid": 15,
+     "peers": [
+      "1.1.1.1"
+     ],
+     "name": "abc",
+     "opts": {
+      "a": 1,
+      "B": "x"
+     },
+     "valid": false,
+     "errors": {
+      "opts": [
+       {
+        "B": [
+         "value does not match regex '[a-z]+'",
+         "must be of integer type"
+        ]
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+]

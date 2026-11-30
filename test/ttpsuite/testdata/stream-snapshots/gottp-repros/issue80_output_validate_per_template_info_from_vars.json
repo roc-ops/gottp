@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,14],"record":{"interface":"Lo0"}},
+  {"group_path":"g","src_range":[14,43],"record":{"interface":"Lo1"}}
+ ]
+}

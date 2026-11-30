@@ -1,0 +1,11 @@
+[
+ {
+  "valid": false,
+  "info": "lab: ok",
+  "errors": {
+   "g": [
+    "length of list should be 1, it is 2"
+   ]
+  }
+ }
+]

@@ -1,0 +1,6 @@
+<vars>
+sch = {'interface': {'allowed': ['Lo1']}}
+</vars>
+<group name="g*" validate="sch, result=2.5, errors=True">
+interface {{ interface }}
+</group>

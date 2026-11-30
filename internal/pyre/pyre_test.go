@@ -25,6 +25,8 @@ var diffPatterns = []string{
 	`^\S+ \S+$`, `(\S+)\s+(\S+)`, `(?:\S+ {1})+?\S+`, `\S+|(?:\S+ {1})+?\S+`,
 	`\bx\w*`, `(?s).+`, `(?m)^\w`, `.+`, `\d{1,3}`, `a|b|\d`, `[a-z]+?\d`,
 	`\x1c\s`, `\s\x85`, `[\x80-\xff]+`, `(?i)k`, `[^a]`, `(?i)[^a]`, `\u212a`,
+	`\N{LATIN CAPITAL LETTER E WITH ACUTE}T`, `[\N{latin small letter e with acute}a]+`, `\N{FULL STOP}`,
+	`\N{CJK UNIFIED IDEOGRAPH-65E5}\w`, `(?i)\N{LATIN SMALL LETTER SHARP S}`,
 }
 
 var diffInputs = []string{
@@ -144,7 +146,8 @@ func TestUnsupportedConstructs(t *testing.T) {
 		{`(?>a)b`, "atomic group (?>...)"},
 		{`a*+`, "possessive quantifier *+"},
 		{`a{1,2}+`, "possessive quantifier {1,2}+"},
-		{`\N{EM DASH}`, `named character escape \N{...}`},
+		{`\N{LATIN CAPITAL LETTER GHA}`, `named character escape \N{LATIN CAPITAL LETTER GHA}: gottp doesn't know`},
+		{`[\N{HANGUL SYLLABLE GA}]`, `named character escape \N{HANGUL SYLLABLE GA}`},
 	} {
 		_, err := Compile(tc.pattern)
 		e, ok := err.(*Error)
@@ -217,6 +220,10 @@ func TestPythonErrors(t *testing.T) {
 		{`\A?`, "nothing to repeat"},
 		{`\B{2}`, "nothing to repeat"},
 		{`(?x)\Z *`, "nothing to repeat"},
+		{`\N`, "missing {"},
+		{`\N{}`, "missing character name"},
+		{`\N{`, "missing character name"},
+		{`[\N{EM DASH]`, "missing }, unterminated name"},
 	} {
 		_, err := Compile(tc.pattern)
 		e, ok := err.(*Error)

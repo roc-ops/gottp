@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,9],"record":{"a":{"x":1,"y":2},"errors":{"a":["must be of dict type"]},"n":"one","valid":false}}
+ ]
+}

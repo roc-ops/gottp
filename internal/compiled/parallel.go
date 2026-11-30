@@ -29,7 +29,7 @@ func (p *ParallelParser) ParseParallel(inputs map[string]string, vars map[string
 	// Create a channel for inputs
 	inputChan := make(chan parseJob, len(inputs))
 	resultChan := make(chan parseResult, len(inputs))
-	
+
 	// Send all inputs to channel
 	for name, data := range inputs {
 		inputChan <- parseJob{
@@ -38,7 +38,7 @@ func (p *ParallelParser) ParseParallel(inputs map[string]string, vars map[string
 		}
 	}
 	close(inputChan)
-	
+
 	// Start workers
 	var wg sync.WaitGroup
 	for i := 0; i < p.workers; i++ {
@@ -48,13 +48,13 @@ func (p *ParallelParser) ParseParallel(inputs map[string]string, vars map[string
 			p.worker(inputChan, resultChan, vars, options)
 		}()
 	}
-	
+
 	// Wait for all workers to finish
 	go func() {
 		wg.Wait()
 		close(resultChan)
 	}()
-	
+
 	// Collect results
 	results := make([]interface{}, 0, len(inputs))
 	for result := range resultChan {
@@ -63,7 +63,7 @@ func (p *ParallelParser) ParseParallel(inputs map[string]string, vars map[string
 		}
 		results = append(results, result.data)
 	}
-	
+
 	return results, nil
 }
 
@@ -82,12 +82,12 @@ type parseResult struct {
 // worker processes parsing jobs
 func (p *ParallelParser) worker(jobs <-chan parseJob, results chan<- parseResult, vars map[string]interface{}, options *ParseOptions) {
 	runtime := NewRuntime(p.compiled)
-	
+
 	for job := range jobs {
 		inputMap := map[string]string{
 			job.name: job.data,
 		}
-		
+
 		result, err := runtime.Parse(inputMap, vars, options)
 		results <- parseResult{
 			data: result,
@@ -101,7 +101,7 @@ func (p *ParallelParser) ParseWithContext(ctx context.Context, inputs map[string
 	// Create a channel for inputs
 	inputChan := make(chan parseJob, len(inputs))
 	resultChan := make(chan parseResult, len(inputs))
-	
+
 	// Send all inputs to channel
 	for name, data := range inputs {
 		select {
@@ -111,7 +111,7 @@ func (p *ParallelParser) ParseWithContext(ctx context.Context, inputs map[string
 		}
 	}
 	close(inputChan)
-	
+
 	// Start workers
 	var wg sync.WaitGroup
 	for i := 0; i < p.workers; i++ {
@@ -121,13 +121,13 @@ func (p *ParallelParser) ParseWithContext(ctx context.Context, inputs map[string
 			p.workerWithContext(ctx, inputChan, resultChan, vars, options)
 		}()
 	}
-	
+
 	// Wait for all workers to finish
 	go func() {
 		wg.Wait()
 		close(resultChan)
 	}()
-	
+
 	// Collect results
 	results := make([]interface{}, 0, len(inputs))
 	for {
@@ -149,20 +149,20 @@ func (p *ParallelParser) ParseWithContext(ctx context.Context, inputs map[string
 // workerWithContext processes parsing jobs with context support
 func (p *ParallelParser) workerWithContext(ctx context.Context, jobs <-chan parseJob, results chan<- parseResult, vars map[string]interface{}, options *ParseOptions) {
 	runtime := NewRuntime(p.compiled)
-	
+
 	for {
 		select {
 		case job, ok := <-jobs:
 			if !ok {
 				return
 			}
-			
+
 			inputMap := map[string]string{
 				job.name: job.data,
 			}
-			
+
 			result, err := runtime.Parse(inputMap, vars, options)
-			
+
 			select {
 			case results <- parseResult{data: result, err: err}:
 			case <-ctx.Done():
@@ -173,4 +173,3 @@ func (p *ParallelParser) workerWithContext(ctx context.Context, jobs <-chan pars
 		}
 	}
 }
-

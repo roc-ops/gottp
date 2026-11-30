@@ -1,0 +1,7 @@
+<vars>
+sch = {'interface': {'type': 'string'}}
+site = "lab"
+</vars>
+<group name="g*" validate="sch, info='{interface} at {site}'">
+interface {{ interface }}
+</group>

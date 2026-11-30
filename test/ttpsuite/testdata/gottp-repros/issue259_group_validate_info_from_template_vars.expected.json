@@ -1,0 +1,18 @@
+[
+ [
+  {
+   "g": [
+    {
+     "interface": "Lo0",
+     "valid": true,
+     "info": "Lo0 at lab"
+    },
+    {
+     "interface": "Lo1",
+     "valid": true,
+     "info": "Lo1 at lab"
+    }
+   ]
+  }
+ ]
+]

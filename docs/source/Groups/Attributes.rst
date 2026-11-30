@@ -27,10 +27,8 @@ Group attributes control group behavior and result formation.
      - ``void=""``: the group's records are discarded
    * - ``default``
      - Default value for every variable of the group that a record lacks
-   * - ``containsall``, ``contains``, ``exclude``, ``excludeall``, ``equal``, ``del``, ``set``, ``record``, ``to_int``, ``to_ip``, ``itemize``, ``expand``, ``items2dict``, ``contains_val``, ``exclude_val``, ``sformat``, ``cerberus``
+   * - ``containsall``, ``contains``, ``exclude``, ``excludeall``, ``equal``, ``del``, ``set``, ``record``, ``to_int``, ``to_ip``, ``itemize``, ``expand``, ``items2dict``, ``contains_val``, ``exclude_val``, ``sformat``, ``cerberus``, ``validate``
      - Group functions given as attributes; see :doc:`Functions`
-   * - ``validate``
-     - Not applied as an attribute (`#114 <https://github.com/roc-ops/gottp/issues/114>`_). ``functions="validate(...)"`` runs, but adds different fields from TTP's (`#259 <https://github.com/roc-ops/gottp/issues/259>`_)
    * - ``lookup``
      - Group function ``lookup``: adds a value from a lookup table to the record; see :doc:`../Lookup Tables/Lookup Tables`
    * - ``yang``

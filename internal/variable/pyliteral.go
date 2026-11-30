@@ -24,7 +24,13 @@ func parsePythonLiteral(s string) (interface{}, bool) {
 // parsePythonLiteralKeys is parsePythonLiteral that records the dicts'
 // keys that aren't strings in kt (see PyKeys).
 func parsePythonLiteralKeys(s string, kt keyTypes) (interface{}, bool) {
-	p := &pyLiteralParser{s: s, keys: kt}
+	return parsePythonLiteralOrder(s, kt, nil)
+}
+
+// parsePythonLiteralOrder is parsePythonLiteralKeys that also records each
+// dict's keys in written order in order, by the dict's identity.
+func parsePythonLiteralOrder(s string, kt keyTypes, order map[uintptr][]string) (interface{}, bool) {
+	p := &pyLiteralParser{s: s, keys: kt, order: order}
 	p.skipSpace()
 	v, err := p.value()
 	if err != nil {
@@ -41,6 +47,19 @@ func parsePythonLiteralKeys(s string, kt keyTypes) (interface{}, bool) {
 // It reports false if s is not one.
 func PythonLiteral(s string) (interface{}, bool) {
 	return parsePythonLiteral(s)
+}
+
+// PythonLiteralOrder is PythonLiteral that also gives the written order of
+// the value's dicts, with paths from the value (see KeyOrder).
+func PythonLiteralOrder(s string) (interface{}, KeyOrder, bool) {
+	order := map[uintptr][]string{}
+	v, ok := parsePythonLiteralOrder(s, nil, order)
+	if !ok {
+		return nil, nil, false
+	}
+	out := KeyOrder{}
+	walkKeyOrder(v, nil, order, func(path []interface{}, keys []string) { out[KeyOrderPath(path)] = keys }, 0)
+	return v, out, true
 }
 
 // PythonStringLiteral evaluates s as a Python string literal (quotes,
@@ -69,6 +88,8 @@ type pyLiteralParser struct {
 	tuple bool
 	// keys, when not nil, records the dicts' keys that aren't strings.
 	keys keyTypes
+	// order, when not nil, records each dict's keys in written order.
+	order map[uintptr][]string
 }
 
 // maxLiteralDepth bounds how deeply lists, tuples and dicts nest, so a
@@ -217,10 +238,12 @@ func (p *pyLiteralParser) dict() (interface{}, error) {
 	// given, so keys Python finds equal (1, 1.0 and True) are one key that
 	// keeps its first form and takes the last value, as in a Python dict.
 	keys := map[string]string{}
+	var written []string
 	for {
 		p.skipSpace()
 		if p.i < len(p.s) && p.s[p.i] == '}' {
 			p.i++
+			p.recordOrder(out, written)
 			return out, nil
 		}
 		k, err := p.value()
@@ -242,6 +265,7 @@ func (p *pyLiteralParser) dict() (interface{}, error) {
 		if !seen {
 			key = fmt.Sprint(k)
 			keys[id] = key
+			written = append(written, key)
 		}
 		out[key] = v
 		p.keys.set(out, key, k)

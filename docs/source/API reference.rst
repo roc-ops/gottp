@@ -38,15 +38,21 @@ warnings instead, such as an unknown function name. Call ``GetWarnings()``
 after compiling to see them.
 
 A Python TTP function gottp doesn't support gives a warning only in the
-``functions=`` or ``chain=`` form, and only for the group functions ``lookup``
-and ``str_to_unicode`` and the output function ``validate``. The same functions written as attributes
-(``<group lookup="...">``, ``<output validate="x"/>``) are skipped with no
-warning (`#251 <https://github.com/roc-ops/gottp/issues/251>`_). Group
-``functions="validate(...)"`` gives no warning either, but it isn't TTP's: it
-adds ``_validation_valid_`` and ``_validation_errors_`` where TTP adds
-``valid`` (or ``result=``), ``info=`` and ``errors=``
-(`#259 <https://github.com/roc-ops/gottp/issues/259>`_). The ``validate=``
-attribute isn't applied (`#114 <https://github.com/roc-ops/gottp/issues/114>`_).
+``functions=`` or ``chain=`` form: the group function ``str_to_unicode``.
+Written as an attribute (``<group str_to_unicode="">``) it is skipped with
+no warning (`#251 <https://github.com/roc-ops/gottp/issues/251>`_).
+
+The Cerberus functions (group ``validate`` and ``cerberus``, output
+``validate``) check their schema when the template compiles: a schema
+Cerberus rejects, one with Python code gottp's ``<vars>`` can't hold, one
+and one with a ``regex`` gottp's regex engine can't run fail the compile.
+A record whose renamed fields would depend on its field order (two fields
+of a rename chain or collision) fails the parse. A schema passed to
+``Parse`` is checked when the function first runs, the same way; its dicts
+keep no order, so it also fails where the order of a field's rules could
+change the result. A template saved by an older gottp, which doesn't keep
+its ``<vars>`` dicts' order, fails the parse where that order matters:
+recompile it from its text.
 
 The output function ``validate_yangson`` and ``format="n2g"`` aren't ported
 either. They aren't skipped: the template compiles with a warning, and the

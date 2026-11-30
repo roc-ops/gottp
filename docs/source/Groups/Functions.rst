@@ -48,9 +48,9 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``to_ip`` ✅
      - ``to_ip(ip_key, mask_key)``: set ``ip_key`` to the IP interface ``"ip/mask"`` (a prefix length, or an IPv4 netmask or hostmask), as Python's ``ipaddress.ip_interface``: ``10.0.0.1`` and ``255.255.255.0`` give ``"10.0.0.1/24"``. gottp holds the interface as that text; a pair that isn't an interface is kept
    * - ``cerberus`` ✅
-     - Filter results using schema-based validation (Cerberus-compatible). A template variable named ``schema``, if there is one, is used instead of the one named, and the ``schema='x'`` keyword is ignored (`#195 <https://github.com/roc-ops/gottp/issues/195>`_)
-   * - ``validate``
-     - Add validation information to results without filtering. gottp adds ``_validation_valid_`` and ``_validation_errors_`` fields where TTP adds ``valid`` (or ``result=``), ``info=`` and ``errors=`` (`#259 <https://github.com/roc-ops/gottp/issues/259>`_). Same schema caveat (#195). As an attribute (``validate="..."``) it isn't applied (`#114 <https://github.com/roc-ops/gottp/issues/114>`_)
+     - ``cerberus(schema, log_errors=False, allow_unknown=True, add_errors=False)``: keep the record when it validates against the Cerberus schema in the template variable ``schema`` names; with ``add_errors=True``, keep an invalid record too, with Cerberus's errors as ``validation_errors``. See `Validation with Cerberus`_
+   * - ``validate`` ✅
+     - ``validate(schema, result="valid", info="", errors="", allow_unknown=True)``: keep the record and add the verdict as ``result``, ``info`` formatted with the record (as ``sformat``) as ``info``, and Cerberus's errors as ``errors``. See `Validation with Cerberus`_
    * - ``macro`` ✅
      - Run the record through a macro; see :doc:`../Macro Tag/Macro Tag`
    * - ``void`` ✅
@@ -222,6 +222,78 @@ Python TTP:
 See :doc:`../Lookup Tables/Lookup Tables` for every argument. The
 ``template=`` and ``group=`` sources (another template's or group's results)
 aren't supported (`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
+
+Validation with Cerberus
+------------------------
+
+``validate`` and ``cerberus`` validate each record with Cerberus, as Python
+TTP does: gottp ports Cerberus 1.3.8 (the version TTP's ``full`` extra
+installs), so the verdicts, the ``errors`` dicts and their messages are
+Cerberus's. The schema is the template variable the ``schema`` argument
+names; one that names no variable, or an empty one, leaves the records as
+they are (TTP logs an error). ``allow_unknown`` is ``True`` by default, as
+in TTP, so fields the schema doesn't name are allowed. Validation reads a
+copy of the record: a ``default`` or ``rename`` rule doesn't change it.
+
+Every rule of Cerberus's ``Validator`` works: ``type``, ``required``,
+``nullable``, ``empty``, ``allowed``, ``forbidden``, ``contains``,
+``regex``, ``min``, ``max``, ``minlength``, ``maxlength``,
+``schema`` (for a dict or a list's items), ``items``, ``keysrules``,
+``valuesrules``, ``dependencies``, ``excludes``, ``anyof``, ``allof``,
+``oneof``, ``noneof`` and their shortcuts (``anyof_type``), ``readonly``,
+``default``, ``rename``, ``purge_unknown``, ``allow_unknown``,
+``require_all`` and ``meta``.
+
+.. code-block:: xml
+
+   <vars>
+   intf_schema = {
+       'description': {'required': True, 'type': 'string'}
+   }
+   </vars>
+
+   <group name="interfaces*" validate="intf_schema, info='{interface} has description', result='ok', errors='errors'">
+   interface {{ interface }}
+    description {{ description | ORPHRASE }}
+   </group>
+
+On ``interface Lo0`` and ``interface Lo1`` / `` description up``, this gives
+``{"interface": "Lo0", "ok": false, "info": "Lo0 has description", "errors":
+{"description": ["required field"]}}`` and ``{"interface": "Lo1",
+"description": "up", "ok": true, "info": "Lo1 has description", "errors":
+{}}``.
+
+``regex`` is a Python regex, which gottp runs with Go's RE2 engine, so it
+has gottp's regex limits: a lookahead or lookbehind (``(?=...)``,
+``(?<!...)``), a backreference (``\1``), a conditional or atomic group, a
+possessive quantifier (``a++``) or a ``\N{name}`` escape whose name is a
+Unicode name alias or a Hangul syllable name (other ``\N{name}`` escapes
+work) fails the compile, as does a pattern Python rejects (TTP raises
+``re.error`` when a string value reaches the rule).
+
+A field's rules run in the order they were written, as in Cerberus: gottp
+keeps the written order of a ``<vars>`` schema's dicts (python, json and
+yaml ``<vars>``), and a saved template keeps it; a template saved by an
+older gottp doesn't, so recompile it from its text. A record's fields keep
+no order, so a record whose renamed fields would depend on it fails the
+parse, with an error naming the two fields and the record: a record with
+two fields renamed to the same name (both ``desc`` and ``descr`` with
+``{'desc': {'rename': 'description'}, 'descr': {'rename': 'description'}}``),
+or with a field and the field it is renamed to when that one is renamed
+too (``c`` and ``a`` with ``{'c': {'rename': 'a'}, 'a': {'rename': 'b'}}``).
+A record with only one of the fields validates as in Cerberus.
+
+A schema Cerberus rejects (an unknown rule or type, a constraint of the
+wrong type) fails the compile with Cerberus's ``SchemaError``; TTP raises
+it when the first record reaches the function. A schema passed to ``Parse``
+is checked when the function first runs, and its dicts' keys are taken in
+sorted order, so it fails the parse where that order could change the
+result: a field with a rule that can stop its other rules
+(``dependencies``, ``schema``, ``items``, ``keysrules``, ``valuesrules``
+or a logical rule such as ``anyof``) and another rule after it. Rules that
+take Python code (a lambda for ``coerce`` or ``check_with``) can't be
+written in gottp's ``<vars>``, so such a schema fails the compile too
+(`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#cerberus-validation>`__).
 
 Function Chaining
 -----------------

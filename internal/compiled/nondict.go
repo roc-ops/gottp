@@ -2,10 +2,9 @@ package compiled
 
 import (
 	"fmt"
-	"math"
-	"sort"
-	"strconv"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/cerberus"
 )
 
 // A group macro may return a value that is not a dict (#97), and TTP passes
@@ -67,7 +66,7 @@ var nonDictFuncs = map[string]bool{
 // returns whether the value is kept, or the Python exception TTP raises.
 // defaults are the group's defaults (TTP's record["DEFAULTS"]) and kwargs
 // the function's keyword arguments (the template and parse vars).
-func nonDictGroupFunc(name string, value interface{}, args []string, kwargs, defaults map[string]interface{}) (bool, error) {
+func nonDictGroupFunc(name string, value interface{}, args []string, pyArgs []interface{}, kwargs, defaults map[string]interface{}, schemaFor func(name string, schema, allowUnknown interface{}) (*cerberus.Schema, error)) (bool, error) {
 	switch name {
 	case "contains":
 		for _, key := range args {
@@ -197,19 +196,33 @@ func nonDictGroupFunc(name string, value interface{}, args []string, kwargs, def
 		// expand returns data unchanged when it isn't a dict.
 		return true, nil
 	case "cerberus", "validate":
-		if len(args) < 1 {
+		// TTP looks the schema up in the template variables by the
+		// schema argument's value; none (or an empty one) keeps the
+		// value. Then Cerberus checks the schema and raises
+		// DocumentError for a value that isn't a dict.
+		if len(pyArgs) == 0 {
 			return true, nil
 		}
-		schemaName := strings.Trim(args[0], `"'`)
-		schema, _ := kwargs["schema"].(map[string]interface{})
-		if schema == nil {
-			schema, _ = kwargs[schemaName].(map[string]interface{})
-		}
-		if len(schema) == 0 {
-			// No schema: TTP logs it and keeps the data.
+		schemaName, ok := pyArgs[0].(string)
+		if !ok {
 			return true, nil
 		}
-		return false, pyExc("DocumentError", "'%s' is not a document, must be a dict", pyStr(value))
+		schema, found := kwargs[schemaName]
+		if !found || !truthy(schema) {
+			return true, nil
+		}
+		allowUnknown := pyArgs[2]
+		if name == "validate" {
+			allowUnknown = pyArgs[4]
+		}
+		s, err := schemaFor(schemaName, schema, allowUnknown)
+		if err != nil {
+			return false, err
+		}
+		if _, err := s.Validate(value); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	return false, fmt.Errorf("group function %s can't take a group macro's result of type %s", name, pyTypeName(value))
 }
@@ -237,67 +250,4 @@ func nonDictItemize(value interface{}, key string, hasPath bool, dyn map[string]
 		return false, pyGetItem(value)
 	}
 	return false, pyPop(value)
-}
-
-// pyStr is Python's str(v) for a value from a macro.
-func pyStr(v interface{}) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return pyRepr(v)
-}
-
-// pyRepr is Python's repr(v) for a value from a macro. A dict's keys come
-// out sorted, as a Go map keeps no order.
-func pyRepr(v interface{}) string {
-	switch x := v.(type) {
-	case nil:
-		return "None"
-	case bool:
-		if x {
-			return "True"
-		}
-		return "False"
-	case string:
-		q := "'"
-		if strings.Contains(x, "'") && !strings.Contains(x, `"`) {
-			q = `"`
-		}
-		r := strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`, "\t", `\t`, q, `\`+q)
-		return q + r.Replace(x) + q
-	case int:
-		return strconv.Itoa(x)
-	case int64:
-		return strconv.FormatInt(x, 10)
-	case float64:
-		switch {
-		case math.IsInf(x, 1):
-			return "inf"
-		case math.IsInf(x, -1):
-			return "-inf"
-		case math.IsNaN(x):
-			return "nan"
-		case x == math.Trunc(x) && math.Abs(x) < 1e16:
-			return strconv.FormatFloat(x, 'f', 1, 64)
-		}
-		return strconv.FormatFloat(x, 'g', -1, 64)
-	case []interface{}:
-		parts := make([]string, len(x))
-		for i, item := range x {
-			parts[i] = pyRepr(item)
-		}
-		return "[" + strings.Join(parts, ", ") + "]"
-	case map[string]interface{}:
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		parts := make([]string, len(keys))
-		for i, k := range keys {
-			parts[i] = pyRepr(k) + ": " + pyRepr(x[k])
-		}
-		return "{" + strings.Join(parts, ", ") + "}"
-	}
-	return fmt.Sprint(v)
 }

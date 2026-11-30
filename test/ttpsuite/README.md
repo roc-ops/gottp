@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 182 / skipped-by-issue 13 / design 5 of 200
-gottp repros: pass 860 / skipped-by-issue 2 / design 30 of 892
-source-map parity: same 1095 / diverge 0 of 1095
-stream snapshots: 692 streamable of 1095 cases
+TTP 0.10.1 suite: pass 185 / skipped-by-issue 10 / design 5 of 200
+gottp repros: pass 883 / skipped-by-issue 2 / design 30 of 915
+source-map parity: same 1118 / diverge 0 of 1118
+stream snapshots: 715 streamable of 1118 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -892,6 +892,29 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue338_variable_after_set_gets_whole_line` | a variable after the `set()` captures on gottp's whole-line match; TTP's line ends at the `set()` and the variable gets the whole line (#338) | design |
 | `issue338_capture_before_set` | text and a variable after a `set()` that follows a capture are matched; TTP's line ends at the `set()` and never sets it (#154, #338) | design |
 | `issue338_text_after_set` | ` spanning-tree portfast {{ pf \| set(True) }} edge` and ` admin-status {{ a \| set(True) }} up` set on their lines; TTP sets neither (#338) | design |
+| `issue114_group_validate_attribute` | the group `validate=` attribute adds `result=`, `info=` and `errors=` (#114's repro) | passes |
+| `issue259_group_validate_function_fields` | `functions="validate(...)"` adds TTP's `result=`, `info=` and `errors=` fields (#259's repro) | passes |
+| `issue259_group_validate_default_valid_field` | `validate('schema')` adds `valid`, from a variable named `schema` (#259) | passes |
+| `issue259_group_validate_positional_args_info_uses_result` | positional `result`, `info` and `errors`; `info` formats the verdict (#259) | passes |
+| `issue259_group_validate_info_missing_key_adds_no_field` | an `info=` with a field nothing has adds no `info` (#259) | passes |
+| `issue259_group_validate_info_from_template_vars` | `info=` reads a template variable (#259) | passes |
+| `issue259_group_validate_allow_unknown_false` | `allow_unknown=False` reports a field the schema doesn't name (#259) | passes |
+| `issue259_group_validate_nested_errors` | Cerberus's errors for `anyof`, a list's `schema`, `keysrules`, `valuesrules` and `minlength` (#259) | passes |
+| `issue195_cerberus_schema_keyword` | `cerberus(schema='s1')` validates against `s1` (#195's repro) | passes |
+| `issue195_cerberus_unknown_name_keeps_records` | a schema name no variable has keeps the records, even with a variable named `schema` (#195's repro) | passes |
+| `issue195_cerberus_attribute` | the `cerberus=` attribute drops the records that don't validate (#195) | passes |
+| `issue195_cerberus_add_errors_keeps_record` | `add_errors=True` keeps an invalid record, with `validation_errors` (#195) | passes |
+| `issue195_cerberus_allow_unknown_false_drops` | `allow_unknown=False` drops a record with a field the schema doesn't name (#195) | passes |
+| `issue80_output_validate_per_input_list` | output `validate=` gives one verdict per input, with `errors=`; an `info=` that can't be formatted is kept as written (#80) | passes |
+| `issue80_output_validate_functions_attribute` | `functions="validate(...)"` on an output, with `result=` (#80) | passes |
+| `issue80_output_validate_missing_schema_keeps_results` | a schema name no variable has returns the results as they are (#80) | passes |
+| `issue80_output_validate_allow_unknown_false` | output `validate` with `allow_unknown=False` (#80) | passes |
+| `issue80_output_validate_per_template_info_from_vars` | output `validate` with `results="per_template"`, `info=` from a template variable and `items` (#80) | passes |
+| `issue259_group_validate_rule_order_python` | a field's rules run in the order the `<vars>` schema writes them: `schema` stops `maxlength` (the reviewer's case on #356) | passes |
+| `issue259_group_validate_rule_order_json` | the same with `<vars load="json">` | passes |
+| `issue259_group_validate_rule_order_yaml` | the same with `<vars load="yaml">` | passes |
+| `issue259_group_validate_nonstring_keys` | `result=2.5` and `errors=True` add the keys `"2.5"` and `"true"`, as TTP's JSON has them (#259) | passes |
+| `issue80_output_validate_nonstring_keys` | output `validate` with `result=None` and `errors=True` (#80) | passes |
 
 ## Source-map parity
 

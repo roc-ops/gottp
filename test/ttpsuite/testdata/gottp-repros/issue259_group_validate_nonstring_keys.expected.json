@@ -1,0 +1,22 @@
+[
+ [
+  {
+   "g": [
+    {
+     "interface": "Lo0",
+     "2.5": false,
+     "true": {
+      "interface": [
+       "unallowed value Lo0"
+      ]
+     }
+    },
+    {
+     "interface": "Lo1",
+     "2.5": true,
+     "true": {}
+    }
+   ]
+  }
+ ]
+]

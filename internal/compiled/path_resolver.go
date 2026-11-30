@@ -114,4 +114,3 @@ func (pr *PathResolver) ExtractVariablesFromPath(pathTemplate string) []string {
 
 	return varNames
 }
-

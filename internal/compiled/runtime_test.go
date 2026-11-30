@@ -70,7 +70,7 @@ interface Vlan100
 	if result3 == nil {
 		t.Error("Third result should not be nil")
 	}
-	
+
 	// Verify we can parse multiple times without issues
 	for i := 0; i < 5; i++ {
 		_, err := runtime.Parse(map[string]string{"Default_Input": data1}, nil, nil)
@@ -100,11 +100,11 @@ func TestConcurrentParse(t *testing.T) {
 
 	// Test concurrent parsing
 	runtime := NewRuntime(compiled)
-	
+
 	var wg sync.WaitGroup
 	results := make([]interface{}, 10)
 	errors := make([]error, 10)
-	
+
 	for i := 0; i < 10; i++ {
 		wg.Add(1)
 		go func(idx int) {
@@ -117,9 +117,9 @@ func TestConcurrentParse(t *testing.T) {
 			errors[idx] = err
 		}(i)
 	}
-	
+
 	wg.Wait()
-	
+
 	// Check for errors
 	for i, err := range errors {
 		if err != nil {

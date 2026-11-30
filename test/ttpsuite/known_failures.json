@@ -115,10 +115,6 @@
   "test_extend_tag/test_extend_tag_from_file_with_macro": {
    "reason": "design: python macro (the macro uses an f-string)"
   },
-  "test_group_functions/test_group_validate_function": {
-   "issue": 114,
-   "reason": "group validate= attribute is not applied"
-  },
   "test_group_lookup/test_group_lookup_in_template_results_per_input_action_update": {
    "issue": 324,
    "also": [
@@ -147,14 +143,6 @@
   "test_output_formatters/test_jinja2_formatter": {
    "issue": 265,
    "reason": "{{ _data_ }} prints the results' dicts with their keys in sorted order, where TTP prints them in insertion order"
-  },
-  "test_output_functions/test_cerberus_validate_per_input": {
-   "issue": 80,
-   "reason": "output function validate (cerberus) is not run"
-  },
-  "test_output_functions/test_cerberus_validate_per_template": {
-   "issue": 80,
-   "reason": "output function validate (cerberus) is not run"
   },
   "test_output_functions/test_yangson_validate": {
    "issue": 276,

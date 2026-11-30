@@ -63,4 +63,3 @@ func (mc *MatchCollector) ApplyJoinMatches(match map[string]interface{}, varName
 		}
 	}
 }
-

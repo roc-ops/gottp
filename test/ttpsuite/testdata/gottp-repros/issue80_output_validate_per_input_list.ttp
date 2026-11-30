@@ -1,0 +1,8 @@
+<vars>
+sch = {'g': {'type': 'list', 'schema': {'type': 'dict', 'schema': {'interface': {'regex': 'Lo0'}}}}}
+</vars>
+<group name="g*">
+interface {{ interface }}
+ description {{ description }}
+</group>
+<output validate="sch, errors='errors', info='{interface}'"/>

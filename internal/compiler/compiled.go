@@ -62,6 +62,16 @@ type CompiledTemplate struct {
 	// Variables (pre-parsed)
 	Vars map[string]interface{}
 
+	// VarsKeyOrder is the written order of the dicts of the Vars that a
+	// Cerberus validation (the group functions validate and cerberus, the
+	// output function validate) names as its schema, where the <vars>
+	// loader knows it (variable.KeyOrder): a Cerberus schema's rules run
+	// in that order. Other variables' order isn't kept: nothing reads it.
+	// A template saved by a gottp without this field has no order for any
+	// variable, so a schema whose rules order matters fails its parse
+	// (cerberusSchema) until the template is recompiled from its text.
+	VarsKeyOrder variable.VarsOrder `json:",omitempty" yaml:",omitempty"`
+
 	// Vars with name attribute (to be stored in result structure)
 	VarsWithName []*CompiledVarsWithName
 
@@ -94,6 +104,11 @@ type CompiledTemplate struct {
 	// template takes over from a child.
 	unknownCalls []UnknownCall
 	callWarnings []string
+	// cerberusVars are the variables checkCalls found a Cerberus
+	// validation naming as its schema (keepCerberusVarsOrder).
+	cerberusVars map[string]bool
+	// loaded is set on a template LoadCompiledTemplate loaded (Loaded).
+	loaded bool
 }
 
 // CompiledVarsWithName represents compiled vars with name attribute
@@ -311,6 +326,7 @@ func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplat
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile template: %w", err)
 	}
+	ct.keepCerberusVarsOrder()
 	if opts.Sandbox {
 		if err := CheckSandbox(ct, opts.Custom); err != nil {
 			return nil, fmt.Errorf("failed to compile template: %w", err)
@@ -395,6 +411,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 					for k, v := range parsedVars {
 						compiled.Vars[k] = v
 					}
+					compiled.addVarsKeyOrder(parsedVars, varLoader.KeyOrder(parsedVars))
 				}
 				// If parsing fails, we'll just skip it (vars might be empty or invalid)
 			}
@@ -403,6 +420,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			for k, v := range tmpl.Vars {
 				compiled.Vars[k] = v
 			}
+			compiled.addVarsKeyOrder(tmpl.Vars, tmpl.VarsKeyOrder)
 		}
 	}
 
@@ -630,6 +648,12 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		for k, v := range compiledChild.Vars {
 			if _, exists := compiled.Vars[k]; !exists {
 				compiled.Vars[k] = v
+				if sub := compiledChild.VarsKeyOrder.Var(k); sub != nil {
+					if compiled.VarsKeyOrder == nil {
+						compiled.VarsKeyOrder = variable.VarsOrder{}
+					}
+					compiled.VarsKeyOrder[k] = sub
+				}
 			}
 		}
 
@@ -665,6 +689,58 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	}
 
 	return compiled, nil
+}
+
+// keepCerberusVarsOrder drops from VarsKeyOrder, in t and its child
+// templates, the order of every variable that no Cerberus validation
+// anywhere in the template names as its schema: only a schema's order is
+// read (cerberusSchema), so a large <vars> dict costs nothing in the
+// saved template. A Parse vars value never takes a template variable's
+// order, so a schema variable named only by a Parse var needs none.
+func (t *CompiledTemplate) keepCerberusVarsOrder() {
+	keep := map[string]bool{}
+	var collect func(*CompiledTemplate)
+	collect = func(ct *CompiledTemplate) {
+		for name := range ct.cerberusVars {
+			keep[name] = true
+		}
+		for _, child := range ct.Templates {
+			collect(child)
+		}
+		if ct.Own != nil {
+			collect(ct.Own)
+		}
+	}
+	collect(t)
+	var prune func(*CompiledTemplate)
+	prune = func(ct *CompiledTemplate) {
+		ct.VarsKeyOrder.Keep(keep)
+		if len(ct.VarsKeyOrder) == 0 {
+			ct.VarsKeyOrder = nil
+		}
+		for _, child := range ct.Templates {
+			prune(child)
+		}
+		if ct.Own != nil {
+			prune(ct.Own)
+		}
+	}
+	prune(t)
+}
+
+// addVarsKeyOrder records order, the written order of vars, variables
+// just copied into Vars, replacing what was recorded for them.
+func (t *CompiledTemplate) addVarsKeyOrder(vars map[string]interface{}, order variable.VarsOrder) {
+	if len(order) == 0 && len(t.VarsKeyOrder) == 0 {
+		return
+	}
+	if t.VarsKeyOrder == nil {
+		t.VarsKeyOrder = variable.VarsOrder{}
+	}
+	t.VarsKeyOrder.SetVars(vars, order)
+	if len(t.VarsKeyOrder) == 0 {
+		t.VarsKeyOrder = nil
+	}
 }
 
 // setPathChar sets the pathchar of g and its descendants: TTP passes the

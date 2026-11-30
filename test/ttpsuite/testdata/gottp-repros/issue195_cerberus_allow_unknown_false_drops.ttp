@@ -1,0 +1,7 @@
+<vars>
+s1 = {"n": {"type": "string"}}
+</vars>
+<group name="g" cerberus="s1, allow_unknown=False">
+i {{ n }}
+i {{ n }} {{ m }}
+</group>

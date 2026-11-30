@@ -1,0 +1,10 @@
+<vars>
+sch = {'g': {'type': 'list'}}
+</vars>
+<group name="g*">
+interface {{ interface }}
+</group>
+<group name="h">
+ description {{ d }}
+</group>
+<output validate="sch, allow_unknown=False, errors='errors'"/>

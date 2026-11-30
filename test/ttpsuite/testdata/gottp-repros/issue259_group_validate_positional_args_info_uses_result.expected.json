@@ -1,0 +1,25 @@
+[
+ [
+  {
+   "g": [
+    {
+     "interface": "Lo0",
+     "ok": false,
+     "info": "Lo0: False",
+     "errs": {
+      "interface": [
+       "unallowed value Lo0"
+      ]
+     }
+    },
+    {
+     "description": "d",
+     "interface": "Lo1",
+     "ok": true,
+     "info": "Lo1: True",
+     "errs": {}
+    }
+   ]
+  }
+ ]
+]

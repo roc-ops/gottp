@@ -32,7 +32,7 @@ value={{ value }}
 	var wg sync.WaitGroup
 	numGoroutines := 50
 	errors := make([]error, numGoroutines)
-	
+
 	for i := 0; i < numGoroutines; i++ {
 		wg.Add(1)
 		go func(idx int) {
@@ -46,9 +46,9 @@ value={{ value }}
 			errors[idx] = err
 		}(i)
 	}
-	
+
 	wg.Wait()
-	
+
 	// Check for errors
 	for i, err := range errors {
 		if err != nil {
@@ -79,16 +79,16 @@ value={{ value }}
 
 	// Create a single Runtime instance
 	runtime := NewRuntime(compiled)
-	
+
 	// Note: Sharing a Runtime instance across goroutines is not recommended
 	// because macro registries may have internal state.
 	// However, since Parse() doesn't modify Runtime state, it might work,
 	// but it's safer to create a new Runtime per goroutine.
-	
+
 	var wg sync.WaitGroup
 	numGoroutines := 10
 	errors := make([]error, numGoroutines)
-	
+
 	for i := 0; i < numGoroutines; i++ {
 		wg.Add(1)
 		go func(idx int) {
@@ -100,9 +100,9 @@ value={{ value }}
 			errors[idx] = err
 		}(i)
 	}
-	
+
 	wg.Wait()
-	
+
 	// Check for errors - this test documents current behavior
 	// In practice, each goroutine should use its own Runtime
 	for i, err := range errors {
@@ -134,10 +134,10 @@ value={{ value }}
 	// CompiledTemplate should be read-only
 	// We can't easily test immutability in Go without reflection,
 	// but we can verify that multiple goroutines can safely read from it
-	
+
 	var wg sync.WaitGroup
 	numGoroutines := 100
-	
+
 	for i := 0; i < numGoroutines; i++ {
 		wg.Add(1)
 		go func() {
@@ -148,8 +148,7 @@ value={{ value }}
 			_ = compiled.ResultsMethod
 		}()
 	}
-	
+
 	wg.Wait()
 	// If we get here without panics, reading is safe
 }
-
