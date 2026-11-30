@@ -1,11 +1,11 @@
 package variable
 
 import (
-	"reflect"
 	"errors"
 	"fmt"
 	"math"
 	"math/big"
+	"reflect"
 	"strconv"
 	"strings"
 	"unicode"
