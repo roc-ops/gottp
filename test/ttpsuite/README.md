@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -1027,6 +1027,17 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue276_validate_yangson_python_space_escape` | `pattern '\S+'` rejects a no-break space: Python's `\s` is Unicode whitespace (#276) | passes |
 | `issue276_validate_yangson_multiline_string` | a multi-line double-quoted `pattern` keeps its line break and indentation, as yangson reads it (#276) | passes |
 | `issue276_validate_yangson_dq_escape_metadata_false` | `pattern "\d+"` (an invalid escape in a double-quoted string) fails to load the data model: `False` (#276) | passes |
+| `issue265_csv_cell_escapes_strings` | a csv cell holding a dict prints Python's `str()`, its string quoted and escaped as `repr()` writes it (#265) | passes |
+| `issue265_tabulate_cell_escapes_strings` | the same for a tabulate cell (#265) | passes |
+| `issue265_pprint_escapes_strings` | `format="pprint"` escapes `'`, `\\` and a tab (#265) | passes |
+| `issue265_returner_empty_returns_data` | `returner=""` names no returner, so the output returns its data, not its json text (#265) | passes |
+| `issue316_group_sformat_format_spec` | the group `sformat` is `str.format(**record)`: `{x:>5}`, `{x!r}` and `{x[0]}` (#316) | passes |
+| `issue316_group_sformat_missing_key_adds_no_field` | a field neither the record nor the variables have adds no field (#316) | passes |
+| `issue316_group_sformat_template_var_fallback` | on `KeyError` a `<vars>` variable fills the field (#316) | passes |
+| `issue316_group_sformat_int_thousands` | `{x:,}` groups the digits of a `to_int` value past 64 bits (#316) | passes |
+| `issue371_match_sformat_positional_fields` | the match `sformat` is `str.format(value)`: `{0}-{0}`, `{:>5}`, `{!r}`, `{0[0]}` (#371) | passes |
+| `issue371_match_sformat_named_field_keeps_value` | a named field (`{x}`) keeps the value, as TTP's `KeyError` does, and later functions still run (#371) | passes |
+| `issue371_match_sformat_int_format_spec` | `{:,}` and `{:08.2f}` on a `to_int` value (#371) | passes |
 
 ## Source-map parity
 
@@ -1080,6 +1091,8 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
 That is 2 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue: `issue276_validate_yangson_to_xml_key_order` under #265 and `issue293_lookup_macro_edit_shared` under #383. The table is built from `known_failures.json`; recount it from there when it changes.
+| #276 | 4 |  | Output function validate_yangson (yangson YANG validation) is not ported |
+That is 5 cases. Seven more TTP suite cases are deliberate differences (`design:` in `known_failures.json`: six Python macros, and `test_jinja2_formatter`, whose `{{ _data_ }}` prints a dict's keys in sorted order since gottp's results keep no insertion order). Two repros are listed under #336 (`resuball` with a dict variable whose order matters). The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

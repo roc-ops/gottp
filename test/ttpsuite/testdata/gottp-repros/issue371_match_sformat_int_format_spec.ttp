@@ -1,0 +1,4 @@
+<group name="g">
+a {{ a | to_int | sformat("{:,}") }}
+b {{ b | to_int | sformat("{:08.2f}") }}
+</group>

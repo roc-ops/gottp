@@ -1,7 +1,6 @@
 package output
 
 import (
-	"encoding/json"
 	"fmt"
 	"math/big"
 	"sort"
@@ -364,7 +363,7 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 		headers = h
 	case []interface{}:
 		for _, v := range h {
-			headers = append(headers, pythonLikeString(v, false))
+			headers = append(headers, pythonLikeString(v))
 		}
 	default:
 		// TTP keeps such a value, and its table takes "headers or []".
@@ -378,7 +377,7 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 		missing = m
 	}
 	if k, ok := kwargs["key"]; ok && !pythonFalsy(k) {
-		key = pythonLikeString(k, false)
+		key = pythonLikeString(k)
 	}
 	// TTP's traverse tests strict for truth: an attribute value is a
 	// string, which is true unless it is empty, so only a body value
@@ -597,115 +596,24 @@ func pythonFalsy(v interface{}) bool {
 // PyStr is Python's str() of a cell of the table formatter's rows, as the
 // csv formatter writes it (pythonLikeString).
 func PyStr(val interface{}) string {
-	return pythonLikeString(val, false)
+	return pythonLikeString(val)
 }
 
-// pythonLikeString converts a Go value to Python-like string representation
-// This is used for CSV and pprint output to match Python TTP's behavior
-// sortKeys: if true, sort dict keys alphabetically (for pprint), otherwise use custom order (for CSV)
-// Note: For simple strings, Python's str() returns the string as-is (not quoted)
-// Only dicts and lists use quotes in their representation
-func pythonLikeString(val interface{}, sortKeys bool) string {
-	if val == nil {
-		return "None"
+// pythonLikeString is Python's str(val) (pyfmt.Str): a string is its own
+// text, and a string inside a list or dict is quoted and escaped as
+// Python's repr() writes it. Go maps keep no insertion order, so a dict's
+// keys are sorted.
+func pythonLikeString(val interface{}) string {
+	if w, ok := val.(Workbook); ok {
+		return w.String()
 	}
-
-	switch v := val.(type) {
-	case Workbook:
-		return v.String()
-	case string:
-		// For simple strings, Python's str() returns the string as-is (not quoted)
-		// Only when strings are inside dicts/lists do they get single quotes
-		return v
-	case bool:
-		if v {
-			return "True"
-		}
-		return "False"
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return fmt.Sprintf("%v", v)
-	case *big.Int:
-		// An int past the uint64 range (to_int, a JSON var): its digits.
-		return v.String()
-	case float64:
-		return call.Str(v) // Python's str(): 1.0, not 1
-	case float32:
-		return fmt.Sprintf("%v", v)
-	case []interface{}:
-		// List representation: [item1, item2, ...]
-		parts := make([]string, len(v))
-		for i, item := range v {
-			itemStr := pythonLikeString(item, sortKeys)
-			// If the item is a string, wrap it in single quotes for list representation
-			if _, isStr := item.(string); isStr {
-				itemStr = "'" + itemStr + "'"
-			}
-			parts[i] = itemStr
-		}
-		return "[" + strings.Join(parts, ", ") + "]"
-	case map[string]interface{}:
-		// Dict representation: {'key': 'value', ...}
-		// Python 3.7+ preserves insertion order, so we should preserve order too
-		// However, Go maps are unordered, so we'll sort for consistency
-		// Python TTP processes nested patterns after main patterns, so keys from nested
-		// patterns (like 'ip') appear before keys from main patterns (like 'interface')
-		// We'll use a custom sort that tries to match Python TTP's observed order
-		keys := make([]string, 0, len(v))
-		for k := range v {
-			keys = append(keys, k)
-		}
-		// Sort keys based on sortKeys parameter
-		if sortKeys {
-			// For pprint, sort alphabetically (Python's pprint.pformat() sorts keys)
-			sort.Strings(keys)
-		} else {
-			// For CSV, use custom sort to match Python TTP's insertion order
-			// Common pattern: nested pattern keys (like 'ip') come before main pattern keys (like 'interface')
-			sort.Slice(keys, func(i, j int) bool {
-				// For common networking keys, use a specific order to match Python TTP
-				// This is a heuristic based on observed Python TTP behavior
-				order := map[string]int{
-					"ip":        1,
-					"interface": 2,
-				}
-				orderI, hasOrderI := order[keys[i]]
-				orderJ, hasOrderJ := order[keys[j]]
-				if hasOrderI && hasOrderJ {
-					return orderI < orderJ
-				}
-				if hasOrderI {
-					return true
-				}
-				if hasOrderJ {
-					return false
-				}
-				// For other keys, sort alphabetically
-				return keys[i] < keys[j]
-			})
-		}
-		parts := make([]string, 0, len(keys))
-		for _, k := range keys {
-			// Keys and string values use single quotes in Python dict representation
-			valStr := pythonLikeString(v[k], sortKeys)
-			// If the value is a string, wrap it in single quotes for dict representation
-			if _, isStr := v[k].(string); isStr {
-				valStr = "'" + valStr + "'"
-			}
-			parts = append(parts, "'"+k+"': "+valStr)
-		}
-		return "{" + strings.Join(parts, ", ") + "}"
-	default:
-		// For other types, try to convert to string
-		// If it's a complex type, try JSON first
-		if jsonBytes, err := json.Marshal(v); err == nil {
-			// Try to parse as JSON and convert to Python-like
-			var jsonVal interface{}
-			if err := json.Unmarshal(jsonBytes, &jsonVal); err == nil {
-				return pythonLikeString(jsonVal, sortKeys)
-			}
-		}
-		return fmt.Sprintf("%v", v)
+	s, err := pyfmt.Str(val)
+	if err != nil {
+		// Results never hold themselves; a value that does is written
+		// as Go writes it rather than dropped.
+		return fmt.Sprint(val)
 	}
+	return s
 }
 
 // formatCSV converts data to CSV string using table formatter
@@ -715,10 +623,10 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 	quote := `"`
 	// TTP formats sep and quote into the text, so any value is its str().
 	if s, ok := kwargs["sep"]; ok {
-		sep = pythonLikeString(s, false)
+		sep = pythonLikeString(s)
 	}
 	if q, ok := kwargs["quote"]; ok {
-		quote = pythonLikeString(q, false)
+		quote = pythonLikeString(q)
 	}
 
 	// Parse args
@@ -755,7 +663,7 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 	headerRow := make([]string, len(tableList[0]))
 	for i, val := range tableList[0] {
 		// Convert to Python-like string representation (CSV uses insertion order, not sorted)
-		headerRow[i] = pythonLikeString(val, false)
+		headerRow[i] = pythonLikeString(val)
 	}
 	// Join with quoted separator and wrap in quotes
 	result := quote + strings.Join(headerRow, sepQuoted) + quote
@@ -766,7 +674,7 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 		rowStr := make([]string, len(row))
 		for i, val := range row {
 			// Convert to Python-like string representation (CSV uses insertion order, not sorted)
-			rowStr[i] = pythonLikeString(val, false)
+			rowStr[i] = pythonLikeString(val)
 		}
 		// Join with quoted separator and wrap in quotes
 		result += fmt.Sprintf(rowFormatter, strings.Join(rowStr, sepQuoted))
@@ -818,7 +726,7 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 	tableList := table.([][]interface{})
 	headers := make([]string, len(tableList[0]))
 	for i, h := range tableList[0] {
-		headers[i] = pythonLikeString(h, false)
+		headers[i] = pythonLikeString(h)
 	}
 	rows := make([][]interface{}, len(tableList)-1)
 	for i, row := range tableList[1:] {
@@ -826,7 +734,7 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 		for j, v := range row {
 			switch v.(type) {
 			case []interface{}, map[string]interface{}:
-				cells[j] = pythonLikeString(v, false)
+				cells[j] = pythonLikeString(v)
 			default:
 				cells[j] = v
 			}
@@ -872,11 +780,12 @@ func formatRaw(data interface{}, args []string, kwargs map[string]interface{}) (
 }
 
 // PythonStr is Python's str(v) for parsed results, as TTP's terminal
-// returner prints them: strings inside lists and dicts are quoted, None,
+// returner prints them: strings inside lists and dicts are quoted and
+// escaped as Python's repr() writes them (pyfmt.Repr), None,
 // True and False are spelled as in Python, and dict keys are sorted (Go maps
 // keep no insertion order).
 func PythonStr(v interface{}) string {
-	return pythonLikeString(v, true)
+	return pythonLikeString(v)
 }
 
 // Traverse is Python TTP's traverse output function

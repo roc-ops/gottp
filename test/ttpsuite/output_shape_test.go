@@ -106,6 +106,17 @@ func TestOutputResultShape(t *testing.T) {
 			stdout:    "[\n    {\n        \"g\": {\n            \"n\": \"a\"\n        }\n    }\n]\n",
 		},
 		{
+			// No format: TTP prints str() of the results, strings quoted
+			// and escaped as Python's repr() writes them, with each "\n"
+			// of that text (here the input's backslash-n) a newline (#265).
+			name:      "terminal_returner_python_str",
+			template:  "<template>\n<group name=\"g\">\nx {{ x | re(\".*\") }}\n</group>\n<output returner=\"terminal\"/>\n</template>",
+			templates: 1,
+			inputs:    [][2]string{{"Default_Input", `x it's \d "q" a\nb` + "\n"}},
+			want:      `[[{"g": {"x": "it's \\d \"q\" a\\nb"}}]]`,
+			stdout:    `[{'g': {'x': 'it\'s \\d "q" a\` + "\nb'}}]\n",
+		},
+		{
 			// A documented difference: TTP gives
 			// [[{"b": {"m": "2"}}, {"a": {"n": "1"}, "b": {"m": "4"}}, {"a": {"n": "3"}}]],
 			// adding the second input's records to the first input's

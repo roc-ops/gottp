@@ -277,3 +277,24 @@ func (v *val) repr() string {
 
 // pyLen is Python's len() of a str: its code points.
 func pyLen(s string) int { return utf8.RuneCountInString(s) }
+
+// Repr is Python's repr(data) for the values of TTP results, a dict's keys
+// sorted: strings are quoted and escaped as Python quotes them (a "'" in
+// the text makes it '"'-quoted, "\\" is doubled). An error is a value that
+// holds itself or is nested too deeply.
+func Repr(data interface{}) (string, error) {
+	v, err := newVal(data, 0)
+	if err != nil {
+		return "", err
+	}
+	return v.repr(), nil
+}
+
+// Str is Python's str(data): a string is its own text, anything else its
+// Repr.
+func Str(data interface{}) (string, error) {
+	if s, ok := data.(string); ok {
+		return s, nil
+	}
+	return Repr(data)
+}

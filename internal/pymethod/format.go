@@ -867,3 +867,10 @@ func FormatKeywords(s string, kw map[string]interface{}) (string, error) {
 	f := &formatter{kw: kw}
 	return f.format(s, 2)
 }
+
+// FormatArgs is Python's s.format(*pos): the fields are positional ({},
+// {0}, {0[1]}); a named field raises KeyError.
+func FormatArgs(s string, pos ...interface{}) (string, error) {
+	f := &formatter{pos: pos}
+	return f.format(s, 2)
+}

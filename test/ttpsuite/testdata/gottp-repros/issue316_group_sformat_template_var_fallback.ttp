@@ -1,0 +1,6 @@
+<vars>
+nokey = "Z"
+</vars>
+<group name="g" sformat="'{x}-{nokey}', y">
+v {{ x }}
+</group>

@@ -1,0 +1,4 @@
+<group name="g">
+a {{ a | sformat("{x}") }}
+b {{ b | sformat("{x}") | upper }}
+</group>

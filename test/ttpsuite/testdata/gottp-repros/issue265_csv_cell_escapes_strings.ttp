@@ -1,0 +1,4 @@
+<group name="g">
+x {{ x | re(".*") }}
+</group>
+<output format="csv"/>

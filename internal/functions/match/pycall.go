@@ -1,6 +1,7 @@
 package match
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"math/bits"
@@ -105,6 +106,11 @@ func PyCall(name string, value interface{}, args []interface{}, env Env) (result
 		return pyAppend(name, value, args, env)
 	case "unrange":
 		return pyUnrange(value, args)
+	case "sformat":
+		if len(args) == 0 {
+			return nil, false, nil
+		}
+		return pySformat(value, args[0])
 	case "mac_eui":
 		if _, ok := value.(string); !ok {
 			v, err := macEUI(pymethod.Str(value), nil, nil)
@@ -168,17 +174,6 @@ func PyCall(name string, value interface{}, args []interface{}, env Env) (result
 			eq = !eq
 		}
 		return &ConditionResult{Value: value, Condition: eq}, true, nil
-	case "sformat":
-		if len(args) == 0 {
-			return nil, false, nil
-		}
-		f, ok := args[0].(string)
-		if !ok {
-			return nil, true, pymethod.Raise("AttributeError", "'%s' object has no attribute 'format'", pymethod.TypeName(args[0]))
-		}
-		// string.format(data): str(data) for "{}" (gottp formats only
-		// "{}").
-		return strings.ReplaceAll(f, "{}", pymethod.Str(value)), true, nil
 	case "isdigit", "notdigit":
 		if !isStr {
 			return nil, true, noAttr(value, "strip")
@@ -926,4 +921,26 @@ func holdsIP(v interface{}) bool {
 		}
 	}
 	return false
+}
+
+// pySformat is TTP's sformat(data, string): string.format(data), Python's
+// str.format with the value as its one positional argument ({}, {0},
+// {0[1]}, {:>5}, {!r}). A KeyError (a named field such as {x}) is caught
+// by TTP's check_matches, which takes it for a missing match function,
+// logs it and keeps the value as it was; any other exception (a format
+// spec the value's type doesn't take, {1}) fails the parse.
+func pySformat(value, format interface{}) (interface{}, bool, error) {
+	f, ok := format.(string)
+	if !ok {
+		return nil, true, pymethod.Raise("AttributeError", "'%s' object has no attribute 'format'", pymethod.TypeName(format))
+	}
+	out, err := pymethod.FormatArgs(f, value)
+	if err != nil {
+		var pe *pymethod.Error
+		if errors.As(err, &pe) && pe.Type == "KeyError" {
+			return value, true, nil
+		}
+		return nil, true, err
+	}
+	return out, true, nil
 }

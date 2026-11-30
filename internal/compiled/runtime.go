@@ -2850,7 +2850,8 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		result = formatted
 	}
 	returnValue := false
-	for _, returner := range outputReturners(o.Returner) {
+	_, returnerSet := o.Setting("returner")
+	for _, returner := range outputReturners(o.Returner, returnerSet) {
 		if custom, ok := r.customReturner(returner); ok {
 			// A custom returner (Python TTP's add_function scope
 			// "returners") replaces a built-in one of the name; "self"
@@ -3073,9 +3074,11 @@ func outputLabel(o *compiler.CompiledOutput) string {
 }
 
 // outputReturners splits an output's returner attribute on commas, as TTP's
-// extract_returner does. An empty attribute is the default, "self".
-func outputReturners(attr string) []string {
-	if strings.TrimSpace(attr) == "" {
+// extract_returner does. Without the attribute (set is false) it is the
+// default, "self"; returner="" is TTP's [""], which names no returner, so
+// the output returns the results it got, not its formatted text.
+func outputReturners(attr string, set bool) []string {
+	if !set {
 		return []string{"self"}
 	}
 	parts := strings.Split(attr, ",")

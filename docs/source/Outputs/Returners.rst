@@ -1,7 +1,7 @@
 Returners
 =========
 
-The purpose of a returner is to return, emit or save data to a destination. The ``returner`` attribute is a comma-separated list, run in order: ``returner="file, self"`` writes the output's value to a file and returns it too. As in TTP, an output whose list has no ``self`` returns its data unchanged, as it was before the output's functions and formatter.
+The purpose of a returner is to return, emit or save data to a destination. The ``returner`` attribute is a comma-separated list, run in order: ``returner="file, self"`` writes the output's value to a file and returns it too. As in TTP, an output whose list has no ``self`` returns its data unchanged, as it was before the output's functions and formatter. ``returner=""`` is such a list, naming no returner, as in TTP; an output without ``returner`` returns its value (``self``).
 
 .. warning::
 
@@ -38,7 +38,7 @@ Default returner, data processed by output returned back to GoTTP for further pr
 terminal
 --------
 
-Results will be printed to terminal screen (stdout).
+Results will be printed to terminal screen (stdout). Text (a formatter's output) is printed as it is. Anything else (no ``format``, or ``format="raw"``) prints as Python's ``str()`` of it, as TTP's ``print(str(data).replace("\\n", "\n"))`` does: a string inside a list or dict is quoted and escaped as Python's ``repr()`` writes it (``'it\'s'``, ``"a'b"``), and a dict's keys come in sorted order (gottp's results keep no insertion order).
 
 **Example:**
 

@@ -42,7 +42,7 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``exclude_val`` ✅
      - ``exclude_val(key, value)``: drop the record when a certain key equals a certain value (compared by type and value, as TTP's ``data[key] == value``, so ``exclude_val="n, 1"`` doesn't drop ``"1"``)
    * - ``sformat`` ✅
-     - Format provided string with match result and/or template variables
+     - ``sformat(string, add_field)``: sets ``add_field`` to Python's ``string.format(**record)``, so format specs and conversions work (``'{x:>5}'``, ``'{x!r}'``). On a ``KeyError`` it formats again with the recorded and template variables under the record's values, and adds no field when that raises ``KeyError`` too, as in TTP. Any other exception (``{x:d}`` on text, a positional ``{0}``) fails the parse
    * - ``items2dict`` ✅
      - Combine values of key_name and value_name keys in key-value pair
    * - ``to_ip`` ✅
