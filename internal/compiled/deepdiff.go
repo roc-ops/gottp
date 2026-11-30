@@ -193,7 +193,10 @@ func replaceIdentity(v, old interface{}, repl func() interface{}, seen map[value
 }
 
 // valueID is a list's or a dict's identity: a map's pointer, or a slice's
-// array and length.
+// array and length. It is only compared while both values are alive
+// (replaceIdentity's seen holds the identities of values inside the
+// tree it walks, and old is its caller's), so no freed value's memory
+// can stand for another.
 type valueID struct {
 	ptr   uintptr
 	n     int

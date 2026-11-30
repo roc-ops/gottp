@@ -39,7 +39,9 @@ type Converter struct {
 	// its Starlark dict, and each dict ToGo converted with the Go map it
 	// came from or became; written marks the dicts ToGo has written back
 	// or made, so a dict reached twice is one Go map. byMap and byDict
-	// index them once there are many.
+	// index them once there are many. An entry holds its Go map (m), and
+	// byMap's keys are unsafe.Pointers the GC follows, so a map's address
+	// can't be reused while the Converter has it.
 	entries []convEntry
 	byMap   map[unsafe.Pointer]int
 	byDict  map[*starlark.Dict]int

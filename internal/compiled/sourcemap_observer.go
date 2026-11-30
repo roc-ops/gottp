@@ -34,7 +34,9 @@ type smObserver struct {
 	matches     []*smMatch
 	// owners maps each record map stored as itself in the results to its
 	// smRecord, so a record merged into it (a "**" path) takes its path.
-	owners map[uintptr]*smRecord
+	// An entry holds its map (mapTable), so a map a later record replaces
+	// can't give its owner to a map that gets its memory.
+	owners mapTable[*smRecord]
 	// own holds, by input, the results map of each top group with a
 	// group-specific output (#110), which saves its records (and its
 	// descendants') there instead of in the input's results; their paths
@@ -44,7 +46,7 @@ type smObserver struct {
 }
 
 func newSMObserver() *smObserver {
-	return &smObserver{owners: make(map[uintptr]*smRecord)}
+	return &smObserver{owners: make(mapTable[*smRecord])}
 }
 
 // ownResults records that top group saves the current input's records in
@@ -354,6 +356,10 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 		}
 		return inputResults(rec.input)
 	}
+	// tables index the results maps' dicts by address (indexMaps). Every
+	// key is a dict alive in the results while build runs, and every
+	// lookup is of a live map (a record's final map, which the record
+	// holds), so no address can stand for two maps.
 	tables := make(map[uintptr]map[uintptr]string)
 	tableFor := func(rec *smRecord) map[uintptr]string {
 		results := resultsFor(rec)
@@ -505,7 +511,9 @@ func (o *smObserver) aliasMacroRenames(root func(*smRecord) *smRecord) {
 // place: each dict and list in it, by identity, with a deep copy of what it
 // held (val).
 type smShape struct {
-	id    uintptr // the dict's identity; 0 for a list
+	// dict is the dict itself, nil for a list: the shape holds it, so
+	// its memory can't go to a map the merge makes and be taken for it.
+	dict  map[string]interface{}
 	val   interface{}
 	kids  map[string]*smShape
 	elems []*smShape
@@ -524,7 +532,7 @@ func snapshotValue(v interface{}) (*smShape, interface{}) {
 	switch t := v.(type) {
 	case map[string]interface{}:
 		c := make(map[string]interface{}, len(t))
-		s := &smShape{id: mapID(t), val: c, kids: make(map[string]*smShape, len(t))}
+		s := &smShape{dict: t, val: c, kids: make(map[string]*smShape, len(t))}
 		for k, e := range t {
 			ks, ec := snapshotValue(e)
 			c[k] = ec
@@ -544,14 +552,13 @@ func snapshotValue(v interface{}) (*smShape, interface{}) {
 	return nil, v
 }
 
-// rebindMap moves the record saved as the map with identity old to its
-// copy b, unless b is already some record's map.
-func (o *smObserver) rebindMap(old uintptr, b map[string]interface{}) {
-	id := mapID(b)
-	if owner := o.owners[old]; owner != nil && o.owners[id] == nil {
+// rebindMap moves the record saved as the map old to its copy b, unless b
+// is already some record's map.
+func (o *smObserver) rebindMap(old, b map[string]interface{}) {
+	if owner := o.owners.at(old); owner != nil && o.owners.at(b) == nil {
 		owner.final = b
-		o.owners[id] = owner
-		delete(o.owners, old)
+		o.owners.set(b, owner)
+		o.owners.del(old)
 	}
 }
 

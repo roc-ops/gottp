@@ -25,7 +25,12 @@ type cerberusKey struct {
 	allowUnknown string
 }
 
+// cerberusEntry is a checked schema and the dict it was checked from,
+// which the entry holds: a schema dict a parse replaces (a variable
+// set or recorded again) can't free its memory for another dict, which
+// would get its schema (#421).
 type cerberusEntry struct {
+	dict   map[string]interface{}
 	schema *cerberus.Schema
 	err    error
 }
@@ -40,7 +45,7 @@ func (r *Runtime) cerberusSchema(name string, schema, allowUnknown interface{}) 
 	if !isMap {
 		return cerberus.Prepare(schema, allowUnknown, nil)
 	}
-	key := cerberusKey{name: name, dict: reflect.ValueOf(m).Pointer(), allowUnknown: fmt.Sprintf("%T:%#v", allowUnknown, allowUnknown)}
+	key := cerberusKey{name: name, dict: mapID(m), allowUnknown: fmt.Sprintf("%T:%#v", allowUnknown, allowUnknown)}
 	c := r.cerberus
 	if c == nil {
 		c = &cerberusCache{}
@@ -48,7 +53,7 @@ func (r *Runtime) cerberusSchema(name string, schema, allowUnknown interface{}) 
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, ok := c.schemas[key]; ok {
+	if e, ok := c.schemas[key]; ok && mapID(e.dict) == mapID(m) {
 		return e.schema, e.err
 	}
 	order, isTemplateVar := r.templateVarOrder(name, m)
@@ -67,7 +72,7 @@ func (r *Runtime) cerberusSchema(name string, schema, allowUnknown interface{}) 
 	if c.schemas == nil {
 		c.schemas = map[cerberusKey]cerberusEntry{}
 	}
-	c.schemas[key] = cerberusEntry{s, err}
+	c.schemas[key] = cerberusEntry{dict: m, schema: s, err: err}
 	return s, err
 }
 

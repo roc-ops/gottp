@@ -1247,7 +1247,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	if fs.yang && parts[len(parts)-1].formatter == "**" {
 		// The merge updates m with the values already at the path.
 		yrec = copyRecord(m)
-		fs.pathVals.note(yrec, fs.pathVals[mapID(m)])
+		fs.pathVals.note(yrec, fs.pathVals.of(m))
 	}
 	_, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys)
 	if err == nil && fs.yang {

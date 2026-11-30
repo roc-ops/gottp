@@ -167,7 +167,7 @@ func (ik *IntKeys) moved(from, to map[string]interface{}, k string) error {
 // keysIn returns the int keys of the maps in v, for an error message.
 func (ik *IntKeys) keysIn(v interface{}) []string {
 	var out []string
-	seen := map[uintptr]bool{}
+	seen := map[uintptr]bool{} // dicts of v, all alive while the walk runs
 	var walk func(v interface{}, depth int)
 	walk = func(v interface{}, depth int) {
 		if depth > 1000 {
