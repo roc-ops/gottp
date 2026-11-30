@@ -691,20 +691,29 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	// TTP's template_obj.results while this template parses, for the
 	// lookups' template= and group= sources (#306): a per_input
 	// template's results of earlier parses, then of each input parsed so
-	// far. Formed only when a lookup asks, from copies, so the results
-	// are formed once, at the end, as before.
+	// far. Each input's is formed only when a lookup reaches it, from a
+	// copy, and kept, so the results are formed once, at the end, as
+	// before, and a lookup costs no more than the items it walks.
 	done := 0
 	if perInput {
 		var prior []interface{}
 		if options != nil {
 			prior = options.PriorResults
 		}
-		r.earlierResults = func() []interface{} {
-			out := append([]interface{}{}, prior...)
-			for _, d := range datums[:done] {
-				out = append(out, formResultsView(resultsPerInput[d.key], groupItems[d.key]))
+		var views []interface{}
+		r.earlierResult = func(i int) (interface{}, bool) {
+			if i < len(prior) {
+				return prior[i], true
 			}
-			return out
+			i -= len(prior)
+			if i >= done {
+				return nil, false
+			}
+			for len(views) <= i {
+				d := datums[len(views)]
+				views = append(views, formResultsView(resultsPerInput[d.key], groupItems[d.key]))
+			}
+			return views[i], true
 		}
 	}
 
@@ -749,7 +758,7 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 		}
 	}
 
-	r.earlierResults = nil
+	r.earlierResult = nil
 	if obs != nil {
 		obs.build(sourceMap, getResultsMap)
 		r.smObs = nil

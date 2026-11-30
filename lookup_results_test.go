@@ -23,7 +23,7 @@ interface {{ n | lookup(template="b", add_field="f") }}
 map {{ k }} {{ v }}
 </group>
 </template>
-</template>`, "IndexError: list index out of range"},
+</template>`, `IndexError: list index out of range (lookup template "b" has no results yet: parsed later or not yet parsed)`},
 		{"itself, first input", `<template>
 <template name="a">
 <group name="{{ k }}">
@@ -33,7 +33,7 @@ map {{ k }} {{ v }}
 interface {{ n | lookup(template="a", add_field="f") }}
 </group>
 </template>
-</template>`, "IndexError: list index out of range"},
+</template>`, `IndexError: list index out of range (lookup template "a" has no results yet: parsed later or not yet parsed)`},
 		{"anonymous results", `<template>
 <template name="b">
 <group>

@@ -220,8 +220,9 @@ table from parse results, as TTP's do
   are parsed: a ``per_input`` template's first input's results, or a
   ``per_template`` template's results. ``path`` is a dotted path into them.
   A template parsed later (or the template itself, before any of its inputs
-  is done) has no results yet: the parse fails with TTP's ``IndexError``. A
-  name no template has finds nothing.
+  is done) has no results yet: the parse fails with TTP's ``IndexError``,
+  to which gottp adds the template's name and "has no results yet: parsed
+  later or not yet parsed". A name no template has finds nothing.
 * ``group="g.path"`` in the group function: the results of the group ``g``
   (the top key ``g``) in the input being parsed, records saved so far,
   including earlier records of the same group; else in the template's
@@ -230,6 +231,15 @@ table from parse results, as TTP's do
   records when an earlier group looks it up.
 * ``group="g.path"`` in the match function: only the template's earlier
   inputs' results, as in TTP.
+
+A template's "earlier inputs" are, with ``CompiledTemplate.Parse``, those
+whose names sort first, as ``Inputs`` is a map and gottp parses inputs in
+sorted name order; the Python-style API keeps the order they were added,
+as TTP does. ``ClearResult`` clears the results a later ``Parse()`` looks
+up, as TTP's ``clear_result`` does. The value a lookup finds is a copy, made
+each time, where TTP gives the results' own dict, so an edit to it (in a
+macro, say) doesn't edit the results it came from
+(`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-lookups-result-is-a-copy-for-each-parse>`__).
 
 .. code-block:: xml
 

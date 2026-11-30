@@ -966,6 +966,13 @@ func (p *Parser) ClearResult(names ...string) {
 		} else {
 			t.results = []interface{}{}
 		}
+		// TTP's lookup(template=...) reads the cleared results too: a
+		// later Parse's lookup finds no table in them (#306).
+		if _, ok := t.lookupFormed.(map[string]interface{}); ok {
+			t.lookupFormed = map[string]interface{}{}
+		} else if t.lookupFormed != nil {
+			t.lookupFormed = []interface{}{}
+		}
 	}
 }
 

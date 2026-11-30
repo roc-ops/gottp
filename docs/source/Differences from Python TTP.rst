@@ -47,8 +47,11 @@ Not supported
 
 * Group ``str_to_unicode`` is skipped, with a warning
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-str_to_unicode>`__).
-* ``lookup(template=...)`` doesn't see a later template's results from an
-  earlier ``Parse()``, and a group with a match variable
+* ``lookup(template=...)`` of a later template sees, with the Python-style
+  API, that template's results from an earlier ``Parse()`` before its
+  outputs ran, where TTP sees them after; with ``CompiledTemplate.Parse`` a
+  template's earlier inputs follow sorted input names, not the order they
+  were added; the value found is a copy; and a group with a match variable
   ``lookup(template=...)`` or ``lookup(group=...)`` isn't streamable
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#lookup-with-the-template-or-group-source-306>`__).
 * Cerberus validation (group ``validate`` and ``cerberus``, output

@@ -66,7 +66,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.parseOptVars = nil
 	run.templateResults = nil
 	run.lookupTemplates = nil
-	run.earlierResults = nil
+	run.earlierResult = nil
 	run.clearedInputs = false
 	run.lastDatumVars = nil
 	run.raised = &methodRaise{}

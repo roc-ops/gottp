@@ -78,15 +78,16 @@ func splitLookupPath(s interface{}) ([]string, error) {
 	return parts, nil
 }
 
-// ownResults is the template_obj.results TTP's lookup reads for the
-// template being parsed: a per_input template's results of earlier parses
-// and of the inputs parsed so far; a per_template template's results are
-// set only when its parse ends, so there are none.
-func (r *Runtime) ownResults() []interface{} {
-	if r.earlierResults == nil {
-		return nil
+// ownResult is item i of the template_obj.results TTP's lookup reads for
+// the template being parsed: a per_input template's results of earlier
+// parses and of the inputs parsed so far; a per_template template's
+// results are set only when its parse ends, so there are none. ok is
+// false past the last item.
+func (r *Runtime) ownResult(i int) (interface{}, bool) {
+	if r.earlierResult == nil {
+		return nil, false
 	}
-	return r.earlierResults()
+	return r.earlierResult(i)
 }
 
 // resultsLookupData returns the lookup data a lookup with the source src
@@ -104,16 +105,21 @@ func (r *Runtime) resultsLookupData(src lookupSource, groupFunc bool) (interface
 		if r.lookupTemplates != nil {
 			if results, self, ok := r.lookupTemplates(path[0]); ok {
 				if self {
-					results = r.ownResults()
+					// results[0]: only the first item is needed.
+					first, ok := r.ownResult(0)
+					if !ok {
+						return nil, noResultsYet(path[0])
+					}
+					results = []interface{}{first}
 				}
 				switch x := results.(type) {
 				case map[string]interface{}:
 					data = x
 				case nil:
-					return nil, pyExc("IndexError", "list index out of range")
+					return nil, noResultsYet(path[0])
 				case []interface{}:
 					if len(x) == 0 {
-						return nil, pyExc("IndexError", "list index out of range")
+						return nil, noResultsYet(path[0])
 					}
 					data = x[0]
 				default:
@@ -133,7 +139,12 @@ func (r *Runtime) resultsLookupData(src lookupSource, groupFunc bool) (interface
 			}
 		}
 		if !found {
-			for _, res := range r.ownResults() {
+			// The first result that has the key, as TTP walks them.
+			for i := 0; ; i++ {
+				res, ok := r.ownResult(i)
+				if !ok {
+					break
+				}
 				// Python's "path[0] in result": a dict's key; a list's
 				// items are results, never the string.
 				if m, ok := res.(map[string]interface{}); ok {
@@ -158,6 +169,13 @@ func (r *Runtime) resultsLookupData(src lookupSource, groupFunc bool) (interface
 		data = next
 	}
 	return data, nil
+}
+
+// noResultsYet is the IndexError TTP's lookup(template=name) raises on
+// template.results[0] when the template has no results, with the template
+// named.
+func noResultsYet(name string) error {
+	return pyExc("IndexError", "list index out of range (lookup template %q has no results yet: parsed later or not yet parsed)", name)
 }
 
 // ReadsTemplateResults reports whether a lookup of r's template reads a

@@ -102,7 +102,6 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 - **`ParserOptions.BasePath`**, Python TTP's `ttp(base_path=...)`: the `base_path` of every template added without one. [#348](https://github.com/roc-ops/gottp/issues/348)
 - **`InputSourceMap.File` says which file a source map's input came from**, for an `<input>` url, a group's `input=` and a `PythonParser` input that names a file or directory; it is empty for text data. [#312](https://github.com/roc-ops/gottp/issues/312)
 - **`lookup`'s `template=` and `group=` sources.** The match and the group function `lookup` look a value up in parse results as TTP does: `template="t.path"` in the first template named `t`'s results, before its outputs run (a `per_input` template's first input's), and `group="g.path"` in the group's results, of the input being parsed (the group function only) or of the template's earlier inputs. A template not parsed yet fails the parse with TTP's `IndexError`. gottp ignored these sources, and the group function warned; a group with a match variable using them isn't streamable. [#306](https://github.com/roc-ops/gottp/issues/306)
-
 - **`MacroLimits` bounds each macro call.** `CompileOptions.MacroLimits` and `ParseOptions.MacroLimits` set `MaxSteps` (Starlark steps), `Timeout` and `MaxDepth` for every Starlark and JavaScript macro call of a parse; a call past `MaxSteps` or `Timeout` fails the parse with an error matching the new `ErrMacroLimit`. A negative field turns a limit off. [#330](https://github.com/roc-ops/gottp/issues/330)
 - **A JavaScript macro's `_ttp_` holds `vars`, `global_vars`, `macro` and `python_major_version`**, as a Starlark macro's does; it was an empty object. [#331](https://github.com/roc-ops/gottp/issues/331)
 - **YANG validation evaluates `when`** (RFC 7950 7.21.5) with a small subset of XPath 1.0: relative paths, comparisons, `and`/`or`, `not()`, `count()`, `derived-from()`, `derived-from-or-self()` and a few string functions. A `when` outside the subset (absolute paths, predicates, arithmetic, other functions), or one gottp and yangson could decide differently, is unknown and leaves the node unrequired. [#345](https://github.com/roc-ops/gottp/issues/345)
@@ -121,6 +120,9 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 ### Removed
 
 - **`internal/formatters` and `returners.TerminalReturner`**, which the runtime didn't use. The output's formatters and `returner="terminal"` are unchanged. [#284](https://github.com/roc-ops/gottp/issues/284)
+### Changed
+
+- **A `lookup` with `template=` or `group=` now looks values up.** A record whose match variable or group has such a `lookup` gains the field it adds (`add_field`), or a replaced value, where gottp left it as it was; and a parse whose `template=` names a template with no results yet (parsed later, or the template itself before any of its inputs is done) now fails with TTP's `IndexError`, which names the template, where it went through. With the Python-style API, `ClearResult` clears the results a later `Parse()` looks up. [#306](https://github.com/roc-ops/gottp/issues/306)
 
 ### Fixed
 

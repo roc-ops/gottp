@@ -75,11 +75,11 @@ type Runtime struct {
 	runtimeFunctions *RuntimeFunctions                 // per-parse custom function overrides from ParseOptions
 	templateResults  TemplateResults                   // per-parse results of the templates parsed before (ParseOptions)
 	lookupTemplates  LookupTemplates                   // per-parse ParseOptions.LookupTemplates, for lookup(template=...)
-	// earlierResults returns the template's results of earlier parses and
-	// of the inputs parsed so far (TTP's template_obj.results), for
-	// lookup(group=...) and lookup(template=...) of this template; nil
-	// outside parseDatums.
-	earlierResults func() []interface{}
+	// earlierResult returns item i of the template's results of earlier
+	// parses and of the inputs parsed so far (TTP's template_obj.results),
+	// for lookup(group=...) and lookup(template=...) of this template; ok
+	// is false past the last. nil outside parseDatums.
+	earlierResult func(i int) (result interface{}, ok bool)
 	clearedInputs    bool                              // per-parse ParseOptions.ClearedInputs
 	compileFunctions *RuntimeFunctions                 // compile-time custom function overrides from CompileOptions
 	smObs            *smObserver                       // source-map observer for this parse; nil when source maps are off
