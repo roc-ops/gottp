@@ -8,10 +8,20 @@ type ValidationError struct {
 	Path      string
 	Message   string
 	Field     string
-	Line      int
-	Column    int
+	// Input, Line and Column are where in the parsed input the field (or,
+	// when the field has no position of its own, its record) came from:
+	// the input's key in the source map, and a 1-based line and column.
+	// They are set by ParseWithValidation with ParseOptions.EnableSourceMap
+	// and are "" and 0 otherwise, or when the position is not known.
+	Input  string `json:",omitempty"`
+	Line   int
+	Column int
 
 	once bool // reported once per group (Validate call, and across inputs), not per item
+
+	// keyCount is set on the warning about a list key missing in some of
+	// a list's entries: the entries counted, for its message.
+	keyCount *keyCount
 }
 
 // Error implements the error interface
@@ -27,6 +37,10 @@ type ValidationResult struct {
 	Valid    bool
 	Errors   []*ValidationError
 	Warnings []*ValidationError
+
+	// keyCounts counts the entries of each list with a key, and those
+	// missing it, so MergeResults can add up two inputs' counts.
+	keyCounts map[keyCountID]*keyCount
 }
 
 // HasErrors returns true if there are any errors

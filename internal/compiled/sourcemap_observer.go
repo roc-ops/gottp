@@ -8,6 +8,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/pattern"
+	"github.com/roc-ops/gottp/internal/yang"
 )
 
 // The source map is recorded from the matches parseGroup actually uses
@@ -83,6 +84,46 @@ type smRecord struct {
 	// #97, or an itemized value) was stored, so its path is found once a
 	// later record turns a dict on the way into a list; nil otherwise.
 	slot *smSlot
+	// matches are the matches the record consumed, in order, for the
+	// positions of its YANG validation errors (position).
+	matches []*smMatch
+}
+
+// position is where the record's field came from: the last of its matches
+// that captured the variable field, or for field "" (or a field no match
+// captured, such as one a function set) its first match. ok is false for a
+// record that consumed no match (a default record).
+func (rec *smRecord) position(field string) (pos yang.Position, ok bool) {
+	if rec == nil || len(rec.matches) == 0 {
+		return yang.Position{}, false
+	}
+	m, col := rec.matches[0], rec.matches[0].startCol
+	if field != "" {
+		found := false
+		for _, cand := range rec.matches {
+			if vr, has := cand.vars[field]; has {
+				m, col, found = cand, vr.StartCol, true
+			}
+		}
+		if !found {
+			return yang.Position{}, false
+		}
+	}
+	return yang.Position{Input: m.input, Line: m.line + 1, Column: col + 1}, true
+}
+
+// yangLocator locates the fields of YANG-validated records from their
+// smRecords, recs[i] being the i-th record's; nil when source maps are off.
+func yangLocator(recs []*smRecord) yang.Locator {
+	if recs == nil {
+		return nil
+	}
+	return func(item int, field string) (yang.Position, bool) {
+		if item < 0 || item >= len(recs) {
+			return yang.Position{}, false
+		}
+		return recs[item].position(field)
+	}
 }
 
 // smSlot is the place of a stored value that is not a dict: the key of
@@ -215,6 +256,7 @@ func (o *smObserver) addMatches(rec *smRecord, group *compiler.CompiledGroup, al
 		act := group.Profile().Pattern(m.patternIdx).Action
 		sm.vars = o.varRanges(group.Patterns[m.patternIdx], m.sm, line, act == compiler.ActionAdd || act == compiler.ActionJoin)
 		o.matches = append(o.matches, sm)
+		rec.matches = append(rec.matches, sm)
 	}
 }
 

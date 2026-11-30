@@ -1,0 +1,40 @@
+module t-ifs {
+  yang-version 1.1;
+  namespace "urn:t:t-ifs";
+  prefix ifs;
+
+  container interfaces {
+    list interface {
+      key "name";
+      leaf name { type string; }
+      leaf mtu { type uint16 { range "68..9216"; } }
+      leaf speed {
+        type union {
+          type uint32 { range "10..100000"; }
+          type enumeration { enum auto; }
+        }
+      }
+      leaf-list vlans { type string; max-elements 4; }
+    }
+  }
+
+  container ports {
+    list port {
+      key "name";
+      leaf name { type string; }
+      container state {
+        config false;
+        leaf oper { type string; mandatory true; }
+        leaf mtu { type uint16 { range "68..9216"; } }
+      }
+    }
+  }
+
+  container cpus {
+    list cpu {
+      key "id";
+      leaf id { type uint8; }
+      leaf load { type uint8 { range "0..100"; } }
+    }
+  }
+}

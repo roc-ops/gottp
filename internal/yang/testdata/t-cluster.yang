@@ -1,0 +1,81 @@
+module t-cluster {
+  yang-version 1.1;
+  namespace "urn:t:t-cluster";
+  prefix tc;
+
+  feature f;
+
+  grouping g-plain {
+    container gp { leaf m { type string; mandatory true; } }
+  }
+  grouping g-when {
+    container gw { leaf m { type string; mandatory true; } }
+  }
+  grouping g-nested {
+    uses g-feature { if-feature f; }
+  }
+  grouping g-feature {
+    container gf { leaf m { type string; mandatory true; } }
+  }
+
+  // Refines (RFC 7950 7.13.2), which goyang doesn't apply.
+  grouping rg  { container gc { leaf m { type string; mandatory true; } } }
+  grouping rg2 { leaf gm { type string; mandatory true; } }
+  grouping rgl { leaf-list ll { type string; min-elements 1; max-elements 2; } }
+  grouping rgd { container outer { container inner { leaf m { type string; mandatory true; } } } }
+  grouping rgi { uses rg2 { refine gm { mandatory false; } } }
+  grouping rgc { choice c2 { mandatory true; leaf x { type string; } leaf y { type string; } } }
+  grouping rgm { list ml { key k; min-elements 1; leaf k { type string; } } }
+  grouping rgs { choice c3 { container s { leaf a { type string; mandatory true; } } leaf t { type string; } } }
+
+  container top {
+    list item {
+      key "id";
+      leaf id { type uint8; }
+      leaf name { type string; }
+      container np {
+        leaf m { type string; mandatory true; }
+        container deep { leaf d { type string; mandatory true; } }
+      }
+      container pres { presence "enabled"; leaf m { type string; mandatory true; } }
+      container w { when "../name = 'x'"; leaf m { type string; mandatory true; } }
+      container ff { if-feature f; leaf m { type string; mandatory true; } }
+      leaf wm { when "../name = 'x'"; type string; mandatory true; }
+      uses g-plain;
+      uses g-when { when "name = 'y'"; }
+      uses g-nested;
+      choice ch {
+        case a {
+          leaf a1 { type string; }
+          container ca { leaf m { type string; mandatory true; } }
+        }
+        case b { leaf b1 { type string; } }
+      }
+      container st { config false; leaf m { type string; mandatory true; } }
+      list sub { key k; min-elements 1; max-elements 2; leaf k { type string; } }
+      leaf-list tags { type string; max-elements 2; }
+      list cnt { config false; leaf v { type string; } }
+      leaf u { type union { type uint8 { range "1..10"; } type string { length "1..2"; } } }
+      uses rg { refine gc { presence "p"; } }
+      container r2 { container rc { uses rg2 { refine gm { mandatory false; } } } }
+      container r3 { uses rg { refine gc { if-feature f; } } }
+      container q1 { uses rgl { refine ll { min-elements 0; max-elements 5; } } }
+      container q2 { uses rgd { refine outer/inner { presence "x"; } } }
+      container q3 { uses rgd { refine outer/inner/m { mandatory false; } } }
+      container q4 { presence "p"; uses rgl { refine ll { min-elements 2; } } }
+      container r4 { presence "p"; uses rgi { refine gm { mandatory true; } } }
+      container r5 { presence "p"; uses rgi; }
+      container r6 { uses rgc { refine c2 { mandatory false; } } }
+      container r7 { uses rgm { refine ml { if-feature f; } } }
+      container r8 { uses rgs { refine c3/s/s/a { mandatory false; } } }
+    }
+  }
+
+  augment "/tc:top/tc:item" {
+    when "tc:name = 'z'";
+    container aw { leaf m { type string; mandatory true; } }
+  }
+  augment "/tc:top/tc:item" {
+    container ap { leaf m { type string; mandatory true; } }
+  }
+}

@@ -545,7 +545,7 @@ Submodules are accepted. A submodule is registered under its `belongs-to` module
 `ParseResult.ValidationResults` is a `map[string]*yang.ValidationResult` (an internal type: read its fields), keyed by group name. A nested group's key adds the parent record's index, for example `interfaces[0]`. Each result has:
 
 - `Valid`: false when there is at least one error
-- `Errors` and `Warnings`: `[]*yang.ValidationError`, with `GroupName`, `Path`, `Field` and `Message`. `Line` and `Column` are always 0; errors don't point to the input.
+- `Errors` and `Warnings`: `[]*yang.ValidationError`, with `GroupName`, `Path`, `Field` and `Message`. With `ParseOptions.EnableSourceMap`, `Input`, `Line` and `Column` say where the field came from: the input's source-map key, and a 1-based line and column. For a field no match captured, such as a missing one, they give the record's first line. Without source maps they are empty and 0.
 
 Every `yang=` group gets an entry, even one that produced no records. Its path is still checked. With several inputs, a group's results are merged into one entry. It is valid only if every input's records are valid.
 
@@ -559,25 +559,29 @@ Field 'mtu' has invalid type string in item 0, expected uint16
 
 Errors:
 
-- a missing `mandatory` leaf (`Required field 'vrf' is missing in item 1`)
+- a missing key leaf of a list entry, with `ParseOptions.YANGStrictListKeys` (`List key 'name' is missing in item 0`)
+- a missing `mandatory` leaf (`Required field 'vrf' is missing in item 1`), including one inside a non-presence container the record doesn't hold, which exists whenever its parent does. An absent presence container, list or case is not required.
+- `min-elements` and `max-elements` of lists and leaf-lists inside a record (`Field 'vlans' has 5 entries, more than max-elements 4 in item 0`)
 - the type of each leaf. Integer leaves reject fractions. Integers past the int64 range, up to the uint64 maximum, are compared exactly.
-- `range` (`Field 'mtu' value is out of range in item 1`)
+- `range` (`Field 'mtu' value is out of range in item 1`), and a union member type's `range` and `length`: the value must be valid for one member type, restrictions included
 - `length`, counted in characters, not bytes: `héllo wörld` is 11 long
 - `pattern`, as a whole-value match. A pattern RE2 can't express gives a warning and is not checked.
 - `enumeration` names (`Field 'state' has invalid value "testing" in item 1, expected one of up, down`)
 - `identityref` values (an identity derived from the base)
 - `choice`/`case`: only one case may be present, and the mandatory nodes of the present case must be there
 
+A `uses` statement's `refine` applies: its `presence`, `mandatory`, `if-feature`, `min-elements` and `max-elements` change what is required of its target. A refine gottp can't apply (a value it can't read, a path it can't follow, a target a `deviation` also changes) leaves its target and the nodes under it unrequired and their counts unchecked. A node under `when` or `if-feature` is never required, because gottp evaluates neither. Records are validated as a full data tree, state data included, so a mandatory leaf under `config false` is required too. Each record is checked as it was parsed: one that a `**` path merges into an earlier one is checked with its own values, plus what its child groups save into the merged dict, and with `itemize`, the records the values came from are checked (only for the fields they hold when the group has child groups, whose records have nowhere to go). The errors and warnings come in the same order on every run.
+
 Warnings:
 
 - a field the schema doesn't define (`Field 'extra' not defined in YANG schema`)
+- a missing key leaf of a list entry, without `YANGStrictListKeys`: one warning per list and key, counting the entries of every input (`List key 'name' is missing in 120 of 400 items (first: item 3); YANG requires it in instance data`). A nested group counts per parent result (`name[N]`). A later step often assigns the key, so it is not an error by default.
 
 Not checked:
 
-- list keys and key uniqueness (two records with `name: Gi1` pass)
-- `unique`, `min-elements`, `max-elements`
-- `when`, `must` and `default`
-- `mandatory` inside a container that is absent
+- key uniqueness (two records with `name: Gi1` pass) and `unique` ([#344](https://github.com/roc-ops/gottp/issues/344))
+- `min-elements` and `max-elements` of the list the path names ([#343](https://github.com/roc-ops/gottp/issues/343))
+- `when` and `if-feature` ([#345](https://github.com/roc-ops/gottp/issues/345)), `must` and `default`
 
 ## Stateless Parsing
 

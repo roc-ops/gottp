@@ -107,26 +107,133 @@ Errors (``Valid`` is false):
 
 * types, including integer leaves that get a fractional number, and integers
   beyond 64 bits (compared exactly);
-* ``range`` and ``length`` (``length`` counts characters);
+* ``range`` and ``length`` (``length`` counts characters), including the
+  restrictions of a union's member types: a value must be valid for one of
+  them, restrictions included (RFC 7950 9.12);
 * ``pattern`` (patterns gottp can't check give a warning);
 * enumeration and identityref membership;
-* mandatory leaves;
-* ``choice``/``case``: only one case, and the mandatory nodes of the case that
-  is present.
+* list keys, with ``ParseOptions.YANGStrictListKeys`` (see below);
+* mandatory leaves, ``anydata`` and ``anyxml``, including those inside a
+  non-presence container the record doesn't hold. Such a container exists
+  whenever its parent does (RFC 7950 7.5.1), so a record without ``state``
+  gets ``Required field 'oper' is missing`` at ``.../state``. A presence
+  container, a list or a case that is absent is not required;
+* ``min-elements`` and ``max-elements`` of lists and leaf-lists inside a
+  record (``Field 'vlans' has 5 entries, more than max-elements 4``). An
+  absent list with ``min-elements`` is an error where a mandatory leaf there
+  would be. A single record where a list is expected (a child group with one
+  record) counts as one entry;
+* ``choice``/``case``: a mandatory choice needs a node from one case, nodes
+  from two cases are an error, and the case that is present is checked like
+  its parent.
 
-Warnings: a field the schema doesn't define (``Field 'extra' not defined in
-YANG schema``).
+A ``uses`` statement's ``refine`` (RFC 7950 7.13.2) applies: a refine's
+``presence``, ``mandatory``, ``if-feature``, ``min-elements`` and
+``max-elements`` change what is required of its target node, which can be a
+node under the grouping's top (``refine outer/inner { presence "x"; }``). A
+refine gottp can't apply (a value it can't read, a path it can't follow to
+the end, or a target a ``deviation`` also changes) leaves its target and the
+nodes under it out of these checks: nothing there is required, and entry
+counts aren't checked.
 
-Not checked: list keys and their uniqueness, ``unique``, ``min-elements`` and
-``max-elements`` (`#171 <https://github.com/roc-ops/gottp/issues/171>`_),
-``when``, ``must``, ``default``, a mandatory leaf inside an absent container
-(`#170 <https://github.com/roc-ops/gottp/issues/170>`_), range and length
-restrictions on union members
-(`#123 <https://github.com/roc-ops/gottp/issues/123>`_), and records merged by
-``**`` paths and ``itemize`` (`#183 <https://github.com/roc-ops/gottp/issues/183>`_).
+gottp doesn't evaluate ``when`` or ``if-feature``. A node under either, on the
+node itself, on the ``uses`` or ``augment`` that adds it, or from a
+``refine``, is never required:
+its mandatory nodes and ``min-elements`` don't apply, as if the condition were
+false or the feature unsupported. Data that is present is still checked. So
+gottp passes some data that yangson rejects
+(`#345 <https://github.com/roc-ops/gottp/issues/345>`_).
 
-Errors carry the group, path, field and message. ``Line`` and ``Column`` are
-always 0 (`#51 <https://github.com/roc-ops/gottp/issues/51>`_).
+Records are validated as a full data tree, state data included, as yangson
+does with content type ``all`` (``validate_yangson``'s default in TTP). So a
+mandatory leaf under ``config false`` is required too, even when the template
+parses configuration only.
+
+Warnings (``Valid`` is unchanged):
+
+* a field the schema doesn't define (``Field 'extra' not defined in YANG
+  schema``);
+* a missing list key, unless ``YANGStrictListKeys`` is set (see below).
+
+List keys
+~~~~~~~~~
+
+Every entry of a list with a ``key``, a record of the list the path names or
+an entry of a list inside a record, needs each key leaf (RFC 7950 7.8.2). A
+key in a dynamic path (``name="interfaces.{{ name }}"``) counts. A
+``config false`` list without ``key`` needs none.
+
+By default a missing key is a warning, not an error: a parsed record is often
+completed by a later processing step, which assigns its key (a sequence
+number, say). There is one warning per list and key, whatever the number of
+entries without it, counting the entries of every input:
+
+.. code-block:: text
+
+   List key 'sequence-number' is missing in 12922 of 12922 items (first: item 0); YANG requires it in instance data
+
+The count is per result: for a nested group, whose results are keyed by
+the parent record (``interfaces[0]``, ``interfaces[1]``), each
+``name[N]`` gets its own warning and count. A single record gives ``List key
+'name' is missing in item 0; YANG requires it in instance data``, or, without an item, ``List key 'name' is missing; YANG
+requires it in instance data``.
+
+To make it an error, as yangson does, set ``YANGStrictListKeys``. Each entry
+without the key is then an error, so the group is not ``Valid``:
+
+.. code-block:: go
+
+   res, err := tmpl.ParseWithValidation(inputs, nil, &gottp.ParseOptions{
+       YANGModules:        modules,
+       YANGStrictListKeys: true,
+   })
+   // res.ValidationResults["interfaces*"].Errors:
+   //   List key 'name' is missing in item 0
+   //   List key 'name' is missing in item 1
+
+Not checked:
+
+* the uniqueness of list keys, and ``unique``
+  (`#344 <https://github.com/roc-ops/gottp/issues/344>`_);
+* ``min-elements`` and ``max-elements`` of the list the path names, whose
+  entries are the group's records
+  (`#343 <https://github.com/roc-ops/gottp/issues/343>`_);
+* ``when`` and ``if-feature`` (`#345 <https://github.com/roc-ops/gottp/issues/345>`_),
+  ``must`` and ``default``.
+
+Errors and warnings come in the same order on every run. For each record,
+the order is: missing keys (with ``YANGStrictListKeys``), missing nodes and entry counts, then type errors
+by field name, then ``range``, ``length`` and ``pattern`` errors by field
+name.
+
+Which records are checked
+-------------------------
+
+Each record the group saves is checked as it was parsed, before saving
+changes it:
+
+* A record that a ``**`` path merges into an earlier one is checked with its
+  own values. In the results the earlier record's values win, as in TTP, so
+  ``CPU 3 load 5`` then ``CPU 3 load 900`` gives ``load`` 5 in ``res.Data``
+  and an out-of-range error on item 1. What the record's child groups save
+  into the merged dict, and the keys the record doesn't have, come from that
+  dict, so the children's data is checked with the record.
+* With ``itemize``, the records the values come from are checked, not the
+  itemized values. When the group has child groups, their records have no
+  dict to go into (the path holds the itemized values), so only the fields
+  the record holds are checked: their types and restrictions, not the keys
+  and other nodes it lacks.
+
+Where an error came from
+------------------------
+
+Errors carry the group, path, field and message. With
+``ParseOptions.EnableSourceMap``, ``Input``, ``Line`` and ``Column`` say where
+in the input the field came from: the input's key in the source map, and a
+1-based line and column (the column of the variable's text, counted as the
+source map counts it). An error about a field that no match captured (a
+missing field, or a node inside a container) has its record's first line.
+Without source maps, ``Input`` is empty and ``Line`` and ``Column`` are 0.
 
 Streaming
 ---------

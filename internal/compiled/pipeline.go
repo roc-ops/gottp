@@ -737,6 +737,11 @@ func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, default
 type itemizeCtx struct {
 	root map[string]interface{}
 	dyn  map[string]interface{}
+	// keepRec asks runPipeline to keep in rec, after itemize without a
+	// path, a copy of the record the itemized value came from, for YANG
+	// validation; rec is nil otherwise.
+	keepRec bool
+	rec     map[string]interface{}
 }
 
 // runPipeline runs pl's steps 1 and 3 on one record. It returns the record
@@ -744,6 +749,9 @@ type itemizeCtx struct {
 // kept; itemized reports that the value is an itemized value, which the
 // caller saves as an item of a list at the group's path.
 func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, vars map[string]interface{}, mergeWithLast bool, ic *itemizeCtx) (value interface{}, keep, itemized bool, err error) {
+	if ic != nil {
+		ic.rec = nil
+	}
 	if rec == nil {
 		rec = make(map[string]interface{})
 	}
@@ -841,6 +849,9 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 				}
 			}
 			if step.path == nil {
+				if ic != nil && ic.keepRec && !itemized {
+					ic.rec = copyRecord(data)
+				}
 				delete(data, step.key)
 				value = v
 				itemized = true

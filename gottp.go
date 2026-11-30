@@ -777,6 +777,7 @@ func internalParseOptions(options *ParseOptions, validate bool) (*compiled.Parse
 			return nil, fmt.Errorf("failed to load YANG modules: %w", err)
 		}
 		opts.YANGModuleSet = moduleSet
+		opts.YANGStrictListKeys = options.YANGStrictListKeys
 	}
 	return opts, nil
 }
@@ -972,8 +973,15 @@ type ParseOptions struct {
 	// ParseWithValidation validates yang= groups against. Parse ignores
 	// them; ParseStream refuses a template with yang= groups when they are
 	// set.
-	YANGModules     *YANGModules
-	EnableSourceMap bool // Enable source map collection (zero overhead when false)
+	YANGModules *YANGModules
+	// YANGStrictListKeys makes a yang= record or list entry without one of
+	// its list's key leaves a validation error, one per entry ("List key
+	// 'name' is missing in item 3"), so the group is not Valid, as RFC 7950
+	// requires of instance data. By default it is a warning that leaves
+	// Valid as it is, one per list and key, with a count: a later step
+	// often assigns the key (a sequence number, say) to parsed records.
+	YANGStrictListKeys bool
+	EnableSourceMap    bool // Enable source map collection (zero overhead when false)
 
 	// Lookups provides runtime lookup tables merged with compiled lookups at parse time.
 	// Runtime lookups override compiled lookups with the same name.

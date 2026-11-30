@@ -25,6 +25,12 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 ### Output `validate_yangson` and the `n2g` formatter fail the parse (#276, #277)
 - **gottp:** both wrap large Python libraries (yangson, N2G) that gottp doesn't port. A template that uses `validate_yangson` (as an attribute or in `functions=`) or `format="n2g"` compiles with a `GetWarnings()` entry, and the parse fails with `output function validate_yangson is not supported by gottp` or `output format n2g is not supported by gottp`. Before v0.2, `validate_yangson` was skipped silently and `n2g` failed with `unknown output format: n2g`. For YANG validation use a group's `yang=` attribute with `ParseWithValidation` (see `docs/source/YANG Validation.rst`).
 - **Python TTP 0.10.1:** validates the results with yangson (#276), or draws a yEd or draw.io diagram with N2G (#277).
+- **gottp's `yang=` compared with yangson:** `yang=` follows RFC 7950, as yangson does, with these differences:
+  - `when` and `if-feature` aren't evaluated. A node under either is never required, so a record without it passes where yangson reports `missing-data` when the condition holds or the feature is implemented (#345).
+  - A missing list key is a warning, which leaves `Valid` true, where yangson reports `missing-data`: gottp validates parsed records, which a later step may complete with their keys. `ParseOptions.YANGStrictListKeys` makes it an error, as in yangson (#171).
+  - Key uniqueness, `unique` and `must` aren't checked (#344). Nor are `min-elements` and `max-elements` of the list the path names (#343).
+  - A single record where a list is expected counts as one entry. A child group with one record saves it as a map, which is not RFC 7951 JSON for a list.
+  - `TestYangsonOracle` in `internal/yang`, run with `GOTTP_YANGSON_PYTHON` set to a Python with yangson 1.6.7, compares the verdicts of `validator_cluster_test.go`'s cases with yangson's.
 - **Test status:** the `test_yangson_*` cases and `test_N2G_formatter/test_n2g_formatter` in `test/ttpsuite`. Three `test_yangson_*` cases write `validate_yangson` in the output tag's body, which gottp reads since #101, so they fail the parse too.
 
 ### Output `deepdiff`: type names, key order and unported arguments

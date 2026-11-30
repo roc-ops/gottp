@@ -24,6 +24,7 @@ import (
 func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseOptions) map[string]interface{} {
 	if options != nil && options.YANGModuleSet != nil {
 		r.SetYANGModuleSet(options.YANGModuleSet)
+		r.yangValidator.StrictListKeys = options.YANGStrictListKeys
 	}
 	if options != nil && options.Lookups != nil {
 		r.runtimeLookups = options.Lookups

@@ -144,6 +144,21 @@ Starlark macros run more of TTP's macro code, which can change the results of a 
 - **A JavaScript group or output macro keeps its in-place changes** when it returns `undefined`, `null`, `true` or `1`. A group macro that returned `1` used to replace the record with `1`.
 - **A macro passed in `ParseOptions.Functions.Macro` runs only in that `Parse`.** It stayed registered on the compiled template, so a later `Parse` without it, or a concurrent one, could run it. Pass it to every `Parse` that needs it, or use `CompileOptions.Functions.Macro`.
 
+### YANG validation
+
+`ParseWithValidation` checks more of RFC 7950, so a `yang=` group that was `Valid` can now have errors and be `Valid: false` ([#170](https://github.com/roc-ops/gottp/issues/170), [#171](https://github.com/roc-ops/gottp/issues/171), [#123](https://github.com/roc-ops/gottp/issues/123), [#183](https://github.com/roc-ops/gottp/issues/183)). These new errors can turn `Valid` from true to false:
+
+- **A mandatory leaf or choice under an absent non-presence container**, `config false` ones included: `Required field 'oper' is missing in item 0` at `<path>/state`, or `Required choice '<c>' is missing: ...`. Such a container exists whenever its parent does. Add the container's nodes to the template, or, if the container is optional, make it a `presence` container: in your model, or with a `refine` on the `uses` that adds it (`refine state { presence "optional"; }`). A `deviation` that replaces the leaf's `mandatory` with `false` works too.
+- **`min-elements` and `max-elements` of a list or leaf-list inside a record**: `Field 'vlans' has 5 entries, more than max-elements 4 in item 0`, and `has 0 entries, fewer than min-elements 1` for an absent list.
+- **A union value that meets none of its member types' `range` or `length`**: `Field 'u' has invalid value 50 in item 0, expected a value of one of the union member types`.
+- **Records that a `**` path merges, and the records `itemize` takes values from**, are now checked, so they can get any type, range, length or pattern error. A merged record is checked with what its child groups save; an itemized record of a group with child groups only for the fields it holds.
+
+A `uses` statement's `refine` is honoured: a refine's `presence`, `mandatory false`, `if-feature`, `min-elements` and `max-elements` decide what its target needs, so a node a refine makes optional is not reported missing. A refine gottp can't apply leaves its target and the nodes under it out of these checks.
+
+A missing list key is a new warning, which leaves `Valid` as it is: `List key 'name' is missing in 120 of 400 items (first: item 3); YANG requires it in instance data`. For a nested group it is counted per parent result (`name[N]`). With `ParseOptions.YANGStrictListKeys: true` it is an error per entry and turns `Valid` false.
+
+One check is gone: a mandatory node under `when` or `if-feature` is no longer reported missing. Warnings now come in the same order on every run, so code that compared them as a set can compare them as a list.
+
 ## Upgrading to v0.1.14
 
 v0.1.14 makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely. Several changes alter the results of existing templates. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many templates that now behave differently also produce a warning. This section lists the changes most likely to affect you; [CHANGELOG.md](../CHANGELOG.md#v0114---2026-11-29) lists every change, and its Breaking changes section the ones most likely to change a working template.
