@@ -59,7 +59,7 @@ func (r *Runtime) shareDefault(g *compiler.CompiledGroup, v, raw interface{}) in
 // nothing (gethostname without a prompt) leaves the variable undefined. A
 // passed variable is never a getter: TTP's add_vars adds variables after
 // the template picked its getters (get_var_functions).
-func (r *Runtime) datumVars(vars map[string]interface{}, d inputDatum) map[string]interface{} {
+func (r *Runtime) datumVars(vars map[string]interface{}, d inputDatum) (map[string]interface{}, error) {
 	data := d.data
 	dv := make(map[string]interface{}, len(vars))
 	for k, v := range vars {
@@ -68,17 +68,30 @@ func (r *Runtime) datumVars(vars map[string]interface{}, d inputDatum) map[strin
 	text := ""
 	for k, v := range r.compiled.Vars {
 		name, isStr := v.(string)
-		getter, isGetter := varGetters[name]
-		if !isStr || !isGetter || r.parseVarsOverride([]string{k}) {
+		if !isStr || !r.isVarGetter(name) || r.parseVarsOverride([]string{k}) {
 			continue
 		}
 		if text == "" {
 			// TTP's DATATEXT for text data.
 			text = "\n" + data + "\n\n"
 		}
-		res := getter(text)
-		if name == "getfilename" && d.file != "" {
-			res = d.file
+		var res interface{}
+		if custom, ok := r.customVariable(name); ok {
+			// A custom getter (Python TTP's add_function scope
+			// "variable") gets DATATEXT and DATANAME.
+			dataName := "text_data"
+			if d.file != "" {
+				dataName = d.file
+			}
+			var err error
+			if res, err = custom(text, dataName); err != nil {
+				return nil, fmt.Errorf("template variable %s: custom variable getter %s failed: %w", k, name, err)
+			}
+		} else {
+			res = varGetters[name](text)
+			if name == "getfilename" && d.file != "" {
+				res = d.file
+			}
 		}
 		if truthy(res) {
 			dv[k] = res
@@ -86,7 +99,7 @@ func (r *Runtime) datumVars(vars map[string]interface{}, d inputDatum) map[strin
 			delete(dv, k)
 		}
 	}
-	return dv
+	return dv, nil
 }
 
 // varGetters are TTP's variable functions (ttp/variable), run on the

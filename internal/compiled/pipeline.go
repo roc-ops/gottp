@@ -74,6 +74,11 @@ type groupStep struct {
 	missing error
 	// intlist is to_int's intlist=True.
 	intlist bool
+	// callKwargs are the keyword arguments of a call of a custom function
+	// (a parse or compile option's), as Python values; they go in its
+	// kwargs over the template variables, as TTP calls
+	// func(data, *args, **kwargs) and as custom match functions get them.
+	callKwargs map[string]interface{}
 
 	// itemize
 	key  string
@@ -485,8 +490,18 @@ var groupSignatures = map[string]groupFuncSig{
 // sets step.missing to its TypeError, which the step fails with when it
 // runs, as TTP's call raises then. Any other function gets groupArgs.
 func (r *Runtime) bindGroupStep(step *groupStep, c *call.Call) {
+	if r.groupFuncOverridden(c.Name) {
+		// A custom function takes the positional arguments as args and
+		// the keyword ones in kwargs (#349).
+		step.args = append([]string{}, c.Strs...)
+		step.callKwargs = c.KwargValues()
+		if c.Name == "equal" || c.Name == "exclude_val" {
+			step.pyArgs = c.Args
+		}
+		return
+	}
 	fs, ok := groupSignatures[c.Name]
-	if !ok || r.groupFuncOverridden(c.Name) {
+	if !ok {
 		step.args = groupArgs(c)
 		if c.Name == "equal" || c.Name == "exclude_val" {
 			step.pyArgs = c.Args
@@ -809,6 +824,9 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 				return nil, false, false, fmt.Errorf("group function %s failed: %w", step.name, step.missing)
 			}
 			kwargs := r.groupKwargs(vars, step.builtin, defaults, step)
+			for k, v := range step.callKwargs {
+				kwargs[k] = v
+			}
 			out, ok, err = step.fn(data, step.args, kwargs)
 			if err != nil {
 				if step.custom {

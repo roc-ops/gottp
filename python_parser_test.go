@@ -38,6 +38,7 @@ type apiCall struct {
 	Templates    []string               `json:"templates,omitempty"`
 	Structure    string                 `json:"structure,omitempty"`
 	Format       string                 `json:"format,omitempty"`
+	BasePath     string                 `json:"base_path,omitempty"`
 }
 
 // ttpCallsScript runs a case's calls on Python TTP's ttp class, in the
@@ -70,6 +71,12 @@ for c in spec["calls"]:
         p.add_vars(c["vars"])
     elif op == "add_lookup":
         p.add_lookup(c["name"], text_data=c.get("text_data", ""), load=c.get("load") or "python", key=c.get("key"))
+    elif op == "init":
+        p = ttp(log_level="CRITICAL", vars=c.get("vars") or {}, base_path=c.get("base_path") or "")
+    elif op == "get_template":
+        out.append(p.get_template())
+    elif op == "get_input_load":
+        out.append(json.loads(json.dumps(p.get_input_load())))
     elif op == "parse":
         p.parse()
     elif op == "result":
@@ -111,6 +118,13 @@ func runAPICalls(t *testing.T, vars gottp.Vars, calls []apiCall) []interface{} {
 			p.AddVars(c.Vars)
 		case "add_lookup":
 			err = p.AddLookup(c.Name, &gottp.LookupOptions{TextData: c.TextData, Load: c.Load, Key: c.Key})
+		case "init":
+			// ttp(vars=..., base_path=...): a new parser.
+			p = gottp.NewParserWithOptions(&gottp.ParserOptions{Vars: c.Vars, BasePath: c.BasePath})
+		case "get_template":
+			out = append(out, p.GetTemplate())
+		case "get_input_load":
+			out = append(out, p.GetInputLoad())
 		case "parse":
 			err = p.Parse()
 		case "result":
@@ -262,6 +276,13 @@ var apiCases = []apiCase{
 		`[[[{"g":{"n":"a","v":"AA"}}]]]`},
 	{"csv lookup", nil, []apiCall{addT(tplL), {Op: "add_lookup", Name: "L", TextData: "k,v\na,AA", Load: "csv", Key: "k"}, addI("i a"), parse, result},
 		`[[[{"g":{"n":"a","v":{"v":"AA"}}}]]]`},
+	// #347: get_template and get_input_load.
+	{"get_template", nil, []apiCall{addT(tplT), addT("<vars>\na = 1\n</vars>\n<group name=\"x&amp;&quot;\ty\" contains=\"a\" method='table'>\nint {{ x }}\n</group>\n<output\nreturner=\"self\"/>\n<!-- c -->\n<lookup name=\"l\"></lookup>"),
+		addT("interface {{ x }}\n description \"q\" &amp; &lt;b&gt; > 's'"), addT(tplC), {Op: "get_template"}},
+		`["<template>\n<input name=\"I\" load=\"text\">\ni q\n</input>\n<group name=\"g\">\ni {{ n }}\n</group>\n</template>\n<template>\n<vars>\na = 1\n</vars>\n<group name=\"x&amp;&quot; y\" contains=\"a\" method=\"table\">\nint {{ x }}\n</group>\n<output returner=\"self\" />\n\n<lookup name=\"l\" />\n</template>\n<template><group name=\"_anonymous_\">\ninterface {{ x }}\n description \"q\" &amp; &lt;b&gt; &gt; 's'\n</group></template>\n<template name=\"c1\">\n<group name=\"g\">\ni {{ n }}\n</group>\n</template>\n<template>\n<group name=\"h\">\ni {{ n }}\n</group>\n</template>"]`},
+	{"get_input_load", nil, []apiCall{addT("<input name=\"I\" load=\"yaml\">\nk: 1\nl: [a, b]\n</input>\n<input name=\"T\" load=\"text\">\ni x\n</input>\n<input name=\"P\">\nurl = \"/nonexistent\"\nextensions = [\"txt\"]\n</input>\n<group name=\"g\" input=\"I\">\ni {{ n }}\n</group>"),
+		addI("i X"), addT("<template name=\"a\"><input load=\"yaml\">x: 1</input><group>i {{ i }}</group></template>\n<template><group>j {{ j }}</group></template>"), {Op: "get_input_load"}},
+		`[{"_root_template_":{"Default_Input":{},"I":{"k":1,"l":["a","b"]},"P":{"extensions":["txt"],"url":"/nonexistent"},"T":{}},"a":{"Default_Input":{"x":1}},"1":{}}]`},
 }
 
 func TestPythonParserMatchesTTP(t *testing.T) {
@@ -417,7 +438,8 @@ func TestPythonParserAddFunction(t *testing.T) {
 		errSubstring string
 	}{
 		{upper, "match", "", "name is required"},
-		{upper, "returners", "r", "scope"},
+		{upper, "returners", "r", "ReturnerFunc"},
+		{upper, "bogus", "r", "scope"},
 		{upper, "group", "g", "GroupFunc"},
 	} {
 		if err := gottp.NewParser().AddFunction(c.fn, c.scope, c.name); err == nil || !strings.Contains(err.Error(), c.errSubstring) {

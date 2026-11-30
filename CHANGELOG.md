@@ -86,6 +86,17 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 ### Added
 
 - **`MatchMapping.TemplateIndex` gives a child template match's child by position.** For a template with child `<template>`s, it is the child's index in `CompiledTemplate.TemplateNames` and its item of the results, so two children with one name are told apart; it is 0, and left out of the JSON, for the first child and for a template without child templates. [#301](https://github.com/roc-ops/gottp/issues/301)
+#### API
+
+- **A custom group function gets a call's keyword arguments in `kwargs`.** For `<group myFun="upper=True">` or `functions="myFun(upper=True)"`, `kwargs["upper"]` is the bool `true` and `args` is empty, as TTP calls `func(data, *args, **kwargs)`; gottp passed `"upper=True"` in `args`. The keyword arguments override a template variable of the same name. See [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#custom-group-functions). [#349](https://github.com/roc-ops/gottp/issues/349)
+
+### Added
+
+- **`CompileOptions.Vars` gives variables to a template as it compiles.** A match variable's `chain("name")` and `re("NAME")` can name them, as with `ParserOptions.Vars`; they are every parse's variables too, under the template's `<vars>`. [#372](https://github.com/roc-ops/gottp/issues/372)
+- **Custom output formatters, returners and template variable getters.** `Functions.Formatter`, `Functions.Returner` and `Functions.Variable`, and `PythonParser.AddFunction`'s scopes `"formatters"`, `"returners"` and `"variable"`, work as Python TTP's `add_function` scopes of those names; `Sandbox` allows them whatever their name. [#347](https://github.com/roc-ops/gottp/issues/347)
+- **`PythonParser.GetTemplate()` and `GetInputLoad()`**, Python TTP's `get_template()` (the templates' text after `<extend>` tags are expanded) and `get_input_load()` (the parameters each `<input>` tag's body loaded as). [#347](https://github.com/roc-ops/gottp/issues/347)
+- **`ParserOptions.BasePath`**, Python TTP's `ttp(base_path=...)`: the `base_path` of every template added without one. [#348](https://github.com/roc-ops/gottp/issues/348)
+- **`InputSourceMap.File` says which file a source map's input came from**, for an `<input>` url, a group's `input=` and a `PythonParser` input that names a file or directory; it is empty for text data. [#312](https://github.com/roc-ops/gottp/issues/312)
 - **`MacroLimits` bounds each macro call.** `CompileOptions.MacroLimits` and `ParseOptions.MacroLimits` set `MaxSteps` (Starlark steps), `Timeout` and `MaxDepth` for every Starlark and JavaScript macro call of a parse; a call past `MaxSteps` or `Timeout` fails the parse with an error matching the new `ErrMacroLimit`. A negative field turns a limit off. [#330](https://github.com/roc-ops/gottp/issues/330)
 - **A JavaScript macro's `_ttp_` holds `vars`, `global_vars`, `macro` and `python_major_version`**, as a Starlark macro's does; it was an empty object. [#331](https://github.com/roc-ops/gottp/issues/331)
 - **YANG validation evaluates `when`** (RFC 7950 7.21.5) with a small subset of XPath 1.0: relative paths, comparisons, `and`/`or`, `not()`, `count()`, `derived-from()`, `derived-from-or-self()` and a few string functions. A `when` outside the subset (absolute paths, predicates, arithmetic, other functions), or one gottp and yangson could decide differently, is unknown and leaves the node unrequired. [#345](https://github.com/roc-ops/gottp/issues/345)

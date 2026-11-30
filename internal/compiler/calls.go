@@ -43,6 +43,12 @@ const (
 	ScopeGroup  Scope = "group"
 	ScopeInput  Scope = "input"
 	ScopeOutput Scope = "output"
+	// ScopeFormatter, ScopeReturner and ScopeVariable are Python TTP's
+	// add_function scopes formatters, returners and variable: an output's
+	// format=, its returner= and a template variable getter.
+	ScopeFormatter Scope = "formatters"
+	ScopeReturner  Scope = "returners"
+	ScopeVariable  Scope = "variable"
 )
 
 // UnknownCall is a function name that isn't known in its scope (or is a
@@ -1155,15 +1161,16 @@ func UnportedOutput(out *CompiledOutput) error {
 // checkFormat warns about an output whose format names no formatter, which
 // Python TTP logs ("output.run: unsupported formatter") and skips, so the
 // output's data goes through unformatted (#273). A custom output function
-// of that name (CompileOptions, ParseOptions) is used as the formatter, so
-// the warning is an UnknownCall the caller drops for it. format="" is
+// or formatter of that name (CompileOptions, ParseOptions) is used as the
+// formatter, so the warning is an UnknownCall (ScopeFormatter) the caller
+// drops for it. format="" is
 // warned about too, as TTP logs "unsupported formatter ”".
 func (c *callChecker) checkFormat(scope string, out *CompiledOutput) {
 	if _, written := out.Setting("format"); !written || output.IsFormatter(out.Format) {
 		return
 	}
 	w := fmt.Sprintf("%s: unknown output format %q, which Python TTP logs and skips, so the output's data goes through unformatted; TTP's formatters are %s", scope, out.Format, strings.Join(output.FormatterNames(), ", "))
-	c.unknown = append(c.unknown, UnknownCall{Scope: ScopeOutput, Name: out.Format, Warning: w})
+	c.unknown = append(c.unknown, UnknownCall{Scope: ScopeFormatter, Name: out.Format, Warning: w})
 	c.warnings = append(c.warnings, w)
 }
 

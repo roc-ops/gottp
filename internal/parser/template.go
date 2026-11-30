@@ -32,6 +32,10 @@ type Template struct {
 	Macros        []*Macro
 	Templates     []*Template // child templates
 
+	// Text is the template's text after its <extend> tags are expanded,
+	// written as Python TTP keeps it (elementText).
+	Text string
+
 	// Warnings lists non-fatal issues found while parsing, such as text
 	// outside any <group> that is ignored.
 	Warnings []string
@@ -48,6 +52,10 @@ type Options struct {
 	// Sandbox refuses the template's side effects: an <extend> or an
 	// include= fails the parse instead of reading a file.
 	Sandbox bool
+	// BasePath is the template's base_path when it has no base_path
+	// attribute: Python TTP's ttp(base_path=...), which every template
+	// added gets.
+	BasePath string
 }
 
 // policy is the template's side-effect policy.
@@ -107,6 +115,10 @@ type Input struct {
 	FunctionAttrs []string
 	Content       string
 	Attributes    map[string]string
+	// Parameters is the tag's body as its load= loader loaded it, when it
+	// isn't load="text" and loads as a dict: Python TTP's
+	// _input_class.parameters (ttp.get_input_load). nil otherwise.
+	Parameters map[string]interface{}
 }
 
 // Output represents an output tag
@@ -1009,6 +1021,8 @@ func ParseTemplateWithOptions(templateText string, opts Options) (*Template, err
 		Macros:        []*Macro{},
 		Templates:     []*Template{},
 		Sandbox:       opts.Sandbox,
+		BasePath:      opts.BasePath,
+		Text:          elementText(root, true),
 	}
 
 	// Extract template attributes
@@ -1664,6 +1678,9 @@ func (t *Template) applyInputBody(input *Input, content, load string) error {
 		}
 	}
 	body, _ := loaded.(map[string]interface{})
+	if len(body) > 0 {
+		input.Parameters = body
+	}
 	if len(body) == 0 {
 		t.Warnings = append(t.Warnings, fmt.Sprintf("<input name=%q> body is not input parameters with load=%q, so it is ignored, as Python TTP ignores it; add load=\"text\" to parse it as data", input.Name, load))
 		return nil
@@ -2183,6 +2200,7 @@ func parseChildTemplate(elem xmlElement, index int, basePath string, sandboxed b
 		Lookups:       []*Lookup{},
 		Macros:        []*Macro{},
 		Templates:     []*Template{},
+		Text:          elementText(elem, false),
 	}
 
 	// Extract template attributes

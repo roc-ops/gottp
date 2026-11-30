@@ -692,7 +692,10 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 			continue
 		}
 		r.usePathResolverFor(d.key)
-		dvars := r.datumVars(vars, d)
+		dvars, err := r.datumVars(vars, d)
+		if err != nil {
+			return nil, err
+		}
 		r.lastDatumVars = dvars
 
 		processedInputData, err := r.processInputFunctions(d.name, d.data, dvars)
@@ -1020,7 +1023,7 @@ func (r *Runtime) parseDatumGroupsWithOutputs(groups []*compiler.CompiledGroup, 
 func initSourceMapInputs(sourceMap *SourceMap, datums []inputDatum) {
 	for _, d := range datums {
 		lines := strings.Split(d.data, "\n")
-		inputSourceMap := &InputSourceMap{Lines: make([]*LineMapping, len(lines)), data: d.data}
+		inputSourceMap := &InputSourceMap{Lines: make([]*LineMapping, len(lines)), File: d.file, data: d.data}
 		for i := range lines {
 			inputSourceMap.Lines[i] = &LineMapping{
 				LineNumber: i,

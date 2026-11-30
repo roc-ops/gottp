@@ -52,7 +52,7 @@ func TestSourceMapSnapshots(t *testing.T) {
 			if got != nil {
 				sm = got.(*gottp.SourceMap)
 			}
-			snap := renderSourceMapSnapshot(sm, err)
+			snap := renderSourceMapSnapshot(sm, err, abs)
 			path := filepath.Join(absSnapshots, filepath.FromSlash(c.Name)+".json")
 			if *updateSnapshots {
 				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -109,7 +109,10 @@ func checkNoStaleSnapshots(t *testing.T, dir string, cases []ttpCase) {
 // with one input line per row, so a diff points at the line that changed.
 // Map keys are sorted, so the output is deterministic for a deterministic
 // source map.
-func renderSourceMapSnapshot(sm *gottp.SourceMap, parseErr error) []byte {
+// An input read from a file is written as {"file": path, "lines": [...]},
+// the path relative to base when it is inside it, and any other input as its
+// list of lines.
+func renderSourceMapSnapshot(sm *gottp.SourceMap, parseErr error, base string) []byte {
 	var b bytes.Buffer
 	b.WriteString("{\n")
 	if parseErr != nil {
@@ -138,6 +141,16 @@ func renderSourceMapSnapshot(sm *gottp.SourceMap, parseErr error) []byte {
 			b.WriteString("null")
 			continue
 		}
+		indent := "\n   "
+		if in.File != "" {
+			file := in.File
+			if rel, err := filepath.Rel(base, file); err == nil && filepath.IsAbs(file) && !strings.HasPrefix(rel, "..") {
+				file = rel
+			}
+			f, _ := json.Marshal(filepath.ToSlash(file))
+			fmt.Fprintf(&b, "{\n   \"file\": %s,\n   \"lines\": ", f)
+			indent = "\n    "
+		}
 		b.WriteString("[")
 		for j, line := range in.Lines {
 			if j > 0 {
@@ -147,9 +160,13 @@ func renderSourceMapSnapshot(sm *gottp.SourceMap, parseErr error) []byte {
 			if err != nil {
 				l, _ = json.Marshal(err.Error())
 			}
-			fmt.Fprintf(&b, "\n   %s", l)
+			fmt.Fprintf(&b, "%s%s", indent, l)
 		}
-		b.WriteString("\n  ]")
+		if in.File != "" {
+			b.WriteString("\n   ]\n  }")
+		} else {
+			b.WriteString("\n  ]")
+		}
 	}
 	b.WriteString("\n }\n}\n")
 	return b.Bytes()

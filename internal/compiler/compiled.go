@@ -23,6 +23,11 @@ type CompiledTemplate struct {
 	ResultsMethod string
 	PathChar      string
 	Doc           string
+	// Text is the template's text after its <extend> tags are expanded, as
+	// Python TTP keeps it (parser.Template.Text), for
+	// PythonParser.GetTemplate. SaveCompiledTemplate's JSON and YAML
+	// leave it out.
+	Text string `json:"-" yaml:"-"`
 
 	// Compiled groups with their patterns
 	Groups []*CompiledGroup
@@ -206,6 +211,9 @@ type CompiledInput struct {
 	FunctionAttrs []string
 	Data          string // input content (for load="text")
 	Attributes    map[string]string
+	// Parameters is the tag's body as its loader loaded it (parser.Input):
+	// Python TTP's input parameters, which ttp.get_input_load returns.
+	Parameters map[string]interface{} `json:",omitempty" yaml:",omitempty"`
 	// Template is the <template> the input was written in, as for
 	// CompiledGroup.Template.
 	Template int
@@ -325,11 +333,14 @@ type Options struct {
 	// before add_template. TTP builds a template with them, so a match
 	// variable's chain() and re() can name them (#357).
 	Vars map[string]interface{}
+	// BasePath is the template's base_path when it has no base_path
+	// attribute (parser.Options.BasePath).
+	BasePath string
 }
 
 // CompileTextWithOptions is CompileText with options.
 func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplate, error) {
-	tmpl, err := parser.ParseTemplateWithOptions(templateText, parser.Options{Sandbox: opts.Sandbox})
+	tmpl, err := parser.ParseTemplateWithOptions(templateText, parser.Options{Sandbox: opts.Sandbox, BasePath: opts.BasePath})
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse template: %w", err)
 	}
@@ -395,6 +406,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		ResultsMethod:   tmpl.ResultsMethod,
 		PathChar:        tmpl.PathChar,
 		Doc:             tmpl.Doc,
+		Text:            tmpl.Text,
 		Version:         "1.0.0", // TODO: use actual version
 		Vars:            make(map[string]interface{}),
 		VarsWithName:    []*CompiledVarsWithName{},
@@ -524,6 +536,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			FunctionAttrs:   input.FunctionAttrs,
 			Data:            input.Content, // Store input content for load="text"
 			Attributes:      input.Attributes,
+			Parameters:      input.Parameters,
 		}
 		compiled.Inputs = append(compiled.Inputs, compiledInput)
 	}

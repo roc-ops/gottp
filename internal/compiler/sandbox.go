@@ -105,7 +105,12 @@ func CheckSandbox(t *CompiledTemplate, custom func(scope Scope, name string) boo
 			label = fmt.Sprintf("output %d", i+1)
 		}
 		for _, r := range strings.Split(out.Returner, ",") {
-			switch r = strings.TrimSpace(r); r {
+			r = strings.TrimSpace(r)
+			if custom != nil && custom(ScopeReturner, r) {
+				// The caller's returner of the name runs instead.
+				continue
+			}
+			switch r {
 			case "terminal":
 				return refuse("%s: returner=%q prints to stdout", label, r)
 			case "file":
@@ -114,7 +119,7 @@ func CheckSandbox(t *CompiledTemplate, custom func(scope Scope, name string) boo
 				return refuse("%s: returner=%q sends UDP packets", label, r)
 			}
 		}
-		if out.Format == "excel" && (custom == nil || !custom(ScopeOutput, "excel")) {
+		if out.Format == "excel" && (custom == nil || !custom(ScopeOutput, "excel") && !custom(ScopeFormatter, "excel")) {
 			if update, ok := out.Setting("update"); ok && !output.PythonFalsy(update) {
 				return refuse("%s: format=\"excel\" with update reads a workbook file", label)
 			}
