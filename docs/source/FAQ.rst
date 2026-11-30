@@ -134,8 +134,7 @@ object's text once its functions are done
 ``str_to_unicode`` is not available, and ``lookup``'s ``template=`` and
 ``group=`` sources are ignored
 (`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
-They are skipped; the ``functions=`` form warns at compile time, the
-attribute form doesn't. Output ``validate_yangson`` isn't ported either: the
+They are skipped, with a warning at compile time. Output ``validate_yangson`` isn't ported either: the
 template compiles with a warning and the parse fails
 (`#276 <https://github.com/roc-ops/gottp/issues/276>`_).
 

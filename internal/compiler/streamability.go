@@ -463,57 +463,51 @@ func computeTemplateStreamable(t *CompiledTemplate) {
 	}
 }
 
-// GroupPathCollisionError is returned by CompileTemplate when two or
-// more groups in the template have distinct literal Name values that
-// normalize to the same path. The collision is a template-authoring
-// bug: if the author wanted them to merge, they should use the same
-// literal Name (the deliberate alternative-pattern synthesis pattern).
-type GroupPathCollisionError struct {
-	NormalizedPath string
-	GroupNames     []string // the literal Name values that collide
-}
-
-func (e *GroupPathCollisionError) Error() string {
-	return fmt.Sprintf("group path collision: %d groups normalize to %q: %s",
-		len(e.GroupNames), e.NormalizedPath, strings.Join(e.GroupNames, ", "))
-}
-
-// validateGroupPathCollisions walks every group (including nested) and
-// returns a *GroupPathCollisionError if any normalized path is shared
-// by groups with distinct literal names. Identical literal names are
-// allowed (deliberate alternative-pattern synthesis).
-func validateGroupPathCollisions(t *CompiledTemplate) error {
-	// Map: normalizedPath -> set of distinct literal names that produced it.
-	pathToNames := make(map[string]map[string]bool)
-	collectGroupPaths(t.Groups, pathToNames)
-
-	for path, names := range pathToNames {
-		if len(names) > 1 {
-			distinct := make([]string, 0, len(names))
-			for n := range names {
-				distinct = append(distinct, n)
-			}
-			// Sort for stable error messages.
-			sort.Strings(distinct)
-			return &GroupPathCollisionError{
-				NormalizedPath: path,
-				GroupNames:     distinct,
+// markGroupPathCollisions makes a top group not streamable when another
+// top group with a different literal name has the same result path
+// (foo and foo*, foo*.bar and foo.bar, foo and foo**): ParseStream names
+// a record's group by its path, which would then name two groups, and
+// Parse merges their results. Python TTP accepts such a template, and so
+// does Parse (#315). Groups with the same literal name (the deliberate
+// alternative-pattern synthesis) don't collide, and child groups, which
+// never stream, aren't compared.
+func markGroupPathCollisions(t *CompiledTemplate) {
+	names := map[string]map[string]bool{}
+	for _, g := range t.Groups {
+		if g.IsNested {
+			continue
+		}
+		key := resultPathKey(g.NormalizedPath)
+		if names[key] == nil {
+			names[key] = map[string]bool{}
+		}
+		names[key][g.Name] = true
+	}
+	for _, g := range t.Groups {
+		key := resultPathKey(g.NormalizedPath)
+		if g.IsNested || len(names[key]) < 2 {
+			continue
+		}
+		others := make([]string, 0, len(names[key])-1)
+		for n := range names[key] {
+			if n != g.Name {
+				others = append(others, n)
 			}
 		}
+		sort.Strings(others)
+		g.NonStreamableReasons = append(g.NonStreamableReasons, fmt.Sprintf("group %q shares the result path %q with group(s) of another name (%s), so a streamed record's group path would be ambiguous", g.Name, key, strings.Join(others, ", ")))
+		g.Streamable = false
 	}
-	return nil
 }
 
-// collectGroupPaths populates pathToNames with every group's
-// (NormalizedPath, set of literal Names) including nested groups.
-func collectGroupPaths(groups []*CompiledGroup, pathToNames map[string]map[string]bool) {
-	for _, g := range groups {
-		if pathToNames[g.NormalizedPath] == nil {
-			pathToNames[g.NormalizedPath] = make(map[string]bool)
-		}
-		pathToNames[g.NormalizedPath][g.Name] = true
-		if len(g.Groups) > 0 {
-			collectGroupPaths(g.Groups, pathToNames)
-		}
+// resultPathKey is the result path a group's normalized path saves to:
+// each "."-separated segment without its trailing "*"s (TTP's list and
+// path markers), as Parse merges the results of groups whose paths are
+// equal so.
+func resultPathKey(path string) string {
+	segs := strings.Split(path, ".")
+	for i, seg := range segs {
+		segs[i] = strings.TrimRight(seg, "*")
 	}
+	return strings.Join(segs, ".")
 }

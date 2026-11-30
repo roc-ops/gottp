@@ -1,0 +1,6 @@
+<group name="foo">
+a {{ x }}
+</group>
+<group name="foo*">
+b {{ y }}
+</group>

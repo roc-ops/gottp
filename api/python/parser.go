@@ -385,6 +385,8 @@ func (p *Parser) customFunction(scope compiler.Scope, name string) bool {
 		_, ok = f.Returner[name]
 	case compiler.ScopeVariable:
 		_, ok = f.Variable[name]
+	case compiler.ScopeMacro:
+		_, ok = f.Macro[name]
 	}
 	return ok
 }

@@ -94,7 +94,11 @@ itself.
 ``macro`` names one macro, which gets the extended template's text before it loads and returns the text to
 use, as in Python TTP. The macro comes from the template's own ``<macro>`` tags, before or after the
 ``<extend>``; a macro an extended template defines can't be used. A name that no macro block defines is
-skipped, and a macro that fails, or returns something other than text, fails the compile.
+skipped, as in Python TTP, with a warning, and a macro that fails, or returns something other than text,
+fails the compile. Python TTP also runs a macro added with ``add_function(..., scope="macro")``; a Go
+macro given in ``CompileOptions.Functions.Macro`` or ``AddFunction(fn, "macro", name)`` takes a dict,
+not the text, so an ``<extend macro=...>`` naming one fails the compile, saying so
+(`#295 <https://github.com/roc-ops/gottp/issues/295>`_).
 
 .. code-block:: xml
 

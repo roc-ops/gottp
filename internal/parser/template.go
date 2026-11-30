@@ -29,8 +29,10 @@ type Template struct {
 	Inputs        []*Input
 	Outputs       []*Output
 	Lookups       []*Lookup
-	Macros        []*Macro
-	Templates     []*Template // child templates
+	// goMacro is Options.GoMacro, for child templates' <extend> tags.
+	goMacro   func(name string) bool
+	Macros    []*Macro
+	Templates []*Template // child templates
 
 	// Text is the template's text after its <extend> tags are expanded,
 	// written as Python TTP keeps it (elementText).
@@ -56,6 +58,11 @@ type Options struct {
 	// attribute: Python TTP's ttp(base_path=...), which every template
 	// added gets.
 	BasePath string
+	// GoMacro reports whether the caller provides a Go macro of the name
+	// (CompileOptions.Functions.Macro, AddFunction with scope "macro");
+	// nil when it provides none. An <extend macro=...> naming one fails
+	// (#295).
+	GoMacro func(name string) bool
 }
 
 // policy is the template's side-effect policy.
@@ -1005,12 +1012,13 @@ func ParseTemplateWithOptions(templateText string, opts Options) (*Template, err
 	anonymous := len(root.Children) == 0 // before <extend> tags are expanded, as in TTP
 	// Python TTP replaces each <extend> tag with the extended template's
 	// tags before it reads the template (handle_extend).
-	extendWarnings, err := expandExtends(&root, policy)
+	extendWarnings, err := expandExtends(&root, policy, opts.GoMacro)
 	if err != nil {
 		return nil, err
 	}
 
 	tmpl := &Template{
+		goMacro:       opts.GoMacro,
 		Name:          "_root_template_",
 		ResultsMethod: "per_input",
 		PathChar:      ".",
@@ -1323,7 +1331,7 @@ func (t *Template) parseElements(elements []xmlElement) error {
 
 		switch tagName {
 		case "template":
-			childTmpl, err := parseChildTemplate(elem, len(t.Templates), t.BasePath, t.Sandbox)
+			childTmpl, err := parseChildTemplate(elem, len(t.Templates), t.BasePath, t.Sandbox, t.goMacro)
 			if err != nil {
 				return err
 			}
@@ -2200,16 +2208,17 @@ func PythonLineWarnings(tag string, loader *variable.Loader) []string {
 // its index ("0", "1", ...), as Python TTP's parse_template names it. It
 // has its parent's base_path unless it sets its own, as Python TTP passes
 // the parent's base_path to its child templates.
-func parseChildTemplate(elem xmlElement, index int, basePath string, sandboxed bool) (*Template, error) {
+func parseChildTemplate(elem xmlElement, index int, basePath string, sandboxed bool, goMacro func(string) bool) (*Template, error) {
 	// Python TTP builds a nested template as a template of its own, which
 	// expands its own <extend> tags with its own macros.
-	extendWarnings, err := expandExtends(&elem, sandbox.Policy{Enabled: sandboxed})
+	extendWarnings, err := expandExtends(&elem, sandbox.Policy{Enabled: sandboxed}, goMacro)
 	if err != nil {
 		return nil, err
 	}
 	// Instead of re-serializing to XML and re-parsing (which loses child elements),
 	// directly build the Template struct from the already-parsed xmlElement.
 	childTmpl := &Template{
+		goMacro:       goMacro,
 		Warnings:      extendWarnings,
 		Sandbox:       sandboxed,
 		Name:          strconv.Itoa(index),

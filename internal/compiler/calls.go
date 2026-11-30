@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"regexp"
 	"runtime"
 	"slices"
@@ -50,6 +51,9 @@ const (
 	ScopeFormatter Scope = "formatters"
 	ScopeReturner  Scope = "returners"
 	ScopeVariable  Scope = "variable"
+	// ScopeMacro names a compile-time Go macro (Options.Custom), which an
+	// <extend macro=...> can't run (#295).
+	ScopeMacro Scope = "macro"
 )
 
 // UnknownCall is a function name that isn't known in its scope (or is a
@@ -293,10 +297,16 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 		slices.Sort(attrNames)
 	}
 	for _, name := range attrNames {
-		if UnknownGroupAttr(name) {
+		switch {
+		case UnknownGroupAttr(name):
 			w := unknownGroupAttrWarning(scope, name)
 			c.unknown = append(c.unknown, UnknownCall{Scope: ScopeGroup, Name: name, Warning: w})
 			c.warnings = append(c.warnings, w)
+		case scopeNames()[ScopeGroup].unsupported[name]:
+			// A Python TTP group function gottp doesn't support, written
+			// as an attribute (str_to_unicode=""), warns as in functions=
+			// (#251).
+			c.checkName(scope, ScopeGroup, "group", name)
 		}
 	}
 	// Function attributes are read as name(value), as TTP's
@@ -311,6 +321,9 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 		}
 		c.notes(fmt.Sprintf("%s, attribute %s", scope, name), cl)
 		if err := c.checkCerberus(fmt.Sprintf("%s, attribute %s", scope, name), ScopeGroup, cl); err != nil {
+			return err
+		}
+		if err := c.groupSetKey(fmt.Sprintf("%s, attribute %s", scope, name), cl); err != nil {
 			return err
 		}
 	}
@@ -356,6 +369,9 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 			if err := c.checkCerberus(scope, ScopeGroup, cl); err != nil {
 				return err
 			}
+			if err := c.groupSetKey(scope, cl); err != nil {
+				return err
+			}
 		}
 	}
 	for _, child := range g.Groups {
@@ -388,6 +404,54 @@ func (c *callChecker) lookupSource(scope string, cl *call.Call) {
 			return
 		}
 	}
+}
+
+// groupSetKey warns about a group set() whose key (target, or source
+// without target) is None, a bool or a number: Python TTP's record then
+// has that Python value as a key, which Python's json.dumps and TTP's
+// yaml output write as null, true, false or the number (TTP's own json
+// output raises TypeError on it, sorting it with string keys), and
+// gottp's string key is that text (#322). A tuple key fails the compile:
+// no output of gottp's can write it.
+func (c *callChecker) groupSetKey(scope string, cl *call.Call) error {
+	if cl.Name != "set" || len(cl.Args) == 0 && len(cl.Kwargs) == 0 {
+		return nil
+	}
+	var key interface{}
+	keyArg := -1 // the key's positional index
+	switch {
+	case len(cl.Args) > 1:
+		keyArg = 1
+	case len(cl.Args) == 1:
+		keyArg = 0
+	}
+	hasTarget := len(cl.Args) > 1
+	for _, kw := range cl.Kwargs {
+		if kw.Key == "target" {
+			key, keyArg, hasTarget = kw.Value, -1, true
+		}
+	}
+	if !hasTarget {
+		for _, kw := range cl.Kwargs {
+			if kw.Key == "source" {
+				key, keyArg = kw.Value, -1
+			}
+		}
+	}
+	if keyArg >= 0 {
+		key = cl.Args[keyArg]
+	}
+	switch key.(type) {
+	case []interface{}:
+		// A list (or a keyword argument's tuple, which the call doesn't
+		// tell from a list) raises TTP's unhashable type at the parse.
+		if cl.IsTuple(keyArg) {
+			return fmt.Errorf("%s: %s: TypeError: keys must be str, int, float, bool or None, not tuple: Python TTP keeps the tuple as the record's key, which no output of gottp's can write (#322)", scope, cl.Text)
+		}
+	case nil, bool, int, *big.Int, float64:
+		c.warnings = append(c.warnings, fmt.Sprintf("%s: %s: the record's key is Python's %s, not a string: Python TTP keeps that value as the key (Python's json.dumps and TTP's yaml output write it as %q, its pprint as %s; TTP's json output raises TypeError on it); gottp's results have string keys, so the key is %q (#322)", scope, cl.Text, call.Repr(key), group.PyKey(key), call.Repr(key), group.PyKey(key)))
+	}
+	return nil
 }
 
 // GroupLookupParams are the group function lookup()'s parameters after

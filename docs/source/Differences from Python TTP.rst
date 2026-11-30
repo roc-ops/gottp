@@ -45,8 +45,7 @@ API
 Not supported
 -------------
 
-* Group ``str_to_unicode`` is skipped (with a warning in the ``functions=``
-  form only)
+* Group ``str_to_unicode`` is skipped, with a warning
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-str_to_unicode>`__).
 * ``lookup``'s ``template=`` and ``group=`` sources (another template's or
   group's results), in the match and the group function, are ignored; the
