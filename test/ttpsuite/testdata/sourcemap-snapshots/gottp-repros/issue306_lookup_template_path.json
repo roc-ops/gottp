@@ -2,8 +2,8 @@
  "inputs": {
   "Default_Input": [
    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"maps.{{ k }}","PatternIndex":0,"Variables":{"k":{"StartCol":4,"EndCol":7},"v":{"StartCol":8,"EndCol":11}},"ResultPath":"maps.Gi1","Template":"b"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"g","PatternIndex":0,"Variables":{"n":{"StartCol":10,"EndCol":13}},"ResultPath":"g","Template":"a"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"h","PatternIndex":0,"Variables":{"p":{"StartCol":5,"EndCol":8}},"ResultPath":"h","Template":"a"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"g","PatternIndex":0,"Variables":{"n":{"StartCol":10,"EndCol":13}},"ResultPath":"g","Template":"a","TemplateIndex":1}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"h","PatternIndex":0,"Variables":{"p":{"StartCol":5,"EndCol":8}},"ResultPath":"h","Template":"a","TemplateIndex":1}]},
    {"LineNumber":3,"Matched":false,"Matches":[]}
   ]
  }
