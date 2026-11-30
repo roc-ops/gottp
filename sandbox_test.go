@@ -151,14 +151,14 @@ var sandboxCases = []sandboxCase{
 	{
 		name:     "vars include",
 		files:    map[string]string{"v.txt": "leak = \"from-file\""},
-		template: "<vars include=\"v.txt\"/>\n<group name=\"g\">\nkey {{ k | set(leak) }}\n</group>",
+		template: "<vars include=\"v.txt\"/>\n<group name=\"g\">\nkey {{ s }}\n {{ k | set(leak) }}\n</group>",
 		want:     `<vars include="v.txt"> reads files`,
 		effect:   resultHas("from-file"),
 	},
 	{
 		name:     "vars include directory",
 		files:    map[string]string{"vdir/a.txt": "leak = \"from-dir\""},
-		template: "<vars include=\"vdir\"/>\n<group name=\"g\">\nkey {{ k | set(leak) }}\n</group>",
+		template: "<vars include=\"vdir\"/>\n<group name=\"g\">\nkey {{ s }}\n {{ k | set(leak) }}\n</group>",
 		want:     `<vars include="vdir"> reads files`,
 		effect:   resultHas("from-dir"),
 	},

@@ -1,0 +1,6 @@
+interface Gi1
+ spanning-tree portfast edge
+ admin-status up
+interface Gi2
+ spanning-tree portfast
+ admin-status down

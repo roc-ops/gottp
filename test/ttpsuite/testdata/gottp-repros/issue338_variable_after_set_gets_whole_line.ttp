@@ -1,0 +1,4 @@
+<group name="g*">
+port {{ p }}
+ state up {{ up | set(True) }} {{ rest }}
+</group>

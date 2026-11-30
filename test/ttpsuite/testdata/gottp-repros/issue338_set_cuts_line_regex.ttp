@@ -1,0 +1,3 @@
+<group name='g'>
+X {{ v }} {{ w | set(bogus=1) }} Y {{ z }}
+</group>

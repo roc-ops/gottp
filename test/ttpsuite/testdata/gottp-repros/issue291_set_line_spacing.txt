@@ -1,0 +1,9 @@
+interface Gi1
+ mtu  9000
+ shutdown	
+interface Gi2
+ mtu 1500
+ shutdown now
+interface Gi3
+ mtu 9000
+ shutdown

@@ -7,9 +7,6 @@
   "gottp-repros/issue154_conditional_set_after_variable": {
    "reason": "design: a set() on a line with text, after a variable, is set whenever the line matches, where TTP never sets it (#154; the compiler warns)"
   },
-  "gottp-repros/issue154_set_line_without_extra_text": {
-   "reason": "design: a set() on a line with text is set whenever the line matches, also when the data line has more text (\"mtu 9000\" for \"mtu {{ mtu | set(...) }}\"), where TTP sets it only for the exact text (#154)"
-  },
   "gottp-repros/issue166_trailing_defaults_fill_from_right": {
    "reason": "design: trailing default() columns with fewer values than columns are filled from the right, so a blank column before the last stays blank (\"49155 US 0 <blank> 0\" gives scn \"\", asfid \"0\"), where TTP drops the line (#64, #166)"
   },
@@ -28,11 +25,26 @@
   "gottp-repros/issue262_short_tag_after_text_is_text": {
    "reason": "design: a short tag name on a line with other text (\"name <i>{{ name }}</i>\") is text, as on main, with a warning, where TTP reads it as a tag and the group matches nothing (#262)"
   },
+  "gottp-repros/issue291_set_line_spacing": {
+   "reason": "design: a line of text with only set() variables matches a data line that is its text with other runs of spaces or tabs (\" mtu  9000\" for \" mtu 9000 {{ j | set(True) }}\"), where TTP's set_func compares the text as written and drops the line (#291)"
+  },
   "gottp-repros/issue305_case_tag_in_group_is_text": {
    "reason": "design: a TTP tag name not in lower case (<Output>) inside a group is text, as for the short tag names, with a warning, where TTP reads it as a child group (#305, #262)"
   },
   "gottp-repros/issue305_unknown_tag_in_group_is_text": {
    "reason": "design: a tag TTP doesn't know (<td>) inside a group is text, so the line matches HTML-like data, with a warning, where TTP reads it as a child group whose lines match on their own (#305)"
+  },
+  "gottp-repros/issue338_capture_before_set": {
+   "reason": "design: gottp matches the text and variables after a set() variable on a line with text, and a set() after a capture is set whenever the line matches (#154), where TTP ends the line's regex at the set() variable and never sets it (#338; the compiler warns)"
+  },
+  "gottp-repros/issue338_set_cuts_line_regex": {
+   "reason": "design: gottp matches the text and variables after a set() variable on a line with text (#338), so \"X {{ v }} {{ w | set(bogus=1) }} Y {{ z }}\" matches \"X 1 Y 2\" and the malformed set() call raises TypeError (#352); TTP ends the line's regex at the set() variable, so the line doesn't match"
+  },
+  "gottp-repros/issue338_text_after_set": {
+   "reason": "design: gottp matches the text after a set() variable on a line with text (\" spanning-tree portfast {{ pf | set(True) }} edge\" sets pf on \" spanning-tree portfast edge\"), where TTP ends the line's regex at the set() variable and then never sets it (#338; the compiler warns)"
+  },
+  "gottp-repros/issue338_variable_after_set_gets_whole_line": {
+   "reason": "design: gottp matches and captures a variable after a set() variable on a line with text (\" state up {{ up | set(True) }} {{ rest }}\" captures rest on \" state up since 3d\"), where TTP ends the line's regex at the set() variable and gives rest the whole line on \" state up\" (#213, #338; the compiler warns)"
   },
   "gottp-repros/issue64_default_last_column_empty": {
    "reason": "design: a trailing default() variable matches an empty or missing last column, where TTP drops the line (#64)"
@@ -107,9 +119,6 @@
   "test_group_lookup/test_group_lookup_using_group_in_same_input_action_update": {
    "issue": 306,
    "reason": "group lookup= with the group= source (another group's results) is not supported; gottp warns and keeps the record"
-  },
-  "test_misc/test_hierarch_template": {
-   "reason": "design: a set() on a line with text is set whenever the line matches, also when the data line has more text (allowas-in 1), where TTP's regex doesn't match it (#154)"
   },
   "test_misc/test_inner_group_strange_parsing_results": {
    "reason": "design: python macro (uses _ttp_[\"match\"][\"to_ip\"], str.format and the ipaddress object API)"

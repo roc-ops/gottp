@@ -1,0 +1,13 @@
+<group name="system">
+system { {{ _start_ }}
+    host-name {{ hostname | strip(";") }}
+    no-redirects; {{ no_redirects | set(True) }}
+    default-address-selection; {{ das | set(True) }}
+    <group name="services">
+    services { {{ _start_ }}
+        ssh; {{ ssh | set(True) }}
+        telnet; {{ telnet | set(True) }}
+    } {{ _end_ }}
+    </group>
+} {{ _end_ }}
+</group>

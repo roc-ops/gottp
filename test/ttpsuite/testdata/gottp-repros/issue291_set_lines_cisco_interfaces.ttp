@@ -1,0 +1,9 @@
+<group name="interfaces">
+interface {{ interface }}
+ description {{ description | ORPHRASE }}
+ shutdown {{ disabled | set(True) }}
+ no shutdown {{ disabled | set(False) }}
+ switchport mode access {{ mode | set("access") }}
+ spanning-tree portfast {{ portfast | set(True) }}
+ mtu 9000 {{ jumbo | set(True) }}
+</group>

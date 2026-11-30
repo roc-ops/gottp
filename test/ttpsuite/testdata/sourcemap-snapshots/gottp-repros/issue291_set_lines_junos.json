@@ -1,0 +1,16 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"system","PatternIndex":0,"Variables":{},"ResultPath":"system"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"system","PatternIndex":1,"Variables":{"hostname":{"StartCol":14,"EndCol":17}},"ResultPath":"system"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"system","PatternIndex":2,"Variables":{"no_redirects":{"StartCol":17,"EndCol":17}},"ResultPath":"system"}]},
+   {"LineNumber":3,"Matched":false,"Matches":[]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":14,"GroupName":"services","PatternIndex":0,"Variables":{},"ResultPath":"system.services"}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":12,"GroupName":"services","PatternIndex":1,"Variables":{"ssh":{"StartCol":12,"EndCol":12}},"ResultPath":"system.services"}]},
+   {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"services","PatternIndex":2,"Variables":{"telnet":{"StartCol":16,"EndCol":16}},"ResultPath":"system.services"}]},
+   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"services","PatternIndex":3,"Variables":{},"ResultPath":"system.services"}]},
+   {"LineNumber":8,"Matched":true,"Matches":[{"StartCol":0,"EndCol":1,"GroupName":"system","PatternIndex":5,"Variables":{},"ResultPath":"system"}]},
+   {"LineNumber":9,"Matched":false,"Matches":[]}
+  ]
+ }
+}

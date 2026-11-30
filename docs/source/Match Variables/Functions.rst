@@ -54,7 +54,7 @@ Action functions transform match results into desired state.
    * - ``record`` ✅
      - Save match result in template variable with given name
    * - ``set`` ✅
-     - Set the variable to the given value. On a line of only ``set()`` variables it is a group default, which fills a record without the variable. On a line with text gottp sets it whenever the line matches; Python TTP only when the data line is exactly the line's text, and never after another variable (gottp warns; see :doc:`../Differences from Python TTP`)
+     - Set the variable to the given value. On a line of only ``set()`` variables it is a group default, which fills a record without the variable. On a line of text and ``set()`` variables it is set, and the line matches, only when the data line is the line's text, as in Python TTP. After a capturing variable gottp sets it whenever the line matches, where TTP never does, and gottp also matches the text and variables after it, where TTP's regex ends at the variable (gottp warns; see :doc:`../Differences from Python TTP`)
    * - ``lookup`` ✅
      - ``lookup(name, add_field="field")``: look the value up in a lookup table and replace it with the result, or add the result as ``field``. See :doc:`../Lookup Tables/Lookup Tables`
    * - ``to``

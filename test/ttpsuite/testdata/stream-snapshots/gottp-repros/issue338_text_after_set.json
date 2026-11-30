@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"if","src_range":[0,60],"record":{"admin":true,"name":"Gi1","pf":true}},
+  {"group_path":"if","src_range":[60,117],"record":{"admin":false,"name":"Gi2"}}
+ ]
+}

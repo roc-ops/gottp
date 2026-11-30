@@ -117,6 +117,9 @@ type callChecker struct {
 	vars     map[string]interface{}
 	unknown  []UnknownCall
 	warnings []string
+	// afterSetLines are the template lines with text or a variable after
+	// a set() variable (afterSet), warned about once per template.
+	afterSetLines []string
 }
 
 // checkCalls reads every function call of t's own groups, inputs and outputs
@@ -128,6 +131,9 @@ func checkCalls(t *CompiledTemplate) error {
 		if err := c.group(g, ""); err != nil {
 			return err
 		}
+	}
+	if w := afterSetWarning(c.afterSetLines); w != "" {
+		c.warnings = append(c.warnings, w)
 	}
 	for _, in := range t.Inputs {
 		scope := fmt.Sprintf("input %q", in.Name)
@@ -231,8 +237,8 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 		if w := conditionalSetWarning(scope, cp); w != "" {
 			c.warnings = append(c.warnings, w)
 		}
-		if w := afterSetWarning(scope, cp); w != "" {
-			c.warnings = append(c.warnings, w)
+		if afterSet(cp) {
+			c.afterSetLines = append(c.afterSetLines, fmt.Sprintf("%s, line %q", scope, strings.TrimSpace(cp.Original)))
 		}
 	}
 	// An attribute that is no option and no group function fails TTP's
@@ -936,36 +942,51 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 	return ""
 }
 
-// afterSetWarning warns about a capturing variable after a set() variable on
-// a line with text (#213). TTP cuts such a line's regex at the set()
-// variable, so it never captures the later variables; gottp captures them.
-func afterSetWarning(scope string, cp *pattern.CompiledPattern) string {
-	if strings.TrimSpace(variableSyntax.ReplaceAllString(cp.Original, "")) == "" {
-		return "" // an unconditional set(): a group default
+// afterSet reports whether cp, a line with text, has text or a variable
+// other than set() and indicators ({{ _start_ }}, {{ _exact_ }}) after its
+// first set() variable (#213, #338). TTP cuts such a line's regex at the
+// set() variable, so the line matches data that ends there and the later
+// variables capture nothing; gottp keeps matching the whole line and
+// capturing (gottp extension). An indicator after the set() changes
+// nothing TTP matches. {{ ignore }} counts, since it still changes which
+// lines gottp matches. A set() a chain() brings in counts as set().
+func afterSet(cp *pattern.CompiledPattern) bool {
+	line := cp.Original
+	if strings.TrimSpace(variableSyntax.ReplaceAllString(line, "")) == "" {
+		return false // an unconditional set(): a group default
 	}
-	set := ""
-	for _, name := range cp.VariableOrder {
-		v := cp.Variables[name]
-		if v == nil {
+	locs := variableSyntax.FindAllStringSubmatchIndex(line, -1)
+	for k, loc := range locs {
+		if !pattern.IsSetVariable(line[loc[2]:loc[3]], cp.Variables) {
 			continue
 		}
-		// {{ ignore }} matches text without capturing it, so after the
-		// set() it still changes which lines gottp's regex matches.
-		ignored := name == pattern.VarIgnore || hasFunction(v, "ignore")
-		if !ignored && pattern.IsNonCapturingVar(name) {
-			continue
-		}
-		if !ignored && hasFunction(v, "set") {
-			if set == "" {
-				set = name
+		prev := loc[1]
+		for _, next := range locs[k+1:] {
+			if strings.TrimSpace(line[prev:next[0]]) != "" {
+				return true
 			}
-			continue
+			inner := line[next[2]:next[3]]
+			if !pattern.IsSetVariable(inner, cp.Variables) && !pattern.IsLineIndicator(inner) {
+				return true
+			}
+			prev = next[1]
 		}
-		if set != "" {
-			return fmt.Sprintf("%s, line %q: not portable to Python TTP: gottp's regex for this line includes %q, but TTP's doesn't, because it comes after the set() variable %q (TTP cuts the regex of a line with text at its set() variable), so the two can match different lines and give different values", scope, strings.TrimSpace(cp.Original), name, set)
-		}
+		return strings.TrimSpace(line[prev:]) != ""
 	}
-	return ""
+	return false
+}
+
+// afterSetWarning is the one warning for a template's lines with text or a
+// variable after a set() variable (afterSet), or "" for none.
+func afterSetWarning(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	more := ""
+	if len(lines) > 1 {
+		more = fmt.Sprintf(" (and %d more lines)", len(lines)-1)
+	}
+	return fmt.Sprintf("%s%s: not portable to Python TTP: gottp matches the text and variables after a set() variable on a line with text, but TTP ends the line's regex at the set() variable, so the two can match different lines and give different values (#338)", lines[0], more)
 }
 
 // Issues that track the Python TTP output features gottp doesn't port.

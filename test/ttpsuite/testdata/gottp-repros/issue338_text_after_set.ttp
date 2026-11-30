@@ -1,0 +1,6 @@
+<group name="if*">
+interface {{ name }}
+ spanning-tree portfast {{ pf | set(True) }} edge
+ admin-status {{ admin | set(True) }} up
+ admin-status {{ admin | set(False) }} down
+</group>

@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[0,82],"record":{"description":"Uplink to core","disabled":false,"interface":"GigabitEthernet0/1","jumbo":true}},
+  {"group_path":"interfaces","src_range":[82,186],"record":{"disabled":true,"interface":"GigabitEthernet0/2","mode":"access"}},
+  {"group_path":"interfaces","src_range":[186,271],"record":{"interface":"GigabitEthernet0/3","portfast":true}}
+ ]
+}

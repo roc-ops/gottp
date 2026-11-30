@@ -1,0 +1,19 @@
+[
+ [
+  {
+   "i": [
+    {
+     "name": "Gi1"
+    },
+    {
+     "disabled": true,
+     "name": "Gi2"
+    },
+    {
+     "disabled": true,
+     "name": "Gi3"
+    }
+   ]
+  }
+ ]
+]

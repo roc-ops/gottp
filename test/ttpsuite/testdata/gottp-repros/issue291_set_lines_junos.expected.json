@@ -1,0 +1,14 @@
+[
+ [
+  {
+   "system": {
+    "no_redirects": true,
+    "hostname": "r1",
+    "services": {
+     "telnet": true,
+     "ssh": true
+    }
+   }
+  }
+ ]
+]

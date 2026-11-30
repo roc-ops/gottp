@@ -61,6 +61,16 @@ A compiled template saved by v0.1.14 loads and reads the files its inputs name; 
 - **`ValidateTemplate` compiles the template**, so it costs as much as `CompileTemplate`, and fails on everything `CompileTemplate` fails on. A parser made with `ParserOptions{Sandbox: true}` takes the data only as text.
 - **`ClearInput` and `ClearResult` take template names** (`...string`); calls with none clear every template, as before.
 
+### `set()` on a line of text
+
+A template line of text whose only variables are `set()` variables now matches, and sets them, only when the data line is the line's text, as in Python TTP ([#291](https://github.com/roc-ops/gottp/issues/291)). v0.1.14 matched any data line its regex matched, which reads digits as `\d+` and takes any text at the `set()` variable:
+
+- ` mtu 9000 {{ jumbo | set(True) }}` no longer matches ` mtu 1500`, and ` shutdown {{ disabled | set(True) }}` no longer matches ` shutdown now`. Another line of the group can now match such a line.
+- Trailing whitespace and the width of the runs of spaces and tabs inside the line still don't matter: ` mtu  9000` matches.
+- Lines with a capturing variable before the `set()` variable, or text or a variable after it, match as before. `GetWarnings()` says once per template that text or a variable after a `set()` variable isn't portable to Python TTP.
+
+To find the templates it affects, look for lines of text that end with `set()` variables whose data lines can have other digits or more text.
+
 ### `ValidateTemplate`
 
 `ValidateTemplate` now compiles the template and returns `CompileTemplate`'s error ([#245](https://github.com/roc-ops/gottp/issues/245)). It used to return an error only for text without a `<template>` or `<group>` tag, so it now rejects broken templates it passed, and accepts text with no tag (top-level match variables, as TTP does). `ValidateTemplateWithOptions` also returns the warnings.

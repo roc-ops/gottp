@@ -1,0 +1,23 @@
+[
+ [
+  {
+   "interfaces": [
+    {
+     "jumbo": true,
+     "disabled": false,
+     "description": "Uplink to core",
+     "interface": "GigabitEthernet0/1"
+    },
+    {
+     "disabled": true,
+     "mode": "access",
+     "interface": "GigabitEthernet0/2"
+    },
+    {
+     "portfast": true,
+     "interface": "GigabitEthernet0/3"
+    }
+   ]
+  }
+ ]
+]

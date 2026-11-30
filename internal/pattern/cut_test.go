@@ -128,3 +128,57 @@ func TestGenerateRegex_MixedBlankRun(t *testing.T) {
 		}
 	}
 }
+
+// TestSetMatchLine: a line of text whose only variables are set() variables
+// (and _exact_) matches only data that is its text, as TTP's set_func checks
+// (#291). Text or a variable after the set() variable, or a capture before
+// it, keeps gottp's whole-line match (gottp extension).
+func TestSetMatchLine(t *testing.T) {
+	e := NewEngine()
+	tests := []struct {
+		line, want string
+	}{
+		{` shutdown {{ x | set(True) }}`, "\n shutdown"},
+		{` mtu  9000 {{ j | set(True) }}  `, "\n mtu 9000"},
+		{` shutdown{{ x | set(down) }}{{ _exact_ }}`, "\n shutdown"},
+		{` state {{ s | set("on") }} {{ t | set(1) }}`, "\n state"},
+		{` portfast {{ pf | set(True) }} edge`, ""},
+		{` state {{ s | set("on") }} {{ rest }}`, ""},
+		{` state {{ x }} {{ s | set("on") }}`, ""},
+		{` state {{ ignore }} {{ s | set("on") }}`, ""},
+		{` vlan 10 {{ v | set(ten) }} {{ _start_ }}`, "\n vlan 10"},
+		{` exit {{ e | set(1) }} {{ _end_ }}`, "\n exit"},
+		{` portfast {{ pf | set(True) }} edge {{ _start_ }}`, ""},
+		{` {{ x | set(True) }}`, ""},
+		{` mtu {{ x }}`, ""},
+	}
+	for _, tt := range tests {
+		cp, err := e.CompilePattern(tt.line, false, false)
+		if err != nil {
+			t.Fatalf("%q: %v", tt.line, err)
+		}
+		if cp.SetMatchLine != tt.want {
+			t.Errorf("%q: SetMatchLine = %q, want %q", tt.line, cp.SetMatchLine, tt.want)
+		}
+	}
+	matches := []struct {
+		data string
+		want bool
+	}{
+		{" mtu 9000", true},
+		{" mtu \t 9000\t ", true},
+		{"\t mtu 9000", true},
+		{" mtu 9000 x", false},
+		{" mtu 900", false},
+		{" mtu 90000", false},
+		{" mtu9000", false},
+		{"mtu 9000", false},
+		{" mtu 1500", false},
+		{"", false},
+	}
+	for _, m := range matches {
+		if got := SetLineMatches(m.data, "\n mtu 9000"); got != m.want {
+			t.Errorf("SetLineMatches(%q) = %v, want %v", m.data, got, m.want)
+		}
+	}
+}
