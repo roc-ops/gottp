@@ -99,8 +99,9 @@ func TestUnknownGroupAttributeCustomFunction(t *testing.T) {
 }
 
 // The group function lookup (#75) fails as TTP's does on a call Python
-// can't bind, warns about the template= and group= sources gottp doesn't
-// support (#306), and reads ParseOptions.Lookups.
+// can't bind, reads the template= and group= sources without a warning
+// (#306; a name no template or group has keeps the record), and reads
+// ParseOptions.Lookups.
 func TestGroupLookupErrorsAndSources(t *testing.T) {
 	for attr, want := range map[string]string{
 		`lookup=""`:                         "TypeError: lookup() missing 1 required positional argument: 'key'",
@@ -135,12 +136,10 @@ func TestGroupLookupErrorsAndSources(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		warned := false
 		for _, w := range ct.GetWarnings() {
-			warned = warned || strings.Contains(w, "the "+source+"= source") && strings.Contains(w, "#306")
-		}
-		if !warned {
-			t.Errorf("%s=: warnings %q lack the unsupported source", source, ct.GetWarnings())
+			if strings.Contains(w, "lookup") {
+				t.Errorf("%s=: unexpected warning %q", source, w)
+			}
 		}
 		res, err := ct.Parse(gottp.Inputs{"Default_Input": "i a\n"}, nil, nil)
 		if err != nil || toJSON(res) != `[{"g":{"n":"a"}}]` {

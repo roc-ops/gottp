@@ -1,0 +1,17 @@
+<template>
+<template name="b">
+<macro>
+def drop(data):
+    return {"replaced": True}
+</macro>
+<group name="{{ k }}">
+map {{ k }} {{ v }}
+</group>
+<output macro="drop"/>
+</template>
+<template name="a">
+<group name="g" lookup="n, template='b', update=True">
+interface {{ n }}
+</group>
+</template>
+</template>

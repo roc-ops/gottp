@@ -74,9 +74,15 @@ type Runtime struct {
 	runtimeLookups   map[string]map[string]interface{} // per-parse runtime lookup tables from ParseOptions
 	runtimeFunctions *RuntimeFunctions                 // per-parse custom function overrides from ParseOptions
 	templateResults  TemplateResults                   // per-parse results of the templates parsed before (ParseOptions)
-	clearedInputs    bool                              // per-parse ParseOptions.ClearedInputs
-	compileFunctions *RuntimeFunctions                 // compile-time custom function overrides from CompileOptions
-	smObs            *smObserver                       // source-map observer for this parse; nil when source maps are off
+	lookupTemplates  LookupTemplates                   // per-parse ParseOptions.LookupTemplates, for lookup(template=...)
+	// earlierResult returns item i of the template's results of earlier
+	// parses and of the inputs parsed so far (TTP's template_obj.results),
+	// for lookup(group=...) and lookup(template=...) of this template; ok
+	// is false past the last. nil outside parseDatums.
+	earlierResult    func(i int) (result interface{}, ok bool)
+	clearedInputs    bool              // per-parse ParseOptions.ClearedInputs
+	compileFunctions *RuntimeFunctions // compile-time custom function overrides from CompileOptions
+	smObs            *smObserver       // source-map observer for this parse; nil when source maps are off
 	// treeResults is the results map of the input being parsed, where a
 	// child group with an absolute path outside its top group's saves its
 	// records (tree.go); set by the orchestrator before each parseGroup.
@@ -582,6 +588,9 @@ type ParseOptions struct {
 	// them to DeferOutputs, which must call its Run or Discard. A
 	// template without outputs doesn't call it.
 	DeferOutputs func(*PendingOutputs)
+	// LookupTemplates finds the template lookup(template=...) reads; nil
+	// when there are no other templates (lookup then finds none).
+	LookupTemplates LookupTemplates
 	// PriorResults are a per_input template's results from earlier parses
 	// (Python TTP's template.results, which each parse appends to until
 	// clear_result): this parse's results are appended to them before the
@@ -1978,6 +1987,15 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 				kwargs["_lookup_copies"] = r.sharedCopies
 				if funcName == "lookup" {
 					setLookupCallArgs(kwargs, c, args)
+					delete(kwargs, match.ResultsTableKey)
+					if name, src := matchLookupSource(c); src.active(name) && !r.matchFuncOverridden(funcName) {
+						// template= or group= reads parse results (#306).
+						table, err := r.resultsLookupData(src, false)
+						if err != nil {
+							return nil, &pyRaise{fmt.Errorf("match variable %q: lookup: %w", varName, err)}
+						}
+						kwargs[match.ResultsTableKey] = match.ResultsTable{Data: table}
+					}
 				} else {
 					// rlookup and gpvlookup take their keys in the
 					// table's written order (#328), and their arguments

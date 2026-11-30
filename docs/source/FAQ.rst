@@ -131,10 +131,8 @@ every IP. ``to_ip`` and ``to_net`` return ``ipaddress`` objects whose
 attributes later functions read, as in TTP, and the variable keeps the
 object's text once its functions are done
 (`#324 <https://github.com/roc-ops/gottp/issues/324>`_). Group
-``str_to_unicode`` is not available, and ``lookup``'s ``template=`` and
-``group=`` sources are ignored
-(`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
-They are skipped, with a warning at compile time. Output ``validate_yangson`` isn't ported either: the
+``str_to_unicode`` is not available: it is skipped, with a warning at
+compile time. Output ``validate_yangson`` isn't ported either: the
 template compiles with a warning and the parse fails
 (`#276 <https://github.com/roc-ops/gottp/issues/276>`_).
 

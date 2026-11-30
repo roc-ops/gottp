@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/variable"
 )
 
@@ -18,12 +19,12 @@ import (
 // dotted path into the lookups, as for the match function lookup) and, when
 // it is found, adds it as the field add_field, or with update=True merges a
 // dict it found into the record, or else (replace, the default) replaces
-// the value of key with it. The template= and group= sources (the results
-// of another template or group) are not supported (#306): the compiler
-// warns, and the record is kept.
+// the value of key with it. Without name=, template= or group= takes the
+// table from parse results (resultsLookupData, #306).
 type groupLookup struct {
 	key      interface{}
 	name     interface{}
+	source   lookupSource
 	addField interface{}
 	replace  interface{}
 	update   interface{}
@@ -41,6 +42,7 @@ func newGroupLookup(c *call.Call) (*groupLookup, error) {
 	return &groupLookup{
 		key:      vals["key"],
 		name:     vals["name"],
+		source:   lookupSource{template: vals["template"], group: vals["group"]},
 		addField: vals["add_field"],
 		replace:  vals["replace"],
 		update:   vals["update"],
@@ -68,9 +70,15 @@ func (r *Runtime) lookupTable(name string) (map[string]interface{}, variable.PyK
 // run runs the lookup on one record, as TTP's does: data is changed in
 // place and returned. An error is the Python exception TTP raises.
 func (lk *groupLookup) run(r *Runtime, data map[string]interface{}) (map[string]interface{}, error) {
+	if lk.source.active(lk.name) {
+		table, err := r.resultsLookupData(lk.source, true)
+		if err != nil {
+			return nil, err
+		}
+		return lk.apply(data, table, nil, nil, nil)
+	}
 	if !truthy(lk.name) {
-		// No table: TTP does nothing (or, with template= or group=,
-		// reads other results, which gottp doesn't support, #306).
+		// No table: TTP does nothing.
 		return data, nil
 	}
 	name := call.Str(lk.name)
@@ -104,6 +112,15 @@ func (lk *groupLookup) run(r *Runtime, data map[string]interface{}) (map[string]
 		lookupData = next
 	}
 
+	return lk.apply(data, lookupData, pyKeys, path, r.sharedCopies)
+}
+
+// apply is the rest of TTP's lookup, on the lookup data it found at path
+// (whose non-string keys are pyKeys). copies shares the copies of a
+// <lookup> table's values within the parse; it is nil for a table from
+// parse results, whose values are copied each time (they change as the
+// parse goes on).
+func (lk *groupLookup) apply(data map[string]interface{}, lookupData interface{}, pyKeys variable.PyKeys, path []string, copies *match.SharedCopies) (map[string]interface{}, error) {
 	// TTP: found_value = lookup_data[data[key]] when lookup_data is a dict;
 	// a KeyError keeps the record as it is.
 	var found interface{}
@@ -129,7 +146,7 @@ func (lk *groupLookup) run(r *Runtime, data map[string]interface{}) (map[string]
 		// The value is a copy: an edit to the record must not edit the
 		// table, which every parse shares. The records of one parse
 		// share it, as in TTP they share the table's dict (#293).
-		found = r.sharedCopies.Share(nil, v)
+		found = copies.Share(nil, v)
 	}
 	switch {
 	case truthy(lk.addField):

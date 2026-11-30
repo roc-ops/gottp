@@ -161,6 +161,9 @@ func set(value interface{}, args []string, kwargs map[string]interface{}) (inter
 // reads the call (_lookup_name, _lookup_add_field: false without
 // add_field); without them they come from args.
 func lookup(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
+	if rt, ok := kwargs[ResultsTableKey].(ResultsTable); ok {
+		return lookupResults(value, rt.Data, kwargs)
+	}
 	tablePath, haveName := kwargs["_lookup_name"].(string)
 	if !haveName {
 		if len(args) < 1 {
@@ -209,6 +212,61 @@ func lookup(value interface{}, args []string, kwargs map[string]interface{}) (in
 	// add_field: keep the match and add the table's value as a field.
 	if matchData, ok := kwargs["_match_data"].(map[string]interface{}); ok {
 		matchData[pyKeyString(addFieldArg)] = lookupResult
+	}
+	return value, nil
+}
+
+// ResultsTableKey is the kwargs key of the ResultsTable the runtime passes
+// lookup for its template= and group= sources (#306).
+const ResultsTableKey = "_lookup_results"
+
+// ResultsTable is the lookup data a lookup(template=...) or
+// lookup(group=...) found in the parse results, walked along its path.
+type ResultsTable struct {
+	Data interface{}
+}
+
+// lookupResults is TTP's lookup on lookup data from parse results:
+// found_value = lookup_data[data], where a KeyError keeps the value and any
+// other exception (lookup data that isn't a dict) raises.
+func lookupResults(value, data interface{}, kwargs map[string]interface{}) (interface{}, error) {
+	var found interface{}
+	switch d := data.(type) {
+	case map[string]interface{}:
+		switch value.(type) {
+		case []interface{}, map[string]interface{}:
+			return nil, pymethod.Raise("TypeError", "unhashable type: '%s'", pymethod.TypeName(value))
+		}
+		s, isStr := value.(string)
+		v, ok := d[s]
+		if !isStr || !ok {
+			return value, nil
+		}
+		found = v
+	case []interface{}:
+		n, isInt := value.(int)
+		if !isInt {
+			return nil, pymethod.Raise("TypeError", "list indices must be integers or slices, not %s", pymethod.TypeName(value))
+		}
+		if n < 0 {
+			n += len(d)
+		}
+		if n < 0 || n >= len(d) {
+			return nil, pymethod.Raise("IndexError", "list index out of range")
+		}
+		found = d[n]
+	case string:
+		return nil, pymethod.Raise("TypeError", "string indices must be integers, not '%s'", pymethod.TypeName(value))
+	default:
+		return nil, pymethod.Raise("TypeError", "'%s' object is not subscriptable", pymethod.TypeName(data))
+	}
+	found = DeepCopyValue(found)
+	addField := kwargs["_lookup_add_field"]
+	if b, ok := addField.(bool); ok && !b {
+		return found, nil
+	}
+	if matchData, ok := kwargs["_match_data"].(map[string]interface{}); ok {
+		matchData[pyKeyString(addField)] = found
 	}
 	return value, nil
 }

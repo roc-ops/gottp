@@ -141,8 +141,8 @@ becomes ``{"hostname": "host1", "location": "dc1"}``.
 
 ``lookup`` takes TTP's arguments: ``lookup(name, template, group, add_field)``,
 by position or by keyword (``lookup(name="ip_table")``). ``add_field=False``
-is no ``add_field``. ``template`` and ``group`` (looking up in other results)
-are not supported (`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
+is no ``add_field``. Without ``name``, ``template`` or ``group`` looks the
+value up in parse results (see `Results as lookup tables`_ below).
 
 The name is a dotted path into the lookup's data, as in TTP: with
 
@@ -203,11 +203,58 @@ keyword:
 
 The value found is a copy, as for the match function. A call Python can't
 bind to these parameters (``lookup=""``, an unknown keyword) fails the parse
-with TTP's ``TypeError`` when it runs on a record. The ``template`` and
-``group`` sources (the results of another template, or of a group) are not
-supported (`#306 <https://github.com/roc-ops/gottp/issues/306>`_): gottp warns
-when the template compiles and keeps the record as it is. ``ParseStream``
-refuses a group with ``lookup=``.
+with TTP's ``TypeError`` when it runs on a record. Without ``name``,
+``template`` or ``group`` looks the value up in parse results (see `Results
+as lookup tables`_). ``ParseStream`` refuses a group with ``lookup=``.
+
+Results as lookup tables
+------------------------
+
+Without ``name``, the match and the group function ``lookup`` read their
+table from parse results, as TTP's do
+(`#306 <https://github.com/roc-ops/gottp/issues/306>`_):
+
+* ``template="t.path"``: the results of the first template named ``t`` (a
+  child ``<template name="t">``, or a template added to the parser), before
+  its outputs run, as TTP runs every template's outputs after all of them
+  are parsed: a ``per_input`` template's first input's results, or a
+  ``per_template`` template's results. ``path`` is a dotted path into them.
+  A template parsed later (or the template itself, before any of its inputs
+  is done) has no results yet: the parse fails with TTP's ``IndexError``,
+  to which gottp adds the template's name and "has no results yet: parsed
+  later or not yet parsed". A name no template has finds nothing.
+* ``group="g.path"`` in the group function: the results of the group ``g``
+  (the top key ``g``) in the input being parsed, records saved so far,
+  including earlier records of the same group; else in the template's
+  earlier inputs' results (and, with the Python-style API, its results of
+  earlier ``Parse()`` calls). A group later in the template has saved no
+  records when an earlier group looks it up.
+* ``group="g.path"`` in the match function: only the template's earlier
+  inputs' results, as in TTP.
+
+A template's "earlier inputs" are, with ``CompiledTemplate.Parse``, those
+whose names sort first, as ``Inputs`` is a map and gottp parses inputs in
+sorted name order; the Python-style API keeps the order they were added,
+as TTP does. ``ClearResult`` clears the results a later ``Parse()`` looks
+up, as TTP's ``clear_result`` does. The value a lookup finds is a copy, made
+each time, where TTP gives the results' own dict, so an edit to it (in a
+macro, say) doesn't edit the results it came from
+(`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-lookups-result-is-a-copy-for-each-parse>`__).
+
+.. code-block:: xml
+
+   <group name="interfaces.{{ interface }}">
+   interface {{ interface }}
+    vrf forwarding {{ vrf }}
+   </group>
+   <group name="arp" lookup="interface, group='interfaces', update=True">
+   Internet  {{ ip }}  {{ age | DIGIT }}   {{ mac }}  ARPA   {{ interface }}
+   </group>
+
+adds each ARP entry's interface's ``vrf``. A path into a value that isn't a
+dict fails with TTP's ``AttributeError``, and the match function's lookup in
+a list (an anonymous group's results) with ``TypeError``. ``ParseStream``
+refuses a group whose match variable reads results this way.
 
 Lookup tables from Go
 ---------------------

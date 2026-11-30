@@ -1,0 +1,10 @@
+[
+ {
+  "name": "Default_Input",
+  "data": "map Gi1 one\n"
+ },
+ {
+  "name": "Default_Input",
+  "data": "interface Gi1\n"
+ }
+]

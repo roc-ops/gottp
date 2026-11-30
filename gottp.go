@@ -811,6 +811,10 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		if opts != nil {
 			*o = *opts
 		}
+		// TTP's _templates holds this template only.
+		o.LookupTemplates = func(name string) (interface{}, bool, bool) {
+			return nil, name == t.name, name == t.name
+		}
 		deferred.SetParseOptions(0, o)
 		data, sm, validationResults, keyFields, err := runParse(t, inputMap, varMap, o)
 		if err != nil {
@@ -837,12 +841,43 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 	prefixes := validationPrefixes(targets)
 	// The children share one global_vars, as TTP's templates do (#339).
 	globalVars := make(map[string]interface{})
+	// Each child's results before its outputs ran, for a later child's
+	// lookup(template=...) (#306), kept only when a lookup reads them.
+	reads := false
+	for _, t := range targets {
+		reads = reads || t.rt.ReadsTemplateResults()
+	}
+	formed := make([]interface{}, len(targets))
 	for i, t := range targets {
 		o := &compiled.ParseOptions{}
 		if opts != nil {
 			*o = *opts
 		}
 		o.GlobalVars = globalVars
+		rt := t.rt
+		o.FormedResults = func(res interface{}) {
+			formed[i] = res
+			if reads {
+				formed[i] = rt.KeepFormed(res)
+			}
+		}
+		o.LookupTemplates = func(name string) (interface{}, bool, bool) {
+			// TTP's _templates: the child templates, in order (not the
+			// root's own groups, which TTP drops).
+			for j, other := range targets {
+				if other.own || other.name != name {
+					continue
+				}
+				switch {
+				case j < i:
+					return formed[j], false, true
+				case j == i:
+					return nil, true, true
+				}
+				return nil, false, true
+			}
+			return nil, false, false
+		}
 		deferred.SetParseOptions(i, o)
 		data, sm, validationResults, keyFields, err := runParse(t, inputMap, varMap, o)
 		if err != nil {

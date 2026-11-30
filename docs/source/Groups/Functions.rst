@@ -24,7 +24,7 @@ Condition functions help to evaluate group results and return ``False`` or ``Tru
    * - ``itemize`` ✅
      - Produce list of items extracted out of group match results dictionary
    * - ``lookup`` ✅
-     - Add a value from a lookup table to the record. The ``template=`` and ``group=`` sources aren't supported (`#306 <https://github.com/roc-ops/gottp/issues/306>`_)
+     - Add a value from a lookup table, or from the results of a template or group parsed before (``template=``, ``group=``, `#306 <https://github.com/roc-ops/gottp/issues/306>`_), to the record
    * - ``str_to_unicode`` ❌
      - Not supported: skipped (Go strings are already Unicode). The ``functions=``/``chain=`` form warns at compile time; the attribute form is skipped with no warning.
    * - ``containsall`` ✅
@@ -219,9 +219,9 @@ Python TTP:
 
 ``Internet 10.0.0.1 aaaa.bbbb.cccc`` gives
 ``{"arp": {"ip": "10.0.0.1", "mac": "aaaa.bbbb.cccc", "app": "app_1"}}``.
-See :doc:`../Lookup Tables/Lookup Tables` for every argument. The
-``template=`` and ``group=`` sources (another template's or group's results)
-aren't supported (`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
+See :doc:`../Lookup Tables/Lookup Tables` for every argument, and for the
+``template=`` and ``group=`` sources, which read another template's or a
+group's results (`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
 
 Validation with Cerberus
 ------------------------

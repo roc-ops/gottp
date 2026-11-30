@@ -88,6 +88,12 @@ type CompiledTemplate struct {
 	// (fillNamedVars).
 	NamedVarsInVars bool
 
+	// ReadsTemplateResults is set when a lookup() of the template (or of
+	// a child template) reads a template's results (template=, #306): a
+	// parse then keeps each child template's results as they were before
+	// its outputs ran, as TTP runs outputs only after every template.
+	ReadsTemplateResults bool `json:",omitempty" yaml:",omitempty"`
+
 	// Version for compatibility checking
 	Version string
 
@@ -688,6 +694,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			return nil, err
 		}
 		compiled.Templates = append(compiled.Templates, compiledChild)
+		compiled.ReadsTemplateResults = compiled.ReadsTemplateResults || compiledChild.ReadsTemplateResults
 		// The child's compile warnings are the template's too: those after
 		// its parse warnings, which the parser already gave this template
 		// (parser.Template.Warnings), so its function-call, macro, lookup

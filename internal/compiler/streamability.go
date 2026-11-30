@@ -435,6 +435,13 @@ func analyzeStreamability(g *CompiledGroup, vars map[string]interface{}) {
 		reasons = append(reasons, fmt.Sprintf("group %q has a dynamic path, which streaming does not resolve", g.Name))
 	}
 
+	// Rule 12: a match variable lookup() reading parse results (template=
+	// or group=, #306) needs the results of the inputs parsed before,
+	// which streaming doesn't keep.
+	if v := resultsLookupVariable(g); v != "" {
+		reasons = append(reasons, fmt.Sprintf("group %q variable %q uses lookup() with template= or group=, which reads results streaming does not keep", g.Name, v))
+	}
+
 	// A start line with default() makes a record of defaults when the group
 	// matches nothing; parseGroupStream gives that record too.
 
@@ -510,4 +517,36 @@ func resultPathKey(path string) string {
 		segs[i] = strings.TrimRight(seg, "*")
 	}
 	return strings.Join(segs, ".")
+}
+
+// resultsLookupVariable returns the name of a match variable of g whose
+// lookup() reads parse results (template= or group= without name=), or "".
+func resultsLookupVariable(g *CompiledGroup) string {
+	for _, p := range g.Patterns {
+		for _, name := range variableNames(p) {
+			v := p.Variables[name]
+			if v == nil {
+				continue
+			}
+			for _, f := range v.Functions {
+				cl, err := call.Parse(f)
+				if err != nil || cl.Name != "lookup" {
+					continue
+				}
+				vals := map[string]interface{}{}
+				for i, a := range cl.Args {
+					if i < len(matchLookupParams) {
+						vals[matchLookupParams[i]] = a
+					}
+				}
+				for _, kw := range cl.Kwargs {
+					vals[kw.Key] = kw.Value
+				}
+				if !pyTruthy(vals["name"]) && (pyTruthy(vals["template"]) || pyTruthy(vals["group"])) {
+					return name
+				}
+			}
+		}
+	}
+	return ""
 }

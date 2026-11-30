@@ -37,6 +37,7 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	if options != nil {
 		r.parseOptVars = options.Vars
 		r.templateResults = options.TemplateResults
+		r.lookupTemplates = options.LookupTemplates
 		r.clearedInputs = options.ClearedInputs
 		r.parseMacroLimits = options.MacroLimits
 		if options.GlobalVars != nil {
@@ -687,7 +688,37 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	}
 	var groupItems map[string][]interface{}
 
+	// TTP's template_obj.results while this template parses, for the
+	// lookups' template= and group= sources (#306): a per_input
+	// template's results of earlier parses, then of each input parsed so
+	// far. Each input's is formed only when a lookup reaches it, from a
+	// copy, and kept, so the results are formed once, at the end, as
+	// before, and a lookup costs no more than the items it walks.
+	done := 0
+	if perInput {
+		var prior []interface{}
+		if options != nil {
+			prior = options.PriorResults
+		}
+		var views []interface{}
+		r.earlierResult = func(i int) (interface{}, bool) {
+			if i < len(prior) {
+				return prior[i], true
+			}
+			i -= len(prior)
+			if i >= done {
+				return nil, false
+			}
+			for len(views) <= i {
+				d := datums[len(views)]
+				views = append(views, formResultsView(resultsPerInput[d.key], groupItems[d.key]))
+			}
+			return views[i], true
+		}
+	}
+
 	for i, d := range datums {
+		done = i
 		if len(parsedBy[i]) == 0 {
 			continue
 		}
@@ -727,6 +758,7 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 		}
 	}
 
+	r.earlierResult = nil
 	if obs != nil {
 		obs.build(sourceMap, getResultsMap)
 		r.smObs = nil
@@ -796,6 +828,16 @@ func formResultsWithItems(result map[string]interface{}, items []interface{}) in
 		datum = append(datum, result)
 	}
 	return append(datum, items...)
+}
+
+// formResultsView is formResultsWithItems without changing result: it
+// forms a shallow copy.
+func formResultsView(result map[string]interface{}, items []interface{}) interface{} {
+	cp := make(map[string]interface{}, len(result))
+	for k, v := range result {
+		cp[k] = v
+	}
+	return formResultsWithItems(cp, items)
 }
 
 // resolveGroupOutputs returns, for each top group with an output=

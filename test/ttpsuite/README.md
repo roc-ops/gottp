@@ -2,17 +2,21 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 189 / skipped-by-issue 10 / design 6 of 205
-gottp repros: pass 940 / skipped-by-issue 3 / design 33 of 976
-source-map parity: same 1175 / diverge 0 of 1175
-stream snapshots: 763 streamable of 1175 cases
+TTP 0.10.1 suite: pass 193 / skipped-by-issue 6 / design 6 of 205
+gottp repros: pass 952 / skipped-by-issue 3 / design 33 of 988
+source-map parity: same 1187 / diverge 0 of 1187
+stream snapshots: 763 streamable of 1187 cases
+TTP 0.10.1 suite: pass 189 / skipped-by-issue 6 / design 5 of 200
+gottp repros: pass 939 / skipped-by-issue 3 / design 33 of 975
+source-map parity: same 1178 / diverge 0 of 1178
+stream snapshots: 759 streamable of 1178 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -912,6 +916,18 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue315_star_child_and_empty_grandchild` | a child `*` with a grandchild `""` (#315) | passes |
 | `issue315_top_groups_foo_and_foo_star` | top groups `foo` and `foo*` (#315) | passes |
 | `issue322_group_set_none_bool_keys` | a group `set` with a `None`, `True`, `False` or int key gives the keys as Python's `json.dumps` writes them (#322) | passes |
+| `issue306_match_lookup_group_same_input` | the match function's `lookup(group=...)` doesn't read the input being parsed, as in TTP (#306's repro) | passes |
+| `issue306_match_lookup_group_earlier_input` | ...it reads the template's earlier inputs' results (#306's repro) | passes |
+| `issue306_group_lookup_group_later_group_same_input` | the group function's `group=` finds no records of a group later in the template (#306) | passes |
+| `issue306_group_lookup_group_earlier_input` | ...but finds them in an earlier input's results (#306) | passes |
+| `issue306_group_lookup_group_per_template` | with `per_template`, an earlier input's records are in the results being built (#306) | passes |
+| `issue306_group_lookup_group_dotted_path` | `group='m.x'` walks a path (#306) | passes |
+| `issue306_group_lookup_group_list_adds_none` | a group whose results are a list is no table: `add_field` adds `None`, as in TTP (#306) | passes |
+| `issue306_group_lookup_group_own_earlier_record` | a group looks up its own earlier record (#306) | passes |
+| `issue306_match_lookup_template_self_earlier_input` | `lookup(template=...)` naming its own template reads its first input's results (#306) | passes |
+| `issue306_lookup_template_path` | `template='b.maps'` in the group and the match function (#306) | passes |
+| `issue306_match_lookup_template_per_template_and_missing` | a `per_template` template's results, and a name no template has (#306) | passes |
+| `issue306_lookup_template_before_outputs` | a template's results are read before its outputs run (#306) | passes |
 | `issue351_trailing_defaults_after_phrase` | regex-less `default()` columns ending a line after `ORPHRASE`, `PHRASE` and `re(".+")` split as TTP does (#351's repro) | passes |
 | `issue381_trailing_default_with_regex_after_phrase` | a trailing run of `default()` columns, some with a regex of their own, after `ORPHRASE` or `PHRASE` splits as TTP's regex does (#381's repro) | passes |
 | `issue380_set_line_functions_after_set` | on a line of text and `set()` variables the functions after `set()` run on its value: `upper`, `to_int`, `to_ip \| network`, a variable, `True \| to_str`, filters that keep and drop, `let` (#380's repro) | passes |
@@ -1021,7 +1037,6 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | Issue | Cases | Also | Title |
 |---|---|---|---|
 | #276 | 4 |  | Output function validate_yangson (yangson YANG validation) is not ported |
-| #306 | 4 |  | lookup(template=...) and lookup(group=...) are ignored |
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
