@@ -124,6 +124,12 @@ func pyIntString(base int, prefix string) func(*starlark.Thread, *starlark.Built
 	}
 }
 
+// PyTypeName is the Python name of v's type: str for a string, NoneType
+// for None, function for a function or built-in, and otherwise Starlark's
+// name, which is Python's (int, float, bool, bytes, list, tuple, dict,
+// set).
+func PyTypeName(v starlark.Value) string { return pyTypeName(v) }
+
 // pyTypeName is the Python name of v's type, for error messages.
 func pyTypeName(v starlark.Value) string {
 	switch v.(type) {

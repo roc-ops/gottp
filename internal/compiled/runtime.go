@@ -2282,23 +2282,66 @@ func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, er
 	if name == "" {
 		return data, false, nil
 	}
-	res, _, err := r.execMacro(r.macroLanguage(), name, data)
-	if err != nil {
-		if macroErrorIsNotFound(err) {
-			return data, false, nil
+	var res interface{}
+	typeName := ""
+	if _, isGo := r.goMacro(name); !isGo && r.macroLanguage() == "starlark" {
+		// Run on the Starlark value, which knows a tuple from a list.
+		m, err := r.starlarkMacros()
+		if err != nil {
+			return "", false, fmt.Errorf("input macro %s failed: %w", name, err)
 		}
-		return "", false, fmt.Errorf("input macro %s failed: %w", name, err)
+		sv, err := m.ExecuteMacroStarlarkOn(nil, name, m.GoToStarlark(data))
+		if err != nil {
+			if macroErrorIsNotFound(err) {
+				return data, false, nil
+			}
+			return "", false, fmt.Errorf("input macro %s failed: %w", name, err)
+		}
+		switch sv.(type) {
+		case starlark.String, starlark.Bool, starlark.NoneType:
+			res = m.StarlarkToGo(sv)
+		default:
+			typeName = macro.PyTypeName(sv)
+		}
+	} else {
+		var err error
+		res, _, err = r.execMacro(r.macroLanguage(), name, data)
+		if err != nil {
+			if macroErrorIsNotFound(err) {
+				return data, false, nil
+			}
+			return "", false, fmt.Errorf("input macro %s failed: %w", name, err)
+		}
 	}
 	switch v := res.(type) {
 	case nil:
-		return data, false, nil
+		if typeName == "" {
+			return data, false, nil
+		}
 	case bool:
 		return data, !v, nil
 	case string:
 		return v, false, nil
 	default:
-		return fmt.Sprintf("%v", v), false, nil
+		typeName = pyTypeName(v)
 	}
+	return "", false, fmt.Errorf("input macro %s returned a %s, not the input's text: %w (Python TTP's parse fails with this exception)", name, typeName, inputMacroResultError(typeName))
+}
+
+// inputMacroResultError is the exception Python TTP's parse raises for an
+// input macro's result of Python type typeName that isn't the text (a str)
+// or True, False or None (#340): TTP parses the result as the input's
+// text, and its first use of it raises.
+func inputMacroResultError(typeName string) error {
+	switch typeName {
+	case "int", "float":
+		return pyExc("TypeError", "'%s' object is not subscriptable", typeName)
+	case "dict":
+		return pyExc("KeyError", "slice(0, -1, None)")
+	case "bytes":
+		return pyExc("TypeError", "cannot use a string pattern on a bytes-like object")
+	}
+	return pyExc("TypeError", "expected string or bytes-like object, got '%s'", typeName)
 }
 
 // macroLanguage is the template's macro language: the first macro block's
