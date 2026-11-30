@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,24],"record":{"e":{"vals":[{"1":["must be of integer type"]}]},"interface":"Lo0","valid":false,"vals":["a","b"]}},
+  {"group_path":"g","src_range":[24,46],"record":{"e":{"vals":["length of list should be 2, it is 1"]},"interface":"Lo1","valid":false,"vals":["a"]}}
+ ]
+}

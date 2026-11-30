@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,4],"record":{"a":"x","inner_list":true,"len":2,"list_is_tuple":false,"nested":"{'e': (), 'x': ('p', ['q', ('r',)])}","r":"('a', 'b')","s":"('a', 'b')","tuple":true}}
+ ]
+}

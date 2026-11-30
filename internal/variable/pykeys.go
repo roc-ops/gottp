@@ -74,8 +74,24 @@ func PyKeyIdentity(k interface{}) string {
 }
 
 // keyTypes collects, while data loads, the non-string keys of each dict by
-// the dict's identity, for collectPyKeys.
-type keyTypes map[uintptr]map[string]string
+// the dict's identity, for collectPyKeys. An entry holds its dict, so the
+// dict stays alive as long as the entry: a dict a later line replaces
+// can't free its memory for another dict, which would take its keys.
+type keyTypes map[uintptr]*dictKeyTypes
+
+type dictKeyTypes struct {
+	m   map[string]interface{}
+	ids map[string]string
+}
+
+// of returns the non-string keys recorded for m.
+func (kt keyTypes) of(m map[string]interface{}) map[string]string {
+	ptr := reflect.ValueOf(m).Pointer()
+	if rec := kt[ptr]; rec != nil && reflect.ValueOf(rec.m).Pointer() == ptr {
+		return rec.ids
+	}
+	return nil
+}
 
 func (kt keyTypes) set(m map[string]interface{}, key string, k interface{}) {
 	if kt == nil {
@@ -84,16 +100,16 @@ func (kt keyTypes) set(m map[string]interface{}, key string, k interface{}) {
 	ptr := reflect.ValueOf(m).Pointer()
 	if _, isStr := k.(string); isStr {
 		if rec := kt[ptr]; rec != nil {
-			delete(rec, key)
+			delete(rec.ids, key)
 		}
 		return
 	}
 	rec := kt[ptr]
 	if rec == nil {
-		rec = map[string]string{}
+		rec = &dictKeyTypes{m: m, ids: map[string]string{}}
 		kt[ptr] = rec
 	}
-	rec[key] = pyKeyIdentity(k)
+	rec.ids[key] = pyKeyIdentity(k)
 }
 
 // collectPyKeys gives the PyKeys of data, whose dicts' non-string keys kt
@@ -106,8 +122,7 @@ func collectPyKeys(data map[string]interface{}, kt keyTypes) PyKeys {
 	out := PyKeys{}
 	var walk func(m map[string]interface{}, path []string)
 	walk = func(m map[string]interface{}, path []string) {
-		ptr := reflect.ValueOf(m).Pointer()
-		for key, id := range kt[ptr] {
+		for key, id := range kt.of(m) {
 			if _, ok := m[key]; !ok {
 				continue
 			}

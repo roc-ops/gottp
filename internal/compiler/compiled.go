@@ -829,12 +829,16 @@ func fatalVarsError(err error) error {
 // or gpvlookup names: only those orders are read, so a large <vars> dict
 // or <lookup> table costs nothing in the saved template. A Parse vars
 // value never takes a template variable's order, so a variable named only
-// by a Parse var needs none.
+// by a Parse var needs none. A template with <macro> blocks keeps the
+// marks of every variable's tuples (variable.TupleMark): its macros get
+// them as tuples in _ttp_["vars"].
 func (t *CompiledTemplate) keepReachableOrder() {
 	keep := map[string]bool{}
 	keepLookups := map[string]bool{}
+	macros := false
 	var collect func(*CompiledTemplate)
 	collect = func(ct *CompiledTemplate) {
+		macros = macros || len(ct.Macros) > 0
 		for name := range ct.cerberusVars {
 			keep[name] = true
 		}
@@ -854,7 +858,7 @@ func (t *CompiledTemplate) keepReachableOrder() {
 	collect(t)
 	var prune func(*CompiledTemplate)
 	prune = func(ct *CompiledTemplate) {
-		ct.VarsKeyOrder.Keep(keep)
+		ct.VarsKeyOrder.Keep(keep, macros)
 		if len(ct.VarsKeyOrder) == 0 {
 			ct.VarsKeyOrder = nil
 		}

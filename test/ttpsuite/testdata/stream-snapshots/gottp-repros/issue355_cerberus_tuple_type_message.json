@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,14],"record":{"e":{"interface":["must be of ('boolean', 'dict') type"]},"interface":"Lo0","valid":false}},
+  {"group_path":"g","src_range":[14,43],"record":{"description":"x","e":{"description":["unallowed value x"],"interface":["must be of ('boolean', 'dict') type"]},"interface":"Lo1","valid":false}}
+ ]
+}

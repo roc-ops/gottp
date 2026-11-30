@@ -1,0 +1,4 @@
+interface Lo0
+ vals a,b
+interface Lo1
+ vals a
