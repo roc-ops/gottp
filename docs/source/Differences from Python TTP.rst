@@ -84,9 +84,8 @@ Not supported
   walks the keys of a dict of the results in sorted order, when it prints
   one and when it iterates one (``.items()``, ``.keys()``, ``for k in d``,
   ``|join``, ``|list``), where TTP uses insertion order (a dict the
-  template builds keeps its order), since gottp's results keep no
-  insertion order
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#jinja2-formatter>`__).
+  template builds keeps its order) (#414;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#jinja2-formatter>`__).
 * An ``<input>``'s ``url``, a group's ``input=`` and ``AddTemplate`` read
   files as TTP does, with a directory's files in name order (TTP takes the
   file system's order); a ``url`` that names no file or directory fails the

@@ -22,8 +22,14 @@ func TestPythonStrEscapesStrings(t *testing.T) {
 		if got := PythonStr(tt.v); got != tt.want {
 			t.Errorf("PythonStr(%#v) = %s, want %s", tt.v, got, tt.want)
 		}
-		if got := PyStr(tt.v); got != tt.want {
-			t.Errorf("PyStr(%#v) = %s, want %s", tt.v, got, tt.want)
+		want := tt.want
+		if want == `{'interface': '2', 'ip': '1'}` {
+			// A cell puts ip before interface, as TTP adds them for the
+			// common interface/ip address template.
+			want = `{'ip': '1', 'interface': '2'}`
+		}
+		if got := PyStr(tt.v); got != want {
+			t.Errorf("PyStr(%#v) = %s, want %s", tt.v, got, want)
 		}
 	}
 }

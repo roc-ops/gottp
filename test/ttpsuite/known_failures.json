@@ -2,7 +2,7 @@
  "_comment": "TTP 0.10.1 suite cases that don't match yet. issue = the issue the first strict difference belongs to; also = issues hit after it. A reason starting with 'design:' marks a deliberate difference. A case listed here that passes fails the test, so remove it when its issue is fixed.",
  "cases": {
   "gottp-repros/issue276_validate_yangson_to_xml_key_order": {
-   "issue": 265,
+   "issue": 414,
    "reason": "validate_yangson's to_xml writes an object's members in the order of their names, as gottp's results order a dict's keys; TTP (yangson) writes them in the results' insertion order"
   },
   "gottp-repros/issue324_ip_object_read_as_text": {
@@ -127,7 +127,8 @@
    "reason": "design: python macro (uses _ttp_[\"match\"][\"to_ip\"], str.format and the ipaddress object API)"
   },
   "test_output_formatters/test_jinja2_formatter": {
-   "reason": "design: {{ _data_ }} prints the results' dicts with their keys in sorted order, where TTP prints them in insertion order"
+   "issue": 414,
+   "reason": "{{ _data_ }} prints the results' dicts with their keys in sorted order, where TTP prints them in insertion order"
   },
   "gottp-repros/issue293_lookup_macro_edit_shared": {
    "issue": 383,

@@ -599,21 +599,45 @@ func PyStr(val interface{}) string {
 	return pythonLikeString(val)
 }
 
-// pythonLikeString is Python's str(val) (pyfmt.Str): a string is its own
-// text, and a string inside a list or dict is quoted and escaped as
-// Python's repr() writes it. Go maps keep no insertion order, so a dict's
-// keys are sorted.
+// pythonLikeString is Python's str(val) (pyfmt.Str) for a csv, tabulate
+// or table cell: a string is its own text, and a string inside a list or
+// dict is quoted and escaped as Python's repr() writes it. Go maps keep no
+// insertion order, so a dict's keys are in cellKeyLess's order.
 func pythonLikeString(val interface{}) string {
+	return pyStrOrdered(val, cellKeyLess)
+}
+
+// pyStrOrdered is pyfmt.StrOrdered of val, a Workbook its own text.
+func pyStrOrdered(val interface{}, less func(a, b string) bool) string {
 	if w, ok := val.(Workbook); ok {
 		return w.String()
 	}
-	s, err := pyfmt.Str(val)
+	s, err := pyfmt.StrOrdered(val, less)
 	if err != nil {
 		// Results never hold themselves; a value that does is written
 		// as Go writes it rather than dropped.
 		return fmt.Sprint(val)
 	}
 	return s
+}
+
+// cellKeyLess orders a dict cell's keys: "ip" before "interface" before
+// the rest, sorted. TTP prints a dict in the order its results added the
+// keys, which gottp's maps don't keep; for the most common template
+// (interface {{ interface }} / ip address {{ ip }}) TTP adds ip first, and
+// this order gives its text. Other records differ in key order (#414).
+func cellKeyLess(a, b string) bool {
+	return cellKeyRank(a) < cellKeyRank(b)
+}
+
+func cellKeyRank(k string) int {
+	switch k {
+	case "ip":
+		return 0
+	case "interface":
+		return 1
+	}
+	return 2
 }
 
 // formatCSV converts data to CSV string using table formatter
@@ -785,7 +809,7 @@ func formatRaw(data interface{}, args []string, kwargs map[string]interface{}) (
 // True and False are spelled as in Python, and dict keys are sorted (Go maps
 // keep no insertion order).
 func PythonStr(v interface{}) string {
-	return pythonLikeString(v)
+	return pyStrOrdered(v, nil)
 }
 
 // Traverse is Python TTP's traverse output function

@@ -155,8 +155,10 @@ usually two wider than its header (``pretty`` adds no padding), trailing spaces 
 has no final newline. A float column prints with ``floatfmt`` (``g`` by
 default, so ``1.50`` prints as ``1.5``). A cell that holds a dict or a list
 prints as Python's ``str()`` of it (``{'ip': '1.1.1.1'}``), its strings
-quoted and escaped as Python's ``repr()`` writes them and its keys in sorted
-order (gottp's results keep no insertion order). Widths count
+quoted and escaped as Python's ``repr()`` writes them. gottp's results keep
+no insertion order, so its keys are sorted, but ``ip`` before ``interface``,
+which gives TTP's order for the common ``interface``/``ip address`` template
+(key order is #414). Widths count
 characters, as tabulate does without the optional ``wcwidth`` module, so a
 wide East Asian character counts as one column.
 
@@ -432,7 +434,7 @@ result's dict walks its keys in sorted order. A printed dict
 (``{{ _data_ }}``) lists a record's fields alphabetically. So do
 ``.items()``, ``.keys()`` and ``.values()``, ``{% for k in d %}``, and
 ``|join``, ``|list``, ``|first`` and the other filters that iterate a dict.
-TTP gives the order it added the keys. A dict the template builds
+TTP gives the order it added the keys (#414). A dict the template builds
 keeps the template's order, as in Jinja2.
 
 n2g

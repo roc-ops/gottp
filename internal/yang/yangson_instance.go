@@ -22,7 +22,7 @@ import (
 // The members of an object are visited in the order of their names, the
 // order gottp's results give a dict's keys. yangson visits them in the raw
 // data's order (the order Python TTP's results inserted them), which
-// gottp's results don't keep (#265), so when an instance has several
+// gottp's results don't keep (#414), so when an instance has several
 // errors gottp may report another one than yangson; the verdict is the
 // same.
 

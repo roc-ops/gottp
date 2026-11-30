@@ -471,7 +471,7 @@ it.
 * An object's members are checked, and written by ``to_xml``, in the order of
   their names, the order gottp's results give a dict's keys; yangson takes
   the order TTP's results inserted them
-  (`#265 <https://github.com/roc-ops/gottp/issues/265>`_). So with several
+  (`#414 <https://github.com/roc-ops/gottp/issues/414>`_). So with several
   errors gottp may report another one than TTP, and ``to_xml``'s elements may
   come in another order.
 * TTP keeps the modules its library generation read in module-level

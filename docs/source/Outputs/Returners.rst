@@ -38,7 +38,7 @@ Default returner, data processed by output returned back to GoTTP for further pr
 terminal
 --------
 
-Results will be printed to terminal screen (stdout). Text (a formatter's output) is printed as it is. Anything else (no ``format``, or ``format="raw"``) prints as Python's ``str()`` of it, as TTP's ``print(str(data).replace("\\n", "\n"))`` does: a string inside a list or dict is quoted and escaped as Python's ``repr()`` writes it (``'it\'s'``, ``"a'b"``), and a dict's keys come in sorted order (gottp's results keep no insertion order).
+Results will be printed to terminal screen (stdout). Text (a formatter's output) is printed as it is. Anything else (no ``format``, or ``format="raw"``) prints as Python's ``str()`` of it, as TTP's ``print(str(data).replace("\\n", "\n"))`` does: a string inside a list or dict is quoted and escaped as Python's ``repr()`` writes it (``'it\'s'``, ``"a'b"``), and a dict's keys come in sorted order (gottp's results keep no insertion order, #414).
 
 **Example:**
 

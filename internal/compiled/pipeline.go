@@ -708,7 +708,8 @@ func (pl *groupPipeline) addItemize(c *call.Call) {
 }
 
 // groupKwargs builds the keyword arguments of one group function call:
-// template vars, then the datum's vars, each overriding the one before, as
+// template vars (but a variable getter's, which only the datum's vars
+// hold), then the datum's vars, each overriding the one before, as
 // TTP's group functions read _ttp_["vars"] (equal, contains_val,
 // exclude_val, validate). Built-in functions get gottp's own arguments as
 // a *group.Internal under group.InternalKey, which no template variable's
@@ -734,6 +735,12 @@ func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, default
 		return deepCopyValue(v)
 	}
 	for k, v := range r.compiled.Vars {
+		if name, isStr := v.(string); isStr && vars != nil && r.isVarGetter(name) && !r.parseVarsOverride([]string{k}) {
+			// A getter's result is in the datum's vars, or, when it
+			// found nothing, the variable is undefined (datumVars), as
+			// in TTP's _ttp_["vars"]: not the getter's name.
+			continue
+		}
 		kwargs[k] = own(v)
 	}
 	if !builtin {

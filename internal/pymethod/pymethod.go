@@ -40,6 +40,19 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Type + ": " + e.Msg }
 
+// Unsupported is something Python does that gottp doesn't port, such as
+// formatting a method's repr: not a Python exception, so the caller fails
+// without saying Python TTP fails too.
+type Unsupported struct {
+	Msg string
+}
+
+func (e *Unsupported) Error() string { return e.Msg }
+
+func unsupported(format string, a ...interface{}) error {
+	return &Unsupported{Msg: fmt.Sprintf(format, a...)}
+}
+
 func raise(typ, format string, a ...interface{}) error {
 	return &Error{Type: typ, Msg: fmt.Sprintf(format, a...)}
 }

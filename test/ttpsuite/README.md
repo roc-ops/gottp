@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 197 / skipped-by-issue 2 / design 6 of 205
-gottp repros: pass 994 / skipped-by-issue 2 / design 36 of 1032
-source-map parity: same 1231 / diverge 0 of 1231
-stream snapshots: 789 streamable of 1231 cases
+gottp repros: pass 1005 / skipped-by-issue 2 / design 36 of 1043
+source-map parity: same 1242 / diverge 0 of 1242
+stream snapshots: 796 streamable of 1242 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -1010,7 +1010,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue276_validate_yangson_out_of_range_metadata_false` | a value outside its `range` makes `metadata=False` return `False` (#276) | passes |
 | `issue276_validate_yangson_to_xml` | `to_xml=True` puts each item's XML in `result` (#276) | passes |
 | `issue276_validate_yangson_to_xml_metadata_false` | `to_xml=True, metadata=False` returns the XML (#276) | passes |
-| `issue276_validate_yangson_to_xml_key_order` | `to_xml` writes a record's members in name order; TTP in the results' insertion order (#276, #265) | #265 |
+| `issue276_validate_yangson_to_xml_key_order` | `to_xml` writes a record's members in name order; TTP in the results' insertion order (#276, #414) | #414 |
 | `issue276_validate_yangson_duplicate_key_syntax_scope` | a repeated list key is valid with `validation_scope='syntax'` (#276) | passes |
 | `issue276_validate_yangson_duplicate_key_metadata_false` | ...and invalid with the default scope (#276) | passes |
 | `issue276_validate_yangson_config_content_type` | `content_type='config'` accepts configuration (#276) | passes |
@@ -1087,12 +1087,10 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 | Issue | Cases | Also | Title |
 |---|---|---|---|
-| #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
+| #414 | 1 |  | result dict key order: model TTP's insertion order (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 2 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue: `issue276_validate_yangson_to_xml_key_order` under #265 and `issue293_lookup_macro_edit_shared` under #383. The table is built from `known_failures.json`; recount it from there when it changes.
-| #276 | 4 |  | Output function validate_yangson (yangson YANG validation) is not ported |
-That is 5 cases. Seven more TTP suite cases are deliberate differences (`design:` in `known_failures.json`: six Python macros, and `test_jinja2_formatter`, whose `{{ _data_ }}` prints a dict's keys in sorted order since gottp's results keep no insertion order). Two repros are listed under #336 (`resuball` with a dict variable whose order matters). The table is built from `known_failures.json`; recount it from there when it changes.
+That is 2 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue: `issue276_validate_yangson_to_xml_key_order` under #414 and `issue293_lookup_macro_edit_shared` under #383. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

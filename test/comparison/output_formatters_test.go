@@ -71,10 +71,8 @@ interface {{ interface }}
 func TestOutputFormatterCSV(t *testing.T) {
 	requirePythonTTP(t)
 
-	// A dict cell prints its keys sorted (gottp's maps keep no insertion
-	// order); TTP adds ip before name here, which is their sorted order.
 	template := `<group name="interfaces">
-interface {{ name }}
+interface {{ interface }}
  ip address {{ ip }}
 </group>
 

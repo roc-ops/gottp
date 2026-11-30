@@ -8,6 +8,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/macro"
+	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/pyre"
 )
 
@@ -392,8 +393,13 @@ func scanCut(group *compiler.CompiledGroup, inputData string) func(pi, start, en
 
 // raiseNote is the note on a match variable's error that fails the parse:
 // that Python TTP's parse fails too, unless err is a gottp limit that
-// Python TTP doesn't have (macro.ErrTTPLimit).
+// Python TTP doesn't have (macro.ErrTTPLimit), or something Python does
+// that gottp doesn't port (pymethod.Unsupported).
 func raiseNote(err error) string {
+	var unsup *pymethod.Unsupported
+	if errors.As(err, &unsup) {
+		return ""
+	}
 	if errors.Is(err, macro.ErrTTPLimit) {
 		return " (a gottp limit: Python TTP's macros can do this)"
 	}
