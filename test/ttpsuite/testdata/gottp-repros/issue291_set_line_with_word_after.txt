@@ -1,0 +1,6 @@
+interface Gi1
+ shutdown now
+interface Gi2
+ shutdown
+interface Gi3
+ shutdown  

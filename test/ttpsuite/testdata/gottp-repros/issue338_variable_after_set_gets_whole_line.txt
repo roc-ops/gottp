@@ -1,0 +1,4 @@
+port 1
+ state up
+port 2
+ state up since 3d

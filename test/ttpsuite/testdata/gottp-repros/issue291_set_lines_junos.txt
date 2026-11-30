@@ -1,0 +1,9 @@
+system {
+    host-name r1;
+    no-redirects;
+    default-address-selection; # inline comment
+    services {
+        ssh;
+        telnet; 
+    }
+}

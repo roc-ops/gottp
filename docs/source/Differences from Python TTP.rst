@@ -121,10 +121,9 @@ Matching and regexes
 * ``default()`` without a regex matches any text, so it can make a last column
   optional; TTP uses ``WORD``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#default-without-a-regex-gottp-extension-64>`__).
-* ``set()`` on a line with other text sets the variable whenever the line
-  matches; TTP needs the data line to equal the text
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#set-on-a-line-with-text-gottp-extension-154>`__,
-  `variables after it <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#variables-after-a-set-on-a-line-with-text-deliberate-213>`__).
+* ``set()`` after a capturing variable on a line with other text sets the
+  variable whenever the line matches; TTP never sets it
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#set-after-a-variable-on-a-line-with-text-gottp-extension-154>`__).
 * ``to``, ``notstartswith`` and ``notendswith`` are gottp extensions
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-functions-only-gottp-has-gottp-extension>`__).
 * ``{{ _start_ | re(...) }}`` matches the ``re()``; TTP ignores it

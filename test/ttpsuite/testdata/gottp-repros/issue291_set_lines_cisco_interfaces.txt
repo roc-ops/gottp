@@ -1,0 +1,15 @@
+interface GigabitEthernet0/1
+ description Uplink to core
+ no shutdown
+ mtu 9000
+!
+interface GigabitEthernet0/2
+ switchport mode access
+ spanning-tree portfast edge
+ shutdown
+ mtu 1500
+!
+interface GigabitEthernet0/3
+ switchport mode access trunk
+ spanning-tree portfast
+!

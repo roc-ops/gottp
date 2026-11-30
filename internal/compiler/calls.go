@@ -231,9 +231,6 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 		if w := conditionalSetWarning(scope, cp); w != "" {
 			c.warnings = append(c.warnings, w)
 		}
-		if w := afterSetWarning(scope, cp); w != "" {
-			c.warnings = append(c.warnings, w)
-		}
 	}
 	// An attribute that is no option and no group function fails TTP's
 	// parse (#298); a custom group function of that name drops the
@@ -856,13 +853,16 @@ var NonFunctionGroupAttrs = map[string]bool{
 	"chain": true, "functions": true, "macro": true,
 }
 
-// cutWarning is the warning for a variable that comes after the {{ _start_ }}
-// or {{ _end_ }} its line's regex is cut at (pattern.CutVariables). It says
-// what the variable gets, as in Python TTP: nothing on a _start_ line (the
-// line starts an empty record); on an _end_ line with no capture left, the
-// whole matched line, newline first (TTP's check_matches with an empty
-// groupdict); otherwise nothing.
+// cutWarning is the warning for a variable that comes after the {{ _start_ }},
+// {{ _end_ }} or set() variable its line's regex is cut at
+// (pattern.CutVariables). It says what the variable gets, as in Python TTP:
+// nothing on a _start_ line (the line starts an empty record); on an _end_
+// or set() line with no capture left, the whole matched line, newline first
+// (TTP's check_matches with an empty groupdict); otherwise nothing.
 func cutWarning(scope string, cp *pattern.CompiledPattern, indicator, name string) string {
+	if indicator != pattern.IndicatorStart && indicator != pattern.IndicatorEnd {
+		return setCutWarning(scope, cp, indicator, name)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s, line %q: variable %q comes after {{ %s }}, where the line's regex ends (as in Python TTP), so it isn't captured from the data", scope, strings.TrimSpace(cp.Original), name, indicator)
 	if indicator == pattern.IndicatorEnd && cp.WholeMatch {
@@ -886,6 +886,20 @@ func cutWarning(scope string, cp *pattern.CompiledPattern, indicator, name strin
 	} else {
 		fmt.Fprintf(&b, ". Move {{ %s }} to the end of the line, or make it a function of the variable ({{ %s | %s }})", indicator, name, indicator)
 	}
+	return b.String()
+}
+
+// setCutWarning is cutWarning for a variable after the set() variable set
+// its line's regex is cut at (#338).
+func setCutWarning(scope string, cp *pattern.CompiledPattern, set, name string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s, line %q: variable %q comes after the set() variable %q, where the line's regex ends (as in Python TTP, which cuts the regex of a line with text at its set() variable), so it isn't captured from the data and the line matches only data that ends there", scope, strings.TrimSpace(cp.Original), name, set)
+	if cp.WholeMatch {
+		fmt.Fprintf(&b, ". The line has no capture left, so, as in Python TTP, %q is set to the whole matched line with a newline first", name)
+	} else {
+		b.WriteString(": it gets no value from the line")
+	}
+	fmt.Fprintf(&b, ". Move the set() variable to the end of the line, or put it on a line of its own")
 	return b.String()
 }
 
@@ -932,38 +946,6 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 			continue
 		}
 		before = name
-	}
-	return ""
-}
-
-// afterSetWarning warns about a capturing variable after a set() variable on
-// a line with text (#213). TTP cuts such a line's regex at the set()
-// variable, so it never captures the later variables; gottp captures them.
-func afterSetWarning(scope string, cp *pattern.CompiledPattern) string {
-	if strings.TrimSpace(variableSyntax.ReplaceAllString(cp.Original, "")) == "" {
-		return "" // an unconditional set(): a group default
-	}
-	set := ""
-	for _, name := range cp.VariableOrder {
-		v := cp.Variables[name]
-		if v == nil {
-			continue
-		}
-		// {{ ignore }} matches text without capturing it, so after the
-		// set() it still changes which lines gottp's regex matches.
-		ignored := name == pattern.VarIgnore || hasFunction(v, "ignore")
-		if !ignored && pattern.IsNonCapturingVar(name) {
-			continue
-		}
-		if !ignored && hasFunction(v, "set") {
-			if set == "" {
-				set = name
-			}
-			continue
-		}
-		if set != "" {
-			return fmt.Sprintf("%s, line %q: not portable to Python TTP: gottp's regex for this line includes %q, but TTP's doesn't, because it comes after the set() variable %q (TTP cuts the regex of a line with text at its set() variable), so the two can match different lines and give different values", scope, strings.TrimSpace(cp.Original), name, set)
-		}
 	}
 	return ""
 }

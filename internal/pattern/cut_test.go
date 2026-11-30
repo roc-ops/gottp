@@ -31,6 +31,12 @@ func TestGenerateRegex_CutAtStartEnd(t *testing.T) {
 		{line: "interface {{ name | _start_ }} x", want: `^interface[ \t]+(\S+)[ \t]+x[\t ]*$`},
 		// {{ _start_ | re(...) }} keeps its regex (gottp extension)
 		{line: `interface {{ _start_ | re("Gi\\S+") }}`, want: `^interface[ \t]*(Gi\S+)[\t ]*$`},
+		// a set() variable on a line with text cuts it as _start_ does
+		// (#291, #338): \n shutdown[\t ]*(?=\n|\r\n)
+		{line: ` shutdown {{ x | set(True) }}`, want: `^ shutdown[\t ]*$`},
+		{line: `X {{ v }} {{ w | set(1) }} Y {{ z }}`, want: `^X[ \t]+(\S+)[\t ]*$`},
+		// a line of set() variables without text isn't cut
+		{line: ` {{ x | set(True) }}`, want: `^ (.*?)[\t ]*$`},
 	}
 	for _, tt := range tests {
 		got, _, err := e.GenerateRegex(tt.line, tt.exactSpace, false)
@@ -52,7 +58,10 @@ func TestCutVariables(t *testing.T) {
 	}{
 		{"interface {{ _start_ }}", "_start_", nil},
 		{"interface {{ name }} {{ _start_ }}", "_start_", nil},
-		{"interface {{ _start_ }} {{ name }} {{ ignore }} {{ x | set(1) }} {{ _exact_ }}", "_start_", []string{"name"}},
+		{"interface {{ _start_ }} {{ name }} {{ ignore }} {{ x | set(1) }} {{ y | ignore }}", "_start_", []string{"name"}},
+		// a set() variable on a line with text cuts it (#338)
+		{`state {{ s | set("on") }} {{ rest }} {{ t | set(1) }}`, "s", []string{"rest"}},
+		{`{{ s | set("on") }} {{ rest }}`, "", nil},
 		{"exit {{ _end_ }} {{ a }} {{ b }}", "_end_", []string{"a", "b"}},
 		// a name repeated after the cut is listed once
 		{"interface {{ _start_ }} {{ a }} {{ b }} {{ a }}", "_start_", []string{"a", "b"}},
@@ -94,6 +103,10 @@ func TestWholeMatch(t *testing.T) {
 		{"interface {{ _start_ }} {{ w }}", true},
 		{"exit {{ w | _end_ }}", false},
 		{`exit {{ _end_ | re("x") }} {{ w }}`, false},
+		// a line cut at a set() variable keeps the set() value
+		{` shutdown {{ x | set(True) }}`, true},
+		{` shutdown {{ n }} {{ x | set(True) }}`, false},
+		{` {{ x | set(True) }}`, false},
 	}
 	for _, tt := range tests {
 		cp, err := e.CompilePattern(tt.line, false, false)

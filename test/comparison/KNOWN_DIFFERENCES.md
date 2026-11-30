@@ -241,16 +241,11 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Side effect:** the text before the variable doesn't need a space after it, so `ip address {{ ip | default("none") }}` also matches `ip addressX` (`ip` is `"X"`), where TTP needs `ip address X`.
 - **Test status:** `gottp-repros/issue64_default_last_column_empty`, `issue64_default_matches_text_with_spaces` and `issue166_two_defaults_missing_columns` (listed as `design:` in `test/ttpsuite/known_failures.json`); `issue166_trailing_defaults_fill_from_right` (also `design:`); `TestDefaultExtension_ParseAndStream` in `test/streaming`; `TestDefaultFallbackColumns` in `internal/pattern`.
 
-### `set()` on a line with text (gottp extension, #154)
-- **gottp:** `{{ var | set("value") }}` on a template line with other text sets `var` whenever the line matches. The compiler warns ("not portable to Python TTP") when a capturing variable or `{{ ignore }}` comes before the `set()` variable on the line.
-- **Python TTP 0.10.1:** cuts the line's regex at the `set()` variable and sets it only when the matched text is exactly the line's text without variables (`set_func`'s `data.rstrip() == match_line`). A capturing variable before it makes the text differ, so `interface upstream {{ cn }} {{ lc | set("_physical_") }}` never sets `lc`; and `mtu {{ mtu | set("jumbo") }}` doesn't match `mtu 9000`.
+### `set()` after a variable on a line with text (gottp extension, #154)
+- **gottp:** as in TTP, a `set()` variable on a template line with other text ends the line's regex (#291, #338): ` shutdown {{ x | set(True) }}` matches ` shutdown` (and trailing spaces) only, and text and variables after the `set()` variable aren't matched. When no variable before it captures, the variable is set only when the matched line is the template line's text, as TTP's `set_func` checks. When a capturing variable or `{{ ignore }}` comes before it, gottp sets it whenever the line matches, and the compiler warns ("not portable to Python TTP").
+- **Python TTP 0.10.1:** sets it only when the matched text is exactly the line's text without variables (`set_func`'s `data.rstrip() == match_line`). A capturing variable before it puts the line's values in the match instead, so `set_func` never runs: `interface upstream {{ cn }} {{ lc | set("_physical_") }}` never sets `lc`.
 - **Why:** the casa `show_interface_upstream` template relies on the `set()` after `{{ cn }}`. Neither the TTP suite nor a repro needs TTP's behaviour.
-- **Test status:** `gottp-repros/issue154_conditional_set_after_variable` and `issue154_set_line_without_extra_text` (listed as `design:` in `test/ttpsuite/known_failures.json`); `TestConditionalSetWarning` in `internal/compiler`.
-
-### Variables after a `set()` on a line with text (deliberate, #213)
-- **gottp:** ` state {{ s | set("on") }} {{ rest }}` captures `rest` (and sets `s`) on ` state up`, and ` state {{ s | set("on") }} {{ ignore }}` sets `s`. The compiler warns ("not portable to Python TTP: gottp's regex for this line includes ...") for each such line, `{{ ignore }}` included.
-- **Python TTP 0.10.1:** cuts the line's regex at the `set()` variable, so the later variables are not in it: ` state up` doesn't match.
-- **Test status:** `TestAfterSetWarning` in `internal/compiler`.
+- **Test status:** `gottp-repros/issue154_conditional_set_after_variable` and `issue338_capture_before_set` (listed as `design:` in `test/ttpsuite/known_failures.json`); `TestConditionalSetWarning` and `TestSetCutWarning` in `internal/compiler`.
 
 ### Go regex syntax Python rejects (gottp extension, #151)
 - **gottp:** template regexes are read with Python 3.12's `re` syntax (package `internal/pyre`), but keeps Go's meaning for `\p{...}`, `\P{...}`, `\z`, `(?<name>...)`, and for the flags `(?i)`, `(?m)` and `(?s)` after the start of a regex (they apply to the end of the enclosing group): `{{ x | re("(?i)up") }}` matches `UP`. Under `(?i)`, a class with `\p{...}` or `\P{...}` is case-folded as Go folds it, and under `(?a)` with `(?i)` they aren't case-folded (#225).

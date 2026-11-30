@@ -1,0 +1,4 @@
+<group name="i">
+interface {{ name }}
+ shutdown {{ disabled | set(True) }}
+</group>

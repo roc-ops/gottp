@@ -1938,6 +1938,13 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 				continue
 			}
 			value = "\n" + match[0]
+			// TTP's conditional set() (set_func) sets its value only when
+			// the matched line, trailing whitespace stripped, is the
+			// template line's text; otherwise its False flag rejects the
+			// match (#291).
+			if variable.HasSet && strings.TrimRightFunc(value.(string), pymethod.IsSpace) != compiledPattern.SetMatchLine {
+				return nil, raise
+			}
 		} else if variable.HasIgnore {
 			// {{ v | ignore }}: TTP leaves v out of the line's variables
 			// but its regex still has the group v, so check_matches

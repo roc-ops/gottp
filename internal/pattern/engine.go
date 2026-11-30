@@ -11,6 +11,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/functions/match"
+	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/pyre"
 )
 
@@ -155,23 +156,60 @@ func firstArg(f string) (string, bool) {
 	return c.Strs[0], true
 }
 
-// CutIndex returns the index in variables of the variable a line's regex is
-// cut at, or -1. Python TTP's regex_deleteVar ends the regex just before a
-// variable named _start_ or _end_ ("interface {{ _start_ }}" is
-// \ninterface[\t ]*(?=\n|\r\n)), so the line matches only its text up to
-// there, and variables after it capture nothing. A _start_ or _end_
-// variable with its own re() is not cut: matching the regex is a gottp
-// extension (TTP ignores the re()).
-func CutIndex(variables []*MatchVariable) int {
+// CutIndex returns the index in variables of the variable the regex of
+// template line line is cut at, or -1. Python TTP's regex_deleteVar ends the
+// regex just before a variable named _start_ or _end_ ("interface
+// {{ _start_ }}" is \ninterface[\t ]*(?=\n|\r\n)), and before a set()
+// variable on a line with text to match (" shutdown {{ x | set(True) }}" is
+// \n shutdown[\t ]*(?=\n|\r\n), #291, #338), so the line matches only its
+// text up to there, and variables after it capture nothing. A _start_ or
+// _end_ variable with its own re() is not cut: matching the regex is a gottp
+// extension (TTP ignores the re()). A line of set() variables without text
+// is no line to match in TTP (its set() values are group defaults), so it
+// is not cut either.
+func CutIndex(line string, variables []*MatchVariable) int {
+	conditional := -1 // whether line has text to match, once known
 	for i, v := range variables {
-		if v.Name != IndicatorStart && v.Name != IndicatorEnd {
-			continue
-		}
-		if !hasReFunction(v) {
-			return i
+		switch {
+		case v.Name == IndicatorStart || v.Name == IndicatorEnd:
+			if !hasReFunction(v) {
+				return i
+			}
+		case hasFunctionNamed(v, "set"):
+			if conditional < 0 {
+				conditional = 0
+				if HasMatchText(line) {
+					conditional = 1
+				}
+			}
+			if conditional == 1 {
+				return i
+			}
 		}
 	}
 	return -1
+}
+
+// HasMatchText reports whether template line line has text besides its
+// {{ variables }}: TTP's conditional set() (extract_set) needs it.
+func HasMatchText(line string) bool {
+	return strings.TrimSpace(variableSyntaxRe.ReplaceAllString(line, "")) != ""
+}
+
+// setMatchLine is the text TTP's conditional set() compares the whole
+// matched line with (extract_set's match_line): the template line without
+// its {{ variables }}, its trailing whitespace stripped, a newline first.
+func setMatchLine(line string) string {
+	return "\n" + strings.TrimRightFunc(variableSyntaxRe.ReplaceAllString(line, ""), pymethod.IsSpace)
+}
+
+func hasFunctionNamed(v *MatchVariable, name string) bool {
+	for _, f := range v.Functions {
+		if FunctionName(f) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func hasReFunction(v *MatchVariable) bool {
@@ -183,19 +221,19 @@ func hasReFunction(v *MatchVariable) bool {
 	return false
 }
 
-// CutVariables returns the indicator (_start_ or _end_) cp's regex is cut at
-// (see CutIndex) and the names of the variables after it, in template order
-// and each once, that would capture a value if they weren't cut: not
-// indicators, ignore, _exact_ or set() variables (set() sets its value
-// without a capture).
+// CutVariables returns the variable (_start_, _end_ or a set() variable)
+// cp's regex is cut at (see CutIndex) and the names of the variables after
+// it, in template order and each once, that would capture a value if they
+// weren't cut: not indicators, ignore or set() variables (set() sets its
+// value without a capture).
 func CutVariables(cp *CompiledPattern) (indicator string, names []string) {
 	vars := cp.orderedVariables()
-	cut := CutIndex(vars)
+	cut := CutIndex(cp.Original, vars)
 	if cut < 0 {
 		return "", nil
 	}
 	for _, v := range vars[cut+1:] {
-		if IsNonCapturingVar(v.Name) || slices.Contains(names, v.Name) {
+		if IsNonCapturingVar(v.Name) || hasFunctionNamed(v, VarIgnore) || slices.Contains(names, v.Name) {
 			continue
 		}
 		hasSet := false
@@ -232,13 +270,18 @@ type CompiledPattern struct {
 	HasAnchors               bool // regex contains ^ or $ -> match line-by-line
 	HasOnlySpecialIndicators bool // every variable is ignore/_start_/_end_/_line_/_exact_/_exact_space_
 	HasJoinMatches           bool // any variable has a joinmatches function
-	// WholeMatch is true when the regex is cut at _start_ or _end_ (see
-	// CutIndex) and no variable before the cut captures: TTP's regex then
-	// has no named group, and its check_matches gives every variable of
-	// the line the whole match text, "\n" first ("exit {{ _end_ }} {{ w }}"
-	// saves "\n exit" in _end_ and w). It is false for a line with no
-	// variable after the cut, whose values TTP drops.
+	// WholeMatch is true when the regex is cut (see CutIndex) and no
+	// variable before the cut captures: TTP's regex then has no named
+	// group, and its check_matches gives every variable of the line the
+	// whole match text, "\n" first ("exit {{ _end_ }} {{ w }}" saves
+	// "\n exit" in _end_ and w). It is false for a line cut at _start_ or
+	// _end_ with no variable after the cut, whose values TTP drops.
 	WholeMatch bool
+	// SetMatchLine is, for a WholeMatch line, the text TTP's conditional
+	// set() compares the whole match with (see setMatchLine): a set()
+	// variable is set only when the matched line, trailing whitespace
+	// stripped, is exactly that text, and otherwise rejects the match.
+	SetMatchLine string
 	// UnconditionalSet is true for a line of set() variables without
 	// text to match: TTP makes them group defaults and has no regex for
 	// the line, so it calls none of its functions.
@@ -297,16 +340,21 @@ func (cp *CompiledPattern) PopulateFlags() {
 
 	vars := cp.orderedVariables()
 	cp.WholeMatch = false
-	// Only a variable after the cut can make the line keep its values (an
-	// end or startempty line drops them), so a line that ends at the
-	// indicator skips the work.
-	if cut := CutIndex(vars); cut >= 0 && cut < len(vars)-1 {
+	cp.SetMatchLine = ""
+	// On a line cut at _start_ or _end_, only a variable after the cut can
+	// make the line keep its values (an end or startempty line drops
+	// them), so a line that ends at the indicator skips the work. A line
+	// cut at a set() variable keeps the set() value.
+	if cut := CutIndex(cp.Original, vars); cut >= 0 && (cut < len(vars)-1 || vars[cut].HasSet) {
 		cp.WholeMatch = true
 		for _, v := range vars[:cut] {
 			if !IsNonCapturingVar(v.Name) && !v.HasSet {
 				cp.WholeMatch = false
 				break
 			}
+		}
+		if cp.WholeMatch {
+			cp.SetMatchLine = setMatchLine(cp.Original)
 		}
 	}
 }
@@ -758,7 +806,7 @@ func (e *Engine) GenerateRegexFromVariables(line string, variables []*MatchVaria
 	// Build regex by replacing variables and escaping text
 	regexParts := []string{indent}
 	lastEnd := 0
-	cut := CutIndex(variables)
+	cut := CutIndex(indent+line, variables)
 	tail := -1
 	if !exactSpace {
 		tail = trailingDefaultRun(line, matches, variables, cut)
@@ -766,7 +814,8 @@ func (e *Engine) GenerateRegexFromVariables(line string, variables []*MatchVaria
 
 	for i, match := range matches {
 		if i == cut {
-			// TTP's regex_deleteVar: keep the regex before the variable,
+			// TTP's regex_deleteVar (for _start_, _end_ and a set()
+			// variable): keep the regex before the variable,
 			// less one trailing [ \t]+ (a space kept by _exact_space_
 			// stays), and end the line there.
 			if match[0] > lastEnd {
