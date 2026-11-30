@@ -14,6 +14,10 @@ TTP 0.10.1 suite: pass 189 / skipped-by-issue 10 / design 6 of 205
 gottp repros: pass 935 / skipped-by-issue 3 / design 33 of 971
 source-map parity: same 1170 / diverge 0 of 1170
 stream snapshots: 759 streamable of 1170 cases
+TTP 0.10.1 suite: pass 185 / skipped-by-issue 10 / design 5 of 200
+gottp repros: pass 932 / skipped-by-issue 3 / design 33 of 968
+source-map parity: same 1171 / diverge 0 of 1171
+stream snapshots: 763 streamable of 1171 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -916,6 +920,9 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue351_trailing_defaults_after_phrase` | regex-less `default()` columns ending a line after `ORPHRASE`, `PHRASE` and `re(".+")` split as TTP does (#351's repro) | passes |
 | `issue381_trailing_default_with_regex_after_phrase` | a trailing run of `default()` columns, some with a regex of their own, after `ORPHRASE` or `PHRASE` splits as TTP's regex does (#381's repro) | passes |
 | `issue380_set_line_functions_after_set` | on a line of text and `set()` variables the functions after `set()` run on its value: `upper`, `to_int`, `to_ip \| network`, a variable, `True \| to_str`, filters that keep and drop, `let` (#380's repro) | passes |
+| `issue381_trailing_default_after_regex_column` | a trailing `default()` column after columns with a regex of their own (`DIGIT`, `WORD`), after `ORPHRASE` or `PHRASE`, splits as TTP's regex does (#381) | passes |
+| `issue380_set_line_record_let_default` | on a line of text and `set()` variables, `record` and `let` after `set()` see its value, and a `default()` before or after it keeps an empty set value (#380) | passes |
+| `issue154_set_after_capture_failing_filter` | a filter after or before a `set()` after a capture that rejects the value leaves only that variable out; the captured values are kept, as in TTP (#154) | passes |
 | `issue352_uncalled_set_rejected_call` | `set(bogus=1)` and `set(1, 2)` after a capture are skipped, as TTP never calls them (#352's repro) | passes |
 | `issue114_group_validate_attribute` | the group `validate=` attribute adds `result=`, `info=` and `errors=` (#114's repro) | passes |
 | `issue259_group_validate_function_fields` | `functions="validate(...)"` adds TTP's `result=`, `info=` and `errors=` fields (#259's repro) | passes |

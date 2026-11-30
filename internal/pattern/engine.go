@@ -617,15 +617,18 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 			variables[last].wordFirst = true
 		}
 	}
-	// And for a run of two or more default() variables ending the line
-	// after a variable that can match spaces, some with a regex of their
-	// own (DIGIT): TTP's regex makes their separators one or more spaces,
-	// where gottp's are optional, so "D {{ desc | ORPHRASE }} {{ a | DIGIT
-	// | default("") }} {{ b | default("") }}" splits "D foo bar 1 2 3" as
-	// TTP does, desc "foo bar 1" (#381).
+	// And for a run of two or more variables ending the line with a
+	// default() variable, after a variable that can match spaces, when
+	// the others have a default() or a regex of their own that can't
+	// match spaces (DIGIT): TTP's regex makes their separators one or
+	// more spaces, where default() makes gottp's optional, so "D {{ desc
+	// | ORPHRASE }} {{ a | DIGIT | default("") }} {{ b | default("") }}"
+	// splits "D foo bar 1 2 3" as TTP does, desc "foo bar 1", and so does
+	// "... {{ a | DIGIT }} {{ b | default("") }}" (#381).
 	if n := len(variables); n > 2 && hasFunctionNamed(variables[n-1], "default") {
 		start := n - 1
-		for start > 0 && hasFunctionNamed(variables[start-1], "default") {
+		for start > 0 && (hasFunctionNamed(variables[start-1], "default") ||
+			variables[start-1].Pattern != "" && !canMatchSpace(variables[start-1].Pattern)) {
 			start--
 		}
 		if start < n-1 && start > 0 && canMatchSpace(variables[start-1].Pattern) {

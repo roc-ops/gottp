@@ -1,0 +1,8 @@
+<group name="g">
+v {{ x }}
+foo {{ y | set("abc") | record("rv") }}
+bar {{ z | set("rv") }}
+baz {{ w | set("q") | let("zz") }}
+emp {{ e | set("") | default("d") }}
+dfl {{ f | default("d") | set("") }}
+</group>

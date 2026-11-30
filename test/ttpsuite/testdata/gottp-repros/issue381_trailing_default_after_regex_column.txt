@@ -1,0 +1,5 @@
+D foo bar 1 2 3 4
+D foo bar 1 2
+D x 7 y
+P up link 1 10 eth 5
+P up 1 x 9 eth 5

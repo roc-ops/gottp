@@ -2260,7 +2260,11 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 			bound = nil
 		}
 		var newFields map[string]interface{}
-		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, variable.DefaultFallback, compiledPattern.SetUncalled, &newFields)
+		// A default() after set() keeps the set value, empty or not, as
+		// in TTP, where default() is no function of the chain: the empty
+		// capture default() takes (#64) is never a set() variable's value.
+		defaultFallback := variable.DefaultFallback && !variable.HasSet
+		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, defaultFallback, compiledPattern.SetUncalled, &newFields)
 		// An ipaddress object a function left (to_ip, to_net, ...) is
 		// kept as its text (#324), in the fields a function added too.
 		processedValue = textify(processedValue)
@@ -2270,6 +2274,16 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		if err != nil {
 			// Check if it's a condition failure
 			if strings.Contains(err.Error(), "condition_failed") {
+				// On gottp's set() extension lines (a set() after a
+				// capturing variable, #154, or with text after it, #338)
+				// TTP never sets the variable, so a failing filter in
+				// its chain leaves only that variable out; the line's
+				// captured values are kept, as in TTP.
+				if variable.HasSet && setExtensionLine(compiledPattern) {
+					delete(result, variable.Name)
+					varIndex++
+					continue
+				}
 				// Reject entire match
 				return nil, raise
 			}
@@ -2284,12 +2298,12 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		// The set function should have already set it via _match_data
 		// For set(), we don't save the processedValue - the set function sets the value directly
 		if variable.HasSet {
-			// set() wrote its value into result (_match_data). On a line
-			// of text whose only variables are set() variables, TTP runs
+			// set() wrote its value into result (_match_data). TTP runs
 			// the functions after set() on that value and saves what they
-			// return (#380). On the other set() lines (a gottp
-			// extension, #154, #338) the value set() wrote is kept.
-			if compiledPattern.SetMatchLine != "" {
+			// return (#380), on a line of text whose only variables are
+			// set() variables. gottp's extension lines (#154, #338) do
+			// the same, filters and transforms alike.
+			if !compiledPattern.UnconditionalSet {
 				if _, set := result[variable.Name]; set {
 					result[variable.Name] = processedValue
 				}
@@ -2315,6 +2329,13 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 	}
 
 	return result, raise
+}
+
+// setExtensionLine reports whether cp is one of gottp's set() extension
+// lines: a set() after a capturing variable (#154) or with text after it
+// (#338), where TTP never sets the variable.
+func setExtensionLine(cp *pattern.CompiledPattern) bool {
+	return cp.SetMatchLine == "" && !cp.UnconditionalSet
 }
 
 // matchFuncOverridden reports whether a parse or compile option replaces
