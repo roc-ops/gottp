@@ -445,13 +445,18 @@ verdict that may differ from yangson's:
 * when an item has a value of the node: an ``instance-identifier``, an
   identityref with several bases, an ``if-feature`` on an enum or bit of a
   typedef, a decimal64 ``NaN``, and a ``pattern`` Go's regular expressions
-  can't express (a repeat over 1000);
+  can't express (a repeat over 1000), and an ``anydata`` value nested more
+  than 100 deep;
 * when the data model loads: a ``deviation``; a refine gottp doesn't apply;
   a YANG library that lists one module at two revisions; a ``pattern``
   whose translation Python's ``re`` may reject (``\q``, ``a{3,2}``,
-  ``(?:a)``), where yangson's DataModel fails or may; a double-quoted
-  string with more escapes than Python's recursion limit lets yangson read;
-  and modules goyang (which gottp loads them with) rejects where yangson
+  ``(?:a)``), where yangson's DataModel fails or may; statements or schema
+  nodes nested more than 100 deep, or a module whose nesting,
+  ``+``-joined strings and escapes take yangson's recursive parser more
+  than 600 calls deep, where yangson raises ``RecursionError`` near
+  Python's recursion limit; a gottp built with a Go whose Unicode tables
+  aren't version 15.0.0 (Python 3.12's), which gottp's port of Python's
+  Unicode handling was checked against; and modules goyang (which gottp loads them with) rejects where yangson
   may not, such as a derived type whose ``range`` or ``length`` is wider
   than its base's, or a ``choice`` directly inside a ``choice``.
 
