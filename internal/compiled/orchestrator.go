@@ -29,6 +29,7 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	}
 	if options != nil && options.Lookups != nil {
 		r.runtimeLookups = options.Lookups
+		r.runtimeOrders = options.LookupKeyOrders
 	}
 	if options != nil && options.Functions != nil {
 		r.runtimeFunctions = options.Functions

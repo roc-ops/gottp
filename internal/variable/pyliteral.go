@@ -333,6 +333,7 @@ func isLeadingZeroInt(text string) bool {
 func (p *pyLiteralParser) stringLiterals() (interface{}, error) {
 	var b strings.Builder
 	n := 0
+	sawBytes, sawStr := false, false
 	for {
 		save := p.i
 		if n > 0 {
@@ -341,18 +342,29 @@ func (p *pyLiteralParser) stringLiterals() (interface{}, error) {
 		start := p.i
 		p.i = IdentEnd(p.s, p.i)
 		prefix := p.s[start:p.i]
-		if p.i < len(p.s) && (p.s[p.i] == '"' || p.s[p.i] == '\'') && isBytesPrefix(prefix) {
-			// A bytes literal: Python makes bytes, which gottp has no
-			// value for (#217, #242).
-			return nil, ErrBytesLiteral
-		}
-		if p.i >= len(p.s) || (p.s[p.i] != '"' && p.s[p.i] != '\'') || !p.stringPrefix(prefix) {
+		quoted := p.i < len(p.s) && (p.s[p.i] == '"' || p.s[p.i] == '\'')
+		isBytes := quoted && isBytesPrefix(prefix)
+		if !quoted || (!isBytes && !p.stringPrefix(prefix)) {
 			p.i = save
 			break
 		}
 		s, err := p.stringBody(strings.ContainsAny(prefix, "rR"))
+		if isBytes {
+			// A bytes literal: Python makes bytes, which gottp has no
+			// value for (#217, #242).
+			sawBytes = true
+			if err != nil || sawStr {
+				break
+			}
+			n++
+			continue
+		}
 		if err != nil {
 			return nil, err
+		}
+		sawStr = true
+		if sawBytes {
+			break
 		}
 		if strings.ContainsAny(prefix, "fF") {
 			if s, err = fStringText(s); err != nil {
@@ -362,7 +374,12 @@ func (p *pyLiteralParser) stringLiterals() (interface{}, error) {
 		b.WriteString(s)
 		n++
 	}
-	if n == 0 {
+	switch {
+	case sawBytes && sawStr:
+		return nil, ErrMixedBytes
+	case sawBytes:
+		return nil, ErrBytesLiteral
+	case n == 0:
 		return nil, fmt.Errorf("expected a string")
 	}
 	return b.String(), nil
@@ -577,6 +594,11 @@ func (p *pyLiteralParser) stringPrefix(prefix string) bool {
 // arguments: TTP passes bytes, which its functions, written for str,
 // reject or never match, so gottp doesn't read one.
 var ErrBytesLiteral = errors.New("a bytes literal (b\"...\") is not supported: Python TTP passes bytes, which its functions, written for str, reject or never match; use a str")
+
+// ErrMixedBytes is the error for a bytes literal next to a str literal
+// ("a" b"b"), which Python doesn't concatenate: it raises SyntaxError. It
+// matches ErrBytesLiteral, so it fails where a bytes literal fails.
+var ErrMixedBytes = fmt.Errorf("cannot mix bytes and nonbytes literals (Python raises SyntaxError): %w", ErrBytesLiteral)
 
 // fStringText is the text of an f-string's body s (its escapes already
 // decoded): "{{" and "}}" are "{" and "}". A replacement field ({x}) is an

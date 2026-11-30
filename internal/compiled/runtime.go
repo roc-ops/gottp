@@ -73,6 +73,7 @@ type Runtime struct {
 	finishAfterAll, writesVars bool
 
 	runtimeLookups   map[string]map[string]interface{} // per-parse runtime lookup tables from ParseOptions
+	runtimeOrders    map[string]LookupKeyOrder         // their key orders (ParseOptions.LookupKeyOrders)
 	runtimeFunctions *RuntimeFunctions                 // per-parse custom function overrides from ParseOptions
 	templateResults  TemplateResults                   // per-parse results of the templates parsed before (ParseOptions)
 	lookupTemplates  LookupTemplates                   // per-parse ParseOptions.LookupTemplates, for lookup(template=...)
@@ -574,8 +575,13 @@ type ParseOptions struct {
 	YANGStrictListKeys bool
 	EnableSourceMap    bool                              // Enable source map collection
 	Lookups            map[string]map[string]interface{} // Runtime lookup tables
-	Vars               map[string]interface{}            // Runtime variables
-	Functions          *RuntimeFunctions                 // Custom function overrides
+	// LookupKeyOrders is the written key order of Lookups tables, by
+	// name, where the caller loaded the table from text and knows it
+	// (the Python-style API's AddLookup): rlookup and gpvlookup take a
+	// table's keys in that order, as they take a <lookup> tag's (#370).
+	LookupKeyOrders map[string]LookupKeyOrder
+	Vars            map[string]interface{} // Runtime variables
+	Functions       *RuntimeFunctions      // Custom function overrides
 	// TemplateResults gives the results of the parse's other templates,
 	// by name, for the deepdiff output function's template_before; nil
 	// when there are none. With DeferOutputs it serves the group outputs

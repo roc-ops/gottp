@@ -29,6 +29,9 @@ cases = {
  "section order": "[z]\na = 1\n[b]\nc = 2\n[m]\nd = 3\n",
  "inline semicolon kept": "[a]\nx = 1 ; not a comment\n",
  "empty": "",
+ "empty key continuation": "[a]\n= 1\n  more\nb = 2\n",
+ "empty key blank line": "[a]\n= 1\n\n  more\nb = 2\n",
+ "cr only in text": "[a]\nx=1\r  y\r[b]\nz=2\r\n",
 }
 errs = {
  "missing option": "[a]\nx = %(nope)s\n",

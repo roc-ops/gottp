@@ -100,7 +100,11 @@ func (l *Loader) loadTag(body string, included []string, format, key string) (ma
 	if format == "ini" {
 		// One configparser reads the files, then the body.
 		l.order, l.pathOrder, l.top = nil, nil, nil
-		return l.loadINI(append(append([]string{}, included...), body))
+		texts := make([]string, 0, len(included)+1)
+		for _, inc := range included {
+			texts = append(texts, universalNewlines(inc))
+		}
+		return l.loadINI(append(texts, body))
 	}
 	text := body
 	for _, inc := range included {
@@ -160,7 +164,7 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 				depth = 0
 				parsed, err := l.parsePythonValue(currentKey, currentValue.String())
 				if errors.Is(err, ErrBytesLiteral) {
-					return nil, bytesVarError(currentKey, currentValue.String())
+					return nil, bytesVarError(currentKey, currentValue.String(), err)
 				}
 				if err == nil {
 					set(currentKey, parsed)
@@ -198,7 +202,7 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 		parsed, err := l.parsePythonValue(key, value)
 		switch {
 		case errors.Is(err, ErrBytesLiteral):
-			return nil, bytesVarError(key, value)
+			return nil, bytesVarError(key, value, err)
 		case err == nil:
 			set(key, parsed)
 		case strings.HasPrefix(value, "{"):
@@ -223,9 +227,25 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 // bytesVarError is the error for a variable whose value holds a bytes
 // literal (b"x"): Python makes bytes, which gottp has no value for, so
 // the template fails to compile rather than load another value (#242).
-func bytesVarError(key, value string) error {
+func bytesVarError(key, value string, err error) error {
+	if errors.Is(err, ErrMixedBytes) {
+		return &mixedBytesError{fmt.Sprintf("%s = %s", key, shorten(value, 60))}
+	}
 	return fmt.Errorf("%s = %s: %w", key, shorten(value, 60), ErrBytesVar)
 }
+
+// mixedBytesError is the error for a value with a bytes literal next to a
+// str literal ("a" b"b"): Python raises SyntaxError, so Python TTP loads
+// nothing from the tag (it logs the error). It matches ErrBytesVar: gottp
+// fails the compile, as for any bytes literal, rather than load the tag
+// without the line.
+type mixedBytesError struct{ what string }
+
+func (e *mixedBytesError) Error() string {
+	return e.what + ": SyntaxError: cannot mix bytes and nonbytes literals (Python TTP logs it and loads nothing from the tag; gottp fails the compile)"
+}
+
+func (e *mixedBytesError) Is(target error) bool { return target == ErrBytesVar }
 
 // ErrBytesVar is the error for a <vars> or <lookup> value holding a bytes
 // literal (b"..."), which Python TTP loads as bytes.
@@ -239,6 +259,9 @@ func (l *Loader) loadPythonExpression(data string) (map[string]interface{}, erro
 	l.Skipped = nil
 	text := strings.TrimSpace(data)
 	v, err := parsePythonLiteralErr(text, l.keys, l.order)
+	if errors.Is(err, ErrMixedBytes) {
+		return nil, &mixedBytesError{shorten(text, 60)}
+	}
 	if errors.Is(err, ErrBytesLiteral) {
 		return nil, fmt.Errorf("%s: %w", shorten(text, 60), ErrBytesVar)
 	}

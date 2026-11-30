@@ -1,6 +1,8 @@
 package variable
 
 import (
+	"fmt"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -17,8 +19,30 @@ func UnmarshalYAML(data []byte, out interface{}) error {
 		// An empty document: let yaml.Unmarshal set out as it does.
 		return yaml.Unmarshal(data, out)
 	}
+	if err := yamlBinary(&doc, map[*yaml.Node]bool{}); err != nil {
+		return err
+	}
 	dedupeYAMLKeys(&doc, map[*yaml.Node]bool{})
 	return doc.Decode(out)
+}
+
+// yamlBinary fails on a !!binary value under n, which PyYAML loads as
+// bytes, as a bytes literal in <vars> fails (#242): gottp has no value
+// for bytes, and yaml.v3 would load other text.
+func yamlBinary(n *yaml.Node, seen map[*yaml.Node]bool) error {
+	if n == nil || seen[n] {
+		return nil
+	}
+	seen[n] = true
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!binary" {
+		return fmt.Errorf("line %d: a !!binary value, which Python TTP (PyYAML) loads as bytes: %w", n.Line, ErrBytesVar)
+	}
+	for _, c := range n.Content {
+		if err := yamlBinary(c, seen); err != nil {
+			return err
+		}
+	}
+	return yamlBinary(n.Alias, seen)
 }
 
 // dedupeYAMLKeys removes the repeated keys of every mapping under n,

@@ -222,8 +222,8 @@ Function arguments and type methods
 Template variables
 ------------------
 
-* ``<vars>`` values that are expressions are kept as text, with a warning; ``b"x"`` loses its
-  closing quote (`#242 <https://github.com/roc-ops/gottp/issues/242>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-expressions-and-bytes-are-kept-as-text-242>`__).
+* ``<vars>`` values that are expressions are kept as text, with a warning; a bytes value
+  (``b"x"``, a ``yaml`` ``!!binary``) fails the compile (`#242 <https://github.com/roc-ops/gottp/issues/242>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-expressions-are-kept-as-text-and-bytes-fail-the-compile-242>`__).
 * A ``<lookup>`` or ``<vars>`` ``python`` body gottp can't read (with no
   ``name = value`` line, and not a dict literal) loads nothing, with a
   warning, where TTP evaluates it as Python code

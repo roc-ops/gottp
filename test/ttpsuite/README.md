@@ -18,6 +18,10 @@ TTP 0.10.1 suite: pass 189 / skipped-by-issue 6 / design 5 of 200
 gottp repros: pass 939 / skipped-by-issue 3 / design 33 of 975
 source-map parity: same 1178 / diverge 0 of 1178
 stream snapshots: 759 streamable of 1178 cases
+TTP 0.10.1 suite: pass 185 / skipped-by-issue 10 / design 5 of 200
+gottp repros: pass 937 / skipped-by-issue 1 / design 33 of 971
+source-map parity: same 1174 / diverge 0 of 1174
+stream snapshots: 767 streamable of 1174 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:

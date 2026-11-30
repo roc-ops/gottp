@@ -9,11 +9,19 @@ import (
 // lookupOrderCache holds the written key order of the template's lookups
 // (CompiledLookup.KeyOrder and TopKeyOrder), by lookup name, built once
 // per parse for rlookup and gpvlookup. A lookup ParseOptions.Lookups
-// replaces has no known order.
+// replaces has the order ParseOptions.LookupKeyOrders gives it, if any.
 type lookupOrderCache struct {
 	once sync.Once
 	sub  map[string]variable.VarsOrder
 	top  map[string][]string
+}
+
+// LookupKeyOrder is the written key order of a lookup table: Sub that of
+// the dicts inside it (variable.Loader.KeyOrder) and Top that of its own
+// keys (variable.Loader.TopKeyOrder).
+type LookupKeyOrder struct {
+	Sub variable.VarsOrder
+	Top []string
 }
 
 // lookupKeyOrders returns the parse's lookupOrderCache, filled.
@@ -37,6 +45,17 @@ func (r *Runtime) lookupKeyOrders() *lookupOrderCache {
 			}
 			if lookup.TopKeyOrder != nil {
 				c.top[lookup.Name] = lookup.TopKeyOrder
+			}
+		}
+		for name, o := range r.runtimeOrders {
+			if _, ok := r.runtimeLookups[name]; !ok {
+				continue
+			}
+			if o.Sub != nil {
+				c.sub[name] = o.Sub
+			}
+			if o.Top != nil {
+				c.top[name] = o.Top
 			}
 		}
 	})

@@ -486,6 +486,60 @@
   "top": [],
   "keys": {}
  },
+ "empty key continuation": {
+  "text": "[a]\n= 1\n  more\nb = 2\n",
+  "want": {
+   "a": {
+    "": "1",
+    "b": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "",
+    "b"
+   ]
+  }
+ },
+ "empty key blank line": {
+  "text": "[a]\n= 1\n\n  more\nb = 2\n",
+  "want": {
+   "a": {
+    "": "1",
+    "b": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "",
+    "b"
+   ]
+  }
+ },
+ "cr only in text": {
+  "text": "[a]\nx=1\r  y\r[b]\nz=2\r\n",
+  "want": {
+   "a": {
+    "x": "1\r  y\r[b]",
+    "z": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x",
+    "z"
+   ]
+  }
+ },
  "missing option": {
   "text": "[a]\nx = %(nope)s\n",
   "err": "InterpolationMissingOptionError"

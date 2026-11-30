@@ -89,7 +89,7 @@ func lookupTable(name string, kwargs map[string]interface{}) (table map[string]i
 // errLookupOrder is the error for a result that depends on the order of a
 // lookup table's keys, which gottp doesn't know for that table.
 func errLookupOrder(fn, name string) error {
-	return fmt.Errorf("%s(%q): more than one key of the table matches, and Python TTP takes them in the order the table is written, which gottp doesn't know for this table (it knows it for a table written in a <lookup> tag, not for one given in ParseOptions.Lookups or saved by an older gottp): %w", fn, name, ErrNotPorted)
+	return fmt.Errorf("%s(%q): more than one key of the table matches, and Python TTP takes them in the order the table is written, which gottp doesn't know for this table (it knows it for a table written in a <lookup> tag or added with AddLookup, but not for a yaml mapping with a << merge key or a key that isn't a string, a table given in ParseOptions.Lookups, or one in a template saved by a gottp before v0.3): %w", fn, name, ErrNotPorted)
 }
 
 // rlookup is TTP's rlookup(data, name, add_field=False)

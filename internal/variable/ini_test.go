@@ -3,8 +3,10 @@ package variable
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -107,5 +109,71 @@ func TestBytesLiteralVar(t *testing.T) {
 	}
 	if want := map[string]interface{}{"bx": 1, "s": `b"x"`, "c": 1}; !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// An include= file is read with universal newlines, as configparser's
+// read(file) opens it, so "\r" ends a line there; the tag's text is
+// read_string's, split on "\n" only (the "cr only in text" case).
+func TestINIIncludedFileCROnly(t *testing.T) {
+	l := NewLoader()
+	got, err := l.LoadTag("[c]\nz = 3\n", []string{"[a]\rx = 1\r[b]\ry = 2\r"}, "ini", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Python: {'a': {'x': '1'}, 'b': {'y': '2'}, 'c': {'z': '3'}}
+	want := map[string]interface{}{
+		"a": map[string]interface{}{"x": "1"},
+		"b": map[string]interface{}{"y": "2"},
+		"c": map[string]interface{}{"z": "3"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// A ParsingError reads to the end of the text, and the warning says so;
+// the other read errors stop the read where they are raised.
+func TestINIReadErrorWarning(t *testing.T) {
+	l := NewLoader()
+	if _, err := l.LoadTag("[a]\nnodelim\ny = 2\n", nil, "ini", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Warnings) != 1 || !strings.Contains(l.Warnings[0], "reads the rest of the text") {
+		t.Errorf("ParsingError warnings %q", l.Warnings)
+	}
+	l = NewLoader()
+	if _, err := l.LoadTag("[a]\nx = 1\nx = 2\n", nil, "ini", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Warnings) != 1 || !strings.Contains(l.Warnings[0], "stops reading the text there") {
+		t.Errorf("DuplicateOptionError warnings %q", l.Warnings)
+	}
+}
+
+// A yaml !!binary value, which PyYAML loads as bytes, fails as a bytes
+// literal does (#242).
+func TestYAMLBinaryVar(t *testing.T) {
+	for _, text := range []string{"B: !!binary aGVsbG8=\n", "D:\n  k: [!!binary aGVsbG8=]\n", "B: !<tag:yaml.org,2002:binary> aGVsbG8=\n"} {
+		if _, err := NewLoader().LoadTag(text, nil, "yaml", ""); !errors.Is(err, ErrBytesVar) {
+			t.Errorf("%q: err %v, want ErrBytesVar", text, err)
+		}
+	}
+	if v, err := NewLoader().LoadTag("B: '!!binary aGVsbG8='\n", nil, "yaml", ""); err != nil || v["B"] != "!!binary aGVsbG8=" {
+		t.Errorf("quoted: %v %v", v, err)
+	}
+}
+
+// A bytes literal next to a str literal is Python's SyntaxError, which the
+// error names; it still fails as a bytes literal does.
+func TestMixedBytesLiteralVar(t *testing.T) {
+	for _, text := range []string{`x = "a" b"b"`, `x = b"a" "b"`, `x = b"a" b"b" "c"`, `{"k": "a" b"b"}`} {
+		_, err := NewLoader().Load(text, "python")
+		if !errors.Is(err, ErrBytesVar) || !strings.Contains(fmt.Sprint(err), "cannot mix bytes and nonbytes literals") {
+			t.Errorf("%q: error = %v", text, err)
+		}
+	}
+	if _, err := NewLoader().Load(`x = b"a" b"b"`, "python"); !errors.Is(err, ErrBytesVar) || strings.Contains(err.Error(), "cannot mix") {
+		t.Errorf("bytes only: error = %v", err)
 	}
 }

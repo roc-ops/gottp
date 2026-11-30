@@ -1,6 +1,7 @@
 package gottp
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -189,6 +190,13 @@ func TestVarsBytesAndINIErrors(t *testing.T) {
 		{"<lookup name=\"l\">\nk = b\"x\"\n</lookup>\n" + g, "a bytes literal"},
 		{"<vars load=\"ini\">\n[a]\nx = %(nope)s\n</vars>\n" + g, "InterpolationMissingOptionError"},
 		{"<lookup name=\"l\" load=\"ini\">\n[a]\nx = 5%\n</lookup>\n" + g, "InterpolationSyntaxError"},
+		// TTP raises it for an <output> or <input> body too.
+		{"<output load=\"ini\">\n[x]\na = 5%\n</output>\n" + g, "InterpolationSyntaxError"},
+		{"<input load=\"ini\">\n[x]\na = %(nope)s\n</input>\n" + g, "InterpolationMissingOptionError"},
+		// PyYAML loads !!binary as bytes.
+		{"<vars load=\"yaml\">\nB: !!binary aGVsbG8=\n</vars>\n" + g, "!!binary"},
+		{"<lookup name=\"l\" load=\"yaml\">\na: !!binary aGVsbG8=\n</lookup>\n" + g, "!!binary"},
+		{"<vars>\nx = \"a\" b\"b\"\n</vars>\n" + g, "cannot mix bytes and nonbytes literals"},
 	} {
 		if _, err := CompileTemplate(tt.tpl); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%q: error = %v, want one containing %q", tt.tpl, err, tt.want)
@@ -204,5 +212,61 @@ func TestVarsBytesAndINIErrors(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no DuplicateOptionError warning: %q", ct.GetWarnings())
+	}
+}
+
+// A template saved by a gottp before v0.3 (no ConfigParserINI) holds what
+// the old ini loader gave. Loading one fails when its ini data shows that
+// configparser reads it differently, and warns about any other ini tag
+// (#307); one saved now loads as it was saved.
+func TestLoadOldINITemplate(t *testing.T) {
+	g := "<group name=\"g\">\ni {{ n }}\n</group>"
+	old := func(t *testing.T, tpl string) []byte {
+		t.Helper()
+		ct, err := CompileTemplate(tpl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := SaveCompiledTemplate(ct, "json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(data, []byte(`"ConfigParserINI": true`)) {
+			t.Fatalf("saved template has no ConfigParserINI: %s", data)
+		}
+		return bytes.Replace(data, []byte(`"ConfigParserINI": true,`), nil, -1)
+	}
+	for _, tt := range []struct{ tpl, want string }{
+		{"<lookup name=\"l\" load=\"ini\">\n[DEFAULT]\nd = 1\n[a]\nx = 1\n</lookup>\n" + g, "[DEFAULT]"},
+		{"<lookup name=\"l\" load=\"ini\">\n[a]\nx = 100%%\n</lookup>\n" + g, "configparser interpolates"},
+		{"<vars name=\"v\" load=\"ini\">\n[a]\nx = 100%%\n</vars>\n" + g, "<vars name=\"v\""},
+	} {
+		if _, err := LoadCompiledTemplate(old(t, tt.tpl), "json"); err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "recompile") {
+			t.Errorf("%q: error = %v, want one containing %q", tt.tpl, err, tt.want)
+		}
+	}
+	tpl := "<lookup name=\"l\" load=\"ini\">\n[a]\nx = 1\n</lookup>\n" + g
+	ct, err := LoadCompiledTemplate(old(t, tpl), "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := strings.Join(ct.GetWarnings(), "\n"); !strings.Contains(w, "<lookup name=\"l\" load=\"ini\">") || !strings.Contains(w, "recompile") {
+		t.Errorf("no old-ini warning: %q", w)
+	}
+	// Saved now: no warning.
+	cur, err := CompileTemplate(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := SaveCompiledTemplate(cur, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, err = LoadCompiledTemplate(data, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := strings.Join(ct.GetWarnings(), "\n"); strings.Contains(w, "recompile") {
+		t.Errorf("warning on a current template: %q", w)
 	}
 }

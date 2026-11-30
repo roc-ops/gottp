@@ -996,7 +996,7 @@ func replaceDict(name string, dict map[string]interface{}, data string, written 
 	}
 	out := run(keys)
 	if written == nil && len(keys) > 1 && !dictTextsIndependent(keys, texts) {
-		orderErr := fmt.Errorf("replaceall(%q): the result may depend on the order of the dict's keys, which gottp doesn't know for this dict (Python TTP replaces in the order the dict is written; gottp knows it only for a dict written in the template's <vars>): %w", name, ErrNotPorted)
+		orderErr := fmt.Errorf("replaceall(%q): the result may depend on the order of the dict's keys, which gottp doesn't know for this dict (Python TTP replaces in the order the dict is written; gottp knows it for a dict written in the template's <vars>, but not for a yaml mapping with a << merge key or a key that isn't a string, a dict passed to the parse (Parse vars, AddVars) or recorded during it, or one in a template saved by a gottp before v0.3): %w", name, ErrNotPorted)
 		if len(keys) > maxDictOrders {
 			return "", orderErr
 		}
@@ -1126,7 +1126,7 @@ func resubDict(name string, dict map[string]interface{}, data *string, written [
 		return err
 	}
 	if written == nil && len(keys) > 1 && !dictReplacementsIndependent(keys, regexes) {
-		orderErr := fmt.Errorf("resuball(%q): the result may depend on the order of the dict's keys, which gottp doesn't know for this dict (Python TTP replaces in the order the dict is written; gottp knows it only for a dict written in the template's <vars>): %w", name, ErrNotPorted)
+		orderErr := fmt.Errorf("resuball(%q): the result may depend on the order of the dict's keys, which gottp doesn't know for this dict (Python TTP replaces in the order the dict is written; gottp knows it for a dict written in the template's <vars>, but not for a yaml mapping with a << merge key or a key that isn't a string, a dict passed to the parse (Parse vars, AddVars) or recorded during it, or one in a template saved by a gottp before v0.3): %w", name, ErrNotPorted)
 		if len(keys) > maxDictOrders {
 			return orderErr
 		}

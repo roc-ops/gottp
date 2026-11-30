@@ -97,6 +97,12 @@ type CompiledTemplate struct {
 	// parse then keeps each child template's results as they were before
 	// its outputs ran, as TTP runs outputs only after every template.
 	ReadsTemplateResults bool `json:",omitempty" yaml:",omitempty"`
+	// ConfigParserINI is set on every template compiled since v0.3, whose
+	// ini loader follows Python's configparser (#307) and whose <vars>
+	// loader fails on bytes (#242). A template saved before has the old
+	// loaders' values; loading one fails when its ini data shows that
+	// they differ, and warns about any other ini tag (checkOldLoaders).
+	ConfigParserINI bool `json:",omitempty" yaml:",omitempty"`
 
 	// Version for compatibility checking
 	Version string
@@ -442,6 +448,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		Vars:            make(map[string]interface{}),
 		VarsWithName:    []*CompiledVarsWithName{},
 		NamedVarsInVars: true,
+		ConfigParserINI: true,
 		Sandbox:         tmpl.Sandbox,
 		// Parse warnings, e.g. text outside any <group> that is ignored.
 		Warnings: append([]string{}, tmpl.Warnings...),

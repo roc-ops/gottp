@@ -81,8 +81,14 @@ func (p *iniParser) read(text string) error {
 	indentLevel := 0
 	var parseErr *iniReadError
 	defer p.join()
-	for i, line := range strings.Split(text, "\n") {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
 		lineno := i + 1
+		// The line as Python reads it, with its newline (the last has none).
+		pyLine := line
+		if i < len(lines)-1 {
+			pyLine += "\n"
+		}
 		trimmed := strings.TrimFunc(line, pyIsSpace)
 		comment := strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";")
 		value := trimmed
@@ -128,7 +134,7 @@ func (p *iniParser) read(text string) error {
 			continue
 		}
 		if cursect == nil {
-			return &iniReadError{"MissingSectionHeaderError", fmt.Sprintf("File contains no section headers.\nfile: '<string>', line: %d\n%q", lineno, line+"\n")}
+			return &iniReadError{"MissingSectionHeaderError", fmt.Sprintf("File contains no section headers.\nfile: '<string>', line: %d\n%q", lineno, pyLine)}
 		}
 		// OPTCRE: (?P<option>.*?)\s*(?P<vi>=|:)\s*(?P<value>.*)$
 		d := strings.IndexAny(value, "=:")
@@ -136,7 +142,7 @@ func (p *iniParser) read(text string) error {
 			if parseErr == nil {
 				parseErr = &iniReadError{"ParsingError", "Source contains parsing errors: '<string>'"}
 			}
-			parseErr.msg += fmt.Sprintf("\n\t[line %2d]: %q", lineno, line+"\n")
+			parseErr.msg += fmt.Sprintf("\n\t[line %2d]: %q", lineno, pyLine)
 			continue
 		}
 		name := strings.TrimRightFunc(value[:d], pyIsSpace)
@@ -144,14 +150,16 @@ func (p *iniParser) read(text string) error {
 			if parseErr == nil {
 				parseErr = &iniReadError{"ParsingError", "Source contains parsing errors: '<string>'"}
 			}
-			parseErr.msg += fmt.Sprintf("\n\t[line %2d]: %q", lineno, line+"\n")
+			parseErr.msg += fmt.Sprintf("\n\t[line %2d]: %q", lineno, pyLine)
 		}
 		key := sectname + "\x00" + name
 		if added[key] {
 			return &iniReadError{"DuplicateOptionError", fmt.Sprintf("While reading from '<string>' [line %2d]: option %q in section %q already exists", lineno, name, sectname)}
 		}
 		added[key] = true
-		optname, hasOpt = name, true
+		// configparser tests optname's truth: a value with an empty
+		// option name takes no continuation or blank lines.
+		optname, hasOpt = name, name != ""
 		cursect.set(name, []string{strings.TrimFunc(value[d+1:], pyIsSpace)})
 	}
 	if parseErr != nil {
@@ -280,6 +288,13 @@ func iniInterpolate(b *strings.Builder, section, option, rest string, vals map[s
 	return nil
 }
 
+// universalNewlines is text as Python's open() reads it by default: "\r\n"
+// and "\r" become "\n". configparser's read(file) reads an include= file
+// so; read_string, which reads a tag's text, splits it on "\n" only.
+func universalNewlines(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+}
+
 // loadINI loads texts, each read in turn into one configparser (the
 // include= files first, then the tag's text, as load_ini reads them), and
 // records the written order of the sections and their options.
@@ -290,8 +305,12 @@ func (l *Loader) loadINI(texts []string) (map[string]interface{}, error) {
 			var re *iniReadError
 			if errors.As(err, &re) {
 				// load_ini catches it and logs an error; what was read
-				// before it stays.
-				l.Warnings = append(l.Warnings, fmt.Sprintf("ini: %v; Python TTP's configparser stops reading the text there (it logs an error), and so does gottp", err))
+				// stays.
+				how := "stops reading the text there"
+				if re.kind == "ParsingError" {
+					how = "skips those lines and reads the rest of the text"
+				}
+				l.Warnings = append(l.Warnings, fmt.Sprintf("ini: %v; Python TTP's configparser %s (it logs an error), and so does gottp", err, how))
 				continue
 			}
 			return nil, err
