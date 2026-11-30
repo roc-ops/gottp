@@ -1,0 +1,3 @@
+<group name="g" sformat="'{x:,}', y">
+v {{ x | to_int }}
+</group>

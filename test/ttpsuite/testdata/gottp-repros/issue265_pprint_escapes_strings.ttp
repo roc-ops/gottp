@@ -1,0 +1,5 @@
+<group name="g">
+x {{ x | re(".*") }}
+y {{ y | re(".*") }}
+</group>
+<output format="pprint"/>

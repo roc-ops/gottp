@@ -52,7 +52,9 @@ type formatter struct {
 }
 
 // format renders s; depth is the nesting allowed for fields inside a
-// format spec (Python allows one level).
+// format spec (Python allows one level). Fields are parsed and formatted
+// one at a time, as CPython's MarkupIterator does, so the first error in
+// the string is the one raised.
 func (f *formatter) format(s string, depth int) (string, error) {
 	if depth == 0 {
 		return "", raise("ValueError", "Max string recursion exceeded")
@@ -69,17 +71,19 @@ func (f *formatter) format(s string, depth int) (string, error) {
 			i += 2
 		case c == '}':
 			return "", raise("ValueError", "Single '}' encountered in format string")
+		case c == '{' && i+1 == len(s):
+			return "", raise("ValueError", "Single '{' encountered in format string")
 		case c == '{':
-			end, err := fieldEnd(s, i+1)
+			fd, end, err := parseField(s, i+1)
 			if err != nil {
 				return "", err
 			}
-			out, err := f.field(s[i+1:end], depth)
+			out, err := f.field(fd, depth)
 			if err != nil {
 				return "", err
 			}
 			b.WriteString(out)
-			i = end + 1
+			i = end
 		default:
 			b.WriteByte(c)
 			i++
@@ -88,81 +92,98 @@ func (f *formatter) format(s string, depth int) (string, error) {
 	return b.String(), nil
 }
 
-// fieldEnd returns the index of the "}" closing the field that starts at
-// i, counting nested braces.
-func fieldEnd(s string, i int) (int, error) {
-	level := 1
-	for j := i; j < len(s); j++ {
-		switch s[j] {
-		case '[':
-			// A key in brackets may hold braces; it ends at "]".
-			for j < len(s) && s[j] != ']' {
-				j++
-			}
-			if j >= len(s) {
-				return 0, raise("ValueError", "expected '}' before end of string")
-			}
-		case '{':
-			level++
-		case '}':
-			level--
-			if level == 0 {
-				return j, nil
-			}
-		}
-	}
-	if level > 1 || i < len(s) {
-		return 0, raise("ValueError", "expected '}' before end of string")
-	}
-	return 0, raise("ValueError", "Single '{' encountered in format string")
+// fieldText is a replacement field: field_name ["!" conversion]
+// [":" format_spec].
+type fieldText struct {
+	name    string
+	conv    rune
+	hasConv bool
+	spec    string
 }
 
-func (f *formatter) field(text string, depth int) (string, error) {
-	// field_name ["!" conversion] [":" format_spec]; the name ends at the
-	// first "!" or ":" outside brackets.
-	name, conv, spec := text, "", ""
-	hasConv := false
-	for j := 0; j < len(text); j++ {
-		if text[j] == '[' {
-			for j < len(text) && text[j] != ']' {
-				j++
+// parseField is CPython's parse_field: it reads the field that starts at
+// i (after its "{") and returns it and the index after its "}".
+func parseField(s string, i int) (fieldText, int, error) {
+	var fd fieldText
+	start := i
+	var c byte
+name:
+	for i < len(s) {
+		c = s[i]
+		i++
+		switch c {
+		case '{':
+			return fd, 0, raise("ValueError", "unexpected '{' in field name")
+		case '[':
+			for i < len(s) && s[i] != ']' {
+				i++
 			}
-			continue
-		}
-		if text[j] == '!' || text[j] == ':' {
-			name = text[:j]
-			rest := text[j:]
-			if rest[0] == '!' {
-				hasConv = true
-				if len(rest) < 2 {
-					return "", raise("ValueError", "end of string while looking for conversion specifier")
-				}
-				conv = rest[1:2]
-				rest = rest[2:]
-				if rest != "" && rest[0] != ':' {
-					return "", raise("ValueError", "expected ':' after conversion specifier")
-				}
-			}
-			if rest != "" {
-				spec = rest[1:]
-			}
-			break
+		case '}', ':', '!':
+			break name
 		}
 	}
-	v, err := f.lookup(name)
+	if c != '!' && c != ':' {
+		if c != '}' {
+			return fd, 0, raise("ValueError", "expected '}' before end of string")
+		}
+		fd.name = s[start : i-1]
+		return fd, i, nil
+	}
+	fd.name = s[start : i-1]
+	if c == '!' {
+		if i >= len(s) {
+			return fd, 0, raise("ValueError", "end of string while looking for conversion specifier")
+		}
+		r, n := utf8.DecodeRuneInString(s[i:])
+		fd.conv, fd.hasConv = r, true
+		i += n
+		if i < len(s) {
+			c = s[i]
+			i++
+			if c == '}' {
+				return fd, i, nil
+			}
+			if c != ':' {
+				return fd, 0, raise("ValueError", "expected ':' after conversion specifier")
+			}
+		}
+	}
+	specStart, count := i, 1
+	for i < len(s) {
+		switch s[i] {
+		case '{':
+			count++
+		case '}':
+			count--
+			if count == 0 {
+				fd.spec = s[specStart:i]
+				return fd, i + 1, nil
+			}
+		}
+		i++
+	}
+	return fd, 0, raise("ValueError", "unmatched '{' in format spec")
+}
+
+func (f *formatter) field(fd fieldText, depth int) (string, error) {
+	spec := fd.spec
+	v, err := f.lookup(fd.name)
 	if err != nil {
 		return "", err
 	}
-	if hasConv {
-		switch conv {
-		case "s":
+	if fd.hasConv {
+		switch fd.conv {
+		case 's':
 			v = pyStr(v)
-		case "r":
+		case 'r':
 			v = pyRepr(v)
-		case "a":
+		case 'a':
 			v = pyASCII(pyRepr(v))
 		default:
-			return "", raise("ValueError", "Unknown conversion specifier %s", conv)
+			if fd.conv > 32 && fd.conv < 127 {
+				return "", raise("ValueError", "Unknown conversion specifier %c", fd.conv)
+			}
+			return "", raise("ValueError", "Unknown conversion specifier \\x%x", fd.conv)
 		}
 	}
 	if strings.ContainsAny(spec, "{}") {
@@ -239,6 +260,17 @@ func (f *formatter) lookup(name string) (interface{}, error) {
 				return nil, raise("ValueError", "Empty attribute in format string")
 			}
 			t := typeOf(v)
+			var m method
+			ok := false
+			if t != nil {
+				m, ok = t.methods[attr]
+			}
+			if (ok && !m.attr) || strings.HasPrefix(attr, "__") {
+				// Python formats the bound method's or the internal
+				// attribute's repr ("<built-in method upper of str
+				// object at 0x...>", "<class 'str'>").
+				return nil, unsupported("gottp can't format attribute %q of a %s value: Python writes the repr of a method or a Python internal attribute, which gottp doesn't port", attr, typeName(v))
+			}
 			if t == nil || !t.methods[attr].attr {
 				return nil, attributeError(v, attr)
 			}
@@ -259,12 +291,14 @@ func (f *formatter) lookup(name string) (interface{}, error) {
 		if key == "" {
 			return nil, raise("ValueError", "Empty attribute in format string")
 		}
-		if rest != "" && rest[0] != '.' && rest[0] != '[' {
-			return nil, raise("ValueError", "Only '.' or '[' may follow ']' in format field specifier")
-		}
+		// The item is looked up before what follows it is read, as
+		// CPython's FieldNameIterator does.
 		var err error
 		if v, err = subscript(v, key); err != nil {
 			return nil, err
+		}
+		if rest != "" && rest[0] != '.' && rest[0] != '[' {
+			return nil, raise("ValueError", "Only '.' or '[' may follow ']' in format field specifier")
 		}
 	}
 	return v, nil
@@ -476,6 +510,29 @@ func parseSpec(s, typeName string) (*spec, error) {
 	if len(rs)-i > 1 {
 		return nil, raise("ValueError", "Invalid format specifier '%s' for object of type '%s'", s, typeName)
 	}
+	var typ rune
+	if i < len(rs) {
+		typ = rs[i]
+	} else {
+		// The type's default presentation: str's 's', int's 'd';
+		// float's has none.
+		switch typeName {
+		case "str":
+			typ = 's'
+		case "int", "bool":
+			typ = 'd'
+		}
+	}
+	// As CPython's parser, before the type is known to take the spec: ','
+	// goes with d, e, f, g, E, G, %, F and no type, '_' also with b, o,
+	// x, X.
+	if sp.grouping != 0 && !strings.ContainsRune("defgEG%F", typ) && typ != 0 &&
+		(sp.grouping != '_' || !strings.ContainsRune("boxX", typ)) {
+		if typ > 32 && typ < 128 {
+			return nil, raise("ValueError", "Cannot specify '%c' with '%c'.", sp.grouping, typ)
+		}
+		return nil, raise("ValueError", "Cannot specify '%c' with '\\x%x'.", sp.grouping, typ)
+	}
 	if i < len(rs) {
 		if rs[i] >= 0x80 {
 			return nil, raise("ValueError", "Unknown format code '\\x%x' for object of type '%s'", rs[i], typeName)
@@ -504,7 +561,7 @@ func formatValue(v interface{}, specText string) (string, error) {
 			return pyStr(x), nil
 		}
 		n, _ := toInt(x)
-		return formatInt(n, specText)
+		return formatIntTyped(n, specText, "bool")
 	case float64:
 		return formatFloat(x, specText)
 	case float32:
@@ -519,11 +576,74 @@ func formatValue(v interface{}, specText string) (string, error) {
 			return pyStr(x), nil
 		}
 		return "", raise("TypeError", "unsupported format string passed to %s.__format__", typeName(x))
+	case pyipaddr.Value:
+		return formatIP(x, specText)
 	}
 	if n, ok := toInt(v); ok {
 		return formatInt(n, specText)
 	}
+	if specText != "" {
+		// object.__format__ takes only an empty spec.
+		return "", raise("TypeError", "unsupported format string passed to %s.__format__", typeName(v))
+	}
 	return pyStr(v), nil
+}
+
+// formatIP is Python 3.12's ipaddress __format__. An address (or an
+// interface, its subclass) takes str's specs ending in 's' and
+// [#][_](b|x|X|n): its int, zero-padded to the address's width; a network
+// is object's, which takes only an empty spec.
+func formatIP(v pyipaddr.Value, specText string) (string, error) {
+	unsupported := raise("TypeError", "unsupported format string passed to %s.__format__", v.PyType())
+	var a pyipaddr.Address
+	switch x := v.(type) {
+	case pyipaddr.Address:
+		a = x
+	case pyipaddr.Interface:
+		a = x.Address
+	default:
+		if specText != "" {
+			return "", unsupported
+		}
+		return v.String(), nil
+	}
+	if specText == "" || strings.HasSuffix(specText, "s") {
+		return formatStr(v.String(), specText)
+	}
+	rest := specText
+	alt, grouping := "", ""
+	if strings.HasPrefix(rest, "#") {
+		alt, rest = "#", rest[1:]
+	}
+	if strings.HasPrefix(rest, "_") {
+		grouping, rest = "_", rest[1:]
+	}
+	if len(rest) != 1 || !strings.Contains("xbnX", rest) {
+		return "", unsupported
+	}
+	base := rest
+	bits := 32
+	if a.V6 {
+		bits = 128
+	}
+	if base == "n" {
+		base = "b"
+		if a.V6 {
+			base = "x"
+		}
+	}
+	padlen := bits / 4
+	if base == "b" {
+		padlen = bits
+	}
+	if grouping != "" {
+		padlen += padlen/4 - 1
+	}
+	if alt != "" {
+		padlen += 2
+	}
+	n, _ := toInt(a.Int())
+	return formatInt(n, alt+"0"+strconv.Itoa(padlen)+grouping+base)
 }
 
 // pad aligns body (with prefix, the sign and base prefix, before it) in
@@ -561,17 +681,19 @@ func formatStr(s, specText string) (string, error) {
 	if sp.typ != 0 && sp.typ != 's' {
 		return "", raise("ValueError", "Unknown format code '%c' for object of type 'str'", sp.typ)
 	}
+	// CPython's format_string_internal checks, in its order (a grouping
+	// was refused by parseSpec).
 	switch {
+	case sp.sign == ' ':
+		return "", raise("ValueError", "Space not allowed in string format specifier")
 	case sp.sign != 0:
 		return "", raise("ValueError", "Sign not allowed in string format specifier")
+	case sp.z:
+		return "", raise("ValueError", "Negative zero coercion (z) not allowed in string format specifier")
 	case sp.alt:
 		return "", raise("ValueError", "Alternate form (#) not allowed in string format specifier")
-	case sp.z:
-		return "", raise("ValueError", "Negative zero coercion (z) not allowed in format specifier")
 	case sp.align == '=':
 		return "", raise("ValueError", "'=' alignment not allowed in string format specifier")
-	case sp.grouping != 0:
-		return "", raise("ValueError", "Cannot specify '%c' with 's'.", sp.grouping)
 	}
 	if sp.precision >= 0 {
 		rs := []rune(s)
@@ -618,10 +740,16 @@ func signPrefix(sp *spec, neg bool) string {
 }
 
 func formatInt(n *big.Int, specText string) (string, error) {
+	return formatIntTyped(n, specText, "int")
+}
+
+// formatIntTyped is int.__format__; typeName ("int" or "bool") names the
+// value's type in the errors.
+func formatIntTyped(n *big.Int, specText, typeName string) (string, error) {
 	if specText == "" {
 		return n.String(), nil
 	}
-	sp, err := parseSpec(specText, "int")
+	sp, err := parseSpec(specText, typeName)
 	if err != nil {
 		return "", err
 	}
@@ -631,10 +759,10 @@ func formatInt(n *big.Int, specText string) (string, error) {
 		if math.IsInf(f, 0) {
 			return "", raise("OverflowError", "int too large to convert to float")
 		}
-		return formatFloatSpec(f, sp, "int")
+		return formatFloatSpec(f, sp, typeName)
 	case 0, 'd', 'n', 'b', 'o', 'x', 'X', 'c':
 	default:
-		return "", raise("ValueError", "Unknown format code '%c' for object of type 'int'", sp.typ)
+		return "", raise("ValueError", "Unknown format code '%c' for object of type '%s'", sp.typ, typeName)
 	}
 	if sp.precision >= 0 {
 		return "", raise("ValueError", "Precision not allowed in integer format specifier")
@@ -652,13 +780,12 @@ func formatInt(n *big.Int, specText string) (string, error) {
 		if !n.IsInt64() || n.Int64() < 0 || n.Int64() > 0x10ffff {
 			return "", raise("OverflowError", "%%c arg not in range(0x110000)")
 		}
+		if r := rune(n.Int64()); r >= 0xd800 && r <= 0xdfff {
+			// Python gives a str holding a lone surrogate, which a Go
+			// string can't hold: fail rather than write U+FFFD.
+			return "", unsupported("gottp can't format {:c} of %d: Python gives a lone surrogate code point (U+%04X), which a gottp string can't hold", n.Int64(), r)
+		}
 		return pad(sp, "", string(rune(n.Int64())), '<'), nil
-	}
-	if sp.grouping == ',' && sp.typ != 0 && sp.typ != 'd' {
-		return "", raise("ValueError", "Cannot specify ',' with '%c'.", sp.typ)
-	}
-	if sp.typ == 'n' && sp.grouping != 0 {
-		return "", raise("ValueError", "Cannot specify '%c' with 'n'.", sp.grouping)
 	}
 	neg := n.Sign() < 0
 	abs := new(big.Int).Abs(n)
@@ -710,9 +837,6 @@ func formatFloatSpec(f float64, sp *spec, typeName string) (string, error) {
 	case 0, 'e', 'E', 'f', 'F', 'g', 'G', 'n', '%':
 	default:
 		return "", raise("ValueError", "Unknown format code '%c' for object of type '%s'", sp.typ, typeName)
-	}
-	if sp.grouping != 0 && sp.typ == 'n' {
-		return "", raise("ValueError", "Cannot specify '%c' with 'n'.", sp.grouping)
 	}
 	neg := math.Signbit(f) && !math.IsNaN(f)
 	if neg && sp.z {
@@ -785,7 +909,14 @@ func floatBody(f float64, sp *spec) (string, bool) {
 	// No type: repr without a precision; with one, like 'g' but always
 	// with a digit after the point.
 	if p < 0 {
-		return call.Str(f), false
+		s := call.Str(f)
+		if sp.alt {
+			// '#' keeps the point of repr's scientific form: 1.e+16.
+			if mant, exp, ok := strings.Cut(s, "e"); ok && !strings.Contains(mant, ".") {
+				s = mant + ".e" + exp
+			}
+		}
+		return s, false
 	}
 	return generalForm(f, p, sp.alt, true), false
 }
@@ -865,5 +996,12 @@ func Str(v interface{}) string {
 // IndexError for a positional field such as {}).
 func FormatKeywords(s string, kw map[string]interface{}) (string, error) {
 	f := &formatter{kw: kw}
+	return f.format(s, 2)
+}
+
+// FormatArgs is Python's s.format(*pos): the fields are positional ({},
+// {0}, {0[1]}); a named field raises KeyError.
+func FormatArgs(s string, pos ...interface{}) (string, error) {
+	f := &formatter{pos: pos}
 	return f.format(s, 2)
 }

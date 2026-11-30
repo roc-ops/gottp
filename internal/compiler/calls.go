@@ -826,6 +826,13 @@ var bareName = regexp.MustCompile(`^\w+$`)
 
 // notes warns about the arguments of cl that aren't Python literals.
 func (c *callChecker) notes(scope string, cl *call.Call) {
+	if w := unquotedSformat(cl); w != "" {
+		// sformat({x}, y): Python TTP evaluates {x} as a set
+		// expression and fails; gottp formats with the text, so
+		// existing templates keep working.
+		c.warnings = append(c.warnings, scope+": "+w)
+		return
+	}
 	for _, n := range cl.Notes {
 		c.warnings = append(c.warnings, scope+": "+n)
 	}
@@ -1397,4 +1404,23 @@ func OutputAttrCall(out *CompiledOutput, name string) (*call.Call, error) {
 		return nil, fmt.Errorf("output function %s=%q: argument %s is not a Python literal: Python TTP evaluates it as Python, and exits when that fails, and gottp doesn't; quote it to pass it as text", name, out.Attributes[name], bad[0])
 	}
 	return c, nil
+}
+
+// unquotedSformat is the warning for an sformat call whose format string
+// is written without quotes (sformat="{x}-{x}, y"), or "" for any other
+// call. Python TTP evaluates the unquoted text as a Python expression ({x}
+// is a set) and fails; gottp formats with the text.
+func unquotedSformat(cl *call.Call) string {
+	if cl.Name != "sformat" || len(cl.Notes) == 0 || len(cl.Args) == 0 {
+		return ""
+	}
+	f, ok := cl.Args[0].(string)
+	open := strings.IndexByte(cl.Text, '(')
+	if !ok || !strings.Contains(f, "{") || open < 0 {
+		return ""
+	}
+	if first := strings.TrimSpace(cl.Text[open+1:]); strings.HasPrefix(first, `"`) || strings.HasPrefix(first, "'") {
+		return ""
+	}
+	return fmt.Sprintf("%s: not portable to Python TTP: the format string must be quoted (sformat(%q, ...)); Python TTP evaluates %s as a Python expression and fails, while gottp formats with its text", cl.Text, f, f)
 }

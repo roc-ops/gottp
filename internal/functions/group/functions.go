@@ -829,52 +829,28 @@ func excludeVal(data map[string]interface{}, args []string, kwargs map[string]in
 	return data, !call.Equal(value, templateVar(pyArgs[1], kwargs)), nil
 }
 
-// sformat formats a string using data values and template variables
-// Example: sformat('description', 'Interface {interface} on {device}')
-// The format string uses {key} placeholders that are replaced with values from data
+// sformat is TTP's sformat(data, string, add_field) (ttp/group/sformat.py):
+// data[add_field] = string.format(**data), Python's str.format with the
+// record's values as keyword fields ({x}, {x:>5}, {x!r}); on KeyError it
+// tries again with the recorded and template variables under the record's
+// values, and adds no field when that raises KeyError too (Sformat). Any
+// other exception (a format spec the value's type doesn't take, a
+// positional field) is the error, which fails the parse as TTP's does.
 func sformat(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
 	if len(args) < 2 {
 		return data, true, fmt.Errorf("sformat requires format string and field name arguments")
 	}
-
-	// Python TTP signature: sformat(data, string, add_field)
-	// string - format string with {key} placeholders
-	// add_field - name of field to store formatted result
-	// Format order: 1) global vars (record), 2) template vars, 3) match results (later override earlier)
-
-	stringArg := args[0] // The format string
-	addField := args[1]  // The field name to store result in
-
-	// Build a map with all available variables for formatting
-	// Order: 1) kwargs (template vars and recorded vars), 2) data (match results override)
-	formatData := make(map[string]interface{})
-	// TTP: global_vars, then _ttp_["vars"] over them.
-	for k, v := range internalOf(kwargs).RecordedVars {
-		formatData[k] = v
+	var format interface{} = args[0]
+	if py := internalOf(kwargs).Args; len(py) >= 2 {
+		format = py[0]
 	}
-	for k, v := range kwargs {
-		if k == InternalKey {
-			continue
-		}
-		formatData[k] = v
+	out, ok, err := Sformat(data, format, kwargs)
+	if err != nil {
+		return data, true, err
 	}
-	// Then add data (match results override template vars)
-	for k, v := range data {
-		formatData[k] = v
+	if ok {
+		data[args[1]] = out
 	}
-
-	// Format the string using Python-style .format() behavior
-	// Replace {key} with values from formatData
-	result := stringArg
-	for k, v := range formatData {
-		placeholder := "{" + k + "}"
-		result = strings.ReplaceAll(result, placeholder, fmt.Sprintf("%v", v))
-	}
-
-	// Set the formatted result in data using addField as the key
-	// This matches Python TTP: data[add_field] = string.format(**data)
-	data[addField] = result
-
 	return data, true, nil
 }
 

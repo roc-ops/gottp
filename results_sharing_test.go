@@ -91,8 +91,9 @@ func TestDeepdiffAddFieldSnapshot(t *testing.T) {
 		plain = `[[{"a":[{"x":"1"}]}],{"a":[{"x":"1"}],"diff1":` + diff1 + `}]`
 		// diff2 compares the results holding diff1, so its snapshot holds
 		// diff1, as TTP's new_value does.
-		two    = `[[{"a":[{"x":"1"}]}],{"a":[{"x":"1"}],"diff1":` + diff1 + `,"diff2":{"type_changes":{"root":{"new_type":"\u003cclass 'dict'\u003e","new_value":{"a":[{"x":"1"}],"diff1":` + diff1 + `},"old_type":"\u003cclass 'list'\u003e","old_value":[{"a":[{"x":"1"}]}]}}}}]`
-		report = `{'type_changes': {'root': {'new_type': '<class 'dict'>', 'new_value': {'a': [{'x': '1'}]}, 'old_type': '<class 'list'>', 'old_value': [{'a': [{'x': '1'}]}]}}}`
+		two = `[[{"a":[{"x":"1"}]}],{"a":[{"x":"1"}],"diff1":` + diff1 + `,"diff2":{"type_changes":{"root":{"new_type":"\u003cclass 'dict'\u003e","new_value":{"a":[{"x":"1"}],"diff1":` + diff1 + `},"old_type":"\u003cclass 'list'\u003e","old_value":[{"a":[{"x":"1"}]}]}}}}]`
+		// Python's str() quotes a string holding ' with " (#265).
+		report = `{'type_changes': {'root': {'new_type': "<class 'dict'>", 'new_value': {'a': [{'x': '1'}]}, 'old_type': "<class 'list'>", 'old_value': [{'a': [{'x': '1'}]}]}}}`
 	)
 	in := Inputs{"Default_Input": "A 1\n"}
 	for _, c := range []struct {

@@ -523,10 +523,10 @@ func sformat(value interface{}, args []string, kwargs map[string]interface{}) (i
 	if len(args) < 1 {
 		return value, nil
 	}
-	formatStr := args[0]
-	// Replace {} with the value
-	result := strings.Replace(formatStr, "{}", fmt.Sprintf("%v", value), -1)
-	return result, nil
+	// The runtime runs TTP's sformat through PyCall; this registry entry
+	// does the same for a direct call.
+	out, _, err := pySformat(value, args[0])
+	return out, err
 }
 
 // resub is TTP's resub(old, new, count=1): Python's re.sub(old, new, data,

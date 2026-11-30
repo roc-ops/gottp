@@ -73,7 +73,13 @@ const maxDepth = 1000
 // value that holds itself fails: gottp's results never do (a deepdiff
 // add_field report holds a copy of the results, KNOWN_DIFFERENCES.md).
 func newVal(data interface{}, depth int) (*val, error) {
-	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}}
+	return newValOrdered(data, depth, nil)
+}
+
+// newValOrdered is newVal with a dict's keys in less's order (sorted when
+// less is nil).
+func newValOrdered(data interface{}, depth int, less func(a, b string) bool) (*val, error) {
+	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}, less: less}
 	return b.val(data, depth)
 }
 
@@ -83,6 +89,7 @@ func newVal(data interface{}, depth int) (*val, error) {
 type valBuilder struct {
 	memo map[identity]*val
 	open map[identity]bool
+	less func(a, b string) bool // a dict's key order; nil sorts
 }
 
 var errCircular = fmt.Errorf("value is circular")
@@ -222,9 +229,12 @@ func (b *valBuilder) val(v interface{}, depth int) (*val, error) {
 	return b.val(back, depth+1)
 }
 
-// fillDict sets out's keys, sorted, and its values.
+// fillDict sets out's keys, sorted (or in b.less's order), and its values.
 func (b *valBuilder) fillDict(out *val, keys []string, get func(string) interface{}, depth int) error {
 	sort.Strings(keys) // UTF-8 byte order is code point order
+	if b.less != nil {
+		sort.SliceStable(keys, func(i, j int) bool { return b.less(keys[i], keys[j]) })
+	}
 	out.keys, out.items = keys, make([]*val, len(keys))
 	for i, k := range keys {
 		n, err := b.val(get(k), depth+1)
@@ -277,3 +287,34 @@ func (v *val) repr() string {
 
 // pyLen is Python's len() of a str: its code points.
 func pyLen(s string) int { return utf8.RuneCountInString(s) }
+
+// Repr is Python's repr(data) for the values of TTP results, a dict's keys
+// sorted: strings are quoted and escaped as Python quotes them (a "'" in
+// the text makes it '"'-quoted, "\\" is doubled). An error is a value that
+// holds itself or is nested too deeply.
+func Repr(data interface{}) (string, error) {
+	v, err := newVal(data, 0)
+	if err != nil {
+		return "", err
+	}
+	return v.repr(), nil
+}
+
+// Str is Python's str(data): a string is its own text, anything else its
+// Repr.
+func Str(data interface{}) (string, error) {
+	return StrOrdered(data, nil)
+}
+
+// StrOrdered is Str with each dict's keys in less's order (sorted when
+// less is nil, or for keys less leaves equal).
+func StrOrdered(data interface{}, less func(a, b string) bool) (string, error) {
+	if s, ok := data.(string); ok {
+		return s, nil
+	}
+	v, err := newValOrdered(data, 0, less)
+	if err != nil {
+		return "", err
+	}
+	return v.repr(), nil
+}
