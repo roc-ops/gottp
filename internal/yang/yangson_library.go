@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/openconfig/goyang/pkg/yang"
@@ -77,6 +78,24 @@ type UnsupportedError struct {
 
 func (e *UnsupportedError) Error() string {
 	return "gottp can't decide what yangson does here: " + e.What
+}
+
+// ysUnicodeVersion is the Unicode version of Go's unicode tables that the
+// port of Python's Unicode handling (str.isspace, decimal digits, the
+// translation of yangson's patterns to RE2: \d, \w, \s, categories) was
+// checked against: Python 3.12's unicodedata.unidata_version, which
+// TestPyUnicodeTables and TestYangsonPatternsOracle compare with.
+const ysUnicodeVersion = "15.0.0"
+
+// checkUnicodeVersion fails when Go's Unicode tables (goVersion, which is
+// unicode.Version) aren't ysUnicodeVersion: a character whose properties
+// changed could get another verdict than yangson's, so validate_yangson
+// refuses to run rather than risk it.
+func checkUnicodeVersion(goVersion string) error {
+	if goVersion != ysUnicodeVersion {
+		return unsupported("gottp was built with Go's Unicode %s tables, and validate_yangson's port of Python's Unicode handling was checked against Unicode %s (Python 3.12); build gottp with a Go whose unicode.Version is %s", goVersion, ysUnicodeVersion, ysUnicodeVersion)
+	}
+	return nil
 }
 
 func unsupported(format string, args ...interface{}) *UnsupportedError {
@@ -328,6 +347,9 @@ type YangsonModel struct {
 // Python TTP reports in its result; a model gottp can't load the way
 // yangson does is an *UnsupportedError or another error.
 func LoadYangsonModel(fsys FileSystem, library, dir string) (*YangsonModel, error) {
+	if err := checkUnicodeVersion(unicode.Version); err != nil {
+		return nil, err
+	}
 	var lib interface{}
 	dec := json.NewDecoder(strings.NewReader(library))
 	dec.UseNumber()

@@ -31,6 +31,9 @@ type (
 	ysDecimal struct {
 		r  *big.Rat
 		fd int
+		// negZero: the value is zero with a minus sign, which Python's
+		// str() of the Decimal keeps ("-0.00"); it equals zero.
+		negZero bool
 	}
 	// ysIdent is an identityref value.
 	ysIdent struct{ name, module string }

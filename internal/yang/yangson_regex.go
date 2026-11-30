@@ -150,10 +150,17 @@ func translateYangsonPattern(pattern string) (string, error) {
 			if !ok {
 				return "", regexError("invalid quantifier at position %d", pos)
 			}
-			if err := checkRepeat(q); err != nil && deferred == nil {
-				deferred = err
+			if strings.IndexFunc(q, func(r rune) bool { return r > 0x7f }) >= 0 {
+				// elementpath's \d is Unicode, Python re's quantifier
+				// digits are ASCII: with another Nd digit Python's re
+				// reads no quantifier, and the text is literal.
+				b.WriteString(regexp.QuoteMeta(q))
+			} else {
+				if err := checkRepeat(q); err != nil && deferred == nil {
+					deferred = err
+				}
+				b.WriteString(q)
 			}
-			b.WriteString(q)
 			pos += len([]rune(q))
 			if pos < n && strings.ContainsRune("?+*", p[pos]) {
 				return "", regexError("unexpected meta character %q at position %d", p[pos], pos)
@@ -356,14 +363,10 @@ func matchQuantifier(p []rune) (string, bool) {
 	return "", false
 }
 
-// checkRepeat checks the quantifier q as Python's re reads it.
+// checkRepeat checks the quantifier q, of ASCII digits, as Python's re
+// reads it.
 func checkRepeat(q string) error {
 	body := q[1 : len(q)-1]
-	for _, r := range body {
-		if r != ',' && (r < '0' || r > '9') {
-			return loadUnknown("the quantifier %s has a digit outside ASCII", q)
-		}
-	}
 	lo, hi, hasComma := strings.Cut(body, ",")
 	parse := func(s string) (uint64, bool) {
 		var v uint64

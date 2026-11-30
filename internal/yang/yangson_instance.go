@@ -193,6 +193,25 @@ func (c *cooker) object(sn *ysNode, raw interface{}, jptr string, parent *yinst,
 	return obj, nil
 }
 
+// rawDepth is how deep the JSON value v nests lists and objects, stopping
+// past ysMaxNesting.
+func rawDepth(v interface{}, depth int) int {
+	if depth > ysMaxNesting {
+		return depth
+	}
+	deepest := depth
+	if d, ok := toDict(v); ok {
+		for _, e := range d {
+			deepest = max(deepest, rawDepth(e, depth+1))
+		}
+	} else if l, ok := toList(v); ok {
+		for _, e := range l {
+			deepest = max(deepest, rawDepth(e, depth+1))
+		}
+	}
+	return deepest
+}
+
 // bareValue is the value the XPath evaluator (xpath.go) reads for n.
 func (n *yinst) bareValue() interface{} {
 	switch {
@@ -230,6 +249,10 @@ func (c *cooker) member(ch *ysNode, raw interface{}, jptr string, obj *yinst, ro
 		}
 		return &yinst{sn: ch, parent: obj, route: route, val: v, raw: raw}, nil
 	case ysAnydata:
+		if rawDepth(raw, 0) > ysMaxNesting {
+			// yangson converts the value recursively (see ysMaxNesting).
+			return nil, unsupported("the value of anydata %s nests more than %d deep; near Python's recursion limit yangson raises RecursionError", jptr, ysMaxNesting)
+		}
 		return &yinst{sn: ch, parent: obj, route: route, raw: raw, val: raw}, nil
 	case ysList, ysLeafList:
 		l, ok := toList(raw)

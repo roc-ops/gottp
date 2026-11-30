@@ -124,6 +124,35 @@ type ysParser struct {
 	in     []rune
 	offset int
 	arg    []rune // Python's self._arg
+	// frames counts the Python frames yangson's recursive parser would
+	// have open (one per statement, substatements, argument and escape
+	// call), nest the statements' nesting.
+	frames, nest int
+}
+
+// yangson's parser and schema builder recurse: a module that nests too
+// deep makes Python raise RecursionError at its recursion limit (1,000
+// frames, less the frames of the code that calls TTP), which gottp can't
+// tell exactly. Well below it, gottp refuses to decide: statements,
+// schema nodes and anydata values nested more than ysMaxNesting deep
+// (yangson's schema builder takes three frames for each level, its parser
+// two), and more than ysMaxParseFrames parser frames (nesting, '+'-joined
+// strings of an argument and the escapes of a double-quoted string, each
+// a frame). TestYangsonDepthOracle checks that Python succeeds at the
+// limits.
+const (
+	ysMaxNesting     = 100
+	ysMaxParseFrames = 600
+)
+
+// errTooDeep is what the parser panics with past the limits.
+var errTooDeep = &PythonError{Type: "gottp", Message: "too deep"}
+
+func (p *ysParser) enter(frames int) {
+	p.frames += frames
+	if p.frames > ysMaxParseFrames {
+		panic(ysParseError{errTooDeep})
+	}
 }
 
 // ysParseError is a ParserException (EndOfInput, UnexpectedInput) or
@@ -306,6 +335,12 @@ func (p *ysParser) identifier() string {
 }
 
 func (p *ysParser) statement() *ysStmt {
+	p.enter(1)
+	p.nest++
+	if p.nest > ysMaxNesting {
+		panic(ysParseError{errTooDeep})
+	}
+	defer func() { p.frames--; p.nest-- }()
 	st := &ysStmt{}
 	st.kw = p.identifier()
 	if p.peek() == ':' {
@@ -337,6 +372,8 @@ func (p *ysParser) statement() *ysStmt {
 // argument is ModuleParser.argument: true when a block of substatements
 // follows.
 func (p *ysParser) argument() bool {
+	p.enter(1)
+	defer func() { p.frames-- }()
 	quoted := false
 	switch next := p.peek(); {
 	case next == '\'':
@@ -410,7 +447,8 @@ func (p *ysParser) dqArgument() {
 // raises InvalidArgument with the text from the last valid escape on.
 func (p *ysParser) unescape(text []rune) []rune {
 	var out []rune
-	depth := 0
+	escapes := 0
+	defer func() { p.frames -= escapes }()
 	for {
 		i := -1
 		for k, c := range text {
@@ -422,11 +460,8 @@ func (p *ysParser) unescape(text []rune) []rune {
 		if i < 0 {
 			return append(out, text...)
 		}
-		depth++
-		if depth > 800 {
-			// Python's recursion limit: RecursionError.
-			panic(ysParseError{&PythonError{Type: "gottp", Message: "unsupported"}})
-		}
+		escapes++
+		p.enter(1)
 		var r rune
 		switch text[i+1] {
 		case 'n':
@@ -472,6 +507,8 @@ loop:
 }
 
 func (p *ysParser) substatements() []*ysStmt {
+	p.enter(1)
+	defer func() { p.frames-- }()
 	var res []*ysStmt
 	p.optSeparator()
 	for p.peek() != '}' {
@@ -550,8 +587,8 @@ func loadModuleText(data []byte, path string, statementOnly bool, name, rev stri
 	}
 	st, err := parseYangsonModule(text, statementOnly, name, rev)
 	if err != nil {
-		if pe, ok := err.(*PythonError); ok && pe.Type == "gottp" {
-			return nil, "", unsupported("validate_yangson: a double-quoted string of %s has more escapes than Python's recursion limit lets yangson read", path)
+		if err == errTooDeep {
+			return nil, "", unsupported("validate_yangson: %s nests statements more than %d deep, or its nesting, '+'-joined strings and escapes take yangson's recursive parser more than %d calls deep; near Python's recursion limit yangson raises RecursionError", path, ysMaxNesting, ysMaxParseFrames)
 		}
 		return nil, "", err
 	}

@@ -3,6 +3,7 @@ package yang
 import (
 	"math/big"
 	"strings"
+	"unicode"
 
 	"github.com/openconfig/goyang/pkg/yang"
 
@@ -16,65 +17,36 @@ func pyStrRepr(s string) string { return call.Repr(s) }
 // decimal.Decimal(s).quantize(10**-fd), nil when Python raises
 // InvalidOperation. A NaN is unsupported: yangson's range check of it
 // raises.
+//
+// CPython's decimal module (the C one, _decimal) reads s in two steps,
+// which parsePyDecimal follows: numeric_as_ascii (pyDecimalASCII) maps it
+// to ASCII, and libmpdec's mpd_qset_string parses that.
 func parsePyDecimal(s string, fd int) (interface{}, error) {
-	t := strings.TrimFunc(s, isPySpace)
+	t, ok := pyDecimalASCII(s)
+	if !ok {
+		return nil, nil
+	}
 	neg := false
-	if strings.HasPrefix(t, "+") || strings.HasPrefix(t, "-") {
+	if t != "" && (t[0] == '+' || t[0] == '-') {
 		neg = t[0] == '-'
 		t = t[1:]
 	}
-	low := strings.ToLower(t)
-	switch {
-	case low == "inf" || low == "infinity" || strings.HasPrefix(low, "snan"):
-		return nil, nil
-	case strings.HasPrefix(low, "nan"):
-		return nil, unsupported("the decimal64 value %q is a NaN", s)
-	}
-	mant, exp := t, ""
-	if i := strings.IndexAny(t, "eE"); i >= 0 {
-		mant, exp = t[:i], t[i+1:]
-	}
-	intPart, fracPart, _ := strings.Cut(mant, ".")
-	digits := func(d string) (string, bool) {
-		var b strings.Builder
-		prev := false
-		for i, r := range d {
-			switch {
-			case r >= '0' && r <= '9':
-				b.WriteRune(r)
-				prev = true
-			case r == '_' && prev && i+1 < len(d):
-				prev = false
-			default:
-				return "", false
-			}
+	ip, fp, exp, hasExp, ok := mpdScanDpointExp(t)
+	if !ok {
+		// libmpdec's special values. An infinity and an sNaN parse, but
+		// quantize raises InvalidOperation for them.
+		low := strings.ToLower(t)
+		if strings.HasPrefix(low, "nan") && asciiDigits(low[3:]) {
+			return nil, unsupported("the decimal64 value %q is a NaN", s)
 		}
-		return b.String(), d == "" || prev
-	}
-	ip, ok1 := digits(intPart)
-	fp, ok2 := digits(fracPart)
-	if !ok1 || !ok2 || ip+fp == "" {
 		return nil, nil
 	}
 	// The exponent is read as a big.Int and never used as a power of ten
 	// directly: decimal.Decimal accepts exponents up to about 10**18, and
 	// 10**e for such an e doesn't fit in memory.
 	e := new(big.Int)
-	if exp != "" || strings.ContainsAny(t, "eE") {
-		es := exp
-		eneg := false
-		if strings.HasPrefix(es, "+") || strings.HasPrefix(es, "-") {
-			eneg = es[0] == '-'
-			es = es[1:]
-		}
-		ed, ok := digits(es)
-		if !ok || ed == "" {
-			return nil, nil
-		}
-		e.SetString(ed, 10)
-		if eneg {
-			e.Neg(e)
-		}
+	if hasExp {
+		e.SetString(exp, 10) // a sign and digits: mpdScanDpointExp checked them
 	}
 	// The coefficient's digits and the exponent of its last digit.
 	c := strings.TrimLeft(ip+fp, "0")
@@ -126,7 +98,84 @@ func parsePyDecimal(s string, fd int) (interface{}, error) {
 	if neg {
 		q.Neg(q)
 	}
-	return ysDecimal{r: new(big.Rat).SetFrac(q, scale), fd: fd}, nil
+	return ysDecimal{r: new(big.Rat).SetFrac(q, scale), fd: fd, negZero: neg && q.Sign() == 0}, nil
+}
+
+// pyDecimalASCII is CPython's numeric_as_ascii (Modules/_decimal) with
+// strip_ws and ignore_underscores, which decimal.Decimal(str) applies
+// before libmpdec parses the text: the Python whitespace (str.isspace) at
+// either end is stripped, then every '_' is dropped, ASCII is kept, other
+// whitespace becomes ' ' and a Unicode decimal digit (Nd) its ASCII digit.
+// Any other character, and NUL, makes the text invalid (ok false).
+func pyDecimalASCII(s string) (string, bool) {
+	s = strings.TrimFunc(s, isPySpace)
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '_':
+		case r > 0 && r <= 0x7f:
+			b.WriteRune(r)
+		case isPySpace(r):
+			b.WriteByte(' ')
+		default:
+			d, ok := pyDecimalDigit(r)
+			if !ok {
+				return "", false
+			}
+			b.WriteByte(byte('0' + d))
+		}
+	}
+	return b.String(), true
+}
+
+// pyDecimalDigit is Python's unicodedata.decimal(r): the value of a
+// character of category Nd. Unicode assigns them in runs of ten, 0 to 9,
+// so the value is the number of Nd characters right before r, modulo 10.
+// TestPyUnicodeTables checks it against Python for every code point.
+func pyDecimalDigit(r rune) (int, bool) {
+	if !unicode.Is(unicode.Nd, r) {
+		return 0, false
+	}
+	n := 0
+	for p := r - 1; p >= 0 && unicode.Is(unicode.Nd, p); p-- {
+		n++
+	}
+	return n % 10, true
+}
+
+// mpdScanDpointExp is libmpdec's scan_dpoint_exp of an ASCII number
+// without its sign: digits with at most one '.', and an exponent ('e' or
+// 'E', an optional sign and digits) after at least one digit. It returns
+// the digits before and after the point and the exponent with its sign;
+// ok is false where libmpdec goes on to read a special value (or fails).
+func mpdScanDpointExp(t string) (ip, fp, exp string, hasExp, ok bool) {
+	mant := t
+	if i := strings.IndexAny(t, "eE"); i >= 0 {
+		mant, exp, hasExp = t[:i], t[i+1:], true
+		e := exp
+		if e != "" && (e[0] == '+' || e[0] == '-') {
+			e = e[1:]
+		}
+		if e == "" || !asciiDigits(e) {
+			return "", "", "", false, false
+		}
+	}
+	ip, fp, _ = strings.Cut(mant, ".")
+	if !asciiDigits(ip) || !asciiDigits(fp) || ip+fp == "" {
+		return "", "", "", false, false
+	}
+	// libmpdec takes the exponent only after a digit of the coefficient.
+	return ip, fp, exp, hasExp, true
+}
+
+// asciiDigits reports whether s is ASCII digits only (true for "").
+func asciiDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // decimalStr is Python's str() of a quantized Decimal.
@@ -135,6 +184,9 @@ func decimalStr(d ysDecimal) string {
 	q := new(big.Int).Mul(d.r.Num(), scale)
 	q.Quo(q, d.r.Denom())
 	sign := ""
+	if d.negZero {
+		sign = "-"
+	}
 	if q.Sign() < 0 {
 		sign = "-"
 		q.Neg(q)

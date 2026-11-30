@@ -220,16 +220,21 @@ func (m *YangsonModel) buildSchema() error {
 			}
 		}
 	}
-	pos := 0
-	var number func(n *ysNode)
-	number = func(n *ysNode) {
+	pos, deepest := 0, 0
+	var number func(n *ysNode, depth int)
+	number = func(n *ysNode, depth int) {
 		n.pos = pos
 		pos++
+		deepest = max(deepest, depth)
 		for _, c := range n.children {
-			number(c)
+			number(c, depth+1)
 		}
 	}
-	number(root)
+	number(root, 0)
+	if deepest > ysMaxNesting {
+		// yangson builds the schema recursively (see ysMaxNesting).
+		return unsupported("validate_yangson: the schema nodes nest %d deep, more than %d; near Python's recursion limit yangson raises RecursionError", deepest, ysMaxNesting)
+	}
 	postProcess(root)
 	m.root = root
 	return nil
