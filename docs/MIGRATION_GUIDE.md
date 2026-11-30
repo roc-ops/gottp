@@ -188,7 +188,7 @@ TTP has no way to stop a template from reading files or writing them. gottp adds
 - print: `returner="terminal"`, the `print` match function and the `test` input function;
 - run Python: `<macro language="python">`.
 
-A group's `input=` then names only an input you pass to `Parse`, never a file, and a Starlark macro's `print` prints nothing. `AddTemplate` reads its argument only as template text. A custom function you give in `CompileOptions.Functions` is allowed whatever its name. The option is saved with the template; load bytes from an untrusted source with `LoadCompiledTemplateWithOptions(data, format, &gottp.CompileOptions{Sandbox: true})`, which checks them as the compile checks text. It doesn't bound a parse's time or memory.
+A group's `input=` then names only an input you pass to `Parse`, never a file, and a Starlark macro's `print` prints nothing. `AddTemplate` reads its argument only as template text, and fails with `ErrSandbox` for one line that looks like a path (a `/` or `\`, `.ttp` or `.txt` at the end, or `ttp://` at the start, with no tag or match variable); it decides from the text alone, so the error doesn't tell whether the file exists. A custom function you give in `CompileOptions.Functions` is allowed whatever its name. The option is saved with the template; load bytes from an untrusted source with `LoadCompiledTemplateWithOptions(data, format, &gottp.CompileOptions{Sandbox: true})`, which checks them as the compile checks text. It doesn't bound a parse's time or memory.
 
 ```go
 ct, err := gottp.CompileTemplateWithOptions(untrusted, &gottp.CompileOptions{Sandbox: true})

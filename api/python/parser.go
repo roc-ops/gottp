@@ -83,7 +83,9 @@ func NewParserWithOptions(options *Options) *Parser {
 // <lookup include=...>, <input url=...> and group input= read any file the
 // process can, and the text can show in errors, warnings and results. A
 // parser made with Options.Sandbox reads template only as template text,
-// and refuses those reads and the template's other side effects. A
+// and refuses those reads and the template's other side effects; it fails
+// with an error matching sandbox.ErrDisallowed for a template that looks
+// like a path (looksLikePath), which it doesn't read. A
 // template with child <template>s adds each child as a template
 // of its own, as Python TTP's add_template does (compiled.ChildTemplates):
 // each gets its own item in Result. A root with groups of its own adds its
@@ -96,6 +98,9 @@ func NewParserWithOptions(options *Options) *Parser {
 // fails the call, and adds no template from the directory.
 func (p *Parser) AddTemplate(template string) error {
 	if p.sandbox {
+		if looksLikePath(template) {
+			return fmt.Errorf("%w: pass the template's text, as a parser made with Options.Sandbox reads its argument only as template text", &sandbox.Error{What: fmt.Sprintf("AddTemplate(%q) gives a path to read the template from", template)})
+		}
 		templates, err := p.compileTemplate(template)
 		if err != nil {
 			return err
@@ -126,6 +131,22 @@ func (p *Parser) AddTemplate(template string) error {
 	}
 	p.templates = append(p.templates, templates...)
 	return nil
+}
+
+// looksLikePath reports whether template, given to a parser made with
+// Options.Sandbox, is most likely a path to a template rather than its
+// text: one line with no tag and no match variable that has a path
+// separator, ends in .ttp or .txt, or starts with "ttp://". As template
+// text it would parse to nothing. It looks at the text only, never at the
+// file system, so the answer says nothing about which files exist.
+func looksLikePath(template string) bool {
+	t := strings.TrimSpace(template)
+	if t == "" || strings.ContainsAny(t, "\r\n<>") || strings.Contains(t, "{{") {
+		return false
+	}
+	lower := strings.ToLower(t)
+	return strings.ContainsAny(t, `/\`) || strings.HasSuffix(lower, ".ttp") || strings.HasSuffix(lower, ".txt") ||
+		strings.HasPrefix(lower, "ttp://")
 }
 
 // compileTemplate compiles template text into the templates a parse runs:

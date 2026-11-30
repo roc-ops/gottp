@@ -32,6 +32,7 @@ import (
 // Runtime executes compiled templates
 type Runtime struct {
 	compiled          *compiler.CompiledTemplate
+	sandboxed         bool // the Sandbox option, from the template or its root (NewChildRuntime)
 	matchRegistry     *match.Registry
 	groupRegistry     *group.Registry
 	inputRegistry     *input.Registry
@@ -149,6 +150,13 @@ func NewRuntimeWithFunctions(compiled *compiler.CompiledTemplate, compileFns *Ru
 // PipelineCache, which every Runtime made for the same compiled template and
 // compile-time functions may share; nil gives the Runtime its own.
 func NewRuntimeWithCache(compiled *compiler.CompiledTemplate, compileFns *RuntimeFunctions, cache *PipelineCache) *Runtime {
+	return NewChildRuntime(compiled, compileFns, cache, false)
+}
+
+// NewChildRuntime is NewRuntimeWithCache for a child template of a root
+// template: with rootSandbox (the root's Sandbox) the Runtime refuses side
+// effects whatever the child's own Sandbox says.
+func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFunctions, cache *PipelineCache, rootSandbox bool) *Runtime {
 	if cache == nil {
 		cache = NewPipelineCache()
 	}
@@ -166,6 +174,7 @@ func NewRuntimeWithCache(compiled *compiler.CompiledTemplate, compileFns *Runtim
 		compileFunctions:  compileFns,
 		lastParse:         &lastParseResults{},
 		shared:            cache,
+		sandboxed:         rootSandbox || (compiled != nil && compiled.Sandbox),
 	}
 
 	if compiled != nil {
@@ -173,7 +182,7 @@ func NewRuntimeWithCache(compiled *compiler.CompiledTemplate, compileFns *Runtim
 		rt.writesVars = compiler.FinishAfterAllMatched(compiled, true)
 	}
 
-	if compiled != nil && compiled.Sandbox {
+	if rt.sandboxed {
 		rt.macroRegistry.SetSandbox()
 	}
 
@@ -295,7 +304,7 @@ func (r *Runtime) sandboxedMatchFunc(name string) (match.Function, bool) {
 // policy is the template's side-effect policy: enabled for a template
 // compiled or loaded with the Sandbox option.
 func (r *Runtime) policy() sandbox.Policy {
-	return sandbox.Policy{Enabled: r.compiled != nil && r.compiled.Sandbox}
+	return sandbox.Policy{Enabled: r.sandboxed || (r.compiled != nil && r.compiled.Sandbox)}
 }
 
 // sideEffectFunction returns the Sandbox option's refusal of the built-in
@@ -2214,6 +2223,11 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			printTerminal(result)
 		case "file":
 			if !returners.Supported {
+				// The Sandbox option refuses the returner here too, as
+				// returners.File does where it's supported.
+				if err := r.policy().For(`returner="file" writes a file`).Check(); err != nil {
+					return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+				}
 				continue
 			}
 			var name interface{} // TTP's None
@@ -2229,6 +2243,11 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			}
 		case "syslog":
 			if !returners.Supported {
+				// The Sandbox option refuses the returner here too, as
+				// returners.Syslog does where it's supported.
+				if err := r.policy().For(`returner="syslog" sends UDP packets`).Check(); err != nil {
+					return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+				}
 				continue
 			}
 			if err := returners.Syslog(r.policy(), result, kwargs); err != nil {

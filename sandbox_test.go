@@ -639,6 +639,25 @@ func TestSandboxPythonParser(t *testing.T) {
 			t.Errorf("AddTemplate(%q) with Sandbox read it: %s", path, got)
 		}
 	}
+	// What looks like a path fails, whether a file is there or not, so
+	// the error says nothing about which files exist; other text is a
+	// template.
+	for _, c := range []struct {
+		arg      string
+		wantFail bool
+	}{
+		{"t.ttp", true}, {"missing.ttp", true}, {"dir/a.ttp", true}, {"dir/missing", true},
+		{`C:\t\x`, true}, {"notes.TXT", true}, {"ttp://misc/x.txt", true}, {"  t.ttp\n", true},
+		{"dir", false}, {"key {{ k }}", false}, {"<group>a/b {{ x }}</group>", false}, {"a/b\nkey {{ k }}", false},
+	} {
+		err := NewParserWithOptions(&ParserOptions{Sandbox: true}).AddTemplate(c.arg)
+		if c.wantFail && (!errors.Is(err, ErrSandbox) || !strings.Contains(err.Error(), "template's text")) {
+			t.Errorf("AddTemplate(%q) with Sandbox = %v, want ErrSandbox asking for the text", c.arg, err)
+		}
+		if !c.wantFail && err != nil {
+			t.Errorf("AddTemplate(%q) with Sandbox = %v, want nil", c.arg, err)
+		}
+	}
 	for _, c := range sandboxCases {
 		if c.name == "python macro" {
 			continue
@@ -658,3 +677,93 @@ func TestSandboxPythonParser(t *testing.T) {
 
 func jsonMarshal(v interface{}) ([]byte, error)   { return json.Marshal(v) }
 func jsonUnmarshal(b []byte, v interface{}) error { return json.Unmarshal(b, v) }
+
+// TestSandboxRootFlagCoversChildTemplates: bytes that mark only the root
+// template Sandbox (made by hand) sandbox its child templates too, in each
+// format: a child's print and <input url> fail the parse, and nothing is
+// printed or read.
+func TestSandboxRootFlagCoversChildTemplates(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "s.txt")
+	if err := os.WriteFile(secret, []byte("from-file line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tpl := `<template><group name="g">interface {{ x | print }}</group></template>` +
+		`<template><input name="i" url="` + filepath.ToSlash(secret) + `"/><group name="h">{{ y }} line</group></template>`
+	ct, err := CompileTemplate(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ct.compiled.Templates) != 2 {
+		t.Fatalf("want 2 child templates, got %d", len(ct.compiled.Templates))
+	}
+	// Mark the root only, as tampered bytes may.
+	ct.compiled.Sandbox = true
+	defer func() { ct.compiled.Sandbox = false }()
+
+	check := func(t *testing.T, loaded *CompiledTemplate) {
+		t.Helper()
+		var res interface{}
+		stdout, stderr := captureOutput(t, func() {
+			res, err = loaded.Parse(Inputs{"Default_Input": "interface secret\n"}, nil, nil)
+		})
+		if !errors.Is(err, ErrSandbox) {
+			t.Errorf("Parse = %s, %v; want ErrSandbox", mustJSON(t, res), err)
+		}
+		if strings.Contains(stdout+stderr, "secret") {
+			t.Errorf("a child template printed: stdout %q stderr %q", stdout, stderr)
+		}
+		if got := mustJSON(t, res); strings.Contains(got, "from-file") {
+			t.Errorf("a child template read the file: %s", got)
+		}
+	}
+	for _, f := range []SerializationFormat{FormatGob, FormatJSON, FormatYAML} {
+		t.Run(string(f), func(t *testing.T) {
+			data, err := SaveCompiledTemplateToBytes(ct, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := LoadCompiledTemplateFromBytes(data, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, c := range loaded.compiled.Templates {
+				if !c.Sandbox {
+					t.Errorf("child template %d isn't marked Sandbox after load", i)
+				}
+			}
+			check(t, loaded)
+		})
+	}
+
+	// The reviewer's PoC: JSON saved without the option, "Sandbox":true
+	// added to the root only, loaded with LoadCompiledTemplate.
+	ct.compiled.Sandbox = false
+	data, err := SaveCompiledTemplate(ct, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]interface{}
+	if err := jsonUnmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["Sandbox"] = true
+	marked, err := jsonMarshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadCompiledTemplate(marked, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, loaded)
+
+	// Defence in depth: a root marked after load (not through SetSandbox)
+	// still sandboxes its children's runtimes.
+	plain, err := LoadCompiledTemplate(data, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain.compiled.Sandbox = true
+	check(t, plain)
+}

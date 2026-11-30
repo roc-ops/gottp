@@ -328,7 +328,7 @@ func (ct *CompiledTemplate) targets() ([]parseTarget, bool) {
 	for i, c := range children {
 		targets[i] = parseTarget{
 			name:   c.Name,
-			rt:     compiled.NewRuntimeWithCache(c.Compiled, ct.compileFunctions, c.Pipelines),
+			rt:     compiled.NewChildRuntime(c.Compiled, ct.compileFunctions, c.Pipelines, ct.compiled.Sandbox),
 			groups: c.Compiled.Groups,
 			own:    c.Own,
 		}
@@ -1085,7 +1085,11 @@ type ParserOptions struct {
 	// CompileOptions.Sandbox does: AddTemplate reads its argument only as
 	// template text, never as a file or directory path, and fails, with an
 	// error that matches ErrSandbox, for a template that would read or
-	// write files, send packets, print or run Python.
+	// write files, send packets, print or run Python. It also fails, with
+	// ErrSandbox, for an argument that looks like a path to a template:
+	// one line with no tag or match variable that has a "/" or "\", ends
+	// in .ttp or .txt, or starts with "ttp://". It decides from the text
+	// alone and never looks at the file system.
 	Sandbox bool
 }
 

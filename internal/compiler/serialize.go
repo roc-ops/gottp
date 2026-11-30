@@ -84,6 +84,12 @@ func LoadCompiledTemplate(r io.Reader, format SerializationFormat) (*CompiledTem
 	// The indicator profile is derived, not saved: rebuild it so a template
 	// saved under older rules also gets the current (Python TTP) ones.
 	compiled.rebuildProfiles()
+	// A root marked Sandbox marks its child templates (and Own), which
+	// each run with their own Runtime: bytes made by hand can mark the
+	// root only.
+	if compiled.Sandbox {
+		compiled.SetSandbox()
+	}
 	compiled.fillNamedVars()
 	compiled.fillTemplateIndex()
 	compiled.fillOutputSettingOrder()
