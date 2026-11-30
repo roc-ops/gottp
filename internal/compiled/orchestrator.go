@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/input"
 	"github.com/roc-ops/gottp/internal/sandbox"
 )
@@ -45,6 +46,14 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 
 	// ParseOptions.Functions.Macro is looked up per parse (goMacro), not
 	// registered on the shared macro registry (#85).
+
+	// The records share their copies of the parse's template variables,
+	// which nothing edits while it runs (match.SharedCopies).
+	stable := []interface{}{r.compiled.Vars, r.parseVars, r.parseOptVars}
+	for _, vw := range r.compiled.VarsWithName {
+		stable = append(stable, vw.Vars)
+	}
+	r.sharedCopies = match.NewSharedCopies(stable...)
 
 	// Template vars (from the <vars> tag) are the base; passed vars override them.
 	if r.compiled.Vars != nil || vars != nil {

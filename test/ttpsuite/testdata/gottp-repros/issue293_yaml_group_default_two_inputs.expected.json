@@ -1,0 +1,3 @@
+[
+ "- g:\n  - k: &id001\n      z: 1\n    n: a\n  - k: *id001\n    n: b\n- g:\n  - k:\n      z: 1\n    n: c\n"
+]

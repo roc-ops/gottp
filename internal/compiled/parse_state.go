@@ -101,4 +101,5 @@ func (r *Runtime) usePathResolverFor(inputName string) {
 		r.pathResolvers[inputName] = pr
 	}
 	r.pathResolver = pr
+	r.datumKey = inputName
 }

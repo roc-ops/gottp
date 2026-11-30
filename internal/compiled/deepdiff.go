@@ -2,6 +2,7 @@ package compiled
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 
 	"github.com/roc-ops/gottp/internal/call"
@@ -134,14 +135,117 @@ func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]in
 	if field := params["add_field"]; truthy(field) {
 		switch d := data.(type) {
 		case []interface{}:
-			return append(d, map[string]interface{}{call.Str(field): result}), nil
+			// TTP appends to the list the report may hold (as new_value):
+			// the report then holds the list with itself in it.
+			out := append(d, map[string]interface{}{call.Str(field): result})
+			replaceIdentity(result, d, out, map[valueID]bool{})
+			r.deepdiffAdded = append(r.deepdiffAdded, addedReport{report: result, container: out})
+			return out, nil
 		case map[string]interface{}:
 			d[call.Str(field)] = result
+			r.deepdiffAdded = append(r.deepdiffAdded, addedReport{report: result, container: d, field: call.Str(field)})
 			return d, nil
 		}
 		return data, nil
 	}
 	return result, nil
+}
+
+// addedReport is a deepdiff report add_field added to container (under
+// field, or as the last item of a list). The report may hold container
+// itself, as TTP's does: a cycle, which the yaml and pprint formatters
+// write as PyYAML and pprint write it. breakReportCycles breaks it when
+// the template's outputs are done.
+type addedReport struct {
+	report    interface{}
+	container interface{}
+	field     string
+}
+
+// breakReportCycles makes each report add_field added during the outputs
+// hold, where it held the results it was added to, a copy of them without
+// the report: the results Parse returns have no cycle, so encoding/json and
+// other Go code can walk them. The copy is shallow: its values are the
+// results' own.
+func (r *Runtime) breakReportCycles() {
+	for _, a := range r.deepdiffAdded {
+		var snapshot interface{}
+		switch c := a.container.(type) {
+		case map[string]interface{}:
+			m := make(map[string]interface{}, len(c))
+			for k, v := range c {
+				if k != a.field {
+					m[k] = v
+				}
+			}
+			snapshot = m
+		case []interface{}:
+			snapshot = append([]interface{}(nil), c[:len(c)-1]...)
+		}
+		replaceIdentity(a.report, a.container, snapshot, map[valueID]bool{})
+	}
+	r.deepdiffAdded = nil
+}
+
+// replaceIdentity replaces, in the lists and dicts of v, every value that
+// is old itself (sameIdentity) with repl. It doesn't look inside old.
+func replaceIdentity(v, old, repl interface{}, seen map[valueID]bool) {
+	id, ok := idOf(v)
+	if !ok || seen[id] {
+		return
+	}
+	seen[id] = true
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k, e := range t {
+			if sameIdentity(e, old) {
+				t[k] = repl
+			} else {
+				replaceIdentity(e, old, repl, seen)
+			}
+		}
+	case []interface{}:
+		for i, e := range t {
+			if sameIdentity(e, old) {
+				t[i] = repl
+			} else {
+				replaceIdentity(e, old, repl, seen)
+			}
+		}
+	}
+}
+
+// valueID is a list's or a dict's identity: a map's pointer, or a slice's
+// array and length.
+type valueID struct {
+	ptr   uintptr
+	n     int
+	isMap bool
+}
+
+// idOf returns v's identity, if v is a list or a dict that has one.
+func idOf(v interface{}) (valueID, bool) {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		if t != nil {
+			return valueID{ptr: reflect.ValueOf(t).Pointer(), isMap: true}, true
+		}
+	case []interface{}:
+		if cap(t) > 0 {
+			return valueID{ptr: reflect.ValueOf(t).Pointer(), n: len(t)}, true
+		}
+	}
+	return valueID{}, false
+}
+
+// sameIdentity reports whether a and b are the same list or dict.
+func sameIdentity(a, b interface{}) bool {
+	ia, ok := idOf(a)
+	if !ok {
+		return false
+	}
+	ib, ok := idOf(b)
+	return ok && ia == ib
 }
 
 // inputResultIndexes maps each input's name to the indexes of its results

@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 185 / skipped-by-issue 10 / design 5 of 200
-gottp repros: pass 906 / skipped-by-issue 2 / design 33 of 941
-source-map parity: same 1144 / diverge 0 of 1144
-stream snapshots: 740 streamable of 1144 cases
+gottp repros: pass 927 / skipped-by-issue 3 / design 33 of 963
+source-map parity: same 1166 / diverge 0 of 1166
+stream snapshots: 759 streamable of 1166 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -943,6 +943,9 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue293_yaml_lookup_add_field_anchor` | `format="yaml"` writes a lookup's result that several records hold with anchors and aliases (#293) | passes |
 | `issue293_yaml_lookup_replace_anchor` | the same for a lookup that replaces the match (#293) | passes |
 | `issue293_yaml_two_inputs_lookup_anchor` | records of two inputs share the result (#293) | passes |
+| `issue293_yaml_set_variable_two_inputs` | records of two inputs share the dict a `set` of a template variable gives (#293) | passes |
+| `issue293_yaml_group_default_two_inputs` | a group `default=` dict is shared by one input's records only, as TTP copies a group's defaults for each input (#293) | passes |
+| `issue293_yaml_group_default_per_template` | the same with `results="per_template"`, and two groups with one `default=` share no copy (#293) | passes |
 | `issue293_lookup_macro_edit_shared` | a Starlark macro's edit of the shared lookup result shows in every record (#293) | #383 |
 | `issue302_flat_list_children` | `result(structure="flat_list")` of two child templates (#302) | passes |
 | `issue302_flat_list_children_with_text_output` | a child whose output gives text adds the text (#302) | passes |

@@ -630,6 +630,12 @@ func mergeFuncs[F any](dst, src map[string]F) map[string]F {
 // included. Every template is parsed before any template's outputs run,
 // as in Python TTP, so a deepdiff template_before can name any template
 // (compiled.DeferredTemplates).
+//
+// When a template's parse or output fails, the templates TTP's parse had
+// stored results for keep them, as in TTP: those parsed before it, with
+// their outputs run when an output failed, and on an output's error every
+// template. A template whose parse failed keeps its results from before
+// this parse; TTP's has the inputs it parsed before the error.
 func (p *Parser) Parse() error {
 	// Every template's parse shares one global_vars, as TTP's templates
 	// share _ttp_["global_vars"] (#339).
@@ -659,19 +665,27 @@ func (p *Parser) Parse() error {
 		deferred.SetParseOptions(i, opts)
 		result, err := runtime.ParseInputs(t.inputs, p.templateVars(t), opts)
 		if err != nil {
+			p.keepResults(deferred.Results(), formed, i)
 			return fmt.Errorf("failed to parse with template: %w", err)
 		}
 		deferred.Parsed(i, result)
 	}
-	results, _, err := deferred.RunOutputs()
+	_, _, err := deferred.RunOutputs()
+	p.keepResults(deferred.Results(), formed, len(p.templates))
 	if err != nil {
 		return fmt.Errorf("failed to parse with template: %w", err)
 	}
-	for i, t := range p.templates {
+	return nil
+}
+
+// keepResults stores the results of the first n templates, which Parse
+// parsed: results are their results now, formed those their parses
+// formed.
+func (p *Parser) keepResults(results, formed []interface{}, n int) {
+	for i, t := range p.templates[:n] {
 		t.results = results[i]
 		t.formed, _ = formed[i].([]interface{})
 	}
-	return nil
 }
 
 // parseOptions returns the options template i parses with.

@@ -1,0 +1,7 @@
+<vars>
+d = {"k": {"z": 1}}
+</vars>
+<group name="g*" default="d">
+i {{ n }}
+</group>
+<output format="yaml"/>

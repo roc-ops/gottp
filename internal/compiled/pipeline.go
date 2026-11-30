@@ -88,6 +88,8 @@ type groupStep struct {
 
 // groupPipeline is a group's per-record processing.
 type groupPipeline struct {
+	// group is the group the pipeline is built for.
+	group *compiler.CompiledGroup
 	// defaults are the values step 1 fills in; nil when there are none.
 	defaults map[string]interface{}
 	// defaultString is the group's default= attribute when it is a string,
@@ -176,7 +178,7 @@ func (r *Runtime) parseVarsOverride(names []string) bool {
 }
 
 func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]interface{}) *groupPipeline {
-	pl := &groupPipeline{macroLang: "starlark"}
+	pl := &groupPipeline{macroLang: "starlark", group: g}
 	for _, m := range r.compiled.Macros {
 		if m.Language != "" {
 			pl.macroLang = m.Language
@@ -771,7 +773,11 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 		if _, ok := rec[k]; !ok {
 			// A dict or list default is a template variable's value,
 			// which every parse shares: the record gets a copy.
-			rec[k] = r.shareCopy(v)
+			var raw interface{} = v
+			if name, ok := pl.defaultNames[k]; ok {
+				raw = name
+			}
+			rec[k] = r.shareDefault(pl.group, v, raw)
 		}
 	}
 	if len(pl.steps) == 0 {

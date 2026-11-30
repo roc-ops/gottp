@@ -22,7 +22,7 @@ func PFormat(data interface{}) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	p := &printer{width: 80, perLevel: 4}
+	p := &printer{width: 80, perLevel: 4, context: map[*val]bool{}}
 	p.format(v, 0, 0, 0)
 	return p.b.String(), nil
 }
@@ -32,17 +32,29 @@ type printer struct {
 	b        strings.Builder
 	width    int
 	perLevel int
+	// context holds the lists and dicts being written, the ancestors of
+	// the value being written: one of them met again is written as
+	// "<Recursion on ...>", as pprint writes a value that holds itself.
+	context map[*val]bool
 }
 
 func (p *printer) format(v *val, indent, allowance, level int) {
-	rep := v.repr()
+	if p.context[v] {
+		p.b.WriteString(v.recursion())
+		return
+	}
+	rep, _ := v.reprIn(p.context)
 	if pyLen(rep) > p.width-indent-allowance {
 		switch v.k {
 		case kDict:
+			p.context[v] = true
 			p.pprintDict(v, indent, allowance, level+1)
+			delete(p.context, v)
 			return
 		case kList:
+			p.context[v] = true
 			p.pprintList(v, indent, allowance, level+1)
+			delete(p.context, v)
 			return
 		case kStr:
 			p.pprintStr(v.s, indent, allowance, level+1)

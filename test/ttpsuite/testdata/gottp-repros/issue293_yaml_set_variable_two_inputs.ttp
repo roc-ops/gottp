@@ -1,0 +1,8 @@
+<vars>
+d = {"k": 1}
+</vars>
+<group name="g*">
+i {{ n }}
+{{ v | set(d) }}
+</group>
+<output format="yaml"/>

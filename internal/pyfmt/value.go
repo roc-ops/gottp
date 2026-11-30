@@ -65,12 +65,27 @@ type identity struct {
 	k   kind
 }
 
-// maxDepth stops a cyclic value.
+// maxDepth stops a value nested too deeply.
 const maxDepth = 1000
 
-func newVal(v interface{}, depth int) (*val, error) {
+// newVal returns data as a val. A list or dict met again, by identity, is
+// the val it gave the first time, so a value that holds itself (a deepdiff
+// report added to the results it reports on) gives a cyclic val, as the
+// Python object is cyclic.
+func newVal(data interface{}, depth int) (*val, error) {
+	b := &valBuilder{memo: map[identity]*val{}}
+	return b.val(data, depth)
+}
+
+// valBuilder builds vals; memo holds the lists and dicts built, by
+// identity.
+type valBuilder struct {
+	memo map[identity]*val
+}
+
+func (b *valBuilder) val(v interface{}, depth int) (*val, error) {
 	if depth > maxDepth {
-		return nil, fmt.Errorf("value nested too deeply or circular")
+		return nil, fmt.Errorf("value nested too deeply")
 	}
 	switch x := v.(type) {
 	case nil:
@@ -120,9 +135,13 @@ func newVal(v interface{}, depth int) (*val, error) {
 			// A slice with no array (cap 0) may share its pointer with
 			// any other: it has no identity.
 			out.id = identity{ptr: uintptr(unsafe.Pointer(unsafe.SliceData(x))), n: len(x), k: kList}
+			if seen, ok := b.memo[out.id]; ok {
+				return seen, nil
+			}
+			b.memo[out.id] = out
 		}
 		for i, item := range x {
-			n, err := newVal(item, depth+1)
+			n, err := b.val(item, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -134,11 +153,15 @@ func newVal(v interface{}, depth int) (*val, error) {
 		for k := range x {
 			keys = append(keys, k)
 		}
-		out, err := newDict(keys, func(k string) interface{} { return x[k] }, depth)
-		if out != nil && x != nil {
+		out := &val{k: kDict}
+		if x != nil {
 			out.id = identity{ptr: reflect.ValueOf(x).Pointer(), k: kDict}
+			if seen, ok := b.memo[out.id]; ok {
+				return seen, nil
+			}
+			b.memo[out.id] = out
 		}
-		return out, err
+		return out, b.fillDict(out, keys, func(k string) interface{} { return x[k] }, depth)
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
@@ -154,7 +177,8 @@ func newVal(v interface{}, depth int) (*val, error) {
 				keys = append(keys, k)
 				vals[k] = it.Value().Interface()
 			}
-			return newDict(keys, func(k string) interface{} { return vals[k] }, depth)
+			out := &val{k: kDict}
+			return out, b.fillDict(out, keys, func(k string) interface{} { return vals[k] }, depth)
 		}
 	case reflect.Slice, reflect.Array:
 		if rv.Kind() == reflect.Slice && rv.IsNil() {
@@ -164,45 +188,49 @@ func newVal(v interface{}, depth int) (*val, error) {
 		for i := range items {
 			items[i] = rv.Index(i).Interface()
 		}
-		return newVal(items, depth)
+		return b.val(items, depth)
 	case reflect.Pointer, reflect.Interface:
 		if rv.IsNil() {
 			return &val{k: kNone}, nil
 		}
 	}
 	// Anything else is written as encoding/json writes it, re-read.
-	b, err := json.Marshal(v)
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return &val{k: kStr, s: fmt.Sprint(v)}, nil
 	}
-	d := json.NewDecoder(strings.NewReader(string(b)))
+	d := json.NewDecoder(strings.NewReader(string(raw)))
 	d.UseNumber()
 	var back interface{}
 	if err := d.Decode(&back); err != nil {
 		return &val{k: kStr, s: fmt.Sprint(v)}, nil
 	}
-	return newVal(back, depth+1)
+	return b.val(back, depth+1)
 }
 
-func newDict(keys []string, get func(string) interface{}, depth int) (*val, error) {
+// fillDict sets out's keys, sorted, and its values.
+func (b *valBuilder) fillDict(out *val, keys []string, get func(string) interface{}, depth int) error {
 	sort.Strings(keys) // UTF-8 byte order is code point order
-	out := &val{k: kDict, keys: keys, items: make([]*val, len(keys))}
+	out.keys, out.items = keys, make([]*val, len(keys))
 	for i, k := range keys {
-		n, err := newVal(get(k), depth+1)
+		n, err := b.val(get(k), depth+1)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		out.items[i] = n
 	}
-	return out, nil
+	return nil
 }
 
-// repr is Python's repr() of the value, with a dict's keys sorted.
-func (v *val) repr() string {
+// reprIn is Python's repr() of the value, with a dict's keys sorted, as
+// pprint's _safe_repr writes it inside the lists and dicts
+// in context, its ancestors: a list or dict among them is written as
+// "<Recursion on dict with id=...>". recursive reports whether one was;
+// only a repr without one is kept for the next call.
+func (v *val) reprIn(context map[*val]bool) (s string, recursive bool) {
 	if v.hasRep {
-		return v.rep
+		return v.rep, false
 	}
-	var s string
 	switch v.k {
 	case kNone:
 		s = "None"
@@ -217,21 +245,42 @@ func (v *val) repr() string {
 		s = call.Repr(v.f)
 	case kStr:
 		s = call.Repr(v.s)
-	case kList:
+	case kList, kDict:
+		if context[v] {
+			return v.recursion(), true
+		}
+		context[v] = true
 		parts := make([]string, len(v.items))
 		for i, item := range v.items {
-			parts[i] = item.repr()
+			r, rec := item.reprIn(context)
+			recursive = recursive || rec
+			if v.k == kDict {
+				r = call.Repr(v.keys[i]) + ": " + r
+			}
+			parts[i] = r
 		}
-		s = "[" + strings.Join(parts, ", ") + "]"
-	case kDict:
-		parts := make([]string, len(v.items))
-		for i, item := range v.items {
-			parts[i] = call.Repr(v.keys[i]) + ": " + item.repr()
+		delete(context, v)
+		if v.k == kList {
+			s = "[" + strings.Join(parts, ", ") + "]"
+		} else {
+			s = "{" + strings.Join(parts, ", ") + "}"
 		}
-		s = "{" + strings.Join(parts, ", ") + "}"
 	}
-	v.rep, v.hasRep = s, true
-	return s
+	if !recursive {
+		v.rep, v.hasRep = s, true
+	}
+	return s, recursive
+}
+
+// recursion is pprint's _recursion text for a list or dict that holds
+// itself. Python writes the object's id(), its address; gottp writes the
+// Go value's.
+func (v *val) recursion() string {
+	name := "list"
+	if v.k == kDict {
+		name = "dict"
+	}
+	return fmt.Sprintf("<Recursion on %s with id=%d>", name, v.id.ptr)
 }
 
 // pyLen is Python's len() of a str: its code points.

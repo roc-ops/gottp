@@ -1199,9 +1199,12 @@ func OutputAttrCall(out *CompiledOutput, name string) (*call.Call, error) {
 		return nil, fmt.Errorf("output function %s=%q: %w", name, out.Attributes[name], err)
 	}
 	if bad := call.UnreadableArgs(out.Attributes[name]); len(bad) > 0 {
-		// TTP's get_attributes evaluates the arguments as Python, logs
-		// the error and exits.
-		return nil, fmt.Errorf("output function %s=%q: argument %s is not Python that Python TTP can evaluate (it logs the error and exits); quote it to pass it as text", name, out.Attributes[name], bad[0])
+		// TTP's get_attributes evaluates the arguments as Python, with
+		// each unknown name as its own string, and on an error logs it
+		// and exits. gottp reads only literals, and an expression TTP
+		// can evaluate (g if 1 else g) would be its raw text: a path or
+		// key that isn't TTP's.
+		return nil, fmt.Errorf("output function %s=%q: argument %s is not a Python literal: Python TTP evaluates it as Python, and exits when that fails, and gottp doesn't; quote it to pass it as text", name, out.Attributes[name], bad[0])
 	}
 	return c, nil
 }

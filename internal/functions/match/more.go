@@ -3,13 +3,10 @@ package match
 import (
 	"errors"
 	"fmt"
-	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
-	"unsafe"
 
 	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/pyre"
@@ -214,69 +211,6 @@ func lookup(value interface{}, args []string, kwargs map[string]interface{}) (in
 		matchData[pyKeyString(addFieldArg)] = lookupResult
 	}
 	return value, nil
-}
-
-// SharedCopies holds one parse's copies of lookup table values: the
-// lookup functions return the same copy for every lookup of one value
-// in a parse, so the records share it, as TTP's records share the table's
-// dict, while the table itself, which every parse shares, is never
-// handed out. Groups may match concurrently, so it is locked.
-type SharedCopies struct {
-	mu     sync.Mutex
-	copies map[copyKey]interface{}
-}
-
-// copyKey is a table value's identity: a map's pointer, or a slice's
-// array and length.
-type copyKey struct {
-	ptr   uintptr
-	n     int
-	isMap bool
-}
-
-// NewSharedCopies returns an empty SharedCopies, for one parse.
-func NewSharedCopies() *SharedCopies {
-	return &SharedCopies{copies: map[copyKey]interface{}{}}
-}
-
-// Copy returns the parse's copy of v (DeepCopyValue), made the first time.
-// A scalar is returned as it is, and a list or dict without an identity
-// (an empty slice, a nil map) is copied every time. A nil SharedCopies
-// copies every time.
-func (s *SharedCopies) Copy(v interface{}) interface{} {
-	var key copyKey
-	switch x := v.(type) {
-	case map[string]interface{}:
-		if x == nil {
-			return DeepCopyValue(v)
-		}
-		key = copyKey{ptr: reflect.ValueOf(x).Pointer(), isMap: true}
-	case []interface{}:
-		if cap(x) == 0 {
-			return DeepCopyValue(v)
-		}
-		key = copyKey{ptr: uintptr(unsafe.Pointer(unsafe.SliceData(x))), n: len(x)}
-	default:
-		return DeepCopyValue(v)
-	}
-	if s == nil {
-		return DeepCopyValue(v)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if c, ok := s.copies[key]; ok {
-		return c
-	}
-	c := DeepCopyValue(v)
-	s.copies[key] = c
-	return c
-}
-
-// sharedCopy is the parse's copy of a table value (SharedCopies.Copy):
-// the runtime passes the parse's SharedCopies as _lookup_copies.
-func sharedCopy(kwargs map[string]interface{}, v interface{}) interface{} {
-	s, _ := kwargs["_lookup_copies"].(*SharedCopies)
-	return s.Copy(v)
 }
 
 // DeepCopyValue copies the lists and dicts in v, as Python's deepcopy does.

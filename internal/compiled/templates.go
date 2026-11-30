@@ -211,6 +211,14 @@ func (d *DeferredTemplates) RunOutputs() ([]interface{}, int, error) {
 	return d.results, -1, nil
 }
 
+// Results returns every template's results as they are: after its outputs
+// for a template whose outputs ran, part-way through them for one whose
+// output failed (TTP's template.results), the results its parse returned
+// for one parsed whose outputs didn't run, and nil for one not parsed.
+func (d *DeferredTemplates) Results() []interface{} {
+	return d.results
+}
+
 // Discard drops the outputs not run, after a parse fails.
 func (d *DeferredTemplates) Discard() {
 	for i, p := range d.pending {

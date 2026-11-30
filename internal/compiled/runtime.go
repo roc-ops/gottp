@@ -124,6 +124,11 @@ type Runtime struct {
 	// (match.SharedCopies, shareCopy); nil on a Runtime not made by
 	// beginParse.
 	sharedCopies *match.SharedCopies
+	// datumKey is the key of the datum being parsed (usePathResolverFor).
+	datumKey string
+	// deepdiffAdded are the deepdiff reports add_field added during the
+	// outputs running (breakReportCycles).
+	deepdiffAdded []addedReport
 	// outputCurrent, when set, is called with the template's results
 	// before each of its outputs runs (PendingOutputs.Run).
 	outputCurrent func(results interface{})
@@ -1680,9 +1685,20 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			v, field, fieldValue, ok := letOrCopy(funcName, result, c)
 			if ok {
 				result = v
+				if funcName == "let" && field == "" {
+					// let(value): the template's literal, as below.
+					result = r.sharedCopies.Share(nil, v)
+				}
 				if field != "" {
 					if *newFields == nil {
 						*newFields = make(map[string]interface{}, 1)
+					}
+					if funcName == "let" {
+						// A list or dict let() gives is the template's
+						// own, which every parse shares: the records of
+						// one parse share a copy, as TTP's share the
+						// literal (#293). copy() made its own.
+						fieldValue = r.sharedCopies.Share(nil, fieldValue)
 					}
 					(*newFields)[field] = fieldValue
 				}
@@ -1791,7 +1807,9 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 				delete(kwargs, "_set_value")
 				if len(c.Args) > 0 {
 					if name, isStr := c.Args[0].(string); !isStr {
-						kwargs["_set_value"] = c.Args[0]
+						// A list or dict literal is the template's own:
+						// the parse's copy, as for let().
+						kwargs["_set_value"] = r.sharedCopies.Share(nil, c.Args[0])
 					} else if v, ok := kwargs[name]; ok {
 						// A variable's own value, so a dict or list stays
 						// one (#169); args hold it formatted as a string.
@@ -2496,6 +2514,9 @@ func (r *Runtime) macroLanguage() string {
 // before it returned.
 func (r *Runtime) runOutputs(outputs []*compiler.CompiledOutput, results interface{}, vars map[string]interface{}) (interface{}, error) {
 	var err error
+	// A deepdiff report add_field adds may hold the results it is added
+	// to, as in TTP, while the outputs run; the results returned don't.
+	defer r.breakReportCycles()
 	for _, o := range outputs {
 		if r.outputCurrent != nil {
 			r.outputCurrent(results)

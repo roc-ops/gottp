@@ -7,7 +7,8 @@ import (
 
 // An output function written as a setting whose value isn't Python that
 // TTP can evaluate fails the compile, as TTP's get_attributes logs the
-// error and exits; traverse with a path that is neither a string nor a
+// error and exits, and so does a Python expression that TTP evaluates and
+// gottp doesn't (KNOWN_DIFFERENCES.md); traverse with a path that is neither a string nor a
 // list fails as TTP's "for i in path" does (#297).
 func TestOutputAttrArgsTTPCantRead(t *testing.T) {
 	tpl := func(attr string) string {
@@ -16,9 +17,11 @@ func TestOutputAttrArgsTTPCantRead(t *testing.T) {
 	for _, attr := range []string{
 		`traverse=";"`, `traverse="a.b"`, `traverse="g.0"`, `traverse="a b"`, `traverse="10.0.0.1"`,
 		`dict_to_list="key_name=a b"`, `deepdiff="var_before=x;y"`,
+		// TTP evaluates this one ("g"); gottp reads only literals.
+		`traverse="g if 1 else g"`,
 	} {
 		_, err := CompileTemplate(tpl(attr))
-		if err == nil || !strings.Contains(err.Error(), "is not Python that Python TTP can evaluate") {
+		if err == nil || !strings.Contains(err.Error(), "is not a Python literal") {
 			t.Errorf("%s: compile error = %v, want one naming the argument TTP can't evaluate", attr, err)
 		}
 	}

@@ -129,7 +129,7 @@ func (lk *groupLookup) run(r *Runtime, data map[string]interface{}) (map[string]
 		// The value is a copy: an edit to the record must not edit the
 		// table, which every parse shares. The records of one parse
 		// share it, as in TTP they share the table's dict (#293).
-		found = r.sharedCopies.Copy(v)
+		found = r.sharedCopies.Share(nil, v)
 	}
 	switch {
 	case truthy(lk.addField):
