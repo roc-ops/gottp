@@ -116,6 +116,9 @@ type Runtime struct {
 	// parseMacroLimits the parse's (ParseOptions.MacroLimits), unresolved
 	// (macro.ResolveLimits; see callLimits).
 	macroLimits, parseMacroLimits macro.Limits
+	// dictOrders are the group macro dicts' key orders the parse recorded
+	// (recordDictOrders); nil on a Runtime not made by beginParse.
+	dictOrders *dictOrderSet
 }
 
 // methodRaise is the first Python exception a type method raised in a

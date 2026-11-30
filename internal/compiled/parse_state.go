@@ -69,12 +69,14 @@ func (r *Runtime) beginParse() *Runtime {
 	run.raised = &methodRaise{}
 	run.starlarkModule = nil
 	run.parseMacroLimits = macro.Limits{}
+	run.dictOrders = &dictOrderSet{}
 	return &run
 }
 
 // finishParse publishes run's outputs on r for GetValidationResults and
 // GetKeyFields.
 func (r *Runtime) finishParse(run *Runtime) {
+	run.dictOrders.forget()
 	r.lastParse.mu.Lock()
 	defer r.lastParse.mu.Unlock()
 	r.lastParse.validationResults = run.validationResults
