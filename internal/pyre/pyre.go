@@ -138,7 +138,15 @@ type Regexp struct {
 }
 
 // Compile translates the Python pattern src and compiles it.
-func Compile(src string) (*Regexp, error) {
+func Compile(src string) (*Regexp, error) { return compile(src, false) }
+
+// CompileMatchOnly is Compile for a regex used only to test whether it
+// matches (Search, MatchString): it accepts the repeated groups Compile
+// rejects for #337, whose matches differ from Python's in span but not in
+// whether there is one.
+func CompileMatchOnly(src string) (*Regexp, error) { return compile(src, true) }
+
+func compile(src string, matchOnly bool) (*Regexp, error) {
 	a, err := translate(src, 0)
 	if err != nil {
 		return nil, err
@@ -160,7 +168,7 @@ func Compile(src string) (*Regexp, error) {
 		}
 		return nil, &Error{Pattern: src, Pos: -1, Msg: msg, Unsupported: true}
 	}
-	if parsed, err := syntax.Parse(a.expr, syntax.Perl); err == nil && emptyFirstLoop(parsed) {
+	if parsed, err := syntax.Parse(a.expr, syntax.Perl); !matchOnly && err == nil && emptyFirstLoop(parsed) {
 		return nil, &Error{Pattern: src, Pos: -1, Unsupported: true,
 			Msg: "a repeated group that can match empty and tries an empty match before a non-empty one, such as (?:|a)+, (\\s*|-)+ or (?:a??)+ (Python ends the repetition at the empty match, Go's RE2 doesn't; #337)"}
 	}
@@ -218,6 +226,24 @@ func Cached(src string) (*Regexp, error) {
 	cacheMu.Lock()
 	if cacheSize < maxCached {
 		if _, loaded := cache.LoadOrStore(src, cached{re, err}); !loaded {
+			cacheSize++
+		}
+	}
+	cacheMu.Unlock()
+	return re, err
+}
+
+// CachedMatchOnly is CompileMatchOnly with Cached's cache.
+func CachedMatchOnly(src string) (*Regexp, error) {
+	key := "\x00match:" + src
+	if c, ok := cache.Load(key); ok {
+		c := c.(cached)
+		return c.re, c.err
+	}
+	re, err := CompileMatchOnly(src)
+	cacheMu.Lock()
+	if cacheSize < maxCached {
+		if _, loaded := cache.LoadOrStore(key, cached{re, err}); !loaded {
 			cacheSize++
 		}
 	}

@@ -88,7 +88,7 @@ func containsRe(value interface{}, args []string, kwargs map[string]interface{})
 	}
 	
 	pattern := args[0]
-	re, err := pyre.Cached(pattern)
+	re, err := pyre.CachedMatchOnly(pattern)
 	if err != nil {
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
@@ -110,7 +110,7 @@ func startswithRe(value interface{}, args []string, kwargs map[string]interface{
 	}
 	
 	pattern := args[0]
-	re, err := pyre.Cached("^" + pattern)
+	re, err := pyre.CachedMatchOnly("^" + pattern)
 	if err != nil {
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
@@ -132,7 +132,7 @@ func endswithRe(value interface{}, args []string, kwargs map[string]interface{})
 	}
 	
 	pattern := args[0]
-	re, err := pyre.Cached(pattern + "$")
+	re, err := pyre.CachedMatchOnly(pattern + "$")
 	if err != nil {
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
@@ -169,7 +169,7 @@ func notstartswithRe(value interface{}, args []string, kwargs map[string]interfa
 	}
 	
 	pattern := args[0]
-	re, err := pyre.Cached("^" + pattern)
+	re, err := pyre.CachedMatchOnly("^" + pattern)
 	if err != nil {
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
@@ -206,7 +206,7 @@ func notendswithRe(value interface{}, args []string, kwargs map[string]interface
 	}
 	
 	pattern := args[0]
-	re, err := pyre.Cached(pattern + "$")
+	re, err := pyre.CachedMatchOnly(pattern + "$")
 	if err != nil {
 		return &ConditionResult{Value: value, Condition: false}, err
 	}
@@ -243,7 +243,7 @@ func excludeRe(value interface{}, args []string, kwargs map[string]interface{}) 
 	}
 	
 	pattern := args[0]
-	re, err := pyre.Cached(pattern)
+	re, err := pyre.CachedMatchOnly(pattern)
 	if err != nil {
 		return &ConditionResult{Value: value, Condition: false}, err
 	}

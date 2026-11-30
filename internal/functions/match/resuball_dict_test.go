@@ -24,6 +24,9 @@ func TestResubDictOrder(t *testing.T) {
 		{"interacting but every order agrees", map[string]interface{}{"X": "a", "aY": "b"}, "zz", "zz"},
 		{"regex may match a replacement", map[string]interface{}{"Z": "a", "Y": "[A-Z]"}, "a", ""},
 		{"seven interacting keys", map[string]interface{}{"a": "b", "b": "c", "c": "d", "d": "e", "e": "f", "f": "g", "g": "h"}, "xyz", ""},
+		// The replacement \101 inserts "A", which the other key's regex
+		// matches: TTP gives "Q", sorted order alone "A".
+		{"replacement escape", map[string]interface{}{"\\101": "x", "Q": "A"}, "x", ""},
 		{"seven independent keys", map[string]interface{}{"A": "1", "B": "2", "C": "3", "D": "4", "E": "5", "F": "6", "G": "7"}, "1234567", "ABCDEFG"},
 	}
 	for _, tt := range tests {

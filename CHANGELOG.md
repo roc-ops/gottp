@@ -90,8 +90,12 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 - **YANG validation applies a `uses` statement's `refine`.** A refine's `presence`, `mandatory`, `if-feature`, `min-elements` and `max-elements` decide what its target node needs, also for a node under the grouping's top (`refine outer/inner`). They were read from the grouping, so a leaf a refine makes `mandatory false` was reported missing in a container that holds the others. A refine gottp can't apply (a value it can't read, a path it can't follow, a target a `deviation` also changes) leaves its target and the nodes under it unrequired and their entry counts unchecked. [#170](https://github.com/roc-ops/gottp/issues/170)
 =======
 - **A quantifier after an assertion fails the compile.** `\b*`, `^*`, `$+` and `\A?` are Python's "nothing to repeat" error; gottp accepted them.
+<<<<<<< HEAD
 - **A repeated group that tries an empty match first fails the compile.** A quantified group whose body can match empty and, at some choice, tries an empty match before a non-empty one, such as `(?:|a)+`, `(\s*|-)+`, `(?:a*|b)+` or `(?:a??)+`, is an unsupported-construct error: Python ends the repetition at the empty match, Go's RE2 goes on, so `re.sub` and `re.finditer` found other matches. `(\d*\.?)+`, `(?:[\w-]*\s?)+` and `(a|)+` compile as before. [#337](https://github.com/roc-ops/gottp/issues/337)
 >>>>>>> 325155e (fix: review findings on regex parity (#336, #337, #224))
+=======
+- **A repeated group that tries an empty match first fails the compile.** A quantified group whose body can match empty and, at some choice, tries an empty match before a non-empty one, such as `(?:|a)+`, `(\s*|-)+`, `(?:a*|b)+` or `(?:a??)+`, is an unsupported-construct error: Python ends the repetition at the empty match, Go's RE2 goes on, so `re.sub` and `re.finditer` found other matches. `(\d*\.?)+`, `(?:[\w-]*\s?)+` and `(a|)+` compile as before. Functions that only test whether a regex matches (`contains_re`, `exclude_re`, `startswith_re`, `endswith_re` and their `not` forms, and Cerberus `regex`) accept such a group, since it changes which match is found, not whether there is one. [#337](https://github.com/roc-ops/gottp/issues/337)
+>>>>>>> 7193f0d (fix(pyre): resuball escapes leave the fast path; narrower #337 check; match-only functions accept it)
 
 ### Added
 

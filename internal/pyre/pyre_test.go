@@ -168,10 +168,27 @@ func TestEmptyFirstLoop(t *testing.T) {
 		}
 	}
 	for _, p := range []string{`(\d*\.?)+`, `(?:[\w-]*\s?)+`, `(a|)+`, `(?:a|\s*)+`, `(?:(?:|a)b)+`,
-		`(?:|a)?`, `(?:|a){1}`, `(?:.*?,)*`, `(\S+?\s*)+`, `(?:a|b)*?`} {
+		`(?:|a)?`, `(?:|a){1}`, `(?:.*?,)*`, `(\S+?\s*)+`, `(?:a|b)*?`,
+		// A lazy or empty-first choice inside an alternative that can't
+		// match empty, and RE2's prefix factoring of ab|abc|, don't end an
+		// iteration empty: their spans are Python's.
+		`(?:ab|abc|)+`, `(?:a|ab|)+`, `(?:x.*?y|)+`, `(?:.*?\n|)*`, `(?:\s*?\d+|,?)+`,
+		`(?:-\s*?\d|)+`, `(?:a??b|c?)+`, `(?:(?:Te|TenGig)\d|\s?)+`, `(?:Gi|Gig|)+`} {
 		if _, err := Compile(p); err != nil {
 			t.Errorf("Compile(%q) = %v, want it to compile", p, err)
 		}
+	}
+}
+
+// CompileMatchOnly accepts what Compile rejects for #337: whether there is
+// a match doesn't depend on which one the engine picks.
+func TestCompileMatchOnly(t *testing.T) {
+	re, err := CompileMatchOnly(`(?:\S*?\s*)*`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !re.Search("a b") {
+		t.Error("Search = false, want true")
 	}
 }
 

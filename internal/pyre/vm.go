@@ -590,6 +590,15 @@ func prefersEmpty(re *syntax.Regexp) bool {
 				return true
 			}
 		}
+		// Only an alternative that can match empty can end an iteration
+		// empty; a lazy quantifier or empty-first choice inside one that
+		// can't (x.*?y, or the (?:|c) RE2 factors out of ab|abc) can't.
+		for _, sub := range re.Sub {
+			if nullable(sub) && prefersEmpty(sub) {
+				return true
+			}
+		}
+		return false
 	case syntax.OpQuest, syntax.OpStar:
 		if re.Flags&syntax.NonGreedy != 0 {
 			return true

@@ -1340,6 +1340,11 @@ func permute(keys []string, f func([]string) bool) {
 // it is never independent.
 func dictReplacementsIndependent(keys []string, regexes map[string][]string) bool {
 	for _, k := range keys {
+		// A replacement is a re.sub template: \101 or \t in it inserts other
+		// text than it reads, so the overlap checks below can't see it.
+		if strings.Contains(k, `\`) {
+			return false
+		}
 		for _, r := range regexes[k] {
 			if strings.ContainsAny(r, `.^$*+?{}[]\|()`) {
 				return false
