@@ -3,6 +3,7 @@ package gottp
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -205,5 +206,56 @@ func TestDynamicPathKeyToIntFileReturner(t *testing.T) {
 		if string(got) != want {
 			t.Errorf("%s = %s, want %s", name, got, want)
 		}
+	}
+}
+
+// The terminal and file returners and a key= column write the int keys in
+// the order they were added, as Python's dict keeps them, not sorted
+// (#406). TTP 0.10.1 gives the strings below for this input.
+func TestDynamicPathKeyToIntInsertionOrder(t *testing.T) {
+	const data = "vlan 100\n name a\nvlan 9\n name b\nvlan 10\n name c\n"
+	dir := t.TempDir()
+	tpl := vlanTpl + "<output returner=\"file\" url=\"" + dir + "/\" filename=\"r.txt\"/>\n" +
+		"<output format=\"table\" path=\"vlans\" key=\"vid\" returner=\"file\" url=\"" + dir + "/\" filename=\"t.txt\"/>"
+	ct, err := CompileTemplate(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ct.Parse(Inputs{"Default_Input": data}, nil, &ParseOptions{DynamicPathKeyToInt: true}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"r.txt": "[{'vlans': {100: {'name': 'a'}, 9: {'name': 'b'}, 10: {'name': 'c'}}}]",
+		"t.txt": "[['name', 'vid'], ['a', 100], ['b', 9], ['c', 10]]",
+	} {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%s = %s, want %s", name, got, want)
+		}
+	}
+
+	ct, err = CompileTemplate(vlanTpl + "<output returner=\"terminal\"/>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var perr error
+	stdout, _ := captureOutput(t, func() {
+		_, perr = ct.Parse(Inputs{"Default_Input": data}, nil, &ParseOptions{DynamicPathKeyToInt: true})
+	})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if want := "[{'vlans': {100: {'name': 'a'}, 9: {'name': 'b'}, 10: {'name': 'c'}}}]\n"; runtime.GOOS != "js" && stdout != want {
+		t.Errorf("terminal printed %q, want %q", stdout, want)
+	}
+
+	// A dict with int and str keys: TTP writes {100: ..., 9: ..., 'blue':
+	// ...}, in its results' order, which gottp doesn't keep for str keys.
+	_, err = ct.Parse(Inputs{"Default_Input": "vlan 100\n name a\nvlan blue\n name b\n"}, nil, &ParseOptions{DynamicPathKeyToInt: true})
+	if err == nil || !strings.Contains(err.Error(), "a dict with int and str keys") {
+		t.Errorf("mixed keys on the terminal: err = %v, want the key order error", err)
 	}
 }

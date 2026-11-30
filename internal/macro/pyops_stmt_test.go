@@ -71,6 +71,25 @@ var pythonSyntaxCases = []string{
 	"def f():\n    d = {}\n    del d[1:2]\n",
 	"def f():\n    s = 'ab'\n    del s[0:1]\n",
 	"def f():\n    [a, *b, c] = [1]\n",
+	// augmented set and dict operators: Python's bool is an int, and a
+	// set's (a dict's |=) changes in place (#416)
+	"def f():\n    s = {1, 2}\n    a = s\n    s |= {True, 3}\n    t = {1, 2}\n    t -= {True}\n    u = {1, 2}\n    u &= {True}\n    v = {1}\n    v ^= {True}\n    d = {1: 'a'}\n    e = d\n    d |= {True: 'b'}\n    n = 5\n    n -= 2\n    m = 6\n    m |= 1\n    return [sorted(a), a is s, sorted(t), [str(x) for x in u], len(v), str(e), n, m]\n",
+	"def f():\n    l = [{1}]\n    l[0] |= {True}\n    k = {'x': {2}}\n    k['x'] -= {2}\n    return [len(l[0]), len(k['x'])]\n",
+	// every read of a deleted name raises, until it is assigned again
+	"def f():\n    x = 1\n    del x\n    return str(x)\n",
+	"def f():\n    x = 1\n    del x\n    return x or 5\n",
+	"def f():\n    x = 1\n    del x\n    return 1 if x else 2\n",
+	"def f():\n    x = 1\n    del x\n    return x == 1\n",
+	"def f():\n    x = 1\n    del x\n    return x is None\n",
+	"def f():\n    x = 1\n    del x\n    return isinstance(x, int)\n",
+	"def f():\n    x = 1\n    del x\n    return type(x)\n",
+	"def f():\n    x = 1\n    l = []\n    del x\n    l.append(x)\n    return l\n",
+	"def f():\n    x = 1\n    del x\n    return [x]\n",
+	"def f():\n    x = 1\n    del x\n    del x\n",
+	"def f():\n    x = [1]\n    del x\n    x += [2]\n",
+	"def f():\n    x = {}\n    del x\n    x['a'] = 1\n",
+	"def f():\n    x = 1\n    def g():\n        return x\n    del x\n    return g()\n",
+	"def f():\n    x = 1\n    del x\n    x = 3\n    return [x, [x for x in [4]]]\n",
 }
 
 // pythonSyntaxMessages are cases whose exception must also have Python's
@@ -89,6 +108,10 @@ var pythonSyntaxMessages = []string{
 	"def f():\n    for a, *b, c in [[1]]:\n        pass\n",
 	"def f():\n    d = {}\n    del d[1:2]\n",
 	"def f():\n    l = [1]\n    l.remove(2) if False else None\n    return l.index(3)\n",
+	"def f():\n    x = 1\n    del x\n    return str(x)\n",
+	"def f():\n    x = 1\n    del x\n    del x\n",
+	"def f():\n    x = 1\n    def g():\n        return x\n    del x\n    return g()\n",
+	"def f():\n    x = 1\n    g = lambda: [x]\n    del x\n    return g()\n",
 }
 
 func TestPythonSyntaxDifferential(t *testing.T) {
@@ -192,6 +215,31 @@ print(json.dumps(out))
 	}
 }
 
+// TestDelNameWithoutValueFails: del of a name with no value (never
+// assigned, deleted already, a global deleted in a function without
+// global) raises in Python; gottp fails the macro or the block too
+// (#407), though with Starlark's message where the name was never
+// assigned.
+func TestDelNameWithoutValueFails(t *testing.T) {
+	for _, src := range []string{
+		"def f():\n    del y\n",
+		"def f():\n    del y\n    y = 1\n",
+		"X = 1\ndef f():\n    del X\n",
+		"def f():\n    x = 1\n    del x\n    del x\n",
+		"X = 1\ndel X\ndef f():\n    return X\n",
+		"X = 1\ndel X\ndel X\ndef f():\n    return 1\n",
+		"del nothing\ndef f():\n    return 1\n",
+	} {
+		g, err := LoadStarlarkSource(src, PythonBuiltins())
+		if err == nil {
+			_, err = starlark.Call(&starlark.Thread{}, g["f"], nil, nil)
+		}
+		if err == nil {
+			t.Errorf("%q: no error, want Python's NameError or UnboundLocalError", src)
+		}
+	}
+}
+
 // TestPythonSyntaxRefused checks the syntax the rewrite refuses rather
 // than run differently (#377).
 func TestPythonSyntaxRefused(t *testing.T) {
@@ -199,6 +247,10 @@ func TestPythonSyntaxRefused(t *testing.T) {
 		{"def f(d):\n    a = d[2 ** 2] = 1\n    return a\n", "chained assignment"},
 		{"def f(d):\n    d[2 ** 2] = b = 1\n    return b\n", "chained assignment"},
 		{"def f(x):\n    if (n := len(x)) > 1:\n        return n\n", "walrus"},
+		{"def f(x):\n    a, (b, *c) = x\n    return c\n", "starred target inside a target in brackets"},
+		{"def f(x):\n    [(a, *b)] = x\n    return b\n", "starred target inside a target in brackets"},
+		{"def f(x):\n    for (a, *b), c in x:\n        pass\n", "starred target inside a target in brackets"},
+		{"def f(x):\n    return [b for a, [b, *c] in x]\n", "starred target inside a target in brackets"},
 	} {
 		_, err := LoadStarlarkSource(c.src, PythonBuiltins())
 		var u *UnsupportedSyntaxError

@@ -14,6 +14,7 @@ package pyfmt
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"reflect"
@@ -85,7 +86,18 @@ type Options struct {
 	// dynamic_path_key_to_int makes a result path key of digits an int).
 	// nil reads every key as a str.
 	IntKey func(m map[string]interface{}, k string) (digits string, ok bool)
+	// IntKeySeq, with IntKey, writes a dict's int keys in the order they
+	// were added to it (a smaller seq first), as Python's dict keeps them
+	// and str() writes them, rather than sorted, as pprint writes them. A
+	// dict with int and str keys then fails (ErrMixedKeyOrder): gottp
+	// doesn't keep the order of the str keys (#414), so it can't place
+	// the int keys among them.
+	IntKeySeq func(m map[string]interface{}, k string) (seq int, ok bool)
 }
+
+// ErrMixedKeyOrder is the error for a dict with int and str keys written
+// in Python's insertion order (Options.IntKeySeq).
+var ErrMixedKeyOrder = errors.New("dynamic_path_key_to_int: a dict with int and str keys, which Python TTP writes in the order its results added them; gottp doesn't keep the order of the str keys (#414), so it can't write this dict as TTP does")
 
 // newValWith returns data as a val, read with opts. A list or dict met
 // again, by identity, is the val it gave the first time (what PyYAML's
@@ -95,7 +107,7 @@ type Options struct {
 func newValWith(data interface{}, depth int, opts *Options) (*val, error) {
 	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}}
 	if opts != nil {
-		b.intKey = opts.IntKey
+		b.intKey, b.seq = opts.IntKey, opts.IntKeySeq
 	}
 	v, err := b.val(data, depth)
 	runtime.KeepAlive(data) // identities stay unique (see identity)
@@ -123,6 +135,7 @@ type valBuilder struct {
 	open   map[identity]bool
 	less   func(a, b string) bool // a dict's key order; nil sorts
 	intKey func(m map[string]interface{}, k string) (string, bool)
+	seq    func(m map[string]interface{}, k string) (int, bool)
 }
 
 var errCircular = fmt.Errorf("value is circular")
@@ -282,26 +295,41 @@ func (b *valBuilder) fillDict(out *val, keys []string, get func(string) interfac
 	return nil
 }
 
+// intKeyText is a dict's key: its text, and whether it is an int, with
+// the int's digits.
+type intKeyText struct {
+	text, digits string
+	isInt        bool
+}
+
 // fillIntKeyDict is fillDict for a dict some of whose keys may be ints
 // (Options.IntKey). The keys are in Python's sorted order, which pprint's
 // _safe_key gives a dict with both: the ints first, by value, then the
-// strs.
+// strs; or, with Options.IntKeySeq, in the order the int keys were added.
 func (b *valBuilder) fillIntKeyDict(out *val, m map[string]interface{}, keys []string, depth int) error {
-	type key struct {
-		text, digits string
-		isInt        bool
-	}
-	ks := make([]key, len(keys))
+	ks := make([]intKeyText, len(keys))
 	ints := 0
 	for i, k := range keys {
 		d, ok := b.intKey(m, k)
-		ks[i] = key{text: k, digits: d, isInt: ok}
+		ks[i] = intKeyText{text: k, digits: d, isInt: ok}
 		if ok {
 			ints++
 		}
 	}
 	if ints == 0 {
 		return b.fillDict(out, keys, func(k string) interface{} { return m[k] }, depth)
+	}
+	if b.seq != nil {
+		// Python's insertion order (Options.IntKeySeq).
+		if ints != len(ks) {
+			return ErrMixedKeyOrder
+		}
+		seqs := make(map[string]int, len(ks))
+		for _, k := range ks {
+			seqs[k.text], _ = b.seq(m, k.text)
+		}
+		sort.Slice(ks, func(i, j int) bool { return seqs[ks[i].text] < seqs[ks[j].text] })
+		return b.fillKeys(out, m, ks, ints, depth)
 	}
 	sort.Slice(ks, func(i, j int) bool {
 		a, c := ks[i], ks[j]
@@ -324,6 +352,11 @@ func (b *valBuilder) fillIntKeyDict(out *val, m map[string]interface{}, keys []s
 		}
 		return a.text < c.text
 	})
+	return b.fillKeys(out, m, ks, ints, depth)
+}
+
+// fillKeys sets out's keys, ks in their order, and its values.
+func (b *valBuilder) fillKeys(out *val, m map[string]interface{}, ks []intKeyText, ints, depth int) error {
 	out.keys, out.items, out.intKeys = make([]string, len(ks)), make([]*val, len(ks)), make([]bool, len(ks))
 	out.mixedKeys = ints != len(ks)
 	for i, k := range ks {
@@ -423,7 +456,7 @@ func StrWith(data interface{}, less func(a, b string) bool, opts *Options) (stri
 	}
 	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}, less: less}
 	if opts != nil {
-		b.intKey = opts.IntKey
+		b.intKey, b.seq = opts.IntKey, opts.IntKeySeq
 	}
 	v, err := b.val(data, 0)
 	if err != nil {

@@ -1,0 +1,8 @@
+vlan 100
+ name a
+ svi 7
+ svi 3
+vlan 9
+ name b
+ svi 12
+ svi 1

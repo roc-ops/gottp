@@ -1,0 +1,10 @@
+<vars name="v">
+x = 1
+pass
+if x:
+    y = 2
+"""doc"""
+</vars>
+<group name="g">
+v {{ z }}
+</group>

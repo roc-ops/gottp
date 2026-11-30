@@ -99,3 +99,52 @@ func TestNamedVarsUnreadablePythonAndTextFailCompile(t *testing.T) {
 		t.Errorf("unclosed bracket: result %s, want the tag not loaded", got)
 	}
 }
+
+// A named python <vars> body Python's compile rejects fails the compile
+// with TTP's AttributeError; one with Python code gottp's name = value
+// reading doesn't follow fails unless running it as a macro block gives
+// the variables gottp reads (#413). TTP 0.10.1 gives the "loads" results
+// and raises for the others.
+func TestNamedVarsPythonCodeAndSyntaxErrors(t *testing.T) {
+	const group = "\n<group name=\"g\">\nv {{ x }}\n</group>"
+	for _, tt := range []struct{ body, want string }{
+		{"\nx = )\n", "AttributeError: 'NoneType' object has no attribute 'keys': its python body has a SyntaxError: unmatched ')'"},
+		{"\nx = 1\n  y = 2\n", "SyntaxError: unexpected indent (line 3)"},
+		{"\n    x = 1\n    y = 2\n", "SyntaxError: unexpected indent (line 2)"},
+		{"\nx = 1\nif x:\ny = 2\n", "SyntaxError: expected an indented block"},
+		{"\nx = 'a\n", "SyntaxError: unterminated string literal"},
+		{"\nx = 1 +\n", `the value of "x" in its python body, 1 +, is not a Python literal, and running the body as Python code in gottp fails`},
+		{"\nx = 1\nx += 1\n", `sets x to 2 where gottp's reading of its name = value lines gives 1`},
+		{"\nx = 1\nif not x:\n    y = 2\n", `sets y to no value where gottp's reading of its name = value lines gives 2`},
+		{"\nx = 1; y = 2\n", `sets x to 1 where gottp's reading of its name = value lines gives "1; y = 2"`},
+		{"\nx = y = 1\n", `sets x to 1 where gottp's reading`},
+		{"\ns = \"\"\"a\nb\"\"\"\n", `sets s to "a\nb" where gottp's reading of its name = value lines gives "a"`},
+		{"\ndef f():\n    return 1\nx = 1\n", `sets f to`},
+	} {
+		_, err := CompileTemplate("<vars name=\"v\">" + tt.body + "</vars>" + group)
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%q: err = %v, want %q", tt.body, err, tt.want)
+		}
+	}
+	for _, tt := range []struct{ body, want string }{
+		{"\nx = 1\npass\n", `{"x":1}`},
+		{"\nx = 1\nif x:\n    y = 2\n", `{"x":1,"y":2}`},
+		{"\nx = 1\nif x:\n    pass\n", `{"x":1}`},
+		{"\nx = 1\n\"\"\"doc\"\"\"\n", `{"x":1}`},
+		{"\nx = 'a'\nx\n", `{"x":"a"}`},
+		{"\nx = 1\ny = x\n", `{"x":1,"y":1}`},
+	} {
+		ct, err := CompileTemplate("<vars name=\"v\">" + tt.body + "</vars>" + group)
+		if err != nil {
+			t.Errorf("%q: err = %v, want it loaded", tt.body, err)
+			continue
+		}
+		res, err := ct.Parse(Inputs{"Default_Input": "v a\n"}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := mustJSON(t, res), `[{"g":{"x":"a"},"v":`+tt.want+`}]`; got != want {
+			t.Errorf("%q: result %s, want %s", tt.body, got, want)
+		}
+	}
+}

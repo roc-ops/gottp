@@ -105,10 +105,9 @@ func pyDictMerge(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _
 		if !ok {
 			return nil, fmt.Errorf("TypeError: '%s' object is not a mapping", PyTypeName(a))
 		}
-		for _, kv := range m.Items() {
-			if err := d.SetKey(kv[0], kv[1]); err != nil {
-				return nil, err
-			}
+		// A key equal in Python to one d has sets that key (#416).
+		if err := pyDictUnion(d, m); err != nil {
+			return nil, err
 		}
 	}
 	return d, nil
@@ -782,6 +781,9 @@ func (se *syntaxEdits) statement(src string, toks []pyToken, match []int, a, b i
 			star = n
 		}
 	}
+	if k := nestedStar(toks, match, targets); k >= 0 {
+		return unsupported(src, toks[k].start, nestedStarMsg)
+	}
 	if star < 0 || last+1 > b {
 		return nil
 	}
@@ -796,6 +798,34 @@ func (se *syntaxEdits) statement(src string, toks []pyToken, match []int, a, b i
 		opEdit{at: toks[last+1].start, s: pyUnpackName + "(("})
 	se.post = append(se.post, opEdit{at: toks[b].end, s: fmt.Sprintf("), %d, %d)", star, len(targets)-star-1), closing: true})
 	return nil
+}
+
+// nestedStarMsg is the error for a starred target inside a target in
+// brackets.
+const nestedStarMsg = "a starred target inside a target in brackets, such as a, (b, *c) = x or for (a, *b), c in x, is not supported in gottp's macros (#407): unpack the inner item in a statement of its own"
+
+// nestedStar returns the "*" of a starred item inside one of targets that
+// is in brackets ((b, *c) or [b, *c], at any depth), or -1.
+func nestedStar(toks []pyToken, match []int, targets [][2]int) int {
+	for _, tg := range targets {
+		s, e := tg[0], tg[1]
+		if isOpTok(toks[s], "*") {
+			s++
+		}
+		if s > e || toks[s].kind != tokOpen || toks[s].text == "{" || match[s] != e || s+1 > e-1 {
+			continue
+		}
+		inner := splitTop(toks, match, s+1, e-1)
+		for _, it := range inner {
+			if it[0] <= it[1] && isOpTok(toks[it[0]], "*") {
+				return it[0]
+			}
+		}
+		if k := nestedStar(toks, match, inner); k >= 0 {
+			return k
+		}
+	}
+	return -1
 }
 
 // splitTop returns the token ranges of [a, b] between its top-level

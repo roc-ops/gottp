@@ -20,8 +20,13 @@ import (
 //     each item unpacked as a, *b = item is (pyStarUnpack);
 //   - a starred target in brackets, [a, *b] = x or (a, *b) = x, as
 //     a, *b = x (pythonSyntax's statement);
-//   - del of a name, del x, assigns x a value that fails the macro when
-//     it is used (a NameError) or returned; del x[lo:hi] becomes
+//   - del of a name, del x, becomes x = pyDeletedName(x, "x", depth):
+//     reading x first fails the del of a name that has no value (never
+//     assigned, deleted already, a global deleted in a function), and x
+//     then holds a deletedName; rewritePython makes every read of a name
+//     a del deletes check it (pyReadName), so using x after the del fails
+//     the macro with Python's NameError (UnboundLocalError in a function)
+//     wherever it is read, until x is assigned again; del x[lo:hi] becomes
 //     pyDelSliceName(x, lo, hi, None); del a, b[0] deletes each target in
 //     turn.
 //
@@ -36,6 +41,7 @@ const (
 	pyStarForName   = "__gottp_starfor__"
 	pyDelSliceName  = "__gottp_delslice__"
 	pyDeletedName   = "__gottp_deleted__"
+	pyReadName      = "__gottp_read__"
 )
 
 // loopHelpers are the helpers above, for syntaxHelpers.
@@ -46,6 +52,7 @@ func loopHelpers() starlark.StringDict {
 		pyStarForName:   starlark.NewBuiltin(pyStarForName, pyStarFor),
 		pyDelSliceName:  starlark.NewBuiltin(pyDelSliceName, pyDelSlice),
 		pyDeletedName:   starlark.NewBuiltin(pyDeletedName, pyDeleted),
+		pyReadName:      starlark.NewBuiltin(pyReadName, pyRead),
 	}
 }
 
@@ -157,20 +164,31 @@ func pyDelSlice(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ 
 	return starlark.None, nil
 }
 
-// deletedName is the value del x gives x: using it fails the macro with
-// Python's NameError, as reading x does in Python. A truth test (if x:)
-// and == can't fail in Starlark; they see a false value unequal to any
-// other.
+// deletedName is the value del x gives x. Every read of x is checked
+// (pyRead), which fails the macro with Python's NameError, as reading x
+// does in Python, so the value never reaches another; its own methods
+// fail too, as a second guard.
 type deletedName struct {
 	name  string
-	local bool // deleted in a function: UnboundLocalError
+	depth int // the number of defs the del is in: 0 for a global
 }
 
-func (d deletedName) err() error {
-	if d.local {
-		return fmt.Errorf("UnboundLocalError: cannot access local variable '%s' where it is not associated with a value", d.name)
+// err is Python's error for a read of the name at the top level or in
+// the function the del is in.
+func (d deletedName) err() error { return d.errAt(d.depth) }
+
+// errAt is Python's error for a read of the name in a function nested
+// depth defs deep: a global's NameError, a local's UnboundLocalError, or,
+// in a function inside the one the del is in, a free variable's
+// NameError.
+func (d deletedName) errAt(depth int) error {
+	switch {
+	case d.depth == 0:
+		return fmt.Errorf("NameError: name '%s' is not defined", d.name)
+	case depth > d.depth:
+		return fmt.Errorf("NameError: cannot access free variable '%s' where it is not associated with a value in enclosing scope", d.name)
 	}
-	return fmt.Errorf("NameError: name '%s' is not defined", d.name)
+	return fmt.Errorf("UnboundLocalError: cannot access local variable '%s' where it is not associated with a value", d.name)
 }
 
 func (d deletedName) String() string        { return "<deleted " + d.name + ">" }
@@ -190,13 +208,59 @@ func (d deletedName) CallInternal(*starlark.Thread, starlark.Tuple, []starlark.T
 	return nil, d.err()
 }
 
-// pyDeleted is the value of a name del deleted (deletedName).
+// pyDeleted is pyDeletedName(x, "x", depth), the value of the name x del
+// deletes (deletedName). x is its value before the del, read (and
+// checked, pyRead) only to fail the del of a name without one.
 func pyDeleted(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("%s: want 2 arguments", pyDeletedName)
+	if len(args) != 3 {
+		return nil, fmt.Errorf("%s: want 3 arguments", pyDeletedName)
 	}
-	name, _ := starlark.AsString(args[0])
-	return deletedName{name: name, local: bool(args[1].Truth())}, nil
+	if d, ok := args[0].(deletedName); ok {
+		return nil, d.err()
+	}
+	name, _ := starlark.AsString(args[1])
+	depth, err := starlark.AsInt32(args[2])
+	if err != nil {
+		return nil, err
+	}
+	return deletedName{name: name, depth: depth}, nil
+}
+
+// pyRead is pyReadName(x, depth), a read of a name a del deletes, in a
+// function nested depth defs (or lambdas) deep: x, or Python's NameError
+// (UnboundLocalError) when x holds a deletedName.
+func pyRead(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+	if len(args) != 2 {
+		return nil, fmt.Errorf("%s: want 2 arguments", pyReadName)
+	}
+	if d, ok := args[0].(deletedName); ok {
+		depth, _ := starlark.AsInt32(args[1])
+		return nil, d.errAt(depth)
+	}
+	return args[0], nil
+}
+
+// deletedNames returns the names f's del statements delete: the second
+// argument of each pyDeletedName call.
+func deletedNames(f *syntax.File) map[string]bool {
+	var out map[string]bool
+	syntax.Walk(f, func(n syntax.Node) bool {
+		c, ok := n.(*syntax.CallExpr)
+		if !ok || len(c.Args) != 3 {
+			return true
+		}
+		if id, ok := c.Fn.(*syntax.Ident); !ok || id.Name != pyDeletedName {
+			return true
+		}
+		if lit, ok := c.Args[1].(*syntax.Literal); ok && lit.Token == syntax.STRING {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[lit.Value.(string)] = true
+		}
+		return true
+	})
+	return out
 }
 
 // logicalLine is a logical line's tokens [start, end] and its indent.
@@ -355,6 +419,9 @@ func (se *syntaxEdits) starredFor(src string, toks []pyToken, match []int, k int
 		a, b = a+1, b-1
 	}
 	targets := splitTop(toks, match, a, b)
+	if k := nestedStar(toks, match, targets); k >= 0 {
+		return unsupported(src, toks[k].start, nestedStarMsg)
+	}
 	star := -1
 	for n, tg := range targets {
 		if tg[0] <= tg[1] && isOpTok(toks[tg[0]], "*") {
@@ -396,7 +463,7 @@ func (se *syntaxEdits) starredFor(src string, toks []pyToken, match []int, k int
 }
 
 // del rewrites the del statement of tokens [a, b]: each target, a name
-// (x = pyDeletedName("x")), a subscript (pyDelName(x, k)) or a slice
+// (x = pyDeletedName(x, "x", depth)), a subscript (pyDelName(x, k)) or a slice
 // (pyDelSliceName(x, lo, hi, step)), perhaps in parentheses, in turn,
 // the commas between them made semicolons. A target of another kind
 // (del (a, b), del a.b) leaves the statement to Starlark, which rejects
@@ -446,11 +513,7 @@ func (se *syntaxEdits) del(src string, toks []pyToken, match []int, a, b int) er
 	for _, tg := range targets {
 		if tg.open < 0 {
 			name := toks[tg.start].text
-			local := "False"
-			if inFunction(src, toks, a) {
-				local = "True"
-			}
-			se.post = append(se.post, opEdit{at: toks[tg.end].end, s: fmt.Sprintf(" = %s(%q, %s)", pyDeletedName, name, local), closing: true})
+			se.post = append(se.post, opEdit{at: toks[tg.end].end, s: fmt.Sprintf(" = %s(%s, %q, %d)", pyDeletedName, name, name, funcDepth(src, toks, a)), closing: true})
 			continue
 		}
 		var colons []int
@@ -498,10 +561,9 @@ func (se *syntaxEdits) del(src string, toks []pyToken, match []int, a, b int) er
 	return nil
 }
 
-// inFunction reports whether token k is in a def's body: a line before
-// it with less indent, and before that one with less, ..., starts with
-// def.
-func inFunction(src string, toks []pyToken, k int) bool {
+// funcDepth is the number of defs token k is in: a line before it with
+// less indent, and before that one with less, ..., that starts with def.
+func funcDepth(src string, toks []pyToken, k int) int {
 	lines := logicalLines(src, toks)
 	cur := -1
 	for i, l := range lines {
@@ -510,20 +572,21 @@ func inFunction(src string, toks []pyToken, k int) bool {
 		}
 	}
 	if cur < 0 {
-		return false
+		return 0
 	}
+	depth := 0
 	indent := lines[cur].indent
 	// A one-line def: def g(): del x.
 	if isKw(toks[lines[cur].start], "def") && lines[cur].start < k {
-		return true
+		depth++
 	}
 	for i := cur - 1; i >= 0 && indent != ""; i-- {
 		if len(lines[i].indent) < len(indent) {
 			if isKw(toks[lines[i].start], "def") {
-				return true
+				depth++
 			}
 			indent = lines[i].indent
 		}
 	}
-	return false
+	return depth
 }

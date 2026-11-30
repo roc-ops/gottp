@@ -1529,7 +1529,8 @@ func mergeRecursively(element, data map[string]interface{}, ik *IntKeys) error {
 	if err := ik.strKeysOnto(element, data); err != nil {
 		return err
 	}
-	for k, v := range data {
+	for _, k := range ik.mergeOrder(data) {
+		v := data[k]
 		if dm, ok := v.(map[string]interface{}); ok {
 			if em, ok := element[k].(map[string]interface{}); ok && len(em) > 0 {
 				if err := ik.moved(data, element, k); err != nil {

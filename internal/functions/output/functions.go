@@ -427,21 +427,23 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 			strict = value == "True" || value == "true" || value == "1"
 		}
 	}
-	return buildTable(data, path, headers, missing, key, strict, intKeyFunc(kwargs))
+	return buildTable(data, path, headers, missing, key, strict, intKeyFunc(kwargs), intKeySeqFunc(kwargs))
 }
 
 // BuildTable is the table formatter with its settings read: the rows,
 // headers first, that format="table" makes of data. The excel formatter
 // makes each sheet's rows with it.
 func BuildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool) ([][]interface{}, error) {
-	return buildTable(data, path, headers, missing, key, strict, nil)
+	return buildTable(data, path, headers, missing, key, strict, nil, nil)
 }
 
 // buildTable is formatTable with its settings read. intKey reports the
 // results' int keys (dynamic_path_key_to_int, IntKeyArg), nil for none:
 // a key= column holds such a key as an int, and a header made of one is
-// an int, as in TTP (#406).
-func buildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool, intKey func(map[string]interface{}, string) (string, bool)) ([][]interface{}, error) {
+// an int, as in TTP (#406). seq gives the order the int keys were added
+// in (IntKeySeqArg): a key= column's rows are in that order, as TTP's
+// dict_to_list walks the dict.
+func buildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool, intKey func(map[string]interface{}, string) (string, bool), seq func(map[string]interface{}, string) (int, bool)) ([][]interface{}, error) {
 	var sourceData []interface{}
 	switch v := data.(type) {
 	case []interface{}:
@@ -494,18 +496,9 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 			}
 			sort.Strings(keys)
 			if intKey != nil {
-				// Int keys first, by value, as Python sorts them.
-				sort.SliceStable(keys, func(i, j int) bool {
-					a, aInt := intKey(v, keys[i])
-					b, bInt := intKey(v, keys[j])
-					if aInt != bInt || !aInt {
-						return aInt && !bInt
-					}
-					if len(a) != len(b) {
-						return len(a) < len(b)
-					}
-					return a < b
-				})
+				if err := intKeyRowOrder(v, keys, intKey, seq); err != nil {
+					return nil, err
+				}
 			}
 			for _, k := range keys {
 				src := v[k].(map[string]interface{})
@@ -585,6 +578,46 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 		table = append(table, row)
 	}
 	return table, nil
+}
+
+// intKeyRowOrder puts keys, the keys of v that dict_to_list makes rows
+// of, in the order TTP's dict walks them: a dict whose keys are all ints
+// in the order they were added (seq). A dict with int and str keys fails
+// (pyfmt.ErrMixedKeyOrder), as gottp doesn't keep the str keys' order;
+// without seq the int keys come first, by value.
+func intKeyRowOrder(v map[string]interface{}, keys []string, intKey func(map[string]interface{}, string) (string, bool), seq func(map[string]interface{}, string) (int, bool)) error {
+	ints := 0
+	for _, k := range keys {
+		if _, ok := intKey(v, k); ok {
+			ints++
+		}
+	}
+	if ints == 0 {
+		return nil
+	}
+	if seq != nil {
+		if ints != len(keys) {
+			return pyfmt.ErrMixedKeyOrder
+		}
+		sort.SliceStable(keys, func(i, j int) bool {
+			a, _ := seq(v, keys[i])
+			b, _ := seq(v, keys[j])
+			return a < b
+		})
+		return nil
+	}
+	sort.SliceStable(keys, func(i, j int) bool {
+		a, aInt := intKey(v, keys[i])
+		b, bInt := intKey(v, keys[j])
+		if aInt != bInt || !aInt {
+			return aInt && !bInt
+		}
+		if len(a) != len(b) {
+			return len(a) < len(b)
+		}
+		return a < b
+	})
+	return nil
 }
 
 // digitsInt is the int of an int key's decimal digits: an int, or a
@@ -806,7 +839,9 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 		rowStr := make([]string, len(row))
 		for i, val := range row {
 			// Convert to Python-like string representation (CSV uses insertion order, not sorted)
-			rowStr[i] = cellString(val, ik)
+			if rowStr[i], err = cellString(val, kwargs); err != nil {
+				return nil, err
+			}
 		}
 		// Join with quoted separator and wrap in quotes
 		result += fmt.Sprintf(rowFormatter, strings.Join(rowStr, sepQuoted))
@@ -842,13 +877,31 @@ func intKeyFunc(kwargs map[string]interface{}) func(map[string]interface{}, stri
 	return f
 }
 
-// cellString is pythonLikeString with the results' int keys (intKey, nil
-// for none) written as ints.
-func cellString(val interface{}, intKey func(map[string]interface{}, string) (string, bool)) string {
+// IntKeySeqArg is the formatter argument that gives the table, csv and
+// tabulate formatters the order the results' int keys were added in: a
+// func(map[string]interface{}, string) (int, bool), as
+// pyfmt.Options.IntKeySeq.
+const IntKeySeqArg = "_int_key_seq"
+
+// intKeySeqFunc is IntKeySeqArg's function in kwargs, nil when there is
+// none.
+func intKeySeqFunc(kwargs map[string]interface{}) func(map[string]interface{}, string) (int, bool) {
+	f, _ := kwargs[IntKeySeqArg].(func(map[string]interface{}, string) (int, bool))
+	return f
+}
+
+// cellString is pythonLikeString with the results' int keys (kwargs'
+// IntKeyArg, none when it has none) written as ints, in the order they
+// were added (IntKeySeqArg), as Python's str() writes a dict.
+func cellString(val interface{}, kwargs map[string]interface{}) (string, error) {
+	intKey := intKeyFunc(kwargs)
 	if intKey == nil {
-		return pythonLikeString(val)
+		return pythonLikeString(val), nil
 	}
-	return pyStrWith(val, cellKeyLess, &pyfmt.Options{IntKey: intKey})
+	if w, ok := val.(Workbook); ok {
+		return w.String(), nil
+	}
+	return pyfmt.StrWith(val, cellKeyLess, &pyfmt.Options{IntKey: intKey, IntKeySeq: intKeySeqFunc(kwargs)})
 }
 
 // formatTabulate is Python TTP's tabulate formatter
@@ -895,7 +948,9 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 		for j, v := range row {
 			switch v.(type) {
 			case []interface{}, map[string]interface{}:
-				cells[j] = cellString(v, intKeyFunc(kwargs))
+				if cells[j], err = cellString(v, kwargs); err != nil {
+					return nil, err
+				}
 			default:
 				cells[j] = v
 			}
@@ -950,10 +1005,15 @@ func PythonStr(v interface{}) string {
 }
 
 // PythonStrIntKeys is PythonStr with the results' int keys
-// (dynamic_path_key_to_int) written as ints: intKey reports them, as
-// pyfmt.Options.IntKey.
-func PythonStrIntKeys(v interface{}, intKey func(map[string]interface{}, string) (string, bool)) string {
-	return pyStrWith(v, nil, &pyfmt.Options{IntKey: intKey})
+// (dynamic_path_key_to_int) written as ints, in the order they were added
+// to their dict, as Python's str() writes them: intKey and seq report
+// them, as pyfmt.Options.IntKey and IntKeySeq. A dict with int and str
+// keys fails (pyfmt.ErrMixedKeyOrder).
+func PythonStrIntKeys(v interface{}, intKey func(map[string]interface{}, string) (string, bool), seq func(map[string]interface{}, string) (int, bool)) (string, error) {
+	if w, ok := v.(Workbook); ok {
+		return w.String(), nil
+	}
+	return pyfmt.StrWith(v, nil, &pyfmt.Options{IntKey: intKey, IntKeySeq: seq})
 }
 
 // Traverse is Python TTP's traverse output function

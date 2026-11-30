@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 198 / skipped-by-issue 1 / design 6 of 205
-gottp repros: pass 1059 / skipped-by-issue 1 / design 36 of 1096
-source-map parity: same 1268 / diverge 0 of 1268
-stream snapshots: 817 streamable of 1268 cases
+gottp repros: pass 1084 / skipped-by-issue 2 / design 36 of 1122
+source-map parity: same 1278 / diverge 0 of 1278
+stream snapshots: 827 streamable of 1278 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -1099,11 +1099,22 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue406_int_keys_tabulate_dict_cell` | a tabulate cell holding a dict writes its int keys as ints (#406) | passes |
 | `issue406_int_keys_table_int_headers` | `format="table"`: int headers are ints (#406) | passes |
 | `issue406_int_keys_table_key_column` | `format="table"`: the `key=` column holds ints (#406) | passes |
+| `issue406_int_keys_csv_key_column_unsorted` | ...with the vlans in the input as 100, 9, 10: the rows keep that order, as TTP's `dict_to_list` walks the dict (#406) | passes |
+| `issue406_int_keys_csv_dict_cell_unsorted` | ...and a csv cell's dict writes the int keys in that order (#406) | passes |
+| `issue406_int_keys_tabulate_key_column_unsorted` | ...a tabulate `key=` column's rows in that order (#406) | passes |
+| `issue406_int_keys_tabulate_int_headers_unsorted` | ...int headers still sorted by value, as TTP's table formatter sorts them (#406) | passes |
+| `issue406_int_keys_tabulate_dict_cell_unsorted` | ...a tabulate cell's dict in that order (#406) | passes |
+| `issue406_int_keys_tabulate_dict_cell_nested_unsorted` | ...and the int keys of a child group's dict, 7, 3 and 12, 1, in their order too (#406) | passes |
+| `issue406_int_keys_table_int_headers_unsorted` | `format="table"`: int headers sorted by value (#406) | passes |
+| `issue406_int_keys_table_key_column_unsorted` | `format="table"`: the `key=` column's rows in the input's order (#406) | passes |
+| `issue406_int_keys_tabulate_dict_cell_mixed_keys` | a tabulate cell's dict with int keys and a str key: TTP writes `{100: ..., 9: ..., 'blue': ...}`; gottp fails the parse, as it doesn't keep the order of str keys | #414 |
 | `issue412_tuple_arg_startswith_re` | `startswith_re(("a",))` is the regex `^('a',)`: `a` is dropped, `'a',z` kept (#412) | passes |
 | `issue412_tuple_arg_endswith_re` | the same for `endswith_re` (#412) | passes |
 | `issue412_tuple_arg_notstartswith_re` | the same for `notstartswith_re` (#412) | passes |
 | `issue412_tuple_arg_notendswith_re` | the same for `notendswith_re` (#412) | passes |
 | `issue413_vars_python_unclosed_bracket_loads_nothing` | an unnamed `<vars>` with a bracket left open loads nothing, as TTP logs the `SyntaxError`; a named one fails the compile (#413, `TestNamedVarsUnreadablePythonAndTextFailCompile`) | passes |
+| `issue413_named_vars_python_pass_if_docstring` | a named `<vars>` with `pass`, `if x:` and a docstring loads `{x: 1, y: 2}`, as TTP's `exec` gives (#413; running the body as a macro block gives what gottp reads) | passes |
+| `issue413_vars_python_unexpected_indent_loads_nothing` | an unnamed `<vars>` with an indented line loads nothing, as TTP logs the `SyntaxError`, so `set("x")` sets the text (#413) | passes |
 | `issue407_macro_loop_else_starred_del` | a macro block with `for ... else` at the top level and in a macro, a starred loop target, `first, *rest = x` and `del tmp[1:], first` (#407) | passes |
 | `issue416_macro_bool_is_int` | a macro with `n % 2 == 1 == True`, `True in [1, 2]`, `{1: "one"}.get(True)`, `d[True] = v` on `{1: ...}` and `[1, True, 0].count(1)` (#416) | passes |
 
@@ -1157,7 +1168,7 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 |---|---|---|---|
 | #414 | 1 |  | result dict key order: model TTP's insertion order (jinja2 prints dict keys in sorted order) |
 
-That is 1 case. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue: `issue276_validate_yangson_to_xml_key_order` under #414 and `issue293_lookup_macro_edit_shared` under #383. The table is built from `known_failures.json`; recount it from there when it changes.
+That is 1 case. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue, both under #414: `issue276_validate_yangson_to_xml_key_order` and `issue406_int_keys_tabulate_dict_cell_mixed_keys`. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

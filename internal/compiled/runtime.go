@@ -3023,6 +3023,11 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		if r.intKeys.Len() > 0 && intKeyFormats[o.Format] {
 			fkwargs = maps.Clone(kwargs)
 			fkwargs[output.IntKeyArg] = r.intKeys.Lookup
+			if o.Format != "pprint" && o.Format != "yaml" && o.Format != "json" {
+				// str() of a cell's dict and a key= column's rows are
+				// in Python's dict order.
+				fkwargs[output.IntKeySeqArg] = r.intKeys.Seq
+			}
 		}
 		formatted, err := formatFn(result, nil, fkwargs)
 		if err != nil {
@@ -3066,7 +3071,9 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
 			if r.intKeys.Len() > 0 {
-				printTerminalIntKeys(result, r.intKeys.Lookup)
+				if err := printTerminalIntKeys(result, r.intKeys); err != nil {
+					return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+				}
 			} else {
 				printTerminal(result)
 			}
@@ -3091,7 +3098,11 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			if r.intKeys.Len() > 0 {
 				if _, isStr := result.(string); !isStr {
 					// Python's str() of the value, its int keys ints.
-					fileValue = output.PythonStrIntKeys(result, r.intKeys.Lookup)
+					s, err := output.PythonStrIntKeys(result, r.intKeys.Lookup, r.intKeys.Seq)
+					if err != nil {
+						return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+					}
+					fileValue = s
 				}
 			}
 			if err := returners.File(r.policy(), fileValue, kwargs, returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
@@ -3301,22 +3312,29 @@ func outputReturners(attr string, set bool) []string {
 	return parts
 }
 
+// printTerminalIntKeys is printTerminal with the results' int keys
+// (dynamic_path_key_to_int) written as ints, in the order they were added
+// to their dict, as Python's str() writes them (#406); a dict with int and
+// str keys fails (pyfmt.ErrMixedKeyOrder).
+func printTerminalIntKeys(value interface{}, ik *IntKeys) error {
+	switch value.(type) {
+	case string, []byte:
+		printTerminal(value)
+	default:
+		s, err := output.PythonStrIntKeys(value, ik.Lookup, ik.Seq)
+		if err != nil {
+			return err
+		}
+		fmt.Println(strings.ReplaceAll(s, `\n`, "\n"))
+	}
+	return nil
+}
+
 // printTerminal is TTP's terminal returner: print(value) for a string, and
 // print(str(value).replace("\\n", "\n")) for anything else, so the line
 // ends with a newline. str(value) is Python's repr of the value; gottp
 // prints its Python-style form (output.PythonStr), with dict keys sorted,
 // as Go maps keep no insertion order. The colour attributes are ignored.
-// printTerminalIntKeys is printTerminal with the results' int keys
-// (dynamic_path_key_to_int) written as ints (#406).
-func printTerminalIntKeys(value interface{}, intKey func(map[string]interface{}, string) (string, bool)) {
-	switch value.(type) {
-	case string, []byte:
-		printTerminal(value)
-	default:
-		fmt.Println(strings.ReplaceAll(output.PythonStrIntKeys(value, intKey), `\n`, "\n"))
-	}
-}
-
 func printTerminal(value interface{}) {
 	switch v := value.(type) {
 	case string:

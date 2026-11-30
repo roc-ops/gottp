@@ -39,13 +39,15 @@ const (
 )
 
 // boolMethods are the methods rewritePython sends to pyBoolMethName: a
-// dict's update, setdefault and pop, a list's remove and a set's add,
-// which find a key or item equal in Python.
-var boolMethods = map[string]bool{"update": true, "setdefault": true, "pop": true, "remove": true, "add": true}
+// dict's update, setdefault and pop, a list's remove, a set's add and
+// setMethods, which find a key or item equal in Python.
+var boolMethods = map[string]bool{"update": true, "setdefault": true, "pop": true, "remove": true, "add": true,
+	"union": true, "difference": true, "intersection": true, "symmetric_difference": true,
+	"issubset": true, "issuperset": true, "isdisjoint": true, "discard": true}
 
 // boolHelpers are the helpers above, for pyHelpers.
 func boolHelpers() starlark.StringDict {
-	return starlark.StringDict{
+	h := starlark.StringDict{
 		pyEqName:       starlark.NewBuiltin(pyEqName, pyEqBuiltin),
 		pyInName:       starlark.NewBuiltin(pyInName, pyInBuiltin),
 		pyGetName:      starlark.NewBuiltin(pyGetName, pyGetBuiltin),
@@ -53,6 +55,13 @@ func boolHelpers() starlark.StringDict {
 		pyBoolKeysName: starlark.NewBuiltin(pyBoolKeysName, pyBoolKeysBuiltin),
 		pyBoolMethName: starlark.NewBuiltin(pyBoolMethName, pyBoolMethBuiltin),
 	}
+	for k, v := range setHelpers() {
+		h[k] = v
+	}
+	for k, v := range cmpHelpers() {
+		h[k] = v
+	}
+	return h
 }
 
 // boolNumber returns v as the number Python's bool is (0 or 1).
@@ -152,8 +161,8 @@ func pyEqual(a, b starlark.Value, depth int) (bool, error) {
 	return starlark.EqualDepth(a, b, depth)
 }
 
-// boolKeyAlt returns the key a dict might hold for k in Python: the int
-// for a bool, the bool for an int or float of 0 or 1.
+// boolKeyAlt returns the key a dict might hold for the scalar k in
+// Python: the int for a bool, the bool for an int or float of 0 or 1.
 func boolKeyAlt(k starlark.Value) (starlark.Value, bool) {
 	switch x := k.(type) {
 	case starlark.Bool:
@@ -170,41 +179,144 @@ func boolKeyAlt(k starlark.Value) (starlark.Value, bool) {
 	return nil, false
 }
 
+// hasBool reports whether the key k is a bool or a tuple holding one, at
+// any depth: a key Starlark hashes otherwise than Python's equal key.
+func hasBool(k starlark.Value) bool {
+	switch x := k.(type) {
+	case starlark.Bool:
+		return true
+	case starlark.Tuple:
+		for _, v := range x {
+			if hasBool(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// boolish reports whether the tuple k could equal another key in Python
+// but not in Starlark: it holds a bool, or an int or float of 0 or 1, at
+// any depth.
+func boolish(k starlark.Tuple) bool {
+	for _, v := range k {
+		switch x := v.(type) {
+		case starlark.Tuple:
+			if boolish(x) {
+				return true
+			}
+		default:
+			if _, ok := boolKeyAlt(x); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// canonKey is k with each bool, at any depth in a tuple, made the int it
+// equals: two keys are equal in Python when their canonKeys are equal in
+// Starlark (where 1 == 1.0, with one hash).
+func canonKey(k starlark.Value) starlark.Value {
+	switch x := k.(type) {
+	case starlark.Bool:
+		v, _ := boolNumber(x)
+		return v
+	case starlark.Tuple:
+		if !hasBool(x) {
+			return x
+		}
+		out := make(starlark.Tuple, len(x))
+		for i, v := range x {
+			out[i] = canonKey(v)
+		}
+		return out
+	}
+	return k
+}
+
+// findKey returns the key of keys (a dict's or a set's, got lazily) that
+// is k in Python, when k is a key Starlark could miss: a bool, an int or
+// float of 0 or 1 (the other is looked up with get), or a tuple holding
+// one, at any depth (keys are searched for one equal to it).
+func findKey(k starlark.Value, get func(starlark.Value) (bool, error), keys func() []starlark.Value) (starlark.Value, bool, error) {
+	if alt, ok := boolKeyAlt(k); ok {
+		found, err := get(alt)
+		return alt, found, err
+	}
+	t, ok := k.(starlark.Tuple)
+	if !ok || !boolish(t) {
+		return nil, false, nil
+	}
+	want := canonKey(t)
+	for _, key := range keys() {
+		kt, ok := key.(starlark.Tuple)
+		if !ok || len(kt) != len(t) {
+			continue
+		}
+		eq, err := starlark.Equal(canonKey(kt), want)
+		if err != nil {
+			return nil, false, err
+		}
+		if eq {
+			return key, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// pyDictFind returns d's own key that is k in Python.
+func pyDictFind(d *starlark.Dict, k starlark.Value) (starlark.Value, bool, error) {
+	_, found, err := d.Get(k)
+	if err != nil || found {
+		return k, found, err
+	}
+	return findKey(k, func(alt starlark.Value) (bool, error) {
+		_, found, err := d.Get(alt)
+		return found, err
+	}, d.Keys)
+}
+
 // pyDictGet is Python's lookup of k in d: a key equal to k in Python.
 func pyDictGet(d *starlark.Dict, k starlark.Value) (starlark.Value, bool, error) {
 	v, found, err := d.Get(k)
 	if err != nil || found {
 		return v, found, err
 	}
-	if alt, ok := boolKeyAlt(k); ok {
-		return d.Get(alt)
+	key, found, err := pyDictFind(d, k)
+	if err != nil || !found {
+		return nil, false, err
 	}
-	return nil, false, nil
+	return d.Get(key)
 }
 
 // pyDictKey returns d's own key equal to k in Python, or k.
 func pyDictKey(d *starlark.Dict, k starlark.Value) starlark.Value {
-	if _, found, err := d.Get(k); err != nil || found {
-		return k
-	}
-	if alt, ok := boolKeyAlt(k); ok {
-		if _, found, _ := d.Get(alt); found {
-			return alt
-		}
+	if key, found, err := pyDictFind(d, k); err == nil && found {
+		return key
 	}
 	return k
 }
 
-// pySetHas is Python's k in s.
-func pySetHas(s *starlark.Set, k starlark.Value) (bool, error) {
+// pySetFind returns s's own item that is k in Python.
+func pySetFind(s *starlark.Set, k starlark.Value) (starlark.Value, bool, error) {
 	found, err := s.Has(k)
 	if err != nil || found {
-		return found, err
+		return k, found, err
 	}
-	if alt, ok := boolKeyAlt(k); ok {
-		return s.Has(alt)
-	}
-	return false, nil
+	return findKey(k, s.Has, func() []starlark.Value {
+		var out []starlark.Value
+		for v := range s.Elements() {
+			out = append(out, v)
+		}
+		return out
+	})
+}
+
+// pySetHas is Python's k in s.
+func pySetHas(s *starlark.Set, k starlark.Value) (bool, error) {
+	_, found, err := pySetFind(s, k)
+	return found, err
 }
 
 // pyEqBuiltin is Python's a == b (pyEqual).
@@ -338,9 +450,10 @@ func pyBoolKeysBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tu
 	return args[0], nil
 }
 
+// anyBoolKey reports whether a key of keys holds a bool (hasBool).
 func anyBoolKey(keys []starlark.Value) bool {
 	for _, k := range keys {
-		if _, ok := k.(starlark.Bool); ok {
+		if hasBool(k) {
 			return true
 		}
 	}
@@ -357,6 +470,11 @@ func pyBoolMethBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starla
 	x, rest := args[0], args[1:]
 	name, _ := starlark.AsString(rest[0])
 	rest = rest[1:]
+	if s, ok := x.(*starlark.Set); ok && setMethods[name] && len(kwargs) == 0 {
+		if v, handled, err := setMethod(s, name, rest); handled {
+			return v, err
+		}
+	}
 	method, err := getattr(x, name)
 	if err != nil {
 		return nil, err

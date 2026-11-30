@@ -219,6 +219,11 @@ func pyIndexBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple
 		return nil, fmt.Errorf("%s: want 2 arguments", pyIndexName)
 	}
 	x, y := args[0], args[1]
+	switch x.(type) {
+	case starlark.String, *starlark.List, starlark.Tuple:
+		// A bool is an int index: [1, 2][True], "ab"[True] (#416).
+		y, _ = boolNumber(y)
+	}
 	if s, ok := x.(starlark.String); ok && !isASCII(string(s)) {
 		r := []rune(string(s))
 		i, err := starlark.AsInt32(y)
@@ -239,9 +244,6 @@ func pyIndexBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple
 		if v, found, err := pyDictGet(c, y); err == nil && found {
 			return v, nil
 		}
-	case *starlark.List, starlark.Tuple:
-		// A bool is an int index: [1, 2][True] (#416).
-		y, _ = boolNumber(y)
 	}
 	return starlarkIndex(x, y)
 }
@@ -331,6 +333,10 @@ func (runeSeq) Hash() (uint32, error)        { return 0, fmt.Errorf("unhashable"
 // sliceIndices are Python's (and Starlark's) slice indices of lo:hi:step
 // over n items, as Slice takes them.
 func sliceIndices(lo, hi, stepV starlark.Value, n int) (start, end, step int, err error) {
+	// A bool is an int (#416).
+	lo, _ = boolNumber(lo)
+	hi, _ = boolNumber(hi)
+	stepV, _ = boolNumber(stepV)
 	step = 1
 	if stepV != starlark.None {
 		if step, err = starlark.AsInt32(stepV); err != nil {

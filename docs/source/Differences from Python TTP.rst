@@ -23,8 +23,10 @@ API
   each of its entry points and an option for each constructor argument.
   With ``dynamic_path_key_to_int`` the Go results keep string keys, the
   json, yaml, pprint, table, csv and tabulate formatters and the terminal
-  and file returners write the keys TTP makes ints as TTP does, and
-  anything else that would show them fails the parse
+  and file returners write the keys TTP makes ints as TTP does (in the
+  order they were added, where TTP's dict order shows), and anything else
+  that would show them, or a dict with int and str keys there, fails the
+  parse
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#dynamic_path_key_to_int-keeps-string-keys-385>`__). TTP's keyword
   arguments go in an options struct, and ``add_function`` takes Go funcs. A
   directory given to ``AddTemplate`` or ``AddInput`` is read in name order,
