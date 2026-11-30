@@ -860,7 +860,24 @@ func unicodeCategory(name string) cpSet {
 	if s, ok := categoryCache.Load(name); ok {
 		return s.(cpSet)
 	}
-	set := tableSet(unicode.Categories[name])
+	var set cpSet
+	switch name {
+	case "Cn":
+		// Go 1.24's tables have no Cn and a C without it; Go 1.25's have
+		// both. The unassigned code points are those of no other category.
+		var assigned cpSet
+		for _, c := range []string{"L", "M", "N", "P", "S", "Z", "Cc", "Cf", "Co", "Cs"} {
+			assigned = assigned.union(tableSet(unicode.Categories[c]))
+		}
+		set = assigned.complement()
+	case "C":
+		set = unicodeCategory("Cn")
+		for _, c := range []string{"Cc", "Cf", "Co", "Cs"} {
+			set = set.union(tableSet(unicode.Categories[c]))
+		}
+	default:
+		set = tableSet(unicode.Categories[name])
+	}
 	categoryCache.Store(name, set)
 	return set
 }
