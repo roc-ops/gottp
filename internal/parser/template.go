@@ -2174,6 +2174,12 @@ func (t *Template) parseVars(elem xmlElement) error {
 		}
 	}
 
+	if _, named := elem.Attrs["name"]; named && attrs["include"] == "" {
+		if why := varsLoadNone(elem.Content, load); why != "" {
+			return fmt.Errorf("<vars name=%q>: AttributeError: 'NoneType' object has no attribute 'keys': %s, so Python TTP's parse_vars, which reads the keys a named tag loads, fails when it loads the template", name, why)
+		}
+	}
+
 	parsed := make(map[string]interface{})
 	var order variable.VarsOrder
 	if strings.TrimSpace(elem.Content) != "" || included != nil {
@@ -2216,6 +2222,46 @@ func (t *Template) parseVars(elem xmlElement) error {
 		})
 	}
 	return nil
+}
+
+// varsLoadNone says why Python TTP's load_struct loads None for a <vars>
+// body content in format load without include=, or returns "": an empty
+// body (in any format), a json body that isn't JSON or is null, a yaml
+// body that is null (blank, only comments, "---" or "null"), and a python
+// body of comments only (exec defines nothing and eval raises
+// SyntaxError). A python body with other syntax errors loads None too,
+// which gottp's python reading can't tell; a yaml body that doesn't parse
+// loads {} in TTP.
+func varsLoadNone(content, load string) string {
+	if content == "" {
+		return "its body is empty"
+	}
+	switch strings.ToLower(load) {
+	case "json":
+		v, err := pyjson.Loads([]byte(content))
+		if err != nil {
+			return "its json body doesn't parse"
+		}
+		if v == nil {
+			return "its json body is null"
+		}
+	case "yaml":
+		var v interface{}
+		if err := variable.UnmarshalYAML([]byte(content), &v); err == nil && v == nil {
+			return "its yaml body is null"
+		}
+	case "python":
+		if strings.TrimSpace(content) == "" {
+			return ""
+		}
+		for _, line := range strings.Split(content, "\n") {
+			if l := strings.TrimSpace(line); l != "" && !strings.HasPrefix(l, "#") {
+				return ""
+			}
+		}
+		return "its python body is only comments"
+	}
+	return ""
 }
 
 // PythonLineWarnings describes the lines of a python <vars> or <lookup>

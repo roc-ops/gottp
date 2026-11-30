@@ -1,0 +1,9 @@
+<group name="re">
+re {{ m | re(".*") | mac_eui }}
+</group>
+<group name="line">
+{{ m | _line_ | mac_eui | _start_ }}
+</group>
+<group name="word">
+w {{ m | WORD | mac_eui }}
+</group>

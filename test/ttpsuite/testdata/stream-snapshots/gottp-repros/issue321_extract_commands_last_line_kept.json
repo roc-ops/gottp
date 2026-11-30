@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"lines","src_range":[1,50],"record":{"line":"mx1\u003e show configuration interfaces | display set"}},
+  {"group_path":"lines","src_range":[50,93],"record":{"line":"set interfaces ge-0/0/0 description uplink"}},
+  {"group_path":"lines","src_range":[93,100],"record":{"line":"admin@"}}
+ ]
+}

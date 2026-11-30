@@ -183,6 +183,58 @@ func TestEmptyFirstLoop(t *testing.T) {
 	}
 }
 
+// A replacement can't name a group that can match empty inside a repeated
+// group that can match empty: Python's capture is that of a last, empty,
+// iteration, Go's the one before (#337). Other groups replace as in
+// Python 3.12 (results checked with re.sub).
+func TestEmptyLoopCaptureReplacement(t *testing.T) {
+	for _, tc := range []struct{ pattern, repl, s string }{
+		{`(a|)+`, `<\1>`, "a"},
+		{`(\d*\.?)+`, `<\1>`, "1.2"},
+		{`((a)|b?)+`, `<\1>`, "ab"},
+		{`(a?)+`, `<\g<1>>`, "aa"},
+		{`(?P<x>a|)*`, `<\g<x>>`, "a"},
+		{`(a|){2,}`, `<\1>`, "a"},
+	} {
+		re, err := Compile(tc.pattern)
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", tc.pattern, err)
+		}
+		_, err = re.Sub(tc.repl, tc.s, 0)
+		e, ok := err.(*Error)
+		if !ok || !e.Unsupported || !strings.Contains(e.Msg, "#337") {
+			t.Errorf("Sub(%q, %q) on %q: err = %v, want an unsupported #337 error", tc.pattern, tc.repl, tc.s, err)
+		}
+		if err := re.CheckReplacement(tc.repl); err == nil {
+			t.Errorf("CheckReplacement(%q) for %q = nil, want an error", tc.repl, tc.pattern)
+		}
+	}
+	for _, tc := range []struct{ pattern, repl, s, want string }{
+		{`(a|)+`, `<\g<0>>`, "a", "<a><>"},
+		{`((a)|b?)+`, `<\2>`, "ab", "<a><>"},
+		{`(?:(a)|)+`, `<\1>`, "a", "<a><>"},
+		{`(a|b)+`, `<\1>`, "ab", "<b>"},
+		{`(a|)`, `<\1>`, "a", "<a><>"},
+		// A bounded or lazy repetition captures what Python's does (the
+		// results are Python's re.sub).
+		{`(a|){1,3}`, `<\1>`, "a", "<><>"},
+		{`(a|){1,3}`, `<\1>`, "aaaa", "<a><><>"},
+		{`(a|){2}`, `<\1>`, "a", "<><>"},
+		{`(\d*\.?){1,4}`, `<\1>`, "1.2", "<><>"},
+		{`(a?)+?`, `<\1>`, "aa", "<a><a><>"},
+		{`(a|)*?b`, `<\1>`, "aab", "<a>"},
+	} {
+		re, err := Compile(tc.pattern)
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", tc.pattern, err)
+		}
+		got, err := re.Sub(tc.repl, tc.s, 0)
+		if err != nil || got != tc.want {
+			t.Errorf("Sub(%q, %q) on %q = %q, %v; want %q", tc.pattern, tc.repl, tc.s, got, err, tc.want)
+		}
+	}
+}
+
 // CompileMatchOnly accepts what Compile rejects for #337: whether there is
 // a match doesn't depend on which one the engine picks.
 func TestCompileMatchOnly(t *testing.T) {

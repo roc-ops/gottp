@@ -1,0 +1,8 @@
+<group>
+v {{ x }}
+foo {{ a | ROW | set("a") }}
+bar {{ b | _line_ | lower | set("abc") }}
+baz {{ c | DIGIT | set("c") | upper }}
+qux {{ d | re("\\d+") | set("d") }}
+quux {{ e | ORPHRASE | upper | set("e") }}
+</group>

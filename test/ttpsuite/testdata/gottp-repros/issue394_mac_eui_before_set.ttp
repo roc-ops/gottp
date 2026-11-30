@@ -1,0 +1,5 @@
+<group>
+v {{ x }}
+aa:bb:cc:dd:ee:ff {{ y | mac_eui | set("a") }}
+ aa.bb {{ z | mac_eui | set("b") }}
+</group>

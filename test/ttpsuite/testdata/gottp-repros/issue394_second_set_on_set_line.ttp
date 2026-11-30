@@ -1,0 +1,5 @@
+<group>
+v {{ x }}
+ch {{ c | set("v") | set("w") }}
+baz {{ w | upper | set("q") }}
+</group>

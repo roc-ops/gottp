@@ -93,6 +93,11 @@ type pyLiteralParser struct {
 	depth int
 	// tuple is set when the last list or tuple read was a tuple.
 	tuple bool
+	// unhashable is, for the last value read, the type Python's hash()
+	// of it names in its TypeError: "list" or "dict" for a list or a
+	// dict, and for a tuple the first such type it holds, at any depth;
+	// "" for a hashable value.
+	unhashable string
 	// keys, when not nil, records the dicts' keys that aren't strings.
 	keys keyTypes
 	// order, when not nil, records each dict's keys in written order.
@@ -118,11 +123,21 @@ func PythonValueAt(s string, i int, names bool) (interface{}, int, error) {
 // when it is a []interface{}, is a tuple rather than a list: both read as
 // []interface{}, but some Python functions take only one of them.
 func PythonValueTupleAt(s string, i int, names bool) (v interface{}, next int, tuple bool, err error) {
+	v, next, tuple, _, err = PythonValueHashAt(s, i, names)
+	return v, next, tuple, err
+}
+
+// PythonValueHashAt is PythonValueTupleAt that also reports, as
+// unhashable, the type Python's hash() of the value names in its
+// TypeError ("list" or "dict"), or "" when the value is hashable: a
+// tuple is unhashable when it holds a list or a dict at any depth
+// (("a", ["b"]) is "list").
+func PythonValueHashAt(s string, i int, names bool) (v interface{}, next int, tuple bool, unhashable string, err error) {
 	p := &pyLiteralParser{s: s, i: i, names: names}
 	p.skipSpace()
 	v, err = p.value()
 	_, seq := v.([]interface{})
-	return v, p.i, seq && p.tuple, err
+	return v, p.i, seq && p.tuple, p.unhashable, err
 }
 
 func (p *pyLiteralParser) skipSpace() {
@@ -161,11 +176,18 @@ func (p *pyLiteralParser) value() (interface{}, error) {
 		p.i++
 		switch c {
 		case '[':
-			return p.sequence(']')
+			v, err := p.sequence(']')
+			p.unhashable = "list"
+			return v, err
 		case '(':
 			return p.sequence(')')
 		}
-		return p.dict()
+		v, err := p.dict()
+		p.unhashable = "dict"
+		return v, err
+	}
+	p.unhashable = ""
+	switch c := p.s[p.i]; {
 	case c == '"' || c == '\'':
 		return p.stringLiterals()
 	case IdentStartAt(p.s, p.i):
@@ -209,10 +231,12 @@ func (p *pyLiteralParser) value() (interface{}, error) {
 func (p *pyLiteralParser) sequence(end byte) (interface{}, error) {
 	items := []interface{}{}
 	comma := false
+	inner := "" // the first unhashable type among the items
 	for {
 		p.skipSpace()
 		if p.i < len(p.s) && p.s[p.i] == end {
 			p.i++
+			p.unhashable = inner
 			if end == ')' && len(items) == 1 && !comma {
 				return items[0], nil
 			}
@@ -222,6 +246,9 @@ func (p *pyLiteralParser) sequence(end byte) (interface{}, error) {
 		v, err := p.value()
 		if err != nil {
 			return nil, err
+		}
+		if inner == "" {
+			inner = p.unhashable
 		}
 		items = append(items, v)
 		p.skipSpace()

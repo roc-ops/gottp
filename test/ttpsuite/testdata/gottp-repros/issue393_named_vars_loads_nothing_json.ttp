@@ -1,0 +1,6 @@
+<vars name="v" load="json">
+{}
+</vars>
+<group name="g">
+interface {{ n }}
+</group>

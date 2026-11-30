@@ -149,14 +149,18 @@ Matching and regexes
   as ``(?:|a)+`` or ``(\s*|-)+``, fails the compile, since Python ends the
   repetition at the empty match; one that tries a non-empty match first, such as
   ``(a|)+``, matches as in Python but captures its last non-empty iteration,
-  where Python captures a last empty one
+  where Python captures a last empty one, so a ``resub`` or ``resuball``
+  replacement that names such a group in a greedy repetition without a
+  maximum fails
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-repeated-group-that-can-match-empty-337>`__).
 * A scoped ``(?a:...)`` negated category at the start of a regex (``(?a:\S)``)
   finds what Python's regex engine matches; CPython's ``re.search`` skips
   some such matches through a search optimization bug
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#research-and-a-scoped-a-category-at-the-start-of-a-regex-cpython-quirk>`__).
 * ``default()`` without a regex matches any text, so it can make a last column
-  optional; TTP uses ``WORD``
+  optional; TTP uses ``WORD``. A ``default()`` column with a regex of its own
+  doesn't need the separator before it when TTP's regex, which does, doesn't
+  match the line
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#default-without-a-regex-gottp-extension-64>`__).
 * ``set()`` after a capturing variable on a line with other text sets the
   variable whenever the line matches, where TTP never sets it; on a line of
@@ -198,6 +202,10 @@ Matching and regexes
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#-_start_--re--gottp-extension-136>`__).
 * A trailing ``\r`` (CRLF input) is trimmed from each data line
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#carriage-returns-in-crlf-input-deliberate>`__).
+* The last line of input data that doesn't end in a newline (an input
+  macro's or ``extract_commands``' output) is parsed; TTP's ``run_re`` drops
+  the data's last character, and so that line
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#the-last-line-of-input-data-that-doesnt-end-in-a-newline-gottp-extension-321>`__).
 
 Function arguments and type methods
 -----------------------------------
@@ -210,9 +218,6 @@ Function arguments and type methods
 * ``greaterthan``, ``lessthan`` and the lookups' table name read a string
   argument naming a template variable as its value; TTP reads the text
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#greaterthan-lessthan-and-the-lookups-table-name-read-a-template-variable-gottp-extension-327>`__).
-  A list or dict argument TTP looks up in its variables raises when a match
-  reaches the call, where TTP raises when it loads the template
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-list-or-dict-argument-that-ttp-looks-up-in-its-template-variables-326-373>`__).
 * A match variable's ``chain()`` sees the variables the template is built
   with, as TTP's does; a variable passed only to ``Parse`` comes too late
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-match-variables-chain-naming-a-variable-given-only-when-parsing-357-372>`__).

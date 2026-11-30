@@ -1,0 +1,21 @@
+{
+ "records": [
+  {"group_path":"re","src_range":[0,20],"record":{"m":"aabb.ccdd.eeff  "}},
+  {"group_path":"re","src_range":[20,39],"record":{"m":"aabb.ccdd.eeff\t"}},
+  {"group_path":"re","src_range":[39,112],"record":{"m":""}},
+  {"group_path":"line","src_range":[0,20],"record":{"m":"re aabb.ccdd.eeff  "}},
+  {"group_path":"line","src_range":[20,39],"record":{"m":"re aabb.ccdd.eeff\t"}},
+  {"group_path":"line","src_range":[39,43],"record":{"m":"re "}},
+  {"group_path":"line","src_range":[43,51],"record":{"m":" aa-bb "}},
+  {"group_path":"line","src_range":[51,70],"record":{"m":"w aabbccddeeff0011"}},
+  {"group_path":"line","src_range":[70,88],"record":{"m":"w aabbccddeeff001"}},
+  {"group_path":"line","src_range":[88,94],"record":{"m":"w ..."}},
+  {"group_path":"line","src_range":[94,104],"record":{"m":"w ÄBCDEF"}},
+  {"group_path":"line","src_range":[104,112],"record":{"m":"w aabbc"}},
+  {"group_path":"word","src_range":[51,70],"record":{"m":"aa:bb:cc:dd:ee:ff:00:11"}},
+  {"group_path":"word","src_range":[70,88],"record":{"m":"aa:bb:cc:dd:ee:ff:00:1"}},
+  {"group_path":"word","src_range":[88,94],"record":{"m":"..."}},
+  {"group_path":"word","src_range":[94,104],"record":{"m":"äb:cd:ef:00:00:00"}},
+  {"group_path":"word","src_range":[104,112],"record":{"m":"aa:bb:c0:00:00:00"}}
+ ]
+}

@@ -1,0 +1,3 @@
+<group>
+M {{ a | re(".+") }} {{ b | DIGIT | default("0") }} end {{ c }}
+</group>

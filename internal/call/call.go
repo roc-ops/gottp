@@ -57,12 +57,27 @@ type Call struct {
 	// tupleArg[i] is true when Args[i] is a tuple literal; nil when no
 	// argument is one.
 	tupleArg []bool
+	// unhashArg[i] is the type Python's hash() of Args[i] names in its
+	// TypeError ("list" or "dict"; for a tuple, one it holds), "" for a
+	// hashable argument; nil when every argument is hashable.
+	unhashArg []string
 }
 
 // IsTuple reports whether positional argument i is a tuple: a list and a
 // tuple are both []interface{} in Args.
 func (c *Call) IsTuple(i int) bool {
 	return i >= 0 && i < len(c.tupleArg) && c.tupleArg[i]
+}
+
+// Unhashable returns the type Python's hash() of positional argument i
+// names in its TypeError: "list" or "dict" for a list or a dict literal,
+// and for a tuple one it holds at any depth (("a", ["b"]) is "list"); ""
+// for a hashable argument.
+func (c *Call) Unhashable(i int) string {
+	if i >= 0 && i < len(c.unhashArg) {
+		return c.unhashArg[i]
+	}
+	return ""
 }
 
 // Resolvable reports whether positional argument i is a string that a
@@ -195,11 +210,11 @@ func Parse(text string) (*Call, error) {
 	}
 	c := &Call{Name: name, Text: text}
 	if hasOptions && options != "" {
-		args, tuples, kwargs, notes, err := parseArgs(text, len(text)-1-len(options), options)
+		args, tuples, unhash, kwargs, notes, err := parseArgs(text, len(text)-1-len(options), options)
 		if err != nil {
 			return nil, fmt.Errorf("cannot read the arguments of %q: %v", text, err)
 		}
-		c.Args, c.tupleArg, c.Kwargs, c.Notes = args, tuples, kwargs, notes
+		c.Args, c.tupleArg, c.unhashArg, c.Kwargs, c.Notes = args, tuples, unhash, kwargs, notes
 	}
 	c.derive()
 	return c, nil
@@ -207,7 +222,7 @@ func Parse(text string) (*Call, error) {
 
 // WithArgs returns a copy of c with the positional arguments args and the
 // keyword arguments kwargs. The first len(c.Args) of args keep their
-// tuple marks; the others are no tuples. An argument i with literal[i]
+// tuple marks and Unhashable types; the others are no tuples. An argument i with literal[i]
 // true is never replaced by a template variable (ResolvedStrs).
 func (c *Call) WithArgs(args []interface{}, kwargs []Kwarg, literal []bool) *Call {
 	n := &Call{Name: c.Name, Text: c.Text, Args: args, Kwargs: kwargs, Notes: c.Notes}
@@ -217,6 +232,12 @@ func (c *Call) WithArgs(args []interface{}, kwargs []Kwarg, literal []bool) *Cal
 				n.tupleArg = make([]bool, len(args))
 			}
 			n.tupleArg[i] = true
+		}
+		if k := c.Unhashable(i); k != "" {
+			if n.unhashArg == nil {
+				n.unhashArg = make([]string, len(args))
+			}
+			n.unhashArg[i] = k
 		}
 	}
 	n.derive()
@@ -302,11 +323,12 @@ func isSpace(c byte) bool {
 // keyword argument, a repeated keyword argument and literals nested too
 // deeply. text is the whole call and off is the offset of options in it,
 // for the notes. tuples[i] is true when args[i] is a tuple; tuples is nil
-// when none is.
-func parseArgs(text string, off int, s string) (args []interface{}, tuples []bool, kwargs []Kwarg, notes []string, err error) {
+// when none is. unhash[i] is Call.Unhashable(i); unhash is nil when every
+// argument is hashable.
+func parseArgs(text string, off int, s string) (args []interface{}, tuples []bool, unhash []string, kwargs []Kwarg, notes []string, err error) {
 	segs, err := splitArgs(s)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	for _, seg := range segs {
 		i := seg.start
@@ -318,32 +340,32 @@ func parseArgs(text string, off int, s string) (args []interface{}, tuples []boo
 				key = s[i:j]
 				i = skipSpace(s, k+1)
 				if i >= seg.end {
-					return nil, nil, nil, nil, fmt.Errorf("keyword argument %s has no value", key)
+					return nil, nil, nil, nil, nil, fmt.Errorf("keyword argument %s has no value", key)
 				}
 			}
 		}
 		raw := s[i:seg.end]
-		v, next, tuple, err := variable.PythonValueTupleAt(raw, 0, true)
+		v, next, tuple, kind, err := variable.PythonValueHashAt(raw, 0, true)
 		switch {
 		case err == nil && skipSpace(raw, next) == len(raw):
 		case err != nil && strings.Contains(err.Error(), "nested more than"):
-			return nil, nil, nil, nil, fmt.Errorf("%v at offset %d", err, i)
+			return nil, nil, nil, nil, nil, fmt.Errorf("%v at offset %d", err, i)
 		case errors.Is(err, variable.ErrBytesLiteral):
-			return nil, nil, nil, nil, fmt.Errorf("argument %s: %w", raw, err)
+			return nil, nil, nil, nil, nil, fmt.Errorf("argument %s: %w", raw, err)
 		default:
-			v, tuple = raw, false
+			v, tuple, kind = raw, false, ""
 			notes = append(notes, rawArgNote(text, off+i, off+seg.end, raw))
 		}
 		if key != "" {
 			for _, kw := range kwargs {
 				if kw.Key == key {
-					return nil, nil, nil, nil, fmt.Errorf("keyword argument repeated: %s", key)
+					return nil, nil, nil, nil, nil, fmt.Errorf("keyword argument repeated: %s", key)
 				}
 			}
 			kwargs = append(kwargs, Kwarg{Key: key, Value: v})
 		} else {
 			if len(kwargs) > 0 {
-				return nil, nil, nil, nil, fmt.Errorf("positional argument follows keyword argument")
+				return nil, nil, nil, nil, nil, fmt.Errorf("positional argument follows keyword argument")
 			}
 			if tuple {
 				if tuples == nil {
@@ -351,10 +373,16 @@ func parseArgs(text string, off int, s string) (args []interface{}, tuples []boo
 				}
 				tuples[len(args)] = true
 			}
+			if kind != "" {
+				if unhash == nil {
+					unhash = make([]string, len(segs))
+				}
+				unhash[len(args)] = kind
+			}
 			args = append(args, v)
 		}
 	}
-	return args, tuples, kwargs, notes, nil
+	return args, tuples, unhash, kwargs, notes, nil
 }
 
 // argSpan is one argument of a call's options: s[start:end], trimmed.
