@@ -18,7 +18,12 @@ import (
 // literals at line breaks and at the end of runs of whitespace (in
 // parentheses at the top level).
 func PFormat(data interface{}) (string, error) {
-	v, err := newVal(data, 0)
+	return PFormatWith(data, nil)
+}
+
+// PFormatWith is PFormat, reading data with opts.
+func PFormatWith(data interface{}, opts *Options) (string, error) {
+	v, err := newValWith(data, 0, opts)
 	if err != nil {
 		return "", err
 	}
@@ -67,8 +72,8 @@ func (p *printer) formatDictItems(v *val, indent, allowance, level int) {
 	indent += p.perLevel
 	delimnl := ",\n" + strings.Repeat(" ", indent)
 	last := len(v.keys) - 1
-	for i, k := range v.keys {
-		rep := call.Repr(k)
+	for i := range v.keys {
+		rep := v.keyRepr(i)
 		p.b.WriteString(rep)
 		p.b.WriteString(": ")
 		a := 1

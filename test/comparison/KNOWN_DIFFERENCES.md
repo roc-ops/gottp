@@ -456,6 +456,17 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 
 ## Template variables and getters
 
+### `dynamic_path_key_to_int` keeps string keys (#385)
+- **gottp:** with `ParserOptions.DynamicPathKeyToInt` (`ParseOptions.DynamicPathKeyToInt`) the Go results keep every key a string (`"10"`); the parse records which result path keys TTP makes ints, and `format="json"` (sorted by value, as `json.dumps(sort_keys=True)` sorts ints), `"yaml"` and `"pprint"` write them as TTP does. The parse fails where string keys can't give TTP's results: an output that would show the keys otherwise (another format, an output function other than `traverse`, a `terminal`, `file` or `syslog` returner without a text format, a custom formatter or returner), two keys that are one int in TTP (`01` and `1`, which TTP merges), a key of digits `int()` can't read (`²`, TTP's `ValueError`), a path key next to a record key of the same text, a dict with int and str keys for json (TTP's `TypeError`) or yaml (PyYAML writes it unsorted, in insertion order), and a second record at a path with an int key (below). `ParseStream` ignores the option. A path key is marked with the map that holds it, so a key a macro or another output function copies is no longer marked; those outputs fail rather than write it as a string.
+- **Python TTP 0.10.1:** the results hold `int` keys. A second record at a path with an int key that doesn't end in `*` (`<group name="static.5">` matching twice, or a repeated `{{ vid }}`) makes `value_to_list` look the key up as a str, miss it, and set the key before it to `None`, dropping its records (`{'static': None}`).
+- **Why:** an `int` key would change the Go result type (`map[string]interface{}`) callers rely on; the formatters that show a key's type get TTP's text without it. Dropping the records with `None` would lose data, so gottp fails there.
+- **Test status:** `gottp-repros/issue385_*` (`issue385_second_record_at_int_key` is the design case); `TestDynamicPathKeyToIntCompiled`, `TestDynamicPathKeyToIntResultWithOptions`, `TestDynamicPathKeyToIntFails`; `TestIntKeys` in `internal/pyfmt`, `TestPathKeyInt` in `internal/pymethod`.
+
+### Custom variable getters with the native API (#400)
+- **gottp:** with `PythonParser`, a template's variable getters are those known when it was added, as in TTP: a custom getter `AddFunction` adds after `AddTemplate` is not one for that template. `CompiledTemplate` has no such order: a `Functions.Variable` from `CompileOptions` or `ParseOptions` makes a `<vars>` or `CompileOptions.Vars` value naming it a getter. Variables passed to `Parse` (its `vars` or `ParseOptions.Vars`) override a getter of the same name, as they override `<vars>`; `PythonParser.AddVars` after `AddTemplate` doesn't, as in TTP.
+- **Python TTP 0.10.1:** has only the `ttp` object's order.
+- **Test status:** `TestPythonParserGetterOrder`, `TestCompileVarsGetters`; `gottp-repros/issue399_*`.
+
 ### `<vars>` expressions are kept as text, and bytes fail the compile (#242)
 - **gottp:** a `<vars>` value that is a Python expression rather than a literal (`e = 1 + 2`) is kept as its text (`"1 + 2"`), with a `GetWarnings()` entry; a value that is the name of an earlier variable (`b = a`) is that variable's value, as in TTP. A value with a bytes literal (`b = b"x"`, `d = {"a": rb"x"}`), in `<vars>`, a `python` `<lookup>` or an `<output>` or `<input>` body, and a `yaml` `!!binary` value, fail the compile with an error saying bytes aren't supported; a bytes literal next to a str literal (`"a" b"b"`) fails with Python's SyntaxError message, `cannot mix bytes and nonbytes literals`.
 - **Python TTP 0.10.1:** runs `<vars>` with `exec`, so `e` is `3` and `b` is `b'x'` (PyYAML loads `!!binary` as bytes too; `"a" b"b"` is a SyntaxError, which TTP logs, loading nothing from the tag). Its functions, written for `str`, reject bytes or never match them, and its `json` and `yaml` outputs can't write them.
@@ -603,16 +614,4 @@ Inside a group, both load only the extended template's `<group>` and `<extend>` 
 
 ## Other open differences
 
-These are tracked as issues in the "v0.3 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
-
-- `ParserOptions` has no counterpart for `ttp()`'s `dynamic_path_key_to_int` (#385).
-- A variable passed with `ttp(vars=...)` (or `add_vars` before `add_template`) whose value names a variable getter (`gethostname`) runs the getter in TTP; gottp keeps the name as text (#399).
-- A custom variable getter added after `add_template` is not a getter for that template in TTP; in gottp it is (#400).
-- `to_ip` and `to_net` give text, not `ipaddress` objects, so `to_ip | network` and the other attributes aren't found; `to_net` keeps text that isn't a network; `to_ip("ipv4")`/`("ipv6")` raise with gottp's own message (#324).
-- `cidr_match` checks IPv4 addresses only and doesn't raise on a bad prefix (#325).
-- Match functions go on with a non-string value or argument where TTP raises (`exclude(1)`, `sformat(1)`, `item("x")`, `to_int | uptimeparse`), beyond the cases #317 fixed (#326).
-- Every string argument of a match function that names a template variable is that variable's value; TTP reads only the positional arguments of its `get_arg_from_vars` functions so (#327).
-- `rlookup` and `gpvlookup` differ from TTP's (#328).
-- A `set()` without a value on a line with no text loads, where TTP fails with `IndexError` (#329).
-- The Python-style API has no counterpart for `get_input_load`, `get_template`, `add_function`'s `returners`, `formatters` and `variable` scopes (#347), or `ttp()`'s `base_path` and `dynamic_path_key_to_int` (#348).
-- The full list is the [v0.3 TTP parity milestone](https://github.com/roc-ops/gottp/milestone/3).
+Differences not described above are tracked as issues in the [v0.3 TTP parity milestone](https://github.com/roc-ops/gottp/milestone/3). The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.

@@ -178,6 +178,9 @@ func (r *Runtime) parseVarsOverride(names []string) bool {
 		if _, ok := r.parseOptVars[name]; ok {
 			return true
 		}
+		if _, ok := r.parseLateVars[name]; ok {
+			return true
+		}
 	}
 	return false
 }
@@ -994,7 +997,7 @@ func (r *Runtime) itemizeToPath(ic *itemizeCtx, path []string, rec map[string]in
 	if !ok {
 		return nil
 	}
-	_, err := saveCurElements(ic.root, parts, value)
+	_, err := saveCurElements(ic.root, parts, value, r.intKeys)
 	return err
 }
 

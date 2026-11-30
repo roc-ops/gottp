@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/pyunicode"
 )
 
@@ -254,4 +255,31 @@ func IsAlnum(s string) bool {
 		}
 	}
 	return true
+}
+
+// PathKeyInt is Python TTP's dynamic_path_key_to_int for one result path
+// key: int(name) if name.isdigit() else name. isKey is false for a key
+// that stays a str (not all digits, or empty); otherwise n is the int's
+// decimal digits, without leading zeros. A key of digits int() can't read
+// (str.isdigit() takes superscripts such as ² that aren't decimal) is the
+// ValueError TTP raises.
+func PathKeyInt(name string) (n string, isKey bool, err error) {
+	if name == "" {
+		return "", false, nil
+	}
+	for _, r := range name {
+		if !isDigit(r) {
+			return "", false, nil
+		}
+	}
+	for _, r := range name {
+		if !isDecimal(r) {
+			return "", true, raise("ValueError", "invalid literal for int() with base 10: %s", call.Repr(name))
+		}
+	}
+	n = strings.TrimLeft(ASCIIDecimals(name), "0")
+	if n == "" {
+		n = "0"
+	}
+	return n, true, nil
 }

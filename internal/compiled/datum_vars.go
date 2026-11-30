@@ -53,12 +53,11 @@ func (r *Runtime) shareDefault(g *compiler.CompiledGroup, v, raw interface{}) in
 
 // datumVars returns the variables of one input datum: a copy of the parse's
 // variables vars (template <vars> overridden by the passed ones), with each
-// template variable whose value names a TTP variable getter (gethostname,
-// getfilename, get_time, ...) set to the getter's result on data, the
-// datum's text before input functions. As in TTP, a getter that finds
-// nothing (gethostname without a prompt) leaves the variable undefined. A
-// passed variable is never a getter: TTP's add_vars adds variables after
-// the template picked its getters (get_var_functions).
+// template variable that is a getter (templateGetter) set to the getter's
+// result on data, the datum's text before input functions. As in TTP, a
+// getter that finds nothing (gethostname without a prompt) leaves the
+// variable undefined, or the value added after the template
+// (ParseOptions.LateVars) when there is one.
 func (r *Runtime) datumVars(vars map[string]interface{}, d inputDatum) (map[string]interface{}, error) {
 	data := d.data
 	dv := make(map[string]interface{}, len(vars))
@@ -66,9 +65,9 @@ func (r *Runtime) datumVars(vars map[string]interface{}, d inputDatum) (map[stri
 		dv[k] = v
 	}
 	text := ""
-	for k, v := range r.compiled.Vars {
-		name, isStr := v.(string)
-		if !isStr || !r.isVarGetter(name) || r.parseVarsOverride([]string{k}) {
+	for _, k := range r.getterNames() {
+		name, ok := r.templateGetter(k)
+		if !ok {
 			continue
 		}
 		if text == "" {
@@ -95,11 +94,64 @@ func (r *Runtime) datumVars(vars map[string]interface{}, d inputDatum) (map[stri
 		}
 		if truthy(res) {
 			dv[k] = res
+		} else if late, ok := r.parseLateVars[k]; ok {
+			dv[k] = late
 		} else {
 			delete(dv, k)
 		}
 	}
 	return dv, nil
+}
+
+// getterNames returns the names of the variables that can be getters, in
+// sorted order: the template's <vars> and the variables it was compiled
+// with (CompileVars).
+func (r *Runtime) getterNames() []string {
+	names := make([]string, 0, len(r.compiled.Vars)+len(r.compiled.CompileVars))
+	for k := range r.compiled.Vars {
+		names = append(names, k)
+	}
+	for k := range r.compiled.CompileVars {
+		if _, ok := r.compiled.Vars[k]; !ok {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// templateGetter returns the getter the template variable k runs on each
+// datum, as Python TTP's get_var_functions picks them when the template is
+// created, from the template's variables: its <vars>, over the variables
+// it was compiled with (CompileVars: CompileOptions.Vars, the Python-style
+// API's ttp(vars=...) and AddVars before AddTemplate, #399). The variable
+// is a getter when its value is a string naming a getter the template
+// knows (isVarGetter). A value passed to the parse (Parse's vars,
+// ParseOptions.Vars) overrides it, so the variable is no getter, except a
+// compile variable passed again with its own value (the native API passes
+// CompileOptions.Vars as the parse's defaults). ParseOptions.LateVars
+// don't stop a getter (datumVars falls back to them).
+func (r *Runtime) templateGetter(k string) (string, bool) {
+	v, inVars := r.compiled.Vars[k]
+	if !inVars {
+		var ok bool
+		if v, ok = r.compiled.CompileVars[k]; !ok {
+			return "", false
+		}
+	}
+	name, isStr := v.(string)
+	if !isStr || !r.isVarGetter(name) {
+		return "", false
+	}
+	if _, ok := r.parseOptVars[k]; ok {
+		return "", false
+	}
+	if pv, ok := r.parseVars[k]; ok {
+		if s, isStr := pv.(string); inVars || !isStr || s != name {
+			return "", false
+		}
+	}
+	return name, true
 }
 
 // varGetters are TTP's variable functions (ttp/variable), run on the
@@ -254,7 +306,7 @@ func (r *Runtime) storeVarsWithName(results map[string]interface{}, dv map[strin
 		if !ok {
 			continue
 		}
-		if _, err := saveCurElements(results, parts, result); err != nil {
+		if _, err := saveCurElements(results, parts, result, r.intKeys); err != nil {
 			return err
 		}
 	}

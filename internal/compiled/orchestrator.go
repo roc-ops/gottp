@@ -37,6 +37,9 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	r.parseVars = vars
 	if options != nil {
 		r.parseOptVars = options.Vars
+		r.parseLateVars = options.LateVars
+		r.knownGetters = options.KnownVariableGetters
+		r.intKeys = options.IntKeys
 		r.templateResults = options.TemplateResults
 		r.lookupTemplates = options.LookupTemplates
 		r.clearedInputs = options.ClearedInputs
@@ -53,7 +56,7 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	// which nothing edits while it runs (match.SharedCopies): the compiled
 	// template's (found once for every parse, templateVarsStable) and the
 	// ones the parse passes.
-	r.sharedCopies = match.NewSharedCopies(r.templateVarsStable, r.parseVars, r.parseOptVars)
+	r.sharedCopies = match.NewSharedCopies(r.templateVarsStable, r.parseVars, r.parseOptVars, r.parseLateVars)
 
 	// Template vars (from the <vars> tag) are the base; passed vars override them.
 	if r.compiled.Vars != nil || vars != nil {
@@ -66,7 +69,16 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 		}
 		vars = mergedVars
 	}
-	// ParseOptions.Vars has the highest precedence.
+	// ParseOptions.LateVars come over them, and ParseOptions.Vars has the
+	// highest precedence.
+	if options != nil && options.LateVars != nil {
+		if vars == nil {
+			vars = make(map[string]interface{})
+		}
+		for k, v := range options.LateVars {
+			vars[k] = v
+		}
+	}
 	if options != nil && options.Vars != nil {
 		if vars == nil {
 			vars = make(map[string]interface{})
@@ -78,7 +90,7 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	// A chain= or functions= may name a variable the parse passes, so
 	// whether the parse must match every group before it finishes any is
 	// decided again with the parse's variables (#227).
-	if len(r.parseVars) > 0 || len(r.parseOptVars) > 0 {
+	if len(r.parseVars) > 0 || len(r.parseOptVars) > 0 || len(r.parseLateVars) > 0 {
 		compileGroupFns := r.compileFunctions != nil && len(r.compileFunctions.Group) > 0
 		r.finishAfterAll = compiler.FinishAfterAllMatchedVars(r.compiled, compileGroupFns, vars)
 		r.writesVars = compiler.FinishAfterAllMatchedVars(r.compiled, true, vars)

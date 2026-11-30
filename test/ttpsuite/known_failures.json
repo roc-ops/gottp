@@ -126,6 +126,9 @@
   "test_misc/test_inner_group_strange_parsing_results": {
    "reason": "design: python macro (uses _ttp_[\"match\"][\"to_ip\"], str.format and the ipaddress object API)"
   },
+  "gottp-repros/issue385_second_record_at_int_key": {
+   "reason": "design: with dynamic_path_key_to_int a second record at a path with an int key makes TTP's value_to_list miss the key (it looks it up as a str) and set the path's parent to None, dropping the records; gottp fails the parse instead of dropping them (#385)"
+  },
   "test_output_formatters/test_jinja2_formatter": {
    "issue": 414,
    "reason": "{{ _data_ }} prints the results' dicts with their keys in sorted order, where TTP prints them in insertion order"

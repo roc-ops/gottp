@@ -1,0 +1,8 @@
+<vars>
+v = "gethostname"
+</vars>
+<group name="g">
+i {{ n }}
+{{ h | set(v) }}
+</group>
+<output condition="v, zzz" format="json"/>

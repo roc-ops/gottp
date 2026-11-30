@@ -146,6 +146,13 @@ type CompileOptions struct {
 	// parse time can't feed chain() or re(). LoadCompiledTemplateWithOptions
 	// takes them as parse variables only: the saved template's chain()
 	// and re() calls were read when it was compiled.
+	//
+	// As with ttp(vars=...), a variable whose value names a variable
+	// getter (gethostname, getfilename, a Functions.Variable) is a getter:
+	// it is set to the getter's result on each input, unless the
+	// template's <vars> sets the name or the parse passes another value
+	// for it (#399). Variables LoadCompiledTemplateWithOptions takes are
+	// parse variables, and never getters.
 	Vars Vars
 }
 
@@ -1026,6 +1033,9 @@ func internalParseOptions(options *ParseOptions, validate bool) (*compiled.Parse
 		Functions:       convertFunctions(options.Functions),
 		MacroLimits:     options.MacroLimits.internalLimits(),
 	}
+	if options.DynamicPathKeyToInt {
+		opts.IntKeys = compiled.NewIntKeys()
+	}
 	if validate && options.YANGModules != nil {
 		moduleSet, err := loadYANGModules(options.YANGModules)
 		if err != nil {
@@ -1271,7 +1281,10 @@ type Functions struct {
 	// name, which the Sandbox option then allows.
 	Returner map[string]ReturnerFunc
 	// Variable are custom template variable getters; they replace a
-	// built-in getter (gethostname, getfilename, ...) of the name.
+	// built-in getter (gethostname, getfilename, ...) of the name. A
+	// template variable naming one, in <vars> or CompileOptions.Vars, is a
+	// getter whether the function comes with CompileOptions or
+	// ParseOptions (PythonParser.AddFunction follows TTP's order instead).
 	Variable map[string]VariableFunc
 }
 
@@ -1307,6 +1320,21 @@ type ParseOptions struct {
 	// Functions provides custom functions injected at parse time, organized by scope.
 	// Custom functions override built-in functions with the same name.
 	Functions *Functions
+
+	// DynamicPathKeyToInt is Python TTP's
+	// ttp(dynamic_path_key_to_int=True): a result path key that is all
+	// digits (<group name="vlans.{{ vid }}">, vid 10) is an int in TTP's
+	// results. gottp's results keep it a string ("10"), which is what TTP's
+	// json output writes too; format="yaml" and format="pprint" write it
+	// as an int (10:, {10: ...}), in numeric order, as TTP does. An output
+	// that would show the key otherwise than TTP fails the parse: any
+	// other format, an output function other than traverse, a returner
+	// that prints or writes the results without a text format, or a
+	// custom formatter or returner. So do two keys that are one int in
+	// TTP ("01" and "1", which TTP merges), a key of digits int() can't
+	// read ("²", TTP's ValueError), and a path key next to a record key of
+	// the same text. ParseStream ignores it: it emits records, not paths.
+	DynamicPathKeyToInt bool
 
 	// Structure shapes the results as Python TTP's result(structure=...)
 	// does. "" (the default) gives the template's results as they are, or,
@@ -1461,10 +1489,13 @@ type ParserOptions struct {
 	// joins them (base_path + url, so give it a trailing "/"); a
 	// template's child <template>s get it from their parent. The Sandbox
 	// option refuses those reads whatever the base path.
-	//
-	// TTP's other ttp() argument without a counterpart here is
-	// dynamic_path_key_to_int (#385).
 	BasePath string
+	// DynamicPathKeyToInt is Python TTP's ttp(dynamic_path_key_to_int=True),
+	// as ParseOptions.DynamicPathKeyToInt describes: Result's keys stay
+	// strings, and ResultWithOptions with Format "yaml" or "pprint", and
+	// the templates' yaml and pprint outputs, write the keys TTP makes
+	// ints as ints.
+	DynamicPathKeyToInt bool
 }
 
 // NewParserWithOptions creates a new Python-compatible parser with
@@ -1472,7 +1503,7 @@ type ParserOptions struct {
 func NewParserWithOptions(options *ParserOptions) *PythonParser {
 	var opts *python.Options
 	if options != nil {
-		opts = &python.Options{Sandbox: options.Sandbox, Vars: options.Vars, BasePath: options.BasePath}
+		opts = &python.Options{Sandbox: options.Sandbox, Vars: options.Vars, BasePath: options.BasePath, DynamicPathKeyToInt: options.DynamicPathKeyToInt}
 	}
 	return &PythonParser{
 		parser: python.NewParserWithOptions(opts),
@@ -1628,6 +1659,15 @@ func (p *PythonParser) SetInput(data string, options *InputOptions) error {
 // AddVars adds variables, as Python TTP's add_vars does: to each template
 // already added, where they override its <vars>, and to the defaults of
 // each template added later, whose <vars> override them.
+//
+// As in TTP, a template picks its variable getters when it is added: a
+// variable added before it (or with ParserOptions.Vars) whose value names
+// a getter (gethostname, a custom "variable" function already added) is a
+// getter of the template unless its <vars> sets the name. A variable added
+// after the template doesn't stop the template's getter of the same name,
+// which still runs on each input: the added value is the variable's only
+// when the getter finds nothing. A value naming a getter added after the
+// template is plain text.
 func (p *PythonParser) AddVars(vars Vars) {
 	p.parser.AddVars(map[string]interface{}(vars))
 }
@@ -1662,7 +1702,12 @@ func (p *PythonParser) AddLookup(name string, options *LookupOptions) error {
 // advises, add a function before the templates that call it: it is known
 // when they compile, so it can replace a built-in that ParserOptions.Sandbox
 // refuses, and a group function is checked where a group attribute calls
-// it. Every later Parse can call it either way.
+// it. Every later Parse can call it either way, except a "variable"
+// getter: as in TTP, a template's variables are getters only for the
+// getters known when the template was added, so a <vars> value naming a
+// getter added after the template stays plain text for that template.
+// (With CompileTemplate, Functions.Variable from CompileOptions and
+// ParseOptions alike are getters: the native API has no order.)
 func (p *PythonParser) AddFunction(fn interface{}, scope, name string) error {
 	if name == "" {
 		return fmt.Errorf("AddFunction: a name is required")

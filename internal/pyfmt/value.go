@@ -47,6 +47,11 @@ type val struct {
 	f     float64
 	items []*val
 	keys  []string
+	// intKeys marks the keys that are Python ints (Options.IntKey): such
+	// a key holds the int's digits. nil when every key is a str.
+	intKeys []bool
+	// mixedKeys is set for a dict with int and str keys.
+	mixedKeys bool
 
 	rep    string // repr, once computed
 	hasRep bool
@@ -68,10 +73,28 @@ type identity struct {
 // maxDepth stops a value nested too deeply.
 const maxDepth = 1000
 
-// newVal returns data as a val. A list or dict met again, by identity, is
-// the val it gave the first time (what PyYAML's anchors stand for). A
+// Options change how PFormatWith and YAMLDumpWith read the Go value.
+type Options struct {
+	// IntKey reports whether the key k of the dict m is a Python int,
+	// and gives the int's decimal digits (Python TTP's
+	// dynamic_path_key_to_int makes a result path key of digits an int).
+	// nil reads every key as a str.
+	IntKey func(m map[string]interface{}, k string) (digits string, ok bool)
+}
+
+// newValWith returns data as a val, read with opts. A list or dict met
+// again, by identity, is the val it gave the first time (what PyYAML's
+// anchors stand for). A
 // value that holds itself fails: gottp's results never do (a deepdiff
 // add_field report holds a copy of the results, KNOWN_DIFFERENCES.md).
+func newValWith(data interface{}, depth int, opts *Options) (*val, error) {
+	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}}
+	if opts != nil {
+		b.intKey = opts.IntKey
+	}
+	return b.val(data, depth)
+}
+
 func newVal(data interface{}, depth int) (*val, error) {
 	return newValOrdered(data, depth, nil)
 }
@@ -87,9 +110,10 @@ func newValOrdered(data interface{}, depth int, less func(a, b string) bool) (*v
 // identity, and open those being built, the ancestors of the value being
 // built.
 type valBuilder struct {
-	memo map[identity]*val
-	open map[identity]bool
-	less func(a, b string) bool // a dict's key order; nil sorts
+	memo   map[identity]*val
+	open   map[identity]bool
+	less   func(a, b string) bool // a dict's key order; nil sorts
+	intKey func(m map[string]interface{}, k string) (string, bool)
 }
 
 var errCircular = fmt.Errorf("value is circular")
@@ -182,6 +206,9 @@ func (b *valBuilder) val(v interface{}, depth int) (*val, error) {
 			b.open[out.id] = true
 			defer delete(b.open, out.id)
 		}
+		if b.intKey != nil {
+			return out, b.fillIntKeyDict(out, x, keys, depth)
+		}
 		return out, b.fillDict(out, keys, func(k string) interface{} { return x[k] }, depth)
 	}
 	rv := reflect.ValueOf(v)
@@ -246,6 +273,64 @@ func (b *valBuilder) fillDict(out *val, keys []string, get func(string) interfac
 	return nil
 }
 
+// fillIntKeyDict is fillDict for a dict some of whose keys may be ints
+// (Options.IntKey). The keys are in Python's sorted order, which pprint's
+// _safe_key gives a dict with both: the ints first, by value, then the
+// strs.
+func (b *valBuilder) fillIntKeyDict(out *val, m map[string]interface{}, keys []string, depth int) error {
+	type key struct {
+		text, digits string
+		isInt        bool
+	}
+	ks := make([]key, len(keys))
+	ints := 0
+	for i, k := range keys {
+		d, ok := b.intKey(m, k)
+		ks[i] = key{text: k, digits: d, isInt: ok}
+		if ok {
+			ints++
+		}
+	}
+	if ints == 0 {
+		return b.fillDict(out, keys, func(k string) interface{} { return m[k] }, depth)
+	}
+	sort.Slice(ks, func(i, j int) bool {
+		a, c := ks[i], ks[j]
+		if a.isInt != c.isInt {
+			return a.isInt
+		}
+		if a.isInt {
+			if len(a.digits) != len(c.digits) {
+				return len(a.digits) < len(c.digits)
+			}
+			return a.digits < c.digits
+		}
+		return a.text < c.text
+	})
+	out.keys, out.items, out.intKeys = make([]string, len(ks)), make([]*val, len(ks)), make([]bool, len(ks))
+	out.mixedKeys = ints != len(ks)
+	for i, k := range ks {
+		n, err := b.val(m[k.text], depth+1)
+		if err != nil {
+			return err
+		}
+		out.items[i] = n
+		out.keys[i] = k.text
+		if k.isInt {
+			out.keys[i], out.intKeys[i] = k.digits, true
+		}
+	}
+	return nil
+}
+
+// keyRepr is the repr of the dict v's i-th key.
+func (v *val) keyRepr(i int) string {
+	if v.intKeys != nil && v.intKeys[i] {
+		return v.keys[i]
+	}
+	return call.Repr(v.keys[i])
+}
+
 // repr is Python's repr() of the value, with a dict's keys sorted.
 func (v *val) repr() string {
 	if v.hasRep {
@@ -271,7 +356,7 @@ func (v *val) repr() string {
 		for i, item := range v.items {
 			r := item.repr()
 			if v.k == kDict {
-				r = call.Repr(v.keys[i]) + ": " + r
+				r = v.keyRepr(i) + ": " + r
 			}
 			parts[i] = r
 		}

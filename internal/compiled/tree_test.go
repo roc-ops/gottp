@@ -96,7 +96,7 @@ func TestSaveCurElements(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := map[string]interface{}{}
 			for i, s := range tt.saves {
-				got, err := saveCurElements(root, s.path, s.data)
+				got, err := saveCurElements(root, s.path, s.data, nil)
 				if err != nil {
 					t.Fatalf("save %d: %v", i, err)
 				}
@@ -114,7 +114,7 @@ func TestSaveCurElements(t *testing.T) {
 func TestSaveCurElementsKeepsRecordIdentity(t *testing.T) {
 	root := map[string]interface{}{}
 	rec := map[string]interface{}{"a": "1"}
-	if _, err := saveCurElements(root, pp("c", "d"), rec); err != nil {
+	if _, err := saveCurElements(root, pp("c", "d"), rec, nil); err != nil {
 		t.Fatal(err)
 	}
 	if mapID(root["c"].(map[string]interface{})["d"].(map[string]interface{})) != mapID(rec) {

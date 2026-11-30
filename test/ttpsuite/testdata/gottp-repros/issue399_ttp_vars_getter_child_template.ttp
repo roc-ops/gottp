@@ -1,0 +1,8 @@
+<template>
+<template name="c">
+<group name="g">
+i {{ n }}
+{{ h | set(v) }}
+</group>
+</template>
+</template>

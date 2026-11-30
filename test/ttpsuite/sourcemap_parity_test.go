@@ -104,12 +104,14 @@ func loadSourceMapParityCases(t *testing.T) []ttpCase {
 // sourceMapCases is every case the source-map tests run: the TTP suite, the
 // gottp repros and the gottp-only source-map parity cases. A case that
 // calls get_template or get_input_load instead of parsing (Method) has no
-// result to map and is left out.
+// result to map and is left out, and so is one that passes the parser
+// variables (Vars, VarsAfter) or dynamic_path_key_to_int, which only the
+// Python-style API takes here.
 func sourceMapCases(t *testing.T) []ttpCase {
 	t.Helper()
 	var cases []ttpCase
 	for _, c := range append(loadCases(t), loadRepros(t)...) {
-		if c.Method == "" {
+		if c.Method == "" && c.Vars == nil && c.VarsAfter == nil && !c.DynamicPathKeyToInt {
 			cases = append(cases, c)
 		}
 	}

@@ -1,0 +1,5 @@
+vlan 20
+ port 3
+ port 12
+vlan 3
+ port 1

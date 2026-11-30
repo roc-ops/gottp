@@ -237,7 +237,11 @@ def run_ttp(case):
 def _run_ttp(ttp, case):
     ctor = [i for i in case["inputs"] if i.get("constructor")]
     parser = ttp(data=ctor[0]["data"] if ctor else "", template=case["template"],
-                 log_level="CRITICAL")
+                 vars=case.get("vars"), log_level="CRITICAL",
+                 dynamic_path_key_to_int=case.get("dynamic_path_key_to_int", False))
+    if case.get("vars_after"):
+        # add_vars after the template was added.
+        parser.add_vars(case["vars_after"])
     for inp in case["inputs"]:
         if not inp.get("constructor"):
             parser.add_input(inp["data"], input_name=inp["name"],
@@ -325,7 +329,9 @@ def repro_case(stem):
     is one, in the same shape as testdata/cases/*.json (ttpsuite_test.go
     loadRepros). An optional STEM.options.json gives result()'s
     "structure", or a "method" (get_template, get_input_load) to call
-    instead of parse() and result()."""
+    instead of parse() and result(), "vars" for ttp(vars=...),
+    "vars_after" for add_vars after the template and
+    "dynamic_path_key_to_int" for ttp()'s argument."""
     with open(os.path.join(REPROS_DIR, stem + ".ttp"), encoding="utf-8") as f:
         tmpl = f.read()
     inputs_path = os.path.join(REPROS_DIR, stem + ".inputs.json")
@@ -355,7 +361,7 @@ def repro_case(stem):
     if os.path.exists(options_path):
         with open(options_path, encoding="utf-8") as f:
             opts = json.load(f)
-        for k in ("structure", "method"):
+        for k in ("structure", "method", "vars", "vars_after", "dynamic_path_key_to_int"):
             if k in opts:
                 case[k] = opts[k]
     return case

@@ -101,6 +101,13 @@ type Runtime struct {
 	// the shared pipelines.
 	parseVars    map[string]interface{}
 	parseOptVars map[string]interface{}
+	// parseLateVars are ParseOptions.LateVars, and knownGetters
+	// ParseOptions.KnownVariableGetters.
+	parseLateVars map[string]interface{}
+	knownGetters  map[string]bool
+	// intKeys are ParseOptions.IntKeys: nil without
+	// dynamic_path_key_to_int.
+	intKeys *IntKeys
 	// groupOutputs are the group-specific outputs of the template's top
 	// groups (resolveGroupOutputs), and outputVars the variables output
 	// functions resolve their arguments against; set by parseDatums.
@@ -559,9 +566,10 @@ func (r *Runtime) customVariable(name string) (VariableFunc, bool) {
 }
 
 // isVarGetter reports whether name is a template variable getter: a
-// custom one or one of TTP's.
+// custom one the template knows (ParseOptions.KnownVariableGetters) or one
+// of TTP's.
 func (r *Runtime) isVarGetter(name string) bool {
-	if _, ok := r.customVariable(name); ok {
+	if _, ok := r.customVariable(name); ok && (r.knownGetters == nil || r.knownGetters[name]) {
 		return true
 	}
 	return varGetters[name] != nil
@@ -624,6 +632,30 @@ type ParseOptions struct {
 	// MacroLimits bound each macro call of the parse, over the template's
 	// (Runtime.SetMacroLimits): see macro.Limits and macro.ResolveLimits.
 	MacroLimits macro.Limits
+	// LateVars are variables added after the template was compiled, as
+	// Python TTP's add_vars after add_template adds them (the Python-style
+	// API's AddVars): they override the template's <vars> and the vars
+	// argument, and ParseOptions.Vars overrides them. Unlike those, they
+	// don't stop a template variable getter of the same name: the getter
+	// still runs on each datum, and the variable is the added value only
+	// when the getter finds nothing, as in TTP, whose template picked its
+	// getters before the value was added.
+	LateVars map[string]interface{}
+	// KnownVariableGetters, when not nil, are the custom variable getters
+	// (Functions.Variable, RuntimeFunctions.Variable) the template knew
+	// when it was added: a template variable naming any other custom
+	// getter is plain text, as Python TTP's template picks its getters
+	// when it is created (#400). The built-in getters are always getters.
+	// Nil makes every custom getter of the parse a getter.
+	KnownVariableGetters map[string]bool
+	// IntKeys, when not nil, turns on Python TTP's
+	// dynamic_path_key_to_int: the result path keys TTP makes ints (all
+	// digits) are recorded in it, and the yaml and pprint formatters write
+	// them as ints. The results keep them as strings, which json writes
+	// as TTP's does. An output that would show them otherwise fails (see
+	// IntKeys). Pass the same table to RunOutputs for the results the
+	// parse returned.
+	IntKeys *IntKeys
 }
 
 // Parse executes the compiled template with given inputs and variables.
@@ -1181,7 +1213,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		yrec = copyRecord(m)
 		fs.pathVals.note(yrec, fs.pathVals[mapID(m)])
 	}
-	_, err := saveAt(fs.results, parts, m, smr, fs.obs)
+	_, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys)
 	if err == nil && fs.yang {
 		fs.noteYANG(yrec, smr)
 	}
@@ -1216,7 +1248,7 @@ func (fs *flatSaver) saveNonDict(value interface{}, smr *smRecord) (bool, error)
 			return false, nil
 		}
 	}
-	_, err := saveAt(fs.results, parts, value, smr, fs.obs)
+	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys)
 	return err == nil, err
 }
 
@@ -1232,7 +1264,7 @@ func (fs *flatSaver) saveItem(value interface{}, smr *smRecord) (bool, error) {
 		return false, nil
 	}
 	parts[len(parts)-1].formatter = "*"
-	_, err := saveAt(fs.results, parts, value, smr, fs.obs)
+	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys)
 	return err == nil, err
 }
 
@@ -2759,6 +2791,17 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 	if err := compiler.UnportedOutput(o); err != nil {
 		return nil, err
 	}
+	if r.intKeys.Len() > 0 {
+		fmtName := o.Format
+		if fmtName == "" {
+			fmtName = "raw"
+		}
+		_, customFormat := r.customFormatter(fmtName)
+		isCustomReturner := func(name string) bool { _, ok := r.customReturner(name); return ok }
+		if err := r.intKeys.checkIntKeyOutput(outputLabel(o), o.Format, customFormat, r.outputSteps(o), outputReturners(o.Returner, returnerAttrSet(o)), isCustomReturner, data); err != nil {
+			return nil, err
+		}
+	}
 	result = data
 	for _, step := range r.outputSteps(o) {
 		switch step {
@@ -2834,6 +2877,10 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 		if o.Format == "jinja2" {
 			fkwargs = maps.Clone(kwargs)
 			fkwargs["_template_content"] = o.JinjaTemplate()
+		}
+		if r.intKeys.Len() > 0 && (o.Format == "json" || o.Format == "yaml" || o.Format == "pprint") {
+			fkwargs = maps.Clone(kwargs)
+			fkwargs[output.IntKeyArg] = r.intKeys.Lookup
 		}
 		formatted, err := formatFn(result, nil, fkwargs)
 		if err != nil {
@@ -3054,9 +3101,12 @@ func (r *Runtime) outputConditionHolds(o *compiler.CompiledOutput, vars map[stri
 	var got interface{} = "_undef_"
 	if key, isStr := name.(string); isStr {
 		if v, found := vars[key]; found {
-			// A template <vars> value naming a getter is undefined here;
-			// a var passed to Parse is plain text, as with TTP's add_vars.
-			if s, isStr := v.(string); !isStr || !r.isVarGetter(s) || r.parseVarsOverride([]string{key}) {
+			// A template variable that is a getter is undefined here,
+			// as TTP moved it out of the template's vars, unless a
+			// value was added after (LateVars) or passed to Parse.
+			if _, getter := r.templateGetter(key); !getter {
+				got = v
+			} else if _, late := r.parseLateVars[key]; late {
 				got = v
 			}
 		}
@@ -3077,6 +3127,12 @@ func outputLabel(o *compiler.CompiledOutput) string {
 // extract_returner does. Without the attribute (set is false) it is the
 // default, "self"; returner="" is TTP's [""], which names no returner, so
 // the output returns the results it got, not its formatted text.
+// returnerAttrSet reports whether the output has a returner attribute.
+func returnerAttrSet(o *compiler.CompiledOutput) bool {
+	_, set := o.Setting("returner")
+	return set
+}
+
 func outputReturners(attr string, set bool) []string {
 	if !set {
 		return []string{"self"}
