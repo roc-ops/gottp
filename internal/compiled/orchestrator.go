@@ -771,6 +771,9 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 		// as it is processed, as TTP's save_curelements saves it.
 		resultsMap := getResultsMap(d.key)
 		r.treeResults = resultsMap
+		if perInput {
+			r.yangInput = d.name
+		}
 		if len(r.compiled.VarsWithName) > 0 {
 			r.saveDatumVars = func(m map[string]interface{}) error { return r.storeVarsWithName(m, dvars) }
 			r.datumVarsPending = true
@@ -790,6 +793,8 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	}
 
 	r.earlierResult = nil
+	// Every record is saved: count the entries of the yang= groups' lists.
+	r.checkYANGCounts(nil)
 	if obs != nil {
 		obs.build(sourceMap, getResultsMap)
 		r.smObs = nil
@@ -1077,6 +1082,8 @@ func (r *Runtime) parseDatumGroupsWithOutputs(groups []*compiler.CompiledGroup, 
 		if err := finish(i); err != nil {
 			return nil, err
 		}
+		// The group's results are saved; its outputs replace them.
+		r.checkYANGCounts(own[i])
 		// TTP adds an item for a group whose patterns matched, even when
 		// its records were all filtered out.
 		if !matched[i] && len(own[i]) == 0 {

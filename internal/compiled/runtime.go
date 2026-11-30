@@ -171,6 +171,18 @@ type Runtime struct {
 	// outputCurrent, when set, is called with the template's results
 	// before each of its outputs runs (PendingOutputs.Run).
 	outputCurrent func(results interface{})
+	// yangPlaces are the places in the results where groups saved
+	// records, noted while a top yang= group's are counted, whose entries
+	// are counted when the parse has saved everything (yang_counts.go),
+	// in yangPlaceOrder; yangCounted holds the counted groups with
+	// places, yangInput is the input being parsed with per_input results,
+	// and yangListInfo is what the template's groups say about their
+	// YANG lists.
+	yangPlaces     map[yangPlaceKey]*yangPlace
+	yangPlaceOrder []*yangPlace
+	yangCounted    map[*compiler.CompiledGroup]bool
+	yangInput      string
+	yangListInfo   *yangLists
 }
 
 // methodRaise is the first Python exception a type method raised in a
@@ -1027,7 +1039,11 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		return
 	}
 	for _, j := range jobs {
-		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecords(j.data, j.path, j.name, j.loc, j.incomplete, dynPathVarRe.MatchString(j.group.Name)))
+		// A top group's list entries are counted per place in the
+		// results (yang_counts.go), not here.
+		counted := j.key == j.group.Name && r.yangCounted[j.group]
+		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1193,8 +1209,15 @@ type flatSaver struct {
 	static []pathPart
 	// yang is set when the group's records are YANG-validated; pathVals
 	// then holds the path values forming each record's path removed.
-	yang     bool
-	pathVals pathValues
+	// counts is set when the places of its records are counted
+	// (Runtime.countsPlaces), notes when the places are noted
+	// (Runtime.notesPlaces), and placeholder while the record saved is
+	// a default= record that matched no input.
+	yang        bool
+	counts      bool
+	notes       bool
+	placeholder bool
+	pathVals    pathValues
 	// yangRecs are the records YANG validates, as they were parsed: each
 	// saved record, a copy of one a "**" path merges (which the merge
 	// changes), and the record an itemized value came from. yangSM holds
@@ -1220,6 +1243,8 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 		fs.static, _ = r.formPath(fs.segs, nil, vars)
 	}
 	fs.yang = r.yangValidator != nil && group.Attributes["yang"] != ""
+	fs.counts = r.countsPlaces(group, fs.segs)
+	fs.notes = r.notesPlaces()
 	return fs
 }
 
@@ -1249,9 +1274,12 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		yrec = copyRecord(m)
 		fs.pathVals.note(yrec, fs.pathVals.of(m))
 	}
-	_, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys)
+	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys)
 	if err == nil && fs.yang {
 		fs.noteYANG(yrec, smr)
+	}
+	if saved && fs.notes {
+		fs.r.noteYANGPlace(fs.group, fs.results, parts, fs.counts, fs.placeholder)
 	}
 	return err == nil, err
 }
@@ -1470,7 +1498,10 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 	// has_start_re_default): an empty record, which the pipeline's first
 	// step fills with the group's defaults, as processgrp fills TTP's.
 	if !startFound && (pl.hasDefaultStr && len(pl.defaultVars) > 0 || startLineDefaultsRecord(group) != nil) {
-		if err := saveDefault(map[string]interface{}{}); err != nil {
+		fs.placeholder = true
+		err := saveDefault(map[string]interface{}{})
+		fs.placeholder = false
+		if err != nil {
 			return nil, nil, err
 		}
 	}

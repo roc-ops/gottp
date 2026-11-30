@@ -61,6 +61,7 @@ func pythonSource(src string) (string, error) {
 		call     bool
 		sawFor   bool
 		sawComma bool
+		walrus   bool // a := in the brackets, at any depth
 		// arg is set for a "(" that starts an argument of a call: the
 		// first token after the call's "(", one of its commas or a
 		// keyword argument's "=".
@@ -164,6 +165,9 @@ func pythonSource(src string) (string, error) {
 				// a call's only argument or in parentheses of its own.
 				// f(x for x in y,) is a SyntaxError in Python too.
 				if c == ')' && f.open == '(' && f.sawFor && !f.sawComma && lastPunct != ',' {
+					if f.walrus && !walrusUnread(src, f.at, i+1) {
+						return "", unsupported(src, f.at, "an assignment expression (:=) in a generator expression is not supported in gottp's macros where its name is used outside the generator: gottp computes the generator as a list, so the name would be left bound to the last item's value, where Python's generator stops when its consumer does (any(), next(), ...); use a list comprehension or a for loop")
+					}
 					if !f.call && !(f.arg && endsArg(src, i+1)) {
 						return "", unsupported(src, f.at, "a generator expression that isn't a call's argument, such as g = (x for x in y), is not supported in gottp's macros: gottp computes it as a list, which, unlike Python's generator, can be iterated more than once; write a list comprehension, [x for x in y], or pass the generator straight to the call that uses it")
 					}
@@ -177,6 +181,12 @@ func pythonSource(src string) (string, error) {
 			// in the for's targets or iterable.
 			if n := len(stack); n > 0 && !stack[n-1].sawFor {
 				stack[n-1].sawComma = true
+			}
+			prev = ""
+		case c == ':' && i+1 < len(src) && src[i+1] == '=':
+			endRun()
+			for k := range stack {
+				stack[k].walrus = true
 			}
 			prev = ""
 		default:
@@ -507,6 +517,10 @@ func boundNames(f *syntax.File) map[string]bool {
 				bind(n.Vars)
 			case *syntax.ForClause:
 				bind(n.Vars)
+			case *syntax.CallExpr:
+				if name, _, ok := walrusTarget(n); ok {
+					bound[name] = true
+				}
 			case *syntax.LoadStmt:
 				for _, id := range n.To {
 					bound[id.Name] = true
@@ -563,4 +577,57 @@ func HasFString(src string) bool {
 		}
 	}
 	return false
+}
+
+// walrusUnread reports whether the names the walruses in the generator
+// expression src[a:b] bind can't be read after it: no other token of src
+// names them (a read, an assignment, a global or nonlocal statement, a
+// del), no f-string outside the generator holds them, and the generator
+// has no lambda, which could read them later. gottp computes the
+// generator as a list, which leaves the names bound to the last item's
+// values, where Python's generator stops when its consumer does; inside
+// the generator each item reads the values the items before it bound, as
+// in Python, so the difference can't be seen.
+func walrusUnread(src string, a, b int) bool {
+	toks := pyTokens(src)
+	names := map[string]bool{}
+	for k, t := range toks {
+		if t.start < a || t.end > b {
+			continue
+		}
+		if t.kind == tokName && t.text == "lambda" {
+			return false
+		}
+		if isOpTok(t, ":=") {
+			if k == 0 || toks[k-1].kind != tokName {
+				return false
+			}
+			names[toks[k-1].text] = true
+		}
+	}
+	if len(names) == 0 {
+		return false
+	}
+	for _, t := range toks {
+		if t.start >= a && t.end <= b {
+			continue
+		}
+		switch t.kind {
+		case tokName:
+			if names[t.text] {
+				return false
+			}
+		case tokString:
+			str := src[t.start:t.end]
+			prefix := str[:strings.IndexAny(str, `"'`)]
+			if strings.ContainsAny(prefix, "fF") {
+				for n := range names {
+					if strings.Contains(str, n) {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
 }

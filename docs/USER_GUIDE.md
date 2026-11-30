@@ -564,6 +564,7 @@ Errors:
 - a missing key leaf of a list entry, with `ParseOptions.YANGStrictListKeys` (`List key 'name' is missing in item 0`)
 - a missing `mandatory` leaf (`Required field 'vrf' is missing in item 1`), including one inside a non-presence container the record doesn't hold, which exists whenever its parent does. An absent presence container, list or case is not required.
 - `min-elements` and `max-elements` of lists and leaf-lists inside a record (`Field 'vlans' has 5 entries, more than max-elements 4 in item 0`)
+- `min-elements` and `max-elements` of the list the path names, counted per list instance in the final results (`List 'interface' has 3 entries in the results at 'interfaces.interface' of input 'in', more than its max-elements 2`); an error only where it is certain (a place can hold fewer entries than a list split across places), else a warning that says why ([#343](https://github.com/roc-ops/gottp/issues/343))
 - the type of each leaf. Integer leaves reject fractions. Integers past the int64 range, up to the uint64 maximum, are compared exactly.
 - `range` (`Field 'mtu' value is out of range in item 1`), and a union member type's `range` and `length`: the value must be valid for one member type, restrictions included
 - `length`, counted in characters, not bytes: `héllo wörld` is 11 long
@@ -582,7 +583,6 @@ Warnings:
 Not checked:
 
 - key uniqueness (two records with `name: Gi1` pass) and `unique` ([#344](https://github.com/roc-ops/gottp/issues/344))
-- `min-elements` and `max-elements` of the list the path names ([#343](https://github.com/roc-ops/gottp/issues/343))
 - `when` and `if-feature` ([#345](https://github.com/roc-ops/gottp/issues/345)), `must` and `default`
 
 ## Stateless Parsing

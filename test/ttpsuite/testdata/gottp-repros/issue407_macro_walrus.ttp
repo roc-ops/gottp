@@ -1,0 +1,20 @@
+<macro>
+SEEN = [w for w in ["a", "", "b"] if (last := w)]
+(upper := lambda s: s.upper())
+
+def chk(data):
+    if (n := len(parts := data["v"].split(","))) > 2:
+        data["many"] = n
+    data["long"] = [y for p in parts if len(y := p.strip()) > 1]
+    data["last_long"] = y
+    i = 0
+    while n > (i := i + 1):
+        pass
+    data["i"] = i
+    data["first_x"] = 0 and (z := 1)
+    data["top"] = [SEEN, last, upper(data["v"])]
+    return data
+</macro>
+<group name="g" macro="chk">
+v {{ v }}
+</group>

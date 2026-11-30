@@ -163,6 +163,11 @@ func compileStarlarkSource(source string, predeclared starlark.StringDict) (*sta
 			if err := rewritePython(f, marks); err != nil {
 				return nil, err
 			}
+			if strings.Contains(source, pyWalrusName) {
+				if err := rewriteWalrus(f); err != nil {
+					return nil, err
+				}
+			}
 		}
 		return starlark.FileProgram(f, isPredeclared)
 	}

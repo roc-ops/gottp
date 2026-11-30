@@ -286,7 +286,10 @@ type treeRun struct {
 
 	// top0 holds the records saved at the top group's path, the group's
 	// result; itemized holds the top group's itemized values.
-	top0       []map[string]interface{}
+	top0 []map[string]interface{}
+	// topDefault is set when the top group's start lines matched nothing
+	// and it has a default start: its record matched no input.
+	topDefault bool
 	itemized   []interface{}
 	isItemized bool
 
@@ -471,6 +474,9 @@ func (t *treeRun) runRe(tg *treeGroup, start, end int) {
 			}
 			t.matches = append(t.matches, patternMatch{group: tg.asm.id, patternIdx: len(tg.cg.Patterns), spanStart: t.nextDef, spanEnd: t.nextDef, result: result})
 			t.nextDef++
+			if tg == t.top {
+				t.topDefault = true
+			}
 		}
 		for _, child := range tg.children {
 			if len(tg.start) == 0 || t.hasStartReDefault(child) {
@@ -752,6 +758,10 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		}
 	}
 	t.pathVals.note(yrec, taken)
+	if t.r.notesPlaces() {
+		counts := tg == t.top && t.r.countsPlaces(tg.cg, tg.path)
+		t.r.noteYANGPlace(tg.cg, t.results, parts, counts, tg == t.top && t.topDefault)
+	}
 	if t.topLevel(tg) {
 		t.top0 = append(t.top0, m)
 	}

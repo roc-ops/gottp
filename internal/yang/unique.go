@@ -336,7 +336,7 @@ func (w *walker) finishDupWarnings() {
 // list's parent may not exist, and min-elements applies only when it does
 // (RFC 7950 7.7.5).
 func (w *walker) checkRecordCount(entry *yang.Entry, yangPath string, n int) {
-	if n == 0 || entry.ListAttr == nil || entry.Dir == nil {
+	if n == 0 || w.counted || entry.ListAttr == nil || entry.Dir == nil {
 		return
 	}
 	p := w.v.props(entry)
@@ -356,4 +356,35 @@ func (w *walker) checkRecordCount(entry *yang.Entry, yangPath string, n int) {
 		w.warn(s, "", fmt.Sprintf("The group has %d %s for list '%s', fewer than its min-elements %d; unless other groups or inputs add entries to the same list instance, YANG requires at least %d",
 			n, records, entry.Name, p.min, p.min), false)
 	}
+}
+
+// EntryLimits are the min-elements and max-elements of the list a yang=
+// path names, against which the caller counts the entries of each of its
+// instances in the results (#343).
+type EntryLimits struct {
+	List     string // the list's name
+	Key      string // the list's schema path, the same for every yang= path naming it
+	Min, Max uint64 // Max is math.MaxUint64 when unbounded
+}
+
+// EntryLimits returns the limits of the list yangPath names. ok is false
+// when the path names no list, a list under another list (whose
+// instances, one per entry of that list, a group's results don't tell
+// apart), or a list whose counts aren't checked (a refine the validator
+// can't apply, nodeProps.skip).
+func (v *Validator) EntryLimits(yangPath string) (EntryLimits, bool) {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || !entry.IsList() || entry.ListAttr == nil || entry.Dir == nil {
+		return EntryLimits{}, false
+	}
+	for p := entry.Parent; p != nil; p = p.Parent {
+		if p.IsList() {
+			return EntryLimits{}, false
+		}
+	}
+	p := v.props(entry)
+	if p.skip {
+		return EntryLimits{}, false
+	}
+	return EntryLimits{List: entry.Name, Key: entry.Path(), Min: p.min, Max: p.max}, true
 }
