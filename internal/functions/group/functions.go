@@ -202,7 +202,7 @@ func set(data map[string]interface{}, args []string, kwargs map[string]interface
 		target = source
 		if !found {
 			// The extension: keep the record's own value of source.
-			if v, ok := data[call.Str(source)]; ok {
+			if v, ok := data[PyKey(source)]; ok {
 				sourceValue, found = v, true
 			}
 		}
@@ -210,8 +210,31 @@ func set(data map[string]interface{}, args []string, kwargs map[string]interface
 	if !found {
 		sourceValue = source
 	}
-	data[call.Str(target)] = sourceValue
+	if _, isList := target.([]interface{}); isList {
+		// A tuple: TTP's record has it as a key, which no output of
+		// gottp's (or TTP's json) can write (#322).
+		return nil, false, pymethod.Raise("TypeError", "keys must be str, int, float, bool or None, not tuple (gottp's results have string keys; Python TTP keeps the tuple as the record's key, which its json output can't write either)")
+	}
+	data[PyKey(target)] = sourceValue
 	return data, true, nil
+}
+
+// PyKey is the result key a Python value makes as a dict key, as JSON
+// writes it: a string is itself, None is "null", True and False "true"
+// and "false", and a number its Python text (#322).
+func PyKey(v interface{}) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case nil:
+		return "null"
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	}
+	return call.Str(v)
 }
 
 // copyValue returns a deep copy of a dict or list value, and any other

@@ -97,6 +97,8 @@ type extender struct {
 	warnings []string
 	// policy is the template's side-effect policy.
 	policy sandbox.Policy
+	// goMacro is Options.GoMacro.
+	goMacro func(name string) bool
 }
 
 // expandExtends replaces the <extend> tags in a template's root element,
@@ -105,8 +107,8 @@ type extender struct {
 //
 // An enabled policy (the Sandbox option) fails on the first <extend>,
 // before it reads anything.
-func expandExtends(root *xmlElement, p sandbox.Policy) ([]string, error) {
-	x := &extender{policy: p}
+func expandExtends(root *xmlElement, p sandbox.Policy, goMacro func(string) bool) ([]string, error) {
+	x := &extender{policy: p, goMacro: goMacro}
 	hasExtend := false
 	for _, c := range root.Children {
 		switch strings.ToLower(c.XMLName.Local) {
@@ -396,8 +398,11 @@ func filterExtend(children []xmlElement, attrs map[string]string, top bool) (kep
 
 // runMacro runs an <extend> tag's macro= on the extended template's text,
 // as Python TTP does before it reads that text: a name no macro block of
-// the template defines is skipped, and a macro that fails fails the
-// template (#146). The macro must return the text to use.
+// the template defines is skipped, with a warning, and a macro that fails
+// fails the template (#146). The macro must return the text to use. Python
+// TTP also runs a macro added with add_function(scope="macro"); a Go macro
+// the caller provides takes a dict, not the text, so naming one fails
+// (#295).
 func (x *extender) runMacro(name, content string) (string, error) {
 	if x.registry == nil {
 		x.registry = macro.NewMacroRegistry()
@@ -421,6 +426,10 @@ func (x *extender) runMacro(name, content string) (string, error) {
 	res, err := x.registry.ExecuteMacro(x.language, name, content, nil)
 	if err != nil {
 		if errors.Is(err, macro.ErrMacroNotFound) {
+			if x.goMacro != nil && x.goMacro(name) {
+				return "", fmt.Errorf("<extend macro=%q>: %q is a Go macro (CompileOptions.Functions.Macro or AddFunction with scope \"macro\"), which takes a dict, not the extended template's text; Python TTP runs a macro added with add_function on the text, which gottp can't do with a Go macro: write the macro in the template's <macro> tag", name, name)
+			}
+			x.warnings = append(x.warnings, fmt.Sprintf("<extend macro=%q>: no <macro> of the template defines %q, so the extended template is used as it is (as in Python TTP)", name, name))
 			return content, nil
 		}
 		return "", fmt.Errorf("<extend> macro %s failed: %w", name, err)

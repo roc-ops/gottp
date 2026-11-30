@@ -43,10 +43,10 @@ keyword one, ...) is a compile error. Problems gottp can work around are
 warnings instead, such as an unknown function name. Call ``GetWarnings()``
 after compiling to see them.
 
-A Python TTP function gottp doesn't support gives a warning only in the
-``functions=`` or ``chain=`` form: the group function ``str_to_unicode``.
-Written as an attribute (``<group str_to_unicode="">``) it is skipped with
-no warning (`#251 <https://github.com/roc-ops/gottp/issues/251>`_).
+A Python TTP function gottp doesn't support, the group function
+``str_to_unicode``, gives a warning in the ``functions=`` or ``chain=`` form
+and as an attribute (``<group str_to_unicode="">``,
+`#251 <https://github.com/roc-ops/gottp/issues/251>`_).
 
 The Cerberus functions (group ``validate`` and ``cerberus``, output
 ``validate``) check their schema when the template compiles: a schema

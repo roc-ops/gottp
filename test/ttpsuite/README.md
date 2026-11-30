@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -908,6 +908,10 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue327_greaterthan_lookup_read_variable` | `greaterthan(MIN)` and `lookup(TABLE)` read the variables; TTP reads the text and drops or finds nothing (#327) | design |
 | `issue328_rlookup` | `rlookup` gives the first key's value, or adds it with `add_field`, from a python lookup and an ini section (#328's repro) | passes |
 | `issue328_gpvlookup` | `gpvlookup` gives the list of matching keys, with `multimatch`, `add_field` and `record` (#328) | passes |
+| `issue315_child_groups_normalize_to_same_name` | child groups `v*` and `v` in different parents compile and parse as in TTP (#315's repro) | passes |
+| `issue315_star_child_and_empty_grandchild` | a child `*` with a grandchild `""` (#315) | passes |
+| `issue315_top_groups_foo_and_foo_star` | top groups `foo` and `foo*` (#315) | passes |
+| `issue322_group_set_none_bool_keys` | a group `set` with a `None`, `True`, `False` or int key gives TTP's json keys (#322) | passes |
 | `issue351_trailing_defaults_after_phrase` | regex-less `default()` columns ending a line after `ORPHRASE`, `PHRASE` and `re(".+")` split as TTP does (#351's repro) | passes |
 | `issue352_uncalled_set_rejected_call` | `set(bogus=1)` and `set(1, 2)` after a capture are skipped, as TTP never calls them (#352's repro) | passes |
 | `issue114_group_validate_attribute` | the group `validate=` attribute adds `result=`, `info=` and `errors=` (#114's repro) | passes |

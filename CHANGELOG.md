@@ -62,6 +62,8 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 #### Templates
 
+- **An `<extend macro=...>` naming a Go macro fails the compile, and one naming no macro warns.** Python TTP runs a macro added with `add_function(scope="macro")` on the extended template's text; a Go macro (`CompileOptions.Functions.Macro`, `AddFunction`) takes a dict, so gottp says it can't, where it skipped the macro silently. [#295](https://github.com/roc-ops/gottp/issues/295)
+- **A group `set` with a `None` or bool key saves it as `"null"`, `"true"` or `"false"`**, as TTP's json output writes the key, with a compile warning; gottp made the key `"None"` or `"True"`. A tuple key fails the parse with `TypeError`. [#322](https://github.com/roc-ops/gottp/issues/322)
 - **A `set()` on a line without text needs a positional value.** `{{ f | set(value="x") }}`, `{{ f | set }}`, `{{ f | set() }}` and `{{ f | set(foo=1) }}` on a line of their own fail the compile with TTP's `IndexError` (`list index out of range` for `set` and `set()`, `tuple index out of range` for a call with arguments), where gottp left `f` out of the results. Write `set("x")`. [#329](https://github.com/roc-ops/gottp/issues/329)
 #### Outputs and formatters
 
@@ -125,6 +127,8 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 - **The editor reads a result key with `[n]` in it as a key**, not as an array index, and reads every index of a list in a list (`a[0][1].x`). [#184](https://github.com/roc-ops/gottp/issues/184)
 - **The editor matches a result key with `:` in it whole.** `lag-4:1629` no longer matches a path of `lag-4`, in JSON or YAML output, and a quoted YAML key is unquoted. [#184](https://github.com/roc-ops/gottp/issues/184)
 - **Result keys and group names show as written in the editor's hovers.** Markdown in them (`[x](http://...)`, `*a*`), and a bare URL or e-mail address, is escaped instead of being rendered as a link or emphasis, in every hover including the gutter's. [#184](https://github.com/roc-ops/gottp/issues/184)
+- **Templates whose groups' names differ only by a `*` compile.** Child groups in different parents (`x` > `v*` and `y` > `v`), a child `*` with a grandchild `""`, and top groups `foo` and `foo*` failed the compile with "group path collision", where TTP parses them. Top groups `foo` and `foo*` aren't streamable. [#315](https://github.com/roc-ops/gottp/issues/315)
+- **The group attribute `str_to_unicode=""` warns** that gottp doesn't support it, as `functions="str_to_unicode"` does; it was skipped silently. [#251](https://github.com/roc-ops/gottp/issues/251)
 - **A group macro's `[{k1: v1, k2: v2}]` as a path's first record saves `{k1: k2}`**, as TTP's `dict.update` reads the dict as its keys in order; the parse failed with a `TypeError`. [#193](https://github.com/roc-ops/gottp/issues/193)
 - **The macro validator warns only about real f-strings.** A dict key `data["f"]`, `x = 'f'` or an f-string inside another string or a comment no longer gives the f-string warning. [#232](https://github.com/roc-ops/gottp/issues/232)
 - **A JavaScript macro block's top-level code can read `_ttp_`.** The block failed to register, so its macros were skipped. [#331](https://github.com/roc-ops/gottp/issues/331)

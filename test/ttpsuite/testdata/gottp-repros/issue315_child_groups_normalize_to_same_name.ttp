@@ -1,0 +1,12 @@
+<group name="x">
+x {{ a }}
+<group name="v*">
+ v {{ b }}
+</group>
+</group>
+<group name="y">
+y {{ c }}
+<group name="v">
+ v {{ d }}
+</group>
+</group>

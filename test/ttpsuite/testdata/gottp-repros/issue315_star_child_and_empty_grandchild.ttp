@@ -1,0 +1,9 @@
+<group name="top">
+t {{ a }}
+<group name="*">
+ s {{ b }}
+<group name="">
+  e {{ c }}
+</group>
+</group>
+</group>

@@ -347,7 +347,11 @@ type Options struct {
 
 // CompileTextWithOptions is CompileText with options.
 func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplate, error) {
-	tmpl, err := parser.ParseTemplateWithOptions(templateText, parser.Options{Sandbox: opts.Sandbox, BasePath: opts.BasePath})
+	popts := parser.Options{Sandbox: opts.Sandbox, BasePath: opts.BasePath}
+	if opts.Custom != nil {
+		popts.GoMacro = func(name string) bool { return opts.Custom(ScopeMacro, name) }
+	}
+	tmpl, err := parser.ParseTemplateWithOptions(templateText, popts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse template: %w", err)
 	}
@@ -753,11 +757,8 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		analyzeStreamabilityRecursive(g, compiled.Vars)
 	}
 	markCountReaders(compiled.Groups, compiled.Vars)
+	markGroupPathCollisions(compiled)
 	computeTemplateStreamable(compiled)
-
-	if err := validateGroupPathCollisions(compiled); err != nil {
-		return nil, err
-	}
 
 	return compiled, nil
 }

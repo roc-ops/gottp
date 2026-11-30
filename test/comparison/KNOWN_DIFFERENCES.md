@@ -8,7 +8,7 @@ For current pass counts (TTP suite, repros, comparison tests), see [`test/ttpsui
 
 ## Python TTP functions gottp doesn't support
 
-Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as a group attribute (`<group str_to_unicode="">`) it is skipped with no warning. Output `validate_yangson` and `format="n2g"` aren't skipped: they fail the parse (see below).
+Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as a group attribute (`<group str_to_unicode="">`) it warns the same way (#251). Output `validate_yangson` and `format="n2g"` aren't skipped: they fail the parse (see below).
 
 ### Group `str_to_unicode`
 - **gottp:** `str_to_unicode` is skipped (Go strings are already Unicode).
@@ -324,6 +324,23 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 - **Python 3.12:** `re.search` skips ahead with a set of first characters that ignores a scoped `(?a:...)` for a negated category (`\D`, `\S`, `\W`, or `\d`, `\s`, `\w` in a negated class such as `[^\d]`) that starts the regex, bare or in a class, so `re.search(r"(?a:\S)", "\xa0")` and `re.search(r"(?a:[\D])", "٠")` find nothing, though `re.fullmatch` matches. With anything before it (`x(?a:\S)`), or with `(?a)` for the whole regex, the two agree.
 - **Why:** a bug in CPython's search optimization, not part of `re`'s meaning. Templates rarely scope `(?a:...)` this way.
 - **Test status:** `internal/pyre/testdata/gen_golden.py` reports such patterns and records the engine's answer.
+
+### `<extend macro=...>` naming a Go macro (#295)
+- **gottp:** an `<extend macro="m">` runs `m` from the template's `<macro>` tags. When `m` is a Go macro the caller provides (`CompileOptions.Functions.Macro`, `AddFunction(fn, "macro", "m")`), the compile fails with an error saying so; a name no macro has is a `GetWarnings()` entry, and the extended template is used as it is.
+- **Python TTP 0.10.1:** also runs a macro added with `add_function(fn, scope="macro")` on the extended template's text; a name no macro has is skipped silently.
+- **Why:** a Go macro takes a dict and returns one; it can't take or give the template's text.
+- **Test status:** `TestExtendMacroFromAPI`.
+
+### Group `set` with a key that isn't a string (#322)
+- **gottp:** a group `set` whose key (its target, or its source without a target) is `None`, `True` or `False` saves the value under `"null"`, `"true"` or `"false"`, as TTP's json output writes the key, with a compile warning; a number is its Python text (`set="x, 1"` gives the key `"1"`). A tuple key fails the parse with `TypeError: keys must be str, int, float, bool or None, not tuple`.
+- **Python TTP 0.10.1:** keeps the Python value as the record's key: `Result()` holds `None`, pprint writes `None`, json writes `null`, its json formatter's `sort_keys` raises on a `None` key next to string keys, and json can't write a tuple key.
+- **Why:** gottp's results have string keys; the JSON text is what TTP's most common output writes.
+- **Test status:** `gottp-repros/issue322_group_set_none_bool_keys` passes; `TestGroupSetNonStringKey`.
+
+### Groups whose paths differ only by `*` don't stream (#315)
+- **gottp:** top groups with different names that normalize to one path (`foo` and `foo*`) compile and parse as in TTP, but are not streamable: `ParseStream` names a record's group by that path, which would name both. Child groups in different parents (`x` > `v*` and `y` > `v`) aren't compared.
+- **Python TTP 0.10.1:** has no streaming.
+- **Test status:** `gottp-repros/issue315_*` pass; `TestGroupPathCollisions_*` in `internal/compiler`.
 
 ### `{{ _start_ | re(...) }}` (gottp extension, #136)
 - **gottp:** a line's regex ends at a `{{ _start_ }}` or `{{ _end_ }}` variable, as in TTP, unless the variable has its own `re()`. That variable then matches its regex: `interface {{ _start_ | re("Gi\\S+") }}` matches `interface Gi1` but not `interface` or `interface Te1`.

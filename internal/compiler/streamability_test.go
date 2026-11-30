@@ -182,52 +182,47 @@ func TestCompileTemplate_PropagatesStreamable(t *testing.T) {
 	}
 }
 
-func TestValidateGroupPathCollisions_FooVsFooStar(t *testing.T) {
+// Groups foo and foo* compile, as in TTP (#315), but neither streams:
+// ParseStream would name both by the path "foo".
+func TestGroupPathCollisions_FooVsFooStar(t *testing.T) {
 	a := makeGroup(t, "foo", false, []string{"{{ x }}"}, "", nil)
 	b := makeGroup(t, "foo*", false, []string{"{{ y }}"}, "", nil)
 	analyzeStreamability(a, nil)
 	analyzeStreamability(b, nil)
 	tmpl := &CompiledTemplate{Groups: []*CompiledGroup{a, b}}
-
-	err := validateGroupPathCollisions(tmpl)
-	if err == nil {
-		t.Fatal("expected error for foo / foo* collision, got nil")
+	markGroupPathCollisions(tmpl)
+	computeTemplateStreamable(tmpl)
+	if a.Streamable || b.Streamable || tmpl.Streamable {
+		t.Fatal("foo and foo* stream")
 	}
-	gpErr, ok := err.(*GroupPathCollisionError)
-	if !ok {
-		t.Fatalf("expected *GroupPathCollisionError, got %T", err)
-	}
-	if gpErr.NormalizedPath != "foo" {
-		t.Errorf("NormalizedPath: got %q, want %q", gpErr.NormalizedPath, "foo")
-	}
-	if len(gpErr.GroupNames) != 2 {
-		t.Errorf("GroupNames: got %v, want 2 entries", gpErr.GroupNames)
+	if !containsString(a.NonStreamableReasons, `shares the stream path "foo"`) {
+		t.Errorf("reasons %v", a.NonStreamableReasons)
 	}
 }
 
-func TestValidateGroupPathCollisions_DuplicateAlternatives(t *testing.T) {
+func TestGroupPathCollisions_DuplicateAlternatives(t *testing.T) {
 	// Two groups with identical Name (deliberate alternative-pattern
-	// synthesis, like show_iftable_detail's ups-port-virtual-entry*) — no error.
+	// synthesis, like show_iftable_detail's ups-port-virtual-entry*) stream.
 	a := makeGroup(t, "alt*", false, []string{"a {{ x }}"}, "", nil)
 	b := makeGroup(t, "alt*", false, []string{"b {{ x }}"}, "", nil)
 	analyzeStreamability(a, nil)
 	analyzeStreamability(b, nil)
 	tmpl := &CompiledTemplate{Groups: []*CompiledGroup{a, b}}
-
-	if err := validateGroupPathCollisions(tmpl); err != nil {
-		t.Fatalf("expected no error for identical-name groups, got: %v", err)
+	markGroupPathCollisions(tmpl)
+	if !a.Streamable || !b.Streamable {
+		t.Fatalf("identical-name groups don't stream: %v %v", a.NonStreamableReasons, b.NonStreamableReasons)
 	}
 }
 
-func TestValidateGroupPathCollisions_DistinctPaths(t *testing.T) {
+func TestGroupPathCollisions_DistinctPaths(t *testing.T) {
 	a := makeGroup(t, "foo*", false, []string{"{{ x }}"}, "", nil)
 	b := makeGroup(t, "bar*", false, []string{"{{ x }}"}, "", nil)
 	analyzeStreamability(a, nil)
 	analyzeStreamability(b, nil)
 	tmpl := &CompiledTemplate{Groups: []*CompiledGroup{a, b}}
-
-	if err := validateGroupPathCollisions(tmpl); err != nil {
-		t.Fatalf("expected no error for distinct paths, got: %v", err)
+	markGroupPathCollisions(tmpl)
+	if !a.Streamable || !b.Streamable {
+		t.Fatal("distinct paths don't stream")
 	}
 }
 

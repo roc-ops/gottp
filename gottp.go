@@ -246,6 +246,8 @@ func customFunctions(fns *Functions) func(scope compiler.Scope, name string) boo
 			_, ok = fns.Returner[name]
 		case compiler.ScopeVariable:
 			_, ok = fns.Variable[name]
+		case compiler.ScopeMacro:
+			_, ok = fns.Macro[name]
 		}
 		return ok
 	}

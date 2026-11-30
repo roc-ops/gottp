@@ -1,0 +1,12 @@
+<group name="n" set="None">
+n {{ a }}
+</group>
+<group name="t" set="True">
+t {{ a }}
+</group>
+<group name="f" set="a, False">
+f {{ a }}
+</group>
+<group name="i" set="x, 1">
+i {{ a }}
+</group>

@@ -25,6 +25,7 @@ Source maps change too: a `[` inside a result key is now escaped in `MatchMappin
 6. **`set()` on a line of its own.** It needs a positional value: `{{ f | set("x") }}`, not `set(value="x")`, which fails the compile.
 7. **Code that reads source map ResultPaths.** Unescape `\[` as you unescape `\.`; only unescaped `[n]`s at a segment's end are indices, and a segment can have more than one (`a[0][1]`, a list in a list). To find a child template's item of the results, use `MatchMapping.TemplateIndex`, not a lookup of `Template` in `TemplateNames` ([Source maps](#source-maps)).
 8. **Custom group functions that read `key=value` from `args`.** Keyword arguments now arrive in `kwargs` as Python values (`kwargs["upper"] == true`), and `args` holds only the positional ones ([Custom group functions](#custom-group-functions)).
+7. **Group `set` keys and `<extend macro=...>`.** A group `set` whose key is `None` or a bool now saves it as `"null"`, `"true"` or `"false"` (it was `"None"`, `"True"`), and a tuple key fails the parse ([#322](https://github.com/roc-ops/gottp/issues/322)). An `<extend macro=...>` naming a Go macro from `CompileOptions.Functions.Macro` or `AddFunction` fails the compile, where the macro was skipped silently; write it in the template's `<macro>` tag ([#295](https://github.com/roc-ops/gottp/issues/295)).
 
 ### Macros
 
@@ -738,7 +739,7 @@ compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 
 **A value has trailing spaces.** Greedy captures keep them, as in TTP. Add `| rstrip`.
 
-**A function doesn't work.** Read `GetWarnings()`: unknown and unsupported functions are reported there and skipped (except unsupported ones written as attributes, [#251](https://github.com/roc-ops/gottp/issues/251)).
+**A function doesn't work.** Read `GetWarnings()`: unknown and unsupported functions are reported there and skipped.
 
 **A macro doesn't run.** Read `GetWarnings()`: a macro block that fails to compile as Starlark is skipped. Check the macro name and that it doesn't read `_ttp_`.
 
