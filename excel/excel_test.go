@@ -2,6 +2,7 @@ package excel_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -176,5 +177,35 @@ table = [{"path": "g", "tab_name": 5}]
 	}
 	if _, err := os.Stat("out/n.xlsx"); err == nil {
 		t.Error("a failed excel output wrote its workbook")
+	}
+}
+
+// TestExcelSandbox: with gottp.CompileOptions.Sandbox, format="excel"
+// with update, which reads the workbook it updates, fails the compile, as
+// does returner="file"; without update the workbook is only a value.
+func TestExcelSandbox(t *testing.T) {
+	t.Chdir(t.TempDir())
+	opts := &gottp.CompileOptions{Sandbox: true}
+	for tpl, want := range map[string]string{
+		"<group name=\"g\">\ni {{ n }}\n</group>\n<output format=\"excel\" filename=\"w.xlsx\" update=\"True\">\ntable = [{\"path\": \"g\"}]\n</output>\n":                `format="excel" with update reads a workbook file`,
+		"<group name=\"g\">\ni {{ n }}\n</group>\n<output format=\"excel\" returner=\"file\" filename=\"w.xlsx\">\ntable = [{\"path\": \"g\"}]\n</output>\n":              `returner="file" writes a file`,
+		"<group name=\"g\">\ni {{ n }}\n</group>\n<output format=\"excel\" filename=\"w.xlsx\" load=\"python\">\nupdate = True\ntable = [{\"path\": \"g\"}]\n</output>\n": `format="excel" with update reads a workbook file`,
+	} {
+		if _, err := gottp.CompileTemplate(tpl); err != nil {
+			t.Errorf("without Sandbox: %v", err)
+		}
+		if _, err := gottp.CompileTemplateWithOptions(tpl, opts); !errors.Is(err, gottp.ErrSandbox) || !strings.Contains(err.Error(), want) {
+			t.Errorf("CompileTemplateWithOptions(Sandbox) = %v, want ErrSandbox naming %q", err, want)
+		}
+	}
+	ct, err := gottp.CompileTemplateWithOptions("<group name=\"g\">\ni {{ n }}\n</group>\n<output format=\"excel\" filename=\"w.xlsx\">\ntable = [{\"path\": \"g\"}]\n</output>\n", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ct.Parse(gottp.Inputs{"Default_Input": "i a\n"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir("."); len(entries) != 0 {
+		t.Errorf("the sandboxed parse wrote %v", entries)
 	}
 }

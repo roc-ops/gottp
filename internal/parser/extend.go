@@ -3,7 +3,6 @@ package parser
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/macro"
+	"github.com/roc-ops/gottp/internal/sandbox"
 )
 
 // This file ports Python TTP 0.10.1's <extend> tag (ttp/ttp.py
@@ -39,8 +39,8 @@ const maxExtendDepth = 32
 
 // readExtendTemplate reads the template an <extend template="..."> names
 // (see ReadTemplateFile); a path that names no file is an error.
-func readExtendTemplate(path string) (string, error) {
-	content, found, err := ReadTemplateFile(path)
+func readExtendTemplate(p sandbox.Policy, path string) (string, error) {
+	content, found, err := ReadTemplateFile(p, path)
 	if err != nil || found {
 		return content, err
 	}
@@ -57,23 +57,27 @@ func readExtendTemplate(path string) (string, error) {
 // TTP_TEMPLATES_DIR environment variable names. found is false when
 // neither is a file. Python TTP reads "ttp://path" from the ttp_templates
 // package, which gottp doesn't have: gottp looks for the path without
-// "ttp://" in those places.
-func ReadTemplateFile(path string) (content string, found bool, err error) {
-	p := strings.TrimPrefix(path, "ttp://")
-	candidates := []string{p}
+// "ttp://" in those places. An enabled policy (the Sandbox option)
+// refuses, before it looks at anything.
+func ReadTemplateFile(p sandbox.Policy, path string) (content string, found bool, err error) {
+	if err := p.Check(); err != nil {
+		return "", false, err
+	}
+	name := strings.TrimPrefix(path, "ttp://")
+	candidates := []string{name}
 	// os.path.join keeps an absolute path as it is, so only a relative
 	// one is looked for in TTP_TEMPLATES_DIR.
-	if dir := os.Getenv("TTP_TEMPLATES_DIR"); dir != "" && !filepath.IsAbs(p) {
-		candidates = append(candidates, filepath.Join(dir, p))
+	if dir := p.Getenv("TTP_TEMPLATES_DIR"); dir != "" && !filepath.IsAbs(name) {
+		candidates = append(candidates, filepath.Join(dir, name))
 	}
 	for _, c := range candidates {
 		if c == "" {
 			continue
 		}
-		if info, err := os.Stat(c); err != nil || !info.Mode().IsRegular() {
+		if info, err := p.Stat(c); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		b, err := os.ReadFile(c)
+		b, err := p.ReadFile(c)
 		if err != nil {
 			return "", true, err
 		}
@@ -91,13 +95,18 @@ type extender struct {
 	registry *macro.MacroRegistry
 	language string
 	warnings []string
+	// policy is the template's side-effect policy.
+	policy sandbox.Policy
 }
 
 // expandExtends replaces the <extend> tags in a template's root element,
 // and in its groups, with the tags of the templates they extend. It
 // returns warnings about extended content that is ignored.
-func expandExtends(root *xmlElement) ([]string, error) {
-	x := &extender{}
+//
+// An enabled policy (the Sandbox option) fails on the first <extend>,
+// before it reads anything.
+func expandExtends(root *xmlElement, p sandbox.Policy) ([]string, error) {
+	x := &extender{policy: p}
 	hasExtend := false
 	for _, c := range root.Children {
 		switch strings.ToLower(c.XMLName.Local) {
@@ -197,7 +206,11 @@ func (x *extender) load(ext xmlElement, top bool, group string, depth int) (adde
 	if depth >= maxExtendDepth {
 		return nil, "", false, fmt.Errorf("<extend template=%q>: extend tags nest more than %d deep; does a template extend itself?", path, maxExtendDepth)
 	}
-	content, err := readExtendTemplate(path)
+	p := x.policy.For(fmt.Sprintf("<extend template=%q> reads a file", path))
+	if err := p.Check(); err != nil {
+		return nil, "", false, err
+	}
+	content, err := readExtendTemplate(p, path)
 	if err != nil {
 		return nil, "", false, fmt.Errorf("<extend template=%q>: %w", path, err)
 	}

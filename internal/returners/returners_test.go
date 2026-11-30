@@ -1,6 +1,7 @@
 package returners
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/roc-ops/gottp/internal/sandbox"
 )
 
 func TestStrftime(t *testing.T) {
@@ -55,13 +58,13 @@ func TestFile(t *testing.T) {
 	}
 
 	// Text as it is, a non-string as Python's str(), {vars} filled.
-	if err := File("text\n", map[string]interface{}{"url": "o/", "filename": "{h}.txt"}, FileOutput{Vars: map[string]interface{}{"h": "R1"}}); err != nil {
+	if err := File(sandbox.Policy{}, "text\n", map[string]interface{}{"url": "o/", "filename": "{h}.txt"}, FileOutput{Vars: map[string]interface{}{"h": "R1"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := read("o/R1.txt"); got != "text\n" {
 		t.Errorf("o/R1.txt = %q", got)
 	}
-	if err := File(data, map[string]interface{}{"url": "o", "filename": "{nosuch}.txt"}, FileOutput{}); err != nil {
+	if err := File(sandbox.Policy{}, data, map[string]interface{}{"url": "o", "filename": "{nosuch}.txt"}, FileOutput{}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := read("o/{nosuch}.txt"), `[{'n': "it's", 'v': 1}]`; got != want {
@@ -69,14 +72,14 @@ func TestFile(t *testing.T) {
 	}
 
 	// The default url and filename, prefixed by the output's name.
-	if err := File("x", map[string]interface{}{}, FileOutput{Name: "out1", Now: now}); err != nil {
+	if err := File(sandbox.Policy{}, "x", map[string]interface{}{}, FileOutput{Name: "out1", Now: now}); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(filepath.Join("Output", "out1_output_2026-01-02_03-04-05.txt")); got != "x" {
 		t.Errorf("default file = %q", got)
 	}
 	// filename="" is prefixed too: "<name>_".
-	if err := File("y", map[string]interface{}{"url": "o/", "filename": ""}, FileOutput{Name: "e"}); err != nil {
+	if err := File(sandbox.Policy{}, "y", map[string]interface{}{"url": "o/", "filename": ""}, FileOutput{Name: "e"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := read("o/e_"); got != "y" {
@@ -84,10 +87,10 @@ func TestFile(t *testing.T) {
 	}
 
 	// TTP's errors.
-	if err := File("x", map[string]interface{}{}, FileOutput{Now: now}); err == nil || !strings.Contains(err.Error(), "TypeError") {
+	if err := File(sandbox.Policy{}, "x", map[string]interface{}{}, FileOutput{Now: now}); err == nil || !strings.Contains(err.Error(), "TypeError") {
 		t.Errorf("no name and no filename: err = %v, want TypeError", err)
 	}
-	if err := File("x", map[string]interface{}{"url": "a/b/", "filename": "r"}, FileOutput{}); err == nil {
+	if err := File(sandbox.Policy{}, "x", map[string]interface{}{"url": "a/b/", "filename": "r"}, FileOutput{}); err == nil {
 		t.Error("url with a missing parent: want an error (os.mkdir)")
 	}
 }
@@ -136,7 +139,7 @@ func TestSyslog(t *testing.T) {
 		{"no_servers", map[string]interface{}{"port": port}, nil},
 	}
 	for _, c := range cases {
-		if err := Syslog(data, c.kw); err != nil {
+		if err := Syslog(sandbox.Policy{}, data, c.kw); err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
 		}
@@ -149,7 +152,7 @@ func TestSyslog(t *testing.T) {
 		{"servers": "127.0.0.1", "port": port, "interval": "5"},
 		{"servers": "127.0.0.1,127.0.0.1", "port": port},
 	} {
-		if err := Syslog(data, kw); err == nil {
+		if err := Syslog(sandbox.Policy{}, data, kw); err == nil {
 			t.Errorf("%v: want an error, as TTP raises", kw)
 		}
 	}
@@ -166,5 +169,21 @@ func TestPyInt(t *testing.T) {
 		if _, err := pyInt(s); err == nil {
 			t.Errorf("pyInt(%q): want an error, as Python's int() raises ValueError", s)
 		}
+	}
+}
+
+// TestReturnersSandbox: an enabled policy refuses the file and syslog
+// returners before they do anything.
+func TestReturnersSandbox(t *testing.T) {
+	t.Chdir(t.TempDir())
+	on := sandbox.Policy{Enabled: true}
+	if err := File(on, "x", map[string]interface{}{"url": "o/", "filename": "f.txt"}, FileOutput{}); !errors.Is(err, sandbox.ErrDisallowed) || !strings.Contains(err.Error(), `returner="file"`) {
+		t.Errorf("File = %v", err)
+	}
+	if _, err := os.Stat("o"); err == nil {
+		t.Error("File made the directory")
+	}
+	if err := Syslog(on, "x", map[string]interface{}{"servers": "127.0.0.1"}); !errors.Is(err, sandbox.ErrDisallowed) || !strings.Contains(err.Error(), `returner="syslog"`) {
+		t.Errorf("Syslog = %v", err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/pyjson"
+	"github.com/roc-ops/gottp/internal/sandbox"
 	"github.com/roc-ops/gottp/internal/variable"
 )
 
@@ -33,6 +34,24 @@ type Template struct {
 	// Warnings lists non-fatal issues found while parsing, such as text
 	// outside any <group> that is ignored.
 	Warnings []string
+
+	// Sandbox is set for a template parsed with the Sandbox option
+	// (ParseTemplateWithOptions): its <extend> and include= tags fail
+	// instead of reading files, and the compiler refuses its other side
+	// effects (compiler.CheckSandbox).
+	Sandbox bool
+}
+
+// Options are the options of ParseTemplateWithOptions.
+type Options struct {
+	// Sandbox refuses the template's side effects: an <extend> or an
+	// include= fails the parse instead of reading a file.
+	Sandbox bool
+}
+
+// policy is the template's side-effect policy.
+func (t *Template) policy() sandbox.Policy {
+	return sandbox.Policy{Enabled: t.Sandbox}
 }
 
 // VarsWithName represents a vars tag with a name attribute
@@ -960,13 +979,19 @@ func isKnownTagStart(text string, i int) bool {
 
 // ParseTemplate parses a TTP template from XML text
 func ParseTemplate(templateText string) (*Template, error) {
+	return ParseTemplateWithOptions(templateText, Options{})
+}
+
+// ParseTemplateWithOptions is ParseTemplate with options.
+func ParseTemplateWithOptions(templateText string, opts Options) (*Template, error) {
 	root, stray, shortTagWarnings, err := parseRoot(templateText)
 	if err != nil {
 		return nil, err
 	}
+	policy := sandbox.Policy{Enabled: opts.Sandbox}
 	// Python TTP replaces each <extend> tag with the extended template's
 	// tags before it reads the template (handle_extend).
-	extendWarnings, err := expandExtends(&root)
+	extendWarnings, err := expandExtends(&root, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -982,6 +1007,7 @@ func ParseTemplate(templateText string) (*Template, error) {
 		Lookups:       []*Lookup{},
 		Macros:        []*Macro{},
 		Templates:     []*Template{},
+		Sandbox:       opts.Sandbox,
 	}
 
 	// Extract template attributes
@@ -1259,7 +1285,7 @@ func (t *Template) parseElements(elements []xmlElement) error {
 
 		switch tagName {
 		case "template":
-			childTmpl, err := parseChildTemplate(elem, len(t.Templates), t.BasePath)
+			childTmpl, err := parseChildTemplate(elem, len(t.Templates), t.BasePath, t.Sandbox)
 			if err != nil {
 				return err
 			}
@@ -1991,7 +2017,7 @@ func (t *Template) parseLookup(elem xmlElement) (*Lookup, error) {
 
 	lookup.Content = elem.Content
 	if lookup.Include != "" {
-		included, err := readIncludeFiles("lookup", lookup.Include)
+		included, err := readIncludeFiles(t.policy(), "lookup", lookup.Include)
 		if err != nil {
 			return nil, err
 		}
@@ -2043,7 +2069,7 @@ func (t *Template) parseVars(elem xmlElement) error {
 	var included []string
 	if inc := attrs["include"]; inc != "" {
 		var err error
-		if included, err = readIncludeFiles("vars", inc); err != nil {
+		if included, err = readIncludeFiles(t.policy(), "vars", inc); err != nil {
 			return err
 		}
 	}
@@ -2099,10 +2125,10 @@ func PythonLineWarnings(tag string, loader *variable.Loader) []string {
 // its index ("0", "1", ...), as Python TTP's parse_template names it. It
 // has its parent's base_path unless it sets its own, as Python TTP passes
 // the parent's base_path to its child templates.
-func parseChildTemplate(elem xmlElement, index int, basePath string) (*Template, error) {
+func parseChildTemplate(elem xmlElement, index int, basePath string, sandboxed bool) (*Template, error) {
 	// Python TTP builds a nested template as a template of its own, which
 	// expands its own <extend> tags with its own macros.
-	extendWarnings, err := expandExtends(&elem)
+	extendWarnings, err := expandExtends(&elem, sandbox.Policy{Enabled: sandboxed})
 	if err != nil {
 		return nil, err
 	}
@@ -2110,6 +2136,7 @@ func parseChildTemplate(elem xmlElement, index int, basePath string) (*Template,
 	// directly build the Template struct from the already-parsed xmlElement.
 	childTmpl := &Template{
 		Warnings:      extendWarnings,
+		Sandbox:       sandboxed,
 		Name:          strconv.Itoa(index),
 		BasePath:      basePath,
 		ResultsMethod: "per_input",

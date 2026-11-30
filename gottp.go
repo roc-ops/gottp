@@ -12,6 +12,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/macro"
+	"github.com/roc-ops/gottp/internal/sandbox"
 	"github.com/roc-ops/gottp/internal/validator"
 	"github.com/roc-ops/gottp/internal/yang"
 )
@@ -46,11 +47,12 @@ func ValidateTemplate(templateStr string) error {
 // <input url=...> and a top-level group's input= name (a file, or each
 // file in a directory), read each time it parses. So it can read any file
 // the process can, and the file's text can show in GetWarnings, the
-// results and errors; and its returner="file" and returner="syslog"
-// outputs write files and send packets when it is parsed. #283 tracks an
-// option to turn these off. Without a file system (GOOS=js, the browser
-// editor) an <input url=...> fails the parse, and a group's input= reads
-// nothing.
+// results and errors; and its returner="file", returner="syslog" and
+// returner="terminal" outputs write files, send packets and print when it
+// is parsed. For template text from an untrusted source, compile with
+// CompileOptions.Sandbox, which turns all of these off. Without a file
+// system (GOOS=js, the browser editor) an <input url=...> fails the
+// parse, and a group's input= reads nothing.
 //
 // Example:
 //
@@ -77,6 +79,72 @@ type CompileOptions struct {
 	// organized by scope. These functions are available for all Parse() calls
 	// and can be overridden per-parse via ParseOptions.Functions.
 	Functions *Functions
+
+	// Sandbox turns off every side effect the template could cause, for
+	// template text from an untrusted source. Python TTP has no such
+	// option; without it gottp does what TTP does. With it, the compile
+	// (or LoadCompiledTemplateWithOptions) fails, with an error that
+	// matches ErrSandbox and names the tag, on the first of:
+	//   - a file read: <extend template=...>, <vars include=...>,
+	//     <lookup include=...> and <input url=...> (and so no
+	//     TTP_TEMPLATES_DIR lookup either);
+	//   - a file write: returner="file", and format="excel" with update,
+	//     which reads the workbook it updates;
+	//   - network use: returner="syslog" (UDP), and the dns and rdns match
+	//     functions (DNS queries);
+	//   - printing: returner="terminal", the print match function and the
+	//     test input function;
+	//   - a <macro language="python">, which runs CPython with the
+	//     process's access to files and the network.
+	// A top-level group's input= then names only an input passed to Parse,
+	// never a file, as in the browser build, and a Starlark macro's print
+	// prints nothing. JavaScript and Starlark macros have no other access
+	// to the host. A custom function (Functions) is the caller's, so the
+	// option allows it whatever its name; give one in Functions rather
+	// than ParseOptions to override a refused built-in such as print.
+	//
+	// The option is saved with the template (SaveCompiledTemplate), and a
+	// parse of a template compiled with it refuses any side effect it
+	// still meets. Bytes from an untrusted source can say anything, so
+	// load those with LoadCompiledTemplateWithOptions and Sandbox, which
+	// checks the loaded template as the compile does.
+	//
+	// Sandbox doesn't bound the time or memory a parse takes.
+	Sandbox bool
+}
+
+// ErrSandbox is the error (errors.Is) a template fails to compile, load or
+// parse with when the Sandbox option refuses one of its side effects.
+var ErrSandbox = sandbox.ErrDisallowed
+
+// compilerOptions returns the internal compile options of options.
+func compilerOptions(options *CompileOptions) compiler.Options {
+	if options == nil {
+		return compiler.Options{}
+	}
+	return compiler.Options{Sandbox: options.Sandbox, Custom: customFunctions(options.Functions)}
+}
+
+// customFunctions reports whether fns has a function of the name in scope;
+// nil when fns is.
+func customFunctions(fns *Functions) func(scope compiler.Scope, name string) bool {
+	if fns == nil {
+		return nil
+	}
+	return func(scope compiler.Scope, name string) bool {
+		var ok bool
+		switch scope {
+		case compiler.ScopeMatch:
+			_, ok = fns.Match[name]
+		case compiler.ScopeGroup:
+			_, ok = fns.Group[name]
+		case compiler.ScopeInput:
+			_, ok = fns.Input[name]
+		case compiler.ScopeOutput:
+			_, ok = fns.Output[name]
+		}
+		return ok
+	}
 }
 
 // CompileTemplateWithOptions compiles a TTP template text with compile-time options.
@@ -100,13 +168,17 @@ type CompileOptions struct {
 //		},
 //	})
 func CompileTemplateWithOptions(templateText string, options *CompileOptions) (*CompiledTemplate, error) {
-	ct, err := compiler.CompileText(templateText)
+	ct, err := compiler.CompileTextWithOptions(templateText, compilerOptions(options))
 	if err != nil {
 		return nil, err
 	}
+	return withCompileFunctions(newCompiledTemplate(ct), options)
+}
 
-	result := newCompiledTemplate(ct)
-
+// withCompileFunctions bakes options.Functions into result, checking the
+// template's calls of them.
+func withCompileFunctions(result *CompiledTemplate, options *CompileOptions) (*CompiledTemplate, error) {
+	ct := result.compiled
 	// Convert and store compile-time functions
 	if options != nil && options.Functions != nil {
 		result.compileFunctions = convertFunctions(options.Functions)
@@ -256,7 +328,7 @@ func (ct *CompiledTemplate) targets() ([]parseTarget, bool) {
 	for i, c := range children {
 		targets[i] = parseTarget{
 			name:   c.Name,
-			rt:     compiled.NewRuntimeWithCache(c.Compiled, ct.compileFunctions, c.Pipelines),
+			rt:     compiled.NewChildRuntime(c.Compiled, ct.compileFunctions, c.Pipelines, ct.compiled.Sandbox),
 			groups: c.Compiled.Groups,
 			own:    c.Own,
 		}
@@ -1006,6 +1078,33 @@ func NewParser() *PythonParser {
 	}
 }
 
+// ParserOptions are the options of NewParserWithOptions.
+type ParserOptions struct {
+	// Sandbox turns off every side effect the parser's templates could
+	// cause, for templates from an untrusted source, as
+	// CompileOptions.Sandbox does: AddTemplate reads its argument only as
+	// template text, never as a file or directory path, and fails, with an
+	// error that matches ErrSandbox, for a template that would read or
+	// write files, send packets, print or run Python. It also fails, with
+	// ErrSandbox, for an argument that looks like a path to a template:
+	// one line with no tag or match variable that has a "/" or "\", ends
+	// in .ttp or .txt, or starts with "ttp://". It decides from the text
+	// alone and never looks at the file system.
+	Sandbox bool
+}
+
+// NewParserWithOptions creates a new Python-compatible parser with
+// options; nil options are NewParser's.
+func NewParserWithOptions(options *ParserOptions) *PythonParser {
+	var opts *python.Options
+	if options != nil {
+		opts = &python.Options{Sandbox: options.Sandbox}
+	}
+	return &PythonParser{
+		parser: python.NewParserWithOptions(opts),
+	}
+}
+
 // PythonParser provides Python-compatible API
 type PythonParser struct {
 	parser *python.Parser
@@ -1024,8 +1123,10 @@ type PythonParser struct {
 // <extend template=...>, <vars include=...>, <lookup include=...>,
 // <input url=...> and group input= read any file the process can, and the
 // file's text can show in GetWarnings, the results and errors, as in
-// Python TTP (see CompileTemplate). #283 tracks an option to turn such
-// reads off.
+// Python TTP (see CompileTemplate). For such text, make the parser with
+// NewParserWithOptions and ParserOptions.Sandbox (CompileTemplate:
+// CompileOptions.Sandbox), which turns those reads, and the template's
+// other side effects, off; AddTemplate then takes template text only.
 func (p *PythonParser) AddTemplate(template string) error {
 	return p.parser.AddTemplate(template)
 }
@@ -1090,7 +1191,10 @@ func SaveCompiledTemplate(ct *CompiledTemplate, format string) ([]byte, error) {
 	return compiler.SaveCompiledTemplateToBytes(ct.compiled, f)
 }
 
-// LoadCompiledTemplate loads a compiled template from bytes in the specified format
+// LoadCompiledTemplate loads a compiled template from bytes in the specified
+// format. The bytes say whether the template was compiled with the Sandbox
+// option, so load bytes from an untrusted source with
+// LoadCompiledTemplateWithOptions.
 func LoadCompiledTemplate(data []byte, format string) (*CompiledTemplate, error) {
 	var f compiler.SerializationFormat
 	switch format {
@@ -1131,6 +1235,28 @@ func LoadCompiledTemplateFromBytes(data []byte, format SerializationFormat) (*Co
 		return nil, err
 	}
 	return newCompiledTemplate(compiled), nil
+}
+
+// LoadCompiledTemplateWithOptions loads a compiled template from bytes, as
+// LoadCompiledTemplateFromBytes does, with compile-time options, as
+// CompileTemplateWithOptions takes them. With options.Sandbox the loaded
+// template is checked as the compile checks one (CompileOptions.Sandbox):
+// a template with a side effect fails to load, with an error that matches
+// ErrSandbox, and the template's parses refuse side effects, whatever
+// the bytes say. Its <extend> and include= files, which the compile read,
+// are in the bytes already.
+func LoadCompiledTemplateWithOptions(data []byte, format SerializationFormat, options *CompileOptions) (*CompiledTemplate, error) {
+	ct, err := compiler.LoadCompiledTemplateFromBytes(data, format)
+	if err != nil {
+		return nil, err
+	}
+	if opts := compilerOptions(options); opts.Sandbox {
+		if err := compiler.CheckSandbox(ct, opts.Custom); err != nil {
+			return nil, fmt.Errorf("failed to load template: %w", err)
+		}
+		ct.SetSandbox()
+	}
+	return withCompileFunctions(newCompiledTemplate(ct), options)
 }
 
 // convertFunctions converts public Functions to internal RuntimeFunctions.

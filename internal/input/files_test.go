@@ -1,10 +1,13 @@
 package input
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/roc-ops/gottp/internal/sandbox"
 )
 
 // ListFiles finds files as Python TTP's load_files(read=False) does.
@@ -53,7 +56,7 @@ func TestListFiles(t *testing.T) {
 		{"nope", nil, nil, nil, false},
 		{"d/*.txt", nil, nil, nil, false},
 	} {
-		got, found, err := ListFiles(c.path, c.ext, c.filter)
+		got, found, err := ListFiles(sandbox.Policy{}, c.path, c.ext, c.filter)
 		if err != nil {
 			t.Errorf("ListFiles(%q): %v", c.path, err)
 			continue
@@ -63,10 +66,10 @@ func TestListFiles(t *testing.T) {
 		}
 	}
 	// ListDir is the directory part of ListFiles.
-	if got, err := ListDir("d", []string{"txt"}, nil); err != nil || !reflect.DeepEqual(got, []string{"d/data_2.txt", "d/other.txt"}) {
+	if got, err := ListDir(sandbox.Policy{}, "d", []string{"txt"}, nil); err != nil || !reflect.DeepEqual(got, []string{"d/data_2.txt", "d/other.txt"}) {
 		t.Errorf("ListDir(d, txt) = %q, %v", got, err)
 	}
-	if _, _, err := ListFiles("d", nil, []string{"("}); err == nil {
+	if _, _, err := ListFiles(sandbox.Policy{}, "d", nil, []string{"("}); err == nil {
 		t.Error("ListFiles with an invalid filter: no error")
 	}
 }
@@ -78,13 +81,37 @@ func TestReadTextFile(t *testing.T) {
 	if err := os.WriteFile(p, []byte("a\r\nb\rc\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := ReadTextFile(p); err != nil || got != "a\nb\nc\n" {
+	if got, err := ReadTextFile(sandbox.Policy{}, p); err != nil || got != "a\nb\nc\n" {
 		t.Errorf("ReadTextFile = %q, %v", got, err)
 	}
 	if err := os.WriteFile(p, []byte("a\xff"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadTextFile(p); err == nil {
+	if _, err := ReadTextFile(sandbox.Policy{}, p); err == nil {
 		t.Error("ReadTextFile of invalid UTF-8: no error")
+	}
+}
+
+// TestFilesSandbox: an enabled policy refuses before it looks at
+// anything, a path that names nothing too, and TTP_TEMPLATES_DIR isn't
+// read.
+func TestFilesSandbox(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile("a.txt", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TTP_TEMPLATES_DIR", dir)
+	on := sandbox.Policy{Enabled: true}
+	for _, path := range []string{"a.txt", ".", "missing"} {
+		if _, _, err := ListFiles(on, path, nil, nil); !errors.Is(err, sandbox.ErrDisallowed) {
+			t.Errorf("ListFiles(%q) = %v", path, err)
+		}
+	}
+	if _, err := ListDir(on, ".", nil, nil); !errors.Is(err, sandbox.ErrDisallowed) {
+		t.Errorf("ListDir = %v", err)
+	}
+	if _, err := ReadTextFile(on, "a.txt"); !errors.Is(err, sandbox.ErrDisallowed) {
+		t.Errorf("ReadTextFile = %v", err)
 	}
 }

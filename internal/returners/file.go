@@ -5,13 +5,13 @@ package returners
 
 import (
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/pymethod"
+	"github.com/roc-ops/gottp/internal/sandbox"
 )
 
 // Supported reports whether this build can write files and send syslog
@@ -53,7 +53,14 @@ type FileOutput struct {
 //
 // The filename's strftime directives were applied when the output started
 // (see Strftime).
-func File(value interface{}, kwargs map[string]interface{}, out FileOutput) error {
+//
+// An enabled policy (the Sandbox option) refuses the write, before
+// anything else.
+func File(p sandbox.Policy, value interface{}, kwargs map[string]interface{}, out FileOutput) error {
+	p = p.For(`returner="file" writes a file`)
+	if err := p.Check(); err != nil {
+		return err
+	}
 	url := "./Output/"
 	if u, ok := kwargs["url"]; ok {
 		s, isStr := u.(string)
@@ -83,8 +90,8 @@ func File(value interface{}, kwargs map[string]interface{}, out FileOutput) erro
 		}
 		filename = name + "_" + filename
 	}
-	if _, err := os.Stat(url); err != nil {
-		if err := os.Mkdir(url, 0o777); err != nil {
+	if _, err := p.Stat(url); err != nil {
+		if err := p.Mkdir(url, 0o777); err != nil {
 			return fmt.Errorf("returner=\"file\": %w", err)
 		}
 	}
@@ -102,7 +109,7 @@ func File(value interface{}, kwargs map[string]interface{}, out FileOutput) erro
 	if runtime.GOOS == "windows" {
 		text = strings.ReplaceAll(text, "\n", "\r\n")
 	}
-	if err := os.WriteFile(path, []byte(text), 0o666); err != nil {
+	if err := p.WriteFile(path, []byte(text), 0o666); err != nil {
 		return fmt.Errorf("returner=\"file\": %w", err)
 	}
 	return nil

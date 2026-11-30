@@ -3,13 +3,13 @@ package input
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/roc-ops/gottp/internal/pyre"
+	"github.com/roc-ops/gottp/internal/sandbox"
 )
 
 // ErrNoFileSystem is returned where gottp runs without a file system (the
@@ -33,32 +33,36 @@ var ErrNoFileSystem = errors.New("in the browser gottp can't read files, so a te
 //
 // found is false when path is none of those: TTP then reads path as text
 // data. An invalid filters regex is an error, as Python's re raises.
-// Without a file system (GOOS=js) err is ErrNoFileSystem.
-func ListFiles(path string, extensions, filters []string) (files []string, found bool, err error) {
+// An enabled policy (the Sandbox option) refuses, before it looks at
+// anything; without a file system (GOOS=js) err is ErrNoFileSystem.
+func ListFiles(p sandbox.Policy, path string, extensions, filters []string) (files []string, found bool, err error) {
+	if err := p.Check(); err != nil {
+		return nil, false, err
+	}
 	if runtime.GOOS == "js" {
 		return nil, false, ErrNoFileSystem
 	}
 	if path == "" {
 		return nil, false, nil
 	}
-	if isFile(path) {
+	if isFile(p, path) {
 		return []string{path}, true, nil
 	}
-	if dir := os.Getenv("TTP_TEMPLATES_DIR"); dir != "" {
-		p := path
+	if dir := p.Getenv("TTP_TEMPLATES_DIR"); dir != "" {
+		inDir := path
 		if !filepath.IsAbs(path) {
 			// As Python's os.path.join: "./a.txt" stays as it is.
-			p = pyJoin(dir, path)
+			inDir = pyJoin(dir, path)
 		}
-		if isFile(p) {
-			return []string{p}, true, nil
+		if isFile(p, inDir) {
+			return []string{inDir}, true, nil
 		}
 	}
-	info, err := os.Stat(path)
+	info, err := p.Stat(path)
 	if err != nil || !info.IsDir() {
 		return nil, false, nil
 	}
-	files, err = ListDir(path, extensions, filters)
+	files, err = ListDir(p, path, extensions, filters)
 	return files, true, err
 }
 
@@ -69,8 +73,12 @@ func ListFiles(path string, extensions, filters []string) (files []string, found
 // finds a match (Python's re.search). The names are dir joined with each
 // file's name as Python's os.path.join joins them, sorted by name: Python
 // TTP takes os.listdir's order, which is the file system's. An invalid
-// filters regex is an error, as Python's re raises.
-func ListDir(dir string, extensions, filters []string) ([]string, error) {
+// filters regex is an error, as Python's re raises. An enabled policy
+// (the Sandbox option) refuses.
+func ListDir(p sandbox.Policy, dir string, extensions, filters []string) ([]string, error) {
+	if err := p.Check(); err != nil {
+		return nil, err
+	}
 	res := make([]*pyre.Regexp, 0, len(filters))
 	for _, f := range filters {
 		re, err := pyre.Compile(f)
@@ -79,7 +87,7 @@ func ListDir(dir string, extensions, filters []string) ([]string, error) {
 		}
 		res = append(res, re)
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := p.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +95,7 @@ func ListDir(dir string, extensions, filters []string) ([]string, error) {
 	for _, e := range entries {
 		name := e.Name()
 		full := pyJoin(dir, name)
-		if !isFile(full) {
+		if !isFile(p, full) {
 			continue
 		}
 		if len(extensions) > 0 && !contains(extensions, name[strings.LastIndex(name, ".")+1:]) {
@@ -109,9 +117,10 @@ func ListDir(dir string, extensions, filters []string) ([]string, error) {
 
 // ReadTextFile reads the file path names as Python's open(path, "r",
 // encoding="utf-8").read() does: UTF-8 text, with universal newlines
-// ("\r\n" and "\r" read as "\n").
-func ReadTextFile(path string) (string, error) {
-	b, err := os.ReadFile(path)
+// ("\r\n" and "\r" read as "\n"). An enabled policy (the Sandbox option)
+// refuses.
+func ReadTextFile(p sandbox.Policy, path string) (string, error) {
+	b, err := p.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
@@ -128,8 +137,8 @@ func ReadTextFile(path string) (string, error) {
 
 // isFile reports whether path names a regular file, following symbolic
 // links, as Python's os.path.isfile.
-func isFile(path string) bool {
-	info, err := os.Stat(path)
+func isFile(p sandbox.Policy, path string) bool {
+	info, err := p.Stat(path)
 	return err == nil && info.Mode().IsRegular()
 }
 
