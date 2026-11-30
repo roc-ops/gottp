@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 197 / skipped-by-issue 2 / design 6 of 205
-gottp repros: pass 1031 / skipped-by-issue 2 / design 37 of 1070
-source-map parity: same 1242 / diverge 0 of 1242
-stream snapshots: 796 streamable of 1242 cases
+gottp repros: pass 1042 / skipped-by-issue 1 / design 36 of 1079
+source-map parity: same 1251 / diverge 0 of 1251
+stream snapshots: 801 streamable of 1251 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -980,8 +980,12 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue365_macro_data_key_order` | a macro's `data.keys()` is in TTP's order, the order the values were added, the same on every parse (#365, #376) | passes |
 | `issue376_macro_key_order_lines` | `data.keys()` after add lines (their new keys first), a `joinmatches` line (after), a `lookup(add_field=...)` field, and in a child group (#376) | passes |
 | `issue376_macro_key_order_defaults` | `data.keys()` with `default()` and `set()` defaults, in template order (#376) | passes |
+| `issue376_macro_key_order_match_fields` | a match function's fields go right after their variable (`lookup(add_field=...)`), a match `macro()`'s in its dict's order (#376) | passes |
+| `issue376_macro_key_order_merge_last` | a parent line after a child group's match (TTP's merge with last) adds its key at the end (#376) | passes |
 | `issue377_chained_syntax_macro` | a group macro with chained comparisons, chained assignment, `{**d}`, `[*a]`, `a, *b = x`, `del d[k]` and `assert` (#377) | passes |
+| `issue377_chained_syntax_rewritten_macro` | a chained comparison with a call in it (evaluated once), a chained assignment to subscripts, `x = *a, 1`, `return *a, 1`, `a, *b, = x`, `del d[1, 2]` and `del (d[k]), r[j]` (#377) | passes |
 | `issue396_macro_self_reference_discarded` | a macro puts `data` in itself and returns a new dict: the cycle is dropped with `data`, as in TTP (#396) | passes |
+| `issue396_macro_shared_dict_cycle_dropped` | a macro makes a lookup's shared dict hold itself, then returns a new dict or `False`: no result holds the cycle, so the parse succeeds, as in TTP (#383, #396) | passes |
 | `issue367_type_object_and_mod_assign` | `str(type(x))`, `type(x).__name__`, calling `type(1)`, `isinstance(x, type(y))` and `s %= args` (#367) | passes |
 | `issue270_tabulate_maxcolwidths` | `format_attributes="maxcolwidths=6"` wraps the cells (#270) | passes |
 | `issue270_tabulate_maxcolwidths_list_and_headers` | a list of widths with `None`, `maxheadercolwidths` and `tablefmt='grid'` (#270) | passes |

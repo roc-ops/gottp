@@ -797,6 +797,16 @@ type itemizeCtx struct {
 // order is rec's keys in the order TTP's record has them (asmRecord.order,
 // #376), for its macros; nil for none.
 func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, vars map[string]interface{}, mergeWithLast bool, ic *itemizeCtx, order []string) (value interface{}, keep, itemized bool, err error) {
+	value, keep, itemized, err = r.runPipelineSteps(pl, rec, vars, mergeWithLast, ic, order)
+	if err == nil && keep && r.sharedCycle && macro.HoldsItself(value) {
+		// A dict a macro made hold itself (noteSharedCycle) reaches a
+		// result.
+		return nil, false, false, fmt.Errorf("group %s: a record holds a dict a macro made hold itself: %w", pl.group.Name, macro.ErrCyclicResult)
+	}
+	return value, keep, itemized, err
+}
+
+func (r *Runtime) runPipelineSteps(pl *groupPipeline, rec map[string]interface{}, vars map[string]interface{}, mergeWithLast bool, ic *itemizeCtx, order []string) (value interface{}, keep, itemized bool, err error) {
 	if ic != nil {
 		ic.rec = nil
 	}
@@ -1053,6 +1063,11 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 		if err != nil {
 			return fmt.Errorf("group macro %s failed: %w", name, err)
 		}
+		if conv.Cyclic() {
+			if err := r.noteSharedCycle(name); err != nil {
+				return err
+			}
+		}
 		value = v
 		r.recordDictOrders(sv, value)
 		sv, conv = nil, nil
@@ -1119,6 +1134,11 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 				// changed, as in TTP.
 				if err := argConv.Flush(); err != nil {
 					return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
+				}
+				if argConv.Cyclic() {
+					if err := r.noteSharedCycle(name); err != nil {
+						return nil, false, err
+					}
 				}
 				return nil, false, nil
 			}

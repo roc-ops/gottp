@@ -142,7 +142,14 @@ func (b *ParseBudget) Err() error {
 	}
 	select {
 	case <-b.ctx.Done():
-		return &ctxError{cause: context.Cause(b.ctx), err: b.ctx.Err()}
+		cause, err := context.Cause(b.ctx), b.ctx.Err()
+		var t *parseTimeout
+		if errors.As(cause, &t) {
+			// The parse's ParseTimeout timer (compiled.ParseShared)
+			// cancelled it: a deadline.
+			err = context.DeadlineExceeded
+		}
+		return &ctxError{cause: cause, err: err}
 	default:
 		return nil
 	}
@@ -167,8 +174,12 @@ func (e *ctxError) Unwrap() error { return e.err }
 // ParseTimeoutError is the cause of a parse's context that ran past its
 // ParseTimeout d (context.WithTimeoutCause), which wraps ErrLimit.
 func ParseTimeoutError(d time.Duration) error {
-	return &limitError{fmt.Sprintf("parse ran for %s without finishing, gottp's limit (MacroLimits.ParseTimeout)", d), ErrLimit}
+	return &parseTimeout{limitError{fmt.Sprintf("parse ran for %s without finishing, gottp's limit (MacroLimits.ParseTimeout)", d), ErrLimit}}
 }
+
+// parseTimeout is ParseTimeoutError's error, which ParseBudget.Err reports
+// as context.DeadlineExceeded.
+type parseTimeout struct{ limitError }
 
 func parseStepsError(n int64) error {
 	return &limitError{fmt.Sprintf("the parse's macros ran %d Starlark steps without finishing, gottp's limit (MacroLimits.ParseSteps)", n), ErrLimit}

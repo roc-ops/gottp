@@ -107,8 +107,8 @@ Macros
   or number literal fails the compile, as CPython warns there. Chained
   comparisons and assignments, unpacking, ``del x[k]`` and ``assert`` run
   (`#377 <https://github.com/roc-ops/gottp/issues/377>`_); a chained
-  comparison whose middle operand has a call or an operator in it fails the
-  compile, as gottp evaluates it twice. f-strings, ``import``, ``try``,
+  assignment whose target needs a rewrite of its own
+  (``d[2 ** 2] = n = 0``) fails the compile. f-strings, ``import``, ``try``,
   ``with``, ``class``, ``global``, ``for ... else`` and ``:=`` still fail to
   compile. A generator expression
   computes all its items at once, and one that isn't a call's argument
@@ -128,7 +128,9 @@ Macros
   macro's keys are sorted.
 * A macro whose result holds itself fails the parse
   (``ErrMacroCyclicResult``), where TTP keeps the cycle
-  (`#396 <https://github.com/roc-ops/gottp/issues/396>`_).
+  (`#396 <https://github.com/roc-ops/gottp/issues/396>`_); so does a parse
+  where a result holds a shared dict a macro made hold itself. A shared
+  dict's cycle that no result holds is kept, as in TTP.
 * A JavaScript macro's edit of a dict the records share (a lookup's result)
   reaches only its own record; a Starlark macro's reaches every record, as in
   TTP (`#383 <https://github.com/roc-ops/gottp/issues/383>`_).

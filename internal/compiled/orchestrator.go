@@ -701,6 +701,20 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 		r.datumNames[i] = d.name
 	}
 	var groupItems map[string][]interface{}
+	r.resultRoots = func() []interface{} {
+		var roots []interface{}
+		if perInput {
+			for _, m := range resultsPerInput {
+				roots = append(roots, m)
+			}
+		} else {
+			roots = append(roots, results)
+		}
+		for _, items := range groupItems {
+			roots = append(roots, items)
+		}
+		return roots
+	}
 
 	// TTP's template_obj.results while this template parses, for the
 	// lookups' template= and group= sources (#306): a per_input

@@ -100,6 +100,31 @@ func TestParseTimeout(t *testing.T) {
 	}
 }
 
+// ParseTimeout doesn't count the time a ParseStream callback takes with
+// its records, only the parse's own (#363).
+func TestParseTimeoutStreamCallback(t *testing.T) {
+	ct := compileT(t, "<group name=\"i\">\ninterface {{ intf }}\n</group>", nil)
+	n := 0
+	err := ct.ParseStream(Inputs{"Default_Input": "interface Gi1\ninterface Gi2\ninterface Gi3\n"}, nil,
+		&ParseOptions{MacroLimits: &MacroLimits{ParseTimeout: 50 * time.Millisecond}},
+		func(map[string]interface{}, [2]int, string) error {
+			n++
+			time.Sleep(40 * time.Millisecond)
+			return nil
+		})
+	if err != nil || n != 3 {
+		t.Fatalf("got %d records, error %v; want 3 and no error", n, err)
+	}
+	// The parse's own time still counts.
+	ct = compileT(t, "<macro>\ndef m(d):\n    while True:\n        pass\n</macro>\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", nil)
+	err = ct.ParseStream(Inputs{"Default_Input": "interface Gi1\n"}, nil,
+		&ParseOptions{MacroLimits: &MacroLimits{MaxSteps: -1, Timeout: -1, ParseTimeout: 50 * time.Millisecond}},
+		func(map[string]interface{}, [2]int, string) error { return nil })
+	if !errors.Is(err, ErrMacroLimit) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error %v, want the ParseTimeout limit", err)
+	}
+}
+
 // With Sandbox a parse has a 30 s ParseTimeout by default; -1 turns it
 // off, and a parse's own value replaces it.
 func TestSandboxParseTimeoutDefault(t *testing.T) {
@@ -153,5 +178,40 @@ func TestMacroCyclicResult(t *testing.T) {
 	res, err := ct.Parse(Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
 	if err != nil || toJSONString(t, res) != `[{"i":{"a":{"k":1},"b":{"k":1}}}]` {
 		t.Errorf("got %s, %v", toJSONString(t, res), err)
+	}
+}
+
+// A shared dict (a lookup's result) a macro makes hold itself is kept as
+// Python TTP keeps it: the parse fails only when a result holds it, in the
+// record the macro returns, a record saved before, or one saved after
+// (#383, #396).
+func TestMacroSharedDictCycle(t *testing.T) {
+	const lookup = "<lookup name=\"t\" load=\"csv\">\nk,v\nGi1,one\n</lookup>\n"
+	const macroSrc = "<macro>\ndef m(d):\n    if d['id'] == '2':\n        d['x']['self'] = d['x']\n        return RET\n    return d\n</macro>\n"
+	const group = "<group name=\"g\" macro=\"m\">\ninterface {{ n | lookup(\"t\", add_field=\"x\") }} {{ id }}\n</group>\n"
+	const other = "<group name=\"h\">\ninterface {{ n | lookup(\"t\", add_field=\"x\") }} {{ id }}\n</group>\n"
+	for _, tc := range []struct {
+		ret, input, extra, want string
+	}{
+		// The cycle is dropped with the record or never reaches a result.
+		{`{"ok": 1}`, "interface Gi1 2\ninterface Gi1 2\n", "", `[{"g":[{"ok":1},{"ok":1}]}]`},
+		{`False`, "interface Gi1 2\ninterface Gi1 2\n", "", `[{}]`},
+		// The record returned, an earlier record or a later one holds it.
+		{`d`, "interface Gi1 2\n", "", ""},
+		{`{"ok": 1}`, "interface Gi1 1\ninterface Gi1 2\n", "", ""},
+		{`{"ok": 1}`, "interface Gi1 2\n", other, ""},
+	} {
+		src := lookup + strings.Replace(macroSrc, "RET", tc.ret, 1) + group + tc.extra
+		ct := compileT(t, src, nil)
+		res, err := ct.Parse(Inputs{"Default_Input": tc.input}, nil, nil)
+		if tc.want == "" {
+			if !errors.Is(err, ErrMacroCyclicResult) {
+				t.Errorf("return %s on %q (%q): error %v, want ErrMacroCyclicResult", tc.ret, tc.input, tc.extra, err)
+			}
+			continue
+		}
+		if err != nil || toJSONString(t, res) != tc.want {
+			t.Errorf("return %s on %q: got %s, %v; want %s", tc.ret, tc.input, toJSONString(t, res), err, tc.want)
+		}
 	}
 }

@@ -120,15 +120,24 @@ the order the record's values were added
   ``result.update(record)``): ``interface {{ intf }}`` then
   `` switchport vlan {{ vlan }}`` gives ``vlan``, then ``intf``;
 * a ``joinmatches`` line's new keys after them;
-* a match function's fields (``lookup(add_field=...)``) after the line's
-  variables;
+* a match function's fields right after the variable whose function added
+  them: ``interface {{ intf | lookup("t", add_field="lk") }} {{ drop }}``
+  gives ``intf``, ``lk``, ``drop``; a match ``macro()``'s fields in the order
+  its returned dict has them, and a ``let`` or ``copy`` field in call order;
 * then the defaults (``default()``, ``set()``), in template order.
 
-A key a group function adds before the macro runs, and the keys of the
-dicts inside ``data``, come after these, sorted, so the order is the same on
-every parse (`#365 <https://github.com/roc-ops/gottp/issues/365>`_). A
-JavaScript macro's ``Object.keys(data)`` is sorted: TTP has no JavaScript
-macros to follow.
+A line that comes after a child group's match is TTP's "merge with last"
+record: the macro gets the group's last record with the line's new keys
+added at the end (``router {{ r }}``, a child group, then `` asn {{ asn }}``
+gives ``r``, the child's key, ``asn``).
+
+A key a group function or an earlier macro run adds, a child group's key,
+two fields one variable's ``lookup`` and ``macro()`` both add, and the keys
+of the dicts inside ``data`` come in sorted order where TTP's insertion
+order isn't tracked, so the order is the same on every parse
+(`#365 <https://github.com/roc-ops/gottp/issues/365>`_). A JavaScript
+macro's ``Object.keys(data)`` is sorted: TTP has no JavaScript macros to
+follow.
 
 The records of one parse share a lookup's result or a template variable's
 dict (``lookup(add_field=...)``, ``set``), as Python TTP's records share the
@@ -278,11 +287,11 @@ Their errors are worded as Python's (``TypeError: type str doesn't define __roun
 * ``\N{name}`` escapes, such as ``"\N{BULLET}"``, are the character Unicode names, in any case (``\N{bullet}``). Unicode's name aliases and Hangul syllable names are not known, so a block that uses one is skipped with a compile warning.
 * An escape Python doesn't know in a string, such as ``"\d+\.\S+"`` or a docstring with ``\S``, keeps its backslash, as in Python (which warns). ``"\xe9"`` and ``"\351"`` are ``é``, as in Python. Raw strings, comments and valid escapes are left alone. String prefixes are read as in Python: upper case (``R"\d"``, ``B"x"``, ``Rb"x"``), ``br"x"`` and ``u"x"``.
 * ``x is y`` and ``x is not y`` (#364). ``x is None``, ``x is True`` and ``x is False`` are exact, as are lists, dicts, sets and functions: ``[1] is [1]`` is ``False`` and ``x is x`` is ``True``. Starlark's strings, numbers, bytes and tuples have no identity, so for them ``is`` means the same type and ``==`` (``"ab" is s`` is ``True`` when ``s == "ab"``), where CPython's answer depends on string interning and its small-int cache. ``is`` with a str, bytes or number literal (``s is "Gi1/0"``, ``n is 1001``) fails the compile with an error saying to use ``==``, as CPython warns there and its answer is the interpreter's. ``type(x) is str`` is ``type(x) == str``.
-* Chained comparisons (#377): ``0 < x < 10`` and ``a == b != c``, with ``in``, ``not in``, ``is`` and ``is not`` too. gottp evaluates each middle operand twice, so it must be a name, a literal or a name's attribute or subscript (``d["k"]``, ``o.x``); one with a call or an operator in it (``0 < len(x) < 5``) fails the compile with an error saying to assign it to a variable first. The comparison stops at the first false link, as in Python.
-* Chained assignment (#377): ``a = b = []`` assigns one value to each target, left to right, so ``a is b``. The first target must be a name (``d["k"] = n = 0`` fails the compile with an error saying how to write it).
-* Unpacking (#377): ``{**a, "k": 1, **b}`` merges the dicts in order; ``[*a, 1]``, ``(*a, 1)`` and ``{*a, 1}`` unpack any iterable, a string by its characters; ``a, *b = x`` and ``first, *rest, last = x`` raise Python's ``ValueError`` for too few values.
-* ``del d[k]`` and ``del lst[i]`` (#377), with Python's ``KeyError`` and ``IndexError``. ``del name`` and ``del lst[1:3]`` still don't compile.
-* ``assert x`` and ``assert x, "message"`` (#377) raise ``AssertionError``; the message is evaluated only when ``x`` is false.
+* Chained comparisons (#377): ``0 < x < 10``, ``0 < len(x) < 5`` and ``a == b != c``, with ``in``, ``not in``, ``is`` and ``is not`` too. Each operand is evaluated once, in Python's order, and the comparison stops at the first false link, as in Python.
+* Chained assignment (#377): ``a = b = []`` and ``d["k"] = n = 0`` evaluate the value once and assign it to each target, left to right, so ``a is b``. A target that needs a rewrite of its own (``d[2 ** 2] = n = 0``) or that spans several lines fails the compile with an error saying how to write it.
+* Unpacking (#377): ``{**a, "k": 1, **b}`` merges the dicts in order; ``[*a, 1]``, ``(*a, 1)``, ``{*a, 1}``, ``x = *a, 1`` and ``return *a, 1`` unpack any iterable, a string by its characters, with Python's ``TypeError`` for one that isn't; ``a, *b = x``, ``a, *b, = x`` and ``first, *rest, last = x`` raise Python's ``ValueError`` for too few values.
+* ``del d[k]``, ``del lst[i]``, ``del d[1, 2]`` (the key ``(1, 2)``), ``del (d[k])`` and ``del a[k], b[j]`` (#377), with Python's ``KeyError`` and ``IndexError``. ``del name`` and ``del lst[1:3]`` still don't compile.
+* ``assert x`` and ``assert x, "message"`` (#377) raise ``AssertionError`` with Python's message (``str()`` of the value); the message is evaluated only when ``x`` is false.
 * ``**`` and ``**=``, with Python's precedence: ``-2 ** 2`` is ``-4``, ``2 ** 3 ** 2`` is ``512``, ``2 ** -1`` is ``0.5``, and ``0 ** -1`` raises ``ZeroDivisionError``, as ``pow`` does.
 * Set displays, ``{1, 2}``, and set comprehensions, ``{x for x in y}``, are Starlark sets, as ``set([1, 2])``. A set iterates its items in the order they were added, where Python's order follows their hashes (``{3, 1}`` is ``{1, 3}`` in Python), so sort a set before you build a list or text from it. ``{}`` is still an empty dict, as in Python.
 * A string is iterated by its characters: ``for c in s``, comprehensions, ``list(s)``, ``tuple(s)``, ``set(s)``, ``sorted(s)``, ``reversed(s)``, ``enumerate(s)``, ``zip(s, t)``, ``any(s)``, ``all(s)``, ``min(s)``, ``max(s)`` and ``sep.join(s)`` (Starlark raises ``string is not iterable``). A block that defines its own function or variable named ``list``, ``sorted`` and so on keeps it.
@@ -432,7 +441,10 @@ over the compile's):
   may take together (`#363 <https://github.com/roc-ops/gottp/issues/363>`_).
 * ``ParseTimeout``: the longest one whole parse may run, macros or not. The
   parse checks it between records, and a running macro call checks it as it
-  checks ``Timeout``.
+  checks ``Timeout``. Matching a group's lines against the input happens
+  before its records and isn't checked, so a parse can run past
+  ``ParseTimeout`` by as long as that matching takes. The time a
+  ``ParseStream`` callback takes with its records doesn't count.
 
 With child templates, one parse's ``ParseSteps`` and ``ParseTimeout`` bound
 every child and the outputs after them together.
@@ -510,7 +522,7 @@ gottp handles a macro that can't run as Python TTP 0.10.1 does:
 * **A name the macro uses but its block never defines** raises ``NameError`` whenever the macro evaluates it, as in Python, even in a truth test, a comparison or a plain assignment. The block's other macros still load and run. A name only another macro block defines is undefined here too, as each block runs with its own globals. If the block's top-level code evaluates such a name, for example in ``x = missing`` or a default argument, the template fails to load, as in TTP. Starlark lacks some Python built-ins even with the ones gottp adds, such as ``next`` and ``iter``, so a macro that calls one fails this way.
 * **A block that doesn't compile** (a syntax error) is skipped with a compile warning, as Python TTP logs a ``SyntaxError`` and skips the block. The other blocks still load.
 * **A block whose top-level code raises** fails the compile, as it fails Python TTP's template load.
-* **A result that holds itself** (``d["self"] = d; return d``) fails the parse with an error that names the macro and matches ``gottp.ErrMacroCyclicResult`` (`#396 <https://github.com/roc-ops/gottp/issues/396>`_), in Starlark and JavaScript. Python TTP keeps such a dict, but a gottp result is plain Go data, which can't hold a cycle; gottp used to crash with a fatal stack overflow. A cycle in a value the macro doesn't return (it edits ``data`` and returns a new dict) is dropped with ``data``, as in TTP.
+* **A result that holds itself** (``d["self"] = d; return d``) fails the parse with an error that names the macro and matches ``gottp.ErrMacroCyclicResult`` (`#396 <https://github.com/roc-ops/gottp/issues/396>`_), in Starlark and JavaScript. Python TTP keeps such a dict, but a gottp result is plain Go data, which can't hold a cycle; gottp used to crash with a fatal stack overflow. A cycle in a value the macro doesn't return (it edits ``data`` and returns a new dict) is dropped with ``data``, as in TTP. A dict the records share (a lookup's result) that a Starlark macro makes hold itself (``d["x"]["self"] = d["x"]``) stays that way, as in TTP, so a macro that then returns a new dict or ``False`` parses as in TTP; the parse fails only when a result holds it: the record the macro returns, a record saved before, or one saved after.
 * **An input macro that returns something other than the text** (a ``str``), ``True``, ``False`` or ``None`` fails the parse with the exception Python TTP raises when it parses that value as the text, such as ``TypeError: expected string or bytes-like object, got 'tuple'`` for ``return data, True`` (`#340 <https://github.com/roc-ops/gottp/issues/340>`_). gottp used to parse the value's text.
 * **A malformed** ``macro()`` **call** fails the compile, as Python TTP raises ``TypeError``. Match variable, input and output ``macro()`` take exactly one name, positional or as ``macro_name=``, so ``macro()``, ``macro('a', 'b')`` and input or output ``macro=""`` and ``macro="a, b"`` are errors. A group ``macro()`` takes any number of names and no keywords.
 * **Macro names are read as written**, never as template variables, so a ``<vars>`` entry or a recorded variable with the same name as a macro doesn't hide it. Only a ``chain`` name (group ``chain="name"`` or match variable ``chain('name')``) is looked up in the template variables, as in Python TTP.

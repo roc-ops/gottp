@@ -199,9 +199,12 @@ type MacroLimits struct {
 	// ParseTimeout is the longest one whole parse may run, macros or not:
 	// the parse checks it between records, and a running macro call
 	// checks it as it checks Timeout (a JavaScript call is interrupted).
-	// With child templates it bounds them all, and the outputs after
-	// them, together. It fails the parse with an error that matches
-	// ErrMacroLimit and context.DeadlineExceeded.
+	// Matching a group's lines against the input isn't checked, so a
+	// parse can run past ParseTimeout by as long as that takes. The time
+	// a ParseStream callback takes doesn't count. With child templates it
+	// bounds them all, and the outputs after them, together. It fails the
+	// parse with an error that matches ErrMacroLimit and
+	// context.DeadlineExceeded.
 	ParseTimeout time.Duration
 }
 
@@ -216,7 +219,8 @@ var ErrMacroLimit = macro.ErrLimit
 // ErrMacroCyclicResult is the error (errors.Is) a parse fails with when a
 // Starlark or JavaScript macro's result holds itself (d["self"] = d):
 // Python TTP keeps such a value, but a gottp result is plain Go data,
-// which can't (#396).
+// which can't (#396). A dict the records share that a macro makes hold
+// itself fails the parse only when a result holds it.
 var ErrMacroCyclicResult = macro.ErrCyclicResult
 
 // internalLimits is l for the runtime; the zero Limits for nil.

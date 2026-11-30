@@ -44,6 +44,35 @@ var pythonSyntaxCases = []string{
 	"def f():\n    assert 1 < 2, 'never'\n    assert [1]\n    return 'ok'\n",
 	"def f():\n    assert 1 > 2\n",
 	"def f():\n    assert 1 > 2, 'm'\n",
+	// a chained comparison's middle operand that isn't plain: evaluated
+	// once, in Python's order, short-circuiting
+	"def f():\n    calls = []\n    def g(n):\n        calls.append(n)\n        return n\n    r = [0 < g(1) < 5, g(2) < g(3) < g(4) < g(0) < g(9), 9 < g(5) < g(6), 0 < len('ab') < 5, 0 < 1 + 1 < 3]\n    return [r, calls]\n",
+	"def f():\n    calls = []\n    def g(n):\n        calls.append(n)\n        return n\n    return [[v for v in range(5) if 0 < g(v) * 2 < 6], 1 < int(0 < g(7) < 9) + 1 < 3, calls]\n",
+	"def f():\n    def g(n):\n        if n == 0:\n            return 0\n        return n + g(n - 1) if 0 <= g(n - 1) + 1 < 9 else -1\n    return [g(3), g(12)]\n",
+	// chained assignment whose first target isn't a name
+	"def f():\n    calls = []\n    def g(n):\n        calls.append(n)\n        return n\n    d = {}\n    d['k'] = n = g(0)\n    l = [0, 0]\n    l[g(1)] = d[g(2)] = m = g(3)\n    return [d, n, l, m, calls]\n",
+	"def f():\n    d = {}\n    if True: d['a'] = d['b'] = []\n    d['a'].append(1)\n    return d\n",
+	// del with several targets, in parentheses, a tuple key
+	"def f():\n    a = {1: 1, 2: 2}\n    b = [1, 2, 3]\n    del a[1], b[0]\n    del (a[2])\n    c = {(1, 2): 3, 4: 5}\n    del c[1, 2]\n    return [a, b, c]\n",
+	"def f():\n    a = {1: 1}\n    b = {}\n    del a[1], b[2], a[3]\n",
+	// a tuple without brackets with a starred item; a trailing comma
+	// after starred targets
+	"def f():\n    a = [1, 2]\n    x = *a, 3\n    y = 0, *'ab',\n    p, *q = *a, *a\n    m = n = *a, 9\n    def g():\n        return *a, *a, 4\n    return [x, y, p, q, m, n, g()]\n",
+	"def f():\n    a, *b, = [1, 2, 3]\n    *c, = 'xy'\n    return [a, b, c]\n",
+}
+
+// pythonSyntaxMessages are cases whose exception must also have Python's
+// message.
+var pythonSyntaxMessages = []string{
+	"def f():\n    dd = {1: 2}\n    del dd[1, 2]\n",
+	"def f():\n    assert 0, {'a': 'b'}\n",
+	"def f():\n    assert 0, ['q', 1]\n",
+	"def f():\n    assert 0, 'x'\n",
+	"def f():\n    return [*5]\n",
+	"def f():\n    return (*5,)\n",
+	"def f():\n    return {*5}\n",
+	"def f():\n    return {**5}\n",
+	"def f():\n    a, *b = 5\n",
 }
 
 func TestPythonSyntaxDifferential(t *testing.T) {
@@ -96,14 +125,63 @@ print(json.dumps(out))
 	}
 }
 
+// TestPythonSyntaxMessages checks that the rewrites raise Python's
+// exception messages (#377).
+func TestPythonSyntaxMessages(t *testing.T) {
+	py := os.Getenv("GOTTP_PYTHON")
+	if py == "" {
+		t.Skip("GOTTP_PYTHON is not set: the differential test needs Python 3.12")
+	}
+	script := `import json, sys
+out = []
+for src in json.load(sys.stdin):
+    g = {}
+    exec(src, g)
+    try:
+        g["f"]()
+        out.append("no exception")
+    except Exception as e:
+        out.append(type(e).__name__ + ": " + str(e))
+print(json.dumps(out))
+`
+	in, _ := json.Marshal(pythonSyntaxMessages)
+	cmd := exec.Command(py, "-I", "-c", script)
+	cmd.Stdin = bytes.NewReader(in)
+	stdout, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("python: %v", err)
+	}
+	var want []string
+	if err := json.Unmarshal(stdout, &want); err != nil {
+		t.Fatal(err)
+	}
+	e := NewStarlarkEngine()
+	for i, src := range pythonSyntaxMessages {
+		globals, err := LoadStarlarkSource(src, e.predeclared)
+		if err != nil {
+			t.Errorf("case %d: %v\n%s", i, err, src)
+			continue
+		}
+		got := "no exception"
+		if _, err := starlark.Call(&starlark.Thread{}, globals["f"], nil, nil); err != nil {
+			got = err.Error()
+			var ee *starlark.EvalError
+			if errors.As(err, &ee) {
+				got = ee.Msg
+			}
+		}
+		if got != want[i] {
+			t.Errorf("case %d: got %q, Python %q\n%s", i, got, want[i], src)
+		}
+	}
+}
+
 // TestPythonSyntaxRefused checks the syntax the rewrite refuses rather
 // than run differently (#377).
 func TestPythonSyntaxRefused(t *testing.T) {
 	for _, c := range []struct{ src, want string }{
-		{"def f(x):\n    return 0 < len(x) < 5\n", "chained comparison"},
-		{"def f(x):\n    return 0 < x + 1 < 5\n", "chained comparison"},
-		{"def f(d):\n    d['a'] = b = 1\n    return b\n", "chained assignment"},
 		{"def f(d):\n    a = d[2 ** 2] = 1\n    return a\n", "chained assignment"},
+		{"def f(d):\n    d[2 ** 2] = b = 1\n    return b\n", "chained assignment"},
 	} {
 		_, err := LoadStarlarkSource(c.src, PythonBuiltins())
 		var u *UnsupportedSyntaxError

@@ -1,0 +1,3 @@
+router R1
+ neighbor 1.1.1.1
+ asn 65000

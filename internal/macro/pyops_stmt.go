@@ -10,14 +10,16 @@ import (
 // More Python syntax Starlark's parser rejects (#377), rewritten by
 // pythonOperators with the edits of pythonSyntax:
 //
-//   - a chained comparison, a < b < c, becomes (a < b and b < c), which
-//     evaluates b twice: exact when each middle operand is a name, a
-//     literal, or a name with attributes and subscripts of names and
-//     literals (d["k"], o.x), which have no side effects; any other is
-//     refused (*UnsupportedSyntaxError);
+//   - a chained comparison, a < b < c, becomes (a < b and b < c) when b
+//     is a name, a literal, or a name with attributes and subscripts of
+//     names and literals (d["k"], o.x), which evaluating twice can't
+//     change; any other middle operand is kept by a helper, (a <
+//     pyPutName((b)) and pyGotName() < c), so it is evaluated once, in
+//     Python's order;
 //   - a chained assignment, a = b = v, becomes a = v; b = a, which is
-//     Python's order (v once, then the targets left to right) when the
-//     first target is a name; one whose first target isn't is refused;
+//     Python's order (v once, then the targets left to right), or, when
+//     the first target isn't a name, t = v; a = t; b = t with a temporary
+//     t of its own;
 //   - dict unpacking, {**a, "k": v, **b}, becomes pyDictName(a, {"k": v},
 //     b), which merges in order; iterable unpacking in a list, tuple or
 //     set display, [*a, 1], becomes pyListName(a, [1]) (wrapped in tuple()
@@ -26,31 +28,69 @@ import (
 //     pyUnpackName((x), 1, 1), which raises Python's ValueError for too
 //     few values;
 //   - del x[k] becomes pyDelName(x, k), which raises KeyError or
-//     IndexError as del does;
+//     IndexError as del does; del x[k], y[j] calls it for each target in
+//     turn, del (x[k]) is del x[k], and del x[1, 2] deletes the key
+//     (1, 2);
 //   - assert c, m becomes (c) or pyAssertName(m), which evaluates m only
 //     when c is false, and raises AssertionError.
+//
+//   - a tuple without brackets with a starred item, x = *a, 1 or
+//     return *a, 1, becomes tuple(pyListName(a, [1]));
+//   - a starred assignment's trailing comma, a, *b, = x, gets the targets
+//     parentheses, which Starlark wants.
 //
 // A for or while loop's else, the walrus operator (:=) and del of a name
 // or a slice are not rewritten, so Starlark's parser rejects them.
 
 // Helpers pythonSyntax's rewrites call.
 const (
-	pyDictName   = "__gottp_dict__"
-	pyListName   = "__gottp_list__"
-	pyUnpackName = "__gottp_unpack__"
-	pyAssertName = "__gottp_assert__"
-	pyDelName    = "__gottp_del__"
+	pyDictName    = "__gottp_dict__"
+	pyListName    = "__gottp_list__"
+	pySetListName = "__gottp_slist__"
+	pyUnpackName  = "__gottp_unpack__"
+	pyAssertName  = "__gottp_assert__"
+	pyDelName     = "__gottp_del__"
+	pyPutName     = "__gottp_put__"
+	pyGotName     = "__gottp_got__"
+	pyTempPrefix  = "__gottp_t"
 )
 
 // syntaxHelpers are pythonSyntax's helpers, for pyHelpers.
 func syntaxHelpers() starlark.StringDict {
 	return starlark.StringDict{
-		pyDictName:   starlark.NewBuiltin(pyDictName, pyDictMerge),
-		pyListName:   starlark.NewBuiltin(pyListName, pyListConcat),
-		pyUnpackName: starlark.NewBuiltin(pyUnpackName, pyStarUnpack),
-		pyAssertName: starlark.NewBuiltin(pyAssertName, pyAssertFail),
-		pyDelName:    starlark.NewBuiltin(pyDelName, pyDelItem),
+		pyDictName:    starlark.NewBuiltin(pyDictName, pyDictMerge),
+		pyListName:    starlark.NewBuiltin(pyListName, pyListConcat),
+		pySetListName: starlark.NewBuiltin(pySetListName, pyListConcat),
+		pyUnpackName:  starlark.NewBuiltin(pyUnpackName, pyStarUnpack),
+		pyAssertName:  starlark.NewBuiltin(pyAssertName, pyAssertFail),
+		pyDelName:     starlark.NewBuiltin(pyDelName, pyDelItem),
+		pyPutName:     starlark.NewBuiltin(pyPutName, pyChainPut),
+		pyGotName:     starlark.NewBuiltin(pyGotName, pyChainGot),
 	}
+}
+
+// chainSlot is the thread-local key of the value pyChainPut keeps.
+const chainSlot = "gottp.chain"
+
+// pyChainPut keeps a chained comparison's middle operand, a < put(b) and
+// got() < c, and returns it. Only the comparison a < b runs between put
+// and got, which calls no macro code, so one slot per thread is enough,
+// nested chains too.
+func pyChainPut(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s: want 1 argument", pyPutName)
+	}
+	thread.SetLocal(chainSlot, args[0])
+	return args[0], nil
+}
+
+// pyChainGot returns the value pyChainPut kept.
+func pyChainGot(thread *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+	v, _ := thread.Local(chainSlot).(starlark.Value)
+	if v == nil {
+		return nil, fmt.Errorf("%s: no value", pyGotName)
+	}
+	return v, nil
 }
 
 // pyDictMerge is {**a, **b}: a new dict of each mapping's items, in order.
@@ -70,12 +110,16 @@ func pyDictMerge(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _
 	return d, nil
 }
 
-// pyListConcat is [*a, *b]: a new list of each iterable's items, in order.
-func pyListConcat(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+// pyListConcat is [*a, *b]: a new list of each iterable's items, in order
+// (pySetListName's for a set display, whose error Python words otherwise).
+func pyListConcat(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 	var out []starlark.Value
 	for _, a := range args {
 		items, err := pyItems(a)
 		if err != nil {
+			if b.Name() == pyListName {
+				return nil, fmt.Errorf("TypeError: Value after * must be an iterable, not %s", PyTypeName(a))
+			}
 			return nil, err
 		}
 		out = append(out, items...)
@@ -186,11 +230,8 @@ func pyAssertFail(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, 
 	if len(args) == 0 {
 		return nil, fmt.Errorf("AssertionError")
 	}
-	msg := args[0]
-	if s, ok := msg.(starlark.String); ok {
-		return nil, fmt.Errorf("AssertionError: %s", string(s))
-	}
-	return nil, fmt.Errorf("AssertionError: %s", msg.String())
+	// Python's message is str() of the value.
+	return nil, fmt.Errorf("AssertionError: %s", pyStrOf(args[0]))
 }
 
 // syntaxEdits are pythonSyntax's edits: pre go before pythonOperators'
@@ -313,7 +354,7 @@ next:
 		case isDict:
 			open, star, runOpen, runClose = pyDictName+"(", "**", "{", "}"
 		case t.text == "{":
-			open, close = pySetName+"("+pyListName+"(", "))"
+			open, close = pySetName+"("+pySetListName+"(", "))"
 			se.sets[i] = true
 		case t.text == "(":
 			open, close = "tuple("+pyListName+"(", "))"
@@ -342,6 +383,44 @@ next:
 		se.post = append(se.post, opEdit{at: toks[j].start, del: 1, s: close})
 	}
 	return nil
+}
+
+// starredTuple returns the edits that rewrite tokens [a, b], a tuple
+// without brackets (x = *a, 1; return *a, 1), when an item is starred:
+// tuple(pyListName(a, [1])). ok is false when no item is.
+func starredTuple(toks []pyToken, match []int, a, b int) (pre, post []opEdit, ok bool) {
+	if a > b {
+		return nil, nil, false
+	}
+	its := splitTop(toks, match, a, b)
+	for _, it := range its {
+		if isOpTok(toks[it[0]], "*") {
+			ok = true
+		}
+	}
+	// One item without a comma is no tuple (x = *a is a SyntaxError).
+	if !ok || !hasTopLevel(toks, match, a, b, ",") {
+		return nil, nil, false
+	}
+	pre = append(pre, opEdit{at: toks[a].start, s: "tuple(" + pyListName + "("})
+	inRun := false
+	for n, it := range its {
+		first := toks[it[0]]
+		if isOpTok(first, "*") {
+			pre = append(pre, opEdit{at: first.start, del: 1, s: ""})
+			continue
+		}
+		if !inRun {
+			pre = append(pre, opEdit{at: first.start, s: "["})
+			inRun = true
+		}
+		if n == len(its)-1 || isOpTok(toks[its[n+1][0]], "*") {
+			post = append(post, opEdit{at: toks[it[1]].end, s: "]", closing: true})
+			inRun = false
+		}
+	}
+	post = append(post, opEdit{at: toks[b].end, s: "))", closing: true})
+	return pre, post, true
 }
 
 // compOp returns the end (last token) of the comparison operator at
@@ -478,12 +557,17 @@ func (se *syntaxEdits) chains(src string, toks []pyToken, match []int) error {
 		se.pre = append(se.pre, opEdit{at: toks[left].start, s: "("})
 		for n := 0; n < len(parts)-1; n++ {
 			mid := parts[n]
-			if !plainOperand(toks, match, mid.start, mid.end) {
-				return unsupported(src, toks[mid.start].start, "a chained comparison (a < b < c) whose middle operand isn't a name, a literal or a name's attribute or subscript is not supported in gottp's macros: gottp evaluates it twice; assign it to a variable first")
-			}
-			text := src[toks[mid.start].start:toks[mid.end].end]
 			next := parts[n+1]
-			se.pre = append(se.pre, opEdit{at: toks[next.opStart].start, s: " and " + text + " "})
+			if plainOperand(toks, match, mid.start, mid.end) {
+				// Evaluating it twice gives the same value.
+				text := src[toks[mid.start].start:toks[mid.end].end]
+				se.pre = append(se.pre, opEdit{at: toks[next.opStart].start, s: " and " + text + " "})
+				continue
+			}
+			// a < put(b) and got() < c: b once, in Python's order.
+			se.pre = append(se.pre, opEdit{at: toks[mid.start].start, s: pyPutName + "(("})
+			se.post = append(se.post, opEdit{at: toks[mid.end].end, s: "))", closing: true})
+			se.pre = append(se.pre, opEdit{at: toks[next.opStart].start, s: " and " + pyGotName + "() "})
 		}
 		lastPart := parts[len(parts)-1]
 		se.post = append(se.post, opEdit{at: toks[lastPart.end].end, s: ")", closing: true})
@@ -578,6 +662,12 @@ func statements(toks []pyToken, match []int) [][2]int {
 func (se *syntaxEdits) statement(src string, toks []pyToken, match []int, a, b int) error {
 	first := toks[a]
 	switch {
+	case isKw(first, "return"):
+		if pre, post, ok := starredTuple(toks, match, a+1, b); ok {
+			se.pre = append(se.pre, pre...)
+			se.post = append(se.post, post...)
+		}
+		return nil
 	case isKw(first, "assert"):
 		comma := -1
 		for k := a + 1; k <= b; k++ {
@@ -602,22 +692,45 @@ func (se *syntaxEdits) statement(src string, toks []pyToken, match []int, a, b i
 		se.post = append(se.post, opEdit{at: toks[b].end, s: "))", closing: true})
 		return nil
 	case isKw(first, "del"):
-		// del x[k]: the last token closes a subscript of a primary.
-		if b <= a+1 || toks[b].kind != tokClose || toks[b].text != "]" {
+		// del x[k], y[j]: each target ends in a subscript of a primary,
+		// perhaps in parentheses.
+		type delTarget struct{ start, open, close int }
+		var targets []delTarget
+		var parens []int
+		if a == b {
 			return nil
 		}
-		open := match[b]
-		if open <= a+1 || !toks[open-1].endsOperand() || hasTopLevel(toks, match, a+1, b, ",") ||
-			hasTopLevel(toks, match, open+1, b-1, ":") || open+1 == b {
-			return nil
+		for _, tg := range splitTop(toks, match, a+1, b) {
+			s, e := tg[0], tg[1]
+			for s < e && toks[s].kind == tokOpen && toks[s].text == "(" && match[s] == e {
+				parens = append(parens, s, e)
+				s, e = s+1, e-1
+			}
+			if e <= s || toks[e].kind != tokClose || toks[e].text != "]" {
+				return nil
+			}
+			open := match[e]
+			if open <= s || !toks[open-1].endsOperand() || hasTopLevel(toks, match, open+1, e-1, ":") ||
+				open+1 == e || primaryStart(toks, match, e) != s {
+				return nil
+			}
+			targets = append(targets, delTarget{s, open, e})
 		}
-		if primaryStart(toks, match, b) != a+1 {
-			return nil
+		se.pre = append(se.pre, opEdit{at: first.start, del: len("del") + spacesAt(src, first.end), s: ""})
+		for _, k := range parens {
+			se.pre = append(se.pre, opEdit{at: toks[k].start, del: 1, s: ""})
 		}
-		se.pre = append(se.pre,
-			opEdit{at: first.start, del: len("del") + spacesAt(src, first.end), s: pyDelName + "("},
-			opEdit{at: toks[open].start, del: 1, s: ", "})
-		se.post = append(se.post, opEdit{at: toks[b].start, del: 1, s: ")"})
+		for _, tg := range targets {
+			// A key with a comma is a tuple: del d[1, 2] deletes (1, 2).
+			open, close := ", ", ")"
+			if hasTopLevel(toks, match, tg.open+1, tg.close-1, ",") {
+				open, close = ", (", "))"
+			}
+			se.pre = append(se.pre,
+				opEdit{at: toks[tg.start].start, s: pyDelName + "("},
+				opEdit{at: toks[tg.open].start, del: 1, s: open})
+			se.post = append(se.post, opEdit{at: toks[tg.close].start, del: 1, s: close})
+		}
 		return nil
 	}
 	// Assignments: the "=" at the statement's own level.
@@ -639,26 +752,42 @@ func (se *syntaxEdits) statement(src string, toks []pyToken, match []int, a, b i
 		return nil
 	}
 	last := eqs[len(eqs)-1]
+	// The value: a tuple with a starred item, x = *a, 1. Its edits go
+	// inside the others' at its start and end.
+	valPre, valPost, _ := starredTuple(toks, match, last+1, b)
+	defer func() {
+		se.pre = append(se.pre, valPre...)
+		se.post = append(valPost, se.post...)
+	}()
 	if len(eqs) >= 2 {
-		if eqs[0] != a+1 || toks[a].kind != tokName || pyKeywords[toks[a].text] {
-			return unsupported(src, toks[eqs[1]].start, "a chained assignment (a = b = v) whose first target isn't a name is not supported in gottp's macros; assign the value to a name first (x = v), then the targets")
-		}
-		name := toks[a].text
-		from, to := toks[eqs[0]+1].start, toks[last].end
 		if last+1 > b {
 			return nil // a = b = (nothing): not Python
 		}
+		// The first target is a name: a = v; b = a. Else the value goes
+		// to a temporary first: t = v; a = t; b = t.
+		nameFirst := eqs[0] == a+1 && toks[a].kind == tokName && !pyKeywords[toks[a].text]
+		var name, ins string
+		first := 0 // the first target the tail assigns
+		from, to := toks[eqs[0]+1].start, toks[last].end
+		if nameFirst {
+			name = toks[a].text
+			first = 1
+		} else {
+			name = fmt.Sprintf("%s%d", pyTempPrefix, toks[a].start)
+			from, ins = toks[a].start, name+" = "
+		}
+		bounds := append([]int{a - 1}, eqs...) // the "=" before each target (a-1: none)
 		var tail strings.Builder
-		for n := 0; n < len(eqs)-1; n++ {
-			target := strings.TrimSpace(src[toks[eqs[n]+1].start:toks[eqs[n+1]-1].end])
+		for n := first; n < len(eqs); n++ {
+			target := strings.TrimSpace(src[toks[bounds[n]+1].start:toks[bounds[n+1]-1].end])
 			if strings.Contains(target, "\n") {
-				return unsupported(src, toks[eqs[n]+1].start, "a chained assignment with a target over several lines is not supported in gottp's macros")
+				return unsupported(src, toks[bounds[n]+1].start, "a chained assignment with a target over several lines is not supported in gottp's macros")
 			}
 			fmt.Fprintf(&tail, "; %s = %s", target, name)
 		}
-		// Delete "b = c = ", the targets after the first, and assign them
-		// after the value.
-		se.pre = append(se.pre, opEdit{at: from, del: to - from + spacesAt(src, to), s: ""})
+		// Delete "b = c = ", the targets after the first (all of them,
+		// for "t = "), and assign them after the value.
+		se.pre = append(se.pre, opEdit{at: from, del: to - from + spacesAt(src, to), s: ins})
 		se.moved = append(se.moved, [2]int{from, to})
 		se.post = append(se.post, opEdit{at: toks[b].end, s: tail.String(), closing: true})
 		return nil
@@ -676,6 +805,12 @@ func (se *syntaxEdits) statement(src string, toks []pyToken, match []int, a, b i
 	}
 	if star < 0 || last+1 > b {
 		return nil
+	}
+	if isOpTok(toks[last-1], ",") {
+		// a, *b, = x: Starlark wants a trailing comma's targets in
+		// parentheses.
+		se.pre = append(se.pre, opEdit{at: toks[a].start, s: "("})
+		se.post = append(se.post, opEdit{at: toks[last-1].end, s: ")", closing: true})
 	}
 	se.pre = append(se.pre,
 		opEdit{at: toks[targets[star][0]].start, del: 1, s: ""},

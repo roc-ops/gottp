@@ -2,7 +2,9 @@ package compiled
 
 import (
 	"context"
+	"fmt"
 	"sync"
+	"time"
 
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/functions/match"
@@ -79,8 +81,11 @@ func (r *Runtime) beginParse() *Runtime {
 	run.starlarkModule = nil
 	run.parseMacroLimits = macro.Limits{}
 	run.parseBudget = nil
+	run.parseShared = nil
 	run.releaseParse = nil
 	run.dictOrders = &dictOrderSet{}
+	run.sharedCycle = false
+	run.resultRoots = nil
 	run.sharedCopies = match.NewSharedCopies(nil)
 	return &run
 }
@@ -123,10 +128,22 @@ func (r *Runtime) usePathResolverFor(inputName string) {
 // count against one budget. The first parse that uses it makes them, from
 // its ParseOptions.Context and its resolved limits; Release releases the
 // context's timer. A ParseShared is used by one call at a time.
+//
+// The ParseTimeout clock stops while a ParseStream callback runs (pause
+// and resume), so the time a caller takes with each record doesn't count.
 type ParseShared struct {
 	once   sync.Once
 	budget *macro.ParseBudget
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
+
+	// The ParseTimeout timer: it cancels the context with cause when it
+	// fires. left is the time left while paused (paused > 0).
+	mu       sync.Mutex
+	timer    *time.Timer
+	cause    error
+	deadline time.Time
+	left     time.Duration
+	paused   int
 }
 
 // NewParseShared returns a new ParseShared.
@@ -135,8 +152,16 @@ func NewParseShared() *ParseShared { return &ParseShared{} }
 // Release releases the shared context's resources. It may be called more
 // than once, and on nil.
 func (s *ParseShared) Release() {
-	if s != nil && s.cancel != nil {
-		s.cancel()
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.mu.Unlock()
+	if s.cancel != nil {
+		s.cancel(nil)
 	}
 }
 
@@ -147,10 +172,48 @@ func (s *ParseShared) init(ctx context.Context, l macro.Limits) {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			ctx, s.cancel = context.WithTimeoutCause(ctx, l.ParseTimeout, macro.ParseTimeoutError(l.ParseTimeout))
+			ctx, s.cancel = context.WithCancelCause(ctx)
+			s.cause = macro.ParseTimeoutError(l.ParseTimeout)
+			s.deadline = time.Now().Add(l.ParseTimeout)
+			s.timer = time.AfterFunc(l.ParseTimeout, func() { s.cancel(s.cause) })
 		}
 		s.budget = macro.NewParseBudget(ctx, l.ParseSteps)
 	})
+}
+
+// pause stops the ParseTimeout clock until resume; pauses nest. On nil,
+// or without a ParseTimeout, it does nothing.
+func (s *ParseShared) pause() {
+	if s == nil || s.timer == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paused++
+	if s.paused > 1 {
+		return
+	}
+	s.left = 0
+	if s.timer.Stop() {
+		// Not fired yet: keep what is left. A timer that fired has
+		// cancelled the context already.
+		s.left = max(time.Until(s.deadline), 1)
+	}
+}
+
+// resume starts the clock pause stopped again, with the time that was left.
+func (s *ParseShared) resume() {
+	if s == nil || s.timer == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paused--
+	if s.paused > 0 || s.left <= 0 {
+		return
+	}
+	s.deadline = time.Now().Add(s.left)
+	s.timer.Reset(s.left)
 }
 
 // setParseBudget gives the parse its context and step budget: options'
@@ -167,6 +230,24 @@ func (r *Runtime) setParseBudget(options *ParseOptions) {
 	}
 	sh.init(ctx, r.callLimits())
 	r.parseBudget = sh.budget
+	r.parseShared = sh
+}
+
+// noteSharedCycle records that macro name made a dict the records share
+// hold itself (#383, #396). Python TTP keeps such a dict, and the parse
+// fails only if a result holds it: one saved already (checked here), or
+// one saved later (runPipeline checks those).
+func (r *Runtime) noteSharedCycle(name string) error {
+	r.sharedCycle = true
+	if r.resultRoots == nil {
+		return nil
+	}
+	for _, v := range r.resultRoots() {
+		if macro.HoldsItself(v) {
+			return fmt.Errorf("group macro %s failed: a dict it made hold itself is in an earlier record: %w", name, macro.ErrCyclicResult)
+		}
+	}
+	return nil
 }
 
 // parseErr returns the error of a parse whose context is done (#363):

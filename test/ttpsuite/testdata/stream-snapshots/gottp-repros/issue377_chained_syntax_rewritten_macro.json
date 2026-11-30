@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"intf","src_range":[0,16],"record":{"intf":"Gi1/0","r":"[{'short': False, 'once': True, 'stop': False, 'a': 3}, ['G', 'i', 3], 'G', ['i', 3, 0], {'j': 'z'}, [5, 0, 1, 3]]"}},
+  {"group_path":"intf","src_range":[16,30],"record":{"intf":"Lo0","r":"[{'short': True, 'once': True, 'stop': False, 'a': 3}, ['L', 'o', 3], 'L', ['o', 3, 0], {'j': 'z'}, [3, 0, 1, 3]]"}}
+ ]
+}

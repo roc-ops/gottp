@@ -1,0 +1,12 @@
+interface Gi1 X
+ w line1
+ e 5
+ r 1 2
+ desc hello
+ w line2
+ x 5
+ y 9
+ t 7 8
+ s 3 skip
+ q 1
+ abc zz

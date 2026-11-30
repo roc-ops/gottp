@@ -49,6 +49,9 @@ type Converter struct {
 	// stack holds the dicts and lists ToGo is inside of, to find a cycle.
 	stack []starlark.Value
 	buf   [8]starlark.Value
+	// flushing is set while Flush writes back the shared dicts, which may
+	// hold themselves; cyclic records that one did (see Flush).
+	flushing, cyclic bool
 }
 
 type convEntry struct {
@@ -276,10 +279,6 @@ func (c *Converter) ToGo(v starlark.Value) (interface{}, error) {
 		}
 		return result, nil
 	case *starlark.Dict:
-		if err := c.enter(val); err != nil {
-			return nil, err
-		}
-		defer c.leave()
 		var target map[string]interface{}
 		at := -1
 		if c.share {
@@ -290,6 +289,16 @@ func (c *Converter) ToGo(v starlark.Value) (interface{}, error) {
 				target = c.entries[at].m
 			}
 		}
+		if err := c.enter(val); err != nil {
+			if c.flushing && at >= 0 {
+				// A shared dict that holds itself: its Go map holds itself
+				// too, as in Python (see Flush).
+				c.cyclic = true
+				return c.entries[at].m, nil
+			}
+			return nil, err
+		}
+		defer c.leave()
 		items := val.Items()
 		result := target
 		if result != nil {
@@ -300,6 +309,10 @@ func (c *Converter) ToGo(v starlark.Value) (interface{}, error) {
 		} else {
 			result = make(map[string]interface{}, len(items))
 		}
+		if c.share && at < 0 {
+			// Before the values, so that Flush finds a dict inside itself.
+			at = c.add(convEntry{m: result, d: val})
+		}
 		for _, item := range items {
 			x, err := c.ToGo(item[1])
 			if err != nil {
@@ -307,13 +320,9 @@ func (c *Converter) ToGo(v starlark.Value) (interface{}, error) {
 			}
 			result[dictKey(item[0])] = x
 		}
-		if !c.share {
-			return result, nil
+		if c.share {
+			c.entries[at].written = true
 		}
-		if at < 0 {
-			at = c.add(convEntry{m: result, d: val})
-		}
-		c.entries[at].written = true
 		return result, nil
 	case starlark.NoneType:
 		return nil, nil
@@ -327,10 +336,18 @@ func (c *Converter) ToGo(v starlark.Value) (interface{}, error) {
 // edits a shared dict and then returns another value still changed it,
 // in Python. The macro's data itself is left alone: a macro that returns
 // another value replaces it.
+//
+// A shared dict the macro made hold itself (d["x"]["self"] = d["x"]) is
+// written back as a Go map that holds itself, as Python's dict does, and
+// Cyclic then reports it: no result may hold that map (see
+// ErrCyclicResult), which the caller checks. A cycle through a list still
+// fails with ErrCyclicResult.
 func (c *Converter) Flush() error {
 	if !c.share {
 		return nil
 	}
+	c.flushing = true
+	defer func() { c.flushing = false }()
 	for i := 0; i < len(c.entries); i++ {
 		if e := c.entries[i]; !e.written && e.d != c.root {
 			if _, err := c.ToGo(e.d); err != nil {
@@ -340,6 +357,13 @@ func (c *Converter) Flush() error {
 	}
 	return nil
 }
+
+// Cyclic reports whether Flush wrote back a Go map that holds itself.
+func (c *Converter) Cyclic() bool { return c != nil && c.cyclic }
+
+// HoldsItself reports whether v, a Go value, holds itself: a map or a
+// list inside itself.
+func HoldsItself(v interface{}) bool { return holdsItself(v) }
 
 // enter pushes x, a dict or list ToGo converts, failing when ToGo is
 // already inside it: a value that holds itself.

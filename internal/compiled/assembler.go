@@ -149,6 +149,9 @@ type asmMatch struct {
 	// result is the match's values; nil for a start line rejected by a
 	// condition (TTP's result False).
 	result map[string]interface{}
+	// order is result's keys in TTP's order when a match function added a
+	// field (patternMatch.order); nil otherwise.
+	order []string
 }
 
 // asmRecord is one finished record.
@@ -487,18 +490,24 @@ func (a *assembler) startRecord(g *asmGroup, m asmMatch, values map[string]inter
 	}
 	a.rec = &asmCurrent{group: g, result: result, start: m.start, closedAt: -1, mergeWithLast: mergeWithLast}
 	if g.keyOrder {
-		a.rec.order = matchOrder(a.pat(m), values, make([]string, 0, len(values)+4))
+		a.rec.order = matchOrder(a.pat(m), m.order, values, make([]string, 0, len(values)+4))
 	}
 	a.use(m)
 	return nil
 }
 
 // matchOrder appends to order the keys of values, a match's result, in
-// the order TTP's has them: the line's variables in the regex's group
-// order, then any other key (a match function's field), sorted.
-func matchOrder(p asmPattern, values map[string]interface{}, order []string) []string {
+// the order TTP's has them: mo, the match's own order when a match
+// function added a field (each variable's value, then its fields), else
+// the line's variables in the regex's group order; then any other key,
+// sorted.
+func matchOrder(p asmPattern, mo []string, values map[string]interface{}, order []string) []string {
 	n := len(order)
-	for _, k := range p.vars {
+	keys := p.vars
+	if mo != nil {
+		keys = mo
+	}
+	for _, k := range keys {
 		if _, ok := values[k]; ok && !slices.Contains(order[n:], k) {
 			order = append(order, k)
 		}
@@ -526,7 +535,7 @@ func (a *assembler) addValues(m asmMatch) {
 		}
 	}
 	if a.rec.group.keyOrder {
-		order := matchOrder(a.pat(m), m.result, make([]string, 0, len(m.result)+len(a.rec.order)))
+		order := matchOrder(a.pat(m), m.order, m.result, make([]string, 0, len(m.result)+len(a.rec.order)))
 		for _, k := range a.rec.order {
 			if _, ok := m.result[k]; !ok {
 				order = append(order, k)
@@ -551,7 +560,7 @@ func (a *assembler) join(m asmMatch) {
 	if a.rec.group.keyOrder {
 		// New keys are added after the record's.
 		n := len(a.rec.order)
-		a.rec.order = matchOrder(a.pat(m), m.result, a.rec.order)
+		a.rec.order = matchOrder(a.pat(m), m.order, m.result, a.rec.order)
 		// Only the keys the record lacks are new.
 		kept := a.rec.order[:n]
 		for _, k := range a.rec.order[n:] {

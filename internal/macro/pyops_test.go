@@ -56,7 +56,7 @@ func TestPythonOperators(t *testing.T) {
 		{`{"k": 1, **a}`, D + `({"k": 1}, a)`},
 		{`[*a, 1, *b]`, L + `(a, [1], b)`},
 		{`(*a, 1)`, `tuple(` + L + `(a, [1]))`},
-		{`{*a, 1}`, S + `(` + L + `(a, [1]))`},
+		{`{*a, 1}`, S + `(` + pySetListName + `(a, [1]))`},
 		{`[*a, x ** 2]`, L + `(a, [` + P + `(x , 2)])`},
 		{`0 < x < 10`, `(0 < x  and x < 10)`},
 		{`not 0 < x <= y < 9`, `not (0 < x  and x <= y  and y < 9)`},
