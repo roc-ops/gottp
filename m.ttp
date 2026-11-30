@@ -1,4 +1,0 @@
-<lookup name="t" load="yaml" include="m.yaml"/>
-<group name="i">
-interface {{ n | lookup("t", add_field="x") }}
-</group>
