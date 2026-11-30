@@ -144,7 +144,7 @@ func (p *pyLiteralParser) value() (interface{}, error) {
 		start := p.i
 		p.i = IdentEnd(p.s, p.i)
 		word := p.s[start:p.i]
-		if p.i < len(p.s) && (p.s[p.i] == '"' || p.s[p.i] == '\'') && isStringPrefix(word) {
+		if p.i < len(p.s) && (p.s[p.i] == '"' || p.s[p.i] == '\'') && p.stringPrefix(word) {
 			p.i = start
 			return p.stringLiterals()
 		}
@@ -310,13 +310,21 @@ func (p *pyLiteralParser) stringLiterals() (interface{}, error) {
 		start := p.i
 		p.i = IdentEnd(p.s, p.i)
 		prefix := p.s[start:p.i]
-		if p.i >= len(p.s) || (p.s[p.i] != '"' && p.s[p.i] != '\'') || !isStringPrefix(prefix) {
+		if p.i >= len(p.s) || (p.s[p.i] != '"' && p.s[p.i] != '\'') || !p.stringPrefix(prefix) {
 			p.i = save
 			break
+		}
+		if strings.ContainsAny(prefix, "bB") {
+			return nil, ErrBytesLiteral
 		}
 		s, err := p.stringBody(strings.ContainsAny(prefix, "rR"))
 		if err != nil {
 			return nil, err
+		}
+		if strings.ContainsAny(prefix, "fF") {
+			if s, err = fStringText(s); err != nil {
+				return nil, err
+			}
 		}
 		b.WriteString(s)
 		n++
@@ -504,6 +512,51 @@ func isStringPrefix(prefix string) bool {
 		return true
 	}
 	return false
+}
+
+// stringPrefix reports a string prefix p reads. Reading call arguments
+// (names), it also reads f-strings (f, rf, fr) and bytes (b, rb, br), as
+// TTP's eval of the arguments does (#217).
+func (p *pyLiteralParser) stringPrefix(prefix string) bool {
+	if isStringPrefix(prefix) {
+		return true
+	}
+	if !p.names {
+		return false
+	}
+	switch strings.ToLower(prefix) {
+	case "f", "rf", "fr", "b", "rb", "br":
+		return true
+	}
+	return false
+}
+
+// ErrBytesLiteral is the error for a bytes literal (b"...") among call
+// arguments: TTP passes bytes, which its functions, written for str,
+// reject or never match, so gottp doesn't read one.
+var ErrBytesLiteral = errors.New("a bytes literal (b\"...\") is not supported: Python TTP passes bytes, which its functions, written for str, reject or never match; use a str")
+
+// fStringText is the text of an f-string's body s (its escapes already
+// decoded): "{{" and "}}" are "{" and "}". A replacement field ({x}) is an
+// expression, which is no literal, so it is an error.
+func fStringText(s string) (string, error) {
+	if !strings.ContainsAny(s, "{}") {
+		return s, nil
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '{' || c == '}' {
+			if i+1 < len(s) && s[i+1] == c {
+				b.WriteByte(c)
+				i++
+				continue
+			}
+			return "", fmt.Errorf("f-string replacement field is not a literal")
+		}
+		b.WriteByte(c)
+	}
+	return b.String(), nil
 }
 
 // pyKeyIdentity is a dict key's identity as Python's == and hash see it:

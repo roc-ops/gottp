@@ -274,13 +274,9 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Why:** 3 DH templates use `{{ _start_ | re(...) }}` and need the regex. Drop the `re()` to get TTP's behaviour.
 - **Test status:** `gottp-repros/issue136_start_re_extension` (listed as `design:` in `test/ttpsuite/known_failures.json`); `TestGenerateRegex_CutAtStartEnd` in `internal/pattern`.
 
-### Match variable `void` (#248)
-- **gottp:** `{{ b | void }}` saves `b` as `null` and keeps the line's other values: `a {{ a }} {{ b | void }}` on `a 1 2` gives `{"a": "1", "b": null}`.
-- **Python TTP 0.10.1:** `void` returns `False`, which discards the line's match: `[[{}]]`. Tracked in #248.
-
 ### Match functions only gottp has (gottp extension)
-- **gottp:** `to("int"|"float"|"str"|"bool")`, `notstartswith` and `notendswith` are match functions, and `join` without an argument joins with `,`.
-- **Python TTP 0.10.1:** has none of them. `to`, `notstartswith` and `notendswith` are looked up as `str` methods, not found, and skipped (the value is kept); `join()` without an argument raises `TypeError`. Use `to_int`/`to_float`/`to_str`, `exclude_re("^...")`, and `join(",")` in templates that must work in both.
+- **gottp:** `to("int"|"float"|"str"|"bool")`, `notstartswith` and `notendswith` are match functions.
+- **Python TTP 0.10.1:** has none of them. `to`, `notstartswith` and `notendswith` are looked up as `str` methods, not found, and skipped (the value is kept). Use `to_int`/`to_float`/`to_str` and `exclude_re("^...")` in templates that must work in both. (`join` without an argument was a gottp extension too; it raises `TypeError`, as in TTP, since #317.)
 
 ## Function arguments and type methods
 
@@ -291,10 +287,16 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Test status:** `TestRawTextArguments` in `test/function_calls_test.go`; `TestParseRawArgs` in `internal/call`.
 
 ### Arguments that are Python expressions (D1, deliberate)
-- **gottp:** an argument that is a Python expression rather than a literal, such as `set(1+2)`, `sformat("a"+"b")`, `x.upper()`, an f-string, `b"x"`, `1e400`, `"\N{...}"`, a set, `*args` or a comprehension, is passed as its raw source text (`"1+2"`). `GetWarnings()` says that Python TTP evaluates it and gottp passes the raw text.
+- **gottp:** an argument that is a Python expression rather than a literal, such as `set(1+2)`, `sformat("a"+"b")`, `x.upper()`, an f-string with a replacement field (`f"{x}"`; one without is its text, #217), `1e400`, `"\N{...}"`, a set, `*args` or a comprehension, is passed as its raw source text (`"1+2"`). `GetWarnings()` says that Python TTP evaluates it and gottp passes the raw text.
 - **Python TTP 0.10.1:** evaluates it with `eval`, so `set(1+2)` is `3`.
 - **Why:** gottp reads literals, not Python. Only broken syntax (an unterminated quote, unbalanced brackets) and the calls TTP raises `TypeError` on are compile errors.
 - **Test status:** `TestRawTextArguments` in `test/function_calls_test.go`; `TestParseRawArgs` in `internal/call`.
+
+### Bytes literal arguments (deliberate, #217)
+- **gottp:** a bytes literal argument (`b"x"`, `rb"x"`) to any function fails the compile with an error saying it isn't supported.
+- **Python TTP 0.10.1:** passes the bytes. Its functions are written for `str`, so they raise (`re(b"\d+")`: `TypeError: sequence item 0: expected str instance, bytes found`; `contains(b"4")`: `'in <string>' requires string as left operand, not bytes`) or never match (`equal(b"42")`).
+- **Why:** no template has a use for bytes; failing the compile says so instead of passing the raw text, which matched nothing.
+- **Test status:** `TestMatchFunctionBytesArgument` in `match_function_semantics_test.go`; `TestParseFStringAndBytes` in `internal/call`.
 
 ### Type methods that change the value in place (F2, deliberate)
 - **gottp:** a match variable function that is a Python list or dict method changing the value in place (`sort`, `reverse`, `pop`, `extend`, `insert`, `remove`, `clear`, `update`, `setdefault`, `popitem`) isn't ported. `GetWarnings()` names it at compile time and the value is kept unchanged.
@@ -411,10 +413,6 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Why:** TTP's result silently replaces matched data with the name. Where a template variable, a recorded variable or `default` exists, both give the same result. With another target both overwrite `target`, so no matched data is saved by reading the record, and gottp follows TTP.
 - **Test status:** `gottp-repros/issue261_set_reads_record_field` pins it (`design:` in `known_failures.json`).
 
-### `{{ var | ignore }}` (#243)
-- **gottp:** saves `var` with the matched text.
-- **Python TTP 0.10.1:** raises `KeyError: 'var'`. `ignore` is meant as `{{ ignore }}` or `{{ ignore("regex") }}`, which work the same in both. Tracked in #243.
-
 ### `_headers_` where TTP raises (deliberate)
 - **gottp:** `{{ _headers_ }}` works with one or two headers, with headers that aren't Python identifiers (`Port-Id`, `1st`), and with headers named `None`, `True` or `False`.
 - **Python TTP 0.10.1:** raises on each of these.
@@ -465,7 +463,12 @@ These are tracked as issues in the "v0.2 TTP parity" milestone. The TTP-suite ca
 - `include=` on an `<output>` doesn't load the file (#308).
 - `<output traverse=";"/>` compiles, where TTP fails to read the value as call arguments, and `traverse="1"` fails with another message (#297).
 - The group `validate=` attribute is not applied (#114); in group `cerberus()`/`validate()`, a template variable named `schema`, if there is one, is used instead of the one named, and the `schema='x'` keyword is ignored (#195).
-- `to_ip` doesn't accept `"address netmask"` (#92).
+- `to_ip` and `to_net` give text, not `ipaddress` objects, so `to_ip | network` and the other attributes aren't found; `to_net` keeps text that isn't a network; `to_ip("ipv4")`/`("ipv6")` raise with gottp's own message (#324).
+- `cidr_match` checks IPv4 addresses only and doesn't raise on a bad prefix (#325).
+- Match functions go on with a non-string value or argument where TTP raises (`exclude(1)`, `sformat(1)`, `item("x")`, `to_int | uptimeparse`), beyond the cases #317 fixed (#326).
+- Every string argument of a match function that names a template variable is that variable's value; TTP reads only the positional arguments of its `get_arg_from_vars` functions so (#327).
+- `rlookup` and `gpvlookup` differ from TTP's (#328).
+- A `set()` without a value on a line with no text loads, where TTP fails with `IndexError` (#329).
 - Inputs are processed group by group, not input by input, so `record`/`set` values carry across inputs differently (#163).
 - The Python-style API lacks most of `ttp()`'s entry points and differs in result accumulation and `add_vars` order (#198, #199).
 - Starlark macros can't change module-level globals (#190) and reject top-level reassignment, `if`/`for` and recursion (#205).

@@ -45,7 +45,7 @@ func TestContains(t *testing.T) {
 			name:    "no args",
 			value:   "test",
 			args:    nil,
-			want:    &ConditionResult{Condition: true, Value: "test"}, // No args means condition is true
+			want:    &ConditionResult{Condition: false, Value: "test"}, // TTP's loop over no patterns returns False
 			wantErr: false,
 		},
 	}

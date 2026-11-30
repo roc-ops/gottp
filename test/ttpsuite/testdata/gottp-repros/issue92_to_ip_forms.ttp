@@ -1,0 +1,3 @@
+<group name="g">
+a {{ a | ORPHRASE | to_ip | to_str }}
+</group>

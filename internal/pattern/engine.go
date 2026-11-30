@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/pyre"
 )
 
@@ -80,6 +81,7 @@ type MatchVariable struct {
 	// to avoid per-match scans of Functions in the runtime hot path.
 	HasSet         bool // a function is set()
 	HasJoinMatches bool // a function is joinmatches()
+	HasIgnore      bool // a function is ignore: {{ v | ignore }}
 
 	// DefaultFallback is true when Pattern is the .*? the engine gives a
 	// default() variable with no pattern of its own (not a user re(".*?")).
@@ -96,11 +98,16 @@ type VariableCalls struct {
 	// NoJoin are All without joinmatches, which the record assembler
 	// applies instead.
 	NoJoin []*call.Call
+	// AllBound and NoJoinBound hold, for each call of All and NoJoin, the
+	// call bound to the signature of TTP's match function of its name
+	// (match.Bind), or nil for a name that isn't one.
+	AllBound, NoJoinBound []*match.Binding
 }
 
 // Calls returns the variable's functions read as calls. They are read once,
 // the first time Calls is called (the compiler calls it, so a compiled
-// template's calls are read at compile time). A function that can't be
+// template's calls are read at compile time), and bound to the signatures
+// of TTP's match functions then. A function that can't be
 // read is left out: the compiler reports it as an error (CheckCalls).
 func (v *MatchVariable) Calls() *VariableCalls {
 	if c := v.calls.Load(); c != nil {
@@ -115,9 +122,12 @@ func (v *MatchVariable) Calls() *VariableCalls {
 		if err != nil {
 			continue
 		}
+		b := match.Bind(parsed)
 		c.All = append(c.All, parsed)
+		c.AllBound = append(c.AllBound, b)
 		if parsed.Name != "joinmatches" {
 			c.NoJoin = append(c.NoJoin, parsed)
+			c.NoJoinBound = append(c.NoJoinBound, b)
 		}
 	}
 	if v.calls.CompareAndSwap(nil, c) {
@@ -229,6 +239,10 @@ type CompiledPattern struct {
 	// saves "\n exit" in _end_ and w). It is false for a line with no
 	// variable after the cut, whose values TTP drops.
 	WholeMatch bool
+	// UnconditionalSet is true for a line of set() variables without
+	// text to match: TTP makes them group defaults and has no regex for
+	// the line, so it calls none of its functions.
+	UnconditionalSet bool
 }
 
 // PopulateFlags computes the compile-time cached booleans from the pattern's
@@ -251,26 +265,35 @@ func (cp *CompiledPattern) PopulateFlags() {
 
 		varHasSet := false
 		varHasJoinMatches := false
+		varHasIgnore := false
 		for _, f := range v.Functions {
-			name := FunctionName(f)
-			if !varHasSet && name == "set" {
+			switch FunctionName(f) {
+			case "set":
 				varHasSet = true
-			}
-			if !varHasJoinMatches && name == "joinmatches" {
+			case "joinmatches":
 				varHasJoinMatches = true
-			}
-			if varHasSet && varHasJoinMatches {
-				break
+			case VarIgnore:
+				varHasIgnore = true
 			}
 		}
 		v.HasSet = varHasSet
 		v.HasJoinMatches = varHasJoinMatches
+		v.HasIgnore = varHasIgnore
 		if varHasJoinMatches {
 			patternHasJoinMatches = true
 		}
 	}
 	cp.HasOnlySpecialIndicators = hasOnlySpecial
 	cp.HasJoinMatches = patternHasJoinMatches
+	cp.UnconditionalSet = false
+	if strings.TrimSpace(variableSyntaxRe.ReplaceAllString(cp.Original, "")) == "" {
+		for _, v := range cp.Variables {
+			if v.HasSet {
+				cp.UnconditionalSet = true
+				break
+			}
+		}
+	}
 
 	vars := cp.orderedVariables()
 	cp.WholeMatch = false
@@ -857,7 +880,10 @@ func (e *Engine) escapeText(text string, exactSpace, exact bool) string {
 
 var (
 	blankRunRe = regexp.MustCompile(`[ \t]+`)
-	digitRunRe = regexp.MustCompile(`\d+`)
+	// variableSyntaxRe is a {{ variable }} of a template line, as TTP
+	// finds them.
+	variableSyntaxRe = regexp.MustCompile(`\{\{([\S\s]+?)\}\}`)
+	digitRunRe       = regexp.MustCompile(`\d+`)
 )
 
 // CompilePattern compiles a regex pattern and returns a CompiledPattern

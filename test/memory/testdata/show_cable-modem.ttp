@@ -50,16 +50,14 @@ def decompose_flags(data):
         data["rogue"] = False
 
     # --- RxPwr at-max flag ---
-    # rx-power is already parsed as float by to_float, but if CLI had '!'
-    # suffix it would fail to_float and stay as string. Handle both cases.
+    # rx-power is text: the CLI adds a '!' suffix at max power, which
+    # to_float would fail the parse on (Python's float() raises), so the
+    # macro converts it.
     rx = data.get("rx-power", None)
     if rx != None:
         rx_str = str(rx)
-        if "!" in rx_str:
-            data["rx-power-at-max"] = True
-            data["rx-power"] = float(rx_str.replace("!", ""))
-        else:
-            data["rx-power-at-max"] = False
+        data["rx-power-at-max"] = "!" in rx_str
+        data["rx-power"] = float(rx_str.replace("!", ""))
     return data
 </macro>
 
@@ -87,7 +85,7 @@ the template self-contained for development and testing.
 </lookup>
 
 <group name="modem-entry*" yang="data-harbor-sw-8.8.3.6-build-c4e8-a01:casa-ios-cli/show_cable-modem/modem-entry" macro="decompose_flags">
-{{ mac-address | MAC | mac_eui }} {{ ip-address }} {{ us-intf }} {{ ds-intf }} {{ mac-status }} {{ prim-sid | to_int }} {{ rx-power | to_float }} {{ timing-offset | to_int }} {{ num-cpes | to_int }} {{ bpi-enabled | lookup("bpi_map") }}
+{{ mac-address | MAC | mac_eui }} {{ ip-address }} {{ us-intf }} {{ ds-intf }} {{ mac-status }} {{ prim-sid | to_int }} {{ rx-power }} {{ timing-offset | to_int }} {{ num-cpes | to_int }} {{ bpi-enabled | lookup("bpi_map") }}
 </group>
 
 <group name="summary">

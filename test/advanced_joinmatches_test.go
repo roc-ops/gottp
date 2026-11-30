@@ -50,7 +50,7 @@ switchport trunk allowed vlan 300
 func TestJoinMatchesWithIgnore(t *testing.T) {
 	template := `
 <group name="ips">
-ip address {{ ip | ignore }} {{ mask | joinmatches(',') }}
+ip address {{ ignore }} {{ mask | joinmatches(',') }}
 </group>
 `
 

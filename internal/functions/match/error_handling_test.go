@@ -36,7 +36,7 @@ func TestMatchFunctions_ErrorHandling(t *testing.T) {
 			fnName:  "to_float",
 			value:   "not a float",
 			args:    nil,
-			wantErr: false, // Returns original value
+			wantErr: true, // Python's float() raises ValueError (#318)
 		},
 		// toIP error cases
 		{
@@ -44,7 +44,7 @@ func TestMatchFunctions_ErrorHandling(t *testing.T) {
 			fnName:  "to_ip",
 			value:   "999.999.999.999",
 			args:    nil,
-			wantErr: false, // Returns original value
+			wantErr: true, // ipaddress raises ValueError, as in TTP
 		},
 		// resub error cases
 		{

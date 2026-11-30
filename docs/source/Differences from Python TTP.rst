@@ -107,11 +107,7 @@ Matching and regexes
   matches; TTP needs the data line to equal the text
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#set-on-a-line-with-text-gottp-extension-154>`__,
   `variables after it <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#variables-after-a-set-on-a-line-with-text-deliberate-213>`__).
-* ``void`` saves ``null`` instead of discarding the line's match
-  (`#248 <https://github.com/roc-ops/gottp/issues/248>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-variable-void-248>`__).
-* ``to``, ``notstartswith`` and ``notendswith``, and ``join`` without an
-  argument, are gottp extensions
+* ``to``, ``notstartswith`` and ``notendswith`` are gottp extensions
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-functions-only-gottp-has-gottp-extension>`__).
 * ``{{ _start_ | re(...) }}`` matches the ``re()``; TTP ignores it
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#-_start_--re--gottp-extension-136>`__).
@@ -203,8 +199,12 @@ Template structure
   ``source`` field before taking the text ``source``; TTP sets the text,
   replacing the matched value
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-set-of-a-field-the-record-has-gottp-extension>`__).
-* ``{{ var | ignore }}`` saves ``var``; TTP raises ``KeyError`` (`#243 <https://github.com/roc-ops/gottp/issues/243>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#-var--ignore--243>`__).
+* A bytes literal argument (``b"x"``) fails the compile; TTP passes the
+  bytes, which its functions reject or never match
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#bytes-literal-arguments-deliberate-217>`__).
+* ``to_ip`` and ``to_net`` give text, not ``ipaddress`` objects, so an
+  attribute such as ``network`` after them is not found
+  (`#324 <https://github.com/roc-ops/gottp/issues/324>`_).
 * ``_headers_`` works in some cases where TTP raises, and has a few extra
   compile errors (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#_headers_-where-ttp-raises-deliberate>`__).
 * Group ``functions="validate(...)"`` adds ``_validation_valid_`` and

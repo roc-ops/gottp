@@ -1,0 +1,6 @@
+<group name="none">
+a {{ a | contains }}
+</group>
+<group name="some">
+b {{ b | contains("x", "b") }}
+</group>

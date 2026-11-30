@@ -88,8 +88,9 @@ A: Not yet. ``_ttp_`` is an empty dict in gottp
 **Q: Are all TTP functions available?**
 
 A: Most are. ``geoip_lookup`` is a placeholder that returns empty fields for
-every IP, and ``to_ip`` doesn't read the "address netmask" form
-(`#92 <https://github.com/roc-ops/gottp/issues/92>`_). These are not
+every IP, and ``to_ip`` gives text, so the ``ipaddress`` attributes TTP
+reads after it aren't there
+(`#324 <https://github.com/roc-ops/gottp/issues/324>`_). These are not
 available: group ``str_to_unicode``, and
 output ``validate`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_).
 ``lookup``'s ``template=`` and ``group=`` sources are ignored

@@ -207,7 +207,7 @@ func TestToFloat(t *testing.T) {
 			name:    "invalid string",
 			value:   "not a number",
 			args:    nil,
-			wantErr: false, // Returns original value
+			wantErr: true, // Python's float() raises ValueError (#318)
 		},
 	}
 	
@@ -260,13 +260,13 @@ func TestToIP(t *testing.T) {
 			name:    "invalid IP",
 			value:   "not an ip",
 			args:    nil,
-			wantErr: false, // Returns original value
+			wantErr: true, // ipaddress raises ValueError, as in TTP
 		},
 		{
 			name:    "empty string",
 			value:   "",
 			args:    nil,
-			wantErr: false,
+			wantErr: true,
 		},
 	}
 	

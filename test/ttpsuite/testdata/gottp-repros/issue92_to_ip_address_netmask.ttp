@@ -1,0 +1,3 @@
+<group>
+ip {{ ip | PHRASE | to_ip | with_prefixlen }}
+</group>

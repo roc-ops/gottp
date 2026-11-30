@@ -1,0 +1,9 @@
+<vars>
+V = "abc"
+</vars>
+<group name="kw">
+a {{ a | equal(value="V") }}
+</group>
+<group name="pos">
+b {{ b | equal("V") }}
+</group>

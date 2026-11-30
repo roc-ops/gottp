@@ -1,0 +1,4 @@
+<group name="g">
+a {{ v | re(f"\d+") }}
+b {{ w | contains(f"4") | prepend(rf"\x") }}
+</group>

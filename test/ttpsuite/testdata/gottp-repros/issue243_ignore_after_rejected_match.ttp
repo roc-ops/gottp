@@ -1,0 +1,4 @@
+<group name="g">
+i {{ n | equal("x") }} {{ v | ignore }}
+j {{ k }}
+</group>

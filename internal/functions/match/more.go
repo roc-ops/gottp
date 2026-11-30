@@ -3,14 +3,17 @@ package match
 import (
 	"errors"
 	"fmt"
-	"github.com/roc-ops/gottp/internal/variable"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/pyipaddr"
 	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/pyre"
+	"github.com/roc-ops/gottp/internal/variable"
 )
 
 // registerMoreFunctions registers additional match functions
@@ -411,9 +414,10 @@ func let(value interface{}, args []string, kwargs map[string]interface{}) (inter
 	return args[0], nil
 }
 
-// void returns None/nil (used to skip saving)
+// void is TTP's void (ttp/match/void.py): it returns False, which
+// discards the line's whole match, as any failing condition does (#248).
 func void(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	return nil, nil
+	return &ConditionResult{Value: value, Condition: false}, nil
 }
 
 // toList converts a value to a list
@@ -472,57 +476,76 @@ func toInt(value interface{}, args []string, kwargs map[string]interface{}) (int
 	return n, nil
 }
 
-// toFloat converts value to float
+// toFloat is TTP's to_float (ttp/match/to.py): Python's float(value),
+// with Python's syntax (pymethod.Float). TTP catches only TypeError
+// (float() of None or a list), which keeps the value; a string float()
+// can't read raises ValueError, which fails the parse (#318).
 func toFloat(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	// Handle numeric types directly for better performance and accuracy
-	switch v := value.(type) {
-	case float64:
-		return v, nil
-	case float32:
-		return float64(v), nil
-	case int:
-		return float64(v), nil
-	case int8:
-		return float64(v), nil
-	case int16:
-		return float64(v), nil
-	case int32:
-		return float64(v), nil
-	case int64:
-		return float64(v), nil
-	case uint:
-		return float64(v), nil
-	case uint8:
-		return float64(v), nil
-	case uint16:
-		return float64(v), nil
-	case uint32:
-		return float64(v), nil
-	case uint64:
-		return float64(v), nil
-	}
-
-	// For strings and other types, parse as string
-	str := fmt.Sprintf("%v", value)
-	f, err := strconv.ParseFloat(strings.TrimSpace(str), 64)
+	f, err := pymethod.Float(value)
 	if err != nil {
-		// Return original value if conversion fails (like Python TTP)
-		return value, nil
+		var pe *pymethod.Error
+		if errors.As(err, &pe) && pe.Type == "TypeError" {
+			return value, nil
+		}
+		return nil, err
 	}
 	return f, nil
 }
 
-// toIP converts value to IP address (placeholder - returns string for now)
-// Cached compiled regex for toIP function
-var toIPRegex = regexp.MustCompile(`^(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:/[0-9]{1,2})?$`)
-
+// toIP is TTP's to_ip(data, *args) (ttp/match/ip.py): the address
+// ipaddress.ip_address(data) or, for text with a "/" or a space, the
+// interface ipaddress.ip_interface(data.replace(" ", "/")), so "address
+// netmask" is an interface too (#92). An "ipv4" or "ipv6" argument limits
+// it to that version (IPv6 text takes no space). gottp holds the address
+// or interface as its str(), "10.0.0.1" or "10.0.0.1/24". Text that is
+// none raises ValueError, as in TTP, which fails the parse.
 func toIP(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	str := strings.TrimSpace(fmt.Sprintf("%v", value))
-	// Use cached compiled regex for better performance
-	if toIPRegex.MatchString(str) {
-		return str, nil
+	return pyToIP(value, args)
+}
+
+// pyToIP is toIP, shared with is_ip.
+func pyToIP(value interface{}, args []string) (string, error) {
+	data, ok := value.(string)
+	if !ok {
+		switch value.(type) {
+		case []interface{}, map[string]interface{}:
+		default:
+			// "/" in data
+			return "", pymethod.Raise("TypeError", "argument of type '%s' is not iterable", pymethod.TypeName(value))
+		}
+		return "", pymethod.Raise("ValueError", "%s does not appear to be an IPv4 or IPv6 address", pymethod.Str(value))
 	}
-	return str, nil
+	iface := strings.ContainsAny(data, "/ ")
+	switch {
+	case slices.Contains(args, "ipv4"):
+		if iface {
+			if v, ok := pyipaddr.IPv4Interface(strings.ReplaceAll(data, " ", "/")); ok {
+				return v, nil
+			}
+		} else if v, ok := pyipaddr.IPv4Address(data); ok {
+			return v, nil
+		}
+		return "", pymethod.Raise("AddressValueError", "%s is not a valid IPv4 address or interface", call.Repr(data))
+	case slices.Contains(args, "ipv6"):
+		if strings.Contains(data, "/") {
+			if v, ok := pyipaddr.IPv6Interface(data); ok {
+				return v, nil
+			}
+		} else if v, ok := pyipaddr.IPv6Address(data); ok {
+			return v, nil
+		}
+		return "", pymethod.Raise("AddressValueError", "%s is not a valid IPv6 address or interface", call.Repr(data))
+	case iface:
+		text := strings.ReplaceAll(data, " ", "/")
+		if v, ok := pyipaddr.Interface(text); ok {
+			return v, nil
+		}
+		return "", pymethod.Raise("ValueError", "%s does not appear to be an IPv4 or IPv6 interface", call.Repr(text))
+	}
+	if v, ok := pyipaddr.Address(data); ok {
+		return v, nil
+	}
+	return "", pymethod.Raise("ValueError", "%s does not appear to be an IPv4 or IPv6 address", call.Repr(data))
 }
 
 // sformat formats string using format string
@@ -616,13 +639,14 @@ func copyFunc(value interface{}, args []string, kwargs map[string]interface{}) (
 	return value, nil
 }
 
-// raise raises an error (for testing/debugging)
+// raise is TTP's raise(message="") (ttp/match/raise_.py): it raises
+// RuntimeError(message), which fails the parse.
 func raise(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	message := "RuntimeError"
+	message := ""
 	if len(args) > 0 {
 		message = args[0]
 	}
-	return nil, fmt.Errorf("%s", message)
+	return nil, pymethod.Raise("RuntimeError", "%s", message)
 }
 
 // defaultFunc returns default value if current value is empty. The runtime
@@ -865,40 +889,40 @@ func uptimeparse(value interface{}, args []string, kwargs map[string]interface{}
 	return int(totalSeconds), nil
 }
 
-// truncate truncates a string to the specified length
+// truncate is TTP's truncate(data, truncate) (ttp/match/string.py): the
+// first truncate words of data split on " ", when it has that many; a
+// negative truncate drops that many from the end, as Python's slice does.
+// The runtime raises Python's TypeError for an argument that isn't an int
+// (truncateArgError); a value that isn't a string has no split, which
+// raises AttributeError.
 func truncate(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	str := fmt.Sprintf("%v", value)
-
-	// Default length is 0 (no truncation)
-	length := 0
-	if len(args) >= 1 {
-		if l, err := strconv.Atoi(args[0]); err == nil {
-			length = l
+	str, ok := value.(string)
+	if !ok {
+		return nil, pymethod.Raise("AttributeError", "'%s' object has no attribute 'split'", pymethod.TypeName(value))
+	}
+	if len(args) == 0 {
+		return value, nil
+	}
+	n, err := strconv.Atoi(args[0])
+	if err != nil {
+		switch args[0] {
+		case "True":
+			n = 1
+		case "False":
+			n = 0
+		default:
+			return value, nil
 		}
 	}
-
-	// Check kwargs for length
-	if kwargs != nil {
-		if l, ok := kwargs["length"].(int); ok {
-			length = l
-		} else if l, ok := kwargs["length"].(string); ok {
-			if parsed, err := strconv.Atoi(l); err == nil {
-				length = parsed
-			}
-		}
-	}
-
-	// If length is 0 or negative, return as-is
-	if length <= 0 {
+	words := strings.Split(str, " ")
+	if len(words) < n {
 		return str, nil
 	}
-
-	// Truncate if longer than length
-	if len(str) > length {
-		return str[:length], nil
+	end := n
+	if end < 0 {
+		end = max(len(words)+end, 0)
 	}
-
-	return str, nil
+	return strings.Join(words[:end], " "), nil
 }
 
 // toCIDR converts a netmask to CIDR notation

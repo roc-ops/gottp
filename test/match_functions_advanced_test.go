@@ -109,7 +109,7 @@ number=3
 func TestUnrangeInTemplate(t *testing.T) {
 	template := `
 <group name="vlans">
-vlans={{ vlans | unrange }}
+vlans={{ vlans | unrange("-", ",") }}
 </group>
 `
 

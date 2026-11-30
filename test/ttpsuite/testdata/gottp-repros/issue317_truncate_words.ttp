@@ -1,0 +1,6 @@
+<group name="g">
+a {{ a | ORPHRASE | truncate(2) }}
+b {{ b | ORPHRASE | truncate(1) }}
+c {{ c | ORPHRASE | truncate(-1) }}
+d {{ d | ORPHRASE | truncate(9) }}
+</group>
