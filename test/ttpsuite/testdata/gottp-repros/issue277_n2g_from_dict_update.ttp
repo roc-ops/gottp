@@ -1,0 +1,7 @@
+<group name="nodes*">
+node {{ id }} {{ label }}
+</group>
+<output format="n2g">
+method = "from_dict"
+node_duplicates = "update"
+</output>

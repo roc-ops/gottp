@@ -87,7 +87,7 @@ GoTTP supports the following output formatters:
 * **tabulate** - Results formatted as a plain-text table with aligned columns
 * **excel** - Excel workbook (.xlsx), saved by the file returner
 * **jinja2** - Results rendered with a Jinja2 template from the output tag's text (a subset of Jinja2)
-* **n2g** - Not ported: ``format="n2g"`` fails the parse (#277)
+* **n2g** - yEd network diagram, as N2G draws it; draw.io and layouts aren't ported (#277)
 
 Output Returners
 ----------------

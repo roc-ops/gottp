@@ -1,0 +1,10 @@
+<group name="nodes*">
+node {{ id }} {{ label }}
+</group>
+<group name="links*">
+link {{ source }} {{ target }} {{ label }}
+</group>
+<output format="n2g">
+method = "from_dict"
+module = "yEd"
+</output>

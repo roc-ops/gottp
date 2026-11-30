@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"links","src_range":[0,11],"record":{"link_id":"1","source":"a","target":"b"}},
+  {"group_path":"links","src_range":[11,22],"record":{"link_id":"2","source":"a","target":"b"}},
+  {"group_path":"links","src_range":[22,33],"record":{"link_id":"1","source":"b","target":"c"}}
+ ]
+}

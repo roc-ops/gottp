@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"links","src_range":[0,9],"record":{"source":"a","target":"b"}}
+ ]
+}

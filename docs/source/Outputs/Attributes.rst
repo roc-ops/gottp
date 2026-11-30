@@ -26,7 +26,7 @@ Formatter name to use. Supported formatters:
 * ``tabulate`` - Plain-text table format, as python-tabulate draws it
 * ``excel`` - Excel workbook (.xlsx), saved by ``returner="file"``
 * ``jinja2`` - Jinja2 template rendering, with the template in the tag's text (a subset of Jinja2; see :doc:`Formatters`)
-* ``n2g`` - Not ported: the parse fails (`#277 <https://github.com/roc-ops/gottp/issues/277>`_)
+* ``n2g`` - yEd network diagram, as N2G draws it; draw.io and layouts aren't ported (`#277 <https://github.com/roc-ops/gottp/issues/277>`_)
 
 A name that isn't a formatter, such as ``format="nosuch"`` or
 ``format="traverse"``, compiles with a warning, and the output runs without

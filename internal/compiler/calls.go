@@ -18,6 +18,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/jinja2"
+	"github.com/roc-ops/gottp/internal/n2g"
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/pymethod"
@@ -1319,18 +1320,23 @@ func afterSetWarning(lines []string) string {
 	return fmt.Sprintf("%s%s: not portable to Python TTP: gottp matches the text and variables after a set() variable on a line with text, but TTP ends the line's regex at the set() variable, so the two can match different lines and give different values (#338)", lines[0], more)
 }
 
-// issueN2G tracks the Python TTP output feature gottp doesn't port.
-const issueN2G = 277
-
 // UnportedOutput returns the error for an output that uses a Python TTP
-// output feature gottp doesn't port: the n2g formatter. The compiler warns
-// about it and the parse fails, rather than skip it and return the results
-// unformatted.
+// output feature gottp doesn't port: format="n2g" with the drawio module,
+// an algo layout or a diagram method other than from_list and from_dict
+// (n2g.Check). The compiler warns about it and the parse fails, rather
+// than skip it and return the results unformatted.
 func UnportedOutput(out *CompiledOutput) error {
-	if out.Format == "n2g" {
-		return fmt.Errorf("output format n2g is not supported by gottp: Python TTP draws the diagram with the N2G library, which gottp doesn't port (#%d)", issueN2G)
+	if out.Format != "n2g" {
+		return nil
 	}
-	return nil
+	settings := out.Settings
+	if settings == nil {
+		settings = map[string]interface{}{}
+		for k, v := range out.Attributes {
+			settings[k] = v
+		}
+	}
+	return n2g.Check(settings)
 }
 
 // UsesValidateYangson reports whether out runs the output function

@@ -1,0 +1,3 @@
+link a b 1
+link a b 2
+link b c 1

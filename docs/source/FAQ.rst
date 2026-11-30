@@ -173,8 +173,8 @@ files in a directory). ``<vars>`` and
 A: ``raw``, ``json``, ``yaml``, ``pprint``, ``csv``, ``table``,
 ``tabulate``, ``jinja2`` (a subset of Jinja2) and ``excel`` (with
 ``returner="file"``, no Python or openpyxl needed; see the next question).
-``n2g`` isn't ported: the parse fails
-(`#277 <https://github.com/roc-ops/gottp/issues/277>`_). See
+``n2g`` draws yEd diagrams; its draw.io module and layouts aren't ported
+and fail the parse (`#277 <https://github.com/roc-ops/gottp/issues/277>`_). See
 :doc:`Outputs/Formatters`.
 
 **Q: Why does my template with format="excel" fail to compile?**
