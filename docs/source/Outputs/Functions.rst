@@ -123,9 +123,10 @@ comparison added.
 * ``input_after`` - name of the input whose results are the data after; by
   default, all the results. It needs ``input_before``.
 * ``var_before`` - name of a template variable that holds the data before.
-* ``template_before`` - not supported: it needs another child template's
-  results, and gottp merges child templates into one result
-  (`#77 <https://github.com/roc-ops/gottp/issues/77>`_). The parse fails.
+* ``template_before`` - name of an earlier child template, or of a template
+  added earlier to the Python-style API, whose results are the data before.
+  Naming a later template fails the parse
+  (`#303 <https://github.com/roc-ops/gottp/issues/303>`_).
 * ``mode`` - ``bulk`` (the default) compares the two structures;
   ``iterate`` compares the first item of the data before with each item of
   the data after, and gives a list of comparisons.
