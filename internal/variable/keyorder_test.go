@@ -39,16 +39,17 @@ func TestKeyOrder(t *testing.T) {
 	}
 }
 
-// TestKeyOrderUnknown: a yaml mapping with a << merge key has no known
-// order, and a python dict with a repeated key keeps its first place.
+// TestKeyOrderUnknown: a yaml mapping with a << merge key has the merged
+// keys first, as PyYAML's flatten_mapping puts them (#414), and a python
+// dict with a repeated key keeps its first place.
 func TestKeyOrderUnknown(t *testing.T) {
 	l := NewLoader()
-	vars, err := l.Load("base: &b {y: 1}\ns:\n  <<: *b\n  x: 2\n", "yaml")
+	vars, err := l.Load("base: &b {y: 1}\ns:\n  x: 2\n  <<: *b\n", "yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := l.KeyOrder(vars).Var("s").Keys(nil); ok {
-		t.Error("a mapping with a merge key has a known order")
+	if keys, _ := l.KeyOrder(vars).Var("s").Keys(nil); !reflect.DeepEqual(keys, []string{"y", "x"}) {
+		t.Errorf("merge key: keys %v, want [y x]", keys)
 	}
 	vars, err = l.Load("s = {'b': 1, 'a': 2, 'b': 3}", "python")
 	if err != nil {

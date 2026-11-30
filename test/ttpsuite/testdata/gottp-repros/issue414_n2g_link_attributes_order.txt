@@ -1,0 +1,9 @@
+link r1 r2
+ line 2.0 dashed #FF0000 1 0.5
+ ztag b1 a1
+ bend 1 true 9
+ atag y1 x1
+link r2 r3
+ atag y2 x2
+ bend 2 false 8
+ ztag b2 a2

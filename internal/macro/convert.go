@@ -3,6 +3,7 @@ package macro
 import (
 	"errors"
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"math/big"
 	"reflect"
 	"slices"
@@ -54,6 +55,17 @@ type Converter struct {
 	// flushing is set while Flush writes back the shared dicts, which may
 	// hold themselves; cyclic records that one did (see Flush).
 	flushing, cyclic bool
+	// orders, when set, gives each Go map's keys in order (the results'
+	// key order, #414, #410), and records the order of each map ToGo
+	// writes: the dict's.
+	orders *keyorder.Table
+}
+
+// SetKeyOrder makes c take each Go map's keys in t's order, and record
+// in t the key order of each map ToGo writes (#414). Without it a map's
+// keys go in sorted.
+func (c *Converter) SetKeyOrder(t *keyorder.Table) {
+	c.orders = t
 }
 
 type convEntry struct {
@@ -206,6 +218,9 @@ func (c *Converter) toStarlarkMap(val map[string]interface{}, order, more []stri
 		// record's, in the order Python TTP added its values (#376).
 		var buf [16]string
 		keys := buf[:0]
+		if c != nil && c.orders != nil && order == nil && more == nil {
+			keys = c.orders.Keys(val)
+		}
 		for _, k := range order {
 			if _, ok := val[k]; ok && !slices.Contains(keys, k) {
 				keys = append(keys, k)
@@ -218,6 +233,7 @@ func (c *Converter) toStarlarkMap(val map[string]interface{}, order, more []stri
 		}
 		n := len(keys)
 		if n < len(val) {
+			keys = keys[:n:n]
 			for k := range val {
 				if n == 0 || !slices.Contains(keys[:n], k) {
 					keys = append(keys, k)
@@ -315,12 +331,25 @@ func (c *Converter) ToGo(v starlark.Value) (interface{}, error) {
 			// Before the values, so that Flush finds a dict inside itself.
 			at = c.add(convEntry{m: result, d: val})
 		}
+		var order []string
+		if c.orders != nil {
+			order = make([]string, 0, len(items))
+		}
 		for _, item := range items {
 			x, err := c.ToGo(item[1])
 			if err != nil {
 				return nil, err
 			}
-			result[dictKey(item[0])] = x
+			k := dictKey(item[0])
+			if order != nil {
+				if _, dup := result[k]; !dup {
+					order = append(order, k)
+				}
+			}
+			result[k] = x
+		}
+		if order != nil {
+			c.orders.Set(result, order)
 		}
 		if c.share {
 			c.entries[at].written = true
@@ -434,14 +463,4 @@ func holdsItself(v interface{}) bool {
 		return false
 	}
 	return walk(v)
-}
-
-// sortedKeys returns m's keys, sorted.
-func sortedKeys(m map[string]interface{}) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
 }

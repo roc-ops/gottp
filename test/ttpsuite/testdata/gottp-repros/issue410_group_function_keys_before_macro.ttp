@@ -1,0 +1,15 @@
+<vars>
+zz = "x"
+</vars>
+<macro>
+def m(data):
+    data["seen"] = ", ".join(data.keys())
+    return data
+</macro>
+<lookup name="sites" load="python">
+{"Gi1": {"zone": "dc", "rack": "r1"}, "Gi2": {"zone": "edge", "rack": "r2"}}
+</lookup>
+<group name="g" set="zz" lookup="name, sites, add_field=site" macro="m">
+interface {{ name }}
+ ip address {{ ip }} {{ mask }}
+</group>

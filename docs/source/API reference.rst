@@ -95,6 +95,7 @@ Parsing
        Vars            map[string]interface{}
        Functions       *Functions
        Structure       string // "", StructureList ("list") or StructureDictionary ("dictionary")
+       KeyOrder        *KeyOrder // records the results' key order (see below)
    }
 
    type ParseResult struct {
@@ -102,7 +103,11 @@ Parsing
        ValidationResults map[string]*yang.ValidationResult // by group name
        SourceMap         *SourceMap
        KeyFields         map[string][]string
+       KeyOrder          *KeyOrder // nil when the parse recorded none
    }
+
+   func NewKeyOrder() *KeyOrder
+   func (o *KeyOrder) Keys(m map[string]interface{}) []string
 
    func (ct *CompiledTemplate) HasChildTemplates() bool
    func (ct *CompiledTemplate) TemplateNames() []string
@@ -171,6 +176,33 @@ set.
 .. code-block:: go
 
    func WhyNotStreamable(c *CompiledTemplate) (streamable bool, reasons []string)
+
+The results are Go maps, which keep no order, so a parse records the order
+Python TTP's dicts have their keys in beside them (#414): a ``KeyOrder``.
+``KeyOrder.Keys(m)`` returns ``m``'s keys in that order (a new slice), or
+sorted for a map the parse didn't record (one the caller made). TTP's order
+is the order its ``_results_class`` adds the keys, which is not the
+template's line order: with ``interface {{ interface }}`` and
+`` ip address {{ ip }} {{ mask }}`` it is ``ip``, ``mask``, ``interface``
+(a later line's keys come first; a ``joinmatches`` line's last; then the
+defaults, then the keys group functions add). The parse's outputs and
+macros use it (jinja2, csv, tabulate, ``dict_to_list``, Python's ``str()``
+of the results, ...). A parse records it when the template has outputs or
+macros, which show it; for any other, pass ``ParseOptions.KeyOrder``
+(``NewKeyOrder()``) to get it, which costs memory for every record.
+``ParseResult.KeyOrder`` is the parse's, or nil when it recorded none.
+``ParseStream`` records a record's order in ``ParseOptions.KeyOrder`` while
+``fn`` has the record, and forgets it after, so the stream stays bounded.
+A ``KeyOrder`` keeps the maps it recorded alive while it is reachable.
+
+.. code-block:: go
+
+   ko := gottp.NewKeyOrder()
+   res, err := ct.Parse(inputs, nil, &gottp.ParseOptions{KeyOrder: ko})
+   // ...
+   for _, k := range ko.Keys(record) { // "ip", "mask", "interface"
+       fmt.Println(k, record[k])
+   }
 
 Saving compiled templates
 -------------------------
@@ -308,6 +340,7 @@ Python-compatible API
    func (p *PythonParser) Result() []interface{}
    func (p *PythonParser) ResultDictionary() map[string]interface{}
    func (p *PythonParser) ResultWithOptions(options *ResultOptions) (interface{}, error)
+   func (p *PythonParser) KeyOrder() *KeyOrder // the results' key order, always recorded
    func (p *PythonParser) ClearResult(templateNames ...string)
    func (p *PythonParser) TemplateNames() []string
    func (p *PythonParser) GetWarnings() []string
@@ -433,9 +466,8 @@ decimal text, ``"7"`` for ``007``, as TTP's json writes it), and the json,
 yaml, pprint, table, csv and tabulate formatters, and the terminal and file
 returners without a format, write the keys TTP makes ints as ints. Where
 TTP shows a dict in its insertion order (Python's ``str()``, a ``key=``
-column's rows), the int keys are in the order the parse added them, and a
-dict with int and str keys fails the parse, as gottp doesn't keep the
-order of str keys.
+column's rows, yaml of a dict with int and str keys), its keys, int and
+str, are in the order the parse added them (the results' key order).
 
 As in TTP, a template picks its variable getters when it is added: a
 variable from ``ParserOptions.Vars`` or ``AddVars`` before ``AddTemplate``

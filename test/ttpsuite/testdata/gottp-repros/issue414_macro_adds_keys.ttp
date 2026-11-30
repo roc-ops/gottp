@@ -1,0 +1,13 @@
+<vars>
+role = "x"
+</vars>
+<macro>
+def m(data):
+    data["zz"] = {"y": 1, "b": 2}
+    data["keys"] = list(data.keys())
+    return data
+</macro>
+<group name="g" set="role" macro="m">
+interface {{ name }}
+ ip address {{ ip }} {{ mask }}
+</group>

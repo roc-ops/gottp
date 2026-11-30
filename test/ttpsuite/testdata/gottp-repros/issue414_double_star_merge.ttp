@@ -1,0 +1,9 @@
+<group name="intf.{{ name }}**">
+interface {{ name }}
+ ip address {{ ip }} {{ mask }}
+ description {{ d | ORPHRASE }}
+</group>
+<group name="intf.{{ name }}**">
+interface {{ name }}
+ vlan {{ vid }}
+</group>

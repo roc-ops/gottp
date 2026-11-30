@@ -1,0 +1,10 @@
+<group name="intf.{{ name }}">
+interface {{ name }}
+ description {{ d | ORPHRASE }}
+</group>
+<group name="host">
+hostname {{ host }}
+</group>
+<output format="jinja2">
+{% for k in _data_[0] %}{{ k }}:{% for n, v in _data_[0][k].items() %} {{ n }}={{ v }}{% endfor %}
+{% endfor %}</output>

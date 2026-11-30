@@ -1,0 +1,9 @@
+<group name="g">
+interface {{ interface }}
+ ip address {{ ip }} {{ mask }}
+ <group name="info">
+ description {{ d | ORPHRASE }}
+ vlan {{ vid }}
+ </group>
+</group>
+<output format="tabulate"/>

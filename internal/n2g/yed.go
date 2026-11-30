@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/pymethod"
 )
@@ -44,6 +45,10 @@ type Yed struct {
 	linkDups  string
 	edgesIDs  map[string]bool
 	nodesIDs  map[string]string
+	// Keys gives a dict's keys in Python's order, the order TTP's
+	// results have them in (#414), which an attributes dict's tags and
+	// attributes are written in; nil sorts them.
+	Keys keyorder.KeysFunc
 }
 
 // NewYed is yed_diagram(node_duplicates=..., link_duplicates=...).
@@ -400,7 +405,7 @@ func (y *Yed) addShapeNode(idv interface{}, kwargs map[string]interface{}) error
 		return err
 	}
 	node.appendChild(y.dataElement(y.yAttr["node"]["nmetadata"], meta))
-	if err := setAttributes(shape, attributes); err != nil {
+	if err := setAttributes(shape, attributes, y.Keys); err != nil {
 		return err
 	}
 	y.graphRoot.appendChild(node)
@@ -426,19 +431,16 @@ func jsonObject(pairs ...[2]string) (string, error) {
 
 // setAttributes is yed_diagram.set_attributes: each tag's attributes go
 // to every existing child whose tag contains the name, or to a new
-// y:<tag> child. gottp's results don't keep a dict's key order, which the
-// new attributes would be written in, so more than one tag, or more than
-// one attribute of a tag, fails.
-func setAttributes(el *element, attributes interface{}) error {
+// y:<tag> child. The tags, and each tag's attributes, go in keys's order,
+// the dicts' order in TTP's results (#414); sorted when keys is nil.
+func setAttributes(el *element, attributes interface{}, keys keyorder.KeysFunc) error {
 	m, ok := attributes.(map[string]interface{})
 	if !ok {
 		return pyError("AttributeError", "'%s' object has no attribute 'items'", typeName(attributes))
 	}
-	if len(m) > 1 {
-		return unsupported("attributes with more than one tag (%d), whose order gottp's results don't keep", len(m))
-	}
 	children := append([]*element(nil), el.children...)
-	for tag, attribsV := range m {
+	for _, tag := range keyorder.Of(keys, m) {
+		attribsV := m[tag]
 		attribs, ok := attribsV.(map[string]interface{})
 		if !ok {
 			return unsupported("attributes for tag %s given as %s, not a dict", tag, typeName(attribsV))
@@ -448,11 +450,10 @@ func setAttributes(el *element, attributes interface{}) error {
 				return unsupported("the attribute name %q (Python's ElementTree raises ValueError)", k)
 			}
 		}
-		if len(attribs) > 1 {
-			return unsupported("more than one attribute for tag %s, whose order gottp's results don't keep", tag)
-		}
+		attribKeys := keyorder.Of(keys, attribs)
 		update := func(e *element) error {
-			for k, v := range attribs {
+			for _, k := range attribKeys {
+				v := attribs[k]
 				s, ok := v.(string)
 				if !ok {
 					return pyError("TypeError", "cannot serialize %s (type %s)", pymethod.Str(v), typeName(v))
@@ -549,7 +550,7 @@ func (y *Yed) updateNode(id string, kwargs map[string]interface{}) error {
 	if !truthy(attributes) {
 		attributes = map[string]interface{}{}
 	}
-	if err := setAttributes(shape, attributes); err != nil {
+	if err := setAttributes(shape, attributes, y.Keys); err != nil {
 		return err
 	}
 	if d := kwargs["description"]; truthy(d) {
@@ -752,7 +753,7 @@ func (y *Yed) addLink(kw map[string]interface{}) error {
 		return err
 	}
 	edge.appendChild(y.dataElement(y.yAttr["edge"]["emetadata"], meta))
-	if err := setAttributes(poly, attributes); err != nil {
+	if err := setAttributes(poly, attributes, y.Keys); err != nil {
 		return err
 	}
 	y.graphRoot.appendChild(edge)
@@ -764,7 +765,10 @@ func (y *Yed) addLink(kw map[string]interface{}) error {
 // link_duplicates, method_kwargs and algo. traverse is TTP's traverse.
 // keep is true when TTP logs an unknown module and returns data
 // unchanged.
-func Format(data interface{}, settings map[string]interface{}, traverse func(data interface{}, path []string) (interface{}, error)) (out interface{}, keep bool, err error) {
+//
+// keys gives a dict's keys in the order TTP's results have them (#414),
+// which an attributes dict is written in; nil sorts them.
+func Format(data interface{}, settings map[string]interface{}, keys keyorder.KeysFunc, traverse func(data interface{}, path []string) (interface{}, error)) (out interface{}, keep bool, err error) {
 	if err := Check(settings); err != nil {
 		return nil, false, err
 	}
@@ -787,6 +791,7 @@ func Format(data interface{}, settings map[string]interface{}, traverse func(dat
 	if err != nil {
 		return nil, false, err
 	}
+	y.Keys = keys
 	var results []interface{}
 	switch x := data.(type) {
 	case map[string]interface{}:

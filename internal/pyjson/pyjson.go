@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"io"
 	"math"
 	"math/big"
@@ -57,10 +58,16 @@ const indent = "    "
 // Dumps returns data as Python's json.dumps(data) writes it with its
 // defaults: on one line, with ", " and ": " between items, ensure_ascii and
 // allow_nan, as DumpsTTP describes. Python keeps a dict's insertion order;
-// Go maps have none, so the keys are sorted.
+// Go maps have none, so the keys are sorted (DumpsOrdered).
 func Dumps(data interface{}) (string, error) {
+	return DumpsOrdered(data, nil)
+}
+
+// DumpsOrdered is Dumps with each dict's keys in keys's order, the order
+// Python TTP's dicts have them in (#414); sorted when keys is nil.
+func DumpsOrdered(data interface{}, keys keyorder.KeysFunc) (string, error) {
 	var b strings.Builder
-	if err := (encoder{compact: true}).write(&b, data, 0, 0); err != nil {
+	if err := (encoder{compact: true, keysOf: keys}).write(&b, data, 0, 0); err != nil {
 		return "", err
 	}
 	return b.String(), nil
@@ -74,6 +81,9 @@ const maxDepth = 1000
 type encoder struct {
 	compact bool
 	intKey  func(m map[string]interface{}, k string) (string, bool)
+	// keysOf gives a dict's keys in order (json.dumps without
+	// sort_keys); nil sorts them.
+	keysOf keyorder.KeysFunc
 }
 
 func (e encoder) newline(b *strings.Builder, level int) {
@@ -130,6 +140,9 @@ func (e encoder) write(b *strings.Builder, v interface{}, level, depth int) erro
 	case json.Number:
 		b.WriteString(v.String())
 	case map[string]interface{}:
+		if e.keysOf != nil {
+			return e.writeObjectInOrder(b, e.keysOf(v), func(k string) interface{} { return v[k] }, level, depth)
+		}
 		keys := make([]string, 0, len(v))
 		for k := range v {
 			keys = append(keys, k)
@@ -149,11 +162,16 @@ func (e encoder) write(b *strings.Builder, v interface{}, level, depth int) erro
 }
 
 func (e encoder) writeObject(b *strings.Builder, keys []string, get func(string) interface{}, level, depth int) error {
+	sort.Strings(keys) // UTF-8 byte order is code point order
+	return e.writeObjectInOrder(b, keys, get, level, depth)
+}
+
+// writeObjectInOrder is writeObject with the keys in keys's order.
+func (e encoder) writeObjectInOrder(b *strings.Builder, keys []string, get func(string) interface{}, level, depth int) error {
 	if len(keys) == 0 {
 		b.WriteString("{}")
 		return nil
 	}
-	sort.Strings(keys) // UTF-8 byte order is code point order
 	b.WriteByte('{')
 	for i, k := range keys {
 		if i > 0 {

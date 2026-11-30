@@ -854,6 +854,28 @@ func pyIPInfo(value interface{}, args []interface{}) (interface{}, error) {
 	return value, nil
 }
 
+// ipInfoInterfaceKeys and ipInfoAddressKeys are the keys of ip_info's
+// dict, in the order TTP's has them.
+var (
+	ipInfoInterfaceKeys = []string{"compressed", "exploded", "hostmask", "ip", "is_link_local", "is_loopback", "is_multicast", "is_private", "is_reserved", "is_unspecified", "max_prefixlen", "netmask", "network", "version", "with_hostmask", "with_netmask", "with_prefixlen", "broadcast_address", "network_address", "num_addresses", "hosts", "prefixlen"}
+	ipInfoAddressKeys   = []string{"ip", "compressed", "exploded", "is_link_local", "is_loopback", "is_multicast", "is_private", "is_reserved", "is_unspecified", "max_prefixlen", "version"}
+)
+
+// DictKeyOrder is the order Python TTP's match function name gives the
+// keys of m, a dict it returned, or nil when it isn't known (#414).
+func DictKeyOrder(name string, m map[string]interface{}) []string {
+	if name != "ip_info" {
+		return nil
+	}
+	if _, ok := m["hostmask"]; ok {
+		return ipInfoInterfaceKeys
+	}
+	if _, ok := m["is_loopback"]; ok {
+		return ipInfoAddressKeys
+	}
+	return nil
+}
+
 func minusTwo(n interface{}) interface{} {
 	switch x := n.(type) {
 	case int:

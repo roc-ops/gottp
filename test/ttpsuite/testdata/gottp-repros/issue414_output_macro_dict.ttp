@@ -1,0 +1,9 @@
+<macro>
+def m(data):
+    return {"zeta": 1, "alpha": data}
+</macro>
+<group name="g">
+interface {{ name }}
+ ip address {{ ip }} {{ mask }}
+</group>
+<output macro="m"/>

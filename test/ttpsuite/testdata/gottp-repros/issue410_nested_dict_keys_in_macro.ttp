@@ -1,0 +1,12 @@
+<macro>
+def m(data):
+    data["seen"] = str(data)
+    return data
+</macro>
+<group name="g" macro="m">
+interface {{ name }}
+ <group name="ips">
+ ip address {{ ip }} {{ mask }}
+ </group>
+ description {{ d | ORPHRASE }}
+</group>

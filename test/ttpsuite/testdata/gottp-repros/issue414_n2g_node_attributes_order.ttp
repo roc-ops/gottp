@@ -1,0 +1,23 @@
+<group name="nodes*">
+node {{ id }} {{ label }}
+<group name="attributes">
+<group name="Shape">
+ shape {{ type }}
+</group>
+<group name="ZShadow">
+ shadow {{ offsetY }} {{ offsetX }} {{ color }}
+</group>
+<group name="Fill">
+ fill {{ transparent }} {{ color }} {{ color2 }}
+</group>
+<group name="AInsets">
+ insets {{ t }} {{ b }}
+</group>
+</group>
+</group>
+<group name="links*">
+link {{ source }} {{ target }}
+</group>
+<output format="n2g">
+method = "from_dict"
+</output>

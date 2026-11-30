@@ -202,10 +202,10 @@ func TestCerberusOldSaveFailsLoudly(t *testing.T) {
 	}
 }
 
-// TestCerberusKeepsOnlySchemaOrder: only the variables a Cerberus
-// validation names as its schema keep their dicts' written order, so a
-// large lookup dict in <vars> adds nothing to the saved template.
-func TestCerberusKeepsOnlySchemaOrder(t *testing.T) {
+// TestCerberusKeepsSchemaOrder: the variables keep their dicts' written
+// order, a Cerberus schema's and every other's, whose dicts the results
+// may hold copies of (#414).
+func TestCerberusKeepsSchemaOrder(t *testing.T) {
 	ct, err := CompileTemplate(`<template>
 <template>
 <vars>
@@ -235,15 +235,8 @@ interface {{ interface }}
 		got = append(got, k)
 	}
 	sort.Strings(got)
-	if !reflect.DeepEqual(got, []string{"osch", "sch"}) {
-		t.Errorf("root VarsKeyOrder variables %v, want [osch sch]", got)
-	}
-	for i, child := range ct.compiled.Templates {
-		for name := range child.VarsKeyOrder {
-			if name != "sch" && name != "osch" {
-				t.Errorf("child template %d keeps the order of %q", i, name)
-			}
-		}
+	if !reflect.DeepEqual(got, []string{"lut", "osch", "other", "sch"}) {
+		t.Errorf("root VarsKeyOrder variables %v, want [lut osch other sch]", got)
 	}
 }
 

@@ -5,6 +5,7 @@ package python
 import (
 	"errors"
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -48,6 +49,8 @@ const (
 //     results="per_template" keeps the last parse's results only).
 type Parser struct {
 	templates []*parserTemplate
+	// dictOrder is the key order of the dict dictionary returned last.
+	dictOrder *keyorder.Table
 	// vars are the variables added (Options.Vars and AddVars), which a
 	// template added later starts with: TTP's ttp.vars.
 	vars map[string]interface{}
@@ -194,6 +197,9 @@ type parserTemplate struct {
 	// intKeys are the int keys of the template's results, with
 	// Options.DynamicPathKeyToInt; nil without.
 	intKeys *compiled.IntKeys
+	// keyOrder is the key order of the dicts of the template's results
+	// (#414).
+	keyOrder *keyorder.Table
 }
 
 // NewParser creates a new Python-compatible parser
@@ -314,6 +320,7 @@ func (p *Parser) addTemplates(templates []*parserTemplate) {
 		if p.intKeys {
 			t.intKeys = compiled.NewIntKeys()
 		}
+		t.keyOrder = keyorder.New()
 	}
 	p.templates = append(p.templates, templates...)
 }
@@ -717,6 +724,21 @@ func (p *Parser) Parse() error {
 	for _, t := range p.templates {
 		reads = reads || t.compiled.ReadsTemplateResults
 	}
+	for _, t := range p.templates {
+		if t.compiled.ResultsMethod != "per_input" {
+			// This parse's results replace the last parse's.
+			t.keyOrder = keyorder.New()
+		}
+	}
+	// A template's lookup(template=...) and deepdiff read the other
+	// templates' results, in their order.
+	tables := make([]*keyorder.Table, len(p.templates))
+	for i, t := range p.templates {
+		tables[i] = t.keyOrder
+	}
+	for _, t := range p.templates {
+		t.keyOrder.SetParents(tables...)
+	}
 	for i, t := range p.templates {
 		runtime := compiled.NewRuntimeWithCache(t.compiled, nil, t.pipelines)
 		opts := p.parseOptions(i)
@@ -728,7 +750,7 @@ func (p *Parser) Parse() error {
 			formed[i] = r
 			t.lookupFormed = r
 			if reads {
-				t.lookupFormed = runtime.KeepFormed(r)
+				t.lookupFormed = runtime.KeepFormed(r, t.keyOrder)
 			}
 		}
 		deferred.SetParseOptions(i, opts)
@@ -770,6 +792,7 @@ func (p *Parser) parseOptions(i int) *compiled.ParseOptions {
 		LateVars:             t.varsAfter,
 		KnownVariableGetters: t.knownGetters,
 		IntKeys:              t.intKeys,
+		KeyOrder:             t.keyOrder,
 		// lookup(template=...) reads the first template of that name in
 		// TTP's _templates (#306): an earlier one's results of this
 		// parse, a per_input template's own results so far, or else the
@@ -860,6 +883,7 @@ func (p *Parser) ResultDictionary() map[string]interface{} {
 // template's results passed through run when it isn't nil.
 func (p *Parser) dictionary(names []string, run func(i int) (interface{}, error)) (map[string]interface{}, error) {
 	m := make(map[string]interface{}, len(p.templates))
+	ko := keyorder.New()
 	for i, t := range p.templates {
 		if !selected(t, names) {
 			continue
@@ -874,9 +898,27 @@ func (p *Parser) dictionary(names []string, run func(i int) (interface{}, error)
 				return nil, err
 			}
 		}
+		ko.Add(m, t.name)
 		m[t.name] = r
 	}
+	p.dictOrder = ko
 	return m, nil
+}
+
+// KeyOrder returns the key order of the dicts of the results (#414): each
+// template's, and that of the dict ResultDictionary or
+// ResultWithOptions("dictionary") returned last.
+func (p *Parser) KeyOrder() []*keyorder.Table {
+	tables := make([]*keyorder.Table, 0, len(p.templates)+1)
+	for _, t := range p.templates {
+		if t.keyOrder != nil {
+			tables = append(tables, t.keyOrder)
+		}
+	}
+	if p.dictOrder != nil {
+		tables = append(tables, p.dictOrder)
+	}
+	return tables
 }
 
 // ResultWithOptions returns parsing results as Python TTP's result does:
@@ -1000,6 +1042,7 @@ func (p *Parser) ClearResult(names ...string) {
 		if t.intKeys != nil {
 			t.intKeys = compiled.NewIntKeys()
 		}
+		t.keyOrder = keyorder.New()
 		if _, ok := t.results.(map[string]interface{}); ok {
 			// A per_template result is a dict, which clear() empties.
 			t.results = map[string]interface{}{}

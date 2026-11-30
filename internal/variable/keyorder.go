@@ -302,6 +302,59 @@ func sameKeys(keys []string, m map[string]interface{}) bool {
 	return true
 }
 
+// yamlFlatPairs returns the key and value nodes of the mapping n as
+// PyYAML's flatten_mapping orders them: the pairs each << merges (a
+// mapping's, flattened; a sequence's mappings', last first), then n's own.
+// known is false when a key isn't a string.
+func yamlFlatPairs(n *yaml.Node, depth int) (pairs [][2]*yaml.Node, known bool) {
+	known = true
+	if depth > maxLiteralDepth {
+		return nil, false
+	}
+	for n != nil && n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil, false
+	}
+	var merge, own [][2]*yaml.Node
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		if isYAMLMergeKey(k) {
+			for v != nil && v.Kind == yaml.AliasNode {
+				v = v.Alias
+			}
+			switch {
+			case v == nil:
+				known = false
+			case v.Kind == yaml.MappingNode:
+				p, ok := yamlFlatPairs(v, depth+1)
+				merge = append(merge, p...)
+				known = known && ok
+			case v.Kind == yaml.SequenceNode:
+				var subs [][][2]*yaml.Node
+				for _, item := range v.Content {
+					p, ok := yamlFlatPairs(item, depth+1)
+					subs = append(subs, p)
+					known = known && ok
+				}
+				for j := len(subs) - 1; j >= 0; j-- {
+					merge = append(merge, subs[j]...)
+				}
+			default:
+				known = false
+			}
+			continue
+		}
+		if k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" {
+			known = false
+			continue
+		}
+		own = append(own, [2]*yaml.Node{k, v})
+	}
+	return append(merge, own...), known
+}
+
 // recordOrder records m's keys in written order, for KeyOrder.
 func (p *pyLiteralParser) recordOrder(m map[string]interface{}, keys []string) {
 	if p.order != nil && len(keys) > 1 {
@@ -396,16 +449,20 @@ func yamlKeyOrder(data []byte, v interface{}, record func([]interface{}, []strin
 			if !ok {
 				return
 			}
+			// PyYAML's flatten_mapping puts the pairs a << merges before
+			// the mapping's own, and a dict keeps a key where it first
+			// came, with its last value (#414).
+			pairs, known := yamlFlatPairs(n, 0)
 			var keys []string
-			known := true
-			for i := 0; i+1 < len(n.Content); i += 2 {
-				k := n.Content[i]
-				if k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" || k.Value == "<<" && k.Style == 0 {
-					known = false
-					continue
+			last := map[string]*yaml.Node{}
+			for _, p := range pairs {
+				if _, seen := last[p[0].Value]; !seen {
+					keys = append(keys, p[0].Value)
 				}
-				keys = append(keys, k.Value)
-				walk(n.Content[i+1], m[k.Value], append(append([]interface{}(nil), path...), k.Value), depth+1)
+				last[p[0].Value] = p[1]
+			}
+			for _, k := range keys {
+				walk(last[k], m[k], append(append([]interface{}(nil), path...), k), depth+1)
 			}
 			if known && len(keys) > 1 && sameKeys(keys, m) {
 				record(path, keys)

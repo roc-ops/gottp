@@ -77,6 +77,7 @@ func (r *Runtime) runValidateYangson(o *compiler.CompiledOutput, c *call.Call, d
 		"valid":     map[string]interface{}{},
 		"comment":   "",
 	}
+	r.keyOrder.Set(ret, []string{"result", "exception", "valid", "comment"})
 
 	// The YANG library: the tag's text, the yang_mod_lib file, or made
 	// from the directory.
@@ -126,7 +127,7 @@ func (r *Runtime) runValidateYangson(o *compiler.CompiledOutput, c *call.Call, d
 	// validate validates one item: nil when it is valid, else the
 	// exception TTP's result reports.
 	validate := func(item interface{}) (xml string, invalid error, err error) {
-		inst, err := model.Cook(item)
+		inst, err := model.CookOrdered(item, r.keyOrder.Func())
 		if err == nil {
 			switch {
 			case !scopeOK:
@@ -165,10 +166,13 @@ func (r *Runtime) runValidateYangson(o *compiler.CompiledOutput, c *call.Call, d
 				if !metadata {
 					return false, nil
 				}
+				r.keyOrder.Add(exceptions, key)
 				exceptions[key] = invalid.Error()
+				r.keyOrder.Add(valid, key)
 				valid[key] = false
 				continue
 			}
+			r.keyOrder.Add(valid, key)
 			valid[key] = true
 			if toXML {
 				xmls = append(xmls, xml)

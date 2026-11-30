@@ -43,15 +43,17 @@ func YAMLDump(data interface{}) (string, error) {
 }
 
 // YAMLDumpWith is YAMLDump, reading data with opts. A dict with both int
-// and str keys fails: PyYAML can't sort its keys, and writes them in the
-// dict's insertion order, which gottp's results don't keep.
+// and str keys PyYAML can't sort, and writes in the dict's insertion
+// order: Options.MixedKeyOrder's; without one it fails.
 func YAMLDumpWith(data interface{}, opts *Options) (string, error) {
 	v, err := newValWith(data, 0, opts)
 	if err != nil {
 		return "", err
 	}
-	if err := checkMixedKeys(v, map[*val]bool{}); err != nil {
-		return "", err
+	if opts == nil || opts.MixedKeyOrder == nil {
+		if err := checkMixedKeys(v, map[*val]bool{}); err != nil {
+			return "", err
+		}
 	}
 	root := (&representer{objects: map[identity]*ynode{}}).represent(v)
 	e := &emitter{indent: -1, whitespace: true, indention: true, bestIndent: 2, bestWidth: 80,
@@ -793,7 +795,7 @@ func checkMixedKeys(v *val, seen map[*val]bool) error {
 				strs = append(strs, call.Repr(k))
 			}
 		}
-		return fmt.Errorf("yaml formatter: a dict has int keys (%s) and str keys (%s), which PyYAML writes in the dict's insertion order, unsorted; gottp's results keep no insertion order", strings.Join(ints, ", "), strings.Join(strs, ", "))
+		return fmt.Errorf("yaml formatter: a dict has int keys (%s) and str keys (%s), which PyYAML writes in the dict's insertion order, unsorted; gottp has no insertion order for it", strings.Join(ints, ", "), strings.Join(strs, ", "))
 	}
 	for _, item := range v.items {
 		if err := checkMixedKeys(item, seen); err != nil {

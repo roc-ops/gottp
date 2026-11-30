@@ -70,8 +70,10 @@ type asmPattern struct {
 	// its matches never take part in choosing the winner.
 	none bool
 	// vars are the line's variables in the regex's group order, the order
-	// TTP's match result has its keys in (#376).
-	vars []string
+	// TTP's match result has its keys in (#376); varsDistinct says no
+	// variable repeats.
+	vars         []string
+	varsDistinct bool
 }
 
 type asmJoinVar struct {
@@ -110,7 +112,8 @@ func buildAsmGroup(group *compiler.CompiledGroup, id, parentID int, name, path s
 	g.patterns[n] = asmPattern{action: compiler.ActionStart, rank: rankBase + 4*n}
 	for i, cp := range group.Patterns {
 		pp := prof.Pattern(i)
-		ap := asmPattern{action: pp.Action, isLine: pp.IsLine, vars: cp.VariableOrder}
+		ap := asmPattern{action: pp.Action, isLine: pp.IsLine, vars: slices.Clip(cp.VariableOrder)}
+		ap.varsDistinct = len(slices.Compact(slices.Sorted(slices.Values(ap.vars)))) == len(ap.vars)
 		switch pp.Role {
 		case compiler.RoleStart:
 			ap.rank = rankBase + i
@@ -195,6 +198,10 @@ type assembler struct {
 	// last record.
 	credit func(g *asmGroup, idx int)
 	emit   func(asmRecord) error
+	// allOrder asks for every record's key order (asmRecord.order), as
+	// asmGroup.keyOrder does for one group's: the parse records the
+	// results' key order (#414).
+	allOrder bool
 
 	pending []asmMatch // matches at the current position, not yet resolved
 
@@ -218,6 +225,11 @@ func newAssembler(g *asmGroup, trackUsed bool, emit func(asmRecord) error) *asse
 // groups[i].id must be i.
 func newTreeAssembler(groups []*asmGroup, trackUsed bool, emit func(asmRecord) error) *assembler {
 	return &assembler{groups: groups, trackUsed: trackUsed, emit: emit, ended: make(map[int]bool)}
+}
+
+// ordered reports whether g's records get their key order.
+func (a *assembler) ordered(g *asmGroup) bool {
+	return a.allOrder || g.keyOrder
 }
 
 // add feeds one match. Matches must come in order of start; matches with the
@@ -489,8 +501,14 @@ func (a *assembler) startRecord(g *asmGroup, m asmMatch, values map[string]inter
 		result[k] = v
 	}
 	a.rec = &asmCurrent{group: g, result: result, start: m.start, closedAt: -1, mergeWithLast: mergeWithLast}
-	if g.keyOrder {
-		a.rec.order = matchOrder(a.pat(m), m.order, values, make([]string, 0, len(values)+4))
+	if a.ordered(g) {
+		if p := a.pat(m); m.order == nil && p.varsDistinct && hasAll(values, p.vars) {
+			// The line's variables, shared by its records (clipped: an
+			// append copies them).
+			a.rec.order = p.vars
+		} else {
+			a.rec.order = matchOrder(p, m.order, values, make([]string, 0, len(values)+4))
+		}
 	}
 	a.use(m)
 	return nil
@@ -525,6 +543,19 @@ func matchOrder(p asmPattern, mo []string, values map[string]interface{}, order 
 	return order
 }
 
+// hasAll reports whether values's keys are keys.
+func hasAll(values map[string]interface{}, keys []string) bool {
+	if len(values) != len(keys) {
+		return false
+	}
+	for _, k := range keys {
+		if _, ok := values[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // addValues is TTP's add: values the record lacks are added. TTP does
 // result.update(record); record = result, so the match's keys come first
 // in the record's order, then the record's others.
@@ -534,7 +565,7 @@ func (a *assembler) addValues(m asmMatch) {
 			a.rec.result[k] = v
 		}
 	}
-	if a.rec.group.keyOrder {
+	if a.ordered(a.rec.group) {
 		order := matchOrder(a.pat(m), m.order, m.result, make([]string, 0, len(m.result)+len(a.rec.order)))
 		for _, k := range a.rec.order {
 			if _, ok := m.result[k]; !ok {
@@ -557,7 +588,7 @@ func (a *assembler) join(m asmMatch) {
 		}
 	}
 	rec := a.rec.result
-	if a.rec.group.keyOrder {
+	if a.ordered(a.rec.group) {
 		// New keys are added after the record's.
 		n := len(a.rec.order)
 		a.rec.order = matchOrder(a.pat(m), m.order, m.result, a.rec.order)

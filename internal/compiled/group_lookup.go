@@ -2,6 +2,7 @@ package compiled
 
 import (
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
@@ -75,7 +76,7 @@ func (lk *groupLookup) run(r *Runtime, data map[string]interface{}) (map[string]
 		if err != nil {
 			return nil, err
 		}
-		return lk.apply(data, table, nil, nil, nil, get)
+		return lk.apply(data, table, nil, nil, nil, get, r.keyOrder)
 	}
 	if !truthy(lk.name) {
 		// No table: TTP does nothing.
@@ -112,7 +113,7 @@ func (lk *groupLookup) run(r *Runtime, data map[string]interface{}) (map[string]
 		lookupData = next
 	}
 
-	return lk.apply(data, lookupData, pyKeys, path, r.sharedCopies, nil)
+	return lk.apply(data, lookupData, pyKeys, path, r.sharedCopies, nil, r.keyOrder)
 }
 
 // apply is the rest of TTP's lookup, on the lookup data it found at path
@@ -122,7 +123,7 @@ func (lk *groupLookup) run(r *Runtime, data map[string]interface{}) (map[string]
 // parse goes on). get, when not nil, finds a key in a table from parse
 // results with dynamic_path_key_to_int (resultsGetter), in place of
 // pyKeys.
-func (lk *groupLookup) apply(data map[string]interface{}, lookupData interface{}, pyKeys variable.PyKeys, path []string, copies *match.SharedCopies, get resultsGet) (map[string]interface{}, error) {
+func (lk *groupLookup) apply(data map[string]interface{}, lookupData interface{}, pyKeys variable.PyKeys, path []string, copies *match.SharedCopies, get resultsGet, ko *keyorder.Table) (map[string]interface{}, error) {
 	// TTP: found_value = lookup_data[data[key]] when lookup_data is a dict;
 	// a KeyError keeps the record as it is.
 	var found interface{}
@@ -154,13 +155,19 @@ func (lk *groupLookup) apply(data map[string]interface{}, lookupData interface{}
 		// The value is a copy: an edit to the record must not edit the
 		// table, which every parse shares. The records of one parse
 		// share it, as in TTP they share the table's dict (#293).
-		found = copies.Share(nil, v)
+		if copies != nil {
+			found = copies.Share(nil, v)
+		} else {
+			found = deepCopyValue(v)
+			ko.CarryDeep(found, v)
+		}
 	}
 	switch {
 	case truthy(lk.addField):
 		data[pyKeyName(lk.addField)] = found
 	case lk.update == true:
 		if m, ok := found.(map[string]interface{}); ok {
+			ko.Update(data, m)
 			for k, v := range m {
 				data[k] = v
 			}

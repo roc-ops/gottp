@@ -2,6 +2,7 @@ package pymethod
 
 import (
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"math"
 	"math/big"
 	"sort"
@@ -356,6 +357,12 @@ func isDigits(s string) bool {
 
 // pyStr is Python's str() of a value.
 func pyStr(v interface{}) string {
+	return pyStrKeys(v, nil)
+}
+
+// pyStrKeys is pyStr with a dict's keys in keys's order (sorted when keys
+// is nil).
+func pyStrKeys(v interface{}, keys keyorder.KeysFunc) string {
 	switch x := v.(type) {
 	case string:
 		return x
@@ -373,7 +380,7 @@ func pyStr(v interface{}) string {
 	}
 	switch x := v.(type) {
 	case []interface{}, map[string]interface{}:
-		return pyRepr(x)
+		return pyReprKeys(x, keys)
 	}
 	return call.Str(v)
 }
@@ -381,26 +388,32 @@ func pyStr(v interface{}) string {
 // pyRepr is Python's repr() of a value. A dict's keys are sorted (Go maps
 // don't keep their order).
 func pyRepr(v interface{}) string {
+	return pyReprKeys(v, nil)
+}
+
+// pyReprKeys is pyRepr with a dict's keys in keys's order (sorted when
+// keys is nil).
+func pyReprKeys(v interface{}, keys keyorder.KeysFunc) string {
 	switch x := v.(type) {
 	case string:
 		return call.Repr(x)
 	case []interface{}:
 		parts := make([]string, len(x))
 		for i, item := range x {
-			parts[i] = pyRepr(item)
+			parts[i] = pyReprKeys(item, keys)
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
 	case map[string]interface{}:
-		keys := sortedKeys(x)
-		parts := make([]string, len(keys))
-		for i, k := range keys {
-			parts[i] = call.Repr(k) + ": " + pyRepr(x[k])
+		ks := keyorder.Of(keys, x)
+		parts := make([]string, len(ks))
+		for i, k := range ks {
+			parts[i] = call.Repr(k) + ": " + pyReprKeys(x[k], keys)
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
 	case pyipaddr.Value:
 		return pyipaddr.Repr(x)
 	}
-	return pyStr(v)
+	return pyStrKeys(v, keys)
 }
 
 func sortedKeys(m map[string]interface{}) []string {
@@ -989,6 +1002,12 @@ func Format(v interface{}, spec string) (string, error) {
 // Str is Python's str(v) for the same values; a dict's keys are sorted.
 func Str(v interface{}) string {
 	return pyStr(v)
+}
+
+// StrOrdered is Str with each dict's keys in keys's order, the order
+// Python TTP's dicts have them in (#414); sorted when keys is nil.
+func StrOrdered(v interface{}, keys keyorder.KeysFunc) string {
+	return pyStrKeys(v, keys)
 }
 
 // FormatKeywords is Python's s.format(**kw): the fields name keys of kw. An

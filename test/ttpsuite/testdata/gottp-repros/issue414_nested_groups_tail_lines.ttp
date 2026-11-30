@@ -1,0 +1,11 @@
+<group name="g">
+interface {{ name }}
+ <group name="ips">
+ ip address {{ ip }} {{ mask }}
+ </group>
+ <group name="vl*">
+ vlan {{ vid }}
+ </group>
+ description {{ d | ORPHRASE }}
+ shutdown {{ off | set(True) }}
+</group>

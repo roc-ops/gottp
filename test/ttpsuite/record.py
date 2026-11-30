@@ -306,7 +306,7 @@ def _cmd_expect(args, ver):
         for case in cases:
             total += 1
             got = run_ttp(case)
-            if got != case["expected"]:
+            if not same_json(got, case["expected"]):
                 changed.append(case["name"])
                 case["expected"] = got
                 dirty = True
@@ -320,6 +320,13 @@ def _cmd_expect(args, ver):
         print("  changed:", name)
     if args.check and changed:
         sys.exit(1)
+
+
+def same_json(a, b):
+    """Whether a and b are the same JSON value, each object's keys in the
+    same order: ttpsuite_test.go checks gottp's key order against the
+    order the recorded objects have (#414)."""
+    return json.dumps(a, ensure_ascii=False) == json.dumps(b, ensure_ascii=False)
 
 
 def repro_case(stem):
@@ -380,7 +387,7 @@ def expect_repros(check):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 old = json.load(f)
-        if old != got:
+        if not same_json(old, got):
             changed.append(case["name"])
             if not check:
                 with open(path, "w", encoding="utf-8") as f:

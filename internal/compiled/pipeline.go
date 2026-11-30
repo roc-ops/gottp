@@ -95,9 +95,13 @@ type groupStep struct {
 type groupPipeline struct {
 	// group is the group the pipeline is built for.
 	group *compiler.CompiledGroup
-	// varOrder is the group's variables in template order, the order a
-	// record's defaults are added in, after its matched values (#376).
-	varOrder []string
+	// defaultOrder is the order of the group's defaults, the order a
+	// record's defaults are added in, after its matched values (#376):
+	// TTP's group.defaults dict, the variables with a default of their own
+	// (the group's default= string, default(), an unconditional set()) in
+	// template order, then a default= dict's other keys in its order
+	// (#414).
+	defaultOrder []string
 	// defaults are the values step 1 fills in; nil when there are none.
 	defaults map[string]interface{}
 	// defaultString is the group's default= attribute when it is a string,
@@ -130,6 +134,8 @@ type groupPipeline struct {
 // functions.
 type PipelineCache struct {
 	m sync.Map // *compiler.CompiledGroup -> *groupPipeline
+	// orders is the template's variables' and lookups' key order (#414).
+	orders staticOrders
 }
 
 // NewPipelineCache returns an empty PipelineCache.
@@ -190,13 +196,6 @@ func (r *Runtime) parseVarsOverride(names []string) bool {
 
 func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]interface{}) *groupPipeline {
 	pl := &groupPipeline{macroLang: r.macroLanguage(), group: g}
-	for _, p := range g.Patterns {
-		for _, v := range p.VariableOrder {
-			if !slices.Contains(pl.varOrder, v) {
-				pl.varOrder = append(pl.varOrder, v)
-			}
-		}
-	}
 	r.buildDefaults(pl, g, vars)
 
 	custom := r.customAttrGroupFunctions(g)
@@ -345,6 +344,48 @@ func (r *Runtime) buildDefaults(pl *groupPipeline, g *compiler.CompiledGroup, va
 	}
 	for k, v := range g.Defaults {
 		defaults[k] = v
+	}
+	// TTP's group.defaults gets a variable's default where the template
+	// defines it: at the variable's first occurrence with the group's
+	// default= string, else at the first one with default() or an
+	// unconditional set().
+	for _, cp := range g.Patterns {
+		for _, name := range cp.VariableOrder {
+			if _, ok := defaults[name]; !ok || slices.Contains(pl.defaultOrder, name) || pattern.IsIndicatorVar(name) {
+				continue
+			}
+			defines := pl.hasDefaultStr
+			if v := cp.Variables[name]; v != nil && !defines {
+				for _, c := range v.Calls().All {
+					if c.Name == "default" || (c.Name == "set" && cp.UnconditionalSet) {
+						defines = true
+						break
+					}
+				}
+			}
+			if defines {
+				pl.defaultOrder = append(pl.defaultOrder, name)
+			}
+		}
+	}
+	if len(defaults) > len(pl.defaultOrder) {
+		// Defaults of variables outside VariableOrder (hand-built
+		// patterns), sorted.
+		var rest []string
+		for k := range defaults {
+			if !slices.Contains(pl.defaultOrder, k) {
+				rest = append(rest, k)
+			}
+		}
+		slices.Sort(rest)
+		pl.defaultOrder = append(pl.defaultOrder, rest...)
+	}
+	if len(dict) > 0 {
+		dictOrder := r.keyOrder.Keys(dict)
+		if r.keyOrder == nil {
+			dictOrder = r.shared.staticKeyOrder(r.compiled).Keys(dict)
+		}
+		pl.defaultOrder = appendMissing(pl.defaultOrder, dictOrder)
 	}
 	for k, v := range dict {
 		defaults[k] = v
@@ -765,7 +806,7 @@ func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, default
 		kwargs[k] = own(v)
 	}
 	if builtin {
-		in := &group.Internal{RecordedVars: r.recordedVars, DatumVars: vars, Defaults: defaults, CerberusSchema: r.cerberusSchema}
+		in := &group.Internal{RecordedVars: r.recordedVars, DatumVars: vars, Defaults: defaults, CerberusSchema: r.cerberusSchema, KeyOrder: r.keyOrder}
 		if step != nil && step.pyArgs != nil {
 			in.Args = step.pyArgs
 			if step.name == "to_int" {
@@ -795,7 +836,7 @@ type itemizeCtx struct {
 // caller saves as an item of a list at the group's path.
 //
 // order is rec's keys in the order TTP's record has them (asmRecord.order,
-// #376), for its macros; nil for none.
+// #376, #414), which the parse records (setRecordOrder); nil for none.
 func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, vars map[string]interface{}, mergeWithLast bool, ic *itemizeCtx, order []string) (value interface{}, keep, itemized bool, err error) {
 	value, keep, itemized, err = r.runPipelineSteps(pl, rec, vars, mergeWithLast, ic, order)
 	if err == nil && keep && r.sharedCycle && macro.HoldsItself(value) {
@@ -816,6 +857,7 @@ func (r *Runtime) runPipelineSteps(pl *groupPipeline, rec map[string]interface{}
 	if rec == nil {
 		rec = make(map[string]interface{})
 	}
+	r.setRecordOrder(rec, order, pl)
 	defaults := pl.defaults
 	if pl.defaultNames != nil {
 		defaults = r.resolveRunDefaults(pl, vars)
@@ -957,6 +999,9 @@ func (r *Runtime) runPipelineSteps(pl *groupPipeline, rec map[string]interface{}
 			if out == nil {
 				out = map[string]interface{}{}
 			}
+			// The keys a function adds go after the record's, sorted
+			// (#414).
+			r.keyOrder.Carry(out, data)
 			value = out
 		}
 	}
@@ -1023,7 +1068,7 @@ func (r *Runtime) itemizeToPath(ic *itemizeCtx, path []string, rec map[string]in
 	if !ok {
 		return nil
 	}
-	_, err := saveCurElements(ic.root, parts, value, r.intKeys)
+	_, err := saveCurElements(ic.root, parts, value, r.intKeys, r.keyOrder)
 	return err
 }
 
@@ -1092,6 +1137,9 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 				}
 			case map[string]interface{}:
 				if v != nil {
+					if in, ok := value.(map[string]interface{}); ok {
+						r.keyOrder.Carry(v, in)
+					}
 					value = v
 				}
 			}
@@ -1111,10 +1159,17 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 			arg, argConv := sv, conv
 			if arg == nil {
 				argConv = macro.NewSharingConverter()
-				// The record's keys in TTP's order: its matched values,
-				// then its defaults, in template order; any others (a group
-				// function's) come after, sorted.
-				arg = argConv.ToStarlarkOrdered(value, order, pl.varOrder)
+				if r.keyOrder != nil {
+					// Every dict's keys in TTP's order (#376, #410, #414);
+					// the dicts the macros return get theirs recorded.
+					argConv.SetKeyOrder(r.keyOrder)
+					arg = argConv.ToStarlark(value)
+				} else {
+					// The record's keys in TTP's order: its matched
+					// values, then its defaults; any others come after,
+					// sorted.
+					arg = argConv.ToStarlarkOrdered(value, order, pl.defaultOrder)
+				}
 			}
 			if thread == nil {
 				thread = &starlark.Thread{Name: "macro"}

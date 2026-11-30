@@ -1,0 +1,17 @@
+<template>
+<template name="t1">
+<group name="g">
+interface {{ name }}
+ description {{ d | ORPHRASE }}
+</group>
+</template>
+<template name="t2" results="per_template">
+<group name="h">
+hostname {{ host }}
+</group>
+<group name="g">
+interface {{ name }}
+ ip address {{ ip }} {{ mask }}
+</group>
+</template>
+</template>

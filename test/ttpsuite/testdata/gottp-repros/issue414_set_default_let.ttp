@@ -1,0 +1,8 @@
+<group name="g">
+interface {{ name }}
+ description {{ d | ORPHRASE | let("has_d", True) }}
+ shutdown {{ enabled | set(False) }}
+ {{ mtu | set(1500) }}
+ ip address {{ ip | default("none") }} {{ mask }}
+ {{ enabled | set(True) }}
+</group>

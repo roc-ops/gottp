@@ -1,6 +1,10 @@
 package output
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/roc-ops/gottp/internal/keyorder"
+)
 
 // PythonStr is Python's str(): a string inside a list or dict is quoted and
 // escaped as repr() writes it, choosing " when the text holds ' and no ".
@@ -22,14 +26,24 @@ func TestPythonStrEscapesStrings(t *testing.T) {
 		if got := PythonStr(tt.v); got != tt.want {
 			t.Errorf("PythonStr(%#v) = %s, want %s", tt.v, got, tt.want)
 		}
-		want := tt.want
-		if want == `{'interface': '2', 'ip': '1'}` {
-			// A cell puts ip before interface, as TTP adds them for the
-			// common interface/ip address template.
-			want = `{'ip': '1', 'interface': '2'}`
+		// A dict whose order isn't recorded has its keys sorted in a
+		// cell too.
+		if got := PyStr(tt.v); got != tt.want {
+			t.Errorf("PyStr(%#v) = %s, want %s", tt.v, got, tt.want)
 		}
-		if got := PyStr(tt.v); got != want {
-			t.Errorf("PyStr(%#v) = %s, want %s", tt.v, got, want)
-		}
+	}
+}
+
+// A dict's keys come in the results' order (#414).
+func TestPythonStrKeyOrder(t *testing.T) {
+	ko := keyorder.New()
+	m := map[string]interface{}{"ip": "1", "interface": "2", "mask": "3"}
+	ko.Set(m, []string{"ip", "mask", "interface"})
+	v := []interface{}{m}
+	if got, want := PythonStrOrdered(v, ko), `[{'ip': '1', 'mask': '3', 'interface': '2'}]`; got != want {
+		t.Errorf("PythonStrOrdered = %s, want %s", got, want)
+	}
+	if got, want := pythonCellString(v, ko, nil), `[{'ip': '1', 'mask': '3', 'interface': '2'}]`; got != want {
+		t.Errorf("pythonCellString = %s, want %s", got, want)
 	}
 }

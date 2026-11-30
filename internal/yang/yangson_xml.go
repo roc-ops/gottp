@@ -11,9 +11,8 @@ import (
 // cooked instance, as Python TTP's validate_yangson makes it with
 // to_xml=True: a content-data element in the ietf-yang-instance-data
 // namespace holding the data tree, each element with an xmlns where its
-// module changes. Members come in the order of their names, the order
-// gottp's results give a dict's keys (yangson writes them in the raw
-// data's order, which gottp's results don't keep: #414).
+// module changes. Members come in the raw data's order, as yangson writes
+// them (CookOrdered, #414).
 func (inst *YangsonInstance) XML() (string, error) {
 	var b strings.Builder
 	el := &xmlElem{tag: "content-data", attrs: [][2]string{{"xmlns", "urn:ietf:params:xml:ns:yang:ietf-yang-instance-data"}}}

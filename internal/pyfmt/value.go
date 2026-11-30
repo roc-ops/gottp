@@ -14,8 +14,8 @@ package pyfmt
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"math/big"
 	"reflect"
 	"runtime"
@@ -86,18 +86,12 @@ type Options struct {
 	// dynamic_path_key_to_int makes a result path key of digits an int).
 	// nil reads every key as a str.
 	IntKey func(m map[string]interface{}, k string) (digits string, ok bool)
-	// IntKeySeq, with IntKey, writes a dict's int keys in the order they
-	// were added to it (a smaller seq first), as Python's dict keeps them
-	// and str() writes them, rather than sorted, as pprint writes them. A
-	// dict with int and str keys then fails (ErrMixedKeyOrder): gottp
-	// doesn't keep the order of the str keys (#414), so it can't place
-	// the int keys among them.
-	IntKeySeq func(m map[string]interface{}, k string) (seq int, ok bool)
+	// MixedKeyOrder, with IntKey, gives the insertion order of a dict with
+	// int and str keys, which Python can't sort: PyYAML's sort_keys then
+	// writes the dict as it is (the results' key order, #414). nil fails
+	// YAMLDumpWith on such a dict.
+	MixedKeyOrder keyorder.KeysFunc
 }
-
-// ErrMixedKeyOrder is the error for a dict with int and str keys written
-// in Python's insertion order (Options.IntKeySeq).
-var ErrMixedKeyOrder = errors.New("dynamic_path_key_to_int: a dict with int and str keys, which Python TTP writes in the order its results added them; gottp doesn't keep the order of the str keys (#414), so it can't write this dict as TTP does")
 
 // newValWith returns data as a val, read with opts. A list or dict met
 // again, by identity, is the val it gave the first time (what PyYAML's
@@ -107,7 +101,7 @@ var ErrMixedKeyOrder = errors.New("dynamic_path_key_to_int: a dict with int and 
 func newValWith(data interface{}, depth int, opts *Options) (*val, error) {
 	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}}
 	if opts != nil {
-		b.intKey, b.seq = opts.IntKey, opts.IntKeySeq
+		b.intKey, b.mixedOrder = opts.IntKey, opts.MixedKeyOrder
 	}
 	v, err := b.val(data, depth)
 	runtime.KeepAlive(data) // identities stay unique (see identity)
@@ -118,10 +112,10 @@ func newVal(data interface{}, depth int) (*val, error) {
 	return newValOrdered(data, depth, nil)
 }
 
-// newValOrdered is newVal with a dict's keys in less's order (sorted when
-// less is nil).
-func newValOrdered(data interface{}, depth int, less func(a, b string) bool) (*val, error) {
-	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}, less: less}
+// newValOrdered is newVal with a dict's keys in keys's order (sorted when
+// keys is nil).
+func newValOrdered(data interface{}, depth int, keys keyorder.KeysFunc) (*val, error) {
+	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}, keysOf: keys}
 	v, err := b.val(data, depth)
 	runtime.KeepAlive(data) // identities stay unique (see identity)
 	return v, err
@@ -133,9 +127,10 @@ func newValOrdered(data interface{}, depth int, less func(a, b string) bool) (*v
 type valBuilder struct {
 	memo   map[identity]*val
 	open   map[identity]bool
-	less   func(a, b string) bool // a dict's key order; nil sorts
+	keysOf keyorder.KeysFunc // a dict's key order; nil sorts
 	intKey func(m map[string]interface{}, k string) (string, bool)
-	seq    func(m map[string]interface{}, k string) (int, bool)
+	// mixedOrder orders a dict with int and str keys (Options.MixedKeyOrder).
+	mixedOrder keyorder.KeysFunc
 }
 
 var errCircular = fmt.Errorf("value is circular")
@@ -231,6 +226,9 @@ func (b *valBuilder) val(v interface{}, depth int) (*val, error) {
 		if b.intKey != nil {
 			return out, b.fillIntKeyDict(out, x, keys, depth)
 		}
+		if b.keysOf != nil {
+			return out, b.fillDictInOrder(out, b.keysOf(x), func(k string) interface{} { return x[k] }, depth)
+		}
 		return out, b.fillDict(out, keys, func(k string) interface{} { return x[k] }, depth)
 	}
 	rv := reflect.ValueOf(v)
@@ -278,12 +276,14 @@ func (b *valBuilder) val(v interface{}, depth int) (*val, error) {
 	return b.val(back, depth+1)
 }
 
-// fillDict sets out's keys, sorted (or in b.less's order), and its values.
+// fillDict sets out's keys, sorted, and its values.
 func (b *valBuilder) fillDict(out *val, keys []string, get func(string) interface{}, depth int) error {
 	sort.Strings(keys) // UTF-8 byte order is code point order
-	if b.less != nil {
-		sort.SliceStable(keys, func(i, j int) bool { return b.less(keys[i], keys[j]) })
-	}
+	return b.fillDictInOrder(out, keys, get, depth)
+}
+
+// fillDictInOrder sets out's keys, in keys's order, and its values.
+func (b *valBuilder) fillDictInOrder(out *val, keys []string, get func(string) interface{}, depth int) error {
 	out.keys, out.items = keys, make([]*val, len(keys))
 	for i, k := range keys {
 		n, err := b.val(get(k), depth+1)
@@ -303,10 +303,15 @@ type intKeyText struct {
 }
 
 // fillIntKeyDict is fillDict for a dict some of whose keys may be ints
-// (Options.IntKey). The keys are in Python's sorted order, which pprint's
-// _safe_key gives a dict with both: the ints first, by value, then the
-// strs; or, with Options.IntKeySeq, in the order the int keys were added.
+// (Options.IntKey). With a key order (keysOf) the keys, int and str, are
+// in that order, the order Python's dict has them in (str() of the
+// results, #406, #414); without one they are in Python's sorted order,
+// which pprint's _safe_key gives a dict with both: the ints first, by
+// value, then the strs.
 func (b *valBuilder) fillIntKeyDict(out *val, m map[string]interface{}, keys []string, depth int) error {
+	if b.keysOf != nil {
+		keys = b.keysOf(m)
+	}
 	ks := make([]intKeyText, len(keys))
 	ints := 0
 	for i, k := range keys {
@@ -317,18 +322,24 @@ func (b *valBuilder) fillIntKeyDict(out *val, m map[string]interface{}, keys []s
 		}
 	}
 	if ints == 0 {
+		if b.keysOf != nil {
+			return b.fillDictInOrder(out, keys, func(k string) interface{} { return m[k] }, depth)
+		}
 		return b.fillDict(out, keys, func(k string) interface{} { return m[k] }, depth)
 	}
-	if b.seq != nil {
-		// Python's insertion order (Options.IntKeySeq).
-		if ints != len(ks) {
-			return ErrMixedKeyOrder
+	if b.keysOf != nil {
+		// Python's insertion order.
+		return b.fillKeys(out, m, ks, ints, depth)
+	}
+	if b.mixedOrder != nil && ints != len(ks) {
+		// A dict Python can't sort, in its insertion order
+		// (Options.MixedKeyOrder).
+		ordered := b.mixedOrder(m)
+		at := make(map[string]int, len(ordered))
+		for i, k := range ordered {
+			at[k] = i
 		}
-		seqs := make(map[string]int, len(ks))
-		for _, k := range ks {
-			seqs[k.text], _ = b.seq(m, k.text)
-		}
-		sort.Slice(ks, func(i, j int) bool { return seqs[ks[i].text] < seqs[ks[j].text] })
+		sort.SliceStable(ks, func(i, j int) bool { return at[ks[i].text] < at[ks[j].text] })
 		return b.fillKeys(out, m, ks, ints, depth)
 	}
 	sort.Slice(ks, func(i, j int) bool {
@@ -341,14 +352,6 @@ func (b *valBuilder) fillIntKeyDict(out *val, m map[string]interface{}, keys []s
 				return len(a.digits) < len(c.digits)
 			}
 			return a.digits < c.digits
-		}
-		if b.less != nil {
-			if b.less(a.text, c.text) {
-				return true
-			}
-			if b.less(c.text, a.text) {
-				return false
-			}
 		}
 		return a.text < c.text
 	})
@@ -441,24 +444,26 @@ func Str(data interface{}) (string, error) {
 	return StrOrdered(data, nil)
 }
 
-// StrOrdered is Str with each dict's keys in less's order (sorted when
-// less is nil, or for keys less leaves equal).
-func StrOrdered(data interface{}, less func(a, b string) bool) (string, error) {
-	return StrWith(data, less, nil)
+// StrOrdered is Str with each dict's keys in keys's order (sorted when
+// keys is nil): Python's str() of a dict lists its keys in insertion
+// order, which the results' keyorder.Table holds (#414).
+func StrOrdered(data interface{}, keys keyorder.KeysFunc) (string, error) {
+	return StrWith(data, keys, nil)
 }
 
 // StrWith is StrOrdered read with opts: a dict's int keys
-// (Options.IntKey) are written as ints, before its str keys, the ints in
-// order of value.
-func StrWith(data interface{}, less func(a, b string) bool, opts *Options) (string, error) {
+// (Options.IntKey) are written as ints, in keys's order with its str keys
+// (or, when keys is nil, before them, the ints in order of value).
+func StrWith(data interface{}, keys keyorder.KeysFunc, opts *Options) (string, error) {
 	if s, ok := data.(string); ok {
 		return s, nil
 	}
-	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}, less: less}
+	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}, keysOf: keys}
 	if opts != nil {
-		b.intKey, b.seq = opts.IntKey, opts.IntKeySeq
+		b.intKey = opts.IntKey
 	}
 	v, err := b.val(data, 0)
+	runtime.KeepAlive(data) // identities stay unique (see identity)
 	if err != nil {
 		return "", err
 	}

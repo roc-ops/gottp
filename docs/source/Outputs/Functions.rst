@@ -161,14 +161,12 @@ can't hold them:
 * ``old_type`` and ``new_type`` are strings, the text Python prints for the
   type, such as ``"<class 'int'>"``.
 * With ``verbose_level`` 0 or 1, ``dictionary_item_added`` and
-  ``dictionary_item_removed`` are lists of paths. gottp's dicts keep no
-  insertion order, so DeepDiff's walk visits a dict's keys in sorted order.
-  When several keys of one dict are added or removed, their paths come in
-  that order, where DeepDiff lists them in the dict's insertion order. That
-  is the order TTP's results added the keys, which isn't always the order of
-  the input's lines (a later line can fill a key of an earlier match, and
-  ``set``, ``default`` and group functions add keys too), so neither order
-  can be read as line order.
+  ``dictionary_item_removed`` are lists of paths. DeepDiff's walk visits a
+  dict's keys in the order TTP's results added them (#414), which isn't
+  always the order of the input's lines (a later line's new keys come
+  before the record's, and ``set``, ``default`` and group functions add
+  keys too), so it can't be read as line order; the report's dicts have
+  DeepDiff's key order.
 
 Where Python TTP logs an error and returns the results unchanged
 (``input_before`` with ``results="per_template"``, an unknown ``mode``),
@@ -226,13 +224,14 @@ Turns a dict of dicts into the list of its values, with each key added under
 * With ``path``, the data is traversed first (see ``traverse``; ``strict``
   defaults to ``False`` here, so a missing key gives ``[]``).
 * A list is turned item by item, so the results keep their list levels.
-* A dict with a value that isn't a dict is returned unchanged, and anything
+* A dict with a value that isn't a dict is returned unchanged, after
+  ``key_name`` was added to the values before that value, as in TTP; anything
   that is neither a dict nor a list gives ``[]``. So without ``path``,
   results such as ``[[{"x": [...]}]]`` stay as they are.
 * The arguments can be positional, in that order: ``dict_to_list('k', 'x')``.
 * As in TTP, ``key_name`` is added to the values in place.
-* The list follows the dict's keys in sorted order; TTP keeps the dict's
-  insertion order (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-dict_to_list-275>`__).
+* The list follows the dict's key order, TTP's insertion order (#414; sorted
+  for a dict whose order gottp doesn't know, `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#dict-key-order-414>`__).
 
 **Example:**
 

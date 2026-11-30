@@ -1,0 +1,8 @@
+<lookup name="sites" load="yaml">
+Gi1: {zone: dc, rack: r1}
+Gi2: {zone: edge, rack: r2}
+</lookup>
+<group name="g" lookup="name, sites, update=True">
+interface {{ name }}
+ ip address {{ ip }} {{ mask }}
+</group>

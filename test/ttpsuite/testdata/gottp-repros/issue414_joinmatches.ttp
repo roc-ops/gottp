@@ -1,0 +1,6 @@
+<group name="g">
+interface {{ name }}
+ vlan {{ vids | joinmatches(",") }}
+ description {{ d | ORPHRASE }}
+ ip address {{ ip }} {{ mask }}
+</group>

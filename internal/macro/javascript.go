@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"sync"
 	"time"
 
@@ -112,7 +112,7 @@ func (e *JavaScriptEngine) ExecuteMacroArg(name string, data interface{}, ttpCon
 			}
 		}
 		return ttpObj, nil
-	}, compileLimits, nil)
+	}, compileLimits, nil, nil)
 }
 
 // ExecuteMacroCall is ExecuteMacroArg for a parse's macro call (#331):
@@ -122,7 +122,7 @@ func (e *JavaScriptEngine) ExecuteMacroArg(name string, data interface{}, ttpCon
 func (e *JavaScriptEngine) ExecuteMacroCall(name string, data interface{}, d TTPData, limits Limits, b *ParseBudget) (result, arg interface{}, err error) {
 	return e.call(name, data, func(vm *goja.Runtime, macros *goja.Object) (goja.Value, error) {
 		return jsTTP(vm, e, d, macros)
-	}, limits, b)
+	}, limits, b, d.KeyOrder)
 }
 
 // call runs macro name on data in a new VM: the blocks' sources run, in
@@ -130,7 +130,10 @@ func (e *JavaScriptEngine) ExecuteMacroCall(name string, data interface{}, d TTP
 // Starlark block's top-level code sees), then the macro with the _ttp_
 // ttp makes, given the blocks' functions. A macro RegisterMacro registered
 // by name runs its own source instead.
-func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja.Runtime, macros *goja.Object) (goja.Value, error), limits Limits, b *ParseBudget) (result, arg interface{}, err error) {
+//
+// orders gives the data's dicts their key order and records that of the
+// dicts the macro returns (#414); nil sorts.
+func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja.Runtime, macros *goja.Object) (goja.Value, error), limits Limits, b *ParseBudget, orders *keyorder.Table) (result, arg interface{}, err error) {
 	// Find macro source
 	e.mu.RLock()
 	sources := e.blocks
@@ -202,8 +205,11 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 		return nil, nil, err
 	}
 
-	// Convert data to JS value
-	dataVal := e.goToJS(vm, data)
+	// Convert data to JS value: in the results' key order, a Go map
+	// reached twice one object (#409).
+	conv := newJSConverter(vm, orders)
+	dataVal := conv.toJS(data)
+	conv.root, _ = dataVal.(*goja.Object)
 
 	// Call the function
 	res, err := fn(goja.Undefined(), dataVal)
@@ -211,11 +217,28 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, limitErr(err))
 	}
 
-	// Convert result back to Go value. goja exports an object that holds
-	// itself as a Go map that holds itself, which a result can't (#396).
-	result, arg = e.jsToGo(res), e.jsToGo(dataVal)
+	// Convert result back to Go value, writing the objects of Go maps
+	// back into them (#409). A value that holds itself fails (#396).
+	cyclic := func(err error) error {
+		return fmt.Errorf("macro %s: %w", name, err)
+	}
+	if result, err = conv.toGo(res, false); err != nil {
+		return nil, nil, cyclic(err)
+	}
+	keep := jsKeepsData(result)
+	if arg, err = conv.toGo(dataVal, keep); err != nil {
+		return nil, nil, cyclic(err)
+	}
+	if err := conv.flush(); err != nil {
+		return nil, nil, cyclic(err)
+	}
 	if holdsItself(result) || holdsItself(arg) {
-		return nil, nil, fmt.Errorf("macro %s: %w", name, ErrCyclicResult)
+		return nil, nil, cyclic(ErrCyclicResult)
+	}
+	for _, e := range conv.entries {
+		if holdsItself(e.m) {
+			return nil, nil, cyclic(ErrCyclicResult)
+		}
 	}
 	return result, arg, nil
 }
@@ -239,82 +262,10 @@ func jsTypeName(v goja.Value) string {
 	return "object"
 }
 
-// goToJS converts a Go value to a JavaScript value
+// goToJS converts a Go value to a JavaScript value, a map's keys sorted
+// (#365).
 func (e *JavaScriptEngine) goToJS(vm *goja.Runtime, v interface{}) goja.Value {
-	switch val := v.(type) {
-	case string:
-		return vm.ToValue(val)
-	case int:
-		return vm.ToValue(val)
-	case int64:
-		return vm.ToValue(val)
-	case float64:
-		return vm.ToValue(val)
-	case uint64:
-		// A counter above int64 (to_int): a number, rounded beyond 2**53.
-		return vm.ToValue(float64(val))
-	case *big.Int:
-		// An int beyond int64 (a JSON var or lookup, a template literal)
-		// is a JS number, rounded to the nearest float64, as it was when
-		// gottp read such ints as float64. Not a BigInt: JS arithmetic
-		// mixing a BigInt with a number throws.
-		f, _ := new(big.Float).SetInt(val).Float64()
-		return vm.ToValue(f)
-	case bool:
-		return vm.ToValue(val)
-	case []interface{}:
-		arr := vm.NewArray()
-		for i, item := range val {
-			arr.Set(fmt.Sprintf("%d", i), e.goToJS(vm, item))
-		}
-		return arr
-	case []string:
-		arr := vm.NewArray()
-		for i, item := range val {
-			arr.Set(fmt.Sprintf("%d", i), vm.ToValue(item))
-		}
-		return arr
-	case map[string]interface{}:
-		// Sorted, as a Starlark macro's dict, so that Object.keys and
-		// for...in give one order every time (#365).
-		obj := vm.NewObject()
-		for _, k := range sortedKeys(val) {
-			obj.Set(k, e.goToJS(vm, val[k]))
-		}
-		return obj
-	case nil:
-		return goja.Undefined()
-	default:
-		return vm.ToValue(fmt.Sprintf("%v", v))
-	}
-}
-
-// jsToGo converts a JavaScript value to a Go value
-func (e *JavaScriptEngine) jsToGo(v goja.Value) interface{} {
-	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
-		return nil
-	}
-
-	exported := v.Export()
-
-	// Handle common types
-	switch val := exported.(type) {
-	case string, int, int64, float64, bool, nil:
-		return val
-	case []interface{}:
-		return val
-	case map[string]interface{}:
-		return val
-	case map[interface{}]interface{}:
-		// Convert map[interface{}]interface{} to map[string]interface{}
-		result := make(map[string]interface{})
-		for k, v := range val {
-			result[fmt.Sprintf("%v", k)] = v
-		}
-		return result
-	default:
-		return exported
-	}
+	return newJSConverter(vm, nil).toJS(v)
 }
 
 // SetTTPContext sets the _ttp_ context dictionary

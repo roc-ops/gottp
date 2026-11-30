@@ -57,6 +57,9 @@ type ttpCase struct {
 	// (ParserOptions.DynamicPathKeyToInt).
 	DynamicPathKeyToInt bool        `json:"dynamic_path_key_to_int,omitempty"`
 	Expected            interface{} `json:"expected"`
+	// ExpectedRaw is Expected's JSON text, whose objects have their keys
+	// in the order TTP's dicts had them (key_order_test.go).
+	ExpectedRaw json.RawMessage `json:"-"`
 }
 
 // knownFailure is one entry in known_failures.json: either a tracking issue
@@ -88,6 +91,15 @@ func loadCases(t *testing.T) []ttpCase {
 		var cs []ttpCase
 		if err := json.Unmarshal(b, &cs); err != nil {
 			t.Fatalf("%s: %v", f, err)
+		}
+		var raws []struct {
+			Expected json.RawMessage `json:"expected"`
+		}
+		if err := json.Unmarshal(b, &raws); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		for i := range cs {
+			cs[i].ExpectedRaw = raws[i].Expected
 		}
 		all = append(all, cs...)
 	}
@@ -152,6 +164,7 @@ func loadRepros(t *testing.T) []ttpCase {
 		if err := json.Unmarshal(exp, &c.Expected); err != nil {
 			t.Fatalf("%s.expected.json: %v", stem, err)
 		}
+		c.ExpectedRaw = exp
 		// STEM.env.json sets environment variables, as a case's "env":
 		// paths relative to testdata/pytest. record.py's repro_case reads
 		// it the same way.
@@ -251,13 +264,32 @@ func runWithTimeout(parse func() (interface{}, error)) (interface{}, error) {
 	}
 }
 
-// runCase parses one case through gottp's Python-style API and returns the
-// result after a JSON round trip, so it compares like the recorded one.
-func runCase(c ttpCase) (interface{}, error) {
-	return runWithTimeout(func() (interface{}, error) { return parseCase(c) })
+// rawResult is a case's result before the JSON round trip, with its key
+// order.
+type rawResult struct {
+	data  interface{}
+	order *gottp.KeyOrder
 }
 
-func parseCase(c ttpCase) (interface{}, error) {
+// runCaseRaw parses one case through gottp's Python-style API and returns
+// the result, which the caller compares after a JSON round trip, like the
+// recorded one, and its key order.
+func runCaseRaw(c ttpCase) (rawResult, error) {
+	v, err := runWithTimeout(func() (interface{}, error) { return parseCaseRaw(c) })
+	if err != nil {
+		return rawResult{}, err
+	}
+	return v.(rawResult), nil
+}
+
+func parseCaseRaw(c ttpCase) (rawResult, error) {
+	var res rawResult
+	data, err := parseCaseData(c, &res.order)
+	res.data = data
+	return res, err
+}
+
+func parseCaseData(c ttpCase, order **gottp.KeyOrder) (interface{}, error) {
 	p := gottp.NewParserWithOptions(&gottp.ParserOptions{Vars: c.Vars, DynamicPathKeyToInt: c.DynamicPathKeyToInt})
 	if err := p.AddTemplate(c.Template); err != nil {
 		return nil, fmt.Errorf("AddTemplate: %w", err)
@@ -277,26 +309,23 @@ func parseCase(c ttpCase) (interface{}, error) {
 	switch c.Method {
 	case "":
 	case "get_template":
-		return jsonRoundTrip(p.GetTemplate())
+		return p.GetTemplate(), nil
 	case "get_input_load":
-		return jsonRoundTrip(p.GetInputLoad())
+		return p.GetInputLoad(), nil
 	default:
 		return nil, fmt.Errorf("unsupported method %q", c.Method)
 	}
 	if err := p.Parse(); err != nil {
 		return nil, fmt.Errorf("Parse: %w", err)
 	}
+	defer func() { *order = p.KeyOrder() }()
 	switch c.Structure {
 	case "", "list":
-		return jsonRoundTrip(p.Result())
+		return p.Result(), nil
 	case "dictionary":
-		return jsonRoundTrip(p.ResultDictionary())
+		return p.ResultDictionary(), nil
 	case "flat_list":
-		r, err := p.ResultWithOptions(&gottp.ResultOptions{Structure: "flat_list"})
-		if err != nil {
-			return nil, err
-		}
-		return jsonRoundTrip(r)
+		return p.ResultWithOptions(&gottp.ResultOptions{Structure: "flat_list"})
 	}
 	return nil, fmt.Errorf("unsupported structure %q", c.Structure)
 }
@@ -403,12 +432,18 @@ func runSuite(t *testing.T, label, reportEnv string, cases []ttpCase, known map[
 			for k, v := range c.Env {
 				t.Setenv(k, filepath.Join(abs, v))
 			}
-			got, err := runCase(c)
+			raw, err := runCaseRaw(c)
+			var got interface{}
+			if err == nil {
+				got, err = jsonRoundTrip(raw.data)
+			}
 			var problem string
 			if err != nil {
 				problem = "gottp error: " + err.Error()
 			} else if d := firstDiff(c.Expected, got, "$"); d != "" {
 				problem = d
+			} else if d := orderDiff(c.ExpectedRaw, raw.data, raw.order); d != "" {
+				problem = "key order (#414): " + d
 			}
 			k, isKnown := known[c.Name]
 			report = append(report, reportRow{Name: c.Name, Source: c.Source, Problem: problem, Known: k.describe(), Got: got})

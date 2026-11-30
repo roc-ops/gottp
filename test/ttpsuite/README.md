@@ -3,6 +3,7 @@
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
 Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277, #355, #272, #402, #406, #407, #412, #413, #416, #343):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277, #355, #272, #402, #406, #407, #412, #413, #416, #414, #409, #410, #382):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -13,6 +14,10 @@ TTP 0.10.1 suite: pass 198 / skipped-by-issue 1 / design 6 of 205
 gottp repros: pass 1085 / skipped-by-issue 2 / design 36 of 1123
 source-map parity: same 1279 / diverge 0 of 1279
 stream snapshots: 828 streamable of 1279 cases
+TTP 0.10.1 suite: pass 199 / skipped-by-issue 0 / design 6 of 205
+gottp repros: pass 1116 / skipped-by-issue 0 / design 37 of 1153
+source-map parity: same 1309 / diverge 0 of 1309
+stream snapshots: 840 streamable of 1309 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -28,13 +33,14 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 
 - `testdata/cases/<module>.json` holds 205 cases, one file per TTP test module. Each case has the template, the inputs, the TTP test it came from (`source`) and the result Python TTP 0.10.1 returned (`expected`). A case with `method` (`get_template` or `get_input_load`) calls that method instead of parsing, and `expected` is what TTP's method returned; the source-map and stream tests leave such a case out.
 - `ttpsuite_test.go` runs each case as a subtest through gottp's Python-style API (`NewParser`, `AddTemplate`, `AddInput`, `Parse`, `Result`) with the working directory set to a temporary copy of `testdata/pytest`, so the templates' `./assets/...` paths resolve and an output with `returner="file"` writes into the copy, not the repository (`record.py` runs TTP in a copy too). The result is compared **strictly**: there is no list-unwrapping normalization, because that normalization hid #62. (`test/comparison` is strict too now, except for the tests in its `looseListLevels` table.)
+- A case whose result matches is also checked for key order (`key_order_test.go`, #414): each dict of the result must give its keys (`PythonParser.KeyOrder`) in the order the recorded JSON has them, which is the order TTP's dicts had them, as `record.py` writes them with `json.dump` without sorting. A difference is a failure (`key order (#414): ...`), listed in `known_failures.json` like any other. `record.py expect --check` compares the recorded JSON with its key order too.
 - `known_failures.json` lists every case that doesn't match yet. `issue` is the issue its first strict difference belongs to, `also` lists issues the case hits after that, and `reason` is one line. A reason starting with `design:` marks a deliberate difference.
 - The test fails when a case differs and isn't listed, when a listed case passes ("remove it from known_failures.json"), and when the table names a case that doesn't exist. So the table can't go stale: fixing an issue makes its cases fail until their entries are removed.
 - `TTPSUITE_REPORT=/tmp/report.json go test ./test/ttpsuite` writes every case's outcome, first difference and gottp result, for triage (`TTPSUITE_REPROS_REPORT` does the same for the repros).
 
 ## gottp repros
 
-`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order, each with an optional `"template_name"` for TTP's `add_input`) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). An optional `NAME.options.json` (`{"structure": "dictionary"}`) gives the `structure` argument of TTP's `result()`, and the Go runner then calls `ResultDictionary()`; `{"method": "get_template"}` (or `"get_input_load"`) calls that method instead of parsing, as a suite case's `method` does. `"vars"` is TTP's `ttp(vars=...)` (`ParserOptions.Vars`), `"vars_after"` an `add_vars` after the template is added (`AddVars`), and `"dynamic_path_key_to_int": true` TTP's `ttp()` argument (`ParserOptions.DynamicPathKeyToInt`); the source-map and stream tests, which parse with `CompiledTemplate`, leave out a repro that sets any of them. A repro of a template with child `<template>`s gives its inputs `"template_name": "_all_"`: TTP's `add_input` adds data to the top template by default, which TTP drops when it has child templates, while gottp's `AddInput` adds it to every template, so the Go runner accepts only `""` and `"_all_"` as `template_name` and fails the repro on any other value. The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s, or a file or directory that it reads (an `<input url=...>`, a group's `input=`, a template given as a path), is `NAME.extended` in the same directory: both runners copy those files and directories to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. A repro that reads a directory with several files keeps its result independent of their order (`results="per_template"` with a dynamic path, or filters that keep one file), since TTP takes the file system's order and gottp sorts the names. An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
+`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order, each with an optional `"template_name"` for TTP's `add_input`) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). An optional `NAME.options.json` (`{"structure": "dictionary"}`) gives the `structure` argument of TTP's `result()`, and the Go runner then calls `ResultDictionary()`; `{"method": "get_template"}` (or `"get_input_load"`) calls that method instead of parsing, as a suite case's `method` does. `"vars"` is TTP's `ttp(vars=...)` (`ParserOptions.Vars`), `"vars_after"` an `add_vars` after the template is added (`AddVars`), and `"dynamic_path_key_to_int": true` TTP's `ttp()` argument (`ParserOptions.DynamicPathKeyToInt`); the source-map and stream tests, which parse with `CompiledTemplate`, leave out a repro that sets any of them. A repro of a template with child `<template>`s gives its inputs `"template_name": "_all_"`: TTP's `add_input` adds data to the top template by default, which TTP drops when it has child templates, while gottp's `AddInput` adds it to every template, so the Go runner accepts only `""` and `"_all_"` as `template_name` and fails the repro on any other value. The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s, or a file or directory that it reads (an `<input url=...>`, a group's `input=`, a template given as a path), is `NAME.extended` in the same directory: both runners copy those files and directories to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. A repro that reads a directory with several files keeps its result independent of their order (`results="per_template"` with a dynamic path, or filters that keep one file), since TTP takes the file system's order and gottp sorts the names; the key order of such a dynamic path still follows the files, so those repros are `design:` (#414). An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
 
 | Repro | Issue |
 |---|---|
@@ -624,7 +630,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue80_deepdiff_verbose0` | `verbose_level=0`: no `values_changed`, an added key as a list of paths (#80) | passes |
 | `issue80_deepdiff_iterate` | `mode='iterate'`: the first input's results against each result of an input added twice (#80) | passes |
 | `issue80_deepdiff_ignore_order` | `ignore_order=True` pairs a reordered and changed record by its distance (#80) | passes |
-| `issue80_deepdiff_in_order_reordered` | the same without `ignore_order`: two keys added to one dict | design (sorted key order) |
+| `issue80_deepdiff_in_order_reordered` | the same without `ignore_order`: two keys added to one dict, listed in the results' key order (#414) | passes |
 | `issue80_deepdiff_functions_attribute` | `functions="deepdiff(...)"` (#80) | passes |
 | `issue80_deepdiff_macro_then_deepdiff` | `macro=` before `deepdiff=` runs first, in attribute order (#80) | passes |
 | `issue80_deepdiff_var_before_types` | `var_before` with `type_changes` from `to_int` and `None` (#80) | passes |
@@ -745,7 +751,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue246_input_body_groups` | `groups = "..."` in the body picks the groups (#246) | passes |
 | `issue246_input_url_then_passed_input` | the url's file is parsed before data added under another name (#246) | passes |
 | `issue94_input_url_directory_filters` | a url directory's files kept by `filters` (#94's repro) | passes |
-| `issue94_input_url_directory_all_files` | every file of a url directory, not its subdirectory (#94) | passes |
+| `issue94_input_url_directory_all_files` | every file of a url directory, not its subdirectory (#94); the hosts' key order follows the files, read sorted where TTP takes `os.listdir`'s order (#414) | design (file order) |
 | `issue94_input_url_directory_extensions` | a url directory's files kept by `extensions` (#94) | passes |
 | `issue94_input_url_template_base_path` | the template's `base_path` before the url (#94) | passes |
 | `issue94_child_template_inherits_base_path` | a child `<template>`'s url and group `input=` use the top template's `base_path` (#94) | passes |
@@ -755,7 +761,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue94_input_url_getfilename` | `getfilename` gives a url file's path (#94) | passes |
 | `issue94_input_url_several_urls` | a `url` list in the body: a file and a directory (#94) | passes |
 | `issue240_group_input_file` | a group's `input=` naming a file parses it (#240's repro) | passes |
-| `issue240_group_input_directory` | a group's `input=` naming a directory parses its files (#240) | passes |
+| `issue240_group_input_directory` | a group's `input=` naming a directory parses its files (#240); key order as `issue94_input_url_directory_all_files` (#414) | design (file order) |
 | `issue240_group_input_two_paths` | a group's `input=` naming two paths (#240) | passes |
 | `issue240_group_input_glob_loads_nothing` | a glob in `input=` loads nothing, as in TTP (#240) | passes |
 | `issue240_group_input_file_and_passed_input` | the group parses its file only; other groups parse the added data (#240) | passes |
@@ -1004,6 +1010,8 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue293_yaml_group_default_two_inputs` | a group `default=` dict is shared by one input's records only, as TTP copies a group's defaults for each input (#293) | passes |
 | `issue293_yaml_group_default_per_template` | the same with `results="per_template"`, and two groups with one `default=` share no copy (#293) | passes |
 | `issue293_lookup_macro_edit_shared` | a Starlark macro's edit of the shared lookup result shows in every record (#293, #383) | passes |
+| `issue382_ip_info_to_str_key_order` | `ip_info \| to_str` of an address and an interface, and a macro's `str()` and `keys()` of `ip_info`'s dict, in TTP's key order (#382, #414) | passes |
+| `issue382_ip_info_to_str_no_outputs` | ...in a template without outputs or macros (#382; `TestKeyOrderIPInfoToStr` checks it with no `ParseOptions.KeyOrder`) | passes |
 | `issue383_macro_shared_dict_drop_replace` | the edit shows in every record also when the macro drops its record (`False`) or replaces it with a new dict (#383) | passes |
 | `issue302_flat_list_children` | `result(structure="flat_list")` of two child templates (#302) | passes |
 | `issue302_flat_list_children_with_text_output` | a child whose output gives text adds the text (#302) | passes |
@@ -1025,7 +1033,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue276_validate_yangson_out_of_range_metadata_false` | a value outside its `range` makes `metadata=False` return `False` (#276) | passes |
 | `issue276_validate_yangson_to_xml` | `to_xml=True` puts each item's XML in `result` (#276) | passes |
 | `issue276_validate_yangson_to_xml_metadata_false` | `to_xml=True, metadata=False` returns the XML (#276) | passes |
-| `issue276_validate_yangson_to_xml_key_order` | `to_xml` writes a record's members in name order; TTP in the results' insertion order (#276, #414) | #414 |
+| `issue276_validate_yangson_to_xml_key_order` | `to_xml` writes a record's members in the results' insertion order, as yangson does (#276, #414) | passes |
 | `issue276_validate_yangson_duplicate_key_syntax_scope` | a repeated list key is valid with `validation_scope='syntax'` (#276) | passes |
 | `issue276_validate_yangson_duplicate_key_metadata_false` | ...and invalid with the default scope (#276) | passes |
 | `issue276_validate_yangson_config_content_type` | `content_type='config'` accepts configuration (#276) | passes |
@@ -1107,7 +1115,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue406_int_keys_tabulate_dict_cell_nested_unsorted` | ...and the int keys of a child group's dict, 7, 3 and 12, 1, in their order too (#406) | passes |
 | `issue406_int_keys_table_int_headers_unsorted` | `format="table"`: int headers sorted by value (#406) | passes |
 | `issue406_int_keys_table_key_column_unsorted` | `format="table"`: the `key=` column's rows in the input's order (#406) | passes |
-| `issue406_int_keys_tabulate_dict_cell_mixed_keys` | a tabulate cell's dict with int keys and a str key: TTP writes `{100: ..., 9: ..., 'blue': ...}`; gottp fails the parse, as it doesn't keep the order of str keys | #414 |
+| `issue406_int_keys_tabulate_dict_cell_mixed_keys` | a tabulate cell's dict with int keys and a str key: `{100: ..., 9: ..., 'blue': ...}`, in the order TTP's results added them (#406, #414) | passes |
 | `issue412_tuple_arg_startswith_re` | `startswith_re(("a",))` is the regex `^('a',)`: `a` is dropped, `'a',z` kept (#412) | passes |
 | `issue412_tuple_arg_endswith_re` | the same for `endswith_re` (#412) | passes |
 | `issue412_tuple_arg_notstartswith_re` | the same for `notstartswith_re` (#412) | passes |
@@ -1118,6 +1126,35 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue407_macro_loop_else_starred_del` | a macro block with `for ... else` at the top level and in a macro, a starred loop target, `first, *rest = x` and `del tmp[1:], first` (#407) | passes |
 | `issue407_macro_walrus` | a macro block with the walrus operator at the top level (in a comprehension, binding the block's name, and defining a macro with a lambda) and in a macro (nested in an `if` condition, in a comprehension's condition, binding the function's name, in a `while` condition and in a short-circuit operand) (#407) | passes |
 | `issue416_macro_bool_is_int` | a macro with `n % 2 == 1 == True`, `True in [1, 2]`, `{1: "one"}.get(True)`, `d[True] = v` on `{1: ...}` and `[1, True, 0].count(1)` (#416) | passes |
+| `issue414_add_line_keys_first` | the issue's example: `interface {{ interface }}` then ` ip address {{ ip }} {{ mask }}` prints `ip`, `mask`, `interface` in a jinja2 output (#414) | passes |
+| `issue414_description_line_between` | ...with a `description` line between them: `ip`, `mask`, `d`, `interface` (#414) | passes |
+| `issue414_name_start_variable` | ...with the start variable named `name` (#414) | passes |
+| `issue414_repeated_line` | a line that matches twice keeps its first value and place (#414) | passes |
+| `issue414_start_indicator` | a `{{ _start_ }}` line and an `_end_` (#414) | passes |
+| `issue414_two_start_lines` | two `_start_` lines (#414) | passes |
+| `issue414_nested_groups_tail_lines` | child groups' keys go after the record's, and lines after them (TTP's merge with the last record) after those (#414) | passes |
+| `issue414_set_default_let` | `let`'s field after its variable, `set()` on a line, and defaults where the template defines them (#414) | passes |
+| `issue414_contains_exclude` | `contains`, `exclude` and a match `contains` keep the order (#414) | passes |
+| `issue414_joinmatches` | a `joinmatches` line's key goes after the record's (#414) | passes |
+| `issue414_lookup_add_field` | a lookup's dict added with `add_field` keeps its written order (#414) | passes |
+| `issue414_group_lookup_update` | a group `lookup` with `update=True` adds the table dict's keys in its order (#414) | passes |
+| `issue414_macro_adds_keys` | a group `set` then a macro: `data.keys()`, and the dict the macro adds keeps its order (#410, #414) | passes |
+| `issue414_output_macro_dict` | an output macro's returned dict keeps its order (#414) | passes |
+| `issue414_per_template_inputs` | `results="per_template"` with two inputs: the paths' keys in the order first saved (#414) | passes |
+| `issue414_child_templates` | two child templates, each with its own order (#414) | passes |
+| `issue414_csv_dict_cell` | a csv cell holding a child group's dict prints its keys in TTP's order (#414) | passes |
+| `issue414_tabulate_dict_cell` | the same for tabulate, with `interface` and `ip` (#414) | passes |
+| `issue414_dict_to_list_order` | `dict_to_list` lists the values in the dict's key order, not sorted (#414) | passes |
+| `issue414_table_key_rows_order` | `format="table"` with `key=` makes rows in the dict's key order (#414) | passes |
+| `issue414_jinja2_path_keys` | jinja2 walks the paths' keys in the order they were first saved (#414) | passes |
+| `issue414_vars_name_order` | a `<vars name>` tag's variables in its written order, and a dict of it in its own (#414) | passes |
+| `issue414_default_dict_order` | a `default=` dict's keys after the record's, in the dict's order (#414) | passes |
+| `issue414_expand_order` | `expand` builds the nested dicts in the record's order (#414) | passes |
+| `issue414_double_star_merge` | two groups merged at a `**` path: the second's new keys after the first's (#414) | passes |
+| `issue410_group_function_keys_before_macro` | the keys group functions add before a macro come in the order of the functions (#410) | passes |
+| `issue410_nested_dict_keys_in_macro` | a child group's dict inside a parent's macro `data` has TTP's key order (#410) | passes |
+| `issue414_n2g_link_attributes_order` | an n2g link's `attributes` with several tags and attributes: N2G writes the new ones in the results' order (#277, #414) | passes |
+| `issue414_n2g_node_attributes_order` | the same for a node's `attributes` with `from_dict` (#277, #414) | passes |
 
 ## Source-map parity
 
@@ -1163,13 +1200,7 @@ A record is **auto-portable** when the test uses one `ttp` object, calls only `_
 
 ## Failures by issue
 
-Cases per issue (first strict difference), and how many more cases hit the issue later (`also`):
-
-| Issue | Cases | Also | Title |
-|---|---|---|---|
-| #414 | 1 |  | result dict key order: model TTP's insertion order (jinja2 prints dict keys in sorted order) |
-
-That is 1 case. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue, both under #414: `issue276_validate_yangson_to_xml_key_order` and `issue406_int_keys_tabulate_dict_cell_mixed_keys`. The table is built from `known_failures.json`; recount it from there when it changes.
+Cases per issue (first strict difference), and how many more cases hit the issue later (`also`): none. Six TTP suite cases are deliberate differences (`design:` in `known_failures.json`). No repro is listed by issue. This is counted from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

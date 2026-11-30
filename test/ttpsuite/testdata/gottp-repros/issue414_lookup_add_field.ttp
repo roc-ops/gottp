@@ -1,0 +1,7 @@
+<lookup name="sites" load="python">
+{"Gi1": {"zone": "dc", "rack": "r1", "abc": 1}, "Gi2": {"zone": "edge", "rack": "r2", "abc": 2}}
+</lookup>
+<group name="g">
+interface {{ name | lookup("sites", add_field="site") }}
+ ip address {{ ip }} {{ mask }}
+</group>

@@ -1,0 +1,9 @@
+<template results="per_template">
+<group name="g">
+interface {{ name }}
+ ip address {{ ip }} {{ mask }}
+</group>
+<group name="h">
+hostname {{ host }}
+</group>
+</template>

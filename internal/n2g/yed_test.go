@@ -3,6 +3,8 @@ package n2g
 import (
 	"strings"
 	"testing"
+
+	"github.com/roc-ops/gottp/internal/keyorder"
 )
 
 func noTraverse(d interface{}, path []string) (interface{}, error) { return d, nil }
@@ -34,9 +36,7 @@ func TestFormatUnsupported(t *testing.T) {
 		"bad kwarg":     {nil, links(map[string]interface{}{"source": "a", "target": "b", "color": "x"}), "add_link() got an unexpected keyword argument 'color'"},
 		"no target":     {nil, links(map[string]interface{}{"source": "a"}), "missing 1 required positional argument: 'target'"},
 		"int label":     {nil, links(map[string]interface{}{"source": "a", "target": "b", "label": 1}), "AttributeError: 'int' object has no attribute 'strip'"},
-		"two tags": {nil, links(map[string]interface{}{"source": "a", "target": "b", "attributes": map[string]interface{}{
-			"LineStyle": map[string]interface{}{"color": "#0F0"}, "Arrows": map[string]interface{}{"target": "standard"}}}), "more than one tag"},
-		"markup id": {nil, links(map[string]interface{}{"source": `a"b`, "target": "b"}), "unescaped"},
+		"markup id":     {nil, links(map[string]interface{}{"source": `a"b`, "target": "b"}), "unescaped"},
 		"update kwarg": {map[string]interface{}{"node_duplicates": "update"}, links(
 			map[string]interface{}{"source": "a", "target": "b"},
 			map[string]interface{}{"source": map[string]interface{}{"id": "a", "url": "u"}, "target": "b"}), "update_node() got an unexpected keyword argument 'url'"},
@@ -56,7 +56,7 @@ func TestFormatUnsupported(t *testing.T) {
 		if settings == nil {
 			settings = map[string]interface{}{}
 		}
-		_, _, err := Format(tc.data, settings, noTraverse)
+		_, _, err := Format(tc.data, settings, nil, noTraverse)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: error %v, want one with %q", name, err, tc.want)
 		}
@@ -66,7 +66,7 @@ func TestFormatUnsupported(t *testing.T) {
 // TestFormatUnknownModule: TTP logs an unknown module and returns the data.
 func TestFormatUnknownModule(t *testing.T) {
 	data := links(map[string]interface{}{"source": "a", "target": "b"})
-	out, keep, err := Format(data, map[string]interface{}{"module": "graphviz"}, noTraverse)
+	out, keep, err := Format(data, map[string]interface{}{"module": "graphviz"}, nil, noTraverse)
 	if err != nil || !keep || out == nil {
 		t.Fatalf("got %v %v %v", out, keep, err)
 	}
@@ -85,5 +85,43 @@ func TestToString(t *testing.T) {
 	want := `<_default_ns_:a xmlns:_default_ns_="http://graphml.graphdrawing.org/xmlns" xmlns:ns2="urn:q" xmlns:y="http://www.yworks.com/xml/graphml" z="1" b="&amp;&#10;">` + "\n  " + `<y:b ns2:k="v">t &lt; u</y:b><_default_ns_:c />tail</_default_ns_:a>`
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestAttributesKeyOrder: attributes' new tags and attributes go in the
+// order Keys gives, the results' (#414), as N2G writes a dict's items.
+func TestAttributesKeyOrder(t *testing.T) {
+	ztag := map[string]interface{}{"zb": "1", "za": "2"}
+	atag := map[string]interface{}{"y": "3", "x": "4"}
+	attrs := map[string]interface{}{"ZTag": ztag, "ATag": atag}
+	keys := func(m map[string]interface{}) []string {
+		switch len(m) {
+		case 2:
+			if _, ok := m["ZTag"]; ok {
+				return []string{"ZTag", "ATag"}
+			}
+			if _, ok := m["zb"]; ok {
+				return []string{"zb", "za"}
+			}
+			if _, ok := m["y"]; ok {
+				return []string{"y", "x"}
+			}
+		}
+		return keyorder.Sorted(m)
+	}
+	data := links(map[string]interface{}{"source": "a", "target": "b", "attributes": attrs})
+	out, _, err := Format(data, map[string]interface{}{}, keys, noTraverse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `<y:ZTag zb="1" za="2" /><y:ATag y="3" x="4" />`; !strings.Contains(out.(string), want) {
+		t.Errorf("got %s, want it to hold %s", out, want)
+	}
+	out, _, err = Format(data, map[string]interface{}{}, nil, noTraverse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `<y:ATag x="4" y="3" /><y:ZTag za="2" zb="1" />`; !strings.Contains(out.(string), want) {
+		t.Errorf("sorted: got %s, want it to hold %s", out, want)
 	}
 }

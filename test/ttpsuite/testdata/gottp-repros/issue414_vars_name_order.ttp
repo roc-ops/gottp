@@ -1,0 +1,8 @@
+<vars name="vars_out">
+zeta = "z"
+alpha = "a"
+mid = {"k2": 1, "k1": 2}
+</vars>
+<group name="g">
+interface {{ name }}
+</group>

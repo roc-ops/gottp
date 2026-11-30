@@ -117,14 +117,15 @@ func validate(data map[string]interface{}, args []string, kwargs map[string]inte
 	if err != nil {
 		return data, true, err
 	}
-	data[resultKey] = res.Valid
+	in := internalOf(kwargs)
+	in.put(data, resultKey, res.Valid)
 	if pyTruthy(p["info"]) {
 		info, ok, err := Sformat(data, p["info"], kwargs)
 		if err != nil {
 			return data, true, err
 		}
 		if ok {
-			data["info"] = info
+			in.put(data, "info", info)
 		}
 	}
 	if pyTruthy(p["errors"]) {
@@ -132,7 +133,7 @@ func validate(data map[string]interface{}, args []string, kwargs map[string]inte
 		if err != nil {
 			return data, true, err
 		}
-		data[errorsKey] = res.Errors
+		in.put(data, errorsKey, res.Errors)
 	}
 	return data, true, nil
 }

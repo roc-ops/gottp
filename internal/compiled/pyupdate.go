@@ -2,6 +2,7 @@ package compiled
 
 import (
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"strconv"
 	"strings"
 
@@ -58,17 +59,19 @@ func noAttr(v interface{}, attr string) error {
 // pyDictUpdate ports Python's el.update(v): a dict's items, or the pairs
 // of a sequence (each an iterable of two items, the key and its value), go
 // into el. Anything else raises, as it does in TTP.
-func pyDictUpdate(el map[string]interface{}, v interface{}) error {
-	if err := pyUpdate(el, v); err != nil {
+func pyDictUpdate(el map[string]interface{}, v interface{}, ko *keyorder.Table) error {
+	if err := pyUpdate(el, v, ko); err != nil {
 		return fmt.Errorf("saving group result: %w", err)
 	}
 	return nil
 }
 
 // pyUpdate is dict.update(v) on el, failing with the bare Python error.
-func pyUpdate(el map[string]interface{}, v interface{}) error {
+// ko records el's new keys, in the order update adds them.
+func pyUpdate(el map[string]interface{}, v interface{}, ko *keyorder.Table) error {
 	switch x := v.(type) {
 	case map[string]interface{}:
+		ko.Update(el, x)
 		for k, val := range x {
 			el[k] = val
 		}
@@ -101,6 +104,10 @@ func pyUpdate(el map[string]interface{}, v interface{}) error {
 				// a Go map doesn't keep: a group macro's dict has its order
 				// recorded (dictKeys); any other can't be read.
 				keys, ok := dictKeys(p)
+				if !ok && ko.Has(p) {
+					ks := ko.Keys(p)
+					keys, ok = [2]string{ks[0], ks[1]}, true
+				}
 				if !ok {
 					return pyExc("TypeError", "gottp can't update a dict from a dict's keys (element #%d, #193)", i)
 				}
@@ -112,6 +119,7 @@ func pyUpdate(el map[string]interface{}, v interface{}) error {
 			if err != nil {
 				return err
 			}
+			ko.Add(el, k)
 			el[k] = val
 		}
 		return nil

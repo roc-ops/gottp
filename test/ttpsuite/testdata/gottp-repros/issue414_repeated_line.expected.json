@@ -1,0 +1,18 @@
+[
+ [
+  {
+   "g": [
+    {
+     "vid": "20",
+     "d": "uplink to core",
+     "name": "Gi2"
+    },
+    {
+     "vid": "10",
+     "d": "server",
+     "name": "Gi1"
+    }
+   ]
+  }
+ ]
+]

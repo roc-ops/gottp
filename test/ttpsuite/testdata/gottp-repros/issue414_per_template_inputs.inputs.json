@@ -1,0 +1,1 @@
+[{"name": "a", "data": "hostname R1\ninterface Gi9\n ip address 9.9.9.9 255.0.0.0\n"}, {"name": "b", "data": "interface Gi1\n ip address 1.1.1.1 255.0.0.0\nhostname R2\n"}]

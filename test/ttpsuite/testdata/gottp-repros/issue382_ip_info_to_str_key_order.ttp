@@ -1,0 +1,13 @@
+<group>
+v {{ x | to_ip | ip_info | to_str }}
+</group>
+<group name="i">
+i {{ y | to_ip | ip_info | to_str }}
+</group>
+<group name="m">
+m {{ z | to_ip | ip_info | macro("s") }}
+</group>
+<macro>
+def s(d):
+    return str(d) + "|" + ",".join(d.keys())
+</macro>

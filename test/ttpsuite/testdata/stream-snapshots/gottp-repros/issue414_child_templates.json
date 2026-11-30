@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,72],"record":{"d":"up","name":"Gi2"}},
+  {"group_path":"h","src_range":[60,72],"record":{"host":"R1"}},
+  {"group_path":"g","src_range":[0,72],"record":{"ip":"2.2.2.2","mask":"255.0.0.0","name":"Gi2"}}
+ ]
+}

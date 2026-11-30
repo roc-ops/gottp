@@ -38,7 +38,7 @@ Default returner, data processed by output returned back to GoTTP for further pr
 terminal
 --------
 
-Results will be printed to terminal screen (stdout). Text (a formatter's output) is printed as it is. Anything else (no ``format``, or ``format="raw"``) prints as Python's ``str()`` of it, as TTP's ``print(str(data).replace("\\n", "\n"))`` does: a string inside a list or dict is quoted and escaped as Python's ``repr()`` writes it (``'it\'s'``, ``"a'b"``), and a dict's keys come in sorted order (gottp's results keep no insertion order, #414).
+Results will be printed to terminal screen (stdout). Text (a formatter's output) is printed as it is. Anything else (no ``format``, or ``format="raw"``) prints as Python's ``str()`` of it, as TTP's ``print(str(data).replace("\\n", "\n"))`` does: a string inside a list or dict is quoted and escaped as Python's ``repr()`` writes it (``'it\'s'``, ``"a'b"``), and a dict's keys come in TTP's insertion order (#414; sorted for a dict whose order gottp doesn't know).
 
 **Example:**
 
@@ -49,7 +49,7 @@ Results will be printed to terminal screen (stdout). Text (a formatter's output)
 file
 ----
 
-Writes the output's value to a file, as TTP's file returner does. The value is what the output's formatter gave: its text as it is, or, for ``format="raw"`` or no format, Python's ``str()`` of the results (dict keys sorted, as Go maps keep no order; strings quoted as Python's ``repr`` quotes them). An ``excel`` workbook is saved as an ``.xlsx`` file. Text is written as UTF-8 and replaces an existing file.
+Writes the output's value to a file, as TTP's file returner does. The value is what the output's formatter gave: its text as it is, or, for ``format="raw"`` or no format, Python's ``str()`` of the results (dict keys in TTP's insertion order, #414; strings quoted as Python's ``repr`` quotes them). An ``excel`` workbook is saved as an ``.xlsx`` file. Text is written as UTF-8 and replaces an existing file.
 
 **Attributes:**
 
@@ -68,7 +68,7 @@ Without ``filename`` (or with ``filename=""``) the file is ``<output name>_outpu
 syslog
 ------
 
-Sends the output's value to syslog servers over UDP, as TTP's syslog returner (Python's ``logging.handlers.SysLogHandler``) does. The value is taken as a list of items; each item that isn't empty is traversed along ``path`` and sent, unless what that gives is empty. With ``iterate`` a list at ``path`` sends each of its items. Each message is ``<priority>`` followed by the item as Python's ``json.dumps`` writes it (dict keys sorted), with no timestamp or hostname, so the default priority gives ``<622>{"interface": "Gi1", ...}``.
+Sends the output's value to syslog servers over UDP, as TTP's syslog returner (Python's ``logging.handlers.SysLogHandler``) does. The value is taken as a list of items; each item that isn't empty is traversed along ``path`` and sent, unless what that gives is empty. With ``iterate`` a list at ``path`` sends each of its items. Each message is ``<priority>`` followed by the item as Python's ``json.dumps`` writes it (dict keys in TTP's insertion order, #414), with no timestamp or hostname, so the default priority gives ``<622>{"interface": "Gi1", ...}``.
 
 **Attributes:**
 

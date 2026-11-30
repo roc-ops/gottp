@@ -272,7 +272,8 @@ func lookupResults(value interface{}, rt ResultsTable, kwargs map[string]interfa
 	default:
 		return nil, pymethod.Raise("TypeError", "'%s' object is not subscriptable", pymethod.TypeName(data))
 	}
-	found = DeepCopyValue(found)
+	copies, _ := kwargs["_lookup_copies"].(*SharedCopies)
+	found = copies.Fresh(found)
 	addField := kwargs["_lookup_add_field"]
 	if b, ok := addField.(bool); ok && !b {
 		return found, nil

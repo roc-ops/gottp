@@ -60,6 +60,7 @@ func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]in
 		set[kw.Key] = true
 	}
 	opts, err := deepdiff.OptionsFromKwargs(kwargs)
+	opts.Order = r.keyOrder
 	if err != nil {
 		return nil, fmt.Errorf("output function deepdiff failed: %w", err)
 	}
@@ -140,10 +141,11 @@ func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]in
 		// and caller can walk them (KNOWN_DIFFERENCES.md).
 		switch d := data.(type) {
 		case []interface{}:
-			snapshotResults(result, d)
+			r.snapshotResults(result, d)
 			return append(d, map[string]interface{}{call.Str(field): result}), nil
 		case map[string]interface{}:
-			snapshotResults(result, d)
+			r.snapshotResults(result, d)
+			r.keyOrder.Add(d, call.Str(field))
 			d[call.Str(field)] = result
 			return d, nil
 		}
@@ -154,11 +156,11 @@ func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]in
 
 // snapshotResults replaces, in report, the results it is added to with
 // one deep copy of them (made only if the report holds them).
-func snapshotResults(report, results interface{}) {
+func (r *Runtime) snapshotResults(report, results interface{}) {
 	var snapshot interface{}
 	replaceIdentity(report, results, func() interface{} {
 		if snapshot == nil {
-			snapshot = deepCopyValue(results)
+			snapshot = r.copyOrdered(results)
 		}
 		return snapshot
 	}, map[valueID]bool{})

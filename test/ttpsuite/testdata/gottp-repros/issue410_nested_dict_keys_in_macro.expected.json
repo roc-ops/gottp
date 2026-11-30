@@ -1,0 +1,26 @@
+[
+ [
+  {
+   "g": [
+    {
+     "d": "uplink to core",
+     "name": "Gi2",
+     "seen": "{'d': 'uplink to core', 'name': 'Gi2'}",
+     "ips": {
+      "ip": "10.0.0.2",
+      "mask": "255.255.255.0"
+     }
+    },
+    {
+     "name": "Gi1",
+     "seen": "{'name': 'Gi1', 'seen': \"{'name': 'Gi1'}\", 'ips': {'ip': '10.0.0.1', 'mask': '255.255.255.0'}, 'd': 'server'}",
+     "ips": {
+      "ip": "10.0.0.1",
+      "mask": "255.255.255.0"
+     },
+     "d": "server"
+    }
+   ]
+  }
+ ]
+]

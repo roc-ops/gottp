@@ -54,6 +54,7 @@ func (r *Runtime) runOutputValidate(c *call.Call, data interface{}, vars map[str
 			return nil, fmt.Errorf("output function validate failed: %w", err)
 		}
 		out := map[string]interface{}{resultKey: res.Valid}
+		r.keyOrder.Set(out, []string{resultKey, "info"})
 		if info := bound["info"]; truthy(info) {
 			out["info"] = info
 			kwargs := make(map[string]interface{}, len(r.lastDatumVars)+1)
@@ -70,6 +71,7 @@ func (r *Runtime) runOutputValidate(c *call.Call, data interface{}, vars map[str
 			if err != nil {
 				return nil, fmt.Errorf("output function validate failed: %w", err)
 			}
+			r.keyOrder.Add(out, errorsKey)
 			out[errorsKey] = res.Errors
 		}
 		return out, nil

@@ -17,8 +17,8 @@ what its functions and formatter made only when the list includes ``self``
 (the default); otherwise it returns its data as it came in. So with
 ``returner="terminal"`` the formatted text is printed, followed by a newline,
 and the results are left as they were before the output; without a format,
-the results are printed much as Python's ``str()`` prints them, with dict
-keys sorted (quotes and backslashes inside strings aren't escaped yet). An unknown returner is ignored. ``file`` writes the value to a file and
+the results are printed as Python's ``str()`` prints them, with dict keys
+in TTP's insertion order (#414). An unknown returner is ignored. ``file`` writes the value to a file and
 ``syslog`` sends it to syslog servers, as in Python TTP: both have side
 effects whenever the template is parsed (see :doc:`Returners`).
 

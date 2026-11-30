@@ -147,18 +147,15 @@ tabulate
 Uses the table formatter's rows to draw a plain-text table, as TTP does with
 the `tabulate <https://pypi.org/project/tabulate/>`_ module: gottp has a Go
 port of python-tabulate 0.9.0, so the text is the same except where
-KNOWN_DIFFERENCES says otherwise (dict key order in cells, ``"\x01"`` rows and
-wide characters). The
+KNOWN_DIFFERENCES says otherwise (``"\x01"`` rows and wide characters). The
 first row is the headers. Number columns (``1``, ``-2.5``, ``1.50``, ``1e3``)
 are aligned on the decimal point, other columns to the left, a column is
 usually two wider than its header (``pretty`` adds no padding), trailing spaces are stripped and the text
 has no final newline. A float column prints with ``floatfmt`` (``g`` by
 default, so ``1.50`` prints as ``1.5``). A cell that holds a dict or a list
 prints as Python's ``str()`` of it (``{'ip': '1.1.1.1'}``), its strings
-quoted and escaped as Python's ``repr()`` writes them. gottp's results keep
-no insertion order, so its keys are sorted, but ``ip`` before ``interface``,
-which gives TTP's order for the common ``interface``/``ip address`` template
-(key order is #414). Widths count
+quoted and escaped as Python's ``repr()`` writes them, and its keys in the
+order TTP's results added them (#414). Widths count
 characters, as tabulate does without the optional ``wcwidth`` module, so a
 wide East Asian character counts as one column.
 
@@ -365,8 +362,8 @@ Where Jinja2 renders, gottp also fails in a few places outside the subset:
 As in Jinja2, a ``{% for %}`` loop's body and its ``{% else %}`` body are
 each their own scope: a ``set`` inside them is gone after the loop.
 
-The one difference that renders is the key order of the results' dicts
-(below).
+A dict of the results walks its keys in the order TTP's results added
+them (below).
 
 Supported:
 
@@ -429,13 +426,14 @@ a list, dict or tuple (as ``Markup('1')``), assigns it, joins it with
 passes it through ``default``. Anything else fails: an operator, a
 method, another filter or test, a subscript, or a loop over it.
 
-One difference renders: gottp's results keep no insertion order, so a
-result's dict walks its keys in sorted order. A printed dict
-(``{{ _data_ }}``) lists a record's fields alphabetically. So do
-``.items()``, ``.keys()`` and ``.values()``, ``{% for k in d %}``, and
-``|join``, ``|list``, ``|first`` and the other filters that iterate a dict.
-TTP gives the order it added the keys (#414). A dict the template builds
-keeps the template's order, as in Jinja2.
+A result's dict walks its keys in the order TTP's results added them
+(#414): a printed dict (``{{ _data_ }}``) lists a record's fields in TTP's
+order, and so do ``.items()``, ``.keys()`` and ``.values()``,
+``{% for k in d %}``, and ``|join``, ``|list``, ``|first`` and the other
+filters that iterate a dict. A dict whose order gottp doesn't know (one
+passed to the parse, or one a custom function made) walks its keys
+sorted. A dict the template builds keeps the template's order, as in
+Jinja2. ``tojson`` sorts keys, as Jinja2's does.
 
 n2g
 ---
@@ -467,10 +465,10 @@ node settings such as ``top_label``, ``bottom_label``, ``label`` and
 ``description``), and may have ``label``, ``src_label``, ``trgt_label``,
 ``description``, ``url``, ``link_id`` and ``attributes``. A link's id is
 the md5 of its labels and ends, as in N2G. gottp also fails the parse on:
-a node with ``pic`` (an SVG node), ``attributes`` with more than one tag or
-attribute (the order N2G writes them in is the results' key order, which
-gottp doesn't keep, #376), and a node id or a value N2G formats into its
-XML that holds ``&``, ``<``, ``"`` or a tab or line break.
+a node with ``pic`` (an SVG node), and a node id or a value N2G formats
+into its XML that holds ``&``, ``<``, ``"`` or a tab or line break. The new
+tags and attributes of ``attributes`` are written in the order TTP's
+results have them, as N2G writes them (#414).
 
 **Example:**
 

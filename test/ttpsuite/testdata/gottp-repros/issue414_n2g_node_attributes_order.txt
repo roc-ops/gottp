@@ -1,0 +1,10 @@
+node r1 R1
+ fill false #FFCC00 #000000
+ shape ellipse
+ shadow 2 3 #333333
+ insets 1 2
+node r2 R2
+ insets 4 5
+ shadow 6 7 #444444
+ fill true #00FFCC #111111
+link r1 r2

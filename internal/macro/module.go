@@ -2,6 +2,7 @@ package macro
 
 import (
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"strings"
 
 	"go.starlark.net/starlark"
@@ -167,6 +168,20 @@ func (m *StarlarkModule) ExecuteMacro(name string, data interface{}) (interface{
 
 // GoToStarlark converts a Go value to a Starlark value.
 func (m *StarlarkModule) GoToStarlark(v interface{}) starlark.Value { return m.engine.goToStarlark(v) }
+
+// GoToStarlarkOrdered is GoToStarlark with each map's keys in ko's order
+// (#414).
+func (m *StarlarkModule) GoToStarlarkOrdered(v interface{}, ko *keyorder.Table) starlark.Value {
+	c := Converter{orders: ko}
+	return c.ToStarlark(v)
+}
+
+// StarlarkToGoOrdered is StarlarkToGo recording each dict's key order in
+// ko (#414).
+func (m *StarlarkModule) StarlarkToGoOrdered(v starlark.Value, ko *keyorder.Table) (interface{}, error) {
+	c := Converter{orders: ko}
+	return c.ToGo(v)
+}
 
 // StarlarkToGo converts a Starlark value to a Go value. A value that holds
 // itself fails with ErrCyclicResult.

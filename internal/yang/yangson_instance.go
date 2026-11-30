@@ -2,7 +2,7 @@ package yang
 
 import (
 	"fmt"
-	"sort"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -19,12 +19,10 @@ import (
 // walks it from the root, checking at each node what yangson checks, in
 // yangson's order, and raises the first error as yangson does.
 //
-// The members of an object are visited in the order of their names, the
-// order gottp's results give a dict's keys. yangson visits them in the raw
-// data's order (the order Python TTP's results inserted them), which
-// gottp's results don't keep (#414), so when an instance has several
-// errors gottp may report another one than yangson; the verdict is the
-// same.
+// The members of an object are visited in the raw data's order, as
+// yangson visits them: the order Python TTP's results inserted them
+// (CookOrdered, #414), or the order of their names for a dict whose order
+// isn't known.
 
 // Validation scopes (yangson's ValidationScope).
 const (
@@ -115,7 +113,15 @@ func (n *yinst) instanceRoute() string {
 
 // Cook is DataModel.from_raw.
 func (m *YangsonModel) Cook(data interface{}) (*YangsonInstance, error) {
-	c := &cooker{m: m}
+	return m.CookOrdered(data, nil)
+}
+
+// CookOrdered is Cook with an object's members in the order keys gives
+// its dict's keys, the order Python TTP's results inserted them (#414),
+// which yangson validates them and to_xml writes them in; sorted when keys
+// is nil.
+func (m *YangsonModel) CookOrdered(data interface{}, keys keyorder.KeysFunc) (*YangsonInstance, error) {
+	c := &cooker{m: m, keys: keys}
 	root, err := c.object(m.root, data, "", nil, "")
 	if err != nil {
 		return nil, err
@@ -125,7 +131,8 @@ func (m *YangsonModel) Cook(data interface{}) (*YangsonInstance, error) {
 }
 
 type cooker struct {
-	m *YangsonModel
+	m    *YangsonModel
+	keys keyorder.KeysFunc // a dict's keys in order; nil sorts
 }
 
 // object cooks raw, the value of an internal node sn (the root, a
@@ -141,7 +148,7 @@ func (c *cooker) object(sn *ysNode, raw interface{}, jptr string, parent *yinst,
 		ch *ysNode
 	}
 	var rms []rawMember
-	for qn := range d {
+	for _, qn := range keyorder.Of(c.keys, d) {
 		rm := rawMember{qn: qn}
 		if !strings.HasPrefix(qn, "@") {
 			name, ns := qn, sn.ns
@@ -157,7 +164,6 @@ func (c *cooker) object(sn *ysNode, raw interface{}, jptr string, parent *yinst,
 		}
 		rms = append(rms, rm)
 	}
-	sort.Slice(rms, func(i, j int) bool { return rms[i].qn < rms[j].qn })
 	for _, rm := range rms {
 		if strings.HasPrefix(rm.qn, "@") {
 			// Metadata (RFC 7952): the annotated member must exist; the
@@ -711,12 +717,8 @@ func (c *cooker) metadata(rmo interface{}, jptr, qn string) error {
 		if len(x) == 0 {
 			return nil
 		}
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		first = keys[0]
+		// The first member in the raw data's order (#414).
+		first = keyorder.Of(c.keys, x)[0]
 	case string:
 		if x == "" {
 			return nil

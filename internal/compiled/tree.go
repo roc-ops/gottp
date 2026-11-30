@@ -3,6 +3,7 @@ package compiled
 import (
 	"fmt"
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"slices"
 	"sort"
 	"strings"
@@ -295,12 +296,6 @@ type treeRun struct {
 
 	count  map[*treeGroup]int       // records saved per group
 	lastSM map[*treeGroup]*smRecord // the smRecord of each group's last record
-	// savedOrder is the key order (asmRecord.order) of each record saved
-	// whose group asks for one, keyed by the saved map's identity: a
-	// merge_with_last record rebuilt on it gets its keys first (#376).
-	// An entry holds its map, so the map's memory isn't reused for
-	// another record while the entry lasts.
-	savedOrder map[uintptr]savedKeyOrder
 
 	// ic is where itemize with a path saves (the input's results).
 	ic itemizeCtx
@@ -392,6 +387,7 @@ func (t *treeRun) finish(inputLen int) (interface{}, []yangJob, error) {
 		asmGroups[i] = tg.asm
 	}
 	asm := newTreeAssembler(asmGroups, t.obs != nil, t.save)
+	asm.allOrder = t.r.keyOrder != nil
 	if t.obs != nil {
 		t.lastSM = make(map[*treeGroup]*smRecord)
 		asm.credit = func(g *asmGroup, idx int) {
@@ -403,7 +399,7 @@ func (t *treeRun) finish(inputLen int) (interface{}, []yangJob, error) {
 	}
 	for i := range t.matches {
 		m := &t.matches[i]
-		if err := asm.add(asmMatch{idx: i, group: m.group, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result}); err != nil {
+		if err := asm.add(asmMatch{idx: i, group: m.group, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result, order: m.order}); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -572,13 +568,10 @@ func (t *treeRun) save(rec asmRecord) error {
 
 	pl := r.pipelineFor(tg.cg, t.vars)
 	order := rec.order
-	if rec.group.keyOrder {
-		if target != nil {
-			order = mergedOrder(t.savedOrderOf(target), target, rec.order)
-		}
-		// The record's defaults follow its values, in template order, as
-		// processgrp adds them.
-		order = appendMissing(slices.Clip(order), pl.varOrder)
+	if target != nil {
+		// TTP's reconstruct_last_element: target.copy(), then update
+		// with the record.
+		order = appendMissing(slices.Clone(r.keyOrder.Keys(target)), rec.order)
 	}
 	value, keep, itemized, err := r.runPipeline(pl, result, t.vars, rec.mergeWithLast, &t.ic, order)
 	if err != nil {
@@ -594,62 +587,23 @@ func (t *treeRun) save(rec asmRecord) error {
 		return t.saveItem(tg, value, smr)
 	}
 	if m, ok := value.(map[string]interface{}); ok {
-		if rec.group.keyOrder {
-			if t.savedOrder == nil {
-				t.savedOrder = make(map[uintptr]savedKeyOrder)
-			}
-			saved := m
-			if target != nil {
-				saved = target
-			}
-			t.savedOrder[mapID(saved)] = savedKeyOrder{m: saved, order: order}
-		}
 		return t.saveRecord(tg, m, smr, target)
 	}
 	return t.saveNonDict(tg, value, smr, rec.mergeWithLast)
 }
 
-// savedKeyOrder is a savedOrder entry: the saved map and its key order.
-type savedKeyOrder struct {
-	m     map[string]interface{}
-	order []string
+// setRecordOrder records order, a record's keys in the order TTP's
+// record has them (asmRecord.order), as rec's, with the group's defaults
+// after them in template order, as TTP's processgrp adds them (#376, #414).
+func (r *Runtime) setRecordOrder(rec map[string]interface{}, order []string, pl *groupPipeline) {
+	if r.keyOrder == nil {
+		return
+	}
+	r.keyOrder.Set(rec, appendMissing(slices.Clip(order), pl.defaultOrder))
 }
 
-// savedOrderOf is the key order saved for m, or nil.
-func (t *treeRun) savedOrderOf(m map[string]interface{}) []string {
-	if e, ok := t.savedOrder[mapID(m)]; ok && mapID(e.m) == mapID(m) {
-		return e.order
-	}
-	return nil
-}
-
-// mergedOrder is the key order of a merge_with_last record rebuilt on
-// target, the group's last saved record, as TTP's reconstruct_last_element
-// rebuilds it (target.copy(), then update with the record): target's keys
-// first, in the order it was saved with (last; nil when unknown), then its
-// others (a child group's, a macro's), sorted, then the record's new keys
-// in its own order (#376).
-func mergedOrder(last []string, target map[string]interface{}, own []string) []string {
-	order := make([]string, 0, len(target)+len(own))
-	for _, k := range last {
-		if _, ok := target[k]; ok && !slices.Contains(order, k) {
-			order = append(order, k)
-		}
-	}
-	if len(order) < len(target) {
-		var rest []string
-		for k := range target {
-			if !slices.Contains(order, k) {
-				rest = append(rest, k)
-			}
-		}
-		slices.Sort(rest)
-		order = append(order, rest...)
-	}
-	return appendMissing(order, own)
-}
-
-// appendMissing appends to order the keys of more it lacks.
+// appendMissing appends to order the keys of more it lacks; order itself
+// when it lacks none.
 func appendMissing(order, more []string) []string {
 	for _, k := range more {
 		if !slices.Contains(order, k) {
@@ -684,7 +638,7 @@ func (t *treeRun) saveNonDict(tg *treeGroup, value interface{}, smr *smRecord, m
 		}
 		return nil
 	}
-	if _, err := saveAt(t.results, parts, value, smr, t.obs, t.r.intKeys); err != nil {
+	if _, err := saveAt(t.results, parts, value, smr, t.obs, t.r.intKeys, t.r.keyOrder); err != nil {
 		return err
 	}
 	t.count[tg]++
@@ -721,7 +675,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		if smr != nil {
 			before = snapshotShape(target)
 		}
-		if err := mergeRecursively(target, m, t.r.intKeys); err != nil {
+		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
 			return err
 		}
 		if smr != nil {
@@ -747,7 +701,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		// validates the record's own fields as it was parsed.
 		yrec = copyRecord(m)
 	}
-	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys); !saved || err != nil {
+	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
 	if merges {
@@ -782,7 +736,7 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	}
 	parts[len(parts)-1].formatter = "*"
 	rec := t.ic.rec // the record item came from, for YANG
-	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys); !saved || err != nil {
+	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
 	if tg == t.top {
@@ -1082,7 +1036,7 @@ func (r *Runtime) resolveSegment(seg string, m map[string]interface{}, vars map[
 // was stored at. It reports whether data was stored (an empty record or
 // value is not added to a list), and fails where TTP raises saving a value
 // that is not a dict (saveCurElementsAt).
-func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr *smRecord, obs *smObserver, ik *IntKeys) (bool, error) {
+func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr *smRecord, obs *smObserver, ik *IntKeys, ko *keyorder.Table) (bool, error) {
 	// An empty record already at the path is filled by data (TTP updates
 	// it; saveCurElements stores data in its place), so its matches belong
 	// to data's record.
@@ -1098,7 +1052,7 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 		}
 		fresh = !isMap && len(el) == 0 && parts[len(parts)-1].key != "_"
 	}
-	saved, at, err := saveCurElementsAt(root, parts, data, ik)
+	saved, at, err := saveCurElementsAt(root, parts, data, ik, ko)
 	if err != nil {
 		return false, err
 	}
@@ -1230,8 +1184,8 @@ const (
 
 // saveCurElements ports save_curelements for a record saved at parts below
 // root (the top group's last record).
-func saveCurElements(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys) (saveResult, error) {
-	saved, _, err := saveCurElementsAt(root, parts, data, ik)
+func saveCurElements(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table) (saveResult, error) {
+	saved, _, err := saveCurElementsAt(root, parts, data, ik, ko)
 	return saved, err
 }
 
@@ -1244,10 +1198,10 @@ func saveCurElements(root map[string]interface{}, parts []pathPart, data interfa
 // calls a dict method on it raises: it updates an empty element (any value
 // but an empty string or list, or a list of pairs, raises), it merges into
 // a "**" or "_" path, and so on (pyDictUpdate).
-func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys) (saveResult, []pathPart, error) {
+func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table) (saveResult, []pathPart, error) {
 	orig := parts
 	parts = append([]pathPart(nil), parts...)
-	e, err := dictByPath(parts, root, ik)
+	e, err := dictByPath(parts, root, ik, ko)
 	if err != nil {
 		return saveSkipped, orig, err
 	}
@@ -1281,9 +1235,11 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			if err := ik.strKeysOnto(el, dataMap); err != nil {
 				return saveSkipped, orig, err
 			}
+			ko.Update(dataMap, el)
 			for k, v := range el {
 				dataMap[k] = v
 			}
+			ko.Update(el, dataMap)
 			for k, v := range dataMap {
 				el[k] = v
 			}
@@ -1291,7 +1247,7 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			if err := ik.checkValueToList(parts); err != nil {
 				return saveSkipped, orig, err
 			}
-			if err := valueToList(root, parts, data, ik); err != nil {
+			if err := valueToList(root, parts, data, ik, ko); err != nil {
 				return saveSkipped, orig, err
 			}
 			if parts[len(parts)-1].key == "_" {
@@ -1306,11 +1262,12 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			if replaceEmpty(root, parts, el, dataMap) {
 				return saveStored, orig, nil
 			}
+			ko.Update(el, dataMap)
 			for k, v := range dataMap {
 				el[k] = v
 			}
 		default:
-			if err := pyDictUpdate(el, data); err != nil {
+			if err := pyDictUpdate(el, data, ko); err != nil {
 				return saveSkipped, orig, err
 			}
 		}
@@ -1351,7 +1308,7 @@ func truthy(v interface{}) bool {
 // missing keys as list_to_dict_fwd does and entering the last item of every
 // list, and returns the element at the end (a map, or a *listRef). With ik
 // (dynamic_path_key_to_int) it records the keys TTP makes ints.
-func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys) (interface{}, error) {
+func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, ko *keyorder.Table) (interface{}, error) {
 	cur := element
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
@@ -1378,6 +1335,7 @@ func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys) (
 			if err != nil {
 				return nil, err
 			}
+			ko.Add(cur, name)
 			for k, nv := range branch {
 				cur[k] = nv
 			}
@@ -1463,7 +1421,7 @@ func listToDictFwd(parts []pathPart, ik *IntKeys) (map[string]interface{}, error
 // valueToList ports value_to_list: the map at parts below data becomes a
 // list holding it and result; with a "_" last segment result is merged into
 // it instead.
-func valueToList(data map[string]interface{}, parts []pathPart, result interface{}, ik *IntKeys) error {
+func valueToList(data map[string]interface{}, parts []pathPart, result interface{}, ik *IntKeys, ko *keyorder.Table) error {
 	var cur interface{} = data
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
@@ -1481,7 +1439,7 @@ func valueToList(data map[string]interface{}, parts []pathPart, result interface
 				if err := ik.strKeysOnto(m, result); err != nil {
 					return err
 				}
-				return pyDictUpdate(m, result)
+				return pyDictUpdate(m, result, ko)
 			}
 			i++
 			name = parts[i].key
@@ -1533,20 +1491,22 @@ func replaceEmpty(root map[string]interface{}, parts []pathPart, el, data map[st
 // mergeRecursively ports _merge_recursively: data's values go into element,
 // merging into maps element already holds. A key of data that ik records
 // as an int stays one in element.
-func mergeRecursively(element, data map[string]interface{}, ik *IntKeys) error {
+func mergeRecursively(element, data map[string]interface{}, ik *IntKeys, ko *keyorder.Table) error {
 	// TTP's element.get(nk) misses an int key for the str nk, and sets
 	// the str key beside it.
 	if err := ik.strKeysOnto(element, data); err != nil {
 		return err
 	}
-	for _, k := range ik.mergeOrder(data) {
+	// In data's order, int keys and str keys (#406), the order new keys
+	// go into element in.
+	for _, k := range ko.Keys(data) {
 		v := data[k]
 		if dm, ok := v.(map[string]interface{}); ok {
 			if em, ok := element[k].(map[string]interface{}); ok && len(em) > 0 {
 				if err := ik.moved(data, element, k); err != nil {
 					return err
 				}
-				if err := mergeRecursively(em, dm, ik); err != nil {
+				if err := mergeRecursively(em, dm, ik, ko); err != nil {
 					return err
 				}
 				continue
@@ -1555,6 +1515,7 @@ func mergeRecursively(element, data map[string]interface{}, ik *IntKeys) error {
 		if err := ik.moved(data, element, k); err != nil {
 			return err
 		}
+		ko.Add(element, k)
 		element[k] = v
 	}
 	return nil
