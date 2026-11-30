@@ -1,0 +1,4 @@
+submodule csub { yang-version 1.1; belongs-to c { prefix c; }
+  feature fs;
+  augment "/c:top/c:mcont" { leaf fromsub { type int8; } leaf fsub2 { if-feature fs; type string; } }
+}

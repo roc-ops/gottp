@@ -1,0 +1,5 @@
+<group name="t276:devices.device*">
+device {{ name }}
+ {{ enabled | set(True) }}
+</group>
+<output validate_yangson="yang_mod_dir='../gottp-repros/issue276_yang.extended', yang_mod_lib='../gottp-repros/issue276_yang.extended/library.json', to_xml=True"/>

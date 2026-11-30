@@ -1,0 +1,2 @@
+module e { namespace "urn:e"; prefix e; import d { prefix d; revision-date 2020-01-01; }
+  container top { leaf v { type d:dt; } } }

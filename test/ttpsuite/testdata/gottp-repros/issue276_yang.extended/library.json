@@ -1,0 +1,13 @@
+{
+  "ietf-yang-library:modules-state": {
+    "module-set-id": "",
+    "module": [
+      {
+        "name": "t276",
+        "revision": "2024-01-01",
+        "namespace": "urn:t:t276",
+        "conformance-type": "implement"
+      }
+    ]
+  }
+}

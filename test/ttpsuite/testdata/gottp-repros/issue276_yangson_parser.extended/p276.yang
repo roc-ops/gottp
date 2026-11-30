@@ -1,0 +1,9 @@
+module p276 {
+  namespace "urn:p276"; prefix p;
+  container top {
+    leaf w { type string { pattern '\w+'; } }
+    leaf s { type string { pattern '\S+'; } }
+    leaf ml { type string { pattern "x
+        y"; } }
+  }
+}

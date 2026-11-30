@@ -1,0 +1,4 @@
+module b { yang-version 1.1; namespace "urn:b"; prefix b; import a { prefix a; }
+  identity bb; identity bd { base bb; base a:d1; }
+  augment "/a:top" { when "a:r = 15"; leaf baug { type string; } }
+}

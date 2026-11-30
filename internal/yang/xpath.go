@@ -144,6 +144,10 @@ type xctx struct {
 	// nodes counts the nodes the evaluation has made, against
 	// maxWhenNodes.
 	nodes int
+	// complete is set when the data tree is a whole instance
+	// (validate_yangson's port), so an absent node is known to be absent
+	// unless yangson would supply it as a default.
+	complete *Validator
 }
 
 // maxWhenNodes is the most nodes the evaluation of a when may visit;
@@ -632,6 +636,9 @@ func (c *xctx) children(n *xnode, name string, kids []*xnode) ([]*xnode, bool) {
 		return kids, false
 	}
 	v, present := m[name]
+	if !present && c.complete != nil && !c.complete.mayDefault(child) {
+		return kids, true
+	}
 	if !present {
 		// An absent node is not known to be absent: another group, input
 		// or processing step may provide it, a leaf may have a default

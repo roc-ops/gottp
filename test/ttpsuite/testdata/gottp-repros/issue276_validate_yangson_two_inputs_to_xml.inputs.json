@@ -1,0 +1,1 @@
+[{"name": "in1", "data": "device r1\n mtu 1500\n tag a\n tag b\n"}, {"name": "in2", "data": "device r2\n mtu 1600\n"}]

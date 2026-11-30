@@ -1,0 +1,12 @@
+[
+ {
+  "result": [
+   "<content-data xmlns=\"urn:ietf:params:xml:ns:yang:ietf-yang-instance-data\"><devices xmlns=\"urn:t:t276\"><device><name>r1</name><enabled>true</enabled></device></devices></content-data>"
+  ],
+  "exception": {},
+  "valid": {
+   "0": true
+  },
+  "comment": ""
+ }
+]

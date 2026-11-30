@@ -37,6 +37,8 @@ func SideEffectFunction(scope Scope, name string) (effect string, ok bool) {
 //     (writes a file) or "syslog" (sends UDP packets);
 //   - an output with format="excel" and update set, which reads the
 //     workbook it updates;
+//   - an output that runs validate_yangson, which reads YANG modules
+//     (and a YANG library) from files;
 //   - a built-in function that prints or makes network queries
 //     (SideEffectFunction), unless custom says the caller provides a
 //     function of that name.
@@ -118,6 +120,9 @@ func CheckSandbox(t *CompiledTemplate, custom func(scope Scope, name string) boo
 			case "syslog":
 				return refuse("%s: returner=%q sends UDP packets", label, r)
 			}
+		}
+		if UsesValidateYangson(out) && (custom == nil || !custom(ScopeOutput, "validate_yangson")) {
+			return refuse("%s: output function validate_yangson reads YANG module files", label)
 		}
 		if out.Format == "excel" && (custom == nil || !custom(ScopeOutput, "excel") && !custom(ScopeFormatter, "excel")) {
 			if update, ok := out.Setting("update"); ok && !output.PythonFalsy(update) {

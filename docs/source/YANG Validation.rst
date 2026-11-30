@@ -2,10 +2,24 @@ YANG Validation
 ===============
 
 GoTTP can check a group's records against a YANG schema. This is a gottp
-feature. Python TTP's nearest equivalent is the output function
-``validate_yangson``, which gottp doesn't port: a template that uses it
-compiles with a warning and fails the parse
-(`#276 <https://github.com/roc-ops/gottp/issues/276>`_).
+feature, with its own rules, described here.
+
+Python TTP validates the results against YANG modules with the output
+function ``validate_yangson``, which gottp ports too
+(`#276 <https://github.com/roc-ops/gottp/issues/276>`_; see
+:doc:`Outputs/Functions`). The two share gottp's YANG engine but differ:
+
+* ``validate_yangson`` validates the whole result of each input as an RFC
+  7951 instance, from the root, and gives yangson's verdicts and errors
+  (where gottp can decide them) in the output's result, in TTP's shape. It loads the modules from a directory
+  and a YANG library, as yangson does, and fails the parse where gottp can't
+  decide what yangson does (a ``when`` or ``must`` outside the XPath subset
+  below, for one), rather than give another verdict.
+* The group ``yang`` attribute validates each group's records against the
+  node its path names, with ``ParseWithValidation``, and reports gottp's own
+  errors and warnings beside the results, which it doesn't change. It is
+  lenient where parsed records may be incomplete (a missing key is a
+  warning, a ``when`` it can't decide is unknown).
 
 Turning it on
 -------------

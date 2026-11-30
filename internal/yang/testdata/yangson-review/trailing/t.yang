@@ -1,0 +1,5 @@
+module t {
+  namespace "urn:t"; prefix t;
+  leaf x { type string; }
+}
+leaf y;

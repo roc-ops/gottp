@@ -1,0 +1,6 @@
+{"s:top":{"other":"x"}}	all	all	"valid"
+{"s:top":{}}	all	all	"valid"
+{"s:top":{"ii":"/s:top/s:other","other":"x"}}	all	all	"valid"
+{"s:top":{"big":"a"}}	all	all	"yangson.exceptions.YangTypeError: {/s:top/big} invalid-type: pattern 'a{1001}': a"
+{"s:top":{"en":"y"}}	all	all	"valid"
+{"s:top":{"en":"x"}}	all	all	"valid"

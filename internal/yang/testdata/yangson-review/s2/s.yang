@@ -1,0 +1,10 @@
+module s {
+  namespace "urn:s"; prefix s;
+  feature f;
+  container top {
+    leaf ii { type instance-identifier; }
+    leaf big { type string { pattern 'a{1001}'; } }
+    leaf en { type enumeration { enum x { if-feature f; } enum y; } }
+    leaf other { type string; }
+  }
+}

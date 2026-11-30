@@ -1,0 +1,6 @@
+module q276 {
+  namespace "urn:q276"; prefix q;
+  container top {
+    leaf d { type string { pattern "\d+"; } }
+  }
+}

@@ -1,0 +1,4 @@
+{"ietf-yang-library:modules-state": {"module-set-id": "", "module": [
+ {"name":"d","revision":"2020-01-01","namespace":"urn:d","conformance-type":"import"},
+ {"name":"d","revision":"2021-01-01","namespace":"urn:d","conformance-type":"implement"},
+ {"name":"e","revision":"","namespace":"urn:e","conformance-type":"implement"}]}}

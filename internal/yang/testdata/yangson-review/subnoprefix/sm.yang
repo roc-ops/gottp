@@ -1,0 +1,4 @@
+module sm {
+  namespace "urn:sm"; prefix sm;
+  include smsub;
+}

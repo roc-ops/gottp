@@ -2,25 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 193 / skipped-by-issue 6 / design 6 of 205
-gottp repros: pass 962 / skipped-by-issue 1 / design 33 of 996
-source-map parity: same 1195 / diverge 0 of 1195
-stream snapshots: 771 streamable of 1195 cases
-TTP 0.10.1 suite: pass 189 / skipped-by-issue 6 / design 5 of 200
-gottp repros: pass 939 / skipped-by-issue 3 / design 33 of 975
-source-map parity: same 1178 / diverge 0 of 1178
-stream snapshots: 759 streamable of 1178 cases
-TTP 0.10.1 suite: pass 185 / skipped-by-issue 10 / design 5 of 200
-gottp repros: pass 937 / skipped-by-issue 1 / design 33 of 971
-source-map parity: same 1174 / diverge 0 of 1174
-stream snapshots: 767 streamable of 1174 cases
+TTP 0.10.1 suite: pass 197 / skipped-by-issue 2 / design 6 of 205
+gottp repros: pass 983 / skipped-by-issue 2 / design 33 of 1018
+source-map parity: same 1217 / diverge 0 of 1217
+stream snapshots: 775 streamable of 1217 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -999,6 +991,28 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue347_get_template_starts_with_group` | `get_template` of a template that starts with `<group>`: TTP wraps it in `<template>` with the text beside the tags (#347) | passes |
 | `issue347_get_template_template_without_tags` | `get_template` of a `<template>` without tags: TTP writes it inside an `_anonymous_` group (#347) | passes |
 | `issue347_get_template_text_extend` | `get_template` of `<extend>`s of a text-only template, in a group and at the top: the text goes into the parent's text, the blank tail after the tag is dropped (#347) | passes |
+| `issue276_validate_yangson_valid_metadata` | output `validate_yangson` with a YANG library file: `{"result", "exception": {}, "valid": {"0": true}, "comment": ""}` (#276) | passes |
+| `issue276_validate_yangson_valid_metadata_false` | with `metadata=False`, valid results are returned as they are (#276) | passes |
+| `issue276_validate_yangson_out_of_range_metadata_false` | a value outside its `range` makes `metadata=False` return `False` (#276) | passes |
+| `issue276_validate_yangson_to_xml` | `to_xml=True` puts each item's XML in `result` (#276) | passes |
+| `issue276_validate_yangson_to_xml_metadata_false` | `to_xml=True, metadata=False` returns the XML (#276) | passes |
+| `issue276_validate_yangson_to_xml_key_order` | `to_xml` writes a record's members in name order; TTP in the results' insertion order (#276, #265) | #265 |
+| `issue276_validate_yangson_duplicate_key_syntax_scope` | a repeated list key is valid with `validation_scope='syntax'` (#276) | passes |
+| `issue276_validate_yangson_duplicate_key_metadata_false` | ...and invalid with the default scope (#276) | passes |
+| `issue276_validate_yangson_config_content_type` | `content_type='config'` accepts configuration (#276) | passes |
+| `issue276_validate_yangson_state_in_config_metadata_false` | `content_type='config'` rejects state data (#276) | passes |
+| `issue276_validate_yangson_state_all_content` | the default content type accepts state data (#276) | passes |
+| `issue276_validate_yangson_bad_scope_metadata_false` | an unknown `validation_scope` makes every item invalid (#276) | passes |
+| `issue276_validate_yangson_missing_dir_metadata_false` | a missing module directory fails to load the data model: `False` (#276) | passes |
+| `issue276_validate_yangson_functions_attribute` | `functions="validate_yangson(...)"` (#276) | passes |
+| `issue276_validate_yangson_per_template` | `results="per_template"`: `valid` is a bool (#276) | passes |
+| `issue276_validate_yangson_library_in_tag` | the YANG library in the output tag's text, with `load="text"` (#276) | passes |
+| `issue276_validate_yangson_two_inputs_one_invalid` | two inputs, one invalid, with `metadata=False` (#276) | passes |
+| `issue276_validate_yangson_two_inputs_to_xml` | two inputs with `to_xml=True`, a leaf-list among the members (#276) | passes |
+| `issue276_validate_yangson_python_word_escape` | `pattern '\w+'` takes `a_b`: outside a class `\w` is Python's (#276) | passes |
+| `issue276_validate_yangson_python_space_escape` | `pattern '\S+'` rejects a no-break space: Python's `\s` is Unicode whitespace (#276) | passes |
+| `issue276_validate_yangson_multiline_string` | a multi-line double-quoted `pattern` keeps its line break and indentation, as yangson reads it (#276) | passes |
+| `issue276_validate_yangson_dq_escape_metadata_false` | `pattern "\d+"` (an invalid escape in a double-quoted string) fails to load the data model: `False` (#276) | passes |
 
 ## Source-map parity
 
@@ -1048,20 +1062,19 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 
 | Issue | Cases | Also | Title |
 |---|---|---|---|
-| #276 | 4 |  | Output function validate_yangson (yangson YANG validation) is not ported |
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 10 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed under #336 (`resuball` with a dict variable whose order matters). The table is built from `known_failures.json`; recount it from there when it changes.
+That is 2 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue: `issue276_validate_yangson_to_xml_key_order` under #265 and `issue293_lookup_macro_edit_shared` under #383. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 
 ## Python macros (design)
 
-24 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 15 of the 24 pass. Two of them (`test_tail_match_no_group_functions_processing` and `test_interface_template_not_collecting_all_data_solution`) pass since #212, which reads a generator expression argument, an unknown escape and iterating a string as Python does, and adds `bin()`.
+24 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 18 of the 24 pass. Two of them (`test_tail_match_no_group_functions_processing` and `test_interface_template_not_collecting_all_data_solution`) pass since #212, which reads a generator expression argument, an unknown escape and iterating a string as Python does, and adds `bin()`.
 
 - **6 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, `import re`, f-strings, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API). One of them, `test_get_template_method_nested_templates`, has a twin repro with the macros written without f-strings, `issue347_get_template_nested_extends`, which passes.
-- The other 3 fail first on #276 (`validate_yangson`).
+- The other 3, the `test_yangson_*` cases, pass since #276 ports `validate_yangson`.
 
 gottp has no CPython engine: the `python` build tag meant to run one never compiled and was removed (#104). A `<macro language="python">` compiles with a warning, and a parse that calls one of its macros fails. These templates don't set `language="python"`, so they would run as Starlark in any case.
 

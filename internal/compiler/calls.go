@@ -111,9 +111,8 @@ var scopeNames = sync.OnceValue(func() map[Scope]knownNames {
 		ScopeMatch: build(ScopeMatch, match.NewRegistry().Names(), matchExtra...),
 		ScopeGroup: build(ScopeGroup, group.NewRegistry().Names(), "macro", "void", "itemize", "lookup"),
 		ScopeInput: build(ScopeInput, input.NewRegistry().Names(), "macro"),
-		// macro, deepdiff and validate are run by the runtime
-		// (runOutput), and validate_yangson fails the parse
-		// (UnportedOutput).
+		// macro, deepdiff, validate and validate_yangson are run by
+		// the runtime (runOutput).
 		ScopeOutput: build(ScopeOutput, output.NewRegistry().FunctionNames(), "macro", "deepdiff", "validate", "validate_yangson"),
 	}
 })
@@ -231,6 +230,9 @@ func checkCalls(t *CompiledTemplate, compileVars map[string]interface{}) error {
 				if returner = strings.TrimSpace(returner); returner == "file" || returner == "syslog" {
 					c.warnings = append(c.warnings, fmt.Sprintf("%s: returner=%q does nothing in the browser (js/wasm) build, which has no filesystem or network; as in Python TTP, the output returns its data unchanged unless the returners include \"self\"", scope, returner))
 				}
+			}
+			if UsesValidateYangson(out) {
+				c.warnings = append(c.warnings, fmt.Sprintf("%s: output function validate_yangson reads YANG module files, which the browser (js/wasm) build can't; the parse fails", scope))
 			}
 		}
 		if v, ok := out.Attributes["macro"]; ok {
@@ -1274,28 +1276,33 @@ func afterSetWarning(lines []string) string {
 	return fmt.Sprintf("%s%s: not portable to Python TTP: gottp matches the text and variables after a set() variable on a line with text, but TTP ends the line's regex at the set() variable, so the two can match different lines and give different values (#338)", lines[0], more)
 }
 
-// Issues that track the Python TTP output features gottp doesn't port.
-const (
-	issueValidateYangson = 276
-	issueN2G             = 277
-)
+// issueN2G tracks the Python TTP output feature gottp doesn't port.
+const issueN2G = 277
 
 // UnportedOutput returns the error for an output that uses a Python TTP
-// output feature gottp doesn't port: the validate_yangson function or the
-// n2g formatter. The compiler warns about it and the parse fails, rather
-// than skip it and return the results unvalidated or unformatted.
+// output feature gottp doesn't port: the n2g formatter. The compiler warns
+// about it and the parse fails, rather than skip it and return the results
+// unformatted.
 func UnportedOutput(out *CompiledOutput) error {
-	_, yangson := out.Attributes["validate_yangson"]
-	for _, cl := range out.Calls() {
-		yangson = yangson || cl.Name == "validate_yangson"
-	}
-	if yangson {
-		return fmt.Errorf("output function validate_yangson is not supported by gottp: Python TTP validates the results with the yangson library, which gottp doesn't port (#%d)", issueValidateYangson)
-	}
 	if out.Format == "n2g" {
 		return fmt.Errorf("output format n2g is not supported by gottp: Python TTP draws the diagram with the N2G library, which gottp doesn't port (#%d)", issueN2G)
 	}
 	return nil
+}
+
+// UsesValidateYangson reports whether out runs the output function
+// validate_yangson: as an attribute (or a setting in the tag's body) or
+// in its functions.
+func UsesValidateYangson(out *CompiledOutput) bool {
+	if _, ok := out.Attributes["validate_yangson"]; ok {
+		return true
+	}
+	for _, cl := range out.Calls() {
+		if cl.Name == "validate_yangson" {
+			return true
+		}
+	}
+	return false
 }
 
 // checkFormat warns about an output whose format names no formatter, which

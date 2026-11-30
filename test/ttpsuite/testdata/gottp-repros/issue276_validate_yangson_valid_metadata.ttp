@@ -1,0 +1,7 @@
+<group name="t276:devices.device*">
+device {{ name }}
+ mtu {{ mtu | to_int }}
+ shutdown {{ enabled | set(False) }}
+ tag {{ tag | to_list | joinmatches }}
+</group>
+<output validate_yangson="yang_mod_dir='../gottp-repros/issue276_yang.extended', yang_mod_lib='../gottp-repros/issue276_yang.extended/library.json'"/>

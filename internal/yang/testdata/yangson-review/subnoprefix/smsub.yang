@@ -1,0 +1,4 @@
+submodule smsub {
+  belongs-to sm;
+  leaf x { type string; }
+}

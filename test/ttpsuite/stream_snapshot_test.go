@@ -125,6 +125,8 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue80_output_validate_nonstring_keys":                                      "<output validate> replaces Parse's result with the validation verdict",
 	"gottp-repros/issue80_output_validate_per_input_list":                                      "<output validate> replaces Parse's result with the validation verdict",
 	"gottp-repros/issue80_output_validate_per_template_info_from_vars":                         "<output validate> replaces Parse's result with the validation verdict",
+	"gottp-repros/issue276_validate_yangson_dq_escape_metadata_false":                          "<output validate_yangson> replaces Parse's result with False",
+	"gottp-repros/issue276_validate_yangson_python_space_escape":                               "<output validate_yangson> replaces Parse's result with False",
 	"gottp-repros/issue200_json_output_escapes":                                                "<output format=json> turns Parse's result into text",
 	"gottp-repros/issue200_json_output_macro_keys":                                             "<output format=json> turns Parse's result into text",
 	"gottp-repros/issue208_json_output_whole_float":                                            "<output format=json> turns Parse's result into text",

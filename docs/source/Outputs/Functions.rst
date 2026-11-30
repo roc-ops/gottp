@@ -11,6 +11,8 @@ GoTTP supports the following output functions:
 * **macro** - Pass the whole results through a macro function
 * **deepdiff** - Compare the results with other results or a template variable
 * **validate** - Validate the results with Cerberus (see `validate`_)
+* **validate_yangson** - Validate the results against YANG modules, as
+  Python TTP does with yangson (see `validate_yangson`_)
 * **functions** - Pipe-separated list of output functions
 
 Each function can also be written as an attribute of the ``<output>`` tag,
@@ -44,14 +46,6 @@ function.
 A formatter's name is not an output function: ``functions="json"`` warns at
 compile time and is skipped, as in Python TTP, which logs an error. Use
 ``format="json"``.
-
-Not supported:
-
-* ``validate_yangson`` isn't ported
-  (`#276 <https://github.com/roc-ops/gottp/issues/276>`_): the template
-  compiles with a warning and the parse fails, in the attribute form and in
-  ``functions=``. For YANG validation use the group ``yang`` attribute; see
-  :doc:`../YANG Validation`.
 
 traverse
 --------
@@ -369,3 +363,137 @@ Cerberus does (a ``regex`` beyond gottp's regex engine; see
 With the peers ``1.2.3.4`` and ``3.3.3.3`` this gives ``[{"valid": false,
 "info": "NTP peers valid", "errors": {"ntp_peers": [{"1": [{"peer":
 ["unallowed value 3.3.3.3"]}]}]}}]``.
+
+validate_yangson
+----------------
+
+``validate_yangson="yang_mod_dir, yang_mod_lib=None, validation_scope='all', content_type='all', to_xml=False, metadata=True"``
+
+Validates the results against YANG modules as Python TTP does with the
+yangson library (1.6.7). gottp runs no Python: it ports yangson's checks
+onto its own YANG engine (the one behind the group ``yang`` attribute, see
+:doc:`../YANG Validation`). Where it can decide what yangson does, its
+verdict and the error text it reports are yangson's; where it can't, the
+parse fails (see below).
+
+**The data model.** The YANG library (RFC 7895
+``ietf-yang-library:modules-state`` JSON, the only form yangson 1.6.7 reads)
+is, in this order:
+
+* the output tag's text, with ``load="text"``;
+* the file ``yang_mod_lib`` names;
+* made from every ``.yang`` file in ``yang_mod_dir``, as TTP's
+  ``_make_library`` makes it: each module at its first revision, with every
+  feature it and its submodules define, implemented unless it has no data
+  nodes, augments or identities at its top (then it is import-only).
+
+The modules are read from ``yang_mod_dir``, as ``NAME@REVISION.yang`` or
+``NAME.yang``. A library or module yangson can't load (a missing file, an
+RFC 8525 ``yang-library``, a module the library doesn't list but another
+imports) gives TTP's result for it: ``"comment"`` is ``Failed to instantiate
+DataModel, check YANG library and path to YANG modules.``, ``"exception"``
+the error, ``"success"`` is ``False`` and ``"valid"`` is ``{}``; with
+``metadata=False``, ``False``.
+
+The module files are read as yangson reads them: as UTF-8 (a file that
+isn't fails with ``UnicodeDecodeError``), with yangson's parser, so a
+double-quoted string keeps its line breaks and indentation and an escape
+other than ``\n``, ``\t``, ``\"`` and ``\\`` fails to load
+(``InvalidArgument``). A ``pattern`` is compiled as yangson compiles it
+(elementpath's translation to Python's ``re``): an escape outside a
+character class has Python's meaning (``\w`` is a letter, a digit or
+``_``, ``\s`` is any Unicode whitespace), one inside a class XSD's; class
+subtraction, ``\i``, ``\c`` and ``\p{IsBlock}`` work, and a pattern
+elementpath rejects fails to load (``InvalidArgument``).
+
+**The validation.** Each item of the results (one per input with
+``results="per_input"``, the default) is an RFC 7951 JSON instance: the top
+names are qualified with their module (``"ietf-interfaces:interfaces"``),
+lists and leaf-lists are lists, ``int64``, ``uint64`` and ``decimal64``
+values are strings, an ``empty`` leaf is ``[None]``. A ``per_template``
+result (a dict) is validated as it is; any other value isn't validated.
+yangson's checks apply: unknown members, value types, ``pattern``,
+``length`` and ``range``, enumerations, bits and identities, mandatory nodes
+and choices, ``when``, ``must``, list keys, ``unique``, ``min-elements`` and
+``max-elements``, repeated leaf-list values, leafref targets, and content
+types. ``validation_scope`` is ``all``, ``syntax`` (types and the schema) or
+``semantics`` (``must``, keys, ``unique``, counts and leafref targets);
+``content_type`` is ``all``, ``config`` or ``nonconfig``. Any other value
+makes each item invalid with ``UnboundLocalError``, as in TTP.
+
+**The result.** With ``metadata=True`` (the default) the output returns
+``{"result": results, "exception": {index: text}, "valid": {index: bool},
+"comment": ""}``, ``index`` being the item's (``"0"``, ``"1"``, ...); for a
+``per_template`` dict, ``"valid"`` is the bool and ``"exception"`` the text.
+``text`` is the exception yangson raised, as the last line of the traceback
+TTP's result holds: ``yangson.exceptions.SchemaError:
+{/t:devices/device[name="r1"]} missing-data: expected 'mtu'``. With
+``to_xml=True``, ``"result"`` holds each valid item's XML encoding (yangson's
+``to_xml``) in place of the results. With ``metadata=False`` the output
+returns ``"result"`` when every item is valid, and ``False`` otherwise.
+
+Where gottp can't decide what yangson does, the parse fails with an error
+that starts ``output function validate_yangson failed: gottp can't decide
+what yangson does here:`` and names the construct, rather than return a
+verdict that may differ from yangson's:
+
+* when an item has it: a ``when`` or ``must`` outside gottp's XPath subset
+  (absolute paths, predicates, arithmetic; see :doc:`../YANG Validation`), a
+  leafref path with a predicate, a leafref, ``unique`` or ``when`` that
+  reaches an absent node with a default, metadata annotations, and an RPC or
+  notification in the data;
+* when an item has a value of the node: an ``instance-identifier``, an
+  identityref with several bases, an ``if-feature`` on an enum or bit of a
+  typedef, a decimal64 ``NaN``, and a ``pattern`` Go's regular expressions
+  can't express (a repeat over 1000), and an ``anydata`` value nested more
+  than 100 deep;
+* when the data model loads: a ``deviation``; a refine gottp doesn't apply;
+  a YANG library that lists one module at two revisions; a ``pattern``
+  whose translation Python's ``re`` may reject (``\q``, ``a{3,2}``,
+  ``(?:a)``), where yangson's DataModel fails or may; statements or schema
+  nodes nested more than 100 deep, or a module whose nesting,
+  ``+``-joined strings and escapes take yangson's recursive parser more
+  than 600 calls deep, where yangson raises ``RecursionError`` near
+  Python's recursion limit; a gottp built with a Go whose Unicode tables
+  aren't version 15.0.0 (Python 3.12's), which gottp's port of Python's
+  Unicode handling was checked against; and modules goyang (which gottp loads them with) rejects where yangson
+  may not, such as a derived type whose ``range`` or ``length`` is wider
+  than its base's, or a ``choice`` directly inside a ``choice``.
+
+The ``Sandbox`` option refuses ``validate_yangson``, which reads files, and
+the browser (js/wasm) build, which has no filesystem, fails the parse with
+it.
+
+**Differences from Python TTP:**
+
+* ``"exception"`` holds the last line of TTP's traceback, not the whole
+  traceback (whose other lines name TTP's and yangson's source files).
+* An object's members are checked, and written by ``to_xml``, in the order of
+  their names, the order gottp's results give a dict's keys; yangson takes
+  the order TTP's results inserted them
+  (`#265 <https://github.com/roc-ops/gottp/issues/265>`_). So with several
+  errors gottp may report another one than TTP, and ``to_xml``'s elements may
+  come in another order.
+* TTP keeps the modules its library generation read in module-level
+  variables, so a later ``validate_yangson`` in the same Python process also
+  lists the modules of earlier calls' directories; gottp reads each
+  directory afresh.
+
+**Example:**
+
+.. code-block:: xml
+
+   <group name="t:devices.device*">
+   device {{ name }}
+    mtu {{ mtu | to_int }}
+   </group>
+   <output validate_yangson="yang_mod_dir='yang', metadata=True"/>
+
+With ``yang/t.yang`` defining ``container devices { list device { key name;
+leaf name { type string; } leaf mtu { type uint16 { range "68..9216"; } } }
+}`` in module ``t`` and the data ``device r1`` / `` mtu 1500``, the result
+is ``[{"result": [{"t:devices": {"device": [{"name": "r1", "mtu": 1500}]}}],
+"exception": {}, "valid": {"0": true}, "comment": ""}]``. With `` mtu 10``,
+``"valid"`` is ``{"0": false}`` and ``"exception"`` is ``{"0":
+"yangson.exceptions.YangTypeError: {/t:devices/device[name=\"r1\"]/mtu}
+invalid-type: not in range"}``.

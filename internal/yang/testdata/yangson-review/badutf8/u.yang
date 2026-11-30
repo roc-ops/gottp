@@ -1,0 +1,5 @@
+module u {
+  namespace "urn:u"; prefix u;
+  description "café";
+  leaf x { type string; }
+}

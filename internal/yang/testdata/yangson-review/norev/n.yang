@@ -1,0 +1,4 @@
+module n {
+  namespace "urn:n"; prefix n;
+  leaf x { type string; }
+}

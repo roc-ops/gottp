@@ -261,7 +261,7 @@ Some common match variable functions:
 
 The full list, with GoTTP's differences, is in `docs/source/Match Variables/Functions.rst`. Group functions are in `docs/source/Groups/Functions.rst`.
 
-The TTP group function `str_to_unicode` is not supported and is skipped. It produces a compile warning, in `functions=`, `chain=` and as a group attribute (`str_to_unicode=""`, [#251](https://github.com/roc-ops/gottp/issues/251)). `lookup`'s `template=` and `group=` sources read the results of a template or of a group parsed before, as in TTP ([#306](https://github.com/roc-ops/gottp/issues/306)). A group attribute that is not a group option or a group function (`Contains=`, a typo) fails the parse with `KeyError` when the group saves a record, as in TTP ([#298](https://github.com/roc-ops/gottp/issues/298)). Output `validate_yangson` isn't skipped: the template compiles with a warning and the parse fails ([#276](https://github.com/roc-ops/gottp/issues/276)). Output `deepdiff` and `validate` are supported (`docs/source/Outputs/Functions.rst`).
+The TTP group function `str_to_unicode` is not supported and is skipped. It produces a compile warning, in `functions=`, `chain=` and as a group attribute (`str_to_unicode=""`, [#251](https://github.com/roc-ops/gottp/issues/251)). `lookup`'s `template=` and `group=` sources read the results of a template or of a group parsed before, as in TTP ([#306](https://github.com/roc-ops/gottp/issues/306)). A group attribute that is not a group option or a group function (`Contains=`, a typo) fails the parse with `KeyError` when the group saves a record, as in TTP ([#298](https://github.com/roc-ops/gottp/issues/298)). Output `deepdiff`, `validate` and `validate_yangson` ([#276](https://github.com/roc-ops/gottp/issues/276)) are supported (`docs/source/Outputs/Functions.rst`).
 
 ## Macros
 
@@ -457,7 +457,7 @@ Source maps cost time and memory when on. Leave them off unless you need them.
 
 ## YANG Validation
 
-GoTTP can check each group's records against a YANG schema. Python TTP does this with the output function `validate_yangson`, which GoTTP doesn't port: a template that uses it compiles with a warning and fails the parse ([#276](https://github.com/roc-ops/gottp/issues/276)). GoTTP's validation is a separate feature with its own rules, described here.
+GoTTP can check each group's records against a YANG schema. This is a separate feature from Python TTP's output function `validate_yangson`, which GoTTP ports too ([#276](https://github.com/roc-ops/gottp/issues/276); see `docs/source/Outputs/Functions.rst`), with its own rules, described here.
 
 ### Enabling It
 

@@ -64,11 +64,16 @@ Not supported
   could change the result; messages that list
   a record's keys or a set's items can list them in another order
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#cerberus-validation>`__).
-* Output ``validate_yangson`` and the ``n2g`` formatter aren't ported: the
-  template compiles with a warning and the parse fails
-  (`#276 <https://github.com/roc-ops/gottp/issues/276>`_, `#277 <https://github.com/roc-ops/gottp/issues/277>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate_yangson-and-the-n2g-formatter-fail-the-parse-276-277>`__).
-  For YANG, see :doc:`YANG Validation`.
+* The ``n2g`` formatter isn't ported: the template compiles with a warning
+  and the parse fails (`#277 <https://github.com/roc-ops/gottp/issues/277>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#the-n2g-formatter-fails-the-parse-277>`__).
+* Output ``validate_yangson`` gives yangson's verdicts where gottp can
+  decide them, but its ``exception`` texts are the last line of TTP's
+  traceback, an object's
+  members are checked and written by ``to_xml`` in name order, and what
+  gottp can't decide as yangson does fails the parse
+  (`#276 <https://github.com/roc-ops/gottp/issues/276>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate_yangson-276>`__).
 * Output ``deepdiff`` gives a type in ``type_changes`` as text
   (``"<class 'int'>"``), lists added and removed dict keys in sorted order
   (TTP lists them in the order its results added them, which isn't

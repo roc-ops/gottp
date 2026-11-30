@@ -1,0 +1,25 @@
+[
+ {
+  "result": [
+   {
+    "t276:devices": {
+     "device": [
+      {
+       "mtu": 1500,
+       "name": "r1"
+      },
+      {
+       "mtu": 1600,
+       "name": "r1"
+      }
+     ]
+    }
+   }
+  ],
+  "exception": {},
+  "valid": {
+   "0": true
+  },
+  "comment": ""
+ }
+]

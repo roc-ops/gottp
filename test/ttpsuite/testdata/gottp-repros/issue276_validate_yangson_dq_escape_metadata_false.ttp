@@ -1,0 +1,4 @@
+<group name="q276:top">
+d {{ d }}
+</group>
+<output validate_yangson="yang_mod_dir='../gottp-repros/issue276_yangson_dq_escape.extended', yang_mod_lib='../gottp-repros/issue276_yangson_dq_escape.extended/library.json', metadata=False"/>

@@ -1,0 +1,5 @@
+module e {
+  namespace "urn:e"; prefix e;
+  leaf x { type string { pattern "a\tb
+     c\qd"; } }
+}

@@ -1,0 +1,21 @@
+<group name="t276:devices.device*">
+device {{ name }}
+ mtu {{ mtu | to_int }}
+ shutdown {{ enabled | set(False) }}
+ tag {{ tag | to_list | joinmatches }}
+</group>
+<output validate_yangson="yang_mod_dir='../gottp-repros/issue276_yang.extended'" load="text">
+{
+  "ietf-yang-library:modules-state": {
+    "module-set-id": "",
+    "module": [
+      {
+        "name": "t276",
+        "revision": "2024-01-01",
+        "namespace": "urn:t:t276",
+        "conformance-type": "implement"
+      }
+    ]
+  }
+}
+</output>

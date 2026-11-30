@@ -1,0 +1,4 @@
+module np {
+  namespace "urn:np";
+  leaf x { type string; }
+}
