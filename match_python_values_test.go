@@ -1,6 +1,9 @@
 package gottp
 
 import (
+	"encoding/json"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -140,33 +143,42 @@ func TestMatchArgumentVariableWarning(t *testing.T) {
 	}
 }
 
-// rlookup and gpvlookup take a table's keys in its written order, which
-// gottp knows for a dict written inside a python, yaml or json lookup but
-// not for a lookup's top level or an ini section. When more than one key
-// matches and their order changes the result, the parse fails rather
-// than guess (#328).
+// rlookup and gpvlookup take a table's keys in its written order: gottp
+// records it for a <lookup> tag's dicts, its top level and its ini
+// sections (#328, #370). A table given in ParseOptions.Lookups has no known
+// order: when more than one key matches and their order changes the
+// result, the parse fails rather than guess.
 func TestReverseLookupKeyOrder(t *testing.T) {
 	ini := "<lookup name=\"loc\" load=\"ini\">\n[c]\nmel = Melbourne\nel = Elsewhere\n</lookup>\n"
 	g := func(line string) string { return "<group name=\"g\">\n" + line + "\n</group>" }
-	_, err := parsePython(t, ini+g(`v {{ v | rlookup("loc.c") }}`), "v xmelx\n")
+	for _, tt := range []struct{ name, tpl, data, want string }{
+		// Python TTP 0.10.1: the first written key wins.
+		{"ini section", ini + g(`v {{ v | rlookup("loc.c") }}`), "v xmelx\n", `[[{"g":{"v":"Melbourne"}}]]`},
+		{"one matching key", ini + g(`v {{ v | rlookup("loc.c") }}`), "v elk\n", `[[{"g":{"v":"Elsewhere"}}]]`},
+		{"python dict", "<lookup name=\"d\" load=\"python\">\nn = {\"Z\": [\"a*\"], \"A\": [\"ab*\"]}\n</lookup>\n" + g(`v {{ v | gpvlookup("d.n") }}`), "v abc\n", `[[{"g":{"v":["Z"]}}]]`},
+		{"python top level", "<lookup name=\"aux\" load=\"python\">\nzz = \"first\"\naa = \"second\"\n</lookup>\n" + g(`v {{ v | rlookup("aux") }}`), "v zzaa\n", `[[{"g":{"v":"first"}}]]`},
+		{"yaml top level", "<lookup name=\"aux\" load=\"yaml\">\nzz: first\naa: second\n</lookup>\n" + g(`v {{ v | rlookup("aux") }}`), "v zzaa\n", `[[{"g":{"v":"first"}}]]`},
+		{"json top level", "<lookup name=\"aux\" load=\"json\">\n{\"zz\": [\"a*\"], \"aa\": [\"*\"]}\n</lookup>\n" + g(`v {{ v | gpvlookup("aux") }}`), "v ab\n", `[[{"g":{"v":["zz"]}}]]`},
+		{"csv top level", "<lookup name=\"aux\" load=\"csv\">\nk,v\nzz,first\naa,second\n</lookup>\n" + g(`v {{ v | rlookup("aux") }}`), "v zzaa\n", `[[{"g":{"v":{"v":"first"}}}]]`},
+	} {
+		res, err := parsePython(t, tt.tpl, tt.data)
+		if err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+			continue
+		}
+		if got := mustJSON(t, res); got != tt.want {
+			t.Errorf("%s: result = %s, want %s", tt.name, got, tt.want)
+		}
+	}
+
+	// A table given to the parse: its order isn't known.
+	ct, err := CompileTemplate(g(`v {{ v | rlookup("loc") }}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ct.Parse(Inputs{"Default_Input": "v xmelx\n"}, nil, &ParseOptions{Lookups: map[string]map[string]interface{}{"loc": {"mel": "Melbourne", "el": "Elsewhere"}}})
 	if err == nil || !strings.Contains(err.Error(), "more than one key of the table matches") {
-		t.Errorf("rlookup with two matching ini keys: error = %v", err)
-	}
-	res, err := parsePython(t, ini+g(`v {{ v | rlookup("loc.c") }}`), "v elk\n")
-	if err != nil {
-		t.Fatalf("rlookup with one matching key: %v", err)
-	}
-	if got, want := mustJSON(t, res), `[[{"g":{"v":"Elsewhere"}}]]`; got != want {
-		t.Errorf("rlookup = %s, want %s", got, want)
-	}
-	// A python dict keeps its order: the first written key wins, as in TTP.
-	py := "<lookup name=\"d\" load=\"python\">\nn = {\"Z\": [\"a*\"], \"A\": [\"ab*\"]}\n</lookup>\n"
-	res, err = parsePython(t, py+g(`v {{ v | gpvlookup("d.n") }}`), "v abc\n")
-	if err != nil {
-		t.Fatalf("gpvlookup: %v", err)
-	}
-	if got, want := mustJSON(t, res), `[[{"g":{"v":["Z"]}}]]`; got != want {
-		t.Errorf("gpvlookup = %s, want %s", got, want)
+		t.Errorf("rlookup with two matching keys of a ParseOptions.Lookups table: error = %v", err)
 	}
 }
 
@@ -236,28 +248,45 @@ func TestMatchChainParserVars(t *testing.T) {
 	}
 }
 
-// replaceall with a dict variable runs its replacements in the order the
-// dict is written in TTP, which gottp doesn't keep (#369): keys whose texts
-// don't overlap give TTP's result, and a result the order changes fails
-// the parse.
+// replaceall and resuball with a dict variable run its replacements in
+// the order the dict is written, as TTP does: gottp records it for the
+// template's own <vars> dicts (#336, #369). A dict passed to the parse has
+// no known order: keys whose texts don't overlap give TTP's result, and a
+// result the order changes fails the parse.
 func TestReplaceallDictOrder(t *testing.T) {
-	vars := "<vars>\nD = {\"Z\": [\"xy\"], \"A\": [\"x\"]}\nE = {\"Z\": [\"ab\"], \"A\": \"cd\"}\n</vars>\n"
+	vars := "<vars>\nD = {\"Z\": [\"xy\"], \"A\": [\"x\"]}\nE = {\"Z\": [\"ab\"], \"A\": \"cd\"}\nR = {\"X\": \"a\", \"Y\": \"X\", \"W\": \"Y\", \"U\": \"W\"}\n</vars>\n"
 	g := func(line string) string { return vars + "<group name=\"g\">\n" + line + "\n</group>" }
-	_, err := parsePython(t, g(`v {{ v | replaceall("D") }}`), "v xy\n")
-	if err == nil || !strings.Contains(err.Error(), "the result may depend on the order of the dict's keys") {
-		t.Errorf("replaceall with overlapping texts: error = %v", err)
-	}
-	for data, want := range map[string]string{"v q\n": "q", "v abcd\n": "ZA"} {
-		name := "D"
-		if data == "v abcd\n" {
-			name = "E"
+	// Python TTP 0.10.1 results.
+	for _, tt := range []struct{ call, data, want string }{
+		{`replaceall("D")`, "v xy\n", "Z"},
+		{`replaceall("D")`, "v q\n", "q"},
+		{`replaceall("E")`, "v abcd\n", "ZA"},
+		{`resuball("R")`, "v a\n", "U"},
+		{`chain("C")`, "v a\n", "U"},
+	} {
+		tpl := g(`v {{ v | ` + tt.call + ` }}`)
+		if strings.Contains(tt.call, "chain") {
+			tpl = strings.Replace(tpl, "</vars>", "C = 'resuball(\"R\")'\n</vars>", 1)
 		}
-		res, err := parsePython(t, g(`v {{ v | replaceall("`+name+`") }}`), data)
+		res, err := parsePython(t, tpl, tt.data)
 		if err != nil {
-			t.Fatalf("replaceall(%q) on %q: %v", name, data, err)
+			t.Errorf("%s on %q: %v", tt.call, tt.data, err)
+			continue
 		}
-		if got, want := mustJSON(t, res), `[[{"g":{"v":"`+want+`"}}]]`; got != want {
-			t.Errorf("replaceall(%q) on %q = %s, want %s", name, data, got, want)
+		if got, want := mustJSON(t, res), `[[{"g":{"v":"`+tt.want+`"}}]]`; got != want {
+			t.Errorf("%s on %q = %s, want %s", tt.call, tt.data, got, want)
+		}
+	}
+
+	// A dict passed to the parse: its order isn't known.
+	for _, fn := range []string{"replaceall", "resuball"} {
+		ct, err := CompileTemplate("<group name=\"g\">\nv {{ v | " + fn + "(\"P\") }}\n</group>")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ct.Parse(Inputs{"Default_Input": "v xy\n"}, Vars{"P": map[string]interface{}{"Z": []interface{}{"xy"}, "A": []interface{}{"x"}}}, nil)
+		if err == nil || !strings.Contains(err.Error(), "the result may depend on the order of the dict's keys") {
+			t.Errorf("%s with a passed dict whose texts overlap: error = %v", fn, err)
 		}
 	}
 }
@@ -273,6 +302,75 @@ func TestCidrMatchBool(t *testing.T) {
 		}
 		if got := mustJSON(t, res); got != want {
 			t.Errorf("%q: result = %s, want %s", data, got, want)
+		}
+	}
+}
+
+// Only the orders a function reads are kept in the compiled template:
+// resuball's and replaceall's <vars> dicts and the lookups rlookup and
+// gpvlookup name, so a large dict or table no function reads the order of
+// adds nothing to the saved template. A template saved without them fails
+// the parse when the order matters (#336, #369, #370).
+func TestKeyOrderKeptOnlyWhereRead(t *testing.T) {
+	ct, err := CompileTemplate(`<vars>
+R = {"X": "a", "Y": "X"}
+P = {"Gi": ["GigabitEthernet"], "Te": ["TenGigabitEthernet"]}
+big = {"a": 1, "b": 2, "c": 3}
+</vars>
+<lookup name="used" load="python">
+zz = "first"
+aa = "second"
+</lookup>
+<lookup name="unused" load="python">
+zz = {"p": 1, "q": 2}
+aa = "second"
+</lookup>
+<group name="g">
+v {{ v | resuball("R") | replaceall("P") }}
+w {{ w | rlookup("used") | lookup("unused") }}
+</group>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vars []string
+	for k := range ct.compiled.VarsKeyOrder {
+		vars = append(vars, k)
+	}
+	sort.Strings(vars)
+	if !reflect.DeepEqual(vars, []string{"P", "R"}) {
+		t.Errorf("VarsKeyOrder variables %v, want [P R]", vars)
+	}
+	for _, lk := range ct.compiled.Lookups {
+		has := lk.KeyOrder != nil || lk.TopKeyOrder != nil
+		if has != (lk.Name == "used") {
+			t.Errorf("lookup %q keeps its order: %v", lk.Name, has)
+		}
+	}
+
+	// Saved without the orders, as an older gottp saved it.
+	data, err := SaveCompiledTemplateToBytes(ct, FormatJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	delete(m, "VarsKeyOrder")
+	for _, lk := range m["Lookups"].([]interface{}) {
+		delete(lk.(map[string]interface{}), "TopKeyOrder")
+	}
+	data, _ = json.Marshal(m)
+	old, err := LoadCompiledTemplateFromBytes(data, FormatJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{"v a\n", "v q\nw zzaa\n"} {
+		if _, err := old.Parse(Inputs{"Default_Input": in}, nil, nil); err == nil {
+			t.Errorf("%q: an old saved template parses without the order", in)
+		}
+		if _, err := ct.Parse(Inputs{"Default_Input": in}, nil, nil); err != nil {
+			t.Errorf("%q: %v", in, err)
 		}
 	}
 }

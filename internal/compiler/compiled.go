@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -68,14 +69,17 @@ type CompiledTemplate struct {
 	// Variables (pre-parsed)
 	Vars map[string]interface{}
 
-	// VarsKeyOrder is the written order of the dicts of the Vars that a
-	// Cerberus validation (the group functions validate and cerberus, the
-	// output function validate) names as its schema, where the <vars>
-	// loader knows it (variable.KeyOrder): a Cerberus schema's rules run
-	// in that order. Other variables' order isn't kept: nothing reads it.
-	// A template saved by a gottp without this field has no order for any
-	// variable, so a schema whose rules order matters fails its parse
-	// (cerberusSchema) until the template is recompiled from its text.
+	// VarsKeyOrder is the written order of the dicts of the Vars whose
+	// order a function reads, where the <vars> loader knows it
+	// (variable.KeyOrder): a variable a Cerberus validation (the group
+	// functions validate and cerberus, the output function validate)
+	// names as its schema, whose rules run in that order, and a dict
+	// variable resuball or replaceall names, whose replacements run in
+	// that order (#336, #369). Other variables' order isn't kept: nothing
+	// reads it. A template saved by a gottp without this field has no
+	// order for any variable, so a schema whose rules order matters, or a
+	// resuball or replaceall whose result does, fails its parse until the
+	// template is recompiled from its text.
 	VarsKeyOrder variable.VarsOrder `json:",omitempty" yaml:",omitempty"`
 
 	// Vars with name attribute (to be stored in result structure)
@@ -123,8 +127,12 @@ type CompiledTemplate struct {
 	unknownCalls []UnknownCall
 	callWarnings []string
 	// cerberusVars are the variables checkCalls found a Cerberus
-	// validation naming as its schema (keepCerberusVarsOrder).
+	// validation naming as its schema, orderVars the dict variables
+	// resuball and replaceall name, and orderLookups the lookups rlookup
+	// and gpvlookup name (keepReachableOrder).
 	cerberusVars map[string]bool
+	orderVars    map[string]bool
+	orderLookups map[string]bool
 	// loaded is set on a template LoadCompiledTemplate loaded (Loaded).
 	loaded bool
 }
@@ -280,9 +288,12 @@ type CompiledLookup struct {
 	// Python value. Nil when all keys are strings.
 	PyKeys variable.PyKeys `json:",omitempty" yaml:",omitempty"`
 	// KeyOrder is the written order of the dicts inside Data (a python,
-	// yaml or json table's), which rlookup and gpvlookup take their keys
-	// in (#328). Nil when none is known.
-	KeyOrder variable.VarsOrder `json:",omitempty" yaml:",omitempty"`
+	// yaml, json, ini or csv table's), which rlookup and gpvlookup take
+	// their keys in (#328), and TopKeyOrder that of Data's own keys
+	// (#370). Both are kept only for a lookup that an rlookup or
+	// gpvlookup names (keepReachableOrder); nil when none is known.
+	KeyOrder    variable.VarsOrder `json:",omitempty" yaml:",omitempty"`
+	TopKeyOrder []string           `json:",omitempty" yaml:",omitempty"`
 }
 
 // CompiledMacro represents a compiled macro (metadata only, source stored)
@@ -368,7 +379,7 @@ func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplat
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile template: %w", err)
 	}
-	ct.keepCerberusVarsOrder()
+	ct.keepReachableOrder()
 	if len(opts.Vars) > 0 {
 		ct.CompileVars = maps.Clone(opts.Vars)
 	}
@@ -452,6 +463,9 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 				varLoader := variable.NewLoader()
 				parsedVars, err := varLoader.Load(contentStr, load)
 				compiled.Warnings = append(compiled.Warnings, varLoader.Warnings...)
+				if err := fatalVarsError(err); err != nil {
+					return nil, err
+				}
 				if err == nil {
 					// Merge parsed vars into compiled.Vars
 					for k, v := range parsedVars {
@@ -491,6 +505,9 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 					varLoader := variable.NewLoader()
 					parsedVars, err := varLoader.Load(contentStr, load)
 					compiled.Warnings = append(compiled.Warnings, varLoader.Warnings...)
+					if err := fatalVarsError(err); err != nil {
+						return nil, err
+					}
 					if err == nil {
 						// Store parsed vars
 						for k, v := range parsedVars {
@@ -592,6 +609,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		var lookupData interface{}
 		var pyKeys variable.PyKeys
 		var keyOrder variable.VarsOrder
+		var topOrder []string
 		var err error
 
 		// Load the tag's text, and the files include= names, with the
@@ -607,6 +625,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			pyKeys = loader.PyKeys
 			if m, ok := lookupData.(map[string]interface{}); ok && err == nil {
 				keyOrder = loader.KeyOrder(m)
+				topOrder = loader.TopKeyOrder(m)
 			}
 			for _, w := range loader.Warnings {
 				compiled.Warnings = append(compiled.Warnings, strings.Replace(w, "<vars>", "<lookup>", 1))
@@ -618,7 +637,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 				if strings.Contains(err.Error(), "unsupported variable format") {
 					lookupData = nil
 					err = nil
-				} else if strings.EqualFold(loadType, "python") {
+				} else if strings.EqualFold(loadType, "python") && !errors.Is(err, variable.ErrBytesVar) {
 					// Python TTP logs the error and loads no table.
 					compiled.Warnings = append(compiled.Warnings, fmt.Sprintf("<lookup> %s not loaded: %v", lookup.Name, err))
 					lookupData = nil
@@ -632,14 +651,15 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		// compile with nil data — populated at parse time via ParseOptions.Lookups.
 
 		compiledLookup := &CompiledLookup{
-			Name:       lookup.Name,
-			Load:       lookup.Load,
-			Include:    lookup.Include,
-			Key:        lookup.Key,
-			Data:       lookupData,
-			Attributes: lookup.Attributes,
-			PyKeys:     pyKeys,
-			KeyOrder:   keyOrder,
+			Name:        lookup.Name,
+			Load:        lookup.Load,
+			Include:     lookup.Include,
+			Key:         lookup.Key,
+			Data:        lookupData,
+			Attributes:  lookup.Attributes,
+			PyKeys:      pyKeys,
+			KeyOrder:    keyOrder,
+			TopKeyOrder: topOrder,
 		}
 		compiled.Lookups = append(compiled.Lookups, compiledLookup)
 	}
@@ -770,18 +790,38 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	return compiled, nil
 }
 
-// keepCerberusVarsOrder drops from VarsKeyOrder, in t and its child
-// templates, the order of every variable that no Cerberus validation
-// anywhere in the template names as its schema: only a schema's order is
-// read (cerberusSchema), so a large <vars> dict costs nothing in the
-// saved template. A Parse vars value never takes a template variable's
-// order, so a schema variable named only by a Parse var needs none.
-func (t *CompiledTemplate) keepCerberusVarsOrder() {
+// fatalVarsError returns err when it fails the compile: a bytes value
+// (b"x"), which Python TTP loads and gottp can't, and an ini interpolation
+// error, which Python TTP raises; nil for any other error, which TTP logs.
+func fatalVarsError(err error) error {
+	var interp *variable.INIInterpolationError
+	if errors.Is(err, variable.ErrBytesVar) || errors.As(err, &interp) {
+		return fmt.Errorf("<vars>: %w", err)
+	}
+	return nil
+}
+
+// keepReachableOrder drops from VarsKeyOrder, in t and its child
+// templates, the order of every variable that no function anywhere in the
+// template reads it of (a Cerberus validation's schema, a resuball or
+// replaceall dict), and from Lookups the order of every lookup no rlookup
+// or gpvlookup names: only those orders are read, so a large <vars> dict
+// or <lookup> table costs nothing in the saved template. A Parse vars
+// value never takes a template variable's order, so a variable named only
+// by a Parse var needs none.
+func (t *CompiledTemplate) keepReachableOrder() {
 	keep := map[string]bool{}
+	keepLookups := map[string]bool{}
 	var collect func(*CompiledTemplate)
 	collect = func(ct *CompiledTemplate) {
 		for name := range ct.cerberusVars {
 			keep[name] = true
+		}
+		for name := range ct.orderVars {
+			keep[name] = true
+		}
+		for name := range ct.orderLookups {
+			keepLookups[name] = true
 		}
 		for _, child := range ct.Templates {
 			collect(child)
@@ -796,6 +836,11 @@ func (t *CompiledTemplate) keepCerberusVarsOrder() {
 		ct.VarsKeyOrder.Keep(keep)
 		if len(ct.VarsKeyOrder) == 0 {
 			ct.VarsKeyOrder = nil
+		}
+		for _, lk := range ct.Lookups {
+			if !keepLookups[lk.Name] {
+				lk.KeyOrder, lk.TopKeyOrder = nil, nil
+			}
 		}
 		for _, child := range ct.Templates {
 			prune(child)

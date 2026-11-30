@@ -1,0 +1,14 @@
+<lookup name="py" load="python">
+zz = "first"
+aa = "second"
+</lookup>
+<lookup name="ym" load="yaml">
+zz: first
+aa: second
+</lookup>
+<lookup name="js" load="json">
+{"zz": ["a*"], "aa": ["*"]}
+</lookup>
+<group name="g">
+v {{ v | rlookup("py") }} {{ w | rlookup("ym") }} {{ x | gpvlookup("js") }}
+</group>

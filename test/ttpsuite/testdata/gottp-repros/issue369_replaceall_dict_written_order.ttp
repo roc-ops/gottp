@@ -1,0 +1,8 @@
+<vars>
+intf = {"Te": ["TenGigabitEthernet"], "Gi": ["GigabitEthernet"]}
+short = {"Gi": ["GigabitEthernet"], "TenGi": ["TenGigabitEthernet"]}
+</vars>
+<group name="g">
+interface {{ name | replaceall("intf") }}
+port {{ port | replaceall("short") }}
+</group>

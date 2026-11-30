@@ -175,3 +175,34 @@ func TestLookupConcurrentParsesEditResults(t *testing.T) {
 		t.Error(e)
 	}
 }
+
+// A <vars> or <lookup> value with a bytes literal fails the compile
+// (#242): Python TTP loads bytes, which gottp has no value for. An ini
+// interpolation error fails it too: Python TTP's load_ini doesn't catch it
+// (#307). A configparser read error is a warning, and what was read before
+// it stays, as TTP logs it.
+func TestVarsBytesAndINIErrors(t *testing.T) {
+	g := "<group name=\"g\">\ni {{ n }}\n</group>"
+	for _, tt := range []struct{ tpl, want string }{
+		{"<vars>\nb = b\"x\"\n</vars>\n" + g, "a bytes literal"},
+		{"<vars name=\"v\">\nd = {\"a\": rb'x'}\n</vars>\n" + g, "a bytes literal"},
+		{"<lookup name=\"l\">\nk = b\"x\"\n</lookup>\n" + g, "a bytes literal"},
+		{"<vars load=\"ini\">\n[a]\nx = %(nope)s\n</vars>\n" + g, "InterpolationMissingOptionError"},
+		{"<lookup name=\"l\" load=\"ini\">\n[a]\nx = 5%\n</lookup>\n" + g, "InterpolationSyntaxError"},
+	} {
+		if _, err := CompileTemplate(tt.tpl); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%q: error = %v, want one containing %q", tt.tpl, err, tt.want)
+		}
+	}
+	ct, err := CompileTemplate("<vars name=\"v\" load=\"ini\">\n[a]\nx = 1\nx = 2\n</vars>\n" + g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range ct.GetWarnings() {
+		found = found || strings.Contains(w, "DuplicateOptionError")
+	}
+	if !found {
+		t.Errorf("no DuplicateOptionError warning: %q", ct.GetWarnings())
+	}
+}

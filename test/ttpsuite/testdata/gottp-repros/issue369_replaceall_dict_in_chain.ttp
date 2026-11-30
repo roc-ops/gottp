@@ -1,0 +1,7 @@
+<vars>
+intf = {"Te": ["TenGigabitEthernet"], "Gi": ["GigabitEthernet"]}
+norm = 'replaceall("intf") | upper'
+</vars>
+<group name="g">
+interface {{ name | chain("norm") }}
+</group>

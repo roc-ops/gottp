@@ -2,9 +2,11 @@ package variable
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/pyjson"
@@ -32,6 +34,9 @@ type Loader struct {
 	// loads (see KeyOrder).
 	order     map[uintptr][]string
 	pathOrder VarsOrder
+	// top is the written order of the loaded data's top-level keys (see
+	// TopKeyOrder).
+	top []string
 }
 
 // NotLiteralLine is a name = value line whose value is not a Python
@@ -47,7 +52,7 @@ func NewLoader() *Loader {
 
 // Load loads variables based on format
 func (l *Loader) Load(data string, format string) (map[string]interface{}, error) {
-	l.order, l.pathOrder = nil, nil
+	l.order, l.pathOrder, l.top = nil, nil, nil
 	switch strings.ToLower(format) {
 	case "python":
 		l.order = map[uintptr][]string{}
@@ -55,21 +60,19 @@ func (l *Loader) Load(data string, format string) (map[string]interface{}, error
 	case "yaml":
 		v, err := l.LoadYAML(data)
 		if err == nil {
-			l.pathOrder = VarsOrder{}
-			yamlKeyOrder([]byte(data), v, l.pathOrder)
+			yamlKeyOrder([]byte(data), v, l.recordPath)
 		}
 		return v, err
 	case "json":
 		v, err := l.LoadJSON(data)
 		if err == nil {
-			l.pathOrder = VarsOrder{}
-			jsonKeyOrder([]byte(data), v, l.pathOrder)
+			jsonKeyOrder([]byte(data), v, l.recordPath)
 		}
 		return v, err
 	case "csv":
 		return l.LoadCSV(data, "")
 	case "ini":
-		return l.LoadINI(data)
+		return l.loadINI([]string{data})
 	default:
 		return nil, fmt.Errorf("unsupported variable format: %s", format)
 	}
@@ -94,16 +97,10 @@ func (l *Loader) LoadTag(body string, included []string, format, key string) (ma
 
 func (l *Loader) loadTag(body string, included []string, format, key string) (map[string]interface{}, error) {
 	format = strings.ToLower(format)
-	if format == "ini" && len(included) > 0 {
-		result := map[string]interface{}{}
-		for _, text := range append(append([]string{}, included...), body) {
-			part, err := l.LoadINI(text)
-			if err != nil {
-				return nil, err
-			}
-			mergeINI(result, part)
-		}
-		return result, nil
+	if format == "ini" {
+		// One configparser reads the files, then the body.
+		l.order, l.pathOrder, l.top = nil, nil, nil
+		return l.loadINI(append(append([]string{}, included...), body))
 	}
 	text := body
 	for _, inc := range included {
@@ -113,22 +110,6 @@ func (l *Loader) loadTag(body string, included []string, format, key string) (ma
 		return l.LoadCSV(text, key)
 	}
 	return l.Load(text, format)
-}
-
-// mergeINI adds src's sections to dst, a key of a section both have
-// replacing dst's, as configparser reads one more file.
-func mergeINI(dst, src map[string]interface{}) {
-	for k, v := range src {
-		sv, ok := v.(map[string]interface{})
-		dv, ok2 := dst[k].(map[string]interface{})
-		if !ok || !ok2 {
-			dst[k] = v
-			continue
-		}
-		for kk, vv := range sv {
-			dv[kk] = vv
-		}
-	}
 }
 
 // LoadPython loads Python-formatted variables: name = value lines, whose
@@ -145,6 +126,15 @@ func mergeINI(dst, src map[string]interface{}) {
 // comments loads as no variables.
 func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 	result := make(map[string]interface{})
+	// order is the variables' assignment order: exec's dict keeps a
+	// name where it was first assigned.
+	var order []string
+	set := func(key string, v interface{}) {
+		if _, ok := result[key]; !ok {
+			order = append(order, key)
+		}
+		result[key] = v
+	}
 
 	lines := strings.Split(data, "\n")
 
@@ -168,8 +158,12 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 			depth += pythonBracketDepth(line)
 			if depth <= 0 {
 				depth = 0
-				if parsed, err := l.parsePythonValue(currentKey, currentValue.String()); err == nil {
-					result[currentKey] = parsed
+				parsed, err := l.parsePythonValue(currentKey, currentValue.String())
+				if errors.Is(err, ErrBytesLiteral) {
+					return nil, bytesVarError(currentKey, currentValue.String())
+				}
+				if err == nil {
+					set(currentKey, parsed)
 				}
 				currentKey = ""
 				currentValue.Reset()
@@ -196,21 +190,23 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 
 		if v, ok := result[value]; ok && isPythonIdentifier(value) {
 			// b = a: the value of the variable a, as exec gives it.
-			result[key] = v
+			set(key, v)
 			continue
 		}
 
 		l.fellBack = false
 		parsed, err := l.parsePythonValue(key, value)
 		switch {
+		case errors.Is(err, ErrBytesLiteral):
+			return nil, bytesVarError(key, value)
 		case err == nil:
-			result[key] = parsed
+			set(key, parsed)
 		case strings.HasPrefix(value, "{"):
 			// A dictionary that doesn't parse is kept as its text.
-			result[key] = value
+			set(key, value)
 		default:
 			// Remove quotes if present and use as string
-			result[key] = strings.Trim(value, `"'`)
+			set(key, strings.Trim(value, `"'`))
 		}
 		if err != nil || l.fellBack {
 			l.NotLiteral = append(l.NotLiteral, NotLiteralLine{Key: key, Value: value, Line: line})
@@ -220,8 +216,20 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 	if len(result) == 0 {
 		return l.loadPythonExpression(data)
 	}
+	l.top = order
 	return result, nil
 }
+
+// bytesVarError is the error for a variable whose value holds a bytes
+// literal (b"x"): Python makes bytes, which gottp has no value for, so
+// the template fails to compile rather than load another value (#242).
+func bytesVarError(key, value string) error {
+	return fmt.Errorf("%s = %s: %w", key, shorten(value, 60), ErrBytesVar)
+}
+
+// ErrBytesVar is the error for a <vars> or <lookup> value holding a bytes
+// literal (b"..."), which Python TTP loads as bytes.
+var ErrBytesVar = errors.New("a bytes literal (b\"...\") is not supported: Python TTP loads it as bytes, which gottp has no value for (and which TTP's functions, written for str, reject or never match, and its json and yaml outputs can't write); use a str")
 
 // loadPythonExpression loads a Python text that defines no names, as
 // load_python_exec's eval does: a dict literal is the variables, a text
@@ -230,8 +238,15 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 func (l *Loader) loadPythonExpression(data string) (map[string]interface{}, error) {
 	l.Skipped = nil
 	text := strings.TrimSpace(data)
-	if v, ok := parsePythonLiteralOrder(text, l.keys, l.order); ok {
+	v, err := parsePythonLiteralErr(text, l.keys, l.order)
+	if errors.Is(err, ErrBytesLiteral) {
+		return nil, fmt.Errorf("%s: %w", shorten(text, 60), ErrBytesVar)
+	}
+	if err == nil {
 		if m, ok := v.(map[string]interface{}); ok {
+			if keys, ok := l.order[reflect.ValueOf(m).Pointer()]; ok {
+				l.top = keys
+			}
 			return m, nil
 		}
 		return nil, fmt.Errorf("the Python text is a %s, not a dict or name = value lines", pythonTypeName(v))
@@ -341,8 +356,12 @@ func scanPythonLine(s string) (depth, comment int) {
 func (l *Loader) parsePythonValue(key, value string) (interface{}, error) {
 	value = strings.TrimSpace(value)
 
-	if v, ok := parsePythonLiteralOrder(value, l.keys, l.order); ok {
+	v, err := parsePythonLiteralErr(value, l.keys, l.order)
+	if err == nil {
 		return v, nil
+	}
+	if errors.Is(err, ErrBytesLiteral) {
+		return nil, err
 	}
 
 	switch value {
@@ -475,6 +494,8 @@ func (l *Loader) LoadCSV(data string, keyColumn string) (map[string]interface{},
 	}
 	result := make(map[string]interface{})
 	var headers []string
+	var top []string
+	rowOrder := map[string][]string{}
 	keyIndex := 0
 	for _, row := range records {
 		if len(row) == 0 {
@@ -503,58 +524,31 @@ func (l *Loader) LoadCSV(data string, keyColumn string) (map[string]interface{},
 			return nil, fmt.Errorf("CSV row %v has no %q column", row, headers[keyIndex])
 		}
 		item := make(map[string]interface{}, len(row))
+		var cols []string
 		for j, v := range row {
+			if _, seen := item[headers[j]]; !seen && headers[j] != headers[keyIndex] {
+				cols = append(cols, headers[j])
+			}
 			item[headers[j]] = v
 		}
-		key := item[headers[keyIndex]]
+		key := item[headers[keyIndex]].(string)
 		delete(item, headers[keyIndex])
-		result[key.(string)] = item
+		if _, seen := result[key]; !seen {
+			top = append(top, key)
+		}
+		result[key] = item
+		rowOrder[key] = cols
 	}
-	return result, nil
-}
-
-// LoadINI loads INI-formatted variables
-func (l *Loader) LoadINI(data string) (map[string]interface{}, error) {
-	result := make(map[string]interface{})
-	currentSection := ""
-
-	lines := strings.Split(data, "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-
-		// Section header
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			currentSection = strings.Trim(line, "[]")
-			if _, ok := result[currentSection].(map[string]interface{}); !ok {
-				result[currentSection] = make(map[string]interface{})
-			}
-			continue
-		}
-
-		// key = value or key: value, split at the first = or :, as
-		// configparser does.
-		var parts []string
-		if i := strings.IndexAny(line, "=:"); i >= 0 {
-			parts = []string{line[:i], line[i+1:]}
-		}
-
-		if len(parts) == 2 {
-			key := strings.TrimSpace(parts[0])
-			value := strings.TrimSpace(parts[1])
-
-			if currentSection != "" {
-				if section, ok := result[currentSection].(map[string]interface{}); ok {
-					section[key] = value
-				}
-			} else {
-				result[key] = value
-			}
+	// The rows' order, and each row's columns' (the headers' order).
+	l.order, l.pathOrder, l.top = nil, nil, nil
+	if len(top) > 1 {
+		l.top = top
+	}
+	for _, key := range top {
+		if len(rowOrder[key]) > 1 {
+			l.recordPath([]interface{}{key}, rowOrder[key])
 		}
 	}
-
 	return result, nil
 }
 

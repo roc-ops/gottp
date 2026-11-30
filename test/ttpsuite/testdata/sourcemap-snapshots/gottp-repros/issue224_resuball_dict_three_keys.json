@@ -1,3 +1,8 @@
 {
- "error": "ParseWithValidation: match variable \"w\": resuball(\"D\"): the result may depend on the order of the dict's keys, which gottp doesn't keep (Python TTP replaces in the order the dict is written; #336): not ported from TTP"
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"h","PatternIndex":0,"Variables":{"w":{"StartCol":3,"EndCol":5}},"ResultPath":"h"}]},
+   {"LineNumber":1,"Matched":false,"Matches":[]}
+  ]
+ }
 }

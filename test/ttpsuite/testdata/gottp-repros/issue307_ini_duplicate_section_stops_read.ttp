@@ -1,0 +1,13 @@
+<vars name="v" load="ini">
+[a]
+x = 1
+[b]
+q = 2
+[a]
+y = 2
+[c]
+z = 3
+</vars>
+<group name="g">
+interface {{ n }}
+</group>

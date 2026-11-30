@@ -118,7 +118,14 @@ tag, with a warning (TTP loads nothing, silently).
    default_vrf=default
    </vars>
 
-Each section is a dict: ``{"defaults": {"hostname": "router1", ...}}``.
+Each section is a dict: ``{"defaults": {"hostname": "router1", ...}}``. The
+text is read by Python's configparser rules, as TTP reads it (see the ``ini``
+loader of :doc:`../Lookup Tables/Lookup Tables`): ``[DEFAULT]`` options go into
+every section, ``%(name)s`` is interpolated and an indented line continues the
+value above it.
+
+A value with a bytes literal (``b = b"x"``) fails the compile: Python TTP loads
+bytes, which gottp has no value for.
 
 **Include from File**
 

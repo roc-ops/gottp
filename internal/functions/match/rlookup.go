@@ -61,6 +61,14 @@ func lookupTable(name string, kwargs map[string]interface{}) (table map[string]i
 		return nil, nil, false, false
 	}
 	parts := strings.Split(name, ".")
+	if _, byFirst := tables[strings.TrimSpace(parts[0])]; byFirst && len(path) == 0 {
+		// The lookup's own top level (#370).
+		if tops, isMap := kwargs["_lookup_top_orders"].(map[string][]string); isMap {
+			if written := tops[strings.TrimSpace(parts[0])]; len(written) == len(table) {
+				return table, written, true, true
+			}
+		}
+	}
 	if orders, isMap := kwargs["_lookup_orders"].(map[string]variable.VarsOrder); isMap && len(path) > 0 {
 		sub := make([]interface{}, len(path)-1)
 		for i, p := range path[1:] {
@@ -81,7 +89,7 @@ func lookupTable(name string, kwargs map[string]interface{}) (table map[string]i
 // errLookupOrder is the error for a result that depends on the order of a
 // lookup table's keys, which gottp doesn't know for that table.
 func errLookupOrder(fn, name string) error {
-	return fmt.Errorf("%s(%q): more than one key of the table matches, and Python TTP takes them in the order the table is written, which gottp doesn't keep for this table (only for a dict written inside a python, yaml or json lookup): %w", fn, name, ErrNotPorted)
+	return fmt.Errorf("%s(%q): more than one key of the table matches, and Python TTP takes them in the order the table is written, which gottp doesn't know for this table (it knows it for a table written in a <lookup> tag, not for one given in ParseOptions.Lookups or saved by an older gottp): %w", fn, name, ErrNotPorted)
 }
 
 // rlookup is TTP's rlookup(data, name, add_field=False)

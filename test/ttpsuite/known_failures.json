@@ -40,14 +40,6 @@
   "gottp-repros/issue219_fallback_default_skips_chain": {
    "reason": "design: a trailing default() variable without a regex matches a missing last column (#64), and the column then takes the default as it is, without the functions after default() (\"abc\" for default(\"abc\") | upper), as for a record without the line; TTP drops the line (#219)"
   },
-  "gottp-repros/issue224_resuball_dict_order": {
-   "issue": 336,
-   "reason": "resuball with a dict variable whose replacements depend on the dict's key order fails the parse: gottp's dicts don't keep that order"
-  },
-  "gottp-repros/issue224_resuball_dict_three_keys": {
-   "issue": 336,
-   "reason": "resuball with a dict variable of three keys whose replacements may depend on the dict's key order fails the parse: gottp's dicts don't keep that order"
-  },
   "gottp-repros/issue228_generator_reused": {
    "reason": "design: a generator expression that isn't a call's argument (g = (x for x in y)) fails the compile, where TTP runs it: gottp would compute it as a list, which can be iterated again, so list(g) twice would give a different result (#228)"
   },

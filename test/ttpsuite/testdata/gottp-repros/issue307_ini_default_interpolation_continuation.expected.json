@@ -1,0 +1,25 @@
+[
+ [
+  {
+   "v": {
+    "DEFAULT": {
+     "site": "lab"
+    },
+    "a": {
+     "site": "lab",
+     "x": "lab-1",
+     "y": "one\ntwo",
+     "z": "100%"
+    },
+    "b": {
+     "site": "dc",
+     "w": "dc/ten",
+     "x": "ten"
+    }
+   },
+   "g": {
+    "n": "Gi1"
+   }
+  }
+ ]
+]

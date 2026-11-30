@@ -1,0 +1,8 @@
+<lookup name="loc" load="ini">
+[c]
+mel = Melbourne
+el = Elsewhere
+</lookup>
+<group name="g">
+v {{ v | rlookup("loc.c") }}
+</group>

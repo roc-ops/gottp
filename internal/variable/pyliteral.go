@@ -30,17 +30,24 @@ func parsePythonLiteralKeys(s string, kt keyTypes) (interface{}, bool) {
 // parsePythonLiteralOrder is parsePythonLiteralKeys that also records each
 // dict's keys in written order in order, by the dict's identity.
 func parsePythonLiteralOrder(s string, kt keyTypes, order map[uintptr][]string) (interface{}, bool) {
+	v, err := parsePythonLiteralErr(s, kt, order)
+	return v, err == nil
+}
+
+// parsePythonLiteralErr is parsePythonLiteralOrder that returns why s is
+// not a literal: ErrBytesLiteral for a bytes literal in it.
+func parsePythonLiteralErr(s string, kt keyTypes, order map[uintptr][]string) (interface{}, error) {
 	p := &pyLiteralParser{s: s, keys: kt, order: order}
 	p.skipSpace()
 	v, err := p.value()
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	p.skipSpace()
 	if p.i != len(p.s) {
-		return nil, false
+		return nil, fmt.Errorf("unexpected text at offset %d", p.i)
 	}
-	return v, true
+	return v, nil
 }
 
 // PythonLiteral evaluates s as a Python literal (see parsePythonLiteral).
@@ -165,7 +172,7 @@ func (p *pyLiteralParser) value() (interface{}, error) {
 		start := p.i
 		p.i = IdentEnd(p.s, p.i)
 		word := p.s[start:p.i]
-		if p.i < len(p.s) && (p.s[p.i] == '"' || p.s[p.i] == '\'') && p.stringPrefix(word) {
+		if p.i < len(p.s) && (p.s[p.i] == '"' || p.s[p.i] == '\'') && (p.stringPrefix(word) || isBytesPrefix(word)) {
 			p.i = start
 			return p.stringLiterals()
 		}
@@ -334,12 +341,14 @@ func (p *pyLiteralParser) stringLiterals() (interface{}, error) {
 		start := p.i
 		p.i = IdentEnd(p.s, p.i)
 		prefix := p.s[start:p.i]
+		if p.i < len(p.s) && (p.s[p.i] == '"' || p.s[p.i] == '\'') && isBytesPrefix(prefix) {
+			// A bytes literal: Python makes bytes, which gottp has no
+			// value for (#217, #242).
+			return nil, ErrBytesLiteral
+		}
 		if p.i >= len(p.s) || (p.s[p.i] != '"' && p.s[p.i] != '\'') || !p.stringPrefix(prefix) {
 			p.i = save
 			break
-		}
-		if strings.ContainsAny(prefix, "bB") {
-			return nil, ErrBytesLiteral
 		}
 		s, err := p.stringBody(strings.ContainsAny(prefix, "rR"))
 		if err != nil {
@@ -533,6 +542,15 @@ func IdentEnd(s string, i int) int {
 func isStringPrefix(prefix string) bool {
 	switch strings.ToLower(prefix) {
 	case "", "r", "u":
+		return true
+	}
+	return false
+}
+
+// isBytesPrefix reports a bytes literal's prefix: b, rb or br in any case.
+func isBytesPrefix(prefix string) bool {
+	switch strings.ToLower(prefix) {
+	case "b", "rb", "br":
 		return true
 	}
 	return false

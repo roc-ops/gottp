@@ -1,0 +1,16 @@
+<vars name="v" load="ini">
+[DEFAULT]
+site = lab
+[a]
+x = %(site)s-1
+y = one
+  two
+z = 100%%
+[b]
+site = dc
+w = %(site)s/%(x)s
+x = ten
+</vars>
+<group name="g">
+interface {{ n }}
+</group>

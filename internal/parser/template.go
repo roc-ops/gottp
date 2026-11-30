@@ -2,6 +2,7 @@ package parser
 
 import (
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -2159,6 +2160,12 @@ func (t *Template) parseVars(elem xmlElement) error {
 		order = loader.KeyOrder(vars)
 		t.Warnings = append(t.Warnings, loader.Warnings...)
 		t.Warnings = append(t.Warnings, PythonLineWarnings("vars", loader)...)
+		var interp *variable.INIInterpolationError
+		if errors.Is(err, variable.ErrBytesVar) || errors.As(err, &interp) {
+			// Python TTP loads a bytes value, which gottp can't, and
+			// raises a configparser interpolation error.
+			return fmt.Errorf("<vars>: %w", err)
+		}
 		if err != nil {
 			// Python TTP logs the error and loads nothing from the tag.
 			t.Warnings = append(t.Warnings, fmt.Sprintf("<vars> tag not loaded: %v", err))

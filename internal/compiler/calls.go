@@ -137,8 +137,14 @@ type callChecker struct {
 	// readsTemplates is set when a lookup() reads another template's
 	// results (lookupSource).
 	readsTemplates bool
-	unknown        []UnknownCall
-	warnings       []string
+	// orderVars are the dict variables whose written key order a match
+	// function reads: resuball's and replaceall's dicts (#336, #369).
+	orderVars map[string]bool
+	// orderLookups are the <lookup> names whose written key order a
+	// match function reads: rlookup's and gpvlookup's tables (#370).
+	orderLookups map[string]bool
+	unknown      []UnknownCall
+	warnings     []string
 	// afterSetLines are the template lines with text or a variable after
 	// a set() variable (afterSet), warned about once per template.
 	afterSetLines []string
@@ -260,6 +266,8 @@ func checkCalls(t *CompiledTemplate, compileVars map[string]interface{}) error {
 	t.callWarnings = append(t.callWarnings, c.warnings...)
 	t.cerberusVars = c.schemaVars
 	t.ReadsTemplateResults = t.ReadsTemplateResults || c.readsTemplates
+	t.orderVars = c.orderVars
+	t.orderLookups = c.orderLookups
 	t.Warnings = append(t.Warnings, c.warnings...)
 	return nil
 }
@@ -557,6 +565,7 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 // gottp does since v0.3 and read the variable's value before (#327):
 // such a template's results change on upgrading.
 func (c *callChecker) varNameArgs(scope string, cl *call.Call) {
+	c.orderArgs(cl)
 	for i, a := range cl.Args {
 		s, ok := a.(string)
 		if !ok {
@@ -577,6 +586,57 @@ func (c *callChecker) varNameArgs(scope string, cl *call.Call) {
 			default:
 				c.warnings = append(c.warnings, fmt.Sprintf("%s: %s: argument %d, %q, names a template variable that is neither a list nor a dict, for which Python TTP's replaceall replaces nothing, and so does gottp since v0.3 (gottp before v0.3 replaced the variable's value)", scope, cl.Text, i+1, s))
 			}
+		}
+	}
+}
+
+// orderArgs records the dict variables and the lookups whose written key
+// order cl reads (callChecker.orderVars, orderLookups), so that the
+// compiled template keeps the order of those only.
+func (c *callChecker) orderArgs(cl *call.Call) {
+	switch cl.Name {
+	case "resuball", "replaceall":
+		// With more than one argument the first is the replacement.
+		first := 0
+		if len(cl.Args) > 1 {
+			first = 1
+		}
+		for _, a := range cl.Args[first:] {
+			if s, ok := a.(string); ok {
+				if _, isDict := c.vars[s].(map[string]interface{}); isDict {
+					if c.orderVars == nil {
+						c.orderVars = map[string]bool{}
+					}
+					c.orderVars[s] = true
+				}
+			}
+		}
+	case "rlookup", "gpvlookup":
+		var name interface{}
+		if len(cl.Args) > 0 {
+			name = cl.Args[0]
+		}
+		for _, kw := range cl.Kwargs {
+			if kw.Key == "name" {
+				name = kw.Value
+			}
+		}
+		s, ok := name.(string)
+		if !ok {
+			return
+		}
+		names := []string{s}
+		if v, isStr := c.vars[s].(string); isStr {
+			// A table name naming a template variable is its value
+			// (gottp's extension, #327).
+			names = append(names, v)
+		}
+		if c.orderLookups == nil {
+			c.orderLookups = map[string]bool{}
+		}
+		for _, n := range names {
+			c.orderLookups[n] = true
+			c.orderLookups[strings.TrimSpace(strings.Split(n, ".")[0])] = true
 		}
 	}
 }

@@ -3,6 +3,7 @@
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
 Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #336, #369, #370, #307, #242):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -880,8 +881,8 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue224_resuball_string_var_literal` | `resuball` matches a string variable's value as plain text (#224's repro) | passes |
 | `issue224_resub_string_var_literal` | so does `resub` (#224) | passes |
 | `issue224_resuball_dict_and_list_vars` | dict, list (non-string items skipped) and int variables, and a replacement that names a variable (#224) | passes |
-| `issue224_resuball_dict_order` | a dict whose replacements depend on their order fails the parse; TTP replaces in the dict's order (#336) | #336 |
-| `issue224_resuball_dict_three_keys` | a three-key dict that sorted order and its reverse agree on, but TTP's written order doesn't, fails the parse (#336) | #336 |
+| `issue224_resuball_dict_order` | a dict whose replacements depend on their order replaces in the dict's written order, as TTP does (#336) | passes |
+| `issue224_resuball_dict_three_keys` | a three-key dict that sorted order and its reverse agree on, but TTP's written order doesn't, replaces in the written order (#336) | passes |
 | `issue224_resub_count_keyword` | `resub`'s `count=`, `old=` and `new=` keywords; a keyword argument is never read as a template variable (#224) | passes |
 | `issue225_re_ignorecase_dotless_i` | `(?i:i\\w+)` matches `ıx`, `İx` and `Ix` (#225's repro) | passes |
 | `issue225_re_ascii_ignorecase` | `(?ai:k\\w)` doesn't match the Kelvin sign, and `(?i:[^a-z]+)` doesn't match `ı` (#225) | passes |
@@ -928,6 +929,14 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue306_lookup_template_path` | `template='b.maps'` in the group and the match function (#306) | passes |
 | `issue306_match_lookup_template_per_template_and_missing` | a `per_template` template's results, and a name no template has (#306) | passes |
 | `issue306_lookup_template_before_outputs` | a template's results are read before its outputs run (#306) | passes |
+| `issue336_resuball_dict_written_order_yaml` | `resuball` with a yaml `<vars>` dict replaces in the written order (#336) | passes |
+| `issue369_replaceall_dict_written_order` | `replaceall` with dict variables replaces in the written order: `Te` before `Gi`, `Gi` before `TenGi` (#369's repro) | passes |
+| `issue369_replaceall_dict_in_chain` | the same through a `<vars>` `chain()` (#369) | passes |
+| `issue370_rlookup_ini_section_order` | `rlookup` takes an `ini` section's keys in written order (#370's repro) | passes |
+| `issue370_rlookup_top_level_order` | `rlookup` and `gpvlookup` take a python, yaml and json lookup's top-level keys in written order (#370) | passes |
+| `issue307_ini_default_interpolation_continuation` | `[DEFAULT]`, `%(name)s`, `%%` and a continuation line, as configparser reads them (#307's repro) | passes |
+| `issue307_ini_duplicate_section_stops_read` | a section written twice stops the read there, keeping what was read before (#307) | passes |
+| `issue307_ini_lookup_default` | an `ini` `<lookup>`'s `[DEFAULT]` options are in each section (#307) | passes |
 | `issue351_trailing_defaults_after_phrase` | regex-less `default()` columns ending a line after `ORPHRASE`, `PHRASE` and `re(".+")` split as TTP does (#351's repro) | passes |
 | `issue381_trailing_default_with_regex_after_phrase` | a trailing run of `default()` columns, some with a regex of their own, after `ORPHRASE` or `PHRASE` splits as TTP's regex does (#381's repro) | passes |
 | `issue380_set_line_functions_after_set` | on a line of text and `set()` variables the functions after `set()` run on its value: `upper`, `to_int`, `to_ip \| network`, a variable, `True \| to_str`, filters that keep and drop, `let` (#380's repro) | passes |
