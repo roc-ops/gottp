@@ -32,6 +32,12 @@ A ``CompiledTemplate`` is immutable and safe for concurrent use.
 ``CompileOptions.Functions`` adds custom functions to the compiled template
 (see `Custom functions`_).
 
+``CompileOptions.Vars`` are variables the template is compiled with, as
+Python TTP builds a template with ``ttp(vars=...)``: a match variable's
+``chain("name")`` and ``re("NAME")``, which are read when the template
+compiles, can name them. Variables passed only to ``Parse`` can't. They are
+every parse's variables too, under the template's ``<vars>``.
+
 A broken function call (an unterminated quote, a positional argument after a
 keyword one, ...) is a compile error. Problems gottp can work around are
 warnings instead, such as an unknown function name. Call ``GetWarnings()``
@@ -143,8 +149,8 @@ in that child's results. Every child is parsed before any child's
 turn, and refuses the template before calling ``fn`` when any child can't
 stream.
 
-Variable precedence is: template ``<vars>`` < the ``vars`` argument <
-``ParseOptions.Vars``. Runtime ``Lookups`` override ``<lookup>`` tables with the
+Variable precedence is: ``CompileOptions.Vars`` < template ``<vars>`` < the
+``vars`` argument < ``ParseOptions.Vars``. Runtime ``Lookups`` override ``<lookup>`` tables with the
 same name.
 
 ``ParseWithValidation`` also fills ``ValidationResults`` (YANG validation of
@@ -201,19 +207,63 @@ Custom functions
 .. code-block:: go
 
    type Functions struct {
-       Match  map[string]MatchFunc
-       Group  map[string]GroupFunc
-       Output map[string]OutputFunc
-       Input  map[string]InputFunc
-       Macro  map[string]MacroFunc
+       Match     map[string]MatchFunc
+       Group     map[string]GroupFunc
+       Output    map[string]OutputFunc
+       Input     map[string]InputFunc
+       Macro     map[string]MacroFunc
+       Formatter map[string]FormatterFunc // an output's format=
+       Returner  map[string]ReturnerFunc  // an output's returner=
+       Variable  map[string]VariableFunc  // a template variable getter
    }
 
-   type MatchFunc  func(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error)
-   type GroupFunc  func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error)
-   type MacroFunc  func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error)
-   type InputFunc  func(data string, args []string, kwargs map[string]interface{}) (string, bool, error)
-   type OutputFunc func(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error)
+   type MatchFunc     func(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error)
+   type GroupFunc     func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error)
+   type MacroFunc     func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error)
+   type InputFunc     func(data string, args []string, kwargs map[string]interface{}) (string, bool, error)
+   type OutputFunc    func(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error)
+   type FormatterFunc func(data interface{}, kwargs map[string]interface{}) (interface{}, error)
+   type ReturnerFunc  func(data interface{}, kwargs map[string]interface{}) error
+   type VariableFunc  func(data, dataName string) (interface{}, error)
 
+A custom group function gets a call's positional arguments in ``args`` and
+its keyword arguments in ``kwargs``, as TTP calls ``func(data, *args,
+**kwargs)``: ``<group myFun="upper=True">`` and
+``functions="myFun(upper=True)"`` call it with no ``args`` and
+``kwargs["upper"] == true``. Two things differ from TTP, because ``args``
+is a ``[]string``:
+
+- a positional argument arrives as its text, Python's ``str()`` of the
+  value (``myFun(2, None, True)`` gives ``"2"``, ``"None"`` and
+  ``"True"``), where a keyword argument is a Python value (``2``, ``nil``,
+  ``true``, a ``[]interface{}`` or a ``map[string]interface{}``);
+- ``kwargs`` also holds the template's variables (``<vars>``,
+  ``CompileOptions.Vars`` and the variables the parse passes), under the
+  call's keyword arguments, as gottp's custom group functions always got
+  them. TTP passes only the call's keyword arguments.
+
+Each call gets its own ``args`` and ``kwargs``, with copies of their lists
+and dicts, so a function may change them, also while other goroutines
+parse with the same compiled template.
+
+``Formatter``, ``Returner`` and ``Variable`` are Python TTP's
+``add_function`` scopes ``formatters``, ``returners`` and ``variable``. A
+formatter runs for an output whose ``format=`` names it (``"raw"`` for an
+output without ``format=``, TTP's default) and gets the output's data and
+its attributes as TTP's output object keeps them (``**self.attributes``):
+the defaults ``returner``, ``format`` and ``load``, every setting of the tag
+and its body, with ``returner``, ``path`` and ``headers`` as lists,
+``format_attributes`` as ``{"args": [...], "kwargs": {...}}`` and
+``condition`` as its list of arguments. Its value replaces the data. A
+returner runs for each output whose ``returner=`` list names it, with the
+formatted value and the same attributes. A variable getter runs for each
+input datum on a ``<vars>`` variable whose value is its name
+(``<vars>host = "myGetter"</vars>``), with the datum's text and name (its
+file's path, or ``"text_data"``); a falsy value leaves the variable
+undefined. Each replaces a built-in of its name (``terminal``,
+``gethostname``, ...), and ``Sandbox`` allows it whatever its name. An
+error from any of them fails the parse; TTP logs a failing getter and goes
+on.
 Functions in ``CompileOptions.Functions`` are part of the compiled template.
 Functions in ``ParseOptions.Functions`` apply to one call. Precedence is:
 built-in < ``CompileOptions`` < ``ParseOptions``. A ``Macro`` function takes a
@@ -261,10 +311,13 @@ Python-compatible API
    func (p *PythonParser) ClearResult(templateNames ...string)
    func (p *PythonParser) TemplateNames() []string
    func (p *PythonParser) GetWarnings() []string
+   func (p *PythonParser) GetTemplate() string
+   func (p *PythonParser) GetInputLoad() map[string]map[string]interface{}
 
    type ParserOptions struct {
-       Sandbox bool
-       Vars    Vars // ttp(vars=...)
+       Sandbox  bool
+       Vars     Vars   // ttp(vars=...)
+       BasePath string // ttp(base_path=...)
    }
    type TemplateOptions struct {
        Name    string   // template_name; RootTemplateName when empty
@@ -296,7 +349,7 @@ Python-compatible API
 ======================================================  =========================================================
 TTP                                                     gottp
 ======================================================  =========================================================
-``ttp(vars=v)``                                         ``NewParserWithOptions(&ParserOptions{Vars: v})``
+``ttp(vars=v, base_path=b)``                            ``NewParserWithOptions(&ParserOptions{Vars: v, BasePath: b})``
 ``ttp(template=t, data=d)``                             ``AddTemplate(t)``, then ``AddInputWithOptions(d, &InputOptions{TemplateName: AllTemplates})``
 ``add_template(t, template_name, filters)``             ``AddTemplateWithOptions(t, &TemplateOptions{...})``
 ``add_input(d, input_name, template_name, groups)``     ``AddInputWithOptions(d, &InputOptions{...})``
@@ -308,6 +361,8 @@ TTP                                                     gottp
 ``parse()``                                             ``Parse()``
 ``result(templates, structure, format=..., ...)``       ``ResultWithOptions(&ResultOptions{...})``
 ``clear_result(templates)``                             ``ClearResult(names...)``
+``get_template()``                                      ``GetTemplate()``
+``get_input_load()``                                    ``GetInputLoad()``
 ======================================================  =========================================================
 
 As in TTP, each template keeps its own inputs, variables, lookups and results:
@@ -336,9 +391,33 @@ directory (sorted by name); a parser made with ``ParserOptions.Sandbox`` takes
 data only as text.
 
 ``AddFunction`` takes a ``MatchFunc``, ``GroupFunc``, ``InputFunc``,
-``OutputFunc`` or ``MacroFunc`` for the scopes ``"match"``, ``"group"``,
-``"input"``, ``"output"`` and ``"macro"``. A Go func has no name, so ``name``
-is required. ``ResultWithOptions`` runs its output as an ``<output>`` tag with
+``OutputFunc``, ``MacroFunc``, ``FormatterFunc``, ``ReturnerFunc`` or
+``VariableFunc`` for the scopes ``"match"``, ``"group"``, ``"input"``,
+``"output"``, ``"macro"``, ``"formatters"``, ``"returners"`` and
+``"variable"`` (see `Custom functions`_). A Go func has no name, so ``name``
+is required.
+
+``ParserOptions.BasePath`` is the ``base_path`` of every template added
+without a ``base_path`` attribute. As in TTP it goes before each ``<input>``
+url and group ``input=`` path as text (``base_path + url``), so end it with
+``/``; child templates get it from their parent.
+
+``GetTemplate`` returns the templates' text after their ``<extend>`` tags
+are expanded, as TTP's ``get_template``: each written as Python's
+ElementTree writes it (comments dropped, ``<tag />`` for an empty tag), a
+template with child templates as its children's texts, joined with
+``"\n"``. A template that isn't one ``<template>`` element is wrapped as TTP
+wraps it, ``"<template>\n" + text + "\n</template>"``, an element an
+``<extend>`` adds keeps the text after it in its own file, and the blank
+text after an ``<extend>`` tag is left out, as TTP drops it. Where gottp's
+``<extend>`` keeps template lines that TTP drops (the lines after the tag,
+see ``test/comparison/KNOWN_DIFFERENCES.md``), they are written.
+``GetInputLoad`` returns ``{template: {input: parameters}}``: the
+parameters each ``<input>`` tag's body loaded as (``{"k": 1}`` for
+``<input name="I" load="yaml">k: 1</input>``), or an empty map for an input
+without (``load="text"``, or one ``AddInput`` added) and for each path a
+top-level group's ``input=`` names, which TTP adds as an input. The maps
+are copies. ``ResultWithOptions`` runs its output as an ``<output>`` tag with
 those attributes would, with the template's macros and functions.
 
 ``Result`` has one item per template, as TTP's ``result()``: a template with
@@ -346,12 +425,9 @@ child ``<template>`` tags adds one item per child. ``ResultDictionary`` keys
 the same results by template name, as ``result(structure="dictionary")``.
 
 TTP's ``parse(one, multi)`` pick single or multiple processes; gottp parses
-in the calling goroutine. ``get_input_load``, ``get_template`` and
-``add_function``'s ``returners``, ``formatters`` and ``variable`` scopes
-(`#347 <https://github.com/roc-ops/gottp/issues/347>`_), and ``ttp()``'s
-``base_path`` and ``dynamic_path_key_to_int``
-(`#348 <https://github.com/roc-ops/gottp/issues/348>`_) have no counterpart
-yet.
+in the calling goroutine. ``ttp()``'s ``dynamic_path_key_to_int``
+(`#385 <https://github.com/roc-ops/gottp/issues/385>`_) and
+``add_function``'s ``add_ttp`` have no counterpart yet.
 
 Example
 -------

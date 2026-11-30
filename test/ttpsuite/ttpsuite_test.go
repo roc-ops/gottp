@@ -43,8 +43,12 @@ type ttpCase struct {
 	// Structure is the structure argument of TTP's result() for a repro
 	// (NAME.options.json): "" or "list" for Result, "dictionary" for
 	// ResultDictionary, "flat_list" for ResultWithOptions.
-	Structure string      `json:"structure,omitempty"`
-	Expected  interface{} `json:"expected"`
+	Structure string `json:"structure,omitempty"`
+	// Method is the parser method the case calls instead of Parse and
+	// Result: "get_template" (GetTemplate) or "get_input_load"
+	// (GetInputLoad). Expected is what TTP's method returned.
+	Method   string      `json:"method,omitempty"`
+	Expected interface{} `json:"expected"`
 }
 
 // knownFailure is one entry in known_failures.json: either a tracking issue
@@ -122,11 +126,13 @@ func loadRepros(t *testing.T) []ttpCase {
 		if b, err := os.ReadFile(stem + ".options.json"); err == nil {
 			var opts struct {
 				Structure string `json:"structure"`
+				Method    string `json:"method"`
 			}
 			if err := json.Unmarshal(b, &opts); err != nil {
 				t.Fatalf("%s.options.json: %v", stem, err)
 			}
 			c.Structure = opts.Structure
+			c.Method = opts.Method
 		} else if !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
@@ -251,6 +257,15 @@ func parseCase(c ttpCase) (interface{}, error) {
 		if err := p.AddInputWithOptions(in.Data, &gottp.InputOptions{InputName: in.Name, TemplateName: templateName}); err != nil {
 			return nil, fmt.Errorf("AddInput: %w", err)
 		}
+	}
+	switch c.Method {
+	case "":
+	case "get_template":
+		return jsonRoundTrip(p.GetTemplate())
+	case "get_input_load":
+		return jsonRoundTrip(p.GetInputLoad())
+	default:
+		return nil, fmt.Errorf("unsupported method %q", c.Method)
 	}
 	if err := p.Parse(); err != nil {
 		return nil, fmt.Errorf("Parse: %w", err)

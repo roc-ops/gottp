@@ -32,6 +32,10 @@ type Template struct {
 	Macros        []*Macro
 	Templates     []*Template // child templates
 
+	// Text is the template's text after its <extend> tags are expanded,
+	// written as Python TTP keeps it (elementText).
+	Text string
+
 	// Warnings lists non-fatal issues found while parsing, such as text
 	// outside any <group> that is ignored.
 	Warnings []string
@@ -48,6 +52,10 @@ type Options struct {
 	// Sandbox refuses the template's side effects: an <extend> or an
 	// include= fails the parse instead of reading a file.
 	Sandbox bool
+	// BasePath is the template's base_path when it has no base_path
+	// attribute: Python TTP's ttp(base_path=...), which every template
+	// added gets.
+	BasePath string
 }
 
 // policy is the template's side-effect policy.
@@ -107,6 +115,10 @@ type Input struct {
 	FunctionAttrs []string
 	Content       string
 	Attributes    map[string]string
+	// Parameters is the tag's body as its load= loader loaded it, when it
+	// isn't load="text" and loads as a dict: Python TTP's
+	// _input_class.parameters (ttp.get_input_load). nil otherwise.
+	Parameters map[string]interface{}
 }
 
 // Output represents an output tag
@@ -990,6 +1002,7 @@ func ParseTemplateWithOptions(templateText string, opts Options) (*Template, err
 		return nil, err
 	}
 	policy := sandbox.Policy{Enabled: opts.Sandbox}
+	anonymous := len(root.Children) == 0 // before <extend> tags are expanded, as in TTP
 	// Python TTP replaces each <extend> tag with the extended template's
 	// tags before it reads the template (handle_extend).
 	extendWarnings, err := expandExtends(&root, policy)
@@ -1009,6 +1022,8 @@ func ParseTemplateWithOptions(templateText string, opts Options) (*Template, err
 		Macros:        []*Macro{},
 		Templates:     []*Template{},
 		Sandbox:       opts.Sandbox,
+		BasePath:      opts.BasePath,
+		Text:          rootText(root, anonymous, templateText),
 	}
 
 	// Extract template attributes
@@ -1068,6 +1083,7 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 
 	var topLevelElements []xmlElement
 	var strayText strings.Builder // text beside the top-level elements
+	var strayOffsets []int        // strayText's length at each top-level element
 	for {
 		tok, err := decoder.Token()
 		if err == io.EOF {
@@ -1079,6 +1095,7 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 			// again and starting over (as gottp once did) never ends,
 			// growing the text each time (#144).
 			topLevelElements = nil
+			strayOffsets = nil
 			reader = newXMLReader(templateText, lineShift)
 			decoder2 := reader.decoder
 			for {
@@ -1111,6 +1128,7 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 					}
 					switch it := innerTok.(type) {
 					case xml.StartElement:
+						strayOffsets = append(strayOffsets, strayText.Len())
 						topLevelElements = append(topLevelElements, reader.parseXMLElement(it))
 					case xml.CharData:
 						strayText.Write(it)
@@ -1161,6 +1179,25 @@ doneParsingRoot:
 		if len(nonTemplateElements) > 0 {
 			root.Children = append(nonTemplateElements, root.Children...)
 		}
+	} else if len(topLevelElements) > 0 && len(strayOffsets) == len(topLevelElements) {
+		// A template that starts with <group> (not wrapped above):
+		// Python TTP wraps it as "<template>\n" + text + "\n</template>"
+		// (construct_etree), so its root holds the text beside the tags
+		// too, which get_template writes (GetTemplate). The text is
+		// returned in the root, not as stray text, so applyTopText warns
+		// about it once.
+		offsets := make([]int, len(strayOffsets))
+		for i, o := range strayOffsets {
+			offsets[i] = o + 1
+		}
+		root = xmlElement{
+			XMLName:      xml.Name{Local: "template"},
+			Attrs:        make(map[string]string),
+			Content:      "\n" + strayText.String() + "\n",
+			Children:     topLevelElements,
+			ChildOffsets: offsets,
+		}
+		return root, "", shortTagWarnings, nil
 	} else if len(topLevelElements) == 1 {
 		// No <template> elements found - use the element as root
 		root = topLevelElements[0]
@@ -1664,6 +1701,9 @@ func (t *Template) applyInputBody(input *Input, content, load string) error {
 		}
 	}
 	body, _ := loaded.(map[string]interface{})
+	if len(body) > 0 {
+		input.Parameters = body
+	}
 	if len(body) == 0 {
 		t.Warnings = append(t.Warnings, fmt.Sprintf("<input name=%q> body is not input parameters with load=%q, so it is ignored, as Python TTP ignores it; add load=\"text\" to parse it as data", input.Name, load))
 		return nil
@@ -2183,6 +2223,7 @@ func parseChildTemplate(elem xmlElement, index int, basePath string, sandboxed b
 		Lookups:       []*Lookup{},
 		Macros:        []*Macro{},
 		Templates:     []*Template{},
+		Text:          elementText(elem),
 	}
 
 	// Extract template attributes
@@ -2219,6 +2260,21 @@ type xmlElement struct {
 	Children  []xmlElement
 	// ChildOffsets[i] is the length of Content when Children[i] started.
 	ChildOffsets []int
+
+	// The fields below are only for writing the template's text as
+	// Python TTP keeps it (elementText, GetTemplate); parsing doesn't
+	// read them.
+
+	// Tail is the text after an element that an <extend> put in place of
+	// the tag, in the template it came from (its ElementTree tail), which
+	// TTP writes after it. HasTail marks such an element.
+	Tail    string
+	HasTail bool
+	// SkipText lists ranges of Content that TTP doesn't keep: the blank
+	// text after an expanded <extend> tag, its tail, which TTP's
+	// handle_extend drops with the tag. gottp keeps a tail with template
+	// lines (KNOWN_DIFFERENCES.md), so that one is written.
+	SkipText [][2]int
 }
 
 // xmlReader reads a template's elements from an XML decoder. The decoder

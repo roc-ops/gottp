@@ -261,7 +261,7 @@ func MergeSourceMap(dst, src *SourceMap, template string, index int) {
 			name = key[:i]
 		}
 		target, have := key, dst.Inputs[key]
-		for n := 1; have != nil && have.data != in.data; n++ {
+		for n := 1; have != nil && (have.data != in.data || have.File != in.File); n++ {
 			target = name + "\x00" + strconv.Itoa(n)
 			have = dst.Inputs[target]
 		}

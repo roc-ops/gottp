@@ -1,0 +1,7 @@
+<group name="g">
+g {{ g }}
+ <extend template="../gottp-repros/issue347_get_template_text_extend.extended"/>
+
+</group>
+<extend template="../gottp-repros/issue347_get_template_text_extend.extended"/>
+

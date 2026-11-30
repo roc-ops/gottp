@@ -24,6 +24,7 @@ Source maps change too: a `[` inside a result key is now escaped in `MatchMappin
 5. **Arguments that aren't strings.** `exclude(1)`, `contains(None)`, `sformat(1)`, `item("x")`, `resub(1, "X")` and a list or dict argument to `equal`, `contains` and the other functions that read a variable fail the parse, as in TTP. Quote the argument.
 6. **`set()` on a line of its own.** It needs a positional value: `{{ f | set("x") }}`, not `set(value="x")`, which fails the compile.
 7. **Code that reads source map ResultPaths.** Unescape `\[` as you unescape `\.`; only unescaped `[n]`s at a segment's end are indices, and a segment can have more than one (`a[0][1]`, a list in a list). To find a child template's item of the results, use `MatchMapping.TemplateIndex`, not a lookup of `Template` in `TemplateNames` ([Source maps](#source-maps)).
+8. **Custom group functions that read `key=value` from `args`.** Keyword arguments now arrive in `kwargs` as Python values (`kwargs["upper"] == true`), and `args` holds only the positional ones ([Custom group functions](#custom-group-functions)).
 
 ### Macros
 
@@ -113,7 +114,7 @@ Both are ports of TTP's now ([#328](https://github.com/roc-ops/gottp/issues/328)
 
 - A `set()` on a line of its own needs a positional value, as in TTP: `{{ f | set(value="x") }}`, `{{ f | set }}` and `{{ f | set() }}` fail the compile with `IndexError` ([#329](https://github.com/roc-ops/gottp/issues/329)).
 - A `set()` after a capture whose call TTP would reject (`set(bogus=1)`) is skipped, with a warning; it failed the parse ([#352](https://github.com/roc-ops/gottp/issues/352)).
-- With the Python-style API, a match variable's `chain("name")` can name a variable from `ParserOptions.Vars` or `AddVars` before `AddTemplate`, as TTP's `vars=` allows; one added after `AddTemplate`, or passed only to `Parse`, is too late, as in TTP ([#357](https://github.com/roc-ops/gottp/issues/357)).
+- With the Python-style API, a match variable's `chain("name")` can name a variable from `ParserOptions.Vars` or `AddVars` before `AddTemplate`, as TTP's `vars=` allows; one added after `AddTemplate`, or passed only to `Parse`, is too late, as in TTP ([#357](https://github.com/roc-ops/gottp/issues/357)). With `CompileTemplateWithOptions`, give such variables in the new `CompileOptions.Vars` ([#372](https://github.com/roc-ops/gottp/issues/372)).
 - Two or more regex-less `default()` columns ending a line after a `PHRASE`, `ORPHRASE` or `re()` that can match spaces split as TTP does when every column is there (`desc: "foo bar", a: "1", b: "2"` for `D foo bar 1 2`); a line with missing columns keeps gottp's right-aligned columns ([#351](https://github.com/roc-ops/gottp/issues/351)).
 ### Outputs and formatters
 
@@ -136,6 +137,19 @@ Both are ports of TTP's now ([#328](https://github.com/roc-ops/gottp/issues/328)
 A `[` inside a result key is escaped in `MatchMapping.ResultPath`, as `.`, `*` and `\` are: the key `Gi[1]` is `Gi\[1]`, and `Gi[1]` is item 1 of `Gi` ([#184](https://github.com/roc-ops/gottp/issues/184)). Code that splits a ResultPath should unescape `\[`; only unescaped `[n]`s at a segment's end are indices (`a[0][1]` is item 1 of item 0 of `a`).
 
 For a template with child `<template>`s, each match now has `MatchMapping.TemplateIndex`, the position of its child among the children (`CompiledTemplate.TemplateNames`), which is the child's item of the results with the default `list` structure. Two children can have one name, so finding a child's item by `Template` takes the first of them; use `TemplateIndex`. It is 0, and left out of the JSON, for the first child and for a template without child templates. `Template` still names the child.
+### Custom group functions
+
+A custom group function (`Functions.Group`, `ParseOptions.Functions`, `PythonParser.AddFunction(fn, "group", name)`) gets a call's keyword arguments in `kwargs`, as Python TTP calls `func(data, *args, **kwargs)` ([#349](https://github.com/roc-ops/gottp/issues/349)). For `<group myFun="'a', upper=True">` or `functions="myFun('a', upper=True)"`, `args` is `["a"]` and `kwargs["upper"]` is the bool `true`; before, `args` was `["a", "upper=True"]` and `kwargs` had only the template variables. The keyword arguments override a template variable of the same name in `kwargs`. A function that parsed `key=value` out of `args` should read `kwargs` instead. Positional arguments are still text in `args` (`myFun(2)` gives `"2"`; TTP passes the int), and `kwargs` still holds the template variables, which TTP doesn't pass. Each call gets its own copies of `args` and `kwargs`, lists and dicts included, so a function may change them.
+
+### New API
+
+These are additions; existing code keeps working.
+
+- `CompileOptions.Vars`: variables a template compiles with, for `chain()` and `re()`, and under its `<vars>` for every parse ([#372](https://github.com/roc-ops/gottp/issues/372)). `SaveCompiledTemplate` saves them with the template (a new `CompileVars` field in the gob, JSON and YAML); a template saved by an earlier version loads as before, without any.
+- `Functions.Formatter`, `Functions.Returner` and `Functions.Variable`, and `PythonParser.AddFunction`'s scopes `"formatters"`, `"returners"` and `"variable"`: custom output formatters, returners and template variable getters, as TTP's `add_function` scopes ([#347](https://github.com/roc-ops/gottp/issues/347)). A custom `Formatter` of a name is used before a custom `Output` function of that name, which still works as a formatter.
+- `PythonParser.GetTemplate()` and `GetInputLoad()`, TTP's `get_template()` and `get_input_load()` ([#347](https://github.com/roc-ops/gottp/issues/347)). A custom formatter or returner gets the output's attributes as TTP passes them (`returner`, `path` and `headers` as lists, `format="raw"` and `load="python"` by default).
+- `ParserOptions.BasePath`, TTP's `ttp(base_path=...)` ([#348](https://github.com/roc-ops/gottp/issues/348)).
+- `InputSourceMap.File`: the file an input's source map came from ([#312](https://github.com/roc-ops/gottp/issues/312)). A source map's JSON has a `File` key for such inputs.
 
 ## Upgrading from v0.1.14 to v0.2.0
 
@@ -459,7 +473,7 @@ As in TTP, `AddTemplate` reads a template file when its argument is the path of 
 
 | Python TTP | gottp |
 |---|---|
-| `ttp(vars=v)` | `NewParserWithOptions(&gottp.ParserOptions{Vars: v})` |
+| `ttp(vars=v, base_path=b)` | `NewParserWithOptions(&gottp.ParserOptions{Vars: v, BasePath: b})` |
 | `ttp(template=t, data=d)` | `AddTemplate(t)`, then `AddInputWithOptions(d, &gottp.InputOptions{TemplateName: gottp.AllTemplates})` |
 | `add_template(t, template_name=n, filters=f)` | `AddTemplateWithOptions(t, &gottp.TemplateOptions{Name: n, Filters: f})` |
 | `add_input(d, input_name=i, template_name=n, groups=g)` | `AddInputWithOptions(d, &gottp.InputOptions{InputName: i, TemplateName: n, Groups: g})` |
@@ -467,13 +481,14 @@ As in TTP, `AddTemplate` reads a template file when its argument is the path of 
 | `clear_input(template_name=n)` | `ClearInput(n)` |
 | `add_vars(v)` | `AddVars(v)` |
 | `add_lookup(name, text_data=..., include=..., load=..., key=...)` | `AddLookup(name, &gottp.LookupOptions{...})` |
-| `add_function(fun, scope, name)` | `AddFunction(fn, scope, name)`, with a `MatchFunc`, `GroupFunc`, `InputFunc`, `OutputFunc` or `MacroFunc` |
+| `add_function(fun, scope, name)` | `AddFunction(fn, scope, name)`, with a `MatchFunc`, `GroupFunc`, `InputFunc`, `OutputFunc`, `MacroFunc`, `FormatterFunc` (`formatters`), `ReturnerFunc` (`returners`) or `VariableFunc` (`variable`) |
+| `get_template()`, `get_input_load()` | `GetTemplate()`, `GetInputLoad()` |
 | `parse()` | `Parse()` |
 | `result()`, `result(structure="dictionary")` | `Result()`, `ResultDictionary()` |
 | `result(templates=..., structure=..., format=..., returner=..., functions=...)` | `ResultWithOptions(&gottp.ResultOptions{...})` |
 | `clear_result(templates=...)` | `ClearResult(names...)` |
 
-It works as TTP does: an input goes only to the templates already added whose name is the one given (`"_root_template_"` by default, `gottp.AllTemplates` for every one), so a template with a `name` attribute or child templates needs its name or `AllTemplates`; variables added before a template are defaults its `<vars>` override, and those added after override them; a lookup goes to the templates already added; and results add up across `Parse` calls until `ClearResult`. As in TTP, `AddInput` reads a file or directory when its data is the path of one. `parse(one, multi)` has no counterpart (gottp parses in the calling goroutine), nor do `get_input_load`, `get_template` and `add_function`'s `returners`, `formatters` and `variable` scopes ([#347](https://github.com/roc-ops/gottp/issues/347)), or `ttp()`'s `base_path` and `dynamic_path_key_to_int` ([#348](https://github.com/roc-ops/gottp/issues/348)).
+It works as TTP does: an input goes only to the templates already added whose name is the one given (`"_root_template_"` by default, `gottp.AllTemplates` for every one), so a template with a `name` attribute or child templates needs its name or `AllTemplates`; variables added before a template are defaults its `<vars>` override, and those added after override them; a lookup goes to the templates already added; and results add up across `Parse` calls until `ClearResult`. As in TTP, `AddInput` reads a file or directory when its data is the path of one. `parse(one, multi)` has no counterpart (gottp parses in the calling goroutine), nor do `add_function`'s `add_ttp` and `ttp()`'s `dynamic_path_key_to_int` ([#385](https://github.com/roc-ops/gottp/issues/385)).
 
 ### Templates from an untrusted source
 

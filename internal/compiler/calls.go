@@ -3,6 +3,7 @@ package compiler
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"runtime"
 	"slices"
@@ -43,6 +44,12 @@ const (
 	ScopeGroup  Scope = "group"
 	ScopeInput  Scope = "input"
 	ScopeOutput Scope = "output"
+	// ScopeFormatter, ScopeReturner and ScopeVariable are Python TTP's
+	// add_function scopes formatters, returners and variable: an output's
+	// format=, its returner= and a template variable getter.
+	ScopeFormatter Scope = "formatters"
+	ScopeReturner  Scope = "returners"
+	ScopeVariable  Scope = "variable"
 )
 
 // UnknownCall is a function name that isn't known in its scope (or is a
@@ -137,8 +144,16 @@ type callChecker struct {
 // checkCalls reads every function call of t's own groups, inputs and outputs
 // (child templates check their own) and returns the first error. It fills
 // t.unknownCalls and appends its warnings to t.Warnings.
-func checkCalls(t *CompiledTemplate) error {
-	c := &callChecker{vars: t.Vars, varsOrder: t.VarsKeyOrder}
+func checkCalls(t *CompiledTemplate, compileVars map[string]interface{}) error {
+	// The groups see the variables the template is compiled with
+	// (Options.Vars), which its <vars> override, as compileGroup does.
+	vars := t.Vars
+	if len(compileVars) > 0 {
+		vars = make(map[string]interface{}, len(compileVars)+len(t.Vars))
+		maps.Copy(vars, compileVars)
+		maps.Copy(vars, t.Vars)
+	}
+	c := &callChecker{vars: vars, varsOrder: t.VarsKeyOrder}
 	for _, g := range t.Groups {
 		if err := c.group(g, ""); err != nil {
 			return err
@@ -1155,15 +1170,16 @@ func UnportedOutput(out *CompiledOutput) error {
 // checkFormat warns about an output whose format names no formatter, which
 // Python TTP logs ("output.run: unsupported formatter") and skips, so the
 // output's data goes through unformatted (#273). A custom output function
-// of that name (CompileOptions, ParseOptions) is used as the formatter, so
-// the warning is an UnknownCall the caller drops for it. format="" is
+// or formatter of that name (CompileOptions, ParseOptions) is used as the
+// formatter, so the warning is an UnknownCall (ScopeFormatter) the caller
+// drops for it. format="" is
 // warned about too, as TTP logs "unsupported formatter ”".
 func (c *callChecker) checkFormat(scope string, out *CompiledOutput) {
 	if _, written := out.Setting("format"); !written || output.IsFormatter(out.Format) {
 		return
 	}
 	w := fmt.Sprintf("%s: unknown output format %q, which Python TTP logs and skips, so the output's data goes through unformatted; TTP's formatters are %s", scope, out.Format, strings.Join(output.FormatterNames(), ", "))
-	c.unknown = append(c.unknown, UnknownCall{Scope: ScopeOutput, Name: out.Format, Warning: w})
+	c.unknown = append(c.unknown, UnknownCall{Scope: ScopeFormatter, Name: out.Format, Warning: w})
 	c.warnings = append(c.warnings, w)
 }
 

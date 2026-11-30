@@ -2,6 +2,7 @@ package gottp
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -133,6 +134,19 @@ type CompileOptions struct {
 	// gives the defaults (see MacroLimits). ParseOptions.MacroLimits
 	// overrides them for one parse.
 	MacroLimits *MacroLimits
+
+	// Vars are variables the template is compiled with, as Python TTP
+	// builds a template with ttp(vars=...) and the variables add_vars
+	// added before add_template (ParserOptions.Vars): a match variable's
+	// chain() and re(), which are read when the template compiles, can
+	// name them, as can a group's chain= and functions=. They are also
+	// every parse's variables, under the template's <vars>, which
+	// override them, and under the vars passed to Parse and
+	// ParseOptions.Vars, which override both. Variables passed only at
+	// parse time can't feed chain() or re(). LoadCompiledTemplateWithOptions
+	// takes them as parse variables only: the saved template's chain()
+	// and re() calls were read when it was compiled.
+	Vars Vars
 }
 
 // MacroLimits bound each call of a Starlark or JavaScript macro in a
@@ -203,7 +217,7 @@ func compilerOptions(options *CompileOptions) compiler.Options {
 	if options == nil {
 		return compiler.Options{}
 	}
-	return compiler.Options{Sandbox: options.Sandbox, Custom: customFunctions(options.Functions)}
+	return compiler.Options{Sandbox: options.Sandbox, Custom: customFunctions(options.Functions), Vars: maps.Clone(map[string]interface{}(options.Vars))}
 }
 
 // customFunctions reports whether fns has a function of the name in scope;
@@ -223,6 +237,15 @@ func customFunctions(fns *Functions) func(scope compiler.Scope, name string) boo
 			_, ok = fns.Input[name]
 		case compiler.ScopeOutput:
 			_, ok = fns.Output[name]
+		case compiler.ScopeFormatter:
+			_, ok = fns.Formatter[name]
+			if !ok {
+				_, ok = fns.Output[name]
+			}
+		case compiler.ScopeReturner:
+			_, ok = fns.Returner[name]
+		case compiler.ScopeVariable:
+			_, ok = fns.Variable[name]
 		}
 		return ok
 	}
@@ -262,6 +285,16 @@ func withCompileFunctions(result *CompiledTemplate, options *CompileOptions) (*C
 	ct := result.compiled
 	if options != nil {
 		result.macroLimits = options.MacroLimits.internalLimits()
+		if len(options.Vars) > 0 {
+			// The compile put them in result.vars already. A load
+			// (LoadCompiledTemplateWithOptions) adds them over the saved
+			// ones, as parse defaults only: chain() and re() were read
+			// when the template was compiled.
+			if result.vars == nil {
+				result.vars = make(map[string]interface{}, len(options.Vars))
+			}
+			maps.Copy(result.vars, options.Vars)
+		}
 	}
 	// Convert and store compile-time functions
 	if options != nil && options.Functions != nil {
@@ -298,6 +331,11 @@ func dropProvidedUnknownWarnings(ct *compiler.CompiledTemplate, fns *compiled.Ru
 			_, ok = fns.Input[u.Name]
 		case compiler.ScopeOutput:
 			_, ok = fns.Output[u.Name]
+		case compiler.ScopeFormatter:
+			_, ok = fns.Formatter[u.Name]
+			if !ok {
+				_, ok = fns.Output[u.Name]
+			}
 		}
 		return ok
 	}
@@ -341,10 +379,14 @@ type CompiledTemplate struct {
 	children []*compiled.ChildTemplate
 	// macroLimits are CompileOptions.MacroLimits.
 	macroLimits macro.Limits
+	// vars are CompileOptions.Vars.
+	vars map[string]interface{}
 }
 
 func newCompiledTemplate(ct *compiler.CompiledTemplate) *CompiledTemplate {
-	return &CompiledTemplate{compiled: ct, pipelines: compiled.NewPipelineCache(), children: compiled.ChildTemplates(ct)}
+	// CompileOptions.Vars come with the compiled template, so a template
+	// loaded from a save has them too (#372).
+	return &CompiledTemplate{compiled: ct, pipelines: compiled.NewPipelineCache(), children: compiled.ChildTemplates(ct), vars: maps.Clone(ct.CompileVars)}
 }
 
 // childTemplates returns ct's child templates (compiled.ChildTemplates),
@@ -397,6 +439,36 @@ type parseTarget struct {
 	// own is set for the root template's own tags, parsed after the child
 	// templates (compiled.ChildTemplate.Own).
 	own bool
+	// defaults are the CompileOptions.Vars the template's <vars> don't
+	// set, which a parse's vars override.
+	defaults map[string]interface{}
+}
+
+// defaultVars returns the variables of vars that the template ct doesn't
+// set in its <vars>; nil when there are none.
+func defaultVars(vars map[string]interface{}, ct *compiler.CompiledTemplate) map[string]interface{} {
+	var out map[string]interface{}
+	for k, v := range vars {
+		if _, ok := ct.Vars[k]; ok {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]interface{}, len(vars))
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// withDefaults returns vars over defaults: vars itself when there are no
+// defaults.
+func withDefaults(defaults, vars map[string]interface{}) map[string]interface{} {
+	if len(defaults) == 0 {
+		return vars
+	}
+	out := maps.Clone(defaults)
+	maps.Copy(out, vars)
+	return out
 }
 
 // targets returns the templates a parse of ct runs, with a new Runtime
@@ -407,9 +479,10 @@ func (ct *CompiledTemplate) targets() ([]parseTarget, bool) {
 		rt := compiled.NewRuntimeWithCache(ct.compiled, ct.compileFunctions, ct.pipelines)
 		rt.SetMacroLimits(ct.macroLimits)
 		return []parseTarget{{
-			name:   ct.compiled.Name,
-			rt:     rt,
-			groups: ct.compiled.Groups,
+			name:     ct.compiled.Name,
+			rt:       rt,
+			groups:   ct.compiled.Groups,
+			defaults: defaultVars(ct.vars, ct.compiled),
 		}}, false
 	}
 	targets := make([]parseTarget, len(children))
@@ -417,10 +490,11 @@ func (ct *CompiledTemplate) targets() ([]parseTarget, bool) {
 		rt := compiled.NewChildRuntime(c.Compiled, ct.compileFunctions, c.Pipelines, ct.compiled.Sandbox)
 		rt.SetMacroLimits(ct.macroLimits)
 		targets[i] = parseTarget{
-			name:   c.Name,
-			rt:     rt,
-			groups: c.Compiled.Groups,
-			own:    c.Own,
+			name:     c.Name,
+			rt:       rt,
+			groups:   c.Compiled.Groups,
+			own:      c.Own,
+			defaults: defaultVars(ct.vars, c.Compiled),
 		}
 	}
 	return targets, true
@@ -460,6 +534,11 @@ type SourceMap struct {
 // InputSourceMap contains source mapping for a single input
 type InputSourceMap struct {
 	Lines []*LineMapping // one entry per input line
+	// File is the path of the file the input's lines came from (an
+	// <input>'s url, a group's input= or a PythonParser input that names a
+	// file or directory), as getfilename gives it; "" (and left out of
+	// JSON) for text data.
+	File string `json:",omitempty"`
 }
 
 // LineMapping represents the mapping for a single line of input
@@ -622,7 +701,7 @@ func (ct *CompiledTemplate) ParseStream(
 		// never called for a template that can't stream.
 		var reasons []string
 		for _, t := range targets {
-			err := t.rt.CheckStream(varMap, opts)
+			err := t.rt.CheckStream(withDefaults(t.defaults, varMap), opts)
 			if r := compiled.StreamGateReasons(err); r != nil {
 				reasons = append(reasons, r...)
 			} else if err != nil {
@@ -643,7 +722,7 @@ func (ct *CompiledTemplate) ParseStream(
 		opts = o
 	}
 	for _, t := range targets {
-		err := t.rt.ParseStream(inputMap, varMap, opts, fn)
+		err := t.rt.ParseStream(inputMap, withDefaults(t.defaults, varMap), opts, fn)
 		// Translate the internal stream-gate error into the public one.
 		if reasons := compiled.StreamGateReasons(err); reasons != nil {
 			return &TemplateNotStreamableError{Reasons: reasons}
@@ -816,7 +895,7 @@ func validationPrefixes(targets []parseTarget) []string {
 // runParse runs one parse of t's template and returns its data, source map
 // (nil with source maps off), YANG validation results and key fields.
 func runParse(t parseTarget, inputMap map[string]string, varMap map[string]interface{}, opts *compiled.ParseOptions) (interface{}, *compiled.SourceMap, map[string]*yang.ValidationResult, map[string][]string, error) {
-	data, sourceMap, err := t.rt.ParseWithSourceMap(inputMap, varMap, opts)
+	data, sourceMap, err := t.rt.ParseWithSourceMap(inputMap, withDefaults(t.defaults, varMap), opts)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -1114,6 +1193,30 @@ type InputFunc func(data string, args []string, kwargs map[string]interface{}) (
 // Matches internal/macro.GoMacroFunc.
 type MacroFunc func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error)
 
+// FormatterFunc is the signature for custom output formatters: Python
+// TTP's add_function scope "formatters". It gets the output's data and
+// its settings (the <output> tag's attributes and body, as Python values),
+// as TTP calls formatter(data, **attributes), and returns the formatted
+// value, which replaces the data as a built-in formatter's does.
+type FormatterFunc func(data interface{}, kwargs map[string]interface{}) (interface{}, error)
+
+// ReturnerFunc is the signature for custom output returners: Python TTP's
+// add_function scope "returners". It gets the output's value (formatted)
+// and its settings, as TTP calls returner(data, **attributes). An error
+// fails the parse.
+type ReturnerFunc func(data interface{}, kwargs map[string]interface{}) error
+
+// VariableFunc is the signature for custom template variable getters:
+// Python TTP's add_function scope "variable". A <vars> variable whose
+// value is the getter's name gets, for each input datum, the value the
+// getter returns for the datum's text (TTP's DATATEXT: the text with a
+// line break before it and two after it) and name (the path of the file
+// it was read from, or "text_data"), as TTP calls getter(DATATEXT,
+// DATANAME). A falsy value (nil, "", 0, false, an empty map or slice)
+// leaves the variable undefined, as in TTP. An error fails the parse;
+// Python TTP logs a failing getter and leaves the variable undefined.
+type VariableFunc func(data, dataName string) (interface{}, error)
+
 // Functions contains custom functions organized by scope.
 type Functions struct {
 	Match  map[string]MatchFunc
@@ -1121,6 +1224,18 @@ type Functions struct {
 	Output map[string]OutputFunc
 	Input  map[string]InputFunc
 	Macro  map[string]MacroFunc
+	// Formatter are custom output formatters, run for an output whose
+	// format= names one; they replace a built-in formatter of the name.
+	// (An Output function of the name is used as the formatter too, when
+	// no Formatter has it, as before.)
+	Formatter map[string]FormatterFunc
+	// Returner are custom output returners, run for an output whose
+	// returner= list names one; they replace a built-in returner of the
+	// name, which the Sandbox option then allows.
+	Returner map[string]ReturnerFunc
+	// Variable are custom template variable getters; they replace a
+	// built-in getter (gethostname, getfilename, ...) of the name.
+	Variable map[string]VariableFunc
 }
 
 // ParseOptions represents options for parsing
@@ -1148,7 +1263,8 @@ type ParseOptions struct {
 	Lookups map[string]map[string]interface{}
 
 	// Vars provides runtime variables merged with compiled template vars and Parse() vars.
-	// Precedence: compiled vars < Parse() vars < ParseOptions.Vars.
+	// Precedence: CompileOptions.Vars < compiled <vars> < Parse() vars <
+	// ParseOptions.Vars.
 	Vars map[string]interface{}
 
 	// Functions provides custom functions injected at parse time, organized by scope.
@@ -1178,6 +1294,8 @@ type Runtime struct {
 	runtime *compiled.Runtime
 	groups  []*compiler.CompiledGroup // the template's groups, for YANG entries
 	name    string
+	// defaults are CompileOptions.Vars the template's <vars> don't set.
+	defaults map[string]interface{}
 	// children are the runtimes of the template's child templates, which
 	// a parse runs instead of runtime (CompiledTemplate.Parse); nil for a
 	// template without.
@@ -1190,7 +1308,7 @@ func (r *Runtime) targets() ([]parseTarget, bool) {
 	if r.children != nil {
 		return r.children, true
 	}
-	return []parseTarget{{name: r.name, rt: r.runtime, groups: r.groups}}, false
+	return []parseTarget{{name: r.name, rt: r.runtime, groups: r.groups, defaults: r.defaults}}, false
 }
 
 // MacroRegistry provides access to register native Go macros
@@ -1256,9 +1374,10 @@ func (r *Runtime) ParseWithValidation(inputs Inputs, vars Vars, options *ParseOp
 // compatibility.
 func (ct *CompiledTemplate) NewRuntime() *Runtime {
 	r := &Runtime{
-		runtime: compiled.NewRuntimeWithCache(ct.compiled, ct.compileFunctions, ct.pipelines),
-		groups:  ct.compiled.Groups,
-		name:    ct.compiled.Name,
+		runtime:  compiled.NewRuntimeWithCache(ct.compiled, ct.compileFunctions, ct.pipelines),
+		groups:   ct.compiled.Groups,
+		name:     ct.compiled.Name,
+		defaults: defaultVars(ct.vars, ct.compiled),
 	}
 	r.runtime.SetMacroLimits(ct.macroLimits)
 	if targets, children := ct.targets(); children {
@@ -1292,11 +1411,23 @@ type ParserOptions struct {
 	// alone and never looks at the file system. AddInput then takes its
 	// data only as text, never as a path; AddLookup fails, with
 	// ErrSandbox, for an Include; and ResultWithOptions fails, with
-	// ErrSandbox, for a returner other than "self".
+	// ErrSandbox, for a returner other than "self" or one AddFunction
+	// added. A function AddFunction adds is the caller's, so the option
+	// allows it whatever its name.
 	Sandbox bool
 	// Vars are variables for every template: Python TTP's ttp(vars=...),
 	// the same as AddVars before the first AddTemplate.
 	Vars Vars
+	// BasePath is the base_path of every template added that has no
+	// base_path attribute: Python TTP's ttp(base_path=...). It goes before
+	// each <input> url and group input= path, joined as text, as TTP
+	// joins them (base_path + url, so give it a trailing "/"); a
+	// template's child <template>s get it from their parent. The Sandbox
+	// option refuses those reads whatever the base path.
+	//
+	// TTP's other ttp() argument without a counterpart here is
+	// dynamic_path_key_to_int (#385).
+	BasePath string
 }
 
 // NewParserWithOptions creates a new Python-compatible parser with
@@ -1304,7 +1435,7 @@ type ParserOptions struct {
 func NewParserWithOptions(options *ParserOptions) *PythonParser {
 	var opts *python.Options
 	if options != nil {
-		opts = &python.Options{Sandbox: options.Sandbox, Vars: options.Vars}
+		opts = &python.Options{Sandbox: options.Sandbox, Vars: options.Vars, BasePath: options.BasePath}
 	}
 	return &PythonParser{
 		parser: python.NewParserWithOptions(opts),
@@ -1345,7 +1476,7 @@ type ResultOptions = python.ResultOptions
 // PythonParser is a stateful parser that works as Python TTP's ttp class
 // does. Its methods are ttp's, by the same names:
 //
-//	ttp(vars=..)                  NewParserWithOptions(&ParserOptions{Vars: ..})
+//	ttp(vars=.., base_path=..)    NewParserWithOptions(&ParserOptions{Vars: .., BasePath: ..})
 //	add_template(t)               AddTemplate(t)
 //	add_template(t, template_name, filters)
 //	                              AddTemplateWithOptions(t, &TemplateOptions{..})
@@ -1357,6 +1488,8 @@ type ResultOptions = python.ResultOptions
 //	add_vars(vars)                AddVars(vars)
 //	add_lookup(name, ..)          AddLookup(name, &LookupOptions{..})
 //	add_function(fun, scope, name) AddFunction(fn, scope, name)
+//	get_template()                GetTemplate()
+//	get_input_load()              GetInputLoad()
 //	parse()                       Parse()
 //	result()                      Result()
 //	result(structure="dictionary") ResultDictionary()
@@ -1476,15 +1609,18 @@ func (p *PythonParser) AddLookup(name string, options *LookupOptions) error {
 // Python TTP's add_function(fun, scope, name) does. scope and fn's type
 // go together:
 //
-//	"match"   MatchFunc
-//	"group"   GroupFunc
-//	"input"   InputFunc
-//	"output"  OutputFunc
-//	"macro"   MacroFunc
+//	"match"       MatchFunc
+//	"group"       GroupFunc
+//	"input"       InputFunc
+//	"output"      OutputFunc
+//	"macro"       MacroFunc
+//	"formatters"  FormatterFunc
+//	"returners"   ReturnerFunc
+//	"variable"    VariableFunc
 //
 // fn may also be a func literal of that type's signature. A Go func has
-// no name for TTP's default, so name is required. TTP's other scopes
-// (returners, formatters, variable) and add_ttp have no counterpart.
+// no name for TTP's default, so name is required. TTP's add_ttp has no
+// counterpart.
 // A function of a name already added in its scope replaces it. As TTP
 // advises, add a function before the templates that call it: it is known
 // when they compile, so it can replace a built-in that ParserOptions.Sandbox
@@ -1542,8 +1678,35 @@ func (p *PythonParser) AddFunction(fn interface{}, scope, name string) error {
 			}
 		}
 		fns.Macro = map[string]MacroFunc{name: f}
+	case "formatters":
+		var f FormatterFunc
+		if f, ok = fn.(FormatterFunc); !ok {
+			var lit func(interface{}, map[string]interface{}) (interface{}, error)
+			if lit, ok = fn.(func(interface{}, map[string]interface{}) (interface{}, error)); ok {
+				f = lit
+			}
+		}
+		fns.Formatter = map[string]FormatterFunc{name: f}
+	case "returners":
+		var f ReturnerFunc
+		if f, ok = fn.(ReturnerFunc); !ok {
+			var lit func(interface{}, map[string]interface{}) error
+			if lit, ok = fn.(func(interface{}, map[string]interface{}) error); ok {
+				f = lit
+			}
+		}
+		fns.Returner = map[string]ReturnerFunc{name: f}
+	case "variable":
+		var f VariableFunc
+		if f, ok = fn.(VariableFunc); !ok {
+			var lit func(string, string) (interface{}, error)
+			if lit, ok = fn.(func(string, string) (interface{}, error)); ok {
+				f = lit
+			}
+		}
+		fns.Variable = map[string]VariableFunc{name: f}
 	default:
-		return fmt.Errorf("AddFunction: scope %q is not one gottp supports (match, group, input, output or macro)", scope)
+		return fmt.Errorf("AddFunction: scope %q is not one gottp supports (match, group, input, output, macro, formatters, returners or variable)", scope)
 	}
 	if !ok {
 		return fmt.Errorf("AddFunction: a %s function is a %s, not a %T", scope, functionTypeNames[scope], fn)
@@ -1558,6 +1721,7 @@ func (p *PythonParser) AddFunction(fn interface{}, scope, name string) error {
 // functionTypeNames are the function types of AddFunction's scopes.
 var functionTypeNames = map[string]string{
 	"match": "MatchFunc", "group": "GroupFunc", "input": "InputFunc", "output": "OutputFunc", "macro": "MacroFunc",
+	"formatters": "FormatterFunc", "returners": "ReturnerFunc", "variable": "VariableFunc",
 }
 
 // Parse parses each template's inputs with it, as Python TTP's parse
@@ -1616,6 +1780,33 @@ func (p *PythonParser) ClearResult(templateNames ...string) {
 // TemplateNames returns the name of each template, in Result's order.
 func (p *PythonParser) TemplateNames() []string {
 	return p.parser.TemplateNames()
+}
+
+// GetTemplate returns the text of every template added, after its
+// <extend> tags are expanded, joined with "\n", as Python TTP's
+// get_template does, for troubleshooting <extend> tags. Each template is
+// written as Python's ElementTree writes it, as in TTP: attribute values in
+// double quotes, an empty tag as "<tag />", comments left out, and a
+// template without tags as an _anonymous_ group. A template with child
+// <template>s gives each child's text. The blank text after an <extend>
+// tag is left out, as TTP drops it; the template lines after one, which
+// gottp keeps and TTP drops, are written. The text is the template as
+// gottp read it, so it can differ from TTP's for a template TTP can't read
+// as XML.
+func (p *PythonParser) GetTemplate() string {
+	return p.parser.GetTemplate()
+}
+
+// GetInputLoad returns, for each template by name, each of its inputs by
+// name with the parameters its <input> tag's body loaded as, as Python
+// TTP's get_input_load does: {"_root_template_": {"I": {"k": 1}}} for
+// <input name="I" load="yaml">k: 1</input>. An input whose tag has no body
+// that loads as parameters (load="text", or an input AddInput added) has
+// an empty map, and so has a path a top-level group's input= names, which
+// TTP adds as an input. Of two templates or inputs of one name, the later
+// one's are kept, as in TTP. The maps are copies the caller may change.
+func (p *PythonParser) GetInputLoad() map[string]map[string]interface{} {
+	return p.parser.GetInputLoad()
 }
 
 // GetWarnings returns the warnings of the templates added, as
@@ -1696,7 +1887,10 @@ func LoadCompiledTemplateFromBytes(data []byte, format SerializationFormat) (*Co
 // a template with a side effect fails to load, with an error that matches
 // ErrSandbox, and the template's parses refuse side effects, whatever
 // the bytes say. Its <extend> and include= files, which the compile read,
-// are in the bytes already.
+// are in the bytes already. The CompileOptions.Vars the template was
+// compiled with are in the bytes too; options.Vars are added over them as
+// defaults for every parse, but chain() and re() don't see them, since
+// they were read when the template was compiled.
 func LoadCompiledTemplateWithOptions(data []byte, format SerializationFormat, options *CompileOptions) (*CompiledTemplate, error) {
 	ct, err := compiler.LoadCompiledTemplateFromBytes(data, format)
 	if err != nil {
@@ -1747,6 +1941,24 @@ func convertFunctions(fns *Functions) *compiled.RuntimeFunctions {
 			rf.Macro[name] = macro.GoMacroFunc(fn)
 		}
 	}
+	if fns.Formatter != nil {
+		rf.Formatter = make(map[string]compiled.FormatterFunc, len(fns.Formatter))
+		for name, fn := range fns.Formatter {
+			rf.Formatter[name] = compiled.FormatterFunc(fn)
+		}
+	}
+	if fns.Returner != nil {
+		rf.Returner = make(map[string]compiled.ReturnerFunc, len(fns.Returner))
+		for name, fn := range fns.Returner {
+			rf.Returner[name] = compiled.ReturnerFunc(fn)
+		}
+	}
+	if fns.Variable != nil {
+		rf.Variable = make(map[string]compiled.VariableFunc, len(fns.Variable))
+		for name, fn := range fns.Variable {
+			rf.Variable[name] = compiled.VariableFunc(fn)
+		}
+	}
 	return rf
 }
 
@@ -1763,6 +1975,7 @@ func convertSourceMap(internal *compiled.SourceMap) *SourceMap {
 	for inputName, internalInput := range internal.Inputs {
 		publicInput := &InputSourceMap{
 			Lines: make([]*LineMapping, len(internalInput.Lines)),
+			File:  internalInput.File,
 		}
 
 		for i, internalLine := range internalInput.Lines {

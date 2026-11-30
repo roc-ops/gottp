@@ -61,6 +61,8 @@ type Parser struct {
 	compiledTemplates []*compiler.CompiledTemplate
 	// sandbox is Options.Sandbox.
 	sandbox bool
+	// basePath is Options.BasePath.
+	basePath string
 }
 
 // Options are the options of NewParserWithOptions.
@@ -76,6 +78,12 @@ type Options struct {
 	// Vars are variables for every template added: Python TTP's
 	// ttp(vars=...), the same as AddVars before the first AddTemplate.
 	Vars map[string]interface{}
+	// BasePath is the base_path of every template added that has no
+	// base_path attribute: Python TTP's ttp(base_path=...). Like a
+	// template's own base_path, it goes before each <input> url and group
+	// input= path, joined as text (base_path + url). A template's child
+	// <template>s get it from their parent.
+	BasePath string
 }
 
 // TemplateOptions are the options of AddTemplateWithOptions: the
@@ -184,6 +192,7 @@ func NewParserWithOptions(options *Options) *Parser {
 	p := &Parser{vars: make(map[string]interface{})}
 	if options != nil {
 		p.sandbox = options.Sandbox
+		p.basePath = options.BasePath
 		maps.Copy(p.vars, options.Vars)
 	}
 	return p
@@ -301,7 +310,7 @@ func looksLikePath(template string) bool {
 func (p *Parser) compileTemplate(templateText string, opts TemplateOptions) ([]*parserTemplate, error) {
 	// TTP builds the template with the parser's variables, so a match
 	// variable's chain() can name them (#357).
-	ct, err := compiler.CompileTextWithOptions(templateText, compiler.Options{Sandbox: p.sandbox, Custom: p.customFunction, Vars: maps.Clone(p.vars)})
+	ct, err := compiler.CompileTextWithOptions(templateText, compiler.Options{Sandbox: p.sandbox, Custom: p.customFunction, Vars: maps.Clone(p.vars), BasePath: p.basePath})
 	if err != nil {
 		return nil, err
 	}
@@ -367,6 +376,15 @@ func (p *Parser) customFunction(scope compiler.Scope, name string) bool {
 		_, ok = f.Output[name]
 	case compiler.ScopeInput:
 		_, ok = f.Input[name]
+	case compiler.ScopeFormatter:
+		_, ok = f.Formatter[name]
+		if !ok {
+			_, ok = f.Output[name]
+		}
+	case compiler.ScopeReturner:
+		_, ok = f.Returner[name]
+	case compiler.ScopeVariable:
+		_, ok = f.Variable[name]
 	}
 	return ok
 }
@@ -608,6 +626,9 @@ func (p *Parser) AddFunctions(fns *compiled.RuntimeFunctions) {
 	f.Output = mergeFuncs(f.Output, fns.Output)
 	f.Input = mergeFuncs(f.Input, fns.Input)
 	f.Macro = mergeFuncs(f.Macro, fns.Macro)
+	f.Formatter = mergeFuncs(f.Formatter, fns.Formatter)
+	f.Returner = mergeFuncs(f.Returner, fns.Returner)
+	f.Variable = mergeFuncs(f.Variable, fns.Variable)
 }
 
 func mergeFuncs[F any](dst, src map[string]F) map[string]F {
@@ -950,4 +971,86 @@ func (p *Parser) GetWarnings() []string {
 		}
 	}
 	return append(out, p.warnings...)
+}
+
+// GetTemplate returns the text of every template, after its <extend> tags
+// are expanded, joined with "\n", as Python TTP's get_template does: each
+// template as Python's ElementTree writes it (attributes in double quotes,
+// an empty tag as "<tag />", comments dropped), a template without tags in
+// an _anonymous_ group, and a template with child <template>s as its
+// children's texts. A root template's own tags, which Python TTP doesn't
+// parse, are left out.
+func (p *Parser) GetTemplate() string {
+	texts := make([]string, 0, len(p.templates))
+	for _, t := range p.templates {
+		if !t.own {
+			texts = append(texts, t.compiled.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+// GetInputLoad returns, for each template by name, each of its inputs by
+// name with the parameters its <input> tag's body loaded as, as Python
+// TTP's get_input_load does: {"_root_template_": {"I": {"k": 1}}} for
+// <input name="I" load="yaml">k: 1</input>. An input whose tag has no
+// such body (load="text", or no tag: one AddInput added) has an empty
+// map, and so has a path a top-level group's input= names (TTP adds it as
+// an input). Of two templates of one name, or two inputs of one name in a
+// template, the later one's are kept, as in TTP. A root template's own
+// tags are left out. The maps are copies.
+func (p *Parser) GetInputLoad() map[string]map[string]interface{} {
+	out := make(map[string]map[string]interface{}, len(p.templates))
+	for _, t := range p.templates {
+		if t.own {
+			continue
+		}
+		inputs := make(map[string]interface{})
+		for _, in := range t.compiled.Inputs {
+			params := map[string]interface{}{}
+			if in.Parameters != nil {
+				// A copy: the caller may change it.
+				params = copyValue(in.Parameters).(map[string]interface{})
+			}
+			inputs[in.Name] = params
+		}
+		for _, in := range t.inputs {
+			if _, ok := inputs[in.Name]; !ok {
+				inputs[in.Name] = map[string]interface{}{}
+			}
+		}
+		// A top-level group's input= that names no input is a path the
+		// group reads, which TTP adds as an input of that name
+		// (update_inputs_with_groups).
+		for _, g := range t.compiled.Groups {
+			for _, name := range strings.Split(g.Input, ",") {
+				if name = strings.TrimSpace(name); name != "" {
+					if _, ok := inputs[name]; !ok {
+						inputs[name] = map[string]interface{}{}
+					}
+				}
+			}
+		}
+		out[t.name] = inputs
+	}
+	return out
+}
+
+// copyValue returns a copy of v with its maps and slices copied too.
+func copyValue(v interface{}) interface{} {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		m := make(map[string]interface{}, len(t))
+		for k, e := range t {
+			m[k] = copyValue(e)
+		}
+		return m
+	case []interface{}:
+		l := make([]interface{}, len(t))
+		for i, e := range t {
+			l[i] = copyValue(e)
+		}
+		return l
+	}
+	return v
 }

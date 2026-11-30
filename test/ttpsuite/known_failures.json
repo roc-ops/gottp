@@ -124,6 +124,9 @@
   "test_extend_tag/test_extend_tag_from_file_with_macro": {
    "reason": "design: python macro (the macro uses an f-string)"
   },
+  "test_ttp_parser_methods/test_get_template_method_nested_templates": {
+   "reason": "design: python macro (the <extend macro=...> functions use f-strings); gottp-repros/issue347_get_template_nested_extends is the same template with the macros written without f-strings, and matches"
+  },
   "test_group_lookup/test_group_lookup_in_template_results_per_input_action_update": {
    "issue": 306,
    "reason": "group lookup= with the template= source (another template's results) is not supported; gottp warns and keeps the record"

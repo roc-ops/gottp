@@ -479,6 +479,84 @@ type RuntimeFunctions struct {
 	Output map[string]output.Function
 	Input  map[string]input.Function
 	Macro  map[string]macro.GoMacroFunc
+	// Formatter, Returner and Variable are Python TTP's add_function
+	// scopes formatters, returners and variable: an output's format=, an
+	// output's returner= and a template variable getter.
+	Formatter map[string]FormatterFunc
+	Returner  map[string]ReturnerFunc
+	Variable  map[string]VariableFunc
+}
+
+// FormatterFunc is a custom output formatter: it gets the output's data
+// and its settings, as Python TTP calls formatter(data, **attributes), and
+// returns the formatted value.
+type FormatterFunc func(data interface{}, kwargs map[string]interface{}) (interface{}, error)
+
+// ReturnerFunc is a custom output returner: it gets the output's value
+// and its settings, as Python TTP calls returner(data, **attributes).
+type ReturnerFunc func(data interface{}, kwargs map[string]interface{}) error
+
+// VariableFunc is a custom template variable getter: it gets the datum's
+// text (TTP's DATATEXT) and name (its file's path, or "text_data"), as
+// Python TTP calls getter(DATATEXT, DATANAME), and returns the variable's
+// value.
+type VariableFunc func(data, name string) (interface{}, error)
+
+// customFormatter returns the custom formatter name (ParseOptions over
+// CompileOptions).
+func (r *Runtime) customFormatter(name string) (FormatterFunc, bool) {
+	if r.runtimeFunctions != nil {
+		if f, ok := r.runtimeFunctions.Formatter[name]; ok {
+			return f, true
+		}
+	}
+	if r.compileFunctions != nil {
+		if f, ok := r.compileFunctions.Formatter[name]; ok {
+			return f, true
+		}
+	}
+	return nil, false
+}
+
+// customReturner returns the custom returner name (ParseOptions over
+// CompileOptions).
+func (r *Runtime) customReturner(name string) (ReturnerFunc, bool) {
+	if r.runtimeFunctions != nil {
+		if f, ok := r.runtimeFunctions.Returner[name]; ok {
+			return f, true
+		}
+	}
+	if r.compileFunctions != nil {
+		if f, ok := r.compileFunctions.Returner[name]; ok {
+			return f, true
+		}
+	}
+	return nil, false
+}
+
+// customVariable returns the custom variable getter name (ParseOptions
+// over CompileOptions).
+func (r *Runtime) customVariable(name string) (VariableFunc, bool) {
+	if r.runtimeFunctions != nil {
+		if f, ok := r.runtimeFunctions.Variable[name]; ok {
+			return f, true
+		}
+	}
+	if r.compileFunctions != nil {
+		if f, ok := r.compileFunctions.Variable[name]; ok {
+			return f, true
+		}
+	}
+	return nil, false
+}
+
+// isVarGetter reports whether name is a template variable getter: a
+// custom one or one of TTP's.
+func (r *Runtime) isVarGetter(name string) bool {
+	if _, ok := r.customVariable(name); ok {
+		return true
+	}
+	return varGetters[name] != nil
 }
 
 // ParseOptions contains options for parsing
@@ -699,7 +777,10 @@ func (r *Runtime) ParseStream(
 			r.usePathResolverFor(d.key)
 			dvars, ok := dvarsOf[d.key]
 			if !ok {
-				dvars = r.datumVars(vars, d)
+				var err error
+				if dvars, err = r.datumVars(vars, d); err != nil {
+					return err
+				}
 				dvarsOf[d.key] = dvars
 			}
 			r.lastDatumVars = dvars // _ttp_["vars"] (ttpVars)
@@ -2637,9 +2718,29 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 	if fn, ok := kwargs["filename"].(string); ok {
 		kwargs["filename"] = returners.Strftime(fn, now)
 	}
+	// A custom formatter or returner gets TTP's **self.attributes.
+	var ttpAttrs map[string]interface{}
+	customAttrs := func() map[string]interface{} {
+		if ttpAttrs == nil {
+			ttpAttrs = ttpOutputAttributes(o, kwargs)
+		}
+		return deepCopyValue(ttpAttrs).(map[string]interface{})
+	}
 	// An unknown format is skipped, as Python TTP logs a warning and
 	// skips it (the compiler warned, #273).
-	if formatFn, ok := r.getOutputFormatter(o.Format); ok && o.Format != "raw" {
+	format := o.Format
+	if format == "" {
+		format = "raw" // TTP's default, which a custom "raw" replaces
+	}
+	if custom, ok := r.customFormatter(format); ok {
+		// A custom formatter (Python TTP's add_function scope
+		// "formatters") replaces a built-in one of the name.
+		formatted, err := custom(result, customAttrs())
+		if err != nil {
+			return nil, fmt.Errorf("custom output format %s failed: %w", format, err)
+		}
+		result = formatted
+	} else if formatFn, ok := r.getOutputFormatter(o.Format); ok && o.Format != "raw" {
 		// The excel formatter reads the workbook it updates. The
 		// Sandbox option fails the compile of such an output; this
 		// guards a template loaded or built some other way.
@@ -2669,6 +2770,18 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 	}
 	returnValue := false
 	for _, returner := range outputReturners(o.Returner) {
+		if custom, ok := r.customReturner(returner); ok {
+			// A custom returner (Python TTP's add_function scope
+			// "returners") replaces a built-in one of the name; "self"
+			// still returns the value.
+			if err := custom(result, customAttrs()); err != nil {
+				return nil, fmt.Errorf("%s: custom returner %s failed: %w", outputLabel(o), returner, err)
+			}
+			if returner == "self" {
+				returnValue = true
+			}
+			continue
+		}
 		switch returner {
 		case "terminal":
 			// The Sandbox option fails the compile of a template with
@@ -2857,7 +2970,7 @@ func (r *Runtime) outputConditionHolds(o *compiler.CompiledOutput, vars map[stri
 		if v, found := vars[key]; found {
 			// A template <vars> value naming a getter is undefined here;
 			// a var passed to Parse is plain text, as with TTP's add_vars.
-			if s, isStr := v.(string); !isStr || varGetters[s] == nil || r.parseVarsOverride([]string{key}) {
+			if s, isStr := v.(string); !isStr || !r.isVarGetter(s) || r.parseVarsOverride([]string{key}) {
 				got = v
 			}
 		}
@@ -3072,4 +3185,60 @@ func setLookupCallArgs(kwargs map[string]interface{}, c *call.Call, args []strin
 		}
 	}
 	kwargs["_lookup_add_field"] = addField
+}
+
+// ttpOutputAttributes returns an output's settings as Python TTP's
+// _outputter_class keeps them in self.attributes, which it passes to a
+// formatter and to each returner as **self.attributes: the defaults
+// returner="self", format="raw" and load="python" (load="text" with
+// format="jinja2"), the tag's attributes and its body's settings, then
+// get_attributes' conversions: returner is a list of names, path a list
+// of keys, headers a list (of a string), format_attributes a dict of
+// "args" and "kwargs" and condition its list of arguments. settings is
+// the output's settings with filename already formatted by strftime.
+func ttpOutputAttributes(o *compiler.CompiledOutput, settings map[string]interface{}) map[string]interface{} {
+	attrs := map[string]interface{}{"returner": "self", "format": "raw", "load": "python"}
+	for k, v := range settings {
+		attrs[k] = deepCopyValue(v)
+	}
+	if o.Settings != nil {
+		if f, _ := o.Settings["format"].(string); f == "jinja2" {
+			attrs["load"] = "text"
+		}
+	}
+	splitStrip := func(s, sep string) []interface{} {
+		parts := strings.Split(s, sep)
+		out := make([]interface{}, len(parts))
+		for i, p := range parts {
+			out[i] = strings.TrimSpace(p)
+		}
+		return out
+	}
+	if s, ok := attrs["returner"].(string); ok {
+		attrs["returner"] = splitStrip(s, ",")
+	}
+	if s, ok := attrs["path"].(string); ok {
+		attrs["path"] = splitStrip(s, ".")
+	}
+	if s, ok := attrs["headers"].(string); ok {
+		attrs["headers"] = splitStrip(s, ",")
+	}
+	if s, ok := attrs["format_attributes"].(string); ok {
+		args, kwargs := []interface{}{}, map[string]interface{}{}
+		if c, err := call.Parse("format_attributes(" + s + ")"); err == nil {
+			args = append(args, c.Args...)
+			for _, kw := range c.Kwargs {
+				kwargs[kw.Key] = kw.Value
+			}
+		}
+		attrs["format_attributes"] = map[string]interface{}{"args": args, "kwargs": kwargs}
+	}
+	if s, ok := attrs["condition"].(string); ok {
+		args := []interface{}{}
+		if c, err := call.Parse("condition(" + s + ")"); err == nil {
+			args = append(args, c.Args...)
+		}
+		attrs["condition"] = args
+	}
+	return attrs
 }

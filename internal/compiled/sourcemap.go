@@ -14,6 +14,9 @@ type SourceMap struct {
 // InputSourceMap contains source mapping for a single input
 type InputSourceMap struct {
 	Lines []*LineMapping // one entry per input line
+	// File is the path of the file the input's lines came from, as
+	// getfilename gives it; "" for text data.
+	File string
 	// data is the input's text, which MergeSourceMap compares.
 	data string
 }

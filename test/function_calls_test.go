@@ -251,8 +251,9 @@ func TestSiblingsOfFirstGroupAreKept(t *testing.T) {
 // compiles, so a value that can't be read is a compile error.
 func TestCustomGroupAttributeIsReadAtCompileTime(t *testing.T) {
 	var got []string
+	var gotKwargs map[string]interface{}
 	fns := &gottp.Functions{Group: map[string]gottp.GroupFunc{"tag": func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
-		got = args
+		got, gotKwargs = args, kwargs
 		return data, true, nil
 	}}}
 	if _, err := gottp.CompileTemplateWithOptions("<group name=\"g\" tag=\"'Gig Eth\">\nx {{ v }}\n</group>\n", &gottp.CompileOptions{Functions: fns}); err == nil {
@@ -279,8 +280,9 @@ func TestCustomGroupAttributeIsReadAtCompileTime(t *testing.T) {
 	if _, err := c.Parse(gottp.Inputs{"Default_Input": "x 1\n"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(got) != "[a b k=1]" {
-		t.Errorf("args %q", got)
+	// The keyword argument goes in kwargs, as a Python value (#349).
+	if fmt.Sprint(got) != "[a b]" || gotKwargs["k"] != 1 {
+		t.Errorf("args %q, kwargs %v", got, gotKwargs)
 	}
 }
 

@@ -20,10 +20,9 @@ API
   ``CompileTemplate`` and call ``Parse`` as often as you like; a
   ``CompiledTemplate`` is immutable and safe for concurrent use. The
   Python-style ``NewParser()`` API works as ``ttp()`` does, with a method for
-  each of its entry points but ``get_input_load`` and ``get_template``
-  (`#347 <https://github.com/roc-ops/gottp/issues/347>`_) and the
-  constructor's ``base_path`` and ``dynamic_path_key_to_int``
-  (`#348 <https://github.com/roc-ops/gottp/issues/348>`_). TTP's keyword
+  each of its entry points and an option for each constructor argument but
+  ``dynamic_path_key_to_int``
+  (`#385 <https://github.com/roc-ops/gottp/issues/385>`_). TTP's keyword
   arguments go in an options struct, and ``add_function`` takes Go funcs. A
   directory given to ``AddTemplate`` or ``AddInput`` is read in name order,
   where TTP takes the file system's. See :doc:`API reference`.

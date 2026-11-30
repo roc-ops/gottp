@@ -74,6 +74,11 @@ type groupStep struct {
 	missing error
 	// intlist is to_int's intlist=True.
 	intlist bool
+	// callKwargs are the keyword arguments of a call of a custom function
+	// (a parse or compile option's), as Python values; they go in its
+	// kwargs over the template variables, as TTP calls
+	// func(data, *args, **kwargs) and as custom match functions get them.
+	callKwargs map[string]interface{}
 
 	// itemize
 	key  string
@@ -485,8 +490,18 @@ var groupSignatures = map[string]groupFuncSig{
 // sets step.missing to its TypeError, which the step fails with when it
 // runs, as TTP's call raises then. Any other function gets groupArgs.
 func (r *Runtime) bindGroupStep(step *groupStep, c *call.Call) {
+	if r.groupFuncOverridden(c.Name) {
+		// A custom function takes the positional arguments as args and
+		// the keyword ones in kwargs (#349).
+		step.args = append([]string{}, c.Strs...)
+		step.callKwargs = c.KwargValues()
+		if c.Name == "equal" || c.Name == "exclude_val" {
+			step.pyArgs = c.Args
+		}
+		return
+	}
 	fs, ok := groupSignatures[c.Name]
-	if !ok || r.groupFuncOverridden(c.Name) {
+	if !ok {
 		step.args = groupArgs(c)
 		if c.Name == "equal" || c.Name == "exclude_val" {
 			step.pyArgs = c.Args
@@ -709,16 +724,25 @@ func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, default
 		n += len(r.recordedVars)
 	}
 	kwargs := make(map[string]interface{}, n)
+	// A custom function gets its own copy of each list or dict value: the
+	// compiled template's variables are shared by concurrent parses, and
+	// the others by the records after this one (#349).
+	own := func(v interface{}) interface{} {
+		if builtin {
+			return v
+		}
+		return deepCopyValue(v)
+	}
 	for k, v := range r.compiled.Vars {
-		kwargs[k] = v
+		kwargs[k] = own(v)
 	}
 	if !builtin {
 		for k, v := range r.recordedVars {
-			kwargs[k] = v
+			kwargs[k] = own(v)
 		}
 	}
 	for k, v := range vars {
-		kwargs[k] = v
+		kwargs[k] = own(v)
 	}
 	if builtin {
 		in := &group.Internal{RecordedVars: r.recordedVars, DatumVars: vars, Defaults: defaults, CerberusSchema: r.cerberusSchema}
@@ -809,7 +833,17 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 				return nil, false, false, fmt.Errorf("group function %s failed: %w", step.name, step.missing)
 			}
 			kwargs := r.groupKwargs(vars, step.builtin, defaults, step)
-			out, ok, err = step.fn(data, step.args, kwargs)
+			for k, v := range step.callKwargs {
+				// step is cached and shared by concurrent parses: each
+				// call gets its own copy of a list or dict argument
+				// (#349).
+				kwargs[k] = deepCopyValue(v)
+			}
+			args := step.args
+			if !step.builtin {
+				args = append([]string{}, args...)
+			}
+			out, ok, err = step.fn(data, args, kwargs)
 			if err != nil {
 				if step.custom {
 					return nil, false, false, fmt.Errorf("custom group function %s failed: %w", step.name, err)

@@ -1,0 +1,6 @@
+  <group name="a">
+a {{x}}
+</group>
+<group name="b">
+b {{y}}
+</group>

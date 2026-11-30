@@ -439,6 +439,7 @@ Source maps don't change the parsed data or the YANG validation results.
 
 - **`SourceMap.Inputs`**: map of input name to input source map
 - **`InputSourceMap.Lines`**: one entry per input line
+- **`InputSourceMap.File`**: the path of the file the input's lines came from (an `<input>`'s `url`, a group's `input=`, or a `PythonParser` input that names a file or directory), as `getfilename` gives it; empty, and left out of the JSON, for text data. An input's files are keyed `name`, `name\x001`, ... in name order, so this is how to tell them apart.
 - **`LineMapping.Matched`**: whether the line matched a template line
 - **`LineMapping.Matches`**: the matches on this line
 - **`MatchMapping.StartCol`/`EndCol`**: the character range of the match (0-indexed, end exclusive). `EndCol` includes the line's trailing whitespace.

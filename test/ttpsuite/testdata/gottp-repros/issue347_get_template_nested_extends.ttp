@@ -1,0 +1,30 @@
+
+<macro>
+def indent1(template_text):
+    return "\n".join([" " + line for line in template_text.splitlines()])
+    
+def indent2(template_text):
+    return "\n".join(["  " + line for line in template_text.splitlines()])
+</macro>
+
+<group name="bgp">
+router bgp {{ asn }}
+ <extend template="./assets/test_extend_tag_bgp_config.txt" macro="indent1"/>
+ 
+
+ <group name="vrfs*">
+ vrf {{ vrf }}
+  rd {{ rd }}
+  <extend template="./assets/test_extend_tag_bgp_config.txt" macro="indent2"/>
+ </group>
+ 
+</group>
+
+<extend template="./assets/extend_vlan.txt"/>
+
+<group>
+interface {{ interface }}
+ description {{ description | ORPHRASE }}
+ ip address {{ ip }} {{ mask }}
+</group>
+    
