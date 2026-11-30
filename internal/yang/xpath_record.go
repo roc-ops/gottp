@@ -282,7 +282,7 @@ func canonicalString(value interface{}, t *yang.YangType) (string, bool) {
 			return r.Num().String(), true
 		}
 		if f, ok := value.(float64); ok && isWhole(f) {
-			return strconv.FormatFloat(f, 'f', -1, 64), true
+			return strconv.FormatFloat(f+0, 'f', -1, 64), true // -0 is 0
 		}
 		return "", false
 	case yang.Yempty:
@@ -540,6 +540,19 @@ func entryModule(entry *yang.Entry) (string, bool) {
 	return m, err == nil && m != ""
 }
 
+// entryModule is entryModule(entry), cached for the walker.
+func (c *xctx) entryModule(entry *yang.Entry) (string, bool) {
+	if c.modules == nil {
+		return entryModule(entry)
+	}
+	m, ok := c.modules[entry]
+	if !ok {
+		m, _ = entryModule(entry)
+		c.modules[entry] = m
+	}
+	return m, m != ""
+}
+
 // nameMatches reports whether n's name is the name test's.
 func (c *xctx) nameMatches(n *xnode, qn xqname) (match, known bool) {
 	name := n.name
@@ -553,7 +566,7 @@ func (c *xctx) nameMatches(n *xnode, qn xqname) (match, known bool) {
 		return false, true
 	}
 	want, ok1 := c.qnModule(qn)
-	have, ok2 := entryModule(n.entry)
+	have, ok2 := c.entryModule(n.entry)
 	if !ok1 || !ok2 {
 		return false, false
 	}
@@ -595,7 +608,7 @@ func (c *xctx) children(n *xnode, qn xqname, kids []*xnode) ([]*xnode, bool) {
 	}
 	if qn.prefix != "\x00" {
 		want, ok1 := c.qnModule(qn)
-		have, ok2 := entryModule(child)
+		have, ok2 := c.entryModule(child)
 		if !ok1 || !ok2 {
 			return kids, false
 		}
@@ -621,11 +634,23 @@ func (c *xctx) children(n *xnode, qn xqname, kids []*xnode) ([]*xnode, bool) {
 	if !c.count(len(l)) {
 		return kids, false
 	}
+	if len(l) == 1 && len(kids) == 0 {
+		// One child, and its node-set, in one allocation.
+		k := &struct {
+			n xnode
+			s [1]*xnode
+		}{n: xnode{value: l[0], entry: child, parent: n, name: name, index: -1}}
+		if isList {
+			k.n.index = 0
+		}
+		k.s[0] = &k.n
+		return k.s[:], true
+	}
 	made := make([]xnode, len(l))
 	for i, item := range l {
 		made[i] = xnode{value: item, entry: child, parent: n, name: name, index: -1}
 		if isList {
-			made[i].index = i
+			made[i].index = int32(i)
 		}
 		kids = append(kids, &made[i])
 	}

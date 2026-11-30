@@ -9,9 +9,10 @@ import (
 // from its children, and the object's members are consumed one by one by
 // the pattern's derivative; a member the pattern doesn't allow is
 // member-not-allowed, and a pattern that isn't nullable at the end is
-// missing-data. This is a port of those classes. The whens a pattern holds
-// are evaluated when a check reads them (yangson evaluates them all
-// first); one gottp can't decide is an UnsupportedError.
+// missing-data. This is a port of those classes. Every when a pattern
+// holds is evaluated first, as yangson does (SchemaPattern._eval_when),
+// whether or not its member is there: one yangson raises on fails the
+// whole validation, so one gottp can't decide is an UnsupportedError.
 
 type spat interface {
 	nullable(ct contentType) bool
@@ -157,8 +158,7 @@ func (p pAlt) deriv(x string, ct contentType) spat {
 }
 func (p pAlt) empty() bool { return false }
 func (p pAlt) mandatory(ct contentType) ([]string, bool) {
-	// None when either side is None: the right side isn't read then, so
-	// an optional member's when isn't evaluated for nothing.
+	// None when either side is None: the right side isn't read then.
 	lm, lok := p.l.mandatory(ct)
 	if !lok {
 		return nil, false
@@ -217,6 +217,7 @@ func (v *ysValidator) schemaPattern(obj *yinst) error {
 	if err != nil {
 		return err
 	}
+	evalWhens(p)
 	for _, m := range obj.members {
 		np := p.deriv(m.iname, v.ctype)
 		if _, na := np.(pNotAllowed); na {
@@ -244,6 +245,29 @@ func (v *ysValidator) schemaPattern(obj *yinst) error {
 		return validationError("SchemaError", obj, "missing-data", "expected "+msg+strings.Join(reprs, ", "))
 	}
 	return nil
+}
+
+// evalWhens is SchemaPattern._eval_when: it evaluates the whens of p, in
+// yangson's order.
+func evalWhens(p spat) {
+	switch p := p.(type) {
+	case pCond:
+		p.w.value()
+		evalWhens(p.p)
+	case *pMember:
+		if p.w != nil {
+			p.w.value()
+		}
+	case pAlt:
+		evalWhens(p.l)
+		evalWhens(p.r)
+	case pChoice:
+		evalWhens(p.l)
+		evalWhens(p.r)
+	case pPair:
+		evalWhens(p.l)
+		evalWhens(p.r)
+	}
 }
 
 // pattern is the schema pattern of the internal node sn

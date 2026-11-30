@@ -214,6 +214,10 @@ type walker struct {
 	ctx       xctx
 	dummy     xnode
 	whenNodes int
+	// modules caches entryModule for the evaluations, and freeCtx holds
+	// their predicates' contexts.
+	modules map[*yang.Entry]string
+	freeCtx []*xctx
 }
 
 // lacking reports whether the nodes s's node lacks go unchecked: s is a

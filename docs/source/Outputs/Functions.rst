@@ -441,7 +441,9 @@ verdict that may differ from yangson's:
   ``unique`` path) that makes yangson raise a Python exception (``'a' < 1``),
   or that reads the first node of a node-set, or picks one by position, where
   the node-set mixes members of several names (gottp's results don't keep the
-  raw data's member order); metadata annotations in a data model that
+  raw data's member order). A ``when`` counts when an item has an object
+  the node may be a member of, even without the node, as yangson evaluates
+  them all; metadata annotations in a data model that
   defines ``md:annotation``; and, with ``to_xml=True``, two ``anydata``
   values yangson fails to encode in two different ways;
 * when an item has a value of the node: an ``instance-identifier``, a

@@ -211,7 +211,10 @@ func (w *walker) evalCond(c *condition, name string, child *yang.Entry, parent *
 		// The walker's context and dummy node are reused: an evaluation
 		// keeps no pointer to them.
 		ctx := &w.ctx
-		*ctx = xctx{node: parent, module: c.node, defNS: c.defNS, nodes: &w.whenNodes}
+		if w.modules == nil {
+			w.modules = map[*yang.Entry]string{}
+		}
+		*ctx = xctx{node: parent, module: c.node, defNS: c.defNS, nodes: &w.whenNodes, modules: w.modules, free: &w.freeCtx}
 		w.whenNodes = 0
 		if c.self {
 			w.dummy = xnode{dummy: true, entry: child, parent: parent, name: name, index: -1}

@@ -244,8 +244,15 @@ A condition is unknown when:
   ``mod`` and ``substring()`` where Python's results differ (``-5 mod 3``);
   ``translate()`` with a repeated character; ``normalize-space()`` of
   whitespace that isn't XML's; the boolean of NaN; the first node of a
-  node-set whose order differs; and the string value of the dummy node a
-  ``when`` on a node is evaluated at (``. = ''``), which RFC 7950 gives none;
+  node-set whose order differs; the value of ``or`` and ``and`` used other
+  than as a truth value, as yangson's is the deciding operand's
+  (``(../a or ../b) = true()``, ``string(../a or ../b)``), unless that
+  operand is a boolean; and the string value of the dummy node a ``when`` on
+  a node is evaluated at (``. = ''``), which RFC 7950 gives none;
+* yangson raises on it (``ceiling()`` of infinity, ``floor()`` of NaN, a
+  ``re-match()`` pattern it rejects, ``<`` between a boolean and a string).
+  yangson evaluates every ``when`` of an object, even of a node the data
+  doesn't have, so it then rejects every instance;
 * a path reaches more than 256 nodes, as a ``when`` that counts a long list's
   sibling entries does: evaluating it for every entry would make validation
   quadratic.

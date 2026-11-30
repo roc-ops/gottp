@@ -57,6 +57,22 @@ var xpathCases = []struct {
 	{"../s = 'abc' or ../d = 1.5", triTrue},
 	{"../s = 'x' and ../d = 1.5", triFalse},
 
+	// yangson's "or" and "and" give the deciding operand's value: known
+	// only as a truth value unless that operand is a boolean.
+	{"(../s or ../u) = true()", triUnknown},
+	{"(../s and ../u) = true()", triUnknown},
+	{"(../s or ../u) + 1 = 2", triUnknown},
+	{"string(../s or ../u) = 'true'", triUnknown},
+	{"concat(../s or ../u, '') = 'true'", triUnknown},
+	{"-(../s or ../u) = -1", triUnknown},
+	{"count(../ll[../s or 1]) = 2", triTrue},
+	{"count(../ll[false() or 1]) = 1", triUnknown},
+	{"(../s or ../u)", triTrue},
+	{"boolean(../s or ../u)", triTrue},
+	{"not(../s and ../u)", triFalse},
+	{"(false() or true()) = true()", triTrue},
+	{"(../s = 'abc' or ../u) = true()", triTrue},
+
 	// Comparisons where XPath 1.0 and yangson agree.
 	{"../i = 5.0", triTrue},
 	{"../i != 5", triFalse},

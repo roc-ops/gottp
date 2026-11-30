@@ -97,13 +97,13 @@ type xnode struct {
 	value  interface{}
 	entry  *yang.Entry
 	parent *xnode
-	// dummy is the node a when on a data node is evaluated at: it stands
-	// for the node, with no value and no children (RFC 7950 7.21.5).
-	dummy bool
 	// name and index are the node's name under its parent and its index
 	// in its list or leaf-list (-1 for none), set by children.
 	name  string
-	index int
+	index int32
+	// dummy is the node a when on a data node is evaluated at: it stands
+	// for the node, with no value and no children (RFC 7950 7.21.5).
+	dummy bool
 	// yi is the instance node, sn its schema node (the dummy's too).
 	yi *yinst
 	sn *ysNode
@@ -134,6 +134,12 @@ type xval struct {
 	// over a record, document order); an operation that reads its first
 	// node, or selects by position, is unknown.
 	unordered bool
+	// truth is the truth value of an unknown value (kind xUnknown) that
+	// is known only as a truth value: over a record, an "or" or "and"
+	// whose deciding operand is not a boolean. mayNum is set when
+	// yangson's value of it may be a number.
+	truth  tri
+	mayNum bool
 }
 
 var unknownVal = xval{}
@@ -166,6 +172,30 @@ type xctx struct {
 	eager bool
 	// inPred is set in a predicate.
 	inPred bool
+	// modules, over a record, caches entryModule (its "" is not known).
+	modules map[*yang.Entry]string
+	// free, when set, holds contexts for predicates to reuse.
+	free *[]*xctx
+}
+
+// getCtx is a context for a predicate's evaluations, from c.free if it
+// has one.
+func (c *xctx) getCtx() *xctx {
+	if c.free != nil {
+		if f := *c.free; len(f) > 0 {
+			*c.free = f[:len(f)-1]
+			return f[len(f)-1]
+		}
+	}
+	return new(xctx)
+}
+
+// putCtx gives back a context getCtx made, which no evaluation holds.
+func (c *xctx) putCtx(pc *xctx) {
+	if c.free != nil {
+		*pc = xctx{}
+		*c.free = append(*c.free, pc)
+	}
 }
 
 // maxWhenNodes is the most nodes the evaluation of a when over a record may
@@ -246,7 +276,7 @@ func (n *xnode) id() xid {
 	if n.parent == nil {
 		return xid{p: reflect.ValueOf(n).Pointer(), index: -4}
 	}
-	return xid{p: n.parent.id().p, name: n.name, index: n.index}
+	return xid{p: n.parent.id().p, name: n.name, index: int(n.index)}
 }
 
 type xexpr interface {
@@ -290,18 +320,53 @@ func (e *xLogic) eval(c *xctx) xval {
 		}
 		return e.r.eval(c)
 	}
-	l := toBool(e.l.eval(c))
+	// XPath 1.0's "or" and "and" give a boolean, yangson's the deciding
+	// operand's value: the two agree on the result's truth value, and on
+	// the result itself only when the deciding operand is a boolean. So
+	// the result is that boolean, or else a value known only as a truth
+	// value (toBool, not(), boolean()), unknown to a comparison,
+	// arithmetic or a string conversion.
+	lv := e.l.eval(c)
+	l := toBool(lv)
 	if e.or && l == triTrue || !e.or && l == triFalse {
-		return boolVal(l == triTrue)
+		return logicResult(lv)
 	}
-	r := toBool(e.r.eval(c))
+	rv := e.r.eval(c)
+	if l != triUnknown {
+		return logicResult(rv) // Python's value is the right operand
+	}
 	var t tri
 	if e.or {
-		t = l.or(r)
+		t = l.or(toBool(rv))
 	} else {
-		t = l.and(r)
+		t = l.and(toBool(rv))
 	}
-	return triVal(t)
+	if t == triUnknown {
+		return unknownVal
+	}
+	// Either operand may be yangson's value.
+	return xval{truth: t, mayNum: mayBeNumber(lv) || mayBeNumber(rv)}
+}
+
+// logicResult is the value of an "or" or "and" over a record whose
+// deciding operand is v (see xLogic.eval).
+func logicResult(v xval) xval {
+	if v.kind == xBool {
+		return v
+	}
+	return xval{truth: toBool(v), mayNum: mayBeNumber(v)}
+}
+
+// mayBeNumber reports whether yangson's value of v may be a number, which
+// in a predicate selects by position rather than by truth value.
+func mayBeNumber(v xval) bool {
+	switch v.kind {
+	case xNumber, xInt:
+		return true
+	case xUnknown:
+		return v.truth == triUnknown || v.mayNum
+	}
+	return false
 }
 
 func boolVal(b bool) xval   { return xval{kind: xBool, b: b} }
@@ -526,16 +591,29 @@ type xLocPath struct {
 }
 
 func (e *xLocPath) eval(c *xctx) xval {
+	if n := c.recordSingle(e.left); n != nil {
+		return applyPreds(c, e.step.nodes(c, n), e.step.preds)
+	}
 	l := e.left.eval(c)
 	if l.kind != xNodes {
 		return unknownVal
 	}
 	// yangson's bind: the step's nodes from each node, without repeats,
 	// in the order first reached; then the step's predicates, over them
-	// all.
+	// all. One node's step has no repeats.
+	if len(l.nodes) == 1 {
+		v := e.step.nodes(c, l.nodes[0])
+		if v.kind != xNodes {
+			return unknownVal
+		}
+		v.unordered = v.unordered || l.unordered
+		return applyPreds(c, v, e.step.preds)
+	}
 	var out []*xnode
-	var seen map[xid]bool
+	var ids []xid         // out's ids, scanned while there are few
+	var seen map[xid]bool // then a set
 	unordered := l.unordered
+	reached := false
 	for _, n := range l.nodes {
 		v := e.step.nodes(c, n)
 		if v.kind != xNodes {
@@ -545,20 +623,71 @@ func (e *xLocPath) eval(c *xctx) xval {
 		if len(v.nodes) == 0 {
 			continue
 		}
-		if seen == nil {
-			seen = map[xid]bool{}
-			if len(l.nodes) > 1 && c.ys == nil && e.step.axis != axChild && e.step.axis != axSelf && e.step.axis != axAttribute {
+		if !reached {
+			reached = true
+			if c.ys == nil && e.step.axis != axChild && e.step.axis != axSelf && e.step.axis != axAttribute {
 				unordered = true
 			}
 		}
 		for _, m := range v.nodes {
-			if id := m.id(); !seen[id] {
+			id := m.id()
+			if seen != nil {
+				if seen[id] {
+					continue
+				}
 				seen[id] = true
-				out = append(out, m)
+			} else {
+				dup := false
+				for _, x := range ids {
+					if x == id {
+						dup = true
+						break
+					}
+				}
+				if dup {
+					continue
+				}
+				ids = append(ids, id)
+				if len(ids) > 16 {
+					seen = make(map[xid]bool, 2*len(ids))
+					for _, x := range ids {
+						seen[x] = true
+					}
+				}
 			}
+			out = append(out, m)
 		}
 	}
 	return applyPreds(c, nodesVal(out, unordered), e.step.preds)
+}
+
+// recordSingle is, over a record, the one node e evaluates to when e is
+// made of "." and ".." steps that reach a known node (as in "../../x"),
+// found without making a node-set; nil when e is not, or doesn't.
+func (c *xctx) recordSingle(e xexpr) *xnode {
+	if c.ys != nil {
+		return nil
+	}
+	var from *xnode
+	var s *xStep
+	switch e := e.(type) {
+	case *xStep:
+		from, s = c.node, e
+	case *xLocPath:
+		from, s = c.recordSingle(e.left), e.step
+	default:
+		return nil
+	}
+	if from == nil || len(s.preds) > 0 || s.qn.kind == qnName {
+		return nil
+	}
+	switch s.axis {
+	case axSelf:
+		return from
+	case axParent:
+		return from.parent // nil above the record: not known
+	}
+	return nil
 }
 
 type xRoot struct{}
@@ -598,18 +727,20 @@ func applyPreds(c *xctx, v xval, preds []xexpr) xval {
 		return unknownVal
 	}
 	ns := v.nodes
+	pc := c.getCtx() // one for every evaluation, reset each time
+	defer c.putCtx(pc)
 	for _, p := range preds {
 		var res []*xnode
 		size := len(ns)
 	entries:
 		for i := 0; i < size; i++ {
-			pc := *c
+			*pc = *c
 			pc.node, pc.pos, pc.size, pc.inPred = ns[i], i+1, size, true
-			pv := p.eval(&pc)
+			pv := p.eval(pc)
 			if c.ys == nil {
 				// Over a record: a number selects by position, which
 				// yangson does in its own way.
-				if pv.kind == xNumber || pv.kind == xInt {
+				if pv.kind == xNumber || pv.kind == xInt || pv.kind == xUnknown && pv.mayNum {
 					return unknownVal
 				}
 				switch toBool(pv) {
@@ -665,6 +796,8 @@ func toBool(v xval) tri {
 			return triUnknown
 		}
 		return triOf(v.n != 0)
+	case xUnknown:
+		return v.truth
 	}
 	return triUnknown
 }

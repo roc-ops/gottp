@@ -26,7 +26,7 @@ func (v *ysValidator) xnodeOf(n *yinst) *xnode {
 	x := &xnode{yi: n, sn: n.sn, entry: n.sn.entry, index: -1, name: n.iname}
 	p := n.parent
 	if p != nil && p.isArray {
-		x.index = n.index
+		x.index = int32(n.index)
 		x.name = p.iname
 		p = p.parent
 	}
@@ -808,6 +808,8 @@ func pyFloatStr(f float64) string {
 		return "Infinity"
 	case math.IsInf(f, -1):
 		return "-Infinity"
+	case f == 0:
+		return "0" // str(int(-0.0))
 	case f == math.Trunc(f):
 		return new(big.Float).SetFloat64(f).Text('f', 0)
 	case math.Abs(f) < 1e-4:
