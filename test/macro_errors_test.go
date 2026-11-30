@@ -78,6 +78,21 @@ interface {{ name | macro('m') }}
 	}
 }
 
+func TestInputMacroRejectsNonTextResult(t *testing.T) {
+	for _, attr := range []string{`macro="m"`, `functions="macro('m')"`} {
+		for _, expr := range []string{"(data, True)", "[data]", "42"} {
+			t.Run(attr+"/"+expr, func(t *testing.T) {
+				template := "<macro>\ndef m(data):\n    return " + expr + "\n</macro>\n"
+				template += `<input name="Default_Input" ` + attr + "/>\n" + macroErrGroup
+				compile, err := parseMacroErr(template)
+				if compile || err == nil || !strings.Contains(err.Error(), "TypeError: input macro m returned") {
+					t.Fatalf("got %v (compile %v), want input macro type error", err, compile)
+				}
+			})
+		}
+	}
+}
+
 // A macro block whose top-level code raises fails TTP's template load;
 // a block with a syntax error is skipped (a repro pins it).
 func TestMacroErrors_TopLevelRaiseFailsCompile(t *testing.T) {

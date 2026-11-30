@@ -2261,7 +2261,8 @@ func (r *Runtime) runInputCalls(inputConfig *compiler.CompiledInput, data string
 // runInputMacro runs macro name on an input's text, as Python TTP's input
 // macro() (ttp/input/macro.py) does: a name no macro block defines is
 // skipped, True and None keep the text, and False keeps it but stops the
-// input's other functions (stop). Any other result replaces the text. A
+// input's other functions (stop). A string replaces the text. Other
+// return types cause a parse error. A
 // macro that fails fails the parse, as in TTP (#146). The name is looked up
 // as written, never as a template variable (#147).
 func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, err error) {
@@ -2284,7 +2285,7 @@ func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, er
 	case string:
 		return v, false, nil
 	default:
-		return fmt.Sprintf("%v", v), false, nil
+		return "", false, fmt.Errorf("TypeError: input macro %s returned %T; expected text", name, v)
 	}
 }
 

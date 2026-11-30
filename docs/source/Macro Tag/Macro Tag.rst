@@ -360,6 +360,8 @@ Macro Errors
 
 gottp handles a macro that can't run as Python TTP 0.10.1 does:
 
+* **Input macros** replace the text only when they return a string. None and True keep it. False keeps it and stops the remaining input functions. Other return values cause a parse error.
+
 * **A name no macro defines** is skipped, and the data is kept. This holds for group, match variable, output and input macros, and in chains.
 * **An error inside a macro** fails the parse, for every kind of macro. The one exception is a match variable macro that raises ``KeyError`` (in Starlark, ``d[k]`` or ``d.pop(k)`` on a missing key, ``popitem()`` on an empty dict, ``remove(x)`` on a set without ``x``, ``pop()`` on an empty set, or a missing key in ``"%(k)s" % d`` or ``"{k}".format()``): Python TTP's match functions catch a ``KeyError``, log it and keep the value, and gottp keeps the value too.
 * **A name the macro uses but its block never defines** raises ``NameError`` whenever the macro evaluates it, as in Python, even in a truth test, a comparison or a plain assignment. The block's other macros still load and run. A name only another macro block defines is undefined here too, as each block runs with its own globals. If the block's top-level code evaluates such a name, for example in ``x = missing`` or a default argument, the template fails to load, as in TTP. Starlark lacks some Python built-ins even with the ones gottp adds, such as ``next`` and ``iter``, so a macro that calls one fails this way.
