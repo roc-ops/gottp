@@ -24,6 +24,9 @@ type ModuleSet struct {
 	deviated        map[*yang.Entry]bool  // entries a deviation changes
 	features        map[string]bool       // supported features ("module:feature"); nil: not evaluated (SetFeatures)
 	unknownFeatures []string              // the names SetFeatures was given that no module defines
+	// unmetFeatures are the features SetFeatures was given whose own
+	// if-features don't hold (RFC 7950 7.20.1): not supported.
+	unmetFeatures []string
 }
 
 // NewModuleSet creates a new empty ModuleSet

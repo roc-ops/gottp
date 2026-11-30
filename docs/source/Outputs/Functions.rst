@@ -437,17 +437,22 @@ that starts ``output function validate_yangson failed: gottp can't decide
 what yangson does here:`` and names the construct, rather than return a
 verdict that may differ from yangson's:
 
-* when an item has it: a ``when`` or ``must`` outside gottp's XPath subset
-  (absolute paths, predicates, arithmetic; see :doc:`../YANG Validation`), a
-  leafref path with a predicate, a leafref, ``unique`` or ``when`` that
-  reaches an absent node with a default, metadata annotations, and an RPC or
-  notification in the data;
-* when an item has a value of the node: an ``instance-identifier``, an
-  identityref with several bases, an ``if-feature`` on an enum or bit of a
-  typedef, a decimal64 ``NaN``, and a ``pattern`` Go's regular expressions
-  can't express (a repeat over 1000), and an ``anydata`` value nested more
-  than 100 deep;
-* when the data model loads: a ``deviation``; a refine gottp doesn't apply;
+* when an item has it: an XPath expression (a ``when``, ``must``, leafref or
+  ``unique`` path) that makes yangson raise a Python exception (``'a' < 1``),
+  or that reads the first node of a node-set, or picks one by position, where
+  the node-set mixes members of several names (gottp's results don't keep the
+  raw data's member order). A ``when`` counts when an item has an object
+  the node may be a member of, even without the node, as yangson evaluates
+  them all; metadata annotations in a data model that
+  defines ``md:annotation``; and, with ``to_xml=True``, two ``anydata``
+  values yangson fails to encode in two different ways;
+* when an item has a value of the node: an ``instance-identifier``, a
+  decimal64 ``NaN``, and a ``pattern`` Go's regular expressions can't
+  express (a repeat over 1000), and an ``anydata`` value nested more than
+  100 deep;
+* when the data model loads: a ``deviation``; an XPath expression yangson's
+  parser rejects, or with an undeclared prefix, and a refine yangson fails to
+  load (``presence`` on a leaf), where yangson's DataModel raises;
   a YANG library that lists one module at two revisions; a ``pattern``
   whose translation Python's ``re`` may reject (``\q``, ``a{3,2}``,
   ``(?:a)``), where yangson's DataModel fails or may; statements or schema

@@ -3,6 +3,7 @@ package yang
 import (
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/openconfig/goyang/pkg/yang"
@@ -87,11 +88,25 @@ type ysNode struct {
 	musts      []*mustExpr
 	typ        *ysType
 	hasDefault bool
-	unique     [][][]string // a list's unique statements: each a list of paths
+	unique     [][]ysUnique // a list's unique statements: each a list of paths
 	// bad, when set, is why gottp can't validate an instance of the
 	// node's parent the way yangson does; badInst why it can't validate
 	// an instance of the node itself.
 	bad, badInst *UnsupportedError
+	// dflt, when set, are the default statements refines leave a leaf
+	// or leaf-list (dfltSet), or the default case of a choice.
+	dflt    []string
+	dfltSet bool
+	// op is set for an rpc or notification at the top (the root's ops),
+	// which an instance may name but never validly hold.
+	op  bool
+	ops map[string]*ysNode // the root's, by instance name
+}
+
+// ysUnique is a path of a unique statement.
+type ysUnique struct {
+	arg  string
+	expr xexpr
 }
 
 // mustExpr is a must statement.
@@ -99,6 +114,7 @@ type mustExpr struct {
 	arg            string
 	expr           xexpr
 	node           yang.Node
+	ns             string // the node's module, of the unprefixed names
 	errTag, errMsg string
 	hasTag, hasMsg bool
 }
@@ -213,6 +229,12 @@ func (m *YangsonModel) buildSchema() error {
 		for _, cname := range b.order(mod) {
 			child := mod.Dir[cname]
 			if child.RPC != nil || child.Kind == yang.NotificationEntry {
+				if op := b.opNode(root, name, cname, child); op != nil {
+					if root.ops == nil {
+						root.ops = map[string]*ysNode{}
+					}
+					root.ops[op.ns+":"+op.name] = op
+				}
 				continue
 			}
 			if n := b.node(root, mod, cname, child); n != nil {
@@ -276,16 +298,10 @@ func (b *schemaBuilder) node(parent *ysNode, entry *yang.Entry, name string, chi
 		return n
 	}
 	v := b.m.v
-	p := v.props(child)
-	if p.skip {
-		n.bad = unsupported("a refine or deviation of node %s that gottp doesn't apply", name)
-	}
 	// Conditions: an if-feature that is false leaves the node out of the
-	// schema; a when is evaluated in the instance.
+	// schema; a when is evaluated in the instance. (The refines are
+	// applied below, as yangson applies them.)
 	if cs := v.conditionsOf(entry, name); cs != nil {
-		if cs.unknown {
-			n.bad = unsupported("a refine of node %s that gottp doesn't apply", name)
-		}
 		for _, c := range cs.conds {
 			switch c.keyword {
 			case "if-feature":
@@ -296,6 +312,11 @@ func (b *schemaBuilder) node(parent *ysNode, entry *yang.Entry, name string, chi
 					n.bad = unsupported("if-feature %q of node %s", c.arg, name)
 				}
 			case "when":
+				if c.when == nil {
+					b.m.xpathError("when %q of node %s", c.arg, name)
+				} else {
+					b.m.checkPrefixes(c.when, c.node, "when %q of node %s", c.arg, name)
+				}
 				if c.self || (n.kind == ysChoice || n.kind == ysCase) && isOwnCond(child, c) {
 					n.when = c
 				} else {
@@ -315,7 +336,8 @@ func (b *schemaBuilder) node(parent *ysNode, entry *yang.Entry, name string, chi
 	// Content type: a config false makes the node and the nodes under it
 	// nonconfig; a leaf's is config or nonconfig, an internal node's
 	// all or nonconfig.
-	ownNonconfig := child.Config == yang.TSFalse
+	rf := b.refine(n, child)
+	ownNonconfig := child.Config == yang.TSFalse || rf.nonconfig
 	switch n.kind {
 	case ysLeaf, ysLeafList, ysAnydata:
 		switch {
@@ -332,19 +354,24 @@ func (b *schemaBuilder) node(parent *ysNode, entry *yang.Entry, name string, chi
 			n.ctype = ctNonconfig
 		}
 	}
-	n.presence = p.presence
-	n.mandatory = p.mandatory
+	n.presence = rf.presence
+	n.mandatory = rf.mandatory
 	if n.kind == ysList || n.kind == ysLeafList {
-		n.min = p.min
-		if p.max != ^uint64(0) {
-			n.max = p.max
+		n.min = rf.min
+		if rf.max != ^uint64(0) {
+			n.max = rf.max
 		}
 	}
 	if st := ownStatement(child); st != nil && n.kind != ysCase {
 		for _, s := range st.SubStatements() {
 			if s.Keyword == "must" {
-				me := &mustExpr{arg: s.Argument, node: child.Node}
-				me.expr, _ = parseXPath(s.Argument)
+				me := &mustExpr{arg: s.Argument, node: child.Node, ns: n.ns}
+				var err error
+				if me.expr, err = parseXPath(s.Argument); err != nil {
+					b.m.xpathError("must %q of node %s", s.Argument, name)
+				} else {
+					b.m.checkPrefixes(me.expr, child.Node, "must %q of node %s", s.Argument, name)
+				}
 				if t := findSub(s, "error-app-tag", ""); t != nil {
 					me.errTag, me.hasTag = t.Argument, true
 				}
@@ -355,6 +382,7 @@ func (b *schemaBuilder) node(parent *ysNode, entry *yang.Entry, name string, chi
 			}
 		}
 	}
+	n.musts = append(n.musts, rf.musts...)
 	switch n.kind {
 	case ysLeaf, ysLeafList:
 		// A type gottp can't check fails the validation when a value of
@@ -364,22 +392,22 @@ func (b *schemaBuilder) node(parent *ysNode, entry *yang.Entry, name string, chi
 			t = &ysType{bad: err, model: b.m}
 		}
 		n.typ = t
-		n.hasDefault = len(child.DefaultValues()) > 0
+		n.hasDefault = len(n.defaultTexts()) > 0
 	case ysList:
 		if l, ok := child.Node.(*yang.List); ok {
 			for _, u := range l.Unique {
 				if u == nil {
 					continue
 				}
-				var paths [][]string
+				var paths []ysUnique
 				for _, f := range strings.Fields(u.Name) {
-					var path []string
-					for _, comp := range strings.Split(f, "/") {
-						if comp != "" {
-							path = append(path, comp)
-						}
+					e, err := parseXPath(f)
+					if err != nil {
+						b.m.xpathError("the unique statement %q of list %s", u.Name, name)
+						continue
 					}
-					paths = append(paths, path)
+					b.m.checkPrefixes(e, u, "the unique statement %q of list %s", u.Name, name)
+					paths = append(paths, ysUnique{arg: f, expr: e})
 				}
 				n.unique = append(n.unique, paths)
 			}
@@ -544,4 +572,171 @@ func walkDataStatements(node yang.Node, depth int, f func(name string)) {
 			}
 		}
 	}
+}
+
+// xpathError records an XPath expression yangson's parser rejects, which
+// makes its DataModel fail to load.
+func (m *YangsonModel) xpathError(format string, args ...interface{}) {
+	if m.xpathErr == nil && m.inRef == 0 {
+		m.xpathErr = unsupported("validate_yangson: yangson's DataModel fails to load the "+format+", an XPath expression its parser rejects", args...)
+	}
+}
+
+// checkPrefixes records an expression with a prefix the module it is
+// written in (node) doesn't declare: yangson's DataModel raises
+// UnknownPrefix.
+func (m *YangsonModel) checkPrefixes(e xexpr, node yang.Node, format string, args ...interface{}) {
+	for _, p := range xpathPrefixes(e) {
+		if yang.FindModuleByPrefix(node, p) == nil {
+			if m.xpathErr == nil && m.inRef == 0 {
+				m.xpathErr = unsupported("validate_yangson: yangson's DataModel fails to load the "+format+", whose prefix "+p+" is not declared", args...)
+			}
+			return
+		}
+	}
+}
+
+// opNode makes the schema node of an rpc or notification at the top of
+// module mod: yangson cooks the raw data of one (from_raw), then fails to
+// validate it.
+func (b *schemaBuilder) opNode(root *ysNode, mod, name string, entry *yang.Entry) *ysNode {
+	ns, err := entry.InstantiatingModule()
+	if err != nil || !b.m.implemented[ns] {
+		return nil
+	}
+	op := &ysNode{kind: ysContainer, name: name, ns: ns, entry: entry, parent: root, op: true, ctype: ctAll}
+	addChildren := func(n *ysNode, e *yang.Entry) {
+		for _, cname := range b.order(e) {
+			if c := b.node(n, e, cname, e.Dir[cname]); c != nil {
+				n.children = append(n.children, c)
+			}
+		}
+	}
+	if entry.RPC != nil {
+		for _, io := range []struct {
+			name string
+			e    *yang.Entry
+		}{{"input", entry.RPC.Input}, {"output", entry.RPC.Output}} {
+			if io.e == nil {
+				continue
+			}
+			n := &ysNode{kind: ysContainer, name: io.name, ns: ns, entry: io.e, parent: op, ctype: ctAll}
+			addChildren(n, io.e)
+			op.children = append(op.children, n)
+		}
+	} else {
+		addChildren(op, entry)
+	}
+	return op
+}
+
+// ysRefined is what the refines of a node leave it (yangson's refine:
+// the node handles the refine's substatements as its own).
+type ysRefined struct {
+	presence, mandatory, nonconfig bool
+	min, max                       uint64
+	musts                          []*mustExpr
+}
+
+// refine applies to n, the node of entry, the refines of the uses that
+// add it, in yangson's order. A refine whose path yangson finds no node
+// at is ignored, as yangson ignores it; a refine statement yangson fails
+// to load the data model with is recorded (xpathError).
+func (b *schemaBuilder) refine(n *ysNode, entry *yang.Entry) ysRefined {
+	r := ysRefined{mandatory: entry.Mandatory == yang.TSTrue}
+	if c, ok := entry.Node.(*yang.Container); ok && c.Presence != nil {
+		r.presence = true
+	}
+	if la := entry.ListAttr; la != nil {
+		r.min, r.max = la.MinElements, la.MaxElements
+	}
+	refines, _ := refinesFor(entry)
+	isSeq := n.kind == ysList || n.kind == ysLeafList
+	fail := func(what string) {
+		if b.m.loadErr == nil {
+			b.m.loadErr = unsupported("validate_yangson: yangson's DataModel fails to load the refine of node %s: %s", n.name, what)
+		}
+	}
+	for _, ref := range refines {
+		if ref.Source == nil {
+			continue
+		}
+		for _, s := range ref.Source.SubStatements() {
+			arg := strings.TrimSpace(s.Argument)
+			switch s.Keyword {
+			case "presence":
+				if n.kind != ysContainer {
+					fail("presence on a node that is not a container")
+				}
+				r.presence = true
+			case "mandatory":
+				switch s.Argument {
+				case "true":
+					r.mandatory = true
+				case "false":
+					r.mandatory = false
+				}
+			case "min-elements", "max-elements":
+				if !isSeq {
+					fail(s.Keyword + " on a node that is not a list or leaf-list")
+					continue
+				}
+				if s.Keyword == "max-elements" && s.Argument == "unbounded" {
+					r.max = ^uint64(0)
+					continue
+				}
+				v, err := strconv.ParseUint(arg, 10, 64)
+				if err != nil {
+					fail(s.Keyword + " " + pyStrRepr(s.Argument))
+					continue
+				}
+				if s.Keyword == "min-elements" {
+					r.min = v
+				} else {
+					r.max = v
+				}
+			case "config":
+				if s.Argument == "false" {
+					r.nonconfig = true
+				}
+			case "must":
+				me := &mustExpr{arg: s.Argument, node: ref, ns: n.ns}
+				var err error
+				if me.expr, err = parseXPath(s.Argument); err != nil {
+					b.m.xpathError("must %q of node %s", s.Argument, n.name)
+				} else {
+					b.m.checkPrefixes(me.expr, ref, "must %q of node %s", s.Argument, n.name)
+				}
+				if t := findSub(s, "error-app-tag", ""); t != nil {
+					me.errTag, me.hasTag = t.Argument, true
+				}
+				if t := findSub(s, "error-message", ""); t != nil {
+					me.errMsg, me.hasMsg = t.Argument, true
+				}
+				r.musts = append(r.musts, me)
+			case "default":
+				switch n.kind {
+				case ysLeaf, ysChoice:
+					n.dflt, n.dfltSet = []string{s.Argument}, true
+				case ysLeafList:
+					if !n.dfltSet {
+						n.dflt, n.dfltSet = append([]string(nil), entry.Default...), true
+					}
+					n.dflt = append(n.dflt, s.Argument)
+				default:
+					fail("default on a node that is not a leaf, leaf-list or choice")
+				}
+			}
+		}
+	}
+	return r
+}
+
+// defaultTexts are the default statements of leaf or leaf-list n (or the
+// type's default), after the refines.
+func (n *ysNode) defaultTexts() []string {
+	if n.dfltSet {
+		return n.dflt
+	}
+	return n.entry.DefaultValues()
 }

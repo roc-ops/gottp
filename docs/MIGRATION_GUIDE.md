@@ -41,6 +41,7 @@ Source maps change too: a `[` inside a result key is now escaped in `MatchMappin
 22. **`format="n2g"` outputs.** They now return the yEd GraphML text, as Python TTP's n2g formatter does, where the parse failed. `module="drawio"`, `algo`, SVG nodes (`pic`) and N2G methods other than `from_list` and `from_dict` still fail the parse, with a compile warning ([#277](https://github.com/roc-ops/gottp/issues/277)).
 23. **Tuples in `<vars>`: Cerberus schemas and macros.** A tuple in a python `<vars>` tag is now a tuple to Cerberus: an `errors=` message that prints it changes from `['string', 'integer']` to `('string', 'integer')`, and a schema with a tuple where Cerberus wants a hashable value (`'rename': ('a', 'b')`) now compiles, where it failed with a `SchemaError`; check code that matches those messages. A Starlark macro's `_ttp_["vars"]` now holds it as a tuple too: `str()` of it prints `('a', 'b')` and `isinstance(x, tuple)` is `True`. Elsewhere it is still a list ([Tuples are lists](../test/comparison/KNOWN_DIFFERENCES.md)). A template saved by an earlier gottp reads its tuples as lists until you recompile it from its text ([#355](https://github.com/roc-ops/gottp/issues/355)).
 24. **Arguments that are Python expressions.** `set(1+2)`, `sformat("a"+"b")`, `x.upper()`, `f"{x}"`, `*[...]` and `**{...}` are now evaluated as Python TTP evaluates them, where gottp passed their text; `format_attributes` and output settings take them too. An expression Python fails on (`1/0`, `1 in 2`, `-x`, `x - 1`) or one gottp doesn't evaluate (a lambda, a comprehension, a set, `re`) fails the compile, and so does a `format_attributes` Python fails on, whatever the output's format. Look in `GetWarnings()` of the old release for "is a Python expression, not a literal": each such argument now has its Python value or fails ([Python expressions in arguments](#python-expressions-in-arguments)).
+25. **`yang=` groups with `when`, `bits`, or `YANGModules.Features`.** More `when` conditions are decided (predicates, `|`, arithmetic, axes and all of yangson's functions), so a node may now be required or its data rejected where the condition was unknown; a `bits` value that names an unknown bit is an error; and with `YANGModules.Features` set, an enum, bit or identity under an unsupported feature is an error, and a listed feature whose own `if-feature` is false is unsupported, with a warning ([YANG validation](#yang-validation), [#359](https://github.com/roc-ops/gottp/issues/359), [#360](https://github.com/roc-ops/gottp/issues/360)).
 
 ### Macros
 
@@ -74,10 +75,15 @@ New errors, which can turn a group's `Valid` from true to false:
 - **With `YANGStrictListKeys`, a repeated key or `unique` value in a list inside a record is an error:** `List 'unit' entry 2 repeats the key (id) of entry 0: id="0" in item 0`. Without it, it is a warning.
 - **With `YANGModules.Features` set**, which is new, data under an `if-feature` whose feature it doesn't list is an error, and the mandatory nodes and `min-elements` under a listed feature apply. Without it (nil), `if-feature` is not evaluated, as before. Note that an empty list is not nil: `Features: []string{}` evaluates every `if-feature` and supports no feature, so all data under one is an error. A name no loaded module defines is ignored, with a warning.
 
+- **More `when` conditions are decided** ([#359](https://github.com/roc-ops/gottp/issues/359)): gottp now parses every XPath expression yangson parses (predicates, `|`, arithmetic, axes, `re-match()`, `deref()`, `enum-value()` and the other functions), and compares decimal64, bits and binary values in their canonical form, so a `when` that was unknown (never required, never false) can now require a node or reject its data.
+- **With `YANGModules.Features` set, an enum, bit or identity under an unsupported feature is an invalid value** ([#360](https://github.com/roc-ops/gottp/issues/360)), as is an identity derived from the base through one.
+- **A `bits` value is checked**: each name must be one of the type's bits, where any value passed.
+
 New warnings, which leave `Valid` as it is:
 
 - a repeated key or `unique` value in a list inside a record (without `YANGStrictListKeys`), or among a group's records (with or without it);
-- more records than the `max-elements` of the list the `yang=` path names, or fewer (but some) than its `min-elements`.
+- more records than the `max-elements` of the list the `yang=` path names, or fewer (but some) than its `min-elements`;
+- a feature `YANGModules.Features` names whose own `if-feature` is false: it is not supported ([#360](https://github.com/roc-ops/gottp/issues/360)).
 
 Neither record-level warning is given for a group with a dynamic path, or one whose path names a list under another list: their records are normally entries of several list instances.
 

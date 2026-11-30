@@ -1,0 +1,8 @@
+module r {
+  yang-version 1.1;
+  namespace "urn:r"; prefix r;
+  revision 2024-01-01;
+  container top { leaf a { type string; } action act { input { leaf x { type string; } } } }
+  rpc op { input { leaf i { type int8; mandatory true; } } output { leaf o { type string; } } }
+  notification ev { leaf n { type string; } }
+}

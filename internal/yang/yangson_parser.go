@@ -595,16 +595,117 @@ func loadModuleText(data []byte, path string, statementOnly bool, name, rev stri
 	if statementOnly {
 		return st, "", nil
 	}
-	// goyang reads the file itself when it reads yangson's statements, so
-	// its errors name the file's lines; else yangson's statements written
-	// back.
-	if gs, gerr := yang.Parse(text, path); gerr == nil && len(gs) == 1 && sameStatements(st, gs[0]) {
+	// goyang reads one base of an identityref type: the others are left
+	// out of what it reads, and kept (multiBases).
+	gst := st
+	if stripped, changed := stripMultiBases(st); changed {
+		gst = stripped
+	} else if gs, gerr := yang.Parse(text, path); gerr == nil && len(gs) == 1 && sameStatements(st, gs[0]) {
+		// goyang reads the file itself when it reads yangson's
+		// statements, so its errors name the file's lines; else yangson's
+		// statements written back.
 		return st, text, nil
 	}
-	out := st.yangText()
+	out := gst.yangText()
 	gs, gerr := yang.Parse(out, path)
-	if gerr != nil || len(gs) != 1 || !sameStatements(st, gs[0]) {
+	if gerr != nil || len(gs) != 1 || !sameStatements(gst, gs[0]) {
 		return nil, "", unsupported("validate_yangson: goyang, which gottp loads the YANG modules with, can't read %s as yangson does: %v", path, gerr)
 	}
 	return st, out, nil
+}
+
+// stripMultiBases returns a copy of s with only the first base statement
+// of each identityref type that has several (goyang reads one), and
+// whether it changed anything. multiBases finds them all again.
+func stripMultiBases(s *ysStmt) (*ysStmt, bool) {
+	changed := false
+	var copyStmt func(s *ysStmt) *ysStmt
+	copyStmt = func(s *ysStmt) *ysStmt {
+		c := &ysStmt{pref: s.pref, kw: s.kw, arg: s.arg}
+		isIdref := s.pref == "" && s.kw == "type" && s.arg != nil && *s.arg == "identityref"
+		bases := 0
+		for _, sub := range s.subs {
+			if isIdref && sub.pref == "" && sub.kw == "base" {
+				bases++
+				if bases > 1 {
+					changed = true
+					continue
+				}
+			}
+			c.subs = append(c.subs, copyStmt(sub))
+		}
+		return c
+	}
+	c := copyStmt(s)
+	return c, changed
+}
+
+// multiBases are the identityref types of s with several bases: each
+// type statement's path (stmtPath) and its bases' arguments.
+func multiBases(s *ysStmt) map[string][]string {
+	out := map[string][]string{}
+	var walk func(s *ysStmt, path string)
+	walk = func(s *ysStmt, path string) {
+		if s.pref != "" {
+			return
+		}
+		if s.kw == "type" && s.arg != nil && *s.arg == "identityref" {
+			var bases []string
+			for _, sub := range s.subs {
+				if sub.pref == "" && sub.kw == "base" && sub.arg != nil {
+					bases = append(bases, *sub.arg)
+				}
+			}
+			if len(bases) > 1 {
+				out[path] = bases
+			}
+		}
+		for _, sub := range s.subs {
+			arg := ""
+			if sub.arg != nil {
+				arg = *sub.arg
+			}
+			walk(sub, path+"/"+sub.kw+" "+arg)
+		}
+	}
+	walk(s, "")
+	return out
+}
+
+// stmtPath is the path multiBases keys a goyang type statement by: the
+// keywords and arguments of the statements from the module's down to it.
+func stmtPath(n yang.Node) (path, module string) {
+	var parts []string
+	for ; n != nil; n = n.ParentNode() {
+		if n.ParentNode() == nil {
+			module = n.NName()
+			break
+		}
+		st := n.Statement()
+		if st == nil {
+			return "", ""
+		}
+		parts = append(parts, st.Keyword+" "+st.Argument)
+	}
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
+	}
+	if len(parts) == 0 {
+		return "", module
+	}
+	return "/" + strings.Join(parts, "/"), module
+}
+
+// hasAnnotation reports whether s has an extension statement named
+// annotation (RFC 7952's md:annotation).
+func hasAnnotation(s *ysStmt) bool {
+	if s.pref != "" && s.kw == "annotation" {
+		return true
+	}
+	for _, sub := range s.subs {
+		if hasAnnotation(sub) {
+			return true
+		}
+	}
+	return false
 }

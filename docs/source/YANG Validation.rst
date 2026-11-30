@@ -13,8 +13,8 @@ function ``validate_yangson``, which gottp ports too
   7951 instance, from the root, and gives yangson's verdicts and errors
   (where gottp can decide them) in the output's result, in TTP's shape. It loads the modules from a directory
   and a YANG library, as yangson does, and fails the parse where gottp can't
-  decide what yangson does (a ``when`` or ``must`` outside the XPath subset
-  below, for one), rather than give another verdict.
+  decide what yangson does (an XPath expression that makes yangson raise a
+  Python exception, for one), rather than give another verdict.
 * The group ``yang`` attribute validates each group's records against the
   node its path names, with ``ParseWithValidation``, and reports gottp's own
   errors and warnings beside the results, which it doesn't change. It is
@@ -204,47 +204,55 @@ gottp evaluates each condition for each data node to true, false or unknown:
 * **unknown**: nothing is required of the node, and data for it is checked as
   if it existed. This was gottp's behaviour for every condition before v0.3.
 
-A ``when`` is evaluated with a small subset of XPath 1.0. It covers the
-relative-path conditions common in IETF and OpenConfig modules, but not
-absolute paths or predicates, which some of their conditions use (those are
-unknown, see below):
-
-* relative paths of names, ``.`` and ``..`` (``../config/type``), and
-  ``current()`` followed by one; a name's prefix is ignored;
-* string and number literals, parentheses, ``and``, ``or``, ``=``, ``!=``,
-  ``<``, ``<=``, ``>`` and ``>=``, with XPath 1.0's comparison rules where
-  yangson follows them (see below);
-* ``not()``, ``true()``, ``false()``, ``boolean()``, ``count()``,
-  ``string()``, ``number()``, ``string-length()``, ``contains()``,
-  ``starts-with()``, ``current()``, ``derived-from()`` and
-  ``derived-from-or-self()``.
+A ``when`` is parsed by a port of yangson's XPath parser, so it takes what
+yangson takes: location paths with predicates (``../a[name = 'x']``), the
+axes (``ancestor::``, ``following-sibling::``, ...), ``*`` and ``node()``,
+``|``, ``+``, ``-``, ``*``, ``div`` and ``mod``, and every function yangson
+has (``re-match()``, ``deref()``, ``enum-value()``, ``bit-is-set()``,
+``concat()``, ``substring()``, ``translate()``, ``sum()``, ``round()``, ...).
+A name's prefix names its module. Where gottp decides a condition, it decides
+it as yangson would and as XPath 1.0 (RFC 7950) would; where the two would
+decide it differently, or gottp can't tell, it is unknown.
 
 A condition is unknown when:
 
-* the expression is outside the subset: absolute paths, predicates
-  (``../a[name = 'x']``), wildcards, axes, arithmetic, ``|``, and other
-  functions (``re-match()``, ``deref()``, ``enum-value()``, ...);
-* its path leaves the record (``..`` above the node the ``yang`` path names),
-  or names a node the schema doesn't have there;
+* its path leaves the record (``..`` above the node the ``yang`` path names,
+  an absolute path, the ancestor axis), or names a node the schema doesn't
+  have there;
 * it reaches a node the record doesn't hold. Another group, input or
   processing step may provide it, a leaf may have a ``default`` (yangson
   evaluates with it), and a non-presence container exists whenever its parent
   does, so ``../type = 'x'`` decides nothing for a record without ``type``,
-  and nor does ``not(../shutdown)``;
-* it compares a value whose JSON form is not its XPath string: identityref
-  (use ``derived-from()``), decimal64, bits, binary, leafref,
-  instance-identifier, and unions with a non-string member type;
+  and nor does ``not(../shutdown)``. A wildcard (``../*``) or descendant step
+  is unknown for the same reason;
+* it compares a value whose JSON form is not its XPath string, or whose
+  string yangson and RFC 7950 read differently: identityref (use
+  ``derived-from()``), leafref, instance-identifier, and unions with a
+  non-string member type (decimal64, bits and binary are read in their
+  canonical form);
 * the record holds only some of its data (an itemized record of a group with
   children, see `Which records are checked`_);
 * XPath 1.0 and yangson, which compares Python values, would decide it
   differently: a node-set compared with a boolean (``../enabled = true()``);
-  ``=`` or ``!=`` between a number and a node that is not an integer leaf
-  (``../name = 1`` with ``name`` ``"1"``; a string that is no number at all
-  still compares unequal); ``=`` or ``!=`` between a string, number or boolean
-  of different types (``'1' = 1``); ``<`` and the like with a string that is
-  not plainly a number (``'Infinity'``, ``'1e3'``) or between two strings;
-  the boolean of NaN; and the string value of the dummy node a ``when`` on a
-  node is evaluated at (``. = ''``), which RFC 7950 gives none;
+  ``=`` or ``!=`` between a number and a node that is not an integer or
+  decimal64 leaf (``../name = 1`` with ``name`` ``"1"``; a string that is no
+  number at all still compares unequal); ``=`` or ``!=`` between a string,
+  number or boolean of different types (``'1' = 1``); a string Python's
+  ``float()`` reads otherwise than XPath's ``number()`` (``'Infinity'``,
+  ``'1e3'``); ``<`` and the like between two strings; a number, ``position()``
+  or ``last()`` in a predicate (yangson picks from the whole node-set);
+  ``mod`` and ``substring()`` where Python's results differ (``-5 mod 3``);
+  ``translate()`` with a repeated character; ``normalize-space()`` of
+  whitespace that isn't XML's; the boolean of NaN; the first node of a
+  node-set whose order differs; the value of ``or`` and ``and`` used other
+  than as a truth value, as yangson's is the deciding operand's
+  (``(../a or ../b) = true()``, ``string(../a or ../b)``), unless that
+  operand is a boolean; and the string value of the dummy node a ``when`` on
+  a node is evaluated at (``. = ''``), which RFC 7950 gives none;
+* yangson raises on it (``ceiling()`` of infinity, ``floor()`` of NaN, a
+  ``re-match()`` pattern it rejects, ``<`` between a boolean and a string).
+  yangson evaluates every ``when`` of an object, even of a node the data
+  doesn't have, so it then rejects every instance;
 * a path reaches more than 256 nodes, as a ``when`` that counts a long list's
   sibling entries does: evaluating it for every entry would make validation
   quadratic.
@@ -255,7 +263,14 @@ A ``when`` on a data node is evaluated at a dummy node standing for the node
 
 An ``if-feature`` is unknown unless ``YANGModules.Features`` is set. With it
 set (even to an empty list, which supports no feature), a feature it lists is
-supported and any other is not, as in yangson's YANG library. Unknown is the
+supported and any other is not, as in yangson's YANG library. It is evaluated
+on data nodes, and on enums, bits and identities: a value whose enum, bit or
+identity (or an identity it derives from the base through) is under an
+unsupported feature is an error. A feature the list names whose own
+``if-feature`` (the features it depends on, RFC 7950 7.20.1) is false is not
+supported, with a warning (``YANGModules.Features names m:f, whose
+if-feature ... is false; not supported``); yangson rejects such a YANG
+library. Unknown is the
 default because gottp can't tell which features a device supports: assuming
 every feature would require nodes the device may not have, and assuming none
 would reject data it does have.
@@ -341,9 +356,8 @@ requires at least 2``. A group without records gets no warning: the list's
 parent may not exist, and ``min-elements`` applies only when it does. Nor does
 a group with a dynamic path, or for a list under another list (see above).
 
-Not checked: ``must``, ``default``, ``if-feature`` on enums, bits and
-identities, and the uniqueness of keys and entry counts across groups and
-inputs.
+Not checked: ``must``, ``default``, and the uniqueness of keys and entry
+counts across groups and inputs.
 
 Errors and warnings come in the same order on every run. For each record,
 the order is: missing keys (with ``YANGStrictListKeys``), missing nodes and entry counts, then by field

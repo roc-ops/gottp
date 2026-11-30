@@ -21,6 +21,7 @@ type Validator struct {
 	moduleSet *ModuleSet
 	infos     sync.Map // *yang.Entry -> *entryInfo
 	propsMap  sync.Map // *yang.Entry -> *nodeProps
+	itemCache sync.Map // *yang.YangType -> the enums or bits SetFeatures supports
 
 	// StrictListKeys makes a list entry without one of its key leaves an
 	// error ("List key 'k' is missing in item N", one per entry), as RFC
@@ -210,8 +211,13 @@ type walker struct {
 	dups     map[[3]string]*dupCount
 	dupOrder [][3]string
 	// ctx and dummy are reused by every when evaluation (evalCond).
-	ctx   xctx
-	dummy xnode
+	ctx       xctx
+	dummy     xnode
+	whenNodes int
+	// modules caches entryModule for the evaluations, and freeCtx holds
+	// their predicates' contexts.
+	modules map[*yang.Entry]string
+	freeCtx []*xctx
 }
 
 // lacking reports whether the nodes s's node lacks go unchecked: s is a
@@ -698,12 +704,33 @@ func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType
 		}
 		return ok && v.memberInRange(member, value, yangType)
 	case yang.Yenum:
-		// RFC 7950 9.6: the value must be one of the assigned names.
+		// RFC 7950 9.6: the value must be one of the assigned names, and
+		// its if-features hold (9.6.4.2).
 		s, ok := value.(string)
-		return ok && yangType.Enum != nil && yangType.Enum.IsDefined(s)
+		if !ok || yangType.Enum == nil || !yangType.Enum.IsDefined(s) {
+			return false
+		}
+		if set := v.supportedItems(entry, yangType, false); set != nil {
+			return set.has(s)
+		}
+		return true
+	case yang.Ybits:
+		// RFC 7950 9.7: names of the type's bits whose if-features hold
+		// (9.7.4.2), separated by spaces.
+		s, ok := value.(string)
+		if !ok || yangType.Bit == nil {
+			return false
+		}
+		set := v.supportedItems(entry, yangType, true)
+		for _, b := range strings.Fields(s) {
+			if !yangType.Bit.IsDefined(b) || set != nil && !set.has(b) {
+				return false
+			}
+		}
+		return true
 	case yang.Yidentityref:
 		s, ok := value.(string)
-		return ok && identityrefAccepts(s, yangType.IdentityBase, entry)
+		return ok && v.identityrefOK(s, yangType.IdentityBase, entry)
 	case yang.Yleafref:
 		// Leafref can be various types depending on target
 		return true
