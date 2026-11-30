@@ -78,7 +78,23 @@ func (v *Validator) ValidateWithLocator(data interface{}, yangPath, groupName st
 // dynamic, whose records are entries of several list instances: their
 // count and repeated keys are not checked (unique.go).
 func (v *Validator) ValidateRecords(data interface{}, yangPath, groupName string, loc Locator, incomplete func(item int) bool, dynamic bool) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: loc, incomplete: incomplete, dynamic: dynamic, res: &ValidationResult{
+	return v.ValidateRecordsWith(data, yangPath, groupName, RecordOptions{Loc: loc, Incomplete: incomplete, Dynamic: dynamic})
+}
+
+// RecordOptions are the options of ValidateRecordsWith.
+type RecordOptions struct {
+	Loc        Locator
+	Incomplete func(item int) bool
+	Dynamic    bool
+	// Counted is set when the caller checks the entry counts of the
+	// path's list itself, per list instance in the results (EntryLimits):
+	// the records' count is then not warned about.
+	Counted bool
+}
+
+// ValidateRecordsWith is ValidateRecords with its options in o.
+func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
+	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -205,6 +221,7 @@ type walker struct {
 	loc        Locator
 	incomplete func(item int) bool
 	dynamic    bool // the group's path is dynamic (ValidateRecords)
+	counted    bool // the caller counts the path's list entries (RecordOptions)
 	res        *ValidationResult
 	// dups counts the repeated keys and unique values of each list and
 	// constraint, in the order of their warnings (dupOrder).

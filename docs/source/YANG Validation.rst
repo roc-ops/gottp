@@ -160,7 +160,10 @@ Errors (``Valid`` is false):
   whose feature ``YANGModules.Features`` doesn't list (see `when and
   if-feature`_);
 * a repeated key or ``unique`` value in a list inside a record, with
-  ``YANGStrictListKeys`` (see `List keys and unique`_).
+  ``YANGStrictListKeys`` (see `List keys and unique`_);
+* more entries than the ``max-elements`` of the list the path names, or fewer
+  (but some) than its ``min-elements``, in one of its instances in the results
+  (see `Entry counts of the path's list`_).
 
 A ``uses`` statement's ``refine`` (RFC 7950 7.13.2) applies: a refine's
 ``presence``, ``mandatory``, ``if-feature``, ``min-elements`` and
@@ -185,7 +188,8 @@ Warnings (``Valid`` is unchanged):
   ``YANGStrictListKeys`` is set, and among a group's records (see `List keys
   and unique`_);
 * more records than the ``max-elements`` of the list the path names, or fewer
-  (but some) than its ``min-elements`` (see `Entry counts of the path's
+  (but some) than its ``min-elements``, where the entries in the results can't
+  be counted, and for a child group's records (see `Entry counts of the path's
   list`_).
 
 when and if-feature
@@ -346,18 +350,67 @@ leaves. A list a ``deviation`` changes has only its key checked.
 Entry counts of the path's list
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For the same reasons, the ``min-elements`` and ``max-elements`` of the list
-the path names are checked against a group's records (per input) only as a
-warning: ``The group has 3 records for list 'interface', more than its
-max-elements 2; if they are entries of one list instance, YANG allows at most
-2``, or ``The group has 1 record for list 'lim', fewer than its min-elements
-2; unless other groups or inputs add entries to the same list instance, YANG
-requires at least 2``. A group without records gets no warning: the list's
-parent may not exist, and ``min-elements`` applies only when it does. Nor does
-a group with a dynamic path, or for a list under another list (see above).
+The records of a top group are entries of the list its path names, and the
+records saved at one place in the results are the entries of one instance of
+that list. So the ``min-elements`` and ``max-elements`` of the list are checked
+per place, against the final results: when the parse has saved every record,
+before outputs run, gottp counts the entries at each place where the group
+saved records. A count beyond the limits is an error:
 
-Not checked: ``must``, ``default``, and the uniqueness of keys and entry
-counts across groups and inputs.
+.. code-block:: text
+
+   List 'interface' has 3 entries in the results at 'interfaces.interface' of input 'in', more than its max-elements 2
+
+The count is of the results, after merges, filters and macros, as yangson would
+count the list's entries there:
+
+* A record that a filter (``contains``, ``exclude``, a macro returning
+  ``False``, ...) drops isn't counted.
+* Records a ``**`` path merges into one dict are one entry.
+* Records another group saves at the same place count too, with or without a
+  ``yang`` attribute of its own.
+* With ``per_input`` results (the default), each input's results are their own
+  instance, and the message names the input. With ``per_template``, the
+  records of every input saved at one place are one instance.
+* A path with a dynamic segment before its last one
+  (``name="{{ host }}.interfaces"``) has a place, so an instance, per value.
+* A group with an ``output`` of its own is counted in its results before the
+  output runs.
+* A place without records is not checked: the list's parent may not exist
+  there, and ``min-elements`` applies only when it does (RFC 7950 7.7.5).
+
+Where the entries at a place can't be counted for certain, the count is a
+warning, never an error, and says why; the group's own records there are
+compared: ``The group saved 4 records for list 'intf' at 'ifs' of input 'in',
+more than its max-elements 3; not an error, as its entries there can't be
+counted: the results there hold values that are not records (an itemized
+value, or a macro's result that isn't a dict)``. That is so when:
+
+* the place holds values that aren't records: another group's itemized
+  values, or a group macro's result that isn't a dict;
+* the path has a null segment (``_``), which merges a record into another
+  element;
+* the place is no longer in the results.
+
+Not counted at all, as before: a group whose path ends in a dynamic segment
+(``name="interfaces.{{ name }}"``), whose records each have a place of their
+own, so the list instance is the dict around them; a group whose path names a
+list under another list, whose instances (one per entry of that list) a
+group's results don't tell apart. A child group's records are entries of a
+list inside its parent's record, which the parent's ``yang`` check counts as
+an error; the child group's own count is a warning, per parent record, as
+before, and so is the count of an itemized group without a path, whose
+records aren't saved (its results are the itemized values): ``The group has 3
+records for list 'interface', more than its max-elements 2; if they are
+entries of one list instance, YANG allows at most 2``.
+
+The count errors and warnings have no input position, and come after all the
+group's other errors and warnings. ``ParseStream`` doesn't validate (see
+`Streaming`_). There is no option to make the warnings errors: where gottp can't
+count the entries, it can't tell that the limits are broken.
+
+Not checked: ``must``, ``default``, and the uniqueness of keys across groups and
+inputs.
 
 Errors and warnings come in the same order on every run. For each record,
 the order is: missing keys (with ``YANGStrictListKeys``), missing nodes and entry counts, then by field

@@ -39,8 +39,8 @@ import (
 //   - a starred assignment's trailing comma, a, *b, = x, gets the targets
 //     parentheses, which Starlark wants.
 //
-// A for or while loop's else, the walrus operator (:=) and del of a name
-// or a slice are not rewritten, so Starlark's parser rejects them.
+// A for or while loop's else, starred loop targets and del of a name or
+// a slice are pyops_loops.go's, the walrus operator (:=) pywalrus.go's.
 
 // Helpers pythonSyntax's rewrites call.
 const (
@@ -68,6 +68,9 @@ func syntaxHelpers() starlark.StringDict {
 		pyGotName:     starlark.NewBuiltin(pyGotName, pyChainGot),
 	}
 	for k, v := range loopHelpers() {
+		h[k] = v
+	}
+	for k, v := range walrusHelpers() {
 		h[k] = v
 	}
 	return h
@@ -266,6 +269,11 @@ func pythonSyntax(src string, toks []pyToken, match []int) (*syntaxEdits, error)
 		if err := se.statement(src, toks, match, st[0], st[1]); err != nil {
 			return nil, err
 		}
+	}
+	// Last, so that its closing parenthesis is outside any other rewrite
+	// of the value's.
+	if err := se.walrus(src, toks, match); err != nil {
+		return nil, err
 	}
 	return se, nil
 }

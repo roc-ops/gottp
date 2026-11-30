@@ -30,9 +30,7 @@ import (
 //     pyDelSliceName(x, lo, hi, None); del a, b[0] deletes each target in
 //     turn.
 //
-// The walrus operator (:=) is refused with a message: binding a name
-// inside an expression needs the binding hoisted, which is exact only in
-// some places.
+// The walrus operator (:=) is pywalrus.go's.
 
 // Helpers of the rewrites above.
 const (
@@ -313,12 +311,9 @@ func headerColon(toks []pyToken, match []int, a, b int) int {
 	return -1
 }
 
-// loops rewrites loop elses, starred loop targets and the walrus.
+// loops rewrites loop elses and starred loop targets.
 func (se *syntaxEdits) loops(src string, toks []pyToken, match []int) error {
 	for k, t := range toks {
-		if isOpTok(t, ":=") {
-			return unsupported(src, t.start, "the walrus operator (:=) is not supported in gottp's macros yet (#407): assign the value to the name in a statement of its own first")
-		}
 		if isKw(t, "for") {
 			if err := se.starredFor(src, toks, match, k); err != nil {
 				return err

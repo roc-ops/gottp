@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277, #355, #272, #402, #406, #407, #412, #413, #416):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277, #355, #272, #402, #406, #407, #412, #413, #416, #343):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 198 / skipped-by-issue 1 / design 6 of 205
-gottp repros: pass 1084 / skipped-by-issue 2 / design 36 of 1122
-source-map parity: same 1278 / diverge 0 of 1278
-stream snapshots: 827 streamable of 1278 cases
+gottp repros: pass 1085 / skipped-by-issue 2 / design 36 of 1123
+source-map parity: same 1279 / diverge 0 of 1279
+stream snapshots: 828 streamable of 1279 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -1116,6 +1116,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue413_named_vars_python_pass_if_docstring` | a named `<vars>` with `pass`, `if x:` and a docstring loads `{x: 1, y: 2}`, as TTP's `exec` gives (#413; running the body as a macro block gives what gottp reads) | passes |
 | `issue413_vars_python_unexpected_indent_loads_nothing` | an unnamed `<vars>` with an indented line loads nothing, as TTP logs the `SyntaxError`, so `set("x")` sets the text (#413) | passes |
 | `issue407_macro_loop_else_starred_del` | a macro block with `for ... else` at the top level and in a macro, a starred loop target, `first, *rest = x` and `del tmp[1:], first` (#407) | passes |
+| `issue407_macro_walrus` | a macro block with the walrus operator at the top level (in a comprehension, binding the block's name, and defining a macro with a lambda) and in a macro (nested in an `if` condition, in a comprehension's condition, binding the function's name, in a `while` condition and in a short-circuit operand) (#407) | passes |
 | `issue416_macro_bool_is_int` | a macro with `n % 2 == 1 == True`, `True in [1, 2]`, `{1: "one"}.get(True)`, `d[True] = v` on `{1: ...}` and `[1, True, 0].count(1)` (#416) | passes |
 
 ## Source-map parity

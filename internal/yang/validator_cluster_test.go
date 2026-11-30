@@ -612,3 +612,54 @@ func TestRecordCountWarning(t *testing.T) {
 		t.Errorf("single record: %q", describe(res.Warnings))
 	}
 }
+
+// #343: EntryLimits gives the limits of the list a yang= path names, for
+// the runtime to count each list instance's entries in the results, and
+// RecordOptions.Counted drops the records' count warning.
+func TestEntryLimits(t *testing.T) {
+	v := clusterValidator(t)
+	lim, ok := v.EntryLimits("t-cluster:lims/lim")
+	if !ok || lim != (EntryLimits{List: "lim", Min: 2, Max: 3}) {
+		t.Errorf("lims/lim: %+v, %v", lim, ok)
+	}
+	if _, ok := v.EntryLimits("t-cluster:lims"); ok {
+		t.Error("a container has entry limits")
+	}
+	if _, ok := v.EntryLimits("t-cluster:nope"); ok {
+		t.Error("a missing path has entry limits")
+	}
+	recs := []map[string]interface{}{{"id": 1.0}}
+	if res := v.ValidateRecordsWith(recs, "t-cluster:lims/lim", "g", RecordOptions{Counted: true}); len(res.Warnings) != 0 {
+		t.Errorf("Counted: warnings %q", describe(res.Warnings))
+	}
+}
+
+// #343: yangson rejects an instance of lims/lim with fewer entries than
+// min-elements or more than max-elements, as the runtime's count does.
+func TestEntryCountsYangsonOracle(t *testing.T) {
+	py := os.Getenv("GOTTP_YANGSON_PYTHON")
+	if py == "" {
+		t.Skip("GOTTP_YANGSON_PYTHON not set")
+	}
+	var docs []interface{}
+	for n := 1; n <= 4; n++ {
+		var entries []interface{}
+		for i := 0; i < n; i++ {
+			entries = append(entries, map[string]interface{}{"id": i})
+		}
+		docs = append(docs, map[string]interface{}{"t-cluster:lims": map[string]interface{}{"lim": entries}})
+	}
+	in, _ := json.Marshal(docs)
+	cmd := exec.Command(py, "-I", filepath.Join("testdata", "yangson_oracle.py"), "testdata", "t-cluster")
+	cmd.Stdin = strings.NewReader(string(in))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("yangson oracle: %v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for n := 1; n <= 4; n++ {
+		if valid, want := lines[n-1] == "valid", n >= 2 && n <= 3; valid != want {
+			t.Errorf("%d entries: yangson says %s, want valid=%v", n, lines[n-1], want)
+		}
+	}
+}

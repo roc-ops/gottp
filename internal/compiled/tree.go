@@ -752,6 +752,9 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		}
 	}
 	t.pathVals.note(yrec, taken)
+	if tg == t.top && t.r.countsPlaces(tg.cg, tg.path) {
+		t.r.noteYANGPlace(tg.cg, t.results, parts)
+	}
 	if t.topLevel(tg) {
 		t.top0 = append(t.top0, m)
 	}

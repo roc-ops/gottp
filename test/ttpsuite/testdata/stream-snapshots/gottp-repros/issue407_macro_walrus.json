@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,12],"record":{"first_x":0,"i":4,"last_long":"yy","long":["xx","yy"],"many":4,"top":[["a","b"],"b","A,XX,B,YY"],"v":"a,xx,b,yy"}},
+  {"group_path":"g","src_range":[12,19],"record":{"first_x":0,"i":2,"last_long":"d","long":["cc"],"top":[["a","b"],"b","CC,D"],"v":"cc,d"}}
+ ]
+}

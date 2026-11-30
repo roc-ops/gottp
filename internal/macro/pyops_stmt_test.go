@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"go.starlark.net/starlark"
+	"go.starlark.net/syntax"
 )
 
 // pythonSyntaxCases each define f(), which returns a JSON value; each must
@@ -90,6 +91,37 @@ var pythonSyntaxCases = []string{
 	"def f():\n    x = {}\n    del x\n    x['a'] = 1\n",
 	"def f():\n    x = 1\n    def g():\n        return x\n    del x\n    return g()\n",
 	"def f():\n    x = 1\n    del x\n    x = 3\n    return [x, [x for x in [4]]]\n",
+	// the walrus operator, in conditions, comprehensions (binding the
+	// enclosing scope), while loops, lambdas and closures (#407)
+	"def f():\n    out = []\n    data = [1, 2, 3, 4]\n    if (n := len(data)) > 3:\n        out.append(n)\n    ys = [y for x in data if (y := x * 2) > 4]\n    out.append([ys, y])\n    i = 0\n    while (i := i + 1) < 3:\n        out.append(i)\n    out.append([a := 5, a ** 2])\n    g = lambda: (z := 7) + z\n    out.append(g())\n    def h():\n        return n + 1\n    n = 10\n    out.append(h())\n    out.append(0 and (q := 1))\n    for n in [1, 2]:\n        pass\n    out.append(n)\n    n += 5\n    out.append(n)\n    return out\n",
+	"def f():\n    if 0 and (x := 1):\n        pass\n    return x\n",
+	"def f(x=3):\n    [(x := x + i) for i in range(3)]\n    return x\n",
+	"def f():\n    g = lambda n: [(n := n * 2) for _ in range(3)] and n\n    return g(1)\n",
+	"def f():\n    r = [[(t := i + j) for j in range(2)] for i in range(2)]\n    return [r, t]\n",
+	"def f():\n    d = {k: (last := v * 2) for k, v in [('a', 1), ('b', 2)]}\n    return [d, last]\n",
+	"def f():\n    a = (b := 1) or (c := 2)\n    return [a, b]\n",
+	"def f():\n    a = (b := 1) or (c := 2)\n    return c\n",
+	"def f():\n    d = {'a': 1, 'b': 2}\n    return [d[(k := 'a')], d[k := 'b'], k, len(s := 'abc'), s]\n",
+	"def f():\n    g = lambda: n\n    (n := 1)\n    r = [g()]\n    n = 2\n    r.append(g())\n    return r\n",
+	"def f():\n    x = 3\n    out = []\n    while (x := x - 1) > 0:\n        out.append(x)\n    else:\n        out.append('else')\n    return [out, x]\n",
+	"def f():\n    (x := 1)\n    del x\n    return x\n",
+	"def f():\n    (g := 1)\n    def g():\n        return 5\n    return g()\n",
+	"def f():\n    (a := 1)\n    a, b = 2, 3\n    for (a, c) in [(4, 5)]:\n        pass\n    return [a, b, c]\n",
+	"def f():\n    out = []\n    if 0 < (m := 5) < 10:\n        out.append(m)\n    out.append('y' if (p := m * 2) > 5 else (p := -1))\n    out.append(p)\n    out.append(('%s-%d' % ((s := 'h\u00e9llo')[1], (q := 3)), s, q))\n    return out\n",
+	"def f():\n    [(last := x) for x in range(3)]\n    return last\n",
+	"def f():\n    def g(n):\n        if (m := n - 1) > 0:\n            return g(m) + m\n        return 0\n    return [g(4), g(1)]\n",
+	"def f():\n    return [sorted({q := 1, 2, q + 5}), [*(xs := [1, 2]), 3], xs, dict(a=(v := 1)), v]\n",
+	"def f():\n    s = 0\n    for i in range(4):\n        if (h := i % 2) == 0:\n            continue\n        s += h + i\n    return [s, h]\n",
+	"def f():\n    rows = ['a=1', 'b', 'c=3']\n    out = {}\n    for r in rows:\n        if (eq := r.find('=')) >= 0:\n            out[r[:eq]] = int(r[eq + 1:])\n    return out\n",
+	"def f():\n    x = 5\n    def g():\n        return [(x := 9), x]\n    return [g(), x]\n",
+	"def f():\n    x = 1\n    def g():\n        [(x := 2) for i in [1]]\n        return x\n    return [g(), x]\n",
+	"def f():\n    g = lambda: x\n    if 0:\n        (x := 1)\n    return g()\n",
+	"def f():\n    n = 0\n    (n := n + 1)\n    n *= 10\n    n -= 1\n    l = [1]\n    (l := l)\n    l += [2]\n    return [n, l]\n",
+	"def f():\n    out = []\n    data = {'k': [1, 2]}\n    if (v := data.get('k')) is not None and (w := len(v)) == 2:\n        out.append([v, w])\n    return out\n",
+	"def f():\n    return [(i, j) for i in range(3) if (j := i * i) % 2 == 0 if j > -1]\n",
+	"def f():\n    x = 0\n    return [x := x + 1 for _ in range(3)] + [x]\n",
+	"def f():\n    y = [[(acc := i) for i in range(n)] for n in range(1, 4)]\n    return [y, acc]\n",
+	"def f():\n    return [lambda: (i := 1) for i in [1]][0]() \n",
 }
 
 // pythonSyntaxMessages are cases whose exception must also have Python's
@@ -112,6 +144,11 @@ var pythonSyntaxMessages = []string{
 	"def f():\n    x = 1\n    del x\n    del x\n",
 	"def f():\n    x = 1\n    def g():\n        return x\n    del x\n    return g()\n",
 	"def f():\n    x = 1\n    g = lambda: [x]\n    del x\n    return g()\n",
+	"def f():\n    if 0 and (x := 1):\n        pass\n    return x\n",
+	"def f():\n    a = (b := 1) or (c := 2)\n    return c\n",
+	"def f():\n    (x := 1)\n    del x\n    return x\n",
+	"def f():\n    g = lambda: x\n    if 0:\n        (x := 1)\n    return g()\n",
+	"V = 0 and (w := 1)\ndef f():\n    return w\n",
 }
 
 func TestPythonSyntaxDifferential(t *testing.T) {
@@ -246,7 +283,8 @@ func TestPythonSyntaxRefused(t *testing.T) {
 	for _, c := range []struct{ src, want string }{
 		{"def f(d):\n    a = d[2 ** 2] = 1\n    return a\n", "chained assignment"},
 		{"def f(d):\n    d[2 ** 2] = b = 1\n    return b\n", "chained assignment"},
-		{"def f(x):\n    if (n := len(x)) > 1:\n        return n\n", "walrus"},
+		{"def f(x):\n    if any((n := v) > 1 for v in x):\n        return n\n", "generator expression"},
+		{"def f(x):\n    return sum(g(n := v) for v in x)\n", "generator expression"},
 		{"def f(x):\n    a, (b, *c) = x\n    return c\n", "starred target inside a target in brackets"},
 		{"def f(x):\n    [(a, *b)] = x\n    return b\n", "starred target inside a target in brackets"},
 		{"def f(x):\n    for (a, *b), c in x:\n        pass\n", "starred target inside a target in brackets"},
@@ -256,6 +294,127 @@ func TestPythonSyntaxRefused(t *testing.T) {
 		var u *UnsupportedSyntaxError
 		if !errors.As(err, &u) || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), ":2:") {
 			t.Errorf("%q: error %v, want an UnsupportedSyntaxError about %s on line 2", c.src, err, c.want)
+		}
+	}
+}
+
+// walrusSyntaxErrors are walruses Python's compiler rejects (PEP 572):
+// gottp's compile fails on the same line, with Python's message unless
+// msg is "" (where CPython's message depends on the statement around it).
+var walrusSyntaxErrors = []struct {
+	src  string
+	line int
+	msg  string
+}{
+	{"def f():\n    y := 1\n", 2, "invalid syntax"},
+	{"def f():\n    x = y := 1\n", 2, "invalid syntax"},
+	{"def f():\n    g(a=y:=1)\n", 2, "invalid syntax"},
+	{"def f(a=y:=1):\n    pass\n", 1, "invalid syntax"},
+	{"def f():\n    return lambda: y := 1\n", 2, ""},
+	{"def f(a):\n    (a.b := 1)\n", 2, "cannot use assignment expressions with attribute"},
+	{"def f(a):\n    (a[0] := 1)\n", 2, "cannot use assignment expressions with subscript"},
+	{"def f():\n    ((a) := 1)\n", 2, "cannot use assignment expressions with name"},
+	{"def f():\n    (True := 1)\n", 2, "cannot use assignment expressions with True"},
+	{"def f():\n    (None := 1)\n", 2, "cannot use assignment expressions with None"},
+	{"def f():\n    x := 1, 2\n", 2, "invalid syntax"},
+	{"def f():\n    return x := 1\n", 2, "invalid syntax"},
+	{"def f():\n    for i in y := [1]:\n        pass\n", 2, "invalid syntax"},
+	{"def f():\n    assert x := 1\n", 2, "invalid syntax"},
+	{"def f():\n    return {y := 1: 2}\n", 2, "invalid syntax"},
+	{"def f():\n    return {1: y := 2}\n", 2, "invalid syntax"},
+	{"def f(a):\n    return a[x := 1:2]\n", 2, "invalid syntax"},
+	{"def f():\n    return [i := 0 for i in range(3)]\n", 2, "assignment expression cannot rebind comprehension iteration variable 'i'"},
+	{"def f():\n    return [[(i := 1) for j in range(2)] for i in range(3)]\n", 2, "assignment expression cannot rebind comprehension iteration variable 'i'"},
+	{"def f():\n    return [x for x in (y := [1])]\n", 2, "assignment expression cannot be used in a comprehension iterable expression"},
+	{"def f():\n    return [x for x in [1] for z in (y := [1])]\n", 2, "assignment expression cannot be used in a comprehension iterable expression"},
+	{"def f():\n    return [x for x in [1] if y := x]\n", 2, "invalid syntax"},
+	{"def f():\n    x += y := 1\n", 2, "invalid syntax"},
+	{"def f(x):\n    return [*x := []]\n", 2, "invalid syntax"},
+	{"def f(b, c):\n    return b if c := 1 else c\n", 2, ""},
+	{"def f(x):\n    return not x := 1\n", 2, ""},
+	{"def f(a, b):\n    return (a or x := b)\n", 2, "cannot use assignment expressions with expression"},
+	{"def f():\n    return [x for x in (lambda: (y := 1))()]\n", 2, "assignment expression cannot be used in a comprehension iterable expression"},
+	{"def f():\n    (1 := 2)\n", 2, "cannot use assignment expressions with literal"},
+	{"def f(g):\n    (g() := 1)\n", 2, "cannot use assignment expressions with function call"},
+	{"def f(a, b):\n    return (a + b := 1)\n", 2, "cannot use assignment expressions with expression"},
+	{"def f(a, b, x):\n    return a if b else x := 1\n", 2, ""},
+	{"def f():\n    return [j for i in range(5) if (j := i) for j in range(3)]\n", 2, "comprehension inner loop cannot rebind assignment expression target 'j'"},
+	{"def f():\n    return [x for x in [y for z in [1] if (q := 1)]]\n", 2, "assignment expression cannot be used in a comprehension iterable expression"},
+	{"def f():\n    return [x for i in [1] for x in [1] if (i := 2)]\n", 2, "assignment expression cannot rebind comprehension iteration variable 'i'"},
+	{"def f():\n    return [i for i in [1] if [(i := 2) for z in [1]]]\n", 2, "assignment expression cannot rebind comprehension iteration variable 'i'"},
+	{"def f():\n    return [(i := 1) for i, j in [(1, 2)]]\n", 2, "assignment expression cannot rebind comprehension iteration variable 'i'"},
+	{"def f(x := 1):\n    pass\n", 1, "invalid syntax"},
+	{"def f():\n    (:= 1)\n", 2, "invalid syntax"},
+	{"def f():\n    (x := )\n", 2, "invalid syntax"},
+	{"def f(g, x):\n    return g(*x := [])\n", 2, "invalid syntax"},
+}
+
+// TestWalrusSyntaxErrors checks that a walrus Python rejects fails the
+// compile as a SyntaxError (#407).
+func TestWalrusSyntaxErrors(t *testing.T) {
+	for _, c := range walrusSyntaxErrors {
+		_, err := LoadStarlarkSource(c.src, PythonBuiltins())
+		var se syntax.Error
+		if !errors.As(err, &se) {
+			t.Errorf("%q: error %v, want a syntax.Error", c.src, err)
+			continue
+		}
+		if int(se.Pos.Line) != c.line || (c.msg != "" && se.Msg != c.msg) {
+			t.Errorf("%q: %v, want line %d %q", c.src, err, c.line, c.msg)
+		}
+	}
+}
+
+// TestWalrusSyntaxErrorsDifferential checks walrusSyntaxErrors against
+// Python 3.12's compiler.
+func TestWalrusSyntaxErrorsDifferential(t *testing.T) {
+	py := os.Getenv("GOTTP_PYTHON")
+	if py == "" {
+		t.Skip("GOTTP_PYTHON is not set: the differential test needs Python 3.12")
+	}
+	script := `import json, sys
+out = []
+for src in json.load(sys.stdin):
+    try:
+        compile(src, "<macro>", "exec")
+        out.append([0, ""])
+    except SyntaxError as e:
+        out.append([e.lineno, e.msg])
+print(json.dumps(out))
+`
+	var srcs []string
+	for _, c := range walrusSyntaxErrors {
+		srcs = append(srcs, c.src)
+	}
+	in, _ := json.Marshal(srcs)
+	cmd := exec.Command(py, "-I", "-c", script)
+	cmd.Stdin = bytes.NewReader(in)
+	stdout, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("python: %v", err)
+	}
+	var want [][2]interface{}
+	if err := json.Unmarshal(stdout, &want); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range walrusSyntaxErrors {
+		line, msg := int(want[i][0].(float64)), want[i][1].(string)
+		if line != c.line || (c.msg != "" && msg != c.msg) {
+			t.Errorf("%q: Python line %d %q, table line %d %q", c.src, line, msg, c.line, c.msg)
+		}
+	}
+}
+
+// TestWalrusPlacesPythonAccepts checks that a walrus where Python's
+// grammar allows one compiles (#407).
+func TestWalrusPlacesPythonAccepts(t *testing.T) {
+	for _, src := range []string{
+		"def f(a, g):\n    if x := 1:\n        pass\n    elif y := 2:\n        pass\n    while z := 0:\n        pass\n    g(w := 1)\n    g(a, v := 1)\n    g(u := 1, a)\n    a[t := 0]\n    a[s := 0, 1]\n    return [(r := 1, 2), [q := 1, 2], {p := 1}, (o := lambda b, c=1: b), {n: (m := 1)}, [l := 1 for i in a]]\n",
+		"def f(a):\n    if (n := len(a)) > 1 and (m := a[0]):\n        return [n, m]\n    return [x for x in a if (y := x) if y]\n",
+		"def f():\n    return (x := 1 if True else 2)\n",
+	} {
+		if _, err := LoadStarlarkSource(src, PythonBuiltins()); err != nil {
+			t.Errorf("%q: %v", src, err)
 		}
 	}
 }

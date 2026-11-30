@@ -178,18 +178,17 @@ interface {{ name }}
 	}
 }
 
-// #343, #344: a group's records with a repeated key or unique value, or
-// more of them than max-elements, are a warning, also with
-// YANGStrictListKeys; a repeat inside a record's list is a warning, or an
-// error with YANGStrictListKeys.
+// #343, #344: a group's records with a repeated key or unique value are a
+// warning, also with YANGStrictListKeys, and more entries than
+// max-elements in the results an error; a repeat inside a record's list
+// is a warning, or an error with YANGStrictListKeys.
 func TestYANGListInstanceChecks(t *testing.T) {
 	input := "interface a\n ip 1\ninterface a\n ip 2\ninterface b\n ip 1\n"
 	for _, strict := range []bool{false, true} {
 		vr := parseV03(t, input, &ParseOptions{YANGStrictListKeys: strict})
-		wantErrors(t, vr)
+		wantErrors(t, vr, ": List 'interface' has 3 entries in the results at 'interfaces.interface' of input 'in', more than its max-elements 2")
 		got := warningLines(vr)
 		want := []string{
-			": The group has 3 records for list 'interface', more than its max-elements 2; if they are entries of one list instance, YANG allows at most 2",
 			`: 1 of 3 records repeat the key (name) of an earlier record (first: item 1 repeats item 0, name="a"); if the records are entries of one list instance, YANG requires them to differ`,
 			`: 1 of 3 records repeat the unique (ip) of an earlier record (first: item 2 repeats item 0, ip="1"); if the records are entries of one list instance, YANG requires them to differ`,
 		}
