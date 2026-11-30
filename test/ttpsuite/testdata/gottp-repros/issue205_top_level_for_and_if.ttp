@@ -1,0 +1,15 @@
+<macro>
+SPEEDS = {}
+for prefix, speed in [("Gi", 1000), ("Te", 10000), ("Fa", 100)]:
+    SPEEDS[prefix] = speed
+if "Fa" in SPEEDS:
+    DEFAULT = 10
+else:
+    DEFAULT = 0
+def speed(data):
+    data["speed"] = SPEEDS.get(data["intf"][:2], DEFAULT)
+    return data
+</macro>
+<group name="interfaces" macro="speed">
+interface {{ intf }}
+</group>

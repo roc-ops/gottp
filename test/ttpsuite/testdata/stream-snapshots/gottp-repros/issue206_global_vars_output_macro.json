@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[108,183],"record":{"interface":"GigabitEthernet0/2","ip":"unassigned","protocol":"up","status":"up"}},
+  {"group_path":"interfaces","src_range":[183,258],"record":{"interface":"GigabitEthernet0/3","ip":"unassigned","protocol":"up","status":"up"}},
+  {"group_path":"interfaces","src_range":[185,260],"record":{"interface":"Vlan41","ip":"172.29.52.34","protocol":"up","status":"up"}}
+ ]
+}

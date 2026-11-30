@@ -1,0 +1,9 @@
+<macro>
+def m(data):
+    data["j"] = "-".join("a" "b" for c in data["n"])
+    data["l"] = list((u"x" 'y' + c for c in data["n"]))
+    return data
+</macro>
+<group name="g" macro="m">
+x {{ n }}
+</group>

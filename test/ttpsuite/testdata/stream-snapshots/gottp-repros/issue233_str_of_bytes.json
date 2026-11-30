@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,4],"record":{"e":"b'a\\tb\\x00'","plain":"5","r":"b\"it's\"","s":"b'x'","x":"5"}}
+ ]
+}

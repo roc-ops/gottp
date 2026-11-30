@@ -1,0 +1,13 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[0]"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":27,"GroupName":"interfaces","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":27}},"ResultPath":"interfaces[0]"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[1]"}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":24,"GroupName":"interfaces","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":24}},"ResultPath":"interfaces[1]"}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"ospf","PatternIndex":0,"Variables":{"intf":{"StartCol":16,"EndCol":19}},"ResultPath":"ospf[0]"}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"ospf","PatternIndex":0,"Variables":{"intf":{"StartCol":16,"EndCol":19}},"ResultPath":"ospf[1]"}]},
+   {"LineNumber":6,"Matched":false,"Matches":[]}
+  ]
+ }
+}

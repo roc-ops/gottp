@@ -1,0 +1,11 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"system","PatternIndex":0,"Variables":{"hostname":{"StartCol":9,"EndCol":11}},"ResultPath":"system"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"system","PatternIndex":1,"Variables":{"site":{"StartCol":5,"EndCol":8}},"ResultPath":"system"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[0]"}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[1]"}]},
+   {"LineNumber":4,"Matched":false,"Matches":[]}
+  ]
+ }
+}

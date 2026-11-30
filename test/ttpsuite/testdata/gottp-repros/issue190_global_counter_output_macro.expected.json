@@ -1,0 +1,19 @@
+[
+ [
+  {
+   "interfaces": [
+    {
+     "intf": "Gi1"
+    },
+    {
+     "intf": "Gi2"
+    }
+   ]
+  },
+  {
+   "stats": {
+    "records": 2
+   }
+  }
+ ]
+]

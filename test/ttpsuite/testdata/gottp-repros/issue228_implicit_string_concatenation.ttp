@@ -1,0 +1,11 @@
+<macro>
+def m(data):
+    data["u"] = u"x" "y"
+    data["msg"] = ("interface " + data["n"] + " "
+                   "is " "up")
+    data["fmt"] = "%s-" "%s" % ("a", "b")
+    return data
+</macro>
+<group name="g" macro="m">
+x {{ n }}
+</group>

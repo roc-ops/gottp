@@ -1,0 +1,23 @@
+<macro>
+def collect(value, found):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k == "intf":
+                found.append(v)
+            else:
+                collect(v, found)
+    elif isinstance(value, list):
+        for v in value:
+            collect(v, found)
+    return found
+def summary(data):
+    data.append({"all_interfaces": collect(data, [])})
+    return data
+</macro>
+<group name="vrfs">
+vrf {{ vrf }}
+ <group name="interfaces">
+ interface {{ intf }}
+ </group>
+</group>
+<output macro="summary"/>

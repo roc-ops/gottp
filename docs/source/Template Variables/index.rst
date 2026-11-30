@@ -142,10 +142,9 @@ Variables can be used in:
 
 * match variable functions (``set``, ``re``, ``ignore``, ...);
 * group functions (``set``, ``sformat``, ...);
-* dynamic paths (``name="{{ hostname }}.interfaces"``).
-
-Macros can't read them: ``_ttp_`` is empty in gottp
-(`#206 <https://github.com/roc-ops/gottp/issues/206>`_).
+* dynamic paths (``name="{{ hostname }}.interfaces"``);
+* macros, through ``_ttp_["vars"]``
+  (`#206 <https://github.com/roc-ops/gottp/issues/206>`_).
 
 Variables come from the template's ``<vars>``, from the ``vars`` argument of
 ``Parse``, and from ``ParseOptions.Vars``, in that order of precedence (the

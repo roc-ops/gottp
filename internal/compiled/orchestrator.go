@@ -18,9 +18,9 @@ import (
 // orchestration, and it drifted from Parse (#105, #106, #107, #108, #52).
 
 // applyParseOptions installs the per-parse options on r (which must be the
-// private copy returned by beginParse), re-registers macro overrides and
-// returns the merged variables: template <vars>, then the vars argument,
-// then ParseOptions.Vars, each overriding the one before.
+// private copy returned by beginParse) and returns the merged variables:
+// template <vars>, then the vars argument, then ParseOptions.Vars, each
+// overriding the one before.
 func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseOptions) map[string]interface{} {
 	if options != nil && options.YANGModuleSet != nil {
 		r.SetYANGModuleSet(options.YANGModuleSet)
@@ -37,18 +37,8 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 		r.templateResults = options.TemplateResults
 	}
 
-	// Re-register compile-time macro functions (restore baseline after previous Parse)
-	if r.compileFunctions != nil && r.compileFunctions.Macro != nil {
-		for name, fn := range r.compileFunctions.Macro {
-			r.macroRegistry.RegisterGoMacro(name, fn)
-		}
-	}
-	// Register runtime macro overrides (highest precedence)
-	if r.runtimeFunctions != nil && r.runtimeFunctions.Macro != nil {
-		for name, fn := range r.runtimeFunctions.Macro {
-			r.macroRegistry.RegisterGoMacro(name, fn)
-		}
-	}
+	// ParseOptions.Functions.Macro is looked up per parse (goMacro), not
+	// registered on the shared macro registry (#85).
 
 	// Template vars (from the <vars> tag) are the base; passed vars override them.
 	if r.compiled.Vars != nil || vars != nil {

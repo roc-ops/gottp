@@ -1,0 +1,16 @@
+<vars>
+myv = "X"
+</vars>
+<macro>
+PY3 = _ttp_["python_major_version"] == 3
+LOADED_MACROS = len(_ttp_["macro"])
+def m(data):
+    data["py3"] = PY3
+    data["loaded_macros"] = LOADED_MACROS
+    data["myv"] = _ttp_["vars"]["myv"]
+    data["has_match"] = "match" in _ttp_
+    return data
+</macro>
+<group name="g" macro="m">
+x {{ n }}
+</group>

@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/sandbox"
@@ -30,29 +31,54 @@ func notCallable(typeName string) error {
 	return fmt.Errorf("TypeError: '%s' object is not callable", typeName)
 }
 
-// StarlarkEngine executes Starlark macros
+// StarlarkEngine executes Starlark macros. It keeps each registered block's
+// compiled program, which NewModule runs again for every parse, so a parse
+// can change the blocks' globals as Python TTP's macros change theirs
+// (#190) without another parse seeing the change.
 type StarlarkEngine struct {
 	predeclared starlark.StringDict
 	mu          sync.RWMutex
 	// globals holds every top-level name of the registered macro blocks, as
 	// Python TTP's macro dict holds every name a block's exec defines; a
-	// later block's name replaces an earlier one's.
+	// later block's name replaces an earlier one's. They are frozen: they
+	// come from the one run of each block at registration, which
+	// ExecuteMacro uses (a parse uses its own StarlarkModule).
 	globals map[string]starlark.Value
-	macros  map[string]string // name -> source, for RegisterMacro
+	// blocks are the registered blocks, in order, for NewModule.
+	blocks []starlarkBlock
+	macros map[string]string // name -> source, for RegisterMacro
+	// quiet is set by SetSandbox: print does nothing.
+	quiet bool
+	// runs counts the runs of blocks' top-level code (BlockRuns).
+	runs atomic.Int64
 }
+
+// BlockRuns returns how many times the engine has run a macro block's
+// top-level code: to register it (not one RegisterLoaded registers as the
+// compile loaded it) and for a parse's module.
+func (e *StarlarkEngine) BlockRuns() int64 { return e.runs.Load() }
 
 // NewStarlarkEngine creates a new Starlark macro engine
 func NewStarlarkEngine() *StarlarkEngine {
-	predeclared := make(starlark.StringDict)
-	// Add _ttp_ dictionary
-	predeclared["_ttp_"] = starlark.NewDict(0)
-	addPythonBuiltins(predeclared) // #203
-
 	return &StarlarkEngine{
-		predeclared: predeclared,
+		predeclared: blockPredeclared(false),
 		globals:     make(map[string]starlark.Value),
 		macros:      make(map[string]string),
 	}
+}
+
+// fileOptions are the Starlark dialect of a macro block: as close to
+// Python as Starlark gets (#205). Top-level if, for and while, reassigning
+// a global, while loops, set() and recursion are allowed, as in Python. A
+// recursion deeper than Starlark's limit (100,000 calls) fails with
+// Python's RecursionError rather than overflowing the Go stack (see
+// nameError). load() is not: no macro may load another file.
+var fileOptions = &syntax.FileOptions{
+	Set:             true,
+	While:           true,
+	TopLevelControl: true,
+	GlobalReassign:  true,
+	Recursion:       true,
 }
 
 // LoadStarlarkSource runs a macro block's source with predeclared and
@@ -70,10 +96,56 @@ func NewStarlarkEngine() *StarlarkEngine {
 // can, and wrapForIterables makes for loops iterate strings, as Python's
 // do (#212), when predeclared has PythonBuiltins.
 func LoadStarlarkSource(source string, predeclared starlark.StringDict) (starlark.StringDict, error) {
-	opts := syntax.LegacyFileOptions()
-	source = pythonSource(source)
+	_, globals, err := loadStarlarkSource(source, predeclared)
+	return globals, err
+}
+
+// loadStarlarkSource is LoadStarlarkSource that also returns the block's
+// compiled program, which may be run again (Program.Init) with predeclared
+// or any other predeclared names that bind the same names. The program is
+// nil when the source doesn't compile.
+func loadStarlarkSource(source string, predeclared starlark.StringDict) (*starlark.Program, starlark.StringDict, error) {
+	prog, err := compileStarlarkSource(source, predeclared)
+	if err != nil {
+		return nil, nil, err
+	}
+	globals, err := initBlock(prog, predeclared)
+	globals.Freeze()
+	return prog, globals, err
+}
+
+// MaxBlockSteps is the most Starlark execution steps a macro block's
+// top-level code may take each time it runs: at the compile, and in each
+// parse that runs it again (StarlarkEngine.NewModule). It is generous,
+// a few seconds of computation, and is there so that a block that never
+// finishes (while True:, perhaps half typed in the editor) fails the
+// compile, where Python TTP would hang. Macro calls have no limit.
+const MaxBlockSteps = 200_000_000
+
+// ErrBlockSteps is the error, wrapped, of a macro block whose top-level
+// code ran MaxBlockSteps steps without finishing.
+var ErrBlockSteps = errors.New("macro block's top-level code did not finish")
+
+// initBlock runs prog, a macro block's program, with predeclared, with
+// MaxBlockSteps (ErrBlockSteps) and Python's names for errors (nameError).
+func initBlock(prog *starlark.Program, predeclared starlark.StringDict) (starlark.StringDict, error) {
+	thread := &starlark.Thread{Name: "macro"}
+	thread.SetMaxExecutionSteps(MaxBlockSteps)
+	globals, err := prog.Init(thread, predeclared)
+	if err != nil && thread.ExecutionSteps() >= MaxBlockSteps {
+		return globals, fmt.Errorf("%w: it ran %d Starlark steps, gottp's limit, perhaps in a loop that never ends; Python TTP would hang loading it", ErrBlockSteps, uint64(MaxBlockSteps))
+	}
+	return globals, nameError(err)
+}
+
+// compileStarlarkSource compiles a macro block (see LoadStarlarkSource).
+func compileStarlarkSource(source string, predeclared starlark.StringDict) (*starlark.Program, error) {
+	source, err := pythonSource(source)
+	if err != nil {
+		return nil, err
+	}
 	compile := func(isPredeclared func(string) bool) (*starlark.Program, error) {
-		f, err := opts.Parse("<macro>", source, 0)
+		f, err := fileOptions.Parse("<macro>", source, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -97,13 +169,7 @@ func LoadStarlarkSource(source string, predeclared starlark.StringDict) (starlar
 		isPredeclared := func(name string) bool { return predeclared.Has(name) || undefined[name] }
 		prog, err = compile(isPredeclared)
 	}
-	if err != nil {
-		return nil, err
-	}
-	thread := &starlark.Thread{Name: "macro"}
-	globals, err := prog.Init(thread, predeclared)
-	globals.Freeze()
-	return globals, nameError(err)
+	return prog, err
 }
 
 // nameError returns err, a Starlark evaluation error, with the error of
@@ -113,6 +179,10 @@ func LoadStarlarkSource(source string, predeclared starlark.StringDict) (starlar
 func nameError(err error) error {
 	var ee *starlark.EvalError
 	if !errors.As(err, &ee) {
+		return err
+	}
+	if ee.Msg == "Starlark stack overflow" {
+		ee.Msg = "RecursionError: maximum recursion depth exceeded"
 		return err
 	}
 	for _, f := range [...]string{"internal error: predeclared variable %s is uninitialized", "global variable %s referenced before assignment"} {
@@ -140,14 +210,64 @@ func CheckStarlarkSourceQuiet(source string) (raised bool, err error) {
 }
 
 func checkStarlarkSource(source string, quiet bool) (raised bool, err error) {
-	predeclared := PythonBuiltins() // round, isinstance, ... (#203)
-	predeclared["_ttp_"] = starlark.NewDict(0)
+	_, raised, err = LoadStarlarkBlock(source, quiet)
+	return raised, err
+}
+
+// LoadedBlock is a Starlark macro block compiled and run once, as Python
+// TTP loads a <macro> block, for every Runtime of the template to register
+// (StarlarkEngine.RegisterLoaded) without compiling and running it again.
+type LoadedBlock struct {
+	source  string
+	quiet   bool
+	block   starlarkBlock
+	globals starlark.StringDict
+}
+
+// loadTimeTTP is the _ttp_ a macro block's top-level code sees when it
+// runs at the compile or registration: Python TTP's _ttp_ when it loads
+// the template, before any parse, with python_major_version and empty
+// vars, global_vars and macro.
+func loadTimeTTP() starlark.Value {
+	t := NewTTPDict(TTPData{}).(*ttpDict)
+	t.loading = true
+	return t
+}
+
+// LoadStarlarkBlock compiles and runs a macro block on its own, with
+// gottp's Python built-ins and the load-time _ttp_ (loadTimeTTP), and
+// quiet, the Sandbox option, making print do nothing. The block is nil
+// when err isn't. raised and err are as CheckStarlarkSource's; an err
+// that IsGottpRefusal is gottp's own refusal of the block (raised is
+// false).
+func LoadStarlarkBlock(source string, quiet bool) (b *LoadedBlock, raised bool, err error) {
+	prog, globals, err := loadStarlarkSource(source, blockPredeclared(quiet))
+	if err != nil {
+		var ee *starlark.EvalError
+		return nil, errors.As(err, &ee) && !IsGottpRefusal(err), err
+	}
+	return &LoadedBlock{source: source, quiet: quiet, block: newStarlarkBlock(prog, source, globals), globals: globals}, false, nil
+}
+
+// IsGottpRefusal reports whether err, a macro block's error, is gottp
+// refusing a block that Python TTP loads: Python syntax gottp doesn't
+// support (*UnsupportedSyntaxError), top-level code that didn't finish
+// (ErrBlockSteps) or a use of _ttp_ gottp doesn't allow (ErrTTPLimit).
+func IsGottpRefusal(err error) bool {
+	var u *UnsupportedSyntaxError
+	return errors.As(err, &u) || errors.Is(err, ErrBlockSteps) || errors.Is(err, ErrTTPLimit)
+}
+
+// blockPredeclared are the predeclared names of a macro block: gottp's
+// Python built-ins (#203), the load-time _ttp_ and, when quiet, a print
+// that does nothing.
+func blockPredeclared(quiet bool) starlark.StringDict {
+	predeclared := PythonBuiltins()
+	predeclared["_ttp_"] = loadTimeTTP()
 	if quiet {
 		predeclared["print"] = quietPrint
 	}
-	_, err = LoadStarlarkSource(source, predeclared)
-	var ee *starlark.EvalError
-	return errors.As(err, &ee), err
+	return predeclared
 }
 
 // keyErrors are Starlark's messages for the errors Python raises as
@@ -197,7 +317,8 @@ func (e *StarlarkEngine) RegisterMacro(name, source string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	globals, err := LoadStarlarkSource(source, e.predeclared)
+	e.runs.Add(1)
+	prog, globals, err := loadStarlarkSource(source, e.predeclared)
 	if err != nil {
 		return fmt.Errorf("failed to compile Starlark macro %s: %w", name, err)
 	}
@@ -207,6 +328,7 @@ func (e *StarlarkEngine) RegisterMacro(name, source string) error {
 	for k, v := range globals {
 		e.globals[k] = v
 	}
+	e.blocks = append(e.blocks, newStarlarkBlock(prog, source, globals))
 	e.macros[name] = source
 	return nil
 }
@@ -217,13 +339,36 @@ func (e *StarlarkEngine) RegisterMacroSource(source string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	globals, err := LoadStarlarkSource(source, e.predeclared)
+	e.runs.Add(1)
+	prog, globals, err := loadStarlarkSource(source, e.predeclared)
 	if err != nil {
 		return fmt.Errorf("failed to validate Starlark macro source: %w", err)
 	}
 	for k, v := range globals {
 		e.globals[k] = v
 	}
+	e.blocks = append(e.blocks, newStarlarkBlock(prog, source, globals))
+	return nil
+}
+
+// RegisterLoaded registers b, a block LoadStarlarkBlock loaded, as
+// RegisterMacroSource registers its source, without running it again:
+// the block's top-level code runs once at the compile, not again for
+// each Runtime. A block loaded with another Sandbox setting than the
+// engine's is registered from its source.
+func (e *StarlarkEngine) RegisterLoaded(b *LoadedBlock) error {
+	e.mu.Lock()
+	quiet := e.quiet
+	e.mu.Unlock()
+	if b.quiet != quiet {
+		return e.RegisterMacroSource(b.source)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for k, v := range b.globals {
+		e.globals[k] = v
+	}
+	e.blocks = append(e.blocks, b.block)
 	return nil
 }
 
@@ -238,28 +383,13 @@ func (e *StarlarkEngine) ExecuteMacroStarlark(name string, dataVal starlark.Valu
 // its call stack) for all of them. A nil thread runs on a new one. A name
 // no block defines fails with ErrMacroNotFound.
 func (e *StarlarkEngine) ExecuteMacroStarlarkOn(thread *starlark.Thread, name string, dataVal starlark.Value, ttpContext map[string]interface{}) (starlark.Value, error) {
-	if thread == nil {
-		thread = &starlark.Thread{Name: "macro"}
-	}
 	if ttpContext != nil {
 		e.SetTTPContext(ttpContext)
 	}
 	e.mu.RLock()
-	fn, ok := e.globals[name]
+	fn := e.globals[name]
 	e.mu.RUnlock()
-	if !ok {
-		return nil, notFound(name)
-	}
-	callable, ok := fn.(starlark.Callable)
-	if !ok {
-		// Python TTP calls whatever the name holds.
-		return nil, notCallable(fn.Type())
-	}
-	result, err := starlark.Call(thread, callable, starlark.Tuple{dataVal}, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to call macro function %s: %w", name, nameError(err))
-	}
-	return result, nil
+	return callMacro(thread, name, fn, dataVal)
 }
 
 // ExecuteMacro executes a Starlark macro function
@@ -442,7 +572,18 @@ func (r *MacroRegistry) SetSandbox() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sandbox = true
+	r.starlark.mu.Lock()
+	r.starlark.quiet = true
 	r.starlark.predeclared["print"] = quietPrint
+	r.starlark.mu.Unlock()
+}
+
+// RegisterLoadedStarlark registers b, a Starlark block LoadStarlarkBlock
+// loaded at the compile (StarlarkEngine.RegisterLoaded).
+func (r *MacroRegistry) RegisterLoadedStarlark(b *LoadedBlock) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.starlark.RegisterLoaded(b)
 }
 
 // quietPrint is Starlark's print for the Sandbox option: it prints
@@ -520,44 +661,44 @@ func (r *MacroRegistry) RegisterGoMacro(name string, fn GoMacroFunc) {
 
 // HasGoMacro checks if a native Go macro exists
 func (r *MacroRegistry) HasGoMacro(name string) bool {
+	_, ok := r.GoMacro(name)
+	return ok
+}
+
+// GoMacro returns the native Go macro registered as name.
+func (r *MacroRegistry) GoMacro(name string) (GoMacroFunc, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	_, ok := r.goMacros[name]
-	return ok
+	fn, ok := r.goMacros[name]
+	return fn, ok
+}
+
+// RunGoMacro runs fn, the native Go macro name, on data, as ExecuteMacro
+// runs a registered one: data must be a map, and a false keep flag gives
+// false, which drops the record.
+func RunGoMacro(name string, fn GoMacroFunc, data interface{}, ttpContext map[string]interface{}) (interface{}, error) {
+	dataMap, ok := data.(map[string]interface{})
+	if !ok {
+		//lint:ignore ST1005 starts with a proper noun
+		return nil, fmt.Errorf("Go macro %s requires map[string]interface{} data", name)
+	}
+	result, keep, err := fn(dataMap, nil, ttpContext)
+	if err != nil {
+		//lint:ignore ST1005 starts with a proper noun
+		return nil, fmt.Errorf("Go macro %s failed: %w", name, err)
+	}
+	if !keep {
+		return false, nil
+	}
+	return result, nil
 }
 
 // ExecuteMacro executes a macro in the specified language
 func (r *MacroRegistry) ExecuteMacro(language, name string, data interface{}, ttpContext map[string]interface{}) (interface{}, error) {
-	r.mu.RLock()
-
 	// PRIORITY: Check native Go macros first (fastest, no conversion overhead)
-	if goMacro, ok := r.goMacros[name]; ok {
-		r.mu.RUnlock()
-
-		// Convert data to map[string]interface{} if needed
-		dataMap, ok := data.(map[string]interface{})
-		if !ok {
-			//lint:ignore ST1005 starts with a proper noun
-			return nil, fmt.Errorf("Go macro %s requires map[string]interface{} data", name)
-		}
-
-		// Execute native Go macro (no conversion overhead!)
-		result, keep, err := goMacro(dataMap, nil, ttpContext)
-		if err != nil {
-			//lint:ignore ST1005 starts with a proper noun
-			return nil, fmt.Errorf("Go macro %s failed: %w", name, err)
-		}
-
-		// Handle keep flag (false means filter out this match)
-		// Return false (bool) to signal filtering, matching Starlark macro behavior
-		if !keep {
-			return false, nil
-		}
-
-		return result, nil
+	if goMacro, ok := r.GoMacro(name); ok {
+		return RunGoMacro(name, goMacro, data, ttpContext)
 	}
-
-	r.mu.RUnlock()
 
 	// Fall back to language-based macros (Starlark/Python/JS)
 	switch language {
@@ -573,6 +714,18 @@ func (r *MacroRegistry) ExecuteMacro(language, name string, data interface{}, tt
 	default:
 		return nil, fmt.Errorf("unsupported macro language: %s", language)
 	}
+}
+
+// ExecuteMacroArg is ExecuteMacro that also returns the macro's argument
+// as the macro left it, for a caller that keeps what a macro changed in
+// place (#188). Only a JavaScript macro's argument is converted back; for
+// any other macro arg is data.
+func (r *MacroRegistry) ExecuteMacroArg(language, name string, data interface{}) (result, arg interface{}, err error) {
+	if _, ok := r.GoMacro(name); !ok && (language == "javascript" || language == "js") {
+		return r.javascript.ExecuteMacroArg(name, data, nil)
+	}
+	result, err = r.ExecuteMacro(language, name, data, nil)
+	return result, data, err
 }
 
 // GetStarlarkEngine returns the Starlark engine for optimized macro chaining

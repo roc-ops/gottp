@@ -1,0 +1,13 @@
+<macro>
+def add_host(data):
+    data["host"] = _ttp_["vars"].get("hostname", "none")
+    data["site"] = _ttp_["global_vars"].get("site", "none")
+    return data
+</macro>
+<group name="system">
+hostname {{ hostname | record("hostname") }}
+site {{ site | record("site") }}
+</group>
+<group name="interfaces" macro="add_host">
+interface {{ intf }}
+</group>

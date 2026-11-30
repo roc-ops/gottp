@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 181 / skipped-by-issue 13 / design 6 of 200
-gottp repros: pass 813 / skipped-by-issue 0 / design 18 of 831
-source-map parity: same 1034 / diverge 0 of 1034
-stream snapshots: 636 streamable of 1034 cases
+gottp repros: pass 832 / skipped-by-issue 0 / design 19 of 851
+source-map parity: same 1054 / diverge 0 of 1054
+stream snapshots: 655 streamable of 1054 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -831,6 +831,26 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue92_to_ip_address_netmask` | `to_ip \| with_prefixlen` on "address netmask" (#92's repro) | passes |
 | `issue92_to_ip_forms` | `to_ip` gives Python's `str()` of the address or interface, IPv6 compressed (#92) | passes |
 | `issue217_fstring_argument` | `re(f"\d+")` and `rf"..."` arguments (#217's repro) | passes |
+| `issue190_macro_returns_global_then_changes_it` | a macro returns a module-level dict and the next macro changes it in place (#190's repro) | passes |
+| `issue190_global_counter` | a module-level counter and list that a group macro changes, record by record (#190) | passes |
+| `issue190_global_cache_across_groups` | one group's macro fills a module-level dict that another group's macro reads (#190) | passes |
+| `issue190_global_counter_output_macro` | a group macro counts records in a module-level dict that an output macro reads (#190) | passes |
+| `issue205_recursive_function` | a function that calls itself (#205's repro) | passes |
+| `issue205_recursive_walk_output_macro` | an output macro that walks the results recursively (#205) | passes |
+| `issue205_top_level_reassign` | a top-level name assigned twice (#205's repro) | passes |
+| `issue205_top_level_for_and_if` | a table built by a top-level `for` and `if` (#205) | passes |
+| `issue205_while_loop` | a `while` loop in a macro (#205) | passes |
+| `issue206_ttp_vars_group_macro` | a group macro reads `_ttp_["vars"]` (#206's repro) | passes |
+| `issue206_ttp_vars_match_macro` | a match variable macro reads `_ttp_["vars"]` (#206's repro) | passes |
+| `issue206_global_vars_output_macro` | an output macro reads a `count(globvar=)` total from `_ttp_["global_vars"]` (TTP's docs example, #206) | passes |
+| `issue206_ttp_at_block_top_level` | a block's top-level code reads `_ttp_["python_major_version"]` and `_ttp_["macro"]`; `"match" in _ttp_` (#206) | passes |
+| `issue206_record_then_read_vars` | a macro reads values `record()` saved, from `_ttp_["vars"]` and `_ttp_["global_vars"]` (#206) | passes |
+| `issue228_generator_expression_in_parentheses` | generator expressions in parentheses of their own, as call arguments (#228's repro) | passes |
+| `issue228_generator_implicit_concatenation` | a generator expression whose item is adjacent string literals (#228) | passes |
+| `issue228_generator_reused` | a generator expression assigned to a name and iterated twice: gottp fails the compile (#228) | design |
+| `issue228_implicit_string_concatenation` | adjacent string literals, with `u""`, across lines and before `%` (#228's repro) | passes |
+| `issue228_named_unicode_escape` | `\N{name}` escapes (#228's repro) | passes |
+| `issue233_str_of_bytes` | `str()` and `repr()` of bytes (#233's repro) | passes |
 
 ## Source-map parity
 

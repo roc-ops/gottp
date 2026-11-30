@@ -107,6 +107,9 @@ type Runtime struct {
 	// method raised in this parse, which fails the parse as it fails Python
 	// TTP's; nil on a Runtime not made by beginParse.
 	raised *methodRaise
+	// starlarkModule is the parse's run of the template's Starlark macro
+	// blocks (starlarkMacros); nil until a Starlark macro runs.
+	starlarkModule *macro.StarlarkModule
 }
 
 // methodRaise is the first Python exception a type method raised in a
@@ -190,7 +193,13 @@ func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFun
 	for _, m := range compiled.Macros {
 		// Register macro source (functions will be extracted on execution)
 		// Don't ignore errors - if macro registration fails, we should know about it
-		if err := rt.macroRegistry.RegisterMacro(m.Language, "", m.Source); err != nil {
+		var err error
+		if b := m.Loaded(); b != nil {
+			err = rt.macroRegistry.RegisterLoadedStarlark(b)
+		} else {
+			err = rt.macroRegistry.RegisterMacro(m.Language, "", m.Source)
+		}
+		if err != nil {
 			// Log the error but don't fail - allow template to continue
 			// This matches Python TTP behavior where macro errors are handled gracefully
 			// The macro simply won't be available if registration fails
@@ -446,11 +455,11 @@ type ParseOptions struct {
 // on a private copy of the Runtime (see beginParse), so nothing one call
 // matches or caches is visible to the next.
 //
-// Thread-safety: concurrent calls on one Runtime do not share parse state.
-// Two caveats remain: macros from ParseOptions.Functions.Macro are registered
-// on the shared macro registry, and GetValidationResults / GetKeyFields
-// report whichever call finished last. Use one Runtime per goroutine if
-// either matters.
+// Thread-safety: concurrent calls on one Runtime do not share parse state,
+// macros from ParseOptions.Functions.Macro and the globals of the Starlark
+// macro blocks included (#85, #190). One caveat remains: GetValidationResults
+// / GetKeyFields report whichever call finished last. Use one Runtime per
+// goroutine if that matters.
 func (r *Runtime) Parse(inputs map[string]string, vars map[string]interface{}, options *ParseOptions) (interface{}, error) {
 	return r.parse(inputs, vars, options, nil)
 }
@@ -610,6 +619,7 @@ func (r *Runtime) ParseStream(
 				dvars = r.datumVars(vars, d)
 				dvarsOf[d.key] = dvars
 			}
+			r.lastDatumVars = dvars // _ttp_["vars"] (ttpVars)
 			processedInputData, err := r.processInputFunctions(d.name, d.data, dvars)
 			if err != nil {
 				return fmt.Errorf("failed to process input functions for %s: %w", d.name, err)
@@ -1463,7 +1473,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 		funcName := c.Name
 		if i < len(bound) && bound[i] != nil && !r.matchFuncOverridden(funcName) {
 			if err := bound[i].Err; err != nil {
-				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, c.Text, err)}
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, c.Text, err, raiseNote(err))}
 			}
 			c = bound[i].Call
 		}
@@ -1510,7 +1520,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			// count updates the datum's variables (vars) and keeps the
 			// value.
 			if err := r.countMatch(c, vars); err != nil {
-				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, c.Text, err)}
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, c.Text, err, raiseNote(err))}
 			}
 			continue
 		}
@@ -1540,7 +1550,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			if err != nil {
 				// The caller decides whether TTP evaluates this match
 				// at all (runReScope), and so whether the parse fails.
-				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, c.Text, err)}
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, c.Text, err, raiseNote(err))}
 			}
 			if !handled {
 				// Not a function, nor a method of the value's type: skipped,
@@ -1682,7 +1692,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 		// append(1), truncate("2")): args hold its text.
 		if len(c.Args) > 0 && argTypeChecked[funcName] && !r.matchFuncOverridden(funcName) {
 			if err := matchArgTypeError(funcName, c.Args, result); err != nil {
-				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, funcName, err, raiseNote(err))}
 			}
 		}
 
@@ -1701,14 +1711,14 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 				if rerr.Unsupported {
 					return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w", varName, funcName, err)}
 				}
-				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, funcName, err, raiseNote(err))}
 			}
 			// A Python exception TTP's function raises (to_int of a
 			// list, join of a list of ints): check_matches doesn't catch
 			// it, so it fails TTP's parse.
 			var perr *pymethod.Error
 			if errors.As(err, &perr) && !r.matchFuncOverridden(funcName) {
-				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, funcName, err, raiseNote(err))}
 			}
 			return nil, fmt.Errorf("function %s failed: %w", funcName, err)
 		}
@@ -1954,17 +1964,18 @@ func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string)
 		return value, true, nil, nil
 	}
 	fail := func(err error) error {
-		return &pyRaise{fmt.Errorf("match variable %q: macro %s failed: %w (Python TTP's parse fails with this exception)", varName, name, err)}
+		return &pyRaise{fmt.Errorf("match variable %q: macro %s failed: %w%s", varName, name, err, raiseNote(err))}
 	}
 	lang := r.macroLanguage()
-	if r.macroRegistry.HasGoMacro(name) {
+	_, isGo := r.goMacro(name)
+	if isGo {
 		// A Go macro takes a map, and a match value isn't one.
 		fail = func(err error) error {
 			return &pyRaise{fmt.Errorf("match variable %q: macro %s failed: %w", varName, name, err)}
 		}
 	}
-	if lang != "starlark" || r.macroRegistry.HasGoMacro(name) {
-		res, err := r.macroRegistry.ExecuteMacro(lang, name, value, nil)
+	if lang != "starlark" || isGo {
+		res, _, err := r.execMacro(lang, name, value)
 		if err != nil {
 			if macroErrorIsNotFound(err) || macro.IsKeyError(err) {
 				return value, true, nil, nil
@@ -1979,8 +1990,11 @@ func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string)
 		}
 		return res, true, nil, nil
 	}
-	engine := r.macroRegistry.GetStarlarkEngine()
-	res, err := engine.ExecuteMacroStarlark(name, engine.GoToStarlark(value), nil)
+	engine, err := r.starlarkMacros()
+	if err != nil {
+		return nil, false, nil, fail(err)
+	}
+	res, err := engine.ExecuteMacroStarlarkOn(nil, name, engine.GoToStarlark(value))
 	if err != nil {
 		if macroErrorIsNotFound(err) || macro.IsKeyError(err) {
 			return value, true, nil, nil
@@ -2144,7 +2158,7 @@ func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, er
 	if name == "" {
 		return data, false, nil
 	}
-	res, err := r.macroRegistry.ExecuteMacro(r.macroLanguage(), name, data, nil)
+	res, _, err := r.execMacro(r.macroLanguage(), name, data)
 	if err != nil {
 		if macroErrorIsNotFound(err) {
 			return data, false, nil
@@ -2550,8 +2564,8 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 	if name == "" {
 		return data, nil
 	}
-	if r.macroRegistry.HasGoMacro(name) {
-		res, err := r.macroRegistry.ExecuteMacro("go", name, data, nil)
+	if fn, ok := r.goMacro(name); ok {
+		res, err := macro.RunGoMacro(name, fn, data, nil)
 		if err != nil {
 			return nil, fmt.Errorf("output macro %s failed: %w", name, err)
 		}
@@ -2563,9 +2577,12 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 
 	macroLang := r.macroLanguage()
 	if macroLang == "starlark" {
-		engine := r.macroRegistry.GetStarlarkEngine()
+		engine, err := r.starlarkMacros()
+		if err != nil {
+			return nil, fmt.Errorf("output macro %s failed: %w", name, err)
+		}
 		dataVal := engine.GoToStarlark(data)
-		res, err := engine.ExecuteMacroStarlark(name, dataVal, nil)
+		res, err := engine.ExecuteMacroStarlarkOn(nil, name, dataVal)
 		if err != nil {
 			if macroErrorIsNotFound(err) {
 				return data, nil
@@ -2579,7 +2596,7 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 		return engine.StarlarkToGo(res), nil
 	}
 
-	res, err := r.macroRegistry.ExecuteMacro(macroLang, name, data, nil)
+	res, arg, err := r.execMacro(macroLang, name, data)
 	if err != nil {
 		if macroErrorIsNotFound(err) {
 			return data, nil
@@ -2587,7 +2604,8 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 		return nil, fmt.Errorf("output macro %s failed: %w", name, err)
 	}
 	if res == nil {
-		return data, nil
+		// The macro may have changed its argument in place (#188).
+		return arg, nil
 	}
 	return res, nil
 }

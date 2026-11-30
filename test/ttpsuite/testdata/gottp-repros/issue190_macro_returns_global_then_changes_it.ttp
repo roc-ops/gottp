@@ -1,0 +1,10 @@
+<macro>
+C = {"c": 1}
+def r(data):
+    return C
+def m(data):
+    data["x"] = 1
+</macro>
+<group name="g" macro="r, m">
+i {{ n }}
+</group>

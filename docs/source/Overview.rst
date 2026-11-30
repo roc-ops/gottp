@@ -59,8 +59,8 @@ GoTTP reads TTP templates and aims to give the same results as Python TTP
   (`#104 <https://github.com/roc-ops/gottp/issues/104>`_). A ``<macro>``
   without a ``language`` attribute runs as Starlark, which accepts most TTP
   macro code.
-* ``_ttp_`` is empty in macros
-  (`#206 <https://github.com/roc-ops/gottp/issues/206>`_).
+* ``_ttp_`` in macros holds TTP's variables but not its functions or Python
+  objects (`#206 <https://github.com/roc-ops/gottp/issues/206>`_).
 * Output ``validate`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_)
   is not supported, ``lookup``'s ``template=`` and ``group=`` sources are
   ignored (`#306 <https://github.com/roc-ops/gottp/issues/306>`_), and output ``validate_yangson``

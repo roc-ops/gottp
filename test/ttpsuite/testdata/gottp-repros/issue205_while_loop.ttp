@@ -1,0 +1,13 @@
+<macro>
+def expand(data):
+    start, end = int(data["first"]), int(data["last"])
+    vlans = []
+    while end >= start:
+        vlans.append(start)
+        start += 1
+    data["vlans"] = vlans
+    return data
+</macro>
+<group name="trunk" macro="expand">
+switchport trunk allowed vlan {{ first }}-{{ last }}
+</group>

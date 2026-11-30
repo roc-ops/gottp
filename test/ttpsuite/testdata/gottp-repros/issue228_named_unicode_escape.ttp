@@ -1,0 +1,9 @@
+<macro>
+def m(data):
+    data["b"] = "\N{BULLET} " + data["n"]
+    data["d"] = "\N{DEGREE SIGN}C"
+    return data
+</macro>
+<group name="g" macro="m">
+x {{ n }}
+</group>

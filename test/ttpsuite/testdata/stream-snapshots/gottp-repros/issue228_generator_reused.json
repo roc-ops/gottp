@@ -1,0 +1,3 @@
+{
+ "error": "CompileTemplate: failed to compile template: macro: \u003cmacro\u003e:3:11: a generator expression that isn't a call's argument, such as g = (x for x in y), is not supported in gottp's macros: gottp computes it as a list, which, unlike Python's generator, can be iterated more than once; write a list comprehension, [x for x in y], or pass the generator straight to the call that uses it"
+}

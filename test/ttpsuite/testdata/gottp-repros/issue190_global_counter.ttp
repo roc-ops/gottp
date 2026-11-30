@@ -1,0 +1,13 @@
+<macro>
+counter = {"n": 0}
+seen = []
+def number(data):
+    counter["n"] += 1
+    seen.append(data["intf"])
+    data["index"] = counter["n"]
+    data["before"] = ",".join(seen[:-1])
+    return data
+</macro>
+<group name="interfaces" macro="number">
+interface {{ intf }}
+</group>

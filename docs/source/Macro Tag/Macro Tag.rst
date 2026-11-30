@@ -39,14 +39,43 @@ A JavaScript macro sets ``language="js"``:
 _ttp_ Dictionary
 ----------------
 
-In Python TTP, macros get ``_ttp_``, a dict with the template's functions,
-``vars``, ``global_vars``, lookups and parser object. **In gottp ``_ttp_`` is an
-empty dict** (`#206 <https://github.com/roc-ops/gottp/issues/206>`_), in
-Starlark and JavaScript macros. ``sorted(_ttp_.keys())`` is ``[]``, and a group
-macro that reads ``_ttp_["vars"]["hostname"]`` fails the parse with
-``key "vars" not in dict``. To give a macro a template variable, set it on the
-record first (``set="hostname, hostname"`` before ``macro=``) and read it from
-``data``.
+In Python TTP, macros get ``_ttp_``, a dict with the template's variables, its
+functions and TTP's parser objects. In a Starlark macro gottp's ``_ttp_`` holds
+the data (`#206 <https://github.com/roc-ops/gottp/issues/206>`_):
+
+* ``_ttp_["vars"]``: the template's ``<vars>``, the variables passed to the
+  parse, and the variables of the input being parsed (``getfilename`` and the
+  other getters' values, and values ``record()`` saved for the input). After
+  the last input, as for an output macro, they are that input's.
+* ``_ttp_["global_vars"]``: the variables ``record()`` and
+  ``count(globvar=...)`` saved during the parse.
+* ``_ttp_["macro"]``: the template's macro functions, by name.
+* ``_ttp_["python_major_version"]``: ``3``.
+
+A macro reads the values as they are when it runs:
+
+.. code-block:: xml
+
+   <macro>
+   def add_glob_counters(data):
+       data.append({"overall_interfaces_up": _ttp_["global_vars"]["overall_interfaces_up"]})
+   </macro>
+
+``_ttp_`` and its ``vars`` and ``global_vars`` are read-only: a macro that sets
+a key in one, or changes a value read from one (``_ttp_["vars"]["l"].append(1)``),
+fails the parse. Use ``record()`` to set a variable, or ``copy()`` a dict to
+change the copy. ``_ttp_``'s other keys in TTP (``"match"`` and the other
+function tables, ``"parser_object"``, ``"results_object"``, ``"template_obj"``,
+``"ttp_object"``) hold Python objects, so gottp doesn't give them: reading one
+fails the parse with an error that says so, also in a match variable macro,
+where a ``KeyError`` would keep the value silently; ``"match" in _ttp_`` is
+``True``, as in TTP. A JavaScript macro's ``_ttp_`` is still empty.
+
+A block's top-level code sees ``_ttp_`` as TTP's does when it loads the
+template, before any parse: ``python_major_version`` is ``3`` and ``vars``,
+``global_vars`` and ``macro`` are empty, so ``PY3 = _ttp_["python_major_version"] == 3``
+works. Setting a key of ``_ttp_`` at the top level fails the compile, as
+``_ttp_`` is read-only in gottp.
 
 Using Macros in Groups
 -----------------------
@@ -87,8 +116,9 @@ Return values are handled as in Python TTP
   dict, ``(value, {"field": ...})``, sets the variable to ``value`` and adds
   the dict's fields.
 
-JavaScript group macros lose in-place changes; return ``data`` from them
-(`#188 <https://github.com/roc-ops/gottp/issues/188>`_).
+JavaScript macros follow the same rules (`#188 <https://github.com/roc-ops/gottp/issues/188>`_):
+``undefined``, ``null``, ``true`` or ``1`` keeps the data with the changes the
+macro made to it, ``false`` drops it, and any other value replaces it.
 
 **Example - Condition Macro:**
 
@@ -127,7 +157,45 @@ Starlark Macros
 ---------------
 
 Starlark is the default macro language. It is a dialect of Python with no
-``import``, no classes and no exceptions.
+``import``, no classes and no exceptions. gottp runs a block with the Starlark
+options closest to Python (`#205 <https://github.com/roc-ops/gottp/issues/205>`_):
+``if``, ``for`` and ``while`` at the top level, a top-level name assigned more
+than once, ``while`` loops, ``set()``, and functions that call themselves.
+Recursion deeper than 100,000 calls raises ``RecursionError``, where Python's
+limit is 1,000. ``load()`` is not allowed.
+
+**Globals:** a macro can change its block's module-level dicts, lists and sets,
+as in Python, for a counter, a cache or a default record that later macros or
+records read (`#190 <https://github.com/roc-ops/gottp/issues/190>`_):
+
+.. code-block:: xml
+
+   <macro>
+   counter = {"n": 0}
+   def number(data):
+       counter["n"] += 1
+       data["index"] = counter["n"]
+       return data
+   </macro>
+
+A parse starts with the block's globals as the block defines them, and its
+changes last until the parse ends, across its inputs, groups and outputs.
+Python TTP runs a block once per template, so its changes carry over to the
+next ``parse()`` of the same parser; in gottp each ``Parse`` starts afresh,
+so parses of one compiled template, concurrent ones included, never see each
+other's changes. A block's top-level code runs once when the template is
+compiled, and a block of functions and constants never runs again. A block
+with a dict, list or set among its globals (or a function with one as a
+default argument), or that reads ``_ttp_``, runs again for each parse that
+uses a Starlark macro, so its top-level side effects (a ``print``) happen at
+the compile and once per such parse, where TTP's happen once. A template
+loaded with ``LoadCompiledTemplate`` rather than compiled runs every block
+again for each ``Parse``.
+
+A block's top-level code that doesn't finish within 200,000,000 Starlark
+steps (a few seconds; ``while True:``, perhaps half typed in the editor)
+fails the compile, where Python TTP would hang. A macro call has no such
+limit.
 
 **Example:**
 
@@ -149,6 +217,7 @@ kept.
 * ``map(function, iterable, ...)`` and ``filter(function, iterable)``. These return a list where Python returns an iterator. A ``for`` loop, ``list()``, ``len()`` and indexing work the same, but the function runs on every item at once.
 * ``divmod(a, b)`` and ``pow(base, exp[, mod])``.
 * ``bin(n)``, ``oct(n)`` and ``hex(n)`` (#212).
+* ``str(b)`` and ``repr(b)`` of a ``bytes`` value give Python's ``b'...'`` text (``str(b"x")`` is ``"b'x'"``), where Starlark's ``str`` decodes the bytes (#233). Other values are Starlark's ``str`` and ``repr``; ``"%s" % b"x"``, ``"{}".format(b"x")`` and a bytes value inside a list or dict still print as Starlark does (``b"x"``).
 
 Their errors are worded as Python's (``TypeError: type str doesn't define __round__ method``), except a wrong number of arguments, which Starlark reports in its own words. Known differences, all from Starlark's types:
 
@@ -156,15 +225,17 @@ Their errors are worded as Python's (``TypeError: type str doesn't define __roun
 * ``divmod`` returns a tuple, which is a list in the results, as in Python TTP's JSON output.
 * ``isinstance(x, type(y))`` raises ``TypeError``, because Starlark's ``type()`` returns a string; use ``type(x) == type(y)``.
 
-**Python syntax:** a ``<macro>`` block is Python in TTP, so gottp reads three things Starlark lacks as Python does, and a block that uses them runs instead of being skipped with a compile warning (#212):
+**Python syntax:** a ``<macro>`` block is Python in TTP, so gottp reads these things Starlark lacks as Python does, and a block that uses them runs instead of being skipped with a compile warning (#212, #228):
 
-* A generator expression that is a call's only argument, such as ``any(c.isdigit() for c in s)`` or ``sum(int(x) for x in parts)``, is run as a list comprehension (``any([...])``). The call gets the same items, all computed before it runs, so ``any`` and ``all`` don't stop at the first match (a difference only when an item's expression has side effects or raises).
+* A generator expression that is a call's argument, such as ``any(c.isdigit() for c in s)``, ``sum((int(x) for x in parts))`` or ``f(a, (x for x in y))``, is run as a list comprehension (``[...]``). It gives the same items, all computed at once, where Python computes each when it is asked for, so ``any`` and ``all`` don't stop at the first match (a difference only when an item's expression has side effects or raises). A generator expression anywhere else, such as ``g = (x for x in y)``, fails the compile with an error naming it: a list can be iterated again where Python's generator can't, so ``list(g)`` twice, or ``zip(g, g)``, would give different results. Write a list comprehension instead.
+* Adjacent string literals are joined, as in Python: ``"a" "b"`` is ``"ab"``, also across lines in brackets, and ``"%s-" "%s" % (a, b)`` formats the joined string.
+* ``\N{name}`` escapes, such as ``"\N{BULLET}"``, are the character Unicode names, in any case (``\N{bullet}``). Unicode's name aliases and Hangul syllable names are not known, so a block that uses one is skipped with a compile warning.
 * An escape Python doesn't know in a string, such as ``"\d+\.\S+"`` or a docstring with ``\S``, keeps its backslash, as in Python (which warns). ``"\xe9"`` and ``"\351"`` are ``é``, as in Python. Raw strings, comments and valid escapes are left alone. String prefixes are read as in Python: upper case (``R"\d"``, ``B"x"``, ``Rb"x"``), ``br"x"`` and ``u"x"``.
 * A string is iterated by its characters: ``for c in s``, comprehensions, ``list(s)``, ``tuple(s)``, ``set(s)``, ``sorted(s)``, ``reversed(s)``, ``enumerate(s)``, ``zip(s, t)``, ``any(s)``, ``all(s)``, ``min(s)``, ``max(s)`` and ``sep.join(s)`` (Starlark raises ``string is not iterable``). A block that defines its own function or variable named ``list``, ``sorted`` and so on keeps it.
 
-Line numbers in compile errors are the block's own. A column can be one or two characters further right than written, after a rewritten escape or a bracket added for a generator expression.
+Line numbers in compile errors are the block's own. A column can be a few characters further right than written, after a rewritten escape, a bracket added for a generator expression or a ``+`` added between strings.
 
-Python syntax that still doesn't compile, so the block is skipped with a compile warning as before (#228): a generator expression anywhere else (``g = (x for x in y)``, ``f(a, (x for x in y))``), f-strings, ``\N{name}`` escapes, implicit string concatenation (``"a" "b"``), ``import``, ``class``, ``try``, ``with`` and ``while``. A string is still not iterable when it is unpacked (``a, b = "ab"``, ``f(*s)``): the macro raises when it runs.
+Python syntax that still doesn't compile, so the block is skipped with a compile warning as before: f-strings, ``import``, ``class``, ``try``, ``with``, ``global`` and ``nonlocal``. A string is still not iterable when it is unpacked (``a, b = "ab"``, ``f(*s)``): the macro raises when it runs.
 
 JavaScript Macros
 -----------------
@@ -199,8 +270,8 @@ when it runs (``Python macro support is not enabled``).
 You don't need it to port TTP macros. Leave ``language`` off: the macro runs as
 Starlark, with the Python built-ins and syntax described in
 `Starlark Macros`_. That is how gottp runs TTP's own test suite. Python syntax
-Starlark still lacks (f-strings, ``import``, ``try``, ``with``, ``while``,
-``class``, #228) has to be rewritten, or the work moved into a
+Starlark still lacks (f-strings, ``import``, ``try``, ``with``, ``class``)
+has to be rewritten, or the work moved into a
 `Native Go macro <Native Go Macros_>`_.
 
 Native Go Macros
@@ -208,7 +279,10 @@ Native Go Macros
 
 A Go macro is a ``gottp.MacroFunc`` passed in ``Functions.Macro``, either at
 compile time (``CompileOptions``) or per parse (``ParseOptions``). It takes
-precedence over a ``<macro>`` function with the same name.
+precedence over a ``<macro>`` function with the same name, and a per-parse
+macro over a compile-time one. A per-parse macro is seen only by the
+``Parse`` call it is passed to, also when several calls on one compiled
+template run at once (`#85 <https://github.com/roc-ops/gottp/issues/85>`_).
 
 **Function Signature:**
 

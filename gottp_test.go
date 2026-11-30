@@ -27,7 +27,8 @@ def test(data):
 			wantConcatenation: false,
 		},
 		{
-			name: "template with implicit concatenation warning",
+			// Adjacent string literals compile, joined as in Python (#228).
+			name: "template with implicit concatenation, no warning",
 			template: `<template>
 <macro>
 def test():
@@ -35,9 +36,9 @@ def test():
 </macro>
 <group name="test">test</group>
 </template>`,
-			wantWarnings:   true,
+			wantWarnings:   false,
 			wantFString:    false,
-			wantConcatenation: true,
+			wantConcatenation: false,
 		},
 		{
 			name: "template with no warnings",

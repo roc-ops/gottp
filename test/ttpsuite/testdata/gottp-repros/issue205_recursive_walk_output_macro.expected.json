@@ -1,0 +1,32 @@
+[
+ [
+  {
+   "vrfs": [
+    {
+     "vrf": "A",
+     "interfaces": [
+      {
+       "intf": "Gi1"
+      },
+      {
+       "intf": "Gi2"
+      }
+     ]
+    },
+    {
+     "vrf": "B",
+     "interfaces": {
+      "intf": "Gi3"
+     }
+    }
+   ]
+  },
+  {
+   "all_interfaces": [
+    "Gi1",
+    "Gi2",
+    "Gi3"
+   ]
+  }
+ ]
+]
