@@ -134,8 +134,11 @@ type callChecker struct {
 	// schemaVars are the variables a Cerberus validation names as its
 	// schema.
 	schemaVars map[string]bool
-	unknown    []UnknownCall
-	warnings   []string
+	// readsTemplates is set when a lookup() reads another template's
+	// results (lookupSource).
+	readsTemplates bool
+	unknown        []UnknownCall
+	warnings       []string
 	// afterSetLines are the template lines with text or a variable after
 	// a set() variable (afterSet), warned about once per template.
 	afterSetLines []string
@@ -256,6 +259,7 @@ func checkCalls(t *CompiledTemplate, compileVars map[string]interface{}) error {
 	t.unknownCalls = append(t.unknownCalls, c.unknown...)
 	t.callWarnings = append(t.callWarnings, c.warnings...)
 	t.cerberusVars = c.schemaVars
+	t.ReadsTemplateResults = t.ReadsTemplateResults || c.readsTemplates
 	t.Warnings = append(t.Warnings, c.warnings...)
 	return nil
 }
@@ -333,7 +337,7 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 			return fmt.Errorf("%s: attribute lookup=%q: %v", scope, value, err)
 		}
 		c.notes(scope+", attribute lookup", cl)
-		c.lookupSource(scope+", attribute lookup", cl)
+		c.lookupSource(cl, GroupLookupParams)
 	}
 	if value, ok := g.Attributes["macro"]; ok && value != "" {
 		mc, err := call.Parse("macro(" + value + ")")
@@ -364,7 +368,7 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 				}
 			}
 			if cl.Name == "lookup" {
-				c.lookupSource(scope, cl)
+				c.lookupSource(cl, GroupLookupParams)
 			}
 			if err := c.checkCerberus(scope, ScopeGroup, cl); err != nil {
 				return err
@@ -382,27 +386,23 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 	return nil
 }
 
-// lookupSource warns about a group lookup() that reads its table from the
-// results of another template or group (template=, group=), which gottp
-// doesn't support (#306).
-func (c *callChecker) lookupSource(scope string, cl *call.Call) {
+// lookupSource records that a lookup() call reads its table from another
+// template's results (template= without name=; params are the call's
+// parameters in order), so a parse keeps every template's results as they
+// were before its outputs ran (CompiledTemplate.ReadsTemplateResults,
+// #306).
+func (c *callChecker) lookupSource(cl *call.Call, params []string) {
 	vals := map[string]interface{}{}
 	for i, a := range cl.Args {
-		if i < len(GroupLookupParams) {
-			vals[GroupLookupParams[i]] = a
+		if i < len(params) {
+			vals[params[i]] = a
 		}
 	}
 	for _, kw := range cl.Kwargs {
 		vals[kw.Key] = kw.Value
 	}
-	if pyTruthy(vals["name"]) {
-		return
-	}
-	for _, source := range []string{"template", "group"} {
-		if pyTruthy(vals[source]) {
-			c.warnings = append(c.warnings, fmt.Sprintf("%s: %s: the %s= source (another %s's results) is not supported by gottp (#306); the lookup is skipped and the record is kept as it is", scope, cl.Text, source, source))
-			return
-		}
+	if !pyTruthy(vals["name"]) && pyTruthy(vals["template"]) {
+		c.readsTemplates = true
 	}
 }
 
@@ -453,6 +453,10 @@ func (c *callChecker) groupSetKey(scope string, cl *call.Call) error {
 	}
 	return nil
 }
+
+// matchLookupParams are the match function lookup()'s parameters after
+// data, in order (TTP's ttp/match/lookup.py).
+var matchLookupParams = []string{"name", "template", "group", "add_field"}
 
 // GroupLookupParams are the group function lookup()'s parameters after
 // data, in order (TTP's ttp/group/lookup.py).
@@ -528,6 +532,9 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 			return err
 		}
 		c.varNameArgs(scope, cl)
+		if cl.Name == "lookup" {
+			c.lookupSource(cl, matchLookupParams)
+		}
 		if scopeNames()[ScopeMatch].known[cl.Name] || matchTypeMethodName(cl.Name) {
 			continue
 		}

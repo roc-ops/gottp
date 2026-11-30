@@ -174,6 +174,9 @@ type parserTemplate struct {
 	// they before its outputs, which the next parse adds to.
 	results interface{}
 	formed  []interface{}
+	// lookupFormed are the template's results before its outputs, as
+	// another template's lookup(template=...) reads them (#306).
+	lookupFormed interface{}
 }
 
 // NewParser creates a new Python-compatible parser
@@ -677,6 +680,12 @@ func (p *Parser) Parse() error {
 	})
 	defer deferred.Discard()
 	formed := make([]interface{}, len(p.templates))
+	// Copy a template's results before its outputs run only when a
+	// lookup(template=...) reads them (#306).
+	reads := false
+	for _, t := range p.templates {
+		reads = reads || t.compiled.ReadsTemplateResults
+	}
 	for i, t := range p.templates {
 		runtime := compiled.NewRuntimeWithCache(t.compiled, nil, t.pipelines)
 		opts := p.parseOptions(i)
@@ -684,7 +693,13 @@ func (p *Parser) Parse() error {
 		if t.compiled.ResultsMethod == "per_input" {
 			opts.PriorResults = t.formed
 		}
-		opts.FormedResults = func(r interface{}) { formed[i] = r }
+		opts.FormedResults = func(r interface{}) {
+			formed[i] = r
+			t.lookupFormed = r
+			if reads {
+				t.lookupFormed = runtime.KeepFormed(r)
+			}
+		}
 		deferred.SetParseOptions(i, opts)
 		result, err := runtime.ParseInputs(t.inputs, p.templateVars(t), opts)
 		if err != nil {
@@ -718,6 +733,22 @@ func (p *Parser) parseOptions(i int) *compiled.ParseOptions {
 		Lookups:       t.lookups,
 		Functions:     p.functions,
 		ClearedInputs: t.clearedInputs,
+		// lookup(template=...) reads the first template of that name in
+		// TTP's _templates (#306): an earlier one's results of this
+		// parse, a per_input template's own results so far, or else the
+		// results of the last parse (none before the first).
+		LookupTemplates: func(name string) (interface{}, bool, bool) {
+			for j, other := range p.templates {
+				if other.own || other.name != name {
+					continue
+				}
+				if j == i && other.compiled.ResultsMethod == "per_input" {
+					return nil, true, true
+				}
+				return other.lookupFormed, false, true
+			}
+			return nil, false, false
+		},
 	}
 }
 

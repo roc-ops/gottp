@@ -1,0 +1,6 @@
+<group name="m.x.{{ k }}">
+map {{ k }} {{ v }}
+</group>
+<group name="g" lookup="n, group='m.x', add_field='f'">
+interface {{ n }}
+</group>

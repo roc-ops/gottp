@@ -47,10 +47,10 @@ Not supported
 
 * Group ``str_to_unicode`` is skipped, with a warning
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-str_to_unicode>`__).
-* ``lookup``'s ``template=`` and ``group=`` sources (another template's or
-  group's results), in the match and the group function, are ignored; the
-  group function warns
-  (`#306 <https://github.com/roc-ops/gottp/issues/306>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-lookup-with-the-template-or-group-source-306>`__).
+* ``lookup(template=...)`` doesn't see a later template's results from an
+  earlier ``Parse()``, and a group with a match variable
+  ``lookup(template=...)`` or ``lookup(group=...)`` isn't streamable
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#lookup-with-the-template-or-group-source-306>`__).
 * Cerberus validation (group ``validate`` and ``cerberus``, output
   ``validate``) fails the compile for a schema Cerberus rejects, where TTP
   raises when the function runs, for a schema with Python code in it (a

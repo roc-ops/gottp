@@ -1,0 +1,15 @@
+<template>
+<template name="b">
+<group name="maps.{{ k }}">
+map {{ k }} {{ v }}
+</group>
+</template>
+<template name="a">
+<group name="g" lookup="n, template='b.maps', add_field='f'">
+interface {{ n }}
+</group>
+<group name="h">
+port {{ p | lookup(template="b.maps") }}
+</group>
+</template>
+</template>

@@ -13,9 +13,11 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 ### Group `str_to_unicode`
 - **gottp:** `str_to_unicode` is skipped (Go strings are already Unicode).
 
-### Group `lookup` with the `template=` or `group=` source (#306)
-- **gottp:** the group function `lookup` (`lookup=` or `functions="lookup(...)"`) reads its table from `name=` only. With `template=` or `group=` and no `name=`, it compiles with a warning and keeps the record as it is.
-- **Python TTP 0.10.1:** looks the value up in another template's results (`template=`, its first input's) or in a group's results so far (`group=`). Tracked in #306, with the match function's `template=` and `group=`.
+### `lookup` with the `template=` or `group=` source (#306)
+- **gottp:** the match and the group function `lookup` read another template's results (`template=`) or a group's (`group=`) as TTP does: an earlier template's results before its outputs, the template's own earlier inputs', and for the group function the current input's records saved so far. A later template's results are those of its last `Parse()` with the Python-style API, before its outputs ran, and none with `CompiledTemplate.Parse` (`IndexError`, as in TTP's first parse). A group with a match variable `lookup(template=...)` or `lookup(group=...)` is not streamable.
+- **Python TTP 0.10.1:** a later template's results are what its last `parse()` left, after its outputs ran (`run_outputs` replaces them). It has no streaming.
+- **Why:** the results a later template's outputs return are no lookup table; a stream doesn't keep the results of earlier inputs.
+- **Test status:** `gottp-repros/issue306_*` and the four `test_group_lookup` suite cases pass; `TestLookupTemplateRaises` and `TestLookupResultsNotStreamable`.
 
 ### Output `validate_yangson` and the `n2g` formatter fail the parse (#276, #277)
 - **gottp:** both wrap large Python libraries (yangson, N2G) that gottp doesn't port. A template that uses `validate_yangson` (as an attribute or in `functions=`) or `format="n2g"` compiles with a `GetWarnings()` entry, and the parse fails with `output function validate_yangson is not supported by gottp` or `output format n2g is not supported by gottp`. Before v0.2, `validate_yangson` was skipped silently and `n2g` failed with `unknown output format: n2g`. For YANG validation use a group's `yang=` attribute with `ParseWithValidation` (see `docs/source/YANG Validation.rst`).
@@ -592,7 +594,6 @@ Inside a group, both load only the extended template's `<group>` and `<extend>` 
 
 These are tracked as issues in the "v0.3 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
 
-- `lookup(template=...)` and `lookup(group=...)` are ignored, in the match and the group function (#306).
 - The `ini` loader doesn't follow configparser: `[DEFAULT]` keys aren't added to every section, and `%(name)s` interpolation and continuation lines aren't read (#307).
 - `ParserOptions` has no counterpart for `ttp()`'s `dynamic_path_key_to_int` (#385).
 - A variable passed with `ttp(vars=...)` (or `add_vars` before `add_template`) whose value names a variable getter (`gethostname`) runs the getter in TTP; gottp keeps the name as text (#399).

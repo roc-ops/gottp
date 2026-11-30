@@ -1,0 +1,3 @@
+<group name="m.{{ n }}" lookup="n, group='m', add_field='f'">
+interface {{ n }} {{ v }}
+</group>

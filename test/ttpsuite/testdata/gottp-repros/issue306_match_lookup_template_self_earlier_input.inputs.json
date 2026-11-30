@@ -1,0 +1,12 @@
+[
+ {
+  "name": "Default_Input",
+  "data": "map Gi1 one\n",
+  "template_name": "_all_"
+ },
+ {
+  "name": "Default_Input",
+  "data": "map Gi2 two\ninterface Gi1\n",
+  "template_name": "_all_"
+ }
+]

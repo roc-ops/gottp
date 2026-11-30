@@ -37,6 +37,7 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	if options != nil {
 		r.parseOptVars = options.Vars
 		r.templateResults = options.TemplateResults
+		r.lookupTemplates = options.LookupTemplates
 		r.clearedInputs = options.ClearedInputs
 		r.parseMacroLimits = options.MacroLimits
 		if options.GlobalVars != nil {
@@ -687,7 +688,28 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	}
 	var groupItems map[string][]interface{}
 
+	// TTP's template_obj.results while this template parses, for the
+	// lookups' template= and group= sources (#306): a per_input
+	// template's results of earlier parses, then of each input parsed so
+	// far. Formed only when a lookup asks, from copies, so the results
+	// are formed once, at the end, as before.
+	done := 0
+	if perInput {
+		var prior []interface{}
+		if options != nil {
+			prior = options.PriorResults
+		}
+		r.earlierResults = func() []interface{} {
+			out := append([]interface{}{}, prior...)
+			for _, d := range datums[:done] {
+				out = append(out, formResultsView(resultsPerInput[d.key], groupItems[d.key]))
+			}
+			return out
+		}
+	}
+
 	for i, d := range datums {
+		done = i
 		if len(parsedBy[i]) == 0 {
 			continue
 		}
@@ -727,6 +749,7 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 		}
 	}
 
+	r.earlierResults = nil
 	if obs != nil {
 		obs.build(sourceMap, getResultsMap)
 		r.smObs = nil
@@ -796,6 +819,16 @@ func formResultsWithItems(result map[string]interface{}, items []interface{}) in
 		datum = append(datum, result)
 	}
 	return append(datum, items...)
+}
+
+// formResultsView is formResultsWithItems without changing result: it
+// forms a shallow copy.
+func formResultsView(result map[string]interface{}, items []interface{}) interface{} {
+	cp := make(map[string]interface{}, len(result))
+	for k, v := range result {
+		cp[k] = v
+	}
+	return formResultsWithItems(cp, items)
 }
 
 // resolveGroupOutputs returns, for each top group with an output=

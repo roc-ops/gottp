@@ -1,0 +1,8 @@
+<template results="per_template">
+<group name="g" lookup="n, group='m', add_field='f'">
+interface {{ n }}
+</group>
+<group name="m.{{ k }}">
+map {{ k }} {{ v }}
+</group>
+</template>

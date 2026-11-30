@@ -127,22 +127,6 @@
   "test_ttp_parser_methods/test_get_template_method_nested_templates": {
    "reason": "design: python macro (the <extend macro=...> functions use f-strings); gottp-repros/issue347_get_template_nested_extends is the same template with the macros written without f-strings, and matches"
   },
-  "test_group_lookup/test_group_lookup_in_template_results_per_input_action_update": {
-   "issue": 306,
-   "reason": "group lookup= with the template= source (another template's results) is not supported; gottp warns and keeps the record"
-  },
-  "test_group_lookup/test_group_lookup_in_template_results_per_template_action_add_field": {
-   "issue": 306,
-   "reason": "group lookup= with the template= source (another template's results) is not supported; gottp warns and keeps the record"
-  },
-  "test_group_lookup/test_group_lookup_using_group_from_another_input_action_update": {
-   "issue": 306,
-   "reason": "group lookup= with the group= source (another group's results) is not supported; gottp warns and keeps the record"
-  },
-  "test_group_lookup/test_group_lookup_using_group_in_same_input_action_update": {
-   "issue": 306,
-   "reason": "group lookup= with the group= source (another group's results) is not supported; gottp warns and keeps the record"
-  },
   "test_misc/test_inner_group_strange_parsing_results": {
    "reason": "design: python macro (uses _ttp_[\"match\"][\"to_ip\"], str.format and the ipaddress object API)"
   },
