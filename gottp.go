@@ -618,6 +618,15 @@ func (ct *CompiledTemplate) ParseStream(
 			return &TemplateNotStreamableError{Reasons: reasons}
 		}
 	}
+	if children {
+		// The children share one global_vars, as TTP's templates do (#339).
+		o := &compiled.ParseOptions{}
+		if opts != nil {
+			*o = *opts
+		}
+		o.GlobalVars = make(map[string]interface{})
+		opts = o
+	}
 	for _, t := range targets {
 		err := t.rt.ParseStream(inputMap, varMap, opts, fn)
 		// Translate the internal stream-gate error into the public one.
@@ -703,12 +712,15 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		KeyFields:         make(map[string][]string),
 	}
 	var merged *compiled.SourceMap
+	// The children share one global_vars, as TTP's templates do (#339).
+	globalVars := make(map[string]interface{})
 	for i, t := range targets {
 		names[i] = t.name
 		o := &compiled.ParseOptions{}
 		if opts != nil {
 			*o = *opts
 		}
+		o.GlobalVars = globalVars
 		o.TemplateResults = func(name string) (interface{}, bool) {
 			for j := 0; j < i; j++ {
 				if names[j] == name {

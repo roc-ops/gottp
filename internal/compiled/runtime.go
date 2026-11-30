@@ -473,6 +473,12 @@ type ParseOptions struct {
 	// groups= or functions. A group's input= still picks the inputs that
 	// group parses.
 	ClearedInputs bool
+	// GlobalVars, when not nil, is the map the parse's record() and
+	// count(globvar=) write and its functions and macros read (TTP's
+	// _ttp_["global_vars"]) in place of a new one: the parses of a
+	// template's child templates share one, as TTP's templates share its
+	// global_vars (#339).
+	GlobalVars map[string]interface{}
 	// MacroLimits bound each macro call of the parse, over the template's
 	// (Runtime.SetMacroLimits): see macro.Limits and macro.ResolveLimits.
 	MacroLimits macro.Limits

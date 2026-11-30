@@ -1,0 +1,16 @@
+<template name="first">
+<group name="a">
+hostname {{ host | record("g") | count(globvar="n") }}
+</group>
+</template>
+<template name="second">
+<macro>
+def m(data):
+    data["g"] = _ttp_["global_vars"].get("g")
+    data["n"] = _ttp_["global_vars"].get("n")
+    return data
+</macro>
+<group name="b" macro="m">
+interface {{ intf }}
+</group>
+</template>
