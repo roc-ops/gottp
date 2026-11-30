@@ -1675,6 +1675,13 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 
 		// Get function from registry (checks runtime overrides first)
 		fn, ok := r.getMatchFunc(funcName)
+		if ok && builtin && (funcName == "lookup" || funcName == "rlookup" || funcName == "gpvlookup") {
+			// A table name that isn't a string, or a list or dict value
+			// for lookup, raises in TTP before the table is read.
+			if err := match.LookupArgError(funcName, match.BoundArgs(c), result); err != nil {
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, c.Text, err, raiseNote(err))}
+			}
+		}
 		if ok && builtin {
 			// TTP's function on a value or arguments that aren't strings,
 			// as Python runs it (#326), and the functions PyCall ports

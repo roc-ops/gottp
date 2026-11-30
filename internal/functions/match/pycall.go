@@ -93,6 +93,14 @@ func PyCall(name string, value interface{}, args []interface{}, env Env) (result
 			return value, true, nil
 		}
 		return nil, false, nil
+	case "greaterthan", "lessthan":
+		if _, ok := value.(pyipaddr.Value); ok {
+			// data.strip() raises on the object before the argument is
+			// read. The registry's function would get the object's text
+			// and drop the match instead.
+			return nil, true, noAttr(value, "strip")
+		}
+		return nil, false, nil
 	case "append", "prepend":
 		return pyAppend(name, value, args, env)
 	case "unrange":
@@ -348,6 +356,10 @@ func pyAppend(name string, value interface{}, args []interface{}, env Env) (inte
 		if !ok {
 			if name == "append" {
 				return nil, true, pymethod.Raise("TypeError", "can only concatenate str (not \"%s\") to str", pymethod.TypeName(char))
+			}
+			if _, isList := char.([]interface{}); isList {
+				// A list variable: list + str.
+				return nil, true, pymethod.Raise("TypeError", "can only concatenate list (not \"str\") to list")
 			}
 			return nil, true, pymethod.Raise("TypeError", "unsupported operand type(s) for +: '%s' and 'str'", pymethod.TypeName(char))
 		}
@@ -803,8 +815,14 @@ func pyIPInfo(value interface{}, args []interface{}) (interface{}, error) {
 	if !ok {
 		return value, nil
 	}
+	// The first exception an attribute raises fails ip_info, as in Python
+	// (exploded of an IPv6 address with a scope id).
+	var attrErr *pyipaddr.Error
 	attr := func(v pyipaddr.Value, name string) interface{} {
-		r, _, _ := pyipaddr.Attr(v, name)
+		r, _, err := pyipaddr.Attr(v, name)
+		if err != nil && attrErr == nil {
+			attrErr = err
+		}
 		if ipv, isIP := r.(pyipaddr.Value); isIP {
 			return ipv.String()
 		}
@@ -824,11 +842,17 @@ func pyIPInfo(value interface{}, args []interface{}) (interface{}, error) {
 		for _, k := range []string{"compressed", "exploded", "hostmask", "ip", "is_link_local", "is_loopback", "is_multicast", "is_private", "is_reserved", "is_unspecified", "max_prefixlen", "netmask", "network", "version", "with_hostmask", "with_netmask", "with_prefixlen"} {
 			out[k] = attr(x, k)
 		}
+		if attrErr != nil {
+			return nil, pymethod.Raise(attrErr.Type, "%s", attrErr.Msg)
+		}
 		return out, nil
 	case pyipaddr.Address:
 		out := map[string]interface{}{"ip": x.String()}
 		for _, k := range []string{"compressed", "exploded", "is_link_local", "is_loopback", "is_multicast", "is_private", "is_reserved", "is_unspecified", "max_prefixlen", "version"} {
 			out[k] = attr(x, k)
+		}
+		if attrErr != nil {
+			return nil, pymethod.Raise(attrErr.Type, "%s", attrErr.Msg)
 		}
 		return out, nil
 	}

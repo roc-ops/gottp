@@ -863,10 +863,11 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 						if cl, err := call.Parse(part); err == nil && cl.Name == "set" {
 							if len(cl.Args) == 0 {
 								// extract_set reads data["args"][0] (#329): a
-								// tuple for a call with parentheses, a list
-								// for a bare name.
+								// tuple when get_attributes evaluated text in
+								// the parentheses, the empty list it starts
+								// with for a bare name or set().
 								kind := "list"
-								if strings.Contains(cl.Text, "(") {
+								if open := strings.Index(cl.Text, "("); open >= 0 && strings.HasSuffix(cl.Text, ")") && len(cl.Text)-open > 2 {
 									kind = "tuple"
 								}
 								return nil, fmt.Errorf("group %q, match variable %q: %s: IndexError: %s index out of range (Python TTP fails to load the template with this exception: a set() on a line without text takes its value as a positional argument)", group.Name, varName, cl.Text, kind)

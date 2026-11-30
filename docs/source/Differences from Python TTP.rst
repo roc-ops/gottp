@@ -173,8 +173,9 @@ Matching and regexes
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#ipaddress-attributes-and-methods-gottp-doesnt-port-324>`__).
 * ``rlookup`` and ``gpvlookup`` fail the parse when more than one key of a
   table whose order gottp doesn't know (a lookup's top level, an ``ini``
-  section) matches and the order matters; ``replaceall`` runs a dict
-  variable's replacements in sorted key order
+  section) matches and the order matters, and ``replaceall`` fails the
+  parse when a dict variable's replacements give a result the order
+  changes
   (`rlookup <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#rlookup-and-gpvlookup-on-a-table-whose-key-order-gottp-doesnt-know-328-370>`__,
   `replaceall <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#replaceall-with-a-dict-variable-336-369>`__).
 * ``to``, ``notstartswith`` and ``notendswith`` are gottp extensions

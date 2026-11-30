@@ -339,3 +339,68 @@ func globClass(p, s []rune) (match bool, rest []rune, ok bool) {
 	}
 	return in != negate, rest, true
 }
+
+// LookupArgError is the Python exception TTP's lookup, rlookup or
+// gpvlookup (name) raises before reading its table, or nil. bound is the
+// call's arguments bound to the function's parameters (BoundArgs), as
+// written, and value the match's value:
+//
+//   - the table name is split on "." (name.split), which raises
+//     AttributeError for a name that isn't a string: rlookup and gpvlookup
+//     always split their name, lookup the first of name, template and
+//     group that is true (lookup(0) returns the value);
+//   - lookup then indexes its table with the value, which raises TypeError
+//     for a list or a dict (to_list | lookup("t")).
+func LookupArgError(name string, bound map[string]interface{}, value interface{}) error {
+	if bound == nil {
+		return nil
+	}
+	var table interface{}
+	switch name {
+	case "lookup":
+		found := false
+		for _, p := range [...]string{"name", "template", "group"} {
+			if pyTruthy(bound[p]) {
+				table, found = bound[p], true
+				break
+			}
+		}
+		if !found {
+			return nil
+		}
+	case "rlookup", "gpvlookup":
+		table = bound["name"]
+	default:
+		return nil
+	}
+	if _, ok := table.(string); !ok {
+		return noAttr(table, "split")
+	}
+	if name == "lookup" && unhashable(value) {
+		return unhashableError(value)
+	}
+	return nil
+}
+
+// pyTruthy is Python's bool(v) for the values a call's arguments hold.
+func pyTruthy(v interface{}) bool {
+	switch t := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return t
+	case string:
+		return t != ""
+	case int:
+		return t != 0
+	case int64:
+		return t != 0
+	case float64:
+		return t != 0
+	case []interface{}:
+		return len(t) > 0
+	case map[string]interface{}:
+		return len(t) > 0
+	}
+	return true
+}

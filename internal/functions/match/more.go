@@ -900,27 +900,55 @@ func replaceall(value interface{}, args []string, kwargs map[string]interface{})
 
 // replaceDict runs replaceall's replacements from the dict variable name:
 // each key replaces its text, or each text of its list. TTP runs them in
-// the order the dict is written, which gottp's dicts don't keep (#336);
-// gottp runs them in sorted key order.
+// the order the dict is written, which gottp's dicts don't keep (#369).
+// When no key's texts can change another's matches (dictTextsIndependent),
+// any order gives TTP's result; otherwise a dict of up to maxDictOrders
+// keys runs in every order, and a result that the order changes fails the
+// parse, as does a larger dict, rather than guess.
 func replaceDict(name string, dict map[string]interface{}, data string) (string, error) {
 	keys := make([]string, 0, len(dict))
 	for k := range dict {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	texts := make(map[string][]string, len(keys))
 	for _, k := range keys {
 		switch old := dict[k].(type) {
 		case []interface{}:
 			for _, item := range old {
 				if s, ok := item.(string); ok {
-					data = strings.ReplaceAll(data, s, k)
+					texts[k] = append(texts[k], s)
 				}
 			}
 		case string:
-			data = strings.ReplaceAll(data, old, k)
+			texts[k] = []string{old}
 		}
 	}
-	return data, nil
+	run := func(order []string) string {
+		s := data
+		for _, k := range order {
+			for _, old := range texts[k] {
+				s = strings.ReplaceAll(s, old, k)
+			}
+		}
+		return s
+	}
+	out := run(keys)
+	if len(keys) > 1 && !dictTextsIndependent(keys, texts) {
+		orderErr := fmt.Errorf("replaceall(%q): the result may depend on the order of the dict's keys, which gottp doesn't keep (Python TTP replaces in the order the dict is written; #369): %w", name, ErrNotPorted)
+		if len(keys) > maxDictOrders {
+			return "", orderErr
+		}
+		same := true
+		permute(keys, func(order []string) bool {
+			same = run(order) == out
+			return same
+		})
+		if !same {
+			return "", orderErr
+		}
+	}
+	return out, nil
 }
 
 // resuball is TTP's resuball(data, *args): with more than one argument the
@@ -1104,19 +1132,26 @@ func dictReplacementsIndependent(keys []string, regexes map[string][]string) boo
 			}
 		}
 	}
+	return dictTextsIndependent(keys, regexes)
+}
+
+// dictTextsIndependent reports whether no text of one key overlaps a text
+// or the replacement (the key) of another (dictTextsOverlap), so that the
+// keys' replacements, of plain text, give the same result in any order.
+func dictTextsIndependent(keys []string, texts map[string][]string) bool {
 	for i, ki := range keys {
 		for _, kj := range keys[i+1:] {
-			for _, ri := range regexes[ki] {
+			for _, ri := range texts[ki] {
 				if dictTextsOverlap(ri, kj) {
 					return false
 				}
-				for _, rj := range regexes[kj] {
+				for _, rj := range texts[kj] {
 					if dictTextsOverlap(ri, rj) {
 						return false
 					}
 				}
 			}
-			for _, rj := range regexes[kj] {
+			for _, rj := range texts[kj] {
 				if dictTextsOverlap(rj, ki) {
 					return false
 				}

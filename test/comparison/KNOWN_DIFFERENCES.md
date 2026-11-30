@@ -364,9 +364,15 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 - **Test status:** `TestReverseLookupKeyOrder`; `gottp-repros/issue328_rlookup` and `issue328_gpvlookup` pass.
 
 ### `replaceall` with a dict variable (#336, #369)
-- **gottp:** runs the dict's replacements in sorted key order.
-- **Python TTP 0.10.1:** runs them in the order the dict is written, so the result differs when one key's replacement changes text another key replaces.
-- **Why:** gottp's `<vars>` dicts don't keep their key order. Tracked in #369 (and #336 for `resuball`).
+- **gottp:** doesn't know the order the dict is written in. When no key's texts overlap another key's texts or the key itself, every order gives the same result, which is TTP's. Otherwise gottp runs the replacements in every order (a dict of up to 6 keys), and a result the order changes fails the parse with an error saying so, as does a larger dict with overlapping texts. `resuball` does the same (#336).
+- **Python TTP 0.10.1:** runs them in the order the dict is written, so the result differs when one key's replacement changes text another key replaces (`D = {"Z": ["xy"], "A": ["x"]}` gives `Z` for `xy`).
+- **Why:** gottp's `<vars>` dicts don't keep their key order; failing is better than guessing. Keeping the order is tracked in #369.
+- **Test status:** `TestReplaceallDictOrder`.
+
+### `ip_info | to_str` key order (#382)
+- **gottp:** `to_str` of `ip_info`'s dict writes its keys in sorted order.
+- **Python TTP 0.10.1:** writes them in the order `ip_info` builds the dict (`'ip'` first for an address).
+- **Why:** gottp's dicts don't keep their order. The dict's keys and values are the same, and so is the JSON output. Tracked in #382.
 
 ### A match variable's `chain()` naming a variable given only when parsing (#357, #372)
 - **gottp:** a match variable's `chain("name")` is read when the template compiles, from its `<vars>` and, with the Python-style API, `ParserOptions.Vars` and the variables `AddVars` added before `AddTemplate`, as TTP reads it when it builds the template (`vars=`, `add_vars` before `add_template`). A variable passed only to `CompiledTemplate.Parse` or in `ParseOptions.Vars`, which have no TTP counterpart, comes too late: the `chain()` is dropped, with a compile warning when no variable of that name is known then.

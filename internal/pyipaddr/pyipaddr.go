@@ -576,9 +576,15 @@ func text(v interface{}) string {
 	return call.Str(v)
 }
 
-// bigInt returns v as an int when it is a Python int (not a bool).
+// bigInt returns v as an int when it is a Python int. A bool is an int
+// in Python, so True is the address 1 (ip_network(True) is 0.0.0.1/32).
 func bigInt(v interface{}) (*big.Int, bool) {
 	switch x := v.(type) {
+	case bool:
+		if x {
+			return big.NewInt(1), true
+		}
+		return big.NewInt(0), true
 	case int:
 		return big.NewInt(int64(x)), true
 	case int64:

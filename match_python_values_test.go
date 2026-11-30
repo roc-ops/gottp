@@ -44,6 +44,10 @@ func TestMatchFunctionPythonValueRaises(t *testing.T) {
 		// #324: ipaddress objects.
 		{"contains of an address", g(`v {{ v | to_ip | contains("1") }}`), "v 10.0.0.1\n", "TypeError: argument of type 'IPv4Address' is not iterable"},
 		{"isdigit of an interface", g("v {{ v | PHRASE | to_ip | isdigit }}"), "v 10.0.0.1 255.0.0.0\n", "AttributeError: 'IPv4Interface' object has no attribute 'strip'"},
+		{"greaterthan of an address", g(`v {{ v | to_ip | greaterthan("5") }}`), "v 10.0.0.1\n", "AttributeError: 'IPv4Address' object has no attribute 'strip'"},
+		{"lessthan of an IPv6 address", g(`v {{ v | to_ip | lessthan("5") }}`), "v fe80::1\n", "AttributeError: 'IPv6Address' object has no attribute 'strip'"},
+		{"greaterthan of a network", g(`v {{ v | to_net | greaterthan("5") }}`), "v 10.0.0.0/8\n", "AttributeError: 'IPv4Network' object has no attribute 'strip'"},
+		{"greaterthan after an address's missing prefixlen", g(`v {{ v | to_ip | prefixlen | greaterthan("5") }}`), "v 10.0.0.1\n", "AttributeError: 'IPv4Address' object has no attribute 'strip'"},
 		{"to_int of a network", g("v {{ v | to_net | to_int }}"), "v 10.0.0.0/8\n", "TypeError: int() argument must be a string, a bytes-like object or a real number, not 'IPv4Network'"},
 		{"to_net with host bits", g("v {{ v | to_net }}"), "v 10.0.0.1/8\n", "ValueError: 10.0.0.1/8 has host bits set"},
 		{"to_net of text", g("v {{ v | to_net }}"), "v abc\n", "ValueError: 'abc' does not appear to be an IPv4 or IPv6 network"},
@@ -55,6 +59,16 @@ func TestMatchFunctionPythonValueRaises(t *testing.T) {
 		{"cidr_match of text", g(`v {{ v | cidr_match("abc") }}`), "v 10.0.0.1\n", "ValueError: 'abc' does not appear to be an IPv4 or IPv6 network"},
 		{"cidr_match with host bits", g(`v {{ v | cidr_match("10.0.0.1/8") }}`), "v 10.0.0.1\n", "ValueError: 10.0.0.1/8 has host bits set"},
 		{"cidr_match of a list", g("v {{ v | cidr_match([1]) }}"), "v 10.0.0.1\n", "TypeError: unhashable type: 'list'"},
+		{"ip_info of a scoped IPv6 address", g("v {{ v | to_ip | ip_info }}"), "v fe80::1%eth0\n", "AddressValueError: Only hex digits permitted in '1%eth0' in 'fe80::1%eth0'"},
+		// The lookups' table name and value.
+		{"lookup of a list", "<lookup name=\"t\" load=\"python\">\na = \"x\"\n</lookup>\n" + g(`v {{ v | to_list | lookup("t") }}`), "v a\n", "TypeError: unhashable type: 'list'"},
+		{"lookup of an int name", "<lookup name=\"t\" load=\"python\">\na = \"x\"\n</lookup>\n" + g("v {{ v | lookup(1) }}"), "v a\n", "AttributeError: 'int' object has no attribute 'split'"},
+		{"rlookup of None", "<lookup name=\"t\" load=\"python\">\na = \"x\"\n</lookup>\n" + g("v {{ v | rlookup(None) }}"), "v a\n", "AttributeError: 'NoneType' object has no attribute 'split'"},
+		{"gpvlookup of a template= int", "<lookup name=\"t\" load=\"python\">\na = \"x\"\n</lookup>\n" + g("v {{ v | lookup(template=2) }}"), "v a\n", "AttributeError: 'int' object has no attribute 'split'"},
+		// count's and prepend's variables.
+		{"count of a list", g("v {{ v | count([1]) }}"), "v a\n", "TypeError: unhashable type: 'list'"},
+		{"count of a list variable", "<vars>\nL = [1]\n</vars>\n" + g(`v {{ v | count("L") }}`), "v a\n", "TypeError: 'int' object is not iterable"},
+		{"prepend of a list variable", "<vars>\nL = [1]\n</vars>\n" + g(`v {{ v | prepend("L") }}`), "v a\n", "TypeError: can only concatenate list (not \"str\") to list"},
 		// #327: arguments TTP reads as text.
 		{"item of a variable name", "<vars>\nN = \"1\"\n</vars>\n" + g("v {{ v | item(N) }}"), "v abc\n", "ValueError: invalid literal for int() with base 10: 'N'"},
 		{"append of a list variable", "<vars>\nL = [\"a\"]\n</vars>\n" + g("v {{ v | append(L) }}"), "v abc\n", "TypeError: can only concatenate str (not \"list\") to str"},
@@ -165,6 +179,8 @@ func TestTextlessSetWithoutValue(t *testing.T) {
 		{`set(match_line="z")`, "IndexError: tuple index out of range"},
 		{"set(foo=1)", "IndexError: tuple index out of range"},
 		{"set", "IndexError: list index out of range"},
+		{"set()", "IndexError: list index out of range"},
+		{"set( )", "IndexError: tuple index out of range"},
 	} {
 		p := NewParser()
 		err := p.AddTemplate("<group name=\"g\">\ni {{ n }}\n{{ f | " + tt.call + " }}\n</group>")
@@ -217,5 +233,46 @@ func TestMatchChainParserVars(t *testing.T) {
 	}
 	if got, want := run(NewParser(), true), `[[{"g":{"x":"1","z":"v"}}]]`; got != want {
 		t.Errorf("AddVars after AddTemplate: %s, want %s", got, want)
+	}
+}
+
+// replaceall with a dict variable runs its replacements in the order the
+// dict is written in TTP, which gottp doesn't keep (#369): keys whose texts
+// don't overlap give TTP's result, and a result the order changes fails
+// the parse.
+func TestReplaceallDictOrder(t *testing.T) {
+	vars := "<vars>\nD = {\"Z\": [\"xy\"], \"A\": [\"x\"]}\nE = {\"Z\": [\"ab\"], \"A\": \"cd\"}\n</vars>\n"
+	g := func(line string) string { return vars + "<group name=\"g\">\n" + line + "\n</group>" }
+	_, err := parsePython(t, g(`v {{ v | replaceall("D") }}`), "v xy\n")
+	if err == nil || !strings.Contains(err.Error(), "the result may depend on the order of the dict's keys") {
+		t.Errorf("replaceall with overlapping texts: error = %v", err)
+	}
+	for data, want := range map[string]string{"v q\n": "q", "v abcd\n": "ZA"} {
+		name := "D"
+		if data == "v abcd\n" {
+			name = "E"
+		}
+		res, err := parsePython(t, g(`v {{ v | replaceall("`+name+`") }}`), data)
+		if err != nil {
+			t.Fatalf("replaceall(%q) on %q: %v", name, data, err)
+		}
+		if got, want := mustJSON(t, res), `[[{"g":{"v":"`+want+`"}}]]`; got != want {
+			t.Errorf("replaceall(%q) on %q = %s, want %s", name, data, got, want)
+		}
+	}
+}
+
+// cidr_match(True) reads True as the int 1, as Python's ip_network does:
+// the network 0.0.0.1/32.
+func TestCidrMatchBool(t *testing.T) {
+	tpl := "<group name=\"g\">\nv {{ v | cidr_match(True) }}\n</group>"
+	for data, want := range map[string]string{"v 0.0.0.1\n": `[[{"g":{"v":"0.0.0.1"}}]]`, "v 10.0.0.1\n": `[[{}]]`} {
+		res, err := parsePython(t, tpl, data)
+		if err != nil {
+			t.Fatalf("%q: %v", data, err)
+		}
+		if got := mustJSON(t, res); got != want {
+			t.Errorf("%q: result = %s, want %s", data, got, want)
+		}
 	}
 }

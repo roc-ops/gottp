@@ -128,22 +128,28 @@ func getHostname(text string) interface{} {
 // yet becomes 1. Adding one to a value that isn't a number fails the parse
 // with Python's TypeError, as in TTP. The match's value is kept.
 func (r *Runtime) countMatch(c *call.Call, dv map[string]interface{}) error {
-	arg := func(i int, key string) string {
+	arg := func(i int, key string) interface{} {
 		if v, ok := c.Kwarg(key); ok {
-			return call.Str(v)
+			return v
 		}
 		if i < len(c.Args) {
-			return call.Str(c.Args[i])
+			return c.Args[i]
 		}
-		return ""
+		return nil
 	}
 	for i, key := range [...]string{"var", "globvar"} {
-		name := arg(i, key)
+		v := arg(i, key)
+		switch v.(type) {
+		case []interface{}, map[string]interface{}:
+			// _ttp_["vars"][var]: a list or dict can't be a key.
+			return fmt.Errorf("TypeError: unhashable type: '%s'", pyTypeName(v))
+		}
+		name := call.Str(v)
 		store := dv
 		if i == 1 {
 			store = r.recordedVars
 		}
-		if name == "" || name == "None" || store == nil {
+		if v == nil || name == "" || name == "None" || store == nil {
 			continue
 		}
 		old, ok := store[name]
@@ -177,7 +183,8 @@ func pyAddOne(v interface{}) (interface{}, error) {
 	case string:
 		return nil, fmt.Errorf(`TypeError: can only concatenate str (not "int") to str`)
 	case []interface{}:
-		return nil, fmt.Errorf(`TypeError: can only concatenate list (not "int") to list`)
+		// list += 1 is list.extend(1).
+		return nil, fmt.Errorf(`TypeError: 'int' object is not iterable`)
 	}
 	return nil, fmt.Errorf("TypeError: unsupported operand type(s) for +=: '%s' and 'int'", pyTypeName(v))
 }
