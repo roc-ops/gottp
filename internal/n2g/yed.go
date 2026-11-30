@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -440,7 +441,12 @@ func setAttributes(el *element, attributes interface{}) error {
 	for tag, attribsV := range m {
 		attribs, ok := attribsV.(map[string]interface{})
 		if !ok {
-			return pyError("TypeError", "'%s' object is not iterable", typeName(attribsV))
+			return unsupported("attributes for tag %s given as %s, not a dict", tag, typeName(attribsV))
+		}
+		for k := range attribs {
+			if strings.HasPrefix(k, "{") && !strings.Contains(k, "}") {
+				return unsupported("the attribute name %q (Python's ElementTree raises ValueError)", k)
+			}
 		}
 		if len(attribs) > 1 {
 			return unsupported("more than one attribute for tag %s, whose order gottp's results don't keep", tag)
@@ -465,7 +471,7 @@ func setAttributes(el *element, attributes interface{}) error {
 			}
 		}
 		if !exists {
-			if strings.ContainsAny(tag, "&<>\"' \t\n\r/=") || tag == "" {
+			if !xmlNCName.MatchString(tag) {
 				return unsupported("the attributes tag %q", tag)
 			}
 			n, err := fromString(`<y:` + tag + ` xmlns:y="` + nsY + `"/>`)
@@ -898,3 +904,7 @@ var yedMethods = map[string]bool{
 	"_load_yattrs": true, "_create_label_element": true, "_create_data_element": true,
 	"_node_exists": true, "_add_group_node": true, "_link_exists": true, "_find_node": true, "_find_link": true,
 }
+
+// xmlNCName is an ASCII XML name without a colon: a new attributes tag
+// that isn't one makes N2G's XML parser fail (expat), so gottp fails too.
+var xmlNCName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9._-]*$`)

@@ -41,6 +41,16 @@ func TestFormatUnsupported(t *testing.T) {
 			map[string]interface{}{"source": "a", "target": "b"},
 			map[string]interface{}{"source": map[string]interface{}{"id": "a", "url": "u"}, "target": "b"}), "update_node() got an unexpected keyword argument 'url'"},
 		"not a list": {nil, []interface{}{"x"}, "argument after ** must be a mapping"},
+		// #417 review: a key "{bad" panicked; a tag that isn't an XML name
+		// made a diagram where N2G's parser fails; pairs aren't a dict.
+		"unclosed qname": {nil, links(map[string]interface{}{"source": "a", "target": "b", "attributes": map[string]interface{}{
+			"LineStyle": map[string]interface{}{"{bad": "v"}}}), `the attribute name "{bad"`},
+		"tag not a name": {nil, links(map[string]interface{}{"source": "a", "target": "b", "attributes": map[string]interface{}{
+			"1abc": map[string]interface{}{"k": "v"}}}), `the attributes tag "1abc"`},
+		"tag dash": {nil, links(map[string]interface{}{"source": "a", "target": "b", "attributes": map[string]interface{}{
+			"-x": map[string]interface{}{"k": "v"}}}), `the attributes tag "-x"`},
+		"pairs": {nil, links(map[string]interface{}{"source": "a", "target": "b", "attributes": map[string]interface{}{
+			"Fill": []interface{}{[]interface{}{"color", "#fff"}}}}), "given as list, not a dict"},
 	} {
 		settings := tc.settings
 		if settings == nil {

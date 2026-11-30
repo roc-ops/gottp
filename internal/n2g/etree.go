@@ -161,6 +161,11 @@ func toString(root *element) string {
 			return
 		}
 		i := strings.LastIndex(q, "}")
+		if i < 0 {
+			// yed.go refuses such a key before it gets here.
+			qnames[q] = q
+			return
+		}
 		uri, local := q[1:i], q[i+1:]
 		prefix, ok := namespaces[uri]
 		if !ok {
