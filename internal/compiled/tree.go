@@ -505,23 +505,11 @@ func (t *treeRun) runRe(tg *treeGroup, start, end int) {
 		// so they don't change which. The group's matches are in run_re's
 		// order: start patterns in template order, then end patterns
 		// (which never start past the end).
-		var past map[int]int
-		kept := t.matches[:first]
-		for _, m := range t.matches[first:] {
-			if m.spanStart <= after {
-				kept = append(kept, m)
-				continue
-			}
-			if past == nil {
-				past = make(map[int]int)
-			}
-			n := past[m.spanStart]
-			past[m.spanStart] = n + 1
-			if n%2 == 1 {
-				kept = append(kept, m)
-			}
-		}
-		t.matches = kept
+		var past pastLineCount
+		kept := filterByLine(t.matches[first:], func(m *patternMatch) bool {
+			return m.spanStart <= after || past.keep(m.spanStart)
+		})
+		t.matches = t.matches[:first+len(kept)]
 	}
 
 	for _, pi := range tg.ordinary {

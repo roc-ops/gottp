@@ -1,7 +1,9 @@
 package compiled
 
 import (
+	"cmp"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/compiler"
@@ -275,25 +277,23 @@ func (sc *runReScope) narrow() (line, end, after int, ok bool) {
 // run_re found them (start patterns in template order, a match a
 // condition rejected included), it drops the 1st, 3rd, ... and keeps the
 // 2nd, 4th, ... (#181). The returned function counts them, so it must see
-// each match once, a line's start matches in that order.
+// each match once, a line's start matches together and in that order:
+// ParseStream sees them so, line by line; Parse calls it through
+// filterByLine. It counts only the current line's matches, so streaming
+// past the end holds nothing per line.
 func (sc *runReScope) cutKeep() func(pi, start, end int) bool {
 	_, cut, after, ok := sc.narrow()
 	if !ok {
 		return nil
 	}
-	var past map[int]int // start matches seen per line past the end
+	var past pastLineCount
 	return func(pi, start, end int) bool {
 		switch sc.role(pi) {
 		case compiler.RoleStart:
 			if start <= after {
 				return true
 			}
-			if past == nil {
-				past = make(map[int]int)
-			}
-			n := past[start]
-			past[start] = n + 1
-			return n%2 == 1
+			return past.keep(start)
 		case compiler.RoleEnd:
 			return true
 		default:
@@ -398,4 +398,58 @@ func raiseNote(err error) string {
 		return " (a gottp limit: Python TTP's macros can do this)"
 	}
 	return " (Python TTP's parse fails with this exception)"
+}
+
+// pastLineCount picks, of the start matches of one line past run_re's end,
+// the ones TTP keeps: the 2nd, 4th, ... (#181, runReScope.cutKeep). It
+// must see a line's matches together; it keeps only the current line's
+// count.
+type pastLineCount struct {
+	line, n int
+	started bool
+}
+
+// keep counts a start match past the end at input offset start and
+// reports whether TTP keeps it.
+func (c *pastLineCount) keep(start int) bool {
+	if !c.started || start != c.line {
+		c.line, c.n, c.started = start, 0, true
+	} else {
+		c.n++
+	}
+	return c.n%2 == 1
+}
+
+// filterByLine keeps the matches of ms that keep accepts, in their order
+// in ms, reusing ms. keep must see each line's matches together
+// (pastLineCount), but run_re's order is pattern by pattern, so when ms
+// isn't already in input order keep sees the matches stably sorted by
+// start: a line's matches together, in their order in ms.
+func filterByLine(ms []patternMatch, keep func(m *patternMatch) bool) []patternMatch {
+	sorted := slices.IsSortedFunc(ms, func(a, b patternMatch) int { return cmp.Compare(a.spanStart, b.spanStart) })
+	if sorted {
+		kept := ms[:0]
+		for i := range ms {
+			if keep(&ms[i]) {
+				kept = append(kept, ms[i])
+			}
+		}
+		return kept
+	}
+	order := make([]int, len(ms))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(ms[a].spanStart, ms[b].spanStart) })
+	drop := make([]bool, len(ms))
+	for _, i := range order {
+		drop[i] = !keep(&ms[i])
+	}
+	kept := ms[:0]
+	for i := range ms {
+		if !drop[i] {
+			kept = append(kept, ms[i])
+		}
+	}
+	return kept
 }

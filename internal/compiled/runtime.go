@@ -852,13 +852,9 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 	// run_re narrows the region to the last end match: matches past it are
 	// dropped (#139).
 	if keep := sc.cutKeep(); keep != nil {
-		kept := allMatches[:0]
-		for _, m := range allMatches {
-			if keep(m.patternIdx, m.spanStart, m.spanEnd) {
-				kept = append(kept, m)
-			}
-		}
-		allMatches = kept
+		allMatches = filterByLine(allMatches, func(m *patternMatch) bool {
+			return keep(m.patternIdx, m.spanStart, m.spanEnd)
+		})
 	}
 	return func() (interface{}, []yangJob, error) {
 		return r.finishFlatMatches(group, inputData, vars, allMatches, startFound)
