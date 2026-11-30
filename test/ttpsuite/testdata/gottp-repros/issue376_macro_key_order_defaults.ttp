@@ -1,0 +1,11 @@
+<macro>
+def m(data):
+    data["keys"] = list(data.keys())
+    return data
+</macro>
+<group name="intf" macro="m" del="q">
+interface {{ intf }} {{ q }}
+ description {{ desc | default("none") }}
+ {{ zz | set("zv") }}
+ {{ aa | set("av") }}
+</group>

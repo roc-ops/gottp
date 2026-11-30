@@ -95,6 +95,9 @@ type groupStep struct {
 type groupPipeline struct {
 	// group is the group the pipeline is built for.
 	group *compiler.CompiledGroup
+	// varOrder is the group's variables in template order, the order a
+	// record's defaults are added in, after its matched values (#376).
+	varOrder []string
 	// defaults are the values step 1 fills in; nil when there are none.
 	defaults map[string]interface{}
 	// defaultString is the group's default= attribute when it is a string,
@@ -187,6 +190,13 @@ func (r *Runtime) parseVarsOverride(names []string) bool {
 
 func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]interface{}) *groupPipeline {
 	pl := &groupPipeline{macroLang: r.macroLanguage(), group: g}
+	for _, p := range g.Patterns {
+		for _, v := range p.VariableOrder {
+			if !slices.Contains(pl.varOrder, v) {
+				pl.varOrder = append(pl.varOrder, v)
+			}
+		}
+	}
 	r.buildDefaults(pl, g, vars)
 
 	custom := r.customAttrGroupFunctions(g)
@@ -783,9 +793,15 @@ type itemizeCtx struct {
 // (or, after itemize without a path, the itemized value) and whether it is
 // kept; itemized reports that the value is an itemized value, which the
 // caller saves as an item of a list at the group's path.
-func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, vars map[string]interface{}, mergeWithLast bool, ic *itemizeCtx) (value interface{}, keep, itemized bool, err error) {
+//
+// order is rec's keys in the order TTP's record has them (asmRecord.order,
+// #376), for its macros; nil for none.
+func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, vars map[string]interface{}, mergeWithLast bool, ic *itemizeCtx, order []string) (value interface{}, keep, itemized bool, err error) {
 	if ic != nil {
 		ic.rec = nil
+	}
+	if err := r.parseErr(); err != nil {
+		return nil, false, false, err
 	}
 	if rec == nil {
 		rec = make(map[string]interface{})
@@ -874,7 +890,7 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 			// A macro gets the value itself, which may not be a map: a
 			// macro's result is the next macro's data, whatever its type.
 			var v interface{}
-			v, ok, err = r.runMacros(pl, step.macros, value)
+			v, ok, err = r.runMacros(pl, step.macros, value, order)
 			if err != nil {
 				return nil, false, false, err
 			}
@@ -1012,25 +1028,43 @@ func (r *Runtime) itemizeToPath(ic *itemizeCtx, path []string, rec map[string]in
 // only after the last of them or before a Go macro, so a macro that changes
 // its argument in place and returns None keeps the change (#97). A Go macro
 // gets the Go map; it may change it in place and return nil to keep it.
-func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}) (interface{}, bool, error) {
+//
+// order is the record's keys in TTP's order (runPipeline): a Starlark
+// macro's data dict has them in that order, then any others, sorted.
+func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}, order []string) (interface{}, bool, error) {
 	useStarlark := pl.macroLang == "starlark"
 	var engine *macro.StarlarkModule
 	// sv holds the data as Starlark while Starlark macros run; nil when the
 	// data is the Go value in value.
 	var sv starlark.Value
 	var thread *starlark.Thread // shared by this record's Starlark macros
+	// conv converted value to sv, keeping identity, so a dict the record
+	// shares with others is one dict to the macros, and their edits of it
+	// are written back to the Go map every record holds (#383).
+	var conv *macro.Converter
 	// toGo turns sv back into Go. Between Starlark macros a tuple stays a
 	// real tuple, as in TTP; in Go it is a list, as in TTP's JSON results,
 	// and is saved like one (#146).
-	toGo := func() {
-		value = engine.StarlarkToGo(sv)
+	toGo := func(name string) error {
+		v, err := conv.ToGo(sv)
+		if err == nil {
+			err = conv.Flush()
+		}
+		if err != nil {
+			return fmt.Errorf("group macro %s failed: %w", name, err)
+		}
+		value = v
 		r.recordDictOrders(sv, value)
-		sv = nil
+		sv, conv = nil, nil
+		return nil
 	}
+	last := ""
 	for _, name := range names {
 		if fn, ok := r.goMacro(name); ok {
 			if sv != nil {
-				toGo()
+				if err := toGo(last); err != nil {
+					return nil, false, err
+				}
 			}
 			res, err := macro.RunGoMacro(name, fn, value, nil)
 			if err != nil {
@@ -1059,9 +1093,13 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 				}
 				engine = m
 			}
-			arg := sv
+			arg, argConv := sv, conv
 			if arg == nil {
-				arg = engine.GoToStarlark(value)
+				argConv = macro.NewSharingConverter()
+				// The record's keys in TTP's order: its matched values,
+				// then its defaults, in template order; any others (a group
+				// function's) come after, sorted.
+				arg = argConv.ToStarlarkOrdered(value, order, pl.varOrder)
 			}
 			if thread == nil {
 				thread = &starlark.Thread{Name: "macro"}
@@ -1077,9 +1115,14 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 				continue
 			}
 			if b, ok := res.(starlark.Bool); ok && !bool(b) {
+				// Dropped; what the macros changed in a shared dict stays
+				// changed, as in TTP.
+				if err := argConv.Flush(); err != nil {
+					return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
+				}
 				return nil, false, nil
 			}
-			sv = arg
+			sv, conv, last = arg, argConv, name
 			if !starlarkKeepsData(res) {
 				sv = res
 			}
@@ -1106,7 +1149,9 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 		}
 	}
 	if sv != nil {
-		toGo()
+		if err := toGo(last); err != nil {
+			return nil, false, err
+		}
 	}
 	return value, true, nil
 }

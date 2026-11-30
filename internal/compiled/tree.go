@@ -557,7 +557,7 @@ func (t *treeRun) save(rec asmRecord) error {
 	}
 
 	pl := r.pipelineFor(tg.cg, t.vars)
-	value, keep, itemized, err := r.runPipeline(pl, result, t.vars, rec.mergeWithLast, &t.ic)
+	value, keep, itemized, err := r.runPipeline(pl, result, t.vars, rec.mergeWithLast, &t.ic, rec.order)
 	if err != nil {
 		return err
 	}

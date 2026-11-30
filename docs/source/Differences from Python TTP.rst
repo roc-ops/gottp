@@ -104,10 +104,13 @@ Macros
 * A ``<macro>`` without ``language`` is Starlark with Python built-ins and some
   Python-only syntax added, ``is``, ``**`` and set literals among it
   (`#364 <https://github.com/roc-ops/gottp/issues/364>`_); ``is`` with a str
-  or number literal fails the compile, as CPython warns there. f-strings,
-  ``import``, ``try``, ``with``, ``class``, ``global``, chained comparisons
-  and chained assignment still fail to compile
-  (`#377 <https://github.com/roc-ops/gottp/issues/377>`_). A generator expression
+  or number literal fails the compile, as CPython warns there. Chained
+  comparisons and assignments, unpacking, ``del x[k]`` and ``assert`` run
+  (`#377 <https://github.com/roc-ops/gottp/issues/377>`_); a chained
+  comparison whose middle operand has a call or an operator in it fails the
+  compile, as gottp evaluates it twice. f-strings, ``import``, ``try``,
+  ``with``, ``class``, ``global``, ``for ... else`` and ``:=`` still fail to
+  compile. A generator expression
   computes all its items at once, and one that isn't a call's argument
   (``g = (x for x in y)``) fails the compile (`#228 <https://github.com/roc-ops/gottp/issues/228>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#starlark>`__).
@@ -118,14 +121,24 @@ Macros
   ``print`` and ``%=`` (`#367 <https://github.com/roc-ops/gottp/issues/367>`_);
   ``type(x) == "dict"`` is still ``True``, for macros written for gottp
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#starlark>`__).
-* A macro's ``data`` has its keys sorted; TTP's are in the order the values
-  were added (`#365 <https://github.com/roc-ops/gottp/issues/365>`_,
-  `#376 <https://github.com/roc-ops/gottp/issues/376>`_).
+* A Starlark group macro's ``data`` has its keys in TTP's order
+  (`#376 <https://github.com/roc-ops/gottp/issues/376>`_), but a key a group
+  function added, and the keys of the dicts inside it, come after, sorted
+  (`#365 <https://github.com/roc-ops/gottp/issues/365>`_); a JavaScript
+  macro's keys are sorted.
+* A macro whose result holds itself fails the parse
+  (``ErrMacroCyclicResult``), where TTP keeps the cycle
+  (`#396 <https://github.com/roc-ops/gottp/issues/396>`_).
+* A JavaScript macro's edit of a dict the records share (a lookup's result)
+  reaches only its own record; a Starlark macro's reaches every record, as in
+  TTP (`#383 <https://github.com/roc-ops/gottp/issues/383>`_).
 * A macro's changes to its block's globals last for one ``Parse``; in TTP they
   carry over to the next parse of the same parser (`#190 <https://github.com/roc-ops/gottp/issues/190>`_).
 * Each macro call has limits (``MacroLimits``): recursion fails past about
   1,000 calls, as Python's does, and with ``Sandbox`` a call fails after
-  100,000,000 Starlark steps or 2 s, where TTP has no limit
+  100,000,000 Starlark steps or 2 s and a parse after 30 s, where TTP has no
+  limit; ``ParseSteps``, ``ParseTimeout`` and ``ParseOptions.Context`` bound a
+  whole parse (`#363 <https://github.com/roc-ops/gottp/issues/363>`_)
   (`#330 <https://github.com/roc-ops/gottp/issues/330>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#macro-limits-330>`__).
 * ``_ttp_`` holds ``vars``, ``global_vars``, ``macro`` and

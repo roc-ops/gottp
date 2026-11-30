@@ -48,6 +48,7 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 			r.recordedVars = options.GlobalVars
 		}
 	}
+	r.setParseBudget(options)
 
 	// ParseOptions.Functions.Macro is looked up per parse (goMacro), not
 	// registered on the shared macro registry (#85).
@@ -735,6 +736,9 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 		if len(parsedBy[i]) == 0 {
 			continue
 		}
+		if err := r.parseErr(); err != nil {
+			return nil, err
+		}
 		r.usePathResolverFor(d.key)
 		dvars, err := r.datumVars(vars, d)
 		if err != nil {
@@ -1175,6 +1179,9 @@ func (p *PendingOutputs) Discard() {
 func (r *Runtime) RunOutputs(outputs []*compiler.CompiledOutput, results interface{}, vars map[string]interface{}, options *ParseOptions) (interface{}, error) {
 	run := r.beginParse()
 	vars = run.applyParseOptions(vars, options)
+	if run.releaseParse != nil {
+		defer run.releaseParse()
+	}
 	run.outputVars = vars
 	return run.runOutputs(outputs, results, vars)
 }

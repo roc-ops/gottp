@@ -41,6 +41,7 @@ func (r *Runtime) starlarkMacros() (*macro.StarlarkModule, error) {
 		return nil, err
 	}
 	m.SetLimits(r.callLimits())
+	m.SetBudget(r.parseBudget)
 	if r.raised != nil { // a per-parse copy (beginParse)
 		r.starlarkModule = m
 	}
@@ -101,9 +102,15 @@ func (r *Runtime) execMacro(lang, name string, data interface{}) (result, arg in
 		if err != nil {
 			return nil, nil, err
 		}
-		return m.StarlarkToGo(res), m.StarlarkToGo(sv), nil
+		if result, err = m.StarlarkToGo(res); err != nil {
+			return nil, nil, fmt.Errorf("macro %s: %w", name, err)
+		}
+		if arg, err = m.StarlarkToGo(sv); err != nil {
+			return nil, nil, fmt.Errorf("macro %s: %w", name, err)
+		}
+		return result, arg, nil
 	}
-	return r.macroRegistry.ExecuteMacroCall(lang, name, data, r.ttpData(), r.callLimits())
+	return r.macroRegistry.ExecuteMacroCall(lang, name, data, r.ttpData(), r.callLimits(), r.parseBudget)
 }
 
 // pythonMacroCall returns the error of a call of macro name, which a

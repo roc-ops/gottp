@@ -1,0 +1,19 @@
+[
+ [
+  {
+   "intf": {
+    "intf": "Gi1",
+    "desc": "none",
+    "zz": "zv",
+    "aa": "av",
+    "keys": [
+     "intf",
+     "q",
+     "desc",
+     "zz",
+     "aa"
+    ]
+   }
+  }
+ ]
+]

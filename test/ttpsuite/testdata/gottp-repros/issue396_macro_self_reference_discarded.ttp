@@ -1,0 +1,8 @@
+<macro>
+def m(data):
+    data["self"] = data
+    return {"ok": data["intf"]}
+</macro>
+<group name="intf" macro="m">
+interface {{ intf }}
+</group>

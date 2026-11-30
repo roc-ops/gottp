@@ -3,8 +3,6 @@ package macro
 import (
 	"errors"
 	"fmt"
-	"math/big"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -132,7 +130,7 @@ var ErrBlockSteps = errors.New("macro block's top-level code did not finish")
 func initBlock(prog *starlark.Program, predeclared starlark.StringDict) (starlark.StringDict, error) {
 	thread := &starlark.Thread{Name: "macro"}
 	var g guard
-	g.arm(thread, compileLimits)
+	g.arm(thread, compileLimits, nil)
 	globals, err := prog.Init(thread, predeclared)
 	err = g.done(thread, err)
 	if errors.Is(err, ErrLimit) {
@@ -149,7 +147,9 @@ func compileStarlarkSource(source string, predeclared starlark.StringDict) (*sta
 	}
 	var marks pyMarks
 	if predeclared.Has(pyIndexName) {
-		source, marks = pythonOperators(source)
+		if source, marks, err = pythonOperators(source); err != nil {
+			return nil, err
+		}
 	}
 	compile := func(isPredeclared func(string) bool) (*starlark.Program, error) {
 		f, err := fileOptions.Parse("<macro>", source, 0)
@@ -402,7 +402,7 @@ func (e *StarlarkEngine) ExecuteMacroStarlarkOn(thread *starlark.Thread, name st
 	e.mu.RLock()
 	fn := e.globals[name]
 	e.mu.RUnlock()
-	return callMacro(thread, name, fn, dataVal, compileLimits, nil)
+	return callMacro(thread, name, fn, dataVal, compileLimits, nil, nil)
 }
 
 // ExecuteMacro executes a Starlark macro function
@@ -411,7 +411,7 @@ func (e *StarlarkEngine) ExecuteMacro(name string, data interface{}, ttpContext 
 	if err != nil {
 		return nil, err
 	}
-	return e.starlarkToGo(result), nil
+	return macroResult(name, result)
 }
 
 // SetTTPContext sets the _ttp_ context dictionary
@@ -434,121 +434,23 @@ func (e *StarlarkEngine) GoToStarlark(v interface{}) starlark.Value {
 	return e.goToStarlark(v)
 }
 
-// StarlarkToGo converts a Starlark value to a Go value (public for optimization)
-func (e *StarlarkEngine) StarlarkToGo(v starlark.Value) interface{} {
+// StarlarkToGo converts a Starlark value to a Go value (public for
+// optimization). A value that holds itself fails with ErrCyclicResult.
+func (e *StarlarkEngine) StarlarkToGo(v starlark.Value) (interface{}, error) {
 	return e.starlarkToGo(v)
 }
 
-// goToStarlark converts a Go value to a Starlark value
+// goToStarlark converts a Go value to a Starlark value, a copy (see
+// Converter for one that keeps identity).
 func (e *StarlarkEngine) goToStarlark(v interface{}) starlark.Value {
-	switch val := v.(type) {
-	case string:
-		return starlark.String(val)
-	case int:
-		return starlark.MakeInt(val)
-	case int64:
-		return starlark.MakeInt64(val)
-	case *big.Int:
-		return starlark.MakeBigInt(val)
-	case float64:
-		return starlark.Float(val)
-	case bool:
-		return starlark.Bool(val)
-	case []interface{}:
-		list := make([]starlark.Value, len(val))
-		for i, item := range val {
-			list[i] = e.goToStarlark(item)
-		}
-		return starlark.NewList(list)
-	case []map[string]interface{}:
-		list := make([]starlark.Value, len(val))
-		for i, item := range val {
-			list[i] = e.goToStarlark(item)
-		}
-		return starlark.NewList(list)
-	case []string:
-		list := make([]starlark.Value, len(val))
-		for i, item := range val {
-			list[i] = starlark.String(item)
-		}
-		return starlark.NewList(list)
-	case map[string]interface{}:
-		// A Go map has no order: its keys go in sorted, so a macro that
-		// iterates a dict (data.keys(), for k in data, str(data)) gives
-		// the same result every time (#365). Python TTP's order is the
-		// order the record's values were added, which gottp doesn't keep.
-		var buf [16]string
-		keys := buf[:0]
-		for k := range val {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		dict := starlark.NewDict(len(val))
-		for _, k := range keys {
-			dict.SetKey(starlark.String(k), e.goToStarlark(val[k]))
-		}
-		return dict
-	case nil:
-		return starlark.None
-	default:
-		return starlark.String(fmt.Sprintf("%v", v))
-	}
+	return (*Converter)(nil).ToStarlark(v)
 }
 
-// sortedKeys returns m's keys, sorted.
-func sortedKeys(m map[string]interface{}) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-// starlarkToGo converts a Starlark value to a Go value
-func (e *StarlarkEngine) starlarkToGo(v starlark.Value) interface{} {
-	switch val := v.(type) {
-	case starlark.String:
-		return string(val)
-	case starlark.Int:
-		if i, ok := val.Int64(); ok {
-			return i
-		}
-		// Beyond int64: a Python int all the same, so keep it a number.
-		return val.BigInt()
-	case starlark.Float:
-		return float64(val)
-	case starlark.Bool:
-		return bool(val)
-	case starlark.Tuple:
-		// A tuple is a list in Python TTP's JSON results (#146).
-		result := make([]interface{}, len(val))
-		for i, item := range val {
-			result[i] = e.starlarkToGo(item)
-		}
-		return result
-	case *starlark.List:
-		result := make([]interface{}, val.Len())
-		iter := val.Iterate()
-		defer iter.Done()
-		var item starlark.Value
-		i := 0
-		for iter.Next(&item) {
-			result[i] = e.starlarkToGo(item)
-			i++
-		}
-		return result
-	case *starlark.Dict:
-		result := make(map[string]interface{})
-		for _, item := range val.Items() {
-			result[dictKey(item[0])] = e.starlarkToGo(item[1])
-		}
-		return result
-	case starlark.NoneType:
-		return nil
-	default:
-		return val.String()
-	}
+// starlarkToGo converts a Starlark value to a Go value; a value that holds
+// itself fails with ErrCyclicResult (#396).
+func (e *StarlarkEngine) starlarkToGo(v starlark.Value) (interface{}, error) {
+	var c Converter
+	return c.ToGo(v)
 }
 
 // dictKey returns a macro result's dict key as a string, as Python's
@@ -738,10 +640,11 @@ func (r *MacroRegistry) ExecuteMacroArg(language, name string, data interface{})
 // ExecuteMacroCall is ExecuteMacroArg for a parse's call of a macro that
 // isn't Starlark (a parse runs Starlark macros in its own module): a
 // JavaScript macro gets d as its _ttp_ (#331) and runs with limits,
-// resolved (ResolveLimits). A Python macro gets neither.
-func (r *MacroRegistry) ExecuteMacroCall(language, name string, data interface{}, d TTPData, limits Limits) (result, arg interface{}, err error) {
+// resolved (ResolveLimits), and the parse's budget b (nil for none). A
+// Python macro gets neither.
+func (r *MacroRegistry) ExecuteMacroCall(language, name string, data interface{}, d TTPData, limits Limits, b *ParseBudget) (result, arg interface{}, err error) {
 	if _, ok := r.GoMacro(name); !ok && (language == "javascript" || language == "js") {
-		return r.javascript.ExecuteMacroCall(name, data, d, limits)
+		return r.javascript.ExecuteMacroCall(name, data, d, limits, b)
 	}
 	result, err = r.ExecuteMacro(language, name, data, nil)
 	return result, data, err

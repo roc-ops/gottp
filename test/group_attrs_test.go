@@ -164,8 +164,10 @@ func TestGroupLookupErrorsAndSources(t *testing.T) {
 	}
 }
 
-// A looked-up dict is a copy: a group macro that edits it doesn't edit the
-// table, so the next record and the next parse see the table unchanged.
+// A looked-up dict is the parse's copy of the table's: a group macro that
+// edits it edits it for every record of the parse that holds it, as in
+// Python TTP 0.10.1, where the records hold the same dict (#383), but not
+// the table, so the next parse sees the table unchanged.
 func TestGroupLookupResultIsCopy(t *testing.T) {
 	tmpl := `<lookup name="t" load="yaml">
 a:
@@ -188,7 +190,7 @@ i {{ n }}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := toJSON(res); got != `[{"g":[{"info":{"role":"core!"},"n":"a"},{"info":{"role":"core!"},"n":"a"}]}]` {
+		if got := toJSON(res); got != `[{"g":[{"info":{"role":"core!!"},"n":"a"},{"info":{"role":"core!!"},"n":"a"}]}]` {
 			t.Errorf("parse %d: %s", i, got)
 		}
 	}

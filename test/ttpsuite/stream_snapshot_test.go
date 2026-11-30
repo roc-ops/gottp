@@ -113,6 +113,8 @@ func TestStreamSnapshots(t *testing.T) {
 // emits group records only; it never runs outputs, <vars name> or lookups
 // that add data.
 var streamParityExceptions = map[string]string{
+	"gottp-repros/issue293_lookup_macro_edit_shared":                                           "a later record's macro edits a dict the records share after ParseStream emitted the first record (#383)",
+	"gottp-repros/issue383_macro_shared_dict_drop_replace":                                     "a later record's macro edits a dict the records share after ParseStream emitted the first record (#383)",
 	"test_extend_tag/test_extend_tag_from_file_output_filter":                                  "<output> filters Parse's result",
 	"test_lookups/test_lookup_include_yaml":                                                    "lookup add_field nests the record in Parse's result",
 	"test_output_formatters/test_csv_formatter_simple":                                         "<output format=csv> turns Parse's result into text",

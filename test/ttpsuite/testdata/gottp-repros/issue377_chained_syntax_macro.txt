@@ -1,0 +1,4 @@
+interface Gi1
+ switchport vlan 10
+interface Gi2
+ switchport vlan 200

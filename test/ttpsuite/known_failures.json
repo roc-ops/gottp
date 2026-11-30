@@ -101,9 +101,6 @@
   "gottp-repros/issue93_nested_extend_loads_all_tags": {
    "reason": "design: a template that a top-level extended template extends loads all its tags; TTP loads only its <group> and <extend> tags"
   },
-  "gottp-repros/issue365_macro_data_key_order": {
-   "reason": "design: a macro's data dict has its keys sorted, the same on every parse, where TTP keeps the order the record's values were added (#365; #376 would keep TTP's order)"
-  },
   "test_N2G_formatter/test_n2g_formatter": {
    "issue": 277,
    "reason": "format=\"n2g\" is not ported: the parse fails"
@@ -132,10 +129,6 @@
   "test_output_formatters/test_jinja2_formatter": {
    "issue": 414,
    "reason": "{{ _data_ }} prints the results' dicts with their keys in sorted order, where TTP prints them in insertion order"
-  },
-  "gottp-repros/issue293_lookup_macro_edit_shared": {
-   "issue": 383,
-   "reason": "a Starlark group macro gets a copy of the record, so its edit of the lookup result the records share reaches only that record"
   },
   "gottp-repros/issue395_default_regex_column_missing_separator": {
    "reason": "design: a default() column with a regex of its own still matches without the separator before it when TTP's regex (which needs it) doesn't match the line, so \"D foo12\" gives desc \"foo1\", a \"2\" where TTP drops the line; a line TTP's regex matches splits as TTP (#64, #395)"

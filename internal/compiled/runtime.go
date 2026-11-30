@@ -1,6 +1,7 @@
 package compiled
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/roc-ops/gottp/internal/variable"
@@ -137,6 +138,11 @@ type Runtime struct {
 	// parseMacroLimits the parse's (ParseOptions.MacroLimits), unresolved
 	// (macro.ResolveLimits; see callLimits).
 	macroLimits, parseMacroLimits macro.Limits
+	// parseBudget is the parse's context and macro step budget (#363), and
+	// releaseParse releases a ParseShared the parse made itself; both nil
+	// on a Runtime not made by beginParse, or a parse that has neither.
+	parseBudget  *macro.ParseBudget
+	releaseParse func()
 	// dictOrders are the group macro dicts' key orders the parse recorded
 	// (recordDictOrders); nil on a Runtime not made by beginParse.
 	dictOrders *dictOrderSet
@@ -656,6 +662,14 @@ type ParseOptions struct {
 	// IntKeys). Pass the same table to RunOutputs for the results the
 	// parse returned.
 	IntKeys *IntKeys
+	// Context, when not nil, stops the parse once it is done (#363): it is
+	// checked between records and while a macro runs.
+	Context context.Context
+	// Shared, when not nil, is the context and step budget the parses of
+	// one call share (a template's child templates, and its outputs run
+	// after them), made by the first; the caller releases it. A parse
+	// without one makes its own.
+	Shared *ParseShared
 }
 
 // Parse executes the compiled template with given inputs and variables.
@@ -863,7 +877,11 @@ func (r *Runtime) CheckStream(vars map[string]interface{}, options *ParseOptions
 		return err
 	}
 	run := r.beginParse()
-	return run.parseStreamGate(run.applyParseOptions(vars, options))
+	vars = run.applyParseOptions(vars, options)
+	if run.releaseParse != nil {
+		defer run.releaseParse()
+	}
+	return run.parseStreamGate(vars)
 }
 
 // staticStreamGate is the compile-time half of ParseStream's gate: every
@@ -1077,8 +1095,8 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 	fr := &flatRecords{}
 	// process runs the group's pipeline on one record and saves the result
 	// (TTP's processgrp and save_curelements).
-	process := func(rec map[string]interface{}, smr *smRecord) error {
-		value, keep, itemized, err := r.runPipeline(pl, rec, vars, false, ic)
+	process := func(rec map[string]interface{}, smr *smRecord, order []string) error {
+		value, keep, itemized, err := r.runPipeline(pl, rec, vars, false, ic, order)
 		if err != nil {
 			return err
 		}
@@ -1119,7 +1137,7 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 		if obs != nil {
 			smr = obs.recordTree(group, allMatches, rec.used)
 		}
-		return process(rec.result, smr)
+		return process(rec.result, smr, rec.order)
 	})
 	for i, m := range allMatches {
 		if err := asm.add(asmMatch{idx: i, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result}); err != nil {
@@ -1414,7 +1432,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 // any other record (process, #191), and the
 // group's YANG validation is set up. It returns the group's result: its
 // itemized values when it itemizes without a path, else its records.
-func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, fs *flatSaver, fr *flatRecords, startFound bool, process func(map[string]interface{}, *smRecord) error) (interface{}, []yangJob, error) {
+func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, fs *flatSaver, fr *flatRecords, startFound bool, process func(map[string]interface{}, *smRecord, []string) error) (interface{}, []yangJob, error) {
 	obs := r.smObs
 	saveDefault := func(m map[string]interface{}) error {
 		if err := r.datumMatched(); err != nil {
@@ -1424,7 +1442,7 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 		if obs != nil {
 			smr = obs.newRecord(group)
 		}
-		return process(m, smr)
+		return process(m, smr, nil)
 	}
 
 	// A group whose start lines matched nothing gets one default record when
@@ -1541,7 +1559,7 @@ func (r *Runtime) parseGroupStream(
 		// The same per-record steps Parse runs (pipeline.go). The
 		// streamability gate keeps out itemize, whose result is not a
 		// stream of records.
-		value, keep, itemized, err := r.runPipeline(pl, rec.result, vars, false, nil)
+		value, keep, itemized, err := r.runPipeline(pl, rec.result, vars, false, nil, rec.order)
 		if err != nil {
 			return err
 		}
@@ -1679,7 +1697,7 @@ func (r *Runtime) parseGroupStream(
 	// [0, 0] at the start of the input (the same range whether or not the
 	// input is empty); groupPath is the group's path, as for any record.
 	if !startFound && (pl.hasDefaultStr && len(pl.defaultVars) > 0 || startLineDefaultsRecord(group) != nil) {
-		value, keep, _, err := r.runPipeline(pl, map[string]interface{}{}, vars, false, nil)
+		value, keep, _, err := r.runPipeline(pl, map[string]interface{}{}, vars, false, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -2509,12 +2527,24 @@ func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string)
 	case starlark.Tuple:
 		if len(v) == 2 {
 			if d, ok := v[1].(*starlark.Dict); ok {
-				fields, _ := engine.StarlarkToGo(d).(map[string]interface{})
-				return engine.StarlarkToGo(v[0]), true, fields, nil
+				f, err := engine.StarlarkToGo(d)
+				if err != nil {
+					return nil, false, nil, fail(err)
+				}
+				fields, _ := f.(map[string]interface{})
+				x, err := engine.StarlarkToGo(v[0])
+				if err != nil {
+					return nil, false, nil, fail(err)
+				}
+				return x, true, fields, nil
 			}
 		}
 	}
-	return engine.StarlarkToGo(res), true, nil, nil
+	x, err := engine.StarlarkToGo(res)
+	if err != nil {
+		return nil, false, nil, fail(err)
+	}
+	return x, true, nil, nil
 }
 
 // hasIgnoreFunction reports whether v has an ignore function.
@@ -2679,7 +2709,7 @@ func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, er
 		}
 		switch sv.(type) {
 		case starlark.String, starlark.Bool, starlark.NoneType:
-			res = m.StarlarkToGo(sv)
+			res, _ = m.StarlarkToGo(sv) // a scalar: no error
 		default:
 			typeName = macro.PyTypeName(sv)
 		}
@@ -3215,9 +3245,13 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 		}
 		if res == starlark.None {
 			// The macro may have changed its argument in place.
-			return engine.StarlarkToGo(dataVal), nil
+			res = dataVal
 		}
-		return engine.StarlarkToGo(res), nil
+		out, err := engine.StarlarkToGo(res)
+		if err != nil {
+			return nil, fmt.Errorf("output macro %s failed: %w", name, err)
+		}
+		return out, nil
 	}
 
 	res, arg, err := r.execMacro(macroLang, name, data)

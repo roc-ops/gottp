@@ -13,7 +13,7 @@ func TestGoToStarlark_TypedSlices(t *testing.T) {
 		"maps": []map[string]interface{}{{"a": "1"}},
 		"strs": []string{"x", "y"},
 	}
-	got := e.StarlarkToGo(e.GoToStarlark(in))
+	got, _ := e.StarlarkToGo(e.GoToStarlark(in))
 	want := map[string]interface{}{
 		"maps": []interface{}{map[string]interface{}{"a": "1"}},
 		"strs": []interface{}{"x", "y"},

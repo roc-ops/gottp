@@ -1,6 +1,7 @@
 package macro
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/big"
@@ -111,17 +112,17 @@ func (e *JavaScriptEngine) ExecuteMacroArg(name string, data interface{}, ttpCon
 			}
 		}
 		return ttpObj, nil
-	}, compileLimits)
+	}, compileLimits, nil)
 }
 
 // ExecuteMacroCall is ExecuteMacroArg for a parse's macro call (#331):
 // the macro's _ttp_ holds d's vars and global_vars, read-only, as a
 // Starlark macro's do, python_major_version (3) and macro, the block's
 // functions; and the call runs with limits, resolved (ResolveLimits).
-func (e *JavaScriptEngine) ExecuteMacroCall(name string, data interface{}, d TTPData, limits Limits) (result, arg interface{}, err error) {
+func (e *JavaScriptEngine) ExecuteMacroCall(name string, data interface{}, d TTPData, limits Limits, b *ParseBudget) (result, arg interface{}, err error) {
 	return e.call(name, data, func(vm *goja.Runtime, macros *goja.Object) (goja.Value, error) {
 		return jsTTP(vm, e, d, macros)
-	}, limits)
+	}, limits, b)
 }
 
 // call runs macro name on data in a new VM: the blocks' sources run, in
@@ -129,7 +130,7 @@ func (e *JavaScriptEngine) ExecuteMacroCall(name string, data interface{}, d TTP
 // Starlark block's top-level code sees), then the macro with the _ttp_
 // ttp makes, given the blocks' functions. A macro RegisterMacro registered
 // by name runs its own source instead.
-func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja.Runtime, macros *goja.Object) (goja.Value, error), limits Limits) (result, arg interface{}, err error) {
+func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja.Runtime, macros *goja.Object) (goja.Value, error), limits Limits, b *ParseBudget) (result, arg interface{}, err error) {
 	// Find macro source
 	e.mu.RLock()
 	sources := e.blocks
@@ -149,6 +150,14 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	if limits.Timeout > 0 {
 		timer := time.AfterFunc(limits.Timeout, func() { vm.Interrupt(timeoutError(limits.Timeout)) })
 		defer timer.Stop()
+	}
+	// The parse's context stops the call too (#363).
+	if err := b.Err(); err != nil {
+		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
+	}
+	if b != nil && b.ctx != nil {
+		stop := context.AfterFunc(b.ctx, func() { vm.Interrupt(b.Err()) })
+		defer stop()
 	}
 	limitErr := func(err error) error {
 		var so *goja.StackOverflowError
@@ -202,8 +211,13 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, limitErr(err))
 	}
 
-	// Convert result back to Go value
-	return e.jsToGo(res), e.jsToGo(dataVal), nil
+	// Convert result back to Go value. goja exports an object that holds
+	// itself as a Go map that holds itself, which a result can't (#396).
+	result, arg = e.jsToGo(res), e.jsToGo(dataVal)
+	if holdsItself(result) || holdsItself(arg) {
+		return nil, nil, fmt.Errorf("macro %s: %w", name, ErrCyclicResult)
+	}
+	return result, arg, nil
 }
 
 // jsTypeName is the JavaScript type of v, as typeof gives it.

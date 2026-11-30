@@ -10,11 +10,12 @@ import (
 // TestPythonOperators checks the operator rewrite on its own (#364).
 func TestPythonOperators(t *testing.T) {
 	P, S := pyPowName, pySetName
+	D, L, U, A, X := pyDictName, pyListName, pyUnpackName, pyAssertName, pyDelName
 	tests := []struct{ in, want string }{
 		{`x is None`, `x == None`},
 		{`x is not None`, `x !=     None`},
 		{"f(x is \\\n  not y)", "f(x != \\\n      y)"},
-		{`a is b is c`, `a == b == c`},
+		{`a is b is c`, `(a == b  and b == c)`},
 		{`2 ** 10`, P + `(2 , 10)`},
 		{`-x ** 2`, `-` + P + `(x , 2)`},
 		{`a ** b ** c`, P + `(a , ` + P + `(b , c))`},
@@ -49,8 +50,34 @@ func TestPythonOperators(t *testing.T) {
 		{`{}`, `{}`},
 		{`{"a": 1, "b": {2: 3}}`, `{"a": 1, "b": {2: 3}}`},
 		{`{k: v for k, v in x}`, `{k: v for k, v in x}`},
-		{`{**d}`, `{**d}`},
-		{`{**a, **b}`, `{**a, **b}`},
+		{`{**d}`, D + `(d)`},
+		{`{**a, **b}`, D + `(a, b)`},
+		{`{**a, "k": 1, "j": 2, **b}`, D + `(a, {"k": 1, "j": 2}, b)`},
+		{`{"k": 1, **a}`, D + `({"k": 1}, a)`},
+		{`[*a, 1, *b]`, L + `(a, [1], b)`},
+		{`(*a, 1)`, `tuple(` + L + `(a, [1]))`},
+		{`{*a, 1}`, S + `(` + L + `(a, [1]))`},
+		{`[*a, x ** 2]`, L + `(a, [` + P + `(x , 2)])`},
+		{`0 < x < 10`, `(0 < x  and x < 10)`},
+		{`not 0 < x <= y < 9`, `not (0 < x  and x <= y  and y < 9)`},
+		{`a < b.c[0] in d`, `(a < b.c[0]  and b.c[0] in d)`},
+		{`a < b not in c`, `(a < b  and b not in c)`},
+		{`f(1 < x < 2, y)`, `f((1 < x  and x < 2), y)`},
+		{`[x for x in y if 0 < x < 5]`, `[x for x in y if (0 < x  and x < 5)]`},
+		{`for k, v in d: x = 0 < v < 2`, `for k, v in d: x = (0 < v  and v < 2)`},
+		{`x ** 2 < y < z ** 2`, `(` + P + `(x , 2) < y  and y < ` + P + `(z , 2))`},
+		{`a = b = 0`, `a = 0; b = a`},
+		{`a = d["k"] = c.x = f(1)  # c`, `a = f(1); d["k"] = a; c.x = a  # c`},
+		{`if x: a = b = []`, `if x: a = []; b = a`},
+		{`f = lambda x=1: x`, `f = lambda x=1: x`},
+		{`a, *b = x`, `a, b = ` + U + `((x), 1, 0)`},
+		{`*a, b, c = 1, 2, 3`, `a, b, c = ` + U + `((1, 2, 3), 0, 2)`},
+		{`del d["k"]`, X + `(d, "k")`},
+		{`del o.a[i][j]`, X + `(o.a[i], j)`},
+		{`del x`, `del x`},
+		{`del l[1:2]`, `del l[1:2]`},
+		{`assert x`, `( x) or ` + A + `()`},
+		{`assert x > 1, "m" + s`, `( x > 1) or ` + A + `(( "m" + s))`},
 		{`f(*a, **kw)`, `f(*a, **kw)`},
 		{`def f(a, **kw): pass`, `def f(a, **kw): pass`},
 		{`lambda **kw: kw`, `lambda **kw: kw`},
@@ -59,7 +86,10 @@ func TestPythonOperators(t *testing.T) {
 		{`x[1:2]`, `x[1:2]`},
 	}
 	for _, tt := range tests {
-		got, _ := pythonOperators(tt.in)
+		got, _, err := pythonOperators(tt.in)
+		if err != nil {
+			t.Errorf("pythonOperators(%q): %v", tt.in, err)
+		}
 		if got != tt.want {
 			t.Errorf("pythonOperators(%q)\n got %q\nwant %q", tt.in, got, tt.want)
 		}
@@ -70,7 +100,7 @@ func TestPythonOperators(t *testing.T) {
 // Starlark positions, after other rewrites on the same line.
 func TestPythonOperatorsMarks(t *testing.T) {
 	src := "é = 2 ** 3 is 8\ny = (x\n  is not None)\nz **= 2\n"
-	_, marks := pythonOperators(src)
+	_, marks, _ := pythonOperators(src)
 	want := pyMarks{{1, 26}: markIs, {3, 3}: markIsNot, {4, 3}: markPowAssign}
 	if len(marks) != len(want) {
 		t.Fatalf("marks %v, want %v", marks, want)

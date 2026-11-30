@@ -127,7 +127,7 @@ func TestIsKeyError(t *testing.T) {
 // A tuple is a list in Go, as in TTP's JSON results.
 func TestStarlarkToGo_Tuple(t *testing.T) {
 	e := NewStarlarkEngine()
-	got := e.StarlarkToGo(starlark.Tuple{starlark.String("a"), starlark.Tuple{starlark.MakeInt(1)}})
+	got, _ := e.StarlarkToGo(starlark.Tuple{starlark.String("a"), starlark.Tuple{starlark.MakeInt(1)}})
 	list, ok := got.([]interface{})
 	if !ok || len(list) != 2 || list[0] != "a" {
 		t.Fatalf("got %#v, want a list", got)

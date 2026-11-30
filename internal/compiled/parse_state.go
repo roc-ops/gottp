@@ -1,6 +1,7 @@
 package compiled
 
 import (
+	"context"
 	"sync"
 
 	"github.com/roc-ops/gottp/internal/compiler"
@@ -77,6 +78,8 @@ func (r *Runtime) beginParse() *Runtime {
 	run.raised = &methodRaise{}
 	run.starlarkModule = nil
 	run.parseMacroLimits = macro.Limits{}
+	run.parseBudget = nil
+	run.releaseParse = nil
 	run.dictOrders = &dictOrderSet{}
 	run.sharedCopies = match.NewSharedCopies(nil)
 	return &run
@@ -92,6 +95,9 @@ func (r *Runtime) finishParse(run *Runtime) {
 // publishParse publishes run's outputs on r for GetValidationResults and
 // GetKeyFields.
 func (r *Runtime) publishParse(run *Runtime) {
+	if run.releaseParse != nil {
+		run.releaseParse()
+	}
 	r.lastParse.mu.Lock()
 	defer r.lastParse.mu.Unlock()
 	r.lastParse.validationResults = run.validationResults
@@ -109,4 +115,62 @@ func (r *Runtime) usePathResolverFor(inputName string) {
 	}
 	r.pathResolver = pr
 	r.datumKey = inputName
+}
+
+// ParseShared is the context and macro step budget (MacroLimits
+// ParseTimeout and ParseSteps, #363) that the parses of one call share,
+// so that a template's child templates and the outputs run after them
+// count against one budget. The first parse that uses it makes them, from
+// its ParseOptions.Context and its resolved limits; Release releases the
+// context's timer. A ParseShared is used by one call at a time.
+type ParseShared struct {
+	once   sync.Once
+	budget *macro.ParseBudget
+	cancel context.CancelFunc
+}
+
+// NewParseShared returns a new ParseShared.
+func NewParseShared() *ParseShared { return &ParseShared{} }
+
+// Release releases the shared context's resources. It may be called more
+// than once, and on nil.
+func (s *ParseShared) Release() {
+	if s != nil && s.cancel != nil {
+		s.cancel()
+	}
+}
+
+// init makes the shared context and budget, once.
+func (s *ParseShared) init(ctx context.Context, l macro.Limits) {
+	s.once.Do(func() {
+		if l.ParseTimeout > 0 {
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			ctx, s.cancel = context.WithTimeoutCause(ctx, l.ParseTimeout, macro.ParseTimeoutError(l.ParseTimeout))
+		}
+		s.budget = macro.NewParseBudget(ctx, l.ParseSteps)
+	})
+}
+
+// setParseBudget gives the parse its context and step budget: options'
+// Shared one, else one of its own, which publishParse releases.
+func (r *Runtime) setParseBudget(options *ParseOptions) {
+	var ctx context.Context
+	var sh *ParseShared
+	if options != nil {
+		ctx, sh = options.Context, options.Shared
+	}
+	if sh == nil {
+		sh = NewParseShared()
+		r.releaseParse = sh.Release
+	}
+	sh.init(ctx, r.callLimits())
+	r.parseBudget = sh.budget
+}
+
+// parseErr returns the error of a parse whose context is done (#363):
+// it wraps macro.ErrLimit and the context's error.
+func (r *Runtime) parseErr() error {
+	return r.parseBudget.Err()
 }
