@@ -55,7 +55,7 @@ Compatibility
 GoTTP reads TTP templates and aims to give the same results as Python TTP
 0.10.1. Most templates work unchanged, but not all. These are the main gaps:
 
-* Python macros (``-tags python``) don't build in this release
+* gottp doesn't run ``language="python"`` macros
   (`#104 <https://github.com/roc-ops/gottp/issues/104>`_). A ``<macro>``
   without a ``language`` attribute runs as Starlark, which accepts most TTP
   macro code.

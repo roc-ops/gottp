@@ -104,8 +104,9 @@
 //     Starlark, with Python built-ins and some Python-only syntax added, so
 //     most Python TTP macros run unchanged. The _ttp_ dict is empty.
 //   - JavaScript: language="javascript", using the goja runtime.
-//   - Python: language="python" needs a build with -tags python, which does
-//     not compile in this release.
+//   - Python: gottp doesn't run language="python" macros: the template
+//     compiles with a warning, and a parse that calls one fails. Leave the
+//     language attribute off to run the macro as Starlark.
 //
 // Go functions can be registered as macros with CompileOptions.Functions.
 //

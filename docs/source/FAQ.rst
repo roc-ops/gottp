@@ -211,9 +211,9 @@ Macros
 
 **Q: What macro languages are supported?**
 
-A: Starlark (the default) and JavaScript (``language="js"``). Python
-(``language="python"``) needs the ``python`` build tag, which doesn't build in
-this release.
+A: Starlark (the default) and JavaScript (``language="js"``). gottp doesn't
+run ``language="python"`` macros: leave the attribute off, and the macro runs
+as Starlark, which has Python's built-ins.
 
 **Q: How do I set the macro language?**
 

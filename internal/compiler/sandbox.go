@@ -39,9 +39,7 @@ func SideEffectFunction(scope Scope, name string) (effect string, ok bool) {
 //     workbook it updates;
 //   - a built-in function that prints or makes network queries
 //     (SideEffectFunction), unless custom says the caller provides a
-//     function of that name;
-//   - a <macro language="python">, which runs CPython, with the process's
-//     access to files and the network.
+//     function of that name.
 //
 // The template's <extend> and include= tags read their files when it is
 // parsed (parser.ParseTemplateWithOptions refuses them), and a group's
@@ -120,11 +118,6 @@ func CheckSandbox(t *CompiledTemplate, custom func(scope Scope, name string) boo
 			if update, ok := out.Setting("update"); ok && !output.PythonFalsy(update) {
 				return refuse("%s: format=\"excel\" with update reads a workbook file", label)
 			}
-		}
-	}
-	for _, m := range t.Macros {
-		if m.Language == "python" || m.Language == "py" {
-			return refuse("<macro language=%q> runs CPython, with the process's access to files and the network", m.Language)
 		}
 	}
 	for _, c := range t.Templates {

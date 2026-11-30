@@ -28,7 +28,7 @@ GoTTP is a Go implementation of the Template Text Parser (TTP) library. It parse
 - **Stateless design**: compile a template once, then parse many inputs with it. There is no state to reset.
 - **Thread-safe**: a compiled template is immutable and safe to use from several goroutines.
 - **TTP templates**: GoTTP reads Python TTP 0.10.1 templates. Most give the same results. The known differences are listed in [KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md).
-- **Macros**: Starlark (the default) and JavaScript. Python macros (`-tags python`) don't build in this release ([#104](https://github.com/roc-ops/gottp/issues/104)).
+- **Macros**: Starlark (the default) and JavaScript. gottp doesn't run `language="python"` macros ([#104](https://github.com/roc-ops/gottp/issues/104)).
 
 ## Installation
 
@@ -317,7 +317,7 @@ JavaScript macros are a GoTTP extension. TTP doesn't have them.
 
 ### Python
 
-A `language="python"` macro needs a build with `-tags python` and CPython headers. That build fails in this release ([#104](https://github.com/roc-ops/gottp/issues/104)). Leave `language` off and let the macro run as Starlark.
+gottp doesn't run `language="python"` macros: such a template compiles with a warning, and a parse that calls one of its macros fails ([#104](https://github.com/roc-ops/gottp/issues/104)). Leave `language` off and let the macro run as Starlark.
 
 More detail is in [Macro Tag](source/Macro%20Tag/).
 

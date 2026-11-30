@@ -250,11 +250,6 @@ var sandboxCases = []sandboxCase{
 		template: "<group name=\"g\">\nkey {{ k | rdns }}\n</group>",
 		want:     `match function rdns makes DNS queries`,
 	},
-	{
-		name:     "python macro",
-		template: "<macro language=\"python\">\ndef m(data):\n    return data\n</macro>\n<group name=\"g\" macro=\"m\">\nkey {{ k }}\n</group>",
-		want:     `<macro language="python"> runs CPython`,
-	},
 }
 
 // setUpSandboxCase makes a new working directory with the case's files

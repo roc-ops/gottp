@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 
 	"github.com/roc-ops/gottp/internal/pyjson"
-	"github.com/roc-ops/gottp/internal/sandbox"
 	"go.starlark.net/resolve"
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
@@ -302,13 +301,14 @@ var keyErrors = []func(string) bool{
 	},
 }
 
-// errKeyError is the error, wrapped, of a Python macro that raises KeyError.
+// errKeyError is the error, wrapped, of a macro that raises Python's
+// KeyError through a ported string or dict method (pyKeyError).
 var errKeyError = errors.New("KeyError")
 
 // IsKeyError reports whether err, a macro's error, is a Python KeyError:
-// the Python engine's errKeyError, or Starlark's form of one (see
-// keyErrors). Python TTP's match variable functions catch a KeyError
-// (ttp.py check_matches). JavaScript has no KeyError.
+// errKeyError, or Starlark's form of one (see keyErrors). Python TTP's
+// match variable functions catch a KeyError (ttp.py check_matches).
+// JavaScript has no KeyError.
 func IsKeyError(err error) bool {
 	if errors.Is(err, errKeyError) {
 		return true
@@ -586,25 +586,22 @@ type GoMacroFunc func(data map[string]interface{}, args []string, kwargs map[str
 type MacroRegistry struct {
 	starlark   *StarlarkEngine
 	javascript *JavaScriptEngine
-	python     PythonEngineInterface
 	goMacros   map[string]GoMacroFunc // native Go macros
 	mu         sync.RWMutex
-	// sandbox is set by SetSandbox.
-	sandbox bool
 }
 
-// errPythonSandbox is the Sandbox option's refusal of a Python macro.
-var errPythonSandbox = &sandbox.Error{What: `<macro language="python"> runs CPython, with the process's access to files and the network`}
+// ErrPythonMacro is the error a call of a <macro language="python"> macro
+// fails with: gottp doesn't run CPython (#104). A macro without a language
+// runs as Starlark, with Python's built-ins.
+var ErrPythonMacro = errors.New(`gottp doesn't run Python macros (language="python"): leave the language attribute off to run the macro as Starlark, or write it as a Go macro (CompileOptions.Functions.Macro)`)
 
 // SetSandbox turns off what macros could do to the host, for the Sandbox
-// option: Starlark's print does nothing (it writes to stderr otherwise),
-// and Python macros, which run CPython with the process's access to files
-// and the network, are refused. JavaScript macros (goja) have no host
-// access to turn off. It must be called before any macro is registered.
+// option: Starlark's print does nothing (it writes to stderr otherwise).
+// JavaScript macros (goja) have no host access to turn off. It must be
+// called before any macro is registered.
 func (r *MacroRegistry) SetSandbox() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.sandbox = true
 	r.starlark.mu.Lock()
 	r.starlark.quiet = true
 	r.starlark.predeclared["print"] = quietPrint
@@ -625,15 +622,6 @@ var quietPrint = starlark.NewBuiltin("print", func(*starlark.Thread, *starlark.B
 	return starlark.None, nil
 })
 
-// PythonEngineInterface defines the interface for Python macro engines
-// This allows for optional Python support via build tags
-type PythonEngineInterface interface {
-	RegisterMacro(name, source string) error
-	RegisterMacroSource(source string) error
-	ExecuteMacro(name string, data interface{}, ttpContext map[string]interface{}) (interface{}, error)
-	SetTTPContext(context map[string]interface{})
-}
-
 // NewMacroRegistry creates a new macro registry
 func NewMacroRegistry() *MacroRegistry {
 	reg := &MacroRegistry{
@@ -641,15 +629,7 @@ func NewMacroRegistry() *MacroRegistry {
 		javascript: NewJavaScriptEngine(),
 		goMacros:   make(map[string]GoMacroFunc),
 	}
-	reg.initPythonEngine()
 	return reg
-}
-
-// initPythonEngine initializes the Python engine if available
-func (r *MacroRegistry) initPythonEngine() {
-	// This will be set by build tag-specific code
-	// For now, use stub if Python support not compiled in
-	r.python = NewPythonEngineStub()
 }
 
 // RegisterMacro registers a macro in the specified language
@@ -671,14 +651,7 @@ func (r *MacroRegistry) RegisterMacro(language, name, source string) error {
 		}
 		return r.javascript.RegisterMacro(name, source)
 	case "python", "py":
-		if r.sandbox {
-			return errPythonSandbox
-		}
-		// If name is empty, register as source block
-		if name == "" {
-			return r.python.RegisterMacroSource(source)
-		}
-		return r.python.RegisterMacro(name, source)
+		return ErrPythonMacro
 	default:
 		return fmt.Errorf("unsupported macro language: %s", language)
 	}
@@ -740,10 +713,7 @@ func (r *MacroRegistry) ExecuteMacro(language, name string, data interface{}, tt
 	case "javascript", "js":
 		return r.javascript.ExecuteMacro(name, data, ttpContext)
 	case "python", "py":
-		if r.sandbox {
-			return nil, errPythonSandbox
-		}
-		return r.python.ExecuteMacro(name, data, ttpContext)
+		return nil, ErrPythonMacro
 	default:
 		return nil, fmt.Errorf("unsupported macro language: %s", language)
 	}
@@ -786,7 +756,4 @@ func (r *MacroRegistry) SetTTPContext(context map[string]interface{}) {
 	defer r.mu.Unlock()
 	r.starlark.SetTTPContext(context)
 	r.javascript.SetTTPContext(context)
-	if r.python != nil {
-		r.python.SetTTPContext(context)
-	}
 }

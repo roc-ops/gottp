@@ -13,8 +13,8 @@ Macro Languages
   `Starlark Macros`_.
 * **JavaScript**: ``language="js"`` or ``language="javascript"``, run with
   goja. A gottp extension; TTP has no JavaScript macros.
-* **Python**: ``language="python"`` needs the ``python`` build tag, which
-  doesn't build in this release. See `Python Macros (not buildable)`_.
+* **Python**: gottp doesn't run ``language="python"`` macros. See
+  `Python Macros`_.
 * **Go**: functions registered from Go code. See `Native Go Macros`_.
 
 Leave ``language`` out for TTP macros:
@@ -286,16 +286,14 @@ Numbers reach a JavaScript macro as JS numbers (float64). An integer beyond int6
    }
    </macro>
 
-Python Macros (not buildable)
------------------------------
+Python Macros
+-------------
 
-``language="python"`` was meant to run a macro in CPython through CGO, with the
-``python`` build tag (``go build -tags python``, which needs the Python 3
-development headers and ``pkg-config``). **The tag doesn't build in this
-release** (`#104 <https://github.com/roc-ops/gottp/issues/104>`_):
-``initPythonEngine`` is defined twice, and cgo can't resolve the CPython
-macros it uses. Without the tag, a ``language="python"`` macro fails the parse
-when it runs (``Python macro support is not enabled``).
+gottp doesn't run ``language="python"`` (or ``"py"``) macros
+(`#104 <https://github.com/roc-ops/gottp/issues/104>`_). Such a template
+compiles with a warning, and a parse that calls one of its macros fails
+(``gottp doesn't run Python macros``). An earlier ``python`` build tag, meant
+to run them in CPython through CGO, never compiled and has been removed.
 
 You don't need it to port TTP macros. Leave ``language`` off: the macro runs as
 Starlark, with the Python built-ins and syntax described in

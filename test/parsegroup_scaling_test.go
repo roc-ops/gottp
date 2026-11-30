@@ -30,7 +30,8 @@ import (
 // that lands on a short small-measurement hides a real regression. And the
 // large size is measured first, so the small size is timed against an already
 // warm allocator. Both sizes take the best of several runs for the same
-// reason.
+// reason, and bestScalingRatio measures again when one attempt is over the
+// limit (#335).
 //
 // The parent-range block is gone (refactor C2, #60), but the guard stays: a
 // quadratic step in matching or assembly would fail it the same way.
@@ -80,10 +81,11 @@ func TestParseGroupScalesLinearly(t *testing.T) {
 	)
 
 	// Large first: see the note above about warm-up skewing the small number.
-	large := measure(largeRows, 3)
-	small := measure(smallRows, 5)
+	ratio, small, large := bestScalingRatio(t, maxSlowdown, func() (time.Duration, time.Duration) {
+		l := measure(largeRows, 3)
+		return measure(smallRows, 5), l
+	})
 
-	ratio := float64(large) / float64(small)
 	t.Logf("%d rows: %v; %d rows: %v; ratio %.1fx (linear would be %dx)",
 		smallRows, small, largeRows, large, ratio, largeRows/smallRows)
 

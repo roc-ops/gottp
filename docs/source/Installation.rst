@@ -34,14 +34,14 @@ Dependencies
 
 GoTTP needs no CGO and no Python at run time.
 
-Python macros (not buildable in this release)
----------------------------------------------
+Python macros
+-------------
 
-The ``python`` build tag (``go build -tags python``) was meant to run macros in
-CPython through CGO. It doesn't compile in this release
-(`#104 <https://github.com/roc-ops/gottp/issues/104>`_). You don't need it to
-run TTP macros: a ``<macro>`` without a ``language`` attribute runs as
-Starlark, which accepts most Python macro code. See :doc:`Macro Tag/Macro Tag`.
+gottp has no CPython engine and no ``python`` build tag
+(`#104 <https://github.com/roc-ops/gottp/issues/104>`_): it builds with
+``CGO_ENABLED=0`` and needs no Python install. You don't need CPython to run
+TTP macros: a ``<macro>`` without a ``language`` attribute runs as Starlark,
+which accepts most Python macro code. See :doc:`Macro Tag/Macro Tag`.
 
 Checking the install
 --------------------

@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"syscall/js"
 	"testing"
 
 	"github.com/roc-ops/gottp"
@@ -47,5 +48,35 @@ func TestPaneJSONErrors(t *testing.T) {
 	}
 	if v, err := parseVarsJSON(`null`); err != nil || v != nil {
 		t.Errorf("null vars: got %v, %v", v, err)
+	}
+}
+
+// The output pane's YAML, table and CSV views are the formatters an
+// <output format=...> runs (#284), on the data read with ints kept.
+func TestFormatViews(t *testing.T) {
+	data := js.ValueOf(`[[{"interfaces": [{"name": "Gi1", "mtu": 1500}]}]]`)
+	get := func(fn func(js.Value, []js.Value) interface{}) string {
+		t.Helper()
+		res := fn(js.Null(), []js.Value{data}).(map[string]interface{})
+		if res["error"] != nil {
+			t.Fatal(res["error"])
+		}
+		return res["result"].(string)
+	}
+	if got, want := get(formatJSON), "[\n  [\n    {\n      \"interfaces\": [\n        {\n          \"mtu\": 1500,\n          \"name\": \"Gi1\"\n        }\n      ]\n    }\n  ]\n]"; got != want {
+		t.Errorf("json:\n%s\nwant\n%s", got, want)
+	}
+	if got, want := get(formatYAML), "- - interfaces:\n    - mtu: 1500\n      name: Gi1\n"; got != want {
+		t.Errorf("yaml:\n%q\nwant\n%q", got, want)
+	}
+	if got, want := get(formatTable), `[["interfaces"],["[{\"mtu\":1500,\"name\":\"Gi1\"}]"]]`; got != want {
+		t.Errorf("table: %s\nwant %s", got, want)
+	}
+	if got, want := get(formatCSV), "\"interfaces\"\n\"[{'mtu': 1500, 'name': 'Gi1'}]\""; got != want {
+		t.Errorf("csv: %q\nwant %q", got, want)
+	}
+	res := formatYAML(js.Null(), []js.Value{js.ValueOf("{")}).(map[string]interface{})
+	if res["error"] == nil {
+		t.Error("bad JSON: no error")
 	}
 }

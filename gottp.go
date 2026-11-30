@@ -110,9 +110,7 @@ type CompileOptions struct {
 	//   - network use: returner="syslog" (UDP), and the dns and rdns match
 	//     functions (DNS queries);
 	//   - printing: returner="terminal", the print match function and the
-	//     test input function;
-	//   - a <macro language="python">, which runs CPython with the
-	//     process's access to files and the network.
+	//     test input function.
 	// A top-level group's input= then names only an input passed to Parse,
 	// never a file, as in the browser build, and a Starlark macro's print
 	// prints nothing. JavaScript and Starlark macros have no other access
@@ -151,8 +149,7 @@ type CompileOptions struct {
 // ParseOptions.MacroLimits overrides CompileOptions.MacroLimits', which
 // overrides the default.
 //
-// None of the limits bound a call's memory (x = "a" * 10**9), and Python
-// macros (-tags python) run without them. A macro block's top-level code
+// None of the limits bound a call's memory (x = "a" * 10**9). A macro block's top-level code
 // has its own limit, which is always on: 200,000,000 Starlark steps, at the
 // compile and in each parse that runs it again.
 type MacroLimits struct {
@@ -1271,7 +1268,7 @@ type ParserOptions struct {
 	// CompileOptions.Sandbox does: AddTemplate reads its argument only as
 	// template text, never as a file or directory path, and fails, with an
 	// error that matches ErrSandbox, for a template that would read or
-	// write files, send packets, print or run Python. It also fails, with
+	// write files, send packets or print. It also fails, with
 	// ErrSandbox, for an argument that looks like a path to a template:
 	// one line with no tag or match variable that has a "/" or "\", ends
 	// in .ttp or .txt, or starts with "ttp://". It decides from the text

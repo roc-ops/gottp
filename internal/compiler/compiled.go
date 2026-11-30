@@ -624,6 +624,11 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		// load (load_python_exec catches only SyntaxError). The block is
 		// loaded once here, and each Runtime registers it as loaded.
 		var macroWarnings []string
+		if macro.Language == "python" || macro.Language == "py" {
+			// gottp has no Python engine (#104): a call of the block's
+			// macros fails the parse.
+			compiled.Warnings = append(compiled.Warnings, PythonMacroWarning(macro.Language))
+		}
 		if macro.Language == "" || macro.Language == "starlark" {
 			loaded, raised, err := macroengine.LoadStarlarkBlock(macro.Content, tmpl.Sandbox || c.quiet)
 			if raised {
@@ -968,4 +973,11 @@ func (c *Compiler) compilePatternWithVars(line string, exactSpace, exact bool, v
 func splitLines(text string) []string {
 	// Use strings.Split to preserve empty lines
 	return strings.Split(text, "\n")
+}
+
+// PythonMacroWarning is the compile warning for a <macro language="python">
+// block: gottp doesn't run Python macros, so a parse that calls one of its
+// macros fails (macro.ErrPythonMacro).
+func PythonMacroWarning(language string) string {
+	return fmt.Sprintf("<macro language=%q>: gottp doesn't run Python macros, so a parse that calls one fails; leave the language attribute off to run the macro as Starlark, which has Python's built-ins and runs most TTP macros as they are", language)
 }

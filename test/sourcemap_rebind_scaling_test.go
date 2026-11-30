@@ -61,6 +61,13 @@ func rebindNaNInput(n int) string {
 // records alike but for a NaN, which DeepEqual never finds equal. Before
 // the fix, 10,000 child records took about 48 s; with it, a few hundred
 // milliseconds at most.
+//
+// An 8x increase in child records costs about 7-11x when linear and 64x
+// or more when quadratic; the 20x limit sits between. Each size is the
+// best of several runs, the small size has 2,500 records so its time
+// (~10 ms) isn't noise-dominated, and bestScalingRatio measures again
+// when one attempt is over the limit, so a noisy runner doesn't fail it
+// (#335): a CI run gave 21x from a 5 ms baseline of 1,250 records.
 func TestSourceMapRebindScalesLinearly(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing-sensitive; skipped in -short mode")
@@ -119,14 +126,17 @@ func TestSourceMapRebindScalesLinearly(t *testing.T) {
 			}
 
 			const (
-				small       = 1250
+				small       = 2500
 				large       = small * 8
 				maxSlowdown = 20.0
 				maxLarge    = 5 * time.Second
 			)
-			largeT := measure(large, 3)
-			smallT := measure(small, 5)
-			ratio := float64(largeT) / float64(smallT)
+			// Large first, so the small size is timed with a warm
+			// allocator (see TestParseGroupScalesLinearly).
+			ratio, smallT, largeT := bestScalingRatio(t, maxSlowdown, func() (time.Duration, time.Duration) {
+				l := measure(large, 3)
+				return measure(small, 5), l
+			})
 			t.Logf("%d child records: %v; %d: %v; ratio %.1fx (linear would be %dx)",
 				small, smallT, large, largeT, ratio, large/small)
 			if ratio > maxSlowdown || largeT > maxLarge {

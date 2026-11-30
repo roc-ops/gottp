@@ -29,24 +29,30 @@ func TestParseStream_NoRegression_Verbose(t *testing.T) {
 
 	c.Parse(inputs, nil, nil)
 
-	t0 := time.Now()
-	_, err = c.Parse(inputs, nil, nil)
-	parseTime := time.Since(t0)
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
+	// The best of several runs of each, so one GC pause or a noisy
+	// neighbour doesn't decide a 10% limit (#335).
+	const runs = 5
+	best := func(run func() error) time.Duration {
+		b := time.Duration(1<<62 - 1)
+		for i := 0; i < runs; i++ {
+			t0 := time.Now()
+			if err := run(); err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(t0); d < b {
+				b = d
+			}
+		}
+		return b
 	}
-
-	t0 = time.Now()
-	count := 0
-	err = c.ParseStream(inputs, nil, nil,
-		func(m map[string]interface{}, sr [2]int, gp string) error {
-			count++
-			return nil
-		})
-	streamTime := time.Since(t0)
-	if err != nil {
-		t.Fatalf("ParseStream: %v", err)
-	}
+	parseTime := best(func() error {
+		_, err := c.Parse(inputs, nil, nil)
+		return err
+	})
+	streamTime := best(func() error {
+		return c.ParseStream(inputs, nil, nil,
+			func(m map[string]interface{}, sr [2]int, gp string) error { return nil })
+	})
 
 	ratio := float64(streamTime) / float64(parseTime)
 	fmt.Printf("Parse=%v ParseStream=%v ratio=%.2f\n", parseTime, streamTime, ratio)
