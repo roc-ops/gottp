@@ -46,3 +46,30 @@ func TestOutputAttrArgsTTPCantRead(t *testing.T) {
 		}
 	}
 }
+
+// format_attributes is evaluated when the template compiles, whatever the
+// output's format, as Python TTP's extract_format_attributes evaluates it
+// when the template loads and exits when that fails (#272).
+func TestFormatAttributesCheckedAtCompile(t *testing.T) {
+	tpl := func(attrs string) string {
+		return "<group name=\"g\">\ni {{ n }}\n</group>\n<output " + attrs + "/>"
+	}
+	for _, format := range []string{"tabulate", "json", "raw", "yaml"} {
+		for attr, want := range map[string]string{
+			`format_attributes="1/0"`:          "ZeroDivisionError",
+			`format_attributes="tablefmt=a.b"`: "is not a Python literal",
+			`format_attributes="'a' + 1"`:      "TypeError",
+			`format_attributes="lambda: 1"`:    "doesn't evaluate",
+		} {
+			_, err := CompileTemplate(tpl(`format="` + format + `" ` + attr))
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "format_attributes") {
+				t.Errorf("format %s, %s: compile error = %v, want one with %q", format, attr, err, want)
+			}
+		}
+	}
+	for _, attr := range []string{`format_attributes="tablefmt='grid'"`, `format_attributes="tablefmt=grid"`, `format_attributes="**{'tablefmt': 'grid'}"`, `format_attributes=""`} {
+		if _, err := CompileTemplate(tpl(`format="tabulate" ` + attr)); err != nil {
+			t.Errorf("%s: compile error = %v, want none", attr, err)
+		}
+	}
+}

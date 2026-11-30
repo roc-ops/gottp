@@ -221,6 +221,16 @@ func checkCalls(t *CompiledTemplate, compileVars map[string]interface{}) error {
 		if _, _, _, err := out.Condition(); err != nil {
 			return fmt.Errorf("%s: %v", scope, err)
 		}
+		if v, ok := out.Setting("format_attributes"); ok {
+			// Python TTP's extract_format_attributes evaluates it when
+			// the template loads, whatever the format, and exits when
+			// that fails.
+			if s, ok := v.(string); ok {
+				if _, err := ReadFormatAttributes(s); err != nil {
+					return fmt.Errorf("%s: %w", scope, err)
+				}
+			}
+		}
 		if out.Format == "excel" && !output.ExcelEnabled() {
 			return fmt.Errorf("%s: %w", scope, output.ErrExcelNotEnabled)
 		}
@@ -984,6 +994,25 @@ func readCondition(attrs map[string]string) *outputCondition {
 		return &outputCondition{err: fmt.Errorf("condition=%q: Python TTP fails with \"ValueError: too many values to unpack (expected 2)\"", value)}
 	}
 	return &outputCondition{set: true, name: cl.Args[0], want: cl.Args[1]}
+}
+
+// ReadFormatAttributes reads an output's format_attributes= as Python
+// TTP's extract_format_attributes does: the arguments of the first call
+// of the chain format_attributes(value). An argument Python TTP fails on,
+// a bare word (tablefmt=a.b) too, is an error: TTP logs it and exits when
+// the template loads.
+func ReadFormatAttributes(value string) (*call.Call, error) {
+	calls, err := call.ParseChain("format_attributes(" + value + ")")
+	if err != nil {
+		return nil, fmt.Errorf("format_attributes=%q: %w", value, err)
+	}
+	if len(calls) == 0 {
+		return &call.Call{Name: "format_attributes"}, nil
+	}
+	if c := calls[0]; len(c.Notes) > 0 {
+		return nil, fmt.Errorf("format_attributes=%q: argument %s is not a Python literal: Python TTP evaluates it as Python, fails and exits when the template loads; quote it to pass it as text", value, c.BareWords[0])
+	}
+	return calls[0], nil
 }
 
 func loadCalls(p *atomic.Pointer[[]*call.Call], chain string) []*call.Call {

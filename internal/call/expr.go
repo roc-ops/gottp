@@ -100,6 +100,11 @@ const (
 	// maxIntBits bounds an int an operator makes: about Python's 4300
 	// digit limit on converting an int to a str.
 	maxIntBits = 14300
+	// maxWork bounds the work of one comparison or dict key (workOf).
+	maxWork = 1 << 24
+	// maxStrDigits is Python's limit on the digits of an int converted
+	// to or from a decimal str (sys.get_int_max_str_digits()).
+	maxStrDigits = 4300
 )
 
 // Internal values: string, bool, nil (None), *big.Int (int), float64,
@@ -122,7 +127,7 @@ type (
 func newDict() *pyDict { return &pyDict{index: map[string]int{}} }
 
 func (d *pyDict) set(k, v interface{}) error {
-	h, err := hashKey(k)
+	h, err := dictKey(k)
 	if err != nil {
 		return err
 	}
@@ -137,7 +142,7 @@ func (d *pyDict) set(k, v interface{}) error {
 }
 
 func (d *pyDict) get(k interface{}) (interface{}, bool, error) {
-	h, err := hashKey(k)
+	h, err := dictKey(k)
 	if err != nil {
 		return nil, false, err
 	}
@@ -203,7 +208,9 @@ var exprOps2 = []string{"**", "//", "<<", ">>", "<=", ">=", "==", "!=", "->", ":
 
 const exprOps1 = "+-*/%@&|^~<>()[]{},:.;="
 
-func tokenize(s string) ([]token, error) {
+// tokenizeAt tokenizes s, an f-string field's expression nested depth
+// f-strings deep when depth > 0.
+func tokenizeAt(s string, depth int) ([]token, error) {
 	var toks []token
 	i := 0
 	for i < len(s) {
@@ -230,7 +237,7 @@ func tokenize(s string) ([]token, error) {
 			toks = append(toks, token{kind: tNum, text: s[i:end], pos: i})
 			i = end
 		case c == '"' || c == '\'':
-			t, end, err := scanString(s, i, "")
+			t, end, err := scanString(s, i, "", depth)
 			if err != nil {
 				return nil, err
 			}
@@ -240,7 +247,7 @@ func tokenize(s string) ([]token, error) {
 			end := variable.IdentEnd(s, i)
 			word := s[i:end]
 			if end < len(s) && (s[end] == '"' || s[end] == '\'') && isPyStringPrefix(word) {
-				t, e, err := scanString(s, end, word)
+				t, e, err := scanString(s, end, word, depth)
 				if err != nil {
 					return nil, err
 				}
@@ -291,13 +298,29 @@ func isPyStringPrefix(p string) bool {
 	return false
 }
 
-// scanString reads the string literal whose opening quote is at s[i].
-func scanString(s string, i int, prefix string) (token, int, error) {
+// maxFStringDepth bounds f-strings nested in f-strings' fields.
+const maxFStringDepth = 50
+
+// scanString reads the string literal whose opening quote is at s[i],
+// nested depth f-strings deep.
+func scanString(s string, i int, prefix string, depth int) (token, int, error) {
 	q := s[i : i+1]
 	if strings.HasPrefix(s[i:], strings.Repeat(q, 3)) {
 		q = strings.Repeat(q, 3)
 	}
 	j := i + len(q)
+	if strings.ContainsAny(prefix, "fF") {
+		// Python 3.12 (PEP 701): a field's expression may hold any
+		// string, one in the f-string's own quotes too (f'{'a'}').
+		if depth >= maxFStringDepth {
+			return token{}, 0, unsupportedErr("f-strings nested more than %d deep", maxFStringDepth)
+		}
+		end, err := scanFStringBody(s, j, q, depth)
+		if err != nil {
+			return token{}, 0, err
+		}
+		return token{kind: tStr, text: s[i : end+len(q)], pos: i, prefix: prefix, body: s[i+len(q) : end]}, end + len(q), nil
+	}
 	for j < len(s) {
 		switch {
 		case s[j] == '\\':
@@ -311,6 +334,95 @@ func scanString(s string, i int, prefix string) (token, int, error) {
 		j++
 	}
 	return token{}, 0, syntaxErr("unterminated string literal")
+}
+
+// scanFStringBody reads an f-string's text and fields from s[j] to its
+// closing quote q and returns the quote's offset.
+func scanFStringBody(s string, j int, q string, depth int) (int, error) {
+	for j < len(s) {
+		switch {
+		case s[j] == '\\' && j+1 < len(s) && s[j+1] != '{' && s[j+1] != '}':
+			j += 2
+		case strings.HasPrefix(s[j:], q):
+			return j, nil
+		case s[j] == '\n' && len(q) == 1:
+			return 0, syntaxErr("unterminated f-string literal")
+		case strings.HasPrefix(s[j:], "{{"), strings.HasPrefix(s[j:], "}}"):
+			j += 2
+		case s[j] == '{':
+			end, err := scanFField(s, j+1, q, depth)
+			if err != nil {
+				return 0, err
+			}
+			j = end
+		default:
+			j++
+		}
+	}
+	return 0, syntaxErr("unterminated f-string literal")
+}
+
+// scanFField reads an f-string's replacement field from s[j], after its
+// "{", and returns the offset after its "}". q is the f-string's quote.
+func scanFField(s string, j int, q string, depth int) (int, error) {
+	brackets := 0
+	for j < len(s) {
+		c := s[j]
+		switch {
+		case c == '\'' || c == '"':
+			_, end, err := scanString(s, j, "", depth+1)
+			if err != nil {
+				return 0, err
+			}
+			j = end
+			continue
+		case variable.IdentStartAt(s, j):
+			end := variable.IdentEnd(s, j)
+			if end < len(s) && (s[end] == '"' || s[end] == '\'') && isPyStringPrefix(s[j:end]) {
+				_, e, err := scanString(s, end, s[j:end], depth+1)
+				if err != nil {
+					return 0, err
+				}
+				j = e
+				continue
+			}
+			j = end
+			continue
+		case c == '(' || c == '[' || c == '{':
+			brackets++
+		case (c == ')' || c == ']') && brackets > 0:
+			brackets--
+		case c == '}' && brackets > 0:
+			brackets--
+		case c == '}':
+			return j + 1, nil
+		case c == ':' && brackets == 0:
+			// The format spec: text and nested fields up to the "}".
+			for j++; j < len(s); {
+				switch {
+				case strings.HasPrefix(s[j:], q):
+					return 0, syntaxErr("f-string: expecting '}'")
+				case s[j] == '{':
+					end, err := scanFField(s, j+1, q, depth)
+					if err != nil {
+						return 0, err
+					}
+					j = end
+				case s[j] == '}':
+					return j + 1, nil
+				case s[j] == '\\' && j+1 < len(s):
+					j += 2
+				default:
+					j++
+				}
+			}
+			return 0, syntaxErr("f-string: expecting '}'")
+		case c == '\n' && len(q) == 1:
+			return 0, syntaxErr("unterminated f-string literal")
+		}
+		j++
+	}
+	return 0, syntaxErr("f-string: expecting '}'")
 }
 
 // numKeywords may follow a number with no space between (1if x else y).
@@ -410,6 +522,9 @@ func numberValue(text string) (interface{}, error) {
 			return nil, syntaxErr("invalid number %s", text)
 		}
 		return f, nil
+	}
+	if len(t) > maxStrDigits {
+		return nil, syntaxErr("Exceeds the limit (%d digits) for integer string conversion: value has %d digits; use sys.set_int_max_str_digits() to increase the limit - Consider hexadecimal for huge integer literals to avoid decimal conversion limits.", maxStrDigits, len(t))
 	}
 	n, ok := new(big.Int).SetString(t, 10)
 	if !ok {
@@ -540,12 +655,16 @@ func (p *exprParser) leave() { p.depth-- }
 
 // parseExpr parses s as one expression; with tuple, a comma-separated list
 // is a tuple (as inside an f-string's field).
-func parseExpr(s string, tuple bool) (node, error) {
-	toks, err := tokenize(s)
+func parseExpr(s string, tuple bool) (node, error) { return parseExprAt(s, tuple, 0) }
+
+// parseExprAt is parseExpr for an f-string field's expression, nested
+// depth deep.
+func parseExprAt(s string, tuple bool, depth int) (node, error) {
+	toks, err := tokenizeAt(s, depth)
 	if err != nil {
 		return nil, err
 	}
-	p := &exprParser{toks: toks}
+	p := &exprParser{toks: toks, depth: depth}
 	var n node
 	if tuple {
 		n, err = p.exprList()
@@ -1328,11 +1447,22 @@ scan:
 		c := body[i]
 		switch {
 		case c == '\'' || c == '"':
-			j := strings.IndexByte(body[i+1:], c)
-			if j < 0 {
-				return nil, 0, syntaxErr("f-string: unterminated string")
+			// A string in the expression, in any quotes (PEP 701).
+			_, end, err := scanString(body, i, "", p.depth+1)
+			if err != nil {
+				return nil, 0, err
 			}
-			i += j + 1
+			i = end - 1
+		case variable.IdentStartAt(body, i):
+			end := variable.IdentEnd(body, i)
+			if end < len(body) && (body[end] == '"' || body[end] == '\'') && isPyStringPrefix(body[i:end]) {
+				_, e, err := scanString(body, end, body[i:end], p.depth+1)
+				if err != nil {
+					return nil, 0, err
+				}
+				end = e
+			}
+			i = end - 1
 		case c == '(' || c == '[' || c == '{':
 			depth++
 		case (c == ')' || c == ']' || c == '}') && depth > 0:
@@ -1368,7 +1498,7 @@ scan:
 	if strings.TrimSpace(exprText) == "" {
 		return nil, 0, syntaxErr("f-string: valid expression required before '}'")
 	}
-	x, err := parseExpr(exprText, true)
+	x, err := parseExprAt(exprText, true, p.depth)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1609,6 +1739,9 @@ func iterate(v interface{}) ([]interface{}, bool) {
 }
 
 func resolveName(name string) (interface{}, error) {
+	if name == "__debug__" {
+		return true, nil // a constant Python's compiler folds
+	}
 	if moduleNames[name] {
 		return nil, unsupportedErr("the name %s, which is a global of Python TTP's get_attributes module (Python TTP passes that object, not the text %q)", name, name)
 	}
@@ -1730,19 +1863,40 @@ func strMethod(self, name string, args []interface{}, kwargs []Kwarg) (interface
 	}
 	// Bound the result: a str method's result is at most about the
 	// receiver times the arguments' text, or an int argument's width.
+	// An int is a width for center, ljust, rjust, zfill and expandtabs
+	// (a negative one pads nothing), a value for format, and a count or
+	// an index, which doesn't enlarge the result, for the others.
 	argText := 1
 	for _, a := range append(append([]interface{}(nil), args...), kwargValues(kwargs)...) {
+		if name == "format" && checkStrDigits(a) != nil {
+			// Python fails unless the spec formats it in hex.
+			return nil, unsupportedErr("str.format of an int of more than %d digits", maxStrDigits)
+		}
 		if n, ok := asInt(a); ok {
-			if n.CmpAbs(big.NewInt(maxSeqLen)) > 0 {
-				if n.Sign() > 0 {
+			switch name {
+			case "center", "ljust", "rjust", "zfill", "expandtabs":
+				if n.Sign() <= 0 {
+					continue
+				}
+				if n.Cmp(big.NewInt(maxSeqLen)) > 0 {
 					return nil, unsupportedErr("a str method argument over %d", maxSeqLen)
 				}
-				continue
+				argText += int(n.Int64())
+			case "format":
+				argText += sizeOf(n, maxSeqLen)
 			}
-			argText += int(n.Int64())
 			continue
 		}
 		argText += sizeOf(a, maxSeqLen)
+	}
+	if name == "format" {
+		// The format string's own widths and precisions
+		// ('{:>1000000000}'.format(1)).
+		w, err := formatStringWidths(self)
+		if err != nil {
+			return nil, err
+		}
+		argText += w
 	}
 	if argText > maxSeqLen || (len(self)+1)*argText > 4*maxSeqLen {
 		return nil, unsupportedErr("a str method result over %d bytes is too large", maxSeqLen)
@@ -1760,6 +1914,61 @@ func strMethod(self, name string, args []interface{}, kwargs []Kwarg) (interface
 		return nil, unsupportedErr("the str method %s", name)
 	}
 	return importValue(r, name == "split" || name == "rsplit" || name == "splitlines")
+}
+
+// formatStringWidths sums the numbers in the format specs of format
+// string s's replacement fields ({:>10}, {0:.{1}f}): the widths and
+// precisions str.format pads or extends to. A number over maxSeqLen, or a
+// sum over it, is an error.
+func formatStringWidths(s string) (int, error) {
+	total := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] != '{' {
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == '{' {
+			i++
+			continue
+		}
+		// The field runs to its matching "}"; its spec starts at the
+		// first ":" outside brackets.
+		depth, spec := 0, false
+		j := i + 1
+	scan:
+		for ; j < len(s); j++ {
+			c := s[j]
+			switch {
+			case c == '{':
+				depth++
+			case c == '}' && depth == 0:
+				break scan
+			case c == '}':
+				depth--
+			case c == '[' && !spec:
+				if k := strings.IndexByte(s[j:], ']'); k > 0 {
+					j += k
+				}
+			case c == ':' && depth == 0:
+				spec = true
+			case spec && c >= '0' && c <= '9':
+				k := j
+				for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+					k++
+				}
+				run := strings.TrimLeft(s[j:k], "0")
+				if len(run) > 7 || len(run) == 7 && run > "1048576" {
+					return 0, unsupportedErr("a format width or precision over %d", maxSeqLen)
+				}
+				n, _ := strconv.Atoi("0" + run)
+				if total += n; total > maxSeqLen {
+					return 0, unsupportedErr("format widths and precisions over %d in all", maxSeqLen)
+				}
+				j = k - 1
+			}
+		}
+		i = j
+	}
+	return total, nil
 }
 
 func kwargValues(kwargs []Kwarg) []interface{} {
@@ -1859,6 +2068,11 @@ func (e *evaluator) field(f *fieldNode) (string, error) {
 	if err := checkSize(v); err != nil {
 		return "", err
 	}
+	if spec := f.spec; f.conv != 0 || spec == nil || !intSpecSkipsDigits(spec) {
+		if err := checkStrDigits(v); err != nil {
+			return "", err
+		}
+	}
 	conv := f.conv
 	if f.debug != "" && conv == 0 && f.spec == nil {
 		conv = 'r'
@@ -1886,6 +2100,46 @@ func (e *evaluator) field(f *fieldNode) (string, error) {
 	return f.debug + out, nil
 }
 
+// intSpecSkipsDigits reports a format spec whose last part is literal
+// text ending in a type that doesn't convert an int to decimal digits
+// (x, X, o, b, c) or that converts it to a float (e, f, g, %), which
+// Python's limit on an int's decimal digits doesn't apply to.
+func intSpecSkipsDigits(spec *fstrNode) bool {
+	if len(spec.parts) == 0 {
+		return false
+	}
+	last, ok := spec.parts[len(spec.parts)-1].(string)
+	return ok && last != "" && strings.IndexByte("xXobceEfFgG%", last[len(last)-1]) >= 0
+}
+
+// checkStrDigits raises Python's ValueError for converting an int of more
+// than maxStrDigits digits, at any depth in v, to a decimal str.
+func checkStrDigits(v interface{}) error {
+	switch x := v.(type) {
+	case *big.Int:
+		if x.BitLen() > maxIntBits-100 && len(new(big.Int).Abs(x).String()) > maxStrDigits {
+			return pyErr("ValueError", "Exceeds the limit (%d digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit", maxStrDigits)
+		}
+	case pyList, pyTuple:
+		items, _ := iterate(x)
+		for _, item := range items {
+			if err := checkStrDigits(item); err != nil {
+				return err
+			}
+		}
+	case *pyDict:
+		for i, k := range x.keys {
+			if err := checkStrDigits(k); err != nil {
+				return err
+			}
+			if err := checkStrDigits(x.vals[i]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // formatValue is Python's format(v, spec).
 func formatValue(v interface{}, spec string) (string, error) {
 	if spec == "" {
@@ -1901,7 +2155,7 @@ func formatValue(v interface{}, spec string) (string, error) {
 		return "", unsupportedErr("an f-string format spec")
 	}
 	for _, run := range strings.FieldsFunc(spec, func(r rune) bool { return r < '0' || r > '9' }) {
-		if len(run) > 7 || len(run) == 7 && run > "1048576" {
+		if run = strings.TrimLeft(run, "0"); len(run) > 7 || len(run) == 7 && run > "1048576" {
 			return "", unsupportedErr("a format width or precision over %d", maxSeqLen)
 		}
 	}
@@ -2132,9 +2386,12 @@ func concatSeq(x, y []interface{}, tuple bool) (interface{}, error) {
 }
 
 func repeatSeq(seq interface{}, n *big.Int) (interface{}, error) {
+	if !n.IsInt64() {
+		return nil, pyErr("OverflowError", "cannot fit 'int' into an index-sized integer")
+	}
 	count := 0
 	if n.Sign() > 0 {
-		if !n.IsInt64() || n.Int64() > maxSeqLen {
+		if n.Int64() > maxSeqLen {
 			return nil, unsupportedErr("a sequence of more than %d items is too large", maxSeqLen)
 		}
 		count = int(n.Int64())
@@ -2217,7 +2474,9 @@ func intOp(op string, a, b interface{}, x, y *big.Int) (interface{}, error) {
 			}
 			return floatPow(fx, fy)
 		}
-		if x.BitLen() > 1 && (!y.IsInt64() || int64(x.BitLen()-1)*y.Int64() > maxIntBits) {
+		// (bits-1)*y bounds the result's bits from below; compare without
+		// multiplying, which overflows for a huge y (4**2**62).
+		if x.BitLen() > 1 && (!y.IsInt64() || y.Int64() > maxIntBits/int64(x.BitLen()-1)) {
 			return nil, unsupportedErr("an int of more than %d bits is too large", maxIntBits)
 		}
 		if x.CmpAbs(big.NewInt(1)) <= 0 && !y.IsInt64() {
@@ -2240,7 +2499,7 @@ func intOp(op string, a, b interface{}, x, y *big.Int) (interface{}, error) {
 		if x.Sign() == 0 {
 			return big.NewInt(0), nil
 		}
-		if !y.IsInt64() || int64(x.BitLen())+y.Int64() > maxIntBits {
+		if !y.IsInt64() || y.Int64() > maxIntBits-int64(x.BitLen()) {
 			return nil, unsupportedErr("an int of more than %d bits is too large", maxIntBits)
 		}
 		return new(big.Int).Lsh(x, uint(y.Int64())), nil
@@ -2376,9 +2635,9 @@ func floatPow(iv, iw float64) (interface{}, error) {
 		}
 		return 1.0, nil
 	}
-	r := math.Pow(iv, iw)
-	if math.IsInf(r, 0) {
-		return nil, pyErr("OverflowError", "(34, 'Numerical result out of range')")
+	r, err := exactPow(iv, iw)
+	if err != nil {
+		return nil, err
 	}
 	if negate {
 		r = -r
@@ -2469,6 +2728,11 @@ func seqEq(x, y []interface{}) bool {
 }
 
 func compare(op string, a, b interface{}) (bool, error) {
+	if op != "is" && op != "is not" {
+		if err := checkCompare(a, b); err != nil {
+			return false, err
+		}
+	}
 	switch op {
 	case "==":
 		return eq(a, b), nil
@@ -2577,6 +2841,89 @@ func seqContains(seq []interface{}, item interface{}) bool {
 		}
 	}
 	return false
+}
+
+// dictKey is hashKey of a key whose work (workOf) is bounded: a tuple
+// that repeats a long str (('a'*10**6,)*2**20) would make a huge one.
+func dictKey(k interface{}) (string, error) {
+	if _, ok := k.(pyTuple); ok && workOf(k, maxWork) > maxWork {
+		return "", unsupportedErr("a dict key whose text is over %d bytes is too large", maxWork)
+	}
+	return hashKey(k)
+}
+
+// workOf estimates the work of comparing or hashing v: one for each value
+// it holds at any depth plus the bytes of its strs, stopping past limit.
+func workOf(v interface{}, limit int) int {
+	switch x := v.(type) {
+	case string:
+		return len(x) + 1
+	case pyList, pyTuple:
+		var items []interface{}
+		if l, ok := x.(pyList); ok {
+			items = l
+		} else {
+			items = x.(pyTuple)
+		}
+		n := 1
+		for _, item := range items {
+			if n += workOf(item, limit-n); n > limit {
+				return n
+			}
+		}
+		return n
+	case *pyDict:
+		n := 1
+		for i, k := range x.keys {
+			if n += workOf(k, limit-n) + workOf(x.vals[i], limit-n); n > limit {
+				return n
+			}
+		}
+		return n
+	}
+	return 1
+}
+
+// hasNaN reports a NaN float inside a list, tuple or dict, which Python
+// compares by identity first (a list holding one NaN equals itself), as
+// gottp, which has no identities, can't.
+func hasNaN(v interface{}, top bool) bool {
+	switch x := v.(type) {
+	case float64:
+		return !top && math.IsNaN(x)
+	case pyList:
+		for _, item := range x {
+			if hasNaN(item, false) {
+				return true
+			}
+		}
+	case pyTuple:
+		for _, item := range x {
+			if hasNaN(item, false) {
+				return true
+			}
+		}
+	case *pyDict:
+		for i := range x.keys {
+			if hasNaN(x.keys[i], false) || hasNaN(x.vals[i], false) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// checkCompare refuses a comparison whose work is unbounded (two tuples
+// that each repeat a long str) or whose result depends on identity (a NaN
+// in a container).
+func checkCompare(a, b interface{}) error {
+	if workOf(a, maxWork)+workOf(b, maxWork) > maxWork {
+		return unsupportedErr("comparing values whose text is over %d bytes", maxWork)
+	}
+	if hasNaN(a, true) || hasNaN(b, true) {
+		return unsupportedErr("comparing a list, tuple or dict that holds a NaN (Python compares its items by identity first)")
+	}
+	return nil
 }
 
 // hashKey is a dict key's identity: keys Python finds equal (1, 1.0 and
@@ -2962,15 +3309,21 @@ func exportValue(v interface{}) (out interface{}, tuple bool, err error) {
 	case *pyDict:
 		m := make(map[string]interface{}, len(x.keys))
 		for i, k := range x.keys {
-			// A key that isn't a str is its Go text, as gottp's literal
-			// reader has always keyed it (variable.PythonValueAt).
+			// A call's dict has str keys: a key that isn't a str is
+			// Python's str() of it ({True: 1} is {'True': 1}), unless
+			// that is another key's ({1: 'a', '1': 'b'}), which gottp
+			// can't keep apart.
 			ks, ok := k.(string)
 			if !ok {
-				gk, _, err := exportValue(k)
-				if err != nil {
+				if err := checkStrDigits(k); err != nil {
 					return nil, false, err
 				}
-				ks = fmt.Sprint(gk)
+				ks = pyStrOf(k)
+				for _, other := range x.keys {
+					if os, isStr := other.(string); isStr && os == ks {
+						return nil, false, unsupportedErr("a dict with the keys %s and %s, whose text is the same", reprOf(k), reprOf(other))
+					}
+				}
 			}
 			if m[ks], _, err = exportValue(x.vals[i]); err != nil {
 				return nil, false, err

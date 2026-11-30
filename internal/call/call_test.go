@@ -149,6 +149,8 @@ func TestParseErrors(t *testing.T) {
 		`f([1, 2)`,
 		"f(\"a\nb\")",
 		`f(` + strings.Repeat("[", 500) + strings.Repeat("]", 500) + `)`,
+		// expressions Python evaluates and fails on, not bare words
+		`set(...-...)`, `f(None + 1)`, `f(-x)`, `f(~x)`, `f(0 / x)`, `f(x - 1_0)`, `f(1.5//0.0)`, `f(1 # comment)`, `f(1 < None)`,
 	} {
 		if c, err := Parse(text); err == nil {
 			t.Errorf("Parse(%q) = %+v, want an error", text, c)
@@ -168,7 +170,6 @@ func TestParseRawArgs(t *testing.T) {
 		{`f(1.1.1.1)`, `1.1.1.1`, `f("1.1.1.1")`},
 		{`set(auto-decision)`, `auto-decision`, `set("auto-decision")`},
 		{`containsall(af-marker)`, `af-marker`, `containsall("af-marker")`},
-		{`set(...-...)`, `...-...`, `set("...-...")`},
 		{`set(k=a\b-c)`, `a\b-c`, `set(k="a\\b-c")`},
 		{`f(a#b)`, `a#b`, `f("a#b")`},
 	} {

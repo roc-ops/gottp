@@ -85,9 +85,11 @@ func TestGroupSformatFalsyGetter(t *testing.T) {
 }
 
 // An unquoted format string works in gottp, but Python TTP evaluates it
-// ({x} is a set) and fails: the compile warns.
+// ({x} is a set, Gi{} isn't Python, {}-{} subtracts dicts) and fails: the
+// compile warns.
 func TestSformatUnquotedWarns(t *testing.T) {
-	for _, s := range []string{`{x}, y`, `{x}-{x}, y`, `{x} {x}, y`} {
+	for _, s := range []string{`{x}, y`, `{x}-{x}, y`, `{x} {x}, y`,
+		`Gi{}, y`, `{} {}, y`, `{}-{}, y`, `{}.{}, y`, `{}/1, y`, `{}%, y`, `vlan{}, y`, `vlan{x}, y`} {
 		ct, err := CompileTemplate("<group name=\"g\" sformat=\"" + s + "\">\nx {{ x }}\n</group>")
 		if err != nil {
 			t.Fatal(err)
@@ -95,6 +97,26 @@ func TestSformatUnquotedWarns(t *testing.T) {
 		w := strings.Join(ct.GetWarnings(), "\n")
 		if !strings.Contains(w, "not portable to Python TTP: the format string must be quoted") {
 			t.Errorf("sformat=%q: warnings %q", s, w)
+		}
+	}
+	for _, s := range []string{`Gi{}`, `{}/1`, `vlan{}`, `{}-{}`, `{}.{}`, `{} {}`} {
+		ct, err := CompileTemplate("interface {{ x | sformat(" + s + ") }}")
+		if err != nil {
+			t.Fatalf("sformat(%s): %v", s, err)
+		}
+		w := strings.Join(ct.GetWarnings(), "\n")
+		if !strings.Contains(w, "not portable to Python TTP: the format string must be quoted") {
+			t.Errorf("sformat(%s): warnings %q", s, w)
+		}
+		if strings.Count(s, "{}") > 1 {
+			continue // str.format fails: one argument, two fields
+		}
+		res, err := ct.Parse(Inputs{"Default_Input": "interface 1\n"}, nil, nil)
+		if err != nil {
+			t.Fatalf("sformat(%s): %v", s, err)
+		}
+		if got, want := mustJSON(t, res), strings.ReplaceAll(s, "{}", "1"); !strings.Contains(got, want) {
+			t.Errorf("sformat(%s): result %s, want it to hold %q", s, got, want)
 		}
 	}
 	ct, err := CompileTemplate("<group name=\"g\" sformat=\"'{x}', y\">\nx {{ x }}\n</group>")

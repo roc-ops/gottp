@@ -306,11 +306,11 @@ func TestRawTextArguments(t *testing.T) {
 			warn: []string{`match variable "mode"`, "Python TTP evaluates it as a Python expression and fails", `set("auto-decision")`},
 		},
 		{
-			name: "set dots and dashes",
-			tmpl: "<group name=\"g\">\nx {{ v }} {{ mode | set(...-...) }}\n</group>\n",
+			name: "set dashes",
+			tmpl: "<group name=\"g\">\nx {{ v }} {{ mode | set(-VM-) }}\n</group>\n",
 			data: "x 1\n",
-			want: "[map[g:map[mode:...-... v:1]]]",
-			warn: []string{`set("...-...")`},
+			want: "[map[g:map[mode:-VM- v:1]]]",
+			warn: []string{`set("-VM-")`},
 		},
 		{
 			name: "containsall attribute",
@@ -343,6 +343,17 @@ func TestRawTextArguments(t *testing.T) {
 				t.Errorf("got %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestExpressionArgumentsFail: an argument that is a Python expression,
+// not a bare word, fails the compile when Python TTP fails on it (#272).
+func TestExpressionArgumentsFail(t *testing.T) {
+	for _, arg := range []string{`...-...`, `-x`, `None + 1`, `x - 1`, `1.5//0.0`, `1 # comment`} {
+		_, err := gottp.CompileTemplate("<group name=\"g\">\nx {{ v | set(" + arg + ") }}\n</group>\n")
+		if err == nil || !strings.Contains(err.Error(), "Python TTP") {
+			t.Errorf("set(%s): compile error %v, want Python's failure", arg, err)
+		}
 	}
 }
 

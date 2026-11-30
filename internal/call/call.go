@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/roc-ops/gottp/internal/pyunicode"
 	"github.com/roc-ops/gottp/internal/variable"
@@ -200,10 +201,11 @@ func Name(text string) string {
 
 // Parse parses one call (a part of a chain, see Split). It fails on text
 // that doesn't fit TTP's call syntax and on broken argument syntax (an
-// unterminated quote, unbalanced brackets; see parseArgs). An argument
-// that is a Python expression rather than a literal, or a bare word such
-// as auto-decision that Python TTP fails to evaluate, is passed as its raw
-// text and described in Notes.
+// unterminated quote, unbalanced brackets; see parseArgs), on an argument
+// Python TTP fails to evaluate and on one gottp doesn't evaluate. An
+// argument that is a Python expression is evaluated (#272); a bare word
+// such as auto-decision that Python TTP fails to evaluate is passed as
+// its raw text and described in Notes.
 func Parse(text string) (*Call, error) {
 	text = strings.TrimSpace(text)
 	name, options, hasOptions, ok := splitCall(text)
@@ -411,14 +413,27 @@ func parseArgs(text string, off int, s string) (args []interface{}, tuples []boo
 				return nil, nil, nil, nil, nil, nil, fmt.Errorf("argument %s: %w", raw, err)
 			}
 			setText := star == "" && ee.kind == errUnsupported && ee.msg == errSetDisplay && strings.HasPrefix(raw, "{")
-			if star == "" && (ee.kind != errUnsupported && lenientBareWord(raw) || setText) {
+			// sformat's format string written without quotes, which
+			// Python fails on (Gi{}, {}-{}, vlan{}): gottp formats with
+			// its text, as before #272 (the compiler warns that it isn't
+			// portable, #401).
+			fmtText := star == "" && key == "" && len(args) == 0 && ee.kind != errUnsupported &&
+				strings.Contains(raw, "{") && callName(text) == "sformat"
+			if star == "" && (ee.kind != errUnsupported && lenientBareWord(raw, ee.kind == errSyntax) || setText || fmtText) {
 				// Python TTP fails on it and exits (or, for a set
 				// display such as an unquoted format string {x}, passes
 				// a set, which its functions fail on); gottp keeps its
 				// text, as it always has, and warns.
-				if setText {
+				switch {
+				case setText:
 					notes = append(notes, setArgNote(text, raw))
-				} else {
+				case fmtText && !lenientBareWord(raw, ee.kind == errSyntax):
+					fails := "is not valid Python (" + ee.msg + "): Python TTP fails to read it"
+					if ee.kind == errPython {
+						fails = "is a Python expression: Python TTP evaluates it, fails with " + ee.msg + ","
+					}
+					notes = append(notes, fmt.Sprintf(`argument %s of %s %s and exits; gottp uses its text %q. Quote it so that Python TTP reads it too`, raw, text, fails, raw))
+				default:
 					notes = append(notes, rawArgNote(text, off+i, off+seg.end, raw))
 				}
 				bare = append(bare, raw)
@@ -492,6 +507,12 @@ func parseArgs(text string, off int, s string) (args []interface{}, tuples []boo
 	return args, tuples, unhash, kwargs, notes, bare, nil
 }
 
+// callName is the name of the call text, the text before its "(".
+func callName(text string) string {
+	name, _, _ := strings.Cut(text, "(")
+	return strings.TrimSpace(name)
+}
+
 // exprArgError is the error for an argument that Python fails on or that
 // gottp doesn't evaluate.
 func exprArgError(raw string, e *exprError) error {
@@ -502,6 +523,16 @@ func exprArgError(raw string, e *exprError) error {
 		return fmt.Errorf("argument %s: Python TTP evaluates it, fails with %s, and exits", raw, e.msg)
 	}
 	return fmt.Errorf("argument %s is a Python expression that gottp doesn't evaluate: %s. gottp evaluates literals, names, f-strings, operators, comparisons, conditional expressions, subscripts and str methods", raw, e.msg)
+}
+
+// identStartBefore returns the start of the ASCII word that ends at s[i],
+// i when there is none.
+func identStartBefore(s string, i int) int {
+	k := i
+	for k > 0 && (s[k-1] >= 'a' && s[k-1] <= 'z' || s[k-1] >= 'A' && s[k-1] <= 'Z' || s[k-1] >= '0' && s[k-1] <= '9' || s[k-1] == '_') {
+		k--
+	}
+	return k
 }
 
 // argSpan is one argument of a call's options: s[start:end], trimmed.
@@ -532,6 +563,16 @@ func splitArgs(s string) ([]argSpan, error) {
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; c {
 		case '"', '\'':
+			if k := identStartBefore(s, i); k < i && strings.ContainsAny(s[k:i], "fF") && isPyStringPrefix(s[k:i]) {
+				// An f-string's fields may hold strings in its own
+				// quotes (PEP 701): f'{'a,b'}'.
+				_, end, err := scanString(s, i, s[k:i], 0)
+				if err != nil {
+					return nil, fmt.Errorf("string starting at offset %d: %w", k, err)
+				}
+				i = end - 1
+				continue
+			}
 			q := s[i : i+1]
 			if strings.HasPrefix(s[i:], strings.Repeat(q, 3)) {
 				q = strings.Repeat(q, 3)
@@ -592,20 +633,39 @@ func setArgNote(text, raw string) string {
 }
 
 // lenientBareWord reports a bare word (isBareWord) that Python fails to
-// evaluate and gottp passes as its text with a note, as it always has: one
-// without a Python keyword (1 in 2 is an expression, not a word) and
-// without a character no Python expression has outside a string (";",
-// "$", "?", "`"), which fail the compile.
-func lenientBareWord(raw string) bool {
+// evaluate (syntax: it fails to parse it) and gottp passes as its text
+// with a note, as it always has: text such as auto-decision, N/A, a.b,
+// -VM-, 10.0.0.1 or a b. An expression is not one, and fails as it does
+// in Python: text with a Python keyword (1 in 2), an operator between
+// spaces (x - 1, None + 1, 1 # x), a character no Python expression has
+// outside a string (";", "$", "?", "`"), and, when Python parses it, a
+// leading operator (-x, ~x) or no name (1.5//0.0, ...-...).
+func lenientBareWord(raw string, syntax bool) bool {
 	if !isBareWord(raw) || strings.ContainsAny(raw, ";$?`") {
 		return false
 	}
-	for _, w := range strings.FieldsFunc(raw, func(r rune) bool { return !variable.IsIdentRune(r) }) {
-		if pyKeywords[w] && w != "True" && w != "False" && w != "None" {
-			return false
+	if r, _ := utf8.DecodeRuneInString(raw); !syntax && !variable.IsIdentRune(r) {
+		return false
+	}
+	if strings.ContainsAny(raw, " \t\r\n\f") {
+		for _, chunk := range strings.Fields(raw) {
+			if strings.IndexFunc(chunk, func(r rune) bool { return !variable.IsIdentRune(r) }) >= 0 {
+				return false // words and operators between spaces: an expression
+			}
 		}
 	}
-	return true
+	named := false
+	for _, w := range strings.FieldsFunc(raw, func(r rune) bool { return !variable.IsIdentRune(r) }) {
+		switch {
+		case pyKeywords[w] && w != "True" && w != "False" && w != "None":
+			return false
+		case !variable.IsIdentStartRune([]rune(w)[0]):
+		case strings.EqualFold(w, "true"), strings.EqualFold(w, "false"), strings.EqualFold(w, "none"):
+		default:
+			named = true
+		}
+	}
+	return named || syntax
 }
 
 // isBareWord reports an unquoted word such as auto-decision or 10.0.0.1,
