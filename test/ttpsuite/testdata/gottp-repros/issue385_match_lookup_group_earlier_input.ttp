@@ -1,0 +1,6 @@
+<group name="vl.{{vid}}">
+vlan {{vid}} {{name}}
+</group>
+<group name="ports">
+port {{p}} {{vid | lookup(group="vl", add_field="info")}}
+</group>

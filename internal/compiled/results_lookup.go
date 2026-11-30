@@ -1,9 +1,12 @@
 package compiled
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/pymethod"
+	"github.com/roc-ops/gottp/internal/variable"
 )
 
 // The lookup sources template= and group= (#306): Python TTP 0.10.1's
@@ -90,17 +93,65 @@ func (r *Runtime) ownResult(i int) (interface{}, bool) {
 	return r.earlierResult(i)
 }
 
+// resultsGet finds the Python key key in a dict of parse results, as
+// TTP's dict[key] and dict.get(key) do (resultsGetter). An error is a key
+// gottp can't tell is an int or a str.
+type resultsGet func(table map[string]interface{}, key interface{}) (interface{}, bool, error)
+
+// resultsGetter is the resultsGet of a parse with dynamic_path_key_to_int
+// (nil without it, when every key is a str): a str finds a key TTP keeps a
+// str, and an int (or a value equal to one, True, 1.0) a key TTP made an
+// int (IntKeys), as Python's lookup_data[data] and data.get(i, {}) do; so
+// the str "10" misses the key 10. exact is set for the results this parse
+// is building, whose int keys IntKeys holds all of; other results (a
+// template's, earlier inputs') are copies, whose keys of digits gottp
+// can't tell from str keys: finding one fails, rather than give other
+// results than TTP.
+func (r *Runtime) resultsGetter(exact bool) resultsGet {
+	ik := r.intKeys
+	if ik == nil {
+		return nil
+	}
+	return func(table map[string]interface{}, key interface{}) (interface{}, bool, error) {
+		var k string
+		wantInt := false
+		if s, isStr := key.(string); isStr {
+			k = s
+		} else if id := variable.PyKeyIdentity(key); strings.HasPrefix(id, "n:") {
+			k, wantInt = id[2:], true
+		} else {
+			return nil, false, nil
+		}
+		v, present := table[k]
+		if !present {
+			return nil, false, nil
+		}
+		if ik.isInt(table, k) {
+			return v, wantInt, nil
+		}
+		if !exact {
+			if digits, isInt, _ := pymethod.PathKeyInt(k); isInt && digits == k {
+				return nil, false, fmt.Errorf("dynamic_path_key_to_int: lookup: the results it reads have the key %q, which may be an int in Python TTP (its lookup of %s finds only a key of that type); gottp can't tell it from a str in results it didn't build in this parse", k, call.Repr(key))
+			}
+		}
+		return v, !wantInt, nil
+	}
+}
+
 // resultsLookupData returns the lookup data a lookup with the source src
 // reads, walked along its path, as TTP's lookup does; groupFunc picks the
 // group function's group= (which reads the current input's results first)
-// over the match function's. An error is the exception TTP raises.
-func (r *Runtime) resultsLookupData(src lookupSource, groupFunc bool) (interface{}, error) {
+// over the match function's. With dynamic_path_key_to_int it also returns
+// how to find a key in that data (resultsGetter), nil otherwise. An error
+// is the exception TTP raises.
+func (r *Runtime) resultsLookupData(src lookupSource, groupFunc bool) (interface{}, resultsGet, error) {
 	var data interface{} = map[string]interface{}{}
 	var path []string
 	var err error
+	get := r.resultsGetter(false)
 	if truthy(src.template) {
 		if path, err = splitLookupPath(src.template); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if r.lookupTemplates != nil {
 			if results, self, ok := r.lookupTemplates(path[0]); ok {
@@ -108,7 +159,7 @@ func (r *Runtime) resultsLookupData(src lookupSource, groupFunc bool) (interface
 					// results[0]: only the first item is needed.
 					first, ok := r.ownResult(0)
 					if !ok {
-						return nil, noResultsYet(path[0])
+						return nil, nil, noResultsYet(path[0])
 					}
 					results = []interface{}{first}
 				}
@@ -116,10 +167,10 @@ func (r *Runtime) resultsLookupData(src lookupSource, groupFunc bool) (interface
 				case map[string]interface{}:
 					data = x
 				case nil:
-					return nil, noResultsYet(path[0])
+					return nil, nil, noResultsYet(path[0])
 				case []interface{}:
 					if len(x) == 0 {
-						return nil, noResultsYet(path[0])
+						return nil, nil, noResultsYet(path[0])
 					}
 					data = x[0]
 				default:
@@ -130,12 +181,18 @@ func (r *Runtime) resultsLookupData(src lookupSource, groupFunc bool) (interface
 		}
 	} else {
 		if path, err = splitLookupPath(src.group); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		found := false
 		if groupFunc && r.treeResults != nil {
-			if v, ok := r.treeResults[path[0]]; ok {
-				data, found = v, true
+			v, ok := r.treeResults[path[0]]
+			if exact := r.resultsGetter(true); exact != nil {
+				if v, ok, err = exact(r.treeResults, path[0]); err != nil {
+					return nil, nil, err
+				}
+			}
+			if ok {
+				data, found, get = v, true, r.resultsGetter(true)
 			}
 		}
 		if !found {
@@ -148,7 +205,13 @@ func (r *Runtime) resultsLookupData(src lookupSource, groupFunc bool) (interface
 				// Python's "path[0] in result": a dict's key; a list's
 				// items are results, never the string.
 				if m, ok := res.(map[string]interface{}); ok {
-					if v, ok := m[path[0]]; ok {
+					v, ok := m[path[0]]
+					if get != nil {
+						if v, ok, err = get(m, path[0]); err != nil {
+							return nil, nil, err
+						}
+					}
+					if ok {
 						data = v
 						break
 					}
@@ -160,15 +223,20 @@ func (r *Runtime) resultsLookupData(src lookupSource, groupFunc bool) (interface
 	for _, p := range path {
 		m, ok := data.(map[string]interface{})
 		if !ok {
-			return nil, noAttrRaw(data, "get")
+			return nil, nil, noAttrRaw(data, "get")
 		}
 		next, ok := m[p]
+		if get != nil {
+			if next, ok, err = get(m, p); err != nil {
+				return nil, nil, err
+			}
+		}
 		if !ok {
 			next = map[string]interface{}{}
 		}
 		data = next
 	}
-	return data, nil
+	return data, get, nil
 }
 
 // noResultsYet is the IndexError TTP's lookup(template=name) raises on

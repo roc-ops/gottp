@@ -8,6 +8,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/pattern"
+	"github.com/roc-ops/gottp/internal/pymethod"
 )
 
 // A top group with child groups is parsed as Python TTP 0.10.1 parses it
@@ -938,10 +939,13 @@ func (t *treeRun) formPath(tg *treeGroup, m map[string]interface{}) ([]pathPart,
 // in the input's dynamic-path cache), else the cache's, else a recorded
 // var's or a template variable's. It fails (TTP drops the record) when a
 // variable has no value, which is also the case when a group function or
-// macro removed it from the record.
+// macro removed it from the record. With dynamic_path_key_to_int a key of
+// digits is the decimal text of the int TTP makes of it
+// (IntKeys.normalize), but for one after a "_", which TTP's dict_by_path
+// doesn't convert.
 func (r *Runtime) formPath(segs []string, m map[string]interface{}, vars map[string]interface{}) ([]pathPart, bool) {
 	parts := make([]pathPart, 0, len(segs))
-	for _, seg := range segs {
+	for i, seg := range segs {
 		key := strings.TrimRight(seg, "*")
 		formatter := seg[len(key):]
 		if strings.Contains(key, "{{") {
@@ -950,6 +954,9 @@ func (r *Runtime) formPath(segs []string, m map[string]interface{}, vars map[str
 			if !ok {
 				return nil, false
 			}
+		}
+		if r.intKeys != nil && (i == 0 || parts[i-1].key != "_") {
+			key = r.intKeys.normalize(key)
 		}
 		parts = append(parts, pathPart{key: key, formatter: formatter})
 	}
@@ -1182,6 +1189,10 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 				// result_data.update(E)
 				return saveSkipped, orig, noAttr(data, "update")
 			}
+			// TTP keeps a str key of data apart from an int key of el.
+			if err := ik.strKeysOnto(el, dataMap); err != nil {
+				return saveSkipped, orig, err
+			}
 			for k, v := range el {
 				dataMap[k] = v
 			}
@@ -1192,7 +1203,7 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			if err := ik.checkValueToList(parts); err != nil {
 				return saveSkipped, orig, err
 			}
-			if err := valueToList(root, parts, data); err != nil {
+			if err := valueToList(root, parts, data, ik); err != nil {
 				return saveSkipped, orig, err
 			}
 			if parts[len(parts)-1].key == "_" {
@@ -1256,12 +1267,22 @@ func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys) (
 	cur := element
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
+		strKey := false
 		if name == "_" {
 			if i == len(parts)-1 {
 				return cur, nil
 			}
 			i++
 			name = parts[i].key
+			// dict_by_path doesn't convert the key after a "_": a str of
+			// digits finds only a str key; else list_to_dict_fwd adds the
+			// int key and ELEMENT[name] raises.
+			if _, isInt, _ := pymethod.PathKeyInt(name); isInt && ik != nil {
+				if _, present := cur[name]; !present || ik.isInt(cur, name) {
+					return nil, pyExc("KeyError", "%s", call.Repr(name))
+				}
+				strKey = true
+			}
 		}
 		v, ok := cur[name]
 		if !ok {
@@ -1274,8 +1295,10 @@ func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys) (
 			}
 			v = cur[name]
 		}
-		if err := ik.pathKey(cur, name, ok); err != nil {
-			return nil, err
+		if !strKey {
+			if err := ik.pathKey(cur, name, ok); err != nil {
+				return nil, err
+			}
 		}
 		if i == len(parts)-1 {
 			if l, ok := v.([]interface{}); ok {
@@ -1352,7 +1375,7 @@ func listToDictFwd(parts []pathPart, ik *IntKeys) (map[string]interface{}, error
 // valueToList ports value_to_list: the map at parts below data becomes a
 // list holding it and result; with a "_" last segment result is merged into
 // it instead.
-func valueToList(data map[string]interface{}, parts []pathPart, result interface{}) error {
+func valueToList(data map[string]interface{}, parts []pathPart, result interface{}, ik *IntKeys) error {
 	var cur interface{} = data
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
@@ -1366,6 +1389,9 @@ func valueToList(data map[string]interface{}, parts []pathPart, result interface
 						return noAttr(l[len(l)-1], "update")
 					}
 					return nil
+				}
+				if err := ik.strKeysOnto(m, result); err != nil {
+					return err
 				}
 				return pyDictUpdate(m, result)
 			}
@@ -1420,6 +1446,11 @@ func replaceEmpty(root map[string]interface{}, parts []pathPart, el, data map[st
 // merging into maps element already holds. A key of data that ik records
 // as an int stays one in element.
 func mergeRecursively(element, data map[string]interface{}, ik *IntKeys) error {
+	// TTP's element.get(nk) misses an int key for the str nk, and sets
+	// the str key beside it.
+	if err := ik.strKeysOnto(element, data); err != nil {
+		return err
+	}
 	for k, v := range data {
 		if dm, ok := v.(map[string]interface{}); ok {
 			if em, ok := element[k].(map[string]interface{}); ok && len(em) > 0 {

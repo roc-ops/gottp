@@ -14,6 +14,9 @@ TTP 0.10.1 suite: pass 197 / skipped-by-issue 2 / design 6 of 205
 gottp repros: pass 1005 / skipped-by-issue 2 / design 36 of 1043
 source-map parity: same 1242 / diverge 0 of 1242
 stream snapshots: 796 streamable of 1242 cases
+gottp repros: pass 1020 / skipped-by-issue 2 / design 37 of 1059
+source-map parity: same 1231 / diverge 0 of 1231
+stream snapshots: 789 streamable of 1231 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -1058,6 +1061,14 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue385_dynamic_key_nested_yaml` | int keys at two levels (#385) | passes |
 | `issue385_dynamic_key_traverse_yaml` | `traverse` keeps the int keys (#385) | passes |
 | `issue385_second_record_at_int_key` | a second record at `static.5`: TTP sets `static` to `None`; gottp fails the parse (#385) | design |
+| `issue385_dynamic_key_leading_zero_results` | the key `007` is `"7"` in the results, as TTP's json writes the int 7 (#385) | passes |
+| `issue385_dynamic_key_unicode_digits_results` | the key `١٠` is `"10"` (#385) | passes |
+| `issue385_dynamic_key_one_int_list` | `01` and `1` at a `*` path are one int key and one list (#385) | passes |
+| `issue385_null_path_str_key` | a key of digits after `_` finds a str key of that text (#385) | passes |
+| `issue385_lookup_group_str_misses_int_key` | `lookup` with `group=`: the str `"10"` doesn't find the int key 10 (#385) | passes |
+| `issue385_lookup_group_int_finds_int_key` | ...and the int 10 (`to_int`) does (#385) | passes |
+| `issue385_lookup_group_path_int_key` | ...nor does the path `a.7.vl` walk through the int key 7 (#385) | passes |
+| `issue385_match_lookup_group_earlier_input` | the match function's `lookup` with `group=` on an earlier input's results misses the int key (#385) | passes |
 
 ## Source-map parity
 

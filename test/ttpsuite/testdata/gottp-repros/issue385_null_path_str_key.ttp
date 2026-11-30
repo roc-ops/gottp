@@ -1,0 +1,6 @@
+<group name="_">
+k {{ 1 }}
+</group>
+<group name="_.{{n}}">
+z {{ n }} {{ z }}
+</group>

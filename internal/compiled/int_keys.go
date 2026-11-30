@@ -11,10 +11,13 @@ import (
 
 // IntKeys records the result path keys Python TTP's dynamic_path_key_to_int
 // turns into ints (ttp.py list_to_dict_fwd and dict_by_path: int(name) if
-// name.isdigit()). gottp's results keep every key a string, so the Go
-// results, and the json they give (json.dumps writes an int key as a
-// string), are TTP's; the formatters that show a key's type (yaml,
-// pprint) read IntKeys to write such a key as an int. A key is recorded
+// name.isdigit()). gottp's results keep every key a string: an int key is
+// the int's decimal text (formPath writes "007" and "١٠" as "7" and "10"),
+// which is what json.dumps writes for it, so the Go results and the json
+// they give are TTP's; the formatters that show a key's type (yaml,
+// pprint) read IntKeys to write such a key as an int. A str key with the
+// text of an int key in the same dict, which TTP keeps apart from it,
+// fails the parse (strKeysOnto). A key is recorded
 // with the map that holds it, which the table keeps alive, so a copy of
 // the map (a macro's, deepdiff's) has no int keys: runOutput fails an
 // output that could see one (checkIntKeyOutput).
@@ -60,9 +63,10 @@ func (ik *IntKeys) Lookup(m map[string]interface{}, k string) (string, bool) {
 // pathKey records that the path key k of m is an int, if TTP makes it one.
 // existed is set when m held k before the path reached it. It fails where
 // gottp's string keys can't stand for TTP's keys: a key int() can't read
-// (TTP's ValueError), a key TTP would keep apart from a str key of the
-// same text m already holds, or two keys that are one int in TTP ("01" and
-// "1"), which TTP merges.
+// (TTP's ValueError), or a key TTP would keep apart from a str key of the
+// same text m already holds. k is the int's decimal text (formPath); a
+// key that isn't (one after a "_", which dict_by_path keeps a str) is not
+// recorded: dictByPath raises TTP's KeyError on it.
 func (ik *IntKeys) pathKey(m map[string]interface{}, k string, existed bool) error {
 	if ik == nil {
 		return nil
@@ -71,7 +75,7 @@ func (ik *IntKeys) pathKey(m map[string]interface{}, k string, existed bool) err
 	if err != nil {
 		return fmt.Errorf("dynamic_path_key_to_int: result path key %q: %w", k, err)
 	}
-	if !isInt {
+	if !isInt || digits != k {
 		return nil
 	}
 	ptr := reflect.ValueOf(m).Pointer()
@@ -88,13 +92,60 @@ func (ik *IntKeys) pathKey(m map[string]interface{}, k string, existed bool) err
 		e = &intKeyMap{m: m, keys: map[string]string{}}
 		ik.maps[ptr] = e
 	}
-	for other, d := range e.keys {
-		if d == digits {
-			return fmt.Errorf("dynamic_path_key_to_int: the result path keys %q and %q are both the int %s, which Python TTP merges into one key; gottp keeps them apart", other, k, digits)
-		}
-	}
 	e.keys[k] = digits
 	return nil
+}
+
+// normalize is the key text of the path key k: with
+// dynamic_path_key_to_int, the decimal text of the int TTP makes of a key
+// of digits ("007" is 7, "١٠" is 10), which json.dumps writes for it, so
+// the Go results hold what TTP's json does and two keys TTP makes one int
+// are one key. A key int() can't read stays as it is (pathKey fails on
+// it).
+func (ik *IntKeys) normalize(k string) string {
+	if ik == nil {
+		return k
+	}
+	if digits, isInt, err := pymethod.PathKeyInt(k); isInt && err == nil {
+		return digits
+	}
+	return k
+}
+
+// isInt reports whether the key k of m is an int.
+func (ik *IntKeys) isInt(m map[string]interface{}, k string) bool {
+	_, ok := ik.Lookup(m, k)
+	return ok
+}
+
+// strKeysOnto fails when a key of src, a dict TTP writes into dst with
+// update() or _merge_recursively, is a str with the text of an int key of
+// dst: TTP keeps the two apart (5 and '5'), and gottp's string keys can't.
+func (ik *IntKeys) strKeysOnto(dst map[string]interface{}, src interface{}) error {
+	if ik.Len() == 0 {
+		return nil
+	}
+	m, ok := src.(map[string]interface{})
+	if !ok || len(dst) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if ik.isInt(dst, k) && !ik.isInt(m, k) {
+			return strIntClash(k)
+		}
+	}
+	return nil
+}
+
+// strIntClash is the error for the str key k saved where the int of the
+// same text is a key.
+func strIntClash(k string) error {
+	return fmt.Errorf("dynamic_path_key_to_int: the key %q and the result path key %s are two keys in Python TTP (a str and an int), which gottp's string keys can't keep apart", k, k)
 }
 
 // moved records the int keys of from that merging from into to moved to

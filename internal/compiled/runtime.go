@@ -2054,11 +2054,11 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 					delete(kwargs, match.ResultsTableKey)
 					if name, src := matchLookupSource(c); src.active(name) && !r.matchFuncOverridden(funcName) {
 						// template= or group= reads parse results (#306).
-						table, err := r.resultsLookupData(src, false)
+						table, get, err := r.resultsLookupData(src, false)
 						if err != nil {
 							return nil, &pyRaise{fmt.Errorf("match variable %q: lookup: %w", varName, err)}
 						}
-						kwargs[match.ResultsTableKey] = match.ResultsTable{Data: table}
+						kwargs[match.ResultsTableKey] = match.ResultsTable{Data: table, Get: get}
 					}
 				} else {
 					// rlookup and gpvlookup take their keys in the

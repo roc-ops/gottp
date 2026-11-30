@@ -1324,16 +1324,23 @@ type ParseOptions struct {
 	// DynamicPathKeyToInt is Python TTP's
 	// ttp(dynamic_path_key_to_int=True): a result path key that is all
 	// digits (<group name="vlans.{{ vid }}">, vid 10) is an int in TTP's
-	// results. gottp's results keep it a string ("10"), which is what TTP's
-	// json output writes too; format="yaml" and format="pprint" write it
-	// as an int (10:, {10: ...}), in numeric order, as TTP does. An output
-	// that would show the key otherwise than TTP fails the parse: any
-	// other format, an output function other than traverse, a returner
-	// that prints or writes the results without a text format, or a
-	// custom formatter or returner. So do two keys that are one int in
-	// TTP ("01" and "1", which TTP merges), a key of digits int() can't
-	// read ("²", TTP's ValueError), and a path key next to a record key of
-	// the same text. ParseStream ignores it: it emits records, not paths.
+	// results. gottp's results keep it a string, the int's decimal text
+	// ("10"; "007" is "7" and "١٠" is "10"), which is what TTP's json
+	// output writes for it, so "01" and "1" are one key, as in TTP;
+	// format="yaml" and format="pprint" write it as an int (10:,
+	// {10: ...}), in numeric order, as TTP does. A lookup with group=
+	// finds it by an int value only, as TTP's does. An output that would
+	// show the key otherwise than TTP fails the parse: any other format,
+	// an output function other than traverse, a returner that prints or
+	// writes the results without a text format, or a custom formatter or
+	// returner. So do a key of digits int() can't read ("²", TTP's
+	// ValueError), a str key with the text of an int key in the same dict
+	// (a record's {{ 5 }} beside the path key 5, which TTP keeps apart), a
+	// second record at a path with an int key (TTP's value_to_list drops
+	// the records there), and a lookup(template=...) that finds a key of
+	// digits in another template's results, which gottp can't tell is an
+	// int. An int key after a "_" path segment is TTP's KeyError.
+	// ParseStream ignores it: it emits records, not paths.
 	DynamicPathKeyToInt bool
 
 	// Structure shapes the results as Python TTP's result(structure=...)
@@ -1494,7 +1501,9 @@ type ParserOptions struct {
 	// as ParseOptions.DynamicPathKeyToInt describes: Result's keys stay
 	// strings, and ResultWithOptions with Format "yaml" or "pprint", and
 	// the templates' yaml and pprint outputs, write the keys TTP makes
-	// ints as ints.
+	// ints as ints. ResultWithOptions without a Format (Structure
+	// "flat_list" or "dictionary" alone) returns the Go results, whose
+	// keys are strings, where TTP's hold ints.
 	DynamicPathKeyToInt bool
 }
 
