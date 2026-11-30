@@ -179,7 +179,6 @@ func TestParseRawArgs(t *testing.T) {
 		{`sformat("a"+"b")`, `"a"+"b"`, false, ""},
 		{`f(x.upper())`, `x.upper()`, false, ""},
 		{`f(f"{x}")`, `f"{x}"`, false, ""},
-		{`f(b"x")`, `b"x"`, false, ""},
 		{`f(1e400)`, `1e400`, false, ""},
 		{`f("\N{EN DASH}")`, `"\N{EN DASH}"`, false, ""},
 		{`f({1, 2})`, `{1, 2}`, false, ""},
@@ -335,5 +334,48 @@ func TestUnknownWarning(t *testing.T) {
 	w := UnknownWarning(`match variable "v"`, "match variable", "to_itn", []string{"to_int", "upper"})
 	if !strings.Contains(w, `"to_itn"`) || !strings.Contains(w, "to_int") || strings.Contains(w, "upper") {
 		t.Errorf("warning %q", w)
+	}
+}
+
+// An f-string without replacement fields is its text and a bytes literal
+// is an error, as TTP's eval reads them (#217).
+func TestParseFStringAndBytes(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{`re(f"\d+")`, `\d+`},
+		{`re(rf"\d+")`, `\d+`},
+		{`re(Fr"\d+")`, `\d+`},
+		{`f(f"a{{b}}")`, `a{b}`},
+		{`f(f"a" "b" f'c')`, `abc`},
+		{`f(f"a\tb")`, "a\tb"},
+	} {
+		c, err := Parse(tc.text)
+		if err != nil {
+			t.Errorf("Parse(%q): %v", tc.text, err)
+			continue
+		}
+		if len(c.Args) != 1 || c.Args[0] != tc.want || len(c.Notes) != 0 {
+			t.Errorf("Parse(%q) = %#v (notes %v), want %q", tc.text, c.Args, c.Notes, tc.want)
+		}
+	}
+	for _, text := range []string{`f(b"x")`, `f(rb"x")`, `f(x=B"x")`, `f([b"x"])`} {
+		if _, err := Parse(text); err == nil || !strings.Contains(err.Error(), "bytes literal") {
+			t.Errorf("Parse(%q) error = %v, want a bytes literal error", text, err)
+		}
+	}
+}
+
+// WithArgs keeps tuple marks and makes literal arguments unresolvable.
+func TestWithArgs(t *testing.T) {
+	c, err := Parse(`f((1, 2), "v")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := c.WithArgs([]interface{}{c.Args[0], "v", "w"}, nil, []bool{false, false, true})
+	if !n.IsTuple(0) || n.IsTuple(1) {
+		t.Errorf("tuple marks = %v, %v", n.IsTuple(0), n.IsTuple(1))
+	}
+	got := n.ResolvedStrs(map[string]interface{}{"v": "V", "w": "W"})
+	if got[1] != "V" || got[2] != "w" {
+		t.Errorf("ResolvedStrs = %q", got)
 	}
 }

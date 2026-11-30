@@ -273,3 +273,41 @@ func formatIPv6(h [8]uint16) string {
 	}
 	return strings.Join(text, ":")
 }
+
+// Address is str(ipaddress.ip_address(s)): s is an IPv4 or IPv6 address
+// without a prefix. ok is false where Python raises ValueError.
+func Address(s string) (string, bool) {
+	if v, ok := IPv4Address(s); ok {
+		return v, true
+	}
+	return IPv6Address(s)
+}
+
+// IPv4Interface is str(ipaddress.IPv4Interface(s)); ok is false where
+// Python raises.
+func IPv4Interface(s string) (string, bool) { return ipv4Interface(s) }
+
+// IPv6Interface is str(ipaddress.IPv6Interface(s)); ok is false where
+// Python raises.
+func IPv6Interface(s string) (string, bool) { return ipv6Interface(s) }
+
+// IPv4Address is str(ipaddress.IPv4Address(s)); ok is false where Python
+// raises.
+func IPv4Address(s string) (string, bool) { return address(s, ipv4Interface) }
+
+// IPv6Address is str(ipaddress.IPv6Address(s)); ok is false where Python
+// raises.
+func IPv6Address(s string) (string, bool) { return address(s, ipv6Interface) }
+
+// address is the address of the interface iface reads from s, which has
+// no "/": the interface's str() without its prefix length.
+func address(s string, iface func(string) (string, bool)) (string, bool) {
+	if strings.Contains(s, "/") {
+		return "", false
+	}
+	v, ok := iface(s)
+	if !ok {
+		return "", false
+	}
+	return v[:strings.LastIndexByte(v, '/')], true
+}

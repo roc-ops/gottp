@@ -1,0 +1,4 @@
+<group name="x">
+a {{ a }}
+b {{ b | void }}
+</group>

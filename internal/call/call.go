@@ -16,6 +16,7 @@
 package call
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -62,6 +63,12 @@ type Call struct {
 // tuple are both []interface{} in Args.
 func (c *Call) IsTuple(i int) bool {
 	return i >= 0 && i < len(c.tupleArg) && c.tupleArg[i]
+}
+
+// Resolvable reports whether positional argument i is a string that a
+// template variable of that name replaces (ResolvedStrs).
+func (c *Call) Resolvable(i int) bool {
+	return i >= 0 && i < len(c.strArg) && c.strArg[i]
 }
 
 // Kwarg is one keyword argument.
@@ -194,6 +201,35 @@ func Parse(text string) (*Call, error) {
 		}
 		c.Args, c.tupleArg, c.Kwargs, c.Notes = args, tuples, kwargs, notes
 	}
+	c.derive()
+	return c, nil
+}
+
+// WithArgs returns a copy of c with the positional arguments args and the
+// keyword arguments kwargs. The first len(c.Args) of args keep their
+// tuple marks; the others are no tuples. An argument i with literal[i]
+// true is never replaced by a template variable (ResolvedStrs).
+func (c *Call) WithArgs(args []interface{}, kwargs []Kwarg, literal []bool) *Call {
+	n := &Call{Name: c.Name, Text: c.Text, Args: args, Kwargs: kwargs, Notes: c.Notes}
+	for i := range args {
+		if c.IsTuple(i) {
+			if n.tupleArg == nil {
+				n.tupleArg = make([]bool, len(args))
+			}
+			n.tupleArg[i] = true
+		}
+	}
+	n.derive()
+	for i, lit := range literal {
+		if lit && i < len(n.strArg) {
+			n.strArg[i] = false
+		}
+	}
+	return n
+}
+
+// derive sets the fields read from Args and Kwargs.
+func (c *Call) derive() {
 	if len(c.Args) > 0 {
 		c.Strs = make([]string, len(c.Args))
 		c.strArg = make([]bool, len(c.Args))
@@ -208,7 +244,6 @@ func Parse(text string) (*Call, error) {
 			c.KwargStrs[kw.Key] = Str(kw.Value)
 		}
 	}
-	return c, nil
 }
 
 // splitCall matches text against TTP's call expression
@@ -293,6 +328,8 @@ func parseArgs(text string, off int, s string) (args []interface{}, tuples []boo
 		case err == nil && skipSpace(raw, next) == len(raw):
 		case err != nil && strings.Contains(err.Error(), "nested more than"):
 			return nil, nil, nil, nil, fmt.Errorf("%v at offset %d", err, i)
+		case errors.Is(err, variable.ErrBytesLiteral):
+			return nil, nil, nil, nil, fmt.Errorf("argument %s: %w", raw, err)
 		default:
 			v, tuple = raw, false
 			notes = append(notes, rawArgNote(text, off+i, off+seg.end, raw))

@@ -1,0 +1,3 @@
+<group name="p">
+ neighbor {{ peer | is_ip }} remote-as {{ asn }}
+</group>

@@ -2,7 +2,6 @@ package match
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -68,12 +67,9 @@ func (r *Registry) RegisterConditionFunctions() {
 // contains checks if value contains any of the given patterns
 func contains(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	str := fmt.Sprintf("%v", value)
-	
-	if len(args) == 0 {
-		return &ConditionResult{Value: value, Condition: true}, nil
-	}
-	
-	// Check if any pattern is contained in the string
+
+	// Check if any pattern is contained in the string; with none, TTP's
+	// loop ends and returns False.
 	for _, pattern := range args {
 		if strings.Contains(str, pattern) {
 			return &ConditionResult{Value: value, Condition: true}, nil
@@ -351,43 +347,28 @@ func lessthan(value interface{}, args []string, kwargs map[string]interface{}) (
 	return &ConditionResult{Value: value, Condition: ok && c == -1}, nil
 }
 
-// isIP checks if value is a valid IP address
+// isIP is TTP's is_ip(data, *args) (ttp/match/ip.py): true when to_ip
+// reads the value as an IPv4 or IPv6 address or interface (#290); its
+// arguments are to_ip's.
 func isIP(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	str := strings.TrimSpace(fmt.Sprintf("%v", value))
-	
-	// Basic IPv4 validation
-	ipv4Regex := regexp.MustCompile(`^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$`)
-	if ipv4Regex.MatchString(str) {
-		// Validate each octet is 0-255
-		parts := strings.Split(str, ".")
-		valid := true
-		for _, part := range parts {
-			octet, err := strconv.Atoi(part)
-			if err != nil || octet < 0 || octet > 255 {
-				valid = false
-				break
-			}
-		}
-		if valid {
-			return &ConditionResult{Value: value, Condition: true}, nil
-		}
-	}
-	
-	// Basic IPv6 validation (simplified)
-	ipv6Regex := regexp.MustCompile(`^(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$|^::1$|^::$`)
-	if ipv6Regex.MatchString(str) {
-		return &ConditionResult{Value: value, Condition: true}, nil
-	}
-	
-	return &ConditionResult{Value: value, Condition: false}, nil
+	_, err := pyToIP(value, args)
+	return &ConditionResult{Value: value, Condition: err == nil}, nil
 }
 
 // cidrMatch checks if IP address overlaps with given CIDR prefix
+//
+// A string to_ip can't read is kept: TTP's cidr_match catches to_ip's
+// ValueError and returns the value without a check.
 func cidrMatch(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	if len(args) == 0 {
 		return &ConditionResult{Value: value, Condition: false}, nil
 	}
-	
+	if s, ok := value.(string); ok {
+		if _, err := pyToIP(s, nil); err != nil {
+			return value, nil
+		}
+	}
+
 	ipStr := strings.TrimSpace(fmt.Sprintf("%v", value))
 	cidrStr := strings.TrimSpace(args[0])
 	

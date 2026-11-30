@@ -1445,7 +1445,13 @@ func (r *Runtime) parseGroupStream(
 // newFields collects the fields a macro adds to the match by returning a
 // (value, dict) tuple; the caller adds them after the variable's value, as
 // TTP's check_matches does.
-func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback bool, newFields *map[string]interface{}) (interface{}, error) {
+//
+// bound holds each call bound to its built-in function's Python signature
+// (match.Bind), done when the calls were read: a call Python's binding
+// rejects raises its TypeError when a match reaches it, as TTP's call
+// does, and a built-in function gets the bound call. A function a parse or
+// compile option overrides gets the call as written.
+func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound []*match.Binding, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback bool, newFields *map[string]interface{}) (interface{}, error) {
 	result := value
 
 	// Pre-allocate kwargs map only if needed (for functions that require vars)
@@ -1453,8 +1459,14 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 	var kwargs map[string]interface{}
 	needsVars := false
 
-	for _, c := range calls {
+	for i, c := range calls {
 		funcName := c.Name
+		if i < len(bound) && bound[i] != nil && !r.matchFuncOverridden(funcName) {
+			if err := bound[i].Err; err != nil {
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, c.Text, err)}
+			}
+			c = bound[i].Call
+		}
 		// A string argument naming a template variable is that variable's
 		// value.
 		args := c.ResolvedStrs(vars)
@@ -1607,7 +1619,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 				delete(kwargs, "_equal_value")
 				if len(c.Args) > 0 {
 					v := c.Args[0]
-					if s, isStr := v.(string); isStr {
+					if s, isStr := v.(string); isStr && c.Resolvable(0) {
 						if vv, ok := vars[s]; ok {
 							v = vv
 						}
@@ -1666,14 +1678,11 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 			kwargs = nil
 		}
 
-		// greaterthan(5): TTP's value.strip() raises AttributeError on the
-		// int once data.strip().isdigit() passes; args holds its text.
-		if (funcName == "greaterthan" || funcName == "lessthan") && len(c.Args) > 0 && !r.matchFuncOverridden(funcName) {
-			if _, isStr := c.Args[0].(string); !isStr {
-				if s, ok := result.(string); ok && pymethod.StripIsDigit(s) {
-					err := pymethod.Raise("AttributeError", "'%s' object has no attribute 'strip'", pymethod.TypeName(c.Args[0]))
-					return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
-				}
+		// An argument of a type TTP's function rejects (greaterthan(5),
+		// append(1), truncate("2")): args hold its text.
+		if len(c.Args) > 0 && argTypeChecked[funcName] && !r.matchFuncOverridden(funcName) {
+			if err := matchArgTypeError(funcName, c.Args, result); err != nil {
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w (Python TTP's parse fails with this exception)", varName, funcName, err)}
 			}
 		}
 
@@ -1720,6 +1729,66 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, vars m
 	return result, nil
 }
 
+// argTypeChecked are the functions matchArgTypeError checks.
+var argTypeChecked = map[string]bool{"greaterthan": true, "lessthan": true, "append": true, "prepend": true, "truncate": true, "resub": true}
+
+// matchArgTypeError is the Python exception TTP's built-in match function
+// name raises on the value for an argument of a type it can't use, or nil
+// (args are the bound call's positional arguments, as Python values):
+//
+//   - greaterthan/lessthan(5): value.strip() raises AttributeError on the
+//     int once data.strip().isdigit() passes;
+//   - append/prepend(1): str + int raises TypeError (a list or dict is
+//     first looked up in the variables, which raises unhashable type);
+//   - truncate("2"): len(words) >= "2" raises TypeError; a float compares
+//     but can't slice;
+//   - resub(old, new, "2"): re.sub's count must be an int.
+func matchArgTypeError(name string, args []interface{}, value interface{}) error {
+	arg := args[0]
+	argType := pymethod.TypeName(arg)
+	s, isStr := value.(string)
+	switch name {
+	case "greaterthan", "lessthan":
+		if _, ok := arg.(string); !ok && isStr && pymethod.StripIsDigit(s) {
+			return pymethod.Raise("AttributeError", "'%s' object has no attribute 'strip'", argType)
+		}
+	case "append", "prepend":
+		switch arg.(type) {
+		case string:
+			return nil
+		case []interface{}, map[string]interface{}:
+			return pymethod.Raise("TypeError", "unhashable type: '%s'", argType)
+		}
+		if !isStr {
+			return nil
+		}
+		if name == "append" {
+			return pymethod.Raise("TypeError", "can only concatenate str (not \"%s\") to str", argType)
+		}
+		return pymethod.Raise("TypeError", "unsupported operand type(s) for +: '%s' and 'str'", argType)
+	case "truncate":
+		if !isStr {
+			return nil // truncate raises AttributeError on the value
+		}
+		switch a := arg.(type) {
+		case float64:
+			if float64(strings.Count(s, " ")+1) >= a {
+				return pymethod.Raise("TypeError", "slice indices must be integers or None or have an __index__ method")
+			}
+		case string, nil, []interface{}, map[string]interface{}:
+			return pymethod.Raise("TypeError", "'>=' not supported between instances of 'int' and '%s'", argType)
+		}
+	case "resub":
+		if len(args) > 2 {
+			switch args[2].(type) {
+			case string, float64, nil, []interface{}, map[string]interface{}:
+				return pymethod.Raise("TypeError", "'%s' object cannot be interpreted as an integer", pymethod.TypeName(args[2]))
+			}
+		}
+	}
+	return nil
+}
+
 // extractMatchTTP extracts a match's values with Python TTP's
 // check_matches semantics: a condition that rejects any variable rejects the
 // whole match (nil), and a joinmatches variable keeps its value as is, so
@@ -1759,6 +1828,16 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 				continue
 			}
 			value = "\n" + match[0]
+		} else if variable.HasIgnore {
+			// {{ v | ignore }}: TTP leaves v out of the line's variables
+			// but its regex still has the group v, so check_matches
+			// raises KeyError on it (#243), unless a variable before it
+			// rejected the match.
+			if raise == nil {
+				err := pymethod.Raise("KeyError", "%s", call.Repr(varName))
+				raise = &pyRaise{fmt.Errorf("match variable %q: ignore: %w (Python TTP's parse fails with this exception)", varName, err)}
+			}
+			return nil, raise
 		} else if pattern.IsNonCapturingVar(varName) {
 			// Skip special variables that don't save values
 			// Note: _line_ should NOT be skipped - it captures the line content when used with joinmatches
@@ -1785,12 +1864,17 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		var err error
 		// A joinmatches variable runs its other functions; the assembler
 		// joins the values.
-		calls := variable.Calls().All
+		vc := variable.Calls()
+		calls, bound := vc.All, vc.AllBound
 		if variable.HasJoinMatches {
-			calls = variable.Calls().NoJoin
+			calls, bound = vc.NoJoin, vc.NoJoinBound
+		}
+		if compiledPattern.UnconditionalSet {
+			// TTP calls no function of the line (its set() is a default).
+			bound = nil
 		}
 		var newFields map[string]interface{}
-		processedValue, err = r.processFunctions(value, calls, vars, result, variable.Name, variable.DefaultFallback, &newFields)
+		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, variable.DefaultFallback, &newFields)
 		if err != nil {
 			// Check if it's a condition failure
 			if strings.Contains(err.Error(), "condition_failed") {

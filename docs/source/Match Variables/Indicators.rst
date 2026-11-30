@@ -178,5 +178,5 @@ the regex, which is the way to use a regex with ``|`` in it.
 This matches both `` ip address 1.1.1.1`` and `` ipv6 address ::1``.
 
 Write ``ignore`` as the variable name. ``{{ comment | ignore }}`` doesn't
-ignore anything: gottp saves ``comment``, and Python TTP raises ``KeyError``
-(`#243 <https://github.com/roc-ops/gottp/issues/243>`_).
+ignore anything: a line it matches fails the parse with ``KeyError: 'comment'``,
+as in Python TTP (`#243 <https://github.com/roc-ops/gottp/issues/243>`_).

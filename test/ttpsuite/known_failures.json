@@ -65,10 +65,6 @@
   "test_answers_and_docs/test_github_issue_37_original_data_template": {
    "reason": "design: python macro (the macro block uses \"import re\"; the raw-string resub argument of #67 works)"
   },
-  "test_answers_and_docs/test_ip_address_parsing": {
-   "issue": 92,
-   "reason": "to_ip does not accept \"address netmask\""
-  },
   "test_answers_and_docs/test_reddit_answer_2": {
    "reason": "design: python macro (the macro block uses \"import ipaddress\")"
   },
@@ -80,18 +76,18 @@
    "reason": "group validate= attribute is not applied"
   },
   "test_group_lookup/test_group_lookup_in_template_results_per_input_action_update": {
-   "issue": 92,
+   "issue": 324,
    "also": [
     306
    ],
-   "reason": "to_ip does not accept \"address netmask\"; then group lookup= with the template= source is not supported"
+   "reason": "to_ip | network: gottp's to_ip value is text without the ipaddress attributes; then group lookup= with the template= source is not supported"
   },
   "test_group_lookup/test_group_lookup_in_template_results_per_template_action_add_field": {
-   "issue": 92,
+   "issue": 324,
    "also": [
     306
    ],
-   "reason": "to_ip does not accept \"address netmask\"; then group lookup= with the template= source is not supported"
+   "reason": "to_ip | network: gottp's to_ip value is text without the ipaddress attributes; then group lookup= with the template= source is not supported"
   },
   "test_group_lookup/test_group_lookup_using_group_from_another_input_action_update": {
    "issue": 306,

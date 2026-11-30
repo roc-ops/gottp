@@ -1,0 +1,8 @@
+<group name="g">
+v {{ v | ORPHRASE | item(item_index=0) }}
+w {{ w | ORPHRASE | resub(old="a", new="X") }}
+x {{ x | ORPHRASE | sformat(string="[{}]") }}
+y {{ y | ORPHRASE | startswith_re(pattern="b") }}
+z {{ z | ORPHRASE | uptimeparse(format="dict") }}
+r {{ r | ORPHRASE | unrange(rangechar="-", joinchar=",") }}
+</group>

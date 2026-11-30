@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 180 / skipped-by-issue 14 / design 6 of 200
-gottp repros: pass 799 / skipped-by-issue 0 / design 18 of 817
-source-map parity: same 1020 / diverge 0 of 1020
-stream snapshots: 622 streamable of 1020 cases
+TTP 0.10.1 suite: pass 181 / skipped-by-issue 13 / design 6 of 200
+gottp repros: pass 813 / skipped-by-issue 0 / design 18 of 831
+source-map parity: same 1034 / diverge 0 of 1034
+stream snapshots: 636 streamable of 1034 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -817,6 +817,20 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue305_known_tag_in_group_without_name_is_anonymous` | such a child without `name=` is anonymous (#305) | passes |
 | `issue305_unknown_tag_in_group_is_text` | `<td>{{ v }}</td>` inside a group is text, with a warning; TTP reads it as a child group (#305) | design |
 | `issue305_case_tag_in_group_is_text` | `<Output>` inside a group is text, with a warning; TTP reads it as a child group (#305) | design |
+| `issue317_keyword_arguments` | match functions take keyword arguments: `item(item_index=0)`, `resub(old=, new=)`, `sformat(string=)`, `startswith_re(pattern=)`, `uptimeparse(format=)`, `unrange(rangechar=, joinchar=)` (#317's repro) | passes |
+| `issue317_keyword_argument_is_literal` | a keyword argument isn't read as a template variable: `equal(value="V")` compares with the text `V` (#317) | passes |
+| `issue317_contains_without_patterns` | `contains` without arguments drops the match (#317) | passes |
+| `issue317_conditional_set_value_keyword` | `set(value="x")` on a line with text (#317) | passes |
+| `issue317_truncate_words` | `truncate(n)` keeps the first `n` words; a negative `n` drops words from the end (#317) | passes |
+| `issue317_cidr_match_keeps_text` | `cidr_match` keeps text that isn't an IP address (#317) | passes |
+| `issue243_ignore_after_rejected_match` | a `{{ v \| ignore }}` line whose earlier variable rejects the match doesn't raise (#243) | passes |
+| `issue248_void_discards_line_match` | `void` discards the line's whole match (#248's repro) | passes |
+| `issue248_void_own_line` | `void` on its own line discards that line's match only (#248) | passes |
+| `issue290_is_ip_ipv6` | `is_ip` keeps IPv6 addresses and interfaces (#290's repro) | passes |
+| `issue318_to_float_python_syntax` | `to_float` reads Python's `float()` syntax: `1_000.5`, `1e3`, `.5`, surrounding spaces (#318) | passes |
+| `issue92_to_ip_address_netmask` | `to_ip \| with_prefixlen` on "address netmask" (#92's repro) | passes |
+| `issue92_to_ip_forms` | `to_ip` gives Python's `str()` of the address or interface, IPv6 compressed (#92) | passes |
+| `issue217_fstring_argument` | `re(f"\d+")` and `rf"..."` arguments (#217's repro) | passes |
 
 ## Source-map parity
 

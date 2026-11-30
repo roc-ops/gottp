@@ -1,0 +1,5 @@
+<group name="g">
+a {{ a | cidr_match("10.0.0.0/8") }}
+b {{ b | cidr_match("10.0.0.0/8") }}
+c {{ c | cidr_match(prefix="10.0.0.0/8") }}
+</group>

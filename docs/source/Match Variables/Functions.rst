@@ -9,18 +9,30 @@ Function call syntax
 Match variable functions, group attributes and ``functions=``/``chain=``, input functions and output functions are all read the same way, as Python TTP 0.10.1 reads them (``ttp/utils/get_attributes.py``):
 
 * A chain such as ``{{ name | contains("vlan") | upper }}`` is split on every ``|``, **including one inside quotes**. ``re("UP|DOWN")`` therefore becomes the two broken calls ``re("UP`` and ``DOWN")``, as in Python TTP, and gottp adds a compile warning (``GetWarnings()``) naming the variable and the broken-off pieces. To pass an argument that contains ``|``, define it in ``<vars>`` and pass the variable's name: ``re(UP_OR_DOWN)``.
-* A call is ``name`` or ``name(arguments)``. The arguments are Python call arguments: positional values, then ``key=value`` keyword arguments. Each value is a Python literal: a string (with Python's escapes, ``r"..."`` raw strings and adjacent-string concatenation), an int, a float, ``True``/``False``/``None``, or a list, tuple or dict of literals. So ``re("\\d+")`` and ``re(r"\d+")`` are both the regex ``\d+``, and an ``=`` inside a quoted string is just a character: ``sformat("v={}")``.
+* A call is ``name`` or ``name(arguments)``. The arguments are Python call arguments: positional values, then ``key=value`` keyword arguments. Each value is a Python literal: a string (with Python's escapes, ``r"..."`` raw strings, ``f"..."`` f-strings without replacement fields (``{{`` and ``}}`` are ``{`` and ``}``) and adjacent-string concatenation), an int, a float, ``True``/``False``/``None``, or a list, tuple or dict of literals. So ``re("\\d+")`` and ``re(r"\d+")`` are both the regex ``\d+``, and an ``=`` inside a quoted string is just a character: ``sformat("v={}")``.
 * A bare word is its own text, so ``contains(vlan)`` is ``contains("vlan")``; ``true``, ``false`` and ``none`` in any case are ``True``, ``False`` and ``None``. A bare word is a Python name, so it may use any letters: ``contains(Москва)``. In a match variable or input function, a string argument that names a template variable is that variable's value. An output function, built-in or custom, gets the string as written, as in TTP.
 * A group attribute is read as the call ``name(value)``: ``contains="ip, description"`` is ``contains(ip, description)``.
 * An argument that isn't a literal is passed as its **raw text**, with a compile warning:
 
   * An unquoted word such as ``set(auto-decision)`` or ``exclude(-VM-)``, which Python TTP evaluates as an expression (``auto - decision``) and fails on. The warning suggests quoting it, ``set("auto-decision")``, which works in both. This is a gottp extension.
-  * A Python expression such as ``set(1+2)``, ``x.upper()``, an f-string or ``b"x"``. Python TTP evaluates it; gottp doesn't, and passes the text ``"1+2"``.
+  * A Python expression such as ``set(1+2)``, ``x.upper()`` or an f-string with a replacement field (``f"{x}"``). Python TTP evaluates it; gottp doesn't, and passes the text ``"1+2"``.
 
+* A bytes literal (``b"x"``) is a **compile error**: Python TTP passes bytes, which its functions, written for ``str``, reject (``re(b"\d+")`` raises ``TypeError``) or never match (`#217 <https://github.com/roc-ops/gottp/issues/217>`_).
 * Broken call syntax is a **compile error**: an unterminated quote, unbalanced brackets, an empty argument (``f(a,,b)``), a positional argument after a keyword one, a repeated keyword, and ``macro()`` with a keyword argument or, on an output, without a name.
 * In a match variable, a name that isn't a match function runs the value's own Python method of that name (see `Python type methods`_), as in Python TTP. A function name that is neither, in any scope, gives a compile warning, with up to three similar names (Python TTP's ``guess``), and is skipped when the template runs. A Python TTP function gottp doesn't implement (group ``lookup`` and ``str_to_unicode``; output ``validate``) is warned about as "not supported by gottp" instead, without suggestions, when it is called in ``functions=`` or ``chain=``; written as an attribute (``<group lookup="...">``, ``<output validate="x"/>``) it is skipped with no warning. A function passed only in ``ParseOptions.Functions`` is warned about too, since it isn't known at compile time; one passed in ``CompileOptions.Functions`` isn't.
 
 Calls are read once, when the template compiles.
+
+Arguments of a match function
+-----------------------------
+
+Python TTP calls a match function as ``func(data, *args, **kwargs)``, so its arguments are bound to the function's Python signature (``ttp/match/*.py``). gottp binds them the same way, once, when the template compiles (`#317 <https://github.com/roc-ops/gottp/issues/317>`_):
+
+* A keyword argument works wherever a positional one does: ``item(item_index=0)``, ``resub(old="a", new="X")``, ``set(value="x")``.
+* A call Python's binding rejects **fails the parse** with TTP's ``TypeError``, when a match reaches the call: an extra argument (``to_int(5)``: ``to_int() takes 1 positional argument but 2 were given``), an unknown keyword (``to_int(foo=1)``), a missing one (``join``, ``unrange("-")``) or one given twice. The message uses TTP's Python names: ``copy_func``, ``set_func``, ``raise_func``, ``sprint`` (``print``), ``dns_forward`` (``dns``), ``dns_reverse`` (``rdns``). As in TTP, a call after a condition that rejects the match, or on a line that never matches, doesn't raise.
+* A keyword argument is never read as a template variable; only a positional string argument is (TTP's ``get_arg_from_vars``). ``append``, ``prepend``, ``cidr_match`` and ``resub`` look their argument up themselves, either way.
+* A few argument types TTP's function can't use raise as in TTP: ``greaterthan(5)`` and ``lessthan(5)`` on a digit match (``AttributeError``), ``append(1)`` and ``prepend(1)`` on a string, ``truncate("1")``, and a ``resub`` count that isn't an int (``TypeError``). Other non-string arguments and values are tracked in `#326 <https://github.com/roc-ops/gottp/issues/326>`_.
+* A function a ``CompileOptions`` or ``ParseOptions`` option overrides gets the call as written, unchecked.
 
 Action Functions
 ----------------
@@ -34,7 +46,7 @@ Action functions transform match results into desired state.
    * - Name
      - Description
    * - ``join`` ✅
-     - ``join(char)``: join a list of strings into a string with ``char``, as Python's ``char.join()``. A value that isn't a list is returned unchanged (``to_int | join(",")`` keeps the int), and a list item that isn't a string raises ``TypeError``, as in TTP. TTP requires the argument; gottp defaults to ``,``
+     - ``join(char)``: join a list of strings into a string with ``char``, as Python's ``char.join()``. A value that isn't a list is returned unchanged (``to_int | join(",")`` keeps the int), and a list item that isn't a string raises ``TypeError``, as in TTP. The argument is required, as in TTP: ``join`` alone raises ``TypeError``
    * - ``mac_eui`` ✅
      - Transform MAC address to EUI format (e.g., "00:07:11:22:7a:73")
    * - ``count`` ✅
@@ -54,15 +66,15 @@ Action functions transform match results into desired state.
    * - ``to_int`` ✅
      - Convert the value with Python's ``int()``: a sign, surrounding whitespace, ``"1_000"`` and Unicode decimal digits (``"٣"`` is ``3``) are read, a float is truncated, a bool is ``0`` or ``1``, and there is no size limit (``99999999999999999999`` stays an int). A value ``int()`` can't read (``"1.5"``, ``"0x10"``) is kept; a list or ``None`` raises ``TypeError``, as in TTP. In Go an int is an ``int64``, a ``uint64`` up to 2**64-1 and a ``*big.Int`` past that
    * - ``to_float`` ✅
-     - Convert value to float
+     - Convert the value with Python's ``float()``: a sign, surrounding whitespace, a fraction and an exponent, ``"1_000.5"``, Unicode decimal digits, ``inf``, ``infinity`` and ``nan`` are read. Text ``float()`` can't read (``"abc"``, ``"0x10"``, ``"6.1.2"``) raises ``ValueError``, which fails the parse, as in TTP (`#318 <https://github.com/roc-ops/gottp/issues/318>`_); ``None`` or a list (``TypeError``, which TTP catches) is kept
    * - ``to_ip`` ✅
-     - Transform result to IP address object
+     - ``ipaddress.ip_address`` of the value or, for text with a ``/`` or a space, ``ip_interface`` of it with the space read as ``/``: ``"10.0.0.1 255.255.255.0"`` is ``10.0.0.1/24`` (`#92 <https://github.com/roc-ops/gottp/issues/92>`_). ``to_ip("ipv4")`` and ``to_ip("ipv6")`` accept only that version. gottp holds the result as its ``str()``, ``"10.0.0.1"`` or ``"10.0.0.1/24"``, so the ``ipaddress`` attributes TTP reads after it (``network``, ``version``, ...) aren't there (`#324 <https://github.com/roc-ops/gottp/issues/324>`_). Text that isn't an address raises ``ValueError``, which fails the parse, as in TTP
    * - ``item`` ✅
      - Return item at given index of list or dict key
    * - ``let`` ✅
      - ``let(value)`` replaces the match result with ``value``; ``let("name", value)`` keeps it and adds the field ``name``. Values keep their Python types (``let("a", 5)`` is an int, ``let("a", "5")`` a string) and aren't read as template variables, as in TTP. The field is added after the variable's own value, as TTP's ``new_field`` is
    * - ``void`` ✅
-     - In TTP, discards the line's whole match. gottp saves the variable as ``null`` and keeps the line's other values (`#248 <https://github.com/roc-ops/gottp/issues/248>`_)
+     - Discards the line's whole match, as a failing condition does, as in TTP (`#248 <https://github.com/roc-ops/gottp/issues/248>`_)
    * - ``joinmatches`` ✅
      - ``joinmatches(char)``: join the values of every data line this template line matches within one record. Strings are joined with ``char`` (default ``\n``), lists are extended, and other values (``to_int | joinmatches``) become a list
    * - ``sformat`` ✅
@@ -76,7 +88,7 @@ Action functions transform match results into desired state.
    * - ``copy`` ✅
      - ``copy("name")`` adds the field ``name`` with a copy of the value at that point of the chain: ``{{ last | copy("ip") | split(".") | item(-1) }}`` keeps the whole address in ``ip``
    * - ``raise`` ✅
-     - Raises error with message provided
+     - ``raise(message="")`` raises ``RuntimeError(message)``, which fails the parse, as in TTP
    * - ``default`` ✅
      - Default value for a record without the variable. A matched value is kept, also an empty one, as in TTP. A ``default()`` variable without a regex of its own matches a missing last column, which takes the default; several such variables at the end of a line fill from the right when fewer values are there (gottp extension, #64; see :doc:`../Differences from Python TTP`)
    * - ``unrange`` ✅
@@ -84,7 +96,7 @@ Action functions transform match results into desired state.
    * - ``uptimeparse`` ✅
      - Parse uptime string and convert to seconds
    * - ``truncate`` ✅
-     - Truncate string to specified length
+     - ``truncate(n)``: keep the first ``n`` words of the value split on spaces, when it has that many (a negative ``n`` drops words from the end), as in TTP. ``truncate("1")`` raises ``TypeError``
    * - ``to_cidr`` ✅
      - Transform netmask to CIDR notation (e.g., "255.255.255.0" -> the integer 24)
    * - ``replaceall`` ✅
@@ -140,7 +152,7 @@ Condition functions perform checks with match results and return True or False.
    * - ``notendswith_re`` ✅
      - Check if match does not end with certain string using regular expression
    * - ``contains`` ✅
-     - Check if match contains certain string
+     - ``contains(pattern, ...)``: keep the match when it contains any of the strings; with none, the match is dropped, as in TTP
    * - ``contains_re`` ✅
      - Check if match contains certain string using regular expression
    * - ``exclude`` ✅
@@ -156,9 +168,9 @@ Condition functions perform checks with match results and return True or False.
    * - ``lessthan`` ✅
      - ``lessthan(value)``: as ``greaterthan``, with ``int(match) < int(value)``
    * - ``is_ip`` ✅
-     - Check if match is valid IP address (IPv4 or IPv6)
+     - Keep the match when ``to_ip`` reads it: an IPv4 or IPv6 address or interface (`#290 <https://github.com/roc-ops/gottp/issues/290>`_); ``is_ip("ipv4")`` and ``is_ip("ipv6")`` limit it to that version
    * - ``cidr_match`` ✅
-     - Check if IP overlaps with given CIDR prefix
+     - Check if an IPv4 address is in the given prefix. Text that isn't an IP address is kept, as in TTP; IPv6 and overlapping networks aren't checked yet (`#325 <https://github.com/roc-ops/gottp/issues/325>`_)
 
 Python type methods
 -------------------

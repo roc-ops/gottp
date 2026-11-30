@@ -71,6 +71,39 @@ Several match variable functions now follow TTP, and some templates that worked 
 - **`join` returns a value that isn't a list unchanged** ([#234](https://github.com/roc-ops/gottp/issues/234)): `to_int | join(",")` keeps the int, where v0.1.14 gave a string.
 - **A function that raises fails the parse**, as in TTP, where v0.1.14 dropped the variable or went on: `to_list | to_int` (`TypeError`: `int()` of a list) and `to_int | to_list | join(",")` (`TypeError`: `join` of ints). Convert after joining (`to_list | join(",")`), or drop `to_int`.
 
+### Match function arguments and results
+
+Match variable functions now bind their arguments as their Python definitions do, and several follow TTP's results ([#317](https://github.com/roc-ops/gottp/issues/317), [#243](https://github.com/roc-ops/gottp/issues/243), [#248](https://github.com/roc-ops/gottp/issues/248), [#318](https://github.com/roc-ops/gottp/issues/318), [#92](https://github.com/roc-ops/gottp/issues/92), [#217](https://github.com/roc-ops/gottp/issues/217)). A template that worked in v0.1.14 can fail the parse or lose records. No `.ttp` file in the gottp repository is affected except the cases below; check your own templates for these calls:
+
+- **A call with arguments the function doesn't take fails the parse** with TTP's `TypeError`, when a match reaches it: `to_int(5)`, `to_int(foo=1)`, `lessthan("2", "3")`. Remove the extra argument.
+- **`join` needs its argument.** `join` alone fails with `join() missing 1 required positional argument: 'char'`; v0.1.14 joined with `,`. Write `join(",")`.
+- **`unrange` needs both arguments.** Write `unrange("-", ",")`; `unrange` alone fails.
+- **Keyword arguments are used.** `resub(old="a", new="X")`, `item(item_index=0)`, `equal(value="x")` and the like now pass the argument, where v0.1.14 ignored it. A keyword argument is never a template variable's name, so `equal(value="V")` compares with the text `V`; write `equal("V")` to compare with the variable `V`.
+- **`{{ v | ignore }}` fails the parse** with `KeyError: 'v'`. Write `{{ ignore }}` (or `{{ ignore("regex") }}`) to skip a value.
+- **`void` drops the line's match.** v0.1.14 saved the variable as `null` and kept the line's other values. Remove `void` to keep them.
+- **`to_float` fails on text that isn't a number** (`ValueError`), as `to_ip` does on text that isn't an IP address. For a column that is sometimes text (a value with a `!` suffix, `N/A`), drop `to_float` and convert in a macro that checks the text first. gottp runs macros in Starlark, which has no `try`, so a macro written with `try: float(data) except ValueError:` doesn't compile: gottp skips the macro block with only a `GetWarnings()` warning and the value stays text. Check instead, which works the same in TTP and gottp:
+
+  ```
+  <macro>
+  def safe_float(data):
+      text = data.rstrip("!")
+      body = text[1:] if text[:1] in ("-", "+") else text
+      if body.replace(".", "", 1).isdigit():
+          return float(text)
+      return data
+  </macro>
+  ... {{ rx | macro("safe_float") }} ...
+  ```
+
+  On `1.5`, `-`, `-3.2!`, `N/A` and `.5` it gives `1.5`, `"-"`, `-3.2`, `"N/A"` and `0.5` in both. A `re=` guard before `to_float` also avoids the error, but drops the rows whose value isn't a number.
+- **`truncate(n)` keeps `n` words**, not `n` characters. For characters, use a macro or `re()`.
+- **`raise` fails the parse** with `RuntimeError`, as in TTP; v0.1.14 dropped the variable.
+- **`contains` without arguments drops the match.**
+- **`append(1)`, `prepend(1)`, `truncate("1")` and a `resub` count that isn't an int fail the parse** with TTP's `TypeError`. Quote the `append`/`prepend` argument, and leave the `truncate` and `resub` numbers unquoted.
+- **A bytes argument (`b"x"`) fails the compile.** Use a str.
+
+A function that `CompileOptions.Functions` or `ParseOptions.Functions` overrides gets its call as written, unchecked. A compiled template saved by v0.1.14 binds its calls when it loads, so it gets these changes without compiling it again.
+
 ### Group attributes and tags inside groups
 
 Groups read their attributes and child tags as Python TTP does:
