@@ -86,8 +86,8 @@ Not supported
   parse, where TTP parses the path as text; and ``extensions="txt,log"``
   is two extensions, where TTP reads one
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#files-that-input-url-a-groups-input-and-addtemplate-read>`__).
-* Python macros (``-tags python``) don't build in this release (`#104 <https://github.com/roc-ops/gottp/issues/104>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#python-macros--tags-python-dont-build-104>`__). Starlark is
+* gottp doesn't run ``language="python"`` macros (`#104 <https://github.com/roc-ops/gottp/issues/104>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#language-python-macros-dont-run-104>`__). Starlark is
   the default and runs most TTP macro code.
 
 Macros

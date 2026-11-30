@@ -7,7 +7,7 @@ A Go implementation of the Template Text Parser (TTP) library, providing semi-st
 - **TTP templates**: reads Python TTP 0.10.1 templates and syntax. Most templates give the same results; the known differences are in [KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md).
 - **Stateless compiled templates**: compile once, parse many times, with no state to reset.
 - **Thread-safe**: compiled templates are immutable and safe for concurrent use.
-- **Macros**: Starlark (the default) and JavaScript. A TTP `<macro>` with no `language` attribute runs as Starlark, with Python built-ins and some Python-only syntax added. Python macros (`-tags python`) don't build in this release ([#104](https://github.com/roc-ops/gottp/issues/104)).
+- **Macros**: Starlark (the default) and JavaScript. A TTP `<macro>` with no `language` attribute runs as Starlark, with Python built-ins and some Python-only syntax added. gottp doesn't run `language="python"` macros, and has no `python` build tag ([#104](https://github.com/roc-ops/gottp/issues/104)).
 - **Two APIs**: a Go API (`CompileTemplate`, `Parse`) and a Python-style API (`NewParser`, `AddInput`, `Result`).
 - **Go functions**: register Go match, group, input, output and macro functions (`CompileTemplateWithOptions`, `ParseOptions.Functions`).
 - **YANG validation**: check group results against YANG modules with `ParseWithValidation` (see the [User Guide](docs/USER_GUIDE.md#yang-validation)).

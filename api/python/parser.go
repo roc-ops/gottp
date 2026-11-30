@@ -70,7 +70,7 @@ type Options struct {
 	// does: AddTemplate reads its argument only as template text, never
 	// as a path, AddInput takes its data only as text, AddLookup refuses
 	// Include, Result refuses a returner other than "self", and a template
-	// that would read or write files, send packets, print or run Python
+	// that would read or write files, send packets or print
 	// fails to add (or, for what shows only when it runs, to parse).
 	Sandbox bool
 	// Vars are variables for every template added: Python TTP's

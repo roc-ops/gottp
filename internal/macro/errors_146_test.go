@@ -190,8 +190,8 @@ func TestEngines_NotCallableIsTypeError(t *testing.T) {
 	}
 }
 
-// The Python engine's KeyError is a KeyError.
-func TestIsKeyError_PythonEngine(t *testing.T) {
+// errKeyError, a ported method's KeyError, is a KeyError.
+func TestIsKeyError_ErrKeyError(t *testing.T) {
 	if !IsKeyError(fmt.Errorf("failed to call macro function m: %w", errKeyError)) {
 		t.Error("IsKeyError(errKeyError) = false")
 	}

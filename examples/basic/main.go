@@ -1,11 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 
 	"github.com/roc-ops/gottp"
-	"github.com/roc-ops/gottp/internal/formatters"
 )
 
 func main() {
@@ -42,13 +42,13 @@ interface Vlan778
 		log.Fatalf("Failed to parse: %v", err)
 	}
 
-	// Format as JSON
-	jsonFormatter := formatters.NewJSONFormatter()
-	jsonStr, err := jsonFormatter.FormatString(result)
+	// Format as JSON (or add <output format="json"/> to the template for
+	// TTP's json formatter)
+	jsonBytes, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		log.Fatalf("Failed to format JSON: %v", err)
 	}
 
 	fmt.Println("Result (JSON):")
-	fmt.Println(jsonStr)
+	fmt.Println(string(jsonBytes))
 }

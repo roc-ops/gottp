@@ -73,6 +73,12 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 - **An output function setting whose value Python TTP can't evaluate fails the compile**, as TTP exits reading it: `traverse=";"`, `traverse="a b"`, `traverse="a.b"`. So does a Python expression TTP evaluates, which gottp doesn't (`traverse="g if 1 else g"`). Quote the value to pass it as text. [#297](https://github.com/roc-ops/gottp/issues/297)
 - **`traverse` with a path that is neither a string nor a list fails with TTP's `TypeError`** (`traverse="1"`: `'int' object is not iterable`), where gottp said the path argument was missing. [#297](https://github.com/roc-ops/gottp/issues/297)
 
+#### Build
+
+- **The `python` build tag and its CPython macro engine are removed.** The tag never compiled, so no build used it; `go build -tags python` now builds as without the tag. A `<macro language="python">` compiles with one warning however many such blocks the template and its child templates have, also with `Sandbox`, which refused it. A parse that calls a macro such a block defines fails with an error that matches the new `ErrPythonMacro` and says to leave `language` off to run the macro as Starlark, whichever block comes first; with another `<macro>` block before the Python one, the call ran in that block's language, which didn't find the macro and skipped it silently. While the template has a Python block, a call of a macro no block defines fails with `ErrPythonMacro` too, as the Python block might define it. A Go macro of the name runs instead. See [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#removed). [#104](https://github.com/roc-ops/gottp/issues/104)
+
+- **A child template's compile warnings are the template's.** `GetWarnings` lists a child `<template>`'s macro, lookup and group warnings, where it listed only its function-call warnings.
+
 ### Added
 
 - **`MacroLimits` bounds each macro call.** `CompileOptions.MacroLimits` and `ParseOptions.MacroLimits` set `MaxSteps` (Starlark steps), `Timeout` and `MaxDepth` for every Starlark and JavaScript macro call of a parse; a call past `MaxSteps` or `Timeout` fails the parse with an error matching the new `ErrMacroLimit`. A negative field turns a limit off. [#330](https://github.com/roc-ops/gottp/issues/330)
@@ -90,8 +96,13 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 - **`ParseOptions.Structure: "flat_list"`** gives Python TTP's `result(structure="flat_list")`: every template's results in one list. `PythonParser.ResultWithOptions` already took it. [#302](https://github.com/roc-ops/gottp/issues/302)
 - **The tabulate formatter's `maxcolwidths` and `maxheadercolwidths`** wrap the cells and the headers to a width, as python-tabulate does with Python's `textwrap`; they failed the parse. [#270](https://github.com/roc-ops/gottp/issues/270)
 
+### Removed
+
+- **`internal/formatters` and `returners.TerminalReturner`**, which the runtime didn't use. The output's formatters and `returner="terminal"` are unchanged. [#284](https://github.com/roc-ops/gottp/issues/284)
+
 ### Fixed
 
+- **The editor's YAML, table and CSV views are TTP's formatters.** They run the formatters an `<output format=...>` runs, so a table or CSV of nested results is no longer empty, and whole numbers stay ints. A table cell that isn't a string is Python's `str()` of it, as in the CSV view. Results that hold a NaN or an infinite float fail to show with a message saying to add `<output format="json"/>`, which writes them as TTP does. [#284](https://github.com/roc-ops/gottp/issues/284)
 - **A group macro's `[{k1: v1, k2: v2}]` as a path's first record saves `{k1: k2}`**, as TTP's `dict.update` reads the dict as its keys in order; the parse failed with a `TypeError`. [#193](https://github.com/roc-ops/gottp/issues/193)
 - **The macro validator warns only about real f-strings.** A dict key `data["f"]`, `x = 'f'` or an f-string inside another string or a comment no longer gives the f-string warning. [#232](https://github.com/roc-ops/gottp/issues/232)
 - **A JavaScript macro block's top-level code can read `_ttp_`.** The block failed to register, so its macros were skipped. [#331](https://github.com/roc-ops/gottp/issues/331)

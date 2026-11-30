@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"syscall/js"
 	"unicode/utf16"
@@ -11,7 +13,7 @@ import (
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/editor/internal/yangcheck"
 	_ "github.com/roc-ops/gottp/excel"
-	"github.com/roc-ops/gottp/internal/formatters"
+	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pyjson"
 )
@@ -248,11 +250,9 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 	}
 
 	// Serialize result data to JSON
-	resultJSON, err := json.Marshal(parseResult.Data)
+	resultJSON, err := marshalResults(parseResult.Data)
 	if err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to serialize result: %v", err),
-		}
+		return map[string]interface{}{"error": err.Error()}
 	}
 
 	// Serialize validation results to JSON
@@ -288,7 +288,6 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 	return result
 }
 
-// formatJSON formats data as JSON
 // shortTagSpans returns, as JSON [[start, end], ...] in UTF-16 code units
 // (JavaScript string offsets), the short tag names' tags (<g>, </g>,
 // <o/>, ...) that the parser reads as tags, so the editor highlights those
@@ -320,143 +319,104 @@ func shortTagSpans(this js.Value, args []js.Value) interface{} {
 	return map[string]interface{}{"result": string(data)}
 }
 
+// marshalResults is a parse's results as JSON, for the output pane. A NaN
+// or infinite float (to_float of "nan") isn't JSON, so it fails with a
+// message saying so, and how to see the results as TTP writes them.
+func marshalResults(data interface{}) ([]byte, error) {
+	b, err := json.Marshal(data)
+	var unsupported *json.UnsupportedValueError
+	if errors.As(err, &unsupported) && unsupported.Value.Kind() == reflect.Float64 {
+		return nil, fmt.Errorf("failed to serialize result: the results hold %s, which JSON can't carry to the output pane; add <output format=\"json\"/> to the template to see them as Python TTP writes them (NaN, Infinity)", unsupported.Str)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to serialize result: %v", err)
+	}
+	return b, nil
+}
+
+// formatterResult runs the output formatter name, the one an <output
+// format=...> runs (Python TTP's), on the JSON data in args[0], read as
+// Python's json.loads reads it (whole numbers are ints).
+func formatterResult(name string, args []js.Value) (interface{}, error) {
+	if len(args) < 1 {
+		return nil, fmt.Errorf("missing dataJSON argument")
+	}
+	data, err := pyjson.Loads([]byte(args[0].String()))
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse data: %v", err)
+	}
+	fn, ok := output.NewRegistry().Get(name)
+	if !ok {
+		return nil, fmt.Errorf("no %s formatter", name)
+	}
+	r, err := fn(data, nil, map[string]interface{}{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to format %s: %v", name, err)
+	}
+	return r, nil
+}
+
+// formatJSON formats data as JSON indented by two spaces, for the output
+// pane's JSON view (not format="json", TTP's, which indents by four and
+// sorts keys). The data never holds NaN or Infinity: the parse fails to
+// pass such results to the pane (marshalResults).
 func formatJSON(this js.Value, args []js.Value) interface{} {
 	if len(args) < 1 {
-		return map[string]interface{}{
-			"error": "missing dataJSON argument",
-		}
+		return map[string]interface{}{"error": "missing dataJSON argument"}
 	}
-
-	dataJSON := args[0].String()
-
-	// Parse data
-	var data interface{}
-	if err := json.Unmarshal([]byte(dataJSON), &data); err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to parse data: %v", err),
-		}
-	}
-
-	// Format as JSON
-	formatter := formatters.NewJSONFormatter()
-	formatted, err := formatter.FormatString(data)
+	data, err := pyjson.Loads([]byte(args[0].String()))
 	if err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to format JSON: %v", err),
-		}
+		return map[string]interface{}{"error": fmt.Sprintf("failed to parse data: %v", err)}
 	}
-
-	return map[string]interface{}{
-		"result": formatted,
-		"error":  nil,
+	formatted, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return map[string]interface{}{"error": fmt.Sprintf("failed to format JSON: %v", err)}
 	}
+	return map[string]interface{}{"result": string(formatted), "error": nil}
 }
 
-// formatYAML formats data as YAML
+// formatYAML formats data as format="yaml" does.
 func formatYAML(this js.Value, args []js.Value) interface{} {
-	if len(args) < 1 {
-		return map[string]interface{}{
-			"error": "missing dataJSON argument",
-		}
-	}
-
-	dataJSON := args[0].String()
-
-	// Parse data
-	var data interface{}
-	if err := json.Unmarshal([]byte(dataJSON), &data); err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to parse data: %v", err),
-		}
-	}
-
-	// Format as YAML
-	formatter := formatters.NewYAMLFormatter()
-	formatted, err := formatter.FormatString(data)
+	r, err := formatterResult("yaml", args)
 	if err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to format YAML: %v", err),
-		}
+		return map[string]interface{}{"error": err.Error()}
 	}
-
-	return map[string]interface{}{
-		"result": formatted,
-		"error":  nil,
-	}
+	return map[string]interface{}{"result": fmt.Sprint(r), "error": nil}
 }
 
-// formatTable formats data as a table (returns JSON array of arrays)
+// formatTable formats data as format="table" does and returns its rows,
+// headers first, as a JSON array of arrays of strings: each cell is
+// Python's str() of it, as format="csv" writes it (output.PyStr).
 func formatTable(this js.Value, args []js.Value) interface{} {
-	if len(args) < 1 {
-		return map[string]interface{}{
-			"error": "missing dataJSON argument",
-		}
-	}
-
-	dataJSON := args[0].String()
-
-	// Parse data
-	var data interface{}
-	if err := json.Unmarshal([]byte(dataJSON), &data); err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to parse data: %v", err),
-		}
-	}
-
-	// Format as table
-	formatter := formatters.NewTableFormatter()
-	table, err := formatter.Format(data, nil)
+	r, err := formatterResult("table", args)
 	if err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to format table: %v", err),
+		return map[string]interface{}{"error": err.Error()}
+	}
+	rows, ok := r.([][]interface{})
+	if !ok {
+		return map[string]interface{}{"error": fmt.Sprintf("table formatter returned a %T, not rows", r)}
+	}
+	table := make([][]string, len(rows))
+	for i, row := range rows {
+		table[i] = make([]string, len(row))
+		for j, cell := range row {
+			table[i][j] = output.PyStr(cell)
 		}
 	}
-
-	// Serialize table to JSON
 	tableJSON, err := json.Marshal(table)
 	if err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to serialize table: %v", err),
-		}
+		return map[string]interface{}{"error": fmt.Sprintf("failed to serialize table: %v", err)}
 	}
-
-	return map[string]interface{}{
-		"result": string(tableJSON),
-		"error":  nil,
-	}
+	return map[string]interface{}{"result": string(tableJSON), "error": nil}
 }
 
-// formatCSV formats data as CSV
+// formatCSV formats data as format="csv" does.
 func formatCSV(this js.Value, args []js.Value) interface{} {
-	if len(args) < 1 {
-		return map[string]interface{}{
-			"error": "missing dataJSON argument",
-		}
-	}
-
-	dataJSON := args[0].String()
-
-	// Parse data
-	var data interface{}
-	if err := json.Unmarshal([]byte(dataJSON), &data); err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to parse data: %v", err),
-		}
-	}
-
-	// Format as CSV
-	formatter := formatters.NewCSVFormatter()
-	formatted, err := formatter.FormatString(data, nil)
+	r, err := formatterResult("csv", args)
 	if err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to format CSV: %v", err),
-		}
+		return map[string]interface{}{"error": err.Error()}
 	}
-
-	return map[string]interface{}{
-		"result": formatted,
-		"error":  nil,
-	}
+	return map[string]interface{}{"result": fmt.Sprint(r), "error": nil}
 }
 
 // loadYANGModule validates a YANG module and returns it as YANGModules JSON.

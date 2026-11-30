@@ -22,14 +22,12 @@ var hostAccessGuards = map[string]string{
 	"internal/yang/loader.go":               "YANGModules.Files and URLs are paths the caller passes in ParseOptions, never a template",
 	"internal/input/loader.go":              "input.Loader (LoadFile, LoadDirectory, LoadURL) is called only by tests; no template reaches it",
 	"internal/variable/loader.go":           "variable.Loader.LoadFromFile is called by nothing a template reaches",
-	"internal/returners/terminal.go":        "TerminalReturner is called by nothing a template reaches; returner=\"terminal\" is compiled.printTerminal",
 	"internal/compiled/runtime.go":          "printTerminal (returner=\"terminal\") runs only after Runtime.runOutput's policy check, and compiler.CheckSandbox refuses the returner",
 	"internal/functions/match/more.go":      "the print match function: compiler.CheckSandbox and Runtime.getMatchFunc refuse it (compiler.SideEffectFunction)",
 	"internal/functions/match/dns.go":       "the dns match function: compiler.CheckSandbox and Runtime.getMatchFunc refuse it (compiler.SideEffectFunction)",
 	"internal/functions/match/rdns.go":      "the rdns match function: compiler.CheckSandbox and Runtime.getMatchFunc refuse it (compiler.SideEffectFunction)",
 	"internal/functions/input/functions.go": "the test input function: compiler.CheckSandbox and Runtime.getInputFunc refuse it (compiler.SideEffectFunction)",
 	"excel/excel.go":                        "format=\"excel\" with update reads the workbook only after Runtime.runOutput's policy check (compiler.CheckSandbox refuses it), and SaveXLSX runs only from returners.File, which checks its policy first",
-	"internal/macro/python.go":              "CPython through cgo, built only with -tags python: compiler.CheckSandbox and the macro registry (SetSandbox) refuse <macro language=\"python\">",
 	"editor/wasm/main.go":                   "the browser editor's syscall/js bridge only sets the global gottp object the page calls; it calls no JavaScript a template names",
 }
 

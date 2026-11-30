@@ -1,6 +1,8 @@
 package compiled
 
 import (
+	"fmt"
+
 	"github.com/roc-ops/gottp/internal/macro"
 	"go.starlark.net/starlark"
 )
@@ -102,6 +104,35 @@ func (r *Runtime) execMacro(lang, name string, data interface{}) (result, arg in
 		return m.StarlarkToGo(res), m.StarlarkToGo(sv), nil
 	}
 	return r.macroRegistry.ExecuteMacroCall(lang, name, data, r.ttpData(), r.callLimits())
+}
+
+// pythonMacroCall returns the error of a call of macro name, which a
+// <macro language="python"> block defines (#104): gottp can't run it, so
+// the call fails the parse, whichever block comes first and whichever
+// engine runs the template's other macros. A Go macro of the name runs
+// instead (goMacro), as it does over any macro block's, so a Go port of a
+// Python macro may keep its name.
+func (r *Runtime) pythonMacroCall(name string) error {
+	if !r.pythonMacros[name] {
+		return nil
+	}
+	if _, ok := r.goMacro(name); ok {
+		return nil
+	}
+	return fmt.Errorf("macro %s is defined in a <macro language=\"python\"> block: %w", name, macro.ErrPythonMacro)
+}
+
+// pythonNotFound returns err, the error of running macro name, as it fails
+// the parse while the template has a <macro language="python"> block: a
+// name no block gottp runs defines (macro.ErrMacroNotFound, which a parse
+// otherwise skips, as TTP does) might be one the Python block binds in a
+// way PythonDefNames doesn't see (f = lambda ...), so it fails with
+// macro.ErrPythonMacro rather than being skipped silently.
+func (r *Runtime) pythonNotFound(name string, err error) error {
+	if r.hasPythonMacros && macroErrorIsNotFound(err) {
+		return fmt.Errorf("no macro block gottp runs defines macro %s, and the template has a <macro language=\"python\"> block, which may: %w", name, macro.ErrPythonMacro)
+	}
+	return err
 }
 
 // macroKeepsData reports whether a group macro's result, as a Go value,

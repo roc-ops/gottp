@@ -43,8 +43,8 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Python TTP 0.10.1:** runs Python's DeepDiff with any of its arguments.
 - **Test status:** the three `test_*_deepdiff_*` cases in `test/ttpsuite` pass, and so do the `issue80_deepdiff_*` repros except `issue80_deepdiff_in_order_reordered` (key order) and `issue80_deepdiff_per_template_input_before`. The `issue303_template_before_*` repros cover a later template, an earlier one with outputs, and the output's own template; `TestChildTemplatesDeepdiffTemplateBefore` covers `CompiledTemplate.Parse`. The report holds the results' own dicts, as DeepDiff's does, so a later output function that changes them in place (`dict_to_list`) changes the report too (#286, the `issue286_*` repros). `TestDeepdiffAddFieldSnapshot` and `TestDeepdiffAddFieldSnapshotList` cover a report added to the results it holds (a dict and a list), with every later output above and two `add_field` reports, compared with TTP 0.10.1's text with the copy where TTP writes the recursion; `TestCyclicValues` in `internal/pyfmt` covers a cyclic Go value.
 
-### Python macros (`-tags python`) don't build (#104)
-- **gottp:** the `python` build tag was meant to run macros in CPython through CGO. It doesn't compile in this release: `initPythonEngine` is defined twice, and cgo can't resolve CPython macros. Starlark is the default, and a `<macro>` without a `language` attribute runs Python macro code as Starlark (see the Starlark entries below). Tracked in #104.
+### `language="python"` macros don't run (#104)
+- **gottp:** gottp has no CPython engine. A `<macro language="python">` (or `"py"`) compiles with a warning, and a parse that calls one of its macros fails. The `python` build tag that was meant to run them through CGO never compiled and was removed (#104). Starlark is the default, and a `<macro>` without a `language` attribute runs Python macro code as Starlark (see the Starlark entries below).
 
 ## Cerberus validation
 
