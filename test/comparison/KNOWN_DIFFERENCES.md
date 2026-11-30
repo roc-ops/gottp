@@ -332,13 +332,13 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 - **Test status:** `TestExtendMacroFromAPI`.
 
 ### Group `set` with a key that isn't a string (#322)
-- **gottp:** a group `set` whose key (its target, or its source without a target) is `None`, `True` or `False` saves the value under `"null"`, `"true"` or `"false"`, as TTP's json output writes the key, with a compile warning; a number is its Python text (`set="x, 1"` gives the key `"1"`). A tuple key fails the parse with `TypeError: keys must be str, int, float, bool or None, not tuple`.
-- **Python TTP 0.10.1:** keeps the Python value as the record's key: `Result()` holds `None`, pprint writes `None`, json writes `null`, its json formatter's `sort_keys` raises on a `None` key next to string keys, and json can't write a tuple key.
-- **Why:** gottp's results have string keys; the JSON text is what TTP's most common output writes.
-- **Test status:** `gottp-repros/issue322_group_set_none_bool_keys` passes; `TestGroupSetNonStringKey`.
+- **gottp:** a group `set` whose key (its target, or its source without a target) is `None`, `True` or `False` saves the value under `"null"`, `"true"` or `"false"`, as Python's `json.dumps` and TTP's yaml output write the key, with a compile warning; an int or float is its `json.dumps` text (`set="x, 1"` gives the key `"1"`), with the same warning. Keys equal as Python dict keys (`True`, `1`, `1.0`) are one key, which keeps the first one's text, as Python's dict keeps the first key. A key whose text the record already has from a different key (`set="x, None"` with the variable `null`, or `set('y', 'null')` after `set('x', None)`) fails the parse, rather than drop one value. A tuple key fails the compile with `TypeError: keys must be str, int, float, bool or None, not tuple`.
+- **Python TTP 0.10.1:** keeps the Python value as the record's key: `Result()` holds `None`, pprint writes `None`, `json.dumps` and the yaml formatter write `null`; TTP's json formatter (`sort_keys=True`) raises `TypeError` on a `None`, bool or number key next to string keys, and nothing writes a tuple key. `{'null': '1', None: 'x'}` keeps both keys.
+- **Why:** gottp's results have string keys; the `json.dumps` text is what Python and TTP's yaml output write.
+- **Test status:** `gottp-repros/issue322_group_set_none_bool_keys` passes; `TestGroupSetNonStringKey`, `TestGroupSetPythonKeyIdentity`.
 
 ### Groups whose paths differ only by `*` don't stream (#315)
-- **gottp:** top groups with different names that normalize to one path (`foo` and `foo*`) compile and parse as in TTP, but are not streamable: `ParseStream` names a record's group by that path, which would name both. Child groups in different parents (`x` > `v*` and `y` > `v`) aren't compared.
+- **gottp:** top groups with different names that normalize to one path once each segment's trailing `*`s are dropped (`foo` and `foo*`, `foo.bar` and `foo*.bar`, `foo` and `foo**`) compile and parse as in TTP, but are not streamable: `ParseStream` names a record's group by that path, which would name both. Child groups in different parents (`x` > `v*` and `y` > `v`) aren't compared.
 - **Python TTP 0.10.1:** has no streaming.
 - **Test status:** `gottp-repros/issue315_*` pass; `TestGroupPathCollisions_*` in `internal/compiler`.
 

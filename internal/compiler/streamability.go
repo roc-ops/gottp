@@ -464,9 +464,10 @@ func computeTemplateStreamable(t *CompiledTemplate) {
 }
 
 // markGroupPathCollisions makes a top group not streamable when another
-// top group with a different literal name normalizes to the same path
-// (foo and foo*): ParseStream names a record's group by that path, which
-// would then name two groups. Python TTP accepts such a template, and so
+// top group with a different literal name has the same result path
+// (foo and foo*, foo*.bar and foo.bar, foo and foo**): ParseStream names
+// a record's group by its path, which would then name two groups, and
+// Parse merges their results. Python TTP accepts such a template, and so
 // does Parse (#315). Groups with the same literal name (the deliberate
 // alternative-pattern synthesis) don't collide, and child groups, which
 // never stream, aren't compared.
@@ -476,22 +477,37 @@ func markGroupPathCollisions(t *CompiledTemplate) {
 		if g.IsNested {
 			continue
 		}
-		if names[g.NormalizedPath] == nil {
-			names[g.NormalizedPath] = map[string]bool{}
+		key := resultPathKey(g.NormalizedPath)
+		if names[key] == nil {
+			names[key] = map[string]bool{}
 		}
-		names[g.NormalizedPath][g.Name] = true
+		names[key][g.Name] = true
 	}
 	for _, g := range t.Groups {
-		if g.IsNested || len(names[g.NormalizedPath]) < 2 {
+		key := resultPathKey(g.NormalizedPath)
+		if g.IsNested || len(names[key]) < 2 {
 			continue
 		}
-		distinct := make([]string, 0, len(names[g.NormalizedPath]))
-		for n := range names[g.NormalizedPath] {
-			distinct = append(distinct, n)
+		others := make([]string, 0, len(names[key])-1)
+		for n := range names[key] {
+			if n != g.Name {
+				others = append(others, n)
+			}
 		}
-		sort.Strings(distinct)
-		g.NonStreamableReasons = append(g.NonStreamableReasons, fmt.Sprintf("group %q shares the stream path %q with group(s) of another name (%s), so a streamed record's group path would be ambiguous", g.Name, g.NormalizedPath, strings.Join(distinct, ", ")))
+		sort.Strings(others)
+		g.NonStreamableReasons = append(g.NonStreamableReasons, fmt.Sprintf("group %q shares the result path %q with group(s) of another name (%s), so a streamed record's group path would be ambiguous", g.Name, key, strings.Join(others, ", ")))
 		g.Streamable = false
 	}
 }
 
+// resultPathKey is the result path a group's normalized path saves to:
+// each "."-separated segment without its trailing "*"s (TTP's list and
+// path markers), as Parse merges the results of groups whose paths are
+// equal so.
+func resultPathKey(path string) string {
+	segs := strings.Split(path, ".")
+	for i, seg := range segs {
+		segs[i] = strings.TrimRight(seg, "*")
+	}
+	return strings.Join(segs, ".")
+}

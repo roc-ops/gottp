@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/roc-ops/gottp/internal/cerberus"
 	"math"
+	"math/big"
 	"reflect"
 	"regexp"
 	"sort"
@@ -47,6 +48,12 @@ type Internal struct {
 	// name, whose value is schema, checked once for the parse (nil for a
 	// direct call, which checks it on each call).
 	CerberusSchema func(name string, schema, allowUnknown interface{}) (*cerberus.Schema, error)
+	// PyKeys are the record's keys that set wrote from a Python value that
+	// isn't a string (None, a bool or a number), by their result key text:
+	// the pipeline keeps them for the record's later set calls (nil until
+	// set writes one), which tell those keys from string keys of the same
+	// text (#322).
+	PyKeys map[string]interface{}
 }
 
 // internalOf returns kwargs' *Internal, or an empty one for a direct call.
@@ -202,25 +209,125 @@ func set(data map[string]interface{}, args []string, kwargs map[string]interface
 		target = source
 		if !found {
 			// The extension: keep the record's own value of source.
-			if v, ok := data[PyKey(source)]; ok {
-				sourceValue, found = v, true
+			if k, ok := recordKey(data, in.PyKeys, source); ok {
+				sourceValue, found = data[k], true
 			}
 		}
 	}
 	if !found {
 		sourceValue = source
 	}
-	if _, isList := target.([]interface{}); isList {
-		// A tuple: TTP's record has it as a key, which no output of
-		// gottp's (or TTP's json) can write (#322).
-		return nil, false, pymethod.Raise("TypeError", "keys must be str, int, float, bool or None, not tuple (gottp's results have string keys; Python TTP keeps the tuple as the record's key, which its json output can't write either)")
+	switch target.(type) {
+	case []interface{}, map[string]interface{}:
+		// A tuple (the compile rejects one in a template's set; this is
+		// a direct call's): TTP's record has it as a key, which no
+		// output of gottp's (or TTP's json) can write, and a list or
+		// dict raises TypeError in TTP too (#322).
+		return nil, false, pymethod.Raise("TypeError", "keys must be str, int, float, bool or None, not %s (gottp's results have string keys)", call.Repr(target))
 	}
-	data[PyKey(target)] = sourceValue
+	key, err := setKey(data, in, target)
+	if err != nil {
+		return nil, false, err
+	}
+	data[key] = sourceValue
 	return data, true, nil
 }
 
-// PyKey is the result key a Python value makes as a dict key, as JSON
-// writes it: a string is itself, None is "null", True and False "true"
+// pyKeyID is a Python dict key's identity, as dict compares keys: None, a
+// string, or a number, where True, 1 and 1.0 are the same key.
+type pyKeyID struct {
+	kind byte // 'z' None, 's' str, 'n' number
+	text string
+}
+
+func pyKeyIdentity(v interface{}) pyKeyID {
+	switch x := v.(type) {
+	case nil:
+		return pyKeyID{kind: 'z'}
+	case string:
+		return pyKeyID{kind: 's', text: x}
+	case bool:
+		if x {
+			return pyKeyID{kind: 'n', text: "1"}
+		}
+		return pyKeyID{kind: 'n', text: "0"}
+	case int:
+		return pyKeyID{kind: 'n', text: strconv.Itoa(x)}
+	case *big.Int:
+		return pyKeyID{kind: 'n', text: x.String()}
+	case float64:
+		if x == math.Trunc(x) && !math.IsInf(x, 0) {
+			if f := new(big.Float).SetFloat64(x); f.IsInt() {
+				i, _ := f.Int(nil)
+				return pyKeyID{kind: 'n', text: i.String()}
+			}
+		}
+		return pyKeyID{kind: 'n', text: strconv.FormatFloat(x, 'g', -1, 64)}
+	}
+	return pyKeyID{kind: 's', text: PyKey(v)}
+}
+
+// keyIdentity is the identity of the record's key text k: the Python
+// value set wrote it from, else the string k.
+func keyIdentity(pyKeys map[string]interface{}, k string) pyKeyID {
+	if v, ok := pyKeys[k]; ok {
+		return pyKeyIdentity(v)
+	}
+	return pyKeyID{kind: 's', text: k}
+}
+
+// recordKey returns the key text of the record's key that is the Python
+// value v (a dict key equal to v), if the record has one.
+func recordKey(data map[string]interface{}, pyKeys map[string]interface{}, v interface{}) (string, bool) {
+	id := pyKeyIdentity(v)
+	if id.kind == 's' {
+		if _, ok := data[id.text]; ok && keyIdentity(pyKeys, id.text) == id {
+			return id.text, true
+		}
+		return "", false
+	}
+	for k := range pyKeys {
+		if _, ok := data[k]; ok && keyIdentity(pyKeys, k) == id {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+// setKey returns the result key set writes target's value to. A record
+// key equal to target as a Python dict key is that key (as Python keeps
+// a dict's first key object: set 1 then True writes the key 1). A target
+// that isn't a string has a key text, as Python's json.dumps writes it,
+// that another key of the record may already have (set None on a record
+// with the variable null): Python TTP keeps both keys, which gottp's
+// string keys can't, so the parse fails rather than drop a value (#322).
+func setKey(data map[string]interface{}, in *Internal, target interface{}) (string, error) {
+	if k, ok := recordKey(data, in.PyKeys, target); ok {
+		return k, nil
+	}
+	key := PyKey(target)
+	if _, taken := data[key]; taken {
+		return "", fmt.Errorf("the record's key is Python's %s, whose result key %q the record already has as Python's %s: Python TTP keeps both keys, which gottp's string keys can't (#322)", call.Repr(target), key, keyRepr(in.PyKeys, key))
+	}
+	if _, isStr := target.(string); !isStr {
+		if in.PyKeys == nil {
+			in.PyKeys = map[string]interface{}{}
+		}
+		in.PyKeys[key] = target
+	}
+	return key, nil
+}
+
+// keyRepr is the Python repr of the record's key text k.
+func keyRepr(pyKeys map[string]interface{}, k string) string {
+	if v, ok := pyKeys[k]; ok {
+		return call.Repr(v)
+	}
+	return call.Repr(k)
+}
+
+// PyKey is the result key a Python value makes as a dict key, as
+// Python's json.dumps writes it: a string is itself, None is "null", True and False "true"
 // and "false", and a number its Python text (#322).
 func PyKey(v interface{}) string {
 	switch x := v.(type) {
@@ -233,6 +340,16 @@ func PyKey(v interface{}) string {
 			return "true"
 		}
 		return "false"
+	case float64:
+		// json.dumps writes these floats as JavaScript's names.
+		switch {
+		case math.IsNaN(x):
+			return "NaN"
+		case math.IsInf(x, 1):
+			return "Infinity"
+		case math.IsInf(x, -1):
+			return "-Infinity"
+		}
 	}
 	return call.Str(v)
 }

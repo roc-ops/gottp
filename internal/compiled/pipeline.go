@@ -803,6 +803,9 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 	}
 
 	value = rec
+	// The record's keys that set wrote from a Python value that isn't a
+	// string (#322).
+	var pyKeys map[string]interface{}
 	for i := range pl.steps {
 		step := &pl.steps[i]
 		data, isMap := value.(map[string]interface{})
@@ -843,7 +846,14 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 			if !step.builtin {
 				args = append([]string{}, args...)
 			}
+			in, _ := kwargs[group.InternalKey].(*group.Internal)
+			if in != nil {
+				in.PyKeys = pyKeys
+			}
 			out, ok, err = step.fn(data, args, kwargs)
+			if in != nil {
+				pyKeys = in.PyKeys
+			}
 			if err != nil {
 				if step.custom {
 					return nil, false, false, fmt.Errorf("custom group function %s failed: %w", step.name, err)

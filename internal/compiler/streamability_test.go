@@ -195,8 +195,28 @@ func TestGroupPathCollisions_FooVsFooStar(t *testing.T) {
 	if a.Streamable || b.Streamable || tmpl.Streamable {
 		t.Fatal("foo and foo* stream")
 	}
-	if !containsString(a.NonStreamableReasons, `shares the stream path "foo"`) {
+	if !containsString(a.NonStreamableReasons, `shares the result path "foo" with group(s) of another name (foo*)`) {
 		t.Errorf("reasons %v", a.NonStreamableReasons)
+	}
+	if containsString(b.NonStreamableReasons, `foo*, foo)`) || !containsString(b.NonStreamableReasons, `of another name (foo)`) {
+		t.Errorf("reasons %v", b.NonStreamableReasons)
+	}
+}
+
+// Every segment's trailing stars are compared away: foo.bar and foo*.bar,
+// and foo and foo**, save to one result path, which Parse merges (#315).
+func TestGroupPathCollisions_AllSegmentsAndStars(t *testing.T) {
+	for _, names := range [][2]string{{"foo.bar", "foo*.bar"}, {"foo", "foo**"}} {
+		a := makeGroup(t, names[0], false, []string{"{{ x }}"}, "", nil)
+		b := makeGroup(t, names[1], false, []string{"{{ y }}"}, "", nil)
+		analyzeStreamability(a, nil)
+		analyzeStreamability(b, nil)
+		tmpl := &CompiledTemplate{Groups: []*CompiledGroup{a, b}}
+		markGroupPathCollisions(tmpl)
+		computeTemplateStreamable(tmpl)
+		if a.Streamable || b.Streamable || tmpl.Streamable {
+			t.Errorf("%s and %s stream", names[0], names[1])
+		}
 	}
 }
 

@@ -911,7 +911,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue315_child_groups_normalize_to_same_name` | child groups `v*` and `v` in different parents compile and parse as in TTP (#315's repro) | passes |
 | `issue315_star_child_and_empty_grandchild` | a child `*` with a grandchild `""` (#315) | passes |
 | `issue315_top_groups_foo_and_foo_star` | top groups `foo` and `foo*` (#315) | passes |
-| `issue322_group_set_none_bool_keys` | a group `set` with a `None`, `True`, `False` or int key gives TTP's json keys (#322) | passes |
+| `issue322_group_set_none_bool_keys` | a group `set` with a `None`, `True`, `False` or int key gives the keys as Python's `json.dumps` writes them (#322) | passes |
 | `issue351_trailing_defaults_after_phrase` | regex-less `default()` columns ending a line after `ORPHRASE`, `PHRASE` and `re(".+")` split as TTP does (#351's repro) | passes |
 | `issue352_uncalled_set_rejected_call` | `set(bogus=1)` and `set(1, 2)` after a capture are skipped, as TTP never calls them (#352's repro) | passes |
 | `issue114_group_validate_attribute` | the group `validate=` attribute adds `result=`, `info=` and `errors=` (#114's repro) | passes |
