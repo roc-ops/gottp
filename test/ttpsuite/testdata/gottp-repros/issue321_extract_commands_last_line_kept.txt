@@ -1,0 +1,4 @@
+admin@mx1> show configuration interfaces | display set
+set interfaces ge-0/0/0 description uplink
+admin@mx1> show route summary
+foo

@@ -1,0 +1,8 @@
+<macro>
+def strip_it(data):
+    return data.rstrip()
+</macro>
+<input name="Default_Input" macro="strip_it"/>
+<group name="l">
+{{ v }}
+</group>

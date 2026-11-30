@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,7 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 197 / skipped-by-issue 2 / design 6 of 205
-gottp repros: pass 983 / skipped-by-issue 2 / design 33 of 1018
-source-map parity: same 1217 / diverge 0 of 1217
-stream snapshots: 775 streamable of 1217 cases
+COUNTS_PLACEHOLDER
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -939,6 +937,17 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue380_set_line_record_let_default` | on a line of text and `set()` variables, `record` and `let` after `set()` see its value, and a `default()` before or after it keeps an empty set value (#380) | passes |
 | `issue154_set_after_capture_failing_filter` | a filter after or before a `set()` after a capture that rejects the value leaves only that variable out; the captured values are kept, as in TTP (#154) | passes |
 | `issue352_uncalled_set_rejected_call` | `set(bogus=1)` and `set(1, 2)` after a capture are skipped, as TTP never calls them (#352's repro) | passes |
+| `issue394_function_before_set_changes_text` | `foo {{ y \| upper \| set('abc') }}`: `upper` changes the line's text, so TTP's `set_func` check drops the line (#394's repro) | passes |
+| `issue394_second_set_on_set_line` | `ch {{ c \| set("v") \| set("w") }}` and `baz {{ w \| upper \| set("q") }}` drop their lines (#394) | passes |
+| `issue394_function_before_set_keeps_text` | `contains("foo")` and `replace("x", "y")` before `set()` leave the text, so the line sets its values (#394) | passes |
+| `issue395_default_regex_column_after_greedy` | `D {{ a \| re(".*") }} {{ b \| DIGIT \| default("0") }}` gives `a: "x 1"` for `D x 1 2`, without the space gottp's optional separator left (#395) | passes |
+| `issue395_default_regex_column_mid_line` | the same for a `default()` column with a regex in the middle of a line (#395) | passes |
+| `issue395_default_regex_column_missing_separator` | `D foo12` still matches `D {{ desc \| ORPHRASE }} {{ a \| DIGIT \| default("") }}` (`desc: "foo1"`, `a: "2"`), which TTP drops; `D foo 12` splits as TTP (#395's repro, #64) | design |
+| `issue393_named_vars_loads_nothing_json` | a named `<vars load="json">` with `{}` saves nothing (#393's repro) | passes |
+| `issue393_named_vars_loads_nothing_ini_and_empty` | ...nor does an `ini` body with only a comment, or an empty body (#393) | passes |
+| `issue393_named_vars_empty_and_loaded_same_path` | an empty tag and a loaded one with the same name save the loaded one's variables (#393) | passes |
+| `issue321_input_macro_last_line_kept` | an input macro's `rstrip()` output ends without a newline; gottp parses its last line, TTP's `run_re` drops it (#321's repro) | design |
+| `issue321_extract_commands_last_line_kept` | `extract_commands`' output ends before the next prompt's hostname; gottp gives that last line (`admin@`) to a catch-all `_line_`, TTP drops it (#321's repro) | design |
 | `issue114_group_validate_attribute` | the group `validate=` attribute adds `result=`, `info=` and `errors=` (#114's repro) | passes |
 | `issue259_group_validate_function_fields` | `functions="validate(...)"` adds TTP's `result=`, `info=` and `errors=` fields (#259's repro) | passes |
 | `issue259_group_validate_default_valid_field` | `validate('schema')` adds `valid`, from a variable named `schema` (#259) | passes |

@@ -68,6 +68,7 @@ A ``<vars>`` tag with a ``name`` attribute also saves its variables in the resul
 * Before the input's group records, the paths in sorted order, like a record: with ``results="per_template"`` the entries of several inputs at one path make a list, and a group that saves at the same path adds its records after them.
 * The path can hold ``{{ variables }}``: the tag's own variables (which are then not saved) or any template variable, such as a getter. A path that can't be formed is skipped.
 * A variable a getter left undefined (``gethostname`` on text without a prompt) is left out.
+* A tag that loads no variables (``{}`` in ``load="json"``, an empty body) saves nothing at its path, as in TTP (`#393 <https://github.com/roc-ops/gottp/issues/393>`_).
 
 **YAML Format**
 

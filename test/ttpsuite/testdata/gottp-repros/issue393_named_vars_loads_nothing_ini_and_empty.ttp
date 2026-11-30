@@ -1,0 +1,8 @@
+<vars name="v" load="ini">
+; only a comment
+</vars>
+<vars name="w">
+</vars>
+<group name="g">
+interface {{ n }}
+</group>

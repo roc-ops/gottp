@@ -133,6 +133,15 @@
   "gottp-repros/issue293_lookup_macro_edit_shared": {
    "issue": 383,
    "reason": "a Starlark group macro gets a copy of the record, so its edit of the lookup result the records share reaches only that record"
+  },
+  "gottp-repros/issue395_default_regex_column_missing_separator": {
+   "reason": "design: a default() column with a regex of its own still matches without the separator before it when TTP's regex (which needs it) doesn't match the line, so \"D foo12\" gives desc \"foo1\", a \"2\" where TTP drops the line; a line TTP's regex matches splits as TTP (#64, #395)"
+  },
+  "gottp-repros/issue321_input_macro_last_line_kept": {
+   "reason": "design: the last line of input data that doesn't end in a newline (here an input macro's rstrip() output) is parsed; TTP's run_re matches on the data less its last character (DATATEXT[start:-1]), which drops that line (#321)"
+  },
+  "gottp-repros/issue321_extract_commands_last_line_kept": {
+   "reason": "design: the last line of extract_commands' output, which ends without a newline (the next prompt's \"admin@\"), is parsed; TTP's run_re drops the data's last character, and so that line (#321)"
   }
  }
 }

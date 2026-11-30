@@ -1,0 +1,9 @@
+<vars name="v" load="json">
+{}
+</vars>
+<vars name="v">
+host = "r1"
+</vars>
+<group name="g">
+interface {{ n }}
+</group>

@@ -580,6 +580,40 @@ func emptyFirstLoop(re *syntax.Regexp) bool {
 	return false
 }
 
+// emptyLoopCaptures returns the capture groups of re that can match empty
+// inside a repetition (of more than one iteration) whose body can match
+// empty, or nil. Python's re runs one more iteration of such a repetition
+// once the text is used up, which matches empty and sets those groups to
+// an empty capture at the match's end: (a|)+ on "a" gives group 1 "",
+// (\d*\.?)+ on "1.2" gives "". Go's regexp never runs that iteration and
+// keeps the capture of the one before ("a", "2"), so the matches are the
+// same but these captures differ (#337). A group that can't match empty,
+// such as (a) in (?:(a)|)+, keeps its last capture in both.
+func emptyLoopCaptures(re *syntax.Regexp) map[int]bool {
+	var caps map[int]bool
+	var walk func(re *syntax.Regexp, inLoop bool)
+	walk = func(re *syntax.Regexp, inLoop bool) {
+		switch re.Op {
+		case syntax.OpStar, syntax.OpPlus, syntax.OpRepeat:
+			if (re.Op != syntax.OpRepeat || re.Max < 0 || re.Max > 1) && nullable(re.Sub[0]) {
+				inLoop = true
+			}
+		case syntax.OpCapture:
+			if inLoop && nullable(re.Sub[0]) {
+				if caps == nil {
+					caps = make(map[int]bool)
+				}
+				caps[re.Cap] = true
+			}
+		}
+		for _, sub := range re.Sub {
+			walk(sub, inLoop)
+		}
+	}
+	walk(re, false)
+	return caps
+}
+
 // prefersEmpty reports whether re has a choice that tries an empty match
 // before a non-empty one (emptyFirstLoop).
 func prefersEmpty(re *syntax.Regexp) bool {

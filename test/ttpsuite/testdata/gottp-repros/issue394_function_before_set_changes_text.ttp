@@ -1,0 +1,4 @@
+<group>
+v {{ x }}
+foo {{ y | upper | set('abc') }}
+</group>

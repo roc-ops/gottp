@@ -121,6 +121,9 @@ type Regexp struct {
 	hasUni bool
 	// names numbers the named groups Go holds unnamed, such as (?P<é>x).
 	names map[string]int
+	// emptyLoopCaps are the groups whose capture can differ from
+	// Python's (emptyLoopCaptures); a replacement can't name them (#337).
+	emptyLoopCaps map[int]bool
 	// special is what makes some text need the VM (the sp constants).
 	special int
 	asciiM  *goMatcher
@@ -172,11 +175,15 @@ func compile(src string, matchOnly bool) (*Regexp, error) {
 		return nil, &Error{Pattern: src, Pos: -1, Unsupported: true,
 			Msg: "a repeated group that can match empty and tries an empty match before a non-empty one, such as (?:|a)+, (\\s*|-)+ or (?:a??)+ (Python ends the repetition at the empty match, Go's RE2 doesn't; #337)"}
 	}
+	var emptyCaps map[int]bool
+	if parsed, err := syntax.Parse(a.expr, syntax.Perl); err == nil {
+		emptyCaps = emptyLoopCaptures(parsed)
+	}
 	if a.markerClash && (a.asciiBoundary || a.pyDollar) {
 		return nil, &Error{Pattern: src, Pos: -1, Unsupported: true,
 			Msg: "a literal U+10FFF0-U+10FFFF (pyre's VM uses them) with $ or a (?a) \\b or \\B"}
 	}
-	r := &Regexp{src: src, ascii: re, hasUni: a.differ, names: a.names}
+	r := &Regexp{src: src, ascii: re, hasUni: a.differ, names: a.names, emptyLoopCaps: emptyCaps}
 	if a.uniBoundary {
 		r.special |= spUniBoundary
 	}
@@ -392,7 +399,7 @@ func (r *Regexp) UnmarshalText(text []byte) error {
 	if err != nil {
 		return err
 	}
-	r.src, r.ascii, r.hasUni, r.names, r.special = n.src, n.ascii, n.hasUni, n.names, n.special
+	r.src, r.ascii, r.hasUni, r.names, r.special, r.emptyLoopCaps = n.src, n.ascii, n.hasUni, n.names, n.special, n.emptyLoopCaps
 	r.uni, r.uniM, r.vm, r.null = nil, nil, nil, false
 	r.asciiM = &goMatcher{Regexp: r.ascii, py: r}
 	r.uniOnce, r.vmOnce, r.nullOnce = sync.Once{}, sync.Once{}, sync.Once{}
@@ -477,6 +484,13 @@ func (r *Regexp) parseTemplate(repl string) ([]templatePart, error) {
 	group := func(n int) error {
 		if n > r.NumSubexp() {
 			return bad(fmt.Sprintf("invalid group reference %d", n))
+		}
+		if r.emptyLoopCaps[n] {
+			// Python keeps the capture of the repetition's last, empty,
+			// iteration ("" for (a|)+ on "a"), Go's regexp the one
+			// before it ("a"): fail rather than replace with other text.
+			return &Error{Pattern: r.src, Pos: -1, Unsupported: true,
+				Msg: fmt.Sprintf("a replacement naming group %d, which can match empty inside a repeated group that can match empty, such as (a|)+ (Python's capture is that of a last, empty, iteration, Go's RE2's the one before; #337)", n)}
 		}
 		flush()
 		parts = append(parts, templatePart{group: n})

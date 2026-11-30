@@ -1,0 +1,5 @@
+<group>
+v {{ x }}
+foo {{ y | contains("foo") | set('abc') }}
+bar {{ z | replace("x", "y") | set('def') | upper }}
+</group>

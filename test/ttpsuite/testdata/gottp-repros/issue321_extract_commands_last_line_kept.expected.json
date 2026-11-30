@@ -1,0 +1,14 @@
+[
+ [
+  {
+   "lines": [
+    {
+     "line": "mx1> show configuration interfaces | display set"
+    },
+    {
+     "line": "set interfaces ge-0/0/0 description uplink"
+    }
+   ]
+  }
+ ]
+]

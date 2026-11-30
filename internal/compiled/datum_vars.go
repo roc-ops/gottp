@@ -221,14 +221,14 @@ func pyAddOne(v interface{}) (interface{}, error) {
 // sorted order. The path's {{ variables }} take the tag's own values (which
 // are then not saved) or the datum's variables; a path that can't be formed
 // is skipped. A variable dv lacks (a getter that found nothing) is left out.
+// A path whose tags load no variables saves nothing.
 func (r *Runtime) storeVarsWithName(results map[string]interface{}, dv map[string]interface{}) error {
 	byPath := make(map[string][]string)
 	for _, vw := range r.compiled.VarsWithName {
+		// A tag that loads no variables adds no path, as TTP's
+		// parse_vars adds the path only for the keys it loaded (#393).
 		for k := range vw.Vars {
 			byPath[vw.Name] = append(byPath[vw.Name], k)
-		}
-		if _, ok := byPath[vw.Name]; !ok {
-			byPath[vw.Name] = nil
 		}
 	}
 	paths := make([]string, 0, len(byPath))

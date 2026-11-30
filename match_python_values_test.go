@@ -35,7 +35,6 @@ func TestMatchFunctionPythonValueRaises(t *testing.T) {
 		{"contains of None", g("v {{ v | contains(None) }}"), "v abc\n", "TypeError: 'in <string>' requires string as left operand, not NoneType"},
 		{"contains_re of an int", g("v {{ v | contains_re(1) }}"), "v abc\n", "TypeError: first argument must be string or compiled pattern"},
 		{"sformat of an int", g("v {{ v | sformat(1) }}"), "v abc\n", "AttributeError: 'int' object has no attribute 'format'"},
-		{"equal of a list", g("v {{ v | equal([1]) }}"), "v abc\n", "TypeError: unhashable type: 'list'"},
 		{"record of a list", g("v {{ v | record([1]) }}"), "v abc\n", "TypeError: unhashable type: 'list'"},
 		{"item of text", g(`v {{ v | item("x") }}`), "v abc\n", "ValueError: invalid literal for int() with base 10: 'x'"},
 		{"item of None", g("v {{ v | item(None) }}"), "v abc\n", "TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"},

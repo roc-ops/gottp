@@ -635,6 +635,20 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 			variables[n-1].wordFirst = true
 		}
 	}
+	// A default() variable with a regex of its own, anywhere on the line:
+	// default() makes the separator before it optional in gottp's regex,
+	// where TTP's keeps it as written, so "D {{ desc | ORPHRASE }} {{ a |
+	// DIGIT | default("") }}" matched "D foo12" (desc "foo1", a "2") where
+	// TTP's regex doesn't. The line tries TTP's regex first, and gottp's
+	// only for a line TTP's doesn't match (the #64 extension), so no line
+	// gottp matched is lost (#395). A line whose two regexes are the same
+	// keeps its one regex (fallbackRegex).
+	for _, v := range variables {
+		if v.Pattern != "" && !v.DefaultFallback && v.Pattern != PatternDefaultWord && hasFunctionNamed(v, "default") {
+			v.wordFirst = true
+			break
+		}
+	}
 
 	return variables
 }

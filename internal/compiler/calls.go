@@ -533,6 +533,9 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 			return callError(scope, err, broken)
 		}
 		c.notes(scope, cl)
+		if err := unhashableVarsArg(scope, cl); err != nil {
+			return err
+		}
 		if cl.Name == "macro" {
 			if err := checkMacroName(scope, cl); err != nil {
 				return err
@@ -559,6 +562,42 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 		c.checkName(scope, ScopeMatch, "match variable", cl.Name)
 	}
 	v.Calls() // read once, now
+	return nil
+}
+
+// getArgFromVars are the match functions whose positional arguments
+// Python TTP's extract_functions looks up among the template variables
+// (get_arg_from_vars, self.group.vars.get(arg, arg)) when it loads the
+// template, whatever function of the name runs.
+var getArgFromVars = map[string]bool{
+	"contains_re": true, "startswith_re": true, "endswith_re": true, "notstartswith_re": true,
+	"notendswith_re": true, "exclude_re": true, "exclude": true, "contains": true,
+	"equal": true, "notequal": true, "sformat": true,
+}
+
+// unhashableVarsArg fails the compile on a list or dict positional
+// argument of a getArgFromVars function: TTP's dict lookup of it raises
+// TypeError when the template loads, whatever the data (#373). gottp
+// raised it only when a match reached the call.
+func unhashableVarsArg(scope string, cl *call.Call) error {
+	if !getArgFromVars[cl.Name] {
+		return nil
+	}
+	for i, a := range cl.Args {
+		kind := ""
+		switch a.(type) {
+		case []interface{}:
+			if cl.IsTuple(i) {
+				continue // a tuple is hashable
+			}
+			kind = "list"
+		case map[string]interface{}:
+			kind = "dict"
+		default:
+			continue
+		}
+		return fmt.Errorf("%s: %s: TypeError: unhashable type: '%s': Python TTP looks argument %d up among the template variables when it loads the template, which fails on a %s", scope, cl.Text, kind, i+1, kind)
+	}
 	return nil
 }
 

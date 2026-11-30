@@ -1703,7 +1703,13 @@ func (r *Runtime) templateVars(vars map[string]interface{}) map[string]interface
 // setUncalled is true on a line whose set() TTP never calls
 // (pattern.CompiledPattern.SetUncalled): a set() call Python's binding
 // rejects is skipped there, as TTP never makes it (#352).
-func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound []*match.Binding, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback, setUncalled bool, newFields *map[string]interface{}) (interface{}, error) {
+//
+// setLine is the line's pattern.CompiledPattern.SetMatchLine: on a line of
+// text whose only variables are set() variables, each set() checks what
+// reaches it against the line's text, as TTP's set_func does with
+// data.rstrip() == match_line, so a function before set() that changes
+// the text, or a second set(), drops the match (#394).
+func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound []*match.Binding, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback, setUncalled bool, setLine string, newFields *map[string]interface{}) (interface{}, error) {
 	result := value
 
 	// Pre-allocate kwargs map only if needed (for functions that require vars)
@@ -1741,6 +1747,22 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 		}
 		hasKeywordArgs := len(c.Kwargs) > 0
 		keywordArgs := c.KwargStrs
+
+		if funcName == "set" && setLine != "" && builtin {
+			// TTP's set_func(data, value, match_line): data is the
+			// matched text ("\n" and the line) after the functions before
+			// it, and a data that isn't the line's text returns False,
+			// which drops the match (#394). A value with no rstrip
+			// raises AttributeError, as in TTP.
+			s, isStr := result.(string)
+			if !isStr {
+				err := pymethod.Raise("AttributeError", "'%s' object has no attribute 'rstrip'", pymethod.TypeName(result))
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, c.Text, err, raiseNote(err))}
+			}
+			if !strings.HasPrefix(s, "\n") || !pattern.SetLineMatches(s[1:], setLine) {
+				return nil, fmt.Errorf("condition_failed")
+			}
+		}
 
 		if funcName == "macro" && !r.matchFuncOverridden(funcName) {
 			// A macro gets an ipaddress object as its text (#324); the
@@ -2291,7 +2313,11 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		// in TTP, where default() is no function of the chain: the empty
 		// capture default() takes (#64) is never a set() variable's value.
 		defaultFallback := variable.DefaultFallback && !variable.HasSet
-		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, defaultFallback, compiledPattern.SetUncalled, &newFields)
+		if compiledPattern.SetMatchLine != "" && variable.HasSet {
+			// TTP's set_func gets the matched text, "\n" first (#394).
+			value = "\n" + match[0]
+		}
+		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, defaultFallback, compiledPattern.SetUncalled, compiledPattern.SetMatchLine, &newFields)
 		// An ipaddress object a function left (to_ip, to_net, ...) is
 		// kept as its text (#324), in the fields a function added too.
 		processedValue = textify(processedValue)
