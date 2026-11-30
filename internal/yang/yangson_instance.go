@@ -22,7 +22,9 @@ import (
 // The members of an object are visited in the raw data's order, as
 // yangson visits them: the order Python TTP's results inserted them
 // (CookOrdered, #414), or the order of their names for a dict whose order
-// isn't known.
+// isn't known. Where the order is known (yinst.ordered), XPath node-sets
+// and to_xml's errors that depend on it are decided; elsewhere gottp
+// can't decide them.
 
 // Validation scopes (yangson's ValidationScope).
 const (
@@ -72,6 +74,10 @@ type yinst struct {
 	defaults map[*ysNode]*yinst
 	// hasMeta is set for an object with metadata members ("@...").
 	hasMeta bool
+	// ordered is set for an object whose members are in the raw data's
+	// order (CookOrdered's known), yangson's: a dict whose order the parse
+	// recorded, or one of fewer than two members.
+	ordered bool
 }
 
 // YangsonInstance is a cooked instance of a YangsonModel.
@@ -113,15 +119,17 @@ func (n *yinst) instanceRoute() string {
 
 // Cook is DataModel.from_raw.
 func (m *YangsonModel) Cook(data interface{}) (*YangsonInstance, error) {
-	return m.CookOrdered(data, nil)
+	return m.CookOrdered(data, nil, nil)
 }
 
 // CookOrdered is Cook with an object's members in the order keys gives
 // its dict's keys, the order Python TTP's results inserted them (#414),
 // which yangson validates them and to_xml writes them in; sorted when keys
-// is nil.
-func (m *YangsonModel) CookOrdered(data interface{}, keys keyorder.KeysFunc) (*YangsonInstance, error) {
-	c := &cooker{m: m, keys: keys}
+// is nil. known reports whether keys gives a dict's keys in the raw
+// data's order (the parse recorded it), not sorted for want of it; nil
+// knows none.
+func (m *YangsonModel) CookOrdered(data interface{}, keys keyorder.KeysFunc, known func(map[string]interface{}) bool) (*YangsonInstance, error) {
+	c := &cooker{m: m, keys: keys, known: known}
 	root, err := c.object(m.root, data, "", nil, "")
 	if err != nil {
 		return nil, err
@@ -133,6 +141,9 @@ func (m *YangsonModel) CookOrdered(data interface{}, keys keyorder.KeysFunc) (*Y
 type cooker struct {
 	m    *YangsonModel
 	keys keyorder.KeysFunc // a dict's keys in order; nil sorts
+	// known reports whether keys gives a dict's keys in the raw data's
+	// order; nil knows none.
+	known func(map[string]interface{}) bool
 }
 
 // object cooks raw, the value of an internal node sn (the root, a
@@ -143,6 +154,7 @@ func (c *cooker) object(sn *ysNode, raw interface{}, jptr string, parent *yinst,
 		return nil, rawTypeError(jptr, "object")
 	}
 	obj := &yinst{sn: sn, parent: parent, route: route, isObject: true, byName: map[string]*yinst{}, bare: map[string]interface{}{}}
+	obj.ordered = len(d) < 2 || c.known != nil && c.known(d)
 	type rawMember struct {
 		qn string
 		ch *ysNode
@@ -207,16 +219,22 @@ func (c *cooker) object(sn *ysNode, raw interface{}, jptr string, parent *yinst,
 			return nil, err
 		}
 		mem.iname = iname
+		replaced := false
 		if old, dup := obj.byName[iname]; dup {
+			// A second raw name for the member ("x" and "m:x"): Python's
+			// res[iname] = ... keeps the first one's place.
 			for i, x := range obj.members {
 				if x == old {
-					obj.members = append(obj.members[:i], obj.members[i+1:]...)
+					obj.members[i] = mem
+					replaced = true
 					break
 				}
 			}
 		}
 		obj.byName[iname] = mem
-		obj.members = append(obj.members, mem)
+		if !replaced {
+			obj.members = append(obj.members, mem)
+		}
 		obj.bare[ch.name] = mem.bareValue()
 	}
 	return obj, nil

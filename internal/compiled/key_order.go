@@ -1,6 +1,8 @@
 package compiled
 
 import (
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/roc-ops/gottp/internal/compiler"
@@ -90,10 +92,10 @@ func recordWrittenOrder(t *keyorder.Table, v interface{}, order variable.KeyOrde
 
 // NeedsKeyOrder reports whether a parse of ct shows its results' key
 // order: ct has outputs (formatters and output functions that print or
-// walk dicts) or macros (which see a dict's keys in order). Without them
-// and without ParseOptions.KeyOrder a parse records none, which costs
-// nothing; its results' dicts are then walked sorted, as the Go maps give
-// no order.
+// walk dicts), macros (which see a dict's keys in order), or functions
+// whose results depend on it (writesDicts). Without them and without
+// ParseOptions.KeyOrder a parse records none, which costs nothing; its
+// results' dicts are then walked sorted, as the Go maps give no order.
 func NeedsKeyOrder(ct *compiler.CompiledTemplate) bool {
 	if ct == nil {
 		return false
@@ -101,12 +103,85 @@ func NeedsKeyOrder(ct *compiler.CompiledTemplate) bool {
 	if len(ct.Outputs) > 0 || len(ct.Macros) > 0 {
 		return true
 	}
+	for _, g := range ct.Groups {
+		if writesDicts(ct, g, 0) {
+			return true
+		}
+	}
 	for _, child := range ct.Templates {
 		if NeedsKeyOrder(child) {
 			return true
 		}
 	}
 	return ct.Own != nil && NeedsKeyOrder(ct.Own)
+}
+
+// dictSources are the match functions whose value may be a dict of the
+// template's (a lookup's, a variable's) or one with a key order of its own
+// (ip_info's), and dictWriters those that write their value as text with
+// Python's str(): a chain with a source before a writer writes a dict.
+var (
+	dictSources = map[string]bool{
+		"lookup": true, "rlookup": true, "gpvlookup": true, "geoip_lookup": true,
+		"set": true, "let": true, "default": true, "ip_info": true, "item": true,
+	}
+	dictWriters = map[string]bool{"to_str": true, "sformat": true}
+	// groupOrderFuncs are the group functions whose result depends on the
+	// record's key order: those that format its values as text
+	// (str.format(**data), a dict value with str()), and expand, which
+	// walks its keys in order (a later "a" replaces the "a" dict "a.b"
+	// made).
+	groupOrderFuncs = []string{"sformat", "validate", "expand"}
+)
+
+// writesDicts reports whether the results of g or a group in it may
+// depend on the key order of their dicts (#414): a match variable's chain
+// with a function that may give a dict (dictSources) and, after it, one
+// that writes its value with str() (dictWriters); or a group function
+// that formats or walks the record's keys (groupOrderFuncs), named by an
+// attribute or in a chain (chain="..." or a template variable it names).
+// A parse of such a template records the key order, so that
+// CompiledTemplate.Parse gives the PythonParser's results, TTP's.
+func writesDicts(ct *compiler.CompiledTemplate, g *compiler.CompiledGroup, depth int) bool {
+	if g == nil || depth > 100 {
+		return false
+	}
+	for name, value := range g.Attributes {
+		if slices.Contains(groupOrderFuncs, name) {
+			return true
+		}
+		if name != "chain" && name != "functions" {
+			continue
+		}
+		texts := []string{value}
+		if v, ok := ct.Vars[strings.TrimSpace(value)].(string); ok {
+			texts = append(texts, v)
+		}
+		for _, text := range texts {
+			for _, w := range groupOrderFuncs {
+				if strings.Contains(text, w) {
+					return true
+				}
+			}
+		}
+	}
+	for _, cp := range g.Patterns {
+		for _, v := range cp.Variables {
+			source := false
+			for _, c := range v.Calls().All {
+				if source && dictWriters[c.Name] {
+					return true
+				}
+				source = source || dictSources[c.Name]
+			}
+		}
+	}
+	for _, child := range g.Groups {
+		if writesDicts(ct, child, depth+1) {
+			return true
+		}
+	}
+	return false
 }
 
 // NeedsKeyOrder is NeedsKeyOrder of r's template.

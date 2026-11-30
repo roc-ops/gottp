@@ -553,10 +553,11 @@ func (t *ysType) parseValue(text string) (interface{}, bool) {
 	return nil, false
 }
 
-// ysAllChildren is yangson's _children() of n: its members, with the
-// defaults _add_defaults supplies (lazily) after them. unordered is set
-// when they are members of several names, whose order in gottp's results
-// is not the raw data's.
+// ysAllChildren is yangson's _children() of n: its members, in the raw
+// data's order, with the defaults _add_defaults supplies (lazily) after
+// them, in schema order. unordered is set when they are members of
+// several names and n's members aren't known to be in the raw data's
+// order (yinst.ordered: a dict whose key order the parse didn't record).
 func (c *xctx) ysAllChildren(n *xnode) (kids []*xnode, unordered, known bool) {
 	if n.dummy {
 		if n.isInternal() {
@@ -608,7 +609,7 @@ func (c *xctx) ysAllChildren(n *xnode) (kids []*xnode, unordered, known bool) {
 		}
 		add(xs)
 	}
-	return kids, names > 1, true
+	return kids, names > 1 && !n.yi.ordered, true
 }
 
 // addDefaults is InternalNode._add_defaults (lazy) of the children of x,

@@ -92,8 +92,10 @@ Not supported
   ``validate_yangson``, macros) (`#414 <https://github.com/roc-ops/gottp/issues/414>`_),
   but a dict whose order gottp doesn't know, such as one passed to the
   parse or made by a custom function, has its keys sorted, and so do the
-  keys one group function adds in one call; a template without outputs
-  and macros records no order unless ``ParseOptions.KeyOrder`` asks for it
+  keys one group function adds in one call; a template whose results
+  don't show the order (no outputs, macros, or functions such as
+  ``to_str`` or ``sformat`` of a lookup's dict) records none unless
+  ``ParseOptions.KeyOrder`` asks for it, and gives the same results
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#dict-key-order-414>`__).
 * An ``<input>``'s ``url``, a group's ``input=`` and ``AddTemplate`` read
   files as TTP does, with a directory's files in name order (TTP takes the

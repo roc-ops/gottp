@@ -460,7 +460,9 @@ func BuildTable(data interface{}, path, headers []string, missing interface{}, k
 // results' int keys (dynamic_path_key_to_int, IntKeyArg), nil for none:
 // a key= column holds such a key as an int, and a header made of one is
 // an int, as in TTP (#406). A key= column's rows, int keys or str, come
-// in the dict's order (ko), as TTP's dict_to_list walks the dict.
+// in the dict's order (ko), as TTP's dict_to_list walks the dict, and are
+// the results' dicts themselves, which get the key= column in place, as
+// TTP's do: the later outputs and the results see it.
 func buildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool, ko *keyorder.Table, intKey func(map[string]interface{}, string) (string, bool)) ([][]interface{}, error) {
 	var sourceData []interface{}
 	switch v := data.(type) {
@@ -470,16 +472,12 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 		sourceData = []interface{}{v}
 	}
 	var rows []map[string]interface{}
-	// srcs[i] is the results' map whose keys rows[i] has (rows[i] itself,
-	// or the record a key= row copies), where intKey finds its int keys.
-	var srcs []map[string]interface{}
 	addRow := func(v interface{}) error {
 		m, ok := v.(map[string]interface{})
 		if !ok {
 			return fmt.Errorf("table row is not a dictionary: %v", v)
 		}
 		rows = append(rows, m)
-		srcs = append(srcs, m)
 		return nil
 	}
 	for _, datum := range sourceData {
@@ -500,7 +498,6 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 		case map[string]interface{}:
 			if key == "" {
 				rows = append(rows, v)
-				srcs = append(srcs, v)
 				continue
 			}
 			// dict_to_list: a value that isn't a dict makes TTP add
@@ -513,11 +510,12 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 				}
 			}
 			for _, k := range keys {
-				src := v[k].(map[string]interface{})
-				row := make(map[string]interface{}, len(src)+1)
-				for rk, rv := range src {
-					row[rk] = rv
-				}
+				// In place, as TTP's dict_to_list does (v.update({key:
+				// k})): the results' dict gets the key, which the later
+				// outputs and the results see; a key it has keeps its
+				// place, a new one goes last.
+				row := v[k].(map[string]interface{})
+				ko.Add(row, key)
 				row[key] = k
 				if intKey != nil {
 					if d, ok := intKey(v, k); ok {
@@ -526,7 +524,6 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 					}
 				}
 				rows = append(rows, row)
-				srcs = append(srcs, src)
 			}
 		}
 	}
@@ -535,10 +532,10 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 	var intHeaders map[string]string
 	if len(headers) == 0 {
 		seen := map[string]bool{}
-		for i, row := range rows {
+		for _, row := range rows {
 			for k := range row {
 				if intKey != nil {
-					if d, ok := intKey(srcs[i], k); ok {
+					if d, ok := intKey(row, k); ok {
 						if intHeaders == nil {
 							intHeaders = map[string]string{}
 						}

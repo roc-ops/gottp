@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"github.com/roc-ops/gottp/internal/pyipaddr"
 	"github.com/roc-ops/gottp/internal/pymethod"
 )
@@ -18,6 +19,10 @@ import (
 // _ttp_["vars"]) and the parse-wide recorded ones (_ttp_["global_vars"]).
 type Env struct {
 	Vars, Global map[string]interface{}
+	// Keys gives a dict's keys in the order Python TTP's dict has them,
+	// for the functions that write one as text (to_str, sformat; #414);
+	// nil means sorted.
+	Keys keyorder.KeysFunc
 }
 
 // templateValue is _ttp_["vars"].get(name, name) after
@@ -71,7 +76,7 @@ func PyCall(name string, value interface{}, args []interface{}, env Env) (result
 		v, err := pyIPInfo(value, args)
 		return v, true, err
 	case "to_str":
-		return pymethod.Str(value), true, nil
+		return pymethod.StrOrdered(value, env.Keys), true, nil
 	case "to_list":
 		return []interface{}{value}, true, nil
 	case "to_cidr":
@@ -110,7 +115,7 @@ func PyCall(name string, value interface{}, args []interface{}, env Env) (result
 		if len(args) == 0 {
 			return nil, false, nil
 		}
-		return pySformat(value, args[0])
+		return pySformat(value, args[0], env.Keys)
 	case "mac_eui":
 		if _, ok := value.(string); !ok {
 			v, err := macEUI(pymethod.Str(value), nil, nil)
@@ -950,13 +955,14 @@ func holdsIP(v interface{}) bool {
 // {0[1]}, {:>5}, {!r}). A KeyError (a named field such as {x}) is caught
 // by TTP's check_matches, which takes it for a missing match function,
 // logs it and keeps the value as it was; any other exception (a format
-// spec the value's type doesn't take, {1}) fails the parse.
-func pySformat(value, format interface{}) (interface{}, bool, error) {
+// spec the value's type doesn't take, {1}) fails the parse. A dict is
+// written with its keys in keys's order (#414).
+func pySformat(value, format interface{}, keys keyorder.KeysFunc) (interface{}, bool, error) {
 	f, ok := format.(string)
 	if !ok {
 		return nil, true, pymethod.Raise("AttributeError", "'%s' object has no attribute 'format'", pymethod.TypeName(format))
 	}
-	out, err := pymethod.FormatArgs(f, value)
+	out, err := pymethod.FormatArgsOrdered(f, keys, value)
 	if err != nil {
 		var pe *pymethod.Error
 		if errors.As(err, &pe) && pe.Type == "KeyError" {

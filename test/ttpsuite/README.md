@@ -15,9 +15,9 @@ gottp repros: pass 1085 / skipped-by-issue 2 / design 36 of 1123
 source-map parity: same 1279 / diverge 0 of 1279
 stream snapshots: 828 streamable of 1279 cases
 TTP 0.10.1 suite: pass 199 / skipped-by-issue 0 / design 6 of 205
-gottp repros: pass 1118 / skipped-by-issue 0 / design 37 of 1155
-source-map parity: same 1311 / diverge 0 of 1311
-stream snapshots: 840 streamable of 1311 cases
+gottp repros: pass 1124 / skipped-by-issue 0 / design 37 of 1161
+source-map parity: same 1317 / diverge 0 of 1317
+stream snapshots: 841 streamable of 1317 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -1157,6 +1157,12 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue410_nested_dict_keys_in_macro` | a child group's dict inside a parent's macro `data` has TTP's key order (#410) | passes |
 | `issue414_n2g_link_attributes_order` | an n2g link's `attributes` with several tags and attributes: N2G writes the new ones in the results' order (#277, #414) | passes |
 | `issue414_n2g_node_attributes_order` | the same for a node's `attributes` with `from_dict` (#277, #414) | passes |
+| `issue414_to_str_sformat_lookup_dict` | `to_str` and `sformat` of a lookup's dict write it in its written order, in a template without outputs or macros, so `CompiledTemplate.Parse` records the order too (#414) | passes |
+| `issue414_group_sformat_dict` | a group's `sformat` of a dict value writes it in its order (#414) | passes |
+| `issue414_expand_plain_after_dotted` | `expand` with `a` after `a.b`: the later `a` replaces the dict, through both APIs (#414) | passes |
+| `issue414_csv_key_in_place` | csv's `key=` adds the key to the results' dicts, which the next output and the results see (#414) | passes |
+| `issue414_tabulate_table_key_in_place` | the same for tabulate and table; a key the dict has keeps its place and takes the dict's key (#414) | passes |
+| `issue414_excel_key_in_place` | the same for an excel sheet's `key` (#414) | passes |
 
 ## Source-map parity
 

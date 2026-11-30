@@ -563,7 +563,7 @@ type ParseResult struct {
 	// KeyOrder gives the keys of the dicts in Data in the order Python
 	// TTP's results have them (see KeyOrder). It is nil when the parse
 	// recorded none: one without ParseOptions.KeyOrder, of a template
-	// without outputs and macros (its results' order shows nowhere).
+	// whose results' order shows nowhere (see KeyOrder).
 	KeyOrder *KeyOrder
 }
 
@@ -591,9 +591,12 @@ type ParseResult struct {
 // the results with returner="terminal" or "file" and no format, the syslog
 // returner's JSON, deepdiff, validate_yangson) and the parse's macros use
 // it; json, yaml and pprint sort keys, as TTP's do. A parse records it
-// when its template has outputs or macros, or when ParseOptions.KeyOrder
-// asks for it; recording costs memory for every record, so a parse of
-// any other template records none.
+// when its template has outputs or macros, or functions whose results
+// depend on it (a match function's to_str or sformat of a lookup's or a
+// variable's dict, a group's sformat, validate or expand), or when
+// ParseOptions.KeyOrder asks for it; recording costs memory for every
+// record, so a parse of any other template records none. Either way its
+// results are the PythonParser's.
 //
 // A KeyOrder holds alive the maps of the results it records, as long as
 // it is reachable: a parse keeps only its results' maps in it, and a
@@ -917,7 +920,8 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 	}
 	defer opts.Shared.Release()
 	if opts.KeyOrder == nil {
-		// Recorded where the template shows it: its outputs and macros.
+		// Recorded where the template shows it: its outputs and macros,
+		// and functions whose results depend on it (NeedsKeyOrder).
 		for _, t := range targets {
 			if t.rt.NeedsKeyOrder() {
 				opts.KeyOrder = keyorder.New()
@@ -2070,8 +2074,8 @@ func (p *PythonParser) GetInputLoad() map[string]map[string]interface{} {
 // KeyOrder gives the key order of the dicts of the parser's results, as
 // Python TTP's have them (see KeyOrder): those of Result,
 // ResultDictionary and ResultWithOptions without an output.
-// A PythonParser records it for every parse of every template, with or
-// without outputs and macros (unlike Parse), since ResultWithOptions may
+// A PythonParser records it for every parse of every template, whether
+// or not the template shows it (unlike Parse), since ResultWithOptions may
 // run an output on the results later; it keeps the order of the results'
 // maps only.
 func (p *PythonParser) KeyOrder() *KeyOrder {

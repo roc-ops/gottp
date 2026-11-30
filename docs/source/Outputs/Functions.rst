@@ -439,12 +439,15 @@ verdict that may differ from yangson's:
 * when an item has it: an XPath expression (a ``when``, ``must``, leafref or
   ``unique`` path) that makes yangson raise a Python exception (``'a' < 1``),
   or that reads the first node of a node-set, or picks one by position, where
-  the node-set mixes members of several names (gottp's results don't keep the
-  raw data's member order). A ``when`` counts when an item has an object
+  the node-set mixes members of several names of an object whose member order
+  gottp doesn't know (one the parse didn't record: a dict a custom function
+  made, say; see `#414 <https://github.com/roc-ops/gottp/issues/414>`_). A
+  ``when`` counts when an item has an object
   the node may be a member of, even without the node, as yangson evaluates
   them all; metadata annotations in a data model that
   defines ``md:annotation``; and, with ``to_xml=True``, two ``anydata``
-  values yangson fails to encode in two different ways;
+  values yangson fails to encode in two different ways, in an item with an
+  object whose member order gottp doesn't know;
 * when an item has a value of the node: an ``instance-identifier``, a
   decimal64 ``NaN``, and a ``pattern`` Go's regular expressions can't
   express (a repeat over 1000), and an ``anydata`` value nested more than
@@ -472,12 +475,13 @@ it.
 
 * ``"exception"`` holds the last line of TTP's traceback, not the whole
   traceback (whose other lines name TTP's and yangson's source files).
-* An object's members are checked, and written by ``to_xml``, in the order of
-  their names, the order gottp's results give a dict's keys; yangson takes
-  the order TTP's results inserted them
-  (`#414 <https://github.com/roc-ops/gottp/issues/414>`_). So with several
-  errors gottp may report another one than TTP, and ``to_xml``'s elements may
-  come in another order.
+* An object's members are checked, read by XPath, and written by
+  ``to_xml``, in the order TTP's results inserted them, as yangson takes them
+  (`#414 <https://github.com/roc-ops/gottp/issues/414>`_). A dict whose order
+  the parse didn't record (one a custom function made) has its members in the
+  order of their names: with several errors in it gottp may report another
+  one than TTP, and ``to_xml``'s elements may come in another order (XPath
+  and ``anydata`` cases that depend on it can't be decided, above).
 * TTP keeps the modules its library generation read in module-level
   variables, so a later ``validate_yangson`` in the same Python process also
   lists the modules of earlier calls' directories; gottp reads each

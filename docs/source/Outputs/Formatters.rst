@@ -135,6 +135,14 @@ table
 
 Results transformed into a list of lists, each list representing table row. Used by CSV formatter.
 
+With ``key``, a dict of dicts (``<group name="vlans.{{ vid }}">`` with
+``path="vlans" key="vid"``) gives a row for each of its values, in the dict's
+order, with its key in the ``key`` column. As in TTP (its ``dict_to_list``),
+the key is added to the results' dicts themselves (a key they have keeps its
+place and takes the dict's key as its value, a new one goes last), so the
+outputs after this one, and the results, see it. The csv, tabulate and excel
+formatters do the same.
+
 **Example:**
 
 .. code-block:: xml

@@ -1,0 +1,9 @@
+<template>
+<group name="vlans.{{ vid }}">
+vlan {{ vid }}
+ name {{ name }}
+</group>
+<output format="excel" returner="file" url="issue414-out/" filename="r">
+table = [{"path": "vlans", "key": "vlan_id", "tab_name": "v"}]
+</output>
+</template>

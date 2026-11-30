@@ -278,9 +278,11 @@ func TestDynamicPathKeyToIntInsertionOrder(t *testing.T) {
 		t.Errorf("mixed keys: m.txt = %s, want %s", got, want)
 	}
 	// PyYAML can't sort the keys, so it writes them in the dict's order.
+	// The table's key= added vid to the results' dicts, an int where the
+	// key is one, as TTP's dict_to_list does (#414).
 	if got, err := os.ReadFile(filepath.Join(dir, "m.yaml")); err != nil {
 		t.Fatal(err)
-	} else if want := "- vlans:\n    100:\n      name: a\n    blue:\n      name: b\n    9:\n      name: c\n"; string(got) != want {
+	} else if want := "- vlans:\n    100:\n      name: a\n      vid: 100\n    blue:\n      name: b\n      vid: blue\n    9:\n      name: c\n      vid: 9\n"; string(got) != want {
 		t.Errorf("mixed keys: m.yaml = %q, want %q", got, want)
 	}
 }

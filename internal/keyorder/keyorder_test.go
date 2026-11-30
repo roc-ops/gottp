@@ -253,3 +253,57 @@ func TestMutualParentsConcurrent(t *testing.T) {
 		t.Fatal("tables that are each other's parents deadlocked")
 	}
 }
+
+// Knows trusts an order that was recorded, not one made up of sorted
+// keys for want of it.
+func TestKnows(t *testing.T) {
+	tb := New()
+	one := map[string]interface{}{"a": 1}
+	if !tb.Knows(one) || !(*Table)(nil).Knows(one) {
+		t.Error("a map of one key has its order")
+	}
+	set := map[string]interface{}{"b": 1, "a": 2}
+	if tb.Knows(set) {
+		t.Error("an unrecorded map is known")
+	}
+	tb.Set(set, []string{"b", "a"})
+	if !tb.Knows(set) {
+		t.Error("a recorded map isn't known")
+	}
+	set["c"] = 3
+	if tb.Knows(set) {
+		t.Error("a key added without recording it is known")
+	}
+	tb.Add(set, "d")
+	set["d"] = 4
+	if tb.Knows(set) {
+		t.Error("c's place is known")
+	}
+	added := map[string]interface{}{"y": 1, "x": 2}
+	tb.Add(added, "z") // y and x sorted, for want of their order
+	added["z"] = 3
+	if tb.Knows(added) {
+		t.Error("an order with sorted keys is known")
+	}
+	cp := map[string]interface{}{"y": 1, "x": 2, "z": 3}
+	tb.Carry(cp, added)
+	if tb.Knows(cp) {
+		t.Error("a copy of a guessed order is known")
+	}
+	dst := map[string]interface{}{"k": 1}
+	tb.Set(dst, []string{"k"})
+	tb.Update(dst, map[string]interface{}{"q": 1, "p": 2})
+	dst["q"], dst["p"] = 1, 2
+	if tb.Knows(dst) {
+		t.Error("an update from an unknown dict is known")
+	}
+	src := map[string]interface{}{"q": 1, "p": 2}
+	tb.Set(src, []string{"q", "p"})
+	dst2 := map[string]interface{}{"k": 1}
+	tb.Set(dst2, []string{"k"})
+	tb.Update(dst2, src)
+	dst2["q"], dst2["p"] = 1, 2
+	if !tb.Knows(dst2) {
+		t.Error("an update from a known dict isn't known")
+	}
+}

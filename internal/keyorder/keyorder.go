@@ -61,6 +61,26 @@ type entry struct {
 	// (Set), and are copied before they change (owned).
 	keys  []string
 	owned bool
+	// guessed is set when keys were made up in part (some of m's keys
+	// sorted, for want of their order): Knows doesn't trust them.
+	guessed bool
+}
+
+// guessedOrder reports whether ordered(keys, m) has keys of m that keys
+// lacks, sorted for want of their order, among two or more.
+func guessedOrder(keys []string, m map[string]interface{}) bool {
+	if len(m) < 2 {
+		return false
+	}
+	n := 0
+	seen := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if _, ok := m[k]; ok && !seen[k] {
+			seen[k] = true
+			n++
+		}
+	}
+	return n < len(m)
 }
 
 // New returns an empty table.
@@ -368,6 +388,22 @@ func (t *Table) Has(m map[string]interface{}) bool {
 	return ok
 }
 
+// Knows reports whether the table holds the order of all of m's keys: m
+// has fewer than two, or each is a recorded key and none was recorded
+// sorted for want of its order (a map recorded from one the table didn't
+// know). Keys of a map it doesn't know may not be the order the keys were
+// added in.
+func (t *Table) Knows(m map[string]interface{}) bool {
+	if len(m) < 2 {
+		return true
+	}
+	if t == nil {
+		return false
+	}
+	e, ok := t.get(m)
+	return ok && !e.guessed && !guessedOrder(e.keys, m)
+}
+
 // Recorded returns the keys recorded for m, as they were recorded (they
 // may name keys m no longer has, and miss keys it has), or nil. The
 // result must not be changed.
@@ -397,9 +433,9 @@ func (t *Table) Add(m map[string]interface{}, k string) {
 	e, ok := t.s.maps[i]
 	if !ok {
 		if inParent {
-			e = entry{m: m, keys: slices.Clone(ordered(pe.keys, m)), owned: true}
+			e = entry{m: m, keys: slices.Clone(ordered(pe.keys, m)), owned: true, guessed: pe.guessed || guessedOrder(pe.keys, m)}
 		} else {
-			e = entry{m: m, keys: Sorted(m), owned: true}
+			e = entry{m: m, keys: Sorted(m), owned: true, guessed: len(m) > 1}
 		}
 	} else if !e.owned {
 		e.keys, e.owned = slices.Clone(e.keys), true
@@ -417,6 +453,16 @@ func (t *Table) Update(dst, src map[string]interface{}) {
 		return
 	}
 	t.AddKeys(dst, t.Keys(src))
+	if !t.Knows(src) {
+		// src's keys went in sorted, for want of their order.
+		i := id(dst)
+		t.s.mu.Lock()
+		defer t.s.mu.Unlock()
+		if e, ok := t.s.maps[i]; ok && !e.guessed {
+			e.guessed = true
+			t.put(i, e)
+		}
+	}
 }
 
 // AddKeys records keys added to m in order, before m holds them (Add for
@@ -444,17 +490,17 @@ func (t *Table) Settle(m map[string]interface{}) {
 	e, ok := t.s.maps[i]
 	if !ok {
 		if inParent {
-			t.put(i, entry{m: m, keys: slices.Clone(ordered(pe.keys, m)), owned: true})
+			t.put(i, entry{m: m, keys: slices.Clone(ordered(pe.keys, m)), owned: true, guessed: pe.guessed || guessedOrder(pe.keys, m)})
 			return
 		}
-		t.put(i, entry{m: m, keys: Sorted(m), owned: true})
+		t.put(i, entry{m: m, keys: Sorted(m), owned: true, guessed: len(m) > 1})
 		return
 	}
 	keys := ordered(e.keys, m)
 	if len(keys) > 0 && len(e.keys) > 0 && &keys[0] == &e.keys[0] {
 		return
 	}
-	t.put(i, entry{m: m, keys: keys, owned: true})
+	t.put(i, entry{m: m, keys: keys, owned: true, guessed: e.guessed || guessedOrder(e.keys, m)})
 }
 
 // Carry records the order of dst, a map made from src (a copy, or what a
@@ -479,10 +525,10 @@ func (t *Table) Carry(dst, src map[string]interface{}) {
 	if ok {
 		keys := ordered(e.keys, dst)
 		shared := len(keys) > 0 && len(e.keys) > 0 && &keys[0] == &e.keys[0]
-		t.put(id(dst), entry{m: dst, keys: keys, owned: !shared})
+		t.put(id(dst), entry{m: dst, keys: keys, owned: !shared, guessed: e.guessed || guessedOrder(e.keys, dst)})
 		return
 	}
-	t.put(id(dst), entry{m: dst, keys: Sorted(dst), owned: true})
+	t.put(id(dst), entry{m: dst, keys: Sorted(dst), owned: true, guessed: len(dst) > 1})
 }
 
 // Copy records m's order as that of its copy c (dict.copy()).
@@ -493,7 +539,7 @@ func (t *Table) Copy(c, m map[string]interface{}) {
 	if e, ok := t.get(m); ok {
 		t.s.mu.Lock()
 		defer t.s.mu.Unlock()
-		t.put(id(c), entry{m: c, keys: e.keys})
+		t.put(id(c), entry{m: c, keys: e.keys, guessed: e.guessed})
 	}
 }
 
@@ -531,7 +577,7 @@ func (t *Table) carryDeep(dst, src interface{}, depth int, found *[]entry) {
 			if e, ok := t.get(s); ok {
 				keys := ordered(e.keys, d)
 				shared := len(keys) > 0 && len(e.keys) > 0 && &keys[0] == &e.keys[0]
-				*found = append(*found, entry{m: d, keys: keys, owned: !shared})
+				*found = append(*found, entry{m: d, keys: keys, owned: !shared, guessed: e.guessed || guessedOrder(e.keys, d)})
 			}
 		}
 		for k, v := range d {

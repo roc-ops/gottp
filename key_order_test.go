@@ -533,3 +533,66 @@ func TestKeyOrderPythonParserConcurrentReads(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// CompiledTemplate.Parse records no key order for a template without
+// outputs and macros, unless its results depend on it: a match function
+// that writes a lookup's dict as text (to_str, sformat), a group's sformat
+// of a dict value, expand walking the record's keys. Such a template gives
+// the PythonParser's results, TTP's, through both APIs (#414).
+func TestKeyOrderAPIsAgree(t *testing.T) {
+	const table = `<lookup name="tbl" load="json">
+{"r1": {"zeta": 1, "alpha": 2, "mid": {"q": 1, "b": 2}}}
+</lookup>
+`
+	const dict = `{'zeta': 1, 'alpha': 2, 'mid': {'q': 1, 'b': 2}}`
+	for _, tc := range []struct {
+		name, template, input string
+		want                  []string // texts TTP's results hold
+	}{
+		{"match_to_str", table + `<group name="h">
+y {{ y | lookup("tbl", add_field="f") }} {{ z | lookup("tbl") | to_str }}
+</group>`, "y r1 r1\n", []string{"z:" + dict}},
+		{"match_sformat", table + `<group name="h">
+y {{ w | lookup("tbl") | sformat("X {0} X {0[mid]!r}") }}
+</group>`, "y r1\n", []string{"w:X " + dict + " X {'q': 1, 'b': 2}"}},
+		{"group_sformat", table + `<group name="h" sformat="'F={f} M={f[mid]!r}', 's'">
+y {{ y | lookup("tbl", add_field="f") }}
+</group>`, "y r1\n", []string{"s:F=" + dict + " M={'q': 1, 'b': 2}"}},
+		{"group_functions_sformat", table + `<group name="h" functions="sformat('F={f}', 's')">
+y {{ y | lookup("tbl", add_field="f") }}
+</group>`, "y r1\n", []string{"s:F=" + dict}},
+		{"expand", `<group name="h" expand="">
+x {{ a.b }} {{ a }}
+</group>`, "x 1 2\n", []string{"map[h:map[a:2]]"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ct, err := CompileTemplate(tc.template)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := ct.Parse(Inputs{"Default_Input": tc.input}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := NewParser()
+			if err := p.AddTemplate(tc.template); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.AddInput(tc.input, "Default_Input"); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Parse(); err != nil {
+				t.Fatal(err)
+			}
+			got, gotPy := fmt.Sprint(res), fmt.Sprint(p.Result()[0])
+			if got != gotPy {
+				t.Errorf("CompiledTemplate.Parse gives %s, the PythonParser %s", got, gotPy)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("results %s, want them to hold %s", got, want)
+				}
+			}
+		})
+	}
+}

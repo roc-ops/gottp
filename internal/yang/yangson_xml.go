@@ -18,10 +18,11 @@ func (inst *YangsonInstance) XML() (string, error) {
 	el := &xmlElem{tag: "content-data", attrs: [][2]string{{"xmlns", "urn:ietf:params:xml:ns:yang:ietf-yang-instance-data"}}}
 	// yangson's to_xml raises for an anydata value that is a non-empty
 	// object or an array; which one first depends on the members' order,
-	// which gottp's results don't keep.
+	// which gottp knows only for the dicts whose order the parse recorded
+	// (yinst.ordered).
 	kinds := map[string]bool{}
 	anydataErrors(inst.root, kinds)
-	if len(kinds) > 1 {
+	if len(kinds) > 1 && !allOrdered(inst.root, 0) {
 		return "", unsupported("the XML encoding of anydata values that yangson fails to encode in two ways, depending on the order of the instance's members")
 	}
 	if err := inst.objectXML(inst.root, el); err != nil {
@@ -199,6 +200,28 @@ func anydataXMLError(raw interface{}) error {
 		return &PythonError{Type: "NotImplementedError"}
 	}
 	return nil
+}
+
+// allOrdered reports whether every object at or under n has its members
+// in the raw data's order (yinst.ordered).
+func allOrdered(n *yinst, depth int) bool {
+	if depth > 1000 {
+		return false
+	}
+	if n.isObject && !n.ordered {
+		return false
+	}
+	for _, m := range n.members {
+		if !allOrdered(m, depth+1) {
+			return false
+		}
+	}
+	for _, e := range n.entries {
+		if !allOrdered(e, depth+1) {
+			return false
+		}
+	}
+	return true
 }
 
 // anydataErrors adds the kinds of the anydata errors under n to kinds.

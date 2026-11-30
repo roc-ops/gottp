@@ -2046,15 +2046,19 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 				// Their errors name a tuple argument's type (#412).
 				callArgs = c.TupleArgs(pyArgs)
 			}
-			res, handled, err := match.PyCall(funcName, result, callArgs, match.Env{Vars: vars, Global: r.recordedVars})
-			if funcName == "to_str" && handled && err == nil {
-				// str() of a dict (ip_info's) in its key order (#382, #414).
+			env := match.Env{Vars: vars, Global: r.recordedVars}
+			switch funcName {
+			case "to_str", "sformat":
+				// str() of a dict in its key order (#382, #414): the
+				// parse's, or that of the dicts this chain's functions
+				// returned (ip_info's) when it records none.
 				if ko := r.keyOrder; ko != nil {
-					res = pymethod.StrOrdered(result, ko.Func())
+					env.Keys = ko.Func()
 				} else if chainOrder != nil {
-					res = pymethod.StrOrdered(result, chainOrder.Func())
+					env.Keys = chainOrder.Func()
 				}
 			}
+			res, handled, err := match.PyCall(funcName, result, callArgs, env)
 			if errors.Is(err, match.ErrNotPorted) {
 				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w", varName, c.Text, err)}
 			}

@@ -50,6 +50,9 @@ type formatter struct {
 	auto    int         // next automatic field number
 	manual  bool        // a numbered field was used
 	autoUse bool        // an automatic field was used
+	// keys gives a dict's keys in order when a field writes one (str(),
+	// repr()); nil means sorted.
+	keys keyorder.KeysFunc
 }
 
 // format renders s; depth is the nesting allowed for fields inside a
@@ -175,11 +178,11 @@ func (f *formatter) field(fd fieldText, depth int) (string, error) {
 	if fd.hasConv {
 		switch fd.conv {
 		case 's':
-			v = pyStr(v)
+			v = pyStrKeys(v, f.keys)
 		case 'r':
-			v = pyRepr(v)
+			v = pyReprKeys(v, f.keys)
 		case 'a':
-			v = pyASCII(pyRepr(v))
+			v = pyASCII(pyReprKeys(v, f.keys))
 		default:
 			if fd.conv > 32 && fd.conv < 127 {
 				return "", raise("ValueError", "Unknown conversion specifier %c", fd.conv)
@@ -192,7 +195,7 @@ func (f *formatter) field(fd fieldText, depth int) (string, error) {
 			return "", err
 		}
 	}
-	return formatValue(v, spec)
+	return formatValueKeys(v, spec, f.keys)
 }
 
 // lookup resolves a field name: an argument (automatic, numbered or named)
@@ -566,6 +569,11 @@ func parseSpec(s, typeName string) (*spec, error) {
 }
 
 func formatValue(v interface{}, specText string) (string, error) {
+	return formatValueKeys(v, specText, nil)
+}
+
+// formatValueKeys is formatValue with a dict's keys in keys's order.
+func formatValueKeys(v interface{}, specText string, keys keyorder.KeysFunc) (string, error) {
 	switch x := v.(type) {
 	case string:
 		return formatStr(x, specText)
@@ -586,7 +594,7 @@ func formatValue(v interface{}, specText string) (string, error) {
 		return "", raise("TypeError", "unsupported format string passed to NoneType.__format__")
 	case []interface{}, map[string]interface{}:
 		if specText == "" {
-			return pyStr(x), nil
+			return pyStrKeys(x, keys), nil
 		}
 		return "", raise("TypeError", "unsupported format string passed to %s.__format__", typeName(x))
 	case pyipaddr.Value:
@@ -1014,13 +1022,27 @@ func StrOrdered(v interface{}, keys keyorder.KeysFunc) string {
 // error is the exception Python raises (KeyError for a name kw lacks,
 // IndexError for a positional field such as {}).
 func FormatKeywords(s string, kw map[string]interface{}) (string, error) {
-	f := &formatter{kw: kw}
+	return FormatKeywordsOrdered(s, nil, kw)
+}
+
+// FormatKeywordsOrdered is FormatKeywords with each dict a field writes in
+// keys's order, the order Python TTP's dicts have their keys in (#414);
+// sorted when keys is nil.
+func FormatKeywordsOrdered(s string, keys keyorder.KeysFunc, kw map[string]interface{}) (string, error) {
+	f := &formatter{kw: kw, keys: keys}
 	return f.format(s, 2)
 }
 
 // FormatArgs is Python's s.format(*pos): the fields are positional ({},
 // {0}, {0[1]}); a named field raises KeyError.
 func FormatArgs(s string, pos ...interface{}) (string, error) {
-	f := &formatter{pos: pos}
+	return FormatArgsOrdered(s, nil, pos...)
+}
+
+// FormatArgsOrdered is FormatArgs with each dict a field writes in keys's
+// order, the order Python TTP's dicts have their keys in (#414); sorted
+// when keys is nil.
+func FormatArgsOrdered(s string, keys keyorder.KeysFunc, pos ...interface{}) (string, error) {
+	f := &formatter{pos: pos, keys: keys}
 	return f.format(s, 2)
 }

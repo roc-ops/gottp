@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -103,7 +104,7 @@ func (y *Yed) FromList(data interface{}) error {
 		if err != nil {
 			return err
 		}
-		if err := y.addLinkKw(kw); err != nil {
+		if err := y.addLinkKw(kw, y.keysOf(edge)); err != nil {
 			return err
 		}
 	}
@@ -150,7 +151,7 @@ func (y *Yed) FromDict(data interface{}) error {
 			if err != nil {
 				return err
 			}
-			if err := y.addLinkKw(kw); err != nil {
+			if err := y.addLinkKw(kw, y.keysOf(l)); err != nil {
 				return err
 			}
 		}
@@ -177,6 +178,39 @@ func iterate(v interface{}, fn string) ([]interface{}, error) {
 		return nil, pyError("TypeError", "'NoneType' object is not iterable")
 	}
 	return nil, pyError("TypeError", "'%s' object is not iterable", typeName(v))
+}
+
+// keysOf is the keys of v, a dict, in the order Python's dict has them
+// (y.Keys), the order of the keyword arguments **v passes; nil for any
+// other value.
+func (y *Yed) keysOf(v interface{}) []string {
+	m, ok := v.(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	return keyorder.Of(y.Keys, m)
+}
+
+// firstUnexpected is the first key of kw, in order (the keyword arguments'
+// order), that known doesn't hold: the one Python's TypeError names. Keys
+// of kw that order lacks come after, sorted. "" when there is none.
+func firstUnexpected(kw map[string]interface{}, order []string, known func(string) bool) string {
+	for _, k := range order {
+		if _, ok := kw[k]; ok && !known(k) {
+			return k
+		}
+	}
+	var rest []string
+	for k := range kw {
+		if !known(k) && !slices.Contains(order, k) {
+			rest = append(rest, k)
+		}
+	}
+	if len(rest) == 0 {
+		return ""
+	}
+	sort.Strings(rest)
+	return rest[0]
 }
 
 func kwargsOf(v interface{}, fn string) (map[string]interface{}, error) {
@@ -295,13 +329,13 @@ func labelElement(tpl string, label *string, path string, k, v string) (*element
 }
 
 // nodeExists is yed_diagram._node_exists; update runs update_node with
-// kwargs.
-func (y *Yed) nodeExists(id string, kwargs map[string]interface{}) (bool, error) {
+// kwargs, whose keys order gives in their order.
+func (y *Yed) nodeExists(id string, kwargs map[string]interface{}, order []string) (bool, error) {
 	if _, ok := y.nodesIDs[id]; !ok {
 		return false, nil
 	}
 	if y.nodeDups == "update" {
-		return true, y.updateNode(id, kwargs)
+		return true, y.updateNode(id, kwargs, order)
 	}
 	return true, nil
 }
@@ -343,7 +377,7 @@ func (y *Yed) addShapeNode(idv interface{}, kwargs map[string]interface{}) error
 	if !ok {
 		return unsupported("a %s node id", typeName(idv))
 	}
-	exists, err := y.nodeExists(id, map[string]interface{}{"label": label, "top_label": top, "bottom_label": bottom, "attributes": attributes, "description": description})
+	exists, err := y.nodeExists(id, map[string]interface{}{"label": label, "top_label": top, "bottom_label": bottom, "attributes": attributes, "description": description}, nil)
 	if err != nil || exists {
 		return err
 	}
@@ -490,17 +524,11 @@ func setAttributes(el *element, attributes interface{}, keys keyorder.KeysFunc) 
 
 var updateNodeParams = map[string]bool{"label": true, "top_label": true, "bottom_label": true, "attributes": true, "description": true, "width": true, "height": true}
 
-// updateNode is yed_diagram.update_node.
-func (y *Yed) updateNode(id string, kwargs map[string]interface{}) error {
-	var unexpected []string
-	for k := range kwargs {
-		if !updateNodeParams[k] {
-			unexpected = append(unexpected, k)
-		}
-	}
-	if len(unexpected) > 0 {
-		sort.Strings(unexpected)
-		return pyError("TypeError", "yed_diagram.update_node() got an unexpected keyword argument '%s'", unexpected[0])
+// updateNode is yed_diagram.update_node; order is kwargs' keys in the
+// order they are passed.
+func (y *Yed) updateNode(id string, kwargs map[string]interface{}, order []string) error {
+	if k := firstUnexpected(kwargs, order, func(k string) bool { return updateNodeParams[k] }); k != "" {
+		return pyError("TypeError", "yed_diagram.update_node() got an unexpected keyword argument '%s'", k)
 	}
 	nid := id
 	if v, ok := y.nodesIDs[id]; ok {
@@ -605,21 +633,10 @@ func (y *Yed) updateNode(id string, kwargs map[string]interface{}) error {
 
 var addLinkParams = []string{"source", "target", "label", "src_label", "trgt_label", "description", "attributes", "url", "link_id"}
 
-// addLinkKw is add_link(**kw).
-func (y *Yed) addLinkKw(kw map[string]interface{}) error {
-	known := map[string]bool{}
-	for _, p := range addLinkParams {
-		known[p] = true
-	}
-	var unexpected []string
-	for k := range kw {
-		if !known[k] {
-			unexpected = append(unexpected, k)
-		}
-	}
-	if len(unexpected) > 0 {
-		sort.Strings(unexpected)
-		return pyError("TypeError", "yed_diagram.add_link() got an unexpected keyword argument '%s'", unexpected[0])
+// addLinkKw is add_link(**kw); order is kw's keys in the dict's order.
+func (y *Yed) addLinkKw(kw map[string]interface{}, order []string) error {
+	if k := firstUnexpected(kw, order, func(k string) bool { return slices.Contains(addLinkParams, k) }); k != "" {
+		return pyError("TypeError", "yed_diagram.add_link() got an unexpected keyword argument '%s'", k)
 	}
 	for _, p := range []string{"source", "target"} {
 		if _, ok := kw[p]; !ok {
@@ -629,9 +646,11 @@ func (y *Yed) addLinkKw(kw map[string]interface{}) error {
 	return y.addLink(kw)
 }
 
-func (y *Yed) linkEnd(v interface{}) (string, map[string]interface{}, error) {
-	var node map[string]interface{}
+// linkEnd is a link's source or target: its node id, and the node's other
+// keys, which order gives in the dict's order.
+func (y *Yed) linkEnd(v interface{}) (id string, node map[string]interface{}, order []string, err error) {
 	if m, ok := v.(map[string]interface{}); ok {
+		order = y.keysOf(m)
 		node = make(map[string]interface{}, len(m))
 		for k, val := range m {
 			node[k] = val
@@ -641,14 +660,14 @@ func (y *Yed) linkEnd(v interface{}) (string, map[string]interface{}, error) {
 	}
 	idv, ok := node["id"]
 	if !ok {
-		return "", nil, pyError("KeyError", "'id'")
+		return "", nil, nil, pyError("KeyError", "'id'")
 	}
 	delete(node, "id")
-	id, ok := idv.(string)
+	id, ok = idv.(string)
 	if !ok {
-		return "", nil, unsupported("a %s node id", typeName(idv))
+		return "", nil, nil, unsupported("a %s node id", typeName(idv))
 	}
-	return id, node, nil
+	return id, node, order, nil
 }
 
 // addLink is yed_diagram.add_link.
@@ -663,19 +682,20 @@ func (y *Yed) addLink(kw map[string]interface{}) error {
 	if !truthy(attributes) {
 		attributes = map[string]interface{}{}
 	}
-	source, sourceNode, err := y.linkEnd(kw["source"])
+	source, sourceNode, sourceOrder, err := y.linkEnd(kw["source"])
 	if err != nil {
 		return err
 	}
-	target, targetNode, err := y.linkEnd(kw["target"])
+	target, targetNode, targetOrder, err := y.linkEnd(kw["target"])
 	if err != nil {
 		return err
 	}
 	for _, end := range []struct {
-		id   string
-		node map[string]interface{}
-	}{{source, sourceNode}, {target, targetNode}} {
-		exists, err := y.nodeExists(end.id, end.node)
+		id    string
+		node  map[string]interface{}
+		order []string
+	}{{source, sourceNode, sourceOrder}, {target, targetNode, targetOrder}} {
+		exists, err := y.nodeExists(end.id, end.node, end.order)
 		if err != nil {
 			return err
 		}

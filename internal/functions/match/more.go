@@ -538,7 +538,7 @@ func sformat(value interface{}, args []string, kwargs map[string]interface{}) (i
 	}
 	// The runtime runs TTP's sformat through PyCall; this registry entry
 	// does the same for a direct call.
-	out, _, err := pySformat(value, args[0])
+	out, _, err := pySformat(value, args[0], nil)
 	return out, err
 }
 

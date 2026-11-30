@@ -61,7 +61,7 @@ func (r *Runtime) runOutputValidate(c *call.Call, data interface{}, vars map[str
 			for k, v := range r.lastDatumVars {
 				kwargs[k] = v
 			}
-			kwargs[group.InternalKey] = &group.Internal{RecordedVars: r.recordedVars}
+			kwargs[group.InternalKey] = &group.Internal{RecordedVars: r.recordedVars, KeyOrder: r.keyOrder}
 			if s, ok, err := group.Sformat(item, info, kwargs); err == nil && ok {
 				out["info"] = s
 			}

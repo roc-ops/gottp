@@ -188,7 +188,10 @@ template's line order: with ``interface {{ interface }}`` and
 defaults, then the keys group functions add). The parse's outputs and
 macros use it (jinja2, csv, tabulate, ``dict_to_list``, Python's ``str()``
 of the results, ...). A parse records it when the template has outputs or
-macros, which show it; for any other, pass ``ParseOptions.KeyOrder``
+macros, or functions whose results depend on it (``to_str`` or ``sformat``
+of a lookup's or a variable's dict, a group's ``sformat``, ``validate`` or
+``expand``), which show it, so ``Parse`` gives the ``PythonParser``'s
+results; for any other, pass ``ParseOptions.KeyOrder``
 (``NewKeyOrder()``) to get it, which costs memory for every record.
 ``ParseResult.KeyOrder`` is the parse's, or nil when it recorded none.
 ``ParseStream`` keeps a record's order in ``ParseOptions.KeyOrder`` while

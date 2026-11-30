@@ -127,7 +127,7 @@ func (r *Runtime) runValidateYangson(o *compiler.CompiledOutput, c *call.Call, d
 	// validate validates one item: nil when it is valid, else the
 	// exception TTP's result reports.
 	validate := func(item interface{}) (xml string, invalid error, err error) {
-		inst, err := model.CookOrdered(item, r.keyOrder.Func())
+		inst, err := model.CookOrdered(item, r.keyOrder.Func(), r.keyOrder.Knows)
 		if err == nil {
 			switch {
 			case !scopeOK:

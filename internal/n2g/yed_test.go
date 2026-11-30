@@ -125,3 +125,42 @@ func TestAttributesKeyOrder(t *testing.T) {
 		t.Errorf("sorted: got %s, want it to hold %s", out, want)
 	}
 }
+
+// TestUnexpectedKwargKeyOrder: with several unexpected keyword arguments,
+// Python's TypeError names the first one **dict passes, in the dict's
+// order: Keys's, the results' (#414).
+func TestUnexpectedKwargKeyOrder(t *testing.T) {
+	keys := func(m map[string]interface{}) []string {
+		if _, ok := m["zcolor"]; ok {
+			return []string{"zcolor", "source", "acolor", "target"}
+		}
+		if _, ok := m["zurl"]; ok {
+			return []string{"id", "zurl", "aurl"}
+		}
+		return keyorder.Sorted(m)
+	}
+	link := links(map[string]interface{}{"source": "a", "target": "b", "zcolor": "x", "acolor": "y"})
+	for _, tc := range []struct {
+		name     string
+		settings map[string]interface{}
+		data     []interface{}
+		keys     keyorder.KeysFunc
+		want     string
+	}{
+		{"add_link", nil, link, keys, "add_link() got an unexpected keyword argument 'zcolor'"},
+		{"add_link sorted", nil, link, nil, "add_link() got an unexpected keyword argument 'acolor'"},
+		{"update_node", map[string]interface{}{"node_duplicates": "update"}, links(
+			map[string]interface{}{"source": "a", "target": "b"},
+			map[string]interface{}{"source": map[string]interface{}{"id": "a", "zurl": "u", "aurl": "v"}, "target": "b"}),
+			keys, "update_node() got an unexpected keyword argument 'zurl'"},
+	} {
+		settings := tc.settings
+		if settings == nil {
+			settings = map[string]interface{}{}
+		}
+		_, _, err := Format(tc.data, settings, tc.keys, noTraverse)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error %v, want one with %q", tc.name, err, tc.want)
+		}
+	}
+}
