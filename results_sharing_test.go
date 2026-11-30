@@ -68,42 +68,107 @@ func TestSharedCopiesNeverReuseAFreedValue(t *testing.T) {
 	}
 }
 
-// A deepdiff add_field report that holds the results it is added to (the
-// results of a per_template child, which TTP's report holds as
-// new_value) is written with an anchor and an alias by the yaml formatter,
-// as PyYAML writes TTP's, and the results Parse returns hold a copy of
-// the results without the report there, so they have no cycle (#286).
-func TestDeepdiffAddFieldCycle(t *testing.T) {
+// A deepdiff add_field report whose comparison holds the results it is
+// added to (here as type_changes' new_value) holds a deep copy of them, as
+// they were before the report was added: TTP's holds the results
+// themselves, so its results hold themselves. The results then have no
+// cycle, so every later output (another deepdiff add_field, a macro, the
+// csv, tabulate, jinja2, yaml, pprint and json formatters) and the caller
+// can walk them; gottp overflowed the stack on them (#286). The texts are
+// TTP 0.10.1's for the same template with the snapshot written where
+// Python writes the results' recursion ({...}, [...], *id001,
+// <Recursion on dict>), and with gottp's deepdiff types as text, keys
+// sorted (KNOWN_DIFFERENCES.md).
+func TestDeepdiffAddFieldSnapshot(t *testing.T) {
 	tpl := func(output string) string {
 		return "<template>\n<template name=\"before\">\n<group name=\"a*\">\nA {{ x }}\n</group>\n</template>\n" +
 			"<template name=\"after\" results=\"per_template\">\n<group name=\"a*\">\nA {{ x }}\n</group>\n" +
-			"<output deepdiff=\"template_before='before', add_field='diff'\"/>\n" + output + "</template>\n</template>"
+			"<macro>\ndef m(data):\n    return data\n</macro>\n" +
+			"<output deepdiff=\"template_before='before', add_field='diff1'\"/>\n" + output + "</template>\n</template>"
 	}
+	const (
+		diff1 = `{"type_changes":{"root":{"new_type":"\u003cclass 'dict'\u003e","new_value":{"a":[{"x":"1"}]},"old_type":"\u003cclass 'list'\u003e","old_value":[{"a":[{"x":"1"}]}]}}}`
+		plain = `[[{"a":[{"x":"1"}]}],{"a":[{"x":"1"}],"diff1":` + diff1 + `}]`
+		// diff2 compares the results holding diff1, so its snapshot holds
+		// diff1, as TTP's new_value does.
+		two    = `[[{"a":[{"x":"1"}]}],{"a":[{"x":"1"}],"diff1":` + diff1 + `,"diff2":{"type_changes":{"root":{"new_type":"\u003cclass 'dict'\u003e","new_value":{"a":[{"x":"1"}],"diff1":` + diff1 + `},"old_type":"\u003cclass 'list'\u003e","old_value":[{"a":[{"x":"1"}]}]}}}}]`
+		report = `{'type_changes': {'root': {'new_type': '<class 'dict'>', 'new_value': {'a': [{'x': '1'}]}, 'old_type': '<class 'list'>', 'old_value': [{'a': [{'x': '1'}]}]}}}`
+	)
 	in := Inputs{"Default_Input": "A 1\n"}
+	for _, c := range []struct {
+		name, output string
+		data         string // the results as JSON, or
+		text         string // the formatter's text
+	}{
+		{"no output", "", plain, ""},
+		{"second add_field", "<output deepdiff=\"template_before='before', add_field='diff2'\"/>\n", two, ""},
+		{"macro", "<output macro=\"m\"/>\n", plain, ""},
+		{"csv", "<output format=\"csv\"/>\n", "", "\"a\",\"diff1\"\n\"[{'x': '1'}]\",\"" + report + "\""},
+		{"tabulate", "<output format=\"tabulate\"/>\n", "",
+			"a             diff1\n------------  " + strings.Repeat("-", len(report)) + "\n[{'x': '1'}]  " + report},
+		{"jinja2", "<output format=\"jinja2\">\n{{ _data_ }}\n</output>\n", "",
+			"\n{'a': [{'x': '1'}], 'diff1': {'type_changes': {'root': {'new_type': \"<class 'dict'>\", 'new_value': {'a': [{'x': '1'}]}, 'old_type': \"<class 'list'>\", 'old_value': [{'a': [{'x': '1'}]}]}}}}"},
+		{"yaml", "<output format=\"yaml\"/>\n", "",
+			"a:\n- x: '1'\ndiff1:\n  type_changes:\n    root:\n      new_type: <class 'dict'>\n      new_value:\n        a:\n        - x: '1'\n      old_type: <class 'list'>\n      old_value:\n      - a:\n        - x: '1'\n"},
+		{"pprint", "<output format=\"pprint\"/>\n", "",
+			"{   'a': [{'x': '1'}],\n    'diff1': {   'type_changes': {   'root': {   'new_type': \"<class 'dict'>\",\n" +
+				"                                                 'new_value': {   'a': [   {   'x': '1'}]},\n" +
+				"                                                 'old_type': \"<class 'list'>\",\n" +
+				"                                                 'old_value': [   {   'a': [   {   'x': '1'}]}]}}}}"},
+		// TTP's json formatter fails on the report's types; gottp's are
+		// text, so it writes them.
+		{"json", "<output format=\"json\"/>\n", "", ""},
+	} {
+		ct, err := CompileTemplate(tpl(c.output))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		res, err := ct.Parse(in, nil, nil)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		got := mustJSON(t, res) // fails on a cycle
+		if c.data != "" && got != c.data {
+			t.Errorf("%s: Parse = %s, want %s", c.name, got, c.data)
+		}
+		if c.text != "" {
+			if text, _ := res.([]interface{})[1].(string); text != c.text {
+				t.Errorf("%s: text = %q, want %q", c.name, text, c.text)
+			}
+		}
+	}
+}
 
-	ct, err := CompileTemplate(tpl(""))
-	if err != nil {
-		t.Fatal(err)
+// The same when the results add_field adds the report to are a list
+// (per_input): the report holds a copy of the list without the report,
+// where TTP's holds the list it is appended to.
+func TestDeepdiffAddFieldSnapshotList(t *testing.T) {
+	tpl := func(output string) string {
+		return "<template>\n<template name=\"before\" results=\"per_template\">\n<group name=\"a*\">\nA {{ x }}\n</group>\n</template>\n" +
+			"<template name=\"after\">\n<group name=\"a*\">\nA {{ x }}\n</group>\n" +
+			"<output deepdiff=\"template_before='before', add_field='diff1'\"/>\n" + output + "</template>\n</template>"
 	}
-	res, err := ct.Parse(in, nil, nil)
-	if err != nil {
-		t.Fatal(err)
+	report := func(newValue string) string {
+		return `{"type_changes":{"root":{"new_type":"\u003cclass 'list'\u003e","new_value":` + newValue + `,"old_type":"\u003cclass 'dict'\u003e","old_value":{"a":[{"x":"1"}]}}}}`
 	}
-	want := `[[{"a":[{"x":"1"}]}],{"a":[{"x":"1"}],"diff":{"type_changes":{"root":{"new_type":"\u003cclass 'dict'\u003e","new_value":{"a":[{"x":"1"}]},"old_type":"\u003cclass 'list'\u003e","old_value":[{"a":[{"x":"1"}]}]}}}}]`
-	if got := mustJSON(t, res); got != want {
-		t.Errorf("Parse = %s, want %s", got, want)
-	}
-
-	ct, err = CompileTemplate(tpl("<output format=\"yaml\"/>\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res, err = ct.Parse(in, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	text, _ := res.([]interface{})[1].(string)
-	if wantYAML := "&id001\na:\n- x: '1'\ndiff:\n  type_changes:\n    root:\n      new_type: <class 'dict'>\n      new_value: *id001\n"; !strings.HasPrefix(text, wantYAML) {
-		t.Errorf("yaml = %q, want it to start %q", text, wantYAML)
+	diff1 := `{"diff1":` + report(`[{"a":[{"x":"1"}]}]`) + `}`
+	for _, c := range []struct{ name, output, want string }{
+		{"no output", "", `[{"a":[{"x":"1"}]},[{"a":[{"x":"1"}]},` + diff1 + `]]`},
+		{"second add_field", "<output deepdiff=\"template_before='before', add_field='diff2'\"/>\n",
+			`[{"a":[{"x":"1"}]},[{"a":[{"x":"1"}]},` + diff1 + `,{"diff2":` + report(`[{"a":[{"x":"1"}]},`+diff1+`]`) + `}]]`},
+	} {
+		ct, err := CompileTemplate(tpl(c.output))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		res, err := ct.Parse(Inputs{"Default_Input": "A 1\n"}, nil, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := mustJSON(t, res); got != c.want {
+			t.Errorf("%s: Parse = %s, want %s", c.name, got, c.want)
+		}
 	}
 }
 

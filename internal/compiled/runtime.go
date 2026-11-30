@@ -124,11 +124,12 @@ type Runtime struct {
 	// (match.SharedCopies, shareCopy); nil on a Runtime not made by
 	// beginParse.
 	sharedCopies *match.SharedCopies
+	// templateVarsStable is the identities of the lists and dicts in the
+	// compiled template's variables, which every parse's sharedCopies
+	// shares (NewChildRuntime).
+	templateVarsStable *match.StableSet
 	// datumKey is the key of the datum being parsed (usePathResolverFor).
 	datumKey string
-	// deepdiffAdded are the deepdiff reports add_field added during the
-	// outputs running (breakReportCycles).
-	deepdiffAdded []addedReport
 	// outputCurrent, when set, is called with the template's results
 	// before each of its outputs runs (PendingOutputs.Run).
 	outputCurrent func(results interface{})
@@ -203,6 +204,11 @@ func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFun
 	}
 
 	if compiled != nil {
+		roots := []interface{}{compiled.Vars}
+		for _, vw := range compiled.VarsWithName {
+			roots = append(roots, vw.Vars)
+		}
+		rt.templateVarsStable = match.NewStableSet(roots...)
 		rt.finishAfterAll = compiler.FinishAfterAllMatched(compiled, compileFns != nil && len(compileFns.Group) > 0)
 		rt.writesVars = compiler.FinishAfterAllMatched(compiled, true)
 	}
@@ -2514,9 +2520,6 @@ func (r *Runtime) macroLanguage() string {
 // before it returned.
 func (r *Runtime) runOutputs(outputs []*compiler.CompiledOutput, results interface{}, vars map[string]interface{}) (interface{}, error) {
 	var err error
-	// A deepdiff report add_field adds may hold the results it is added
-	// to, as in TTP, while the outputs run; the results returned don't.
-	defer r.breakReportCycles()
 	for _, o := range outputs {
 		if r.outputCurrent != nil {
 			r.outputCurrent(results)

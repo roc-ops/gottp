@@ -133,17 +133,18 @@ func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]in
 	}
 
 	if field := params["add_field"]; truthy(field) {
+		// TTP's report may hold the results it is added to (as new_value),
+		// which then hold the report: a cycle. gottp's report holds a copy
+		// of the results as they are before the report is added, so the
+		// results never hold themselves and every later output, formatter
+		// and caller can walk them (KNOWN_DIFFERENCES.md).
 		switch d := data.(type) {
 		case []interface{}:
-			// TTP appends to the list the report may hold (as new_value):
-			// the report then holds the list with itself in it.
-			out := append(d, map[string]interface{}{call.Str(field): result})
-			replaceIdentity(result, d, out, map[valueID]bool{})
-			r.deepdiffAdded = append(r.deepdiffAdded, addedReport{report: result, container: out})
-			return out, nil
+			snapshotResults(result, d)
+			return append(d, map[string]interface{}{call.Str(field): result}), nil
 		case map[string]interface{}:
+			snapshotResults(result, d)
 			d[call.Str(field)] = result
-			r.deepdiffAdded = append(r.deepdiffAdded, addedReport{report: result, container: d, field: call.Str(field)})
 			return d, nil
 		}
 		return data, nil
@@ -151,45 +152,21 @@ func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]in
 	return result, nil
 }
 
-// addedReport is a deepdiff report add_field added to container (under
-// field, or as the last item of a list). The report may hold container
-// itself, as TTP's does: a cycle, which the yaml and pprint formatters
-// write as PyYAML and pprint write it. breakReportCycles breaks it when
-// the template's outputs are done.
-type addedReport struct {
-	report    interface{}
-	container interface{}
-	field     string
-}
-
-// breakReportCycles makes each report add_field added during the outputs
-// hold, where it held the results it was added to, a copy of them without
-// the report: the results Parse returns have no cycle, so encoding/json and
-// other Go code can walk them. The copy is shallow: its values are the
-// results' own.
-func (r *Runtime) breakReportCycles() {
-	for _, a := range r.deepdiffAdded {
-		var snapshot interface{}
-		switch c := a.container.(type) {
-		case map[string]interface{}:
-			m := make(map[string]interface{}, len(c))
-			for k, v := range c {
-				if k != a.field {
-					m[k] = v
-				}
-			}
-			snapshot = m
-		case []interface{}:
-			snapshot = append([]interface{}(nil), c[:len(c)-1]...)
+// snapshotResults replaces, in report, the results it is added to with
+// one deep copy of them (made only if the report holds them).
+func snapshotResults(report, results interface{}) {
+	var snapshot interface{}
+	replaceIdentity(report, results, func() interface{} {
+		if snapshot == nil {
+			snapshot = deepCopyValue(results)
 		}
-		replaceIdentity(a.report, a.container, snapshot, map[valueID]bool{})
-	}
-	r.deepdiffAdded = nil
+		return snapshot
+	}, map[valueID]bool{})
 }
 
 // replaceIdentity replaces, in the lists and dicts of v, every value that
-// is old itself (sameIdentity) with repl. It doesn't look inside old.
-func replaceIdentity(v, old, repl interface{}, seen map[valueID]bool) {
+// is old itself (sameIdentity) with repl(). It doesn't look inside old.
+func replaceIdentity(v, old interface{}, repl func() interface{}, seen map[valueID]bool) {
 	id, ok := idOf(v)
 	if !ok || seen[id] {
 		return
@@ -199,7 +176,7 @@ func replaceIdentity(v, old, repl interface{}, seen map[valueID]bool) {
 	case map[string]interface{}:
 		for k, e := range t {
 			if sameIdentity(e, old) {
-				t[k] = repl
+				t[k] = repl()
 			} else {
 				replaceIdentity(e, old, repl, seen)
 			}
@@ -207,7 +184,7 @@ func replaceIdentity(v, old, repl interface{}, seen map[valueID]bool) {
 	case []interface{}:
 		for i, e := range t {
 			if sameIdentity(e, old) {
-				t[i] = repl
+				t[i] = repl()
 			} else {
 				replaceIdentity(e, old, repl, seen)
 			}

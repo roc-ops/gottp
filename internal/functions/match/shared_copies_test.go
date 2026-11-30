@@ -10,14 +10,22 @@ func sameMap(a, b interface{}) bool {
 	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }
 
-// Copy shares a copy of a list or dict inside the stable values, per
-// scope, and copies any other value every time, so an edit made in place
-// between two calls shows in the second copy (#293).
+// Copy shares a copy of a list or dict inside the stable values (the
+// template's StableSet or the parse's own), per scope, and copies any
+// other value every time, so an edit made in place between two calls
+// shows in the second copy (#293).
 func TestSharedCopies(t *testing.T) {
 	inner := map[string]interface{}{"z": 1}
 	list := []interface{}{"a", "b"}
 	vars := map[string]interface{}{"d": map[string]interface{}{"k": inner}, "l": list}
-	s := NewSharedCopies(vars)
+	template := NewStableSet(vars)
+	t.Run("parse vars", func(t *testing.T) { testSharedCopies(t, NewSharedCopies(nil, vars), inner, list) })
+	t.Run("template vars", func(t *testing.T) { testSharedCopies(t, NewSharedCopies(template), inner, list) })
+	// The template's set serves every parse.
+	t.Run("template vars again", func(t *testing.T) { testSharedCopies(t, NewSharedCopies(template), inner, list) })
+}
+
+func testSharedCopies(t *testing.T, s *SharedCopies, inner map[string]interface{}, list []interface{}) {
 
 	a, b := s.Copy(nil, inner), s.Copy(nil, inner)
 	if !sameMap(a, b) || sameMap(a, inner) {

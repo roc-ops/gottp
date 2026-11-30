@@ -24,11 +24,44 @@ import (
 type SharedCopies struct {
 	mu     sync.Mutex
 	copies map[shareKey]shareEntry
-	// roots are the values whose lists and dicts Copy shares (the
-	// template variables); stable holds their identities, found the
-	// first time Copy needs them.
-	roots  []interface{}
-	stable map[identity]bool
+	// template holds the identities of the lists and dicts in the
+	// compiled template's variables, found once for every parse; roots
+	// are the parse's own variables, and stable their identities, found
+	// the first time Copy needs them. Copy shares the lists and dicts of
+	// both.
+	template *StableSet
+	roots    []interface{}
+	stable   map[identity]bool
+}
+
+// StableSet holds the identities of the lists and dicts in a compiled
+// template's variables (its <vars> and named <vars>), which nothing edits:
+// every parse of the template reads it, and it is found once, the first
+// time a parse needs it.
+type StableSet struct {
+	once  sync.Once
+	roots []interface{}
+	ids   map[identity]bool
+}
+
+// NewStableSet returns the StableSet of roots (each a value or a map of
+// them).
+func NewStableSet(roots ...interface{}) *StableSet {
+	return &StableSet{roots: roots}
+}
+
+// has reports whether id is in t; a nil StableSet has no identities.
+func (t *StableSet) has(id identity) bool {
+	if t == nil {
+		return false
+	}
+	t.once.Do(func() {
+		t.ids = map[identity]bool{}
+		for _, root := range t.roots {
+			addIdentities(t.ids, root)
+		}
+	})
+	return t.ids[id]
 }
 
 // identity is a list's or a dict's identity: a map's pointer, or a
@@ -52,10 +85,11 @@ type shareEntry struct {
 }
 
 // NewSharedCopies returns an empty SharedCopies for one parse. Copy
-// shares the lists and dicts in the stable values (each a value or a map
-// of them): the parse's template variables.
-func NewSharedCopies(stable ...interface{}) *SharedCopies {
-	return &SharedCopies{copies: map[shareKey]shareEntry{}, roots: stable}
+// shares the lists and dicts in template (the compiled template's
+// variables, nil for none) and in the stable values (each a value or a
+// map of them): the variables the parse passes.
+func NewSharedCopies(template *StableSet, stable ...interface{}) *SharedCopies {
+	return &SharedCopies{copies: map[shareKey]shareEntry{}, template: template, roots: stable}
 }
 
 // identityOf returns v's identity, if v is a list or a dict that has one
@@ -112,14 +146,16 @@ func (s *SharedCopies) Copy(scope, v interface{}) interface{} {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stable == nil {
-		s.stable = map[identity]bool{}
-		for _, root := range s.roots {
-			addIdentities(s.stable, root)
+	if !s.template.has(id) {
+		if s.stable == nil {
+			s.stable = map[identity]bool{}
+			for _, root := range s.roots {
+				addIdentities(s.stable, root)
+			}
 		}
-	}
-	if !s.stable[id] {
-		return DeepCopyValue(v)
+		if !s.stable[id] {
+			return DeepCopyValue(v)
+		}
 	}
 	return s.shareLocked(scope, id, v)
 }

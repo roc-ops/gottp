@@ -71,7 +71,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.starlarkModule = nil
 	run.parseMacroLimits = macro.Limits{}
 	run.dictOrders = &dictOrderSet{}
-	run.sharedCopies = match.NewSharedCopies()
+	run.sharedCopies = match.NewSharedCopies(nil)
 	return &run
 }
 

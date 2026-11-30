@@ -48,12 +48,10 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	// registered on the shared macro registry (#85).
 
 	// The records share their copies of the parse's template variables,
-	// which nothing edits while it runs (match.SharedCopies).
-	stable := []interface{}{r.compiled.Vars, r.parseVars, r.parseOptVars}
-	for _, vw := range r.compiled.VarsWithName {
-		stable = append(stable, vw.Vars)
-	}
-	r.sharedCopies = match.NewSharedCopies(stable...)
+	// which nothing edits while it runs (match.SharedCopies): the compiled
+	// template's (found once for every parse, templateVarsStable) and the
+	// ones the parse passes.
+	r.sharedCopies = match.NewSharedCopies(r.templateVarsStable, r.parseVars, r.parseOptVars)
 
 	// Template vars (from the <vars> tag) are the base; passed vars override them.
 	if r.compiled.Vars != nil || vars != nil {

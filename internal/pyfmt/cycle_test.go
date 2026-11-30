@@ -1,50 +1,34 @@
 package pyfmt
 
-import (
-	"regexp"
-	"testing"
-)
+import "testing"
 
-// A value that holds itself is written as PyYAML 6.0 and Python 3.12's
-// pprint write it: an anchor and an alias, and "<Recursion on ...>" (the
-// id is the Go value's address, so the tests drop it). The texts are
-// Python's for the same objects.
+// A value that holds itself fails the yaml and pprint formatters, as it
+// did before #286: gottp's results never hold themselves (a deepdiff
+// add_field report holds a copy of the results it is added to), so only a
+// caller's own Go value can. A value held twice without a cycle is no
+// cycle: yaml writes an alias for it.
 func TestCyclicValues(t *testing.T) {
 	d := map[string]interface{}{"a": []interface{}{1}}
 	d["self"] = d
 	l := []interface{}{1, nil}
 	l[1] = l
-	// A deepdiff report added to the results it compares (#286).
-	r := []interface{}{map[string]interface{}{"x": "1"}}
-	root := map[string]interface{}{"old_value": r}
-	res := map[string]interface{}{"a": r, "diff": map[string]interface{}{"type_changes": map[string]interface{}{"root": root}}}
-	root["new_value"] = res
+	deep := map[string]interface{}{"x": []interface{}{map[string]interface{}{}}}
+	deep["x"].([]interface{})[0].(map[string]interface{})["back"] = deep
+	for name, v := range map[string]interface{}{"dict": d, "list": l, "deep": deep} {
+		if got, err := YAMLDump(v); err == nil {
+			t.Errorf("%s: YAMLDump = %q, want an error", name, got)
+		}
+		if got, err := PFormat(v); err == nil {
+			t.Errorf("%s: PFormat = %q, want an error", name, got)
+		}
+	}
 
-	ids := regexp.MustCompile(`with id=\d+>`)
-	for _, c := range []struct {
-		name         string
-		v            interface{}
-		yaml, pprint string
-	}{
-		{"dict", d, "&id001\na:\n- 1\nself: *id001\n", "{'a': [1], 'self': <Recursion on dict with id=>}"},
-		{"list", l, "&id001\n- 1\n- *id001\n", "[1, <Recursion on list with id=>]"},
-		{"report", []interface{}{r, res},
-			"- &id001\n  - x: '1'\n- &id002\n  a: *id001\n  diff:\n    type_changes:\n      root:\n        new_value: *id002\n        old_value: *id001\n",
-			""},
-		{"report dict", res, "",
-			"{   'a': [{'x': '1'}],\n    'diff': {   'type_changes': {   'root': {   'new_value': <Recursion on dict with id=>,\n                                                'old_value': [{'x': '1'}]}}}}"},
-	} {
-		if c.yaml != "" {
-			got, err := YAMLDump(c.v)
-			if err != nil || got != c.yaml {
-				t.Errorf("%s: YAMLDump = %q, %v; want %q", c.name, got, err, c.yaml)
-			}
-		}
-		if c.pprint != "" {
-			got, err := PFormat(c.v)
-			if got = ids.ReplaceAllString(got, "with id=>"); err != nil || got != c.pprint {
-				t.Errorf("%s: PFormat = %q, %v; want %q", c.name, got, err, c.pprint)
-			}
-		}
+	shared := []interface{}{map[string]interface{}{"x": "1"}}
+	twice := map[string]interface{}{"a": shared, "b": map[string]interface{}{"c": shared}}
+	if got, err := YAMLDump(twice); err != nil || got != "a: &id001\n- x: '1'\nb:\n  c: *id001\n" {
+		t.Errorf("shared: YAMLDump = %q, %v", got, err)
+	}
+	if got, err := PFormat(twice); err != nil || got != "{'a': [{'x': '1'}], 'b': {'c': [{'x': '1'}]}}" {
+		t.Errorf("shared: PFormat = %q, %v", got, err)
 	}
 }

@@ -69,19 +69,23 @@ type identity struct {
 const maxDepth = 1000
 
 // newVal returns data as a val. A list or dict met again, by identity, is
-// the val it gave the first time, so a value that holds itself (a deepdiff
-// report added to the results it reports on) gives a cyclic val, as the
-// Python object is cyclic.
+// the val it gave the first time (what PyYAML's anchors stand for). A
+// value that holds itself fails: gottp's results never do (a deepdiff
+// add_field report holds a copy of the results, KNOWN_DIFFERENCES.md).
 func newVal(data interface{}, depth int) (*val, error) {
-	b := &valBuilder{memo: map[identity]*val{}}
+	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}}
 	return b.val(data, depth)
 }
 
 // valBuilder builds vals; memo holds the lists and dicts built, by
-// identity.
+// identity, and open those being built, the ancestors of the value being
+// built.
 type valBuilder struct {
 	memo map[identity]*val
+	open map[identity]bool
 }
+
+var errCircular = fmt.Errorf("value is circular")
 
 func (b *valBuilder) val(v interface{}, depth int) (*val, error) {
 	if depth > maxDepth {
@@ -135,10 +139,15 @@ func (b *valBuilder) val(v interface{}, depth int) (*val, error) {
 			// A slice with no array (cap 0) may share its pointer with
 			// any other: it has no identity.
 			out.id = identity{ptr: uintptr(unsafe.Pointer(unsafe.SliceData(x))), n: len(x), k: kList}
+			if b.open[out.id] {
+				return nil, errCircular
+			}
 			if seen, ok := b.memo[out.id]; ok {
 				return seen, nil
 			}
 			b.memo[out.id] = out
+			b.open[out.id] = true
+			defer delete(b.open, out.id)
 		}
 		for i, item := range x {
 			n, err := b.val(item, depth+1)
@@ -156,10 +165,15 @@ func (b *valBuilder) val(v interface{}, depth int) (*val, error) {
 		out := &val{k: kDict}
 		if x != nil {
 			out.id = identity{ptr: reflect.ValueOf(x).Pointer(), k: kDict}
+			if b.open[out.id] {
+				return nil, errCircular
+			}
 			if seen, ok := b.memo[out.id]; ok {
 				return seen, nil
 			}
 			b.memo[out.id] = out
+			b.open[out.id] = true
+			defer delete(b.open, out.id)
 		}
 		return out, b.fillDict(out, keys, func(k string) interface{} { return x[k] }, depth)
 	}
@@ -222,15 +236,12 @@ func (b *valBuilder) fillDict(out *val, keys []string, get func(string) interfac
 	return nil
 }
 
-// reprIn is Python's repr() of the value, with a dict's keys sorted, as
-// pprint's _safe_repr writes it inside the lists and dicts
-// in context, its ancestors: a list or dict among them is written as
-// "<Recursion on dict with id=...>". recursive reports whether one was;
-// only a repr without one is kept for the next call.
-func (v *val) reprIn(context map[*val]bool) (s string, recursive bool) {
+// repr is Python's repr() of the value, with a dict's keys sorted.
+func (v *val) repr() string {
 	if v.hasRep {
-		return v.rep, false
+		return v.rep
 	}
+	var s string
 	switch v.k {
 	case kNone:
 		s = "None"
@@ -246,41 +257,22 @@ func (v *val) reprIn(context map[*val]bool) (s string, recursive bool) {
 	case kStr:
 		s = call.Repr(v.s)
 	case kList, kDict:
-		if context[v] {
-			return v.recursion(), true
-		}
-		context[v] = true
 		parts := make([]string, len(v.items))
 		for i, item := range v.items {
-			r, rec := item.reprIn(context)
-			recursive = recursive || rec
+			r := item.repr()
 			if v.k == kDict {
 				r = call.Repr(v.keys[i]) + ": " + r
 			}
 			parts[i] = r
 		}
-		delete(context, v)
 		if v.k == kList {
 			s = "[" + strings.Join(parts, ", ") + "]"
 		} else {
 			s = "{" + strings.Join(parts, ", ") + "}"
 		}
 	}
-	if !recursive {
-		v.rep, v.hasRep = s, true
-	}
-	return s, recursive
-}
-
-// recursion is pprint's _recursion text for a list or dict that holds
-// itself. Python writes the object's id(), its address; gottp writes the
-// Go value's.
-func (v *val) recursion() string {
-	name := "list"
-	if v.k == kDict {
-		name = "dict"
-	}
-	return fmt.Sprintf("<Recursion on %s with id=%d>", name, v.id.ptr)
+	v.rep, v.hasRep = s, true
+	return s
 }
 
 // pyLen is Python's len() of a str: its code points.
