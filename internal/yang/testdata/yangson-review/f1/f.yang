@@ -1,0 +1,37 @@
+module f {
+  yang-version 1.1;
+  namespace "urn:f";
+  prefix f;
+  revision 2024-01-01;
+  feature fa;
+  feature fb;
+  identity base1;
+  identity base2;
+  identity i1 { base base1; base base2; }
+  identity i2 { base base1; }
+  identity i3 { if-feature fb; base base1; }
+  identity i4 { base i3; }
+  identity i5 { if-feature fa; base base1; }
+  typedef te {
+    type enumeration {
+      enum a;
+      enum b { if-feature fb; }
+      enum c;
+      enum d { if-feature fa; value 10; }
+      enum e;
+    }
+  }
+  typedef tb { type bits { bit x; bit y { if-feature fb; } bit z; } }
+  container top {
+    leaf t1 { type te; }
+    leaf t2 { type te { enum a; enum c; enum e; } }
+    leaf b1 { type bits { bit x; bit y { if-feature fb; } bit z; } }
+    leaf b2 { type tb; }
+    leaf ir { type identityref { base base1; base base2; } }
+    leaf ir1 { type identityref { base base1; } }
+    leaf u { type union { type te; type int8; } }
+    leaf ev { type string; must "enum-value(../t1) = 1"; }
+    leaf ev2 { type string; must "enum-value(../t1) = 11"; }
+    leaf bc { type string; must "string(../b1) = 'x z'"; }
+  }
+}

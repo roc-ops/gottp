@@ -113,7 +113,7 @@ var clusterCases = []clusterCase{
 	{name: "count false", edit: set("n", 5.0)},
 	{name: "comparison false", edit: set("n", 3.0, "tags", []interface{}{"a"})},
 	{name: "when with a predicate", edit: set("sub", []interface{}{map[string]interface{}{"k": "x"}}),
-		yangsonInvalid: "gottp doesn't evaluate a when with a predicate: pw is required"},
+		errs: []string{"m: Required field 'm' is missing"}},
 	{name: "data under a when above the record", edit: set("up", map[string]interface{}{"m": "a"}),
 		yangsonInvalid: "gottp doesn't evaluate a when on data above the record: up is not allowed"},
 	{name: "case with a true when", edit: set("name", "c", "wca1", "v")},

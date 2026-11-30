@@ -331,14 +331,24 @@ type YangsonModel struct {
 	root        *ysNode
 	features    map[string]map[string]bool // module -> supported features
 	identities  map[ysIdent][]ysIdent      // identity -> its bases
-	// hasFeatureEnums is set when an enum or bit has an if-feature.
-	hasFeatureEnums bool
 	// patternErrs are the patterns of the nodes' types that make the
 	// data model fail to load (patternLoadError), in patternOrder;
 	// inRef is set while a leafref's target type is made.
 	patternErrs  map[string]error
 	patternOrder []string
 	inRef        int
+	// hasAnnotations is set when a module has an annotation statement
+	// (RFC 7952), which gottp doesn't read.
+	hasAnnotations bool
+	// multiBases are the identityref types with several bases, by
+	// module (or submodule) and statement path (stripMultiBases).
+	multiBases map[string]map[string][]string
+	// loadErr is the first other statement yangson's DataModel fails to
+	// load (a refine's).
+	loadErr *UnsupportedError
+	// xpathErr is the first XPath expression (a when, must, unique or
+	// leafref path) yangson's DataModel fails to load.
+	xpathErr *UnsupportedError
 }
 
 // LoadYangsonModel loads the data model of library (YANG library JSON
@@ -350,14 +360,18 @@ func LoadYangsonModel(fsys FileSystem, library, dir string) (*YangsonModel, erro
 	if err := checkUnicodeVersion(unicode.Version); err != nil {
 		return nil, err
 	}
+	if msg := pyJSONError(library); msg == "RecursionError" {
+		return nil, unsupported("the YANG library nests JSON more than 1000 deep; near Python's recursion limit json raises RecursionError")
+	} else if msg != "" {
+		return nil, yangsonError("BadYangLibraryData", "%s", msg)
+	}
 	var lib interface{}
 	dec := json.NewDecoder(strings.NewReader(library))
 	dec.UseNumber()
-	if err := dec.Decode(&lib); err != nil {
-		return nil, yangsonError("BadYangLibraryData", "%s", jsonErrorMessage(library, err))
-	}
-	if dec.More() {
-		return nil, yangsonError("BadYangLibraryData", "%s", "Extra data")
+	if err := dec.Decode(&lib); err != nil || dec.More() {
+		// Python reads it (NaN, Infinity, a lone surrogate): gottp
+		// doesn't read it as Python does.
+		return nil, unsupported("the YANG library is JSON Python reads and Go doesn't: %v", err)
 	}
 	m := &YangsonModel{byName: map[string]*yangsonModule{}, implemented: map[string]bool{}}
 	missing := func(key string) error {
@@ -491,27 +505,6 @@ func LoadYangsonModel(fsys FileSystem, library, dir string) (*YangsonModel, erro
 		return nil, err
 	}
 	return m, nil
-}
-
-// jsonErrorMessage is the message of Python's json.JSONDecodeError for
-// text, as near as gottp tells it.
-func jsonErrorMessage(text string, err error) string {
-	var se *json.SyntaxError
-	if errors.As(err, &se) {
-		line, col := 1, 1
-		for i := 0; i < int(se.Offset)-1 && i < len(text); i++ {
-			if text[i] == '\n' {
-				line, col = line+1, 1
-			} else {
-				col++
-			}
-		}
-		return fmt.Sprintf("%s: line %d column %d (char %d)", se.Error(), line, col, se.Offset-1)
-	}
-	if strings.TrimSpace(text) == "" {
-		return "Expecting value: line 1 column 1 (char 0)"
-	}
-	return err.Error()
 }
 
 func findSub(s *yang.Statement, keyword, arg string) *yang.Statement {
@@ -656,7 +649,18 @@ func (m *YangsonModel) processImports(ids map[[2]string]*yangsonModule) error {
 // build loads the modules into goyang and builds the schema tree.
 func (m *YangsonModel) build() error {
 	ms := NewModuleSet()
+	m.multiBases = map[string]map[string][]string{}
 	for _, ym := range m.modules {
+		if ym.stmt != nil {
+			m.multiBases[ym.name] = multiBases(ym.stmt)
+			m.hasAnnotations = m.hasAnnotations || hasAnnotation(ym.stmt)
+		}
+		for _, sm := range ym.submodules {
+			if sm.stmt != nil {
+				m.multiBases[sm.name] = multiBases(sm.stmt)
+				m.hasAnnotations = m.hasAnnotations || hasAnnotation(sm.stmt)
+			}
+		}
 		if ym.hasDeviation {
 			return unsupported("module %s has a deviation statement, which gottp's port of validate_yangson doesn't apply as yangson does", ym.name)
 		}
@@ -689,6 +693,11 @@ func (m *YangsonModel) build() error {
 		names = []string{}
 	}
 	ms.SetFeatures(names)
+	// yangson checks the library's features as listed (below).
+	for _, q := range ms.unmetFeatures {
+		ms.features[q] = true
+	}
+	ms.unmetFeatures = nil
 	m.ms = ms
 	m.v = NewValidator(ms)
 	// yangson's _check_feature_dependences: a supported feature whose
@@ -716,9 +725,14 @@ func (m *YangsonModel) build() error {
 		}
 	}
 	m.identityGraph()
-	m.hasFeatureEnums = m.scanFeatureEnums()
 	if err := m.buildSchema(); err != nil {
 		return err
+	}
+	if m.xpathErr != nil {
+		return m.xpathErr
+	}
+	if m.loadErr != nil {
+		return m.loadErr
 	}
 	return m.patternLoadError()
 }

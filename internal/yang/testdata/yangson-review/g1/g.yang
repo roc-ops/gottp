@@ -1,0 +1,43 @@
+module g {
+  yang-version 1.1;
+  namespace "urn:g";
+  prefix g;
+  revision 2024-01-01;
+  feature fa;
+  grouping gr {
+    leaf a { type string; }
+    leaf d { type string; default "orig"; }
+    leaf-list dl { type string; default "x"; }
+    leaf-list dn { type string; }
+    leaf m { type string; }
+    container c { leaf v { type string; } }
+    list l { key k; leaf k { type string; } }
+    choice ch {
+      default c1;
+      case c1 { leaf c1l { type string; default "one"; } }
+      case c2 { leaf c2l { type string; default "two"; } }
+    }
+    leaf f { type string; }
+    leaf st { type string; }
+  }
+  container top {
+    uses gr {
+      refine a { must "../m = 'ok'" { error-message "need m"; } }
+      refine d { default "refined"; }
+      refine dl { default "y"; }
+      refine dn { default "z"; }
+      refine m { mandatory true; }
+      refine c { presence "p"; }
+      refine l { min-elements 1; max-elements 2; }
+      refine ch { default c2; }
+      refine f { if-feature fa; }
+      refine st { config false; }
+      refine nosuch { mandatory true; }
+      refine c/nosuch { mandatory true; }
+    }
+    leaf chk-d { type string; must "../d = 'refined'"; }
+    leaf chk-dl { type string; must "count(../dl) = 2 and ../dl = 'y'"; }
+    leaf chk-dn { type string; must "../dn = 'z'"; }
+    leaf chk-ch { type string; must "../c2l = 'two' and not(../c1l)"; }
+  }
+}

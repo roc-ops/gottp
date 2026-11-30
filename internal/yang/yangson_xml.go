@@ -17,6 +17,14 @@ import (
 func (inst *YangsonInstance) XML() (string, error) {
 	var b strings.Builder
 	el := &xmlElem{tag: "content-data", attrs: [][2]string{{"xmlns", "urn:ietf:params:xml:ns:yang:ietf-yang-instance-data"}}}
+	// yangson's to_xml raises for an anydata value that is a non-empty
+	// object or an array; which one first depends on the members' order,
+	// which gottp's results don't keep.
+	kinds := map[string]bool{}
+	anydataErrors(inst.root, kinds)
+	if len(kinds) > 1 {
+		return "", unsupported("the XML encoding of anydata values that yangson fails to encode in two ways, depending on the order of the instance's members")
+	}
 	if err := inst.objectXML(inst.root, el); err != nil {
 		return "", err
 	}
@@ -117,7 +125,13 @@ func (inst *YangsonInstance) nodeXML(n *yinst, el *xmlElem) error {
 		return inst.objectXML(n, el)
 	}
 	if n.sn.kind == ysAnydata {
-		return unsupported("the XML encoding of anydata node %s", n.sn.name)
+		// yangson's to_xml of the value: an object's members have no
+		// schema node, an array is NotImplementedError, and anything
+		// else (an empty object too) an empty element.
+		if err := anydataXMLError(n.raw); err != nil {
+			return err
+		}
+		return nil
 	}
 	t := n.sn.typ
 	if id, ok := n.val.(ysIdent); ok {
@@ -161,10 +175,8 @@ func (t *ysType) xmlText(v interface{}) (string, bool) {
 // bitsCanonical is BitsType.canonical_string: the bits by position.
 func (t *ysType) bitsCanonical(bits ysBits) string {
 	pos := map[string]int64{}
-	if t.yt != nil && t.yt.Bit != nil {
-		for name, v := range t.yt.Bit.NameMap() {
-			pos[name] = v
-		}
+	if t.items != nil {
+		pos = t.items.vals
 	}
 	sorted := append([]string(nil), bits...)
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -177,3 +189,31 @@ func (t *ysType) bitsCanonical(bits ysBits) string {
 }
 
 var _ = yang.Ystring
+
+// anydataXMLError is the error yangson's to_xml raises for the anydata
+// value raw, nil when it writes an empty element.
+func anydataXMLError(raw interface{}) error {
+	if d, ok := toDict(raw); ok && len(d) > 0 {
+		return &PythonError{Type: "AttributeError", Message: "'AnydataNode' object has no attribute 'get_data_child'"}
+	}
+	if _, ok := toList(raw); ok {
+		return &PythonError{Type: "NotImplementedError"}
+	}
+	return nil
+}
+
+// anydataErrors adds the kinds of the anydata errors under n to kinds.
+func anydataErrors(n *yinst, kinds map[string]bool) {
+	if n.sn != nil && n.sn.kind == ysAnydata {
+		if err := anydataXMLError(n.raw); err != nil {
+			kinds[err.(*PythonError).Type] = true
+		}
+		return
+	}
+	for _, m := range n.members {
+		anydataErrors(m, kinds)
+	}
+	for _, e := range n.entries {
+		anydataErrors(e, kinds)
+	}
+}

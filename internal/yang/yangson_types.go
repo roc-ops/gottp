@@ -45,17 +45,24 @@ type (
 
 // ysType is a leaf's or leaf-list's type.
 type ysType struct {
-	kind     yang.TypeKind
-	name     string // the typedef the type is derived from, "" for a built-in type
-	yt       *yang.YangType
-	members  []*ysType // a union's
-	ref      *ysType   // a leafref's target type
-	refPath  string
+	kind    yang.TypeKind
+	name    string // the typedef the type is derived from, "" for a built-in type
+	yt      *yang.YangType
+	members []*ysType // a union's
+	ref     *ysType   // a leafref's target type
+	refPath string
+	// refExpr is the leafref path, parsed; refNode is where it is
+	// written (its prefixes), refNS the leaf's module.
+	refExpr  xexpr
+	refNode  yang.Node
+	refNS    string
 	required bool // a leafref's or instance-identifier's require-instance
 	enums    map[string]bool
 	bits     map[string]bool
-	base     *yang.Identity
-	baseMod  string
+	bases    []ysIdent // an identityref's
+	// items are an enumeration's enums or a bits type's bits, with
+	// yangson's values and positions.
+	items    *itemSet
 	ns       string // the module of the leaf, an unprefixed identityref's
 	patterns []ysPattern
 	length   yang.YangRange
@@ -168,60 +175,64 @@ func (m *YangsonModel) makeType(yt *yang.YangType, entry *yang.Entry, ns string,
 				}
 			}
 		}
-	case yang.Yenum:
+	case yang.Yenum, yang.Ybits:
+		// yangson's enum and bit dicts: those whose if-features hold,
+		// numbered as yangson numbers them.
+		set, ok := typeItems(entry, yt, yt.Kind == yang.Ybits, m.evalFeature)
+		if !ok {
+			bad("the %s of node %s: gottp can't read its type statements, or evaluate their if-features", yt.Kind, entry.Name)
+			break
+		}
+		t.items = set
 		t.enums = map[string]bool{}
-		if yt.Enum != nil {
-			for _, name := range yt.Enum.Names() {
-				t.enums[name] = true
-			}
+		for _, n := range set.names {
+			t.enums[n] = true
 		}
-		if m.hasFeatureEnums {
-			if yt.Base == nil || len(yt.Base.Enum) == 0 {
-				bad("the enumeration of node %s, in a model with an if-feature on an enum", entry.Name)
-			} else {
-				for _, e := range yt.Base.Enum {
-					for _, f := range e.IfFeature {
-						switch m.evalFeature(e, f.Name) {
-						case triFalse:
-							delete(t.enums, e.Name)
-						case triUnknown:
-							bad("if-feature %q of enum %s", f.Name, e.Name)
-						}
-					}
-				}
-			}
-		}
-	case yang.Ybits:
-		t.bits = map[string]bool{}
-		if yt.Bit != nil {
-			for _, name := range yt.Bit.Names() {
-				t.bits[name] = true
-			}
-		}
-		if m.hasFeatureEnums {
-			bad("the bits of node %s, in a model with an if-feature on an enum or bit", entry.Name)
+		if yt.Kind == yang.Ybits {
+			t.bits, t.enums = t.enums, nil
 		}
 	case yang.Yidentityref:
-		t.base = yt.IdentityBase
-		if t.base == nil {
+		args, node, ok := identityrefBases(entry, yt)
+		if !ok {
 			bad("the identityref of node %s has no base gottp can resolve", entry.Name)
-		} else {
-			t.baseMod = identityModule(t.base)
+			break
 		}
-		if yt.Base != nil && yt.Base.Source != nil {
-			nb := 0
-			for _, s := range yt.Base.Source.SubStatements() {
-				if s.Keyword == "base" {
-					nb++
-				}
+		// The bases goyang wasn't given (stripMultiBases).
+		if path, mod := stmtPath(node); path != "" {
+			if all := m.multiBases[mod][path]; all != nil {
+				args = all
 			}
-			if nb > 1 {
-				bad("the identityref of node %s has more than one base", entry.Name)
+		}
+		for _, arg := range args {
+			prefix, local, qualified := strings.Cut(arg, ":")
+			mod := yang.RootNode(node)
+			if qualified {
+				mod = yang.FindModuleByPrefix(node, prefix)
+			} else {
+				local = arg
 			}
+			if mod == nil {
+				bad("the base %s of the identityref of node %s", arg, entry.Name)
+				break
+			}
+			t.bases = append(t.bases, ysIdent{name: local, module: moduleName(mod)})
 		}
 	case yang.Yleafref:
 		t.refPath = yt.Path
 		t.required = !yt.OptionalInstance
+		t.refNS = ns
+		t.refNode = entry.Node
+		if yt.Base != nil && yt.Base.Path != nil {
+			t.refNode = yt.Base
+		}
+		// yangson parses the path as an XPath expression, ignoring what
+		// follows it.
+		if e, err := parseXPathPrefix(yt.Path); err != nil {
+			m.xpathError("leafref path %q of node %s", yt.Path, entry.Name)
+		} else {
+			t.refExpr = e
+			m.checkPrefixes(e, t.refNode, "leafref path %q of node %s", yt.Path, entry.Name)
+		}
 		target := entry.Find(stripPredicates(yt.Path))
 		if target == nil || target.Type == nil {
 			bad("the leafref path %q of node %s", yt.Path, entry.Name)
@@ -718,8 +729,10 @@ func (t *ysType) contains(v interface{}) (ok bool, tag, msg string, err error) {
 		if !isI {
 			return invalid("", "")
 		}
-		if !t.model.isDerivedFrom(id, ysIdent{name: t.base.Name, module: t.baseMod}) {
-			return invalid("", fmt.Sprintf("'%s:%s' not derived from '%s:%s'", id.module, id.name, t.baseMod, t.base.Name))
+		for _, b := range t.bases {
+			if !t.model.isDerivedFrom(id, b) {
+				return invalid("", fmt.Sprintf("'%s:%s' not derived from '%s:%s'", id.module, id.name, b.module, b.name))
+			}
 		}
 		return true, "", "", nil
 	case yang.Yleafref:

@@ -1,0 +1,22 @@
+module u {
+  yang-version 1.1;
+  namespace "urn:u";
+  prefix u;
+  revision 2024-01-01;
+  container top {
+    list l {
+      key k;
+      unique "a b";
+      unique "a e";
+      unique "a n/nd";
+      leaf k { type string; }
+      leaf a { type string; }
+      choice ch {
+        default cx;
+        case cx { leaf b { type string; default "d"; } }
+        case cy { leaf e { type string; default "e"; } leaf f { type string; } }
+      }
+      container n { leaf nd { type string; default "nd"; } }
+    }
+  }
+}

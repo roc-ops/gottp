@@ -155,8 +155,10 @@ var ysCases = []ysTestCase{
 	{name: "anydata", data: ysTop(`"any": {"x": [1, {"y": null}]}`), want: "valid"},
 	{name: "identityref leaf-list route", data: ysTop(`"idl": ["a-id", "other"]`), want: `yangson.exceptions.YangTypeError: {/t-ys:top/idl[.="('other', 't-ys')"]} invalid-type: 't-ys:other' not derived from 't-ys:base-id'`},
 	{name: "single-case choice in nonconfig", data: `{"t-ys:top": {"st": {"counter": 1}, "solo": "a"}}`, ctype: "nonconfig", want: "yangson.exceptions.SchemaError: {/t-ys:top} nonconfig member-not-allowed: solo"},
-	{name: "when with a predicate", data: ysTop(`"wp": "a"`), unsupported: "when \"../items/item[name = 'x']\""},
-	{name: "must with an absolute path", data: ysTop(`"mabs": "a"`), unsupported: "must \"count(/ys:top/ys:ll) < 2\""},
+	{name: "when with a predicate", data: ysTop(`"wp": "a"`), want: "yangson.exceptions.SchemaError: {/t-ys:top} member-not-allowed: wp"},
+	{name: "when with a predicate, true", data: ysTop(`"wp": "a", "items": {"item": [{"name": "x"}]}`), want: "valid"},
+	{name: "must with an absolute path", data: ysTop(`"mabs": "a"`), want: "valid"},
+	{name: "must with an absolute path, false", data: ysTop(`"mabs": "a", "ll": ["a", "b"]`), want: "yangson.exceptions.SemanticError: {/t-ys:top/mabs} must-violation"},
 	{name: "must with an absolute path, syntax", data: ysTop(`"mabs": "a"`), scope: "syntax", want: "valid"},
 	{name: "container when false", data: ysTop(`"wc": {"wcl": "a"}`), want: "yangson.exceptions.SchemaError: {/t-ys:top} member-not-allowed: wc"},
 	{name: "container when true", data: ysTop(`"s": "wc", "wc": {"wcl": "a"}`), want: "valid"},
@@ -180,6 +182,15 @@ var ysCases = []ysTestCase{
 	{name: "key route json", data: ysTop(`"items": {"item": [{"name": "é\"x", "val": 1, "mustl": 1}]}`), want: `yangson.exceptions.SemanticError: {/t-ys:top/items/item[name="\u00e9\"x"]/mustl} must-violation: too small`},
 	{name: "xml", data: `{"t-ys:top": {"bits": "x y", "d2": "1.5", "e": [null], "idr": "b-id", "items": {"item": [{"name": "a", "val": 1}]}, "ll": ["p", "q"], "s": "a&b", "st": {"counter": 1}, "x1": "v"}}`, xml: true, want: "valid",
 		wantXML: `<content-data xmlns="urn:ietf:params:xml:ns:yang:ietf-yang-instance-data"><top xmlns="urn:t:t-ys"><bits>y x</bits><d2>1.5</d2><e /><idr xmlns:t-ys="urn:t:t-ys">t-ys:b-id</idr><items><item><name>a</name><val>1</val></item></items><ll>p</ll><ll>q</ll><s>a&amp;b</s><st><counter>1</counter></st><x1>v</x1></top></content-data>`},
+
+	{name: "anydata xml, empty object", data: `{"t-ys:top": {"any": {}, "st": {"counter": 1}, "x1": "v"}}`, xml: true, want: "valid",
+		wantXML: `<content-data xmlns="urn:ietf:params:xml:ns:yang:ietf-yang-instance-data"><top xmlns="urn:t:t-ys"><any /><st><counter>1</counter></st><x1>v</x1></top></content-data>`},
+	{name: "anydata xml, scalar", data: `{"t-ys:top": {"any": "a<b", "st": {"counter": 1}, "x1": "v"}}`, xml: true, want: "valid",
+		wantXML: `<content-data xmlns="urn:ietf:params:xml:ns:yang:ietf-yang-instance-data"><top xmlns="urn:t:t-ys"><any /><st><counter>1</counter></st><x1>v</x1></top></content-data>`},
+	{name: "anydata xml, object", data: ysTop(`"any": {"q": 1}`), xml: true, want: "AttributeError: 'AnydataNode' object has no attribute 'get_data_child'"},
+	{name: "anydata xml, array", data: ysTop(`"any": [1]`), xml: true, want: "NotImplementedError"},
+	{name: "metadata", data: ysTop(`"@x1": {}`), want: "valid"},
+	{name: "undefined annotation", data: ysTop(`"@x1": {"m": 1}`), want: "yangson.exceptions.UndefinedAnnotation: {/t-ys:top/x1} Undefined annotation 'm'"},
 
 	// The TTP suite's modules (ietf-interfaces, ietf-ip).
 	{name: "ietf ok", model: "ietf", data: `{"ietf-interfaces:interfaces": {"interface": [{"name": "a", "type": "iana-if-type:ethernetCsmacd", "admin-status": "up", "oper-status": "up", "if-index": 1, "statistics": {"discontinuity-time": "1970-01-01T00:00:00+00:00"}}]}}`, want: "valid"},

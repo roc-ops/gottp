@@ -1,0 +1,10 @@
+module a {
+  namespace "urn:a"; prefix a;
+  container top {
+    leaf x { type string; }
+    leaf-list ll { type string; }
+    list l { key k; leaf k { type string; } leaf v { type string; } }
+    container c { leaf y { type string; } }
+    anydata any;
+  }
+}

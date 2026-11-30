@@ -69,6 +69,11 @@ type yinst struct {
 	raw   interface{} // a scalar's raw value, or an anydata's
 
 	xn *xnode
+	// defaults are the default members yangson supplies for an
+	// object (xpath_ys.go), by schema node.
+	defaults map[*ysNode]*yinst
+	// hasMeta is set for an object with metadata members ("@...").
+	hasMeta bool
 }
 
 // YangsonInstance is a cooked instance of a YangsonModel.
@@ -145,6 +150,9 @@ func (c *cooker) object(sn *ysNode, raw interface{}, jptr string, parent *yinst,
 			}
 			if sn.kind != ysRoot || ns != "" {
 				rm.ch = sn.dataChild(name, ns)
+				if rm.ch == nil && sn.kind == ysRoot {
+					rm.ch = sn.ops[ns+":"+name]
+				}
 			}
 		}
 		rms = append(rms, rm)
@@ -152,11 +160,26 @@ func (c *cooker) object(sn *ysNode, raw interface{}, jptr string, parent *yinst,
 	sort.Slice(rms, func(i, j int) bool { return rms[i].qn < rms[j].qn })
 	for _, rm := range rms {
 		if strings.HasPrefix(rm.qn, "@") {
-			return nil, unsupported("the metadata annotation %q", rm.qn)
+			// Metadata (RFC 7952): the annotated member must exist; the
+			// path of what follows takes its name, as yangson's does.
+			if rm.qn != "@" {
+				tgt := rm.qn[1:]
+				if _, ok := d[tgt]; !ok {
+					return nil, &PythonError{Type: "yangson.exceptions.MissingAnnotationTarget", Message: "{" + jptr + "} no instance '" + tgt + "'"}
+				}
+				jptr += "/" + tgt
+			}
+			if err := c.metadata(d[rm.qn], jptr, rm.qn); err != nil {
+				return nil, err
+			}
+			obj.hasMeta = true
+			continue
 		}
 		npath := jptr + "/" + rm.qn
 		if rm.ch == nil {
 			if sn.kind == ysRoot && c.m.isOperation(rm.qn) {
+				// An rpc or notification of a module the library doesn't
+				// implement.
 				return nil, unsupported("the rpc, action or notification %q", rm.qn)
 			}
 			return nil, rawMemberError(npath)
@@ -427,7 +450,6 @@ func (inst *YangsonInstance) Validate(scope int, ctype contentType) (err error) 
 		}
 	}()
 	v := &ysValidator{m: inst.m, scope: scope, ctype: ctype, inst: inst}
-	inst.root.xn = &xnode{value: inst.root.bare}
 	return v.internal(inst.root)
 }
 
@@ -440,23 +462,6 @@ type ysValidator struct {
 
 func (v *ysValidator) syntax() bool    { return v.scope&ScopeSyntax != 0 }
 func (v *ysValidator) semantics() bool { return v.scope&ScopeSemantics != 0 }
-
-// xnodeOf returns the XPath node of n.
-func (v *ysValidator) xnodeOf(n *yinst) *xnode {
-	if n.xn != nil {
-		return n.xn
-	}
-	var parent *xnode
-	p := n.parent
-	if p != nil && p.isArray {
-		p = p.parent
-	}
-	if p != nil && p.sn.kind != ysRoot {
-		parent = v.xnodeOf(p)
-	}
-	n.xn = &xnode{value: n.bareValue(), entry: n.sn.entry, parent: parent}
-	return n.xn
-}
 
 // internal is InternalNode._validate of an object: its schema pattern
 // (syntax), then its members.
@@ -478,6 +483,10 @@ func (v *ysValidator) internal(obj *yinst) error {
 // does.
 func (v *ysValidator) member(m *yinst) error {
 	sn := m.sn
+	if sn.op {
+		// _member_schema_node finds no data node of the name.
+		return &PythonError{Type: "yangson.exceptions.NonexistentSchemaNode", Message: sn.ns + ":" + sn.name + " under /"}
+	}
 	switch sn.kind {
 	case ysContainer:
 		if err := v.musts(m); err != nil {
@@ -528,9 +537,9 @@ func (v *ysValidator) musts(n *yinst) error {
 	}
 	for _, me := range n.sn.musts {
 		if me.expr == nil {
-			return unsupported("must %q of node %s is outside the XPath subset gottp evaluates", me.arg, n.sn.name)
+			return unsupported("must %q of node %s, which yangson's XPath parser rejects", me.arg, n.sn.name)
 		}
-		ctx := &xctx{node: v.xnodeOf(n), module: me.node, complete: v.m.v}
+		ctx := &xctx{node: v.xnodeOf(n), module: me.node, defNS: me.ns, ys: v}
 		switch evalBool(me.expr, ctx) {
 		case triFalse:
 			tag := "must-violation"
@@ -664,170 +673,72 @@ func product(lists [][]string) []string {
 	return out
 }
 
-// uniqueValues returns the values the unique path reaches from entry e
-// (with the defaults yangson adds).
-func (v *ysValidator) uniqueValues(e *yinst, path []string) ([]string, error) {
-	nodes := []*yinst{e}
-	sn := e.sn
-	for _, step := range path {
-		name, ns := step, sn.ns
-		if p, local, ok := strings.Cut(step, ":"); ok {
-			name = local
-			if mod := yang.FindModuleByPrefix(sn.entry.Node, p); mod != nil {
-				ns = mod.Name
-				if mod.Kind() == "submodule" && mod.BelongsTo != nil {
-					ns = mod.BelongsTo.Name
-				}
-			}
-		}
-		child := sn.dataChild(name, ns)
-		if child == nil {
-			return nil, unsupported("the unique path %q of list %s", strings.Join(path, "/"), e.sn.name)
-		}
-		var next []*yinst
-		for _, n := range nodes {
-			var m *yinst
-			for _, x := range n.members {
-				if x.sn == child {
-					m = x
-				}
-			}
-			if m == nil {
-				if child.hasDefault || (child.kind == ysContainer && !child.presence && hasDefaultsBelow(child)) {
-					return nil, unsupported("the unique statement of list %s reaches node %s, which is absent and has a default", e.sn.name, child.name)
-				}
-				continue
-			}
-			if m.isArray {
-				next = append(next, m.entries...)
-			} else {
-				next = append(next, m)
-			}
-		}
-		nodes = next
-		sn = child
+// uniqueValues returns the values a unique path reaches from entry e,
+// with the defaults add_defaults() adds (_check_unique).
+func (v *ysValidator) uniqueValues(e *yinst, u ysUnique) ([]string, error) {
+	ctx := &xctx{node: v.xnodeOf(e), module: e.sn.entry.Node, defNS: e.sn.ns, ys: v, eager: true}
+	r := u.expr.eval(ctx)
+	if r.kind != xNodes {
+		return nil, unsupported("the unique path %q of list %s", u.arg, e.sn.name)
 	}
 	var out []string
-	for _, n := range nodes {
-		out = append(out, pyEqualKey(n.val))
+	for _, n := range r.nodes {
+		if n.dummy || n.yi == nil || n.isInternal() || n.yi.isArray || n.sn.kind == ysAnydata {
+			return nil, unsupported("the unique path %q of list %s reaches node %s", u.arg, e.sn.name, n.sn.name)
+		}
+		out = append(out, pyEqualKey(n.yi.val))
 	}
 	return out, nil
-}
-
-func hasDefaultsBelow(sn *ysNode) bool {
-	for _, c := range sn.children {
-		if c.hasDefault {
-			return true
-		}
-		if (c.kind == ysContainer && !c.presence) || c.kind == ysChoice || c.kind == ysCase {
-			if hasDefaultsBelow(c) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // deref reports whether the leafref n refers to an instance: a node its
 // path reaches whose canonical string is n's.
 func (v *ysValidator) deref(n *yinst) (bool, error) {
-	t := n.sn.typ
-	path := strings.TrimSpace(t.refPath)
-	if strings.ContainsAny(path, "[]()*|") {
-		return false, unsupported("the leafref path %q of node %s", t.refPath, n.sn.name)
-	}
-	own, ok := t.canonical(n.val)
+	nodes, ok := v.leafrefTargets(v.xnodeOf(n), 0)
 	if !ok {
-		return false, unsupported("the value of leafref node %s", n.sn.name)
+		return false, unsupported("gottp can't evaluate the leafref path %q of node %s here", n.sn.typ.refPath, n.sn.name)
 	}
-	var nodes []*yinst
-	if strings.HasPrefix(path, "/") {
-		nodes = []*yinst{v.inst.root}
-		path = path[1:]
-	} else {
-		nodes = []*yinst{n}
-	}
-	for _, step := range strings.Split(path, "/") {
-		step = strings.TrimSpace(step)
-		var next []*yinst
-		switch step {
-		case "", ".":
-			continue
-		case "..":
-			for _, x := range nodes {
-				p := x.parent
-				if p != nil && p.isArray {
-					p = p.parent
-				}
-				if p == nil {
-					return false, unsupported("the leafref path %q of node %s goes above the root", t.refPath, n.sn.name)
-				}
-				next = appendUnique(next, p)
-			}
-		default:
-			name := step
-			prefix, local, qualified := strings.Cut(step, ":")
-			if qualified {
-				name = local
-			}
-			for _, x := range nodes {
-				if !x.isObject {
-					continue
-				}
-				ns := x.sn.ns
-				if qualified {
-					mod := yang.FindModuleByPrefix(n.sn.entry.Node, prefix)
-					if mod == nil {
-						return false, unsupported("the prefix %s in the leafref path of node %s", prefix, n.sn.name)
-					}
-					ns = mod.Name
-					if mod.Kind() == "submodule" && mod.BelongsTo != nil {
-						ns = mod.BelongsTo.Name
-					}
-				} else if x.sn.kind == ysRoot {
-					return false, unsupported("the leafref path %q of node %s", t.refPath, n.sn.name)
-				}
-				child := x.sn.dataChild(name, ns)
-				if child == nil {
-					continue
-				}
-				var m *yinst
-				for _, mm := range x.members {
-					if mm.sn == child {
-						m = mm
-					}
-				}
-				if m == nil {
-					if child.hasDefault || (child.kind == ysContainer && !child.presence && hasDefaultsBelow(child)) {
-						return false, unsupported("the leafref path of node %s reaches node %s, which is absent and has a default", n.sn.name, child.name)
-					}
-					continue
-				}
-				if m.isArray {
-					next = append(next, m.entries...)
-				} else {
-					next = append(next, m)
-				}
-			}
-		}
-		nodes = next
-	}
-	for _, x := range nodes {
-		if x.isObject || x.isArray || x.sn.typ == nil {
-			continue
-		}
-		if s, ok := x.sn.typ.canonical(x.val); ok && s == own {
-			return true, nil
-		}
-	}
-	return false, nil
+	return len(nodes) > 0, nil
 }
 
-func appendUnique(l []*yinst, n *yinst) []*yinst {
-	for _, x := range l {
-		if x == n {
-			return l
+// metadata is _process_metadata of the metadata object rmo (member qn) at
+// jptr. gottp reads no annotation definitions: with none defined in the
+// modules, every annotation is undefined; with some, it can't tell.
+func (c *cooker) metadata(rmo interface{}, jptr, qn string) error {
+	var first string
+	switch x := rmo.(type) {
+	case map[string]interface{}:
+		if len(x) == 0 {
+			return nil
 		}
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		first = keys[0]
+	case string:
+		if x == "" {
+			return nil
+		}
+		for _, r := range x {
+			first = string(r)
+			break
+		}
+	case []interface{}:
+		if len(x) == 0 {
+			return nil
+		}
+		s, ok := x[0].(string)
+		if !ok {
+			return unsupported("the metadata %q at %s", qn, jptr)
+		}
+		first = s
+	default:
+		return unsupported("the metadata %q at %s", qn, jptr)
 	}
-	return append(l, n)
+	if c.m.hasAnnotations {
+		return unsupported("the metadata annotation %q at %s, in a data model that defines annotations", qn, jptr)
+	}
+	return &PythonError{Type: "yangson.exceptions.UndefinedAnnotation", Message: "{" + jptr + "} Undefined annotation '" + first + "'"}
 }

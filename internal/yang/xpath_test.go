@@ -36,7 +36,7 @@ var xpathCases = []struct {
 	{"derived-from(../t, 'xp:fast')", triFalse},
 	{"derived-from-or-self(../t, 'xp:fast')", triTrue},
 	{"derived-from(../t, 'xp:other')", triFalse},
-	{"derived-from(../c, 'xp:eth')", triUnknown},
+	{"derived-from(../c, 'xp:eth')", triFalse},
 	{"count(../ll) = 2", triTrue},
 	{"../ll = 'b'", triTrue},
 	{"../ll = 'c'", triFalse},
@@ -90,22 +90,83 @@ var xpathCases = []struct {
 	{"../absent-leaf = 'x'", triUnknown},
 	{"not(../absent-leaf)", triUnknown},
 	{"count(../absent-leaf) = 0", triUnknown},
-	{"../d = 1.5", triUnknown},
+	{"../d = 1.5", triTrue},
 	{"../t = 'xp:fast'", triUnknown},
 	{"../u = 'z'", triUnknown},
 	{"../dflt = 'x'", triUnknown},
 	{"../np/v = 'x'", triUnknown},
-	{"../s = 'x' or ../d = 1.5", triUnknown},
-	{"not(../d = 1.5)", triUnknown},
+	{"../s = 'x' or ../d = 1.5", triTrue},
+	{"not(../d = 1.5)", triFalse},
 	{"../nosuch = 'x'", triUnknown},
 	{"../../x = 'y'", triUnknown},
 	{"/xp:top/xp:r", triUnknown},
-	{"../sub[k = 'x']", triUnknown},
-	{"../i + 1 = 6", triUnknown},
-	{"../s | ../e", triUnknown},
-	{"re-match(../s, 'a.*')", triUnknown},
+	{"../sub[k = 'x']", triTrue},
+	{"../i + 1 = 6", triTrue},
+	{"../s | ../e", triTrue},
+	{"re-match(../s, 'a.*')", triTrue},
 	{"../*", triUnknown},
-	{"parent::*/s = 'abc'", triUnknown},
+	{"parent::*/s = 'abc'", triTrue},
+
+	// #359: decided where XPath 1.0 and yangson agree, unknown where not.
+	{"../i * 2 = 10", triTrue},
+	{"../i div 2 = 2.5", triTrue},
+	{"../i mod 3 = 2", triTrue},
+	{"-../i = -5", triTrue},
+	{"../i div 0 > 1000", triTrue},
+	{"(0 - 5) mod 3 = -2", triUnknown},
+	{"5 mod -3 = 2", triUnknown},
+	{"number(../s) + 1 = 1", triFalse},
+	{"../sub[k = 'x']/k = 'x'", triTrue},
+	{"../sub[2]/k = 'y'", triUnknown},
+	{"../sub[k = current()/../s]", triFalse},
+	{"count(../sub[k != 'x']) = 1", triTrue},
+	{"../ll[. = 'b']", triTrue},
+	{"count(../s | ../e) = 2", triTrue},
+	{"count(../s | ../s) = 1", triTrue},
+	{"count(../*) > 3", triUnknown},
+	{"count(ancestor::*) = 1", triUnknown},
+	{"../sub[1]/following-sibling::xp:sub/xp:k = 'y'", triUnknown},
+	{"count(../sub[2]/preceding-sibling::xp:sub) = 1", triUnknown},
+	{"count(descendant-or-self::node()) = 1", triUnknown},
+	{"self::node()", triTrue},
+	{"count(../c/descendant::*) = 1", triUnknown},
+	{"parent::*/xp:s = 'abc'", triTrue},
+	{"concat(../s, 'd') = 'abcd'", triTrue},
+	{"substring(../s, 2) = 'bc'", triTrue},
+	{"substring(../s, 0, 2) = 'a'", triTrue},
+	{"substring(../s, -3, 2) = 'a'", triUnknown},
+	{"substring(../s, 1.5, 2.5) = 'bc'", triTrue},
+	{"substring-before(../s, 'b') = 'a'", triTrue},
+	{"substring-after(../s, 'b') = 'c'", triTrue},
+	{"translate(../s, 'ab', 'A') = 'Ac'", triTrue},
+	{"translate('aa', 'aa', 'bc') = 'cc'", triUnknown},
+	{"normalize-space('  a  b ') = 'a b'", triTrue},
+	{"sum(../i) = 5", triTrue},
+	{"floor(1.5) = 1", triTrue},
+	{"ceiling(1.2) = 2", triTrue},
+	{"round(2.5) = 3", triTrue},
+	{"round(-2.5) = -2", triTrue},
+	{"number('1e3') = 1000", triUnknown},
+	{"boolean(number('x'))", triFalse},
+	{"local-name(../c) = 'c'", triTrue},
+	{"name(../c) = 'c'", triUnknown},
+	{"enum-value(../e) = 0", triTrue},
+	{"enum-value(../s) = 1", triFalse},
+	{"bit-is-set(../s, 'b')", triUnknown},
+	{"re-match(../s, '[a-c]+')", triTrue},
+	{"re-match(../s, 'b')", triFalse},
+	{"derived-from(../s, 'xp:base')", triFalse},
+	{"../d > 1.4", triTrue},
+	{"string(../d) = '1.5'", triTrue},
+	{"../ll = ../sub/k", triFalse},
+	{"(../s or ../i) = 'abc'", triUnknown},
+	{"position() = 1", triTrue},
+	{"last() = 1", triTrue},
+	{"/xp:top", triUnknown},
+	{"//xp:s", triUnknown},
+	{"count(../sub/k[. = 'x']) = 1", triTrue},
+	{"../sub[k = 'x'] and ../sub[k = 'y']", triTrue},
+	{"string(../sub/k) = 'x'", triTrue},
 
 	// Unknown: XPath 1.0 and yangson disagree. yangson compares a
 	// node-set with a boolean or number node by node, a string never
@@ -244,6 +305,13 @@ func TestWhenXPathOracle(t *testing.T) {
 // verdicts.
 func runYangson(t *testing.T, py, dir, module string, docs []interface{}) []string {
 	t.Helper()
+	return runYangsonFeatures(t, py, dir, module, "", docs)
+}
+
+// runYangsonFeatures is runYangson with the module implementing features
+// (comma-separated).
+func runYangsonFeatures(t *testing.T, py, dir, module, features string, docs []interface{}) []string {
+	t.Helper()
 	in, err := json.Marshal(docs)
 	if err != nil {
 		t.Fatal(err)
@@ -252,7 +320,7 @@ func runYangson(t *testing.T, py, dir, module string, docs []interface{}) []stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(py, "-I", script, dir, module)
+	cmd := exec.Command(py, "-I", script, dir, module, features)
 	cmd.Stdin = strings.NewReader(string(in))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -265,23 +333,67 @@ func runYangson(t *testing.T, py, dir, module string, docs []interface{}) []stri
 	return lines
 }
 
-func TestParseXPathSubset(t *testing.T) {
-	for _, s := range []string{
-		"../a = 'x'", "not(../a)", "count(../a/b) > 1 and ../c != 'y'",
-		"derived-from-or-self(../type, 'ianaift:ethernetCsmacd')", "current()/../a",
-		"../oc-if:config/oc-if:type = 'x'", "../a-b.c = 1.5",
-	} {
-		if _, err := parseXPath(s); err != nil {
-			t.Errorf("%q: %v", s, err)
+// xpathParseCases are expressions and whether yangson's XPathParser
+// parses them (as a when's argument); gottp's parser, a port of it, must
+// agree (TestParseXPathOracle checks the verdicts against yangson).
+var xpathParseCases = []struct {
+	expr string
+	ok   bool
+}{
+	{"../a = 'x'", true}, {"not(../a)", true}, {"count(../a/b) > 1 and ../c != 'y'", true},
+	{"derived-from-or-self(../type, 'ianaift:ethernetCsmacd')", true}, {"current()/../a", true},
+	{"../ys:config/ys:type = 'x'", true}, {"../a-b.c = 1.5", true},
+	{"/a", true}, {"../a[1]", true}, {"a and", false}, {"../a//b", true}, {"count(*)", true},
+	{"x div 2", true}, {"3 mod 2", true}, {"-1", true}, {"--1", true}, {"current()//a", true},
+	{"ys:top", true}, {"child::a", true}, {"attribute::a", true}, {"following::a", false},
+	{"node()", true}, {"text()", false}, {"f(1)", false}, {"local_name(.)", true},
+	{"concat(1)", false}, {"string( )", true}, {"ys:b", true}, {"ys: b", false}, {"ys :b", false},
+	{"1.", false}, {"..5", false}, {"a[1][2]/b", true}, {"(a)[1]/b", true}, {"a|b|c", true},
+	{"a!=b", true}, {"a! =b", false}, {"$x", false}, {"@a", false}, {"a=", false},
+	{"1 or2", true}, {"a or b", true}, {"../a | ../b", true}, {"../a + 1", true}, {"../*", true},
+	{"re-match(../a, 'x')", true}, {"count()", false}, {"!../a", false}, {"", false}, {"'x", false},
+	{"(../a", false}, {"../@a", false}, {"substring('abc', 1, 2)", true}, {"translate('a', 'b')", false},
+	{"translate('a', 'b', 'c')", true}, {"concat('a', 'b', 'c')", true}, {"ancestor-or-self::*", true},
+	{"preceding-sibling::x[1]", true}, {"self::node()", true}, {"position() = last()", true},
+	{"enum-value(.) = 1", true}, {"bit-is-set(., 'x')", true}, {"deref(.)/../a", true},
+	{"id('x')", false}, {"lang('en')", false}, {"sum(../a) div count(../a)", true},
+	{"name()", true}, {"floor(1.5) + ceiling(1.5) + round(1.5)", true}, {"normalize-space()", true},
+	{"boolean(.) and true() or false()", true}, {"number() = 1", true}, {"string-length() > 0", true},
+	{"/", true}, {"//a", true}, {"a /b", true}, {"a/ b", true}, {"1+-1", true}, {"a[b = 'c'][2]", true},
+}
+
+func TestParseXPath(t *testing.T) {
+	for _, c := range xpathParseCases {
+		_, err := parseXPath(c.expr)
+		if (err == nil) != c.ok {
+			t.Errorf("%q: parse error %v, want ok %v", c.expr, err, c.ok)
 		}
 	}
-	for _, s := range []string{
-		"/a", "../a[1]", "../a | ../b", "../a + 1", "-1", "../*", "../@a", "$v",
-		"child::a", "text()", "../a = ", "(../a", "'x", "re-match(../a, 'x')", "count()",
-		"../a//b", "!../a", "",
-	} {
-		if _, err := parseXPath(s); err == nil {
-			t.Errorf("%q: parsed, want unsupported", s)
+}
+
+func TestParseXPathOracle(t *testing.T) {
+	py := os.Getenv("GOTTP_YANGSON_PYTHON")
+	if py == "" {
+		t.Skip("GOTTP_YANGSON_PYTHON not set")
+	}
+	var exprs []string
+	for _, c := range xpathParseCases {
+		exprs = append(exprs, c.expr)
+	}
+	in, _ := json.Marshal(exprs)
+	cmd := exec.Command(py, "-I", filepath.Join("testdata", "xpath_parse_oracle.py"))
+	cmd.Stdin = strings.NewReader(string(in))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != len(exprs) {
+		t.Fatalf("yangson gave %d verdicts for %d expressions:\n%s", len(lines), len(exprs), out)
+	}
+	for i, c := range xpathParseCases {
+		if (lines[i] == "ok") != c.ok {
+			t.Errorf("%q: yangson says %s, the case %v", c.expr, lines[i], c.ok)
 		}
 	}
 }

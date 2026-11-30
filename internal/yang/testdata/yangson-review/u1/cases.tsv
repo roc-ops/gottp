@@ -1,0 +1,7 @@
+{"u:top":{"l":[{"a":"x","k":"1"},{"a":"x","b":"d","k":"2"}]}}	all	all	"yangson.exceptions.SemanticError: {/u:top/l} data-not-unique: entry 1"
+{"u:top":{"l":[{"a":"x","f":"1","k":"1"},{"a":"x","e":"e","k":"2"}]}}	all	all	"yangson.exceptions.SemanticError: {/u:top/l} data-not-unique: entry 1"
+{"u:top":{"l":[{"a":"x","f":"1","k":"1"},{"a":"y","e":"e","k":"2"}]}}	all	all	"valid"
+{"u:top":{"l":[{"a":"x","k":"1"},{"a":"y","k":"2"}]}}	all	all	"valid"
+{"u:top":{"l":[{"a":"x","k":"1","n":{}},{"a":"x","k":"2"}]}}	all	all	"yangson.exceptions.SemanticError: {/u:top/l} data-not-unique: entry 1"
+{"u:top":{"l":[{"a":"x","b":"z","k":"1"},{"a":"x","e":"q","k":"2"}]}}	all	all	"yangson.exceptions.SemanticError: {/u:top/l} data-not-unique: entry 1"
+{"u:top":{"l":[{"k":"1"},{"k":"2"}]}}	all	all	"valid"

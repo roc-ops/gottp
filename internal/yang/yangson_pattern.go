@@ -82,15 +82,13 @@ func (w *whenVal) value() bool {
 		return w.val
 	}
 	if w.c.when == nil {
-		panic(ysPanic{unsupported("when %s of node %s is outside the XPath subset gottp evaluates", pyStrRepr(w.c.arg), w.child.name)})
+		panic(ysPanic{unsupported("when %s of node %s, which yangson's XPath parser rejects", pyStrRepr(w.c.arg), w.child.name)})
 	}
-	ctx := &xctx{node: w.v.xnodeOf(w.node), module: w.c.node, complete: w.v.m.v}
-	var d xnode
+	var dummy *ysNode
 	if w.dummy != "" {
-		d = xnode{dummy: true, entry: w.child.entry, parent: ctx.node}
-		ctx.setDummy(&d, w.dummy)
+		dummy = w.child
 	}
-	switch evalBool(w.c.when, ctx) {
+	switch w.v.evalWhen(w.c, w.v.xnodeOf(w.node), dummy, 0) {
 	case triTrue:
 		w.val = true
 	case triFalse:

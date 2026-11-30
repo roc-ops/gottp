@@ -28,8 +28,11 @@ type condition struct {
 	// dummy node standing for it; else the context is the data node the
 	// node is a child of.
 	self bool
-	when xexpr // nil when the when is outside the supported subset
-	feat fexpr // nil when the if-feature can't be parsed
+	when xexpr // nil when yangson's parser rejects the when
+	// defNS is the module of the node the condition is for: the
+	// namespace of the unprefixed names of a when.
+	defNS string
+	feat  fexpr // nil when the if-feature can't be parsed
 }
 
 // describe names the condition for an error message.
@@ -64,6 +67,13 @@ func (v *Validator) conditionsOf(parent *yang.Entry, name string) *condSet {
 	cs.conds = append(cs.conds, addedConds(parent, name, 0)...)
 	if len(cs.conds) == 0 && !cs.unknown {
 		return nil
+	}
+	if ns, ok := entryModule(child); ok {
+		for _, c := range cs.conds {
+			if c.defNS == "" {
+				c.defNS = ns
+			}
+		}
 	}
 	return cs
 }
@@ -201,9 +211,10 @@ func (w *walker) evalCond(c *condition, name string, child *yang.Entry, parent *
 		// The walker's context and dummy node are reused: an evaluation
 		// keeps no pointer to them.
 		ctx := &w.ctx
-		*ctx = xctx{node: parent, module: c.node}
+		*ctx = xctx{node: parent, module: c.node, defNS: c.defNS, nodes: &w.whenNodes}
+		w.whenNodes = 0
 		if c.self {
-			w.dummy = xnode{dummy: true, entry: child, parent: parent}
+			w.dummy = xnode{dummy: true, entry: child, parent: parent, name: name, index: -1}
 			ctx.setDummy(&w.dummy, name)
 		}
 		return evalBool(c.when, ctx)
@@ -394,20 +405,89 @@ func (ms *ModuleSet) SetFeatures(names []string) (unknown []string) {
 	sort.Strings(unknown)
 	ms.features = features
 	ms.unknownFeatures = unknown
+	ms.unmetFeatures = ms.dropUnmetFeatures(features)
 	return unknown
+}
+
+// dropUnmetFeatures removes from features those whose if-features (RFC
+// 7950 7.20.1: the features a feature depends on) don't hold, until all
+// remaining hold, and returns them, sorted. A server can't support such a
+// feature; yangson rejects a YANG library that lists one.
+func (ms *ModuleSet) dropUnmetFeatures(features map[string]bool) []string {
+	ms.mu.RLock()
+	type feat struct {
+		q    string
+		f    *yang.Feature
+		cond []fexpr
+	}
+	var all []feat
+	add := func(m *yang.Module, owner string) {
+		for _, f := range m.Feature {
+			q := owner + ":" + f.Name
+			if !features[q] || len(f.IfFeature) == 0 {
+				continue
+			}
+			ft := feat{q: q, f: f}
+			for _, iff := range f.IfFeature {
+				if iff == nil {
+					continue
+				}
+				if e, err := parseFeatureExpr(iff.Name); err == nil {
+					ft.cond = append(ft.cond, e)
+				}
+			}
+			all = append(all, ft)
+		}
+	}
+	for _, m := range ms.mset.Modules {
+		add(m, m.Name)
+	}
+	for _, m := range ms.mset.SubModules {
+		if m.BelongsTo != nil {
+			add(m, m.BelongsTo.Name)
+		}
+	}
+	ms.mu.RUnlock()
+	var dropped []string
+	for changed := true; changed; {
+		changed = false
+		for _, ft := range all {
+			if !features[ft.q] {
+				continue
+			}
+			for _, e := range ft.cond {
+				if e.eval(ft.f, features) == triFalse {
+					delete(features, ft.q)
+					dropped = append(dropped, ft.q)
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	sort.Strings(dropped)
+	return dropped
 }
 
 // featureWarning is the warning about the feature names SetFeatures was
 // given that no loaded module defines, nil when there are none.
 func (w *walker) featureWarning() *ValidationError {
 	ms := w.v.moduleSet
-	if ms == nil || len(ms.unknownFeatures) == 0 {
+	if ms == nil || len(ms.unknownFeatures) == 0 && len(ms.unmetFeatures) == 0 {
 		return nil
+	}
+	var parts []string
+	if len(ms.unknownFeatures) > 0 {
+		parts = append(parts, fmt.Sprintf("YANGModules.Features names %s, which no loaded YANG module defines; ignored",
+			strings.Join(ms.unknownFeatures, ", ")))
+	}
+	if len(ms.unmetFeatures) > 0 {
+		parts = append(parts, fmt.Sprintf("YANGModules.Features names %s, whose if-feature (the features it depends on, RFC 7950 7.20.1) is false; not supported",
+			strings.Join(ms.unmetFeatures, ", ")))
 	}
 	return &ValidationError{
 		GroupName: w.group,
-		Message: fmt.Sprintf("YANGModules.Features names %s, which no loaded YANG module defines; ignored",
-			strings.Join(ms.unknownFeatures, ", ")),
-		once: true,
+		Message:   strings.Join(parts, "; "),
+		once:      true,
 	}
 }

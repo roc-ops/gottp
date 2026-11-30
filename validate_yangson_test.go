@@ -75,13 +75,13 @@ func TestValidateYangsonDocExample(t *testing.T) {
 func TestValidateYangsonUnsupportedFailsTheParse(t *testing.T) {
 	yangsonDir(t, map[string]string{"t.yang": strings.Replace(yangsonModuleT,
 		`leaf mtu { type uint16 { range "68..9216"; } }`,
-		`leaf mtu { type uint16; must "count(/t:devices/t:device) < 5"; }`, 1)})
+		`leaf mtu { type uint16; must "'a' < 1"; }`, 1)})
 	ct, err := CompileTemplate(yangsonTemplate)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = ct.Parse(Inputs{"Default_Input": "device r1\n mtu 1500\n"}, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "validate_yangson") || !strings.Contains(err.Error(), `must "count(/t:devices/t:device) < 5"`) {
+	if err == nil || !strings.Contains(err.Error(), "validate_yangson") || !strings.Contains(err.Error(), `must "'a' < 1"`) {
 		t.Errorf("Parse error %v, want one naming validate_yangson and the must", err)
 	}
 

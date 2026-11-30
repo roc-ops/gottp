@@ -1,0 +1,156 @@
+module x {
+  yang-version 1.1;
+  namespace "urn:x";
+  prefix x;
+  identity base;
+  identity eth { base base; }
+  identity fast { base eth; }
+  container top {
+    leaf s { type string; }
+    leaf ns { type string; }
+    leaf i { type int32; }
+    leaf d { type decimal64 { fraction-digits 2; } }
+    leaf b { type boolean; }
+    leaf e { type enumeration { enum down { value 3; } enum up { value 5; } } }
+    leaf bits { type bits { bit x { position 0; } bit y { position 1; } bit z { position 2; } } }
+    leaf bin { type binary; }
+    leaf id { type identityref { base base; } }
+    leaf em { type empty; }
+    leaf u { type union { type uint8; type string; } }
+    leaf lr { type leafref { path "../li/k"; } }
+    leaf-list ll { type string; }
+    list li { key k; leaf k { type string; } leaf v { type int32; } leaf ld { type string; default "l"; } }
+    container c { leaf v { type string; } }
+    leaf dflt { type string; default "dv"; }
+    leaf dint { type int8; default 7; }
+    container np { leaf nd { type string; default "n"; } }
+    choice ch {
+      default cd;
+      case cd { leaf cdl { type string; default "cd"; } }
+      case co { leaf col { type string; default "co"; } }
+    }
+    leaf wdl { when "../s = 'abc'"; type string; default "w"; }
+    leaf m0 { type string; must "../i + 1 = 6"; }
+    leaf m1 { type string; must "../i * 2 = 10"; }
+    leaf m2 { type string; must "../i div 2 = 2.5"; }
+    leaf m3 { type string; must "../i mod 3 = 2"; }
+    leaf m4 { type string; must "-../i = -5"; }
+    leaf m5 { type string; must "../i div 0 > 1000"; }
+    leaf m6 { type string; must "(0 - 5) mod 3 = -2"; }
+    leaf m7 { type string; must "5 mod -3 = 2"; }
+    leaf m8 { type string; must "-5 mod 3 = -2"; }
+    leaf m9 { type string; must "number(../s) + 1 = 1"; }
+    leaf m10 { type string; must "1 div 0 = 1 div 0"; }
+    leaf m11 { type string; must "0 div 0 = 0 div 0"; }
+    leaf m12 { type string; must "../li[k = 'a']/v = 1"; }
+    leaf m13 { type string; must "../li[2]/k = 'b'"; }
+    leaf m14 { type string; must "../li[0.5]/k = 'b'"; }
+    leaf m15 { type string; must "../li[1.5]/k = 'a'"; }
+    leaf m16 { type string; must "../li[3]"; }
+    leaf m17 { type string; must "count(../li[v > 1]) = 1"; }
+    leaf m18 { type string; must "../li[position() = 2]/k = 'b'"; }
+    leaf m19 { type string; must "../li[last()]/k = 'b'"; }
+    leaf m20 { type string; must "../ll[. = 'b']"; }
+    leaf m21 { type string; must "../li[k = current()/../s]"; }
+    leaf m22 { type string; must "../li[-1]/k = 'a'"; }
+    leaf m23 { type string; must "count(../li[-1]) = 2"; }
+    leaf m24 { type string; must "/x:top/x:s = 'abc'"; }
+    leaf m25 { type string; must "count(/x:top/x:li) = 2"; }
+    leaf m26 { type string; must "/x:top/x:li[x:k = 'a']/x:v = 1"; }
+    leaf m27 { type string; must "count(../s | ../e) = 2"; }
+    leaf m28 { type string; must "count(../s | ../s) = 1"; }
+    leaf m29 { type string; must "count(../*) > 3"; }
+    leaf m30 { type string; must "count(ancestor::*) = 1"; }
+    leaf m31 { type string; must "count(ancestor-or-self::node()) = 3"; }
+    leaf m32 { type string; must "count(ancestor::node()) = 2"; }
+    leaf m33 { type string; must "count(../li[1]/following-sibling::x:li) = 1"; }
+    leaf m34 { type string; must "../li[2]/preceding-sibling::x:li/x:k = 'a'"; }
+    leaf m35 { type string; must "count(descendant-or-self::node()) = 1"; }
+    leaf m36 { type string; must "count(../c/descendant::*) = 1"; }
+    leaf m37 { type string; must "count(//x:k) = 2"; }
+    leaf m38 { type string; must "count(/descendant::x:v) = 3"; }
+    leaf m39 { type string; must "parent::*/x:s = 'abc'"; }
+    leaf m40 { type string; must "self::node() = 'v'"; }
+    leaf m41 { type string; must "count(self::x:m) = 0"; }
+    leaf m42 { type string; must "concat(../s, 'd') = 'abcd'"; }
+    leaf m43 { type string; must "substring(../s, 2) = 'bc'"; }
+    leaf m44 { type string; must "substring(../s, 0, 2) = 'a'"; }
+    leaf m45 { type string; must "substring(../s, -3, 2) = 'a'"; }
+    leaf m46 { type string; must "substring(../s, 1.5, 2.5) = 'bc'"; }
+    leaf m47 { type string; must "substring-before(../s, 'b') = 'a'"; }
+    leaf m48 { type string; must "substring-after(../s, 'b') = 'c'"; }
+    leaf m49 { type string; must "translate(../s, 'ab', 'A') = 'Ac'"; }
+    leaf m50 { type string; must "translate('aa', 'aa', 'bc') = 'cc'"; }
+    leaf m51 { type string; must "normalize-space('  a  b ') = 'a b'"; }
+    leaf m52 { type string; must "string-length(../s) = 3"; }
+    leaf m53 { type string; must "sum(../li/v) = 3"; }
+    leaf m54 { type string; must "sum(../s) = 0"; }
+    leaf m55 { type string; must "floor(1.5) = 1"; }
+    leaf m56 { type string; must "ceiling(1.2) = 2"; }
+    leaf m57 { type string; must "round(2.5) = 3"; }
+    leaf m58 { type string; must "round(-2.5) = -2"; }
+    leaf m59 { type string; must "round(0.5) = 1"; }
+    leaf m60 { type string; must "number('1e3') = 1000"; }
+    leaf m61 { type string; must "number(' 5 ') = 5"; }
+    leaf m62 { type string; must "number('1_0') = 10"; }
+    leaf m63 { type string; must "boolean(number('x'))"; }
+    leaf m64 { type string; must "not(number('x'))"; }
+    leaf m65 { type string; must "string(1 div 3) = '0.3333333333333333'"; }
+    leaf m66 { type string; must "string(0.00001) = '1e-05'"; }
+    leaf m67 { type string; must "string(1 div 0) = 'Infinity'"; }
+    leaf m68 { type string; must "string(100000000000000000000) = '100000000000000000000'"; }
+    leaf m69 { type string; must "local-name(../c) = 'c'"; }
+    leaf m70 { type string; must "name(..) = 'x:top'"; }
+    leaf m71 { type string; must "enum-value(../e) = 5"; }
+    leaf m72 { type string; must "enum-value(../s) = 1"; }
+    leaf m73 { type string; must "bit-is-set(../bits, 'z')"; }
+    leaf m74 { type string; must "bit-is-set(../bits, 'y')"; }
+    leaf m75 { type string; must "bit-is-set(../s, 'b')"; }
+    leaf m76 { type string; must "re-match(../s, '[a-c]+')"; }
+    leaf m77 { type string; must "re-match(../s, 'b')"; }
+    leaf m78 { type string; must "derived-from(../id, 'x:base')"; }
+    leaf m79 { type string; must "derived-from-or-self(../id, 'fast')"; }
+    leaf m80 { type string; must "derived-from(../s, 'x:base')"; }
+    leaf m81 { type string; must "deref(../lr)/../v = 2"; }
+    leaf m82 { type string; must "count(deref(../lr)) = 1"; }
+    leaf m83 { type string; must "../b = true()"; }
+    leaf m84 { type string; must "../b = 1"; }
+    leaf m85 { type string; must "../ns = 1"; }
+    leaf m86 { type string; must "../i = '5'"; }
+    leaf m87 { type string; must "'10' < '9'"; }
+    leaf m88 { type string; must "../i > ../ns"; }
+    leaf m89 { type string; must "true() = 1"; }
+    leaf m90 { type string; must "../ll = ../li/k"; }
+    leaf m91 { type string; must "../ll != ../li/k"; }
+    leaf m92 { type string; must "(../s or ../i) = 'abc'"; }
+    leaf m93 { type string; must "(../nosuch or ../s) = 'abc'"; }
+    leaf m94 { type string; must "../d = 1.5"; }
+    leaf m95 { type string; must "../d > 1.4"; }
+    leaf m96 { type string; must "string(../d) = '1.5'"; }
+    leaf m97 { type string; must "../dflt = 'dv'"; }
+    leaf m98 { type string; must "../dint = 7"; }
+    leaf m99 { type string; must "../np/nd = 'n'"; }
+    leaf m100 { type string; must "count(../dflt) = 1"; }
+    leaf m101 { type string; must "../cdl = 'cd'"; }
+    leaf m102 { type string; must "count(../col) = 0"; }
+    leaf m103 { type string; must "count(../np/*) = 1"; }
+    leaf m104 { type string; must "../wdl = 'w'"; }
+    leaf m105 { type string; must "count(../wdl) = 0"; }
+    leaf m106 { type string; must "../li[1]/ld = 'l'"; }
+    leaf m107 { type string; must "../c/v = 'q' and ../c/v != 'r'"; }
+    leaf m108 { type string; must "'a' < 1"; }
+    leaf m109 { type string; must "../nosuch < 1"; }
+    leaf m110 { type string; must "../s < 'b'"; }
+    leaf m111 { type string; must "number(../e)"; }
+    leaf m112 { type string; must "string(../id) = 'x:fast'"; }
+    leaf m113 { type string; must "../id = 'x:fast'"; }
+    leaf m114 { type string; must "string(../bits) = 'x z'"; }
+    leaf m115 { type string; must "string(../bin) = 'AQID'"; }
+    leaf m116 { type string; must "count(../em) = 1"; }
+    leaf m117 { type string; must "string(../em) = ''"; }
+    leaf m118 { type string; must "../em = ''"; }
+    leaf m119 { type string; must "../u = 5"; }
+    leaf m120 { type string; must "../u = '5'"; }
+    leaf m121 { type string; must "string(../u) = '5'"; }
+  }
+}
