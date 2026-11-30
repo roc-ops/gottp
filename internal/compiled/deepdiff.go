@@ -2,6 +2,7 @@ package compiled
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 
 	"github.com/roc-ops/gottp/internal/call"
@@ -23,13 +24,10 @@ var deepdiffParams = []string{"input_before", "input_after", "template_before", 
 // results="per_template", an unknown mode), gottp fails the parse: the
 // caller asked for a comparison and would otherwise get none, silently.
 // template_before compares with the results of the first template of
-// that name parsed before this one (ParseOptions.TemplateResults): an
-// earlier child <template>, or an earlier template of the Python-style
-// API. TTP runs every template's outputs after all of them are parsed, so
-// a later template's results, before its outputs, would do there too;
-// gottp parses a template and runs its outputs together, so naming a
-// template not parsed yet fails the parse (in TTP an unknown name raises
-// UnboundLocalError).
+// that name (ParseOptions.TemplateResults; see DeferredTemplates): a
+// child <template>, or a template of the Python-style API, earlier or
+// later, or the output's own. A name no template has fails the parse (in
+// TTP it raises UnboundLocalError).
 func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]interface{}) (interface{}, error) {
 	fail := func(format string, a ...interface{}) (interface{}, error) {
 		return nil, fmt.Errorf("output function deepdiff failed: "+format, a...)
@@ -84,7 +82,7 @@ func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]in
 			before, ok = r.templateResults(name)
 		}
 		if !ok {
-			return fail("template_before=%s names no template parsed before this one (gottp compares only with an earlier template's results)", call.Repr(params["template_before"]))
+			return fail("template_before=%s names no template (Python TTP raises UnboundLocalError); a group's output= can't name its own template, whose results gottp doesn't keep part-way", call.Repr(params["template_before"]))
 		}
 	case truthy(params["var_before"]):
 		name := call.Str(params["var_before"])
@@ -135,16 +133,96 @@ func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]in
 	}
 
 	if field := params["add_field"]; truthy(field) {
+		// TTP's report may hold the results it is added to (as new_value),
+		// which then hold the report: a cycle. gottp's report holds a copy
+		// of the results as they are before the report is added, so the
+		// results never hold themselves and every later output, formatter
+		// and caller can walk them (KNOWN_DIFFERENCES.md).
 		switch d := data.(type) {
 		case []interface{}:
+			snapshotResults(result, d)
 			return append(d, map[string]interface{}{call.Str(field): result}), nil
 		case map[string]interface{}:
+			snapshotResults(result, d)
 			d[call.Str(field)] = result
 			return d, nil
 		}
 		return data, nil
 	}
 	return result, nil
+}
+
+// snapshotResults replaces, in report, the results it is added to with
+// one deep copy of them (made only if the report holds them).
+func snapshotResults(report, results interface{}) {
+	var snapshot interface{}
+	replaceIdentity(report, results, func() interface{} {
+		if snapshot == nil {
+			snapshot = deepCopyValue(results)
+		}
+		return snapshot
+	}, map[valueID]bool{})
+}
+
+// replaceIdentity replaces, in the lists and dicts of v, every value that
+// is old itself (sameIdentity) with repl(). It doesn't look inside old.
+func replaceIdentity(v, old interface{}, repl func() interface{}, seen map[valueID]bool) {
+	id, ok := idOf(v)
+	if !ok || seen[id] {
+		return
+	}
+	seen[id] = true
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k, e := range t {
+			if sameIdentity(e, old) {
+				t[k] = repl()
+			} else {
+				replaceIdentity(e, old, repl, seen)
+			}
+		}
+	case []interface{}:
+		for i, e := range t {
+			if sameIdentity(e, old) {
+				t[i] = repl()
+			} else {
+				replaceIdentity(e, old, repl, seen)
+			}
+		}
+	}
+}
+
+// valueID is a list's or a dict's identity: a map's pointer, or a slice's
+// array and length.
+type valueID struct {
+	ptr   uintptr
+	n     int
+	isMap bool
+}
+
+// idOf returns v's identity, if v is a list or a dict that has one.
+func idOf(v interface{}) (valueID, bool) {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		if t != nil {
+			return valueID{ptr: reflect.ValueOf(t).Pointer(), isMap: true}, true
+		}
+	case []interface{}:
+		if cap(t) > 0 {
+			return valueID{ptr: reflect.ValueOf(t).Pointer(), n: len(t)}, true
+		}
+	}
+	return valueID{}, false
+}
+
+// sameIdentity reports whether a and b are the same list or dict.
+func sameIdentity(a, b interface{}) bool {
+	ia, ok := idOf(a)
+	if !ok {
+		return false
+	}
+	ib, ok := idOf(b)
+	return ok && ia == ib
 }
 
 // inputResultIndexes maps each input's name to the indexes of its results

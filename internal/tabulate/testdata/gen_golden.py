@@ -60,6 +60,47 @@ KWARGS = [
 ]
 
 
+# Text for maxcolwidths and maxheadercolwidths (#270): words, hyphens,
+# em-dashes, long words, tabs, ANSI codes and wide characters.
+WRAP_STRINGS = [
+    "one two three", "Look, goof-ball -- use the -b option!", "supercalifragilistic",
+    "a b c d e f g", "GigabitEthernet0/0/0/1 to core", "well-known self-explanatory",
+    "x--y", "--flag", "a---b", "co-op re-entry", "tab\tseparated\ttext", "  leading",
+    "trailing  ", "line one\nline two", "\x1b[31mred text here\x1b[0m done",
+    "\x1b[1mbold long words\x1b[0m", "日本語のテキスト です", "naïve café-crème",
+    "abc-def-ghi", "a-b", "ab-cd", "1-2-3", "x" * 25, "", " ", "hello, world. again?",
+    "10.0.0.1/24 via 192.168.1.1", "vic-mel-core1 uplink", "a\u00a0b c", "a\x85b c",
+    "word1 word2-word3 word4", "é-é é-é-é", "end.--Start", "_a_b_ c",
+]
+WRAP_VALUES = WRAP_STRINGS + ["12", "3.5", "True", "-7", "\x1b[31m42\x1b[0m", 5, 2.5, None, True,
+                              ["a", "b c"], 123456789]
+WRAP_KWARGS = [
+    "maxcolwidths=5", "maxcolwidths=1", "maxcolwidths=3", "maxcolwidths=10", "maxcolwidths=[4]",
+    "maxcolwidths=[None, 6]", "maxcolwidths=[3, 4, 5, 6]", "maxcolwidths=[2, None, 8, 1, 9]",
+    "maxcolwidths=0", "maxcolwidths=-1", "maxcolwidths=True", "maxcolwidths=2.5",
+    "maxcolwidths=[2.5, 4]", "maxcolwidths='5'", "maxcolwidths=['5']", "maxcolwidths=None",
+    "maxheadercolwidths=4", "maxheadercolwidths=[None, 3]", "maxheadercolwidths=1",
+    "maxcolwidths=6, maxheadercolwidths=3", "maxcolwidths=4, disable_numparse=True",
+    "maxcolwidths=4, disable_numparse=[0]", "maxcolwidths=4, disable_numparse=[5]",
+    "maxcolwidths=5, showindex=True", "maxcolwidths=[1, 4], showindex='always'",
+    "maxcolwidths=7, tablefmt='grid'", "maxcolwidths=4, tablefmt='pipe'",
+    "maxcolwidths=5, tablefmt='html'", "maxcolwidths=6, tablefmt='plain'",
+    "maxheadercolwidths=3, tablefmt='fancy_grid'", "maxcolwidths=4, tablefmt='pretty'",
+    "maxcolwidths=8, tablefmt='rst'", "maxcolwidths={'a': 1}",
+]
+
+
+def wrap_table(rng):
+    ncols = rng.choice([1, 2, 2, 3, 4])
+    nrows = rng.choice([0, 1, 1, 2, 3, 4])
+    pool = WRAP_STRINGS if rng.random() < 0.6 else WRAP_VALUES
+    rows = [[rng.choice(pool) for _ in range(rng.choice([ncols, ncols, ncols, max(1, ncols - 1), ncols + 1]))]
+            for _ in range(nrows)]
+    headers = [rng.choice(["h", "name", "long header text", "a-b-c", "x" * 9, "",
+                           "two words", "日本 語", "12", "True"]) for _ in range(rng.choice([ncols, ncols, ncols + 1]))]
+    return rows, headers
+
+
 def value(rng, kind):
     if kind == "num":
         return rng.choice(NUMBERS + NUMSTRS + [None])
@@ -125,6 +166,21 @@ def main():
         # A positional argument goes first.
         parts.sort(key=lambda p: "=" in p)
         attrs = ", ".join(parts)
+        cases.append({"rows": rows, "headers": headers, "attrs": attrs, **run(rows, headers, attrs)})
+    # Text wrapping (#270), with its own generator so the cases above
+    # stay as they were.
+    wrng = random.Random(int(os.environ.get("GOLDEN_WRAP_SEED", "270")))
+    wrap_fixed = [
+        ([["one two three"]], ["v"], "maxcolwidths=6"),
+        ([["Look, goof-ball -- use the -b option!", "x"]], ["a", "b"], "maxcolwidths=[5, None]"),
+        ([["a"]], ["long header text"], "maxheadercolwidths=4"),
+        ([], ["a"], "maxcolwidths=3"),
+    ]
+    for rows, headers, attrs in wrap_fixed:
+        cases.append({"rows": rows, "headers": headers, "attrs": attrs, **run(rows, headers, attrs)})
+    for _ in range(int(os.environ.get("GOLDEN_WRAP_RANDOM", "500"))):
+        rows, headers = wrap_table(wrng)
+        attrs = wrng.choice(WRAP_KWARGS)
         cases.append({"rows": rows, "headers": headers, "attrs": attrs, **run(rows, headers, attrs)})
     with open(os.environ.get("GOLDEN_OUT", os.path.join(HERE, "golden.json")), "w", encoding="utf-8") as f:
         json.dump(cases, f, ensure_ascii=False, indent=0)

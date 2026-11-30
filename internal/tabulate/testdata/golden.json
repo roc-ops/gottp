@@ -23437,5 +23437,9552 @@ null,
 ],
 "attrs": "tablefmt='unsafehtml'",
 "expected": "<table>\n<thead>\n<tr><th style=\"text-align: right;\">  value</th><th style=\"text-align: right;\">   h</th><th style=\"text-align: right;\">  h</th></tr>\n</thead>\n<tbody>\n<tr><td style=\"text-align: right;\">     10</td><td style=\"text-align: right;\">1000</td><td style=\"text-align: right;\">  0</td></tr>\n<tr><td style=\"text-align: right;\">    007</td><td style=\"text-align: right;\">1000</td><td style=\"text-align: right;\">  1</td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+"one two three"
+]
+],
+"headers": [
+"v"
+],
+"attrs": "maxcolwidths=6",
+"expected": "v\n-----\none\ntwo\nthree"
+},
+{
+"rows": [
+[
+"Look, goof-ball -- use the -b option!",
+"x"
+]
+],
+"headers": [
+"a",
+"b"
+],
+"attrs": "maxcolwidths=[5, None]",
+"expected": "a      b\n-----  ---\nLook,  x\ngoof-\nball\n--\nuse\nthe\n-b op\ntion!"
+},
+{
+"rows": [
+[
+"a"
+]
+],
+"headers": [
+"long header text"
+],
+"attrs": "maxheadercolwidths=4",
+"expected": "long\nhead\ner\ntext\n------\na"
+},
+{
+"rows": [],
+"headers": [
+"a"
+],
+"attrs": "maxcolwidths=3",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"a-b",
+"Look, goof-ball -- use the -b option!",
+"-7"
+]
+],
+"headers": [
+"long header text",
+"h",
+"日本 語"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "l    h                                        日\no                                             本\nn                                             語\ng\nh\ne\na\nd\ne\nr\nt\ne\nx\nt\n---  -------------------------------------  ---\na-b  Look, goof-ball -- use the -b option!   -7"
+},
+{
+"rows": [
+[
+"日本語のテキスト です",
+true,
+"vic-mel-core1 uplink"
+],
+[
+5,
+"  leading"
+],
+[
+"word1 word2-word3 word4",
+"True",
+"a b c d e f g"
+],
+[
+"ab-cd",
+"\u001b[31m42\u001b[0m"
+]
+],
+"headers": [
+"True",
+"h"
+],
+"attrs": "maxcolwidths=True",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"12",
+"é-é é-é-é",
+[
+"a",
+"b c"
+]
+]
+],
+"headers": [
+"a-b-c",
+"",
+"long header text"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "  a-b-c         long header text\n     12  é-é    ['a',\n         é-é-é  'b c']"
+},
+{
+"rows": [
+[
+"a-b"
+],
+[
+"12"
+]
+],
+"headers": [
+"",
+"h"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"expected": "\n---\na-b\n12"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1",
+"end.--Start",
+"--flag"
+],
+[
+"tab\tseparated\ttext",
+"日本語のテキスト です",
+"日本語のテキスト です",
+"hello, world. again?"
+],
+[
+"end.--Start",
+"-7",
+"a-b",
+"vic-mel-core1 uplink",
+"\u001b[31m42\u001b[0m"
+],
+[
+" ",
+"-7",
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"two words",
+"name",
+"日本 語",
+"h"
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"expected": "  two words  name    日本 語    h\n-----------  ------  ------  -----\n          0  10.0.   end.    --fla\n             0.1/2   --      g\n             4 via   Start\n             192.1\n             68.1.\n             1\n          1  tab     日本語のテ   日本語のテ\n             separ   キスト     キスト\n             ated    です      です\n             text\n          2  end.    -7      a-b\n             --\n             Start\n          3          -7      \u001b[1mbold\u001b[0m\n                             \u001b[1mlong\u001b[0m\n                             \u001b[1mwords\u001b[0m"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+"a b c",
+"a b c"
+]
+],
+"headers": [
+"日本 語",
+"True"
+],
+"attrs": "maxcolwidths=True",
+"expected": "    日本 語    True\n--  ------  ------\ns   a       a\nu   b       b\np   c       c\ne\nr\nc\na\nl\ni\nf\nr\na\ng\ni\nl\ni\ns\nt\ni\nc"
+},
+{
+"rows": [
+[
+"  leading",
+"a b c d e f g",
+"a b c d e f g",
+2.5
+],
+[
+"1-2-3",
+123456789,
+"vic-mel-core1 uplink"
+],
+[
+"one two three",
+"word1 word2-word3 word4",
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"日本 語",
+"long header text",
+"h"
+],
+"attrs": "maxcolwidths=None",
+"expected": "xxxxxxxxx      日本 語                     long header text                         h\n-------------  -----------------------  -------------------------------------  ---\nleading        a b c d e f g            a b c d e f g                          2.5\n1-2-3          123456789                vic-mel-core1 uplink\none two three  word1 word2-word3 word4  Look, goof-ball -- use the -b option!"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+"a-b",
+"vic-mel-core1 uplink"
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"word1 word2-word3 word4",
+"supercalifragilistic"
+]
+],
+"headers": [
+"日本 語",
+"two words",
+"True",
+"h"
+],
+"attrs": "maxcolwidths=None",
+"expected": "日本 語                       two words                True\n-------------------------  -----------------------  --------------------\n_a_b_ c                    a-b                      vic-mel-core1 uplink\nxxxxxxxxxxxxxxxxxxxxxxxxx  word1 word2-word3 word4  supercalifragilistic"
+},
+{
+"rows": [
+[
+"well-known self-explanatory",
+"abc-def-ghi",
+"abc-def-ghi"
+]
+],
+"headers": [
+"name",
+"name",
+"h"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "n                            n            h\na                            a\nm                            m\ne                            e\n---------------------------  -----------  -----------\nwell-known self-explanatory  abc-def-ghi  abc-def-ghi"
+},
+{
+"rows": [
+[
+"  leading",
+"a-b",
+"_a_b_ c",
+"日本語のテキスト です"
+],
+[
+"  leading",
+"\u001b[31mred text here\u001b[0m done",
+"naïve café-crème",
+"supercalifragilistic"
+],
+[
+"_a_b_ c",
+"trailing  ",
+"--flag",
+"\u001b[1mbold long words\u001b[0m",
+"a-b"
+]
+],
+"headers": [
+"12",
+"a-b-c",
+"日本 語",
+"two words",
+""
+],
+"attrs": "maxcolwidths=8, tablefmt='rst'",
+"expected": "=======  ========  =======  ===========\n12       a-b-c     日本 語     two words\n=======  ========  =======  ===========\nleading  a-b       _a_b_ c  日本語のテキスト\n                            です\nleading  \u001b[31mred text\u001b[0m  naïve    supercal\n         \u001b[31mhere\u001b[0m      café-    ifragili\n         done      crème    stic\n_a_b_ c  trailing  --flag   \u001b[1mbold\u001b[0m\n                            \u001b[1mlong\u001b[0m\n                            \u001b[1mwords\u001b[0m\n=======  ========  =======  ==========="
+},
+{
+"rows": [
+[
+"tab\tseparated\ttext",
+"word1 word2-word3 word4"
+],
+[
+"word1 word2-word3 word4"
+],
+[
+"well-known self-explanatory"
+]
+],
+"headers": [
+"h"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"a b c",
+"a b c",
+"one two three"
+],
+[
+"supercalifragilistic",
+"end.--Start",
+"ab c"
+]
+],
+"headers": [
+"long header text",
+"12",
+"a-b-c",
+"日本 語"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "  long header text  12    a-b-c        日本 語\n------------------  ----  -----------  -------------\n                 0  a b   a b c        one two three\n                    c\n                 1  supe  end.--Start  a\n                    rcal               b c\n                    ifra\n                    gili\n                    stic"
+},
+{
+"rows": [
+[
+"co-op re-entry",
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"12",
+"xxxxxxxxx",
+"12",
+"12"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"  leading",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"True",
+"h",
+"h"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "True    h\n------  ----\nl       \u001b[31mred\u001b[0m\nead     \u001b[31mtext\u001b[0m\ning     \u001b[31mhere\u001b[0m\n        done"
+},
+{
+"rows": [
+[
+"tab\tseparated\ttext",
+"word1 word2-word3 word4",
+"_a_b_ c",
+123456789,
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+"supercalifragilistic",
+true,
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+5,
+"a-b",
+"naïve café-crème",
+"é-é é-é-é"
+],
+[
+" ",
+"\u001b[1mbold long words\u001b[0m",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"",
+"",
+"a-b-c",
+"two words"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"long header text",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1",
+"trailing  ",
+"3.5",
+"-7"
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+"True",
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"a-b-c",
+"name",
+"日本 語"
+],
+"attrs": "maxcolwidths=None",
+"expected": "                             a-b-c     name                       日本 語\n---------------------------  --------  -----------------------  ------\n10.0.0.1/24 via 192.168.1.1  trailing  3.5                          -7\n10.0.0.1/24 via 192.168.1.1  True      word1 word2-word3 word4"
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m",
+"supercalifragilistic"
+]
+],
+"headers": [
+"a-b-c",
+"h",
+"long header text"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+-------+------+\n| a-b-c |  h   |\n+-------+------+\n| \u001b[1mbold\u001b[0m  | supe |\n| \u001b[1mlong\u001b[0m  | rcal |\n| \u001b[1mword\u001b[0m  | ifra |\n|   \u001b[1ms\u001b[0m   | gili |\n|       | stic |\n+-------+------+"
+},
+{
+"rows": [],
+"headers": [
+"",
+"True",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"a-b",
+"12"
+],
+[
+"日本語のテキスト です",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"well-known self-explanatory",
+"a b c"
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"1-2-3",
+"\u001b[31m42\u001b[0m"
+]
+],
+"headers": [
+"",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "        xxxxxxxxx\na-b     12\n日本語のテキ  \u001b[31mred\u001b[0m\nスト です   \u001b[31mtext\u001b[0m\n        \u001b[31mhere\u001b[0m\n        done\nwell-   a b c\nknown\nself-e\nxplana\ntory\nxxxxxx  1-2-3\nxxxxxx\nxxxxxx\nxxxxxx\nx"
+},
+{
+"rows": [],
+"headers": [
+"日本 語"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"True"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "    True\n--  ------\n 0  10.0\n    .0.1\n    /24\n    via\n    192.\n    168.\n    1.1"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+"\u001b[1mbold long words\u001b[0m",
+"abc-def-ghi"
+]
+],
+"headers": [
+"two words",
+"two words"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"a b c d e f g",
+"word1 word2-word3 word4",
+null
+],
+[
+"-7",
+"GigabitEthernet0/0/0/1 to core",
+[
+"a",
+"b c"
+],
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"日本 語",
+"long header text",
+"12"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"expected": "日本 語    long header text    12\n------  ------------------  ------------\na       word\nb       1 wo\nc       rd2-\nd       word\ne       3 wo\nf       rd4\ng\n-7      Giga                ['a', 'b c']\n        bitE\n        ther\n        net0\n        /0/0\n        /1\n        to\n        core"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1",
+"word1 word2-word3 word4"
+],
+[
+""
+],
+[
+"--flag",
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"日本 語",
+"long header text",
+"h"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "日                            l\n本                            o\n語                            n\n                             g\n                             h\n                             e\n                             a\n                             d\n                             e\n                             r\n                             t\n                             e\n                             x\n                             t\n---------------------------  -------------------------------------\n10.0.0.1/24 via 192.168.1.1  word1 word2-word3 word4\n--flag                       Look, goof-ball -- use the -b option!"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+"--flag",
+"vic-mel-core1 uplink",
+"vic-mel-core1 uplink"
+]
+],
+"headers": [
+"two words",
+"",
+"a-b-c"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+--------+-------------+--------+---------+\n|        | two words   |        | a-b-c   |\n+========+=============+========+=========+\n| vic-   | --flag      | vic-   | vic-    |\n| mel-   |             | mel-   | mel-    |\n| core1  |             | core1  | core1   |\n| uplink |             | uplink | uplink  |\n+--------+-------------+--------+---------+"
+},
+{
+"rows": [
+[
+"end.--Start",
+"ab c",
+5,
+"a b c"
+],
+[
+"well-known self-explanatory",
+"1-2-3",
+"\u001b[31m42\u001b[0m",
+"ab-cd"
+]
+],
+"headers": [
+"",
+"long header text",
+"a-b-c",
+""
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "                             long header text      a-b-c\n---------------------------  ------------------  -------  -----\nend.--Start                  ab c                     5  a b c\nwell-known self-explanatory  1-2-3                    \u001b[31m42\u001b[0m  ab-cd"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+"True",
+" "
+],
+[
+"a b c d e f g",
+"trailing  ",
+[
+"a",
+"b c"
+]
+]
+],
+"headers": [
+"",
+"日本 語",
+"h"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "                      日         h\n                      本\n                      語\n--------------------  --------  ------------\nvic-mel-core1 uplink  True\na b c d e f g         trailing  ['a', 'b c']"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+"supercalifragilistic"
+],
+[
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "     a-b-c\n---  -------\nsup  supe\nerc  rcal\nali  ifra\nfra  gili\ngil  stic\nist\nic\n\u001b[31mred\u001b[0m\n\u001b[31mtex\u001b[0m\n\u001b[31mt h\u001b[0m\n\u001b[31mere\u001b[0m\ndon\ne"
+},
+{
+"rows": [
+[
+"well-known self-explanatory",
+"  leading",
+"1-2-3",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"日本 語",
+"two words",
+"a-b-c",
+"long header text",
+"h"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| 日本 語   | two words   | a-b-c   | long header text   |\n|:-------|:------------|:--------|:-------------------|\n| well   | le          | 1-2-    | \u001b[31mred\u001b[0m                |\n| -kno   | adin        | 3       | \u001b[31mtext\u001b[0m               |\n| wn s   | g           |         | \u001b[31mhere\u001b[0m               |\n| elf-   |             |         | done               |\n| expl   |             |         |                    |\n| anat   |             |         |                    |\n| ory    |             |         |                    |"
+},
+{
+"rows": [
+[
+"a b c"
+]
+],
+"headers": [
+""
+],
+"attrs": "maxcolwidths=3",
+"expected": "\n---\na b\nc"
+},
+{
+"rows": [
+[
+123456789,
+"10.0.0.1/24 via 192.168.1.1",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"two words",
+"日本 語"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "           xxxxxxxxx                    two words    日本 語\n---------  ---------------------------  -----------  ------\n123456789  10.0.0.1/24 via 192.168.1.1  xxxxxxxx     \u001b\n                                        xxxxxxxx     [\n                                        xxxxxxxx     3\n                                        x            1\n                                                     m\n                                                     r\n                                                     e\n                                                     d\n                                                     t\n                                                     e\n                                                     x\n                                                     t\n                                                     h\n                                                     e\n                                                     r\n                                                     e\u001b[0m\n                                                     d\n                                                     o\n                                                     n\n                                                     e"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1",
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+"3.5",
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"日本 語",
+"h"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"日本 語",
+"h",
+"12"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"_a_b_ c"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=10",
+"expected": "xxxxxxxxx\n-----------\n_a_b_ c"
+},
+{
+"rows": [
+[
+"True",
+"trailing  ",
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"a-b-c",
+"a-b-c",
+"12",
+"name",
+"long header text"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒═══════╤══════════╤═══════════════════════════════════════╕\n│ a-b   │ a-b      │ 12                                    │\n│ -c    │ -c       │                                       │\n╞═══════╪══════════╪═══════════════════════════════════════╡\n│ True  │ trailing │ Look, goof-ball -- use the -b option! │\n╘═══════╧══════════╧═══════════════════════════════════════╛"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink"
+]
+],
+"headers": [
+"True",
+"long header text"
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"expected": "  True  long header text\n------  ------------------\n     0  vic-\n        mel-\n        core1\n        uplin\n        k"
+},
+{
+"rows": [
+[
+"1-2-3",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"supercalifragilistic",
+"é-é é-é-é"
+],
+[
+"日本語のテキスト です",
+"\u001b[31mred text here\u001b[0m done",
+"supercalifragilistic",
+"hello, world. again?"
+],
+[
+"line one\nline two",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"h",
+"h",
+"12"
+],
+"attrs": "maxcolwidths=3",
+"expected": "     h    h    12\n---  ---  ---  ----\n1-2  xxx  sup  é-é\n-3   xxx  erc  é-é\n     xxx  ali  -é\n     xxx  fra\n     xxx  gil\n     xxx  ist\n     xxx  ic\n     xxx\n     x\n日本語  \u001b[31mred\u001b[0m  sup  hel\nのテキ  \u001b[31mtex\u001b[0m  erc  lo,\nスト   \u001b[31mt h\u001b[0m  ali  wor\nです   \u001b[31mere\u001b[0m  fra  ld.\n     don  gil  aga\n     e    ist  in?\n          ic\nlin  wel\ne    l-k\none  now\nlin  n s\ne    elf\ntwo  -ex\n     pla\n     nat\n     ory"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+"_a_b_ c",
+"日本語のテキスト です"
+],
+[
+""
+],
+[
+"one two three",
+"trailing  "
+]
+],
+"headers": [
+"12",
+"日本 語"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "               12        日\n                         本\n                         語\n-------------  --------  -----------\n_a_b_ c        _a_b_ c   日本語のテキスト です\none two three  trailing"
+},
+{
+"rows": [],
+"headers": [
+"12",
+"two words",
+"h"
+],
+"attrs": "maxcolwidths=None",
+"expected": "12    two words    h\n----  -----------  ---"
+},
+{
+"rows": [
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"vic-mel-core1 uplink",
+"a b c d e f g"
+],
+[
+[
+"a",
+"b c"
+],
+"10.0.0.1/24 via 192.168.1.1",
+null,
+"日本語のテキスト です"
+],
+[
+"abc-def-ghi",
+"a b c d e f g",
+" ",
+"10.0.0.1/24 via 192.168.1.1"
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"  leading",
+"\u001b[31m42\u001b[0m",
+"trailing  "
+]
+],
+"headers": [
+"True",
+"name",
+"name",
+"日本 語"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4",
+"a---b",
+"a---b"
+]
+],
+"headers": [
+"True",
+"long header text",
+"long header text"
+],
+"attrs": "maxcolwidths=1",
+"expected": "True    long header text    long header text\n------  ------------------  ------------------\nw       a                   a\no       -                   -\nr       -                   -\nd       -                   -\n1       b                   b\nw\no\nr\nd\n2\n-\nw\no\nr\nd\n3\nw\no\nr\nd\n4"
+},
+{
+"rows": [
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"end.--Start",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"True",
+"",
+"True"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"expected": "True          True\n------  ----  ------\nxxxx    end.  well\nxxxx    --St  -kno\nxxxx    art   wn s\nxxxx          elf-\nxxxx          expl\nxxxx          anat\nx             ory"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"vic-mel-core1 uplink",
+"abc-def-ghi",
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+"word1 word2-word3 word4",
+"--flag",
+"line one\nline two"
+],
+[
+" ",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"h",
+"日本 語",
+"True"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>h                        </th></tr>\n</thead>\n<tbody>\n<tr><td>\u001b[31mred\u001b[0m\n\u001b[31mtext\u001b[0m\n\u001b[31mhere\u001b[0m\ndone       </td></tr>\n<tr><td>vic-\nmel-\ncore1\nuplin\nk  </td></tr>\n<tr><td>word1\nword2\n-word\n3\nword4</td></tr>\n<tr><td>                         </td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"GigabitEthernet0/0/0/1 to core",
+"end.--Start",
+"word1 word2-word3 word4"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"GigabitEthernet0/0/0/1 to core",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"end.--Start",
+"Look, goof-ball -- use the -b option!",
+"日本語のテキスト です",
+"a---b"
+],
+[
+"",
+"é-é é-é-é",
+"line one\nline two"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"two words",
+"True",
+"long header text"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| xxxxxxxxx   | two words   | True   | long header text   |\n|:------------|:------------|:-------|:-------------------|\n| naïv        | Giga        | end.   | word               |\n| e ca        | bitE        | --St   | 1 wo               |\n| fé-c        | ther        | art    | rd2-               |\n| rème        | net0        |        | word               |\n|             | /0/0        |        | 3 wo               |\n|             | /1          |        | rd4                |\n|             | to          |        |                    |\n|             | core        |        |                    |\n| \u001b[31mred\u001b[0m         | Giga        | xxxx   |                    |\n| \u001b[31mtext\u001b[0m        | bitE        | xxxx   |                    |\n| \u001b[31mhere\u001b[0m        | ther        | xxxx   |                    |\n| done        | net0        | xxxx   |                    |\n|             | /0/0        | xxxx   |                    |\n|             | /1          | xxxx   |                    |\n|             | to          | x      |                    |\n|             | core        |        |                    |\n| end.        | Look        | 日本語の   | a---               |\n| --St        | , go        | テキスト   | b                  |\n| art         | of-         | です     |                    |\n|             | ball        |        |                    |\n|             | --          |        |                    |\n|             | use         |        |                    |\n|             | the         |        |                    |\n|             | -b o        |        |                    |\n|             | ptio        |        |                    |\n|             | n!          |        |                    |\n|             | é-é         | line   |                    |\n|             | é-é-        | one    |                    |\n|             | é           | line   |                    |\n|             |             | two    |                    |"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"é-é é-é-é",
+"Look, goof-ball -- use the -b option!",
+"é-é é-é-é"
+],
+[
+"one two three",
+"ab c",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"日本語のテキスト です",
+"GigabitEthernet0/0/0/1 to core",
+" "
+]
+],
+"headers": [
+"xxxxxxxxx",
+"",
+"name"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "xxxxxxxxx                                                name\n----------------  -------------------------------------  -------------------------------------\nnaïve café-crème                                         Look, goof-ball -- use the -b option!\né-é é-é-é         Look, goof-ball -- use the -b option!  é-é é-é-é\none two three     ab c                                  \u001b[31mred text here\u001b[0m done\n日本語のテキスト です       GigabitEthernet0/0/0/1 to core"
+},
+{
+"rows": [
+[
+"co-op re-entry",
+"_a_b_ c"
+]
+],
+"headers": [
+"name",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>name           </th><th>xxxxxxxxx  </th></tr>\n</thead>\n<tbody>\n<tr><td>co-op\nre-\nentry</td><td>_a_b_\nc    </td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+"one two three",
+"a---b"
+],
+[
+"1-2-3",
+"a b c d e f g",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"1-2-3"
+],
+[
+[
+"a",
+"b c"
+],
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"a-b-c",
+"xxxxxxxxx",
+"日本 語"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "    a-b-c    xxxxxxxxx        日本 語\n--  -------  ---------------  ------------------\n 0  vic-     one two three    a---b\n    mel-\n    core\n    1 up\n    link\n 1  1-2-     a b c d e f g    \u001b[31mred text here\u001b[0m done\n    3\n 2  Look     1-2-3\n    , go\n    of-\n    ball\n    --\n    use\n    the\n    -b o\n    ptio\n    n!\n 3  ['a'     \u001b[1mbold long words\u001b[0m\n    , 'b\n    c']"
+},
+{
+"rows": [
+[
+"one two three"
+],
+[
+""
+],
+[
+"é-é é-é-é"
+],
+[
+"a b c d e f g"
+]
+],
+"headers": [
+"name",
+"日本 語"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"a-b",
+"é-é é-é-é",
+"--flag",
+"abc-def-ghi"
+]
+],
+"headers": [
+"a-b-c",
+"True",
+"long header text"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "     a-b-c    True    long header text\n---  -------  ------  ------------------\na-b  é-é      --fl    abc-\n     é-é-     ag      def-\n     é                ghi"
+},
+{
+"rows": [
+[
+"日本語のテキスト です"
+],
+[
+"end.--Start",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"True",
+"long header text",
+"True"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"日本語のテキスト です",
+"one two three"
+],
+[
+"--flag"
+]
+],
+"headers": [
+"a-b-c",
+"日本 語"
+],
+"attrs": "maxcolwidths=None",
+"expected": "a-b-c        日本 語\n-----------  -------------\n日本語のテキスト です  one two three\n--flag"
+},
+{
+"rows": [
+[
+"a b c d e f g"
+],
+[
+"well-known self-explanatory",
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+"supercalifragilistic",
+"tab\tseparated\ttext"
+],
+[
+"one two three",
+"hello, world. again?",
+"naïve café-crème"
+]
+],
+"headers": [
+"12",
+"two words"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "12\na b c\nd e f\ng\nwell-\nknown\nself-e\nxplana\ntory\nsuperc\nalifra\ngilist\nic\none\ntwo\nthree"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+""
+],
+[
+"10.0.0.1/24 via 192.168.1.1"
+],
+[
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=True",
+"expected": "    xxxxxxxxx\n--  -----------\nn\na\nï\nv\ne\nc\na\nf\né\n-\nc\nr\nè\nm\ne\n1\n0\n.\n0\n.\n0\n.\n1\n/\n2\n4\nv\ni\na\n1\n9\n2\n.\n1\n6\n8\n.\n1\n.\n1\nw\no\nr\nd\n1\nw\no\nr\nd\n2\n-\nw\no\nr\nd\n3\nw\no\nr\nd\n4"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"é-é é-é-é",
+"hello, world. again?"
+],
+[
+"well-known self-explanatory",
+"vic-mel-core1 uplink"
+],
+[
+"x--y",
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"a-b",
+"hello, world. again?"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"ab-cd",
+"x--y"
+],
+[
+"--flag",
+null
+]
+],
+"headers": [
+"日本 語",
+"long header text",
+"long header text"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "日本 語    long header text\n------  --------------------\na-      hello, world. again?\nb\n\u001b[      ab-cd\n31\nmr\ned\nte\nxt\nhe\nre\u001b[0m\ndo\nne\n--\nfl\nag"
+},
+{
+"rows": [
+[
+"--flag",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"\u001b[1mbold long words\u001b[0m",
+"--flag",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"  leading",
+"日本語のテキスト です",
+"ab-cd"
+],
+[
+"vic-mel-core1 uplink",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"",
+"a-b-c"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"supercalifragilistic"
+],
+[
+true
+],
+[
+"supercalifragilistic",
+123456789
+]
+],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=3",
+"expected": "xxxxxxxxx\n-----------\nsup\nerc\nali\nfra\ngil\nist\nic\nTrue\nsup\nerc\nali\nfra\ngil\nist\nic"
+},
+{
+"rows": [
+[
+"é-é é-é-é"
+],
+[
+"co-op re-entry"
+],
+[
+"one two three",
+" "
+],
+[
+"\u001b[31m42\u001b[0m"
+]
+],
+"headers": [
+"two words"
+],
+"attrs": "maxcolwidths=10",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+" ",
+"trailing  "
+]
+],
+"headers": [
+"h",
+"True",
+"True",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=[4]",
+"expected": "h    True\n---  --------\n     trailing"
+},
+{
+"rows": [
+[
+"",
+"a---b"
+],
+[
+"vic-mel-core1 uplink"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"12"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "xxxxxxxxx             12\n--------------------  -----\n                      a---b\nvic-mel-core1 uplink"
+},
+{
+"rows": [
+[
+"日本語のテキスト です",
+"_a_b_ c",
+"end.--Start",
+"_a_b_ c"
+],
+[
+"vic-mel-core1 uplink",
+"\u001b[1mbold long words\u001b[0m",
+"\u001b[1mbold long words\u001b[0m",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"word1 word2-word3 word4",
+"  leading",
+"",
+"ab c",
+"ab c"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"h",
+"long header text",
+"name"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| xxxxxxxxx   | h    | long header text   | name   |\n|:------------|:-----|:-------------------|:-------|\n| 日本語の        | _a_b | end.               | _a_b   |\n| テキスト        | _ c  | --St               | _ c    |\n| です          |      | art                |        |\n| vic-        | \u001b[1mbold\u001b[0m | \u001b[1mbold\u001b[0m               | \u001b[31mred\u001b[0m    |\n| mel-        | \u001b[1mlong\u001b[0m | \u001b[1mlong\u001b[0m               | \u001b[31mtext\u001b[0m   |\n| core        | \u001b[1mword\u001b[0m | \u001b[1mword\u001b[0m               | \u001b[31mhere\u001b[0m   |\n| 1 up        | \u001b[1ms\u001b[0m    | \u001b[1ms\u001b[0m                  | done   |\n| link        |      |                    |        |\n| word        | le   |                    | a      |\n| 1 wo        | adin |                    | b      |\n| rd2-        | g    |                    |        |\n| word        |      |                    |        |\n| 3 wo        |      |                    |        |\n| rd4         |      |                    |        |"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+null
+],
+[
+5
+],
+[
+"1-2-3"
+]
+],
+"headers": [
+"h"
+],
+"attrs": "maxcolwidths=8, tablefmt='rst'",
+"error": "TypeError"
+},
+{
+"rows": [],
+"headers": [
+"long header text",
+"",
+"a-b-c"
+],
+"attrs": "maxcolwidths=3",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"é-é é-é-é"
+]
+],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "a-b-c\n---------\né-é é-é-é"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"日本 語"
+],
+"attrs": "maxcolwidths=3",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"",
+""
+],
+"attrs": "maxcolwidths=0",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"hello, world. again?",
+""
+],
+[
+"Look, goof-ball -- use the -b option!",
+"ab c"
+],
+[
+"ab-cd",
+"1-2-3"
+],
+[
+"ab c",
+"\u001b[1mbold long words\u001b[0m",
+"end.--Start"
+]
+],
+"headers": [
+"long header text",
+"two words"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+------------------+-----------+\n| long header text | two words |\n+------------------+-----------+\n|       hell       |           |\n|       o, w       |           |\n|       orld       |           |\n|       . ag       |           |\n|       ain?       |           |\n|       Look       |     a     |\n|       , go       |     b     |\n|       of-        |           |\n|       ball       |           |\n|        --        |           |\n|       use        |           |\n|       the        |           |\n|       -b o       |           |\n|       ptio       |           |\n|        n!        |           |\n|       ab-        |   1-2-    |\n|        cd        |     3     |\n|        a         |   \u001b[1mbold\u001b[0m    |\n|        b         |   \u001b[1mlong\u001b[0m    |\n|                  |   \u001b[1mword\u001b[0m    |\n|                  |     \u001b[1ms\u001b[0m     |\n+------------------+-----------+"
+},
+{
+"rows": [],
+"headers": [
+"two words"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"two words",
+"name",
+"12",
+"a-b-c"
+],
+"attrs": "maxcolwidths=None",
+"expected": "two words    name    12    a-b-c\n-----------  ------  ----  -------"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core",
+"GigabitEthernet0/0/0/1 to core",
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"long header text",
+"",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"12",
+"12",
+"a-b-c"
+],
+"attrs": "maxheadercolwidths=1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done",
+"trailing  ",
+"line one\nline two"
+]
+],
+"headers": [
+"a-b-c",
+"True",
+"h"
+],
+"attrs": "maxcolwidths=3",
+"expected": "a-b-c    True    h\n-------  ------  ---\n\u001b[31mred\u001b[0m      tra     lin\n\u001b[31mtex\u001b[0m      ili     e\n\u001b[31mt h\u001b[0m      ng      one\n\u001b[31mere\u001b[0m              lin\ndon              e\ne                two"
+},
+{
+"rows": [],
+"headers": [
+"",
+"a-b-c"
+],
+"attrs": "maxcolwidths=10",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+"a b c",
+"well-known self-explanatory",
+"_a_b_ c"
+],
+[
+"ab-cd",
+"x--y",
+"  leading"
+],
+[
+"a-b",
+"supercalifragilistic",
+"  leading"
+],
+[
+"x--y",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"",
+"two words",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "            two words    xxxxxxxxx\n----  ----  -----------  -----------\nvic-  a b   well         _a_b\nmel-  c     -kno         _ c\ncore        wn s\n1 up        elf-\nlink        expl\n            anat\n            ory\nab-   x--y  le\ncd          adin\n            g\na-b   supe  le\n      rcal  adin\n      ifra  g\n      gili\n      stic\nx--y  xxxx  well\n      xxxx  -kno\n      xxxx  wn s\n      xxxx  elf-\n      xxxx  expl\n      xxxx  anat\n      x     ory"
+},
+{
+"rows": [
+[
+"Look, goof-ball -- use the -b option!"
+],
+[
+[
+"a",
+"b c"
+]
+],
+[
+null,
+"-7",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"a b c",
+"a b c d e f g",
+"x--y"
+]
+],
+"headers": [
+"True",
+"a-b-c"
+],
+"attrs": "maxheadercolwidths=1",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"a b c",
+"x--y",
+" ",
+"tab\tseparated\ttext",
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+"a---b",
+"vic-mel-core1 uplink",
+"x--y",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"1-2-3",
+"trailing  ",
+"--flag",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"",
+"two words",
+"h",
+"long header text",
+"12"
+],
+"attrs": "maxcolwidths=3",
+"expected": "     two words    h    long header text    12\n---  -----------  ---  ------------------  ----\na b  x--               tab                 Gig\nc    y                 sep                 abi\n                       ara                 tEt\n                       ted                 her\n                       tex                 net\n                       t                   0/0\n                                           /0/\n                                           1\n                                           to\n                                           cor\n                                           e\na    vic          x--  xxx\n---  -me          y    xxx\nb    l-c               xxx\n     ore               xxx\n     1 u               xxx\n     pli               xxx\n     nk                xxx\n                       xxx\n                       x\n1-2  tra          --f  xxx                 wor\n-3   ili          lag  xxx                 d1\n     ng                xxx                 wor\n                       xxx                 d2-\n                       xxx                 wor\n                       xxx                 d3\n                       xxx                 wor\n                       xxx                 d4\n                       x"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+"Look, goof-ball -- use the -b option!"
+],
+[
+null
+]
+],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒═══════════════════════════════════════╕\n│ a-b                                   │\n│ -c                                    │\n╞═══════════════════════════════════════╡\n│ GigabitEthernet0/0/0/1 to core        │\n├───────────────────────────────────────┤\n│ GigabitEthernet0/0/0/1 to core        │\n├───────────────────────────────────────┤\n│ Look, goof-ball -- use the -b option! │\n├───────────────────────────────────────┤\n╘═══════════════════════════════════════╛"
+},
+{
+"rows": [
+[
+"ab-cd"
+]
+],
+"headers": [
+"h",
+""
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+-----+\n|  h  |\n+-----+\n| ab- |\n| cd  |\n+-----+"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+" ",
+"end.--Start"
+],
+[
+"ab c",
+" ",
+"a b c d e f g"
+],
+[
+"_a_b_ c",
+"ab-cd",
+"hello, world. again?"
+],
+[
+"line one\nline two",
+"a-b"
+]
+],
+"headers": [
+"True",
+"12",
+"True",
+"12"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "  True  12    True    12\n------  ----  ------  --------------------\n     0  _a_b          end.--Start\n        _ c\n     1  a             a b c d e f g\n        b\n        c\n     2  _a_b  ab-cd   hello, world. again?\n        _ c\n     3  line  a-b\n        one\n        line\n        two"
+},
+{
+"rows": [
+[
+"12",
+5
+],
+[
+2.5,
+"supercalifragilistic",
+"vic-mel-core1 uplink"
+],
+[
+5,
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"a-b"
+]
+],
+"headers": [
+"12",
+"",
+"name"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "|   12 |      |\n|-----:|:-----|\n| 12   | 5    |\n|  2.5 | supe |\n|      | rcal |\n|      | ifra |\n|      | gili |\n|      | stic |\n|  5   | xxxx |\n|      | xxxx |\n|      | xxxx |\n|      | xxxx |\n|      | xxxx |\n|      | xxxx |\n|      | x    |"
+},
+{
+"rows": [
+[
+"1-2-3",
+"10.0.0.1/24 via 192.168.1.1",
+"\u001b[1mbold long words\u001b[0m",
+2.5,
+[
+"a",
+"b c"
+]
+],
+[
+"3.5",
+"  leading",
+"--flag",
+"10.0.0.1/24 via 192.168.1.1"
+],
+[
+"3.5",
+"tab\tseparated\ttext",
+[
+"a",
+"b c"
+],
+"supercalifragilistic",
+"x--y"
+],
+[
+"12",
+true,
+5,
+"True",
+"ab-cd"
+]
+],
+"headers": [
+"True",
+"long header text",
+"long header text",
+"",
+"two words"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"expected": "True    lon                          long header text                                 two words\n        g h\n        ead\n        er\n        tex\n        t\n------  ---------------------------  ------------------  ---------------------------  ------------\n1-2-3   10.0.0.1/24 via 192.168.1.1  \u001b[1mbold long words\u001b[0m     2.5                          ['a', 'b c']\n3.5     leading                      --flag              10.0.0.1/24 via 192.168.1.1\n3.5     tab\tseparated\ttext           ['a', 'b c']        supercalifragilistic         x--y\n12      True                         5                   True                         ab-cd"
+},
+{
+"rows": [
+[
+"  leading"
+]
+],
+"headers": [
+"12"
+],
+"attrs": "maxheadercolwidths=4",
+"expected": "12\n-------\nleading"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"abc-def-ghi",
+"_a_b_ c",
+"a-b"
+],
+[
+"é-é é-é-é",
+"hello, world. again?",
+"--flag"
+],
+[
+"supercalifragilistic",
+"line one\nline two",
+"vic-mel-core1 uplink",
+"é-é é-é-é"
+],
+[
+"vic-mel-core1 uplink",
+"  leading",
+"a b c d e f g",
+"  leading"
+]
+],
+"headers": [
+"h",
+"a-b-c",
+"h",
+"",
+"日本 語"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "h       a-b-c    h\né-é     abc-     _a_b_   a-b\né-é-é   def-     c\n        ghi\né-é     hello,   --flag\né-é-é   world.\n        again?\nsuperc  line     vic-    é-é\nalifra  one      mel-    é-é-é\ngilist  line     core1\nic      two      uplink\nvic-    lead     a b c   lead\nmel-    ing      d e f   ing\ncore1            g\nuplink"
+},
+{
+"rows": [],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxcolwidths=-1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"1-2-3",
+"hello, world. again?"
+],
+[
+" ",
+"日本語のテキスト です"
+],
+[
+"é-é é-é-é",
+""
+],
+[
+"1-2-3",
+"1-2-3"
+]
+],
+"headers": [
+"h",
+"two words"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "h    two words\n---  --------------------\n1-   hello, world. again?\n2-\n3\n     日本語のテキスト です\né-\né\né-\né-\né\n1-   1-2-3\n2-\n3"
+},
+{
+"rows": [
+[
+"hello, world. again?",
+"co-op re-entry",
+"trailing  "
+],
+[
+"",
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+"a b c d e f g",
+"a b c d e f g",
+"  leading",
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"well-known self-explanatory",
+"GigabitEthernet0/0/0/1 to core"
+]
+],
+"headers": [
+"name",
+"日本 語",
+"12",
+"h"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "n                                      日                               12\na                                      本\nm                                      語\ne\n-------------------------------------  ------------------------------  ------------------------------\nhello, world. again?                   co-op re-entry                  trailing\n                                       GigabitEthernet0/0/0/1 to core\na b c d e f g                          a b c d e f g                   leading\nLook, goof-ball -- use the -b option!  well-known self-explanatory     GigabitEthernet0/0/0/1 to core"
+},
+{
+"rows": [],
+"headers": [
+"",
+"True",
+"name"
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"  leading",
+"\u001b[31mred text here\u001b[0m done",
+"a b c d e f g"
+],
+[
+5,
+"  leading"
+],
+[
+"tab\tseparated\ttext",
+"co-op re-entry"
+]
+],
+"headers": [
+"name",
+"",
+"two words"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "n\na\nm\ne\n------------------  ------------------\nnaïve café-crème    \u001b[31mred text here\u001b[0m done\nleading             \u001b[31mred text here\u001b[0m done\n5                   leading\ntab\tseparated\ttext  co-op re-entry"
+},
+{
+"rows": [],
+"headers": [
+"12",
+"long header text",
+"12",
+"True",
+"a-b-c"
+],
+"attrs": "maxcolwidths='5'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"é-é é-é-é",
+"ab-cd",
+"naïve café-crème"
+]
+],
+"headers": [
+"two words",
+"True",
+"",
+"name"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "two words    True              name\n-----------  ---------  -----  ------\nna           é-é é-é-é  ab-cd  n\nïv                             a\ne                              ï\nca                             v\nfé                             e\n-c                             c\nrè                             a\nme                             f\n                               é\n                               -\n                               c\n                               r\n                               è\n                               m\n                               e"
+},
+{
+"rows": [
+[
+" "
+]
+],
+"headers": [
+"h",
+""
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| h   |\n|:----|\n|     |"
+},
+{
+"rows": [
+[
+"x--y",
+"line one\nline two"
+]
+],
+"headers": [
+"True",
+"h"
+],
+"attrs": "maxheadercolwidths=4",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"a b c d e f g",
+null
+]
+],
+"headers": [
+"two words",
+"h",
+"日本 語"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "two words    h\n-----------  ---\na\nb\nc\nd\ne\nf\ng"
+},
+{
+"rows": [
+[
+"ab c"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"line one\nline two",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"naïve café-crème",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"h",
+"h"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"expected": "h\n----\na\nb\n\u001b[31mred\u001b[0m\n\u001b[31mtext\u001b[0m\n\u001b[31mhere\u001b[0m\ndone\nnaïv\ne ca\nfé-c\nrème"
+},
+{
+"rows": [
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"é-é é-é-é",
+"\u001b[1mbold long words\u001b[0m",
+"supercalifragilistic"
+],
+[
+"a-b",
+"one two three",
+"a-b",
+"tab\tseparated\ttext",
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+"a-b",
+"tab\tseparated\ttext",
+"a b c d e f g"
+]
+],
+"headers": [
+"",
+"a-b-c",
+"name",
+"",
+"two words"
+],
+"attrs": "maxcolwidths=10",
+"expected": "            a-b-c      name\n----------  ---------  ---------  ----------\nxxxxxxxxxx  é-é é-é-é  \u001b[1mbold long\u001b[0m  supercalif\nxxxxxxxxxx             \u001b[1mwords\u001b[0m      ragilistic\nxxxxx\na-b         one two    a-b        tab\n            three                 separated\n                                  text\n10.0.0.1/2  a-b        tab        a b c d e\n4 via 192.             separated  f g\n168.1.1                text"
+},
+{
+"rows": [
+[
+123456789
+],
+[
+123456789,
+"trailing  "
+],
+[
+"end.--Start"
+]
+],
+"headers": [
+"two words"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"日本語のテキスト です"
+]
+],
+"headers": [
+"",
+"two words"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+------+\n|      |\n+------+\n| 日本語の |\n| テキスト |\n|  です  |\n+------+"
+},
+{
+"rows": [
+[
+"x--y"
+],
+[
+"a---b"
+],
+[
+"one two three"
+]
+],
+"headers": [
+"日本 語"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "日本 語\n-------------\nx--y\na---b\none two three"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core",
+"a-b",
+"a b c",
+"a b c d e f g"
+]
+],
+"headers": [
+"two words",
+"True",
+"True",
+""
+],
+"attrs": "maxcolwidths=[4]",
+"expected": "two words    True    True\n-----------  ------  ------  -------------\nGiga         a-b     a b c   a b c d e f g\nbitE\nther\nnet0\n/0/0\n/1\nto\ncore"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1",
+"a b c d e f g",
+"1-2-3",
+"1-2-3"
+],
+[
+"line one\nline two",
+"日本語のテキスト です",
+"ab c",
+"line one\nline two"
+],
+[
+"a---b",
+"_a_b_ c",
+"ab c",
+"_a_b_ c"
+]
+],
+"headers": [
+"",
+"h",
+"a-b-c",
+"日本 語",
+"h"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "                             h       a-b-c    日本 語\n---------------------------  ------  -------  --------\n10.0.0.1/24 via 192.168.1.1  a b c   1-2-3    1-2-3\n                             d e f\n                             g\nline one                     日本語のテキ  a        line one\nline two                     スト です   b c      line two\na---b                        _a_b_   a        _a_b_ c\n                             c       b c"
+},
+{
+"rows": [],
+"headers": [
+"a-b-c",
+"12",
+"h",
+"h"
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"end.--Start",
+"hello, world. again?",
+"ab c",
+"x--y"
+],
+[
+"a b c",
+"_a_b_ c",
+"",
+"a---b"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"trailing  ",
+"trailing  ",
+"_a_b_ c"
+],
+[
+"é-é é-é-é",
+"end.--Start",
+"line one\nline two"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"日本 語",
+"xxxxxxxxx",
+"long header text"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"a-b-c",
+"xxxxxxxxx",
+""
+],
+"attrs": "maxcolwidths=None",
+"expected": "日本 語    a-b-c    xxxxxxxxx\n------  -------  -----------  --"
+},
+{
+"rows": [
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"ab c",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+" ",
+"x--y"
+],
+[
+"word1 word2-word3 word4",
+"1-2-3",
+"\u001b[1mbold long words\u001b[0m",
+"vic-mel-core1 uplink"
+]
+],
+"headers": [
+"long header text",
+"two words",
+"name",
+"True"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "          long header text    two words                  name                  True\n--  ----  ------------------  -------------------------  --------------------  ------\n 0  xxxx  a                   xxxxxxxxxxxxxxxxxxxxxxxxx                        x--y\n    xxxx\n    xxxx\n    xxxx\n    xxxx\n    xxxx\n    x\n 1  word  1-2-3               \u001b[1mbold long words\u001b[0m            vic-mel-core1 uplink\n    1 wo\n    rd2-\n    word\n    3 wo\n    rd4"
+},
+{
+"rows": [
+[
+"a b c",
+"_a_b_ c",
+"vic-mel-core1 uplink"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"é-é é-é-é",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"a b c"
+]
+],
+"headers": [
+"two words",
+"日本 語",
+"12"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "two words    日本 語    12\n-----------  ------  -----\na b          _a_b    vic-\nc            _ c     mel-\n                     core1\n                     uplin\n                     k\n\u001b[31mred\u001b[0m          é-é     xxxxx\n\u001b[31mtex\u001b[0m          é-é-    xxxxx\n\u001b[31mt h\u001b[0m          é       xxxxx\n\u001b[31mere\u001b[0m                  xxxxx\ndon                  xxxxx\ne"
+},
+{
+"rows": [
+[
+"hello, world. again?"
+],
+[
+"supercalifragilistic"
+],
+[
+"vic-mel-core1 uplink"
+]
+],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "xxxxxxxxx\n-----------\nhell\no, w\norld\n. ag\nain?\nsupe\nrcal\nifra\ngili\nstic\nvic-\nmel-\ncore\n1 up\nlink"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"h",
+"日本 語",
+"two words"
+],
+"attrs": "maxcolwidths=-1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+null
+]
+],
+"headers": [
+"True",
+"日本 語"
+],
+"attrs": "maxcolwidths=None",
+"expected": "True\n------\n"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done",
+"a b c",
+"supercalifragilistic",
+"ab-cd"
+]
+],
+"headers": [
+"a-b-c",
+"12",
+"name",
+""
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "a-b-c    12    name\n-------  ----  ------  ---\n\u001b[31mred\u001b[0m      a b   supe    ab-\n\u001b[31mtext\u001b[0m     c     rcal    cd\n\u001b[31mhere\u001b[0m           ifra\ndone           gili\n               stic"
+},
+{
+"rows": [
+[
+"well-known self-explanatory"
+],
+[
+" "
+],
+[
+"  leading"
+],
+[
+"supercalifragilistic"
+]
+],
+"headers": [
+"h",
+"日本 語"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"a b c",
+"trailing  ",
+" ",
+"x--y"
+],
+[
+"end.--Start",
+"ab-cd",
+"日本語のテキスト です",
+"--flag",
+"trailing  "
+],
+[
+"hello, world. again?",
+"trailing  ",
+"ab-cd",
+"abc-def-ghi"
+]
+],
+"headers": [
+"a-b-c",
+"xxxxxxxxx",
+"h",
+"xxxxxxxxx",
+"h"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+-------+-----------+------+-----------+\n| a-b-c | xxxxxxxxx |  h   | xxxxxxxxx |\n+-------+-----------+------+-----------+\n|  a b  |   trai    |      |   x--y    |\n|   c   |   ling    |      |           |\n| end.  |    ab-    | 日本語の |   --fl    |\n| --St  |    cd     | テキスト |    ag     |\n|  art  |           |  です  |           |\n| hell  |   trai    | ab-  |   abc-    |\n| o, w  |   ling    |  cd  |   def-    |\n| orld  |           |      |    ghi    |\n| . ag  |           |      |           |\n| ain?  |           |      |           |\n+-------+-----------+------+-----------+"
+},
+{
+"rows": [],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"line one\nline two",
+"hello, world. again?",
+"line one\nline two"
+],
+[
+"a b c",
+"a b c d e f g"
+]
+],
+"headers": [
+"",
+"h"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths='5'",
+"expected": "xxxxxxxxx\n---------------\n\u001b[1mbold long words\u001b[0m"
+},
+{
+"rows": [],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+" ",
+"hello, world. again?",
+"1-2-3",
+"1-2-3"
+],
+[
+"  leading",
+"vic-mel-core1 uplink",
+"10.0.0.1/24 via 192.168.1.1",
+"  leading"
+],
+[
+"ab c",
+"naïve café-crème",
+"a b c",
+" "
+],
+[
+"a b c",
+"vic-mel-core1 uplink",
+"--flag",
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"name",
+"name",
+"xxxxxxxxx",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"expected": "name    name    xxxxxxxxx                    xxxxxxxxx\n------  ------  ---------------------------  ---------------\n        hell    1-2-3                        1-2-3\n        o, w\n        orld\n        . ag\n        ain?\nle      vic-    10.0.0.1/24 via 192.168.1.1  leading\nad      mel-\nin      core\ng       1 up\n        link\na       naïv    a b c\n        e ca\nb       fé-c\n        rème\na       vic-    --flag                       \u001b[1mbold long words\u001b[0m\nb       mel-\nc       core\n        1 up\n        link"
+},
+{
+"rows": [
+[
+"abc-def-ghi",
+"hello, world. again?",
+"well-known self-explanatory",
+"ab c"
+]
+],
+"headers": [
+"long header text",
+"日本 語",
+"",
+"two words"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"expected": "long header text    日本                                                 two words\n                    語\n------------------  --------------------  ---------------------------  -----------\nabc-def-ghi         hello, world. again?  well-known self-explanatory  a\n                                                                       b c"
+},
+{
+"rows": [],
+"headers": [
+"True",
+"日本 語",
+"12",
+"long header text"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"a-b-c",
+"12"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"two words",
+"two words"
+],
+"attrs": "maxcolwidths=1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"a---b",
+123456789
+],
+[
+2.5
+]
+],
+"headers": [
+"True",
+""
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+--------+-----------+\n| True   |           |\n+========+===========+\n| a---b  | 123456789 |\n+--------+-----------+\n| 2.5    |           |\n+--------+-----------+"
+},
+{
+"rows": [
+[
+"ab c",
+"\u001b[1mbold long words\u001b[0m",
+"one two three"
+],
+[
+"a b c d e f g",
+"word1 word2-word3 word4"
+],
+[
+"  leading",
+"x--y",
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"True",
+"h",
+"12",
+"12"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| True   | h    | 12   |\n|:-------|:-----|:-----|\n| a      | \u001b[1mbold\u001b[0m | one  |\n| b      | \u001b[1mlong\u001b[0m | two  |\n|        | \u001b[1mword\u001b[0m | thre |\n|        | \u001b[1ms\u001b[0m    | e    |\n| a b    | word |      |\n| c d    | 1 wo |      |\n| e f    | rd2- |      |\n| g      | word |      |\n|        | 3 wo |      |\n|        | rd4  |      |\n| le     | x--y | word |\n| adin   |      | 1 wo |\n| g      |      | rd2- |\n|        |      | word |\n|        |      | 3 wo |\n|        |      | rd4  |"
+},
+{
+"rows": [
+[
+"one two three"
+]
+],
+"headers": [
+"12"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| 12   |\n|:-----|\n| one  |\n| two  |\n| thre |\n| e    |"
+},
+{
+"rows": [],
+"headers": [
+"xxxxxxxxx",
+"日本 語",
+"name",
+"h"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1",
+"naïve café-crème"
+],
+[
+""
+]
+],
+"headers": [
+"a-b-c",
+"two words"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "a-b-c                        two words\n---------------------------  -----------\n10.0.0.1/24 via 192.168.1.1  naïve\n                             café-\n                             crème"
+},
+{
+"rows": [
+[
+"  leading",
+"line one\nline two",
+"a b c d e f g",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"日本 語",
+"name",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "    日本 語      name     xxxxxxxxx\n--  --------  -------  -----------\nle  line one  a b c d  t\nad  line two  e f g    a\nin                     b\ng                      s\n                       e\n                       p\n                       a\n                       r\n                       a\n                       t\n                       e\n                       d\n                       t\n                       e\n                       x\n                       t"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4",
+"vic-mel-core1 uplink"
+],
+[
+"line one\nline two",
+"a-b",
+"_a_b_ c"
+],
+[
+"a-b",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "xxxxxxxxx    a-b-c\n-----------  -------\nword         vic-\n1 wo         mel-\nrd2-         core\nword         1 up\n3 wo         link\nrd4\nline         a-b\none\nline\ntwo\na-b          tab\n             sepa\n             rate\n             d\n             text"
+},
+{
+"rows": [
+[
+"",
+"Look, goof-ball -- use the -b option!",
+"  leading",
+""
+],
+[
+"trailing  ",
+"a b c",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"",
+"ab-cd",
+"_a_b_ c",
+"\u001b[1mbold long words\u001b[0m",
+"a b c"
+],
+[
+"日本語のテキスト です",
+"10.0.0.1/24 via 192.168.1.1",
+"ab-cd",
+"--flag"
+]
+],
+"headers": [
+"日本 語",
+"12",
+"h",
+"True"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+"\u001b[1mbold long words\u001b[0m",
+"one two three"
+],
+[
+"a---b",
+"supercalifragilistic"
+]
+],
+"headers": [
+"",
+"h",
+"two words",
+"name"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "      h     two words\n----  ----  -----------\n_a_b  \u001b[1mbold\u001b[0m  one\n_ c   \u001b[1mlong\u001b[0m  two\n      \u001b[1mword\u001b[0m  thre\n      \u001b[1ms\u001b[0m     e\na---  supe\nb     rcal\n      ifra\n      gili\n      stic"
+},
+{
+"rows": [],
+"headers": [
+"two words",
+"two words"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"",
+"long header text",
+"a-b-c",
+"xxxxxxxxx"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"trailing  ",
+"co-op re-entry",
+"10.0.0.1/24 via 192.168.1.1",
+"ab-cd"
+],
+[
+"abc-def-ghi",
+"10.0.0.1/24 via 192.168.1.1",
+" ",
+"--flag"
+],
+[
+"  leading",
+"",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"True",
+"12",
+"long header text",
+"long header text"
+],
+"attrs": "maxcolwidths=-1",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"a b c"
+]
+],
+"headers": [
+"12"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒═══════╕\n│ 12    │\n╞═══════╡\n│ a b c │\n╘═══════╛"
+},
+{
+"rows": [
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"naïve café-crème"
+],
+[
+"日本語のテキスト です",
+"x--y"
+],
+[
+"end.--Start",
+"  leading"
+]
+],
+"headers": [
+"12",
+"long header text",
+"日本 語"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [],
+"headers": [
+"name",
+"True"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"end.--Start"
+]
+],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxcolwidths=1",
+"expected": "a-b-c\n-------\ne\nn\nd\n.\n-\n-\nS\nt\na\nr\nt"
+},
+{
+"rows": [
+[
+"trailing  "
+],
+[
+"a b c d e f g",
+"ab-cd"
+],
+[
+"abc-def-ghi",
+"--flag",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"a b c",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+]
+],
+"headers": [
+"日本 語",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| 日本 語   |\n|:-------|\n| trai   |\n| ling   |\n| a b    |\n| c d    |\n| e f    |\n| g      |\n| abc-   |\n| def-   |\n| ghi    |\n| a b    |\n| c      |"
+},
+{
+"rows": [],
+"headers": [
+"h",
+"name"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"one two three",
+"Look, goof-ball -- use the -b option!",
+"hello, world. again?"
+],
+[
+"end.--Start",
+"1-2-3",
+"end.--Start",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"two words",
+"xxxxxxxxx",
+"h"
+],
+"attrs": "maxcolwidths=10",
+"expected": "two words    xxxxxxxxx    h\n-----------  -----------  ------\none two      Look,        hello,\nthree        goof-ball    world.\n             -- use the   again?\n             -b option!\nend.--       1-2-3        end.--\nStart                     Start"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"",
+"end.--Start",
+""
+],
+[
+"\u001b[31m42\u001b[0m",
+"tab\tseparated\ttext",
+"日本語のテキスト です"
+]
+],
+"headers": [
+"two words",
+"xxxxxxxxx",
+"True",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"error": "ValueError"
+},
+{
+"rows": [],
+"headers": [
+"True",
+"12",
+"True"
+],
+"attrs": "maxcolwidths=None",
+"expected": "True    12    True\n------  ----  ------"
+},
+{
+"rows": [
+[
+"hello, world. again?",
+"a b c"
+],
+[
+"trailing  ",
+"end.--Start"
+],
+[
+"",
+"a---b"
+]
+],
+"headers": [
+"name",
+"name",
+"two words",
+"a-b-c"
+],
+"attrs": "maxcolwidths=8, tablefmt='rst'",
+"expected": "========  ======\nname      name\n========  ======\nhello,    a b c\nworld.\nagain?\ntrailing  end.--\n          Start\n..        a---b\n========  ======"
+},
+{
+"rows": [
+[
+"a b c d e f g",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"a-b"
+]
+],
+"headers": [
+"two words"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "               t\n               w\n               o\n               w\n               o\n               r\n               d\n               s\n-------------  -------------------------------------\na b c d e f g  Look, goof-ball -- use the -b option!\na-b"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+null,
+"x--y"
+],
+[
+"12",
+"a b c"
+]
+],
+"headers": [
+"a-b-c",
+"h",
+"name",
+""
+],
+"attrs": "maxcolwidths=10",
+"error": "TypeError"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"two words",
+"日本 語",
+"日本 語"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"well-known self-explanatory"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+""
+]
+],
+"headers": [
+"xxxxxxxxx",
+"long header text",
+"日本 語"
+],
+"attrs": "maxcolwidths=5",
+"expected": "xxxxxxxxx\n-----------\nwell-\nknown\nself-\nexpla\nnator\ny\n\u001b[31mred\u001b[0m\n\u001b[31mtext\u001b[0m\n\u001b[31mhere\u001b[0m\ndone"
+},
+{
+"rows": [
+[
+"a b c d e f g"
+],
+[
+null
+],
+[
+""
+]
+],
+"headers": [
+"long header text",
+"True"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"-7",
+"abc-def-ghi",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"True",
+"a-b",
+"é-é é-é-é",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"日本 語",
+"日本 語",
+"",
+"long header text"
+],
+"attrs": "maxcolwidths=5",
+"error": "AttributeError"
+},
+{
+"rows": [],
+"headers": [
+"a-b-c",
+"日本 語"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"end.--Start",
+"  leading"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"  leading"
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+"end.--Start",
+"naïve café-crème"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"a-b-c",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+-------------+---------+\n| xxxxxxxxx   | a-b-c   |\n+=============+=========+\n| end.--      | leading |\n| Start       |         |\n+-------------+---------+\n| \u001b[31mred\u001b[0m         | leading |\n| \u001b[31mtext\u001b[0m        |         |\n| \u001b[31mhere\u001b[0m        |         |\n| done        |         |\n+-------------+---------+\n| 10.0.0.     | end.--  |\n| 1/24        | Start   |\n| via 192     |         |\n| .168.1.     |         |\n| 1           |         |\n+-------------+---------+"
+},
+{
+"rows": [
+[
+"é-é é-é-é"
+]
+],
+"headers": [
+"12"
+],
+"attrs": "maxcolwidths=3",
+"expected": "12\n----\né-é\né-é\n-é"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+"tab\tseparated\ttext",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"end.--Start",
+null,
+[
+"a",
+"b c"
+]
+]
+],
+"headers": [
+"two words",
+"",
+"name"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+null,
+"end.--Start",
+"--flag",
+[
+"a",
+"b c"
+]
+]
+],
+"headers": [
+"日本 語",
+"two words",
+""
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+true,
+"x--y",
+"a b c",
+5
+],
+[
+"tab\tseparated\ttext",
+"a-b",
+"end.--Start",
+"end.--Start"
+],
+[
+"x--y",
+"é-é é-é-é",
+"a b c d e f g",
+"ab-cd"
+],
+[
+"well-known self-explanatory",
+"12",
+true,
+"x--y",
+[
+"a",
+"b c"
+]
+]
+],
+"headers": [
+"two words",
+"",
+"h",
+"",
+"two words"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"naïve café-crème"
+]
+],
+"headers": [
+"12"
+],
+"attrs": "maxcolwidths='5'",
+"expected": "12\n----------------\nnaïve café-crème"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+2.5,
+"12"
+]
+],
+"headers": [
+"name",
+"h"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+5,
+"supercalifragilistic",
+"3.5"
+]
+],
+"headers": [
+"two words",
+"two words",
+"h",
+"12",
+"name"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "t                       t  h                       12\nw                       w\no                       o\nw                       w\no                       o\nr                       r\nd                       d\ns                       s\n--------------------  ---  --------------------  ----\nsupercalifragilistic    5  supercalifragilistic   3.5"
+},
+{
+"rows": [
+[
+"1-2-3",
+"supercalifragilistic",
+"word1 word2-word3 word4"
+],
+[
+"é-é é-é-é"
+],
+[
+"GigabitEthernet0/0/0/1 to core"
+]
+],
+"headers": [
+"",
+"h",
+"h"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "                                h                     h\n------------------------------  --------------------  -----------------------\n1-2-3                           supercalifragilistic  word1 word2-word3 word4\né-é é-é-é\nGigabitEthernet0/0/0/1 to core"
+},
+{
+"rows": [
+[
+"12",
+[
+"a",
+"b c"
+],
+"3.5"
+],
+[
+"naïve café-crème",
+"\u001b[31m42\u001b[0m",
+"end.--Start",
+"_a_b_ c"
+],
+[
+[
+"a",
+"b c"
+],
+"GigabitEthernet0/0/0/1 to core",
+"word1 word2-word3 word4",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+]
+],
+"headers": [
+"a-b-c",
+"12",
+"h"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+"co-op re-entry",
+"hello, world. again?"
+],
+[
+"  leading",
+"True",
+"naïve café-crème"
+]
+],
+"headers": [
+"h",
+"日本 語",
+"long header text",
+"h"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+5
+]
+],
+"headers": [
+"",
+"12"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "    12\n--  ------------------\nna  \u001b[31mred text here\u001b[0m done\nïv\ne\nca\nfé\n-c\nrè\nme\n5"
+},
+{
+"rows": [
+[
+"line one\nline two",
+"well-known self-explanatory"
+],
+[
+"line one\nline two",
+"  leading"
+],
+[
+"True"
+],
+[
+"ab c"
+]
+],
+"headers": [
+"a-b-c",
+"name"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+" "
+],
+[
+"GigabitEthernet0/0/0/1 to core",
+"  leading"
+],
+[
+"10.0.0.1/24 via 192.168.1.1"
+],
+[
+"hello, world. again?",
+"1-2-3",
+"vic-mel-core1 uplink"
+]
+],
+"headers": [
+"12",
+""
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1",
+[
+"a",
+"b c"
+],
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"a-b-c",
+"日本 語",
+"",
+"two words"
+],
+"attrs": "maxcolwidths=True",
+"expected": "a-b-c    日本 語        two words\n-------  ------  --  -----------\n1        [       x   1\n0        '       x   0\n.        a       x   .\n0        '       x   0\n.        ,       x   .\n0        '       x   0\n.        b       x   .\n1        c       x   1\n/        '       x   /\n2        ]       x   2\n4                x   4\nv                x   v\ni                x   i\na                x   a\n1                x   1\n9                x   9\n2                x   2\n.                x   .\n1                x   1\n6                x   6\n8                x   8\n.                x   .\n1                x   1\n.                x   .\n1                x   1"
+},
+{
+"rows": [
+[
+"日本語のテキスト です",
+"end.--Start",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"ab c",
+"naïve café-crème",
+"\u001b[31mred text here\u001b[0m done",
+"a-b"
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+"\u001b[31mred text here\u001b[0m done",
+"hello, world. again?"
+],
+[
+"tab\tseparated\ttext",
+"_a_b_ c"
+]
+],
+"headers": [
+"two words",
+"two words",
+"h",
+""
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "two words    two words           h\n-----------  ------------------  --------\n日本           end.--Start         Look,\n語の                               goof-\nテキ                               ball --\nスト                               use the\nです                               -b\n                                 option!\na            naïve café-crème    \u001b[31mred text\u001b[0m\n                                 \u001b[31mhere\u001b[0m\nb                                done\n10           \u001b[31mred text here\u001b[0m done  hello,\n.0                               world.\n.0                               again?\n.1\n/2\n4\nvi\na\n19\n2.\n16\n8.\n1.\n1\nta           _a_b_ c\nb\nse\npa\nra\nte\nd\nte\nxt"
+},
+{
+"rows": [
+[
+"hello, world. again?",
+" ",
+"supercalifragilistic"
+]
+],
+"headers": [
+"name",
+"long header text",
+"h"
+],
+"attrs": "maxcolwidths=10",
+"expected": "name    long header text    h\n------  ------------------  ----------\nhello,                      supercalif\nworld.                      ragilistic\nagain?"
+},
+{
+"rows": [
+[
+"--flag",
+"supercalifragilistic",
+"a b c d e f g",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"--flag",
+"a---b",
+"line one\nline two",
+"line one\nline two",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"True",
+"h",
+"two words",
+"12",
+"True"
+],
+"attrs": "maxheadercolwidths=4",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"a b c"
+]
+],
+"headers": [
+"True"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+------+\n| True |\n+------+\n| \u001b[31mred\u001b[0m  |\n| \u001b[31mtext\u001b[0m |\n| \u001b[31mhere\u001b[0m |\n| done |\n| xxxx |\n| xxxx |\n| xxxx |\n| xxxx |\n| xxxx |\n| xxxx |\n|  x   |\n| a b  |\n|  c   |\n+------+"
+},
+{
+"rows": [
+[
+"hello, world. again?"
+],
+[
+"trailing  "
+],
+[
+"co-op re-entry",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"1-2-3",
+"hello, world. again?"
+]
+],
+"headers": [
+"two words",
+"日本 語"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "two words\n--------------------\nhello, world. again?\ntrailing\nco-op re-entry\n1-2-3"
+},
+{
+"rows": [
+[
+"",
+"日本語のテキスト です",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"vic-mel-core1 uplink"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"tab\tseparated\ttext",
+"ab c",
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"long header text",
+"two words",
+"12",
+"h",
+""
+],
+"attrs": "maxcolwidths=1",
+"expected": "long header text    two words    12    h\n------------------  -----------  ----  ---\n                    日            x     v\n                    本            x     i\n                    語            x     c\n                    の            x     -\n                    テ            x     m\n                    キ            x     e\n                    ス            x     l\n                    ト            x     -\n                    で            x     c\n                    す            x     o\n                                 x     r\n                                 x     e\n                                 x     1\n                                 x     u\n                                 x     p\n                                 x     l\n                                 x     i\n                                 x     n\n                                 x     k\n                                 x\n                                 x\n                                 x\n                                 x\n                                 x\n                                 x\n\u001b                   t            a     w\n[                   a            b     o\n3                   b            c     r\n1                   s                  d\nm                   e                  1\nr                   p                  w\ne                   a                  o\nd                   r                  r\nt                   a                  d\ne                   t                  2\nx                   e                  -\nt                   d                  w\nh                   t                  o\ne                   e                  r\nr                   x                  d\ne\u001b[0m                   t                  3\nd                                      w\no                                      o\nn                                      r\ne                                      d\n                                       4"
+},
+{
+"rows": [
+[
+"naïve café-crème"
+],
+[
+"日本語のテキスト です"
+],
+[
+"a b c"
+]
+],
+"headers": [
+"two words"
+],
+"attrs": "maxcolwidths='5'",
+"expected": "two words\n----------------\nnaïve café-crème\n日本語のテキスト です\na b c"
+},
+{
+"rows": [
+[
+"a-b",
+"supercalifragilistic",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"long header text",
+"12",
+"日本 語"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "long header text    12    日本 語\n------------------  ----  ------\na-b                 supe  well\n                    rcal  -kno\n                    ifra  wn s\n                    gili  elf-\n                    stic  expl\n                          anat\n                          ory"
+},
+{
+"rows": [
+[
+"  leading"
+],
+[
+"line one\nline two",
+"co-op re-entry"
+]
+],
+"headers": [
+"12",
+"True"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "12\n--------\nleading\nline one\nline two"
+},
+{
+"rows": [],
+"headers": [
+"name",
+"True",
+""
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4"
+],
+[
+"word1 word2-word3 word4"
+],
+[
+"x--y"
+],
+[
+"line one\nline two"
+]
+],
+"headers": [
+""
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"expected": "\n----\nword\n1 wo\nrd2-\nword\n3 wo\nrd4\nword\n1 wo\nrd2-\nword\n3 wo\nrd4\nx--y\nline\none\nline\ntwo"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+" ",
+5,
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"h",
+"long header text",
+"True",
+"h"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+-------+--------------------+--------+---------+\n| h     | long header text   |   True | h       |\n+=======+====================+========+=========+\n| naïve |                    |      5 | Look,   |\n| café- |                    |        | goof-   |\n| crème |                    |        | ball -- |\n|       |                    |        | use the |\n|       |                    |        | -b      |\n|       |                    |        | option! |\n+-------+--------------------+--------+---------+"
+},
+{
+"rows": [],
+"headers": [
+"two words",
+"True",
+"日本 語"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"xxxxxxxxx",
+"12"
+],
+"attrs": "maxcolwidths=2.5",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"--flag",
+"12",
+"  leading"
+]
+],
+"headers": [
+"",
+"True",
+"a-b-c"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "                 True  a-b-c\né-é    --flag      12  lead\né-é-é                  ing"
+},
+{
+"rows": [
+[
+"ab-cd",
+"-7"
+],
+[
+"\u001b[31m42\u001b[0m",
+"é-é é-é-é"
+],
+[
+"ab c",
+"é-é é-é-é"
+],
+[
+"naïve café-crème",
+"supercalifragilistic"
+]
+],
+"headers": [
+"h",
+"日本 語"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"error": "ValueError"
+},
+{
+"rows": [],
+"headers": [
+"a-b-c",
+"True"
+],
+"attrs": "maxcolwidths=1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"ab c",
+"ab c"
+],
+[
+"well-known self-explanatory"
+],
+[
+"",
+"ab-cd"
+]
+],
+"headers": [
+"True",
+"name"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "True                         name\n---------------------------  ------\nab c                        ab c\nwell-known self-explanatory\n                             ab-cd"
+},
+{
+"rows": [
+[
+"--flag",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"a-b-c",
+"日本 語",
+"",
+"name"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "a-b-c    日本 語\n-------  ------\n--fl     tab\nag       sepa\n         rate\n         d\n         text"
+},
+{
+"rows": [
+[
+"end.--Start",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"a-b"
+],
+[
+"hello, world. again?"
+]
+],
+"headers": [
+"a-b-c",
+"long header text"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>a-b-c                  </th><th>long header text             </th></tr>\n</thead>\n<tbody>\n<tr><td>end.\n--\nStart          </td><td>xxxxx\nxxxxx\nxxxxx\nxxxxx\nxxxxx</td></tr>\n<tr><td>a-b                    </td><td>                             </td></tr>\n<tr><td>hello\n, wor\nld. a\ngain?</td><td>                             </td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+"\u001b[31m42\u001b[0m",
+"a b c d e f g"
+],
+[
+"naïve café-crème",
+"x--y"
+],
+[
+"vic-mel-core1 uplink",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+]
+],
+"headers": [
+"日本 語",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "日本 語                  xxxxxxxxx\n--------------------  -----------\n\u001b[31m42\u001b[0m                    a b c\n                      d e f\n                      g\nnaïve café-crème      x--y\nvic-mel-core1 uplink  xxxxxx\n                      xxxxxx\n                      xxxxxx\n                      xxxxxx\n                      x"
+},
+{
+"rows": [
+[
+"",
+"\u001b[31mred text here\u001b[0m done",
+"abc-def-ghi",
+"1-2-3"
+]
+],
+"headers": [
+"True",
+"",
+"long header text",
+"name"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"x--y",
+"well-known self-explanatory"
+],
+[
+""
+],
+[
+"  leading"
+],
+[
+"end.--Start"
+]
+],
+"headers": [
+"12"
+],
+"attrs": "maxheadercolwidths=4",
+"expected": "             12\n-----------  ---------------------------\nx--y         well-known self-explanatory\n\nleading\nend.--Start"
+},
+{
+"rows": [
+[
+"Look, goof-ball -- use the -b option!",
+"a b c d e f g",
+"1-2-3"
+]
+],
+"headers": [
+"a-b-c",
+"a-b-c",
+"日本 語",
+"a-b-c"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "a-b-c    a-b-c    日本 語\nLook,    a b c    1-2-3\ngoof-    d e f\nball     g\n-- use\nthe -b\noption\n!"
+},
+{
+"rows": [
+[
+"abc-def-ghi"
+],
+[
+"_a_b_ c"
+],
+[
+"one two three",
+"ab c"
+],
+[
+"vic-mel-core1 uplink"
+]
+],
+"headers": [
+"h",
+"long header text"
+],
+"attrs": "maxcolwidths=3",
+"expected": "h\n---\nabc\n-de\nf-\nghi\n_a_\nb_\nc\none\ntwo\nthr\nee\nvic\n-me\nl-c\nore\n1 u\npli\nnk"
+},
+{
+"rows": [
+[
+"trailing  ",
+"abc-def-ghi",
+"1-2-3"
+],
+[
+"  leading",
+"end.--Start",
+"vic-mel-core1 uplink",
+"co-op re-entry"
+]
+],
+"headers": [
+"a-b-c",
+"True",
+"",
+"a-b-c"
+],
+"attrs": "maxheadercolwidths=1",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"",
+"é-é é-é-é",
+"Look, goof-ball -- use the -b option!",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"long header text",
+"",
+"日本 語",
+"日本 語",
+"h"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>long header text  </th><th>         </th><th>日本 語                                   </th><th>日本 語              </th></tr>\n</thead>\n<tbody>\n<tr><td>                  </td><td>é-é\né-é-é</td><td>Look,\ngoof-\nball\n--\nuse\nthe\n-b op\ntion!</td><td>\u001b[31mred\u001b[0m\n\u001b[31mtext\u001b[0m\n\u001b[31mhere\u001b[0m\ndone</td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+[
+"a",
+"b c"
+],
+"word1 word2-word3 word4",
+123456789,
+"ab-cd",
+[
+"a",
+"b c"
+]
+]
+],
+"headers": [
+"a-b-c",
+"12",
+"True",
+"True"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "              a-b-c                           12  True    True\n------------  -----------------------  ---------  ------  ------------\n['a', 'b c']  word1 word2-word3 word4  123456789  ab-cd   ['a', 'b c']"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1",
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+" ",
+"word1 word2-word3 word4"
+],
+[
+"1-2-3"
+]
+],
+"headers": [
+"two words",
+""
+],
+"attrs": "maxheadercolwidths=4",
+"expected": "two\nword\ns\n---------------------------  ------------------------------\n10.0.0.1/24 via 192.168.1.1  GigabitEthernet0/0/0/1 to core\n                             word1 word2-word3 word4\n1-2-3"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"well-known self-explanatory"
+],
+[
+"--flag"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"日本 語",
+"a-b-c"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>                               </th><th>日本 語                              </th><th>a-b-c                          </th></tr>\n</thead>\n<tbody>\n<tr><td>10.0.\n0.1/2\n4 via\n192.1\n68.1.\n1</td><td>xxxxx\nxxxxx\nxxxxx\nxxxxx\nxxxxx     </td><td>well-\nknown\nself-\nexpla\nnator\ny</td></tr>\n<tr><td>--fla\ng                        </td><td>                                  </td><td>                               </td></tr>\n<tr><td>\u001b[31mred\u001b[0m\n\u001b[31mtext\u001b[0m\n\u001b[31mhere\u001b[0m\ndone             </td><td>Gigab\nitEth\nernet\n0/0/0\n/1 to\ncore</td><td>                               </td></tr>\n<tr><td>tab\nsepar\nated\ntext            </td><td>                                  </td><td>                               </td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [],
+"headers": [
+"h",
+"long header text",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"hello, world. again?",
+123456789
+]
+],
+"headers": [
+"name",
+"name"
+],
+"attrs": "maxcolwidths=8, tablefmt='rst'",
+"expected": "======  =========\nname         name\n======  =========\nhello,  123456789\nworld.\nagain?\n======  ========="
+},
+{
+"rows": [
+[
+"日本語のテキスト です"
+],
+[
+"--flag"
+],
+[
+"well-known self-explanatory"
+]
+],
+"headers": [
+"two words",
+"h"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>two words                      </th></tr>\n</thead>\n<tbody>\n<tr><td>日本語のテ\nキスト\nです                   </td></tr>\n<tr><td>--fla\ng                        </td></tr>\n<tr><td>well-\nknown\nself-\nexpla\nnator\ny</td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4",
+"hello, world. again?"
+]
+],
+"headers": [
+"True",
+"日本 語",
+"two words"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "True    日本 語\n------  ------\nword    hell\n1 wo    o, w\nrd2-    orld\nword    . ag\n3 wo    ain?\nrd4"
+},
+{
+"rows": [
+[
+"co-op re-entry",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+]
+],
+"headers": [
+"日本 語",
+"True",
+"h",
+"日本 語"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"ab c",
+"ab c"
+]
+],
+"headers": [
+"日本 語",
+"True",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+------+------+-------+\n| 日本 語 | True | a-b-c |\n+------+------+-------+\n| é-é  |  a   |   a   |\n| é-é- |  b   |   b   |\n|  é   |  c   |   c   |\n+------+------+-------+"
+},
+{
+"rows": [],
+"headers": [
+"long header text"
+],
+"attrs": "maxcolwidths=5",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"x--y",
+"tab\tseparated\ttext"
+],
+[
+"10.0.0.1/24 via 192.168.1.1"
+],
+[
+"naïve café-crème"
+],
+[
+"a---b"
+]
+],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "                             x\n                             x\n                             x\n                             x\n                             x\n                             x\n                             x\n                             x\n                             x\n---------------------------  ------------------\nx--y                         tab\tseparated\ttext\n10.0.0.1/24 via 192.168.1.1\nnaïve café-crème\na---b"
+},
+{
+"rows": [
+[
+"hello, world. again?"
+]
+],
+"headers": [
+"name",
+""
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"GigabitEthernet0/0/0/1 to core",
+"a---b",
+"--flag"
+]
+],
+"headers": [
+"a-b-c",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"Look, goof-ball -- use the -b option!",
+"_a_b_ c",
+"12",
+"line one\nline two"
+]
+],
+"headers": [
+"long header text",
+"long header text",
+"",
+"",
+"two words"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"expected": "lon     lon\ng h     g h\nead     ead\ner      er\ntex     tex\nt       t\n------  -----  --  ----\nLook,   _a_b_  12  line\ngoof-   c          one\nball               line\n-- use             two\nthe -b\noption\n!"
+},
+{
+"rows": [
+[
+"well-known self-explanatory",
+""
+]
+],
+"headers": [
+"xxxxxxxxx",
+"two words",
+"two words"
+],
+"attrs": "maxcolwidths=3",
+"expected": "xxxxxxxxx    two words\n-----------  -----------\nwel\nl-k\nnow\nn s\nelf\n-ex\npla\nnat\nory"
+},
+{
+"rows": [
+[
+"one two three",
+"end.--Start"
+]
+],
+"headers": [
+"long header text",
+"long header text"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+--------------------+--------------------+\n| long header text   | long header text   |\n+====================+====================+\n| one two            | end.--             |\n| three              | Start              |\n+--------------------+--------------------+"
+},
+{
+"rows": [
+[
+"a---b",
+"tab\tseparated\ttext"
+],
+[
+"Look, goof-ball -- use the -b option!",
+" "
+]
+],
+"headers": [
+"",
+"a-b-c",
+"True"
+],
+"attrs": "maxcolwidths=5",
+"expected": "       a-b-c\n-----  -------\na---b  tab\n       separ\n       ated\n       text\nLook,\ngoof-\nball\n--\nuse\nthe\n-b op\ntion!"
+},
+{
+"rows": [],
+"headers": [
+"h",
+"日本 語",
+"True"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1",
+"vic-mel-core1 uplink",
+"a-b"
+]
+],
+"headers": [
+"name",
+"h",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "name    h                     xxxxxxxxx\n------  --------------------  -----------\n10      vic-mel-core1 uplink  a-b\n.0\n.0\n.1\n/2\n4\nvi\na\n19\n2.\n16\n8.\n1.\n1"
+},
+{
+"rows": [
+[
+"\u001b[31m42\u001b[0m"
+],
+[
+"-7"
+],
+[
+true
+]
+],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"expected": "  a-b-c\n-------\n     \u001b[31m42\u001b[0m\n     -7\n   True"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"a b c d e f g",
+5,
+null
+],
+[
+"a---b",
+"x--y",
+"x--y"
+],
+[
+"_a_b_ c",
+"x--y",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"x--y"
+],
+[
+"  leading",
+"x--y",
+[
+"a",
+"b c"
+],
+"hello, world. again?",
+"日本語のテキスト です"
+]
+],
+"headers": [
+"True",
+"日本 語",
+"name",
+"",
+"h"
+],
+"attrs": "maxcolwidths=1",
+"error": "TypeError"
+},
+{
+"rows": [],
+"headers": [
+"True"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"line one\nline two"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"two words"
+],
+"attrs": "maxcolwidths=10",
+"expected": "xxxxxxxxx\n-----------\nline one\nline two"
+},
+{
+"rows": [],
+"headers": [
+"xxxxxxxxx",
+"a-b-c",
+"long header text",
+"日本 語",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"h",
+"True",
+"a-b-c"
+],
+"attrs": "maxcolwidths=[4]",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"long header text",
+"xxxxxxxxx",
+"12",
+"a-b-c"
+],
+"attrs": "maxcolwidths=1",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"two words",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"naïve café-crème"
+],
+[
+"co-op re-entry",
+"a---b",
+"a b c"
+]
+],
+"headers": [
+"12",
+"h",
+"name"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "12      h\nxxxxxx  naïve\nxxxxxx  café-\nxxxxxx  crème\nxxxxxx\nx\nco-op   a---b\nre-\nentry"
+},
+{
+"rows": [
+[
+"True",
+123456789,
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+"well-known self-explanatory",
+"a b c d e f g",
+""
+],
+[
+5,
+"Look, goof-ball -- use the -b option!",
+"10.0.0.1/24 via 192.168.1.1",
+"co-op re-entry"
+]
+],
+"headers": [
+"",
+"two words",
+"a-b-c",
+"long header text"
+],
+"attrs": "maxcolwidths=10",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"one two three",
+"10.0.0.1/24 via 192.168.1.1",
+"tab\tseparated\ttext",
+"True"
+],
+[
+"end.--Start",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"word1 word2-word3 word4",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"--flag",
+"vic-mel-core1 uplink",
+"a---b",
+"ab-cd"
+]
+],
+"headers": [
+"12",
+"h",
+"日本 語",
+"True",
+"12"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "  12  h     日本 語                         True                     12\n----  ----  ---------------------------  -----------------------  -------------------------\n   0  one   10.0.0.1/24 via 192.168.1.1  tab\tseparated\ttext       True\n      two\n      thre\n      e\n   1  end.  xxxxxxxxxxxxxxxxxxxxxxxxx    word1 word2-word3 word4  xxxxxxxxxxxxxxxxxxxxxxxxx\n      --St\n      art\n   2  --fl  vic-mel-core1 uplink         a---b                    ab-cd\n      ag"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+"é-é é-é-é"
+],
+[
+"end.--Start",
+"a b c d e f g"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"abc-def-ghi"
+],
+[
+" ",
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"name",
+"12"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "name    12\n------  -------------------------------------\nvi      é-é é-é-é\nc-\nme\nl-\nco\nre\n1\nup\nli\nnk\nen      a b c d e f g\nd.\n--\nSt\nar\nt\n\u001b[      abc-def-ghi\n31\nmr\ned\nte\nxt\nhe\nre\u001b[0m\ndo\nne\n        Look, goof-ball -- use the -b option!"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+"co-op re-entry"
+]
+],
+"headers": [
+"two words",
+"name",
+"True"
+],
+"attrs": "maxcolwidths=3",
+"expected": "two words    name\n-----------  ------\nsup          co-\nerc          op\nali          re-\nfra          ent\ngil          ry\nist\nic"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core",
+"vic-mel-core1 uplink",
+"ab-cd",
+"a-b"
+],
+[
+"a---b",
+"a-b",
+"line one\nline two",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"ab c"
+],
+[
+"trailing  ",
+"\u001b[31mred text here\u001b[0m done",
+""
+]
+],
+"headers": [
+"",
+"long header text",
+"two words",
+"日本 語",
+"日本 語"
+],
+"attrs": "maxcolwidths=[4]",
+"expected": "      long header text      two words    日本 語\n----  --------------------  -----------  -------------------------\nGiga  vic-mel-core1 uplink  ab-cd        a-b\nbitE\nther\nnet0\n/0/0\n/1\nto\ncore\na---  a-b                   line one     xxxxxxxxxxxxxxxxxxxxxxxxx\nb                           line two\ntrai  \u001b[31mred text here\u001b[0m done\nling"
+},
+{
+"rows": [
+[
+"co-op re-entry",
+"Look, goof-ball -- use the -b option!",
+"ab c"
+],
+[
+"a b c d e f g",
+"hello, world. again?"
+]
+],
+"headers": [
+"",
+"",
+"long header text"
+],
+"attrs": "maxcolwidths=-1",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "a-b-c\n-------\n\u001b[\n1m\nbo\nld\nlo\nng\nwo\nrd\ns\u001b[0m"
+},
+{
+"rows": [
+[
+"Look, goof-ball -- use the -b option!",
+"word1 word2-word3 word4",
+"a---b",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"word1 word2-word3 word4",
+"a---b",
+"a-b",
+"1-2-3"
+],
+[
+"a b c",
+"tab\tseparated\ttext",
+"trailing  ",
+""
+]
+],
+"headers": [
+"two words",
+"a-b-c",
+"a-b-c",
+"日本 語"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"  leading",
+"hello, world. again?",
+""
+]
+],
+"headers": [
+"a-b-c",
+"long header text",
+"name",
+"a-b-c"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒═════════╤══════════════════════╤═══════╕\n│ a-b     │ lon                  │ nam   │\n│ -c      │ g h                  │ e     │\n│         │ ead                  │       │\n│         │ er                   │       │\n│         │ tex                  │       │\n│         │ t                    │       │\n╞═════════╪══════════════════════╪═══════╡\n│ leading │ hello, world. again? │       │\n╘═════════╧══════════════════════╧═══════╛"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done",
+"x--y"
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+""
+]
+],
+"headers": [
+"two words",
+"name"
+],
+"attrs": "maxheadercolwidths=4",
+"expected": "two                          name\nword\ns\n---------------------------  ------\n\u001b[31mred text here\u001b[0m done           x--y\n10.0.0.1/24 via 192.168.1.1"
+},
+{
+"rows": [],
+"headers": [
+"True",
+"日本 語"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"well-known self-explanatory",
+"True",
+2.5,
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"a-b",
+"-7",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+]
+],
+"headers": [
+"h",
+"h",
+"xxxxxxxxx",
+"h"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"error": "AttributeError"
+},
+{
+"rows": [],
+"headers": [
+"two words",
+"name",
+"",
+"h"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"tab\tseparated\ttext",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"a-b"
+],
+[
+"well-known self-explanatory",
+"well-known self-explanatory",
+"one two three"
+],
+[
+"  leading",
+"naïve café-crème",
+"  leading"
+]
+],
+"headers": [
+"long header text",
+"two words",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "long header text             two words    xxxxxxxxx\n---------------------------  -----------  -------------\ntab\tseparated\ttext           xxxxxx       a-b\n                             xxxxxx\n                             xxxxxx\n                             xxxxxx\n                             x\nwell-known self-explanatory  well-        one two three\n                             known\n                             self-e\n                             xplana\n                             tory\nleading                      naïve        leading\n                             café-\n                             crème"
+},
+{
+"rows": [
+[
+"tab\tseparated\ttext",
+"ab c",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"日本 語",
+"日本 語"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"expected": "    日本 語    日本 語\n--  ------  ------------------\nta  a       tab\tseparated\ttext\nb   b\nse  c\npa\nra\nte\nd\nte\nxt"
+},
+{
+"rows": [],
+"headers": [
+"True"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"3.5",
+"hello, world. again?",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"name",
+"",
+"long header text",
+"name"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "  name       long header text      name\n------  ---  --------------------  ---------------------------\n     0  3.5  hello, world. again?  10.0.0.1/24 via 192.168.1.1"
+},
+{
+"rows": [],
+"headers": [
+"12",
+"日本 語",
+"two words"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+"GigabitEthernet0/0/0/1 to core",
+"tab\tseparated\ttext"
+],
+[
+"end.--Start",
+"GigabitEthernet0/0/0/1 to core",
+null
+]
+],
+"headers": [
+"xxxxxxxxx",
+"12",
+"xxxxxxxxx",
+"12"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core",
+"_a_b_ c",
+"\u001b[31mred text here\u001b[0m done",
+"a b c d e f g"
+]
+],
+"headers": [
+"True",
+"two words",
+"12",
+"日本 語",
+"a-b-c"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"trailing  ",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"trailing  ",
+"naïve café-crème"
+]
+],
+"headers": [
+"long header text",
+"name"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"a---b",
+"ab-cd"
+],
+[
+"word1 word2-word3 word4",
+"",
+"x--y"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"x--y",
+"ab-cd"
+],
+[
+"GigabitEthernet0/0/0/1 to core",
+"naïve café-crème",
+"vic-mel-core1 uplink"
+]
+],
+"headers": [
+"",
+"a-b-c",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"1-2-3"
+],
+[
+"tab\tseparated\ttext",
+"hello, world. again?",
+"end.--Start"
+],
+[
+"x--y",
+"x--y"
+]
+],
+"headers": [
+"two words",
+"12",
+""
+],
+"attrs": "maxheadercolwidths=4",
+"expected": "two                 12\nword\ns\n------------------  --------------------\nnaïve café-crème    1-2-3\ntab\tseparated\ttext  hello, world. again?\nx--y                x--y"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+"_a_b_ c",
+"end.--Start"
+],
+[
+"end.--Start",
+"é-é é-é-é",
+"1-2-3",
+"trailing  "
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"x--y"
+]
+],
+"headers": [
+"a-b-c",
+"name",
+"日本 語"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"expected": "a-b-c    name    日本 語\n-------  ------  ------\n_a_b     _a_b    end.\n_ c      _ c     --St\n                 art\nend.     é-é     1-2-\n--St     é-é-    3\nart      é\n\u001b[31mred\u001b[0m      x--y\n\u001b[31mtext\u001b[0m\n\u001b[31mhere\u001b[0m\ndone"
+},
+{
+"rows": [],
+"headers": [
+"long header text",
+"12"
+],
+"attrs": "maxcolwidths=None",
+"expected": "long header text    12\n------------------  ----"
+},
+{
+"rows": [],
+"headers": [
+"True",
+"h"
+],
+"attrs": "maxcolwidths=1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+"a-b",
+"co-op re-entry",
+true
+],
+[
+5,
+"Look, goof-ball -- use the -b option!",
+"-7",
+" "
+]
+],
+"headers": [
+"True",
+"two words",
+""
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"ab c"
+],
+[
+"supercalifragilistic"
+],
+[
+"a b c d e f g",
+"supercalifragilistic"
+],
+[
+"co-op re-entry"
+]
+],
+"headers": [
+"long header text",
+""
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"expected": "  long header text\n------------------  -----\n                 0  a\n                    b c\n                 1  super\n                    calif\n                    ragil\n                    istic\n                 2  a b c\n                    d e f\n                    g\n                 3  co-op\n                    re-\n                    entry"
+},
+{
+"rows": [
+[
+"",
+"supercalifragilistic",
+"é-é é-é-é",
+"a b c"
+],
+[
+"co-op re-entry",
+"word1 word2-word3 word4",
+"3.5",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+[
+"a",
+"b c"
+],
+"a---b",
+"naïve café-crème",
+[
+"a",
+"b c"
+]
+]
+],
+"headers": [
+"two words",
+"two words",
+"xxxxxxxxx",
+"long header text"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"well-known self-explanatory",
+"line one\nline two",
+"_a_b_ c",
+"line one\nline two",
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"12",
+"xxxxxxxxx",
+"xxxxxxxxx",
+"a-b-c"
+],
+"attrs": "maxcolwidths=None",
+"expected": "                             12        xxxxxxxxx    xxxxxxxxx    a-b-c\n---------------------------  --------  -----------  -----------  ---------------\nwell-known self-explanatory  line one  _a_b_ c      line one     \u001b[1mbold long words\u001b[0m\n                             line two               line two"
+},
+{
+"rows": [
+[
+"3.5",
+"10.0.0.1/24 via 192.168.1.1",
+"naïve café-crème",
+"x--y"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"long header text",
+"name",
+"a-b-c"
+],
+"attrs": "maxcolwidths=8, tablefmt='rst'",
+"expected": "===========  ==================  ======  =======\n  xxxxxxxxx  long header text    name    a-b-c\n===========  ==================  ======  =======\n        3.5  10.0.0.1            naïve   x--y\n             /24 via             café-\n             192.168.            crème\n             1.1\n===========  ==================  ======  ======="
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m",
+"a b c d e f g"
+]
+],
+"headers": [
+"long header text",
+"12",
+"True"
+],
+"attrs": "maxcolwidths=1",
+"expected": "long header text    12\n------------------  ----\n\u001b                   a\n[                   b\n1                   c\nm                   d\nb                   e\no                   f\nl                   g\nd\nl\no\nn\ng\nw\no\nr\nd\ns\u001b[0m"
+},
+{
+"rows": [],
+"headers": [
+"",
+"name"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"--flag"
+]
+],
+"headers": [
+"12"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "12\n------\n--flag"
+},
+{
+"rows": [
+[
+"a b c",
+"word1 word2-word3 word4",
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"12",
+"h",
+"a-b-c",
+"a-b-c"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"expected": "12    h     a-b-c\n----  ----  -------------------------------------\na     word  Look, goof-ball -- use the -b option!\nb     1 wo\nc     rd2-\n      word\n      3 wo\n      rd4"
+},
+{
+"rows": [
+[
+"a b c",
+"\u001b[1mbold long words\u001b[0m",
+"naïve café-crème",
+"-7"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"日本語のテキスト です",
+"--flag"
+]
+],
+"headers": [
+"a-b-c",
+"long header text",
+"xxxxxxxxx",
+"name"
+],
+"attrs": "maxcolwidths=-1",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"a b c",
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+"a b c d e f g",
+"end.--Start"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"name"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "xxxxxxxxx      name\n-------------  ------\na b c          \u001b[1mbold\u001b[0m\n               \u001b[1mlong\u001b[0m\n               \u001b[1mwords\u001b[0m\na b c d e f g  end.--\n               Start"
+},
+{
+"rows": [
+[
+"co-op re-entry"
+],
+[
+"line one\nline two",
+"one two three"
+],
+[
+"line one\nline two"
+]
+],
+"headers": [
+"True",
+""
+],
+"attrs": "maxcolwidths=[4]",
+"expected": "True\n------\nco-\nop\nre-e\nntry\nline\none\nline\ntwo\nline\none\nline\ntwo"
+},
+{
+"rows": [
+[
+"--flag"
+],
+[
+"co-op re-entry",
+"supercalifragilistic",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"line one\nline two",
+"  leading",
+"supercalifragilistic"
+],
+[
+"--flag",
+"a-b"
+]
+],
+"headers": [
+"日本 語",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"expected": "  日本 語  xxxxxxxxx\n------  -----------\n     0  --fla\n        g\n     1  co-op\n        re-\n        entry\n     2  line\n        one\n        line\n        two\n     3  --fla\n        g"
+},
+{
+"rows": [
+[
+[
+"a",
+"b c"
+]
+]
+],
+"headers": [
+"12",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| 12   |\n|:-----|\n| ['a' |\n| , 'b |\n| c']  |"
+},
+{
+"rows": [
+[
+"x--y",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"日本語のテキスト です",
+"one two three",
+"é-é é-é-é"
+]
+],
+"headers": [
+"12",
+"",
+"long header text",
+"日本 語"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"12",
+"\u001b[31m42\u001b[0m",
+"日本語のテキスト です",
+"_a_b_ c"
+],
+[
+"well-known self-explanatory",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+123456789
+],
+[
+"line one\nline two",
+"naïve café-crème",
+"vic-mel-core1 uplink"
+],
+[
+"hello, world. again?",
+"GigabitEthernet0/0/0/1 to core",
+"a---b"
+]
+],
+"headers": [
+"two words",
+"two words",
+"a-b-c",
+"two words"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"error": "ValueError"
+},
+{
+"rows": [],
+"headers": [
+"12"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"ab c"
+],
+[
+"1-2-3",
+"a b c d e f g",
+"ab-cd"
+],
+[
+2.5,
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"a-b-c"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink"
+],
+[
+"é-é é-é-é",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"日本 語",
+"two words"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+------+\n| 日本 語 |\n+------+\n| vic- |\n| mel- |\n| core |\n| 1 up |\n| link |\n| é-é  |\n| é-é- |\n|  é   |\n+------+"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"abc-def-ghi",
+null,
+""
+],
+[
+"tab\tseparated\ttext",
+"\u001b[31m42\u001b[0m",
+"ab c",
+"a b c"
+],
+[
+"a-b",
+"trailing  ",
+"10.0.0.1/24 via 192.168.1.1",
+"1-2-3",
+"a---b"
+],
+[
+"one two three",
+null,
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"日本 語",
+"long header text",
+"h",
+"h"
+],
+"attrs": "maxheadercolwidths=4",
+"expected": "日本 語                long         h                            h\n                    head\n                    er\n                    text\n------------------  -----------  ---------------------------  -----\né-é é-é-é           abc-def-ghi\ntab\tseparated\ttext  \u001b[31m42\u001b[0m           a                            a b c\na-b                 trailing     10.0.0.1/24 via 192.168.1.1  1-2-3\none two three                    word1 word2-word3 word4"
+},
+{
+"rows": [
+[
+"ab c",
+" ",
+123456789,
+"a-b"
+]
+],
+"headers": [
+"日本 語",
+"a-b-c",
+"True",
+"two words",
+"日本 語"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"expected": "日本 語    a-b-c    True    two words\n------  -------  ------  -----------\na                1234    a-b\nb                5678\nc                9"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"a-b-c"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+[
+"a",
+"b c"
+]
+]
+],
+"headers": [
+"日本 語"
+],
+"attrs": "maxcolwidths=-1",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+" ",
+"\u001b[31mred text here\u001b[0m done",
+"x--y"
+],
+[
+"supercalifragilistic",
+"one two three",
+"ab-cd"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"é-é é-é-é"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"日本 語",
+"xxxxxxxxx",
+"True"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "xxxxxxxxx    日本 語                xxxxxxxxx\n-----------  ------------------  -----------\n             \u001b[31mred text here\u001b[0m done  x--y\nsu           one two three       ab-cd\npe\nrc\nal\nif\nra\ngi\nli\nst\nic\nLo           é-é é-é-é\nok\n,\ngo\nof\n-b\nal\nl\n--\nus\ne\nth\ne\n-b\nop\nti\non\n!"
+},
+{
+"rows": [
+[
+"a b c",
+"",
+true,
+"ab-cd"
+]
+],
+"headers": [
+"two words",
+"a-b-c",
+"",
+"h",
+"日本 語"
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"expected": "  two words  a-b-c        h     日本 語\n-----------  -------  --  ----  ------\n          0  a b c        True  ab-cd"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done",
+"naïve café-crème"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"\u001b[1mbold long words\u001b[0m",
+"x--y",
+"trailing  "
+],
+[
+"--flag",
+"\u001b[31mred text here\u001b[0m done",
+"ab c"
+],
+[
+2.5,
+"-7",
+"co-op re-entry"
+]
+],
+"headers": [
+"h",
+"two words",
+"",
+"long header text"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"expected": "h       two\n        wor\n        ds\n------  -----\n\u001b[31mred\u001b[0m     naïve\n\u001b[31mtext\u001b[0m    café-\n\u001b[31mhere\u001b[0m    crème\ndone\nLook,   \u001b[1mbold\u001b[0m\ngoof-   \u001b[1mlong\u001b[0m\nball    \u001b[1mwords\u001b[0m\n-- use\nthe -b\noption\n!\n--flag  \u001b[31mred\u001b[0m\n        \u001b[31mtext\u001b[0m\n        \u001b[31mhere\u001b[0m\n        done\n2.5     -7"
+},
+{
+"rows": [
+[
+"",
+"a b c",
+"a---b",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"",
+"hello, world. again?",
+"co-op re-entry",
+"ab c",
+123456789
+],
+[
+"supercalifragilistic",
+"abc-def-ghi",
+"a b c d e f g",
+"é-é é-é-é"
+]
+],
+"headers": [
+"h",
+"long header text",
+"日本 語",
+"long header text"
+],
+"attrs": "maxcolwidths=-1",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"--flag",
+"a---b",
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"h",
+"long header text",
+"12",
+""
+],
+"attrs": "maxcolwidths=None",
+"expected": "h       long header text    12\n------  ------------------  ---------------\n--flag  a---b               \u001b[1mbold long words\u001b[0m"
+},
+{
+"rows": [
+[
+"line one\nline two",
+"ab c",
+"日本語のテキスト です"
+],
+[
+"word1 word2-word3 word4",
+"end.--Start"
+],
+[
+"_a_b_ c",
+"a b c d e f g",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+]
+],
+"headers": [
+"日本 語",
+"True",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+------+------+-------+\n| 日本 語 | True | a-b-c |\n+------+------+-------+\n| line |  a   | 日本語の  |\n| one  |  b   | テキスト  |\n| line |  c   |  です   |\n| two  |      |       |\n| word | end. |       |\n| 1 wo | --St |       |\n| rd2- | art  |       |\n| word |      |       |\n| 3 wo |      |       |\n| rd4  |      |       |\n| _a_b | a b  | xxxx  |\n| _ c  | c d  | xxxx  |\n|      | e f  | xxxx  |\n|      |  g   | xxxx  |\n|      |      | xxxx  |\n|      |      | xxxx  |\n|      |      |   x   |\n+------+------+-------+"
+},
+{
+"rows": [
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"10.0.0.1/24 via 192.168.1.1",
+"well-known self-explanatory"
+],
+[
+"ab-cd"
+]
+],
+"headers": [
+"name",
+"name"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "                           name    name\n-------------------------  ------  ---------------------------\nxxxxxxxxxxxxxxxxxxxxxxxxx  10.0.0  well-known self-explanatory\n                           .1/24\n                           via 19\n                           2.168.\n                           1.1\nab-cd"
+},
+{
+"rows": [
+[
+"--flag"
+]
+],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"expected": "a-b-c\n-------\n--flag"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+"--flag",
+"1-2-3",
+"\u001b[31mred text here\u001b[0m done",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"h",
+"name",
+"True",
+"12",
+"True"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+------+------+------+------+------+\n|  h   | name | True |  12  | True |\n+------+------+------+------+------+\n| vic- | --fl | 1-2- | \u001b[31mred\u001b[0m  | well |\n| mel- |  ag  |  3   | \u001b[31mtext\u001b[0m | -kno |\n| core |      |      | \u001b[31mhere\u001b[0m | wn s |\n| 1 up |      |      | done | elf- |\n| link |      |      |      | expl |\n|      |      |      |      | anat |\n|      |      |      |      | ory  |\n+------+------+------+------+------+"
+},
+{
+"rows": [
+[
+"line one\nline two",
+"tab\tseparated\ttext",
+"line one\nline two",
+"a b c",
+"_a_b_ c"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"a b c d e f g",
+"line one\nline two",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"日本 語",
+"name",
+"name",
+"xxxxxxxxx"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒═══════════════════════════════════════╤════════════════════╤══════════╤════════════════════╤═════════╕\n│                                       │ 日本                 │ nam      │ nam                │ xxx     │\n│                                       │ 語                  │ e        │ e                  │ xxx     │\n│                                       │                    │          │                    │ xxx     │\n╞═══════════════════════════════════════╪════════════════════╪══════════╪════════════════════╪═════════╡\n│ line one                              │ tab\tseparated\ttext │ line one │ a b c              │ _a_b_ c │\n│ line two                              │                    │ line two │                    │         │\n├───────────────────────────────────────┼────────────────────┼──────────┼────────────────────┼─────────┤\n│ Look, goof-ball -- use the -b option! │ a b c d e f g      │ line one │ tab\tseparated\ttext │         │\n│                                       │                    │ line two │                    │         │\n╘═══════════════════════════════════════╧════════════════════╧══════════╧════════════════════╧═════════╛"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4",
+"naïve café-crème"
+],
+[
+"日本語のテキスト です",
+"1-2-3"
+],
+[
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"True",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "True    a-b-c\n------  -------\nword    naïv\n1 wo    e ca\nrd2-    fé-c\nword    rème\n3 wo\nrd4\n日本語の    1-2-\nテキスト    3\nです\n\u001b[31mred\u001b[0m\n\u001b[31mtext\u001b[0m\n\u001b[31mhere\u001b[0m\ndone\nxxxx    \u001b[1mbold\u001b[0m\nxxxx    \u001b[1mlong\u001b[0m\nxxxx    \u001b[1mword\u001b[0m\nxxxx    \u001b[1ms\u001b[0m\nxxxx\nxxxx\nx"
+},
+{
+"rows": [
+[
+"a---b",
+"line one\nline two",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"name",
+"",
+"name"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"expected": "name              name\n------  --------  ------------------\na---b   line one  \u001b[31mred text here\u001b[0m done\n        line two"
+},
+{
+"rows": [],
+"headers": [
+"12",
+"h"
+],
+"attrs": "maxcolwidths=True",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"1-2-3",
+"trailing  "
+],
+[
+"supercalifragilistic",
+""
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+"Look, goof-ball -- use the -b option!",
+"line one\nline two"
+],
+[
+"trailing  ",
+"a---b"
+]
+],
+"headers": [
+"日本 語",
+"xxxxxxxxx"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒═════════════════════════════╤═══════════════════════════════════════╕\n│ 日本                          │ xxx                                   │\n│ 語                           │ xxx                                   │\n│                             │ xxx                                   │\n╞═════════════════════════════╪═══════════════════════════════════════╡\n│ 1-2-3                       │ trailing                              │\n├─────────────────────────────┼───────────────────────────────────────┤\n│ supercalifragilistic        │                                       │\n├─────────────────────────────┼───────────────────────────────────────┤\n│ 10.0.0.1/24 via 192.168.1.1 │ Look, goof-ball -- use the -b option! │\n├─────────────────────────────┼───────────────────────────────────────┤\n│ trailing                    │ a---b                                 │\n╘═════════════════════════════╧═══════════════════════════════════════╛"
+},
+{
+"rows": [
+[
+"hello, world. again?",
+"a---b"
+]
+],
+"headers": [
+"12",
+"12"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+--------+-------+\n| 12     | 12    |\n+========+=======+\n| hello, | a---b |\n| world. |       |\n| again? |       |\n+--------+-------+"
+},
+{
+"rows": [
+[
+"\u001b[31m42\u001b[0m",
+" ",
+"",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+]
+],
+"headers": [
+"12",
+"h",
+"name",
+"long header text"
+],
+"attrs": "maxcolwidths=-1",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"end.--Start"
+],
+[
+"",
+"日本語のテキスト です"
+],
+[
+" "
+],
+[
+"a---b",
+"co-op re-entry"
+]
+],
+"headers": [
+"",
+"h"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "                  h\n----------------  ------\nnaïve café-crème  end.--\n                  Start\n                  日本語のテキ\n                  スト です\na---b             co-op\n                  re-\n                  entry"
+},
+{
+"rows": [
+[
+" ",
+"GigabitEthernet0/0/0/1 to core",
+"abc-def-ghi"
+]
+],
+"headers": [
+"",
+"two words",
+"two words"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "        two words                       two words\n--  --  ------------------------------  -----------\n 0      GigabitEthernet0/0/0/1 to core  abc-def-ghi"
+},
+{
+"rows": [
+[
+"hello, world. again?",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"\u001b[31mred text here\u001b[0m done",
+"supercalifragilistic"
+]
+],
+"headers": [
+"two words",
+"name",
+"long header text"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"end.--Start"
+],
+[
+"co-op re-entry",
+"1-2-3",
+"10.0.0.1/24 via 192.168.1.1"
+],
+[
+"ab-cd",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"hello, world. again?"
+]
+],
+"headers": [
+"12",
+"h"
+],
+"attrs": "maxcolwidths=-1",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done",
+"3.5",
+2.5
+]
+],
+"headers": [
+"xxxxxxxxx",
+"long header text"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"expected": "      xxxxxxxxx    long header text\n----  -----------  ------------------\n\u001b[31mred\u001b[0m   3.5          2.5\n\u001b[31mtext\u001b[0m\n\u001b[31mhere\u001b[0m\ndone"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+"a---b"
+],
+[
+"-7",
+"ab-cd"
+],
+[
+"",
+"-7",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"a-b-c",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| a-b-c   | a-b-c   |\n|:--------|:--------|\n| supe    | a---    |\n| rcal    | b       |\n| ifra    |         |\n| gili    |         |\n| stic    |         |\n| -7      | ab-     |\n|         | cd      |\n|         | -7      |"
+},
+{
+"rows": [],
+"headers": [
+"12",
+"long header text"
+],
+"attrs": "maxcolwidths=[4]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"x--y",
+"trailing  ",
+"a---b"
+],
+[
+"one two three"
+]
+],
+"headers": [
+"日本 語",
+"True"
+],
+"attrs": "maxcolwidths='5'",
+"expected": "               日本 語      True\n-------------  --------  ------\nx--y           trailing  a---b\none two three"
+},
+{
+"rows": [
+[
+"12",
+"日本語のテキスト です",
+"-7"
+]
+],
+"headers": [
+"a-b-c",
+"two words",
+"12",
+"two words",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=True",
+"expected": "  a-b-c  two words      12\n-------  -----------  ----\n     12  日              -7\n         本\n         語\n         の\n         テ\n         キ\n         ス\n         ト\n         で\n         す"
+},
+{
+"rows": [
+[
+"Look, goof-ball -- use the -b option!",
+"日本語のテキスト です",
+"ab c"
+],
+[
+"hello, world. again?",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"--flag",
+"Look, goof-ball -- use the -b option!",
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"h",
+"日本 語",
+"a-b-c"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "h                                      日本 語                                   a-b-c\n-------------------------------------  -------------------------------------  -----------------------\nLook, goof-ball -- use the -b option!  日本語のテキスト です                            ab c\nhello, world. again?                   xxxxxxxxxxxxxxxxxxxxxxxxx\n--flag                                 Look, goof-ball -- use the -b option!  word1 word2-word3 word4"
+},
+{
+"rows": [
+[
+"a b c",
+"abc-def-ghi",
+"10.0.0.1/24 via 192.168.1.1"
+],
+[
+" ",
+"trailing  ",
+"end.--Start"
+],
+[
+"\u001b[1mbold long words\u001b[0m",
+"  leading",
+""
+]
+],
+"headers": [
+"日本 語",
+"long header text",
+"name"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"tab\tseparated\ttext",
+"  leading"
+],
+[
+"a b c d e f g",
+"naïve café-crème"
+],
+[
+"one two three",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"naïve café-crème",
+"tab\tseparated\ttext",
+"é-é é-é-é"
+]
+],
+"headers": [
+"True",
+"long header text",
+"h"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>True             </th><th>long header text                       </th><th>h        </th></tr>\n</thead>\n<tbody>\n<tr><td>é-é\né-é-é        </td><td>tab\nsepar\nated\ntext                    </td><td>lea\nding </td></tr>\n<tr><td>a b c\nd e f\ng    </td><td>naïve\ncafé-\ncrème                      </td><td>         </td></tr>\n<tr><td>one\ntwo\nthree    </td><td>Look,\ngoof-\nball\n--\nuse\nthe\n-b op\ntion!</td><td>         </td></tr>\n<tr><td>naïve\ncafé-\ncrème</td><td>tab\nsepar\nated\ntext                    </td><td>é-é\né-é-é</td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+"hello, world. again?",
+"日本語のテキスト です"
+],
+[
+"1-2-3"
+]
+],
+"headers": [
+"日本 語"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>                       </th><th>日本 語        </th></tr>\n</thead>\n<tbody>\n<tr><td>hello\n, wor\nld. a\ngain?</td><td>日本語のテ\nキスト\nです</td></tr>\n<tr><td>1-2-3                  </td><td>            </td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+"ab-cd",
+5,
+2.5
+],
+[
+"1-2-3",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"12",
+"h"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"expected": "       12      h\n-----  ----  ---\nab-cd  5     2.5\n1-2-3  \u001b[31mred\u001b[0m\n       \u001b[31mtext\u001b[0m\n       \u001b[31mhere\u001b[0m\n       done"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core"
+]
+],
+"headers": [
+"h",
+"True"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"expected": "h\n---\nGi\nga\nbi\ntE\nth\ner\nne\nt0\n/0\n/0\n/1\nto\nco\nre"
+},
+{
+"rows": [],
+"headers": [
+"two words",
+"long header text",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+true,
+"_a_b_ c",
+"Look, goof-ball -- use the -b option!"
+],
+[
+2.5,
+"abc-def-ghi",
+"a-b"
+],
+[
+"hello, world. again?",
+"GigabitEthernet0/0/0/1 to core",
+"",
+"supercalifragilistic"
+]
+],
+"headers": [
+"h",
+"日本 語",
+"h",
+"日本 語"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "h     日本 語    h\n----  ------  -----\nTrue  _a_b    Look,\n      _ c     goof-\n              ball\n              --\n              use\n              the\n              -b op\n              tion!\n2.5   abc-    a-b\n      def-\n      ghi\nhel   Giga\nlo,   bitE\nwor   ther\nld.   net0\naga   /0/0\nin?   /1\n      to\n      core"
+},
+{
+"rows": [
+[
+"end.--Start",
+"True"
+],
+[
+"tab\tseparated\ttext",
+"a b c",
+"True",
+null
+]
+],
+"headers": [
+"h",
+"日本 語",
+"True",
+"name"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"error": "AttributeError"
+},
+{
+"rows": [],
+"headers": [
+"xxxxxxxxx",
+"a-b-c",
+"",
+"",
+"two words"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"\u001b[31m42\u001b[0m",
+123456789,
+"a b c",
+"-7"
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+"tab\tseparated\ttext",
+"Look, goof-ball -- use the -b option!",
+"naïve café-crème"
+]
+],
+"headers": [
+"h",
+"name",
+"12",
+"True"
+],
+"attrs": "maxcolwidths=True",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"_a_b_ c"
+],
+[
+"vic-mel-core1 uplink",
+" "
+]
+],
+"headers": [
+"long header text",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=True",
+"expected": "long header text\n------------------\n_\na\n_\nb\n_\nc\nv\ni\nc\n-\nm\ne\nl\n-\nc\no\nr\ne\n1\nu\np\nl\ni\nn\nk"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done",
+"  leading",
+" ",
+"end.--Start"
+]
+],
+"headers": [
+"two words",
+"xxxxxxxxx",
+"two words",
+"long header text"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"a-b",
+"\u001b[31mred text here\u001b[0m done",
+"3.5"
+],
+[
+"a b c",
+5
+],
+[
+"_a_b_ c",
+123456789
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"co-op re-entry"
+]
+],
+"headers": [
+"two words",
+"name"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "                    two words      name\n------------------  -----------  ------\na-b                 \u001b[31mred\u001b[0m             3.5\n                    \u001b[31mtext\u001b[0m\n                    \u001b[31mhere\u001b[0m\n                    done\na b c               5\n_a_b_ c             123456789\n\u001b[31mred text here\u001b[0m done  co-op\n                    re-\n                    entry"
+},
+{
+"rows": [
+[
+"a b c d e f g",
+"a b c"
+],
+[
+"supercalifragilistic",
+"1-2-3"
+],
+[
+"end.--Start",
+"tab\tseparated\ttext"
+],
+[
+"a b c d e f g",
+" "
+]
+],
+"headers": [
+"long header text",
+""
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "    long header text\n--  ------------------  ------------------\n 0  a b                 a b c\n    c d\n    e f\n    g\n 1  supe                1-2-3\n    rcal\n    ifra\n    gili\n    stic\n 2  end.                tab\tseparated\ttext\n    --St\n    art\n 3  a b\n    c d\n    e f\n    g"
+},
+{
+"rows": [
+[
+"trailing  ",
+"hello, world. again?",
+"日本語のテキスト です"
+]
+],
+"headers": [
+"long header text",
+"name",
+"12"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "    long header text    name                  12\n--  ------------------  --------------------  -----------\n 0  trai                hello, world. again?  日本語のテキスト です\n    ling"
+},
+{
+"rows": [
+[
+"a b c",
+"  leading",
+"  leading",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"two words",
+"name",
+"xxxxxxxxx",
+"h",
+"a-b-c"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "two words    name    xxxxxxxxx    h\na b c        lead    lead         10.0.0\n             ing     ing          .1/24\n                                  via 19\n                                  2.168.\n                                  1.1"
+},
+{
+"rows": [
+[
+"3.5",
+"ab-cd",
+"ab c"
+]
+],
+"headers": [
+"日本 語",
+"h",
+"long header text"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "  日本 語  h      long header text\n------  -----  ------------------\n   3.5  ab-cd  ab c"
+},
+{
+"rows": [],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"日本語のテキスト です"
+]
+],
+"headers": [
+"日本 語",
+"two words"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+---------+\n| 日本 語    |\n+=========+\n| 日本語のテキス |\n| ト です    |\n+---------+"
+},
+{
+"rows": [
+[
+"12"
+],
+[
+"a b c",
+2.5
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+123456789
+],
+[
+"\u001b[31m42\u001b[0m",
+"_a_b_ c",
+"naïve café-crème"
+]
+],
+"headers": [
+"two words",
+"h"
+],
+"attrs": "maxcolwidths='5'",
+"expected": "two words\n---------------------------\n12\na b c\n10.0.0.1/24 via 192.168.1.1\n\u001b[31m42\u001b[0m"
+},
+{
+"rows": [],
+"headers": [
+"h",
+"日本 語"
+],
+"attrs": "maxcolwidths=3",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"ab-cd",
+"trailing  ",
+"--flag",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"12",
+"name",
+"two words",
+"long header text"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"one two three"
+]
+],
+"headers": [
+"日本 語",
+"two words"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "日\n本\n語\n-------------\none two three"
+},
+{
+"rows": [
+[
+null
+]
+],
+"headers": [
+"True",
+"日本 語"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"--flag"
+]
+],
+"headers": [
+"name",
+"h",
+"12"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"expected": "name\n------\n--flag"
+},
+{
+"rows": [],
+"headers": [
+"True",
+"name",
+"h",
+""
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"name"
+],
+"attrs": "maxcolwidths=1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"  leading",
+"well-known self-explanatory"
+],
+[
+[
+"a",
+"b c"
+]
+],
+[
+5
+],
+[
+"_a_b_ c"
+]
+],
+"headers": [
+""
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"expected": "\n--  -----  -----\n 0  lea    well-\n    ding   known\n           self-\n           expla\n           nator\n           y\n 1  ['a',\n    'b\n    c']\n 2  5\n 3  _a_b_\n    c"
+},
+{
+"rows": [
+[
+"line one\nline two",
+"  leading"
+]
+],
+"headers": [
+"two words"
+],
+"attrs": "maxcolwidths=10",
+"expected": "          two words\n--------  -----------\nline one  leading\nline two"
+},
+{
+"rows": [
+[
+"line one\nline two",
+"ab-cd"
+],
+[
+"  leading"
+],
+[
+"trailing  "
+],
+[
+"",
+"GigabitEthernet0/0/0/1 to core"
+]
+],
+"headers": [
+"True"
+],
+"attrs": "maxcolwidths='5'",
+"expected": "          True\n--------  ------------------------------\nline one  ab-cd\nline two\nleading\ntrailing\n          GigabitEthernet0/0/0/1 to core"
+},
+{
+"rows": [
+[
+"a---b",
+"trailing  ",
+"_a_b_ c"
+],
+[
+"line one\nline two",
+"trailing  "
+],
+[
+"abc-def-ghi"
+],
+[
+"é-é é-é-é"
+]
+],
+"headers": [
+"h",
+"a-b-c",
+"True"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "h            a-b-c     True\n-----------  --------  -------\na---b        trailing  _a_b_ c\nline one     trailing\nline two\nabc-def-ghi\né-é é-é-é"
+},
+{
+"rows": [
+[
+"ab-cd",
+"tab\tseparated\ttext",
+"a---b"
+],
+[
+"  leading",
+"tab\tseparated\ttext",
+"supercalifragilistic"
+]
+],
+"headers": [
+"h",
+"two words",
+"a-b-c"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "h      two words    a-b-c\nab-cd  tab          a---b\n       separa\n       ted\n       text\nlead   tab          superc\ning    separa       alifra\n       ted          gilist\n       text         ic"
+},
+{
+"rows": [
+[
+" ",
+"",
+"a b c",
+"hello, world. again?"
+],
+[
+"word1 word2-word3 word4",
+"naïve café-crème",
+"\u001b[1mbold long words\u001b[0m",
+"x--y"
+]
+],
+"headers": [
+"12",
+"name",
+"12",
+"12"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒═════════════════════════╤══════════════════╤═════════════════╤══════════════════════╕\n│ 12                      │ nam              │ 12              │ 12                   │\n│                         │ e                │                 │                      │\n╞═════════════════════════╪══════════════════╪═════════════════╪══════════════════════╡\n│                         │                  │ a b c           │ hello, world. again? │\n├─────────────────────────┼──────────────────┼─────────────────┼──────────────────────┤\n│ word1 word2-word3 word4 │ naïve café-crème │ \u001b[1mbold long words\u001b[0m │ x--y                 │\n╘═════════════════════════╧══════════════════╧═════════════════╧══════════════════════╛"
+},
+{
+"rows": [
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"  leading"
+],
+[
+" "
+],
+[
+"a---b"
+]
+],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=True",
+"expected": "xxxxxxxxx\n-----------\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nl\ne\na\nd\ni\nn\ng\na\n-\n-\n-\nb"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+[
+"a",
+"b c"
+]
+],
+[
+5,
+"GigabitEthernet0/0/0/1 to core",
+"-7"
+],
+[
+"ab c",
+"--flag",
+"é-é é-é-é",
+"line one\nline two"
+],
+[
+"True",
+"naïve café-crème",
+"  leading"
+]
+],
+"headers": [
+"12",
+"long header text",
+"True",
+"True"
+],
+"attrs": "maxcolwidths=-1",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+2.5,
+"hello, world. again?"
+],
+[
+"a b c d e f g"
+],
+[
+"ab-cd"
+],
+[
+"ab c"
+]
+],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒═══════════════╤══════════════════════╕\n│               │ a-b                  │\n│               │ -c                   │\n╞═══════════════╪══════════════════════╡\n│ 2.5           │ hello, world. again? │\n├───────────────┼──────────────────────┤\n│ a b c d e f g │                      │\n├───────────────┼──────────────────────┤\n│ ab-cd         │                      │\n├───────────────┼──────────────────────┤\n│ a             │                      │\n│ b c           │                      │\n╘═══════════════╧══════════════════════╛"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"",
+"日本 語",
+"12"
+],
+"attrs": "maxcolwidths=3",
+"expected": "     日本 語\n---  ------\nsup  10.\nerc  0.0\nali  .1/\nfra  24\ngil  via\nist  192\nic   .16\n     8.1\n     .1"
+},
+{
+"rows": [
+[
+"1-2-3",
+"a b c d e f g"
+],
+[
+"abc-def-ghi"
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"word1 word2-word3 word4",
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"True"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core",
+"one two three",
+"日本語のテキスト です"
+],
+[
+"a b c d e f g",
+"\u001b[31m42\u001b[0m",
+null
+],
+[
+"\u001b[1mbold long words\u001b[0m",
+""
+],
+[
+"ab c",
+"word1 word2-word3 word4",
+"line one\nline two"
+]
+],
+"headers": [
+"name",
+"name",
+"name",
+""
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+"supercalifragilistic",
+"  leading",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"well-known self-explanatory",
+"_a_b_ c",
+"\u001b[1mbold long words\u001b[0m",
+"one two three",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"co-op re-entry",
+"hello, world. again?",
+"trailing  "
+],
+[
+"1-2-3",
+"line one\nline two",
+" ",
+"abc-def-ghi"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"a-b-c",
+"long header text",
+"日本 語"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "x                            a                     l                     日\nx                            -                     o                     本\nx                            b                     n                     語\nx                            -                     g\nx                            c                     h\nx                                                  e\nx                                                  a\nx                                                  d\nx                                                  e\n                                                   r\n                                                   t\n                                                   e\n                                                   x\n                                                   t\n---------------------------  --------------------  --------------------  -------------------------\n_a_b_ c                      supercalifragilistic  leading               xxxxxxxxxxxxxxxxxxxxxxxxx\nwell-known self-explanatory  _a_b_ c               \u001b[1mbold long words\u001b[0m       one two three\nxxxxxxxxxxxxxxxxxxxxxxxxx    co-op re-entry        hello, world. again?  trailing\n1-2-3                        line one                                    abc-def-ghi\n                             line two"
+},
+{
+"rows": [
+[
+"hello, world. again?",
+[
+"a",
+"b c"
+]
+],
+[
+"é-é é-é-é",
+[
+"a",
+"b c"
+],
+"supercalifragilistic"
+],
+[
+"hello, world. again?",
+true
+],
+[
+"12",
+"1-2-3"
+]
+],
+"headers": [
+"",
+"two words",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=None",
+"expected": "                      two words     xxxxxxxxx\n--------------------  ------------  --------------------\nhello, world. again?  ['a', 'b c']\né-é é-é-é             ['a', 'b c']  supercalifragilistic\nhello, world. again?  True\n12                    1-2-3"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"ab-cd",
+"a---b",
+"GigabitEthernet0/0/0/1 to core"
+]
+],
+"headers": [
+"",
+"a-b-c",
+""
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "          a-b-c\n---  ---  -------  ------\né-é  ab-  a---b    Gigabi\né-é  cd            tEther\n-é                 net0/0\n                   /0/1\n                   to\n                   core"
+},
+{
+"rows": [
+[
+"tab\tseparated\ttext",
+"a b c"
+],
+[
+null
+]
+],
+"headers": [
+"True",
+"two words"
+],
+"attrs": "maxcolwidths=True",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+123456789,
+"1-2-3"
+]
+],
+"headers": [
+"h",
+"",
+"h"
+],
+"attrs": "maxcolwidths=['5']",
+"expected": "        h\n---------  -----\n123456789  1-2-3"
+},
+{
+"rows": [
+[
+"日本語のテキスト です",
+""
+],
+[
+"a b c d e f g",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+true,
+"naïve café-crème"
+],
+[
+"co-op re-entry",
+"日本語のテキスト です",
+"a b c"
+]
+],
+"headers": [
+"12",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>12             </th><th>xxxxxxxxx                    </th></tr>\n</thead>\n<tbody>\n<tr><td>日本語のテ\nキスト\nです   </td><td>                             </td></tr>\n<tr><td>a b c\nd e f\ng  </td><td>xxxxx\nxxxxx\nxxxxx\nxxxxx\nxxxxx</td></tr>\n<tr><td>True           </td><td>naïve\ncafé-\ncrème            </td></tr>\n<tr><td>co-op\nre-\nentry</td><td>日本語のテ\nキスト\nです                 </td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+"abc-def-ghi",
+"end.--Start",
+"well-known self-explanatory",
+"ab-cd"
+]
+],
+"headers": [
+"long header text",
+"a-b-c",
+"12"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "      long header text    a-b-c    12\n----  ------------------  -------  ----\nabc-  end.                well     ab-\ndef-  --St                -kno     cd\nghi   art                 wn s\n                          elf-\n                          expl\n                          anat\n                          ory"
+},
+{
+"rows": [
+[
+"a b c d e f g"
+]
+],
+"headers": [
+"a-b-c",
+""
+],
+"attrs": "maxcolwidths=3",
+"expected": "a-b-c\n-------\na b\nc d\ne f\ng"
+},
+{
+"rows": [
+[
+"日本語のテキスト です",
+"a-b",
+"a---b"
+]
+],
+"headers": [
+"h",
+"name",
+"two words"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "h       name    two words\n日本語のテキ  a-b     a---b\nスト です"
+},
+{
+"rows": [
+[
+"1-2-3",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"-7",
+"ab-cd"
+],
+[
+[
+"a",
+"b c"
+],
+"3.5"
+]
+],
+"headers": [
+"two words",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "two words     xxxxxxxxx\n------------  -------------------------\n1-2-3         xxxxxxxxxxxxxxxxxxxxxxxxx\n-7            ab-cd\n['a', 'b c']  3.5"
+},
+{
+"rows": [
+[
+"True",
+"ab-cd",
+"\u001b[31mred text here\u001b[0m done",
+"abc-def-ghi"
+]
+],
+"headers": [
+"h",
+"True",
+"long header text",
+"h"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"a-b",
+"a-b",
+"end.--Start"
+],
+[
+"  leading",
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+"a b c"
+],
+[
+"line one\nline two"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"日本 語",
+"long header text"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"h",
+"True",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=-1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+" "
+],
+[
+"a b c"
+]
+],
+"headers": [
+"name",
+"two words"
+],
+"attrs": "maxcolwidths=None",
+"expected": "name\n------\n\na b c"
+},
+{
+"rows": [
+[
+"a---b",
+"GigabitEthernet0/0/0/1 to core",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"12",
+"name",
+"long header text"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"expected": "12    name    long header text\n----  ------  ------------------\na---  Giga    \u001b[31mred\u001b[0m\nb     bitE    \u001b[31mtext\u001b[0m\n      ther    \u001b[31mhere\u001b[0m\n      net0    done\n      /0/0\n      /1\n      to\n      core"
+},
+{
+"rows": [],
+"headers": [
+"True",
+"a-b-c",
+"True"
+],
+"attrs": "maxcolwidths=True",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"co-op re-entry",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"a-b",
+"_a_b_ c"
+]
+],
+"headers": [
+"",
+"h",
+"",
+"True"
+],
+"attrs": "maxheadercolwidths=4",
+"error": "AttributeError"
+},
+{
+"rows": [],
+"headers": [
+"long header text",
+"h",
+"a-b-c"
+],
+"attrs": "maxheadercolwidths=1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"a b c d e f g",
+"word1 word2-word3 word4"
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"word1 word2-word3 word4",
+"x--y"
+],
+[
+"word1 word2-word3 word4",
+"naïve café-crème"
+]
+],
+"headers": [
+"two words",
+"True"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>two words                    </th><th>True                     </th></tr>\n</thead>\n<tbody>\n<tr><td>a b c\nd e f\ng                </td><td>word1\nword2\n-word\n3\nword4</td></tr>\n<tr><td>xxxxx\nxxxxx\nxxxxx\nxxxxx\nxxxxx</td><td>word1\nword2\n-word\n3\nword4</td></tr>\n<tr><td>word1\nword2\n-word\n3\nword4    </td><td>naïve\ncafé-\ncrème        </td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [],
+"headers": [
+"two words",
+"name",
+"日本 語"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"True",
+"12",
+"True",
+"long header text"
+],
+"attrs": "maxcolwidths=3",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done",
+"True"
+]
+],
+"headers": [
+"a-b-c",
+"name",
+"two words",
+"a-b-c"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [],
+"headers": [
+"name",
+"True",
+"xxxxxxxxx",
+"a-b-c"
+],
+"attrs": "maxcolwidths=-1",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"h",
+""
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+true
+],
+[
+"-7",
+"co-op re-entry",
+"abc-def-ghi"
+],
+[
+"one two three",
+"1-2-3"
+],
+[
+"end.--Start",
+"12"
+]
+],
+"headers": [
+"True",
+"True",
+"h"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "True\n-------------\nTrue\n-7\none two three\nend.--Start"
+},
+{
+"rows": [
+[
+"1-2-3"
+]
+],
+"headers": [
+"name"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+--------+\n| name   |\n+========+\n| 1-2-3  |\n+--------+"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core",
+"a b c d e f g",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+" ",
+"tab\tseparated\ttext",
+"a b c",
+""
+],
+[
+"ab-cd",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+]
+],
+"headers": [
+"h",
+"",
+"long header text"
+],
+"attrs": "maxcolwidths=1",
+"expected": "h        long header text\n---  --  ------------------\nG    a   x\ni    b   x\ng    c   x\na    d   x\nb    e   x\ni    f   x\nt    g   x\nE        x\nt        x\nh        x\ne        x\nr        x\nn        x\ne        x\nt        x\n0        x\n/        x\n0        x\n/        x\n0        x\n/        x\n1        x\nt        x\no        x\nc        x\no\nr\ne\n     t   a\n     a   b\n     b   c\n     s\n     e\n     p\n     a\n     r\n     a\n     t\n     e\n     d\n     t\n     e\n     x\n     t\na    x\nb    x\n-    x\nc    x\nd    x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x\n     x"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4",
+"12",
+"GigabitEthernet0/0/0/1 to core",
+"naïve café-crème"
+]
+],
+"headers": [
+"name",
+"日本 語",
+"h"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"expected": "      name    日本 語    h\n----  ------  ------  ----\nword  12      Giga    naïv\n1 wo          bitE    e ca\nrd2-          ther    fé-c\nword          net0    rème\n3 wo          /0/0\nrd4           /1\n              to\n              core"
+},
+{
+"rows": [
+[
+"a---b",
+"_a_b_ c"
+],
+[
+"end.--Start",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"word1 word2-word3 word4"
+],
+[
+"ab-cd",
+"abc-def-ghi"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"xxxxxxxxx",
+"日本 語",
+"12"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "xxxxxxxxx    xxxxxxxxx\n-----------  -----------\na---b        _a_b_\n             c\nend.--Start  xxxxxx\n             xxxxxx\n             xxxxxx\n             xxxxxx\n             x\nab-cd        abc-\n             def-\n             ghi"
+},
+{
+"rows": [
+[
+"a b c",
+"a-b",
+"日本語のテキスト です",
+"line one\nline two",
+"ab-cd"
+],
+[
+"co-op re-entry",
+"line one\nline two",
+"trailing  ",
+"supercalifragilistic",
+"vic-mel-core1 uplink"
+],
+[
+"supercalifragilistic",
+"\u001b[1mbold long words\u001b[0m",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"日本語のテキスト です",
+"é-é é-é-é",
+"Look, goof-ball -- use the -b option!",
+"one two three",
+"a-b"
+]
+],
+"headers": [
+"",
+"12",
+"xxxxxxxxx",
+"long header text",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+---------+-------+-------------+--------------------+-------------+\n|         | 12    | xxxxxxxxx   | long header text   | xxxxxxxxx   |\n+=========+=======+=============+====================+=============+\n| a b c   | a-b   | 日本語のテキス     | line               | ab-cd       |\n|         |       | ト です        | one                |             |\n|         |       |             | line               |             |\n|         |       |             | two                |             |\n+---------+-------+-------------+--------------------+-------------+\n| co-op   | line  | trailin     | superca            | vic-        |\n| re-     | one   | g           | lifragi            | mel-        |\n| entry   | line  |             | listic             | core1       |\n|         | two   |             |                    | uplink      |\n+---------+-------+-------------+--------------------+-------------+\n| superca | \u001b[1mbold\u001b[0m  | xxxxxxx     |                    |             |\n| lifragi | \u001b[1mlong\u001b[0m  | xxxxxxx     |                    |             |\n| listic  | \u001b[1mwords\u001b[0m | xxxxxxx     |                    |             |\n|         |       | xxxx        |                    |             |\n+---------+-------+-------------+--------------------+-------------+\n| 日本語のテキス | é-é   | Look,       | one two            | a-b         |\n| ト です    | é-é-é | goof-       | three              |             |\n|         |       | ball --     |                    |             |\n|         |       | use the     |                    |             |\n|         |       | -b          |                    |             |\n|         |       | option!     |                    |             |\n+---------+-------+-------------+--------------------+-------------+"
+},
+{
+"rows": [
+[
+"naïve café-crème"
+]
+],
+"headers": [
+"h"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| h    |\n|:-----|\n| naïv |\n| e ca |\n| fé-c |\n| rème |"
+},
+{
+"rows": [
+[
+2.5,
+"trailing  ",
+5
+],
+[
+"3.5",
+" ",
+"-7"
+]
+],
+"headers": [
+"name",
+"True",
+"True",
+"name"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"expected": "  name  True      True\n------  ------  ------\n   2.5  trai         5\n        ling\n   3.5              -7"
+},
+{
+"rows": [
+[
+"x--y"
+]
+],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"expected": "    xxxxxxxxx\n--  -----------\n 0  x--y"
+},
+{
+"rows": [],
+"headers": [
+""
+],
+"attrs": "maxheadercolwidths=4",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1"
+],
+[
+"a b c d e f g"
+],
+[
+"日本語のテキスト です"
+],
+[
+"well-known self-explanatory"
+]
+],
+"headers": [
+"a-b-c",
+"two words"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"expected": "a-b\n-c\n------\n10.0.0\n.1/24\nvia 19\n2.168.\n1.1\na b c\nd e f\ng\n日本語のテキ\nスト です\nwell-\nknown\nself-e\nxplana\ntory"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+"--flag",
+"ab-cd"
+],
+[
+"",
+"a-b",
+"Look, goof-ball -- use the -b option!",
+"--flag"
+]
+],
+"headers": [
+"True",
+"True",
+"h"
+],
+"attrs": "maxcolwidths=5",
+"expected": "True    True    h\n------  ------  -----\nsuper   --fla   ab-cd\ncalif   g\nragil\nistic\n        a-b     Look,\n                goof-\n                ball\n                --\n                use\n                the\n                -b op\n                tion!"
+},
+{
+"rows": [
+[
+"well-known self-explanatory",
+"one two three"
+],
+[
+"hello, world. again?",
+"end.--Start"
+],
+[
+"well-known self-explanatory",
+"hello, world. again?"
+],
+[
+"abc-def-ghi",
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"h",
+"True"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "h    True\n---  --------------------\nwe   one two three\nll\n-k\nno\nwn\nse\nlf\n-e\nxp\nla\nna\nto\nry\nhe   end.--Start\nll\no,\nwo\nrl\nd.\nag\nai\nn?\nwe   hello, world. again?\nll\n-k\nno\nwn\nse\nlf\n-e\nxp\nla\nna\nto\nry\nab   \u001b[1mbold long words\u001b[0m\nc-\nde\nf-\ngh\ni"
+},
+{
+"rows": [
+[
+" ",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=1",
+"expected": "    xxxxxxxxx\n--  -----------\n    w\n    e\n    l\n    l\n    -\n    k\n    n\n    o\n    w\n    n\n    s\n    e\n    l\n    f\n    -\n    e\n    x\n    p\n    l\n    a\n    n\n    a\n    t\n    o\n    r\n    y"
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+" "
+],
+[
+"well-known self-explanatory",
+"x--y"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "xxxxxxxxx\n-----------\n\u001b[1mbol\u001b[0m\n\u001b[1md l\u001b[0m\n\u001b[1mong\u001b[0m\n\u001b[1mwor\u001b[0m\n\u001b[1mds\u001b[0m\nwel\nl-k\nnow\nn s\nelf\n-ex\npla\nnat\nory"
+},
+{
+"rows": [
+[
+true,
+"é-é é-é-é",
+" ",
+"line one\nline two"
+]
+],
+"headers": [
+"True",
+"long header text",
+"two words",
+"long header text"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"expected": "True    long header text    two words    long header text\n------  ------------------  -----------  ------------------\nTrue    é-é                              line one\n        é-é-                             line two\n        é"
+},
+{
+"rows": [
+[
+"one two three",
+"a b c d e f g"
+],
+[
+"co-op re-entry"
+]
+],
+"headers": [
+"h",
+"a-b-c",
+"True"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| h    | a-b-c   |\n|:-----|:--------|\n| one  | a b     |\n| two  | c d     |\n| thre | e f     |\n| e    | g       |\n| co-  |         |\n| op   |         |\n| re-e |         |\n| ntry |         |"
+},
+{
+"rows": [
+[
+true,
+"-7"
+],
+[
+"日本語のテキスト です",
+"hello, world. again?",
+"\u001b[31mred text here\u001b[0m done",
+"a---b"
+]
+],
+"headers": [
+"long header text",
+"True",
+"h",
+"a-b-c"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "TypeError"
+},
+{
+"rows": [],
+"headers": [
+"xxxxxxxxx",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=True",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"1-2-3"
+],
+[
+"日本語のテキスト です"
+],
+[
+"ab c",
+"1-2-3",
+"well-known self-explanatory"
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+"\u001b[31mred text here\u001b[0m done",
+""
+]
+],
+"headers": [
+"a-b-c",
+"12"
+],
+"attrs": "maxcolwidths=1",
+"expected": "a-b-c    12\n-------  ----\nn        1\na        -\nï        2\nv        -\ne        3\nc\na\nf\né\n-\nc\nr\nè\nm\ne\n日\n本\n語\nの\nテ\nキ\nス\nト\nで\nす\na        1\nb        -\nc        2\n         -\n         3\n1        \u001b\n0        [\n.        3\n0        1\n.        m\n0        r\n.        e\n1        d\n/        t\n2        e\n4        x\nv        t\ni        h\na        e\n1        r\n9        e\u001b[0m\n2        d\n.        o\n1        n\n6        e\n8\n.\n1\n.\n1"
+},
+{
+"rows": [
+[
+" ",
+"GigabitEthernet0/0/0/1 to core",
+"naïve café-crème",
+"co-op re-entry"
+]
+],
+"headers": [
+"12",
+"two words",
+"a-b-c",
+"True"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "12    two words    a-b-c    True\n----  -----------  -------  ------\n      Giga         naïve    co-op\n      bitE         café-    re-\n      ther         crème    entry\n      net0\n      /0/0\n      /1\n      to\n      core"
+},
+{
+"rows": [],
+"headers": [
+"two words",
+"True",
+"long header text",
+"日本 語",
+"12"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"12"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "12\n----\n\u001b[1mbol\u001b[0m\n\u001b[1md l\u001b[0m\n\u001b[1mong\u001b[0m\n\u001b[1mwor\u001b[0m\n\u001b[1mds\u001b[0m"
+},
+{
+"rows": [],
+"headers": [
+"two words",
+"日本 語"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"",
+"trailing  ",
+"trailing  ",
+"日本語のテキスト です"
+]
+],
+"headers": [
+"h",
+"True",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"expected": "    h     True    xxxxxxxxx\n--  ----  ------  -----------\n    trai  trai    日本語の\n    ling  ling    テキスト\n                  です"
+},
+{
+"rows": [],
+"headers": [
+"True"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+"--flag",
+"abc-def-ghi",
+"é-é é-é-é"
+]
+],
+"headers": [
+"a-b-c",
+"long header text",
+"two words"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "        a-b-c    long header text    two words\nvic-    --flag   abc-                é-é\nmel-             def-                é-é-é\ncore1            ghi\nuplink"
+},
+{
+"rows": [
+[
+"  leading"
+],
+[
+[
+"a",
+"b c"
+]
+],
+[
+"end.--Start"
+]
+],
+"headers": [
+"two words",
+"long header text"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒══════════════╕\n│ two          │\n│ wor          │\n│ ds           │\n╞══════════════╡\n│ leading      │\n├──────────────┤\n│ ['a', 'b c'] │\n├──────────────┤\n│ end.--Start  │\n╘══════════════╛"
+},
+{
+"rows": [
+[
+"ab c",
+"a b c",
+"abc-def-ghi",
+" "
+],
+[
+"hello, world. again?",
+"--flag",
+"one two three"
+]
+],
+"headers": [
+"12",
+"",
+"name",
+"True"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "12                            name           True\n--------------------  ------  -------------  ------\nab c                 a b c   abc-def-ghi\nhello, world. again?  --flag  one two three"
+},
+{
+"rows": [
+[
+5,
+" "
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+]
+],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=5",
+"expected": "       xxxxxxxxx\n-----  -----------\n5\nxxxxx\nxxxxx\nxxxxx\nxxxxx\nxxxxx"
+},
+{
+"rows": [
+[
+"line one\nline two",
+"co-op re-entry"
+],
+[
+"1-2-3"
+],
+[
+"ab-cd"
+]
+],
+"headers": [
+"日本 語",
+"h"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "日本 語      h\n--------  -----\nline one  co-op\nline two  re-\n          entry\n1-2-3\nab-cd"
+},
+{
+"rows": [
+[
+"Look, goof-ball -- use the -b option!",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"a-b-c",
+"h"
+],
+"attrs": "maxcolwidths=1",
+"expected": "a-b-c    h\n-------  ---\nL        \u001b\no        [\no        3\nk        1\n,        m\ng        r\no        e\no        d\nf        t\n-        e\nb        x\na        t\nl        h\nl        e\n-        r\n-        e\u001b[0m\nu        d\ns        o\ne        n\nt        e\nh\ne\n-\nb\no\np\nt\ni\no\nn\n!"
+},
+{
+"rows": [
+[
+"--flag",
+"ab-cd",
+"ab c"
+],
+[
+"abc-def-ghi",
+" ",
+"x--y",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"co-op re-entry",
+"ab c",
+"word1 word2-word3 word4",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"tab\tseparated\ttext",
+"a-b",
+"hello, world. again?",
+"ab-cd"
+]
+],
+"headers": [
+"long header text",
+"name",
+"two words",
+"two words"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+------------------+------+-----------+\n| long header text | name | two words |\n+------------------+------+-----------+\n|       --fl       | ab-  |     a     |\n|        ag        |  cd  |     b     |\n|                  |      |     c     |\n|       abc-       |      |   x--y    |\n|       def-       |      |           |\n|       ghi        |      |           |\n|       co-        |  a   |   word    |\n|        op        |  b   |   1 wo    |\n|       re-e       |  c   |   rd2-    |\n|       ntry       |      |   word    |\n|                  |      |   3 wo    |\n|                  |      |    rd4    |\n|       tab        | a-b  |   hell    |\n|       sepa       |      |   o, w    |\n|       rate       |      |   orld    |\n|        d         |      |   . ag    |\n|       text       |      |   ain?    |\n+------------------+------+-----------+"
+},
+{
+"rows": [
+[
+"a-b"
+]
+],
+"headers": [
+"two words"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"long header text",
+"True",
+"two words",
+"long header text"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"a b c",
+" ",
+"a-b",
+"vic-mel-core1 uplink"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"\u001b[1mbold long words\u001b[0m",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"two words",
+"xxxxxxxxx",
+"日本 語"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "     two words    xxxxxxxxx    日本 語\n---  -----------  -----------  ------\na b               a-b          vic-\nc                              mel-\n                               core1\n                               uplink\nLoo  \u001b[1mbold\u001b[0m         well-\nk,   \u001b[1mlong\u001b[0m         known\ngoo  \u001b[1mword\u001b[0m         self-\nf-b  \u001b[1ms\u001b[0m            expla\nall               nator\n--                y\nuse\nthe\n-b\nopt\nion\n!"
+},
+{
+"rows": [
+[
+2.5,
+"hello, world. again?"
+],
+[
+"a b c d e f g",
+"é-é é-é-é"
+]
+],
+"headers": [
+"",
+"two words"
+],
+"attrs": "maxcolwidths=10",
+"expected": "           two words\n---------  -----------\n2.5        hello,\n           world.\n           again?\na b c d e  é-é é-é-é\nf g"
+},
+{
+"rows": [],
+"headers": [
+"h",
+"two words",
+"12"
+],
+"attrs": "maxcolwidths=5",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"long header text",
+"h"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+--------------------+---------+\n| long header text   | h       |\n+====================+=========+\n| naïve              | tab     |\n| café-              | separat |\n| crème              | ed      |\n|                    | text    |\n+--------------------+---------+"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"two words",
+"12"
+],
+"attrs": "maxcolwidths=[4]",
+"expected": "two words\n-----------\nword\n1 wo\nrd2-\nword\n3 wo\nrd4"
+},
+{
+"rows": [
+[
+123456789,
+"word1 word2-word3 word4"
+],
+[
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+"\u001b[1mbold long words\u001b[0m",
+"12",
+"x--y"
+],
+[
+"ab c",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"a-b-c",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=None",
+"expected": "a-b-c                           xxxxxxxxx\n------------------------------  ---------------------------\n123456789                       word1 word2-word3 word4\nGigabitEthernet0/0/0/1 to core\n\u001b[1mbold long words\u001b[0m                 12\nab c                           well-known self-explanatory"
+},
+{
+"rows": [
+[
+"a b c d e f g"
+]
+],
+"headers": [
+"True",
+"日本 語"
+],
+"attrs": "maxcolwidths=-1",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"end.--Start",
+"Look, goof-ball -- use the -b option!",
+"co-op re-entry"
+]
+],
+"headers": [
+"two words",
+"a-b-c"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+--------+-------------+---------+\n|        | two words   | a-b-c   |\n+========+=============+=========+\n| end.-- | Look,       | co-op   |\n| Start  | goof-       | re-     |\n|        | ball --     | entry   |\n|        | use the     |         |\n|        | -b          |         |\n|        | option!     |         |\n+--------+-------------+---------+"
+},
+{
+"rows": [
+[
+"co-op re-entry",
+"supercalifragilistic"
+]
+],
+"headers": [
+"h",
+"long header text"
+],
+"attrs": "maxheadercolwidths=4",
+"expected": "h               long\n                head\n                er\n                text\n--------------  --------------------\nco-op re-entry  supercalifragilistic"
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m",
+"é-é é-é-é",
+[
+"a",
+"b c"
+],
+"line one\nline two"
+],
+[
+"3.5",
+"x--y",
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+[
+"a",
+"b c"
+],
+"vic-mel-core1 uplink"
+],
+[
+"line one\nline two",
+"--flag",
+"\u001b[31m42\u001b[0m",
+"hello, world. again?"
+]
+],
+"headers": [
+"name",
+"True",
+"two words"
+],
+"attrs": "maxheadercolwidths=4",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"end.--Start",
+"a b c",
+"GigabitEthernet0/0/0/1 to core",
+"--flag",
+""
+]
+],
+"headers": [
+"name",
+"xxxxxxxxx",
+"a-b-c",
+"h"
+],
+"attrs": "maxcolwidths=3",
+"expected": "     name    xxxxxxxxx    a-b-c    h\n---  ------  -----------  -------  ---\nend  a b     Gig          --f\n.--  c       abi          lag\nSta          tEt\nrt           her\n             net\n             0/0\n             /0/\n             1\n             to\n             cor\n             e"
+},
+{
+"rows": [
+[
+"line one\nline two",
+"é-é é-é-é"
+]
+],
+"headers": [
+"h",
+"12"
+],
+"attrs": "maxcolwidths=3",
+"expected": "h    12\n---  ----\nlin  é-é\ne    é-é\none  -é\nlin\ne\ntwo"
+},
+{
+"rows": [
+[
+"é-é é-é-é"
+],
+[
+"1-2-3"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"x--y"
+],
+[
+" ",
+"line one\nline two"
+]
+],
+"headers": [
+"True",
+"long header text",
+"name"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>True              </th></tr>\n</thead>\n<tbody>\n<tr><td>é-é\né-é-é         </td></tr>\n<tr><td>1-2-3             </td></tr>\n<tr><td>\u001b[31mred\u001b[0m\n\u001b[31mtext\u001b[0m\n\u001b[31mhere\u001b[0m\ndone</td></tr>\n<tr><td>                  </td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+"True",
+"",
+123456789
+]
+],
+"headers": [
+"name",
+"True"
+],
+"attrs": "maxcolwidths=True",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"a-b-c",
+""
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"naïve café-crème"
+],
+[
+"--flag",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"well-known self-explanatory"
+]
+],
+"headers": [
+"h",
+"a-b-c"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"expected": "h                            a-b\n                             -c\n---------------------------  -------------------------------------\nnaïve café-crème\n--flag                       Look, goof-ball -- use the -b option!\nwell-known self-explanatory"
+},
+{
+"rows": [
+[
+"end.--Start",
+"Look, goof-ball -- use the -b option!",
+"a b c",
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"two words",
+"True",
+"h",
+"two words"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4",
+"x--y",
+"é-é é-é-é"
+]
+],
+"headers": [
+"h",
+"h"
+],
+"attrs": "maxcolwidths=True",
+"expected": "    h    h\n--  ---  ---\nw   x    é\no   -    -\nr   -    é\nd   y    é\n1        -\nw        é\no        -\nr        é\nd\n2\n-\nw\no\nr\nd\n3\nw\no\nr\nd\n4"
+},
+{
+"rows": [
+[
+"abc-def-ghi"
+],
+[
+"co-op re-entry",
+"a-b",
+"co-op re-entry"
+],
+[
+"tab\tseparated\ttext"
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+"x--y"
+]
+],
+"headers": [
+"12",
+"xxxxxxxxx",
+"long header text"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>12                             </th></tr>\n</thead>\n<tbody>\n<tr><td>abc-\ndef-\nghi                  </td></tr>\n<tr><td>co-op\nre-\nentry                </td></tr>\n<tr><td>tab\nsepar\nated\ntext            </td></tr>\n<tr><td>10.0.\n0.1/2\n4 via\n192.1\n68.1.\n1</td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [],
+"headers": [
+"a-b-c",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"error": "IndexError"
+},
+{
+"rows": [],
+"headers": [
+"two words",
+"two words",
+"a-b-c"
+],
+"attrs": "maxcolwidths=10",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"  leading",
+"tab\tseparated\ttext"
+],
+[
+"one two three",
+"日本語のテキスト です"
+]
+],
+"headers": [
+"True"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "|      | True   |\n|:-----|:-------|\n| le   | tab    |\n| adin | sepa   |\n| g    | rate   |\n|      | d      |\n|      | text   |\n| one  | 日本語の   |\n| two  | テキスト   |\n| thre | です     |\n| e    |        |"
+},
+{
+"rows": [
+[
+"one two three"
+],
+[
+"vic-mel-core1 uplink"
+],
+[
+"trailing  ",
+"supercalifragilistic"
+],
+[
+"3.5",
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"日本 語",
+"long header text"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+---------+\n| 日本 語    |\n+=========+\n| one two |\n| three   |\n+---------+\n| vic-    |\n| mel-    |\n| core1   |\n| uplink  |\n+---------+\n| trailin |\n| g       |\n+---------+\n| 3.5     |\n+---------+"
+},
+{
+"rows": [
+[
+"  leading",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"a-b",
+"abc-def-ghi"
+]
+],
+"headers": [
+"h",
+"",
+"long header text"
+],
+"attrs": "maxcolwidths=-1",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"co-op re-entry",
+"naïve café-crème",
+"a---b"
+],
+[
+"--flag",
+"supercalifragilistic",
+"naïve café-crème"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"日本語のテキスト です"
+]
+],
+"headers": [
+"name",
+"日本 語"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"expected": "    name    日本 語\n--  ------  ----------------\nco  naïv    a---b\n-   e ca\nop  fé-c\nre  rème\n-e\nnt\nry\n--  supe    naïve café-crème\nfl  rcal\nag  ifra\n    gili\n    stic\nLo  日本語の\nok  テキスト\n,   です\ngo\nof\n-b\nal\nl\n--\nus\ne\nth\ne\n-b\nop\nti\non\n!"
+},
+{
+"rows": [
+[
+"a b c"
+]
+],
+"headers": [
+"name",
+"two words"
+],
+"attrs": "maxcolwidths='5'",
+"expected": "name\n------\na b c"
+},
+{
+"rows": [
+[
+"end.--Start",
+"ab c",
+"_a_b_ c"
+],
+[
+"line one\nline two",
+"co-op re-entry",
+"10.0.0.1/24 via 192.168.1.1"
+],
+[
+"a---b",
+" ",
+"\u001b[31mred text here\u001b[0m done",
+"vic-mel-core1 uplink"
+],
+[
+" ",
+"é-é é-é-é"
+]
+],
+"headers": [
+"12",
+"two words",
+"long header text"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "12    two words    long header text\n----  -----------  ------------------\nend.  a            _a_b\n--St  b            _ c\nart\nline  co-          10.0\none   op           .0.1\nline  re-e         /24\ntwo   ntry         via\n                   192.\n                   168.\n                   1.1\na---               \u001b[31mred\u001b[0m\nb                  \u001b[31mtext\u001b[0m\n                   \u001b[31mhere\u001b[0m\n                   done\n      é-é\n      é-é-\n      é"
+},
+{
+"rows": [],
+"headers": [
+"a-b-c",
+"True",
+"h",
+"True"
+],
+"attrs": "maxcolwidths=1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"1-2-3"
+],
+[
+"a b c"
+]
+],
+"headers": [
+"long header text"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "    long header text\n--  ------------------\n 0  1-2-\n    3\n 1  a b\n    c"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+"ab c"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"\u001b[31m42\u001b[0m",
+"a---b"
+]
+],
+"headers": [
+"",
+"a-b-c",
+"h",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"expected": "    a-b-c    h\n--  -------  -----\n 0  supe     a\n    rcal\n    ifra\n    gili\n    stic\n 1  \u001b[31mred\u001b[0m      \u001b[31m42\u001b[0m\n    \u001b[31mtext\u001b[0m\n    \u001b[31mhere\u001b[0m\n    done"
+},
+{
+"rows": [
+[
+"a b c d e f g",
+"vic-mel-core1 uplink",
+"GigabitEthernet0/0/0/1 to core"
+],
+[
+"\u001b[1mbold long words\u001b[0m",
+"Look, goof-ball -- use the -b option!"
+],
+[
+"vic-mel-core1 uplink",
+"vic-mel-core1 uplink",
+"1-2-3"
+]
+],
+"headers": [
+"h",
+"h",
+"True",
+"long header text"
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"expected": "  h  h      True    long header text\n---  -----  ------  ------------------\n  0  a b c  vic-    Gigab\n     d e f  mel-    itEth\n     g      core1   ernet\n            uplin   0/0/0\n            k       /1 to\n                    core\n  1  \u001b[1mbold\u001b[0m   Look,\n     \u001b[1mlong\u001b[0m   goof-\n     \u001b[1mwords\u001b[0m  ball\n            --\n            use\n            the\n            -b op\n            tion!\n  2  vic-   vic-    1-2-3\n     mel-   mel-\n     core1  core1\n     uplin  uplin\n     k      k"
+},
+{
+"rows": [
+[
+"co-op re-entry",
+"ab-cd",
+"a-b"
+]
+],
+"headers": [
+"a-b-c",
+"日本 語",
+"h"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[0]",
+"expected": "a-b-c    日本 語    h\n-------  ------  ---\nco-      ab-     a-b\nop       cd\nre-e\nntry"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"long header text",
+"two words"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"expected": "long header text    two words\n------------------  -----------\nwo                  tab\nrd                  sepa\n1                   rate\nwo                  d\nrd                  text\n2-\nwo\nrd\n3\nwo\nrd\n4"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done",
+"ab c",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"a-b-c",
+"12",
+"name",
+"",
+"h"
+],
+"attrs": "maxheadercolwidths=4",
+"expected": "a-b-                12     name\nc\n------------------  -----  ---------------------------\n\u001b[31mred text here\u001b[0m done  a      10.0.0.1/24 via 192.168.1.1"
+},
+{
+"rows": [
+[
+"supercalifragilistic"
+]
+],
+"headers": [
+"a-b-c",
+"xxxxxxxxx",
+"12"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "a-b-c\n--------------------\nsupercalifragilistic"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"1-2-3",
+"a b c"
+]
+],
+"headers": [
+"12",
+"two words",
+"日本 語"
+],
+"attrs": "maxcolwidths=True",
+"expected": "12    two words    日本 語\n----  -----------  ------\nn     1            a\na     -            b\nï     2            c\nv     -\ne     3\nc\na\nf\né\n-\nc\nr\nè\nm\ne"
+},
+{
+"rows": [],
+"headers": [
+"",
+"long header text"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"trailing  ",
+"  leading"
+]
+],
+"headers": [
+"日本 語",
+""
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"expected": "日本\n語\n------  ----\ntraili  lead\nng      ing"
+},
+{
+"rows": [],
+"headers": [
+"h",
+"xxxxxxxxx",
+"h"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m",
+"_a_b_ c",
+"a-b",
+"supercalifragilistic"
+],
+[
+"supercalifragilistic",
+"--flag",
+"\u001b[31mred text here\u001b[0m done",
+"ab-cd"
+],
+[
+"  leading",
+"日本語のテキスト です",
+"x--y"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"end.--Start",
+"é-é é-é-é",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"日本 語",
+"xxxxxxxxx",
+"日本 語",
+"two words"
+],
+"attrs": "maxcolwidths=True",
+"expected": "日本 語    xxxxxxxxx    日本 語    two words\n------  -----------  ------  -----------\n\u001b       _            a       s\n[       a            -       u\n1       _            b       p\nm       b                    e\nb       _                    r\no       c                    c\nl                            a\nd                            l\nl                            i\no                            f\nn                            r\ng                            a\nw                            g\no                            i\nr                            l\nd                            i\ns\u001b[0m                            s\n                             t\n                             i\n                             c\ns       -            \u001b       a\nu       -            [       b\np       f            3       -\ne       l            1       c\nr       a            m       d\nc       g            r\na                    e\nl                    d\ni                    t\nf                    e\nr                    x\na                    t\ng                    h\ni                    e\nl                    r\ni                    e\u001b[0m\ns                    d\nt                    o\ni                    n\nc                    e\nl       日            x\ne       本            -\na       語            -\nd       の            y\ni       テ\nn       キ\ng       ス\n        ト\n        で\n        す\nL       e            é       \u001b\no       n            -       [\no       d            é       3\nk       .            é       1\n,       -            -       m\ng       -            é       r\no       S            -       e\no       t            é       d\nf       a                    t\n-       r                    e\nb       t                    x\na                            t\nl                            h\nl                            e\n-                            r\n-                            e\u001b[0m\nu                            d\ns                            o\ne                            n\nt                            e\nh\ne\n-\nb\no\np\nt\ni\no\nn\n!"
+},
+{
+"rows": [
+[
+"abc-def-ghi",
+"é-é é-é-é"
+]
+],
+"headers": [
+"a-b-c",
+"name",
+"long header text"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"one two three",
+"one two three",
+""
+],
+[
+"a b c",
+"1-2-3"
+],
+[
+"word1 word2-word3 word4",
+"日本語のテキスト です"
+]
+],
+"headers": [
+"two words",
+"two words",
+"two words"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "two words    two words      two words\n-----------  -------------  -----------\non           one two three\ne\ntw\no\nth\nre\ne\na            1-2-3\nb\nc\nwo           日本語のテキスト です\nrd\n1\nwo\nrd\n2-\nwo\nrd\n3\nwo\nrd\n4"
+},
+{
+"rows": [
+[
+"-7"
+],
+[
+"-7"
+]
+],
+"headers": [
+"12"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+------+\n|   12 |\n+======+\n|   -7 |\n+------+\n|   -7 |\n+------+"
+},
+{
+"rows": [
+[
+"abc-def-ghi",
+"line one\nline two"
+]
+],
+"headers": [
+"",
+"日本 語"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"_a_b_ c"
+]
+],
+"headers": [
+"h",
+"日本 語"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"10.0.0.1/24 via 192.168.1.1"
+],
+[
+"well-known self-explanatory"
+],
+[
+"日本語のテキスト です"
+],
+[
+"ab-cd"
+]
+],
+"headers": [
+"long header text"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "long header text\n------------------\n10.\n0.0\n.1/\n24\nvia\n192\n.16\n8.1\n.1\nwel\nl-k\nnow\nn s\nelf\n-ex\npla\nnat\nory\n日本語\nのテキ\nスト\nです\nab-\ncd"
+},
+{
+"rows": [],
+"headers": [
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"ab c",
+"hello, world. again?"
+]
+],
+"headers": [
+"long header text",
+""
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"expected": "long header text\na                   hello,\nb c                 world.\n                    again?"
+},
+{
+"rows": [],
+"headers": [
+"h",
+"name",
+"",
+"two words"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"--flag",
+"a---b",
+"tab\tseparated\ttext",
+"well-known self-explanatory",
+[
+"a",
+"b c"
+]
+]
+],
+"headers": [
+"12",
+"name",
+"a-b-c",
+"xxxxxxxxx",
+"12"
+],
+"attrs": "maxcolwidths=3",
+"expected": "12    name    a-b-c    xxxxxxxxx    12\n----  ------  -------  -----------  ----\n--f   a       tab      wel          ['a\nlag   ---     sep      l-k          ',\n      b       ara      now          'b\n              ted      n s          c']\n              tex      elf\n              t        -ex\n                       pla\n                       nat\n                       ory"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4",
+5,
+"3.5"
+]
+],
+"headers": [
+"two words",
+"a-b-c",
+"True"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"hello, world. again?"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"True"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"  leading",
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"one two three"
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+"日本語のテキスト です",
+"x--y",
+"ab-cd",
+"end.--Start"
+],
+[
+"a-b",
+"word1 word2-word3 word4",
+"hello, world. again?",
+" "
+],
+[
+"1-2-3",
+"naïve café-crème",
+"",
+"naïve café-crème"
+]
+],
+"headers": [
+"True",
+"xxxxxxxxx",
+"h",
+"xxxxxxxxx",
+"a-b-c"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"naïve café-crème",
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+"True",
+"1-2-3"
+]
+],
+"headers": [
+"name",
+"xxxxxxxxx",
+"",
+"two words"
+],
+"attrs": "maxcolwidths=[1, 4], showindex='always'",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"x--y",
+"a---b",
+true,
+"\u001b[31m42\u001b[0m"
+]
+],
+"headers": [
+"",
+"日本 語",
+"",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"error": "ValueError"
+},
+{
+"rows": [],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=8, tablefmt='rst'",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"abc-def-ghi",
+"a---b",
+[
+"a",
+"b c"
+]
+],
+[
+"10.0.0.1/24 via 192.168.1.1",
+"  leading",
+"xxxxxxxxxxxxxxxxxxxxxxxxx"
+]
+],
+"headers": [
+"two words",
+"日本 語",
+"",
+"h"
+],
+"attrs": "maxcolwidths=2.5",
+"expected": "two words                    日本 語\n---------------------------  -------  -------------------------\nabc-def-ghi                  a---b    ['a', 'b c']\n10.0.0.1/24 via 192.168.1.1  leading  xxxxxxxxxxxxxxxxxxxxxxxxx"
+},
+{
+"rows": [
+[
+"end.--Start",
+"ab-cd"
+],
+[
+"\u001b[31mred text here\u001b[0m done"
+],
+[
+""
+]
+],
+"headers": [
+"12"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "    12\n--  -----\nen  ab-cd\nd.\n--\nSt\nar\nt\n\u001b[\n31\nmr\ned\nte\nxt\nhe\nre\u001b[0m\ndo\nne"
+},
+{
+"rows": [
+[
+" ",
+"end.--Start",
+"12"
+],
+[
+"x--y",
+null,
+"--flag",
+"True"
+],
+[
+"  leading",
+"trailing  ",
+"a-b",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"long header text",
+"xxxxxxxxx",
+"h",
+"name"
+],
+"attrs": "maxcolwidths=None",
+"expected": "long header text    xxxxxxxxx    h       name\n------------------  -----------  ------  ---------------------------\n                    end.--Start  12\nx--y                             --flag  True\nleading             trailing     a-b     10.0.0.1/24 via 192.168.1.1"
+},
+{
+"rows": [
+[
+2.5,
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"long header text"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"1-2-3",
+"abc-def-ghi",
+" "
+],
+[
+"line one\nline two",
+"end.--Start"
+],
+[
+"vic-mel-core1 uplink",
+"x--y"
+]
+],
+"headers": [
+"True",
+"name"
+],
+"attrs": "maxcolwidths=5, tablefmt='html'",
+"expected": "<table>\n<thead>\n<tr><th>                       </th><th>True         </th><th>name  </th></tr>\n</thead>\n<tbody>\n<tr><td>1-2-3                  </td><td>abc-\ndef-\nghi</td><td>      </td></tr>\n<tr><td>line\none\nline\ntwo      </td><td>end.\n--\nStart</td><td>      </td></tr>\n<tr><td>vic-\nmel-\ncore1\nuplin\nk</td><td>x--y         </td><td>      </td></tr>\n</tbody>\n</table>"
+},
+{
+"rows": [
+[
+"end.--Start",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"h",
+"xxxxxxxxx",
+"xxxxxxxxx"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒═════════════╤════════════════════╕\n│ h           │ xxx                │\n│             │ xxx                │\n│             │ xxx                │\n╞═════════════╪════════════════════╡\n│ end.--Start │ \u001b[31mred text here\u001b[0m done │\n╘═════════════╧════════════════════╛"
+},
+{
+"rows": [
+[
+"a-b",
+"ab-cd",
+"end.--Start",
+" "
+]
+],
+"headers": [
+"True",
+"True",
+"a-b-c",
+"long header text"
+],
+"attrs": "maxcolwidths=10",
+"expected": "True    True    a-b-c    long header text\n------  ------  -------  ------------------\na-b     ab-cd   end.--\n                Start"
+},
+{
+"rows": [
+[
+"1-2-3",
+"\u001b[1mbold long words\u001b[0m",
+"--flag",
+"supercalifragilistic"
+],
+[
+"tab\tseparated\ttext",
+"",
+"co-op re-entry",
+"a b c"
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"co-op re-entry",
+"a---b",
+"--flag"
+],
+[
+"end.--Start",
+" ",
+"hello, world. again?",
+"日本語のテキスト です"
+]
+],
+"headers": [
+"name",
+"日本 語",
+"True",
+"two words"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m",
+"ab c"
+],
+[
+" ",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"a-b-c",
+"True",
+"two words"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "a-b-c            True\n---------------  ------\n\u001b[1mbold long words\u001b[0m  a\n                 well-\n                 known\n                 self-e\n                 xplana\n                 tory"
+},
+{
+"rows": [
+[
+"True",
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"h",
+"日本 語"
+],
+"attrs": "maxcolwidths=0",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"a-b",
+"x--y"
+],
+[
+"abc-def-ghi"
+]
+],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxheadercolwidths=4",
+"expected": "             xxxx\n             xxxx\n             x\n-----------  ------\na-b          x--y\nabc-def-ghi"
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+""
+],
+[
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"two words",
+"two words"
+],
+"attrs": "maxcolwidths=5, showindex=True",
+"expected": "  two words  two words\n-----------  -----------\n          0  \u001b[1mbold\u001b[0m\n             \u001b[1mlong\u001b[0m\n             \u001b[1mwords\u001b[0m\n          1\n          2  tab\n             separ\n             ated\n             text"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core",
+"naïve café-crème",
+"word1 word2-word3 word4",
+"ab-cd"
+],
+[
+"co-op re-entry",
+"é-é é-é-é",
+"é-é é-é-é",
+"line one\nline two"
+],
+[
+[
+"a",
+"b c"
+],
+"x--y",
+null
+],
+[
+"abc-def-ghi",
+"line one\nline two",
+"x--y",
+"a b c",
+"-7"
+]
+],
+"headers": [
+"h",
+"h",
+"two words",
+"日本 語"
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [
+[
+"_a_b_ c",
+" "
+],
+[
+"naïve café-crème",
+"a b c"
+]
+],
+"headers": [
+"a-b-c",
+"h"
+],
+"attrs": "maxcolwidths=4, tablefmt='pretty'",
+"expected": "+-------+-----+\n| a-b-c |  h  |\n+-------+-----+\n| _a_b  |     |\n|  _ c  |     |\n| naïv  | a b |\n| e ca  |  c  |\n| fé-c  |     |\n| rème  |     |\n+-------+-----+"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"\u001b[31mred text here\u001b[0m done",
+"--flag"
+],
+[
+"True",
+"\u001b[31mred text here\u001b[0m done",
+5
+],
+[
+"\u001b[1mbold long words\u001b[0m",
+"a b c d e f g"
+]
+],
+"headers": [
+"name",
+"h",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=6, tablefmt='plain'",
+"error": "AttributeError"
+},
+{
+"rows": [],
+"headers": [
+"日本 語"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"_a_b_ c"
+],
+[
+"vic-mel-core1 uplink",
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+"end.--Start"
+],
+[
+"a-b"
+]
+],
+"headers": [
+"True",
+"12"
+],
+"attrs": "maxcolwidths={'a': 1}",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"ab c",
+"co-op re-entry"
+],
+[
+"tab\tseparated\ttext",
+"ab c"
+],
+[
+"ab-cd"
+]
+],
+"headers": [
+"12",
+"a-b-c"
+],
+"attrs": "maxcolwidths='5'",
+"expected": "12                  a-b-c\n------------------  --------------\nab c               co-op re-entry\ntab\tseparated\ttext  ab c\nab-cd"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"GigabitEthernet0/0/0/1 to core",
+"ab c"
+],
+[
+"GigabitEthernet0/0/0/1 to core",
+"a---b",
+"abc-def-ghi"
+]
+],
+"headers": [
+"",
+"h",
+"xxxxxxxxx",
+"日本 語"
+],
+"attrs": "maxheadercolwidths=3, tablefmt='fancy_grid'",
+"expected": "╒════════════════════════════════╤════════════════════════════════╤═════════════╕\n│                                │ h                              │ xxx         │\n│                                │                                │ xxx         │\n│                                │                                │ xxx         │\n╞════════════════════════════════╪════════════════════════════════╪═════════════╡\n│ é-é é-é-é                      │ GigabitEthernet0/0/0/1 to core │ a           │\n│                                │                                │ b c         │\n├────────────────────────────────┼────────────────────────────────┼─────────────┤\n│ GigabitEthernet0/0/0/1 to core │ a---b                          │ abc-def-ghi │\n╘════════════════════════════════╧════════════════════════════════╧═════════════╛"
+},
+{
+"rows": [
+[
+"ab c",
+"line one\nline two",
+"abc-def-ghi"
+],
+[
+"--flag",
+"True",
+"tab\tseparated\ttext"
+],
+[
+2.5,
+"a b c d e f g",
+"",
+"naïve café-crème",
+"a-b"
+]
+],
+"headers": [
+"日本 語",
+"日本 語",
+"日本 語",
+"two words"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"expected": "日本 語    日本             日本 語\n        語\n------  -------------  ------------------\na       line one       abc-def-ghi\nb c     line two\n--flag  True           tab\tseparated\ttext\n2.5     a b c d e f g"
+},
+{
+"rows": [
+[
+"ab c"
+],
+[
+" ",
+"--flag"
+],
+[
+"a-b",
+"vic-mel-core1 uplink",
+"ab-cd"
+]
+],
+"headers": [
+"two words",
+"h"
+],
+"attrs": "maxcolwidths=3",
+"expected": "two words\n-----------\na\nb\nc\na-b"
+},
+{
+"rows": [
+[
+"ab-cd",
+"é-é é-é-é",
+"--flag",
+"line one\nline two"
+]
+],
+"headers": [
+"name",
+"name",
+"h",
+"long header text"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"expected": "name    name    h      long header text\n------  ------  -----  ------------------\nab-     é-é     --fla  line\ncd      é-é-    g      one\n        é              line\n                       two"
+},
+{
+"rows": [
+[
+"trailing  ",
+"\u001b[1mbold long words\u001b[0m",
+"a---b",
+"tab\tseparated\ttext"
+]
+],
+"headers": [
+"two words",
+"name",
+"True",
+"two words"
+],
+"attrs": "maxheadercolwidths=[None, 3]",
+"expected": "two words    nam              True    two words\n             e\n-----------  ---------------  ------  ------------------\ntrailing     \u001b[1mbold long words\u001b[0m  a---b   tab\tseparated\ttext"
+},
+{
+"rows": [
+[
+" ",
+"\u001b[31mred text here\u001b[0m done",
+"True",
+"trailing  "
+],
+[
+123456789,
+" ",
+"supercalifragilistic"
+],
+[
+"\u001b[1mbold long words\u001b[0m",
+"co-op re-entry"
+]
+],
+"headers": [
+"12",
+"h",
+"True"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "                 12     h                     True\n---------------  -----  --------------------  --------\n                 \u001b[31mred\u001b[0m    True                  trailing\n                 \u001b[31mtext\u001b[0m\n                 \u001b[31mhere\u001b[0m\n                 done\n123456789               supercalifragilistic\n\u001b[1mbold long words\u001b[0m  co-op\n                 re-\n                 entry"
+},
+{
+"rows": [
+[
+"x--y",
+"trailing  "
+]
+],
+"headers": [
+"a-b-c",
+"h"
+],
+"attrs": "maxcolwidths=['5']",
+"error": "TypeError"
+},
+{
+"rows": [
+[
+"日本語のテキスト です",
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"True",
+"True",
+"long header text",
+"日本 語"
+],
+"attrs": "maxcolwidths='5'",
+"expected": "True         True\n-----------  -------------------------------------\n日本語のテキスト です  Look, goof-ball -- use the -b option!"
+},
+{
+"rows": [
+[
+"vic-mel-core1 uplink",
+"one two three"
+]
+],
+"headers": [
+"name",
+"True"
+],
+"attrs": "maxcolwidths=10",
+"expected": "name      True\n--------  -------\nvic-mel-  one two\ncore1     three\nuplink"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core",
+"GigabitEthernet0/0/0/1 to core",
+"word1 word2-word3 word4",
+"\u001b[31m42\u001b[0m"
+],
+[
+"line one\nline two",
+"",
+"\u001b[31mred text here\u001b[0m done"
+]
+],
+"headers": [
+"True",
+"name",
+"a-b-c"
+],
+"attrs": "maxcolwidths=4, disable_numparse=True",
+"expected": "      True    name    a-b-c\n----  ------  ------  -------\nGiga  Giga    word    \u001b[31m42\u001b[0m\nbitE  bitE    1 wo\nther  ther    rd2-\nnet0  net0    word\n/0/0  /0/0    3 wo\n/1    /1      rd4\nto    to\ncore  core\nline          \u001b[31mred\u001b[0m\none           \u001b[31mtext\u001b[0m\nline          \u001b[31mhere\u001b[0m\ntwo           done"
+},
+{
+"rows": [],
+"headers": [
+"",
+"True"
+],
+"attrs": "maxcolwidths=10",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"x--y"
+],
+[
+"end.--Start"
+],
+[
+"  leading"
+],
+[
+"supercalifragilistic"
+]
+],
+"headers": [
+"xxxxxxxxx"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "                      x\n                      x\n                      x\n                      x\n                      x\n                      x\n                      x\n                      x\n                      x\n--------------------  ----\né-é é-é-é             x--y\nend.--Start\nleading\nsupercalifragilistic"
+},
+{
+"rows": [
+[
+"",
+"_a_b_ c"
+]
+],
+"headers": [
+"",
+""
+],
+"attrs": "maxcolwidths=0",
+"error": "ValueError"
+},
+{
+"rows": [],
+"headers": [
+"",
+"xxxxxxxxx",
+"12",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=[3, 4, 5, 6]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"\u001b[31mred text here\u001b[0m done",
+"a-b",
+"GigabitEthernet0/0/0/1 to core",
+"a---b"
+],
+[
+"one two three",
+"x--y",
+"1-2-3"
+],
+[
+"ab c",
+"é-é é-é-é",
+"日本語のテキスト です"
+],
+[
+"_a_b_ c",
+"x--y",
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"long header text",
+"two words",
+"two words",
+"12"
+],
+"attrs": "maxcolwidths=[None, 6]",
+"expected": "long header text    two words    two words                       12\n------------------  -----------  ------------------------------  -----\n\u001b[31mred text here\u001b[0m done  a-b          GigabitEthernet0/0/0/1 to core  a---b\none two three       x--y         1-2-3\na                   é-é          日本語のテキスト です\n                    é-é-é\n_a_b_ c             x--y         \u001b[1mbold long words\u001b[0m"
+},
+{
+"rows": [],
+"headers": [
+"12",
+"name"
+],
+"attrs": "maxcolwidths=-1",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"True"
+],
+"attrs": "maxcolwidths=8, tablefmt='rst'",
+"expected": "======\nTrue\n======\n\u001b[1mbold\u001b[0m\n\u001b[1mlong\u001b[0m\n\u001b[1mwords\u001b[0m\n======"
+},
+{
+"rows": [
+[
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"True",
+"name"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+---------+\n| True    |\n+=========+\n| word1 w |\n| ord2-wo |\n| rd3     |\n| word4   |\n+---------+"
+},
+{
+"rows": [
+[
+"supercalifragilistic",
+""
+],
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"1-2-3"
+],
+[
+"\u001b[1mbold long words\u001b[0m"
+],
+[
+"word1 word2-word3 word4"
+]
+],
+"headers": [
+"True"
+],
+"attrs": "maxheadercolwidths=1",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"hello, world. again?",
+"a b c",
+"a---b"
+]
+],
+"headers": [
+"name",
+"",
+"xxxxxxxxx",
+"True"
+],
+"attrs": "maxheadercolwidths=1",
+"expected": "n                            x\na                            x\nm                            x\ne                            x\n                             x\n                             x\n                             x\n                             x\n                             x\n--------------------  -----  -----\nhello, world. again?  a b c  a---b"
+},
+{
+"rows": [],
+"headers": [
+"日本 語",
+"h",
+"two words",
+"a-b-c"
+],
+"attrs": "maxcolwidths=[2.5, 4]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"a-b",
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"xxxxxxxxx",
+"two words",
+""
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "| xxxxxxxxx   | two words   |\n|:------------|:------------|\n| a-b         | \u001b[1mbold\u001b[0m        |\n|             | \u001b[1mlong\u001b[0m        |\n|             | \u001b[1mword\u001b[0m        |\n|             | \u001b[1ms\u001b[0m           |"
+},
+{
+"rows": [
+[
+"one two three",
+"naïve café-crème"
+],
+[
+"",
+"\u001b[1mbold long words\u001b[0m",
+"_a_b_ c"
+],
+[
+"line one\nline two"
+],
+[
+"Look, goof-ball -- use the -b option!"
+]
+],
+"headers": [
+"a-b-c",
+"xxxxxxxxx"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"12"
+]
+],
+"headers": [
+"long header text",
+"long header text"
+],
+"attrs": "maxcolwidths='5'",
+"expected": "long header text      long header text\n------------------  ------------------\né-é é-é-é                           12"
+},
+{
+"rows": [
+[
+"a-b",
+"-7"
+],
+[
+"Look, goof-ball -- use the -b option!",
+"well-known self-explanatory"
+]
+],
+"headers": [
+"",
+"long header text"
+],
+"attrs": "maxcolwidths=6, maxheadercolwidths=3",
+"expected": "        lon\n        g h\n        ead\n        er\n        tex\n        t\n------  ------\na-b     -7\nLook,   well-\ngoof-   known\nball    self-e\n-- use  xplana\nthe -b  tory\noption\n!"
+},
+{
+"rows": [
+[
+"ab-cd",
+"vic-mel-core1 uplink",
+"日本語のテキスト です"
+],
+[
+"line one\nline two",
+"1-2-3",
+"naïve café-crème"
+]
+],
+"headers": [
+"name",
+"12",
+"name",
+"True"
+],
+"attrs": "maxcolwidths=None",
+"expected": "name      12                    name\n--------  --------------------  ----------------\nab-cd     vic-mel-core1 uplink  日本語のテキスト です\nline one  1-2-3                 naïve café-crème\nline two"
+},
+{
+"rows": [
+[
+"well-known self-explanatory",
+"--flag"
+]
+],
+"headers": [
+"日本 語",
+"",
+"two words"
+],
+"attrs": "maxcolwidths=True",
+"expected": "日本 語\n------  --\nw       -\ne       -\nl       f\nl       l\n-       a\nk       g\nn\no\nw\nn\ns\ne\nl\nf\n-\ne\nx\np\nl\na\nn\na\nt\no\nr\ny"
+},
+{
+"rows": [
+[
+"one two three"
+],
+[
+"trailing  "
+],
+[
+"\u001b[1mbold long words\u001b[0m"
+]
+],
+"headers": [
+"",
+"long header text"
+],
+"attrs": "maxcolwidths=7, tablefmt='grid'",
+"expected": "+---------+\n|         |\n+=========+\n| one two |\n| three   |\n+---------+\n| trailin |\n| g       |\n+---------+\n| \u001b[1mbold\u001b[0m    |\n| \u001b[1mlong\u001b[0m    |\n| \u001b[1mwords\u001b[0m   |\n+---------+"
+},
+{
+"rows": [
+[
+5
+]
+],
+"headers": [
+"日本 語",
+"name"
+],
+"attrs": "maxcolwidths=8, tablefmt='rst'",
+"expected": "======\n  日本 語\n======\n     5\n======"
+},
+{
+"rows": [
+[
+"é-é é-é-é",
+"well-known self-explanatory",
+"abc-def-ghi"
+],
+[
+"end.--Start",
+"a---b"
+],
+[
+"supercalifragilistic",
+[
+"a",
+"b c"
+],
+"ab c",
+"x--y"
+],
+[
+"3.5",
+"12",
+"True"
+]
+],
+"headers": [
+"a-b-c",
+"long header text",
+"True",
+"True"
+],
+"attrs": "maxcolwidths=1",
+"error": "AttributeError"
+},
+{
+"rows": [
+[
+"xxxxxxxxxxxxxxxxxxxxxxxxx",
+"tab\tseparated\ttext",
+"tab\tseparated\ttext",
+"ab c",
+"10.0.0.1/24 via 192.168.1.1"
+]
+],
+"headers": [
+"True",
+"日本 語",
+"a-b-c",
+"xxxxxxxxx",
+"12"
+],
+"attrs": "maxcolwidths=4, disable_numparse=[5]",
+"error": "IndexError"
+},
+{
+"rows": [
+[
+"日本語のテキスト です",
+"hello, world. again?",
+"x--y"
+],
+[
+"supercalifragilistic"
+]
+],
+"headers": [
+"two words",
+"name"
+],
+"attrs": "maxcolwidths=4, tablefmt='pipe'",
+"expected": "|      | two words   | name   |\n|:-----|:------------|:-------|\n| 日本語の | hell        | x--y   |\n| テキスト | o, w        |        |\n| です   | orld        |        |\n|      | . ag        |        |\n|      | ain?        |        |\n| supe |             |        |\n| rcal |             |        |\n| ifra |             |        |\n| gili |             |        |\n| stic |             |        |"
+},
+{
+"rows": [
+[
+"GigabitEthernet0/0/0/1 to core",
+[
+"a",
+"b c"
+],
+true,
+"a-b"
+],
+[
+"  leading",
+2.5,
+"Look, goof-ball -- use the -b option!",
+"-7"
+],
+[
+"\u001b[31mred text here\u001b[0m done",
+"  leading",
+"line one\nline two",
+"日本語のテキスト です",
+123456789
+]
+],
+"headers": [
+"xxxxxxxxx",
+"a-b-c",
+"12",
+"True"
+],
+"attrs": "maxcolwidths=[2, None, 8, 1, 9]",
+"expected": "xxxxxxxxx    a-b-c         12        True\n-----------  ------------  --------  ------\nGi           ['a', 'b c']  True      a\nga                                   -\nbi                                   b\ntE\nth\ner\nne\nt0\n/0\n/0\n/1\nto\nco\nre\nle           2.5           Look,     -7\nad                         goof-\nin                         ball --\ng                          use the\n                           -b\n                           option!\n\u001b[           leading       line one  日\n31                         line two  本\nmr                                   語\ned                                   の\nte                                   テ\nxt                                   キ\nhe                                   ス\nre\u001b[0m                                   ト\ndo                                   で\nne                                   す"
 }
 ]

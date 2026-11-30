@@ -1,0 +1,13 @@
+<template>
+<template name="j">
+<group name="a">
+A {{ x }}
+</group>
+<output format="json"/>
+</template>
+<template name="k">
+<group name="b*">
+B {{ y }}
+</group>
+</template>
+</template>

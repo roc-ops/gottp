@@ -1,0 +1,14 @@
+<template>
+<template name="t">
+<group name="a*">
+A {{ x }}
+</group>
+<output macro="add_mark"/>
+<output deepdiff="template_before='t', add_field='diff'"/>
+<macro>
+def add_mark(data):
+    data[0]["a"][0]["mark"] = "yes"
+    return data
+</macro>
+</template>
+</template>

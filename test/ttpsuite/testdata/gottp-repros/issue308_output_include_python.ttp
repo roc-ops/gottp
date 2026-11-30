@@ -1,0 +1,6 @@
+<output include="../gottp-repros/issue308_output_include_python.extended">
+returner = "self"
+</output>
+<group name="g">
+interface {{ n }}
+</group>

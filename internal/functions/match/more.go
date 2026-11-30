@@ -197,8 +197,10 @@ func lookup(value interface{}, args []string, kwargs map[string]interface{}) (in
 		return value, nil // No match found, return original value
 	}
 	// The result is a copy: a macro or output that edits it must not edit
-	// the compiled table, which every Parse shares.
-	lookupResult = DeepCopyValue(lookupResult)
+	// the compiled table, which every Parse shares. Within a parse, every
+	// record that finds one entry holds one copy, as in TTP every record
+	// holds the table's own dict (#293).
+	lookupResult = sharedCopy(kwargs, lookupResult)
 
 	if b, ok := addFieldArg.(bool); ok && !b {
 		// No add_field: the table's value replaces the match.

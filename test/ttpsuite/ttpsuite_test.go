@@ -42,7 +42,7 @@ type ttpCase struct {
 	Inputs   []input           `json:"inputs"`
 	// Structure is the structure argument of TTP's result() for a repro
 	// (NAME.options.json): "" or "list" for Result, "dictionary" for
-	// ResultDictionary.
+	// ResultDictionary, "flat_list" for ResultWithOptions.
 	Structure string      `json:"structure,omitempty"`
 	Expected  interface{} `json:"expected"`
 }
@@ -260,6 +260,12 @@ func parseCase(c ttpCase) (interface{}, error) {
 		return jsonRoundTrip(p.Result())
 	case "dictionary":
 		return jsonRoundTrip(p.ResultDictionary())
+	case "flat_list":
+		r, err := p.ResultWithOptions(&gottp.ResultOptions{Structure: "flat_list"})
+		if err != nil {
+			return nil, err
+		}
+		return jsonRoundTrip(r)
 	}
 	return nil, fmt.Errorf("unsupported structure %q", c.Structure)
 }

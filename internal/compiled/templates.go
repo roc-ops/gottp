@@ -119,12 +119,115 @@ func ownTemplate(ct *compiler.CompiledTemplate) *compiler.CompiledTemplate {
 	return &own
 }
 
-// TemplateResults looks up the results of a template parsed before the
-// current one, by name, for the deepdiff output function's
-// template_before: Python TTP compares with the results of the first
-// template of that name. ok is false when no template parsed before has
-// the name.
+// TemplateResults looks up the results of one of the parse's templates,
+// by name, for the deepdiff output function's template_before: Python TTP
+// compares with the results of the first template of that name. ok is
+// false when no template has the name.
 type TemplateResults func(name string) (results interface{}, ok bool)
+
+// DeferredTemplates runs the parses of several templates (a template's
+// child templates, or the templates of the Python-style API) as Python
+// TTP's parse does: every template is parsed first, then each template's
+// outputs run, in template order. So deepdiff's template_before can name
+// any of them (#303): an earlier template's results after its outputs, a
+// later one's before them, and the output's own template's as they are
+// when that output runs (TTP's template.results). A group's output=
+// runs during its template's parse, when an earlier template has its
+// results before its outputs and a later one those Initial gives.
+type DeferredTemplates struct {
+	names   []string
+	initial func(j int) interface{}
+	results []interface{}
+	pending []*PendingOutputs
+}
+
+// NewDeferredTemplates returns the DeferredTemplates of templates named
+// names, in order. initial gives template j's results before its parse:
+// Python TTP's template.results then ([] for a template not parsed
+// before).
+func NewDeferredTemplates(names []string, initial func(j int) interface{}) *DeferredTemplates {
+	return &DeferredTemplates{
+		names:   names,
+		initial: initial,
+		results: make([]interface{}, len(names)),
+		pending: make([]*PendingOutputs, len(names)),
+	}
+}
+
+func (d *DeferredTemplates) first(name string) int {
+	for j, n := range d.names {
+		if n == name {
+			return j
+		}
+	}
+	return -1
+}
+
+// SetParseOptions sets o's DeferOutputs and TemplateResults for the parse
+// of template i.
+func (d *DeferredTemplates) SetParseOptions(i int, o *ParseOptions) {
+	o.DeferOutputs = func(p *PendingOutputs) { d.pending[i] = p }
+	o.TemplateResults = func(name string) (interface{}, bool) {
+		switch j := d.first(name); {
+		case j < 0 || j == i:
+			// Template i's own results grow as its inputs are
+			// parsed; gottp doesn't keep them part-way.
+			return nil, false
+		case j < i:
+			return d.results[j], true
+		default:
+			return d.initial(j), true
+		}
+	}
+}
+
+// Parsed records the results template i's parse returned.
+func (d *DeferredTemplates) Parsed(i int, results interface{}) {
+	d.results[i] = results
+}
+
+// RunOutputs runs each template's outputs, in order, and returns every
+// template's results after them. On an error it returns the index of the
+// template whose output failed, and drops the outputs not run.
+func (d *DeferredTemplates) RunOutputs() ([]interface{}, int, error) {
+	for i, p := range d.pending {
+		if p == nil {
+			continue
+		}
+		d.pending[i] = nil
+		lookup := func(name string) (interface{}, bool) {
+			if j := d.first(name); j >= 0 {
+				return d.results[j], true
+			}
+			return nil, false
+		}
+		out, err := p.Run(d.results[i], lookup, func(r interface{}) { d.results[i] = r })
+		if err != nil {
+			d.Discard()
+			return nil, i, err
+		}
+		d.results[i] = out
+	}
+	return d.results, -1, nil
+}
+
+// Results returns every template's results as they are: after its outputs
+// for a template whose outputs ran, part-way through them for one whose
+// output failed (TTP's template.results), the results its parse returned
+// for one parsed whose outputs didn't run, and nil for one not parsed.
+func (d *DeferredTemplates) Results() []interface{} {
+	return d.results
+}
+
+// Discard drops the outputs not run, after a parse fails.
+func (d *DeferredTemplates) Discard() {
+	for i, p := range d.pending {
+		if p != nil {
+			p.Discard()
+			d.pending[i] = nil
+		}
+	}
+}
 
 // MergeSourceMap adds src, the source map of child template template's
 // parse, to dst, the source map of the whole parse, and tags each of src's
@@ -172,4 +275,27 @@ func MergeSourceMap(dst, src *SourceMap, template string) {
 			have.Lines[i].Matches = append(have.Lines[i].Matches, line.Matches...)
 		}
 	}
+}
+
+// FlatList is Python TTP's result(structure="flat_list") of the list of
+// each template's results: a template's result that is a list adds its
+// items, each item that is a list adding its own items in turn, and any
+// other result is added as it is.
+func FlatList(results []interface{}) []interface{} {
+	flat := []interface{}{}
+	for _, r := range results {
+		items, ok := r.([]interface{})
+		if !ok {
+			flat = append(flat, r)
+			continue
+		}
+		for _, item := range items {
+			if sub, ok := item.([]interface{}); ok {
+				flat = append(flat, sub...)
+			} else {
+				flat = append(flat, item)
+			}
+		}
+	}
+	return flat
 }

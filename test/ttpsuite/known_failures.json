@@ -162,6 +162,10 @@
   "test_output_functions/test_yangson_validate_yang_lib_in_output_tag_data": {
    "issue": 276,
    "reason": "output function validate_yangson is not ported: the parse fails"
+  },
+  "gottp-repros/issue293_lookup_macro_edit_shared": {
+   "issue": 383,
+   "reason": "a Starlark group macro gets a copy of the record, so its edit of the lookup result the records share reaches only that record"
   }
  }
 }

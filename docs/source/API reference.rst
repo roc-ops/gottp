@@ -122,16 +122,24 @@ shape of TTP's ``result(structure=...)`` for any template:
   its index among the child templates when it has none, then, for a top
   template with groups of its own, the top template's name, whose results
   never replace a child's of that name.
+* ``"flat_list"``: the ``"list"`` results flattened into one list, as TTP's
+  ``result(structure="flat_list")``: a template's results that are a list add
+  their items, an item that is a list (one input's results) adds its own
+  items, and any other result is added as it is.
 
 ``HasChildTemplates`` tells whether ``Parse`` gives one item per child
 template: code written for a template without child templates should
 check it, since the results are an ``interface{}`` either way.
 
 For child templates, ``ParseWithValidation`` prefixes each
-``ValidationResults`` key with the child's name and ``/`` (``"t1/interfaces"``),
+``ValidationResults`` key with the child's name and ``/`` (``"t1/interfaces"``;
+a child whose name an earlier child has, or the top template's own results
+when a child has its name, uses its name, ``#`` and its index among the
+children, ``"t1#2/interfaces"``, so no child's entries replace another's),
 merges the children's ``KeyFields``, and merges their source maps: each
 ``MatchMapping`` has the child's name in ``Template`` and a ``ResultPath``
-in that child's results. ``ParseStream`` streams each child template in
+in that child's results. Every child is parsed before any child's
+``<output>`` tags run, as in TTP. ``ParseStream`` streams each child template in
 turn, and refuses the template before calling ``fn`` when any child can't
 stream.
 

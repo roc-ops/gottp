@@ -116,11 +116,13 @@ func editLookupMacro(key string) MacroFunc {
 }
 
 // TestLookupResultIsACopy checks that a macro editing a lookup's result
-// doesn't edit the compiled lookup table, which every Parse shares.
+// doesn't edit the compiled lookup table, which every Parse shares. Within
+// a parse the two records hold one copy, as in TTP both hold the table's
+// dict, so the macro's edits of both show in both ("one!!", #293).
 func TestLookupResultIsACopy(t *testing.T) {
 	for _, tc := range []struct{ tmpl, key, want string }{
-		{lookupEditTemplate, "x", `[{"i":[{"n":"Gi1","x":{"v":"one!"}},{"n":"Gi1","x":{"v":"one!"}}]}]`},
-		{lookupEditReplaceTemplate, "n", `[{"i":[{"n":{"v":"one!"}},{"n":{"v":"one!"}}]}]`},
+		{lookupEditTemplate, "x", `[{"i":[{"n":"Gi1","x":{"v":"one!!"}},{"n":"Gi1","x":{"v":"one!!"}}]}]`},
+		{lookupEditReplaceTemplate, "n", `[{"i":[{"n":{"v":"one!!"}},{"n":{"v":"one!!"}}]}]`},
 	} {
 		ct, err := CompileTemplateWithOptions(tc.tmpl, &CompileOptions{Functions: &Functions{Macro: map[string]MacroFunc{"m": editLookupMacro(tc.key)}}})
 		if err != nil {
@@ -146,7 +148,7 @@ func TestLookupConcurrentParsesEditResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `[{"i":[{"n":"Gi1","x":{"v":"one!"}},{"n":"Gi1","x":{"v":"one!"}}]}]`
+	const want = `[{"i":[{"n":"Gi1","x":{"v":"one!!"}},{"n":"Gi1","x":{"v":"one!!"}}]}]`
 	errs := make(chan string, 16)
 	done := make(chan struct{})
 	for g := 0; g < 8; g++ {

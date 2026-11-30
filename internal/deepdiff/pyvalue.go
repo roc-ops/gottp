@@ -23,82 +23,111 @@ type notPresentT struct{}
 // that has no value.
 var notPresent interface{} = notPresentT{}
 
+// normalize returns v in that form. A list or dict whose items are in it
+// already is returned as it is, not copied, so a DeepDiff report holds the
+// results' own lists and dicts, as Python's does (#286).
 func normalize(v interface{}) (interface{}, error) {
+	n, _, err := norm(v)
+	return n, err
+}
+
+// norm is normalize, and reports whether v was in the form already (same).
+func norm(v interface{}) (out interface{}, same bool, err error) {
 	switch x := v.(type) {
 	case nil, string, bool, float64, int:
-		return x, nil
+		return x, true, nil
 	case float32:
-		return float64(x), nil
+		return float64(x), false, nil
 	case int8:
-		return int(x), nil
+		return int(x), false, nil
 	case int16:
-		return int(x), nil
+		return int(x), false, nil
 	case int32:
-		return int(x), nil
+		return int(x), false, nil
 	case int64:
 		if int64(int(x)) == x {
-			return int(x), nil
+			return int(x), false, nil
 		}
-		return big.NewInt(x), nil
+		return big.NewInt(x), false, nil
 	case uint:
-		return normalizeUint(uint64(x)), nil
+		return normalizeUint(uint64(x)), false, nil
 	case uint8:
-		return int(x), nil
+		return int(x), false, nil
 	case uint16:
-		return int(x), nil
+		return int(x), false, nil
 	case uint32:
-		return normalizeUint(uint64(x)), nil
+		return normalizeUint(uint64(x)), false, nil
 	case uint64:
-		return normalizeUint(x), nil
+		return normalizeUint(x), false, nil
 	case *big.Int:
 		if x.IsInt64() && int64(int(x.Int64())) == x.Int64() {
-			return int(x.Int64()), nil
+			return int(x.Int64()), false, nil
 		}
-		return new(big.Int).Set(x), nil
+		return x, true, nil
 	case []interface{}:
-		out := make([]interface{}, len(x))
+		var out []interface{}
 		for i, item := range x {
-			n, err := normalize(item)
+			n, same, err := norm(item)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
-			out[i] = n
+			if !same && out == nil {
+				out = make([]interface{}, len(x))
+				copy(out, x[:i])
+			}
+			if out != nil {
+				out[i] = n
+			}
 		}
-		return out, nil
+		if out == nil {
+			return x, true, nil
+		}
+		return out, false, nil
 	case []string:
 		out := make([]interface{}, len(x))
 		for i, item := range x {
 			out[i] = item
 		}
-		return out, nil
+		return out, false, nil
 	case []map[string]interface{}:
 		out := make([]interface{}, len(x))
 		for i, item := range x {
-			n, err := normalize(item)
+			n, _, err := norm(item)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			out[i] = n
 		}
-		return out, nil
+		return out, false, nil
 	case map[string]interface{}:
-		out := make(map[string]interface{}, len(x))
+		var out map[string]interface{}
 		for k, item := range x {
-			n, err := normalize(item)
+			n, same, err := norm(item)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
-			out[k] = n
+			if !same && out == nil {
+				out = make(map[string]interface{}, len(x))
+				for kk, vv := range x {
+					out[kk] = vv
+				}
+			}
+			if out != nil {
+				out[k] = n
+			}
 		}
-		return out, nil
+		if out == nil {
+			return x, true, nil
+		}
+		return out, false, nil
 	case map[string]string:
 		out := make(map[string]interface{}, len(x))
 		for k, item := range x {
 			out[k] = item
 		}
-		return out, nil
+		return out, false, nil
 	}
-	return nil, fmt.Errorf("deepdiff: gottp can't compare a value of Go type %T", v)
+	return nil, false, fmt.Errorf("deepdiff: gottp can't compare a value of Go type %T", v)
 }
 
 func normalizeUint(u uint64) interface{} {
@@ -106,28 +135,6 @@ func normalizeUint(u uint64) interface{} {
 		return int(u)
 	}
 	return new(big.Int).SetUint64(u)
-}
-
-// copyValue deep-copies the lists and dicts of a normalized value, so the
-// diff never shares them with the data.
-func copyValue(v interface{}) interface{} {
-	switch x := v.(type) {
-	case []interface{}:
-		out := make([]interface{}, len(x))
-		for i, item := range x {
-			out[i] = copyValue(item)
-		}
-		return out
-	case map[string]interface{}:
-		out := make(map[string]interface{}, len(x))
-		for k, item := range x {
-			out[k] = copyValue(item)
-		}
-		return out
-	case *big.Int:
-		return new(big.Int).Set(x)
-	}
-	return v
 }
 
 // typeName is type(v).__name__.

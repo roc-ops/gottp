@@ -1,0 +1,3 @@
+[
+ "- g:\n    info: &id001\n      site: x\n    n: a\n- g:\n    info: *id001\n    n: a\n"
+]

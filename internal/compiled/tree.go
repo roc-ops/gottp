@@ -458,7 +458,7 @@ func (t *treeRun) runRe(tg *treeGroup, start, end int) {
 			// keeps them even when the start line is a startempty one.
 			result := make(map[string]interface{}, len(tg.defaults))
 			for k, v := range tg.defaults {
-				result[k] = t.r.resolveDefault(v, t.vars)
+				result[k] = t.r.shareDefault(tg.cg, t.r.resolveDefault(v, t.vars), v)
 			}
 			t.matches = append(t.matches, patternMatch{group: tg.asm.id, patternIdx: len(tg.cg.Patterns), spanStart: t.nextDef, spanEnd: t.nextDef, result: result})
 			t.nextDef++

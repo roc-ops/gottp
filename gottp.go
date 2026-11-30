@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/roc-ops/gottp/api/python"
@@ -655,6 +656,12 @@ func (ct *CompiledTemplate) ParseStream(
 // Without YANG modules ValidationResults is empty; an empty
 // &YANGModules{} counts as modules set, so every yang= group gets an entry
 // (a path error, with no modules to find the path in).
+//
+// With child templates each key starts with the child's name and "/"
+// ("t1/interfaces"). A child whose name an earlier child has (or the root's
+// own results, parsed last, when a child has the root's name) uses its
+// name, "#" and its index among the children instead ("t1#2/interfaces"),
+// so no child's entries replace another's.
 func (ct *CompiledTemplate) ParseWithValidation(inputs Inputs, vars Vars, options *ParseOptions) (*ParseResult, error) {
 	targets, children := ct.targets()
 	return parseTargets(targets, children, inputs, vars, options, true)
@@ -668,10 +675,13 @@ func (ct *CompiledTemplate) ParseWithValidation(inputs Inputs, vars Vars, option
 //
 // For child templates the results are one item per child (or, with
 // ParseOptions.Structure "dictionary", keyed by child name), each child's
-// ValidationResults keys are prefixed with its name and "/", its KeyFields
+// ValidationResults keys are prefixed with its name and "/" (with its
+// name, "#" and its index among the children, the root's own results
+// counted last, when an earlier child has its name), its KeyFields
 // are merged into one map, and its source map is merged into one, each
-// match naming its child (MatchMapping.Template). Each child's deepdiff
-// template_before can name an earlier child.
+// match naming its child (MatchMapping.Template). Every template is
+// parsed before any template's outputs run, as in Python TTP, so a
+// deepdiff template_before can name any child (DeferredTemplates).
 func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool) (*ParseResult, error) {
 	inputMap := make(map[string]string, len(inputs))
 	for k, v := range inputs {
@@ -691,51 +701,61 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		return nil, err
 	}
 
+	names := make([]string, len(targets))
+	for i, t := range targets {
+		names[i] = t.name
+	}
+	// Every template is parsed before any template's outputs run, as in
+	// Python TTP (#303).
+	deferred := compiled.NewDeferredTemplates(names, func(int) interface{} { return []interface{}{} })
+	defer deferred.Discard()
+
 	if !children {
 		t := targets[0]
-		data, sm, validationResults, keyFields, err := runParse(t, inputMap, varMap, opts)
+		o := &compiled.ParseOptions{}
+		if opts != nil {
+			*o = *opts
+		}
+		deferred.SetParseOptions(0, o)
+		data, sm, validationResults, keyFields, err := runParse(t, inputMap, varMap, o)
+		if err != nil {
+			return nil, err
+		}
+		deferred.Parsed(0, data)
+		datas, _, err := deferred.RunOutputs()
 		if err != nil {
 			return nil, err
 		}
 		return &ParseResult{
-			Data:              shapeResults(structure, false, targets, []interface{}{data}),
+			Data:              shapeResults(structure, false, targets, datas),
 			ValidationResults: validationResults,
 			SourceMap:         convertSourceMap(sm),
 			KeyFields:         keyFields,
 		}, nil
 	}
 
-	names := make([]string, len(targets))
-	datas := make([]interface{}, len(targets))
 	result := &ParseResult{
 		ValidationResults: make(map[string]*yang.ValidationResult),
 		KeyFields:         make(map[string][]string),
 	}
 	var merged *compiled.SourceMap
+	prefixes := validationPrefixes(targets)
 	// The children share one global_vars, as TTP's templates do (#339).
 	globalVars := make(map[string]interface{})
 	for i, t := range targets {
-		names[i] = t.name
 		o := &compiled.ParseOptions{}
 		if opts != nil {
 			*o = *opts
 		}
 		o.GlobalVars = globalVars
-		o.TemplateResults = func(name string) (interface{}, bool) {
-			for j := 0; j < i; j++ {
-				if names[j] == name {
-					return datas[j], true
-				}
-			}
-			return nil, false
-		}
+		deferred.SetParseOptions(i, o)
 		data, sm, validationResults, keyFields, err := runParse(t, inputMap, varMap, o)
 		if err != nil {
 			return nil, fmt.Errorf("template %q: %w", t.name, err)
 		}
-		datas[i] = data
+		deferred.Parsed(i, data)
 		for key, v := range validationResults {
-			result.ValidationResults[t.name+"/"+key] = v
+			result.ValidationResults[prefixes[i]+"/"+key] = v
 		}
 		for group, keys := range keyFields {
 			for _, k := range keys {
@@ -751,9 +771,32 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 			compiled.MergeSourceMap(merged, sm, t.name)
 		}
 	}
+	datas, failed, err := deferred.RunOutputs()
+	if err != nil {
+		return nil, fmt.Errorf("template %q: %w", targets[failed].name, err)
+	}
 	result.Data = shapeResults(structure, true, targets, datas)
 	result.SourceMap = convertSourceMap(merged)
 	return result, nil
+}
+
+// validationPrefixes returns the prefix of each target's ValidationResults
+// keys: its name, or, for a target whose name an earlier target has (two
+// child templates of one name, or a child named like the root's own
+// results), its name, "#" and its index among targets, so that no
+// target's entries replace another's (#310).
+func validationPrefixes(targets []parseTarget) []string {
+	prefixes := make([]string, len(targets))
+	taken := make(map[string]bool, len(targets))
+	for i, t := range targets {
+		p := t.name
+		for n := i; taken[p]; n++ {
+			p = t.name + "#" + strconv.Itoa(n)
+		}
+		taken[p] = true
+		prefixes[i] = p
+	}
+	return prefixes
 }
 
 // runParse runs one parse of t's template and returns its data, source map
@@ -792,6 +835,12 @@ const (
 	// A top template with groups of its own adds its own results under its
 	// name, unless a child has that name: they never replace a child's.
 	StructureDictionary = "dictionary"
+	// StructureFlatList gives StructureList's list flattened into one
+	// []interface{} (Python TTP's result(structure="flat_list")): a
+	// template's results that are a list add their items, and an item
+	// that is a list (one input's results, with results="per_input") adds
+	// its items in turn; any other result is added as it is.
+	StructureFlatList = "flat_list"
 )
 
 // structureOf returns options' Structure, checked.
@@ -800,10 +849,10 @@ func structureOf(options *ParseOptions) (string, error) {
 		return "", nil
 	}
 	switch options.Structure {
-	case "", StructureList, StructureDictionary:
+	case "", StructureList, StructureDictionary, StructureFlatList:
 		return options.Structure, nil
 	}
-	return "", fmt.Errorf("unsupported ParseOptions.Structure %q (supported: %q, %q)", options.Structure, StructureList, StructureDictionary)
+	return "", fmt.Errorf("unsupported ParseOptions.Structure %q (supported: %q, %q, %q)", options.Structure, StructureList, StructureDictionary, StructureFlatList)
 }
 
 // shapeResults shapes the results of the templates a parse ran (targets
@@ -825,6 +874,8 @@ func shapeResults(structure string, children bool, targets []parseTarget, datas 
 		return m
 	case StructureList:
 		return datas
+	case StructureFlatList:
+		return compiled.FlatList(datas)
 	}
 	if !children {
 		return datas[0]
@@ -1096,7 +1147,9 @@ type ParseOptions struct {
 	// per child. StructureList ("list") gives that list for a template
 	// without child templates too: one item. StructureDictionary
 	// ("dictionary") gives a map[string]interface{} from each template's
-	// name (TemplateNames) to its results. Any other value fails the parse.
+	// name (TemplateNames) to its results. StructureFlatList
+	// ("flat_list") gives the list's results flattened into one list.
+	// Any other value fails the parse.
 	// ParseStream checks it and ignores it.
 	Structure string
 

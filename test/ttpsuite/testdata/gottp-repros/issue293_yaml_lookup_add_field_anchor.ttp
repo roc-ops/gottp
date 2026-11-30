@@ -1,0 +1,7 @@
+<lookup name="aux" load="python">
+{"a": {"site": "x", "r": 1}, "b": {"site": "y", "r": 2}}
+</lookup>
+<group name="g">
+i {{ n | lookup("aux", add_field="info") }}
+</group>
+<output format="yaml"/>

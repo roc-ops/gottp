@@ -3,6 +3,7 @@ package test
 import (
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"testing"
 
@@ -56,6 +57,8 @@ func TestChildTemplatesStructure(t *testing.T) {
 		{"", `[[{"a":{"x":"1"}}],[{"b":{"y":"2"}}]]`},
 		{gottp.StructureList, `[[{"a":{"x":"1"}}],[{"b":{"y":"2"}}]]`},
 		{gottp.StructureDictionary, `{"1":[{"b":{"y":"2"}}],"t1":[{"a":{"x":"1"}}]}`},
+		// result(structure="flat_list") (#302).
+		{gottp.StructureFlatList, `[{"a":{"x":"1"}},{"b":{"y":"2"}}]`},
 	} {
 		got, err := ct.Parse(inputs, nil, &gottp.ParseOptions{Structure: tt.structure})
 		if err != nil {
@@ -88,6 +91,7 @@ func TestNoChildTemplatesStructure(t *testing.T) {
 		"":                        `[{"a":{"x":"1"}}]`,
 		gottp.StructureList:       `[[{"a":{"x":"1"}}]]`,
 		gottp.StructureDictionary: `{"x":[{"a":{"x":"1"}}]}`,
+		gottp.StructureFlatList:   `[{"a":{"x":"1"}}]`,
 	} {
 		got, err := ct.Parse(inputs, nil, &gottp.ParseOptions{Structure: structure})
 		if err != nil {
@@ -275,9 +279,10 @@ B {{ y }}
 	}
 }
 
-// deepdiff template_before compares with an earlier child template's
-// results; naming a later one fails the parse rather than compare with
-// nothing.
+// deepdiff template_before can name a later child template: every child
+// is parsed before any child's outputs run, as in Python TTP, so the
+// comparison is with that child's results before its own outputs (#303;
+// the repros issue303_* hold TTP's results for the Python-style API).
 func TestChildTemplatesDeepdiffTemplateBefore(t *testing.T) {
 	tpl := `<template>
 <template name="after">
@@ -288,17 +293,35 @@ A {{ x }}
 </template>
 <template name="before">
 <group name="a*">
-A {{ x }}
+A {{ x | let("y", "z") }}
 </group>
+<output macro="replace"/>
+<macro>
+def replace(data):
+    return "replaced"
+</macro>
 </template>
 </template>`
 	ct, err := gottp.CompileTemplate(tpl)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = ct.Parse(gottp.Inputs{"Default_Input": "A 1\n"}, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "names no template parsed before this one") {
-		t.Errorf("Parse error = %v, want template_before naming a later template to fail", err)
+	got, err := ct.Parse(gottp.Inputs{"Default_Input": "A 1\n"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[[{"a":[{"x":"1"}]},{"diff":{"dictionary_item_removed":["root[0]['a'][0]['y']"]}}],"replaced"]`
+	if s := mustJSON(t, got); s != want {
+		t.Errorf("Parse = %s, want %s", s, want)
+	}
+
+	unknown := strings.Replace(tpl, "template_before='before'", "template_before='nosuch'", 1)
+	ct, err = gottp.CompileTemplate(unknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ct.Parse(gottp.Inputs{"Default_Input": "A 1\n"}, nil, nil); err == nil || !strings.Contains(err.Error(), "names no template") {
+		t.Errorf("Parse error = %v, want template_before naming no template to fail", err)
 	}
 }
 
@@ -683,5 +706,46 @@ func TestNoChildTemplatesSaveShape(t *testing.T) {
 				t.Errorf("%s save has %s:\n%s", format, key, b)
 			}
 		}
+	}
+}
+
+// Two child templates of one name, and a root whose own groups share a
+// child's name, each keep their ValidationResults entries (#310).
+func TestChildTemplatesValidationResultsKeysUnique(t *testing.T) {
+	const tpl = `<template name="x">
+<group name="r" yang="m:r">
+R {{ v }}
+</group>
+<template name="x">
+<group name="g" yang="m:a">
+A {{ v }}
+</group>
+</template>
+<template name="x">
+<group name="g" yang="m:b">
+B {{ v }}
+</group>
+</template>
+<template name="y">
+<group name="g" yang="m:c">
+C {{ v }}
+</group>
+</template>
+</template>`
+	ct, err := gottp.CompileTemplate(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ct.ParseWithValidation(gottp.Inputs{"Default_Input": "A 1\nB 2\nC 3\nR 4\n"}, nil, &gottp.ParseOptions{YANGModules: &gottp.YANGModules{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for k := range res.ValidationResults {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if got, want := strings.Join(keys, ","), "x#1/g,x#3/r,x/g,y/g"; got != want {
+		t.Errorf("ValidationResults keys = %s, want %s", got, want)
 	}
 }

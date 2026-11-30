@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/yang"
 )
@@ -70,13 +71,20 @@ func (r *Runtime) beginParse() *Runtime {
 	run.starlarkModule = nil
 	run.parseMacroLimits = macro.Limits{}
 	run.dictOrders = &dictOrderSet{}
+	run.sharedCopies = match.NewSharedCopies(nil)
 	return &run
 }
 
 // finishParse publishes run's outputs on r for GetValidationResults and
-// GetKeyFields.
+// GetKeyFields and drops the dict orders it recorded.
 func (r *Runtime) finishParse(run *Runtime) {
 	run.dictOrders.forget()
+	r.publishParse(run)
+}
+
+// publishParse publishes run's outputs on r for GetValidationResults and
+// GetKeyFields.
+func (r *Runtime) publishParse(run *Runtime) {
 	r.lastParse.mu.Lock()
 	defer r.lastParse.mu.Unlock()
 	r.lastParse.validationResults = run.validationResults
@@ -93,4 +101,5 @@ func (r *Runtime) usePathResolverFor(inputName string) {
 		r.pathResolvers[inputName] = pr
 	}
 	r.pathResolver = pr
+	r.datumKey = inputName
 }

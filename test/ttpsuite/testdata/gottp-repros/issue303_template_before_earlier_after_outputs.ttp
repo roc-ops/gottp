@@ -1,0 +1,18 @@
+<template>
+<template name="first">
+<group name="a*">
+A {{ x }}
+</group>
+<output macro="add_mark"/>
+<macro>
+def add_mark(data):
+    return [{"a": [{"x": "1", "mark": "after first's outputs"}]}]
+</macro>
+</template>
+<template name="second">
+<group name="a*">
+A {{ x }}
+</group>
+<output deepdiff="template_before='first', add_field='diff'"/>
+</template>
+</template>

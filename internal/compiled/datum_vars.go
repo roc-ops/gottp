@@ -8,28 +8,40 @@ import (
 	"time"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/functions/input"
 )
 
-// copyVarValue returns a copy of a variable's value that a record can hold:
-// a dict or list is copied deeply, so a change to the record never reaches
-// the template's variables, which every parse shares.
-func copyVarValue(v interface{}) interface{} {
-	switch t := v.(type) {
-	case map[string]interface{}:
-		m := make(map[string]interface{}, len(t))
-		for k, e := range t {
-			m[k] = copyVarValue(e)
-		}
-		return m
-	case []interface{}:
-		l := make([]interface{}, len(t))
-		for i, e := range t {
-			l[i] = copyVarValue(e)
-		}
-		return l
+// shareCopy returns the parse's copy of a variable's value, for a record
+// (or the results) to hold: a template variable's dict or list is copied
+// deeply once per parse (match.SharedCopies), so a change to the record
+// never reaches the template, which every parse shares, while the records
+// of one parse share the copy, as in TTP they share the value itself (each
+// datum's vars are a shallow copy of the template's, #293). Any other dict
+// or list, such as a recorded variable's, is copied for each record.
+func (r *Runtime) shareCopy(v interface{}) interface{} {
+	return r.sharedCopies.Copy(nil, v)
+}
+
+// defaultsScope is the scope a group's defaults are shared in
+// (shareDefault): one group and one datum.
+type defaultsScope struct {
+	group    *compiler.CompiledGroup
+	datumKey string
+}
+
+// shareDefault returns the record's copy of the group's default v, which
+// the template gives as raw: a value, or a string naming the variable v
+// is the value of. TTP copies a group's defaults deeply for each datum
+// (set_runs), so the records of one group and one datum share a dict or
+// list the template gives, and no others do. A default naming a variable
+// takes the variable's value after that copy (update_runs), so it is
+// shared as set() shares it (shareCopy).
+func (r *Runtime) shareDefault(g *compiler.CompiledGroup, v, raw interface{}) interface{} {
+	if _, named := raw.(string); named {
+		return r.shareCopy(v)
 	}
-	return v
+	return r.sharedCopies.Share(defaultsScope{group: g, datumKey: r.datumKey}, v)
 }
 
 // Python TTP keeps one variables dict per input datum (_parser_class.vars,
@@ -218,7 +230,7 @@ func (r *Runtime) storeVarsWithName(results map[string]interface{}, dv map[strin
 		result := make(map[string]interface{}, len(byPath[path]))
 		for _, k := range byPath[path] {
 			if v, ok := dv[k]; ok {
-				result[k] = copyVarValue(v)
+				result[k] = r.shareCopy(v)
 			}
 		}
 		segs := strings.Split(path, ".")

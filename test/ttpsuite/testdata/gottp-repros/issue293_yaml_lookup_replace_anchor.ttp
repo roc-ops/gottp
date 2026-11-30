@@ -1,0 +1,9 @@
+<lookup name="aux" load="yaml">
+a:
+  site: x
+  tags: [t1, t2]
+</lookup>
+<group name="g">
+i {{ n | lookup("aux") }}
+</group>
+<output format="yaml"/>

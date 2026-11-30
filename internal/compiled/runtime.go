@@ -119,6 +119,20 @@ type Runtime struct {
 	// dictOrders are the group macro dicts' key orders the parse recorded
 	// (recordDictOrders); nil on a Runtime not made by beginParse.
 	dictOrders *dictOrderSet
+	// sharedCopies are the parse's copies of lookup table values and
+	// template variables' values, shared by every record that holds one
+	// (match.SharedCopies, shareCopy); nil on a Runtime not made by
+	// beginParse.
+	sharedCopies *match.SharedCopies
+	// templateVarsStable is the identities of the lists and dicts in the
+	// compiled template's variables, which every parse's sharedCopies
+	// shares (NewChildRuntime).
+	templateVarsStable *match.StableSet
+	// datumKey is the key of the datum being parsed (usePathResolverFor).
+	datumKey string
+	// outputCurrent, when set, is called with the template's results
+	// before each of its outputs runs (PendingOutputs.Run).
+	outputCurrent func(results interface{})
 }
 
 // methodRaise is the first Python exception a type method raised in a
@@ -190,6 +204,11 @@ func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFun
 	}
 
 	if compiled != nil {
+		roots := []interface{}{compiled.Vars}
+		for _, vw := range compiled.VarsWithName {
+			roots = append(roots, vw.Vars)
+		}
+		rt.templateVarsStable = match.NewStableSet(roots...)
 		rt.finishAfterAll = compiler.FinishAfterAllMatched(compiled, compileFns != nil && len(compileFns.Group) > 0)
 		rt.writesVars = compiler.FinishAfterAllMatched(compiled, true)
 	}
@@ -455,10 +474,19 @@ type ParseOptions struct {
 	Lookups            map[string]map[string]interface{} // Runtime lookup tables
 	Vars               map[string]interface{}            // Runtime variables
 	Functions          *RuntimeFunctions                 // Custom function overrides
-	// TemplateResults gives the results of the templates parsed before
-	// this one, for the deepdiff output function's template_before; nil
-	// when there are none.
+	// TemplateResults gives the results of the parse's other templates,
+	// by name, for the deepdiff output function's template_before; nil
+	// when there are none. With DeferOutputs it serves the group outputs
+	// (output=), which run during the parse, and PendingOutputs.Run takes
+	// the lookup the template's outputs use.
 	TemplateResults TemplateResults
+	// DeferOutputs, when set, leaves the template's outputs (not a group's
+	// output=, which runs during the parse) to run later, as Python TTP
+	// runs every template's outputs once all its templates are parsed:
+	// the parse returns the results before them and passes what runs
+	// them to DeferOutputs, which must call its Run or Discard. A
+	// template without outputs doesn't call it.
+	DeferOutputs func(*PendingOutputs)
 	// PriorResults are a per_input template's results from earlier parses
 	// (Python TTP's template.results, which each parse appends to until
 	// clear_result): this parse's results are appended to them before the
@@ -1663,9 +1691,20 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			v, field, fieldValue, ok := letOrCopy(funcName, result, c)
 			if ok {
 				result = v
+				if funcName == "let" && field == "" {
+					// let(value): the template's literal, as below.
+					result = r.sharedCopies.Share(nil, v)
+				}
 				if field != "" {
 					if *newFields == nil {
 						*newFields = make(map[string]interface{}, 1)
+					}
+					if funcName == "let" {
+						// A list or dict let() gives is the template's
+						// own, which every parse shares: the records of
+						// one parse share a copy, as TTP's share the
+						// literal (#293). copy() made its own.
+						fieldValue = r.sharedCopies.Share(nil, fieldValue)
 					}
 					(*newFields)[field] = fieldValue
 				}
@@ -1774,11 +1813,13 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 				delete(kwargs, "_set_value")
 				if len(c.Args) > 0 {
 					if name, isStr := c.Args[0].(string); !isStr {
-						kwargs["_set_value"] = c.Args[0]
+						// A list or dict literal is the template's own:
+						// the parse's copy, as for let().
+						kwargs["_set_value"] = r.sharedCopies.Share(nil, c.Args[0])
 					} else if v, ok := kwargs[name]; ok {
 						// A variable's own value, so a dict or list stays
 						// one (#169); args hold it formatted as a string.
-						kwargs["_set_value"] = copyVarValue(v)
+						kwargs["_set_value"] = r.shareCopy(v)
 					}
 				}
 			}
@@ -1836,6 +1877,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 				}
 				kwargs["_lookup_tables"] = lookupTables
 				kwargs["_lookup_keys"] = lookupKeys
+				kwargs["_lookup_copies"] = r.sharedCopies
 				if funcName == "lookup" {
 					setLookupCallArgs(kwargs, c, args)
 				} else {
@@ -2479,6 +2521,9 @@ func (r *Runtime) macroLanguage() string {
 func (r *Runtime) runOutputs(outputs []*compiler.CompiledOutput, results interface{}, vars map[string]interface{}) (interface{}, error) {
 	var err error
 	for _, o := range outputs {
+		if r.outputCurrent != nil {
+			r.outputCurrent(results)
+		}
 		if results, err = r.runOutput(o, results, vars); err != nil {
 			return nil, err
 		}

@@ -166,9 +166,10 @@ don't reach the other children:
   output's ``condition=`` read those.
 * A child's lookups and macros are its own; ``ParseOptions.Lookups`` and
   ``ParseOptions.Functions`` reach every child.
-* An ``<output>`` in a child runs on that child's results only. A
-  ``deepdiff`` output's ``template_before`` names an earlier child template
-  to compare with.
+* An ``<output>`` in a child runs on that child's results only. Every child
+  is parsed before any child's outputs run, as in TTP, so a ``deepdiff``
+  output's ``template_before`` can name any child template to compare with:
+  a later one's results before its outputs, an earlier one's after them.
 * Data passed to ``Parse`` goes to every child template (with ``AddInput``,
   as in TTP, only when ``InputOptions.TemplateName`` is ``AllTemplates`` or
   the child's name);

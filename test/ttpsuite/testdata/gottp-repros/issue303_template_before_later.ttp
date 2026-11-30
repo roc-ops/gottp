@@ -1,0 +1,13 @@
+<template>
+<template name="after">
+<group name="a*">
+A {{ x }}
+</group>
+<output deepdiff="template_before='before', add_field='diff'"/>
+</template>
+<template name="before">
+<group name="a*">
+A {{ x | let("y", "z") }}
+</group>
+</template>
+</template>

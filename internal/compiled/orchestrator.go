@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/input"
 	"github.com/roc-ops/gottp/internal/sandbox"
 )
@@ -45,6 +46,12 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 
 	// ParseOptions.Functions.Macro is looked up per parse (goMacro), not
 	// registered on the shared macro registry (#85).
+
+	// The records share their copies of the parse's template variables,
+	// which nothing edits while it runs (match.SharedCopies): the compiled
+	// template's (found once for every parse, templateVarsStable) and the
+	// ones the parse passes.
+	r.sharedCopies = match.NewSharedCopies(r.templateVarsStable, r.parseVars, r.parseOptVars)
 
 	// Template vars (from the <vars> tag) are the base; passed vars override them.
 	if r.compiled.Vars != nil || vars != nil {
@@ -602,7 +609,13 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	// Per-parse state lives on a private copy of the Runtime, so repeated and
 	// concurrent calls on one Runtime never share it (#83).
 	run := r.beginParse()
-	defer r.finishParse(run)
+	deferred := false
+	defer func() {
+		r.publishParse(run)
+		if !deferred {
+			run.dictOrders.forget()
+		}
+	}()
 	r = run
 
 	vars = r.applyParseOptions(vars, options)
@@ -743,6 +756,11 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 
 	// The template's outputs replace its results with what they return: a
 	// formatter's text is the template's result (#98).
+	if len(globalOutputs) > 0 && options != nil && options.DeferOutputs != nil {
+		deferred = true
+		options.DeferOutputs(&PendingOutputs{run: r, outputs: globalOutputs, vars: vars})
+		return templateResults, nil
+	}
 	if len(globalOutputs) > 0 {
 		var err error
 		if templateResults, err = r.runOutputs(globalOutputs, templateResults, vars); err != nil {
@@ -1053,6 +1071,42 @@ func (r *Runtime) customAttrGroupFunctions(group *compiler.CompiledGroup) []stri
 	}
 	sort.Strings(names)
 	return names
+}
+
+// PendingOutputs are a template's outputs that a parse with
+// ParseOptions.DeferOutputs left to run.
+type PendingOutputs struct {
+	run     *Runtime
+	outputs []*compiler.CompiledOutput
+	vars    map[string]interface{}
+	done    bool
+}
+
+// Run runs the outputs, in order, on results, the results the parse
+// returned, and returns what the last one returns. lookup is what the
+// deepdiff output function's template_before reads, and current, when
+// not nil, is called with the results before each output runs, as Python
+// TTP's template.results holds them while its outputs run. Run (or
+// Discard) must be called once.
+func (p *PendingOutputs) Run(results interface{}, lookup TemplateResults, current func(results interface{})) (interface{}, error) {
+	defer p.Discard()
+	p.run.templateResults = lookup
+	p.run.outputCurrent = current
+	out, err := p.run.runOutputs(p.outputs, results, p.vars)
+	p.run.outputCurrent = nil
+	if err != nil {
+		return nil, fmt.Errorf("failed to process output functions: %w", err)
+	}
+	return out, nil
+}
+
+// Discard drops what the parse kept for the outputs, without running
+// them.
+func (p *PendingOutputs) Discard() {
+	if !p.done {
+		p.done = true
+		p.run.dictOrders.forget()
+	}
 }
 
 // RunOutputs runs outputs, in order, on results, as the template's own

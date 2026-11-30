@@ -124,7 +124,7 @@ func rlookup(value interface{}, args []string, kwargs map[string]interface{}) (i
 	if found == nil {
 		return value, nil
 	}
-	found = DeepCopyValue(found)
+	found = sharedCopy(kwargs, found)
 	if !isFalse(la.addField) {
 		if matchData, ok := kwargs["_match_data"].(map[string]interface{}); ok {
 			matchData[pyKeyString(la.addField)] = found

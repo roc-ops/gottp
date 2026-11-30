@@ -23,8 +23,10 @@
 // breaks are drawn over several lines in the formats tabulate supports
 // that for.
 //
-// Not ported: maxcolwidths and maxheadercolwidths (text wrapping), which
-// return an error (#270), and tabulate's SEPARATING_LINE rows (a row whose first or
+// maxcolwidths and maxheadercolwidths wrap cells and headers as tabulate
+// does, with CPython's textwrap (wrap.go).
+//
+// Not ported: tabulate's SEPARATING_LINE rows (a row whose first or
 // second cell is "\x01"), which tabulate draws as a rule and so drops the
 // row's other cells; here such a row is printed as data.
 package tabulate
@@ -82,6 +84,10 @@ type Options struct {
 	// "center", "bottom"), for every row or one per row.
 	RowAlign     []string
 	RowAlignList bool
+	// MaxColWidths and MaxHeaderColWidths wrap the text of the cells
+	// and of the headers to a column width (maxcolwidths and
+	// maxheadercolwidths); nil doesn't wrap. FromCall sets them.
+	MaxColWidths, MaxHeaderColWidths *colWidths
 }
 
 // NewOptions returns tabulate's defaults.
@@ -128,6 +134,9 @@ func Tabulate(rows [][]interface{}, headers []string, o Options) (string, error)
 	// _normalize_tabular_data
 	rows, headers, err := normalize(rows, headers, o)
 	if err != nil {
+		return "", err
+	}
+	if rows, headers, err = wrapColumns(rows, headers, o); err != nil {
 		return "", err
 	}
 	if o.TableFmt == "rst" {

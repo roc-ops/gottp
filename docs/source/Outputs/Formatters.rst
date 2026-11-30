@@ -55,7 +55,22 @@ The text is what Python TTP's formatter writes, PyYAML's ``yaml.dump(data, defau
 * ``null``, ``true`` and ``false``; a float as Python's repr, lower-cased (``1.0e+17``, ``.nan``, ``.inf``, ``-.inf``);
 * ``...`` after a lone plain value at the top (a value from another formatter, ``yaml.dump("text")``).
 
-PyYAML writes an object it meets twice with an anchor and aliases (``&id001``, ``*id001``). gottp's results don't keep Python's object identity, so gottp never writes anchors (#293).
+A dict or list the results hold twice is written in full the first time,
+with an anchor, and as an alias after that (``&id001``, ``*id001``), as
+PyYAML writes an object it meets twice. gottp's results share a dict where
+TTP's do: the records of one parse that find one lookup entry, or that hold
+one template variable's dict, hold one copy of it, so a lookup's result
+added to several records is written once (#293):
+
+.. code-block:: yaml
+
+   - interfaces:
+     - info: &id001
+         site: x
+       name: Gi1
+     - info: *id001
+       name: Gi2
+
 
 **Example:**
 
@@ -169,9 +184,15 @@ them (a bare word is its own text, so ``tablefmt=grid`` works):
   numbers as text;
 * ``rowalign`` - vertical alignment of cells with line breaks.
 
-``maxcolwidths`` and ``maxheadercolwidths`` (text wrapping) are not supported
-and fail the parse (`#270 <https://github.com/roc-ops/gottp/issues/270>`_). So does an argument tabulate rejects (an unknown keyword,
-a positional argument, ``headers``), as in TTP.
+* ``maxcolwidths`` - wrap each cell's text to a width: one number for every
+  column, or a list with one per column (``None`` doesn't wrap that column).
+  Numbers aren't wrapped. The text is split at spaces and after hyphens and
+  a word longer than the width is broken, as tabulate does with Python's
+  ``textwrap`` (`#270 <https://github.com/roc-ops/gottp/issues/270>`_);
+* ``maxheadercolwidths`` - the same for the headers.
+
+An argument tabulate rejects (an unknown keyword, a positional argument,
+``headers``) fails the parse, as in TTP.
 
 **Example:**
 

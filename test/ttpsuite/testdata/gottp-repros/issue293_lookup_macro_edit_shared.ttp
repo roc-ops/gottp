@@ -1,0 +1,12 @@
+<lookup name="t" load="csv">
+k,v
+Gi1,one
+</lookup>
+<group name="i" macro="m">
+interface {{ n | lookup("t", add_field="x") }}
+</group>
+<macro>
+def m(d):
+    d["x"]["v"] += "!"
+    return d
+</macro>

@@ -21257,5 +21257,1213 @@ true,
 ],
 "pprint": "['1.0e+5']",
 "yaml": "- '1.0e+5'\n"
+},
+{
+"data": {
+"x": {
+"__id__": 0,
+"__value__": {
+"a": 1
+}
+},
+"y": {
+"__ref__": 0
+}
+},
+"pprint": "{'x': {'a': 1}, 'y': {'a': 1}}",
+"yaml": "x: &id001\n  a: 1\ny: *id001\n"
+},
+{
+"data": [
+{
+"__id__": 0,
+"__value__": {
+"a": 1
+}
+},
+{
+"__ref__": 0
+},
+{
+"__ref__": 0
+}
+],
+"pprint": "[{'a': 1}, {'a': 1}, {'a': 1}]",
+"yaml": "- &id001\n  a: 1\n- *id001\n- *id001\n"
+},
+{
+"data": [
+{
+"g": [
+{
+"info": {
+"__id__": 0,
+"__value__": {
+"site": "x",
+"r": 1
+}
+},
+"n": "a"
+},
+{
+"info": {
+"__ref__": 0
+},
+"n": "a"
+},
+{
+"n": "b"
+}
+]
+}
+],
+"pprint": "[   {   'g': [   {'info': {'r': 1, 'site': 'x'}, 'n': 'a'},\n                 {'info': {'r': 1, 'site': 'x'}, 'n': 'a'},\n                 {'n': 'b'}]}]",
+"yaml": "- g:\n  - info: &id001\n      r: 1\n      site: x\n    n: a\n  - info: *id001\n    n: a\n  - n: b\n"
+},
+{
+"data": {
+"a": {
+"__id__": 0,
+"__value__": [
+"x",
+"y"
+]
+},
+"b": {
+"__ref__": 0
+},
+"c": [
+{
+"__ref__": 0
+}
+]
+},
+"pprint": "{'a': ['x', 'y'], 'b': ['x', 'y'], 'c': [['x', 'y']]}",
+"yaml": "a: &id001\n- x\n- y\nb: *id001\nc:\n- *id001\n"
+},
+{
+"data": {
+"a": {
+"__id__": 0,
+"__value__": {
+"k": "one"
+}
+},
+"b": {
+"__id__": 1,
+"__value__": {
+"k": "two"
+}
+},
+"c": {
+"__ref__": 1
+},
+"d": {
+"__ref__": 0
+}
+},
+"pprint": "{'a': {'k': 'one'}, 'b': {'k': 'two'}, 'c': {'k': 'two'}, 'd': {'k': 'one'}}",
+"yaml": "a: &id002\n  k: one\nb: &id001\n  k: two\nc: *id001\nd: *id002\n"
+},
+{
+"data": {
+"a": {
+"__id__": 0,
+"__value__": {}
+},
+"b": {
+"__ref__": 0
+}
+},
+"pprint": "{'a': {}, 'b': {}}",
+"yaml": "a: &id001 {}\nb: *id001\n"
+},
+{
+"data": [
+{
+"__id__": 0,
+"__value__": {}
+},
+[
+{
+"__ref__": 0
+}
+]
+],
+"pprint": "[{}, [{}]]",
+"yaml": "- &id001 {}\n- - *id001\n"
+},
+{
+"data": {
+"o": {
+"__id__": 0,
+"__value__": {
+"i": {
+"__id__": 1,
+"__value__": {
+"z": [
+1
+]
+}
+},
+"j": {
+"__ref__": 1
+}
+}
+},
+"p": {
+"__ref__": 0
+},
+"q": {
+"__ref__": 1
+}
+},
+"pprint": "{   'o': {'i': {'z': [1]}, 'j': {'z': [1]}},\n    'p': {'i': {'z': [1]}, 'j': {'z': [1]}},\n    'q': {'z': [1]}}",
+"yaml": "o: &id002\n  i: &id001\n    z:\n    - 1\n  j: *id001\np: *id002\nq: *id001\n"
+},
+{
+"data": [
+{
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"__id__": 0,
+"__value__": {
+"a": 1
+}
+}
+},
+{
+"m": {
+"__ref__": 0
+}
+}
+],
+"pprint": "[   {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   'a': 1}},\n    {'m': {'a': 1}}]",
+"yaml": "- ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n  : &id001\n    a: 1\n- m: *id001\n"
+},
+{
+"data": {
+"a": [
+{
+"__id__": 0,
+"__value__": {
+"a": 1
+}
+}
+],
+"b": "s",
+"c": {
+"d": {
+"__ref__": 0
+}
+}
+},
+"pprint": "{'a': [{'a': 1}], 'b': 's', 'c': {'d': {'a': 1}}}",
+"yaml": "a:\n- &id001\n  a: 1\nb: s\nc:\n  d: *id001\n"
+},
+{
+"data": [
+[
+"1_000 1.5",
+{
+"__id__": 0,
+"__value__": {}
+},
+[
+"#b\nccc  \\",
+{
+"__float__": "123456789.123"
+},
+{
+"__ref__": 0
+},
+{
+"__float__": "100.0"
+}
+]
+]
+],
+"pprint": "[['1_000 1.5', {}, ['#b\\nccc  \\\\', 123456789.123, {}, 100.0]]]",
+"yaml": "- - 1_000 1.5\n  - &id001 {}\n  - - '#b\n\n      ccc  \\'\n    - 123456789.123\n    - *id001\n    - 100.0\n"
+},
+{
+"data": true,
+"pprint": "True",
+"yaml": "true\n...\n"
+},
+{
+"data": "a: b",
+"pprint": "'a: b'",
+"yaml": "'a: b'\n"
+},
+{
+"data": [
+"\udbff\udfff, a\u0007b"
+],
+"pprint": "['\\U0010ffff, a\\x07b']",
+"yaml": "- \"\\U0010FFFF, a\\ab\"\n"
+},
+{
+"data": "'\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx   GigabitEthernet0/0/1 \t\tGigabitEthernet0/0/1 interface, \t\r\n'   bb \nccc zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz, 10.1.1.1 it's :  bb\n# \t   \ud83d\ude00\n#b\r\nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+"pprint": "(\"'\\r\\n\"\n 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx   GigabitEthernet0/0/1 \\t\\t'\n 'GigabitEthernet0/0/1 interface, \\t\\r\\n'\n \"'   bb \\n\"\n \"ccc zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz, 10.1.1.1 it's :  bb\\n\"\n '# \\t   \ud83d\ude00\\n'\n '#b\\r\\n'\n 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz')",
+"yaml": "\"'\\r\\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx   GigabitEthernet0/0/1 \\t\\tGigabitEthernet0/0/1\\\n  \\ interface, \\t\\r\\n'   bb \\nccc zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz, 10.1.1.1\\\n  \\ it's :  bb\\n# \\t   \\U0001F600\\n#b\\r\\nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"\n"
+},
+{
+"data": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx GigabitEthernet0/0/1 GigabitEthernet0/0/1",
+"pprint": "'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx GigabitEthernet0/0/1 GigabitEthernet0/0/1'",
+"yaml": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx GigabitEthernet0/0/1 GigabitEthernet0/0/1\n...\n"
+},
+{
+"data": {
+"__float__": "-0.0"
+},
+"pprint": "-0.0",
+"yaml": "-0.0\n...\n"
+},
+{
+"data": [
+{}
+],
+"pprint": "[{}]",
+"yaml": "- {}\n"
+},
+{
+"data": {
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": [
+true,
+"a,b"
+],
+"c": {
+"__id__": 0,
+"__value__": {}
+},
+"\u65e5\u672c": {
+"__id__": 1,
+"__value__": [
+"\u001e"
+]
+},
+"\u00e9": [
+{
+"__ref__": 1
+},
+{
+"__ref__": 0
+},
+"~",
+"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy bb"
+]
+},
+"pprint": "{   'c': {},\n    'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': [   True,\n                                                                                                                                     'a,b'],\n    '\u00e9': [   ['\\x1e'],\n             {},\n             '~',\n             'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy '\n             'bb'],\n    '\u65e5\u672c': ['\\x1e']}",
+"yaml": "c: &id001 {}\nkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk:\n- true\n- a,b\n\"\\xE9\":\n- &id002\n  - \"\\x1E\"\n- *id001\n- '~'\n- yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n  bb\n\"\\u65E5\\u672C\": *id002\n"
+},
+{
+"data": {},
+"pprint": "{}",
+"yaml": "{}\n"
+},
+{
+"data": "GigabitEthernet0/0/1\tGigabitEthernet0/0/1\n\nGigabitEthernet0/0/1, \ud83d\ude00 \"q\"\n\nGigabitEthernet0/0/1\n\n\u00e9 #b : \nit's yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy  it's",
+"pprint": "('GigabitEthernet0/0/1\\tGigabitEthernet0/0/1\\n'\n '\\n'\n 'GigabitEthernet0/0/1, \ud83d\ude00 \"q\"\\n'\n '\\n'\n 'GigabitEthernet0/0/1\\n'\n '\\n'\n '\u00e9 #b : \\n'\n \"it's \"\n 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy  '\n \"it's\")",
+"yaml": "\"GigabitEthernet0/0/1\\tGigabitEthernet0/0/1\\n\\nGigabitEthernet0/0/1, \\U0001F600 \\\"\\\n  q\\\"\\n\\nGigabitEthernet0/0/1\\n\\n\\xE9 #b : \\nit's yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\\n  \\  it's\"\n"
+},
+{
+"data": [
+"09 On"
+],
+"pprint": "['09 On']",
+"yaml": "- 09 On\n"
+},
+{
+"data": {
+"ip": {
+"__id__": 0,
+"__value__": [
+"interface\nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\n\nbb \ninterface :   interface a: \u65e5\u672c, \\ 10.1.1.1\n\na:\txxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"a\\b"
+]
+},
+"interface": [
+-32768,
+{
+"__ref__": 0
+},
+"\n"
+]
+},
+"pprint": "{   'interface': [   -32768,\n                     [   'interface\\n'\n                         'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\n'\n                         '\\n'\n                         'bb \\n'\n                         'interface :   interface a: \u65e5\u672c, \\\\ 10.1.1.1\\n'\n                         '\\n'\n                         'a:\\txxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',\n                         'a\\\\b'],\n                     '\\n'],\n    'ip': [   'interface\\n'\n              'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\n'\n              '\\n'\n              'bb \\n'\n              'interface :   interface a: \u65e5\u672c, \\\\ 10.1.1.1\\n'\n              '\\n'\n              'a:\\txxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',\n              'a\\\\b']}",
+"yaml": "interface:\n- -32768\n- &id001\n  - \"interface\\nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\n\\nbb \\ninterface :   interface\\\n    \\ a: \\u65E5\\u672C, \\\\ 10.1.1.1\\n\\na:\\txxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n  - a\\b\n- '\n\n  '\nip: *id001\n"
+},
+{
+"data": [
+{
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"a": "nUll",
+"\u65e5\u672c": 2147483648,
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": -1,
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "08"
+}
+}
+],
+"pprint": "[   {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   'a': 'nUll',\n                                                                                                                                           'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '08',\n                                                                                                                                           'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': -1,\n                                                                                                                                           '\u65e5\u672c': 2147483648}}]",
+"yaml": "- ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n  : a: nUll\n    ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n    : 08\n    ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n    : -1\n    \"\\u65E5\\u672C\": 2147483648\n"
+},
+{
+"data": -1,
+"pprint": "-1",
+"yaml": "-1\n...\n"
+},
+{
+"data": "it's\r\nGigabitEthernet0/0/1 \"q\" zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\n\t\r\na: \n#\tinterface",
+"pprint": "(\"it's\\r\\n\"\n 'GigabitEthernet0/0/1 \"q\" zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\n'\n '\\t\\r\\n'\n 'a: \\n'\n '#\\tinterface')",
+"yaml": "\"it's\\r\\nGigabitEthernet0/0/1 \\\"q\\\" zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\n\\t\\r\\\n  \\na: \\n#\\tinterface\"\n"
+},
+{
+"data": {
+":": {
+"__id__": 0,
+"__value__": [
+65535,
+65535,
+"\u009f"
+]
+},
+"\u65e5\u672c": {
+"__ref__": 0
+}
+},
+"pprint": "{':': [65535, 65535, '\\x9f'], '\u65e5\u672c': [65535, 65535, '\\x9f']}",
+"yaml": "':': &id001\n- 65535\n- 65535\n- \"\\x9F\"\n\"\\u65E5\\u672C\": *id001\n"
+},
+{
+"data": "a\n b",
+"pprint": "'a\\n b'",
+"yaml": "\"a\\n b\"\n"
+},
+{
+"data": [
+false
+],
+"pprint": "[False]",
+"yaml": "- false\n"
+},
+{
+"data": {},
+"pprint": "{}",
+"yaml": "{}\n"
+},
+{
+"data": "\u0100",
+"pprint": "'\u0100'",
+"yaml": "\"\\u0100\"\n"
+},
+{
+"data": false,
+"pprint": "False",
+"yaml": "false\n...\n"
+},
+{
+"data": [
+"\"q\" interface\r\n:\n-\r\n\u65e5\u672c xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\t\u65e5\u672c\r\nbb\n\n\ud83d\ude00   \ud83d\ude00\n\n' \ud83d\ude00\n\n10.1.1.1 -\t-   : bb  a\r\n\\ \n#b",
+{
+"__float__": "1e+16"
+},
+[
+{
+"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy": {
+"__id__": 0,
+"__value__": {}
+},
+"-": {
+"__id__": 1,
+"__value__": {
+"\u65e5\u672c": 1,
+":": {
+"__float__": "0.1"
+},
+"k y": {
+"__float__": "nan"
+},
+"yes": {
+"__ref__": 0
+}
+}
+},
+"\u65e5\u672c": {
+"__id__": 2,
+"__value__": [
+{
+"__ref__": 1
+},
+{
+"__float__": "100.0"
+}
+]
+},
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": [
+{
+"__ref__": 2
+},
+true,
+"-0b1"
+]
+}
+],
+{
+"__ref__": 1
+}
+],
+"pprint": "[   '\"q\" interface\\r\\n'\n    ':\\n'\n    '-\\r\\n'\n    '\u65e5\u672c xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\t\u65e5\u672c\\r\\n'\n    'bb\\n'\n    '\\n'\n    '\ud83d\ude00   \ud83d\ude00\\n'\n    '\\n'\n    \"' \ud83d\ude00\\n\"\n    '\\n'\n    '10.1.1.1 -\\t-   : bb  a\\r\\n'\n    '\\\\ \\n'\n    '#b',\n    1e+16,\n    [   {   '-': {':': 0.1, 'k y': nan, 'yes': {}, '\u65e5\u672c': 1},\n            'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': [   [   {   ':': 0.1,\n                                                                                                                                                     'k y': nan,\n                                                                                                                                                     'yes': {   },\n                                                                                                                                                     '\u65e5\u672c': 1},\n                                                                                                                                                 100.0],\n                                                                                                                                             True,\n                                                                                                                                             '-0b1'],\n            'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': {   },\n            '\u65e5\u672c': [{':': 0.1, 'k y': nan, 'yes': {}, '\u65e5\u672c': 1}, 100.0]}],\n    {':': 0.1, 'k y': nan, 'yes': {}, '\u65e5\u672c': 1}]",
+"yaml": "- \"\\\"q\\\" interface\\r\\n:\\n-\\r\\n\\u65E5\\u672C xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\t\\u65E5\\u672C\\\n  \\r\\nbb\\n\\n\\U0001F600   \\U0001F600\\n\\n' \\U0001F600\\n\\n10.1.1.1 -\\t-   : bb  a\\r\\n\\\n  \\\\ \\n#b\"\n- 1.0e+16\n- - '-': &id001\n      ':': 0.1\n      k y: .nan\n      'yes': &id002 {}\n      \"\\u65E5\\u672C\": 1\n    kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk:\n    - &id003\n      - *id001\n      - 100.0\n    - true\n    - '-0b1'\n    yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: *id002\n    \"\\u65E5\\u672C\": *id003\n- *id001\n"
+},
+{
+"data": {},
+"pprint": "{}",
+"yaml": "{}\n"
+},
+{
+"data": "a\tb Yes",
+"pprint": "'a\\tb Yes'",
+"yaml": "\"a\\tb Yes\"\n"
+},
+{
+"data": "&a",
+"pprint": "'&a'",
+"yaml": "'&a'\n"
+},
+{
+"data": {
+"interface": 1,
+"a": " a",
+"n": {
+"__float__": "-2.25"
+}
+},
+"pprint": "{'a': ' a', 'interface': 1, 'n': -2.25}",
+"yaml": "a: ' a'\ninterface: 1\nn: -2.25\n"
+},
+{
+"data": {
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "' bb, GigabitEthernet0/0/1 \nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\txxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \ud83d\ude00 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\t# #b, a: \t",
+"a:b": "caf\u00e9",
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": [
+{
+"__id__": 0,
+"__value__": {}
+},
+{
+"__ref__": 0
+}
+]
+},
+"pprint": "{   'a:b': 'caf\u00e9',\n    'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': [   {   },\n                                                                                                                                       {   }],\n    'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': \"' \"\n                                                                                                                                    'bb, '\n                                                                                                                                    'GigabitEthernet0/0/1 \\n'\n                                                                                                                                    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\t'\n                                                                                                                                    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx '\n                                                                                                                                    '\ud83d\ude00 '\n                                                                                                                                    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n'\n                                                                                                                                    ' '\n                                                                                                                                    'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\t'\n                                                                                                                                    '# '\n                                                                                                                                    '#b, '\n                                                                                                                                    'a: \\t'}",
+"yaml": "a:b: \"caf\\xE9\"\n? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n: - &id001 {}\n  - *id001\n? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n: \"' bb, GigabitEthernet0/0/1 \\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\txxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\\n  \\ \\U0001F600 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\t\\\n  # #b, a: \\t\"\n"
+},
+{
+"data": {
+"-": {
+"__id__": 0,
+"__value__": {}
+},
+"\u65e5\u672c": {
+"__id__": 1,
+"__value__": {}
+},
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"__ref__": 1
+},
+"b": [
+{
+"__id__": 2,
+"__value__": [
+"\uffff  -.Inf",
+0,
+"\\"
+]
+},
+[
+false,
+{
+"__ref__": 0
+}
+],
+{
+"description": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz, it's interface\n ccc\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy \n#b\t'  ccc\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\t#b\r\n10.1.1.1 \t  a: \ud83d\ude00 \n\u65e5\u672c  interface it's, ccc # interface",
+"'k'": {
+"__ref__": 2
+}
+},
+{
+"\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9": "off"
+}
+]
+},
+"pprint": "{   '-': {},\n    'b': [   ['\\uffff  -.Inf', 0, '\\\\'],\n             [False, {}],\n             {   \"'k'\": ['\\uffff  -.Inf', 0, '\\\\'],\n                 'description': 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz, '\n                                \"it's interface\\n\"\n                                ' ccc\\r\\n'\n                                'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy \\n'\n                                \"#b\\t'  ccc\\n\"\n                                'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\t'\n                                '#b\\r\\n'\n                                '10.1.1.1 \\t  a: \ud83d\ude00 \\n'\n                                \"\u65e5\u672c  interface it's, ccc # interface\"},\n             {   '\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9': 'off'}],\n    'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   },\n    '\u65e5\u672c': {}}",
+"yaml": "'-': &id001 {}\nb:\n- &id002\n  - \"\\uFFFF  -.Inf\"\n  - 0\n  - \\\n- - false\n  - *id001\n- '''k''': *id002\n  description: \"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz, it's interface\\n ccc\\r\\n\\\n    yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\\n    \\ \\n#b\\t'  ccc\\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\t\\\n    #b\\r\\n10.1.1.1 \\t  a: \\U0001F600 \\n\\u65E5\\u672C  interface it's, ccc # interface\"\n- ? \"\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\"\n  : 'off'\nkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: &id003 {}\n\"\\u65E5\\u672C\": *id003\n"
+},
+{
+"data": [
+{
+"__id__": 0,
+"__value__": [
+{
+"__id__": 1,
+"__value__": [
+false,
+"<",
+"a:"
+]
+}
+]
+},
+{
+"__ref__": 1
+},
+[
+{
+"'k'": {
+"__id__": 2,
+"__value__": [
+false
+]
+},
+"~": {
+"__ref__": 2
+},
+"": {
+"__ref__": 0
+},
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"k y": {
+"__ref__": 1
+},
+"-": true,
+"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy": 7
+}
+}
+]
+],
+"pprint": "[   [[False, '<', 'a:']],\n    [False, '<', 'a:'],\n    [   {   '': [[False, '<', 'a:']],\n            \"'k'\": [False],\n            'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   '-': True,\n                                                                                                                                                   'k y': [   False,\n                                                                                                                                                              '<',\n                                                                                                                                                              'a:'],\n                                                                                                                                                   'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 7},\n            '~': [False]}]]",
+"yaml": "- &id002\n  - &id001\n    - false\n    - <\n    - 'a:'\n- *id001\n- - ? ''\n    : *id002\n    '''k''': &id003\n    - false\n    ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n    : '-': true\n      k y: *id001\n      yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: 7\n    '~': *id003\n"
+},
+{
+"data": "\u0085x",
+"pprint": "'\\x85x'",
+"yaml": "\"\\Nx\"\n"
+},
+{
+"data": {
+"'k'": "-a a\n\nb"
+},
+"pprint": "{\"'k'\": '-a a\\n\\nb'}",
+"yaml": "'''k''': '-a a\n\n\n  b'\n"
+},
+{
+"data": "a\u0085b",
+"pprint": "'a\\x85b'",
+"yaml": "\"a\\Nb\"\n"
+},
+{
+"data": "#   interface\nccc\n\nGigabitEthernet0/0/1, it's",
+"pprint": "\"#   interface\\nccc\\n\\nGigabitEthernet0/0/1, it's\"",
+"yaml": "'#   interface\n\n  ccc\n\n\n  GigabitEthernet0/0/1, it''s'\n"
+},
+{
+"data": {
+"- k": ": \na:, GigabitEthernet0/0/1, yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy   bb ccc\tyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy \nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz, 10.1.1.1, bb   GigabitEthernet0/0/1, \\, #b \u65e5\u672c   interface\r\nGigabitEthernet0/0/1 :  zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy 10.1.1.1\n\n\u65e5\u672c, #\n\n\u00e9   GigabitEthernet0/0/1\nccc  it's, it's zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\r\n'  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+"a:b": ": a NO",
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": 0,
+"yes": {}
+},
+"pprint": "{   '- k': ': \\n'\n           'a:, GigabitEthernet0/0/1, '\n           'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy   '\n           'bb ccc\\t'\n           'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy \\n'\n           'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz, 10.1.1.1, bb   '\n           'GigabitEthernet0/0/1, \\\\, #b \u65e5\u672c   interface\\r\\n'\n           'GigabitEthernet0/0/1 :  zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz '\n           'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy '\n           '10.1.1.1\\n'\n           '\\n'\n           '\u65e5\u672c, #\\n'\n           '\\n'\n           '\u00e9   GigabitEthernet0/0/1\\n'\n           \"ccc  it's, it's zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\r\\n\"\n           \"'  \"\n           'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy',\n    'a:b': ': a NO',\n    'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': 0,\n    'yes': {}}",
+"yaml": "'- k': \": \\na:, GigabitEthernet0/0/1, yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\\n  \\   bb ccc\\tyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\\n  \\ \\nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz, 10.1.1.1, bb   GigabitEthernet0/0/1,\\\n  \\ \\\\, #b \\u65E5\\u672C   interface\\r\\nGigabitEthernet0/0/1 :  zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\\n  \\ yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\\n  \\ 10.1.1.1\\n\\n\\u65E5\\u672C, #\\n\\n\\xE9   GigabitEthernet0/0/1\\nccc  it's, it's zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\r\\\n  \\n'  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"\na:b: ': a NO'\n? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n: 0\n'yes': {}\n"
+},
+{
+"data": {
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "-\t\u00e9 \\",
+"1.5": {
+"__id__": 0,
+"__value__": {}
+},
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"1": {
+"__id__": 1,
+"__value__": {
+"#k": {
+"__ref__": 0
+}
+}
+},
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+"__ref__": 1
+},
+" ": "\""
+},
+"'k'": {
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"__id__": 2,
+"__value__": {
+"'k'": "a\ufeffb",
+"?": true,
+"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy": "2001-12-14t21:59:43.10-05:00",
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "+1"
+}
+},
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "interface",
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"__id__": 3,
+"__value__": {
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"__ref__": 1
+},
+"k y": {
+"__ref__": 0
+},
+" ": {
+"__ref__": 0
+}
+}
+},
+"name": "Yes"
+}
+},
+"\u65e5\u672c": "09",
+"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy": {
+"__ref__": 2
+},
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+"__ref__": 3
+}
+},
+"pprint": "{   'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb': {   ' ': {   },\n                                                                                                                                     'k y': {   },\n                                                                                                                                     'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   '#k': {   }}},\n    'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   \"'k'\": {   'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb': 'interface',\n                                                                                                                                                       'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   \"'k'\": 'a\\ufeffb',\n                                                                                                                                                                                                                                                                                         '?': True,\n                                                                                                                                                                                                                                                                                         'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '+1',\n                                                                                                                                                                                                                                                                                         'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': '2001-12-14t21:59:43.10-05:00'},\n                                                                                                                                                       'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   ' ': {   },\n                                                                                                                                                                                                                                                                                              'k y': {   },\n                                                                                                                                                                                                                                                                                              'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   '#k': {   }}},\n                                                                                                                                                       'name': 'Yes'},\n                                                                                                                                            '1.5': {   },\n                                                                                                                                            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb': '-\\t'\n                                                                                                                                                                                                                                                                         '\u00e9 '\n                                                                                                                                                                                                                                                                         '\\\\',\n                                                                                                                                            'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   ' ': '\"',\n                                                                                                                                                                                                                                                                             '1': {   '#k': {   }},\n                                                                                                                                                                                                                                                                             'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb': {   '#k': {   }}}},\n    'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': {   \"'k'\": 'a\\ufeffb',\n                                                                                                 '?': True,\n                                                                                                 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '+1',\n                                                                                                 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': '2001-12-14t21:59:43.10-05:00'},\n    '\u65e5\u672c': '09'}",
+"yaml": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: &id002\n  ' ': &id001 {}\n  k y: *id001\n  ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n  : &id003\n    '#k': *id001\n? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n: '''k''':\n    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: interface\n    kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: &id004\n      '''k''': \"a\\uFEFFb\"\n      '?': true\n      ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n      : '+1'\n      yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: '2001-12-14t21:59:43.10-05:00'\n    ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n    : *id002\n    name: 'Yes'\n  '1.5': *id001\n  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: \"-\\t\\\n    \\xE9 \\\\\"\n  kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk:\n    ' ': '\"'\n    '1': *id003\n    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: *id003\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: *id004\n\"\\u65E5\\u672C\": 09\n"
+},
+{
+"data": null,
+"pprint": "None",
+"yaml": "null\n...\n"
+},
+{
+"data": {
+"__float__": "1e+300"
+},
+"pprint": "1e+300",
+"yaml": "1.0e+300\n...\n"
+},
+{
+"data": [
+-18446744073709551616,
+[
+"true",
+"a   \t   \u65e5\u672c interface, #  \"q\"  \u00e9  a:\n # -  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx #",
+"a\fb",
+"Yes"
+],
+{
+"__float__": "5e-324"
+}
+],
+"pprint": "[   -18446744073709551616,\n    [   'true',\n        'a   \\t   \u65e5\u672c interface, #  \"q\"  \u00e9  a:\\n'\n        ' # -  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx #',\n        'a\\x0cb',\n        'Yes'],\n    5e-324]",
+"yaml": "- -18446744073709551616\n- - 'true'\n  - \"a   \\t   \\u65E5\\u672C interface, #  \\\"q\\\"  \\xE9  a:\\n # -  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\\n    \\ #\"\n  - \"a\\fb\"\n  - 'Yes'\n- 5.0e-324\n"
+},
+{
+"data": [
+": a\r\nb",
+{
+"__id__": 0,
+"__value__": {
+"yes": "2024-1-1",
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"__float__": "1e+16"
+}
+}
+},
+[
+{
+"__ref__": 0
+},
+"<<"
+],
+"\"q\", '  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+"pprint": "[   ': a\\r\\nb',\n    {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': 1e+16,\n        'yes': '2024-1-1'},\n    [   {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': 1e+16,\n            'yes': '2024-1-1'},\n        '<<'],\n    '\"q\", \\'  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx']",
+"yaml": "- \": a\\r\\nb\"\n- &id001\n  ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n  : 1.0e+16\n  'yes': 2024-1-1\n- - *id001\n  - '<<'\n- '\"q\", ''  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'\n"
+},
+{
+"data": [
+false,
+"\\  #b\t#b",
+{
+"__id__": 0,
+"__value__": {
+"": "\ud83d\ude00"
+}
+},
+[
+{
+"__ref__": 0
+},
+{
+"__ref__": 0
+},
+7
+]
+],
+"pprint": "[False, '\\\\  #b\\t#b', {'': '\ud83d\ude00'}, [{'': '\ud83d\ude00'}, {'': '\ud83d\ude00'}, 7]]",
+"yaml": "- false\n- \"\\\\  #b\\t#b\"\n- &id001\n  ? ''\n  : \"\\U0001F600\"\n- - *id001\n  - *id001\n  - 7\n"
+},
+{
+"data": [
+true
+],
+"pprint": "[True]",
+"yaml": "- true\n"
+},
+{
+"data": {},
+"pprint": "{}",
+"yaml": "{}\n"
+},
+{
+"data": {
+"b": {
+"__id__": 0,
+"__value__": [
+null,
+[
+{
+"__id__": 1,
+"__value__": {
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "-1",
+"b": "\"q\"\n \"q\"\n\na: \n\ud83d\ude00   bb \nit's   GigabitEthernet0/0/1, '"
+}
+},
+{
+"__ref__": 1
+}
+],
+[
+{
+"__id__": 2,
+"__value__": [
+"Gi0/1"
+]
+},
+[
+null,
+"\"q\" yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+{
+"__ref__": 2
+}
+]
+],
+{
+"name": {
+"__id__": 3,
+"__value__": [
+{
+"__float__": "-inf"
+}
+]
+},
+"a: b": {
+"__ref__": 1
+},
+":": {
+"": {
+"__ref__": 3
+},
+"\u65e5\u672c": "a\"b   2001:db8::1",
+"no": "\ud83d\ude00",
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "a:"
+},
+"description": {
+"b": {
+"__ref__": 1
+},
+"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy": "false \n--- x",
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": true
+}
+}
+]
+},
+"ip": [
+[
+{
+" ": false
+},
+{
+"__id__": 4,
+"__value__": [
+"interface it's\n\n#b"
+]
+},
+[
+"true",
+":   interface, :\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\nGigabitEthernet0/0/1   zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy   \t a  10.1.1.1 10.1.1.1\n\\ \u65e5\u672c\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 10.1.1.1 \t   \\   yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy  it's \nccc",
+{
+"__float__": "3.141592653589793"
+}
+]
+]
+],
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"ip": {
+"__ref__": 4
+},
+"~": {
+"__ref__": 0
+}
+}
+},
+"pprint": "{   'b': [   None,\n             [   {   'b': '\"q\"\\n'\n                          ' \"q\"\\n'\n                          '\\n'\n                          'a: \\n'\n                          '\ud83d\ude00   bb \\n'\n                          \"it's   GigabitEthernet0/0/1, '\",\n                     'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '-1'},\n                 {   'b': '\"q\"\\n'\n                          ' \"q\"\\n'\n                          '\\n'\n                          'a: \\n'\n                          '\ud83d\ude00   bb \\n'\n                          \"it's   GigabitEthernet0/0/1, '\",\n                     'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '-1'}],\n             [   ['Gi0/1'],\n                 [   None,\n                     '\"q\" '\n                     'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy',\n                     ['Gi0/1']]],\n             {   ':': {   '': [-inf],\n                          'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': 'a:',\n                          'no': '\ud83d\ude00',\n                          '\u65e5\u672c': 'a\"b   2001:db8::1'},\n                 'a: b': {   'b': '\"q\"\\n'\n                                  ' \"q\"\\n'\n                                  '\\n'\n                                  'a: \\n'\n                                  '\ud83d\ude00   bb \\n'\n                                  \"it's   GigabitEthernet0/0/1, '\",\n                             'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '-1'},\n                 'description': {   'b': {   'b': '\"q\"\\n'\n                                                  ' \"q\"\\n'\n                                                  '\\n'\n                                                  'a: \\n'\n                                                  '\ud83d\ude00   bb \\n'\n                                                  \"it's   \"\n                                                  \"GigabitEthernet0/0/1, '\",\n                                             'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '-1'},\n                                    'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n                                    'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 'false \\n'\n                                                                                                                             '--- '\n                                                                                                                             'x'},\n                 'name': [-inf]}],\n    'ip': [   [   {' ': False},\n                  [\"interface it's\\n\\n#b\"],\n                  [   'true',\n                      ':   interface, :\\r\\n'\n                      'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\r\\n'\n                      'GigabitEthernet0/0/1   '\n                      'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \\n'\n                      'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy   \\t '\n                      'a  10.1.1.1 10.1.1.1\\n'\n                      '\\\\ \u65e5\u672c\\n'\n                      'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 10.1.1.1 \\t   \\\\   '\n                      'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy  '\n                      \"it's \\n\"\n                      'ccc',\n                      3.141592653589793]]],\n    'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   'ip': [   'interface '\n                                                                                                                                                  \"it's\\n\"\n                                                                                                                                                  '\\n'\n                                                                                                                                                  '#b'],\n                                                                                                                                        '~': [   None,\n                                                                                                                                                 [   {   'b': '\"q\"\\n'\n                                                                                                                                                              ' '\n                                                                                                                                                              '\"q\"\\n'\n                                                                                                                                                              '\\n'\n                                                                                                                                                              'a: \\n'\n                                                                                                                                                              '\ud83d\ude00   '\n                                                                                                                                                              'bb \\n'\n                                                                                                                                                              \"it's   \"\n                                                                                                                                                              'GigabitEthernet0/0/1, '\n                                                                                                                                                              \"'\",\n                                                                                                                                                         'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '-1'},\n                                                                                                                                                     {   'b': '\"q\"\\n'\n                                                                                                                                                              ' '\n                                                                                                                                                              '\"q\"\\n'\n                                                                                                                                                              '\\n'\n                                                                                                                                                              'a: \\n'\n                                                                                                                                                              '\ud83d\ude00   '\n                                                                                                                                                              'bb \\n'\n                                                                                                                                                              \"it's   \"\n                                                                                                                                                              'GigabitEthernet0/0/1, '\n                                                                                                                                                              \"'\",\n                                                                                                                                                         'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '-1'}],\n                                                                                                                                                 [   [   'Gi0/1'],\n                                                                                                                                                     [   None,\n                                                                                                                                                         '\"q\" '\n                                                                                                                                                         'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy',\n                                                                                                                                                         [   'Gi0/1']]],\n                                                                                                                                                 {   ':': {   '': [   -inf],\n                                                                                                                                                              'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': 'a:',\n                                                                                                                                                              'no': '\ud83d\ude00',\n                                                                                                                                                              '\u65e5\u672c': 'a\"b   '\n                                                                                                                                                                    '2001:db8::1'},\n                                                                                                                                                     'a: b': {   'b': '\"q\"\\n'\n                                                                                                                                                                      ' '\n                                                                                                                                                                      '\"q\"\\n'\n                                                                                                                                                                      '\\n'\n                                                                                                                                                                      'a: \\n'\n                                                                                                                                                                      '\ud83d\ude00   '\n                                                                                                                                                                      'bb \\n'\n                                                                                                                                                                      \"it's   \"\n                                                                                                                                                                      'GigabitEthernet0/0/1, '\n                                                                                                                                                                      \"'\",\n                                                                                                                                                                 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '-1'},\n                                                                                                                                                     'description': {   'b': {   'b': '\"q\"\\n'\n                                                                                                                                                                                      ' '\n                                                                                                                                                                                      '\"q\"\\n'\n                                                                                                                                                                                      '\\n'\n                                                                                                                                                                                      'a: \\n'\n                                                                                                                                                                                      '\ud83d\ude00   '\n                                                                                                                                                                                      'bb \\n'\n                                                                                                                                                                                      \"it's   \"\n                                                                                                                                                                                      'GigabitEthernet0/0/1, '\n                                                                                                                                                                                      \"'\",\n                                                                                                                                                                                 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '-1'},\n                                                                                                                                                                        'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n                                                                                                                                                                        'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 'false \\n'\n                                                                                                                                                                                                                                                                 '--- '\n                                                                                                                                                                                                                                                                 'x'},\n                                                                                                                                                     'name': [   -inf]}]}}",
+"yaml": "b: &id005\n- null\n- - &id001\n    b: \"\\\"q\\\"\\n \\\"q\\\"\\n\\na: \\n\\U0001F600   bb \\nit's   GigabitEthernet0/0/1, '\"\n    ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n    : '-1'\n  - *id001\n- - &id002\n    - Gi0/1\n  - - null\n    - '\"q\" yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'\n    - *id002\n- ':':\n    ? ''\n    : &id003\n    - -.inf\n    ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n    : 'a:'\n    'no': \"\\U0001F600\"\n    \"\\u65E5\\u672C\": a\"b   2001:db8::1\n  'a: b': *id001\n  description:\n    b: *id001\n    ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n    : true\n    yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: \"false\\\n      \\ \\n--- x\"\n  name: *id003\nip:\n- - ' ': false\n  - &id004\n    - 'interface it''s\n\n\n      #b'\n  - - 'true'\n    - \":   interface, :\\r\\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\r\\\n      \\nGigabitEthernet0/0/1   zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\\n      \\   \\t a  10.1.1.1 10.1.1.1\\n\\\\ \\u65E5\\u672C\\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\\n      \\ 10.1.1.1 \\t   \\\\   yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\\n      \\  it's \\nccc\"\n    - 3.141592653589793\n? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n: ip: *id004\n  '~': *id005\n"
+},
+{
+"data": [
+"<<",
+"it's"
+],
+"pprint": "['<<', \"it's\"]",
+"yaml": "- '<<'\n- it's\n"
+},
+{
+"data": {
+"__float__": "-0.0"
+},
+"pprint": "-0.0",
+"yaml": "-0.0\n...\n"
+},
+{
+"data": {
+"__float__": "3.141592653589793"
+},
+"pprint": "3.141592653589793",
+"yaml": "3.141592653589793\n...\n"
+},
+{
+"data": {
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"__id__": 0,
+"__value__": {
+"interface": {
+"__float__": "-2.25"
+}
+}
+},
+"1.5": {
+"__ref__": 0
+},
+"no": [
+{
+"__ref__": 0
+},
+{
+"__float__": "-inf"
+},
+{
+"__ref__": 0
+}
+],
+"#k": {
+"'k'": "a}"
+}
+},
+"pprint": "{   '#k': {\"'k'\": 'a}'},\n    '1.5': {'interface': -2.25},\n    'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   'interface': -2.25},\n    'no': [{'interface': -2.25}, -inf, {'interface': -2.25}]}",
+"yaml": "'#k':\n  '''k''': a}\n'1.5': &id001\n  interface: -2.25\n? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n: *id001\n'no':\n- *id001\n- -.inf\n- *id001\n"
+},
+{
+"data": {
+"interface": {
+"__id__": 0,
+"__value__": [
+true,
+65535,
+"0x1F"
+]
+},
+"a\nb": {
+"__ref__": 0
+}
+},
+"pprint": "{'a\\nb': [True, 65535, '0x1F'], 'interface': [True, 65535, '0x1F']}",
+"yaml": "? 'a\n\n  b'\n: &id001\n- true\n- 65535\n- '0x1F'\ninterface: *id001\n"
+},
+{
+"data": [
+{
+"__id__": 0,
+"__value__": {
+"description": [
+false
+],
+"a\nb": "0",
+"null": [
+": \\\n\n:\n\n\"q\" ccc \nccc   yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy \nGigabitEthernet0/0/1\n \\ -\r\nit's, :"
+],
+":": "\uffff"
+}
+},
+{
+"__ref__": 0
+}
+],
+"pprint": "[   {   ':': '\\uffff',\n        'a\\nb': '0',\n        'description': [False],\n        'null': [   ': \\\\\\n'\n                    '\\n'\n                    ':\\n'\n                    '\\n'\n                    '\"q\" ccc \\n'\n                    'ccc   '\n                    'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy \\n'\n                    'GigabitEthernet0/0/1\\n'\n                    ' \\\\ -\\r\\n'\n                    \"it's, :\"]},\n    {   ':': '\\uffff',\n        'a\\nb': '0',\n        'description': [False],\n        'null': [   ': \\\\\\n'\n                    '\\n'\n                    ':\\n'\n                    '\\n'\n                    '\"q\" ccc \\n'\n                    'ccc   '\n                    'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy \\n'\n                    'GigabitEthernet0/0/1\\n'\n                    ' \\\\ -\\r\\n'\n                    \"it's, :\"]}]",
+"yaml": "- &id001\n  ':': \"\\uFFFF\"\n  ? 'a\n\n    b'\n  : '0'\n  description:\n  - false\n  'null':\n  - \": \\\\\\n\\n:\\n\\n\\\"q\\\" ccc \\nccc   yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\\n    \\ \\nGigabitEthernet0/0/1\\n \\\\ -\\r\\nit's, :\"\n- *id001\n"
+},
+{
+"data": [
+{
+"__id__": 0,
+"__value__": {
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "#",
+"a: b": null
+}
+},
+{
+"__ref__": 0
+}
+],
+"pprint": "[   {   'a: b': None,\n        'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '#'},\n    {   'a: b': None,\n        'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': '#'}]",
+"yaml": "- &id001\n  'a: b': null\n  kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: '#'\n- *id001\n"
+},
+{
+"data": {
+"#k": {
+"__id__": 0,
+"__value__": {
+"\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9": {
+"__float__": "1e+16"
+}
+}
+},
+"interface": {
+"__id__": 1,
+"__value__": {
+"1.5": {
+"__ref__": 0
+}
+}
+},
+"'k'": {
+"__ref__": 1
+},
+"- k": [
+"&",
+{
+"__ref__": 1
+},
+{}
+]
+},
+"pprint": "{   '#k': {   '\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9': 1e+16},\n    \"'k'\": {   '1.5': {   '\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9': 1e+16}},\n    '- k': [   '&',\n               {   '1.5': {   '\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9': 1e+16}},\n               {}],\n    'interface': {   '1.5': {   '\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9': 1e+16}}}",
+"yaml": "'#k': &id001\n  ? \"\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\xE9\\\n    \\xE9\\xE9\\xE9\"\n  : 1.0e+16\n'''k''': &id002\n  '1.5': *id001\n'- k':\n- '&'\n- *id002\n- {}\ninterface: *id002\n"
+},
+{
+"data": [
+{
+"a\nb": {
+"__id__": 0,
+"__value__": {
+"xxxxxxxxxxxxxxxxxxxx": {
+"__float__": "100.0"
+},
+"-": false,
+"1.5": "? a"
+}
+},
+"no": ":"
+},
+{
+"__ref__": 0
+},
+{
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": ": a",
+"null": {
+"__ref__": 0
+},
+"?": {
+"__id__": 1,
+"__value__": [
+"\t",
+"# \n# #b bb\r\n' \"q\" \ud83d\ude00\r\nbb",
+2147483648,
+false
+]
+}
+},
+{
+"__ref__": 1
+}
+],
+"pprint": "[   {   'a\\nb': {'-': False, '1.5': '? a', 'xxxxxxxxxxxxxxxxxxxx': 100.0},\n        'no': ':'},\n    {'-': False, '1.5': '? a', 'xxxxxxxxxxxxxxxxxxxx': 100.0},\n    {   '?': ['\\t', '# \\n# #b bb\\r\\n\\' \"q\" \ud83d\ude00\\r\\nbb', 2147483648, False],\n        'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': ': '\n                                                                                                                                            'a',\n        'null': {'-': False, '1.5': '? a', 'xxxxxxxxxxxxxxxxxxxx': 100.0}},\n    ['\\t', '# \\n# #b bb\\r\\n\\' \"q\" \ud83d\ude00\\r\\nbb', 2147483648, False]]",
+"yaml": "- ? 'a\n\n    b'\n  : &id001\n    '-': false\n    '1.5': '? a'\n    xxxxxxxxxxxxxxxxxxxx: 100.0\n  'no': ':'\n- *id001\n- '?': &id002\n  - \"\\t\"\n  - \"# \\n# #b bb\\r\\n' \\\"q\\\" \\U0001F600\\r\\nbb\"\n  - 2147483648\n  - false\n  ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n  : ': a'\n  'null': *id001\n- *id002\n"
+},
+{
+"data": {
+"\u65e5\u672c": null,
+"description": "null",
+"a": [
+{
+"~": {
+"__float__": "1.5e+17"
+},
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "a \nGigabitEthernet0/0/1, #b #b\n#  GigabitEthernet0/0/1\n yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\ta:",
+"xxxxxxxxxxxxxxxxxxxx": "\u65e5\u672c :, zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\n\n10.1.1.1 10.1.1.1  \"q\"\n interface   zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz  #b\ta \"q\" \"q\" \ud83d\ude00\n interface\n\u00e9   \ud83d\ude00\tinterface  a: \\\n bb   yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy  \t\n\n\t yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy \nGigabitEthernet0/0/1 \u00e9 10.1.1.1 - xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"__float__": "-0.0"
+}
+},
+{
+"\u65e5\u672c": "- a",
+"": 9223372036854775808,
+"a: b": "+.INF\n @a"
+}
+]
+},
+"pprint": "{   'a': [   {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': -0.0,\n                 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': 'a \\n'\n                                                                                                                                                 'GigabitEthernet0/0/1, '\n                                                                                                                                                 '#b '\n                                                                                                                                                 '#b\\n'\n                                                                                                                                                 '#  '\n                                                                                                                                                 'GigabitEthernet0/0/1\\n'\n                                                                                                                                                 ' '\n                                                                                                                                                 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\t'\n                                                                                                                                                 'a:',\n                 'xxxxxxxxxxxxxxxxxxxx': '\u65e5\u672c :, '\n                                         'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\n'\n                                         '\\n'\n                                         '10.1.1.1 10.1.1.1  \"q\"\\n'\n                                         ' interface   '\n                                         'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz  '\n                                         '#b\\ta \"q\" \"q\" \ud83d\ude00\\n'\n                                         ' interface\\n'\n                                         '\u00e9   \ud83d\ude00\\tinterface  a: \\\\\\n'\n                                         ' bb   '\n                                         'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy  \\t\\n'\n                                         '\\n'\n                                         '\\t '\n                                         'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy \\n'\n                                         'GigabitEthernet0/0/1 \u00e9 10.1.1.1 - '\n                                         'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx '\n                                         'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy',\n                 '~': 1.5e+17},\n             {'': 9223372036854775808, 'a: b': '+.INF\\n @a', '\u65e5\u672c': '- a'}],\n    'description': 'null',\n    '\u65e5\u672c': None}",
+"yaml": "a:\n- ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n  : -0.0\n  ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n  : \"a \\nGigabitEthernet0/0/1, #b #b\\n#  GigabitEthernet0/0/1\\n yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\t\\\n    a:\"\n  xxxxxxxxxxxxxxxxxxxx: \"\\u65E5\\u672C :, zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\n\\\n    \\n10.1.1.1 10.1.1.1  \\\"q\\\"\\n interface   zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\\n    \\  #b\\ta \\\"q\\\" \\\"q\\\" \\U0001F600\\n interface\\n\\xE9   \\U0001F600\\tinterface  a:\\\n    \\ \\\\\\n bb   yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\\n    \\  \\t\\n\\n\\t yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\\\n    \\ \\nGigabitEthernet0/0/1 \\xE9 10.1.1.1 - xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"\n  '~': 1.5e+17\n- ? ''\n  : 9223372036854775808\n  'a: b': \"+.INF\\n @a\"\n  \"\\u65E5\\u672C\": '- a'\ndescription: 'null'\n\"\\u65E5\\u672C\": null\n"
+},
+{
+"data": [
+[
+"1_000 +.INF",
+{
+"__float__": "1e+17"
+},
+{
+"__id__": 0,
+"__value__": [
+false
+]
+},
+{
+"1.5": {
+"__float__": "-inf"
+},
+"\u00e9": false,
+"#k": [
+"a\r\nb",
+{
+"__ref__": 0
+}
+],
+"null": [
+{
+"__ref__": 0
+}
+]
+}
+]
+],
+"pprint": "[   [   '1_000 +.INF',\n        1e+17,\n        [False],\n        {   '#k': ['a\\r\\nb', [False]],\n            '1.5': -inf,\n            'null': [[False]],\n            '\u00e9': False}]]",
+"yaml": "- - 1_000 +.INF\n  - 1.0e+17\n  - &id001\n    - false\n  - '#k':\n    - \"a\\r\\nb\"\n    - *id001\n    '1.5': -.inf\n    'null':\n    - *id001\n    \"\\xE9\": false\n"
+},
+{
+"data": {
+"__float__": "3.141592653589793"
+},
+"pprint": "3.141592653589793",
+"yaml": "3.141592653589793\n...\n"
+},
+{
+"data": [
+{
+"__id__": 0,
+"__value__": {
+"null": 2147483648,
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": true,
+"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy": {
+"__float__": "1.0"
+}
+}
+},
+{
+"__id__": 1,
+"__value__": [
+{
+"__id__": 2,
+"__value__": {
+"?": {
+"__ref__": 0
+},
+"#k": [
+"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \n10.1.1.1 \nGigabitEthernet0/0/1 it's \\",
+{
+"__float__": "0.0001"
+},
+"\u00e9\r\n\\",
+{
+"__ref__": 0
+}
+],
+":": "a\"b no"
+}
+},
+{},
+[
+{
+"__ref__": 2
+},
+{
+"__id__": 3,
+"__value__": [
+"a\n b",
+"bb \"q\"\n \u65e5\u672c"
+]
+}
+],
+{}
+]
+},
+[
+{
+"__ref__": 1
+},
+[
+{
+"__ref__": 3
+},
+{}
+]
+],
+{}
+],
+"pprint": "[   {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n        'null': 2147483648,\n        'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 1.0},\n    [   {   '#k': [   'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \\n'\n                      '10.1.1.1 \\n'\n                      \"GigabitEthernet0/0/1 it's \\\\\",\n                      0.0001,\n                      '\u00e9\\r\\n\\\\',\n                      {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n                          'null': 2147483648,\n                          'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 1.0}],\n            ':': 'a\"b no',\n            '?': {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n                     'null': 2147483648,\n                     'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 1.0}},\n        {},\n        [   {   '#k': [   'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \\n'\n                          '10.1.1.1 \\n'\n                          \"GigabitEthernet0/0/1 it's \\\\\",\n                          0.0001,\n                          '\u00e9\\r\\n\\\\',\n                          {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n                              'null': 2147483648,\n                              'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 1.0}],\n                ':': 'a\"b no',\n                '?': {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n                         'null': 2147483648,\n                         'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 1.0}},\n            ['a\\n b', 'bb \"q\"\\n \u65e5\u672c']],\n        {}],\n    [   [   {   '#k': [   'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \\n'\n                          '10.1.1.1 \\n'\n                          \"GigabitEthernet0/0/1 it's \\\\\",\n                          0.0001,\n                          '\u00e9\\r\\n\\\\',\n                          {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n                              'null': 2147483648,\n                              'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 1.0}],\n                ':': 'a\"b no',\n                '?': {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n                         'null': 2147483648,\n                         'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 1.0}},\n            {},\n            [   {   '#k': [   'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \\n'\n                              '10.1.1.1 \\n'\n                              \"GigabitEthernet0/0/1 it's \\\\\",\n                              0.0001,\n                              '\u00e9\\r\\n\\\\',\n                              {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n                                  'null': 2147483648,\n                                  'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 1.0}],\n                    ':': 'a\"b no',\n                    '?': {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': True,\n                             'null': 2147483648,\n                             'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy': 1.0}},\n                ['a\\n b', 'bb \"q\"\\n \u65e5\u672c']],\n            {}],\n        [['a\\n b', 'bb \"q\"\\n \u65e5\u672c'], {}]],\n    {}]",
+"yaml": "- &id001\n  ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n  : true\n  'null': 2147483648\n  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: 1.0\n- &id003\n  - &id002\n    '#k':\n    - \"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \\n10.1.1.1 \\nGigabitEthernet0/0/1\\\n      \\ it's \\\\\"\n    - 0.0001\n    - \"\\xE9\\r\\n\\\\\"\n    - *id001\n    ':': a\"b no\n    '?': *id001\n  - {}\n  - - *id002\n    - &id004\n      - \"a\\n b\"\n      - \"bb \\\"q\\\"\\n \\u65E5\\u672C\"\n  - {}\n- - *id003\n  - - *id004\n    - {}\n- {}\n"
+},
+{
+"data": [
+0,
+[
+{
+"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": {
+"__id__": 0,
+"__value__": {
+"name": "y  ",
+"ip": -18446744073709551616
+}
+}
+}
+],
+"\\\n\ninterface ccc \t   \\",
+{
+"__ref__": 0
+}
+],
+"pprint": "[   0,\n    [   {   'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': {   'ip': -18446744073709551616,\n                                                                                                                                              'name': 'y  '}}],\n    '\\\\\\n\\ninterface ccc \\t   \\\\',\n    {'ip': -18446744073709551616, 'name': 'y  '}]",
+"yaml": "- 0\n- - kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: &id001\n      ip: -18446744073709551616\n      name: 'y  '\n- \"\\\\\\n\\ninterface ccc \\t   \\\\\"\n- *id001\n"
+},
+{
+"data": {
+"__float__": "inf"
+},
+"pprint": "inf",
+"yaml": ".inf\n...\n"
+},
+{
+"data": ": a",
+"pprint": "': a'",
+"yaml": "': a'\n"
 }
 ]

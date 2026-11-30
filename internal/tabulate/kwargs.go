@@ -161,10 +161,10 @@ func (o *Options) set(key string, v interface{}) error {
 		default:
 			return typeErr(key, v)
 		}
-	case "maxcolwidths", "maxheadercolwidths":
-		if v != nil {
-			return fmt.Errorf("tabulate: %s is not supported (#270)", key)
-		}
+	case "maxcolwidths":
+		o.MaxColWidths, err = readColWidths(key, v)
+	case "maxheadercolwidths":
+		o.MaxHeaderColWidths, err = readColWidths(key, v)
 	default:
 		return fmt.Errorf("TypeError: tabulate() got an unexpected keyword argument '%s'", key)
 	}

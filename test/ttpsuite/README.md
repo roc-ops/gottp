@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 185 / skipped-by-issue 10 / design 5 of 200
-gottp repros: pass 906 / skipped-by-issue 2 / design 33 of 941
-source-map parity: same 1144 / diverge 0 of 1144
-stream snapshots: 740 streamable of 1144 cases
+gottp repros: pass 927 / skipped-by-issue 3 / design 33 of 963
+source-map parity: same 1166 / diverge 0 of 1166
+stream snapshots: 759 streamable of 1166 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -630,7 +630,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue80_deepdiff_var_before_types` | `var_before` with `type_changes` from `to_int` and `None` (#80) | passes |
 | `issue80_deepdiff_multiline_diff` | a multi-line string's change has DeepDiff's unified `diff` (#80) | passes |
 | `issue80_deepdiff_per_template_input_before` | `input_before` with `results="per_template"` fails the parse; TTP logs an error and returns the results | design |
-| `issue80_deepdiff_template_before` | `template_before` compares with an earlier child template's results (#77) | passes |
+| `issue80_deepdiff_template_before` | `template_before` compares with an earlier child template's results (#77, #303) | passes |
 | `issue80_jinja2_config_loop` | `format="jinja2"` with a multi-line template: loops, `if`, filters, tests and whitespace control (#80) | passes |
 | `issue80_jinja2_group_output` | a group-specific jinja2 output, with `sort(attribute=...)` and `%` formatting (#80) | passes |
 | `issue80_jinja2_namespace_counts` | `namespace()` counters and `selectattr('down', 'defined')` (#80) | passes |
@@ -936,6 +936,28 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue364_is_set_pow_macro` | a group macro with `is None`, `is not None`, `type(x) is str`, set displays and comprehensions, `**` and `**=` (#364) | passes |
 | `issue365_macro_data_key_order` | a macro's `data.keys()` is sorted, the same on every parse; TTP's is the order the values were added (#365, #376) | design |
 | `issue367_type_object_and_mod_assign` | `str(type(x))`, `type(x).__name__`, calling `type(1)`, `isinstance(x, type(y))` and `s %= args` (#367) | passes |
+| `issue270_tabulate_maxcolwidths` | `format_attributes="maxcolwidths=6"` wraps the cells (#270) | passes |
+| `issue270_tabulate_maxcolwidths_list_and_headers` | a list of widths with `None`, `maxheadercolwidths` and `tablefmt='grid'` (#270) | passes |
+| `issue286_deepdiff_then_dict_to_list_shares_dicts` | `dict_to_list` after `deepdiff` adds `key_name` to the dicts in the report too (#286) | passes |
+| `issue286_deepdiff_verbose_then_dict_to_list` | the same with `verbose_level=2` and `key_name` (#286) | passes |
+| `issue293_yaml_lookup_add_field_anchor` | `format="yaml"` writes a lookup's result that several records hold with anchors and aliases (#293) | passes |
+| `issue293_yaml_lookup_replace_anchor` | the same for a lookup that replaces the match (#293) | passes |
+| `issue293_yaml_two_inputs_lookup_anchor` | records of two inputs share the result (#293) | passes |
+| `issue293_yaml_set_variable_two_inputs` | records of two inputs share the dict a `set` of a template variable gives (#293) | passes |
+| `issue293_yaml_group_default_two_inputs` | a group `default=` dict is shared by one input's records only, as TTP copies a group's defaults for each input (#293) | passes |
+| `issue293_yaml_group_default_per_template` | the same with `results="per_template"`, and two groups with one `default=` share no copy (#293) | passes |
+| `issue293_lookup_macro_edit_shared` | a Starlark macro's edit of the shared lookup result shows in every record (#293) | #383 |
+| `issue302_flat_list_children` | `result(structure="flat_list")` of two child templates (#302) | passes |
+| `issue302_flat_list_children_with_text_output` | a child whose output gives text adds the text (#302) | passes |
+| `issue302_flat_list_per_input` | each input's results add their items (#302) | passes |
+| `issue302_flat_list_per_template` | a `per_template` template's results are one item (#302) | passes |
+| `issue303_template_before_later` | `template_before` names a later child template (#303) | passes |
+| `issue303_template_before_earlier_after_outputs` | an earlier template's results after its outputs (#303) | passes |
+| `issue303_template_before_later_with_outputs` | a later template's results before its outputs (#303) | passes |
+| `issue303_template_before_own` | the output's own template, as its results are when the output runs (#303) | passes |
+| `issue308_output_include_yaml` | `<output load="yaml" include=...>` loads the file's `format: json` (#308) | passes |
+| `issue308_output_include_after_body` | the file's settings come after the body's (#308) | passes |
+| `issue308_output_include_python` | `include=` with the default `python` loader (#308) | passes |
 
 ## Source-map parity
 
