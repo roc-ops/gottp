@@ -65,7 +65,10 @@ func (t *StableSet) has(id identity) bool {
 }
 
 // identity is a list's or a dict's identity: a map's pointer, or a
-// slice's array and length.
+// slice's array and length. Only identities of values kept alive key a
+// table: a copy's entry holds its source, and the stable sets' roots
+// (StableSet.roots, SharedCopies.roots) hold theirs, so no freed value's
+// memory can stand for another.
 type identity struct {
 	ptr   uintptr
 	n     int

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,7 +64,11 @@ type val struct {
 
 // identity is a list's or dict's Go identity: a map's pointer, or a
 // slice's array and length. Two values with one identity are one object:
-// the same map, or the same memory, so they hold the same items.
+// the same map, or the same memory, so they hold the same items. The
+// identities of one val tree are taken while the whole value is alive
+// (newValWith and newValOrdered keep it alive until the tree is built),
+// so no two of its objects share one, though later only the vals hold
+// them.
 type identity struct {
 	ptr uintptr
 	n   int
@@ -92,7 +97,9 @@ func newValWith(data interface{}, depth int, opts *Options) (*val, error) {
 	if opts != nil {
 		b.intKey = opts.IntKey
 	}
-	return b.val(data, depth)
+	v, err := b.val(data, depth)
+	runtime.KeepAlive(data) // identities stay unique (see identity)
+	return v, err
 }
 
 func newVal(data interface{}, depth int) (*val, error) {
@@ -103,7 +110,9 @@ func newVal(data interface{}, depth int) (*val, error) {
 // less is nil).
 func newValOrdered(data interface{}, depth int, less func(a, b string) bool) (*val, error) {
 	b := &valBuilder{memo: map[identity]*val{}, open: map[identity]bool{}, less: less}
-	return b.val(data, depth)
+	v, err := b.val(data, depth)
+	runtime.KeepAlive(data) // identities stay unique (see identity)
+	return v, err
 }
 
 // valBuilder builds vals; memo holds the lists and dicts built, by

@@ -28,9 +28,9 @@ func (o *smObserver) rebindCopies(before *smShape, after interface{}) {
 		if !ok {
 			return
 		}
-		if id := mapID(b); id != before.id {
+		if mapID(b) != mapID(before.dict) {
 			if old, ok := before.val.(map[string]interface{}); ok && ownEqual(old, b) {
-				o.rebindMap(before.id, b)
+				o.rebindMap(before.dict, b)
 			}
 		}
 		for k, ks := range before.kids {
@@ -75,6 +75,9 @@ func matchList(elems []*smShape, l []interface{}) []int {
 		match[i] = -1
 	}
 	used := make([]bool, len(l))
+	// present indexes l's dicts, alive in l, by address; each shape holds
+	// its dict, so a shape's dict and one of l's share an address only
+	// when they are the same dict.
 	present := make(map[uintptr]int)
 	for j, e := range l {
 		if m, ok := e.(map[string]interface{}); ok {
@@ -87,7 +90,7 @@ func matchList(elems []*smShape, l []interface{}) []int {
 			continue
 		}
 		if es.kids != nil {
-			if j, ok := present[es.id]; ok && !used[j] {
+			if j, ok := present[mapID(es.dict)]; ok && !used[j] {
 				used[j] = true
 				match[i] = j
 				continue

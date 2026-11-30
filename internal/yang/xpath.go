@@ -155,7 +155,9 @@ type xctx struct {
 	defNS string
 	// dummy, when set, replaces the children named dummyName of its
 	// parent's data node: of every node of the expression that holds the
-	// same data (dummyData), whichever path reaches it.
+	// same data (dummyData), whichever path reaches it. dummyData is the
+	// address of dummy.parent's data, which dummy keeps alive as long as
+	// the context, so no other data can take it.
 	dummy     *xnode
 	dummyName string
 	dummyData uintptr

@@ -67,12 +67,6 @@ func TestMatchList(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := snapshotShape(tc.before)
-			// The shape's identities are the originals'.
-			for i, e := range tc.before {
-				if m, ok := e.(map[string]interface{}); ok {
-					s.elems[i].id = mapID(m)
-				}
-			}
 			got := matchList(s.elems, tc.after(tc.before))
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("got %v, want %v", got, tc.want)

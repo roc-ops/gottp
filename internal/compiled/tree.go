@@ -320,8 +320,9 @@ type treeRun struct {
 	yangFills []yangFill
 	// yangIncomplete holds the records YANG validates (by identity) that
 	// hold only some of their data: an itemized record of a group with
-	// children, whose records are saved nowhere.
-	yangIncomplete map[uintptr]bool
+	// children, whose records are saved nowhere. An entry holds its
+	// record (mapTable).
+	yangIncomplete mapTable[bool]
 	// pathVals holds, per saved record of a yang= group (by identity), the
 	// path-variable values forming its path removed from it, so YANG
 	// validates the record as it was matched.
@@ -722,7 +723,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 			// already saved in target, which the merge puts in their
 			// place (#187).
 			t.obs.rebindCopies(before, target)
-			if owner := t.obs.owners[mapID(target)]; owner != nil {
+			if owner := t.obs.owners.at(target); owner != nil {
 				smr.alias = owner
 			} else {
 				// A map no record was saved as (one dict_by_path made):
@@ -783,10 +784,7 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 			// The record's child groups find no dict to save into (the
 			// path holds the itemized values), so YANG checks only the
 			// fields the record holds.
-			if t.yangIncomplete == nil {
-				t.yangIncomplete = make(map[uintptr]bool)
-			}
-			t.yangIncomplete[mapID(rec)] = true
+			t.yangIncomplete.set(rec, true)
 		}
 		t.noteYANG(tg, rec, smr)
 	}
@@ -931,7 +929,9 @@ func lastMap(v interface{}) (map[string]interface{}, bool) {
 
 // pathValues maps a saved record (by identity) to the values of its path
 // variables that forming its path removed from it (see takenPathValues).
-type pathValues map[uintptr]map[string]interface{}
+// An entry holds its record (mapTable): a record the parse drops after
+// noting it can't pass its values to a later record given its memory.
+type pathValues mapTable[map[string]interface{}]
 
 // takenPathValues is the values in m of the variables of the path segs,
 // which formPath removes from m, or nil when m has none.
@@ -958,16 +958,18 @@ func (pv *pathValues) note(m map[string]interface{}, taken map[string]interface{
 	if len(taken) == 0 {
 		return
 	}
-	if *pv == nil {
-		*pv = make(pathValues)
-	}
-	(*pv)[mapID(m)] = taken
+	(*mapTable[map[string]interface{}])(pv).set(m, taken)
+}
+
+// of is the path values noted for m, or nil.
+func (pv pathValues) of(m map[string]interface{}) map[string]interface{} {
+	return mapTable[map[string]interface{}](pv).at(m)
 }
 
 // restore is m as YANG validates it: a copy with its removed path values
 // back, or m itself when forming its path removed none.
 func (pv pathValues) restore(m map[string]interface{}) map[string]interface{} {
-	taken := pv[mapID(m)]
+	taken := pv.of(m)
 	if len(taken) == 0 {
 		return m
 	}
@@ -1102,19 +1104,19 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 	if m, ok := data.(map[string]interface{}); ok {
 		if saved == saveStored {
 			smr.final = m
-			obs.owners[mapID(m)] = smr
+			obs.owners.set(m, smr)
 			if empty != nil && mapID(empty) != mapID(m) {
-				if prev := obs.owners[mapID(empty)]; prev != nil && prev != smr {
+				if prev := obs.owners.at(empty); prev != nil && prev != smr {
 					prev.alias = smr
 				}
 				// m took empty's place in the results, so no record owns
 				// empty any more.
-				delete(obs.owners, mapID(empty))
+				obs.owners.del(empty)
 			}
 			return true, nil
 		}
 		if el := lastMapAt(root, at); el != nil {
-			if owner := obs.owners[mapID(el)]; owner != nil && owner != smr {
+			if owner := obs.owners.at(el); owner != nil && owner != smr {
 				smr.alias = owner
 				return true, nil
 			}
@@ -1123,12 +1125,12 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 		// A macro's list of pairs filled the empty element (#97): the
 		// element is this record's, found by identity once a later record
 		// turns the path into a list.
-		if owner := obs.owners[mapID(el)]; owner != nil && owner != smr {
+		if owner := obs.owners.at(el); owner != nil && owner != smr {
 			smr.alias = owner
 			return true, nil
 		}
 		smr.final = el
-		obs.owners[mapID(el)] = smr
+		obs.owners.set(el, smr)
 		return true, nil
 	}
 	smr.rel = locatePath(root, segmentKeys(at))
@@ -1161,7 +1163,7 @@ func (t *treeRun) fillYANG() {
 func (t *treeRun) incomplete(recs []map[string]interface{}) func(int) bool {
 	var flags []bool
 	for i, rec := range recs {
-		if t.yangIncomplete[mapID(rec)] {
+		if t.yangIncomplete.at(rec) {
 			if flags == nil {
 				flags = make([]bool, len(recs))
 			}
