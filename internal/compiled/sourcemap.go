@@ -32,7 +32,7 @@ type MatchMapping struct {
 	GroupName    string               // group name that matched
 	PatternIndex int                  // pattern index within group
 	Variables    map[string]*VarRange // variable name -> character range
-	ResultPath   string               // path in result structure (e.g., "interfaces[0]"); a ".", "*" or "\" inside a key is escaped with "\" (escapePathKey)
+	ResultPath   string               // path in result structure (e.g., "interfaces[0]"); a ".", "*", "[" or "\" inside a key is escaped with "\" (escapePathKey)
 	// Template is the name of the child template whose group matched, for
 	// a template with child templates (MergeSourceMap); "" otherwise.
 	Template string

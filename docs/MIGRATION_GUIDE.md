@@ -128,6 +128,10 @@ Both are ports of TTP's now ([#328](https://github.com/roc-ops/gottp/issues/328)
 - **The `python` build tag and its CPython macro engine** ([#104](https://github.com/roc-ops/gottp/issues/104)). It never compiled (cgo couldn't resolve the CPython macros it used, and `initPythonEngine` was defined twice), so no build used it. `go build -tags python` now builds as without the tag. A `<macro language="python">` compiles with a warning, also with `Sandbox`, which used to refuse it. A parse that calls a macro such a block defines fails with `ErrPythonMacro`, whichever block comes first (with another `<macro>` block before it, the call used to be skipped silently), and so does a call of a macro no block defines while the template has a Python block. Leave `language` off to run the macro as Starlark, or write it as a Go macro (`CompileOptions.Functions.Macro`).
 - **`internal/formatters` and `returners.TerminalReturner`** ([#284](https://github.com/roc-ops/gottp/issues/284)). They were internal and unused by the runtime. The editor's YAML, table and CSV views now use the formatters an `<output format=...>` runs, so they show TTP's output (a table or CSV of nested results is no longer empty).
 
+### Source maps
+
+A `[` inside a result key is escaped in `MatchMapping.ResultPath`, as `.`, `*` and `\` are: the key `Gi[1]` is `Gi\[1]`, and `Gi[1]` is item 1 of `Gi` ([#184](https://github.com/roc-ops/gottp/issues/184)). Code that splits a ResultPath should unescape `\[`; only an unescaped `[n]` at a segment's end is an index.
+
 ## Upgrading from v0.1.14 to v0.2.0
 
 v0.2.0 brings GoTTP to parity with Python TTP 0.10.1 for the features it ports. Many of its changes make results, errors and formatter text follow TTP, so a template that worked in v0.1.14 can give different results or fail. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many of the templates that now behave differently also get a warning. This section lists the changes most likely to affect you; [CHANGELOG.md](../CHANGELOG.md#v020---2026-11-30) lists every change.

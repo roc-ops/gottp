@@ -169,6 +169,7 @@ func TestEscapePathKey(t *testing.T) {
 		"Gi1":          "Gi1",
 		"lag-4:1629.*": `lag-4:1629\.\*`,
 		`a\b`:          `a\\b`,
+		"Gi[1]":        `Gi\[1]`,
 	} {
 		if got := escapePathKey(in); got != want {
 			t.Errorf("escapePathKey(%q) = %q, want %q", in, got, want)

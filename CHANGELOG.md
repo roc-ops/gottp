@@ -79,6 +79,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 - **A child template's compile warnings are the template's.** `GetWarnings` lists a child `<template>`'s macro, lookup and group warnings, where it listed only its function-call warnings.
 
+#### Source maps
+
+- **A `[` inside a result key is escaped in `MatchMapping.ResultPath`.** The key `Gi[1]` is `Gi\[1]`, so it can't be read as item 1 of `Gi`, which stays `Gi[1]`. Code that splits ResultPaths should unescape `\[` as it unescapes `\.`. [#184](https://github.com/roc-ops/gottp/issues/184)
+
 ### Added
 
 - **`MacroLimits` bounds each macro call.** `CompileOptions.MacroLimits` and `ParseOptions.MacroLimits` set `MaxSteps` (Starlark steps), `Timeout` and `MaxDepth` for every Starlark and JavaScript macro call of a parse; a call past `MaxSteps` or `Timeout` fails the parse with an error matching the new `ErrMacroLimit`. A negative field turns a limit off. [#330](https://github.com/roc-ops/gottp/issues/330)
@@ -103,6 +107,11 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 ### Fixed
 
 - **The editor's YAML, table and CSV views are TTP's formatters.** They run the formatters an `<output format=...>` runs, so a table or CSV of nested results is no longer empty, and whole numbers stay ints. A table cell that isn't a string is Python's `str()` of it, as in the CSV view. Results that hold a NaN or an infinite float fail to show with a message saying to add `<output format="json"/>`, which writes them as TTP does. [#284](https://github.com/roc-ops/gottp/issues/284)
+- **The editor tells child templates' matches apart.** With two child `<template>`s that have a group of the same name, clicking a match of the second goes to the second template's record, and an output key goes to its own template's input lines, using `MatchMapping.Template`. [#301](https://github.com/roc-ops/gottp/issues/301)
+- **The editor's source-map lookups no longer slow down quadratically on big outputs.** Decorating 20,000 records took over a second; key lookups are now indexed by line and path. [#184](https://github.com/roc-ops/gottp/issues/184)
+- **The editor reads a result key with `[n]` in it as a key**, not as an array index. [#184](https://github.com/roc-ops/gottp/issues/184)
+- **The editor matches a result key with `:` in it whole.** `lag-4:1629` no longer matches a path of `lag-4`. [#184](https://github.com/roc-ops/gottp/issues/184)
+- **Result keys and group names show as written in the editor's hovers.** Markdown in them (`[x](http://...)`, `*a*`) is escaped instead of being rendered as a link or emphasis. [#184](https://github.com/roc-ops/gottp/issues/184)
 - **A group macro's `[{k1: v1, k2: v2}]` as a path's first record saves `{k1: k2}`**, as TTP's `dict.update` reads the dict as its keys in order; the parse failed with a `TypeError`. [#193](https://github.com/roc-ops/gottp/issues/193)
 - **The macro validator warns only about real f-strings.** A dict key `data["f"]`, `x = 'f'` or an f-string inside another string or a comment no longer gives the f-string warning. [#232](https://github.com/roc-ops/gottp/issues/232)
 - **A JavaScript macro block's top-level code can read `_ttp_`.** The block failed to register, so its macros were skipped. [#331](https://github.com/roc-ops/gottp/issues/331)

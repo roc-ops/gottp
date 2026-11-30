@@ -284,6 +284,19 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 	if sourceMapJSON != "" {
 		result["sourceMap"] = sourceMapJSON
 	}
+	// A template with child <template>s gives one result per child; its
+	// source map's matches name the child (MatchMapping.Template). The
+	// editor finds a child's item in the results by its index in these
+	// names.
+	if compiled.HasChildTemplates() {
+		names, err := json.Marshal(compiled.TemplateNames())
+		if err != nil {
+			return map[string]interface{}{
+				"error": fmt.Sprintf("failed to serialize template names: %v", err),
+			}
+		}
+		result["templateNames"] = string(names)
+	}
 
 	return result
 }

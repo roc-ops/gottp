@@ -203,7 +203,7 @@ editor/
 │   ├── app.js              # Main application logic
 │   ├── wasm-bridge.js      # WASM loading and function wrappers
 │   ├── examples.js         # Sample templates and data
-│   ├── result-path.js      # Source-map ResultPath helpers (escaped keys)
+│   ├── result-path.js      # Source-map ResultPath helpers (escaped keys, indexed lookups, child templates)
 │   └── monaco-config.js    # Monaco Editor configuration
 ├── test/
 │   └── result-path.test.js # Tests for result-path.js

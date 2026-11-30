@@ -477,7 +477,8 @@ type MatchMapping struct {
 	PatternIndex int                  // pattern index within group
 	Variables    map[string]*VarRange // variable name -> character range
 	// ResultPath is the path in the result structure (e.g., "interfaces[0]");
-	// a ".", "*" or "\" inside a key is escaped with "\". A top group with
+	// a ".", "*", "[" or "\" inside a key is escaped with "\", so "Gi\[1]"
+	// is the key "Gi[1]" and "Gi[1]" item 1 of "Gi". A top group with
 	// output= saves its records (and its child groups') in an item of its
 	// own in the input's result, so their paths are relative to that item.
 	// The path's first key, the top group's name, tells the items apart;
