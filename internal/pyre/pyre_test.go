@@ -173,6 +173,12 @@ func TestPythonErrors(t *testing.T) {
 		{`(?-a:a)`, "cannot turn off flags"},
 		{`(?<n>a)(?P<n>b)`, "redefinition of group name"},
 		{`[\777]`, "outside of range 0-0o377"},
+		{`\b*`, "nothing to repeat"},
+		{`x$+`, "nothing to repeat"},
+		{`^*`, "nothing to repeat"},
+		{`\A?`, "nothing to repeat"},
+		{`\B{2}`, "nothing to repeat"},
+		{`(?x)\Z *`, "nothing to repeat"},
 	} {
 		_, err := Compile(tc.pattern)
 		e, ok := err.(*Error)
@@ -227,13 +233,18 @@ func parsed(t *testing.T, expr string) string {
 	return re.Simplify().String()
 }
 
-// TestWordBoundaryIsASCII pins the known difference: Go's \b is ASCII, so
-// a non-ASCII word character is not a word character for it.
-func TestWordBoundaryIsASCII(t *testing.T) {
-	re := MustCompile(`\b\w+\b`)
-	// Python matches "été"; Go sees boundaries around the ASCII "t" only.
-	if got := re.FindString("été x"); got != "t" {
-		t.Errorf("\\b\\w+\\b on %q = %q; Go's \\b is ASCII, so want %q", "été x", got, "t")
+// TestWordBoundaryUnicode: Python's \b takes non-ASCII letters for word
+// characters (#215), and (?a)\b doesn't.
+func TestWordBoundaryUnicode(t *testing.T) {
+	for _, tc := range []struct{ pat, in, want string }{
+		{`\b\w+\b`, "été x", "été"},
+		{`(?a)\b\w+\b`, "été x", "t"},
+		{`(?a:\b\w+\b)`, "été x", "t"},
+		{`\b\w+\b(?a:\b)`, "étéx", "étéx"},
+	} {
+		if got := MustCompile(tc.pat).FindString(tc.in); got != tc.want {
+			t.Errorf("%s on %q = %q, want %q", tc.pat, tc.in, got, tc.want)
+		}
 	}
 }
 

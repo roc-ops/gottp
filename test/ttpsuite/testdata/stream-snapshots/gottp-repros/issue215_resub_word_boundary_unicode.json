@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,10],"record":{"v":"#été#-#x#"}},
+  {"group_path":"g","src_range":[10,22],"record":{"v":"#Straße_1#"}}
+ ]
+}

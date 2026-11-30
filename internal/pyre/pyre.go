@@ -20,12 +20,19 @@
 // start of a pattern (Python allows global flags only at the start). This
 // matters because a re() regex sits inside its line's regex.
 //
+//   - (?i) matches what Python's matches (casefold.go): Python folds by
+//     lowercase, with a few extra pairs (i also matches ı and İ), and
+//     under (?a) folds ASCII letters only; Go folds by Unicode orbits.
+//
 // A Regexp holds two Go regexps. The ASCII one is exact on ASCII input,
 // where Python's Unicode classes match what the ASCII classes match, and is
 // the one used when the input is ASCII, at today's speed. The Unicode one is
-// compiled the first time non-ASCII input comes. Go's \b and \B are ASCII,
-// so in both a word boundary next to a non-ASCII letter or digit is not
-// found as Python finds it (see KNOWN_DIFFERENCES.md).
+// compiled the first time non-ASCII input comes. Where Go's regexp can't
+// match as Python does, pyre runs the regex in its VM (vm.go): a \b or \B
+// next to a non-ASCII word character (Go's are ASCII), a \B in an empty
+// string, a $ before a final newline, and the empty matches of Sub and
+// FindAllStringSubmatchIndex (re.sub and re.finditer keep an empty match
+// right after a non-empty one; Go skips it).
 package pyre
 
 //go:generate sh -c "python3.12 gen_tables.py > tables.go"
@@ -39,6 +46,39 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+)
+
+// Matcher is the engine For and ForText pick for a text: a Go regexp, or
+// pyre's VM where Go's regexp would match differently from Python.
+type Matcher interface {
+	MatchString(s string) bool
+	FindStringSubmatch(s string) []string
+	FindStringSubmatchIndex(s string) []int
+	FindAllStringSubmatchIndex(s string, n int) [][]int
+	SubexpIndex(name string) int
+	NumSubexp() int
+}
+
+// goMatcher is a Go regexp whose FindAllStringSubmatchIndex runs in the VM
+// when the regex can match an empty string.
+type goMatcher struct {
+	*regexp.Regexp
+	py *Regexp
+}
+
+// FindAllStringSubmatchIndex is Python's re.finditer (see vmProg's).
+func (m *goMatcher) FindAllStringSubmatchIndex(s string, n int) [][]int {
+	if m.py.isNullable() {
+		return m.py.vmProg().findAllWith(s, m.Regexp.FindAllStringSubmatchIndex(s, -1), n)
+	}
+	return m.Regexp.FindAllStringSubmatchIndex(s, n)
+}
+
+// What needs the VM (Regexp.special).
+const (
+	spUniBoundary = 1 << iota // \b or \B outside (?a): on non-ASCII words
+	spNonBoundary             // \B: on an empty string
+	spDollar                  // $ outside MULTILINE: before a final newline
 )
 
 // Error is a pattern Translate can't translate, or a replacement template
@@ -79,14 +119,19 @@ type Regexp struct {
 	// hasUni is false when the ASCII regexp is exact on all input. The
 	// Unicode regexp is translated from src and compiled only when needed.
 	hasUni bool
-	// dollar is a $ Python also matches before a final newline (see
-	// Search).
-	dollar bool
 	// names numbers the named groups Go holds unnamed, such as (?P<é>x).
 	names map[string]int
+	// special is what makes some text need the VM (the sp constants).
+	special int
+	asciiM  *goMatcher
 
-	nlOnce sync.Once
-	nl     *regexp.Regexp // the regex with outUni|outDollarNL, for Search
+	nullOnce sync.Once
+	null     bool
+
+	vmOnce sync.Once
+	vm     *vmProg
+
+	uniM *goMatcher
 
 	uniOnce sync.Once
 	uni     *regexp.Regexp
@@ -115,7 +160,22 @@ func Compile(src string) (*Regexp, error) {
 		}
 		return nil, &Error{Pattern: src, Pos: -1, Msg: msg, Unsupported: true}
 	}
-	return &Regexp{src: src, ascii: re, hasUni: a.differ, dollar: a.dollar, names: a.names}, nil
+	if a.markerClash && (a.asciiBoundary || a.pyDollar) {
+		return nil, &Error{Pattern: src, Pos: -1, Unsupported: true,
+			Msg: "a literal U+10FFF0-U+10FFFF (pyre's VM uses them) with $ or a (?a) \\b or \\B"}
+	}
+	r := &Regexp{src: src, ascii: re, hasUni: a.differ, names: a.names}
+	if a.uniBoundary {
+		r.special |= spUniBoundary
+	}
+	if a.nonBoundary {
+		r.special |= spNonBoundary
+	}
+	if a.pyDollar {
+		r.special |= spDollar
+	}
+	r.asciiM = &goMatcher{Regexp: re, py: r}
+	return r, nil
 }
 
 // MustCompile is Compile that panics on an error.
@@ -167,19 +227,77 @@ func (r *Regexp) String() string { return r.src }
 // ASCII returns the Go regexp that is exact on ASCII input.
 func (r *Regexp) ASCII() *regexp.Regexp { return r.ascii }
 
-// For returns the Go regexp to run on s.
-func (r *Regexp) For(s string) *regexp.Regexp {
+// For returns the engine to run on s.
+func (r *Regexp) For(s string) Matcher {
 	return r.ForText(s, false)
 }
 
 // ForText is For for s taken from a text the caller checked with IsASCII
 // once: with allASCII true, s isn't scanned again.
-func (r *Regexp) ForText(s string, allASCII bool) *regexp.Regexp {
-	if !r.hasUni || allASCII || isASCII(s) {
-		return r.ascii
+func (r *Regexp) ForText(s string, allASCII bool) Matcher {
+	if r.special != 0 && r.needVM(s, allASCII) {
+		return r.vmProg()
 	}
-	r.uniOnce.Do(func() { r.uni = r.compileVariant(outUni) })
-	return r.uni
+	if !r.hasUni || allASCII || isASCII(s) {
+		return r.asciiM
+	}
+	r.uniOnce.Do(func() {
+		r.uni = r.compileVariant(outUni)
+		r.uniM = &goMatcher{Regexp: r.uni, py: r}
+	})
+	return r.uniM
+}
+
+// needVM reports whether Go's regexp could match s differently from
+// Python's re; allASCII is ForText's.
+func (r *Regexp) needVM(s string, allASCII bool) bool {
+	if r.special&spDollar != 0 && len(s) > 0 && s[len(s)-1] == '\n' {
+		return true
+	}
+	if r.special&spNonBoundary != 0 && s == "" {
+		return true
+	}
+	return r.special&spUniBoundary != 0 && !allASCII && hasNonASCIIWord(s)
+}
+
+// hasNonASCIIWord reports whether s has a non-ASCII character Python's \w
+// matches, which Go's \b doesn't take for a word character.
+func hasNonASCIIWord(s string) bool {
+	i := firstNonASCII(s)
+	if i < 0 {
+		return false
+	}
+	for _, c := range s[i:] {
+		if c >= utf8.RuneSelf && isWord(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// vmProg returns the regex compiled for the VM.
+func (r *Regexp) vmProg() *vmProg {
+	r.vmOnce.Do(func() {
+		t, err := translate(r.src, outUni|outVM)
+		var p *vmProg
+		if err == nil {
+			p, err = compileVM(t.expr, r.ascii)
+		}
+		if err != nil {
+			panic(fmt.Sprintf("pyre: regex %q compiles for ASCII input but not for the VM: %v", r.src, err))
+		}
+		r.vm = p
+	})
+	return r.vm
+}
+
+// isNullable reports whether the regex may match an empty string.
+func (r *Regexp) isNullable() bool {
+	r.nullOnce.Do(func() {
+		re, err := syntax.Parse(r.ascii.String(), syntax.Perl)
+		r.null = err != nil || nullable(re)
+	})
+	return r.null
 }
 
 // compileVariant compiles r's source with the translate options out.
@@ -191,41 +309,39 @@ func (r *Regexp) compileVariant(out int) *regexp.Regexp {
 	}
 	if err != nil {
 		// The variant has the ASCII regexp's structure with larger
-		// classes, or a $ written as a group; Go's limits on class sizes
-		// are far above anything a template has.
+		// classes; Go's limits on class sizes are far above anything a
+		// template has.
 		panic(fmt.Sprintf("pyre: regex %q compiles for ASCII input but not as variant %d: %v", r.src, out, err))
 	}
 	return re
 }
 
 // Search reports whether s contains a match, as Python's re.search(...) is
-// not None. Unlike MatchString it finds Python's $ (outside MULTILINE mode)
-// before a final newline, as in "b$" on "ab\n", where the $ ends the
-// match (nothing but closing parens or a top-level | follows it). Any other
-// $ keeps Go's meaning, as in "b$\Z" or "(?:b$|c)".
-func (r *Regexp) Search(s string) bool {
-	if !r.dollar || !strings.HasSuffix(s, "\n") {
-		return r.MatchString(s)
-	}
-	r.nlOnce.Do(func() { r.nl = r.compileVariant(outUni | outDollarNL) })
-	return r.nl.MatchString(s)
-}
+// not None; it is MatchString.
+func (r *Regexp) Search(s string) bool { return r.MatchString(s) }
 
 // MatchString reports whether s contains a match, as Python's re.search.
+// A $ outside MULTILINE mode also matches before a final newline.
 func (r *Regexp) MatchString(s string) bool { return r.For(s).MatchString(s) }
 
 // FindStringSubmatch is regexp.Regexp.FindStringSubmatch.
 func (r *Regexp) FindStringSubmatch(s string) []string { return r.For(s).FindStringSubmatch(s) }
 
 // FindString is regexp.Regexp.FindString.
-func (r *Regexp) FindString(s string) string { return r.For(s).FindString(s) }
+func (r *Regexp) FindString(s string) string {
+	if loc := r.For(s).FindStringSubmatchIndex(s); loc != nil {
+		return s[loc[0]:loc[1]]
+	}
+	return ""
+}
 
 // FindStringSubmatchIndex is regexp.Regexp.FindStringSubmatchIndex.
 func (r *Regexp) FindStringSubmatchIndex(s string) []int {
 	return r.For(s).FindStringSubmatchIndex(s)
 }
 
-// FindAllStringSubmatchIndex is regexp.Regexp.FindAllStringSubmatchIndex.
+// FindAllStringSubmatchIndex is Python's re.finditer, with the arguments
+// of regexp.Regexp.FindAllStringSubmatchIndex.
 func (r *Regexp) FindAllStringSubmatchIndex(s string, n int) [][]int {
 	return r.For(s).FindAllStringSubmatchIndex(s, n)
 }
@@ -246,8 +362,10 @@ func (r *Regexp) UnmarshalText(text []byte) error {
 	if err != nil {
 		return err
 	}
-	r.src, r.ascii, r.hasUni, r.dollar, r.names, r.uni, r.nl = n.src, n.ascii, n.hasUni, n.dollar, n.names, nil, nil
-	r.uniOnce, r.nlOnce = sync.Once{}, sync.Once{}
+	r.src, r.ascii, r.hasUni, r.names, r.special = n.src, n.ascii, n.hasUni, n.names, n.special
+	r.uni, r.uniM, r.vm, r.null = nil, nil, nil, false
+	r.asciiM = &goMatcher{Regexp: r.ascii, py: r}
+	r.uniOnce, r.vmOnce, r.nullOnce = sync.Once{}, sync.Once{}, sync.Once{}
 	return nil
 }
 
@@ -259,12 +377,18 @@ func (r *Regexp) UnmarshalBinary(data []byte) error { return r.UnmarshalText(dat
 
 // Sub is Python's re.sub(pattern, repl, s, count): it replaces the first
 // count matches (all for count 0) with repl, a Python replacement template
-// (\1, \g<1>, \g<name>, and string escapes such as \n). As in Go, an empty
-// match right after a match is skipped (Python 3.7+ keeps it).
+// (\1, \g<1>, \g<name>, and string escapes such as \n). As in Python 3.7+,
+// an empty match right after a match is replaced too.
 func (r *Regexp) Sub(repl, s string, count int) (string, error) {
+	out, _, err := r.Subn(repl, s, count)
+	return out, err
+}
+
+// Subn is Python's re.subn: Sub, and the number of matches replaced.
+func (r *Regexp) Subn(repl, s string, count int) (string, int, error) {
 	tmpl, err := r.parseTemplate(repl)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	n := -1
 	if count > 0 {
@@ -272,7 +396,7 @@ func (r *Regexp) Sub(repl, s string, count int) (string, error) {
 	}
 	matches := r.FindAllStringSubmatchIndex(s, n)
 	if len(matches) == 0 {
-		return s, nil
+		return s, 0, nil
 	}
 	var b strings.Builder
 	last := 0
@@ -288,7 +412,7 @@ func (r *Regexp) Sub(repl, s string, count int) (string, error) {
 		last = m[1]
 	}
 	b.WriteString(s[last:])
-	return b.String(), nil
+	return b.String(), len(matches), nil
 }
 
 // CheckReplacement reports an error in the replacement template repl, as
@@ -417,20 +541,41 @@ func isASCIILetter(r rune) bool { return (r >= 'a' && r <= 'z') || (r >= 'A' && 
 // IsASCII reports whether s has only ASCII bytes (see ForText).
 func IsASCII(s string) bool { return isASCII(s) }
 
-// isASCII reports whether s has only ASCII bytes, eight at a time.
-func isASCII(s string) bool {
+// isASCII reports whether s has only ASCII bytes.
+func isASCII(s string) bool { return firstNonASCII(s) < 0 }
+
+// firstNonASCII returns the offset of s's first non-ASCII byte, or -1,
+// looking at eight bytes at a time.
+func firstNonASCII(s string) int {
 	i := 0
 	for ; i+8 <= len(s); i += 8 {
 		v := uint64(s[i]) | uint64(s[i+1])<<8 | uint64(s[i+2])<<16 | uint64(s[i+3])<<24 |
 			uint64(s[i+4])<<32 | uint64(s[i+5])<<40 | uint64(s[i+6])<<48 | uint64(s[i+7])<<56
 		if v&0x8080808080808080 != 0 {
-			return false
+			break
 		}
 	}
 	for ; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
-			return false
+			return i
 		}
 	}
-	return true
+	return -1
+}
+
+// Escape is Python's re.escape: s with the characters re gives a meaning
+// escaped with a backslash.
+func Escape(s string) string {
+	const special = "()[]{}?*+-|^$\\.&~# \t\n\r\v\f"
+	if !strings.ContainsAny(s, special) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r < utf8.RuneSelf && strings.ContainsRune(special, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

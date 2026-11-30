@@ -1,0 +1,4 @@
+id Kx 1 end
+id Kx 1 end
+id kx ı1 end
+id kx 2 end

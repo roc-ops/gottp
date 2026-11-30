@@ -109,10 +109,12 @@ Matching and regexes
   ``\p{...}``, ``\P{...}``, ``\z``, ``(?<name>...)`` and mid-regex
   ``(?i)``/``(?m)``/``(?s)`` are kept from Go
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#go-regex-syntax-python-rejects-gottp-extension-151>`__).
-  ``\b`` is ASCII-only (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#b-next-to-non-ascii-word-characters-151>`__),
-  and ``resub``/``resuball`` differ on ``$`` before a final newline and on empty
-  matches (`$ <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#-before-a-final-newline-in-resubresuball-151>`__,
-  `empty matches <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#resubresuball-and-empty-matches-151>`__).
+  A quantified group that can match empty, such as ``(a|)+``, captures its last
+  non-empty iteration, where Python captures a last empty one
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-repeated-group-whose-last-iteration-is-empty-337>`__).
+* ``resuball`` with a dict variable runs its replacements in key order, and fails
+  the parse when the result depends on the order; TTP runs them in the dict's order
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#resuball-with-a-dict-variable-whose-replacements-depend-on-their-order-336>`__).
 * ``default()`` without a regex matches any text, so it can make a last column
   optional; TTP uses ``WORD``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#default-without-a-regex-gottp-extension-64>`__).

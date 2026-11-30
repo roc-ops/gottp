@@ -1,0 +1,7 @@
+<vars>
+V = "a.b"
+</vars>
+
+<group name="g">
+id {{ v | resub("V", "Z", 0) }}
+</group>

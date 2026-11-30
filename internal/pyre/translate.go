@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -23,11 +25,25 @@ func Translate(src string) (ascii, uni string, err error) {
 const (
 	// outUni writes the Unicode classes; otherwise the ASCII ones.
 	outUni = 1 << iota
-	// outDollarNL writes a $ outside MULTILINE mode as \n?\z, which
-	// consumes a final newline Python's $ only looks at: right for
-	// reporting whether there is a match, not for its span.
-	outDollarNL
+	// outVM writes the regex for the VM (vm.go), which is exact where Go's
+	// regexp isn't: Python's $ outside MULTILINE mode, and \b and \B under
+	// (?a), are written as marker runes the VM reads as those assertions,
+	// and Go's \b and \B are read as Python's Unicode ones.
+	outVM
 )
+
+// The marker runes of outVM, each written twice (markerText) so that Go's
+// parser never merges one into a class with another single character, as
+// it does with the alternatives of a|b. Compile rejects a pattern with a
+// literal among them where the VM would read it as a marker (markerClash).
+const (
+	markerDollar       = 0x10FFFB
+	markerASCIIWord    = 0x10FFFC
+	markerASCIINonWord = 0x10FFFD
+	markerZoneStart    = 0x10FFF0
+)
+
+func markerText(r rune) string { s := fmt.Sprintf(`\x{%x}`, r); return s + s }
 
 type translation struct {
 	expr string
@@ -35,21 +51,30 @@ type translation struct {
 	// Unicode one is written only when asked for, as its classes are large
 	// (\w alone is about 5 KB).
 	differ bool
-	// dollar reports a $ outside MULTILINE mode, which Python also matches
-	// before a final newline.
-	dollar bool
 	// names numbers the groups whose names Go can't hold (see goGroupOpen).
 	names map[string]int
+	// uniBoundary is a \b or \B outside (?a), whose Python meaning Go's
+	// regexp has only on ASCII text; asciiBoundary one under (?a).
+	uniBoundary, asciiBoundary bool
+	// nonBoundary is a \B, which Python never matches in an empty string.
+	nonBoundary bool
+	// pyDollar is a $ outside MULTILINE mode.
+	pyDollar bool
+	// markerClash is a literal in the marker runes' zone, which the VM
+	// would read as a marker.
+	markerClash bool
 }
 
 // translate writes the Go syntax of src with the options out.
 func translate(src string, out int) (translation, error) {
-	t := &translator{src: src, uni: out&outUni != 0, dollarNL: out&outDollarNL != 0}
+	t := &translator{src: src, uni: out&outUni != 0, vm: out&outVM != 0}
 	t.out.Grow(len(src) + 8)
 	if err := t.run(); err != nil {
 		return translation{}, err
 	}
-	tr := translation{expr: t.out.String(), differ: t.differ, dollar: t.dollar}
+	tr := translation{expr: t.out.String(), differ: t.differ,
+		uniBoundary: t.uniBoundary, asciiBoundary: t.asciiBoundary, nonBoundary: t.nonBoundary,
+		pyDollar: t.pyDollar, markerClash: t.markerClash}
 	for name, n := range t.names {
 		if !isGoGroupName(name) {
 			if tr.names == nil {
@@ -61,7 +86,11 @@ func translate(src string, out int) (translation, error) {
 	return tr, nil
 }
 
-type mode struct{ verbose, ascii, multiline bool }
+type mode struct{ verbose, ascii, multiline, ignore bool }
+
+// goIgnore reports whether Go's i is on in m: Python's (?i) outside (?a).
+// Under (?a) the translation folds ASCII letters itself.
+func (m mode) goIgnore() bool { return m.ignore && !m.ascii }
 
 type frame struct {
 	mode    mode
@@ -74,9 +103,16 @@ type translator struct {
 	i   int // byte offset in src
 	// uni selects the Unicode output; otherwise the ASCII one is written.
 	uni bool
-	// dollarNL is outDollarNL; dollar is translation.dollar.
-	dollarNL, dollar bool
-	out              strings.Builder
+	// vm is outVM.
+	vm bool
+	// The translation's flags of the same names.
+	uniBoundary, asciiBoundary, nonBoundary, pyDollar, markerClash bool
+	// startFlags are the Go flags of the global flags at the start.
+	startFlags string
+	// lastAt is true right after an assertion (\b, ^, $...), which Python
+	// doesn't let a quantifier repeat.
+	lastAt bool
+	out    strings.Builder
 	// differ is true once the ASCII and Unicode outputs differ.
 	differ bool
 
@@ -125,17 +161,6 @@ func (t *translator) next() (rune, bool) {
 	return r, true
 }
 
-// dollarEndsMatch reports whether a $ just read ends the match: the rest
-// of the pattern is only closing parens, or it is at the top level and the
-// rest starts another alternative.
-func (t *translator) dollarEndsMatch() bool {
-	rest := t.src[t.i:]
-	if strings.Trim(rest, ")") == "" {
-		return true
-	}
-	return len(t.frames) == 0 && rest[0] == '|'
-}
-
 func (t *translator) match(c byte) bool {
 	if t.i < len(t.src) && t.src[t.i] == c {
 		t.i++
@@ -164,6 +189,8 @@ func (t *translator) run() error {
 				continue
 			}
 		}
+		at := t.lastAt
+		t.lastAt = false
 		switch c {
 		case '\\':
 			if err := t.escape(start); err != nil {
@@ -192,37 +219,36 @@ func (t *translator) run() error {
 		case '|':
 			t.emit("|")
 		case '*', '+', '?':
+			if at {
+				return t.fail(start, "nothing to repeat")
+			}
 			t.emit(string(c))
 			if err := t.quantifierSuffix(start); err != nil {
 				return err
 			}
 		case '{':
-			if err := t.brace(start); err != nil {
+			if err := t.brace(start, at); err != nil {
 				return err
 			}
 		case '$':
+			t.lastAt = true
 			if t.mode.multiline {
 				t.emit("$")
 				break
 			}
-			// The newline form consumes the final \n, so it is exact only
-			// when nothing after the $ checks the position: the pattern
-			// ends, closing parens end it, or a top-level | starts another
-			// alternative. Otherwise ($\B, $\Z, $(?m:^)) keep Go's $.
-			if !t.dollarEndsMatch() {
-				t.emit("$")
-				break
-			}
-			t.dollar = true
-			if t.dollarNL {
-				t.emit(`(?:\n?\z)`)
+			// Go's $ is \z here; Python's also matches before a final
+			// newline, which the VM does (Regexp.needVM).
+			t.pyDollar = true
+			if t.vm {
+				t.emit(markerText(markerDollar))
 			} else {
 				t.emit("$")
 			}
 		case '.', '^':
+			t.lastAt = c == '^'
 			t.emit(string(c))
 		default:
-			t.emit(literal(c))
+			t.emitLiteral(c)
 		}
 		t.atStart = false
 	}
@@ -245,7 +271,7 @@ func (t *translator) quantifierSuffix(start int) error {
 }
 
 // brace reads a {: a repeat {m}, {m,}, {,n} or {m,n}, or a literal {.
-func (t *translator) brace(start int) error {
+func (t *translator) brace(start int, at bool) error {
 	j := t.i
 	lo := j
 	for j < len(t.src) && t.src[j] >= '0' && t.src[j] <= '9' {
@@ -266,6 +292,9 @@ func (t *translator) brace(start int) error {
 		// Not a repeat ("{}", "{a}", "{1"): a literal {.
 		t.emit(`\{`)
 		return nil
+	}
+	if at {
+		return t.fail(start, "nothing to repeat")
 	}
 	t.i = j + 1
 	if minS == "" {
@@ -527,10 +556,30 @@ func (t *translator) flags(start int, c rune) error {
 	if strings.Contains(del, "m") {
 		m.multiline = false
 	}
+	if strings.Contains(add, "i") {
+		m.ignore = true
+	}
+	if strings.Contains(del, "i") {
+		m.ignore = false
+	}
+	was := t.mode.goIgnore()
 	t.frames = append(t.frames, frame{mode: t.mode, start: t.pos(start)})
 	t.mode = m
 	t.atStart = false
-	goAdd, goDel := goFlags(add), goFlags(del)
+	// Go's i follows mode.goIgnore, not Python's i.
+	goAdd, goDel := goFlags(add, false), goFlags(del, false)
+	if m.goIgnore() && (!was || strings.Contains(add, "i")) {
+		goAdd = goFlags(add, true)
+		if !strings.Contains(goAdd, "i") {
+			goAdd = "i" + goAdd
+		}
+	}
+	if !m.goIgnore() && (was || strings.Contains(del, "i")) {
+		goDel = goFlags(del, true)
+		if !strings.Contains(goDel, "i") {
+			goDel = "i" + goDel
+		}
+	}
 	if goDel != "" {
 		goDel = "-" + goDel
 	}
@@ -538,11 +587,11 @@ func (t *translator) flags(start int, c rune) error {
 	return nil
 }
 
-// goFlags keeps the flags Go has: i, m and s.
-func goFlags(f string) string {
+// goFlags keeps the flags Go has: m and s, and i with withI.
+func goFlags(f string, withI bool) string {
 	var b strings.Builder
 	for _, c := range f {
-		if c == 'i' || c == 'm' || c == 's' {
+		if (c == 'i' && withI) || c == 'm' || c == 's' {
 			b.WriteRune(c)
 		}
 	}
@@ -564,18 +613,41 @@ func (t *translator) globalFlags(start int, add string) error {
 		if strings.Contains(add, "m") {
 			t.mode.multiline = true
 		}
-		if g := goFlags(add); g != "" {
+		if strings.Contains(add, "i") {
+			t.mode.ignore = true
+		}
+		// Only global flags came before, so the output is their Go flags:
+		// write them again with these, as (?a) after (?i) turns Go's i off.
+		for _, c := range goFlags(add, true) {
+			if !strings.ContainsRune(t.startFlags, c) {
+				t.startFlags += string(c)
+			}
+		}
+		g := t.startFlags
+		if !t.mode.goIgnore() {
+			g = strings.ReplaceAll(g, "i", "")
+		}
+		t.out.Reset()
+		if g != "" {
 			t.emit("(?" + g + ")")
 		}
 		return nil
 	}
-	if goFlags(add) != add {
+	if goFlags(add, true) != add {
 		return t.fail(start, "global flags not at the start of the expression")
 	}
 	if strings.Contains(add, "m") {
 		t.mode.multiline = true
 	}
-	t.emit("(?" + add + ")")
+	if strings.Contains(add, "i") {
+		t.mode.ignore = true
+		if !t.mode.goIgnore() {
+			add = strings.ReplaceAll(add, "i", "")
+		}
+	}
+	if add != "" {
+		t.emit("(?" + add + ")")
+	}
 	return nil
 }
 
@@ -589,10 +661,32 @@ func (t *translator) escape(start int) error {
 	case 'd', 'D', 's', 'S', 'w', 'W':
 		t.category(c, false)
 		return nil
-	case 'b', 'B', 'A':
+	case 'b', 'B':
+		t.lastAt = true
+		if c == 'B' {
+			t.nonBoundary = true
+		}
+		if t.mode.ascii {
+			t.asciiBoundary = true
+			if t.vm {
+				m := rune(markerASCIIWord)
+				if c == 'B' {
+					m = markerASCIINonWord
+				}
+				t.emit(markerText(m))
+				return nil
+			}
+		} else {
+			t.uniBoundary = true
+		}
 		t.emit(`\` + string(c))
 		return nil
+	case 'A':
+		t.lastAt = true
+		t.emit(`\A`)
+		return nil
 	case 'Z', 'z':
+		t.lastAt = true
 		// \z is Go's, which Python 3.12 rejects; gottp keeps it.
 		t.emit(`\z`)
 		return nil
@@ -608,7 +702,7 @@ func (t *translator) escape(start int) error {
 	if err != nil {
 		return err
 	}
-	t.emit(literal(r))
+	t.emitLiteral(r)
 	return nil
 }
 
@@ -736,27 +830,46 @@ func (t *translator) category(c rune, inClass bool) {
 		t.emit2(a.items, u.items)
 		return
 	}
+	if t.mode.goIgnore() {
+		// Python doesn't fold a category; Go folds the class written.
+		d := caseData()
+		py := pyCategory(c)
+		ta, tu := a.alone, u.alone
+		if !equalSets(intersect(py, asciiSet), intersect(d.goCategory(c, false, true), asciiSet)) {
+			ta = noFold(setClass(intersect(py, asciiSet), false))
+		}
+		if !equalSets(py, d.goCategory(c, true, true)) {
+			tu = noFold(setClass(py, false))
+		}
+		t.emit2(ta, tu)
+		return
+	}
 	t.emit2(a.alone, u.alone)
+}
+
+// classItem is an item of a class: a category (cat), Go's \p{...} (text),
+// or the rune or range lo-hi (isRange when written as a range).
+type classItem struct {
+	lo, hi  rune
+	isRange bool
+	cat     rune
+	text    string
 }
 
 // class reads a class; the "[" is at start.
 func (t *translator) class(start int) error {
-	t.emit("[")
-	if t.match('^') {
-		t.emit("^")
-	}
-	items := 0
+	neg := t.match('^')
+	var items []classItem
 	for {
 		itemStart := t.i
 		c, ok := t.next()
 		if !ok {
 			return t.fail(start, "unterminated character set")
 		}
-		if c == ']' && items > 0 {
-			t.emit("]")
+		if c == ']' && len(items) > 0 {
+			t.emitClass(items, neg)
 			return nil
 		}
-		items++
 		lo := c
 		if c == '\\' {
 			e, ok := t.next()
@@ -768,7 +881,7 @@ func (t *translator) class(start int) error {
 				if t.peekRange() {
 					return t.fail(itemStart, "bad character range %s-%s", t.src[itemStart:t.i], t.rangeEnd())
 				}
-				t.category(e, true)
+				items = append(items, classItem{cat: e})
 				continue
 			case 'p', 'P':
 				s, err := t.unicodeClass(itemStart, e)
@@ -778,7 +891,7 @@ func (t *translator) class(start int) error {
 				if t.peekRange() {
 					return t.fail(itemStart, "bad character range %s-%s", s, t.rangeEnd())
 				}
-				t.emit(s)
+				items = append(items, classItem{text: s})
 				continue
 			case 'b':
 				lo = '\b'
@@ -816,11 +929,216 @@ func (t *translator) class(start int) error {
 			if hi < lo {
 				return t.fail(itemStart, "bad character range %s", t.src[itemStart:t.i])
 			}
-			t.emit(classRune(lo) + "-" + classRune(hi))
+			items = append(items, classItem{lo: lo, hi: hi, isRange: true})
 			continue
 		}
-		t.emit(classRune(lo))
+		if lo >= markerZoneStart {
+			t.markerClash = true
+		}
+		items = append(items, classItem{lo: lo, hi: lo})
 	}
+}
+
+// renderClass writes a class of items for the ASCII or (uni) the Unicode
+// output, with the ranges extra added.
+func (t *translator) renderClass(items []classItem, neg, uni bool, extra runeSet) string {
+	var b strings.Builder
+	b.WriteByte('[')
+	if neg {
+		b.WriteByte('^')
+	}
+	for _, it := range items {
+		switch {
+		case it.cat != 0:
+			set := categorySets[it.cat]
+			a, u := set.ascii, set.uni
+			if t.mode.ascii {
+				a, u = set.pyASCII, set.pyASCII
+			}
+			if uni {
+				b.WriteString(u.items)
+			} else {
+				b.WriteString(a.items)
+			}
+		case it.text != "":
+			b.WriteString(it.text)
+		case it.isRange:
+			b.WriteString(classRune(it.lo) + "-" + classRune(it.hi))
+		default:
+			b.WriteString(classRune(it.lo))
+		}
+	}
+	b.WriteString(rangeItems(extra))
+	b.WriteByte(']')
+	return b.String()
+}
+
+// emitClass writes a class, folded as Python's (?i) folds it.
+func (t *translator) emitClass(items []classItem, neg bool) {
+	var extra runeSet
+	if t.mode.ignore && t.mode.ascii {
+		var lits []rune
+		var tail []pyItem
+		simple := true
+		for _, it := range items {
+			if it.cat == 0 && it.text == "" {
+				lits = append(lits, it.lo, it.hi)
+				if it.hi > 0xFFFF {
+					tail = append(tail, pyItem{lo: it.lo, hi: it.hi, lit: !it.isRange})
+				}
+			}
+			if it.text != "" {
+				simple = false
+			}
+		}
+		if len(tail) > 0 && simple && !(len(items) == 1 && tail[0].lit) {
+			// Past U+FFFF Python folds a class under (?a) with Unicode case
+			// data too (pyASCIIClass).
+			set := caseData().pyASCIIClass(items, tail)
+			t.emit(setClass(set, neg))
+			return
+		}
+		extra = swapASCII(normSet(lits))
+	}
+	normA, normU := t.renderClass(items, neg, false, extra), t.renderClass(items, neg, true, extra)
+	if !t.mode.goIgnore() {
+		t.emit2(normA, normU)
+		return
+	}
+	if f, ok := foldedClasses.Load(normU); ok {
+		f := f.([2]string)
+		t.emit2(f[0], f[1])
+		return
+	}
+	ta, tu := foldClass(items, neg, normA, normU)
+	if foldedCount.Add(1) <= maxCached {
+		foldedClasses.Store(normU, [2]string{ta, tu})
+	}
+	t.emit2(ta, tu)
+}
+
+// foldedClasses caches foldClass by the class's Unicode text under (?i),
+// which takes a millisecond or so to work out.
+var (
+	foldedClasses sync.Map
+	foldedCount   atomic.Int64
+)
+
+// foldClass returns the ASCII and Unicode texts of a class under (?i)
+// outside (?a): the Go class normA or normU where Go's i folds it as
+// Python does, else the characters Python matches with Go's i off.
+func foldClass(items []classItem, neg bool, normA, normU string) (string, string) {
+	var lits []pyItem
+	var litPairs []rune
+	var cats []runeSet
+	for _, it := range items {
+		switch {
+		case it.text != "":
+			// Go's \p{...} keeps Go's folding.
+			return normA, normU
+		case it.cat != 0:
+			cats = append(cats, pyCategory(it.cat))
+		default:
+			lits = append(lits, pyItem{lo: it.lo, hi: it.hi, lit: !it.isRange})
+			litPairs = append(litPairs, it.lo, it.hi)
+		}
+	}
+	d := caseData()
+	var py runeSet
+	if len(items) == 1 && len(lits) == 1 && lits[0].lit {
+		// re/_parser.py reads [c] and [^c] as the literal c.
+		py = d.pyLiteral(lits[0].lo)
+	} else {
+		py = d.pyClass(lits, union(cats...))
+	}
+	litSet := d.goFold(normSet(litPairs))
+	goA, goU := []runeSet{litSet}, []runeSet{litSet}
+	for _, it := range items {
+		if it.cat != 0 {
+			goA = append(goA, d.goCategory(it.cat, false, false))
+			goU = append(goU, d.goCategory(it.cat, true, false))
+		}
+	}
+	ta, tu := normA, normU
+	if pa := intersect(py, asciiSet); !equalSets(pa, intersect(union(goA...), asciiSet)) {
+		ta = noFold(setClass(pa, neg))
+	}
+	if !equalSets(py, union(goU...)) {
+		tu = noFold(setClass(py, neg))
+	}
+	return ta, tu
+}
+
+// emitLiteral writes the literal r, folded as Python's (?i) folds it.
+func (t *translator) emitLiteral(r rune) {
+	if r >= markerZoneStart {
+		t.markerClash = true
+	}
+	switch {
+	case !t.mode.ignore:
+	case t.mode.ascii:
+		if isASCIILetter(r) {
+			t.emit("[" + string(r) + string(r^0x20) + "]")
+			return
+		}
+	default:
+		if lf, ok := caseData().lit[r]; ok {
+			a, u := literal(r), literal(r)
+			if lf.ascii != "" {
+				a = lf.ascii
+			}
+			if lf.uni != "" {
+				u = lf.uni
+			}
+			t.emit2(a, u)
+			return
+		}
+	}
+	t.emit(literal(r))
+}
+
+// pyCategory is what Python's Unicode \d, \D, \s, \S, \w or \W matches.
+func pyCategory(c rune) runeSet {
+	var s runeSet
+	switch c {
+	case 'd', 'D':
+		s = digitTable
+	case 's', 'S':
+		s = spaceTable
+	default:
+		s = wordTable
+	}
+	if c == 'D' || c == 'S' || c == 'W' {
+		return complementSet(s)
+	}
+	return s
+}
+
+// goCategory is what Go's (?i) matches for the category c as the
+// translation writes it, in the ASCII or (uni) the Unicode output, alone
+// or in a class. Go folds a class's items and then negates it, and folds a
+// Perl class (\d, \w) before negating it (\D, \W).
+func (d *foldData) goCategory(c rune, uni, alone bool) runeSet {
+	var pos runeSet
+	switch c {
+	case 'd', 'D':
+		pos = runeSet{'0', '9'}
+	case 's', 'S':
+		pos = runeSet{'\t', '\r', 0x1c, ' '}
+	default:
+		pos = runeSet{'0', '9', 'A', 'Z', '_', '_', 'a', 'z'}
+	}
+	if uni {
+		pos = pyCategory(c | 0x20)
+	}
+	if c&0x20 != 0 {
+		return d.goFold(pos)
+	}
+	perl := !uni && c != 'S'
+	if alone || perl {
+		return complementSet(d.goFold(pos))
+	}
+	return d.goFold(complementSet(pos))
 }
 
 // peekRange reports a "-" that makes a range: one not followed by "]" or

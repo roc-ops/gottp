@@ -1,0 +1,6 @@
+<vars>
+WORDS = "\\b\\w+\\b"
+</vars>
+<group name="g">
+id {{ v | re("WORDS") }}
+</group>

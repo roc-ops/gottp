@@ -1,0 +1,7 @@
+<vars>
+D = {"X": "a", "Y": "X", "W": "Y", "U": "W"}
+</vars>
+
+<group name="h">
+dd {{ w | resuball("D") }}
+</group>

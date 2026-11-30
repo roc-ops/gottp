@@ -1508,6 +1508,15 @@ func (r *Runtime) parseGroupStream(
 	return nil
 }
 
+// namesVar reports whether name is a template variable resub would read.
+func (r *Runtime) namesVar(name string, vars map[string]interface{}) bool {
+	if _, ok := vars[name]; ok {
+		return true
+	}
+	_, ok := r.recordedVars[name]
+	return ok
+}
+
 // processFunctions runs a match variable's function calls on value. The
 // calls were read when the template compiled (MatchVariable.Calls), so
 // nothing is parsed per match.
@@ -1541,6 +1550,12 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 		// A string argument naming a template variable is that variable's
 		// value.
 		args := c.ResolvedStrs(vars)
+		if funcName == "resub" || funcName == "resuball" {
+			// They look a template variable up themselves, as TTP's do
+			// (they aren't in its get_arg_from_vars): a string variable
+			// is a literal to them, not a regex.
+			args = c.Strs
+		}
 		hasKeywordArgs := len(c.Kwargs) > 0
 		keywordArgs := c.KwargStrs
 
@@ -1632,7 +1647,8 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 
 		// Only create kwargs map if function needs it (chain, a user macro function, or functions that use vars)
 		// This avoids unnecessary map creation and copying for most functions
-		needsKwargs := funcName == "equal" || funcName == "notequal" || funcName == "macro" || funcName == "lookup" || funcName == "gpvlookup" || funcName == "rlookup" || funcName == "let" || funcName == "record" || funcName == "set" || funcName == "replaceall" || funcName == "resuball" || funcName == "unrange" || hasKeywordArgs
+		needsKwargs := funcName == "equal" || funcName == "notequal" || funcName == "macro" || funcName == "lookup" || funcName == "gpvlookup" || funcName == "rlookup" || funcName == "let" || funcName == "record" || funcName == "set" || funcName == "replaceall" || funcName == "resuball" || funcName == "unrange" || hasKeywordArgs ||
+			(funcName == "resub" && len(c.Strs) > 0 && r.namesVar(c.Strs[0], vars))
 		if needsKwargs {
 			if !needsVars {
 				kwargs = make(map[string]interface{}, len(vars)+len(keywordArgs)+3) // Pre-allocate with capacity
@@ -1761,8 +1777,8 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 		newResult, err := fn(result, args, kwargs)
 		if err != nil {
 			// A side effect the Sandbox option refuses fails the parse
-			// (sideEffectFunction).
-			if errors.Is(err, sandbox.ErrDisallowed) {
+			// (sideEffectFunction), as does a case gottp can't do as TTP.
+			if errors.Is(err, sandbox.ErrDisallowed) || errors.Is(err, match.ErrNotPorted) {
 				return nil, &pyRaise{fmt.Errorf("match variable %q: %w", varName, err)}
 			}
 			// A regex the function can't compile: Python raises re.error,

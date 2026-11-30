@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Generates tables.go: the code points Python 3.12's re matches with \\d, \\s
-and \\w in a str pattern, and the ones its \\b treats as word characters.
+and \\w in a str pattern, and the ones its \\b treats as word characters;
+and the case data its (?i) folds with (_sre.unicode_tolower,
+_sre.unicode_iscased and re._casefix).
 
 Run with Python 3.12, whose re module gottp follows:
 
@@ -11,8 +13,11 @@ tables, which differ (Python's \\s has \\x1c-\\x1f and \\x85, which aren't
 Unicode White_Space; its \\w is str.isalnum() plus "_").
 """
 
+import _sre
+import ctypes
 import re
 import sys
+from re._casefix import _EXTRA_CASES
 
 if sys.version_info[:2] != (3, 12):
     sys.exit("run with Python 3.12, whose re module gottp follows")
@@ -20,11 +25,11 @@ if sys.version_info[:2] != (3, 12):
 MAX = 0x110000
 
 
-def ranges(rx):
+def ranges(ok_at):
     out = []
     start = None
     for i in range(MAX):
-        ok = not (0xD800 <= i <= 0xDFFF) and rx.fullmatch(chr(i)) is not None
+        ok = not (0xD800 <= i <= 0xDFFF) and ok_at(i)
         if ok:
             if start is None:
                 start = i
@@ -43,6 +48,52 @@ for name, pat in (("digit", r"\d"), ("space", r"\s"), ("word", r"\w")):
     print()
     print("// %sTable is what Python's %s matches in a str pattern." % (name, pat))
     print("var %sTable = []rune{" % name)
-    for lo, hi in ranges(re.compile(pat)):
+    rx = re.compile(pat)
+    for lo, hi in ranges(lambda i: rx.fullmatch(chr(i)) is not None):
         print("\t0x%04X, 0x%04X," % (lo, hi))
     print("}")
+
+print()
+print("// pyLowerTable pairs each code point whose lowercase (Python's")
+print("// _sre.unicode_tolower, the simple mapping (?i) folds with) is another")
+print("// with that lowercase.")
+print("var pyLowerTable = []rune{")
+for i in range(MAX):
+    lo = _sre.unicode_tolower(i)
+    if lo != i:
+        print("\t0x%04X, 0x%04X," % (i, lo))
+print("}")
+
+# sre's upper (sre_upper_unicode), which _sre doesn't export.
+_upper = ctypes.pythonapi._PyUnicode_ToUppercase
+_upper.restype = ctypes.c_uint32
+_upper.argtypes = [ctypes.c_uint32]
+
+print()
+print("// pyUpperTable pairs each code point whose uppercase (sre_upper_unicode,")
+print("// which a (?i) class range beyond U+FFFF also tries) is another with")
+print("// that uppercase.")
+print("var pyUpperTable = []rune{")
+for i in range(MAX):
+    if 0xD800 <= i <= 0xDFFF:
+        continue
+    up = _upper(i)
+    if up != i:
+        print("\t0x%04X, 0x%04X," % (i, up))
+print("}")
+
+print()
+print("// pyCasedTable is what _sre.unicode_iscased reports cased: (?i) folds a")
+print("// literal, or a class with a literal or range, only when it has one.")
+print("var pyCasedTable = []rune{")
+for lo, hi in ranges(lambda i: _sre.unicode_iscased(i)):
+    print("\t0x%04X, 0x%04X," % (lo, hi))
+print("}")
+
+print()
+print("// pyCaseFixes is re._casefix._EXTRA_CASES: the lowercase letters (?i)")
+print("// also matches for a lowercase letter, such as \u0131 for i.")
+print("var pyCaseFixes = map[rune][]rune{")
+for k in sorted(_EXTRA_CASES):
+    print("\t0x%04X: {%s}," % (k, ", ".join("0x%04X" % v for v in _EXTRA_CASES[k])))
+print("}")

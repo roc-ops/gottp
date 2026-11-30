@@ -1,0 +1,9 @@
+<vars>
+D = {"X": "a", "Y": ["b+", 5]}
+L = ["c", 7, "d."]
+N = 5
+</vars>
+
+<group name="g">
+id {{ v | resuball("D") }} {{ w | resuball("_", "L", "N", "z") }} {{ u | resuball("D", "q") }}
+</group>

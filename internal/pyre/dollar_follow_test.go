@@ -14,7 +14,7 @@ func TestSearchDollarFollowedByCheck(t *testing.T) {
 		{`b$`, "ab\n", true},
 		{`(b$)`, "ab\n", true},
 		{`b$|zz`, "ab\n", true},
-		{`(?:b$|c)`, "ab\n", false}, // keeps Go's $ (Python: True), as documented
+		{`(?:b$|c)`, "ab\n", true}, // the VM finds Python's $ here
 	} {
 		re, err := Compile(tc.pat)
 		if err != nil {
