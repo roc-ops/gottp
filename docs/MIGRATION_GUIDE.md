@@ -9,7 +9,7 @@ This guide covers four things:
 
 ## Upgrading from v0.2.0
 
-The next release makes more of Starlark macros follow Python, adds limits to each macro call, and fixes macro behaviour where gottp differed from TTP. A template whose macros use only ASCII text and don't print lists, dicts or floats gives the same results. Re-run templates with `macro=` against known inputs before you upgrade; [CHANGELOG.md](../CHANGELOG.md#unreleased) lists every change.
+The next release makes more of Starlark macros follow Python, adds limits to each macro call, and fixes macro behaviour where gottp differed from TTP. Templates whose macros print lists, dicts or floats, index or measure non-ASCII text, compare `type(x)` with a type, recurse more than 1,000 calls deep, return a non-text value from an input macro, or read `_ttp_["global_vars"]` across child templates can give different results; check those. Re-run templates with `macro=` against known inputs before you upgrade; [CHANGELOG.md](../CHANGELOG.md#unreleased) lists every change.
 
 ### Macros
 

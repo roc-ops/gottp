@@ -60,10 +60,13 @@ func isNumber(e syntax.Expr) bool {
 	return ok && (lit.Token == syntax.INT || lit.Token == syntax.FLOAT)
 }
 
-// isStringLit reports whether e is a string literal.
-func isStringLit(e syntax.Expr) bool {
-	lit, ok := e.(*syntax.Literal)
-	return ok && lit.Token == syntax.STRING
+// isNumberOrNeg reports whether e is a number literal or a unary minus or
+// plus applied to one.
+func isNumberOrNeg(e syntax.Expr) bool {
+	if u, ok := e.(*syntax.UnaryExpr); ok && (u.Op == syntax.MINUS || u.Op == syntax.PLUS) {
+		return isNumber(u.X)
+	}
+	return isNumber(e)
 }
 
 func (rw *pyRewriter) stmts(list []syntax.Stmt) {
@@ -231,8 +234,10 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 			if x.Op == syntax.NOT_IN {
 				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
 			}
-		case x.Op == syntax.PERCENT && (isStringLit(x.X) || !isNumber(x.X) && !isNumber(x.Y)):
-			// A number's remainder (n % 2) stays Starlark's.
+		case x.Op == syntax.PERCENT && !isNumberOrNeg(x.X):
+			// A number literal's remainder (7 % n) stays Starlark's; any
+			// other left side may be a format string ("%s" % 1.0 or
+			// fmt % 3), and the helper is exact for a number's remainder.
 			out = helperCall(x, pyPercentName, x.X, x.Y)
 		default:
 			return x

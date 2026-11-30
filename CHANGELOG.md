@@ -28,7 +28,7 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 - **A group macro's `[{k1: v1, k2: v2}]` as a path's first record saves `{k1: k2}`**, as TTP's `dict.update` reads the dict as its keys in order; the parse failed with a `TypeError`. [#193](https://github.com/roc-ops/gottp/issues/193)
 - **The macro validator warns only about real f-strings.** A dict key `data["f"]`, `x = 'f'` or an f-string inside another string or a comment no longer gives the f-string warning. [#232](https://github.com/roc-ops/gottp/issues/232)
 - **A JavaScript macro block's top-level code can read `_ttp_`.** The block failed to register, so its macros were skipped. [#331](https://github.com/roc-ops/gottp/issues/331)
-- **Parses running JavaScript macros at once no longer wait for each other.** Each call held the engine's lock while it ran. [#330](https://github.com/roc-ops/gottp/issues/330)
+- **Parses running JavaScript macros at once no longer wait for each other.** Each call held the engine's lock while it ran. [#331](https://github.com/roc-ops/gottp/issues/331)
 
 ## [v0.2.0] - 2026-11-30
 

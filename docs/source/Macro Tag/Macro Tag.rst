@@ -421,7 +421,11 @@ Python TTP's. For template text from an untrusted source, compile with
 The limits are per call, so a parse with many records can take many times
 ``Timeout``. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
 steps, so a recursion can go a little past ``MaxDepth``, and a call inside
-one long built-in (sorting a huge list) stops only when the built-in returns.
+one long built-in (sorting a huge list) stops only when the built-in returns;
+a JavaScript call inside one long native function (a regular expression on a
+huge string) stops only when that returns too. ``Timeout`` is wall-clock time,
+so on a host busy with many parses at once a call can reach it sooner than
+alone; ``MaxSteps`` counts steps, so it gives the same answer every time.
 No limit bounds a call's memory (``"a" * 10**9`` runs), and Python macros run
 without limits. A JavaScript block's top-level code that runs for 2 s when the
 template's runtime registers it is skipped, as a block that fails to load.
