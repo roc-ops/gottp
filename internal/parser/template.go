@@ -240,27 +240,169 @@ func escapeContentBlocks(text string) (string, []string) {
 	short, warnings := scanShortTags(text)
 	var b strings.Builder
 	b.Grow(len(text))
+	groupDepth := 0 // group tags open at i
 	for i := 0; i < len(text); i++ {
 		if text[i] == '<' {
-			// Skip CDATA sections entirely — content is literal
-			if strings.HasPrefix(text[i:], "<![CDATA[") {
-				end := strings.Index(text[i:], "]]>")
-				if end >= 0 {
-					b.WriteString(text[i : i+end+3])
-					i += end + 2 // loop increments i
+			// Skip CDATA sections and comments entirely — content is literal
+			if end := literalEnd(text, i); end >= 0 {
+				b.WriteString(text[i:end])
+				i = end - 1 // loop increments i
+				continue
+			}
+			_, isShort := short[i]
+			if !isShort && !isKnownTagStart(text, i) {
+				b.WriteString("&lt;")
+				continue
+			}
+			if groupDepth == 0 {
+				if bodyStart, bodyEnd := textBodyAt(text, i, isShort); bodyStart >= 0 {
+					// The body is text: every '<' in it but CDATA and
+					// comments is escaped, so the XML reader reads no
+					// tag in it.
+					b.WriteString(text[i:bodyStart])
+					writeTextBody(&b, text[bodyStart:bodyEnd])
+					i = bodyEnd - 1
 					continue
 				}
 			}
-			if _, ok := short[i]; ok || isKnownTagStart(text, i) {
-				b.WriteByte('<')
-			} else {
-				b.WriteString("&lt;")
-			}
+			groupDepth += groupTagDelta(text, i, short)
+			b.WriteByte('<')
 		} else {
 			b.WriteByte(text[i])
 		}
 	}
 	return b.String(), warnings
+}
+
+// textBodyTags are the tags whose body escapeContentBlocks reads as text,
+// not tags: the tags whose body the short tag rules skip (dataBodyTags),
+// and <output>, whose body is settings or text to format.
+var textBodyTags = map[string]bool{"output": true}
+
+func init() {
+	for tag := range dataBodyTags {
+		textBodyTags[tag] = true
+	}
+}
+
+// literalEnd returns the offset just after the CDATA section or comment
+// that starts at i, or -1 when none does (or it isn't closed).
+func literalEnd(text string, i int) int {
+	endTok := ""
+	switch {
+	case strings.HasPrefix(text[i:], "<![CDATA["):
+		endTok = "]]>"
+	case strings.HasPrefix(text[i:], "<!--"):
+		endTok = "-->"
+	default:
+		return -1
+	}
+	end := strings.Index(text[i+4:], endTok)
+	if end < 0 {
+		return -1
+	}
+	return i + 4 + end + len(endTok)
+}
+
+// textBodyAt returns the body [start, end) of the text-body tag (see
+// textBodyTags) whose start tag is at i, or -1, -1. The tag is a long tag
+// in lower case, or one in another case read as a tag (isShort: see
+// scanShortTags), that isn't self-closing; its body ends at its first own
+// end tag. A start tag without one has no body here, so the XML reader
+// reports it as not closed.
+//
+// gottp reads a text body's '<' as text, as the short tag rules do for
+// short names (#262, #269), so documentation, macro code or an input's
+// text can hold "<group>" as a word. Python TTP reads it as a tag, and
+// fails to load the template when it isn't closed ("mismatched tag").
+func textBodyAt(text string, i int, isShort bool) (int, int) {
+	if strings.HasPrefix(text[i:], "</") {
+		return -1, -1
+	}
+	name := tagNameAt(text, i+1, knownTags)
+	canon := name
+	if name == "" && isShort {
+		name, canon = caseTagAt(text, i+1)
+	}
+	if name == "" || !textBodyTags[canon] {
+		return -1, -1
+	}
+	gt := longTagEnd(text, i+1+len(name))
+	if gt < 0 || text[gt-1] == '/' {
+		return -1, -1
+	}
+	for j := gt + 1; j < len(text); {
+		k := strings.Index(text[j:], "</"+name)
+		if k < 0 {
+			break
+		}
+		k += j
+		e := k + 2 + len(name)
+		for e < len(text) && strings.IndexByte(" \t\r\n", text[e]) >= 0 {
+			e++
+		}
+		if e < len(text) && text[e] == '>' {
+			return gt + 1, k
+		}
+		j = k + 2
+	}
+	return -1, -1
+}
+
+// writeTextBody writes a text body (see textBodyAt), with each '<'
+// escaped but those of CDATA sections and comments.
+func writeTextBody(b *strings.Builder, body string) {
+	for i := 0; i < len(body); i++ {
+		if body[i] != '<' {
+			b.WriteByte(body[i])
+			continue
+		}
+		if end := literalEnd(body, i); end >= 0 {
+			b.WriteString(body[i:end])
+			i = end - 1
+			continue
+		}
+		b.WriteString("&lt;")
+	}
+}
+
+// groupTagDelta returns 1 for the start tag of a group (<group>, or a
+// short or not lower-case group tag read as a tag) at i, -1 for its end
+// tag, and 0 for any other tag or a self-closing one. short is
+// scanShortTags's.
+func groupTagDelta(text string, i int, short map[int]int) int {
+	closing := strings.HasPrefix(text[i:], "</")
+	nameAt := i + 1
+	if closing {
+		nameAt++
+	}
+	end, isShort := short[i]
+	switch {
+	case tagNameAt(text, nameAt, []string{"group"}) != "":
+		if !closing {
+			gt := longTagEnd(text, nameAt+len("group"))
+			if gt < 0 || text[gt-1] == '/' {
+				return 0
+			}
+		}
+	case isShort:
+		name := tagNameAt(text, nameAt, shortTags)
+		if name == "" {
+			name = caseTagName(text, nameAt)
+		}
+		if name != "group" && !groupTagNames[name] {
+			return 0
+		}
+		if !closing && text[end-2] == '/' {
+			return 0
+		}
+	default:
+		return 0
+	}
+	if closing {
+		return -1
+	}
+	return 1
 }
 
 // tagNameAt returns the tag name in tags that text has at i (just after

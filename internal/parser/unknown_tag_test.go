@@ -125,3 +125,71 @@ func TestUnclosedTagFailsCompile(t *testing.T) {
 		}
 	}
 }
+
+// Tags in the body of a <doc>, <macro>, <input>, <vars>, <variables>,
+// <lookup> or <output> are text, as the short tag rules read short names
+// there (#262, #269): a <group> word in documentation, macro code or vars
+// doesn't fail the compile as an unclosed tag, and is kept in the body
+// (#305). Python TTP fails to load such a template ("mismatched tag").
+func TestTagWordsInTextBodiesAreText(t *testing.T) {
+	tmpl, err := ParseTemplate(`<template name="t">
+<doc>
+Notes: lines look like
+  "subcarrier-group-minislot <group> <start-hz> <end-hz>"
+</doc>
+<macro>
+def m(data):
+    return data + " <input> <group name='x'>"
+</macro>
+<vars>
+note = "<group> and <input>"
+</vars>
+<lookup name="l" load="ini">
+[t]
+a = <group>
+</lookup>
+<group name="g*">
+ofdma minislot-cfg {{ id | DIGIT }}
+</group>
+</template>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tmpl.Groups) != 1 || tmpl.Groups[0].Name != "g*" || len(tmpl.Groups[0].Groups) != 0 || len(tmpl.Inputs) != 0 {
+		t.Fatalf("groups %+v, inputs %d", tmpl.Groups, len(tmpl.Inputs))
+	}
+	if !strings.Contains(tmpl.Doc, `"subcarrier-group-minislot <group> <start-hz> <end-hz>"`) {
+		t.Errorf("doc = %q", tmpl.Doc)
+	}
+	if len(tmpl.Macros) != 1 || !strings.Contains(tmpl.Macros[0].Content, `return data + " <input> <group name='x'>"`) {
+		t.Errorf("macros = %+v", tmpl.Macros)
+	}
+	if got := tmpl.Vars["note"]; got != "<group> and <input>" {
+		t.Errorf("vars note = %#v", got)
+	}
+	if len(tmpl.Lookups) != 1 || !strings.Contains(tmpl.Lookups[0].Content, "a = <group>") {
+		t.Errorf("lookups = %+v", tmpl.Lookups)
+	}
+
+	// A text body closed by its own end tag holds any tag words; one
+	// without its end tag, or a tag word outside a body, still fails.
+	for _, ok := range []string{
+		"<input load=\"text\">\nport <input> up\n</input>\n<group name=\"g\">\nport {{ p }} up\n</group>\n",
+		"<variables>\nx = \"</group>\"\n</variables>\n<group name=\"g\">\nport {{ p }} up\n</group>\n",
+		"<output format=\"jinja2\">\n<group>{{ x }}\n</output>\n<group name=\"g\">\nport {{ p }} up\n</group>\n",
+		"<Macro>\ndef m(data):\n    return \"<group>\"\n</Macro>\n<group name=\"g\">\nport {{ p }} up\n</group>\n",
+		"<doc>\n<!-- <group> --> <![CDATA[ <input> ]]> <group>\n</doc>\n<group name=\"g\">\nport {{ p }} up\n</group>\n",
+	} {
+		if _, err := ParseTemplate(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, c := range []struct{ tmpl, want string }{
+		{"<doc>\nnotes <group>\n<group name=\"g\">\nport {{ p }} up\n</group>\n", "<group> at line 2 is never closed"},
+		{"<group name=\"g\">\nport {{ p }} up\n<group>\n</group>\n", "<group> at line 1 is never closed"},
+	} {
+		if _, err := ParseTemplate(c.tmpl); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: error %v, want %q", c.tmpl, err, c.want)
+		}
+	}
+}

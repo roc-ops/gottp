@@ -269,3 +269,54 @@ func TestUnclosedChildTagFailsCompile(t *testing.T) {
 		t.Fatalf("error %v, want <input> not closed", err)
 	}
 }
+
+// A <group> or <input> word in a <doc>, <macro>, <vars> or <lookup> body is
+// text: the doc template parses as on main, and the macro, vars and lookup
+// keep the word in their text. Python TTP fails to load these templates
+// ("mismatched tag"), so they can't be gottp repros (#305).
+func TestTagWordsInTextBodies(t *testing.T) {
+	for _, c := range []struct{ name, tmpl, data, want string }{
+		{"doc", `<template name="t">
+<doc>
+Notes: lines look like
+  "subcarrier-group-minislot <group> <start-hz> <end-hz>"
+</doc>
+<group name="g*">
+ofdma minislot-cfg {{ id | DIGIT }}
+</group>
+</template>`, "ofdma minislot-cfg 1\nofdma minislot-cfg 2\n",
+			// main's result
+			`[{"g":[{"id":"1"},{"id":"2"}]}]`},
+		{"macro, vars and lookup", `<macro>
+def tag(data):
+    return data + " <input>"
+</macro>
+<vars>
+note = "<group> and <input>"
+</vars>
+<lookup name="l" load="ini">
+[t]
+a = <group> x
+</lookup>
+<group name="g">
+port {{ p | macro("tag") }} {{ k | lookup("l.t", add_field="v") }}
+{{ n | set("note") }}
+</group>`, "port a a\n", `[{"g":{"k":"a","n":"<group> and <input>","p":"a <input>","v":"<group> x"}}]`},
+	} {
+		ct, err := gottp.CompileTemplate(c.tmpl)
+		if err != nil {
+			t.Fatalf("%s: compile: %v", c.name, err)
+		}
+		res, err := ct.Parse(gottp.Inputs{"Default_Input": c.data}, nil, nil)
+		if err != nil {
+			t.Fatalf("%s: parse: %v", c.name, err)
+		}
+		var buf strings.Builder
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(res)
+		if got := strings.TrimSpace(buf.String()); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
+		}
+	}
+}
