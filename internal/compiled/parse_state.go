@@ -52,6 +52,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.yangValidated = make(map[*compiler.CompiledGroup]bool)
 	run.keyFields = make(map[string][]string)
 	run.recordedVars = make(map[string]interface{})
+	run.cerberus = &cerberusCache{}
 	run.runtimeLookups = nil
 	run.runtimeFunctions = nil
 	run.pathResolvers = make(map[string]*PathResolver)

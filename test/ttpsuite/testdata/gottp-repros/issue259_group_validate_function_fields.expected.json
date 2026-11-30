@@ -1,0 +1,25 @@
+[
+ [
+  {
+   "g": [
+    {
+     "interface": "Lo0",
+     "ok": false,
+     "info": "Lo0 checked",
+     "errs": {
+      "description": [
+       "required field"
+      ]
+     }
+    },
+    {
+     "description": "d",
+     "interface": "Lo1",
+     "ok": true,
+     "info": "Lo1 checked",
+     "errs": {}
+    }
+   ]
+  }
+ ]
+]

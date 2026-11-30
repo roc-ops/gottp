@@ -20,6 +20,7 @@ import (
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/pyre"
+	"github.com/roc-ops/gottp/internal/variable"
 )
 
 // Function calls are read at compile time with package call, the one call
@@ -31,7 +32,7 @@ import (
 // BuiltinAttrGroupFunctions are the group functions a group runs when they
 // are given as group attributes. A group whose attribute order is unknown
 // runs them in this order.
-var BuiltinAttrGroupFunctions = []string{"record", "containsall", "contains", "del", "delete", "exclude", "excludeall", "equal", "to_int", "contains_val", "exclude_val", "sformat", "itemize", "set", "expand", "items2dict", "to_ip"}
+var BuiltinAttrGroupFunctions = []string{"record", "containsall", "contains", "del", "delete", "exclude", "excludeall", "equal", "to_int", "contains_val", "exclude_val", "sformat", "itemize", "set", "expand", "items2dict", "to_ip", "cerberus", "validate"}
 
 // Scope names a kind of function, as the warnings and the compile-time
 // function overrides name it.
@@ -99,9 +100,10 @@ var scopeNames = sync.OnceValue(func() map[Scope]knownNames {
 		ScopeMatch: build(ScopeMatch, match.NewRegistry().Names(), matchExtra...),
 		ScopeGroup: build(ScopeGroup, group.NewRegistry().Names(), "macro", "void", "itemize", "lookup"),
 		ScopeInput: build(ScopeInput, input.NewRegistry().Names(), "macro"),
-		// macro and deepdiff are run by the runtime (runOutput), and
-		// validate_yangson fails the parse (UnportedOutput).
-		ScopeOutput: build(ScopeOutput, output.NewRegistry().FunctionNames(), "macro", "deepdiff", "validate_yangson"),
+		// macro, deepdiff and validate are run by the runtime
+		// (runOutput), and validate_yangson fails the parse
+		// (UnportedOutput).
+		ScopeOutput: build(ScopeOutput, output.NewRegistry().FunctionNames(), "macro", "deepdiff", "validate", "validate_yangson"),
 	}
 })
 
@@ -115,9 +117,14 @@ func matchTypeMethodName(name string) bool {
 
 // callChecker collects what checkCalls finds.
 type callChecker struct {
-	vars     map[string]interface{}
-	unknown  []UnknownCall
-	warnings []string
+	vars map[string]interface{}
+	// varsOrder is the written order of vars' dicts.
+	varsOrder variable.VarsOrder
+	// schemaVars are the variables a Cerberus validation names as its
+	// schema.
+	schemaVars map[string]bool
+	unknown    []UnknownCall
+	warnings   []string
 	// afterSetLines are the template lines with text or a variable after
 	// a set() variable (afterSet), warned about once per template.
 	afterSetLines []string
@@ -131,7 +138,7 @@ type callChecker struct {
 // (child templates check their own) and returns the first error. It fills
 // t.unknownCalls and appends its warnings to t.Warnings.
 func checkCalls(t *CompiledTemplate) error {
-	c := &callChecker{vars: t.Vars}
+	c := &callChecker{vars: t.Vars, varsOrder: t.VarsKeyOrder}
 	for _, g := range t.Groups {
 		if err := c.group(g, ""); err != nil {
 			return err
@@ -178,6 +185,9 @@ func checkCalls(t *CompiledTemplate) error {
 					return err
 				}
 			}
+			if err := c.checkCerberus(scope, ScopeOutput, cl); err != nil {
+				return err
+			}
 		}
 		out.calls.Store(&calls)
 		if _, _, _, err := out.Condition(); err != nil {
@@ -215,6 +225,9 @@ func checkCalls(t *CompiledTemplate) error {
 			}
 			c.notes(scope, cl)
 			c.checkName(scope, ScopeOutput, "output", name)
+			if err := c.checkCerberus(scope, ScopeOutput, cl); err != nil {
+				return err
+			}
 		}
 		c.checkFormat(scope, out)
 		if err := checkOutputFormat(scope, out); err != nil {
@@ -223,6 +236,7 @@ func checkCalls(t *CompiledTemplate) error {
 	}
 	t.unknownCalls = append(t.unknownCalls, c.unknown...)
 	t.callWarnings = append(t.callWarnings, c.warnings...)
+	t.cerberusVars = c.schemaVars
 	t.Warnings = append(t.Warnings, c.warnings...)
 	return nil
 }
@@ -280,6 +294,9 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 			return fmt.Errorf("%s: attribute %s=%q: %v", scope, name, value, err)
 		}
 		c.notes(fmt.Sprintf("%s, attribute %s", scope, name), cl)
+		if err := c.checkCerberus(fmt.Sprintf("%s, attribute %s", scope, name), ScopeGroup, cl); err != nil {
+			return err
+		}
 	}
 	if value, ok := g.Attributes["lookup"]; ok {
 		cl, err := call.Parse("lookup(" + value + ")")
@@ -319,6 +336,9 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 			}
 			if cl.Name == "lookup" {
 				c.lookupSource(scope, cl)
+			}
+			if err := c.checkCerberus(scope, ScopeGroup, cl); err != nil {
+				return err
 			}
 		}
 	}
@@ -1085,7 +1105,7 @@ func UnportedOutput(out *CompiledOutput) error {
 // output's data goes through unformatted (#273). A custom output function
 // of that name (CompileOptions, ParseOptions) is used as the formatter, so
 // the warning is an UnknownCall the caller drops for it. format="" is
-// warned about too, as TTP logs "unsupported formatter ''".
+// warned about too, as TTP logs "unsupported formatter ”".
 func (c *callChecker) checkFormat(scope string, out *CompiledOutput) {
 	if _, written := out.Setting("format"); !written || output.IsFormatter(out.Format) {
 		return

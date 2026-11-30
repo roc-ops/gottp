@@ -365,7 +365,6 @@ func skipIfKnownDifference(t *testing.T, feature string) {
 		"rdns":                      true, // May have network dependencies
 		"directory_loader":          true, // May have file system differences
 		"javascript_macro":          true, // Python TTP has issues parsing JavaScript macros
-		"cerberus_validation":       true, // Requires Cerberus library to be installed in Python TTP
 		"text_loader_with_patterns": true, // Complex feature - Python TTP splits input by lines when patterns are in input tag
 		"file_loader_with_patterns": true, // Similar to text loader with patterns
 		"table_formatter":           true, // Complex nested list structure differences

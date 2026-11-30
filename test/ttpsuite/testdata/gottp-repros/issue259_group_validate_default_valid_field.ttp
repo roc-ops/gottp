@@ -1,0 +1,7 @@
+<vars>
+schema = {'description': {'required': True, 'type': 'string'}}
+</vars>
+<group name="g*" functions="validate('schema')">
+interface {{ interface }}
+ description {{ description }}
+</group>

@@ -23,7 +23,8 @@ type Template struct {
 	PathChar      string // character to separate path items, default "."
 	Doc           string
 	Vars          map[string]interface{}
-	VarsWithName  []*VarsWithName // vars tags with name attribute
+	VarsKeyOrder  variable.VarsOrder // the written order of Vars' dicts (variable.KeyOrder)
+	VarsWithName  []*VarsWithName    // vars tags with name attribute
 	Groups        []*Group
 	Inputs        []*Input
 	Outputs       []*Output
@@ -2075,9 +2076,11 @@ func (t *Template) parseVars(elem xmlElement) error {
 	}
 
 	parsed := make(map[string]interface{})
+	var order variable.VarsOrder
 	if strings.TrimSpace(elem.Content) != "" || included != nil {
 		loader := variable.NewLoader()
 		vars, err := loader.LoadTag(elem.Content, included, load, attrs["key"])
+		order = loader.KeyOrder(vars)
 		t.Warnings = append(t.Warnings, loader.Warnings...)
 		t.Warnings = append(t.Warnings, PythonLineWarnings("vars", loader)...)
 		if err != nil {
@@ -2095,6 +2098,10 @@ func (t *Template) parseVars(elem xmlElement) error {
 	for k, v := range parsed {
 		t.Vars[k] = v
 	}
+	if t.VarsKeyOrder == nil {
+		t.VarsKeyOrder = variable.VarsOrder{}
+	}
+	t.VarsKeyOrder.SetVars(parsed, order)
 	if name != "" {
 		t.VarsWithName = append(t.VarsWithName, &VarsWithName{
 			Name:       name,

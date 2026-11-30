@@ -1,6 +1,7 @@
 package comparison
 
 import (
+	"os/exec"
 	"testing"
 )
 
@@ -239,13 +240,14 @@ interface Vlan100
 func TestGroupFunctionValidation(t *testing.T) {
 	requirePythonTTP(t)
 
-	// Skip if Cerberus is not installed in Python TTP
-	// Python TTP requires Cerberus library to be installed for validation
-	skipIfKnownDifference(t, "cerberus_validation")
+	// Without Cerberus, Python TTP's cerberus() keeps every record.
+	if err := exec.Command(pythonBin(), "-c", "import cerberus").Run(); err != nil {
+		t.Skipf("%s has no cerberus", pythonBin())
+	}
 
 	template := `<vars>
 interface_schema = {
-  "interface": {"type": "string", "required": true},
+  "interface": {"type": "string", "required": True},
   "ip": {"type": "string", "regex": "^\\d+\\.\\d+\\.\\d+\\.\\d+$"},
   "mask": {"type": "integer", "min": 0, "max": 32}
 }

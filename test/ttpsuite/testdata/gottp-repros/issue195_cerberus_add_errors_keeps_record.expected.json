@@ -1,0 +1,22 @@
+[
+ [
+  {
+   "g": [
+    {
+     "n": "a"
+    },
+    {
+     "n": "b",
+     "validation_errors": {
+      "n": [
+       "unallowed value b"
+      ]
+     }
+    },
+    {
+     "n": "c"
+    }
+   ]
+  }
+ ]
+]

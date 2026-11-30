@@ -52,8 +52,16 @@ Not supported
   group's results), in the match and the group function, are ignored; the
   group function warns
   (`#306 <https://github.com/roc-ops/gottp/issues/306>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-lookup-with-the-template-or-group-source-306>`__).
-* Output ``validate`` (cerberus) is skipped, with a warning
-  (`#80 <https://github.com/roc-ops/gottp/issues/80>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate-80>`__).
+* Cerberus validation (group ``validate`` and ``cerberus``, output
+  ``validate``) fails the compile for a schema Cerberus rejects, where TTP
+  raises when the function runs, for a schema with Python code in it (a
+  lambda), and for a ``regex`` gottp's regex engine can't run; a record
+  whose renamed fields would depend on its field order (two fields of a
+  rename chain or collision) fails the parse; a schema passed to ``Parse``
+  keeps no order, so it fails the parse where the order of a field's rules
+  could change the result; messages that list
+  a record's keys or a set's items can list them in another order
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#cerberus-validation>`__).
 * Output ``validate_yangson`` and the ``n2g`` formatter aren't ported: the
   template compiles with a warning and the parse fails
   (`#276 <https://github.com/roc-ops/gottp/issues/276>`_, `#277 <https://github.com/roc-ops/gottp/issues/277>`_;
@@ -104,8 +112,9 @@ Matching and regexes
 --------------------
 
 * Regexes are read as Python's and translated to Go's RE2. Backreferences,
-  lookaround, conditional and atomic groups and possessive quantifiers fail the
-  compile (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#regex-constructs-re2-cant-express-151>`__).
+  lookaround, conditional and atomic groups, possessive quantifiers and a
+  ``\N{name}`` escape with a Unicode name alias or a Hangul syllable name fail
+  the compile (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#regex-constructs-re2-cant-express-151>`__).
   ``\p{...}``, ``\P{...}``, ``\z``, ``(?<name>...)`` and mid-regex
   ``(?i)``/``(?m)``/``(?s)`` are kept from Go
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#go-regex-syntax-python-rejects-gottp-extension-151>`__).
@@ -236,10 +245,6 @@ Template structure
   (`#324 <https://github.com/roc-ops/gottp/issues/324>`_).
 * ``_headers_`` works in some cases where TTP raises, and has a few extra
   compile errors (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#_headers_-where-ttp-raises-deliberate>`__).
-* Group ``functions="validate(...)"`` adds ``_validation_valid_`` and
-  ``_validation_errors_`` where TTP adds ``valid`` (or ``result=``), ``info=``
-  and ``errors=`` (`#259 <https://github.com/roc-ops/gottp/issues/259>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-validate-fields-259>`__).
 * Group functions after ``itemize`` without a path run on an empty record
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-functions-after-itemize-without-a-path>`__).
 * ``<extend>`` keeps template content that TTP drops while it expands the tag (the lines after the tag, an
@@ -296,8 +301,8 @@ Outputs and numbers
 Other open differences
 ----------------------
 
-``lookup(template=...)``, ``include=`` on ``<output>``, the group
-``validate=`` attribute and more are tracked as issues.
+``lookup(template=...)``, ``include=`` on ``<output>`` and more are
+tracked as issues.
 See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#other-open-differences>`__ and the
 `v0.2 TTP parity milestone <https://github.com/roc-ops/gottp/milestone/2>`_.
 

@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,14],"record":{"info":"Lo0 at lab","interface":"Lo0","valid":true}},
+  {"group_path":"g","src_range":[14,43],"record":{"info":"Lo1 at lab","interface":"Lo1","valid":true}}
+ ]
+}

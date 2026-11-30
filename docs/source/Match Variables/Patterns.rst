@@ -87,7 +87,10 @@ regex on its own engine: a ``\b`` or ``\B`` next to a non-ASCII letter or digit
 (``\b`` is Unicode, as in Python), a ``$`` before a final newline, and the empty
 matches of ``resub`` and ``resuball``. Backreferences (``\1``, ``(?P=name)``),
 lookahead and lookbehind, conditional and atomic groups and possessive
-quantifiers can't be expressed in RE2, so they fail the compile.
+quantifiers can't be expressed in RE2, so they fail the compile. A
+``\N{name}`` escape matches the character Unicode names, in any case
+(``\N{em dash}``); a Unicode name alias or a Hangul syllable name, which
+Python also knows, fails the compile.
 See :doc:`../Differences from Python TTP`.
 
 How a template line matches

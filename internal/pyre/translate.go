@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"unicode/utf8"
+
+	"github.com/roc-ops/gottp/internal/runename"
 )
 
 // Translate returns the Go regexp syntax of the Python 3.12 re pattern src:
@@ -760,10 +762,29 @@ func (t *translator) escapedRune(start int, c rune, inClass bool) (rune, error) 
 		}
 		return rune(n), nil
 	case 'N':
+		// Python's \N{name}: the character Unicode names name
+		// (sre_parse's getuntil for the name).
 		if !t.match('{') {
-			return 0, t.fail(start, "missing {")
+			return 0, t.fail(t.i, "missing {")
 		}
-		return 0, t.unsupported(start, `named character escape \N{...} (write the character itself instead)`)
+		end := strings.IndexByte(t.src[t.i:], '}')
+		switch {
+		case end == 0:
+			return 0, t.fail(t.i, "missing character name")
+		case end < 0 && t.i == len(t.src):
+			return 0, t.fail(t.i, "missing character name")
+		case end < 0:
+			return 0, t.fail(t.i, "missing }, unterminated name")
+		}
+		name := t.src[t.i : t.i+end]
+		t.i += end + 1
+		r, ok := runename.Lookup(name)
+		if !ok {
+			// Python also knows Unicode's name aliases and Hangul
+			// syllable names, which gottp doesn't.
+			return 0, t.unsupported(start, `named character escape \N{%s}: gottp doesn't know this character name (it knows Unicode's character names, not their aliases or Hangul syllable names; write the character itself instead)`, name)
+		}
+		return r, nil
 	}
 	if c >= '0' && c <= '9' {
 		if inClass || c == '0' {

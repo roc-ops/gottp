@@ -7,6 +7,7 @@ package test
 // also run through Python TTP 0.10.1, which must fail too.
 
 import (
+	"encoding/json"
 	"os"
 	"reflect"
 	"strings"
@@ -132,15 +133,32 @@ func TestCustomFunctionAsOutputFormat(t *testing.T) {
 	}
 }
 
-// TestValidateAttrIsUnsupported: validate= (Cerberus, not ported, #80) is
-// warned about as functions="validate(...)" is, and skipped.
-func TestValidateAttrIsUnsupported(t *testing.T) {
-	ct, err := gottp.CompileTemplate(attrGroup + `<output validate="s"/>`)
+// TestValidateAttrRuns: the output function validate= (Cerberus, #80)
+// replaces the results with the verdict and errors, as Python TTP 0.10.1
+// does, without a warning.
+func TestValidateAttrRuns(t *testing.T) {
+	ct, err := gottp.CompileTemplate(`<vars>
+s = {'x': {'type': 'list', 'schema': {'type': 'dict', 'schema': {'ip': {'regex': '1\\..*'}}}}}
+</vars>
+<group name="x">
+interface {{ intf }}
+ ip {{ ip }}
+</group>
+<output validate="s, errors='errors'"/>`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasWarning(ct.GetWarnings(), "validate") {
-		t.Errorf("warnings %q, want one about validate", ct.GetWarnings())
+	if w := ct.GetWarnings(); len(w) > 0 {
+		t.Errorf("warnings %q, want none", w)
+	}
+	got, err := ct.Parse(gottp.Inputs{"Default_Input": attrData}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Python TTP 0.10.1 with Cerberus 1.3.8.
+	want := `[{"errors":{"x":[{"1":[{"ip":["value does not match regex '1\\..*'"]}]}]},"valid":false}]`
+	if b, _ := json.Marshal(got); string(b) != want {
+		t.Errorf("result %s, want %s", b, want)
 	}
 }
 

@@ -1,0 +1,17 @@
+[
+ [
+  {
+   "g": [
+    {
+     "interface": "Lo0",
+     "valid": false
+    },
+    {
+     "description": "d",
+     "interface": "Lo1",
+     "valid": true
+    }
+   ]
+  }
+ ]
+]

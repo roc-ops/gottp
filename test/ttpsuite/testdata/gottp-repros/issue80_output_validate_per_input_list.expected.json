@@ -1,0 +1,21 @@
+[
+ [
+  {
+   "valid": false,
+   "info": "{interface}",
+   "errors": {
+    "g": [
+     {
+      "1": [
+       {
+        "interface": [
+         "value does not match regex 'Lo0'"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+]

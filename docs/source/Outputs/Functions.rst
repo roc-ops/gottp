@@ -10,6 +10,7 @@ GoTTP supports the following output functions:
 * **is_equal** - Compare results with expected structure
 * **macro** - Pass the whole results through a macro function
 * **deepdiff** - Compare the results with other results or a template variable
+* **validate** - Validate the results with Cerberus (see `validate`_)
 * **functions** - Pipe-separated list of output functions
 
 Each function can also be written as an attribute of the ``<output>`` tag,
@@ -46,9 +47,6 @@ compile time and is skipped, as in Python TTP, which logs an error. Use
 
 Not supported:
 
-* Python TTP's ``validate`` (cerberus) is skipped
-  (`#80 <https://github.com/roc-ops/gottp/issues/80>`_), with a compile
-  warning, in ``functions="validate(...)"`` and as ``validate="x"``.
 * ``validate_yangson`` isn't ported
   (`#276 <https://github.com/roc-ops/gottp/issues/276>`_): the template
   compiles with a warning and the parse fails, in the attribute form and in
@@ -308,3 +306,50 @@ functions attribute
 
 Pipe-separated list of output functions to apply in order.
 
+validate
+--------
+
+``validate="schema, result='valid', info='', errors='', allow_unknown=True"``
+
+Validates the results with Cerberus against the schema in the template
+variable ``schema`` names, as Python TTP does (gottp ports Cerberus 1.3.8;
+see :doc:`../Groups/Functions` for the rules), and returns, in place of the
+results, ``{result: True|False, "info": info, errors: Cerberus's errors}``:
+
+* for one dict of results (``results="per_template"``), one such dict;
+* for a list (``results="per_input"``, the default), one for each input's
+  results that is a dict; other items are dropped;
+* for anything else, ``None``, as TTP's function returns nothing then.
+
+``info`` is formatted with the results and the template's variables (as
+``sformat``), and kept as written when that fails. A ``schema`` that names
+no variable, or an empty one, returns the results as they are. A schema
+Cerberus rejects fails the compile, and so does one gottp can't run as
+Cerberus does (a ``regex`` beyond gottp's regex engine; see
+:doc:`../Groups/Functions`).
+
+.. code-block:: xml
+
+   <template results="per_template">
+   <vars>
+   ntp_schema = {
+       "ntp_peers": {
+           'type': 'list',
+           'schema': {
+               'type': 'dict',
+               'schema': {'peer': {'type': 'string', 'allowed': ['1.2.3.4', '1.2.3.5']}}
+           }
+       }
+   }
+   </vars>
+
+   <group name="ntp_peers*">
+   ntp peer {{ peer }}
+   </group>
+
+   <output validate="ntp_schema, info='NTP peers valid', errors='errors'"/>
+   </template>
+
+With the peers ``1.2.3.4`` and ``3.3.3.3`` this gives ``[{"valid": false,
+"info": "NTP peers valid", "errors": {"ntp_peers": [{"1": [{"peer":
+["unallowed value 3.3.3.3"]}]}]}}]``.

@@ -90,6 +90,7 @@ func LoadCompiledTemplate(r io.Reader, format SerializationFormat) (*CompiledTem
 	if compiled.Sandbox {
 		compiled.SetSandbox()
 	}
+	compiled.markLoaded()
 	compiled.fillNamedVars()
 	compiled.fillTemplateIndex()
 	compiled.fillOutputSettingOrder()
@@ -110,6 +111,21 @@ func LoadCompiledTemplateFromBytes(data []byte, format SerializationFormat) (*Co
 	return LoadCompiledTemplate(bytes.NewReader(data), format)
 }
 
+// markLoaded marks t, its child templates and Own as loaded from a save
+// (Loaded).
+func (t *CompiledTemplate) markLoaded() {
+	t.loaded = true
+	for _, child := range t.Templates {
+		child.markLoaded()
+	}
+	if t.Own != nil {
+		t.Own.markLoaded()
+	}
+}
+
+// Loaded reports whether t was loaded from a save (LoadCompiledTemplate)
+// rather than compiled from its text.
+func (t *CompiledTemplate) Loaded() bool { return t.loaded }
 
 // rebuildProfiles recomputes the indicator profile of every group, including
 // nested groups, child templates' groups and the template's own (Own).

@@ -3,15 +3,12 @@ package macro
 import (
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
-	"unicode"
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
-	"golang.org/x/text/unicode/runenames"
+
+	"github.com/roc-ops/gottp/internal/runename"
 )
 
 // pythonSource rewrites Python syntax that Starlark's parser rejects into
@@ -333,7 +330,7 @@ func scanPyString(src string, start, q int, add func(at int, s string, del int))
 		case n == 'N' && !isBytes:
 			// Python's \N{name}, which Starlark doesn't have.
 			if j := strings.IndexByte(src[i:], '}'); i+2 < len(src) && src[i+2] == '{' && j > 0 {
-				if r, ok := lookupRuneName(src[i+3 : i+j]); ok {
+				if r, ok := runename.Lookup(src[i+3 : i+j]); ok {
 					esc := fmt.Sprintf(`\u%04x`, r)
 					if r > 0xffff {
 						esc = fmt.Sprintf(`\U%08x`, r)
@@ -354,50 +351,6 @@ func scanPyString(src string, start, q int, add func(at int, s string, del int))
 	}
 	return i
 }
-
-// lookupRuneName returns the character Unicode names name, ignoring case,
-// as Python's \N{name}: a character's name, or CJK UNIFIED IDEOGRAPH-XXXX.
-// Python also knows Unicode's name aliases and Hangul syllable names; this
-// doesn't. A name is looked up by a scan of every character, which takes
-// up to about 10ms, so the answer is cached (runeNames).
-func lookupRuneName(name string) (rune, bool) {
-	if name == "" || strings.ContainsAny(name, "\n\\'\"") {
-		return 0, false
-	}
-	key := strings.ToUpper(name)
-	if hex, ok := strings.CutPrefix(key, "CJK UNIFIED IDEOGRAPH-"); ok {
-		r, err := strconv.ParseUint(hex, 16, 32)
-		if err == nil && (len(hex) == 4 || len(hex) == 5) && runenames.Name(rune(r)) == "<CJK Ideograph>" {
-			return rune(r), true
-		}
-		return 0, false
-	}
-	if r, ok := runeNames.Load(key); ok {
-		r := r.(rune)
-		return r, r >= 0
-	}
-	found := rune(-1)
-	for r := rune(0); r <= unicode.MaxRune; r++ {
-		if n := runenames.Name(r); n != "" && n[0] != '<' && strings.EqualFold(n, name) {
-			found = r
-			break
-		}
-	}
-	if runeNamesLen.Add(1) <= maxRuneNames {
-		runeNames.Store(key, found)
-	}
-	return found, found >= 0
-}
-
-// runeNames caches lookupRuneName's answers, by upper-case name: the
-// character, or -1 for a name Unicode doesn't have. It keeps at most
-// maxRuneNames, so a stream of made-up names can't grow it without bound.
-var (
-	runeNames    sync.Map
-	runeNamesLen atomic.Int64
-)
-
-const maxRuneNames = 4096
 
 func isHex(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'

@@ -2,6 +2,7 @@ package group
 
 import (
 	"fmt"
+	"github.com/roc-ops/gottp/internal/cerberus"
 	"math"
 	"reflect"
 	"regexp"
@@ -42,6 +43,10 @@ type Internal struct {
 	DatumVars map[string]interface{}
 	// Defaults are the record's group defaults (TTP's record["DEFAULTS"]).
 	Defaults map[string]interface{}
+	// CerberusSchema returns the Cerberus schema in the template variable
+	// name, whose value is schema, checked once for the parse (nil for a
+	// direct call, which checks it on each call).
+	CerberusSchema func(name string, schema, allowUnknown interface{}) (*cerberus.Schema, error)
 }
 
 // internalOf returns kwargs' *Internal, or an empty one for a direct call.
@@ -106,7 +111,7 @@ func (r *Registry) registerBuiltins() {
 	r.Register("sformat", sformat)
 	r.Register("items2dict", items2dict)
 	r.Register("to_ip", toIP)
-	r.Register("cerberus", cerberus)
+	r.Register("cerberus", cerberusValidate)
 	r.Register("validate", validate)
 }
 

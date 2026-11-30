@@ -1,0 +1,6 @@
+<vars>
+sch = {'interface': {'type': 'string'}}
+</vars>
+<group name="g*" validate="sch, info='{nosuch} checked'">
+interface {{ interface }}
+</group>

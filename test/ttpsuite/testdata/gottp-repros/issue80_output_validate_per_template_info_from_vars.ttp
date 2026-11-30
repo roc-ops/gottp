@@ -1,0 +1,10 @@
+<template results="per_template">
+<vars>
+sch = {'g': {'type': 'list', 'items': [{'type': 'dict'}]}}
+site = "lab"
+</vars>
+<group name="g*">
+interface {{ interface }}
+</group>
+<output validate="sch, info='{site}: ok', errors='errors'"/>
+</template>

@@ -179,4 +179,3 @@ func TestPathResolverEdgeCases(t *testing.T) {
 }
 
 // Helper functions
-

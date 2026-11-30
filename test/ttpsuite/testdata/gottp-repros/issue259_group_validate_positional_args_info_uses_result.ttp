@@ -1,0 +1,7 @@
+<vars>
+sch = {'interface': {'type': 'string', 'allowed': ['Lo1']}, 'description': {'dependencies': 'interface', 'excludes': 'x'}}
+</vars>
+<group name="g*" functions="validate('sch', 'ok', '{interface}: {ok}', 'errs')">
+interface {{ interface }}
+ description {{ description }}
+</group>

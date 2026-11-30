@@ -47,6 +47,7 @@ type Runtime struct {
 	yangValidated     map[*compiler.CompiledGroup]bool  // groups with a validation result in this parse
 	keyFields         map[string][]string               // group name -> key field names (from keys= attribute)
 	recordedVars      map[string]interface{}            // global recorded variables (from record() function)
+	cerberus          *cerberusCache                    // the Cerberus schemas this parse checked
 	// saveDatumVars saves the <vars name> tags of the datum being parsed
 	// in a results map; datumMatched calls it on the first match saved in
 	// each results map of the datum while datumVarsPending is set.
@@ -2539,6 +2540,10 @@ func (r *Runtime) runOutputCall(o *compiler.CompiledOutput, c *call.Call, result
 			// Python TTP's deepdiff, run by the runtime, which has the
 			// inputs and the template variables it reads.
 			return r.runDeepdiff(c, result, vars)
+		case "validate":
+			// Python TTP's validate (Cerberus), which reads the
+			// template variables.
+			return r.runOutputValidate(c, result, vars)
 		case "macro":
 			// Python TTP's macro(data, macro_name): one name, as written
 			// (the compiler checked the call, #146; TTP doesn't read the

@@ -20,8 +20,8 @@ type InputSourceMap struct {
 
 // LineMapping represents the mapping for a single line of input
 type LineMapping struct {
-	LineNumber int            // 0-indexed line number
-	Matched    bool           // whether this line matched
+	LineNumber int             // 0-indexed line number
+	Matched    bool            // whether this line matched
 	Matches    []*MatchMapping // matches on this line
 }
 
@@ -43,4 +43,3 @@ type VarRange struct {
 	StartCol int // start column (0-indexed)
 	EndCol   int // end column (exclusive)
 }
-
