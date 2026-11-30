@@ -77,8 +77,9 @@ Not supported
 * Output ``validate_yangson`` gives yangson's verdicts where gottp can
   decide them, but its ``exception`` texts are the last line of TTP's
   traceback, and what
-  gottp can't decide as yangson does fails the parse
-  (`#276 <https://github.com/roc-ops/gottp/issues/276>`_;
+  gottp can't decide as yangson does (an ``instance-identifier`` value, a
+  ``deviation``, ``md:annotation`` metadata, ...) fails the parse
+  (`#397 <https://github.com/roc-ops/gottp/issues/397>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate_yangson-276>`__).
 * Output ``deepdiff`` gives a type in ``type_changes`` as text
   (``"<class 'int'>"``) and fails the parse for DeepDiff arguments it
@@ -104,7 +105,7 @@ Not supported
   is two extensions, where TTP reads one
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#files-that-input-url-a-groups-input-and-addtemplate-read>`__).
 * gottp doesn't run ``language="python"`` macros (`#104 <https://github.com/roc-ops/gottp/issues/104>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#language-python-macros-dont-run-104>`__). Starlark is
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#languagepython-macros-dont-run-104>`__). Starlark is
   the default and runs most TTP macro code.
 
 Macros
@@ -117,9 +118,11 @@ Macros
   comparisons and assignments, unpacking, ``del x[k]`` and ``assert`` run
   (`#377 <https://github.com/roc-ops/gottp/issues/377>`_); a chained
   assignment whose target needs a rewrite of its own
-  (``d[2 ** 2] = n = 0``) fails the compile. f-strings, ``import``, ``try``,
-  ``with``, ``class``, ``global``, ``for ... else`` and ``:=`` still fail to
-  compile. A generator expression
+  (``d[2 ** 2] = n = 0``) fails the compile. A loop's ``else``, starred
+  targets, ``del x`` and the walrus operator ``:=`` run
+  (`#407 <https://github.com/roc-ops/gottp/issues/407>`_); f-strings,
+  ``import``, ``try``, ``with``, ``class``, ``global`` and ``nonlocal`` still
+  fail to compile. A generator expression
   computes all its items at once, and one that isn't a call's argument
   (``g = (x for x in y)``) fails the compile (`#228 <https://github.com/roc-ops/gottp/issues/228>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#starlark>`__).
@@ -236,16 +239,19 @@ Matching and regexes
 Function arguments and type methods
 -----------------------------------
 
-* Arguments are Python literals. An expression (``set(1+2)``) is passed as its
-  text, and an unquoted word TTP can't evaluate (``set(auto-decision)``) is its
-  text, both with a warning
-  (`expressions <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#arguments-that-are-python-expressions-deliberate>`__,
+* An argument that is a Python expression (``set(1+2)``, ``f"{x}"``) is
+  evaluated, as in TTP, for the expressions templates use; one gottp doesn't
+  evaluate (a lambda, a comprehension, a set) fails the compile
+  (`#272 <https://github.com/roc-ops/gottp/issues/272>`_). An unquoted word
+  TTP can't evaluate (``set(auto-decision)``) is its text, with a warning
+  (`expressions <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#arguments-that-are-python-expressions-272>`__,
   `unquoted words <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#unquoted-words-python-ttp-cant-evaluate-gottp-extension>`__).
 * ``greaterthan``, ``lessthan`` and the lookups' table name read a string
   argument naming a template variable as its value; TTP reads the text
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#greaterthan-lessthan-and-the-lookups-table-name-read-a-template-variable-gottp-extension-327>`__).
 * A match variable's ``chain()`` sees the variables the template is built
-  with, as TTP's does; a variable passed only to ``Parse`` comes too late
+  with (``CompileOptions.Vars``, ``ParserOptions.Vars``), as TTP's does; a
+  variable passed only to ``Parse`` comes too late
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-match-variables-chain-naming-a-variable-given-only-when-parsing-357-372>`__).
 * Python type methods: in-place methods (``sort``, ``pop``, ...) and methods
   with no JSON result are not ported; ``get(x)`` is ``dict.get``; dict literal
@@ -342,9 +348,6 @@ Template structure
 * A bytes literal argument (``b"x"``) fails the compile; TTP passes the
   bytes, which its functions reject or never match
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#bytes-literal-arguments-deliberate-217>`__).
-* ``to_ip`` and ``to_net`` give text, not ``ipaddress`` objects, so an
-  attribute such as ``network`` after them is not found
-  (`#324 <https://github.com/roc-ops/gottp/issues/324>`_).
 * ``_headers_`` works in some cases where TTP raises, and has a few extra
   compile errors (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#_headers_-where-ttp-raises-deliberate>`__).
 * Group functions after ``itemize`` without a path run on an empty record
@@ -395,20 +398,22 @@ Outputs and numbers
   twice included, except that an address from ``to_ip`` or ``to_net`` is
   written as a string, where TTP writes its Python ``ipaddress`` object
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#yaml-and-pprint-formatters-263-279>`__).
-* The table formatter is not compared by the comparison test
-  suite (the N2G formatter is checked against N2G 0.3.3 by ``test/ttpsuite``) (``excel`` workbooks are compared cell by cell when openpyxl is
-  installed); jinja2 is
-  compared template by template with Jinja2 3.1.6; the tabulate
+* The table formatter is compared strictly by ``test/ttpsuite`` (the
+  comparison test suite skips it); the n2g formatter is checked against N2G 0.3.3 by ``test/ttpsuite``; ``excel``
+  workbooks are compared cell by cell when openpyxl is installed; jinja2 is
+  compared template by template with Jinja2 3.1.6; and the tabulate
   formatter is a port of python-tabulate 0.9.0, compared table by table
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-format-differences>`__).
 
 Other open differences
 ----------------------
 
-``lookup(template=...)``, ``include=`` on ``<output>`` and more are
-tracked as issues.
+The ``n2g`` formatter's draw.io module and layouts
+(`#277 <https://github.com/roc-ops/gottp/issues/277>`_), a standalone
+``{{ _exact_space_ }}`` (`#160 <https://github.com/roc-ops/gottp/issues/160>`_)
+and the other differences still open are tracked as issues.
 See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#other-open-differences>`__ and the
-`v0.3 TTP parity milestone <https://github.com/roc-ops/gottp/milestone/3>`_.
+`Later milestone <https://github.com/roc-ops/gottp/milestone/5>`_.
 
 The comparison test suite also normalises
 `float precision <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#float-precision>`__,
@@ -417,14 +422,18 @@ The comparison test suite also normalises
 `list order <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#list-ordering>`__ and
 `to_unicode <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#unicode>`__ match.
 
-Changed since v0.2.0 to match TTP
----------------------------------
+Changed in v0.3.0 to match TTP
+------------------------------
 
-These changes are unreleased. Earlier gottp versions differed from TTP here;
-the
-`migration guide <https://github.com/roc-ops/gottp/blob/main/docs/MIGRATION_GUIDE.md#upgrading-from-v020>`__
+Earlier gottp versions differed from TTP here. v0.3.0 behaves as TTP does,
+which can change the results of existing templates. The
+`migration guide <https://github.com/roc-ops/gottp/blob/main/docs/MIGRATION_GUIDE.md#upgrading-from-v020-to-v030>`__
 has the details:
 
+* The results keep Python TTP's dict key order, so jinja2, csv, tabulate and
+  table cells, ``str()`` of the results, syslog messages, ``deepdiff``,
+  ``dict_to_list`` and macros see a dict's keys in TTP's order, where they
+  were sorted (`#414 <https://github.com/roc-ops/gottp/issues/414>`_).
 * ``to_ip`` and ``to_net`` return ``ipaddress`` objects, so ``network``,
   ``version``, ``is_private`` and the other attributes work after them, and
   ``cidr_match`` checks IPv4 and IPv6 networks and raises on a bad prefix
@@ -432,13 +441,34 @@ has the details:
   `#325 <https://github.com/roc-ops/gottp/issues/325>`_).
 * Match functions handle values and arguments that aren't strings as Python
   does, raising where TTP raises
-  (`#326 <https://github.com/roc-ops/gottp/issues/326>`_).
-* Only TTP's ``get_arg_from_vars`` functions read a string argument as a
-  template variable (`#327 <https://github.com/roc-ops/gottp/issues/327>`_).
+  (`#326 <https://github.com/roc-ops/gottp/issues/326>`_), and only TTP's
+  ``get_arg_from_vars`` functions read a string argument as a template
+  variable (`#327 <https://github.com/roc-ops/gottp/issues/327>`_).
 * ``rlookup`` and ``gpvlookup`` are TTP's
-  (`#328 <https://github.com/roc-ops/gottp/issues/328>`_).
-* A ``set()`` on a line without text needs a positional value, as in TTP
-  (`#329 <https://github.com/roc-ops/gottp/issues/329>`_).
+  (`#328 <https://github.com/roc-ops/gottp/issues/328>`_), and
+  ``lookup(template=...)`` and ``lookup(group=...)`` read parse results
+  (`#306 <https://github.com/roc-ops/gottp/issues/306>`_).
+* A ``set()`` on a line without text needs a positional value
+  (`#329 <https://github.com/roc-ops/gottp/issues/329>`_), and on a line of
+  text the functions after ``set()`` run on its value
+  (`#380 <https://github.com/roc-ops/gottp/issues/380>`_).
+* Arguments that are Python expressions are evaluated
+  (`#272 <https://github.com/roc-ops/gottp/issues/272>`_), and ``sformat``
+  is Python's ``str.format``
+  (`#316 <https://github.com/roc-ops/gottp/issues/316>`_).
+* Starlark macros print, measure and compare as Python does (``str()``,
+  ``len()``, ``type()``, ``bool`` as ``int``), and more Python syntax runs
+  (``is``, ``**``, set literals, chained comparisons, ``del``, a loop's
+  ``else``, ``:=``) (`#332 <https://github.com/roc-ops/gottp/issues/332>`_,
+  `#364 <https://github.com/roc-ops/gottp/issues/364>`_,
+  `#377 <https://github.com/roc-ops/gottp/issues/377>`_,
+  `#407 <https://github.com/roc-ops/gottp/issues/407>`_,
+  `#416 <https://github.com/roc-ops/gottp/issues/416>`_).
+* ``ini`` data is read by configparser's rules
+  (`#307 <https://github.com/roc-ops/gottp/issues/307>`_).
+* ``format="n2g"`` draws yEd diagrams and output ``validate_yangson`` runs,
+  where both failed (`#277 <https://github.com/roc-ops/gottp/issues/277>`_,
+  `#276 <https://github.com/roc-ops/gottp/issues/276>`_).
 
 Changed in v0.2.0 to match TTP
 ------------------------------

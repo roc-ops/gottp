@@ -300,7 +300,7 @@ A group macro that returns `False` drops the record. `True` or `None` keeps the 
 What doesn't work yet:
 
 - **`_ttp_` holds data only** ([#206](https://github.com/roc-ops/gottp/issues/206)). A macro reads `_ttp_["vars"]` and `_ttp_["global_vars"]` as in TTP, but can't write to them, and TTP's functions and objects (`_ttp_["match"]`, `_ttp_["parser_object"]`) aren't there: reading one fails the parse.
-- **Some Python syntax doesn't compile in Starlark**: f-strings, `import`, `try`, `with`, classes and `global` ([#228](https://github.com/roc-ops/gottp/issues/228)). A macro block that fails to compile is skipped, as TTP skips a block with a `SyntaxError`, and `GetWarnings()` says why.
+- **Some Python syntax doesn't compile in Starlark**: f-strings, `import`, `try`, `with`, classes, `global` and `nonlocal` ([#228](https://github.com/roc-ops/gottp/issues/228)). A macro block that fails to compile is skipped, as TTP skips a block with a `SyntaxError`, and `GetWarnings()` says why.
 - **A macro's changes to its block's globals last for one `Parse`** ([#190](https://github.com/roc-ops/gottp/issues/190)); in TTP they carry over to the next parse of the same parser.
 
 ### JavaScript
@@ -572,8 +572,9 @@ Errors:
 - `enumeration` names (`Field 'state' has invalid value "testing" in item 1, expected one of up, down`)
 - `identityref` values (an identity derived from the base)
 - `choice`/`case`: only one case may be present, and the mandatory nodes of the present case must be there
+- data under a `when` that is false, or under an `if-feature` whose feature `YANGModules.Features` doesn't list ([#345](https://github.com/roc-ops/gottp/issues/345), [#360](https://github.com/roc-ops/gottp/issues/360))
 
-A `uses` statement's `refine` applies: its `presence`, `mandatory`, `if-feature`, `min-elements` and `max-elements` change what is required of its target. A refine gottp can't apply (a value it can't read, a path it can't follow, a target a `deviation` also changes) leaves its target and the nodes under it unrequired and their counts unchecked. A node under `when` or `if-feature` is never required, because gottp evaluates neither. Records are validated as a full data tree, state data included, so a mandatory leaf under `config false` is required too. Each record is checked as it was parsed: one that a `**` path merges into an earlier one is checked with its own values, plus what its child groups save into the merged dict, and with `itemize`, the records the values came from are checked (only for the fields they hold when the group has child groups, whose records have nowhere to go). The errors and warnings come in the same order on every run.
+A `uses` statement's `refine` applies: its `presence`, `mandatory`, `if-feature`, `min-elements` and `max-elements` change what is required of its target. A refine gottp can't apply (a value it can't read, a path it can't follow, a target a `deviation` also changes) leaves its target and the nodes under it unrequired and their counts unchecked. A node under a `when` or an `if-feature` is required only while its condition is true; gottp evaluates `when` with yangson's XPath, and `if-feature` only when `YANGModules.Features` is set, and a condition it can't decide leaves the node unrequired (see `docs/source/YANG Validation.rst`). Records are validated as a full data tree, state data included, so a mandatory leaf under `config false` is required too. Each record is checked as it was parsed: one that a `**` path merges into an earlier one is checked with its own values, plus what its child groups save into the merged dict, and with `itemize`, the records the values came from are checked (only for the fields they hold when the group has child groups, whose records have nowhere to go). The errors and warnings come in the same order on every run.
 
 Warnings:
 
@@ -582,8 +583,8 @@ Warnings:
 
 Not checked:
 
-- key uniqueness (two records with `name: Gi1` pass) and `unique` ([#344](https://github.com/roc-ops/gottp/issues/344))
-- `when` and `if-feature` ([#345](https://github.com/roc-ops/gottp/issues/345)), `must` and `default`
+- `must` and `default`
+- key uniqueness across groups and inputs. A repeated key or `unique` value in a list inside a record, or among a group's records, is a warning ([#344](https://github.com/roc-ops/gottp/issues/344)); `YANGStrictListKeys` makes the one inside a record an error
 
 ## Stateless Parsing
 

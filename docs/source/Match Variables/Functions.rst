@@ -224,7 +224,7 @@ Not ported, with a compile warning (``GetWarnings()``), and the value is kept:
 
 Differences from Python TTP (see also ``test/comparison/KNOWN_DIFFERENCES.md``):
 
-* ``keys``, ``values`` and ``items`` give lists (``items`` as ``[key, value]`` lists) in key order, since gottp's maps keep no order. Python TTP saves the view object itself, which its JSON and YAML outputs can't write.
+* ``keys``, ``values`` and ``items`` give lists (``items`` as ``[key, value]`` lists) with the keys sorted, where Python TTP's dict has them in insertion order (`#414 <https://github.com/roc-ops/gottp/issues/414>`_). Python TTP saves the view object itself, which its JSON and YAML outputs can't write.
 * ``get(x)`` in Python TTP is read as ``re(x)``, a regex for the variable (TTP's pattern lookup finds its own ``get`` function), so ``dict.get`` is never reached there. gottp runs ``dict.get``.
 * A dict literal's keys are strings in gottp, so ``translate({97: "x"})`` looks up ``"97"``, and ``get(1)`` finds nothing.
 

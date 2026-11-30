@@ -434,7 +434,8 @@ returns ``"result"`` when every item is valid, and ``False`` otherwise.
 Where gottp can't decide what yangson does, the parse fails with an error
 that starts ``output function validate_yangson failed: gottp can't decide
 what yangson does here:`` and names the construct, rather than return a
-verdict that may differ from yangson's:
+verdict that may differ from yangson's
+(`#397 <https://github.com/roc-ops/gottp/issues/397>`_):
 
 * when an item has it: an XPath expression (a ``when``, ``must``, leafref or
   ``unique`` path) that makes yangson raise a Python exception (``'a' < 1``),

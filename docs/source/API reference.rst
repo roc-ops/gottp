@@ -50,8 +50,8 @@ and as an attribute (``<group str_to_unicode="">``,
 
 The Cerberus functions (group ``validate`` and ``cerberus``, output
 ``validate``) check their schema when the template compiles: a schema
-Cerberus rejects, one with Python code gottp's ``<vars>`` can't hold, one
-and one with a ``regex`` gottp's regex engine can't run fail the compile.
+Cerberus rejects, one with Python code gottp's ``<vars>`` can't hold, and
+one with a ``regex`` gottp's regex engine can't run fail the compile.
 A record whose renamed fields would depend on its field order (two fields
 of a rename chain or collision) fails the parse. A schema passed to
 ``Parse`` is checked when the function first runs, the same way; its dicts
