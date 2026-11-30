@@ -1,0 +1,6 @@
+<output load="yaml" include="../gottp-repros/issue308_output_include_after_body.extended">
+format: yaml
+</output>
+<group name="g">
+interface {{ n }}
+</group>

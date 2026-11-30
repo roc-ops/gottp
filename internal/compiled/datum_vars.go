@@ -11,25 +11,14 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/input"
 )
 
-// copyVarValue returns a copy of a variable's value that a record can hold:
-// a dict or list is copied deeply, so a change to the record never reaches
-// the template's variables, which every parse shares.
-func copyVarValue(v interface{}) interface{} {
-	switch t := v.(type) {
-	case map[string]interface{}:
-		m := make(map[string]interface{}, len(t))
-		for k, e := range t {
-			m[k] = copyVarValue(e)
-		}
-		return m
-	case []interface{}:
-		l := make([]interface{}, len(t))
-		for i, e := range t {
-			l[i] = copyVarValue(e)
-		}
-		return l
-	}
-	return v
+// shareCopy returns the parse's copy of a template variable's or lookup
+// table's value, for a record (or the results) to hold: a dict or list is
+// copied deeply once per parse (match.SharedCopies), so a change to the
+// record never reaches the template, which every parse shares, while the
+// records of one parse share the copy, as in TTP they share the value
+// itself (each datum's vars are a shallow copy of the template's, #293).
+func (r *Runtime) shareCopy(v interface{}) interface{} {
+	return r.sharedCopies.Copy(v)
 }
 
 // Python TTP keeps one variables dict per input datum (_parser_class.vars,
@@ -218,7 +207,7 @@ func (r *Runtime) storeVarsWithName(results map[string]interface{}, dv map[strin
 		result := make(map[string]interface{}, len(byPath[path]))
 		for _, k := range byPath[path] {
 			if v, ok := dv[k]; ok {
-				result[k] = copyVarValue(v)
+				result[k] = r.shareCopy(v)
 			}
 		}
 		segs := strings.Split(path, ".")

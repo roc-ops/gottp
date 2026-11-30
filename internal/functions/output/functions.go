@@ -171,13 +171,44 @@ func outputBool(v interface{}) bool {
 // keeps that level: [[{"x": [...]}]] gives [[[...]]] (#274). A key that
 // isn't there fails with strict (TTP's KeyError) and gives {} without; a
 // path through a value that isn't a dict fails, as in TTP.
+//
+// A path that is neither a string nor a list (traverse="1",
+// traverse="None") fails as TTP's "for i in path" does, with a TypeError,
+// once the traversal reaches a dict; data without one is returned as it
+// is, as in TTP.
 func traverse(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	path := outputPath(outputArg(kwargs, "path", nil))
-	if path == nil {
+	p, given := kwargs["path"]
+	if !given {
 		return nil, fmt.Errorf("traverse() missing 1 required positional argument: 'path'")
+	}
+	path := outputPath(p)
+	if path == nil {
+		if _, ok := p.(map[string]interface{}); ok {
+			return nil, fmt.Errorf("traverse(path=%s): gottp can't traverse a dict's keys, whose order it doesn't keep", call.Repr(p))
+		}
+		if holdsDict(data) {
+			return nil, fmt.Errorf("TypeError: '%s' object is not iterable", pyTypeName(p))
+		}
+		return data, nil
 	}
 	strict := outputBool(outputArg(kwargs, "strict", true))
 	return tableTraverse(data, path, strict)
+}
+
+// holdsDict reports whether traverse reaches a dict in data: data is one,
+// or a list (at any depth) holds one.
+func holdsDict(data interface{}) bool {
+	switch v := data.(type) {
+	case map[string]interface{}:
+		return true
+	case []interface{}:
+		for _, item := range v {
+			if holdsDict(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dictToList is Python TTP's dict_to_list(data, key_name="key",

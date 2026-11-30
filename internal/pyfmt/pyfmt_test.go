@@ -21,6 +21,41 @@ type goldenCase struct {
 // pyValue turns a decoded golden value into the value Python had: a
 // number is an int, and {"__float__": repr} a float.
 func pyValue(t *testing.T, v interface{}) interface{} {
+	memo := map[string]interface{}{}
+	makeShared(v, memo)
+	return pyValueShared(t, v, memo)
+}
+
+// makeShared makes an empty Go value for each {"__id__": n, "__value__":
+// v} in v, which pyValueShared fills, so a __ref__ met first in a map's
+// order finds it.
+func makeShared(v interface{}, memo map[string]interface{}) {
+	switch x := v.(type) {
+	case []interface{}:
+		for _, item := range x {
+			makeShared(item, memo)
+		}
+	case map[string]interface{}:
+		if id, ok := x["__id__"].(json.Number); ok && len(x) == 2 {
+			switch items := x["__value__"].(type) {
+			case []interface{}:
+				memo[id.String()] = make([]interface{}, len(items))
+			case map[string]interface{}:
+				memo[id.String()] = make(map[string]interface{}, len(items))
+			}
+			makeShared(x["__value__"], memo)
+			return
+		}
+		for _, item := range x {
+			makeShared(item, memo)
+		}
+	}
+}
+
+// pyValueShared is pyValue with the lists and dicts the case holds more
+// than once ({"__id__": n, "__value__": v}, then {"__ref__": n}) shared,
+// as one Go map or slice (#293).
+func pyValueShared(t *testing.T, v interface{}, memo map[string]interface{}) interface{} {
 	switch x := v.(type) {
 	case json.Number:
 		if i, err := x.Int64(); err == nil {
@@ -34,10 +69,33 @@ func pyValue(t *testing.T, v interface{}) interface{} {
 	case []interface{}:
 		out := make([]interface{}, len(x))
 		for i, item := range x {
-			out[i] = pyValue(t, item)
+			out[i] = pyValueShared(t, item, memo)
 		}
 		return out
 	case map[string]interface{}:
+		if ref, ok := x["__ref__"].(json.Number); ok && len(x) == 1 {
+			shared, ok := memo[ref.String()]
+			if !ok {
+				t.Fatalf("__ref__ %s before its __id__", ref)
+			}
+			return shared
+		}
+		if id, ok := x["__id__"].(json.Number); ok && len(x) == 2 {
+			shared := memo[id.String()]
+			switch items := x["__value__"].(type) {
+			case []interface{}:
+				list := shared.([]interface{})
+				for i, item := range items {
+					list[i] = pyValueShared(t, item, memo)
+				}
+			case map[string]interface{}:
+				m := shared.(map[string]interface{})
+				for k, item := range items {
+					m[k] = pyValueShared(t, item, memo)
+				}
+			}
+			return shared
+		}
 		if f, ok := x["__float__"].(string); ok && len(x) == 1 {
 			n, err := strconv.ParseFloat(f, 64)
 			if err != nil {
@@ -47,7 +105,7 @@ func pyValue(t *testing.T, v interface{}) interface{} {
 		}
 		out := make(map[string]interface{}, len(x))
 		for k, item := range x {
-			out[k] = pyValue(t, item)
+			out[k] = pyValueShared(t, item, memo)
 		}
 		return out
 	}

@@ -76,7 +76,15 @@ returned as it is.
 
 Both can be passed positionally, ``traverse('interfaces', False)``. A
 string is always the path: ``traverse('path=interfaces')`` is the key
-``path=interfaces``.
+``path=interfaces``. A path that is neither a string nor a list
+(``traverse="1"``) fails the parse with TTP's ``TypeError`` once the
+traversal reaches a dict.
+
+A value Python TTP can't evaluate as call arguments, such as
+``traverse="a b"``, ``traverse="a.b"`` or ``traverse=";"``, fails the
+compile, as TTP exits when it reads it; quote it to pass it as text. This
+holds for every output function written as an attribute
+(`#297 <https://github.com/roc-ops/gottp/issues/297>`_).
 
 A path through a value that isn't a dict, such as a list in the middle of the
 path, fails the parse, as in TTP.
@@ -123,9 +131,11 @@ comparison added.
 * ``input_after`` - name of the input whose results are the data after; by
   default, all the results. It needs ``input_before``.
 * ``var_before`` - name of a template variable that holds the data before.
-* ``template_before`` - name of an earlier child template, or of a template
-  added earlier to the Python-style API, whose results are the data before.
-  Naming a later template fails the parse
+* ``template_before`` - name of a child template, or of a template of the
+  Python-style API, whose results are the data before. As in TTP, every
+  template is parsed before any template's outputs run, so it can name a
+  later template (compared before its outputs), an earlier one (after its
+  outputs) or the output's own template
   (`#303 <https://github.com/roc-ops/gottp/issues/303>`_).
 * ``mode`` - ``bulk`` (the default) compares the two structures;
   ``iterate`` compares the first item of the data before with each item of
@@ -138,6 +148,11 @@ comparison added.
   ``cutoff_intersection_for_pairs``, ``max_passes`` and ``view="text"``.
   Any other DeepDiff argument fails the parse, unless it has its default
   value.
+
+The comparison holds the results' own dicts, as DeepDiff's report does, so
+an output function after ``deepdiff`` that changes the results in place
+(``dict_to_list``) changes them in the comparison too
+(`#286 <https://github.com/roc-ops/gottp/issues/286>`_).
 
 The output is DeepDiff 8.6's text view: ``values_changed``,
 ``type_changes``, ``dictionary_item_added``, ``dictionary_item_removed``,

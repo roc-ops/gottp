@@ -1,0 +1,28 @@
+[
+ [
+  {
+   "a": [
+    {
+     "x": "1",
+     "mark": "after first's outputs"
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "a": [
+    {
+     "x": "1"
+    }
+   ]
+  },
+  {
+   "diff": {
+    "dictionary_item_removed": [
+     "root[0]['a'][0]['mark']"
+    ]
+   }
+  }
+ ]
+]

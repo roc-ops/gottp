@@ -119,6 +119,14 @@ type Runtime struct {
 	// dictOrders are the group macro dicts' key orders the parse recorded
 	// (recordDictOrders); nil on a Runtime not made by beginParse.
 	dictOrders *dictOrderSet
+	// sharedCopies are the parse's copies of lookup table values and
+	// template variables' values, shared by every record that holds one
+	// (match.SharedCopies, shareCopy); nil on a Runtime not made by
+	// beginParse.
+	sharedCopies *match.SharedCopies
+	// outputCurrent, when set, is called with the template's results
+	// before each of its outputs runs (PendingOutputs.Run).
+	outputCurrent func(results interface{})
 }
 
 // methodRaise is the first Python exception a type method raised in a
@@ -455,10 +463,19 @@ type ParseOptions struct {
 	Lookups            map[string]map[string]interface{} // Runtime lookup tables
 	Vars               map[string]interface{}            // Runtime variables
 	Functions          *RuntimeFunctions                 // Custom function overrides
-	// TemplateResults gives the results of the templates parsed before
-	// this one, for the deepdiff output function's template_before; nil
-	// when there are none.
+	// TemplateResults gives the results of the parse's other templates,
+	// by name, for the deepdiff output function's template_before; nil
+	// when there are none. With DeferOutputs it serves the group outputs
+	// (output=), which run during the parse, and PendingOutputs.Run takes
+	// the lookup the template's outputs use.
 	TemplateResults TemplateResults
+	// DeferOutputs, when set, leaves the template's outputs (not a group's
+	// output=, which runs during the parse) to run later, as Python TTP
+	// runs every template's outputs once all its templates are parsed:
+	// the parse returns the results before them and passes what runs
+	// them to DeferOutputs, which must call its Run or Discard. A
+	// template without outputs doesn't call it.
+	DeferOutputs func(*PendingOutputs)
 	// PriorResults are a per_input template's results from earlier parses
 	// (Python TTP's template.results, which each parse appends to until
 	// clear_result): this parse's results are appended to them before the
@@ -1778,7 +1795,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 					} else if v, ok := kwargs[name]; ok {
 						// A variable's own value, so a dict or list stays
 						// one (#169); args hold it formatted as a string.
-						kwargs["_set_value"] = copyVarValue(v)
+						kwargs["_set_value"] = r.shareCopy(v)
 					}
 				}
 			}
@@ -1836,6 +1853,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 				}
 				kwargs["_lookup_tables"] = lookupTables
 				kwargs["_lookup_keys"] = lookupKeys
+				kwargs["_lookup_copies"] = r.sharedCopies
 				if funcName == "lookup" {
 					setLookupCallArgs(kwargs, c, args)
 				} else {
@@ -2479,6 +2497,9 @@ func (r *Runtime) macroLanguage() string {
 func (r *Runtime) runOutputs(outputs []*compiler.CompiledOutput, results interface{}, vars map[string]interface{}) (interface{}, error) {
 	var err error
 	for _, o := range outputs {
+		if r.outputCurrent != nil {
+			r.outputCurrent(results)
+		}
 		if results, err = r.runOutput(o, results, vars); err != nil {
 			return nil, err
 		}

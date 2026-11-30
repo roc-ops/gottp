@@ -627,12 +627,27 @@ func mergeFuncs[F any](dst, src map[string]F) map[string]F {
 // Python TTP's order: the template's <input> tags first, then each input
 // name in the order it was first added (compiled.Runtime.ParseInputs). A
 // template's outputs run on all its results, those of earlier parses
-// included. A template's deepdiff template_before can name a template
-// added (or a child template) before it.
+// included. Every template is parsed before any template's outputs run,
+// as in Python TTP, so a deepdiff template_before can name any template
+// (compiled.DeferredTemplates).
 func (p *Parser) Parse() error {
 	// Every template's parse shares one global_vars, as TTP's templates
 	// share _ttp_["global_vars"] (#339).
 	globalVars := make(map[string]interface{})
+	// Every template is parsed before any template's outputs run, as in
+	// Python TTP (#303). A template not parsed yet has [] as its results.
+	names := make([]string, len(p.templates))
+	for i, t := range p.templates {
+		names[i] = t.name
+	}
+	deferred := compiled.NewDeferredTemplates(names, func(j int) interface{} {
+		if r := p.templates[j].results; r != nil {
+			return r
+		}
+		return []interface{}{}
+	})
+	defer deferred.Discard()
+	formed := make([]interface{}, len(p.templates))
 	for i, t := range p.templates {
 		runtime := compiled.NewRuntimeWithCache(t.compiled, nil, t.pipelines)
 		opts := p.parseOptions(i)
@@ -640,14 +655,21 @@ func (p *Parser) Parse() error {
 		if t.compiled.ResultsMethod == "per_input" {
 			opts.PriorResults = t.formed
 		}
-		var formed interface{}
-		opts.FormedResults = func(r interface{}) { formed = r }
+		opts.FormedResults = func(r interface{}) { formed[i] = r }
+		deferred.SetParseOptions(i, opts)
 		result, err := runtime.ParseInputs(t.inputs, p.templateVars(t), opts)
 		if err != nil {
 			return fmt.Errorf("failed to parse with template: %w", err)
 		}
-		t.results = result
-		t.formed, _ = formed.([]interface{})
+		deferred.Parsed(i, result)
+	}
+	results, _, err := deferred.RunOutputs()
+	if err != nil {
+		return fmt.Errorf("failed to parse with template: %w", err)
+	}
+	for i, t := range p.templates {
+		t.results = results[i]
+		t.formed, _ = formed[i].([]interface{})
 	}
 	return nil
 }
@@ -659,14 +681,6 @@ func (p *Parser) parseOptions(i int) *compiled.ParseOptions {
 		Lookups:       t.lookups,
 		Functions:     p.functions,
 		ClearedInputs: t.clearedInputs,
-		TemplateResults: func(name string) (interface{}, bool) {
-			for j := 0; j < i; j++ {
-				if p.templates[j].name == name {
-					return p.templates[j].results, true
-				}
-			}
-			return nil, false
-		},
 	}
 }
 
@@ -791,22 +805,7 @@ func (p *Parser) ResultWithOptions(options *ResultOptions) (interface{}, error) 
 		if err != nil {
 			return nil, err
 		}
-		flat := []interface{}{}
-		for _, r := range list {
-			items, ok := r.([]interface{})
-			if !ok {
-				flat = append(flat, r)
-				continue
-			}
-			for _, item := range items {
-				if sub, ok := item.([]interface{}); ok {
-					flat = append(flat, sub...)
-				} else {
-					flat = append(flat, item)
-				}
-			}
-		}
-		return flat, nil
+		return compiled.FlatList(list), nil
 	default:
 		return nil, fmt.Errorf("unknown result structure %q: want \"list\", \"dictionary\" or \"flat_list\"", opts.Structure)
 	}

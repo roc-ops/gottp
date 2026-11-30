@@ -1774,8 +1774,17 @@ func (t *Template) parseOutput(elem xmlElement) (*Output, error) {
 	if elem.Attrs["format"] == "jinja2" {
 		load = "text"
 	}
-	if load != "text" && strings.TrimSpace(elem.Content) != "" {
-		loaded, err := t.loadOutputBody(elem.Content, load)
+	// include= adds the text of the files it names after the body's, as
+	// TTP's load_struct does (every loader but text, which ignores it).
+	var included []string
+	if inc := elem.Attrs["include"]; inc != "" && load != "text" {
+		var err error
+		if included, err = readIncludeFiles(t.policy(), "output", inc); err != nil {
+			return nil, err
+		}
+	}
+	if load != "text" && (strings.TrimSpace(elem.Content) != "" || included != nil) {
+		loaded, err := t.loadOutputBody(elem.Content, included, load)
 		body, _ := loaded.(map[string]interface{})
 		if err != nil {
 			// Python TTP logs the error and keeps the attributes.
@@ -1852,7 +1861,26 @@ func (t *Template) parseOutput(elem xmlElement) (*Output, error) {
 // Python literal, load_python_exec's eval), yaml and json (any value, not
 // only a dict), and ini (which, as Python's configparser, needs a [section]
 // header before its first key).
-func (t *Template) loadOutputBody(content, load string) (interface{}, error) {
+//
+// included holds the text of the files the tag's include= names: each is
+// added to content after a newline, as TTP's _get_include_data adds it,
+// except with ini, where configparser reads the files and then the body,
+// so the body's keys win.
+func (t *Template) loadOutputBody(content string, included []string, load string) (interface{}, error) {
+	if len(included) == 0 {
+		return t.loadTagBody("output", content, load)
+	}
+	if load == "ini" {
+		loader := variable.NewLoader()
+		v, err := loader.LoadTag(content, included, load, "")
+		for _, w := range loader.Warnings {
+			t.Warnings = append(t.Warnings, strings.Replace(w, "<vars>", "<output>", 1))
+		}
+		return v, err
+	}
+	for _, inc := range included {
+		content += "\n" + inc
+	}
 	return t.loadTagBody("output", content, load)
 }
 

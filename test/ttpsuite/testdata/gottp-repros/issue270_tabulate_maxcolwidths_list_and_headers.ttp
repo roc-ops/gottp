@@ -1,0 +1,5 @@
+<group name="g">
+interface {{ name }}
+ description {{ desc | ORPHRASE }}
+</group>
+<output format="tabulate" path="g" headers="name, desc" format_attributes="maxcolwidths=[None, 12], maxheadercolwidths=3, tablefmt='grid'"/>

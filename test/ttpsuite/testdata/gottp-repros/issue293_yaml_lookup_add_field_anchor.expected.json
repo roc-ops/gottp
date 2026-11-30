@@ -1,0 +1,3 @@
+[
+ "- g:\n  - info: &id001\n      r: 1\n      site: x\n    n: a\n  - info: &id002\n      r: 2\n      site: y\n    n: b\n  - info: *id001\n    n: a\n  - n: c\n  - info: *id002\n    n: b\n  - info: *id001\n    n: a\n"
+]

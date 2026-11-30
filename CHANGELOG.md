@@ -63,6 +63,14 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 #### Templates
 
 - **A `set()` on a line without text needs a positional value.** `{{ f | set(value="x") }}`, `{{ f | set }}`, `{{ f | set() }}` and `{{ f | set(foo=1) }}` on a line of their own fail the compile with TTP's `IndexError` (`list index out of range` for `set` and `set()`, `tuple index out of range` for a call with arguments), where gottp left `f` out of the results. Write `set("x")`. [#329](https://github.com/roc-ops/gottp/issues/329)
+#### Outputs and formatters
+
+- **`format="yaml"` writes anchors and aliases for a dict or list the results hold twice**, as PyYAML does: written in full with `&id001` the first time and as `*id001` after that, where gottp wrote it in full each time. [#293](https://github.com/roc-ops/gottp/issues/293)
+- **The records of one parse share a lookup's result and a template variable's dict or list**, as TTP's records share the value itself: the match functions `lookup`, `rlookup` and `gpvlookup`, the group function `lookup`, and `set`, a group default or `<vars name>` with a dict or list variable give every record one copy per parse, where each record got its own. An edit to it (a Go macro, an output function, code after `Parse`) shows in every record that holds it; the table and the variables are still never edited. [#293](https://github.com/roc-ops/gottp/issues/293)
+- **Every template is parsed before any template's outputs run**, child templates and `PythonParser`'s templates alike, as in TTP. A `deepdiff` `template_before` can name a later template (compared before its outputs) or the output's own, where that failed the parse, and one that names an earlier template with outputs compares with its results after them. [#303](https://github.com/roc-ops/gottp/issues/303)
+- **A `deepdiff` report holds the results' own dicts**, as DeepDiff's does, so an output function after `deepdiff` that changes the results in place, such as `dict_to_list`, changes the report too. [#286](https://github.com/roc-ops/gottp/issues/286)
+- **An output function setting whose value Python TTP can't evaluate fails the compile**, as TTP exits reading it: `traverse=";"`, `traverse="a b"`, `traverse="a.b"`. Quote the value to pass it as text. [#297](https://github.com/roc-ops/gottp/issues/297)
+- **`traverse` with a path that is neither a string nor a list fails with TTP's `TypeError`** (`traverse="1"`: `'int' object is not iterable`), where gottp said the path argument was missing. [#297](https://github.com/roc-ops/gottp/issues/297)
 
 ### Added
 
@@ -78,6 +86,8 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 - **`is_ip`, `equal`, `notequal`, the lookups, `record` and `macro` read an `ipaddress` value as its text.** As a documented gottp extension, `to_ip | is_ip` and `to_ip | equal("10.0.0.1")` match, as they did when `to_ip` gave text; TTP's never match the object. [#324](https://github.com/roc-ops/gottp/issues/324)
 - **A compile warning for a template variable read as text.** The compiler warns when a match function's string argument names a template variable that TTP's function reads as text, and so does gottp now. [#327](https://github.com/roc-ops/gottp/issues/327)
 - **A match variable's `chain()` sees the parser's variables.** With the Python-style API, a template is built with `ParserOptions.Vars` and the variables `AddVars` added before `AddTemplate`, so `chain("name")` can name one, as TTP's `vars=` and `add_vars` before `add_template` allow, and a match variable's `re("NAME")` can name one too (gottp found no such regex). A `chain()` naming no known variable is dropped with a compile warning. [#357](https://github.com/roc-ops/gottp/issues/357)
+- **`ParseOptions.Structure: "flat_list"`** gives Python TTP's `result(structure="flat_list")`: every template's results in one list. `PythonParser.ResultWithOptions` already took it. [#302](https://github.com/roc-ops/gottp/issues/302)
+- **The tabulate formatter's `maxcolwidths` and `maxheadercolwidths`** wrap the cells and the headers to a width, as python-tabulate does with Python's `textwrap`; they failed the parse. [#270](https://github.com/roc-ops/gottp/issues/270)
 
 ### Fixed
 
@@ -91,6 +101,8 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 - **`cidr_match(True)` reads `True` as the int 1.** As Python's `ip_network(True)` is `0.0.0.1/32`, `0.0.0.1` matches and other addresses are dropped, where gottp failed the parse with `ValueError`. [#325](https://github.com/roc-ops/gottp/issues/325)
 - **`prepend` and `count` raise with Python's message on a list variable.** `prepend("L")` with a list variable `L` says `can only concatenate list (not "str") to list` and `count("L")` says `'int' object is not iterable`, as Python's `+` and `+=` do. [#326](https://github.com/roc-ops/gottp/issues/326)
 - **`mac_eui` of a value that isn't a string reads its Python `str()`.** [#326](https://github.com/roc-ops/gottp/issues/326)
+- **`include=` on `<output>` is read**, as Python TTP's `load_struct` reads it: the file's settings are loaded with the body's. gottp ignored the file. [#308](https://github.com/roc-ops/gottp/issues/308)
+- **`ParseWithValidation` keeps the entries of two child templates with one name**, or of a child named like the top template's own results: the later one's keys start `name#index/`, where its entries replaced the earlier one's. [#310](https://github.com/roc-ops/gottp/issues/310)
 
 ## [v0.2.0] - 2026-11-30
 

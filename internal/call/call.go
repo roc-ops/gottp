@@ -442,6 +442,39 @@ func rawArgNote(text string, start, end int, raw string) string {
 		raw, text, raw)
 }
 
+// UnreadableArgs returns the arguments in options (a call's text between
+// its parentheses) that Python TTP can't evaluate, so that its
+// get_attributes logs the error and exits (SystemExit): bare words such as
+// a.b or a b (isBareWord) and text with a character no Python expression
+// has outside a string (";", "$", "?", "`"). Literals, and expressions
+// Python can evaluate, aren't among them; nor is anything when options
+// isn't call syntax (Parse fails on that).
+func UnreadableArgs(options string) []string {
+	segs, err := splitArgs(options)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, seg := range segs {
+		i := seg.start
+		if variable.IdentStartAt(options, i) {
+			j := variable.IdentEnd(options, i)
+			k := skipSpace(options, j)
+			if k < seg.end && options[k] == '=' && (k+1 >= seg.end || options[k+1] != '=') {
+				i = skipSpace(options, k+1)
+			}
+		}
+		raw := options[i:seg.end]
+		if _, next, _, err := variable.PythonValueTupleAt(raw, 0, true); err == nil && skipSpace(raw, next) == len(raw) {
+			continue
+		}
+		if isBareWord(raw) || !strings.ContainsAny(raw, `"'`) && strings.ContainsAny(raw, ";$?`") {
+			out = append(out, raw)
+		}
+	}
+	return out
+}
+
 // isBareWord reports an unquoted word such as auto-decision or 10.0.0.1,
 // which Python TTP evaluates as an expression of names and numbers
 // (auto - decision) and fails on. Text with quotes, brackets or spaces, or

@@ -1,0 +1,3 @@
+[
+ "- g:\n  - n: &id001\n      site: x\n      tags:\n      - t1\n      - t2\n  - n: *id001\n"
+]

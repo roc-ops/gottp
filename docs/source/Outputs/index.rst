@@ -62,6 +62,17 @@ the attributes as they are. The ``is_equal`` function compares the results
 with the body: any non-empty value the body loads, else its text (see
 :doc:`Functions`).
 
+``include=`` names a file (or a directory, whose files are all read) whose
+settings are loaded with the body's, as in Python TTP: its text is added
+after the body's, so its settings win over the body's, except with ``ini``,
+which reads the file first and the body over it. A path is found as for
+``<vars include=...>``; one that names no file fails the compile.
+``load="text"`` and ``format="jinja2"`` ignore it, as in TTP.
+
+.. code-block:: xml
+
+   <output load="yaml" include="outputs/json.yaml"/>
+
 Output Formatters
 -----------------
 

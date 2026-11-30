@@ -1,0 +1,4 @@
+interface GigabitEthernet0/0/1
+ description uplink to vic-mel-core1 -- primary path
+interface Lo0
+ description loopback

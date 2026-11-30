@@ -32,15 +32,21 @@ import (
 //     that has no point (1.0e+17), and .nan, .inf and -.inf;
 //   - a plain scalar at the top level is followed by "...".
 //
-// PyYAML writes an object met twice as an anchor and aliases; gottp's
-// values don't keep Python's object identity, so no anchors are written.
+// PyYAML writes a list or dict it meets twice, by Python object identity,
+// in full the first time with an anchor (&id001) and as an alias (*id001)
+// after that. gottp does the same for a Go map met twice, or a slice
+// whose array and length it met before (identity): a value shared where
+// TTP shares the dict, such as a lookup's result added to several
+// records, or the results' dicts in a deepdiff report (#293).
 func YAMLDump(data interface{}) (string, error) {
 	v, err := newVal(data, 0)
 	if err != nil {
 		return "", err
 	}
-	e := &emitter{indent: -1, whitespace: true, indention: true, bestIndent: 2, bestWidth: 80}
-	e.node(represent(v), true, false, false, false)
+	root := (&representer{objects: map[identity]*ynode{}}).represent(v)
+	e := &emitter{indent: -1, whitespace: true, indention: true, bestIndent: 2, bestWidth: 80,
+		anchors: anchorNodes(root), serialized: map[*ynode]bool{}}
+	e.node(root, true, false, false, false)
 	// expect_document_end
 	e.writeIndent()
 	// expect_document_start at the StreamEndEvent
@@ -70,21 +76,35 @@ type ynode struct {
 	keys     []*ynode
 }
 
-// represent is SafeRepresenter's representation of v, with the
-// Serializer's implicit flags for its scalars.
-func represent(v *val) *ynode {
+// representer is the Representer's state: the nodes of the lists and
+// dicts it represented, by identity (represented_objects).
+type representer struct {
+	objects map[identity]*ynode
+}
+
+// represent is the Representer's representation of v, with the
+// Serializer's implicit flags for its scalars. A list or dict represented
+// before is the node it got then; scalars never are (ignore_aliases).
+func (r *representer) represent(v *val) *ynode {
+	if v.id != (identity{}) {
+		if n, ok := r.objects[v.id]; ok {
+			return n
+		}
+	}
 	switch v.k {
 	case kList:
 		n := &ynode{k: kList}
+		r.remember(v, n)
 		for _, item := range v.items {
-			n.items = append(n.items, represent(item))
+			n.items = append(n.items, r.represent(item))
 		}
 		return n
 	case kDict:
 		n := &ynode{k: kDict}
+		r.remember(v, n)
 		for i, k := range v.keys {
 			n.keys = append(n.keys, scalar(tagStr, k))
-			n.items = append(n.items, represent(v.items[i]))
+			n.items = append(n.items, r.represent(v.items[i]))
 		}
 		return n
 	case kNone:
@@ -100,6 +120,40 @@ func represent(v *val) *ynode {
 		return scalar(tagFloat, yamlFloat(v.f))
 	}
 	return scalar(tagStr, v.s)
+}
+
+func (r *representer) remember(v *val, n *ynode) {
+	if v.id != (identity{}) {
+		r.objects[v.id] = n
+	}
+}
+
+// anchorNodes is the Serializer's anchor_node pass: a node met a second
+// time, in document order, gets the next anchor, id001, id002, ...
+func anchorNodes(root *ynode) map[*ynode]string {
+	seen := map[*ynode]bool{}
+	anchors := map[*ynode]string{}
+	var walk func(n *ynode)
+	walk = func(n *ynode) {
+		if n.k == kStr {
+			return
+		}
+		if seen[n] {
+			if _, ok := anchors[n]; !ok {
+				anchors[n] = fmt.Sprintf("id%03d", len(anchors)+1)
+			}
+			return
+		}
+		seen[n] = true
+		for i, item := range n.items {
+			if n.k == kDict {
+				walk(n.keys[i])
+			}
+			walk(item)
+		}
+	}
+	walk(root)
+	return anchors
 }
 
 // yamlFloat is SafeRepresenter.represent_float's text.
@@ -180,6 +234,11 @@ type emitter struct {
 	openEnded             bool
 
 	bestIndent, bestWidth int
+
+	// anchors are the nodes' anchors (anchorNodes), and serialized the
+	// nodes written so far, which are written as aliases after.
+	anchors    map[*ynode]string
+	serialized map[*ynode]bool
 }
 
 func (e *emitter) write(s string) {
@@ -210,6 +269,19 @@ func (e *emitter) node(n *ynode, root, sequence, mapping, simpleKey bool) {
 	e.sequenceContext = sequence
 	e.mappingContext = mapping
 	e.simpleKeyContext = simpleKey
+	if n.k != kStr {
+		// serialize_node: an alias for a node written before, and the
+		// anchor before the first (process_anchor).
+		anchor, ok := e.anchors[n]
+		if e.serialized[n] {
+			e.writeIndicator("*"+anchor, true, false, false)
+			return
+		}
+		e.serialized[n] = true
+		if ok {
+			e.writeIndicator("&"+anchor, true, false, false)
+		}
+	}
 	switch n.k {
 	case kStr:
 		a := analyze(n.value)

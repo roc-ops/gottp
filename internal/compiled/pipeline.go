@@ -771,7 +771,7 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 		if _, ok := rec[k]; !ok {
 			// A dict or list default is a template variable's value,
 			// which every parse shares: the record gets a copy.
-			rec[k] = copyVarValue(v)
+			rec[k] = r.shareCopy(v)
 		}
 	}
 	if len(pl.steps) == 0 {

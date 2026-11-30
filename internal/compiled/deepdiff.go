@@ -23,13 +23,10 @@ var deepdiffParams = []string{"input_before", "input_after", "template_before", 
 // results="per_template", an unknown mode), gottp fails the parse: the
 // caller asked for a comparison and would otherwise get none, silently.
 // template_before compares with the results of the first template of
-// that name parsed before this one (ParseOptions.TemplateResults): an
-// earlier child <template>, or an earlier template of the Python-style
-// API. TTP runs every template's outputs after all of them are parsed, so
-// a later template's results, before its outputs, would do there too;
-// gottp parses a template and runs its outputs together, so naming a
-// template not parsed yet fails the parse (in TTP an unknown name raises
-// UnboundLocalError).
+// that name (ParseOptions.TemplateResults; see DeferredTemplates): a
+// child <template>, or a template of the Python-style API, earlier or
+// later, or the output's own. A name no template has fails the parse (in
+// TTP it raises UnboundLocalError).
 func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]interface{}) (interface{}, error) {
 	fail := func(format string, a ...interface{}) (interface{}, error) {
 		return nil, fmt.Errorf("output function deepdiff failed: "+format, a...)
@@ -84,7 +81,7 @@ func (r *Runtime) runDeepdiff(c *call.Call, data interface{}, vars map[string]in
 			before, ok = r.templateResults(name)
 		}
 		if !ok {
-			return fail("template_before=%s names no template parsed before this one (gottp compares only with an earlier template's results)", call.Repr(params["template_before"]))
+			return fail("template_before=%s names no template (Python TTP raises UnboundLocalError); a group's output= can't name its own template, whose results gottp doesn't keep part-way", call.Repr(params["template_before"]))
 		}
 	case truthy(params["var_before"]):
 		name := call.Str(params["var_before"])

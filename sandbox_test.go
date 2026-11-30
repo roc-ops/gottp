@@ -170,6 +170,13 @@ var sandboxCases = []sandboxCase{
 		effect:   resultHas("from-lookup"),
 	},
 	{
+		name:     "output include",
+		files:    map[string]string{"o.yaml": "format: yaml\n"},
+		template: "<output load=\"yaml\" include=\"o.yaml\"/>\n<group name=\"g\">\nkey {{ k }}\n</group>",
+		want:     `<output include="o.yaml"> reads files`,
+		effect:   resultHas("k: secret"),
+	},
+	{
 		name:     "input url file",
 		files:    map[string]string{"data.txt": "key from-input\n"},
 		template: "<input name=\"in\" load=\"python\">\nurl = \"data.txt\"\n</input>\n<group name=\"g\" input=\"in\">\nkey {{ k }}\n</group>",

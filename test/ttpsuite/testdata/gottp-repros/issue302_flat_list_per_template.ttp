@@ -1,0 +1,5 @@
+<template results="per_template">
+<group name="a">
+A {{ x }}
+</group>
+</template>

@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,84],"record":{"desc":"uplink to vic-mel-core1 -- primary path","name":"GigabitEthernet0/0/1"}},
+  {"group_path":"g","src_range":[84,120],"record":{"desc":"loopback","name":"Lo0"}}
+ ]
+}

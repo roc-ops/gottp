@@ -117,18 +117,98 @@ def deep(n, leaf, kind):
     return v
 
 
-def encode(v):
+def shared_ids(v):
+    """The ids of the lists and dicts v holds more than once."""
+    seen, shared = set(), set()
+
+    def walk(x):
+        if isinstance(x, (list, dict)):
+            if id(x) in seen:
+                shared.add(id(x))
+                return
+            seen.add(id(x))
+            for item in (x.values() if isinstance(x, dict) else x):
+                walk(item)
+    walk(v)
+    return shared
+
+
+def encode(v, shared=frozenset(), memo=None):
+    """JSON for v. A list or dict v holds more than once (#293) is
+    {"__id__": n, "__value__": ...} the first time and {"__ref__": n}
+    after, so the Go test can share it too."""
+    if memo is None:
+        memo = {}
     if isinstance(v, float):
         return {"__float__": repr(v)}
-    if isinstance(v, list):
-        return [encode(x) for x in v]
-    if isinstance(v, dict):
-        return {k: encode(x) for k, x in v.items()}
+    if isinstance(v, (list, dict)) and id(v) in shared:
+        if id(v) in memo:
+            return {"__ref__": memo[id(v)]}
+        memo[id(v)] = len(memo)
+        n = memo[id(v)]
+        return {"__id__": n, "__value__": encode_items(v, shared, memo)}
+    if isinstance(v, (list, dict)):
+        return encode_items(v, shared, memo)
     return v
 
 
+def encode_items(v, shared, memo):
+    if isinstance(v, list):
+        return [encode(x, shared, memo) for x in v]
+    return {k: encode(x, shared, memo) for k, x in v.items()}
+
+
 def case(v):
-    return {"data": encode(v), "pprint": pprint_formatter(v), "yaml": yaml_formatter(v)}
+    return {"data": encode(v, shared_ids(v)), "pprint": pprint_formatter(v), "yaml": yaml_formatter(v)}
+
+
+def shared_values(rng):
+    """Values that hold one list or dict more than once, which PyYAML
+    writes with anchors and aliases (#293). A shared empty list is left
+    out: gottp's empty slices have no identity."""
+    d = {"a": 1}
+    info = {"site": "x", "r": 1}
+    l = ["x", "y"]
+    e = {}
+    d1, d2 = {"k": "one"}, {"k": "two"}
+    inner = {"z": [1]}
+    outer = {"i": inner, "j": inner}
+    out = [
+        {"x": d, "y": d},
+        [d, d, d],
+        [{"g": [{"info": info, "n": "a"}, {"info": info, "n": "a"}, {"n": "b"}]}],
+        {"a": l, "b": l, "c": [l]},
+        {"a": d1, "b": d2, "c": d2, "d": d1},
+        {"a": e, "b": e},
+        [e, [e]],
+        {"o": outer, "p": outer, "q": inner},
+        [{"k" * 130: d}, {"m": d}],
+        {"a": [d], "b": "s", "c": {"d": d}},
+    ]
+    for _ in range(int(os.environ.get("GOLDEN_SHARED", "60"))):
+        pool = []
+
+        def build(depth):
+            r = rng.random()
+            if pool and r < 0.3:
+                return rng.choice(pool)
+            if depth <= 0 or r < 0.45:
+                return scalar(rng)
+            if r < 0.7:
+                v = [build(depth - 1) for _ in range(rng.choice([1, 1, 2, 3, 4]))]
+            else:
+                v = {k: build(depth - 1) for k in rng.sample(KEYS, rng.choice([0, 1, 2, 3, 4]))}
+            pool.append(v)
+            return v
+        out.append(build(rng.choice([2, 3, 4])))
+    return [v for v in out if not any(isinstance(x, list) and not x for x in collections_in(v))]
+
+
+def collections_in(v):
+    if isinstance(v, (list, dict)):
+        yield v
+        for item in (v.values() if isinstance(v, dict) else v):
+            yield from collections_in(item)
 
 
 def main():
@@ -167,6 +247,9 @@ def main():
         while len(repr(v)) > limit:
             v = value(rng, rng.choice([1, 2, 3, 4, 5]))
         values.append(v)
+    # Shared lists and dicts (#293), with their own generator so the
+    # cases above stay as they were.
+    values += shared_values(random.Random(int(os.environ.get("GOLDEN_SHARED_SEED", "293"))))
     cases = [case(v) for v in values]
     with open(os.environ.get("GOLDEN_OUT", os.path.join(HERE, "golden.json")), "w", encoding="utf-8") as f:
         json.dump(cases, f, ensure_ascii=True, indent=0)

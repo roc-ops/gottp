@@ -116,13 +116,6 @@ func TestFormatsList(t *testing.T) {
 	}
 }
 
-func TestUnsupportedWrapping(t *testing.T) {
-	_, err := runAttrs([][]interface{}{{"a b c"}}, []string{"h"}, "maxcolwidths=2")
-	if err == nil || !strings.Contains(err.Error(), "not supported") {
-		t.Fatalf("maxcolwidths: got %v, want a not supported error", err)
-	}
-}
-
 // TestSeparatingLineCellIsData: tabulate draws a row whose first or second
 // cell is "\x01" (SEPARATING_LINE) as a rule, dropping its other cells; here
 // it is printed as data (a documented extension).

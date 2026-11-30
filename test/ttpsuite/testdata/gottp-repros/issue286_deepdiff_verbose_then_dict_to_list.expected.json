@@ -1,0 +1,49 @@
+[
+ [
+  [
+   {
+    "ip": "1.1.1.1",
+    "intf": "Lo0",
+    "k": "x"
+   }
+  ],
+  {
+   "x": [
+    {
+     "ip": "3.3.3.3",
+     "intf": "Lo2"
+    },
+    {
+     "ip": "4.4.4.4",
+     "intf": "Lo3"
+    }
+   ]
+  },
+  [
+   {
+    "type_changes": {
+     "root[0]['x']": {
+      "old_type": "<class 'dict'>",
+      "new_type": "<class 'list'>",
+      "old_value": {
+       "ip": "1.1.1.1",
+       "intf": "Lo0",
+       "k": "x"
+      },
+      "new_value": [
+       {
+        "ip": "3.3.3.3",
+        "intf": "Lo2"
+       },
+       {
+        "ip": "4.4.4.4",
+        "intf": "Lo3"
+       }
+      ]
+     }
+    },
+    "k": "diff"
+   }
+  ]
+ ]
+]

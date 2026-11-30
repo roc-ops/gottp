@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/roc-ops/gottp/internal/call"
 )
@@ -49,6 +50,19 @@ type val struct {
 
 	rep    string // repr, once computed
 	hasRep bool
+
+	// id is the Go identity of a list or dict (identity), zero for a
+	// value without one: what PyYAML's anchors stand for.
+	id identity
+}
+
+// identity is a list's or dict's Go identity: a map's pointer, or a
+// slice's array and length. Two values with one identity are one object:
+// the same map, or the same memory, so they hold the same items.
+type identity struct {
+	ptr uintptr
+	n   int
+	k   kind
 }
 
 // maxDepth stops a cyclic value.
@@ -102,6 +116,11 @@ func newVal(v interface{}, depth int) (*val, error) {
 		return &val{k: kFloat, f: f}, nil
 	case []interface{}:
 		out := &val{k: kList, items: make([]*val, len(x))}
+		if cap(x) > 0 {
+			// A slice with no array (cap 0) may share its pointer with
+			// any other: it has no identity.
+			out.id = identity{ptr: uintptr(unsafe.Pointer(unsafe.SliceData(x))), n: len(x), k: kList}
+		}
 		for i, item := range x {
 			n, err := newVal(item, depth+1)
 			if err != nil {
@@ -115,7 +134,11 @@ func newVal(v interface{}, depth int) (*val, error) {
 		for k := range x {
 			keys = append(keys, k)
 		}
-		return newDict(keys, func(k string) interface{} { return x[k] }, depth)
+		out, err := newDict(keys, func(k string) interface{} { return x[k] }, depth)
+		if out != nil && x != nil {
+			out.id = identity{ptr: reflect.ValueOf(x).Pointer(), k: kDict}
+		}
+		return out, err
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {

@@ -1198,5 +1198,10 @@ func OutputAttrCall(out *CompiledOutput, name string) (*call.Call, error) {
 	if err != nil {
 		return nil, fmt.Errorf("output function %s=%q: %w", name, out.Attributes[name], err)
 	}
+	if bad := call.UnreadableArgs(out.Attributes[name]); len(bad) > 0 {
+		// TTP's get_attributes evaluates the arguments as Python, logs
+		// the error and exits.
+		return nil, fmt.Errorf("output function %s=%q: argument %s is not Python that Python TTP can evaluate (it logs the error and exits); quote it to pass it as text", name, out.Attributes[name], bad[0])
+	}
 	return c, nil
 }

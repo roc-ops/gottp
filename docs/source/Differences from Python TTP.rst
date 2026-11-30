@@ -31,7 +31,8 @@ API
   once more, one item per template. For a template with child
   ``<template>`` tags ``Parse`` returns one item per child template, as
   ``result()`` does; ``ParseOptions.Structure`` gives TTP's
-  ``structure="list"`` or ``"dictionary"`` shape for any template.
+  ``structure="list"``, ``"dictionary"`` or ``"flat_list"`` shape for any
+  template.
   ``PythonParser.ResultWithOptions`` with a structure other than
   ``list``, ``dictionary`` or ``flat_list`` returns an error, where TTP's
   ``result()`` returns ``None``.
@@ -71,9 +72,7 @@ Not supported
   (``"<class 'int'>"``), lists added and removed dict keys in sorted order
   (TTP lists them in the order its results added them, which isn't
   always the order of the lines),
-  fails the parse for a ``template_before`` that names a later template
-  (TTP compares with its results before its outputs), and for DeepDiff
-  arguments it doesn't port
+  and fails the parse for DeepDiff arguments it doesn't port
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-deepdiff-type-names-key-order-and-unported-arguments>`__).
 * ``format="jinja2"`` renders a subset of Jinja2 and fails on the rest, and
   walks the keys of a dict of the results in sorted order, when it prints
@@ -235,9 +234,11 @@ Template variables
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#include-that-names-no-file-and-csv-tables-gottp-cant-key-96-250>`__).
 * A quoted CSV field that spans lines keeps its newline, which TTP drops
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-csv-field-with-a-newline-keeps-it-250>`__).
-* A lookup's result is a copy (the match and the group function's), so a macro that edits it doesn't edit the
-  table, where TTP's edit shows in every match of the row and in later parses
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-lookups-result-is-a-copy>`__).
+* A lookup's result is a copy for each parse (the match and the group
+  function's): the matches of one parse share it, as in TTP, but a macro
+  that edits it doesn't edit the table, where TTP's edit also shows in later
+  parses
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-lookups-result-is-a-copy-for-each-parse>`__).
 * ``lookup("a.b")`` finds a lookup named ``a.b`` when there is no lookup
   ``a``, where TTP finds nothing
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#lookup-finds-a-lookup-whose-name-has-a-dot>`__).
@@ -355,18 +356,15 @@ Outputs and numbers
   fails to compile
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#file-and-syslog-returners-and-the-excel-formatter-254>`__).
 * The ``yaml`` and ``pprint`` formatters write PyYAML's and pprint's text,
-  compared value by value, except that ``yaml`` never writes anchors and
-  aliases for an object met twice, and an address from ``to_ip`` or
-  ``to_net`` is written as a string, where TTP writes its Python
-  ``ipaddress`` object
-  (`#293 <https://github.com/roc-ops/gottp/issues/293>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#yaml-and-pprint-formatters-263-279>`__).
+  compared value by value, anchors and aliases for a dict the results hold
+  twice included, except that an address from ``to_ip`` or ``to_net`` is
+  written as a string, where TTP writes its Python ``ipaddress`` object
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#yaml-and-pprint-formatters-263-279>`__).
 * The N2G formatter and the table formatter are not compared by the test
   suite (``excel`` workbooks are compared cell by cell when openpyxl is
   installed); jinja2 is
   compared template by template with Jinja2 3.1.6; the tabulate
-  formatter is a port of python-tabulate 0.9.0, compared table by table, that
-  doesn't support ``maxcolwidths``
+  formatter is a port of python-tabulate 0.9.0, compared table by table
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-format-differences>`__).
 
 Other open differences

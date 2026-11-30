@@ -785,8 +785,8 @@ func textView(t tree, verbose int) map[string]interface{} {
 				}
 			}
 			if verbose > 0 {
-				entry["old_value"] = copyValue(l.t1)
-				entry["new_value"] = copyValue(l.t2)
+				entry["old_value"] = l.t1
+				entry["new_value"] = l.t2
 			}
 			m[path] = entry
 		}
@@ -800,7 +800,7 @@ func textView(t tree, verbose int) map[string]interface{} {
 		if verbose >= 2 {
 			m := map[string]interface{}{}
 			for _, l := range ls {
-				m[l.path(false)] = copyValue(reported(l))
+				m[l.path(false)] = reported(l)
 			}
 			out[rt] = m
 			continue
@@ -820,7 +820,7 @@ func textView(t tree, verbose int) map[string]interface{} {
 		m := map[string]interface{}{}
 		for _, l := range ls {
 			path := l.path(false)
-			entry := map[string]interface{}{"new_value": copyValue(l.t2), "old_value": copyValue(l.t1)}
+			entry := map[string]interface{}{"new_value": l.t2, "old_value": l.t1}
 			if verbose > 1 {
 				if np := l.path(true); np != path {
 					entry["new_path"] = np
@@ -840,14 +840,14 @@ func textView(t tree, verbose int) map[string]interface{} {
 		}
 		m := map[string]interface{}{}
 		for _, l := range ls {
-			m[l.path(false)] = copyValue(reported(l))
+			m[l.path(false)] = reported(l)
 		}
 		out[rt] = m
 	}
 	if ls := t[iterableItemMoved]; len(ls) > 0 && verbose > 1 {
 		m := map[string]interface{}{}
 		for _, l := range ls {
-			m[l.path(false)] = map[string]interface{}{"new_path": l.path(true), "value": copyValue(l.t2)}
+			m[l.path(false)] = map[string]interface{}{"new_path": l.path(true), "value": l.t2}
 		}
 		out[iterableItemMoved] = m
 	}

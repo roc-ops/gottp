@@ -159,9 +159,12 @@ The name is a dotted path into the lookup's data, as in TTP: with
 looks for a lookup named ``aux.ports`` (``<lookup name="aux.ports">``, or a
 ``ParseOptions.Lookups`` table), which TTP never finds.
 
-The looked-up value is a copy: a macro or output function that edits it edits
-only that match's result, not the table, which every parse shares. In TTP the
-edit shows in every match of the row.
+The looked-up value is a copy, made once per parse: every match of the row in
+a parse holds the same copy, as in TTP every match holds the table's own dict,
+so a macro or output function that edits it edits it for all of them, and the
+``yaml`` formatter writes it once with an anchor. The table itself, which every
+parse shares, is never edited, so the next parse starts from the table as
+loaded; in TTP the edit carries over to later parses.
 
 **Group Function Lookup**
 

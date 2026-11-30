@@ -1,0 +1,4 @@
+[
+ {"name": "a", "data": "interface Lo0\n ip 1.1.1.1\n"},
+ {"name": "b", "data": "interface Lo2\n ip 3.3.3.3\ninterface Lo3\n ip 4.4.4.4\n"}
+]
