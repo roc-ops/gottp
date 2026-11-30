@@ -589,11 +589,9 @@ Inside a group, both load only the extended template's `<group>` and `<extend>` 
 
 These are tracked as issues in the "v0.3 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
 
-- The `ini` loader doesn't follow configparser: `[DEFAULT]` keys aren't added to every section, and `%(name)s` interpolation and continuation lines aren't read (#307).
 - `ParserOptions` has no counterpart for `ttp()`'s `dynamic_path_key_to_int` (#385).
 - A variable passed with `ttp(vars=...)` (or `add_vars` before `add_template`) whose value names a variable getter (`gethostname`) runs the getter in TTP; gottp keeps the name as text (#399).
 - A custom variable getter added after `add_template` is not a getter for that template in TTP; in gottp it is (#400).
-- `lookup(template=...)` and `lookup(group=...)` are ignored, in the match and the group function (#306).
 - `to_ip` and `to_net` give text, not `ipaddress` objects, so `to_ip | network` and the other attributes aren't found; `to_net` keeps text that isn't a network; `to_ip("ipv4")`/`("ipv6")` raise with gottp's own message (#324).
 - `cidr_match` checks IPv4 addresses only and doesn't raise on a bad prefix (#325).
 - Match functions go on with a non-string value or argument where TTP raises (`exclude(1)`, `sformat(1)`, `item("x")`, `to_int | uptimeparse`), beyond the cases #317 fixed (#326).
