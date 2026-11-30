@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 182 / skipped-by-issue 13 / design 5 of 200
-gottp repros: pass 852 / skipped-by-issue 2 / design 23 of 877
-source-map parity: same 1080 / diverge 0 of 1080
-stream snapshots: 680 streamable of 1080 cases
+gottp repros: pass 860 / skipped-by-issue 2 / design 30 of 892
+source-map parity: same 1095 / diverge 0 of 1095
+stream snapshots: 692 streamable of 1095 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -852,7 +852,8 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue228_named_unicode_escape` | `\N{name}` escapes (#228's repro) | passes |
 | `issue233_str_of_bytes` | `str()` and `repr()` of bytes (#233's repro) | passes |
 | `issue160_exact_space_variable` | `{{ _exact_space_ }}` as a variable of its own: TTP reads a `WORD` variable saved under its name, gottp an indicator that captures nothing (#160's repro) | design |
-| `issue160_exact_space_variable_trailing_space` | the same line on data with only a trailing space where TTP's word goes: gottp matches, TTP doesn't (#160) | design |
+| `issue160_exact_space_variable_trailing_space` | `v {{ x }} {{ _exact_space_ }}` on `v ab ` and `v cd`: gottp matches both (the indicator needs no space before it), TTP neither, since its `WORD` needs a word (#160) | design |
+| `issue160_exact_before_variable` | `mtu {{ _exact_ }} {{ x }}` captures `x` on `mtu 1500`; TTP's `WORD` `_exact_` needs two words (#160) | design |
 | `issue160_exact_variable` | `{{ _exact_ }}` as a variable of its own: a `WORD` variable in TTP, an indicator in gottp (#160) | design |
 | `issue160_exact_after_set` | ` shutdown{{ s | set(down) }}{{ _exact_ }}`: gottp sets `s` with no `_exact_` key, TTP gives `_exact_` the whole line (#160) | design |
 | `issue177_headers_wide_column` | a `_headers_` column wider than 1000 characters (#177's repro) | passes |
@@ -861,7 +862,7 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue181_end_cut_child_group` | the same in a child group, whose matches share the line with the parent's (#181) | passes |
 | `issue218_default_before_phrase` | a `default()` variable without a regex before a `PHRASE` takes one word (#218's repro) | passes |
 | `issue218_default_before_fixed_re` | a `default()` variable without a regex before a fixed two-word `re()` takes more than a word when it must, so the line TTP drops still matches (#218) | design |
-| `issue218_orphrase_before_default` | an `ORPHRASE` before a `default()` variable without a regex: TTP's ORPHRASE takes all but the last word, gottp's the first word (#218's repro) | design |
+| `issue218_orphrase_before_default` | an `ORPHRASE` before a `default()` variable without a regex takes all but the last word, as in TTP (#218's repro) | passes |
 | `issue219_fallback_default_skips_chain` | a missing last column takes the default as written, without the functions after `default()`; TTP drops the line (#219's repro) | design |
 | `issue226_column0_set_sees_record` | a column-0 text-less `set()` line gets the value another group's `record()` saved, per input (#226's repro) | passes |
 | `issue226_column0_set_sees_count_globvar` | the same with `count(globvar=)` and a `<vars>` default (#226) | passes |

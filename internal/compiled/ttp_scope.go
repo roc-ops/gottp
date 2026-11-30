@@ -325,7 +325,7 @@ func scanCut(group *compiler.CompiledGroup, inputData string) func(pi, start, en
 		if !prof.MatchesBlank(pi) && isBlank(line) {
 			return false
 		}
-		if !group.Patterns[pi].Regex.ForText(line, allASCII).MatchString(line) {
+		if !group.Patterns[pi].Matcher(line, allASCII).MatchString(line) {
 			return false
 		}
 		sc.observe(pi, start, start+len(line), start+len(raw), nil)

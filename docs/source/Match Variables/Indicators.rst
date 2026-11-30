@@ -159,10 +159,11 @@ Keeps the line's spaces as written instead of matching any run of spaces or
 tabs. Trailing whitespace on the data line is still allowed, as in TTP.
 
 Written as a variable of its own, ``{{ _exact_ }}`` or ``{{ _exact_space_ }}``
-is an indicator in gottp: it keeps the line exact and captures nothing. This is
-a gottp extension. In TTP only the text ``_exact_`` or ``_exact_space_`` on the
-line matters, and the variable is an ordinary match variable of that name,
-which gets a value in the results. gottp warns once per template that such a
+is an indicator in gottp: it keeps the line exact, captures nothing and needs
+no space before it, so ``mtu {{ x }} {{ _exact_ }}`` matches ``mtu 1500``. This
+is a gottp extension. In TTP only the text ``_exact_`` or ``_exact_space_`` on
+the line matters, and the variable is a ``WORD`` variable of that name, so the
+line needs another word and the results get it. gottp warns once per template that such a
 line isn't portable to TTP. The function form behaves the same in both.
 
 ignore

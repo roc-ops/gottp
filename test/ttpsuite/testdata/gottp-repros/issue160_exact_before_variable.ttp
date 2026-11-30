@@ -1,0 +1,5 @@
+<group name="g">
+int {{ i }}
+ mtu {{ _exact_ }} {{ x }}
+ speed {{ sp }} {{ _exact_space_ }}
+</group>

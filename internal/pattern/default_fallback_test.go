@@ -1,7 +1,6 @@
 package pattern
 
 import (
-	"regexp"
 	"testing"
 )
 
@@ -38,19 +37,24 @@ func TestDefaultFallbackColumns(t *testing.T) {
 		{`vrf {{ v | default("d") }} rd {{ w | default("e") }}`, map[string][]string{
 			"vrf red rd blue": {"red", "blue"},
 		}},
-		// Next to a variable that can match spaces the default() variable
-		// tries \S* first, so the text splits as TTP's WORD does when it
-		// can, and falls back to .*? for a line TTP drops (#218).
+		// Next to a variable that can match spaces the line tries TTP's
+		// regex first, so the text splits as TTP's WORD does when TTP
+		// matches the line, and falls back to .*? for a line TTP drops
+		// (#218).
 		{` {{ a | default("x") }} {{ b | PHRASE | default("y") }}`, map[string][]string{
 			" p q r": {"p", "q r"}, " p q   r s": {"p q", "r s"},
 		}},
 		{` {{ a | default("x") }} {{ b | re("\\d+ \\d+") }}`, map[string][]string{
 			" w1 1 2": {"w1", "1 2"}, " w1 w2 1 2": {"w1 w2", "1 2"},
 		}},
-		// After an ORPHRASE the ORPHRASE's choice comes first: the .*? split
-		// (gottp extension, #218).
 		{` {{ a | ORPHRASE | default("x") }} {{ b | default("y") }}`, map[string][]string{
-			" p q r": {"p", "q r"}, " p": {"p", ""},
+			" p q r": {"p q", "r"}, " p": {"p", ""}, " p q   r s": {"p", "q   r s"},
+		}},
+		{` desc {{ b | ORPHRASE }} {{ a | default("x") }}`, map[string][]string{
+			" desc p q r": {"p q", "r"}, " desc p  q": {"p", "q"},
+		}},
+		{` {{ a | PHRASE }} {{ b | default("y") }}`, map[string][]string{
+			" p q r": {"p q", "r"}, " p q": {"p q", ""},
 		}},
 		{` {{ a | re("\\S+ \\S+") }} {{ b | default("y") }}`, map[string][]string{
 			" p q r": {"p q", "r"},
@@ -61,14 +65,13 @@ func TestDefaultFallbackColumns(t *testing.T) {
 		}},
 	}
 	for _, tt := range tests {
-		vars := e.ExtractVariables(tt.line)
-		re, err := e.GenerateRegexFromVariables(tt.line, vars, false, false)
+		cp, err := e.CompilePattern(tt.line, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		rx := regexp.MustCompile(re)
+		re := cp.Regex.String()
 		for data, want := range tt.data {
-			m := rx.FindStringSubmatch(data)
+			m := cp.Matcher(data, false).FindStringSubmatch(data)
 			if m == nil {
 				t.Errorf("%q: %q doesn't match %s", tt.line, data, re)
 				continue

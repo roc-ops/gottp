@@ -75,10 +75,10 @@ To find the templates it affects, look for lines of text that end with `set()` v
 
 Two match-variable cases now give TTP's values, or the raw default ([#218](https://github.com/roc-ops/gottp/issues/218), [#219](https://github.com/roc-ops/gottp/issues/219)):
 
-- **A `default()` variable without a regex before a `PHRASE`, `ORPHRASE`, `ROW`, `_line_` or a `re()` that can match a space** takes one word when the line splits so, and the neighbour gets the rest of the text: ` {{ a | default("x") }} {{ b | PHRASE }}` gives `a: "p"`, `b: "q r"` for ` p q r`, where it gave `a: "x"`, `b: "p q r"`. A line that doesn't split so matches as before. Give the variable a regex of its own (`{{ a | ORPHRASE | default("x") }}`) if it should take more than a word.
-- **A missing last column's default skips the functions after `default()`**: `{{ d | default("abc") | upper }}` gives `"abc"` for a missing column, as for a record without the line, where it gave `"ABC"`. Put the function before `default()`, or write the default as you want it saved.
+- **A `default()` variable without a regex next to a `PHRASE`, `ORPHRASE`, `ROW`, `_line_` or a `re()` that can match a space** splits the line as TTP's `WORD` does when TTP matches the line: ` {{ a | default("x") }} {{ b | PHRASE }}` gives `a: "p"`, `b: "q r"` for ` p q r`, where it gave `a: "x"`, `b: "p q r"`, and ` desc {{ b | ORPHRASE }} {{ a | default("x") }}` gives `b: "p q"`, `a: "r"` for ` desc p q r`, where it gave `b: "p"`, `a: "q r"`. A line TTP drops matches as before. Give the variable a regex of its own (`{{ a | ORPHRASE | default("x") }}`) if it should take more than a word.
+- **A missing last column's default skips the functions after `default()`**: `{{ d | default("abc") | upper }}` gives `"abc"` for a missing column, as for a record without the line, where it gave `"ABC"`. This changes the type too: `{{ n | default("0") | to_int }}` gives the string `"0"` for a missing column, where it gave the integer `0`. Put the function before `default()`, or write the default as you want it saved (`default(0)` gives the integer).
 
-A standalone `{{ _exact_ }}` or `{{ _exact_space_ }}` still captures nothing, but the template now gets one warning that it isn't portable to Python TTP ([#160](https://github.com/roc-ops/gottp/issues/160)).
+A standalone `{{ _exact_ }}` or `{{ _exact_space_ }}` still captures nothing, and no longer needs a space before it: `mtu {{ x }} {{ _exact_ }}` now matches `mtu 1500`, where it matched only `mtu 1500` with trailing spaces. The template gets one warning that it isn't portable to Python TTP ([#160](https://github.com/roc-ops/gottp/issues/160)).
 
 ### `ValidateTemplate`
 

@@ -156,6 +156,18 @@ func defaultWordCaptures(cp *pattern.CompiledPattern, maxCap int) map[int]bool {
 			return nil
 		}
 	}
+	// A line that tries TTP's regex first (#218) has an empty group and
+	// then each regex's groups.
+	if fb := cp.FallbackGroups(); fb > 0 {
+		if n != fb || maxCap != 1+2*fb {
+			return nil
+		}
+		both := make(map[int]bool, 2*len(word))
+		for k := range word {
+			both[1+k], both[1+fb+k] = true, true
+		}
+		return both
+	}
 	if n != maxCap {
 		return nil
 	}

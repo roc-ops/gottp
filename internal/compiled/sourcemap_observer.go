@@ -285,7 +285,9 @@ func (o *smObserver) varRanges(cp *pattern.CompiledPattern, info *smMatchInfo, l
 			continue
 		}
 		if pattern.IsNonCapturingVar(varName) {
-			varIndex++
+			if !pattern.IsExactIndicator(varName) { // no capture group
+				varIndex++
+			}
 			continue
 		}
 		if varIndex*2+1 < len(info.idx) {

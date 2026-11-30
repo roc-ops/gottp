@@ -1,5 +1,5 @@
 {
  "records": [
-  {"group_path":"g","src_range":[0,7],"record":{"a":"p","b":"q r"}}
+  {"group_path":"g","src_range":[0,7],"record":{"a":"p q","b":"r"}}
  ]
 }

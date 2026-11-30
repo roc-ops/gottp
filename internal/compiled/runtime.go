@@ -1137,12 +1137,12 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 			var match []string
 			var info *smMatchInfo
 			if sm {
-				if loc := compiledPattern.Regex.ForText(line, in.ascii).FindStringSubmatchIndex(line); loc != nil {
+				if loc := compiledPattern.Matcher(line, in.ascii).FindStringSubmatchIndex(line); loc != nil {
 					match = submatchStrings(line, loc)
 					info = &smMatchInfo{idx: loc, base: in.offsets[lineIdx]}
 				}
 			} else {
-				match = compiledPattern.Regex.ForText(line, in.ascii).FindStringSubmatch(line)
+				match = compiledPattern.Matcher(line, in.ascii).FindStringSubmatch(line)
 			}
 			if match == nil {
 				continue
@@ -1182,7 +1182,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 		return dst
 	}
 	region := in.data[lo:hi]
-	for _, indices := range compiledPattern.Regex.ForText(region, in.ascii).FindAllStringSubmatchIndex(region, -1) {
+	for _, indices := range compiledPattern.Matcher(region, in.ascii).FindAllStringSubmatchIndex(region, -1) {
 		if len(indices) < 2 {
 			continue
 		}
@@ -1443,7 +1443,7 @@ func (r *Runtime) parseGroupStream(
 				continue
 			}
 
-			match := compiledPattern.Regex.ForText(line, allASCII).FindStringSubmatch(line)
+			match := compiledPattern.Matcher(line, allASCII).FindStringSubmatch(line)
 			if match == nil {
 				continue
 			}
@@ -1962,7 +1962,10 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		} else if pattern.IsNonCapturingVar(varName) {
 			// Skip special variables that don't save values
 			// Note: _line_ should NOT be skipped - it captures the line content when used with joinmatches
-			varIndex++
+			// A standalone _exact_ has no capture group to skip.
+			if !pattern.IsExactIndicator(varName) {
+				varIndex++
+			}
 			continue
 		} else if varIndex < len(match) {
 			// For variables with set(), we need to process them even if they don't match (varIndex >= len(match))

@@ -6,7 +6,7 @@
    {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"ch*","PatternIndex":0,"Variables":{"id":{"StartCol":8,"EndCol":9}},"ResultPath":"ch[1]"}]},
    {"LineNumber":3,"Matched":false,"Matches":[]},
    {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"ch*","PatternIndex":0,"Variables":{"id":{"StartCol":8,"EndCol":9}},"ResultPath":"ch[2]"}]},
-   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"ch*","PatternIndex":1,"Variables":{"state":{"StartCol":9,"EndCol":11}},"ResultPath":"ch[2]"}]},
+   {"LineNumber":5,"Matched":false,"Matches":[]},
    {"LineNumber":6,"Matched":false,"Matches":[]}
   ]
  }
