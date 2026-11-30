@@ -253,7 +253,7 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Test status:** `TestAfterSetWarning` in `internal/compiler`.
 
 ### Go regex syntax Python rejects (gottp extension, #151)
-- **gottp:** template regexes are read with Python 3.12's `re` syntax (package `internal/pyre`), but keeps Go's meaning for `\p{...}`, `\P{...}`, `\z`, `(?<name>...)`, and for the flags `(?i)`, `(?m)` and `(?s)` after the start of a regex (they apply to the end of the enclosing group): `{{ x | re("(?i)up") }}` matches `UP`.
+- **gottp:** template regexes are read with Python 3.12's `re` syntax (package `internal/pyre`), but keeps Go's meaning for `\p{...}`, `\P{...}`, `\z`, `(?<name>...)`, and for the flags `(?i)`, `(?m)` and `(?s)` after the start of a regex (they apply to the end of the enclosing group): `{{ x | re("(?i)up") }}` matches `UP`. Under `(?i)`, a class with `\p{...}` or `\P{...}` is case-folded as Go folds it, and under `(?a)` with `(?i)` they aren't case-folded (#225).
 - **Python TTP 0.10.1:** raises `re.error` on all of them (`bad escape \p`, `global flags not at the start of the expression`, since an `re()` regex sits inside its line's regex), so the template doesn't parse.
 - **Why:** gottp accepted them before #151; a template that uses one works in no TTP, so keeping them changes no TTP result. Write `(?i:up)` for a regex both accept.
 - **Go syntax no longer accepted:** other Go-only syntax is now read as Python reads it. `\x{41}` (Python: "incomplete escape \x"), `\Q...\E` ("bad escape \Q") and the `(?U)` flag ("unknown extension ?U") are errors, as in TTP; `[[:alpha:]]` is a set of the characters `[`, `:`, `a`, `l`, `p`, `h` followed by a literal `]`, as in Python, not Go's POSIX class.
@@ -265,22 +265,23 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Why:** Go's RE2 engine has no backtracking. Before #151, a line's regex failed with Go's error text and a function's regex silently dropped the value (`contains_re("(?=a)")` dropped the variable, where TTP keeps or filters it). The error names the function, the argument and the construct with its position in the argument: `contains_re argument 1 "(?=a)": lookahead (?=...) at position 0 is not supported`.
 - **Test status:** `TestRegexUnsupportedConstructsFailCompile` and `TestRegexArgumentErrorNamesArgument` in `test/`; `TestUnsupportedConstructs` in `internal/pyre`.
 
-### `$` before a final newline in `resub`/`resuball` (#151)
-- **gottp:** in `resub` and `resuball`, a `$` outside MULTILINE mode matches only at the very end of the value, so `resub("b$", "Y")` leaves `ab\n` unchanged.
-- **Python TTP 0.10.1:** Python's `$` also matches just before a final `\n`: `aY\n`. (`\Z` matches only at the very end in both.)
-- **Why:** RE2 can't express "before a final newline" without consuming it, which would change the replaced span. `contains_re`, `exclude_re`, `startswith_re`, `endswith_re`, `notstartswith_re` and `notendswith_re` only ask whether there is a match, so they find Python's `$` before a final newline (`endswith_re("b")` keeps `ab\n`); there the only difference left is a regex that goes on after such a `$`: there gottp uses Go's `$`, which doesn't match before the final newline, so `b$\Z`, `b$\B` and `(?:b$|c)` on `ab\n` find no match (Python's `b$\Z` and `b$\B` don't either; `(?:b$|c)` does). Only values that end in `\n` are affected: a line's regex never sees one, and a match variable's value has one only after a function adds it.
-- **Test status:** `TestSearchPython` in `internal/pyre` (with `GOTTP_PYTHON`).
+### A repeated group that can match empty (#337)
+- **gottp:** a quantified group whose body can match empty and, at some choice, tries an empty match before a non-empty one fails the compile, with an error naming the construct: `(?:|a)+`, `(\s*|-)+`, `(?:a*|b)+`, `(?:a??)+` and `(?:a*?b?)+` are rejected, in a line's regex and in the regex arguments of the regex functions. A quantified group whose body can match empty but tries a non-empty match first, such as `(\d*\.?)+`, `(?:[\w-]*\s?)+` or `(a|)+`, compiles and finds the same matches as Python; only its capture differs: it keeps the capture of its last non-empty iteration, so `(a|)+` on `a` matches `a` with group 1 `a`.
+- **Python TTP 0.10.1:** Python's `re` ends a repetition at an iteration that matched empty. So `(?:|a)+` on `aa` finds an empty match at each position (`re.sub` and `re.finditer` give other matches than gottp would), and `(a|)+` on `a` runs one more, empty, iteration, whose capture it keeps: group 1 is `""`.
+- **Why:** Go's regexp (and pyre's VM, which follows it) never ends a repetition at an empty iteration; it goes on to the next choice. Where that changes the matches, gottp fails rather than give other ones. Tracked in #337.
+- **Test status:** `TestEmptyFirstLoop` in `internal/pyre`.
 
-### `\b` next to non-ASCII word characters (#151)
-- **gottp:** `\b` and `\B` are Go's, which treat only ASCII letters, digits and `_` as word characters, so `\bété\b` doesn't match `été`. `\d`, `\s` and `\w` are Python's Unicode classes.
-- **Python TTP 0.10.1:** `\b` uses the Unicode `\w`.
-- **Why:** RE2 can't express a Unicode word boundary. ASCII text is not affected. Tracked in #215.
-- **Test status:** `TestWordBoundaryIsASCII` in `internal/pyre`.
+### `resuball` with a dict variable whose replacements may depend on their order (#336)
+- **gottp:** `resuball("D")` with a dict variable runs the dict's replacements in the sorted order of its keys when no two keys' replacements can interact: every regex is plain text, and none overlaps another key's regex or replacement. Otherwise a dict of up to 6 keys runs in every order, and the parse fails, with an error naming the variable, if any two orders give different results; a dict of more keys fails whenever its replacements can interact. With `D = {"A": "x", "C": "y", "B": "AC"}`, `resuball("D")` on `xy` fails.
+- **Python TTP 0.10.1:** replaces in the order the dict is written: `B`.
+- **Why:** gottp's `<vars>` dicts don't keep their key order, so the order TTP uses is unknown; before #224 the order changed from run to run. Tracked in #336.
+- **Test status:** `gottp-repros/issue224_resuball_dict_order` and `issue224_resuball_dict_three_keys` (in `test/ttpsuite/known_failures.json`); `TestResubDictOrder` and `TestDictReplacementsIndependent` in `internal/functions/match`.
 
-### `resub`/`resuball` and empty matches (#151)
-- **gottp:** an empty match right after another match is skipped, as Go's `ReplaceAll` does: `resub("x*", "-", 0)` on `abxd` gives `-a-b-d-`.
-- **Python TTP 0.10.1:** Python 3.7+ keeps it: `-a-b--d-`.
-- **Why:** Go's regexp can't start a match at an offset with the text before it as context. Only regexes that can match the empty string are affected. Tracked in #216.
+### `re.search` and a scoped `(?a:...)` category at the start of a regex (CPython quirk)
+- **gottp:** a regex matches what Python's regex engine matches: `(?a:\S)` finds a no-break space (U+00A0, which isn't ASCII whitespace), and `(?a:[\D])` finds `٠` (an Arabic-Indic digit, which isn't an ASCII digit).
+- **Python 3.12:** `re.search` skips ahead with a set of first characters that ignores a scoped `(?a:...)` for a negated category (`\D`, `\S`, `\W`, or `\d`, `\s`, `\w` in a negated class such as `[^\d]`) that starts the regex, bare or in a class, so `re.search(r"(?a:\S)", "\xa0")` and `re.search(r"(?a:[\D])", "٠")` find nothing, though `re.fullmatch` matches. With anything before it (`x(?a:\S)`), or with `(?a)` for the whole regex, the two agree.
+- **Why:** a bug in CPython's search optimization, not part of `re`'s meaning. Templates rarely scope `(?a:...)` this way.
+- **Test status:** `internal/pyre/testdata/gen_golden.py` reports such patterns and records the engine's answer.
 
 ### `{{ _start_ | re(...) }}` (gottp extension, #136)
 - **gottp:** a line's regex ends at a `{{ _start_ }}` or `{{ _end_ }}` variable, as in TTP, unless the variable has its own `re()`. That variable then matches its regex: `interface {{ _start_ | re("Gi\\S+") }}` matches `interface Gi1` but not `interface` or `interface Te1`.

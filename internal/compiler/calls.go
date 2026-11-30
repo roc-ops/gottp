@@ -448,6 +448,11 @@ func (c *callChecker) regexArgs(scope string, cl *call.Call) error {
 		return s, true
 	}
 	repl := ""
+	matchOnly := false
+	switch cl.Name {
+	case "contains_re", "exclude_re", "startswith_re", "notstartswith_re", "endswith_re", "notendswith_re":
+		matchOnly = true
+	}
 	switch cl.Name {
 	case "contains_re", "exclude_re":
 		if s, ok := literal(0); ok {
@@ -479,7 +484,12 @@ func (c *callChecker) regexArgs(scope string, cl *call.Call) error {
 	}
 	for _, a := range regexes {
 		// The function runs the regex from the cache.
-		re, err := pyre.Cached(a.prefix + a.src + a.suffix)
+		cached := pyre.Cached
+		if matchOnly {
+			// These only test for a match (#337 changes spans, not that).
+			cached = pyre.CachedMatchOnly
+		}
+		re, err := cached(a.prefix + a.src + a.suffix)
 		what := fmt.Sprintf("%s argument %d %q", cl.Name, a.n, a.src)
 		if err == nil && repl != "" {
 			err = re.CheckReplacement(repl)

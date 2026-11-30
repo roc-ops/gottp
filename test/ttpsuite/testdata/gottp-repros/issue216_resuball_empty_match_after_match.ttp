@@ -1,0 +1,3 @@
+<group name="g">
+a {{ v | resuball("-", "x*") }} {{ w | resub("b?", "-", 0) }}
+</group>

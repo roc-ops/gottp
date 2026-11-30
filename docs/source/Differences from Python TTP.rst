@@ -109,10 +109,15 @@ Matching and regexes
   ``\p{...}``, ``\P{...}``, ``\z``, ``(?<name>...)`` and mid-regex
   ``(?i)``/``(?m)``/``(?s)`` are kept from Go
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#go-regex-syntax-python-rejects-gottp-extension-151>`__).
-  ``\b`` is ASCII-only (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#b-next-to-non-ascii-word-characters-151>`__),
-  and ``resub``/``resuball`` differ on ``$`` before a final newline and on empty
-  matches (`$ <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#-before-a-final-newline-in-resubresuball-151>`__,
-  `empty matches <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#resubresuball-and-empty-matches-151>`__).
+  A quantified group that can match empty and tries an empty match first, such
+  as ``(?:|a)+`` or ``(\s*|-)+``, fails the compile, since Python ends the
+  repetition at the empty match; one that tries a non-empty match first, such as
+  ``(a|)+``, matches as in Python but captures its last non-empty iteration,
+  where Python captures a last empty one
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-repeated-group-that-can-match-empty-337>`__).
+* ``resuball`` with a dict variable fails the parse when its replacements can
+  interact and their order may change the result; TTP runs them in the dict's order
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#resuball-with-a-dict-variable-whose-replacements-may-depend-on-their-order-336>`__).
 * ``default()`` without a regex matches any text, so it can make a last column
   optional; TTP uses ``WORD``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#default-without-a-regex-gottp-extension-64>`__).

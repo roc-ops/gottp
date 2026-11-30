@@ -1508,6 +1508,28 @@ func (r *Runtime) parseGroupStream(
 	return nil
 }
 
+// namesVar reports whether name is a template variable resub would read.
+func (r *Runtime) namesVar(name string, vars map[string]interface{}) bool {
+	if _, ok := vars[name]; ok {
+		return true
+	}
+	_, ok := r.recordedVars[name]
+	return ok
+}
+
+// templateVars returns the template variables resub and resuball read:
+// the datum's, over the parse-wide recorded ones.
+func (r *Runtime) templateVars(vars map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(vars)+len(r.recordedVars))
+	for k, v := range r.recordedVars {
+		out[k] = v
+	}
+	for k, v := range vars {
+		out[k] = v
+	}
+	return out
+}
+
 // processFunctions runs a match variable's function calls on value. The
 // calls were read when the template compiled (MatchVariable.Calls), so
 // nothing is parsed per match.
@@ -1541,6 +1563,12 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 		// A string argument naming a template variable is that variable's
 		// value.
 		args := c.ResolvedStrs(vars)
+		if funcName == "resub" || funcName == "resuball" {
+			// They look a template variable up themselves, as TTP's do
+			// (they aren't in its get_arg_from_vars): a string variable
+			// is a literal to them, not a regex.
+			args = c.Strs
+		}
 		hasKeywordArgs := len(c.Kwargs) > 0
 		keywordArgs := c.KwargStrs
 
@@ -1757,12 +1785,23 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			}
 		}
 
+		// resub and resuball look a name up only among the template
+		// variables (TTP's _ttp_["vars"]), never among keyword arguments,
+		// this call's or an earlier one's left in kwargs.
+		fnKwargs := kwargs
+		if (funcName == "resub" || funcName == "resuball") && !r.matchFuncOverridden(funcName) {
+			fnKwargs = nil
+			if funcName == "resuball" || (len(c.Strs) > 0 && r.namesVar(c.Strs[0], vars)) {
+				fnKwargs = r.templateVars(vars)
+			}
+		}
+
 		// Execute function
-		newResult, err := fn(result, args, kwargs)
+		newResult, err := fn(result, args, fnKwargs)
 		if err != nil {
 			// A side effect the Sandbox option refuses fails the parse
-			// (sideEffectFunction).
-			if errors.Is(err, sandbox.ErrDisallowed) {
+			// (sideEffectFunction), as does a case gottp can't do as TTP.
+			if errors.Is(err, sandbox.ErrDisallowed) || errors.Is(err, match.ErrNotPorted) {
 				return nil, &pyRaise{fmt.Errorf("match variable %q: %w", varName, err)}
 			}
 			// A regex the function can't compile: Python raises re.error,

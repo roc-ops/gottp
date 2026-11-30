@@ -232,7 +232,7 @@ Python TTP 0.10.1 gives the same results for the first four rules.
 
 ### Regular Expressions
 
-Regexes in templates, in `re()` and in `<vars>` are read as Python regexes and run on Go's RE2 engine. `\d`, `\s` and `\w` match Unicode characters, as in Python. Write a regex as a Python string: `re("\\d+")` and `re(r"\d+")` are the same regex.
+Regexes in templates, in `re()` and in `<vars>` are read as Python regexes and run on Go's RE2 engine. `\d`, `\s`, `\w` and `\b` match Unicode characters, and `(?i)` folds case, as in Python. Write a regex as a Python string: `re("\\d+")` and `re(r"\d+")` are the same regex.
 
 RE2 has no backreferences and no lookaround. A template that uses them fails to compile:
 

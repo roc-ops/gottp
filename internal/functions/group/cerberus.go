@@ -301,7 +301,7 @@ func validateRegex(value interface{}, pattern string) bool {
 		return false
 	}
 	// Cerberus's patterns are Python regexes (#151).
-	re, err := pyre.Cached(pattern)
+	re, err := pyre.CachedMatchOnly(pattern)
 	return err == nil && re.MatchString(str)
 }
 

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -578,7 +579,17 @@ func resub(value interface{}, args []string, kwargs map[string]interface{}) (int
 		// Python's re.sub replaces nothing for a negative count.
 		return str, nil
 	}
-	return pySub(args[0], args[1], str, count)
+	pattern := args[0]
+	if v, ok := templateVar(kwargs, pattern); ok {
+		// TTP's resub escapes a template variable's value (re.escape).
+		s, isStr := v.(string)
+		if !isStr {
+			// Python's re.escape takes a non-str for bytes.
+			return str, pymethod.Raise("TypeError", "decoding to str: need a bytes-like object, %s found", pymethod.TypeName(v))
+		}
+		pattern = pyre.Escape(s)
+	}
+	return pySub(pattern, args[1], str, count)
 }
 
 // pySub is Python's re.sub(pattern, repl, s, count).
@@ -1159,200 +1170,222 @@ func replaceall(value interface{}, args []string, kwargs map[string]interface{})
 	return result, nil
 }
 
-// resuball performs multiple regex substitutions
-// Python TTP syntax: resuball("replacement", "pattern1", "pattern2", ...)
-// If only one argument: resuball("pattern") - replaces pattern with empty string
-// If multiple arguments: first is the replacement, rest are patterns to replace
-// Case 2: If value found in variables and variable value is a list, iterate over list
+// resuball is TTP's resuball(data, *args): with more than one argument the
+// first is the replacement (new) and the others are patterns; with one, it
+// is a pattern replaced with "". A pattern naming a template variable is
+// that variable's value, as TTP reads it:
 //
-//	and for each item run replace where *new* set to first value and *old* equal to each list item
+//   - a string is a literal (re.escape), replaced with new;
+//   - a list is regexes, each replaced with new (items that aren't strings
+//     are skipped);
+//   - a dict maps a replacement to a regex or a list of regexes;
+//   - any other value replaces nothing.
 //
-// Case 3: If value found in variables and variable value is a dict, iterate over dict items
-//
-//	and set *new* to item key and *old* to item value
+// Any other pattern is a regex. The runtime passes the arguments as written
+// (TTP's resuball isn't one of the functions whose arguments it reads from
+// the template variables), and the variables in kwargs.
 func resuball(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	str := fmt.Sprintf("%v", value)
-
+	data := fmt.Sprintf("%v", value)
 	if len(args) == 0 {
-		return str, nil
+		return data, nil
 	}
-
-	result := str
-	var replacement string
-	var patterns []string
-
-	if len(args) == 1 {
-		// Only one argument: replace pattern with empty string
-		// But check if it's a variable name first
-		arg := args[0]
-		if kwargs != nil {
-			var varValue interface{}
-			var found bool
-
-			// First, try to find the variable by name
-			if val, ok := kwargs[arg]; ok {
-				varValue = val
-				found = true
-			} else {
-				// Arg might be a string representation of a resolved variable
-				// Try to find a variable whose string representation matches
-				for varName, val := range kwargs {
-					// Skip special kwargs
-					if varName == "_recorded_vars" || varName == "_datum_vars" || varName == "_match_data" || varName == "_var_name" {
-						continue
-					}
-					if fmt.Sprintf("%v", val) == arg {
-						varValue = val
-						found = true
-						arg = varName
-						break
-					}
-				}
-			}
-
-			if found {
-				// Variable found - check if it's a list or dict
-				if listValue, ok := varValue.([]interface{}); ok {
-					// Case 2: List variable - replace each item with empty string
-					replacement = ""
-					patterns = make([]string, len(listValue))
-					for i, item := range listValue {
-						patterns[i] = fmt.Sprintf("%v", item)
-					}
-				} else if dictValue, ok := varValue.(map[string]interface{}); ok {
-					// Case 3: Dict variable - iterate over dict items
-					// For each item, set new to key and old to value
-					// If value is a list, iterate over list items
-					for newKey, oldVal := range dictValue {
-						if oldList, ok := oldVal.([]interface{}); ok {
-							// Value is a list - replace each item with key
-							for _, item := range oldList {
-								var err error
-								if result, err = pySub(fmt.Sprintf("%v", item), newKey, result, 0); err != nil {
-									return str, err
-								}
-							}
-						} else {
-							// Value is a string - replace with key
-							var err error
-							if result, err = pySub(fmt.Sprintf("%v", oldVal), newKey, result, 0); err != nil {
-								return str, err
-							}
-						}
-					}
-					return result, nil
-				} else {
-					// Variable is not a list or dict - use as literal
-					replacement = ""
-					patterns = []string{fmt.Sprintf("%v", varValue)}
-				}
-			} else {
-				// Not a variable - use as literal
-				replacement = ""
-				patterns = []string{arg}
-			}
-		} else {
-			// No kwargs - use as literal
-			replacement = ""
-			patterns = []string{arg}
-		}
-	} else {
-		// Multiple arguments: first is replacement, rest are patterns
-		// Check if first argument is a variable
-		firstArg := args[0]
-		if kwargs != nil {
-			if varValue, ok := kwargs[firstArg]; ok {
-				replacement = fmt.Sprintf("%v", varValue)
-			} else {
-				replacement = firstArg
-			}
-		} else {
-			replacement = firstArg
-		}
-
-		// Process remaining arguments - check if any are variables
-		patterns = make([]string, 0, len(args)-1)
-		for _, arg := range args[1:] {
-			if kwargs != nil {
-				var varValue interface{}
-				var found bool
-
-				// First, try to find the variable by name
-				if val, ok := kwargs[arg]; ok {
-					varValue = val
-					found = true
-				} else {
-					// Arg might be a string representation of a resolved variable
-					for varName, val := range kwargs {
-						// Skip special kwargs
-						if varName == "_recorded_vars" || varName == "_datum_vars" || varName == "_match_data" || varName == "_var_name" {
-							continue
-						}
-						if fmt.Sprintf("%v", val) == arg {
-							varValue = val
-							found = true
-							arg = varName
-							break
-						}
-					}
-				}
-
-				if found {
-					// Variable found - check if it's a list
-					if listValue, ok := varValue.([]interface{}); ok {
-						// Case 2: List variable - expand to individual items
-						for _, item := range listValue {
-							patterns = append(patterns, fmt.Sprintf("%v", item))
-						}
-					} else if dictValue, ok := varValue.(map[string]interface{}); ok {
-						// Case 3: Dict variable - iterate over dict items
-						for newKey, oldVal := range dictValue {
-							if oldList, ok := oldVal.([]interface{}); ok {
-								// Value is a list - replace each item with key
-								for _, item := range oldList {
-									var err error
-									if result, err = pySub(fmt.Sprintf("%v", item), newKey, result, 0); err != nil {
-										return str, err
-									}
-								}
-							} else {
-								// Value is a string - replace with key
-								var err error
-								if result, err = pySub(fmt.Sprintf("%v", oldVal), newKey, result, 0); err != nil {
-									return str, err
-								}
-							}
-						}
-						return result, nil
-					} else {
-						// Variable is not a list or dict - use as literal
-						patterns = append(patterns, fmt.Sprintf("%v", varValue))
-					}
-				} else {
-					// Not a variable - use as literal
-					patterns = append(patterns, arg)
-				}
-			} else {
-				// No kwargs - use as literal
-				patterns = append(patterns, arg)
-			}
-		}
+	newValue := ""
+	patterns := args
+	if len(args) > 1 {
+		newValue, patterns = args[0], args[1:]
 	}
-
-	// Process all patterns with the same replacement
-	if len(patterns) == 0 {
-		// No patterns to process - return original string
-		return str, nil
-	}
-
-	for _, pattern := range patterns {
+	sub := func(pattern, repl string) error {
 		var err error
-		if result, err = pySub(pattern, replacement, result, 0); err != nil {
-			return str, err
+		data, err = pySub(pattern, repl, data, 0)
+		return err
+	}
+	for _, name := range patterns {
+		v, isVar := templateVar(kwargs, name)
+		if !isVar {
+			if err := sub(name, newValue); err != nil {
+				return data, err
+			}
+			continue
+		}
+		switch v := v.(type) {
+		case []interface{}:
+			for _, item := range v {
+				if s, ok := item.(string); ok {
+					if err := sub(s, newValue); err != nil {
+						return data, err
+					}
+				}
+			}
+		case map[string]interface{}:
+			if err := resubDict(name, v, &data); err != nil {
+				return data, err
+			}
+		case string:
+			if err := sub(pyre.Escape(v), newValue); err != nil {
+				return data, err
+			}
 		}
 	}
+	return data, nil
+}
 
-	return result, nil
+// ErrNotPorted is a match function's error for a case gottp can't do as
+// TTP does; it fails the parse rather than give another result.
+var ErrNotPorted = errors.New("not ported from TTP")
+
+// templateVar returns the template variable name: resub and resuball get
+// only the template variables (TTP's _ttp_["vars"]) as kwargs.
+func templateVar(kwargs map[string]interface{}, name string) (interface{}, bool) {
+	v, ok := kwargs[name]
+	return v, ok
+}
+
+// resubDict runs resuball's replacements from the dict variable name: each
+// key replaces its regex, or each regex of its list. TTP runs them in the
+// order the dict is written, which gottp's dicts don't keep (#336). When
+// the keys' replacements can't interact (dictReplacementsIndependent), any
+// order gives TTP's result; otherwise a dict of up to maxDictOrders keys
+// runs in every order, and a result that the order changes fails the
+// parse, as does a larger dict, rather than guess.
+func resubDict(name string, dict map[string]interface{}, data *string) error {
+	keys := make([]string, 0, len(dict))
+	for k := range dict {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	regexes := make(map[string][]string, len(keys))
+	for _, k := range keys {
+		switch old := dict[k].(type) {
+		case []interface{}:
+			for _, item := range old {
+				if r, ok := item.(string); ok {
+					regexes[k] = append(regexes[k], r)
+				}
+			}
+		case string:
+			regexes[k] = []string{old}
+		}
+	}
+	run := func(order []string) (string, error) {
+		s := *data
+		for _, newValue := range order {
+			for _, r := range regexes[newValue] {
+				var err error
+				if s, err = pySub(r, newValue, s, 0); err != nil {
+					return s, err
+				}
+			}
+		}
+		return s, nil
+	}
+	out, err := run(keys)
+	if err != nil {
+		return err
+	}
+	if len(keys) > 1 && !dictReplacementsIndependent(keys, regexes) {
+		orderErr := fmt.Errorf("resuball(%q): the result may depend on the order of the dict's keys, which gottp doesn't keep (Python TTP replaces in the order the dict is written; #336): %w", name, ErrNotPorted)
+		if len(keys) > maxDictOrders {
+			return orderErr
+		}
+		same := true
+		permute(keys, func(order []string) bool {
+			if other, err := run(order); err != nil || other != out {
+				same = false
+			}
+			return same
+		})
+		if !same {
+			return orderErr
+		}
+	}
+	*data = out
+	return nil
+}
+
+// maxDictOrders is the most keys of a resuball dict variable whose
+// replacements gottp runs in every order (6! = 720 orders).
+const maxDictOrders = 6
+
+// permute calls f with each order of keys (Heap's algorithm) until f
+// returns false; keys is reordered in place.
+func permute(keys []string, f func([]string) bool) {
+	c := make([]int, len(keys))
+	if !f(keys) {
+		return
+	}
+	for i := 1; i < len(keys); {
+		if c[i] < i {
+			if i%2 == 0 {
+				keys[0], keys[i] = keys[i], keys[0]
+			} else {
+				keys[c[i]], keys[i] = keys[i], keys[c[i]]
+			}
+			if !f(keys) {
+				return
+			}
+			c[i]++
+			i = 1
+		} else {
+			c[i] = 0
+			i++
+		}
+	}
+}
+
+// dictReplacementsIndependent reports whether the replacements of
+// different keys can't change each other's matches, so that any order
+// gives the same result: every regex is plain text, and none overlaps a
+// regex or the replacement of another key (dictTextsOverlap). A regex
+// that isn't plain text may match a replacement or the text around it, so
+// it is never independent.
+func dictReplacementsIndependent(keys []string, regexes map[string][]string) bool {
+	for _, k := range keys {
+		// A replacement is a re.sub template: \101 or \t in it inserts other
+		// text than it reads, so the overlap checks below can't see it.
+		if strings.Contains(k, `\`) {
+			return false
+		}
+		for _, r := range regexes[k] {
+			if strings.ContainsAny(r, `.^$*+?{}[]\|()`) {
+				return false
+			}
+		}
+	}
+	for i, ki := range keys {
+		for _, kj := range keys[i+1:] {
+			for _, ri := range regexes[ki] {
+				if dictTextsOverlap(ri, kj) {
+					return false
+				}
+				for _, rj := range regexes[kj] {
+					if dictTextsOverlap(ri, rj) {
+						return false
+					}
+				}
+			}
+			for _, rj := range regexes[kj] {
+				if dictTextsOverlap(rj, ki) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// dictTextsOverlap reports whether a match of the text a and a match of
+// the text b could share or touch characters: either is empty, one holds
+// the other, or an end of one is a start of the other.
+func dictTextsOverlap(a, b string) bool {
+	if a == "" || b == "" || strings.Contains(a, b) || strings.Contains(b, a) {
+		return true
+	}
+	for n := 1; n < len(a) && n < len(b); n++ {
+		if strings.HasSuffix(a, b[:n]) || strings.HasSuffix(b, a[:n]) {
+			return true
+		}
+	}
+	return false
 }
 
 // rlookup performs reverse lookup - finds the key in lookup table that matches the value

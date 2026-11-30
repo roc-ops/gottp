@@ -1,0 +1,3 @@
+<group name="g">
+id {{ v | contains_re("(?i)İ") }}
+</group>

@@ -80,9 +80,14 @@ the regex ``\d+``. ``re()`` can also name a template variable that holds the
 regex (``re("my_regex")``), which is the way to use a regex with ``|`` in it.
 
 Regexes are read as Python 3.12's ``re`` reads them and run on Go's RE2 engine.
-Python syntax RE2 lacks, such as ``\Z`` and ``(?x)``, is translated. Backreferences
-(``\1``, ``(?P=name)``), lookahead and lookbehind, conditional and atomic groups
-and possessive quantifiers can't be expressed in RE2, so they fail the compile.
+Python syntax RE2 lacks, such as ``\Z`` and ``(?x)``, is translated, and ``(?i)``
+matches what Python's does (``i`` also matches ``ı`` and ``İ``; under ``(?a)`` only
+ASCII letters fold). Where RE2 would match differently from Python, gottp runs the
+regex on its own engine: a ``\b`` or ``\B`` next to a non-ASCII letter or digit
+(``\b`` is Unicode, as in Python), a ``$`` before a final newline, and the empty
+matches of ``resub`` and ``resuball``. Backreferences (``\1``, ``(?P=name)``),
+lookahead and lookbehind, conditional and atomic groups and possessive
+quantifiers can't be expressed in RE2, so they fail the compile.
 See :doc:`../Differences from Python TTP`.
 
 How a template line matches

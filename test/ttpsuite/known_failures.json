@@ -58,6 +58,14 @@
   "gottp-repros/issue93_nested_extend_loads_all_tags": {
    "reason": "design: a template that a top-level extended template extends loads all its tags; TTP loads only its <group> and <extend> tags"
   },
+  "gottp-repros/issue224_resuball_dict_order": {
+   "issue": 336,
+   "reason": "resuball with a dict variable whose replacements depend on the dict's key order fails the parse: gottp's dicts don't keep that order"
+  },
+  "gottp-repros/issue224_resuball_dict_three_keys": {
+   "issue": 336,
+   "reason": "resuball with a dict variable of three keys whose replacements may depend on the dict's key order fails the parse: gottp's dicts don't keep that order"
+  },
   "test_N2G_formatter/test_n2g_formatter": {
    "issue": 277,
    "reason": "format=\"n2g\" is not ported: the parse fails"

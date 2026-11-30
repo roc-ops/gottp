@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233):
+Current result (baseline clusters 6, 2, 3, 4 and 5: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209, #98, #110; v0.2 TTP parity: #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 181 / skipped-by-issue 13 / design 6 of 200
-gottp repros: pass 832 / skipped-by-issue 0 / design 19 of 851
-source-map parity: same 1054 / diverge 0 of 1054
-stream snapshots: 655 streamable of 1054 cases
+gottp repros: pass 846 / skipped-by-issue 2 / design 19 of 867
+source-map parity: same 1070 / diverge 0 of 1070
+stream snapshots: 671 streamable of 1070 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -851,6 +851,22 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue228_implicit_string_concatenation` | adjacent string literals, with `u""`, across lines and before `%` (#228's repro) | passes |
 | `issue228_named_unicode_escape` | `\N{name}` escapes (#228's repro) | passes |
 | `issue233_str_of_bytes` | `str()` and `repr()` of bytes (#233's repro) | passes |
+| `issue215_re_word_boundary_unicode` | `re("\\b\\w+\\b")` matches `été`, `x日本` and `١٢` (#215's repro) | passes |
+| `issue215_resub_word_boundary_unicode` | `resub("\\b", "#", 0)` marks the Unicode word boundaries of `été-x` (#215) | passes |
+| `issue215_ascii_flag_word_boundary` | `(?a:\\b)` is ASCII: `été` has no boundary before `é` (#215) | passes |
+| `issue215_line_contains_re_word_boundary` | a `_line_` variable's `contains_re("\\bété\\b")` (#215) | passes |
+| `issue215_vars_regex_word_boundary` | a `<vars>` regex with `\b` named in `re()` (#215) | passes |
+| `issue216_resub_empty_match_after_match` | `resub("x*", "-", 0)` on `abxd` gives `-a-b--d-` (#216's repro) | passes |
+| `issue216_resuball_empty_match_after_match` | the same for `resuball`, and `resub("b?", ...)` (#216) | passes |
+| `issue224_resuball_string_var_literal` | `resuball` matches a string variable's value as plain text (#224's repro) | passes |
+| `issue224_resub_string_var_literal` | so does `resub` (#224) | passes |
+| `issue224_resuball_dict_and_list_vars` | dict, list (non-string items skipped) and int variables, and a replacement that names a variable (#224) | passes |
+| `issue224_resuball_dict_order` | a dict whose replacements depend on their order fails the parse; TTP replaces in the dict's order (#336) | #336 |
+| `issue224_resuball_dict_three_keys` | a three-key dict that sorted order and its reverse agree on, but TTP's written order doesn't, fails the parse (#336) | #336 |
+| `issue224_resub_count_keyword` | `resub`'s `count=`, `old=` and `new=` keywords; a keyword argument is never read as a template variable (#224) | passes |
+| `issue225_re_ignorecase_dotless_i` | `(?i:i\\w+)` matches `ıx`, `İx` and `Ix` (#225's repro) | passes |
+| `issue225_re_ascii_ignorecase` | `(?ai:k\\w)` doesn't match the Kelvin sign, and `(?i:[^a-z]+)` doesn't match `ı` (#225) | passes |
+| `issue225_contains_re_ignorecase` | `contains_re("(?i)İ")` keeps `i` and `I` (#225) | passes |
 
 ## Source-map parity
 

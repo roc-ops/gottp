@@ -1,0 +1,10 @@
+<vars>
+sep = "-"
+</vars>
+
+<group name="h">
+aa {{ a | resub("count", "N", count=2) }}
+bb {{ b | resub("sep", "N", count=2) }}
+cc {{ c | resub(old="sep", new="N", count=-1) }}
+dd {{ d | resub(new="N", old="o") }}
+</group>

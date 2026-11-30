@@ -1,0 +1,3 @@
+<group name="g">
+{{ line | _line_ | contains_re("\\bété\\b") }}
+</group>

@@ -1,0 +1,3 @@
+<group name="g">
+a {{ v | resub("x*", "-", 0) }}
+</group>

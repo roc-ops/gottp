@@ -80,7 +80,7 @@ Action functions transform match results into desired state.
    * - ``sformat`` ✅
      - Format string using format specifiers (similar to Python str.format)
    * - ``resub`` ✅
-     - ``resub(old, new, count=1)``: Python's ``re.sub``. It replaces the first match by default. The replacement uses Python's syntax (``\1``, ``\g<name>``; ``$`` is a plain character). ``old`` can name a template variable that holds the regex
+     - ``resub(old, new, count=1)``: Python's ``re.sub``. It replaces the first match by default. The replacement uses Python's syntax (``\1``, ``\g<name>``; ``$`` is a plain character). ``old`` can name a template variable: its value is matched as plain text (``re.escape``), as in TTP
    * - ``prepend`` ✅
      - Prepend provided string at the beginning of match result
    * - ``append`` ✅
@@ -102,7 +102,7 @@ Action functions transform match results into desired state.
    * - ``replaceall`` ✅
      - Run string replace for all given value pairs (old1, new1, old2, new2, ...)
    * - ``resuball`` ✅
-     - ``resuball(new, old1, old2, ...)``: replace every match of each regex with ``new``, as TTP does. An empty match right after a match is skipped, where Python keeps it (`#216 <https://github.com/roc-ops/gottp/issues/216>`_)
+     - ``resuball(new, old1, old2, ...)``: replace every match of each regex with ``new``, as TTP does; with one argument it is a regex replaced with ``""``. An argument naming a template variable is, as in TTP: a string, matched as plain text; a list, of regexes (items that aren't strings are skipped); a dict, of replacements to a regex or a list of regexes. gottp doesn't keep a dict's order, so it fails the parse when the dict's replacements can interact and their order may change the result (`#336 <https://github.com/roc-ops/gottp/issues/336>`_)
    * - ``rlookup`` ✅
      - Reverse lookup table (find key by value)
    * - ``to_net`` ✅
