@@ -1,0 +1,8 @@
+<macro>
+def m(data):
+    data["keys"] = list(data.keys())
+    return data
+</macro>
+<group name="g" macro="m">
+{{ z }} {{ a }} {{ m }} {{ b }}
+</group>

@@ -56,6 +56,8 @@ var pythonBuiltins = func() starlark.StringDict {
 		"str":        pyStr,
 		"repr":       pyRepr,
 		"len":        pyLen,
+		"type":       starlark.NewBuiltin("type", pyTypeBuiltin),
+		"print":      starlark.NewBuiltin("print", pyPrintBuiltin),
 	}
 	for k, v := range pyHelpers() {
 		d[k] = v
@@ -327,7 +329,7 @@ func isInstanceOf(x, classinfo starlark.Value) (bool, error) {
 		}
 		return false, nil
 	}
-	name, ok := pyTypeNames[classinfo]
+	name, ok := typeObjName(classinfo)
 	if !ok {
 		return false, fmt.Errorf("TypeError: isinstance() arg 2 must be a type, a tuple of types, or a union")
 	}

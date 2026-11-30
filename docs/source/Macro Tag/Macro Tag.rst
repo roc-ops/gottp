@@ -110,6 +110,13 @@ Macros can be referenced in group ``macro`` attribute:
     ip address {{ ip }}
    </group>
 
+A group macro's ``data`` dict has its keys in sorted order, the same on every
+parse, so ``data.keys()``, ``for k in data``, ``data.items()`` and
+``str(data)`` (and ``Object.keys(data)`` in JavaScript) give one order
+(`#365 <https://github.com/roc-ops/gottp/issues/365>`_). Python TTP's order is
+the order the record's values were added, which gottp doesn't keep yet
+(`#376 <https://github.com/roc-ops/gottp/issues/376>`_).
+
 Macro Return Values
 -------------------
 
@@ -232,17 +239,16 @@ kept.
 * ``map(function, iterable, ...)`` and ``filter(function, iterable)``. These return a list where Python returns an iterator. A ``for`` loop, ``list()``, ``len()`` and indexing work the same, but the function runs on every item at once.
 * ``divmod(a, b)`` and ``pow(base, exp[, mod])``.
 * ``bin(n)``, ``oct(n)`` and ``hex(n)`` (#212).
-* ``str(x)`` and ``repr(x)`` give Python's text of a value (#233, #332): a string in Python's quotes and escapes (``repr("a")`` is ``'a'``, ``repr("it's")`` is ``"it's"``), lists, tuples, dicts and sets as Python writes them (``str(["a", 1])`` is ``['a', 1]``, ``str({"k": "v"})`` is ``{'k': 'v'}``, ``str((1,))`` is ``(1,)``, ``str(set())`` is ``set()``), ``bytes`` as ``b'x'`` and a float as Python's ``repr`` (``str(1000000.0)`` is ``1000000.0``, where Starlark writes ``1e+06``). A dict keeps its insertion order. ``print`` still writes Starlark's text.
+* ``str(x)`` and ``repr(x)`` give Python's text of a value (#233, #332): a string in Python's quotes and escapes (``repr("a")`` is ``'a'``, ``repr("it's")`` is ``"it's"``), lists, tuples, dicts and sets as Python writes them (``str(["a", 1])`` is ``['a', 1]``, ``str({"k": "v"})`` is ``{'k': 'v'}``, ``str((1,))`` is ``(1,)``, ``str(set())`` is ``set()``), ``bytes`` as ``b'x'`` and a float as Python's ``repr`` (``str(1000000.0)`` is ``1000000.0``, where Starlark writes ``1e+06``). A dict keeps its insertion order. ``print(...)`` writes the same text, with ``sep`` and ``end`` (#367); each ``print`` call writes a line, so ``end=""`` still ends it, and ``file=`` other than ``None`` raises ``TypeError``.
 * ``"..." % args`` and ``"...".format(...)`` are Python's (#332): ``%s`` and ``{}`` write ``str(x)``, ``%r`` and ``{!r}`` write ``repr(x)``, and the flags, widths, precisions and format specs Python takes work (``"%-5s|%05.1f" % (s, x)``, ``"{:>8}".format(s)``, ``"{:,}".format(n)``), where Starlark rejects them. A number's remainder (``n % 2``) is Starlark's ``%``, which is Python's.
 * ``len(s)`` counts a string's characters, not its UTF-8 bytes, so ``len("é")`` is ``1`` (#341). Indexing and slicing a string (``s[0]``, ``s[-1]``, ``s[:3]``, ``s[::-1]``) and the offsets of ``find``, ``rfind``, ``index``, ``rindex``, ``count``, ``startswith`` and ``endswith`` count characters too, as in Python. A string that is all ASCII works as before.
-* ``type(x) == str`` is ``True`` for a string, as in Python, and so for ``int``, ``float``, ``bool``, ``list``, ``tuple``, ``dict``, ``set`` and ``bytes``, with ``!=``, ``type(x) in (str, bytes)`` and ``not in`` (#341). ``type(True) == int`` is ``False``, as in Python. ``type(x)`` itself is still Starlark's type name (``"string"``, ``"dict"``), so ``str(type(x))`` is ``string`` where Python gives ``<class 'str'>``, and a macro written for gottp that compares ``type(x) == "dict"`` keeps working.
+* ``type(x) == str`` is ``True`` for a string, as in Python, and so for ``int``, ``float``, ``bool``, ``list``, ``tuple``, ``dict``, ``set`` and ``bytes``, with ``!=``, ``type(x) in (str, bytes)`` and ``not in`` (#341). ``type(True) == int`` is ``False``, as in Python. ``type(x)`` returns a type object (#367): ``str(type(x))`` is ``<class 'str'>``, ``type(x).__name__`` is ``'str'``, ``type(x)(v)`` makes a value and ``isinstance(x, type(y))`` works. A macro written for gottp when ``type(x)`` returned Starlark's type name keeps working where it compares the call itself: ``type(x) == "dict"``, ``type(x) != "string"``, ``type(x) in ("int", "float")``. A type object kept in a variable and compared with a string later (``t = type(x)``, then ``t == "dict"``) is ``False``, as in Python, and the type built-ins are still functions, so ``{str: f}[type(x)]`` doesn't find ``f``.
 
 Their errors are worded as Python's (``TypeError: type str doesn't define __round__ method``), except a wrong number of arguments, which Starlark reports in its own words. Known differences, all from Starlark's types:
 
 * ``pow`` of a negative number to a fractional power raises ``ValueError``, because Starlark has no complex numbers. ``pow`` with a float uses Go's ``math.Pow``, which can differ from Python in the last bit or two.
 * ``divmod`` returns a tuple, which is a list in the results, as in Python TTP's JSON output.
-* ``isinstance(x, type(y))`` raises ``TypeError``, because Starlark's ``type()`` returns a string; use ``type(x) == type(y)``.
-* ``s %= args`` (``%`` as an augmented assignment) is Starlark's ``%``.
+* ``s %= args`` and ``n **= 2`` are Python's ``%`` and ``**``, as ``s = s % args``. One whose target has a call in it (``d[f()] %= 1``) fails the compile, since gottp evaluates the target twice; assign the key to a variable first.
 
 **Python syntax:** a ``<macro>`` block is Python in TTP, so gottp reads these things Starlark lacks as Python does, and a block that uses them runs instead of being skipped with a compile warning (#212, #228):
 
@@ -250,17 +256,22 @@ Their errors are worded as Python's (``TypeError: type str doesn't define __roun
 * Adjacent string literals are joined, as in Python: ``"a" "b"`` is ``"ab"``, also across lines in brackets, and ``"%s-" "%s" % (a, b)`` formats the joined string.
 * ``\N{name}`` escapes, such as ``"\N{BULLET}"``, are the character Unicode names, in any case (``\N{bullet}``). Unicode's name aliases and Hangul syllable names are not known, so a block that uses one is skipped with a compile warning.
 * An escape Python doesn't know in a string, such as ``"\d+\.\S+"`` or a docstring with ``\S``, keeps its backslash, as in Python (which warns). ``"\xe9"`` and ``"\351"`` are ``é``, as in Python. Raw strings, comments and valid escapes are left alone. String prefixes are read as in Python: upper case (``R"\d"``, ``B"x"``, ``Rb"x"``), ``br"x"`` and ``u"x"``.
+* ``x is y`` and ``x is not y`` (#364). ``x is None``, ``x is True`` and ``x is False`` are exact, as are lists, dicts, sets and functions: ``[1] is [1]`` is ``False`` and ``x is x`` is ``True``. Starlark's strings, numbers, bytes and tuples have no identity, so for them ``is`` means the same type and ``==`` (``"ab" is s`` is ``True`` when ``s == "ab"``), where CPython's answer depends on string interning and its small-int cache. ``type(x) is str`` is ``type(x) == str``.
+* ``**`` and ``**=``, with Python's precedence: ``-2 ** 2`` is ``-4``, ``2 ** 3 ** 2`` is ``512``, ``2 ** -1`` is ``0.5``, and ``0 ** -1`` raises ``ZeroDivisionError``, as ``pow`` does.
+* Set displays, ``{1, 2}``, and set comprehensions, ``{x for x in y}``, are Starlark sets, as ``set([1, 2])``. A set iterates its items in the order they were added, where Python's order follows their hashes (``{3, 1}`` is ``{1, 3}`` in Python), so sort a set before you build a list or text from it. ``{}`` is still an empty dict, as in Python.
 * A string is iterated by its characters: ``for c in s``, comprehensions, ``list(s)``, ``tuple(s)``, ``set(s)``, ``sorted(s)``, ``reversed(s)``, ``enumerate(s)``, ``zip(s, t)``, ``any(s)``, ``all(s)``, ``min(s)``, ``max(s)`` and ``sep.join(s)`` (Starlark raises ``string is not iterable``). A block that defines its own function or variable named ``list``, ``sorted`` and so on keeps it.
 
-Line numbers in compile errors are the block's own. A column can be a few characters further right than written, after a rewritten escape, a bracket added for a generator expression or a ``+`` added between strings.
+Line numbers in compile errors are the block's own. A column can be a few characters further right than written, after a rewritten escape, a bracket added for a generator expression, a ``+`` added between strings or a ``**`` or set display rewritten as a call.
 
-Python syntax that still doesn't compile, so the block is skipped with a compile warning as before: f-strings, ``import``, ``class``, ``try``, ``with``, ``global`` and ``nonlocal``. A string is still not iterable when it is unpacked (``a, b = "ab"``, ``f(*s)``): the macro raises when it runs.
+Python syntax that still doesn't compile, so the block is skipped with a compile warning as before: f-strings, ``import``, ``class``, ``try``, ``with``, ``global`` and ``nonlocal``; and chained comparisons (``0 < x < 10``), chained assignment (``a = b = 0``), unpacking in displays and targets (``{**d}``, ``[*a]``, ``a, *b = x``), ``for ... else``, ``del``, ``assert`` and ``:=`` (`#377 <https://github.com/roc-ops/gottp/issues/377>`_). A string is still not iterable when it is unpacked (``a, b = "ab"``, ``f(*s)``): the macro raises when it runs.
 
 JavaScript Macros
 -----------------
 
 JavaScript macros (``language="js"``) use the goja runtime. They are a gottp
 extension: Python TTP reads every ``<macro>`` as Python.
+
+Every ``<macro language="js">`` block runs in a call's VM, in order, so the functions of every block exist and a later block's function replaces an earlier one's of the same name (#366). A block whose top-level ``let`` or ``const`` repeats an earlier block's fails to load and is skipped, as a block whose code throws is.
 
 Numbers reach a JavaScript macro as JS numbers (float64). An integer beyond int64, such as one from a JSON ``<vars>`` or ``<lookup>`` (a ``*big.Int`` in gottp), and a ``uint64`` from ``to_int`` are numbers too, rounded to the nearest float64 beyond 2\*\*53, as such JSON ints were before gottp kept their digits. They are not BigInts, since JS arithmetic that mixes a BigInt and a number throws.
 

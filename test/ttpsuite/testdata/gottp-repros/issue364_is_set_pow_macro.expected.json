@@ -1,0 +1,40 @@
+[
+ [
+  {
+   "intf": [
+    {
+     "vlan": "30,10,20,10",
+     "intf": "Gi1",
+     "desc": "none",
+     "has_vlan": true,
+     "is_str": true,
+     "vlans": [
+      10,
+      20,
+      30
+     ],
+     "known": true,
+     "mtu": 1042,
+     "sq": 900,
+     "neg": -4,
+     "tower": 512
+    },
+    {
+     "vlan": "5",
+     "intf": "Gi9",
+     "desc": "none",
+     "has_vlan": true,
+     "is_str": true,
+     "vlans": [
+      5
+     ],
+     "known": false,
+     "mtu": 1042,
+     "sq": 25,
+     "neg": -4,
+     "tower": 512
+    }
+   ]
+  }
+ ]
+]

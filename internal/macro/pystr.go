@@ -185,6 +185,9 @@ const (
 	pyStrMethodName = "__gottp_strmethod__"
 	pyTypeEqName    = "__gottp_typeeq__"
 	pyTypeInName    = "__gottp_typein__"
+	pyIsName        = "__gottp_is__"
+	pyPowName       = "__gottp_pow__"
+	pySetName       = "__gottp_set__"
 )
 
 // pyHelpers are the predeclared helpers of rewritePython.
@@ -197,6 +200,9 @@ func pyHelpers() starlark.StringDict {
 		pyStrMethodName: starlark.NewBuiltin(pyStrMethodName, pyStrMethodBuiltin),
 		pyTypeEqName:    starlark.NewBuiltin(pyTypeEqName, pyTypeEqBuiltin),
 		pyTypeInName:    starlark.NewBuiltin(pyTypeInName, pyTypeInBuiltin),
+		pyIsName:        starlark.NewBuiltin(pyIsName, pyIsBuiltin),
+		pyPowName:       starlark.NewBuiltin(pyPowName, pyPow),
+		pySetName:       starlark.Universe["set"],
 	}
 }
 
@@ -422,9 +428,10 @@ func pyStrMethodBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starl
 }
 
 // pyTypeEqBuiltin is a == b where a or b may be a type built-in (str,
-// int, ...) and the other what type() returns, Starlark's type name
-// ("string"): type(x) == str is True for a string, as in Python. Without
-// a type built-in it is Starlark's ==.
+// int, ...) or what type() returns (pyTypeObj): type(x) == str is True
+// for a string, as in Python, and so is type(x) == "string", Starlark's
+// name of the type, which macros written for gottp compare with. Without
+// either it is Starlark's ==.
 func pyTypeEqBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s: want 2 arguments", pyTypeEqName)
@@ -434,8 +441,8 @@ func pyTypeEqBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tupl
 }
 
 func typeEqual(a, b starlark.Value) (bool, error) {
-	na, aType := pyTypeNames[a]
-	nb, bType := pyTypeNames[b]
+	na, aType := typeObjName(a)
+	nb, bType := typeObjName(b)
 	switch {
 	case aType && bType:
 		return na == nb, nil
@@ -451,8 +458,20 @@ func typeEqual(a, b starlark.Value) (bool, error) {
 	return starlark.Equal(a, b)
 }
 
+// typeObjName returns Starlark's name of the type v stands for, a type
+// built-in (str) or a type object (type(x)), and whether it is one.
+func typeObjName(v starlark.Value) (string, bool) {
+	if t, ok := v.(*pyTypeObj); ok {
+		return t.starName, true
+	}
+	name, ok := pyTypeNames[v]
+	return name, ok
+}
+
 // pyTypeInBuiltin is a in b, with typeEqual for the items of a tuple or
-// list b: type(x) in (str, bytes).
+// list b: type(x) in (str, bytes) and type(x) in ("dict", "list"). For a
+// type object a and any other b (a set or dict), a or Starlark's name of
+// its type is in b.
 func pyTypeInBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s: want 2 arguments", pyTypeInName)
@@ -467,7 +486,11 @@ func pyTypeInBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tupl
 			items = append(items, x.Index(i))
 		}
 	default:
-		return starlark.Binary(syntax.IN, a, b)
+		in, err := starlark.Binary(syntax.IN, a, b)
+		if t, ok := a.(*pyTypeObj); ok && err == nil && in == starlark.False {
+			return starlark.Binary(syntax.IN, starlark.String(t.starName), b)
+		}
+		return in, err
 	}
 	for _, item := range items {
 		eq, err := typeEqual(a, item)

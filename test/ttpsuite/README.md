@@ -933,6 +933,9 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue259_group_validate_rule_order_yaml` | the same with `<vars load="yaml">` | passes |
 | `issue259_group_validate_nonstring_keys` | `result=2.5` and `errors=True` add the keys `"2.5"` and `"true"`, as TTP's JSON has them (#259) | passes |
 | `issue80_output_validate_nonstring_keys` | output `validate` with `result=None` and `errors=True` (#80) | passes |
+| `issue364_is_set_pow_macro` | a group macro with `is None`, `is not None`, `type(x) is str`, set displays and comprehensions, `**` and `**=` (#364) | passes |
+| `issue365_macro_data_key_order` | a macro's `data.keys()` is sorted, the same on every parse; TTP's is the order the values were added (#365, #376) | design |
+| `issue367_type_object_and_mod_assign` | `str(type(x))`, `type(x).__name__`, calling `type(1)`, `isinstance(x, type(y))` and `s %= args` (#367) | passes |
 
 ## Source-map parity
 

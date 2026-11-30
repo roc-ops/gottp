@@ -1,0 +1,14 @@
+<macro>
+def m(data):
+    data["t"] = str(type(data["v"]))
+    data["name"] = type(data["n"]).__name__
+    data["conv"] = type(1)(data["n"]) + 1
+    data["inst"] = isinstance(data["v"], type("x"))
+    s = "%s=%05.1f"
+    s %= (data["v"], float(data["n"]))
+    data["s"] = s
+    return data
+</macro>
+<group name="g" macro="m">
+{{ v }} {{ n | to_int }}
+</group>

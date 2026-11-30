@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -147,6 +148,10 @@ func compileStarlarkSource(source string, predeclared starlark.StringDict) (*sta
 	if err != nil {
 		return nil, err
 	}
+	var marks pyMarks
+	if predeclared.Has(pyIndexName) {
+		source, marks = pythonOperators(source)
+	}
 	compile := func(isPredeclared func(string) bool) (*starlark.Program, error) {
 		f, err := fileOptions.Parse("<macro>", source, 0)
 		if err != nil {
@@ -156,7 +161,9 @@ func compileStarlarkSource(source string, predeclared starlark.StringDict) (*sta
 			wrapForIterables(f)
 		}
 		if predeclared.Has(pyIndexName) {
-			rewritePython(f)
+			if err := rewritePython(f, marks); err != nil {
+				return nil, err
+			}
 		}
 		return starlark.FileProgram(f, isPredeclared)
 	}
@@ -466,9 +473,19 @@ func (e *StarlarkEngine) goToStarlark(v interface{}) starlark.Value {
 		}
 		return starlark.NewList(list)
 	case map[string]interface{}:
+		// A Go map has no order: its keys go in sorted, so a macro that
+		// iterates a dict (data.keys(), for k in data, str(data)) gives
+		// the same result every time (#365). Python TTP's order is the
+		// order the record's values were added, which gottp doesn't keep.
+		var buf [16]string
+		keys := buf[:0]
+		for k := range val {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
 		dict := starlark.NewDict(len(val))
-		for k, v := range val {
-			dict.SetKey(starlark.String(k), e.goToStarlark(v))
+		for _, k := range keys {
+			dict.SetKey(starlark.String(k), e.goToStarlark(val[k]))
 		}
 		return dict
 	case nil:
@@ -476,6 +493,16 @@ func (e *StarlarkEngine) goToStarlark(v interface{}) starlark.Value {
 	default:
 		return starlark.String(fmt.Sprintf("%v", v))
 	}
+}
+
+// sortedKeys returns m's keys, sorted.
+func sortedKeys(m map[string]interface{}) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // starlarkToGo converts a Starlark value to a Go value
