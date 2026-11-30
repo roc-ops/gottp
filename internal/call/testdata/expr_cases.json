@@ -1,0 +1,1132 @@
+{
+ "'%s' % x": {
+  "error": false,
+  "args": [
+   "'x'"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "'\\x4'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "'\\x41\\u00e9\\101'": {
+  "error": false,
+  "args": [
+   "'AéA'"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "'a b'.split(maxsplit=0), 'AbC'.lower().upper(), 'x'.replace('x', 'y', 1), 'ab'.center(6, '*')": {
+  "error": false,
+  "args": [
+   "['a b']",
+   "'ABC'",
+   "'y'",
+   "'**ab**'"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "'a' 'b' \"c\"": {
+  "error": false,
+  "args": [
+   "'abc'"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "'a' if x else 'b', 'a' if '' else 'b', 1 if 0 else 2 if 0 else 3": {
+  "error": false,
+  "args": [
+   "'a'",
+   "'b'",
+   "3"
+  ],
+  "tuples": [
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "'a'*1.5": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "'a'+1": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "'a'-'b'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "'a'.nosuch()": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "'a'.upper": {
+  "error": false,
+  "args": [
+   "\u003cbuiltin_function_or_method\u003e"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "'a'[::0]": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "'a,b'.partition(',')": {
+  "error": false,
+  "args": [
+   "['a', ',', 'b']"
+  ],
+  "tuples": [
+   true
+  ],
+  "kwargs": []
+ },
+ "'ab'*3, 3*'ab', 'ab'*-1, [1]*2, (1,)*2, [1]+[2], (1,)+(2,), 'a'+'b'": {
+  "error": false,
+  "args": [
+   "'ababab'",
+   "'ababab'",
+   "''",
+   "[1, 1]",
+   "[1, 1]",
+   "[1, 2]",
+   "[1, 2]",
+   "'ab'"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   true,
+   false,
+   true,
+   false
+  ],
+  "kwargs": []
+ },
+ "'abc'.index('z')": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "'abc'[0], 'abc'[-1], 'abc'[1:], 'abc'[::-1], 'abcdef'[1:5:2], 'abc'[5:], 'héllo'[1], [1,2,3][1:], (1,2,3)[::2], {'a':1}['a']": {
+  "error": false,
+  "args": [
+   "'a'",
+   "'c'",
+   "'bc'",
+   "'cba'",
+   "'bd'",
+   "''",
+   "'é'",
+   "[2, 3]",
+   "[1, 3]",
+   "1"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   true,
+   false
+  ],
+  "kwargs": []
+ },
+ "'abc'[1.0]": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "'abc'[5]": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "'abcdef'[-2:], 'abcdef'[:-2], 'abcdef'[10:-10:-1], 'abcdef'[-100:100], [1,2,3][True]": {
+  "error": false,
+  "args": [
+   "'ef'",
+   "'abcd'",
+   "'fedcba'",
+   "'abcdef'",
+   "2"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "(-8)**0.5": {
+  "error": false,
+  "args": [
+   "\u003ccomplex\u003e"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "(1).bit_length()": {
+  "error": false,
+  "args": [
+   "1"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "(1).real": {
+  "error": false,
+  "args": [
+   "1"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "**1": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "**{'a': 1}, **{'b': 2}": {
+  "error": false,
+  "args": [],
+  "tuples": [],
+  "kwargs": [
+   [
+    "a",
+    "1"
+   ],
+   [
+    "b",
+    "2"
+   ]
+  ]
+ },
+ "**{'tablefmt':'grid'}": {
+  "error": false,
+  "args": [],
+  "tuples": [],
+  "kwargs": [
+   [
+    "tablefmt",
+    "'grid'"
+   ]
+  ]
+ },
+ "**{1: 2}": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "*1": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "*[1, 2], *'ab', k=3": {
+  "error": false,
+  "args": [
+   "1",
+   "2",
+   "'a'",
+   "'b'"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": [
+   [
+    "k",
+    "3"
+   ]
+  ]
+ },
+ "-'a'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "...": {
+  "error": false,
+  "args": [
+   "\u003cellipsis\u003e"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "0 and 1/0, 1 or 1/0": {
+  "error": false,
+  "args": [
+   "0",
+   "1"
+  ],
+  "tuples": [
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "0**-1": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "01": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "0x1F, 0o17, 0b101, 1_000, 1e3, .5, 5., 1E-3, 0_0, 00": {
+  "error": false,
+  "args": [
+   "31",
+   "15",
+   "5",
+   "1000",
+   "1000.0",
+   "0.5",
+   "5.0",
+   "0.001",
+   "0",
+   "0"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "1 +": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1 \u003c 'a'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1 and 2, 0 and 2, 0 or '', '' or 'x', not 1, not '', [] or [1], None or 0": {
+  "error": false,
+  "args": [
+   "2",
+   "0",
+   "''",
+   "'x'",
+   "False",
+   "True",
+   "[1]",
+   "0"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "1 if 1 else 1/0": {
+  "error": false,
+  "args": [
+   "1"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "1 in 'a'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1 in 2": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1 is 1": {
+  "error": false,
+  "args": [
+   "True"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "1%0": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1+2, 7-10, 3*4, 7/2, 7//2, -7//2, 7%3, -7%3, 7%-3, 2**10, 2**-1, 1/3": {
+  "error": false,
+  "args": [
+   "3",
+   "-3",
+   "12",
+   "3.5",
+   "3",
+   "-4",
+   "1",
+   "2",
+   "-2",
+   "1024",
+   "0.5",
+   "0.3333333333333333"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "1, *(2, 3), **{'a': 4}, b=5": {
+  "error": false,
+  "args": [
+   "1",
+   "2",
+   "3"
+  ],
+  "tuples": [
+   false,
+   false,
+   false
+  ],
+  "kwargs": [
+   [
+    "a",
+    "4"
+   ],
+   [
+    "b",
+    "5"
+   ]
+  ]
+ },
+ "1, -2, 3.5, 'a', \"b\", True, None, x, TRUE, none, False": {
+  "error": false,
+  "args": [
+   "1",
+   "-2",
+   "3.5",
+   "'a'",
+   "'b'",
+   "True",
+   "None",
+   "'x'",
+   "True",
+   "None",
+   "False"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "1.5%0": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1.5//0.0": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1.5/0": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1//0": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1/0": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "10**20/3, 2**53+1.0, (2**53+1)/1, 3.0**2, 9**0.5, (-8)**2, (-2.0)**3, 0**0, 0.0**0": {
+  "error": false,
+  "args": [
+   "3.333333333333333e+19",
+   "9007199254740992.0",
+   "9007199254740992.0",
+   "9.0",
+   "3.0",
+   "64",
+   "-8.0",
+   "1",
+   "1.0"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "10**400/1": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "10.0.0.1": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1\u003c2, 2\u003c1, 1\u003c2\u003c3, 1\u003c3\u003c2, 1==1.0, 'a'\u003c'b', [1,2]\u003c[1,3], (1,)\u003c(1,2), 1!=2, 'a' in 'abc', 1 in [1,2], 'k' in {'k':1}, 3 not in (1,2)": {
+  "error": false,
+  "args": [
+   "True",
+   "False",
+   "True",
+   "False",
+   "True",
+   "True",
+   "True",
+   "True",
+   "True",
+   "True",
+   "True",
+   "True",
+   "True"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "1\u003c\u003c-1": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1[0]": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1abc": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1e300**2": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "1j": {
+  "error": false,
+  "args": [
+   "\u003ccomplex\u003e"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "2**64, -2**63, 10**30 + 1": {
+  "error": false,
+  "args": [
+   "18446744073709551616",
+   "-9223372036854775808",
+   "1000000000000000000000000000001"
+  ],
+  "tuples": [
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "7.5//2, -7.5//2, -7.5%2, 7.5%-2, 0.1+0.2, 1e308*10, -1e308*10, 2.0**0.5, 1/7*7": {
+  "error": false,
+  "args": [
+   "3.0",
+   "-4.0",
+   "0.5",
+   "-0.5",
+   "0.30000000000000004",
+   "inf",
+   "-inf",
+   "1.4142135623730951",
+   "1.0"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "N/A": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "None is None, None is not None, True is True, x is None, 1 == True, 2**63 == 2.0**63, 0.1 == 1/10, float_nan != 1": {
+  "error": false,
+  "args": [
+   "True",
+   "False",
+   "True",
+   "False",
+   "True",
+   "True",
+   "True",
+   "True"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "True+True, True*3, -True, ~5, ~True, +False, 5\u00263, 5^3, 6\u003e\u003e1, 1\u003c\u003c10, True\u0026False, True^True": {
+  "error": false,
+  "args": [
+   "2",
+   "3",
+   "-1",
+   "-6",
+   "-2",
+   "0",
+   "1",
+   "6",
+   "3",
+   "1024",
+   "False",
+   "False"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "[*1]": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "[*[1], *(2,)], {**{'a': 1}, 'b': 2}, {'a': 1, 'a': 2}, {1: 'x', True: 'y'}[1]": {
+  "error": false,
+  "args": [
+   "[1, 2]",
+   "{'a': 1, 'b': 2}",
+   "{'a': 2}",
+   "'y'"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "[1, 2], (3, 4), (5,), (), {'a': 1}, []": {
+  "error": false,
+  "args": [
+   "[1, 2]",
+   "[3, 4]",
+   "[5]",
+   "[]",
+   "{'a': 1}",
+   "[]"
+  ],
+  "tuples": [
+   false,
+   true,
+   true,
+   true,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "[1] \u003c (1,)": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "[1]+(1,)": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "[][0]": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "[i for i in 'ab']": {
+  "error": false,
+  "args": [
+   "['a', 'b']"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "[{1, 2}]": {
+  "error": false,
+  "args": [
+   "[\u003cset\u003e]"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "__name__": {
+  "error": false,
+  "args": [
+   "'ttp.utils.get_attributes'"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "a ; b": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "a b": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "a.b": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "a=1, **{'a': 2}": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "auto-decision": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "f'{\"é\"!a}', f'{12:{3}}', f'{255:#x}', f'{0.25:%}', f'{\"ab\":*^7}', f'{True:\u003e5}', rf'\\d{x}', f\"{'q'}\"": {
+  "error": false,
+  "args": [
+   "\"'\\\\xe9'\"",
+   "' 12'",
+   "'0xff'",
+   "'25.000000%'",
+   "'**ab***'",
+   "'    1'",
+   "'\\\\dx'",
+   "'q'"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "f'{(1,2):\u003e3}'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "f'{1,2}', f'{[1, \"a\"]}', f'{ {\"k\": 1} }', f'{None}', f'{True}', f'{1.0}', f'{x=}', f'{1 + 1 = }', f'{x = !s}'": {
+  "error": false,
+  "args": [
+   "'(1, 2)'",
+   "\"[1, 'a']\"",
+   "\"{'k': 1}\"",
+   "'None'",
+   "'True'",
+   "'1.0'",
+   "\"x='x'\"",
+   "'1 + 1 = 2'",
+   "'x = x'"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "f'{None:\u003e3}'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "f'{x'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "f'{x:d}'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "f'{x}', f'{1+1}', f'{\"a\"!r}', f'{x!r:\u003e6}', f'{3.14159:.2f}', f'{42:05d}', f'{{}}', f'a{1}b{2}c'": {
+  "error": false,
+  "args": [
+   "'x'",
+   "'2'",
+   "\"'a'\"",
+   "\"   'x'\"",
+   "'3.14'",
+   "'00042'",
+   "'{}'",
+   "'a1b2c'"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "f'{}'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "f'}'": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "floatfmt='.'+'2f'": {
+  "error": false,
+  "args": [],
+  "tuples": [],
+  "kwargs": [
+   [
+    "floatfmt",
+    "'.2f'"
+   ]
+  ]
+ },
+ "g if 0 else h": {
+  "error": false,
+  "args": [
+   "'h'"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "g if 1 else g": {
+  "error": false,
+  "args": [
+   "'g'"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "lambda: 1": {
+  "error": false,
+  "args": [
+   "\u003cfunction\u003e"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "len('x')": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "r'\\d+' + '\\t'": {
+  "error": false,
+  "args": [
+   "'\\\\d+\\t'"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "re": {
+  "error": false,
+  "args": [
+   "\u003cmodule\u003e"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "tablefmt=f'grid'": {
+  "error": false,
+  "args": [],
+  "tuples": [],
+  "kwargs": [
+   [
+    "tablefmt",
+    "'grid'"
+   ]
+  ]
+ },
+ "x := 1": {
+  "error": false,
+  "args": [
+   "1"
+  ],
+  "tuples": [
+   false
+  ],
+  "kwargs": []
+ },
+ "x(1)": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "x.upper(), 'a,b'.split(','), '-'.join(['a', 'b']), 'abc'.startswith(('x', 'a')), ' a '.strip(), '{}-{}'.format(1, 'b'), 'abc'.find('c'), 'a'.zfill(3)": {
+  "error": false,
+  "args": [
+   "'X'",
+   "['a', 'b']",
+   "'a-b'",
+   "True",
+   "'a'",
+   "'1-b'",
+   "2",
+   "'00a'"
+  ],
+  "tuples": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "kwargs": []
+ },
+ "{**1}": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "{[1]:2}": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ },
+ "{}['a']": {
+  "error": true,
+  "args": null,
+  "tuples": null,
+  "kwargs": null
+ }
+}

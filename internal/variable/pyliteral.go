@@ -705,3 +705,11 @@ func pyKeyIdentity(k interface{}) string {
 	}
 	return fmt.Sprintf("%T:%v", k, k)
 }
+
+// DecodeEscapes applies Python's string escapes to the body of a str
+// literal that isn't raw, as Python's tokenizer does; see
+// decodePythonEscapes. It doesn't check the escapes: a caller that must
+// reject the ones Python rejects (a short \x, \N{...}) checks them first.
+func DecodeEscapes(body string) string {
+	return decodePythonEscapes(body)
+}

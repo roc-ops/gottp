@@ -47,9 +47,11 @@ type Call struct {
 	// KwargStrs maps each keyword argument to its value as a string; nil
 	// when the call has none.
 	KwargStrs map[string]interface{}
-	// Notes describe the arguments that aren't Python literals, which are
-	// passed as their raw text (see Parse).
-	Notes []string
+	// Notes describe the arguments that are bare words Python fails to
+	// evaluate (auto-decision, 10.0.0.1), which are passed as their raw
+	// text (see Parse); BareWords are those arguments.
+	Notes     []string
+	BareWords []string
 
 	// strArg[i] is true when Args[i] is a string, which a template
 	// variable of that name replaces (ResolvedStrs).
@@ -210,11 +212,11 @@ func Parse(text string) (*Call, error) {
 	}
 	c := &Call{Name: name, Text: text}
 	if hasOptions && options != "" {
-		args, tuples, unhash, kwargs, notes, err := parseArgs(text, len(text)-1-len(options), options)
+		args, tuples, unhash, kwargs, notes, bare, err := parseArgs(text, len(text)-1-len(options), options)
 		if err != nil {
-			return nil, fmt.Errorf("cannot read the arguments of %q: %v", text, err)
+			return nil, fmt.Errorf("cannot read the arguments of %q: %w", text, err)
 		}
-		c.Args, c.tupleArg, c.unhashArg, c.Kwargs, c.Notes = args, tuples, unhash, kwargs, notes
+		c.Args, c.tupleArg, c.unhashArg, c.Kwargs, c.Notes, c.BareWords = args, tuples, unhash, kwargs, notes, bare
 	}
 	c.derive()
 	return c, nil
@@ -225,7 +227,7 @@ func Parse(text string) (*Call, error) {
 // tuple marks and Unhashable types; the others are no tuples. An argument i with literal[i]
 // true is never replaced by a template variable (ResolvedStrs).
 func (c *Call) WithArgs(args []interface{}, kwargs []Kwarg, literal []bool) *Call {
-	n := &Call{Name: c.Name, Text: c.Text, Args: args, Kwargs: kwargs, Notes: c.Notes}
+	n := &Call{Name: c.Name, Text: c.Text, Args: args, Kwargs: kwargs, Notes: c.Notes, BareWords: c.BareWords}
 	for i := range args {
 		if c.IsTuple(i) {
 			if n.tupleArg == nil {
@@ -314,75 +316,192 @@ func isSpace(c byte) bool {
 }
 
 // parseArgs evaluates options as Python call arguments, as TTP does with
-// eval("_get_args_kwargs(" + options + ")"). Each argument is a Python
-// literal, with bare names read as TTP's _UndefSubst reads them. An
-// argument that isn't a literal is passed as its raw text, with a note
-// (Notes): Python TTP evaluates it as an expression, or fails on it. Only
-// call syntax that no Python call has is an error: an unterminated string,
-// unbalanced brackets, an empty argument, a positional argument after a
-// keyword argument, a repeated keyword argument and literals nested too
-// deeply. text is the whole call and off is the offset of options in it,
-// for the notes. tuples[i] is true when args[i] is a tuple; tuples is nil
-// when none is. unhash[i] is Call.Unhashable(i); unhash is nil when every
-// argument is hashable.
-func parseArgs(text string, off int, s string) (args []interface{}, tuples []bool, unhash []string, kwargs []Kwarg, notes []string, err error) {
+// eval("_get_args_kwargs(" + options + ")"). A literal is read as Python
+// reads it, with bare names read as TTP's _UndefSubst reads them; any other
+// argument is evaluated as a Python expression (evalArg), *x and **x
+// unpacking included. A bare word such as auto-decision or 10.0.0.1, which
+// Python fails to evaluate, is passed as its raw text, with a note (Notes).
+// Everything else that Python fails on, and every expression gottp doesn't
+// evaluate, is an error, as are call syntax that no Python call has (an
+// unterminated string, unbalanced brackets, an empty argument, a
+// positional argument after a keyword argument, a repeated keyword
+// argument) and literals nested too deeply. text is the whole call and off
+// is the offset of options in it, for the notes. tuples[i] is true when
+// args[i] is a tuple; tuples is nil when none is.
+func parseArgs(text string, off int, s string) (args []interface{}, tuples []bool, unhash []string, kwargs []Kwarg, notes, bare []string, err error) {
 	segs, err := splitArgs(s)
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
+	}
+	sawDoubleStar := false
+	addArg := func(v interface{}, tuple bool, kind string) {
+		if tuple {
+			for len(tuples) < len(args) {
+				tuples = append(tuples, false)
+			}
+			tuples = append(tuples, true)
+		}
+		if kind != "" {
+			for len(unhash) < len(args) {
+				unhash = append(unhash, "")
+			}
+			unhash = append(unhash, kind)
+		}
+		args = append(args, v)
+	}
+	// starKeys are the keyword arguments a **x gave.
+	starKeys := map[string]bool{}
+	addKwarg := func(key string, v interface{}, fromStar bool) error {
+		for _, kw := range kwargs {
+			if kw.Key == key {
+				if fromStar || starKeys[key] {
+					return fmt.Errorf("keyword argument %s is given twice: Python TTP fails with TypeError: _get_args_kwargs() got multiple values for keyword argument '%s', and exits", key, key)
+				}
+				return fmt.Errorf("keyword argument repeated: %s", key)
+			}
+		}
+		kwargs = append(kwargs, Kwarg{Key: key, Value: v})
+		if fromStar {
+			starKeys[key] = true
+		}
+		return nil
 	}
 	for _, seg := range segs {
 		i := seg.start
-		key := ""
-		if variable.IdentStartAt(s, i) {
+		key, star := "", ""
+		switch {
+		case strings.HasPrefix(s[i:seg.end], "**"):
+			star, i = "**", skipSpace(s, i+2)
+		case s[i] == '*':
+			star, i = "*", skipSpace(s, i+1)
+		case variable.IdentStartAt(s, i):
 			j := variable.IdentEnd(s, i)
 			k := skipSpace(s, j)
 			if k < seg.end && s[k] == '=' && (k+1 >= seg.end || s[k+1] != '=') {
 				key = s[i:j]
 				i = skipSpace(s, k+1)
 				if i >= seg.end {
-					return nil, nil, nil, nil, nil, fmt.Errorf("keyword argument %s has no value", key)
+					return nil, nil, nil, nil, nil, nil, fmt.Errorf("keyword argument %s has no value", key)
 				}
 			}
+		}
+		if i >= seg.end {
+			return nil, nil, nil, nil, nil, nil, fmt.Errorf("argument %s is not valid Python (SyntaxError: invalid syntax): Python TTP fails to read it and exits", s[seg.start:seg.end])
 		}
 		raw := s[i:seg.end]
-		v, next, tuple, kind, err := variable.PythonValueHashAt(raw, 0, true)
-		switch {
-		case err == nil && skipSpace(raw, next) == len(raw):
-		case err != nil && strings.Contains(err.Error(), "nested more than"):
-			return nil, nil, nil, nil, nil, fmt.Errorf("%v at offset %d", err, i)
-		case errors.Is(err, variable.ErrBytesLiteral):
-			return nil, nil, nil, nil, nil, fmt.Errorf("argument %s: %w", raw, err)
-		default:
-			v, tuple, kind = raw, false, ""
-			notes = append(notes, rawArgNote(text, off+i, off+seg.end, raw))
+		if star == "" && key == "" && sawDoubleStar {
+			return nil, nil, nil, nil, nil, nil, fmt.Errorf("positional argument follows keyword argument unpacking")
 		}
-		if key != "" {
-			for _, kw := range kwargs {
-				if kw.Key == key {
-					return nil, nil, nil, nil, nil, fmt.Errorf("keyword argument repeated: %s", key)
+		if star == "" && key == "" && len(kwargs) > 0 {
+			return nil, nil, nil, nil, nil, nil, fmt.Errorf("positional argument follows keyword argument")
+		}
+		if star == "*" && sawDoubleStar {
+			return nil, nil, nil, nil, nil, nil, fmt.Errorf("iterable argument unpacking follows keyword argument unpacking")
+		}
+		val, err := evalArg(raw)
+		if err == nil {
+			err = checkSize(val)
+		}
+		if err != nil {
+			var ee *exprError
+			if !errors.As(err, &ee) {
+				return nil, nil, nil, nil, nil, nil, fmt.Errorf("argument %s: %w", raw, err)
+			}
+			if errors.Is(err, variable.ErrBytesLiteral) {
+				return nil, nil, nil, nil, nil, nil, fmt.Errorf("argument %s: %w", raw, err)
+			}
+			setText := star == "" && ee.kind == errUnsupported && ee.msg == errSetDisplay && strings.HasPrefix(raw, "{")
+			if star == "" && (ee.kind != errUnsupported && lenientBareWord(raw) || setText) {
+				// Python TTP fails on it and exits (or, for a set
+				// display such as an unquoted format string {x}, passes
+				// a set, which its functions fail on); gottp keeps its
+				// text, as it always has, and warns.
+				if setText {
+					notes = append(notes, setArgNote(text, raw))
+				} else {
+					notes = append(notes, rawArgNote(text, off+i, off+seg.end, raw))
+				}
+				bare = append(bare, raw)
+				if key != "" {
+					if err := addKwarg(key, raw, false); err != nil {
+						return nil, nil, nil, nil, nil, nil, err
+					}
+				} else {
+					addArg(raw, false, "")
+				}
+				continue
+			}
+			return nil, nil, nil, nil, nil, nil, exprArgError(star+raw, ee)
+		}
+		switch star {
+		case "*":
+			items, ok := iterate(val)
+			if !ok {
+				return nil, nil, nil, nil, nil, nil, exprArgError(star+raw, pyErr("TypeError", "_get_args_kwargs() argument after * must be an iterable, not %s", typeName(val)).(*exprError))
+			}
+			for _, item := range items {
+				v, tuple, err := exportValue(item)
+				if err != nil {
+					return nil, nil, nil, nil, nil, nil, exprArgError(star+raw, err.(*exprError))
+				}
+				addArg(v, tuple, unhashKind(item))
+			}
+		case "**":
+			d, ok := val.(*pyDict)
+			if !ok {
+				return nil, nil, nil, nil, nil, nil, exprArgError(star+raw, pyErr("TypeError", "_get_args_kwargs() argument after ** must be a mapping, not %s", typeName(val)).(*exprError))
+			}
+			for j, k := range d.keys {
+				ks, ok := k.(string)
+				if !ok {
+					return nil, nil, nil, nil, nil, nil, exprArgError(star+raw, pyErr("TypeError", "keywords must be strings").(*exprError))
+				}
+				v, _, err := exportValue(d.vals[j])
+				if err != nil {
+					return nil, nil, nil, nil, nil, nil, exprArgError(star+raw, err.(*exprError))
+				}
+				if err := addKwarg(ks, v, true); err != nil {
+					return nil, nil, nil, nil, nil, nil, fmt.Errorf("argument %s: %v", star+raw, err)
 				}
 			}
-			kwargs = append(kwargs, Kwarg{Key: key, Value: v})
-		} else {
-			if len(kwargs) > 0 {
-				return nil, nil, nil, nil, nil, fmt.Errorf("positional argument follows keyword argument")
+			sawDoubleStar = true
+		default:
+			v, tuple, err := exportValue(val)
+			if err != nil {
+				return nil, nil, nil, nil, nil, nil, exprArgError(raw, err.(*exprError))
 			}
-			if tuple {
-				if tuples == nil {
-					tuples = make([]bool, len(segs))
+			if key != "" {
+				if err := addKwarg(key, v, false); err != nil {
+					return nil, nil, nil, nil, nil, nil, err
 				}
-				tuples[len(args)] = true
+			} else {
+				addArg(v, tuple, unhashKind(val))
 			}
-			if kind != "" {
-				if unhash == nil {
-					unhash = make([]string, len(segs))
-				}
-				unhash[len(args)] = kind
-			}
-			args = append(args, v)
 		}
 	}
-	return args, tuples, unhash, kwargs, notes, nil
+	if tuples != nil {
+		for len(tuples) < len(args) {
+			tuples = append(tuples, false)
+		}
+	}
+	if unhash != nil {
+		for len(unhash) < len(args) {
+			unhash = append(unhash, "")
+		}
+	}
+	return args, tuples, unhash, kwargs, notes, bare, nil
+}
+
+// exprArgError is the error for an argument that Python fails on or that
+// gottp doesn't evaluate.
+func exprArgError(raw string, e *exprError) error {
+	switch e.kind {
+	case errSyntax:
+		return fmt.Errorf("argument %s is not valid Python (%s): Python TTP fails to read it and exits", raw, e.msg)
+	case errPython:
+		return fmt.Errorf("argument %s: Python TTP evaluates it, fails with %s, and exits", raw, e.msg)
+	}
+	return fmt.Errorf("argument %s is a Python expression that gottp doesn't evaluate: %s. gottp evaluates literals, names, f-strings, operators, comparisons, conditional expressions, subscripts and str methods", raw, e.msg)
 }
 
 // argSpan is one argument of a call's options: s[start:end], trimmed.
@@ -457,50 +576,36 @@ func splitArgs(s string) ([]argSpan, error) {
 	return spans, nil
 }
 
-// rawArgNote describes an argument that isn't a Python literal, which
-// gottp passes as its raw text. text[start:end] is the argument in the
-// call.
+// rawArgNote describes a bare word that Python TTP fails to evaluate,
+// which gottp passes as its raw text. text[start:end] is the argument in
+// the call.
 func rawArgNote(text string, start, end int, raw string) string {
-	if isBareWord(raw) {
-		quoted := `"` + strings.ReplaceAll(raw, `\`, `\\`) + `"`
-		return fmt.Sprintf(`argument %s of %s is not a Python literal: Python TTP evaluates it as a Python expression and fails; gottp uses its text %q. Quote it, e.g. %s, so that Python TTP reads it too`,
-			raw, text, raw, text[:start]+quoted+text[end:])
-	}
-	return fmt.Sprintf(`argument %s of %s is a Python expression, not a literal: Python TTP evaluates it; gottp passes its text %q unevaluated`,
-		raw, text, raw)
+	quoted := `"` + strings.ReplaceAll(raw, `\`, `\\`) + `"`
+	return fmt.Sprintf(`argument %s of %s is not a Python literal: Python TTP evaluates it as a Python expression and fails; gottp uses its text %q. Quote it, e.g. %s, so that Python TTP reads it too`,
+		raw, text, raw, text[:start]+quoted+text[end:])
 }
 
-// UnreadableArgs returns the arguments in options (a call's text between
-// its parentheses) that Python TTP can't evaluate, so that its
-// get_attributes logs the error and exits (SystemExit): bare words such as
-// a.b or a b (isBareWord) and text with a character no Python expression
-// has outside a string (";", "$", "?", "`"). Literals, and expressions
-// Python can evaluate, aren't among them; nor is anything when options
-// isn't call syntax (Parse fails on that).
-func UnreadableArgs(options string) []string {
-	segs, err := splitArgs(options)
-	if err != nil {
-		return nil
+// setArgNote describes an argument that is a Python set display, such as
+// an unquoted format string ({x}), which gottp passes as its text.
+func setArgNote(text, raw string) string {
+	return fmt.Sprintf(`argument %s of %s is a Python set display: Python TTP evaluates it to a set, which its functions fail on; gottp uses its text %q. Quote it so that Python TTP reads it too`, raw, text, raw)
+}
+
+// lenientBareWord reports a bare word (isBareWord) that Python fails to
+// evaluate and gottp passes as its text with a note, as it always has: one
+// without a Python keyword (1 in 2 is an expression, not a word) and
+// without a character no Python expression has outside a string (";",
+// "$", "?", "`"), which fail the compile.
+func lenientBareWord(raw string) bool {
+	if !isBareWord(raw) || strings.ContainsAny(raw, ";$?`") {
+		return false
 	}
-	var out []string
-	for _, seg := range segs {
-		i := seg.start
-		if variable.IdentStartAt(options, i) {
-			j := variable.IdentEnd(options, i)
-			k := skipSpace(options, j)
-			if k < seg.end && options[k] == '=' && (k+1 >= seg.end || options[k+1] != '=') {
-				i = skipSpace(options, k+1)
-			}
-		}
-		raw := options[i:seg.end]
-		if _, next, _, err := variable.PythonValueTupleAt(raw, 0, true); err == nil && skipSpace(raw, next) == len(raw) {
-			continue
-		}
-		if isBareWord(raw) || !strings.ContainsAny(raw, `"'`) && strings.ContainsAny(raw, ";$?`") {
-			out = append(out, raw)
+	for _, w := range strings.FieldsFunc(raw, func(r rune) bool { return !variable.IsIdentRune(r) }) {
+		if pyKeywords[w] && w != "True" && w != "False" && w != "None" {
+			return false
 		}
 	}
-	return out
+	return true
 }
 
 // isBareWord reports an unquoted word such as auto-decision or 10.0.0.1,

@@ -1,0 +1,6 @@
+<group name="g">
+x {{ w | sformat("a"+"{}") }} {{ u | replace("a", "b"*2) }}
+y {{ v | set(1+2) }}
+z {{ s | prepend(f"{'ab'.upper()}-") | append('-'.join(['x', 'y'])) }}
+q {{ n | to_int | set(2**3 if True else 0) }}
+</group>

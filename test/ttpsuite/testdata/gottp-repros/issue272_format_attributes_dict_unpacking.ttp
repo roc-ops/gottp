@@ -1,0 +1,4 @@
+<group name="g">
+i {{ v }} {{ n }}
+</group>
+<output format="tabulate" path="g" format_attributes="**{'tablefmt':'grid'}"/>

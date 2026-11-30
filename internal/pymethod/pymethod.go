@@ -260,3 +260,27 @@ func Names(typ string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// init lets package call evaluate str methods and format specs in the
+// Python expressions of call arguments (#272).
+func init() {
+	call.StrMethod = func(self string, c *call.Call) (interface{}, bool, error) {
+		t := strType
+		m, ok := t.methods[c.Name]
+		if !ok || m.attr {
+			return nil, false, nil
+		}
+		r, err := m.fn(self, &args{typ: t.name, name: c.Name, pos: c.Args, kw: c.Kwargs, call: c})
+		if e, ok := err.(*Error); ok {
+			return nil, true, &call.Exception{Type: e.Type, Msg: e.Msg}
+		}
+		return r, true, err
+	}
+	call.FormatSpec = func(v interface{}, spec string) (string, error) {
+		s, err := formatValue(v, spec)
+		if e, ok := err.(*Error); ok {
+			return "", &call.Exception{Type: e.Type, Msg: e.Msg}
+		}
+		return s, err
+	}
+}
