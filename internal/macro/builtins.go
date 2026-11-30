@@ -24,12 +24,24 @@ import (
 //     Python returns a complex number, which Starlark doesn't have.
 //
 // It also holds the helper that makes for loops iterate a string by its
-// characters (see wrapForIterables, #212). Only str and repr shadow a
-// Starlark built-in: they give a bytes value as Python's repr, b'...'
-// (#233), where Starlark's str decodes it, and otherwise call Starlark's.
-// A new dict is returned each call, so callers may add to it.
+// characters (see wrapForIterables, #212), and the helpers of
+// rewritePython. str, repr and len shadow Starlark's built-ins: str and
+// repr give Python's text of a value ('a', ['a', 1], {'k': 1}, b'x',
+// 1000000.0) (#233, #332), and len counts a string's characters, not its
+// bytes (#341). A new dict is returned each call, so callers may add to
+// it.
 func PythonBuiltins() starlark.StringDict {
-	return starlark.StringDict{
+	d := make(starlark.StringDict, len(pythonBuiltins))
+	for k, v := range pythonBuiltins {
+		d[k] = v
+	}
+	return d
+}
+
+// pythonBuiltins are PythonBuiltins' values, made once: a built-in can't
+// be changed, so every macro block shares them.
+var pythonBuiltins = func() starlark.StringDict {
+	d := starlark.StringDict{
 		pyIterName:   starlark.NewBuiltin(pyIterName, pyIter),
 		"round":      starlark.NewBuiltin("round", pyRound),
 		"isinstance": starlark.NewBuiltin("isinstance", pyIsinstance),
@@ -43,29 +55,13 @@ func PythonBuiltins() starlark.StringDict {
 		"hex":        starlark.NewBuiltin("hex", pyIntString(16, "0x")),
 		"str":        pyStr,
 		"repr":       pyRepr,
+		"len":        pyLen,
 	}
-}
-
-// pyStr and pyRepr are str and repr (see pyBytesAsRepr). pyStr is one
-// value, so that isinstance knows it as str.
-var (
-	pyStr  = starlark.NewBuiltin("str", pyBytesAsRepr("str"))
-	pyRepr = starlark.NewBuiltin("repr", pyBytesAsRepr("repr"))
-)
-
-// pyBytesAsRepr returns str or repr: a bytes argument gives Python's repr
-// of it, and any other call is Starlark's built-in of that name.
-func pyBytesAsRepr(name string) func(*starlark.Thread, *starlark.Builtin, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
-	builtin := starlark.Universe[name].(*starlark.Builtin)
-	return func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-		if len(args) == 1 && len(kwargs) == 0 {
-			if b, ok := args[0].(starlark.Bytes); ok {
-				return starlark.String(pyBytesRepr(string(b))), nil
-			}
-		}
-		return starlark.Call(thread, builtin, args, kwargs)
+	for k, v := range pyHelpers() {
+		d[k] = v
 	}
-}
+	return d
+}()
 
 // pyBytesRepr is Python's repr of bytes b: b'...', in double quotes when b
 // has a single quote and no double quote, with \\, \t, \n, \r, the quote and

@@ -1,0 +1,13 @@
+<macro>
+def m(data):
+    data["as_str"] = str([data["intf"], 1, 1.5, None, True])
+    data["dict_str"] = str({"name": data["intf"], "vlans": (10,)})
+    data["repr"] = repr(data["intf"])
+    data["pct"] = "%s|%r|%5s|%-4d|%.2f" % (["a"], data["intf"], "x", 7, 2.0 / 3)
+    data["fmt"] = "{} {!r} {:>6} {:.1f} {k}".format({"a": 1}, "q", "r", 1000000.0, k=set())
+    data["big"] = str(1000000.0)
+    return data
+</macro>
+<group name="i" macro="m">
+interface {{ intf }}
+</group>

@@ -131,9 +131,10 @@ var ErrBlockSteps = errors.New("macro block's top-level code did not finish")
 // (DefaultMaxDepth) and Python's names for errors (nameError).
 func initBlock(prog *starlark.Program, predeclared starlark.StringDict) (starlark.StringDict, error) {
 	thread := &starlark.Thread{Name: "macro"}
-	done := armStarlark(thread, compileLimits)
+	var g guard
+	g.arm(thread, compileLimits)
 	globals, err := prog.Init(thread, predeclared)
-	err = done(err)
+	err = g.done(thread, err)
 	if errors.Is(err, ErrLimit) {
 		return globals, fmt.Errorf("%w: it ran %d Starlark steps, gottp's limit, perhaps in a loop that never ends; Python TTP would hang loading it", ErrBlockSteps, uint64(MaxBlockSteps))
 	}
@@ -153,6 +154,9 @@ func compileStarlarkSource(source string, predeclared starlark.StringDict) (*sta
 		}
 		if predeclared.Has(pyIterName) {
 			wrapForIterables(f)
+		}
+		if predeclared.Has(pyIndexName) {
+			rewritePython(f)
 		}
 		return starlark.FileProgram(f, isPredeclared)
 	}
@@ -391,7 +395,7 @@ func (e *StarlarkEngine) ExecuteMacroStarlarkOn(thread *starlark.Thread, name st
 	e.mu.RLock()
 	fn := e.globals[name]
 	e.mu.RUnlock()
-	return callMacro(thread, name, fn, dataVal, compileLimits)
+	return callMacro(thread, name, fn, dataVal, compileLimits, nil)
 }
 
 // ExecuteMacro executes a Starlark macro function

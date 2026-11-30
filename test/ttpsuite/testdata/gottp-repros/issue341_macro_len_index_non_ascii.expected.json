@@ -1,0 +1,19 @@
+[
+ [
+  {
+   "i": {
+    "desc": "Café — uplink",
+    "intf": "Gi1",
+    "len": 13,
+    "first": "C",
+    "last": "k",
+    "head": "Caf",
+    "rev": "knilpu — éfaC",
+    "dash_at": 5,
+    "is_str": true,
+    "not_int": true,
+    "kind": "text"
+   }
+  }
+ ]
+]

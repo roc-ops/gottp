@@ -117,8 +117,9 @@ const guardEvery = 256
 // timeEvery is how many checks pass between reads of the clock.
 const timeEvery = 64
 
-// guard enforces Limits on one call on a Starlark thread, through the
-// thread's OnMaxSteps hook.
+// guard enforces Limits on one call at a time on a Starlark thread,
+// through the thread's OnMaxSteps hook. A guard may be armed again for
+// the next call once done; it isn't safe for concurrent use.
 type guard struct {
 	l         Limits
 	base      uint64 // the thread's steps when the call began
@@ -126,31 +127,40 @@ type guard struct {
 	deadline  time.Time
 	checks    int
 	hit       error
+	fn        func(*starlark.Thread) // check, as the hook
 }
 
-// armStarlark sets l on thread for one call and returns the function to
-// call when the call returns, with its error: it clears the limits off
-// the thread, so it can run another call, and returns the call's error,
-// the limit's when the call hit one. Limits with no field set do nothing.
-func armStarlark(thread *starlark.Thread, l Limits) func(error) error {
+// arm sets l on thread for one call; done must follow when it returns.
+// Limits with no field set do nothing.
+func (g *guard) arm(thread *starlark.Thread, l Limits) {
+	g.l, g.hit, g.checks = l, nil, 0
 	if l == (Limits{}) {
-		return func(err error) error { return err }
+		return
 	}
-	g := &guard{l: l, base: thread.Steps, baseDepth: thread.CallStackDepth()}
+	g.base, g.baseDepth = thread.Steps, thread.CallStackDepth()
 	if l.Timeout > 0 {
 		g.deadline = time.Now().Add(l.Timeout)
 	}
-	thread.OnMaxSteps = g.check
+	if g.fn == nil {
+		g.fn = g.check
+	}
+	thread.OnMaxSteps = g.fn
 	thread.SetMaxExecutionSteps(g.next(thread))
-	return func(err error) error {
-		thread.OnMaxSteps = nil
-		thread.SetMaxExecutionSteps(^uint64(0))
-		thread.Uncancel()
-		if g.hit != nil {
-			return g.hit
-		}
+}
+
+// done clears the limits off thread, so it can run another call, and
+// returns err, the call's error, or the limit's when the call hit one.
+func (g *guard) done(thread *starlark.Thread, err error) error {
+	if g.l == (Limits{}) {
 		return err
 	}
+	thread.OnMaxSteps = nil
+	thread.SetMaxExecutionSteps(^uint64(0))
+	thread.Uncancel()
+	if g.hit != nil {
+		return g.hit
+	}
+	return err
 }
 
 // next is the step count of the guard's next check.

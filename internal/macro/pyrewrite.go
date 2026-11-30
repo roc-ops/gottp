@@ -1,0 +1,344 @@
+package macro
+
+import (
+	"go.starlark.net/syntax"
+)
+
+// rewritePython rewrites the operations of f, a macro block, whose
+// Python meaning differs from Starlark's into calls of the helpers in
+// pystr.go (#332, #341), which do what Python does and otherwise what
+// Starlark does:
+//   - x % y, Python's printf-style formatting of a string x;
+//   - x.format(...), Python's str.format;
+//   - x[i] (unless i is a string literal, a dict key) and x[lo:hi:step],
+//     which index and slice a string by characters;
+//   - x.find(...), rfind, index, rindex, count, startswith and endswith,
+//     whose offsets count characters;
+//   - a == b and a != b where a or b is a type built-in (str, int, ...) or
+//     a call of type(), and type(x) in (...) and not in, so that
+//     type("a") == str is True.
+//
+// An assignment's target (x[i] = v, x[i] += 1) stays as it is. A name the
+// block binds itself (a function or variable called type or str) isn't a
+// built-in, so its comparisons stay as they are.
+func rewritePython(f *syntax.File) {
+	bound := boundNames(f)
+	rw := &pyRewriter{bound: bound}
+	for _, stmt := range f.Stmts {
+		rw.stmt(stmt)
+	}
+}
+
+type pyRewriter struct {
+	bound map[string]bool
+}
+
+// typeBuiltins are the built-ins type() == compares with, and the name
+// Starlark's type() gives for each.
+var typeBuiltins = map[string]string{
+	"str": "string", "int": "int", "float": "float", "bool": "bool", "list": "list",
+	"tuple": "tuple", "dict": "dict", "set": "set", "bytes": "bytes",
+}
+
+// typeNameLiteral returns e, a type built-in, as the literal of the name
+// type() gives for it, or nil when e isn't one.
+func (rw *pyRewriter) typeNameLiteral(e syntax.Expr) syntax.Expr {
+	id, ok := e.(*syntax.Ident)
+	if !ok || rw.bound[id.Name] {
+		return nil
+	}
+	name, ok := typeBuiltins[id.Name]
+	if !ok {
+		return nil
+	}
+	return &syntax.Literal{Token: syntax.STRING, TokenPos: id.NamePos, Raw: `"` + name + `"`, Value: name}
+}
+
+// isNumber reports whether e is an int or float literal.
+func isNumber(e syntax.Expr) bool {
+	lit, ok := e.(*syntax.Literal)
+	return ok && (lit.Token == syntax.INT || lit.Token == syntax.FLOAT)
+}
+
+// isStringLit reports whether e is a string literal.
+func isStringLit(e syntax.Expr) bool {
+	lit, ok := e.(*syntax.Literal)
+	return ok && lit.Token == syntax.STRING
+}
+
+func (rw *pyRewriter) stmts(list []syntax.Stmt) {
+	for _, s := range list {
+		rw.stmt(s)
+	}
+}
+
+func (rw *pyRewriter) stmt(s syntax.Stmt) {
+	switch s := s.(type) {
+	case *syntax.AssignStmt:
+		s.LHS = rw.target(s.LHS)
+		s.RHS = rw.expr(s.RHS)
+	case *syntax.ExprStmt:
+		s.X = rw.expr(s.X)
+	case *syntax.ReturnStmt:
+		if s.Result != nil {
+			s.Result = rw.expr(s.Result)
+		}
+	case *syntax.IfStmt:
+		s.Cond = rw.expr(s.Cond)
+		rw.stmts(s.True)
+		rw.stmts(s.False)
+	case *syntax.ForStmt:
+		s.Vars = rw.target(s.Vars)
+		s.X = rw.expr(s.X)
+		rw.stmts(s.Body)
+	case *syntax.WhileStmt:
+		s.Cond = rw.expr(s.Cond)
+		rw.stmts(s.Body)
+	case *syntax.DefStmt:
+		rw.params(s.Params)
+		rw.stmts(s.Body)
+	}
+}
+
+// params rewrites parameters' default values.
+func (rw *pyRewriter) params(params []syntax.Expr) {
+	for _, p := range params {
+		if b, ok := p.(*syntax.BinaryExpr); ok && b.Op == syntax.EQ {
+			b.Y = rw.expr(b.Y)
+		}
+	}
+}
+
+// target rewrites what an assignment target evaluates (x and i of x[i])
+// but not the target itself.
+func (rw *pyRewriter) target(e syntax.Expr) syntax.Expr {
+	switch x := e.(type) {
+	case *syntax.IndexExpr:
+		x.X = rw.expr(x.X)
+		x.Y = rw.expr(x.Y)
+	case *syntax.DotExpr:
+		x.X = rw.expr(x.X)
+	case *syntax.TupleExpr:
+		for i, item := range x.List {
+			x.List[i] = rw.target(item)
+		}
+	case *syntax.ListExpr:
+		for i, item := range x.List {
+			x.List[i] = rw.target(item)
+		}
+	case *syntax.ParenExpr:
+		x.X = rw.target(x.X)
+	case *syntax.SliceExpr:
+		return rw.expr(e)
+	}
+	return e
+}
+
+// helperCall returns the call of the helper name with args, at e's position.
+func helperCall(e syntax.Expr, name string, args ...syntax.Expr) *syntax.CallExpr {
+	start, end := e.Span()
+	return &syntax.CallExpr{
+		Fn:     &syntax.Ident{NamePos: start, Name: name},
+		Lparen: start,
+		Args:   args,
+		Rparen: end,
+	}
+}
+
+// isTypeOperand reports whether e is a type built-in or a call of type().
+func (rw *pyRewriter) isTypeOperand(e syntax.Expr) bool {
+	switch x := e.(type) {
+	case *syntax.Ident:
+		_, ok := typeBuiltins[x.Name]
+		return ok && !rw.bound[x.Name]
+	case *syntax.CallExpr:
+		return rw.isTypeCall(x)
+	case *syntax.ParenExpr:
+		return rw.isTypeOperand(x.X)
+	}
+	return false
+}
+
+func (rw *pyRewriter) isTypeCall(c *syntax.CallExpr) bool {
+	id, ok := c.Fn.(*syntax.Ident)
+	return ok && id.Name == "type" && !rw.bound["type"] && len(c.Args) == 1
+}
+
+func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
+	switch x := e.(type) {
+	case nil:
+		return nil
+	case *syntax.BinaryExpr:
+		// Read the operands before they are rewritten.
+		typeCmp := (x.Op == syntax.EQL || x.Op == syntax.NEQ) && (rw.isTypeOperand(x.X) || rw.isTypeOperand(x.Y))
+		typeIn := x.Op == syntax.IN || x.Op == syntax.NOT_IN
+		if typeIn {
+			c, ok := x.X.(*syntax.CallExpr)
+			typeIn = ok && rw.isTypeCall(c)
+		}
+		// type(x) == str is type(x) == "string", Starlark's name, which
+		// needs no helper; so is type(x) in (str, bytes).
+		if typeCmp {
+			if c, ok := x.X.(*syntax.CallExpr); ok && rw.isTypeCall(c) {
+				if lit := rw.typeNameLiteral(x.Y); lit != nil {
+					x.X, x.Y = rw.expr(x.X), lit
+					return x
+				}
+			}
+			if c, ok := x.Y.(*syntax.CallExpr); ok && rw.isTypeCall(c) {
+				if lit := rw.typeNameLiteral(x.X); lit != nil {
+					x.X, x.Y = lit, rw.expr(x.Y)
+					return x
+				}
+			}
+		}
+		if typeIn {
+			var items []syntax.Expr
+			switch y := x.Y.(type) {
+			case *syntax.TupleExpr:
+				items = y.List
+			case *syntax.ParenExpr:
+				if t, ok := y.X.(*syntax.TupleExpr); ok {
+					items = t.List
+				}
+			case *syntax.ListExpr:
+				items = y.List
+			}
+			lits := make([]syntax.Expr, len(items))
+			for i, item := range items {
+				if lits[i] = rw.typeNameLiteral(item); lits[i] == nil {
+					lits = nil
+					break
+				}
+			}
+			if len(lits) > 0 {
+				copy(items, lits)
+				x.X = rw.expr(x.X)
+				return x
+			}
+		}
+		x.X = rw.expr(x.X)
+		x.Y = rw.expr(x.Y)
+		var out syntax.Expr
+		switch {
+		case typeCmp:
+			out = helperCall(x, pyTypeEqName, x.X, x.Y)
+			if x.Op == syntax.NEQ {
+				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
+			}
+		case typeIn:
+			out = helperCall(x, pyTypeInName, x.X, x.Y)
+			if x.Op == syntax.NOT_IN {
+				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
+			}
+		case x.Op == syntax.PERCENT && (isStringLit(x.X) || !isNumber(x.X) && !isNumber(x.Y)):
+			// A number's remainder (n % 2) stays Starlark's.
+			out = helperCall(x, pyPercentName, x.X, x.Y)
+		default:
+			return x
+		}
+		return out
+	case *syntax.UnaryExpr:
+		if x.X != nil {
+			x.X = rw.expr(x.X)
+		}
+		return x
+	case *syntax.CallExpr:
+		for i, a := range x.Args {
+			x.Args[i] = rw.arg(a)
+		}
+		if dot, ok := x.Fn.(*syntax.DotExpr); ok {
+			recv := rw.expr(dot.X)
+			switch name := dot.Name.Name; {
+			case name == "format":
+				return helperCall(x, pyFormatName, append([]syntax.Expr{recv}, x.Args...)...)
+			case pyStrMethods[name]:
+				lit := &syntax.Literal{Token: syntax.STRING, TokenPos: dot.Name.NamePos, Raw: `"` + name + `"`, Value: name}
+				return helperCall(x, pyStrMethodName, append([]syntax.Expr{recv, lit}, x.Args...)...)
+			}
+			dot.X = recv
+			return x
+		}
+		x.Fn = rw.expr(x.Fn)
+		return x
+	case *syntax.DotExpr:
+		x.X = rw.expr(x.X)
+		return x
+	case *syntax.IndexExpr:
+		x.X = rw.expr(x.X)
+		x.Y = rw.expr(x.Y)
+		if lit, ok := x.Y.(*syntax.Literal); ok && lit.Token == syntax.STRING {
+			return x // a dict key: no string is indexed by a string
+		}
+		return helperCall(x, pyIndexName, x.X, x.Y)
+	case *syntax.SliceExpr:
+		none := func(p syntax.Expr) syntax.Expr {
+			if p != nil {
+				return rw.expr(p)
+			}
+			return &syntax.Ident{NamePos: x.Lbrack, Name: "None"}
+		}
+		return helperCall(x, pySliceName, rw.expr(x.X), none(x.Lo), none(x.Hi), none(x.Step))
+	case *syntax.ParenExpr:
+		x.X = rw.expr(x.X)
+		return x
+	case *syntax.CondExpr:
+		x.Cond = rw.expr(x.Cond)
+		x.True = rw.expr(x.True)
+		x.False = rw.expr(x.False)
+		return x
+	case *syntax.ListExpr:
+		for i, item := range x.List {
+			x.List[i] = rw.expr(item)
+		}
+		return x
+	case *syntax.TupleExpr:
+		for i, item := range x.List {
+			x.List[i] = rw.expr(item)
+		}
+		return x
+	case *syntax.DictExpr:
+		for _, item := range x.List {
+			if entry, ok := item.(*syntax.DictEntry); ok {
+				entry.Key = rw.expr(entry.Key)
+				entry.Value = rw.expr(entry.Value)
+			}
+		}
+		return x
+	case *syntax.Comprehension:
+		x.Body = rw.expr(x.Body)
+		for _, cl := range x.Clauses {
+			switch cl := cl.(type) {
+			case *syntax.ForClause:
+				cl.Vars = rw.target(cl.Vars)
+				cl.X = rw.expr(cl.X)
+			case *syntax.IfClause:
+				cl.Cond = rw.expr(cl.Cond)
+			}
+		}
+		return x
+	case *syntax.LambdaExpr:
+		rw.params(x.Params)
+		x.Body = rw.expr(x.Body)
+		return x
+	}
+	return e
+}
+
+// arg rewrites a call argument: a keyword argument's value, a *args or
+// **kwargs operand, or a positional argument.
+func (rw *pyRewriter) arg(a syntax.Expr) syntax.Expr {
+	switch x := a.(type) {
+	case *syntax.BinaryExpr:
+		if x.Op == syntax.EQ {
+			x.Y = rw.expr(x.Y)
+			return x
+		}
+	case *syntax.UnaryExpr:
+		if x.Op == syntax.STAR || x.Op == syntax.STARSTAR {
+			x.X = rw.expr(x.X)
+			return x
+		}
+	}
+	return rw.expr(a)
+}

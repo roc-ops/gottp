@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"a","src_range":[0,12],"record":{"host":"r1"}},
+  {"group_path":"a","src_range":[12,38],"record":{"host":"r2"}},
+  {"group_path":"b","src_range":[24,38],"record":{"g":"r2","intf":"Gi1","n":2}}
+ ]
+}
