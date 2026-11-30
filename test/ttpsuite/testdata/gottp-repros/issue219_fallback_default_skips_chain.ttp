@@ -1,0 +1,3 @@
+<group name="g*">
+i {{ n }} {{ d | default("abc") | upper }}
+</group>

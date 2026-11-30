@@ -36,7 +36,14 @@ import (
 // customGroupFuncs reports whether the parse has custom group functions,
 // which get the variables too.
 func FinishAfterAllMatched(t *CompiledTemplate, customGroupFuncs bool) bool {
-	matchWritten, groupWritten := WrittenVars(t.Groups, t.Vars)
+	return FinishAfterAllMatchedVars(t, customGroupFuncs, t.Vars)
+}
+
+// FinishAfterAllMatchedVars is FinishAfterAllMatched with the template
+// variables vars, which a chain= or functions= may name: the template's
+// <vars> merged with the variables a parse passes (#227).
+func FinishAfterAllMatchedVars(t *CompiledTemplate, customGroupFuncs bool, vars map[string]interface{}) bool {
+	matchWritten, groupWritten := WrittenVars(t.Groups, vars)
 	if len(matchWritten) == 0 && len(groupWritten) == 0 {
 		return false
 	}
@@ -56,7 +63,7 @@ func FinishAfterAllMatched(t *CompiledTemplate, customGroupFuncs bool) bool {
 		if found {
 			return
 		}
-		if readsAtFinish(g, written, t.Vars) || len(groupWritten) > 0 && matchArgsRead(g, groupWritten) {
+		if readsAtFinish(g, written, vars) || len(groupWritten) > 0 && matchArgsRead(g, groupWritten) {
 			found = true
 			return
 		}

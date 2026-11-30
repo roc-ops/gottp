@@ -71,6 +71,15 @@ A template line of text whose only variables are `set()` variables now matches, 
 
 To find the templates it affects, look for lines of text that end with `set()` variables whose data lines can have other digits or more text.
 
+### Match variables that change values
+
+Two match-variable cases now give TTP's values, or the raw default ([#218](https://github.com/roc-ops/gottp/issues/218), [#219](https://github.com/roc-ops/gottp/issues/219)):
+
+- **A `default()` variable without a regex before a `PHRASE`, `ORPHRASE`, `ROW`, `_line_` or a `re()` that can match a space** takes one word when the line splits so, and the neighbour gets the rest of the text: ` {{ a | default("x") }} {{ b | PHRASE }}` gives `a: "p"`, `b: "q r"` for ` p q r`, where it gave `a: "x"`, `b: "p q r"`. A line that doesn't split so matches as before. Give the variable a regex of its own (`{{ a | ORPHRASE | default("x") }}`) if it should take more than a word.
+- **A missing last column's default skips the functions after `default()`**: `{{ d | default("abc") | upper }}` gives `"abc"` for a missing column, as for a record without the line, where it gave `"ABC"`. Put the function before `default()`, or write the default as you want it saved.
+
+A standalone `{{ _exact_ }}` or `{{ _exact_space_ }}` still captures nothing, but the template now gets one warning that it isn't portable to Python TTP ([#160](https://github.com/roc-ops/gottp/issues/160)).
+
 ### `ValidateTemplate`
 
 `ValidateTemplate` now compiles the template and returns `CompileTemplate`'s error ([#245](https://github.com/roc-ops/gottp/issues/245)). It used to return an error only for text without a `<template>` or `<group>` tag, so it now rejects broken templates it passed, and accepts text with no tag (top-level match variables, as TTP does). `ValidateTemplateWithOptions` also returns the warnings.

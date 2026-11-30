@@ -38,6 +38,27 @@ func TestDefaultFallbackColumns(t *testing.T) {
 		{`vrf {{ v | default("d") }} rd {{ w | default("e") }}`, map[string][]string{
 			"vrf red rd blue": {"red", "blue"},
 		}},
+		// Next to a variable that can match spaces the default() variable
+		// tries \S* first, so the text splits as TTP's WORD does when it
+		// can, and falls back to .*? for a line TTP drops (#218).
+		{` {{ a | default("x") }} {{ b | PHRASE | default("y") }}`, map[string][]string{
+			" p q r": {"p", "q r"}, " p q   r s": {"p q", "r s"},
+		}},
+		{` {{ a | default("x") }} {{ b | re("\\d+ \\d+") }}`, map[string][]string{
+			" w1 1 2": {"w1", "1 2"}, " w1 w2 1 2": {"w1 w2", "1 2"},
+		}},
+		// After an ORPHRASE the ORPHRASE's choice comes first: the .*? split
+		// (gottp extension, #218).
+		{` {{ a | ORPHRASE | default("x") }} {{ b | default("y") }}`, map[string][]string{
+			" p q r": {"p", "q r"}, " p": {"p", ""},
+		}},
+		{` {{ a | re("\\S+ \\S+") }} {{ b | default("y") }}`, map[string][]string{
+			" p q r": {"p q", "r"},
+		}},
+		// a WORD neighbour keeps the .*? (#64)
+		{` {{ a | DIGIT }} {{ b | default("y") }}`, map[string][]string{
+			" 1 q r": {"1", "q r"},
+		}},
 	}
 	for _, tt := range tests {
 		vars := e.ExtractVariables(tt.line)

@@ -120,6 +120,10 @@ type callChecker struct {
 	// afterSetLines are the template lines with text or a variable after
 	// a set() variable (afterSet), warned about once per template.
 	afterSetLines []string
+	// exactLines are the template lines with a standalone {{ _exact_ }}
+	// or {{ _exact_space_ }} that Python TTP reads as a variable (#160),
+	// warned about once per template.
+	exactLines []string
 }
 
 // checkCalls reads every function call of t's own groups, inputs and outputs
@@ -133,6 +137,9 @@ func checkCalls(t *CompiledTemplate) error {
 		}
 	}
 	if w := afterSetWarning(c.afterSetLines); w != "" {
+		c.warnings = append(c.warnings, w)
+	}
+	if w := exactVariableWarning(c.exactLines); w != "" {
 		c.warnings = append(c.warnings, w)
 	}
 	for _, in := range t.Inputs {
@@ -239,6 +246,9 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 		}
 		if afterSet(cp) {
 			c.afterSetLines = append(c.afterSetLines, fmt.Sprintf("%s, line %q", scope, strings.TrimSpace(cp.Original)))
+		}
+		if exactVariable(cp) {
+			c.exactLines = append(c.exactLines, fmt.Sprintf("%s, line %q", scope, strings.TrimSpace(cp.Original)))
 		}
 	}
 	// An attribute that is no option and no group function fails TTP's
@@ -940,6 +950,30 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 		before = name
 	}
 	return ""
+}
+
+// exactVariable reports whether cp has a standalone {{ _exact_ }} or
+// {{ _exact_space_ }}, which Python TTP reads as a match variable of that
+// name: a WORD variable the line needs and the results get, or, on a line
+// whose regex is cut before it with no capture left (a set() line), the
+// whole matched line. gottp reads it as an indicator that only keeps the
+// line's digits (or spaces) exact and captures nothing (#160).
+func exactVariable(cp *pattern.CompiledPattern) bool {
+	return cp.Variables[pattern.IndicatorExact] != nil || cp.Variables[pattern.IndicatorExactSpace] != nil
+}
+
+// exactVariableWarning is the one warning for a template's lines with a
+// standalone {{ _exact_ }} or {{ _exact_space_ }} (exactVariable), or ""
+// for none.
+func exactVariableWarning(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	more := ""
+	if len(lines) > 1 {
+		more = fmt.Sprintf(" (and %d more lines)", len(lines)-1)
+	}
+	return fmt.Sprintf("%s%s: not portable to Python TTP: gottp reads a standalone {{ _exact_ }} or {{ _exact_space_ }} as an indicator that captures nothing, but TTP reads it as a variable of that name, which gets a value in the results (a word, or the whole line on a set() line) (#160)", lines[0], more)
 }
 
 // afterSet reports whether cp, a line with text, has text or a variable

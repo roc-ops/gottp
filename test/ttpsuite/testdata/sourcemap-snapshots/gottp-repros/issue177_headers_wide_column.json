@@ -1,0 +1,9 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":1116,"GroupName":"g","PatternIndex":0,"Variables":{"Name":{"StartCol":1104,"EndCol":1109},"Port":{"StartCol":0,"EndCol":1104},"Status":{"StartCol":1109,"EndCol":1116},"Vlan":{"StartCol":1116,"EndCol":1116}},"ResultPath":"g[0]"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":1116,"GroupName":"g","PatternIndex":0,"Variables":{"Name":{"StartCol":1104,"EndCol":1109},"Port":{"StartCol":0,"EndCol":1104},"Status":{"StartCol":1109,"EndCol":1116},"Vlan":{"StartCol":1116,"EndCol":1116}},"ResultPath":"g[1]"}]},
+   {"LineNumber":2,"Matched":false,"Matches":[]}
+  ]
+ }
+}

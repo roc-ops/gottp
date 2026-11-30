@@ -268,15 +268,32 @@ func (sc *runReScope) narrow() (line, end, after int, ok bool) {
 // match's input offsets. With \r trimmed from lines (#33), the line right
 // after a CRLF end line is kept too, as on LF input. parseFlat and
 // parseGroupStream apply it (#139).
+//
+// run_re drops the start matches past the end with list.remove inside a
+// for loop over the same list, which skips the item after each one it
+// removes. So of the start matches of one line past the end, in the order
+// run_re found them (start patterns in template order, a match a
+// condition rejected included), it drops the 1st, 3rd, ... and keeps the
+// 2nd, 4th, ... (#181). The returned function counts them, so it must see
+// each match once, a line's start matches in that order.
 func (sc *runReScope) cutKeep() func(pi, start, end int) bool {
 	_, cut, after, ok := sc.narrow()
 	if !ok {
 		return nil
 	}
+	var past map[int]int // start matches seen per line past the end
 	return func(pi, start, end int) bool {
 		switch sc.role(pi) {
 		case compiler.RoleStart:
-			return start <= after
+			if start <= after {
+				return true
+			}
+			if past == nil {
+				past = make(map[int]int)
+			}
+			n := past[start]
+			past[start] = n + 1
+			return n%2 == 1
 		case compiler.RoleEnd:
 			return true
 		default:

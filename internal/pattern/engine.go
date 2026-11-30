@@ -3,6 +3,7 @@ package pattern
 import (
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"sort"
 	"strconv"
@@ -63,7 +64,9 @@ func IsMarkerVar(name string) bool {
 
 // IsNonCapturingVar reports whether a variable named name captures nothing:
 // ignore, _start_, _end_, _exact_ or _exact_space_. Unlike IsIndicatorVar it
-// excludes _line_, which captures the whole line.
+// excludes _line_, which captures the whole line. A standalone {{ _exact_ }}
+// is a gottp extension: Python TTP reads it as a WORD variable named _exact_
+// (#160, KNOWN_DIFFERENCES).
 func IsNonCapturingVar(name string) bool {
 	switch name {
 	case VarIgnore, IndicatorStart, IndicatorEnd, IndicatorExact, IndicatorExactSpace:
@@ -548,8 +551,49 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 			last = i
 		}
 	}
+	// Next to a variable that can match spaces (PHRASE, ORPHRASE, a re()
+	// with a space), the .*? would take that variable's text, or give it
+	// all of it, and split the text differently from TTP's WORD (#218):
+	// " {{ a | default("x") }} {{ b | PHRASE }}" gives a "p", b "q r" for
+	// " p q r". The variable then tries \S* first, TTP's split, and falls
+	// back to .*? only for a line that split doesn't match (which TTP
+	// drops), so no line the .*? matched is lost. Since the regex tries
+	// the variables left to right, an earlier variable's choices come
+	// first: after an ORPHRASE the split stays the .*? one.
+	if last >= 0 && ((last > 0 && canMatchSpace(variables[last-1].Pattern)) ||
+		(last+1 < len(variables) && canMatchSpace(variables[last+1].Pattern))) {
+		variables[last].Pattern = PatternDefaultWordOrRest
+	}
 
 	return variables
+}
+
+// canMatchSpace reports whether regex pat can match a space: it has a
+// literal space, a class with one or an any-character. A regex Go can't
+// parse is taken as matching none.
+func canMatchSpace(pat string) bool {
+	re, err := syntax.Parse(pat, syntax.Perl)
+	if err != nil {
+		return false
+	}
+	var walk func(re *syntax.Regexp) bool
+	walk = func(re *syntax.Regexp) bool {
+		switch re.Op {
+		case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+			return true
+		case syntax.OpLiteral:
+			return slices.Contains(re.Rune, ' ')
+		case syntax.OpCharClass:
+			for i := 0; i+1 < len(re.Rune); i += 2 {
+				if re.Rune[i] <= ' ' && ' ' <= re.Rune[i+1] {
+					return true
+				}
+			}
+			return false
+		}
+		return slices.ContainsFunc(re.Sub, walk)
+	}
+	return walk(re)
 }
 
 // trailingDefaultRun returns the index of the first of two or more default()
@@ -607,6 +651,12 @@ func rightAlignedDefaults(k int) string {
 // PatternDefaultWord is the pattern of a default() variable without a
 // pattern of its own that a later such variable on its line follows.
 const PatternDefaultWord = `\S*`
+
+// PatternDefaultWordOrRest is the pattern of the last default() variable
+// without a pattern of its own on a line, when a variable next to it can
+// match spaces (#218): TTP's word if the line splits so, else the .*?
+// fallback (#64).
+const PatternDefaultWordOrRest = `\S*|.*?`
 
 // parseVariableWithVars parses a variable string into a MatchVariable with access to template variables
 func (e *Engine) parseVariableWithVars(variableStr string, vars map[string]interface{}) *MatchVariable {

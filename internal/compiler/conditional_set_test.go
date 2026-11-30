@@ -86,3 +86,36 @@ func afterSetWarnings(warnings []string) []string {
 	}
 	return got
 }
+
+// A standalone {{ _exact_ }} or {{ _exact_space_ }} is an indicator in gottp
+// and a variable in Python TTP (#160): the compiler warns once per template,
+// however many lines have one, and not for the function form.
+func TestExactVariableWarning(t *testing.T) {
+	tests := []struct {
+		name, text string
+		want       int
+		more       string
+	}{
+		{"function form", "<group name=\"g\">\nmtu {{ x | _exact_ }}\n</group>", 0, ""},
+		{"one line", "<group name=\"g\">\nmtu {{ x }} {{ _exact_ }}\n</group>", 1, ""},
+		{"after set", "<group name=\"g\">\nhead {{ h }}\n shutdown{{ s | set(down) }}{{ _exact_ }}\n</group>", 1, ""},
+		{"several lines and groups", "<group name=\"g\">\nmtu {{ x }} {{ _exact_ }}\n a  {{ y }} {{ _exact_space_ }}\n</group>\n<group name=\"h\">\nv1 {{ z | set(1) }}{{ _exact_ }}\n</group>", 1, "(and 2 more lines)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ct := compileText(t, tt.text)
+			var got []string
+			for _, w := range ct.Warnings {
+				if strings.Contains(w, "standalone {{ _exact_ }}") {
+					got = append(got, w)
+				}
+			}
+			if len(got) != tt.want {
+				t.Fatalf("got %d warnings, want %d: %q", len(got), tt.want, got)
+			}
+			if tt.more != "" && !strings.Contains(got[0], tt.more) {
+				t.Errorf("warning %q doesn't say %q", got[0], tt.more)
+			}
+		})
+	}
+}

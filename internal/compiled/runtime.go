@@ -1597,10 +1597,13 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 		// kept as it is, an empty or blank one too (#165). gottp's one
 		// extension: the .*? the engine gives a default() variable without
 		// a pattern of its own (#64) matches a missing last column, and
-		// that empty capture takes the default.
+		// that empty capture takes the default. The default is then the
+		// value as it is, as for a record without the line, which TTP
+		// doesn't run the variable's functions on either: the functions
+		// after default() are skipped (#219).
 		if funcName == "default" && !r.matchFuncOverridden(funcName) {
 			if defaultFallback && strings.TrimSpace(fmt.Sprintf("%v", result)) == "" {
-				result = defaultOf(c)
+				return defaultOf(c), nil
 			}
 			continue
 		}

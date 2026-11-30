@@ -1,0 +1,10 @@
+<template results="per_input">
+<vars>v = "init"</vars>
+<group name="a">
+a {{ x }}
+{{ z | set("v") }}
+</group>
+<group name="b">
+b {{ y | count(globvar="v") }}
+</group>
+</template>

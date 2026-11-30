@@ -851,6 +851,20 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue228_implicit_string_concatenation` | adjacent string literals, with `u""`, across lines and before `%` (#228's repro) | passes |
 | `issue228_named_unicode_escape` | `\N{name}` escapes (#228's repro) | passes |
 | `issue233_str_of_bytes` | `str()` and `repr()` of bytes (#233's repro) | passes |
+| `issue160_exact_space_variable` | `{{ _exact_space_ }}` as a variable of its own: TTP reads a `WORD` variable saved under its name, gottp an indicator that captures nothing (#160's repro) | design |
+| `issue160_exact_space_variable_trailing_space` | the same line on data with only a trailing space where TTP's word goes: gottp matches, TTP doesn't (#160) | design |
+| `issue160_exact_variable` | `{{ _exact_ }}` as a variable of its own: a `WORD` variable in TTP, an indicator in gottp (#160) | design |
+| `issue160_exact_after_set` | ` shutdown{{ s | set(down) }}{{ _exact_ }}`: gottp sets `s` with no `_exact_` key, TTP gives `_exact_` the whole line (#160) | design |
+| `issue177_headers_wide_column` | a `_headers_` column wider than 1000 characters (#177's repro) | passes |
+| `issue181_end_cut_two_start_matches` | two start lines match one data line past the last `_end_`: TTP keeps the second (#181's repro) | passes |
+| `issue181_end_cut_three_start_matches` | three start lines on one data line past the cut: the second is kept (#181) | passes |
+| `issue181_end_cut_child_group` | the same in a child group, whose matches share the line with the parent's (#181) | passes |
+| `issue218_default_before_phrase` | a `default()` variable without a regex before a `PHRASE` takes one word (#218's repro) | passes |
+| `issue218_default_before_fixed_re` | a `default()` variable without a regex before a fixed two-word `re()` takes more than a word when it must, so the line TTP drops still matches (#218) | design |
+| `issue218_orphrase_before_default` | an `ORPHRASE` before a `default()` variable without a regex: TTP's ORPHRASE takes all but the last word, gottp's the first word (#218's repro) | design |
+| `issue219_fallback_default_skips_chain` | a missing last column takes the default as written, without the functions after `default()`; TTP drops the line (#219's repro) | design |
+| `issue226_column0_set_sees_record` | a column-0 text-less `set()` line gets the value another group's `record()` saved, per input (#226's repro) | passes |
+| `issue226_column0_set_sees_count_globvar` | the same with `count(globvar=)` and a `<vars>` default (#226) | passes |
 | `issue215_re_word_boundary_unicode` | `re("\\b\\w+\\b")` matches `été`, `x日本` and `١٢` (#215's repro) | passes |
 | `issue215_resub_word_boundary_unicode` | `resub("\\b", "#", 0)` marks the Unicode word boundaries of `été-x` (#215) | passes |
 | `issue215_ascii_flag_word_boundary` | `(?a:\\b)` is ASCII: `été` has no boundary before `é` (#215) | passes |

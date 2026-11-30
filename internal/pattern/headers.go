@@ -96,11 +96,11 @@ func (e *Engine) HeadersLine(line string, variables []*MatchVariable) (regex str
 		width := utf8.RuneCountInString(h)
 		switch {
 		case i < columns-1:
-			parts[i] = fmt.Sprintf(".{%d}", width)
+			parts[i] = dotRepeat(width, width)
 		case i == columns-1:
-			parts[i] = fmt.Sprintf(".{1,%d}", width)
+			parts[i] = dotRepeat(1, width)
 		default:
-			parts[i] = fmt.Sprintf(".{0,%d}", width)
+			parts[i] = dotRepeat(0, width)
 		}
 		vars[i] = &MatchVariable{
 			Name:      name,
@@ -116,6 +116,32 @@ func (e *Engine) HeadersLine(line string, variables []*MatchVariable) (regex str
 		vars[i].Pattern = parts[i]
 	}
 	return "^(" + strings.Join(parts, ")(") + ")$", vars, true, nil
+}
+
+// maxRepeat is the largest repeat count the regex engine takes.
+const maxRepeat = 1000
+
+// dotRepeat is the regex .{lo,hi} (.{lo} when lo == hi). A count over
+// maxRepeat, for a column wider than that (#177), is split into several
+// repeats, which match the same lengths in the same order of preference:
+// .{1104} is .{1000}.{104}.
+func dotRepeat(lo, hi int) string {
+	var b strings.Builder
+	rep := func(lo, hi int) {
+		if lo == hi {
+			fmt.Fprintf(&b, ".{%d}", lo)
+		} else {
+			fmt.Fprintf(&b, ".{%d,%d}", lo, hi)
+		}
+	}
+	for hi > maxRepeat {
+		m := min(lo, maxRepeat)
+		rep(m, maxRepeat)
+		lo -= m
+		hi -= maxRepeat
+	}
+	rep(lo, hi)
+	return b.String()
 }
 
 // splitHeaders is TTP's re.findall(r"(\S+\s+|\S+)", line): each header with
