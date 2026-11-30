@@ -89,6 +89,10 @@ type MatchVariable struct {
 	Functions []string // function pipeline
 	Pattern   string   // regex pattern for this variable
 
+	// UnresolvedChains lists chain variables absent at compile time.
+	// They are not part of the runtime function pipeline.
+	UnresolvedChains []string
+
 	// Compile-time cached function flags. Populated by CompiledPattern.PopulateFlags
 	// to avoid per-match scans of Functions in the runtime hot path.
 	HasSet         bool // a function is set()
@@ -706,6 +710,8 @@ func (e *Engine) parseVariableWithVars(variableStr string, vars map[string]inter
 		if c, err := call.Parse(funcStr); err == nil && c.Name == "chain" && len(c.Strs) > 0 {
 			if chainValue, ok := vars[c.Strs[0]]; ok {
 				variable.Functions = append(variable.Functions, e.extractFunctionsFromChainValue(chainValue)...)
+			} else {
+				variable.UnresolvedChains = append(variable.UnresolvedChains, c.Strs[0])
 			}
 			continue
 		}

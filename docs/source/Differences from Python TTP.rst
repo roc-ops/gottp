@@ -131,6 +131,10 @@ Matching and regexes
 * ``resuball`` with a dict variable fails the parse when its replacements can
   interact and their order may change the result; TTP runs them in the dict's order
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#resuball-with-a-dict-variable-whose-replacements-may-depend-on-their-order-336>`__).
+* A match-variable ``chain("name")`` needs a variable in ``<vars>``.
+  If it is missing, ``GetWarnings()`` names the skipped chain; Python TTP
+  can instead expand its chain from a variable passed as ``vars=``.
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-variable-chain-from-a-parse-time-variable-357>`__).
 * ``default()`` without a regex matches any text, so it can make a last column
   optional; TTP uses ``WORD``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#default-without-a-regex-gottp-extension-64>`__).

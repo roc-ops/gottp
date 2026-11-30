@@ -421,6 +421,9 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 		return nil
 	}
 	scope := fmt.Sprintf("%s, match variable %q", groupScope, v.Name)
+	for _, name := range v.UnresolvedChains {
+		c.warnings = append(c.warnings, fmt.Sprintf("%s: chain(%q) is skipped because the variable is not defined in <vars>; match-variable chains are not expanded at parse time", scope, name))
+	}
 	var funcs []string
 	for _, f := range v.Functions {
 		if !strings.HasPrefix(f, "pattern:") {

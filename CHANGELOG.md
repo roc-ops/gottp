@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- Warn when a match-variable chain is skipped because its variable is not defined in the template (#357).
+
 ## [v0.2.0] - 2026-11-30
 
 v0.2 brings GoTTP to parity with Python TTP 0.10.1 for the features it ports. New in this release: the jinja2 formatter, the `deepdiff` and `validate` output functions, Cerberus 1.3.8 validation, the `file` and `syslog` returners and the excel formatter, `<extend>` inside groups and with its filters, child templates with one result per child, inputs that read the files their `url` names, `<vars>` and `<lookup>` `include=` with every loader, `CompileOptions.Sandbox` for untrusted template text, and a Python-style API (`PythonParser`) that covers the rest of TTP's `ttp()` class. Many changes make results, errors and formatter text follow TTP, so templates that worked in v0.1.14 can give different results or fail; read the breaking changes below and [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#upgrading-from-v0114-to-v020) ("Upgrading from v0.1.14 to v0.2.0") before you upgrade, and check `CompiledTemplate.GetWarnings()`. Most entries under Fixed also change results, towards TTP's. Remaining differences from TTP are in [test/comparison/KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md); TTP-suite compliance is tracked in [test/ttpsuite/README.md](test/ttpsuite/README.md).

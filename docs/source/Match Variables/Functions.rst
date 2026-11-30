@@ -122,7 +122,7 @@ Action functions transform match results into desired state.
    * - ``macro`` ✅
      - Run match result against macro function
    * - ``chain`` ✅
-     - Add functions from chain variable (expanded during template compilation)
+     - Add functions from a variable defined in ``<vars>`` during compilation. If the variable is missing, ``GetWarnings()`` reports the skipped chain. Unlike group ``chain=``, a match-variable chain cannot use a variable supplied only at parse time.
 
 Condition Functions
 -------------------
