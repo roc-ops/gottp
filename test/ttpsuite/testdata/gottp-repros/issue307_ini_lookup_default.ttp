@@ -1,0 +1,12 @@
+<lookup name="sites" load="ini">
+[DEFAULT]
+region = apac
+[mel]
+city = Melbourne
+[syd]
+city = Sydney
+region = au-east
+</lookup>
+<group name="g">
+site {{ site | lookup("sites", add_field="info") }}
+</group>

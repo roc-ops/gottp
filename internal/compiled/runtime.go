@@ -48,6 +48,7 @@ type Runtime struct {
 	keyFields         map[string][]string               // group name -> key field names (from keys= attribute)
 	recordedVars      map[string]interface{}            // global recorded variables (from record() function)
 	cerberus          *cerberusCache                    // the Cerberus schemas this parse checked
+	lookupOrders      *lookupOrderCache                 // the lookups' written key orders, for rlookup and gpvlookup
 	// saveDatumVars saves the <vars name> tags of the datum being parsed
 	// in a results map; datumMatched calls it on the first match saved in
 	// each results map of the datum while datumVarsPending is set.
@@ -72,6 +73,7 @@ type Runtime struct {
 	finishAfterAll, writesVars bool
 
 	runtimeLookups   map[string]map[string]interface{} // per-parse runtime lookup tables from ParseOptions
+	runtimeOrders    map[string]LookupKeyOrder         // their key orders (ParseOptions.LookupKeyOrders)
 	runtimeFunctions *RuntimeFunctions                 // per-parse custom function overrides from ParseOptions
 	templateResults  TemplateResults                   // per-parse results of the templates parsed before (ParseOptions)
 	lookupTemplates  LookupTemplates                   // per-parse ParseOptions.LookupTemplates, for lookup(template=...)
@@ -573,8 +575,13 @@ type ParseOptions struct {
 	YANGStrictListKeys bool
 	EnableSourceMap    bool                              // Enable source map collection
 	Lookups            map[string]map[string]interface{} // Runtime lookup tables
-	Vars               map[string]interface{}            // Runtime variables
-	Functions          *RuntimeFunctions                 // Custom function overrides
+	// LookupKeyOrders is the written key order of Lookups tables, by
+	// name, where the caller loaded the table from text and knows it
+	// (the Python-style API's AddLookup): rlookup and gpvlookup take a
+	// table's keys in that order, as they take a <lookup> tag's (#370).
+	LookupKeyOrders map[string]LookupKeyOrder
+	Vars            map[string]interface{} // Runtime variables
+	Functions       *RuntimeFunctions      // Custom function overrides
 	// TemplateResults gives the results of the parse's other templates,
 	// by name, for the deepdiff output function's template_before; nil
 	// when there are none. With DeferOutputs it serves the group outputs
@@ -1907,6 +1914,9 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			// recorded ones, as TTP's record does.
 			kwargs["_recorded_vars"] = r.recordedVars
 			kwargs["_datum_vars"] = vars
+			if funcName == "replaceall" {
+				kwargs[match.VarOrderKey] = match.VarOrder(r.varKeyOrder)
+			}
 			if funcName == "record" {
 				// record's argument is the variable to write, never a
 				// variable's value.
@@ -2000,13 +2010,9 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 					// rlookup and gpvlookup take their keys in the
 					// table's written order (#328), and their arguments
 					// as Python reads them.
-					lookupOrders := make(map[string]variable.VarsOrder)
-					for _, lookup := range r.compiled.Lookups {
-						if _, overridden := r.runtimeLookups[lookup.Name]; !overridden && lookup.KeyOrder != nil {
-							lookupOrders[lookup.Name] = lookup.KeyOrder
-						}
-					}
-					kwargs["_lookup_orders"] = lookupOrders
+					orders := r.lookupKeyOrders()
+					kwargs["_lookup_orders"] = orders.sub
+					kwargs["_lookup_top_orders"] = orders.top
 					delete(kwargs, "_lookup_args")
 					if bound := match.BoundArgs(c); bound != nil {
 						if len(c.Args) > 0 && len(args) > 0 {
@@ -2044,6 +2050,9 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			fnKwargs = nil
 			if funcName == "resuball" || (len(c.Strs) > 0 && r.namesVar(c.Strs[0], vars)) {
 				fnKwargs = r.templateVars(vars)
+				if funcName == "resuball" {
+					fnKwargs[match.VarOrderKey] = match.VarOrder(r.varKeyOrder)
+				}
 			}
 		}
 

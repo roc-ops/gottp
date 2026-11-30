@@ -47,8 +47,9 @@ and errors for
 invalid literals (TTP drops the whole ``<vars>`` block; gottp keeps the value
 as written). An expression such as ``1 + 2`` is kept as its text
 (``"1 + 2"``), and a line that isn't ``name = value`` (``import os``) is
-skipped, each with a ``GetWarnings()`` entry. A bytes literal ``b"x"`` comes back as the text
-``b"x`` (`#242 <https://github.com/roc-ops/gottp/issues/242>`_).
+skipped, each with a ``GetWarnings()`` entry. A bytes literal ``b"x"``, or a ``yaml``
+``!!binary`` value, fails the compile, as gottp has no bytes value
+(`#242 <https://github.com/roc-ops/gottp/issues/242>`_).
 
 A dict or list is read as a Python literal first, so ``{"a": "x\/y"}`` keeps ``x\/y`` as Python does. One that is JSON but not Python (``{"a": true, "b": null}``), and a bare ``true``, ``false``, ``null`` or ``none``, is read as JSON with a warning from ``GetWarnings()``: Python TTP fails to load such a block (gottp extension).
 
@@ -118,7 +119,14 @@ tag, with a warning (TTP loads nothing, silently).
    default_vrf=default
    </vars>
 
-Each section is a dict: ``{"defaults": {"hostname": "router1", ...}}``.
+Each section is a dict: ``{"defaults": {"hostname": "router1", ...}}``. The
+text is read by Python's configparser rules, as TTP reads it (see the ``ini``
+loader of :doc:`../Lookup Tables/Lookup Tables`): ``[DEFAULT]`` options go into
+every section, ``%(name)s`` is interpolated and an indented line continues the
+value above it.
+
+A value with a bytes literal (``b = b"x"``) fails the compile: Python TTP loads
+bytes, which gottp has no value for.
 
 **Include from File**
 

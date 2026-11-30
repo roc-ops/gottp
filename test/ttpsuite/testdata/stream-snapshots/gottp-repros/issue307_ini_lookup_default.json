@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,9],"record":{"info":{"city":"Melbourne","region":"apac"},"site":"mel"}},
+  {"group_path":"g","src_range":[9,18],"record":{"info":{"city":"Sydney","region":"au-east"},"site":"syd"}}
+ ]
+}

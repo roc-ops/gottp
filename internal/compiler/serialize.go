@@ -90,6 +90,9 @@ func LoadCompiledTemplate(r io.Reader, format SerializationFormat) (*CompiledTem
 	if compiled.Sandbox {
 		compiled.SetSandbox()
 	}
+	if err := compiled.checkOldLoaders(); err != nil {
+		return nil, err
+	}
 	compiled.markLoaded()
 	compiled.fillNamedVars()
 	compiled.fillTemplateIndex()

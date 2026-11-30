@@ -27,6 +27,9 @@ Source maps change too: a `[` inside a result key is now escaped in `MatchMappin
 8. **Custom group functions that read `key=value` from `args`.** Keyword arguments now arrive in `kwargs` as Python values (`kwargs["upper"] == true`), and `args` holds only the positional ones ([Custom group functions](#custom-group-functions)).
 9. **Group `set` keys and `<extend macro=...>`.** A group `set` whose key is `None` or a bool now saves it as `"null"`, `"true"` or `"false"` (it was `"None"`, `"True"`), as Python's `json.dumps` writes it; a key whose text the record already has from another key fails the parse, and a tuple key fails the compile ([#322](https://github.com/roc-ops/gottp/issues/322)). An `<extend macro=...>` naming a Go macro from `CompileOptions.Functions.Macro` or `AddFunction` fails the compile, where the macro was skipped silently; write it in the template's `<macro>` tag ([#295](https://github.com/roc-ops/gottp/issues/295)).
 10. **`lookup(template=...)` and `lookup(group=...)`.** They now look values up in parse results, as in TTP, where gottp ignored them: records gain the fields they add, and a `template=` naming a template parsed later (or the template itself, before its first input is done) fails the parse with `IndexError`. `ParseStream` refuses a group whose match variable uses them ([#306](https://github.com/roc-ops/gottp/issues/306)).
+11. **`ini` data.** `<vars load="ini">`, `<lookup load="ini">` and `ini` `<output>` and `<input>` bodies are read by configparser's rules: `[DEFAULT]`, `%(name)s` and indented lines change values, and a key before any section or a section written twice drops data, with a warning. A `%` in a value must be written `%%` ([`ini` data and bytes in `<vars>`](#ini-data-and-bytes-in-vars)).
+12. **Bytes in `<vars>`.** A `b"..."` value, or a `yaml` `!!binary` one, fails the compile; write a str.
+13. **Saved compiled templates.** Recompile from the text every template saved by v0.2.0 or earlier that has an `ini` `<vars>`, `<lookup>`, `<output>` or `<input>`, or a bytes value in `<vars>` or `<lookup>`: the saved values are the old loaders', and the text, which the new ones would read, isn't saved. Loading one fails when its `ini` data shows the difference (a `[DEFAULT]` section, a `%`, a key outside any section) and warns otherwise (an unnamed `<vars load="ini">` can't be told apart, so it isn't flagged). Recompile too the templates whose `resuball` or `replaceall` reads a `<vars>` dict, or whose `rlookup` or `gpvlookup` reads a `<lookup>` table: a template saved by v0.2.0 doesn't record the written order, so a result the order would change fails the parse.
 
 ### Macros
 
@@ -99,7 +102,7 @@ N = "1"
 
 - `unrange(V, ",")` uses the text `V` as the range character (so `1-3` stays `1-3`), `join(V)` joins with `V`, `item(N)` fails with `ValueError: invalid literal for int() with base 10: 'N'`, `to_ip(T)` doesn't read `T`'s `"ipv4"`, `uptimeparse(F)` and `raise(M)` use the text. Write the value itself: `unrange("-", ",")`.
 - `replaceall("X", V)` replaces nothing when `V` is a string variable (only a list or dict variable is used), and `replaceall(V, "a")` replaces `a` with the text `V`.
-- `replaceall(D)` with a dict variable `D` fails the parse when the order of `D`'s keys would change the result (one key's text overlaps another key's text or the key itself, `D = {"Z": ["xy"], "A": ["x"]}`), because gottp doesn't keep the order TTP replaces in ([#369](https://github.com/roc-ops/gottp/issues/369)). Make the texts independent, or chain one `replaceall` per key in the order you want.
+- `replaceall(D)` with a dict variable `D` replaces in the order `D` is written, as TTP does ([#369](https://github.com/roc-ops/gottp/issues/369)): `D = {"Te": ["TenGigabitEthernet"], "Gi": ["GigabitEthernet"]}` gives `Te1/1` for `TenGigabitEthernet1/1`; gottp ran the replacements in a random order. For a dict passed to `Parse` (or `AddVars`), whose order gottp doesn't know, a result the order would change fails the parse: write the dict in the template's `<vars>`.
 - `contains(L)` with a list variable `L` fails the parse: TTP searches for the list itself.
 
 The compiler warns for each argument that names a variable but is read as text (`GetWarnings()`: "... names a template variable, but Python TTP's unrange reads it as the text ..."). As a gottp extension, `greaterthan`, `lessthan` and the table name of `lookup`, `rlookup` and `gpvlookup` still read the variable, since TTP's reading drops every match or finds no table.
@@ -110,7 +113,31 @@ Both are ports of TTP's now ([#328](https://github.com/roc-ops/gottp/issues/328)
 
 - `rlookup("table")` gives the **value** of the first key of the table found in the match (a substring of it); gottp gave the key, and also matched keys as globs. `add_field="f"` adds the value as `f`. A key whose value is `None` counts as no match.
 - `gpvlookup("table")` reads the table as keys to **lists of glob patterns** and gives the **list** of the first key with a pattern that matches: `["Core"]`. `multimatch=True` gives every matching key, `record="name"` saves the list in that template variable, `add_field` adds it as a field. gottp read a second positional argument as a glob of the table's keys and returned a key's value.
-- TTP takes the keys in the order the table is written. gottp knows that order for a dict inside a `python`, `yaml` or `json` lookup (`gpvlookup("domains.networks")`), not for a lookup's top level (`rlookup("aux")`) or an `ini` section: there, more than one matching key that would change the result fails the parse. Put the table in a dict (`<lookup name="aux" load="python">table = {...}</lookup>`, then `rlookup("aux.table")`).
+- TTP takes the keys in the order the table is written, and so does gottp for a table written in a `<lookup>` tag: its top level (`rlookup("aux")`), a dict inside it (`gpvlookup("domains.networks")`), an `ini` section or a `csv` row ([#370](https://github.com/roc-ops/gottp/issues/370)). For a `ParseOptions.Lookups` table, whose order gottp doesn't know, more than one matching key that would change the result fails the parse: write the table in a `<lookup>` tag.
+
+### `ini` data and bytes in `<vars>`
+
+The `ini` loader now follows Python's configparser, as TTP's `load_ini` uses it ([#307](https://github.com/roc-ops/gottp/issues/307)). With
+
+```
+<vars name="v" load="ini">
+[DEFAULT]
+site = lab
+[a]
+x = %(site)s-1
+y = one
+  two
+</vars>
+```
+
+`v` is `{"DEFAULT": {"site": "lab"}, "a": {"site": "lab", "x": "lab-1", "y": "one\ntwo"}}`; gottp gave `{"DEFAULT": {"site": "lab"}, "a": {"x": "%(site)s-1", "y": "one"}}`.
+
+- `[DEFAULT]` options are in every section, and `%(name)s` is replaced. A literal `%` must be written `%%`: a bare `%` or a `%(name)s` naming no option fails the compile, as TTP raises when it loads the template.
+- A line indented more than the line above it goes on that value, even when it looks like `key = value` or `[section]`. Unindent it to make it an option of its own.
+- Keys before any `[section]` load nothing from the text (gottp loaded them at the top level), and a section or a key written twice in one text stops the load at the second one, keeping what was read before (gottp merged them). Both are a `GetWarnings()` entry; TTP logs an error. A section written in an `include=` file and in the tag's text is still merged.
+- `rlookup` and `gpvlookup` take an `ini` section's keys in their written order.
+
+A `<vars>` value with a bytes literal (`b = b"x"`), or a `yaml` `!!binary` value, fails the compile ([#242](https://github.com/roc-ops/gottp/issues/242)); gottp loaded the text `b"x`, and other text for `!!binary`.
 
 ### `set()`, `chain()` and trailing `default()`
 

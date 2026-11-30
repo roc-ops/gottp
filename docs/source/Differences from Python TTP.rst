@@ -150,9 +150,6 @@ Matching and regexes
   finds what Python's regex engine matches; CPython's ``re.search`` skips
   some such matches through a search optimization bug
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#research-and-a-scoped-a-category-at-the-start-of-a-regex-cpython-quirk>`__).
-* ``resuball`` with a dict variable fails the parse when its replacements can
-  interact and their order may change the result; TTP runs them in the dict's order
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#resuball-with-a-dict-variable-whose-replacements-may-depend-on-their-order-336>`__).
 * ``default()`` without a regex matches any text, so it can make a last column
   optional; TTP uses ``WORD``
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#default-without-a-regex-gottp-extension-64>`__).
@@ -179,13 +176,17 @@ Matching and regexes
   and ``packed``, ``hosts`` and the other network methods that return
   iterators fail the parse
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#ipaddress-attributes-and-methods-gottp-doesnt-port-324>`__).
-* ``rlookup`` and ``gpvlookup`` fail the parse when more than one key of a
-  table whose order gottp doesn't know (a lookup's top level, an ``ini``
-  section) matches and the order matters, and ``replaceall`` fails the
-  parse when a dict variable's replacements give a result the order
-  changes
-  (`rlookup <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#rlookup-and-gpvlookup-on-a-table-whose-key-order-gottp-doesnt-know-328-370>`__,
-  `replaceall <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#replaceall-with-a-dict-variable-336-369>`__).
+* ``resuball``, ``replaceall``, ``rlookup`` and ``gpvlookup`` take a dict's or
+  table's keys in its written order, as TTP does, for one written in the
+  template; for a dict or table passed to the parse, or a template saved by a
+  gottp before v0.3, they fail the parse when the order would change the result
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#dict-and-table-key-order-gottp-doesnt-know-336-369-370>`__).
+* A ``<vars>`` or ``<lookup>`` value with a bytes literal (``b"x"``) fails the
+  compile, where TTP loads bytes
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-expressions-are-kept-as-text-and-bytes-fail-the-compile-242>`__).
+* An ``ini`` read error (an option before any section, a section written twice)
+  is a warning, where TTP logs it; both keep what was read before it
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#ini-read-errors-307>`__).
 * ``to``, ``notstartswith`` and ``notendswith`` are gottp extensions
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-functions-only-gottp-has-gottp-extension>`__).
 * ``{{ _start_ | re(...) }}`` matches the ``re()``; TTP ignores it
@@ -221,8 +222,8 @@ Function arguments and type methods
 Template variables
 ------------------
 
-* ``<vars>`` values that are expressions are kept as text, with a warning; ``b"x"`` loses its
-  closing quote (`#242 <https://github.com/roc-ops/gottp/issues/242>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-expressions-and-bytes-are-kept-as-text-242>`__).
+* ``<vars>`` values that are expressions are kept as text, with a warning; a bytes value
+  (``b"x"``, a ``yaml`` ``!!binary``) fails the compile (`#242 <https://github.com/roc-ops/gottp/issues/242>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#vars-expressions-are-kept-as-text-and-bytes-fail-the-compile-242>`__).
 * A ``<lookup>`` or ``<vars>`` ``python`` body gottp can't read (with no
   ``name = value`` line, and not a dict literal) loads nothing, with a
   warning, where TTP evaluates it as Python code

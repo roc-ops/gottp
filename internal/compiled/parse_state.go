@@ -55,7 +55,9 @@ func (r *Runtime) beginParse() *Runtime {
 	run.keyFields = make(map[string][]string)
 	run.recordedVars = make(map[string]interface{})
 	run.cerberus = &cerberusCache{}
+	run.lookupOrders = &lookupOrderCache{}
 	run.runtimeLookups = nil
+	run.runtimeOrders = nil
 	run.runtimeFunctions = nil
 	run.pathResolvers = make(map[string]*PathResolver)
 	run.pathResolver = NewPathResolver()

@@ -1,0 +1,559 @@
+{
+ "issue example": {
+  "text": "[DEFAULT]\nsite = lab\n[a]\nx = %(site)s-1\ny = one\n  two\n",
+  "want": {
+   "DEFAULT": {
+    "site": "lab"
+   },
+   "a": {
+    "site": "lab",
+    "x": "lab-1",
+    "y": "one\ntwo"
+   }
+  },
+  "top": [
+   "DEFAULT",
+   "a"
+  ],
+  "keys": {
+   "DEFAULT": [
+    "site"
+   ],
+   "a": [
+    "site",
+    "x",
+    "y"
+   ]
+  }
+ },
+ "colon and equals": {
+  "text": "[s]\na: 1\nb = 2\nc = x = y\nd : e: f\n",
+  "want": {
+   "s": {
+    "a": "1",
+    "b": "2",
+    "c": "x = y",
+    "d": "e: f"
+   }
+  },
+  "top": [
+   "s"
+  ],
+  "keys": {
+   "s": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ]
+  }
+ },
+ "case kept": {
+  "text": "[S]\nVlaN222 = x\n",
+  "want": {
+   "S": {
+    "VlaN222": "x"
+   }
+  },
+  "top": [
+   "S"
+  ],
+  "keys": {
+   "S": [
+    "VlaN222"
+   ]
+  }
+ },
+ "comments": {
+  "text": "# top\n[s]\n; c\na = 1\n  # indented comment\nb = 2\n",
+  "want": {
+   "s": {
+    "a": "1",
+    "b": "2"
+   }
+  },
+  "top": [
+   "s"
+  ],
+  "keys": {
+   "s": [
+    "a",
+    "b"
+   ]
+  }
+ },
+ "duplicate section": {
+  "text": "[a]\nx = 1\n[b]\nz = 3\n[a]\ny = 2\n",
+  "want": {
+   "a": {
+    "x": "1"
+   },
+   "b": {
+    "z": "3"
+   }
+  },
+  "top": [
+   "a",
+   "b"
+  ],
+  "keys": {
+   "a": [
+    "x"
+   ],
+   "b": [
+    "z"
+   ]
+  }
+ },
+ "duplicate option": {
+  "text": "[a]\nx = 1\nx = 2\ny = 3\n",
+  "want": {
+   "a": {
+    "x": "1"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x"
+   ]
+  }
+ },
+ "missing header": {
+  "text": "k = 1\n[a]\ny = 2\n",
+  "want": {},
+  "top": [],
+  "keys": {}
+ },
+ "parsing error continues": {
+  "text": "[a]\nx = 1\nnodelim\ny = 2\n",
+  "want": {
+   "a": {
+    "x": "1",
+    "y": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x",
+    "y"
+   ]
+  }
+ },
+ "empty key": {
+  "text": "[a]\n= 1\ny = 2\n",
+  "want": {
+   "a": {
+    "": "1",
+    "y": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "",
+    "y"
+   ]
+  }
+ },
+ "blank lines in value": {
+  "text": "[a]\nx = one\n\n  two\n\n\ny = 3\n",
+  "want": {
+   "a": {
+    "x": "one\n\ntwo",
+    "y": "3"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x",
+    "y"
+   ]
+  }
+ },
+ "blank then comment": {
+  "text": "[a]\nx = one\n# c\n  two\n",
+  "want": {
+   "a": {
+    "x": "one\ntwo"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x"
+   ]
+  }
+ },
+ "percent escape": {
+  "text": "[a]\nx = 100%%\n",
+  "want": {
+   "a": {
+    "x": "100%"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x"
+   ]
+  }
+ },
+ "nested interpolation": {
+  "text": "[DEFAULT]\nh = /home\n[a]\nd = %(h)s/x\ne = %(d)s/y\n",
+  "want": {
+   "DEFAULT": {
+    "h": "/home"
+   },
+   "a": {
+    "h": "/home",
+    "d": "/home/x",
+    "e": "/home/x/y"
+   }
+  },
+  "top": [
+   "DEFAULT",
+   "a"
+  ],
+  "keys": {
+   "DEFAULT": [
+    "h"
+   ],
+   "a": [
+    "h",
+    "d",
+    "e"
+   ]
+  }
+ },
+ "override default": {
+  "text": "[DEFAULT]\na = 1\nb = 2\n[s]\nb = 3\nc = 4\n",
+  "want": {
+   "DEFAULT": {
+    "a": "1",
+    "b": "2"
+   },
+   "s": {
+    "a": "1",
+    "b": "3",
+    "c": "4"
+   }
+  },
+  "top": [
+   "DEFAULT",
+   "s"
+  ],
+  "keys": {
+   "DEFAULT": [
+    "a",
+    "b"
+   ],
+   "s": [
+    "a",
+    "b",
+    "c"
+   ]
+  }
+ },
+ "empty default dropped": {
+  "text": "[DEFAULT]\n[s]\na = 1\n",
+  "want": {
+   "s": {
+    "a": "1"
+   }
+  },
+  "top": [
+   "s"
+  ],
+  "keys": {
+   "s": [
+    "a"
+   ]
+  }
+ },
+ "only default": {
+  "text": "[DEFAULT]\na = 1\n",
+  "want": {
+   "DEFAULT": {
+    "a": "1"
+   }
+  },
+  "top": [
+   "DEFAULT"
+  ],
+  "keys": {
+   "DEFAULT": [
+    "a"
+   ]
+  }
+ },
+ "header with trailing text": {
+  "text": "[a] junk]\nx = 1\n",
+  "want": {
+   "a] junk": {
+    "x": "1"
+   }
+  },
+  "top": [
+   "a] junk"
+  ],
+  "keys": {
+   "a] junk": [
+    "x"
+   ]
+  }
+ },
+ "indented header continues value": {
+  "text": "[a]\nx = 1\n  [b]\ny = 2\n",
+  "want": {
+   "a": {
+    "x": "1\n[b]",
+    "y": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x",
+    "y"
+   ]
+  }
+ },
+ "indented option": {
+  "text": "[a]\n  x = 1\n  y = 2\n",
+  "want": {
+   "a": {
+    "x": "1",
+    "y": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x",
+    "y"
+   ]
+  }
+ },
+ "trailing spaces": {
+  "text": "[a]\nx =   v   \t\n",
+  "want": {
+   "a": {
+    "x": "v"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x"
+   ]
+  }
+ },
+ "empty value": {
+  "text": "[a]\nx =\ny = 2\n",
+  "want": {
+   "a": {
+    "x": "",
+    "y": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x",
+    "y"
+   ]
+  }
+ },
+ "two defaults headers": {
+  "text": "[DEFAULT]\na = 1\n[s]\nb = 2\n[DEFAULT]\nc = 3\n",
+  "want": {
+   "DEFAULT": {
+    "a": "1",
+    "c": "3"
+   },
+   "s": {
+    "a": "1",
+    "c": "3",
+    "b": "2"
+   }
+  },
+  "top": [
+   "DEFAULT",
+   "s"
+  ],
+  "keys": {
+   "DEFAULT": [
+    "a",
+    "c"
+   ],
+   "s": [
+    "a",
+    "c",
+    "b"
+   ]
+  }
+ },
+ "crlf": {
+  "text": "[a]\r\nx = 1\r\ny = 2\r\n",
+  "want": {
+   "a": {
+    "x": "1",
+    "y": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x",
+    "y"
+   ]
+  }
+ },
+ "section order": {
+  "text": "[z]\na = 1\n[b]\nc = 2\n[m]\nd = 3\n",
+  "want": {
+   "z": {
+    "a": "1"
+   },
+   "b": {
+    "c": "2"
+   },
+   "m": {
+    "d": "3"
+   }
+  },
+  "top": [
+   "z",
+   "b",
+   "m"
+  ],
+  "keys": {
+   "z": [
+    "a"
+   ],
+   "b": [
+    "c"
+   ],
+   "m": [
+    "d"
+   ]
+  }
+ },
+ "inline semicolon kept": {
+  "text": "[a]\nx = 1 ; not a comment\n",
+  "want": {
+   "a": {
+    "x": "1 ; not a comment"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x"
+   ]
+  }
+ },
+ "empty": {
+  "text": "",
+  "want": {},
+  "top": [],
+  "keys": {}
+ },
+ "empty key continuation": {
+  "text": "[a]\n= 1\n  more\nb = 2\n",
+  "want": {
+   "a": {
+    "": "1",
+    "b": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "",
+    "b"
+   ]
+  }
+ },
+ "empty key blank line": {
+  "text": "[a]\n= 1\n\n  more\nb = 2\n",
+  "want": {
+   "a": {
+    "": "1",
+    "b": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "",
+    "b"
+   ]
+  }
+ },
+ "cr only in text": {
+  "text": "[a]\nx=1\r  y\r[b]\nz=2\r\n",
+  "want": {
+   "a": {
+    "x": "1\r  y\r[b]",
+    "z": "2"
+   }
+  },
+  "top": [
+   "a"
+  ],
+  "keys": {
+   "a": [
+    "x",
+    "z"
+   ]
+  }
+ },
+ "missing option": {
+  "text": "[a]\nx = %(nope)s\n",
+  "err": "InterpolationMissingOptionError"
+ },
+ "bad reference": {
+  "text": "[a]\nx = %(oops\n",
+  "err": "InterpolationSyntaxError"
+ },
+ "bare percent": {
+  "text": "[a]\nx = 5%\n",
+  "err": "InterpolationSyntaxError"
+ },
+ "recursion": {
+  "text": "[a]\nx = %(y)s\ny = %(x)s\n",
+  "err": "InterpolationDepthError"
+ }
+}

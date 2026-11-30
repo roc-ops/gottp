@@ -80,3 +80,15 @@ func (r *Runtime) templateVarOrder(name string, m map[string]interface{}) (order
 	}
 	return r.compiled.VarsKeyOrder.Var(name), true
 }
+
+// varKeyOrder is the written order of the keys of m, the value of the
+// variable name, when m is the template's own <vars> dict of that name and
+// the template recorded its order (match.VarOrder), or nil.
+func (r *Runtime) varKeyOrder(name string, m map[string]interface{}) []string {
+	order, ok := r.templateVarOrder(name, m)
+	if !ok {
+		return nil
+	}
+	keys, _ := order.Keys(nil)
+	return keys
+}

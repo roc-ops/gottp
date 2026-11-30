@@ -285,6 +285,11 @@ var apiCases = []apiCase{
 		`[{"_root_template_":{"Default_Input":{},"I":{"k":1,"l":["a","b"]},"P":{"extensions":["txt"],"url":"/nonexistent"},"T":{}},"a":{"Default_Input":{"x":1}},"1":{}}]`},
 	{"get_input_load of group input paths", nil, []apiCall{addT("<input name=\"I\" load=\"yaml\">\nk: 1\n</input>\n<group name=\"g\" input=\"some/path, I\">\ni {{ n }}\n<group name=\"c\" input=\"other/path\">\nx {{ x }}\n</group>\n</group>\n<group name=\"z\" input=\"dir/\">\nz {{ n }}\n</group>"), {Op: "get_input_load"}},
 		`[{"_root_template_":{"I":{"k":1},"some/path":{},"dir/":{}}}]`},
+	// #370: rlookup takes an added table's keys in their written order.
+	{"rlookup takes an added ini section's order", nil, []apiCall{addT("<group name=\"g\">\n{{ x | rlookup(\"aux.s\", \"t\") }} b\n</group>"), {Op: "add_lookup", Name: "aux", TextData: "[s]\nsw = Switch\ncore = Core\n", Load: "ini"}, addI("core-sw b"), parse, result},
+		`[[[{"g":{"t":"Switch","x":"core-sw"}}]]]`},
+	{"rlookup takes an added table's top-level order", nil, []apiCall{addT("<group name=\"g\">\n{{ x | rlookup(\"aux\", \"t\") }} b\n</group>"), {Op: "add_lookup", Name: "aux", TextData: "sw = \"Switch\"\ncore = \"Core\"\n"}, addI("core-sw b"), parse, result},
+		`[[[{"g":{"t":"Switch","x":"core-sw"}}]]]`},
 }
 
 func TestPythonParserMatchesTTP(t *testing.T) {

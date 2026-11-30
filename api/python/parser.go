@@ -170,6 +170,9 @@ type parserTemplate struct {
 	varsBefore, varsAfter map[string]interface{}
 	// lookups are the lookups AddLookup added to the template.
 	lookups map[string]map[string]interface{}
+	// lookupOrders is the written key order of each of lookups, which
+	// rlookup and gpvlookup take their keys in (#370).
+	lookupOrders map[string]compiled.LookupKeyOrder
 	// results are the template's results, after its outputs; formed are
 	// they before its outputs, which the next parse adds to.
 	results interface{}
@@ -604,11 +607,14 @@ func (p *Parser) AddLookup(name string, options *LookupOptions) error {
 	if err != nil {
 		return fmt.Errorf("lookup %q: %w", name, err)
 	}
+	order := compiled.LookupKeyOrder{Sub: loader.KeyOrder(table), Top: loader.TopKeyOrder(table)}
 	for _, t := range p.templates {
 		if t.lookups == nil {
 			t.lookups = make(map[string]map[string]interface{})
+			t.lookupOrders = make(map[string]compiled.LookupKeyOrder)
 		}
 		t.lookups[name] = table
+		t.lookupOrders[name] = order
 	}
 	return nil
 }
@@ -730,9 +736,10 @@ func (p *Parser) keepResults(results, formed []interface{}, n int) {
 func (p *Parser) parseOptions(i int) *compiled.ParseOptions {
 	t := p.templates[i]
 	return &compiled.ParseOptions{
-		Lookups:       t.lookups,
-		Functions:     p.functions,
-		ClearedInputs: t.clearedInputs,
+		Lookups:         t.lookups,
+		LookupKeyOrders: t.lookupOrders,
+		Functions:       p.functions,
+		ClearedInputs:   t.clearedInputs,
 		// lookup(template=...) reads the first template of that name in
 		// TTP's _templates (#306): an earlier one's results of this
 		// parse, a per_input template's own results so far, or else the

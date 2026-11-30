@@ -315,11 +315,11 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 - **Why:** Go's regexp (and pyre's VM, which follows it) never ends a repetition at an empty iteration; it goes on to the next choice. Where that changes the matches, gottp fails rather than give other ones. Tracked in #337.
 - **Test status:** `TestEmptyFirstLoop` in `internal/pyre`.
 
-### `resuball` with a dict variable whose replacements may depend on their order (#336)
-- **gottp:** `resuball("D")` with a dict variable runs the dict's replacements in the sorted order of its keys when no two keys' replacements can interact: every regex is plain text, and none overlaps another key's regex or replacement. Otherwise a dict of up to 6 keys runs in every order, and the parse fails, with an error naming the variable, if any two orders give different results; a dict of more keys fails whenever its replacements can interact. With `D = {"A": "x", "C": "y", "B": "AC"}`, `resuball("D")` on `xy` fails.
-- **Python TTP 0.10.1:** replaces in the order the dict is written: `B`.
-- **Why:** gottp's `<vars>` dicts don't keep their key order, so the order TTP uses is unknown; before #224 the order changed from run to run. Tracked in #336.
-- **Test status:** `gottp-repros/issue224_resuball_dict_order` and `issue224_resuball_dict_three_keys` (in `test/ttpsuite/known_failures.json`); `TestResubDictOrder` and `TestDictReplacementsIndependent` in `internal/functions/match`.
+### Dict and table key order gottp doesn't know (#336, #369, #370)
+- **gottp:** `resuball` and `replaceall` with a dict variable run its replacements in the order the dict is written, and `rlookup` and `gpvlookup` take a table's keys in the order it is written, as TTP does, for a dict written in the template's `<vars>` and a table written in a `<lookup>` tag or added with the Python-style API's `AddLookup` (its top level, its dicts, its `ini` sections and `csv` rows). gottp doesn't know the order of a dict passed to the parse (`Parse` vars, `ParserOptions.Vars`, `AddVars`), of one recorded during the parse, of a `yaml` mapping with a `<<` merge key or a key that isn't a string, of a `ParseOptions.Lookups` table, and of any of them in a template saved by a gottp before v0.3. For those, when the order would change the result, the parse fails with an error saying so: `resuball` and `replaceall` when the dict's replacements can interact and a dict of up to 6 keys gives different results in two orders (a larger one whenever they can interact); `rlookup` when two matching keys have different values; `gpvlookup` when two keys match.
+- **Python TTP 0.10.1:** Python's dicts keep their insertion order, so TTP always takes the written order.
+- **Why:** gottp's maps keep no order; it records the written order where it reads the text, only for the dicts and tables a function reads it of, and fails rather than guess elsewhere. Recompile a saved template from its text to record it.
+- **Test status:** `TestReplaceallDictOrder`, `TestReverseLookupKeyOrder` and `TestKeyOrderKeptOnlyWhereRead`; the `rlookup takes an added ...` cases of `TestPythonParser`; `gottp-repros/issue224_resuball_dict_order`, `issue224_resuball_dict_three_keys`, `issue336_resuball_dict_written_order_yaml`, `issue369_replaceall_dict_written_order`, `issue369_replaceall_dict_in_chain`, `issue370_rlookup_ini_section_order` and `issue370_rlookup_top_level_order` pass.
 
 ### `re.search` and a scoped `(?a:...)` category at the start of a regex (CPython quirk)
 - **gottp:** a regex matches what Python's regex engine matches: `(?a:\S)` finds a no-break space (U+00A0, which isn't ASCII whitespace), and `(?a:[\D])` finds `٠` (an Arabic-Indic digit, which isn't an ASCII digit).
@@ -382,18 +382,6 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 - **Python TTP 0.10.1:** raises when it loads the template, so its parse fails even when no line matches. Tracked in #373.
 - **Test status:** `TestMatchFunctionPythonValueRaises`.
 
-### `rlookup` and `gpvlookup` on a table whose key order gottp doesn't know (#328, #370)
-- **gottp:** takes a table's keys in the order they are written for a dict inside a `python`, `yaml` or `json` lookup (`gpvlookup("domains.networks")`, `rlookup("aux.cities")`). For a lookup's top level (`rlookup("aux")`), an `ini` section and a `ParseOptions.Lookups` table it doesn't know the order: when more than one key matches and the order would change the result (keys with different values for `rlookup`; any two matching keys for `gpvlookup`), the parse fails with an error saying so.
-- **Python TTP 0.10.1:** takes the first matching key in the order the table is written.
-- **Why:** gottp's maps don't keep their order (#336); failing is better than guessing. Keeping the order for these tables is tracked in #370.
-- **Test status:** `TestReverseLookupKeyOrder`; `gottp-repros/issue328_rlookup` and `issue328_gpvlookup` pass.
-
-### `replaceall` with a dict variable (#336, #369)
-- **gottp:** doesn't know the order the dict is written in. When no key's texts overlap another key's texts or the key itself, every order gives the same result, which is TTP's. Otherwise gottp runs the replacements in every order (a dict of up to 6 keys), and a result the order changes fails the parse with an error saying so, as does a larger dict with overlapping texts. `resuball` does the same (#336).
-- **Python TTP 0.10.1:** runs them in the order the dict is written, so the result differs when one key's replacement changes text another key replaces (`D = {"Z": ["xy"], "A": ["x"]}` gives `Z` for `xy`).
-- **Why:** gottp's `<vars>` dicts don't keep their key order; failing is better than guessing. Keeping the order is tracked in #369.
-- **Test status:** `TestReplaceallDictOrder`.
-
 ### `ip_info | to_str` key order (#382)
 - **gottp:** `to_str` of `ip_info`'s dict writes its keys in sorted order.
 - **Python TTP 0.10.1:** writes them in the order `ip_info` builds the dict (`'ip'` first for an address).
@@ -452,9 +440,16 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 
 ## Template variables and getters
 
-### `<vars>` expressions and bytes are kept as text (#242)
-- **gottp:** a `<vars>` value that is a Python expression rather than a literal (`e = 1 + 2`) is kept as its text (`"1 + 2"`), with a `GetWarnings()` entry; a value that is the name of an earlier variable (`b = a`) is that variable's value, as in TTP. A bytes literal `b = b"x"` gives the text `b"x` (the closing quote is lost, #242).
-- **Python TTP 0.10.1:** runs `<vars>` with `exec`, so `e` is `3` and `b` is `b'x'`.
+### `<vars>` expressions are kept as text, and bytes fail the compile (#242)
+- **gottp:** a `<vars>` value that is a Python expression rather than a literal (`e = 1 + 2`) is kept as its text (`"1 + 2"`), with a `GetWarnings()` entry; a value that is the name of an earlier variable (`b = a`) is that variable's value, as in TTP. A value with a bytes literal (`b = b"x"`, `d = {"a": rb"x"}`), in `<vars>`, a `python` `<lookup>` or an `<output>` or `<input>` body, and a `yaml` `!!binary` value, fail the compile with an error saying bytes aren't supported; a bytes literal next to a str literal (`"a" b"b"`) fails with Python's SyntaxError message, `cannot mix bytes and nonbytes literals`.
+- **Python TTP 0.10.1:** runs `<vars>` with `exec`, so `e` is `3` and `b` is `b'x'` (PyYAML loads `!!binary` as bytes too; `"a" b"b"` is a SyntaxError, which TTP logs, loading nothing from the tag). Its functions, written for `str`, reject bytes or never match them, and its `json` and `yaml` outputs can't write them.
+- **Why:** gottp has no bytes value; failing says so, where gottp used to load the text `b"x` (#242), as for a bytes function argument (#217).
+- **Test status:** `TestVarsBytesAndINIErrors`; `TestBytesLiteralVar`, `TestMixedBytesLiteralVar` and `TestYAMLBinaryVar` in `internal/variable`.
+
+### `ini` read errors (#307)
+- **gottp:** the `ini` loader follows Python's configparser, as TTP's `load_ini` uses it: `[DEFAULT]` options are added to every section, `%(name)s` and `%%` are interpolated, an indented line goes on the value above it, keys keep their case, and a text with an option before any section, a section or an option written twice, or a line without `=` or `:` stops (or, for the last, skips) as configparser does, keeping what was read before. Each such error is a `GetWarnings()` entry. An interpolation error (a missing option, a bare `%`, a reference loop) fails the compile, with configparser's exception name, in `<vars>`, `<lookup>`, `<output>` and `<input>`. An `include=` file's `\r` and `\r\n` line ends are read as `\n`, as `open()` reads them; the tag's text is split on `\n` only, as `read_string` splits it. A template saved by a gottp before v0.3 (without `ConfigParserINI`) holds the old loader's values: loading it fails when its `ini` data shows configparser would differ (a `[DEFAULT]` section beside others, a `%`, a key outside any section), and warns about its other `ini` tags.
+- **Python TTP 0.10.1:** logs "Unable to load ini formatted data" for a read error, and raises the interpolation error when it loads the template. The error messages quote with `'` where gottp's use `"`.
+- **Test status:** `TestINIConfigparser` (against `load_ini` on 33 texts, `internal/variable/testdata/ini_configparser.json`), `TestINIIncludedFiles`, `TestINIIncludedFileCROnly` and `TestINIReadErrorWarning` in `internal/variable`; `TestVarsBytesAndINIErrors` and `TestLoadOldINITemplate`; `gottp-repros/issue307_*` pass.
 
 ### `python` bodies gottp can't read (#247)
 - **gottp:** a `<vars>` or `<lookup>` body read with the `python` loader (the default) is `name = value` lines whose values are Python literals, or, when it has no such line, one dict literal (`{"1.1.1.1": "host1"}`), as TTP's `eval` fallback reads it. A body without `name = value` lines that is anything else (a list, an expression such as `{"a": 1 + 2}`, a call) loads nothing, with a `GetWarnings()` entry (`<vars> tag not loaded: ...`, `<lookup> NAME not loaded: ...`). In a body with `name = value` lines, a line that isn't one (`import os`) is skipped, with a warning.
@@ -594,8 +589,14 @@ Inside a group, both load only the extended template's `<group>` and `<extend>` 
 
 These are tracked as issues in the "v0.3 TTP parity" milestone. The TTP-suite cases each one affects are listed in `test/ttpsuite/known_failures.json`.
 
-- The `ini` loader doesn't follow configparser: `[DEFAULT]` keys aren't added to every section, and `%(name)s` interpolation and continuation lines aren't read (#307).
 - `ParserOptions` has no counterpart for `ttp()`'s `dynamic_path_key_to_int` (#385).
 - A variable passed with `ttp(vars=...)` (or `add_vars` before `add_template`) whose value names a variable getter (`gethostname`) runs the getter in TTP; gottp keeps the name as text (#399).
 - A custom variable getter added after `add_template` is not a getter for that template in TTP; in gottp it is (#400).
+- `to_ip` and `to_net` give text, not `ipaddress` objects, so `to_ip | network` and the other attributes aren't found; `to_net` keeps text that isn't a network; `to_ip("ipv4")`/`("ipv6")` raise with gottp's own message (#324).
+- `cidr_match` checks IPv4 addresses only and doesn't raise on a bad prefix (#325).
+- Match functions go on with a non-string value or argument where TTP raises (`exclude(1)`, `sformat(1)`, `item("x")`, `to_int | uptimeparse`), beyond the cases #317 fixed (#326).
+- Every string argument of a match function that names a template variable is that variable's value; TTP reads only the positional arguments of its `get_arg_from_vars` functions so (#327).
+- `rlookup` and `gpvlookup` differ from TTP's (#328).
+- A `set()` without a value on a line with no text loads, where TTP fails with `IndexError` (#329).
+- The Python-style API has no counterpart for `get_input_load`, `get_template`, `add_function`'s `returners`, `formatters` and `variable` scopes (#347), or `ttp()`'s `base_path` and `dynamic_path_key_to_int` (#348).
 - The full list is the [v0.3 TTP parity milestone](https://github.com/roc-ops/gottp/milestone/3).

@@ -30,17 +30,24 @@ func parsePythonLiteralKeys(s string, kt keyTypes) (interface{}, bool) {
 // parsePythonLiteralOrder is parsePythonLiteralKeys that also records each
 // dict's keys in written order in order, by the dict's identity.
 func parsePythonLiteralOrder(s string, kt keyTypes, order map[uintptr][]string) (interface{}, bool) {
+	v, err := parsePythonLiteralErr(s, kt, order)
+	return v, err == nil
+}
+
+// parsePythonLiteralErr is parsePythonLiteralOrder that returns why s is
+// not a literal: ErrBytesLiteral for a bytes literal in it.
+func parsePythonLiteralErr(s string, kt keyTypes, order map[uintptr][]string) (interface{}, error) {
 	p := &pyLiteralParser{s: s, keys: kt, order: order}
 	p.skipSpace()
 	v, err := p.value()
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	p.skipSpace()
 	if p.i != len(p.s) {
-		return nil, false
+		return nil, fmt.Errorf("unexpected text at offset %d", p.i)
 	}
-	return v, true
+	return v, nil
 }
 
 // PythonLiteral evaluates s as a Python literal (see parsePythonLiteral).
@@ -165,7 +172,7 @@ func (p *pyLiteralParser) value() (interface{}, error) {
 		start := p.i
 		p.i = IdentEnd(p.s, p.i)
 		word := p.s[start:p.i]
-		if p.i < len(p.s) && (p.s[p.i] == '"' || p.s[p.i] == '\'') && p.stringPrefix(word) {
+		if p.i < len(p.s) && (p.s[p.i] == '"' || p.s[p.i] == '\'') && (p.stringPrefix(word) || isBytesPrefix(word)) {
 			p.i = start
 			return p.stringLiterals()
 		}
@@ -326,6 +333,7 @@ func isLeadingZeroInt(text string) bool {
 func (p *pyLiteralParser) stringLiterals() (interface{}, error) {
 	var b strings.Builder
 	n := 0
+	sawBytes, sawStr := false, false
 	for {
 		save := p.i
 		if n > 0 {
@@ -334,16 +342,29 @@ func (p *pyLiteralParser) stringLiterals() (interface{}, error) {
 		start := p.i
 		p.i = IdentEnd(p.s, p.i)
 		prefix := p.s[start:p.i]
-		if p.i >= len(p.s) || (p.s[p.i] != '"' && p.s[p.i] != '\'') || !p.stringPrefix(prefix) {
+		quoted := p.i < len(p.s) && (p.s[p.i] == '"' || p.s[p.i] == '\'')
+		isBytes := quoted && isBytesPrefix(prefix)
+		if !quoted || (!isBytes && !p.stringPrefix(prefix)) {
 			p.i = save
 			break
 		}
-		if strings.ContainsAny(prefix, "bB") {
-			return nil, ErrBytesLiteral
-		}
 		s, err := p.stringBody(strings.ContainsAny(prefix, "rR"))
+		if isBytes {
+			// A bytes literal: Python makes bytes, which gottp has no
+			// value for (#217, #242).
+			sawBytes = true
+			if err != nil || sawStr {
+				break
+			}
+			n++
+			continue
+		}
 		if err != nil {
 			return nil, err
+		}
+		sawStr = true
+		if sawBytes {
+			break
 		}
 		if strings.ContainsAny(prefix, "fF") {
 			if s, err = fStringText(s); err != nil {
@@ -353,7 +374,12 @@ func (p *pyLiteralParser) stringLiterals() (interface{}, error) {
 		b.WriteString(s)
 		n++
 	}
-	if n == 0 {
+	switch {
+	case sawBytes && sawStr:
+		return nil, ErrMixedBytes
+	case sawBytes:
+		return nil, ErrBytesLiteral
+	case n == 0:
 		return nil, fmt.Errorf("expected a string")
 	}
 	return b.String(), nil
@@ -538,6 +564,15 @@ func isStringPrefix(prefix string) bool {
 	return false
 }
 
+// isBytesPrefix reports a bytes literal's prefix: b, rb or br in any case.
+func isBytesPrefix(prefix string) bool {
+	switch strings.ToLower(prefix) {
+	case "b", "rb", "br":
+		return true
+	}
+	return false
+}
+
 // stringPrefix reports a string prefix p reads. Reading call arguments
 // (names), it also reads f-strings (f, rf, fr) and bytes (b, rb, br), as
 // TTP's eval of the arguments does (#217).
@@ -559,6 +594,11 @@ func (p *pyLiteralParser) stringPrefix(prefix string) bool {
 // arguments: TTP passes bytes, which its functions, written for str,
 // reject or never match, so gottp doesn't read one.
 var ErrBytesLiteral = errors.New("a bytes literal (b\"...\") is not supported: Python TTP passes bytes, which its functions, written for str, reject or never match; use a str")
+
+// ErrMixedBytes is the error for a bytes literal next to a str literal
+// ("a" b"b"), which Python doesn't concatenate: it raises SyntaxError. It
+// matches ErrBytesLiteral, so it fails where a bytes literal fails.
+var ErrMixedBytes = fmt.Errorf("cannot mix bytes and nonbytes literals (Python raises SyntaxError): %w", ErrBytesLiteral)
 
 // fStringText is the text of an f-string's body s (its escapes already
 // decoded): "{{" and "}}" are "{" and "}". A replacement field ({x}) is an

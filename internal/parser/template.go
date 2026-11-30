@@ -2,6 +2,7 @@ package parser
 
 import (
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -1697,6 +1698,9 @@ func (t *Template) applyInputBody(input *Input, content, load string) error {
 		return nil
 	}
 	loaded, err := t.loadTagBody("input", content, strings.ToLower(load))
+	if fatal := fatalBodyError("input", err); fatal != nil {
+		return fatal
+	}
 	if err != nil {
 		t.Warnings = append(t.Warnings, fmt.Sprintf("<input> body not loaded: %v (Python TTP ignores it too)", err))
 		return nil
@@ -1833,6 +1837,9 @@ func (t *Template) parseOutput(elem xmlElement) (*Output, error) {
 	}
 	if load != "text" && (strings.TrimSpace(elem.Content) != "" || included != nil) {
 		loaded, err := t.loadOutputBody(elem.Content, included, load)
+		if fatal := fatalBodyError("output", err); fatal != nil {
+			return nil, fatal
+		}
 		body, _ := loaded.(map[string]interface{})
 		if err != nil {
 			// Python TTP logs the error and keeps the attributes.
@@ -1944,6 +1951,9 @@ func (t *Template) loadTagBody(tag, content, load string) (interface{}, error) {
 	switch load {
 	case "python":
 		body, err := loader.LoadPython(content)
+		if errors.Is(err, variable.ErrBytesVar) {
+			return nil, err
+		}
 		if len(body) == 0 {
 			if v, ok := variable.PythonLiteral(strings.TrimSpace(content)); ok {
 				return v, nil
@@ -1997,6 +2007,19 @@ func (t *Template) loadTagBody(tag, content, load string) (interface{}, error) {
 		}
 	}
 	return loader.Load(content, load)
+}
+
+// fatalBodyError returns err when it fails the compile of a tag tag's
+// (output or input) body, as it fails a <vars> tag's: an ini interpolation
+// error, which Python TTP raises when it loads the body, and a bytes value
+// (b"x", a yaml !!binary), which TTP loads and gottp has no value for; nil
+// for any other error, which TTP logs.
+func fatalBodyError(tag string, err error) error {
+	var interp *variable.INIInterpolationError
+	if errors.Is(err, variable.ErrBytesVar) || errors.As(err, &interp) {
+		return fmt.Errorf("<%s>: %w", tag, err)
+	}
+	return nil
 }
 
 // isEmptyValue reports whether Python takes v as false where TTP tests a
@@ -2159,6 +2182,12 @@ func (t *Template) parseVars(elem xmlElement) error {
 		order = loader.KeyOrder(vars)
 		t.Warnings = append(t.Warnings, loader.Warnings...)
 		t.Warnings = append(t.Warnings, PythonLineWarnings("vars", loader)...)
+		var interp *variable.INIInterpolationError
+		if errors.Is(err, variable.ErrBytesVar) || errors.As(err, &interp) {
+			// Python TTP loads a bytes value, which gottp can't, and
+			// raises a configparser interpolation error.
+			return fmt.Errorf("<vars>: %w", err)
+		}
 		if err != nil {
 			// Python TTP logs the error and loads nothing from the tag.
 			t.Warnings = append(t.Warnings, fmt.Sprintf("<vars> tag not loaded: %v", err))

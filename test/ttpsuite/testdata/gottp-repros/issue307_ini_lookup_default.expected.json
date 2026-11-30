@@ -1,0 +1,22 @@
+[
+ [
+  {
+   "g": [
+    {
+     "site": "mel",
+     "info": {
+      "region": "apac",
+      "city": "Melbourne"
+     }
+    },
+    {
+     "site": "syd",
+     "info": {
+      "region": "au-east",
+      "city": "Sydney"
+     }
+    }
+   ]
+  }
+ ]
+]

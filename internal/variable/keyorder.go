@@ -98,6 +98,33 @@ func (o VarsOrder) add(path []interface{}, keys []string) {
 	sub[KeyOrderPath(path[1:])] = keys
 }
 
+// recordPath records keys, the written order of the dict at path from the
+// loaded data: path [] is the data's top level (TopKeyOrder), any other
+// is recorded under its first key (KeyOrder).
+func (l *Loader) recordPath(path []interface{}, keys []string) {
+	if len(path) == 0 {
+		l.top = keys
+		return
+	}
+	if l.pathOrder == nil {
+		l.pathOrder = VarsOrder{}
+	}
+	l.pathOrder.add(path, keys)
+}
+
+// TopKeyOrder is the written order of the top-level keys of data, the
+// data the last Load or LoadTag call returned (a python tag's assignment
+// order, a yaml or json tag's top-level keys, an ini tag's sections, a csv
+// tag's rows), or nil when it isn't known or data has fewer than two
+// keys. A <lookup>'s rlookup and gpvlookup take a table's keys in this
+// order (#370).
+func (l *Loader) TopKeyOrder(data map[string]interface{}) []string {
+	if len(l.top) > 1 && sameKeys(l.top, data) {
+		return l.top
+	}
+	return nil
+}
+
 // KeyOrder is the written order of the dicts in vars, the variables the
 // last Load call returned (see KeyOrder), or nil when none is known.
 func (l *Loader) KeyOrder(vars map[string]interface{}) VarsOrder {
@@ -158,8 +185,9 @@ func (p *pyLiteralParser) recordOrder(m map[string]interface{}, keys []string) {
 }
 
 // jsonKeyOrder records the written order of the objects in data, the JSON
-// text that loaded as the variables v, in out.
-func jsonKeyOrder(data []byte, v interface{}, out VarsOrder) {
+// text that loaded as the variables v, with record (path [] is the top
+// level).
+func jsonKeyOrder(data []byte, v interface{}, record func([]interface{}, []string)) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var walk func(v interface{}, path []interface{}, depth int) bool
@@ -195,7 +223,7 @@ func jsonKeyOrder(data []byte, v interface{}, out VarsOrder) {
 				return false
 			}
 			if m != nil && len(keys) > 1 && sameKeys(keys, m) {
-				out.add(path, keys)
+				record(path, keys)
 			}
 		case '[':
 			l, _ := v.([]interface{})
@@ -218,9 +246,9 @@ func jsonKeyOrder(data []byte, v interface{}, out VarsOrder) {
 }
 
 // yamlKeyOrder records the written order of the mappings in data, the YAML
-// text that loaded as v, in out. A mapping with a << merge key, or with a
-// key that isn't a string, is left out.
-func yamlKeyOrder(data []byte, v interface{}, out VarsOrder) {
+// text that loaded as v, with record (path [] is the top level). A mapping
+// with a << merge key, or with a key that isn't a string, is left out.
+func yamlKeyOrder(data []byte, v interface{}, record func([]interface{}, []string)) {
 	var doc yaml.Node
 	if yaml.Unmarshal(data, &doc) != nil || doc.Kind == 0 {
 		return
@@ -255,7 +283,7 @@ func yamlKeyOrder(data []byte, v interface{}, out VarsOrder) {
 				walk(n.Content[i+1], m[k.Value], append(append([]interface{}(nil), path...), k.Value), depth+1)
 			}
 			if known && len(keys) > 1 && sameKeys(keys, m) {
-				out.add(path, keys)
+				record(path, keys)
 			}
 		case yaml.SequenceNode:
 			l, ok := v.([]interface{})

@@ -948,7 +948,7 @@ func replaceall(value interface{}, args []string, kwargs map[string]interface{})
 				}
 			}
 		case map[string]interface{}:
-			out, err := replaceDict(old, v, data)
+			out, err := replaceDict(old, v, data, dictOrder(kwargs, old, v))
 			if err != nil {
 				return nil, err
 			}
@@ -960,17 +960,18 @@ func replaceall(value interface{}, args []string, kwargs map[string]interface{})
 
 // replaceDict runs replaceall's replacements from the dict variable name:
 // each key replaces its text, or each text of its list. TTP runs them in
-// the order the dict is written, which gottp's dicts don't keep (#369).
-// When no key's texts can change another's matches (dictTextsIndependent),
-// any order gives TTP's result; otherwise a dict of up to maxDictOrders
-// keys runs in every order, and a result that the order changes fails the
+// the order the dict is written: written is that order, which the
+// template records for its own <vars> dicts (#369). Without it (a dict
+// passed to the parse, or recorded) gottp doesn't know the order: when no
+// key's texts can change another's matches (dictTextsIndependent), any
+// order gives TTP's result; otherwise a dict of up to maxDictOrders keys
+// runs in every order, and a result that the order changes fails the
 // parse, as does a larger dict, rather than guess.
-func replaceDict(name string, dict map[string]interface{}, data string) (string, error) {
-	keys := make([]string, 0, len(dict))
-	for k := range dict {
-		keys = append(keys, k)
+func replaceDict(name string, dict map[string]interface{}, data string, written []string) (string, error) {
+	keys := written
+	if keys == nil {
+		keys = sortedKeys(dict)
 	}
-	sort.Strings(keys)
 	texts := make(map[string][]string, len(keys))
 	for _, k := range keys {
 		switch old := dict[k].(type) {
@@ -994,8 +995,8 @@ func replaceDict(name string, dict map[string]interface{}, data string) (string,
 		return s
 	}
 	out := run(keys)
-	if len(keys) > 1 && !dictTextsIndependent(keys, texts) {
-		orderErr := fmt.Errorf("replaceall(%q): the result may depend on the order of the dict's keys, which gottp doesn't keep (Python TTP replaces in the order the dict is written; #369): %w", name, ErrNotPorted)
+	if written == nil && len(keys) > 1 && !dictTextsIndependent(keys, texts) {
+		orderErr := fmt.Errorf("replaceall(%q): the result may depend on the order of the dict's keys, which gottp doesn't know for this dict (Python TTP replaces in the order the dict is written; gottp knows it for a dict written in the template's <vars>, but not for a yaml mapping with a << merge key or a key that isn't a string, a dict passed to the parse (Parse vars, AddVars) or recorded during it, or one in a template saved by a gottp before v0.3): %w", name, ErrNotPorted)
 		if len(keys) > maxDictOrders {
 			return "", orderErr
 		}
@@ -1058,7 +1059,7 @@ func resuball(value interface{}, args []string, kwargs map[string]interface{}) (
 				}
 			}
 		case map[string]interface{}:
-			if err := resubDict(name, v, &data); err != nil {
+			if err := resubDict(name, v, &data, dictOrder(kwargs, name, v)); err != nil {
 				return data, err
 			}
 		case string:
@@ -1083,17 +1084,18 @@ func templateVar(kwargs map[string]interface{}, name string) (interface{}, bool)
 
 // resubDict runs resuball's replacements from the dict variable name: each
 // key replaces its regex, or each regex of its list. TTP runs them in the
-// order the dict is written, which gottp's dicts don't keep (#336). When
-// the keys' replacements can't interact (dictReplacementsIndependent), any
-// order gives TTP's result; otherwise a dict of up to maxDictOrders keys
-// runs in every order, and a result that the order changes fails the
-// parse, as does a larger dict, rather than guess.
-func resubDict(name string, dict map[string]interface{}, data *string) error {
-	keys := make([]string, 0, len(dict))
-	for k := range dict {
-		keys = append(keys, k)
+// order the dict is written: written is that order, which the template
+// records for its own <vars> dicts (#336). Without it (a dict passed to
+// the parse, or recorded) gottp doesn't know the order: when the keys'
+// replacements can't interact (dictReplacementsIndependent), any order
+// gives TTP's result; otherwise a dict of up to maxDictOrders keys runs in
+// every order, and a result that the order changes fails the parse, as
+// does a larger dict, rather than guess.
+func resubDict(name string, dict map[string]interface{}, data *string, written []string) error {
+	keys := written
+	if keys == nil {
+		keys = sortedKeys(dict)
 	}
-	sort.Strings(keys)
 	regexes := make(map[string][]string, len(keys))
 	for _, k := range keys {
 		switch old := dict[k].(type) {
@@ -1123,8 +1125,8 @@ func resubDict(name string, dict map[string]interface{}, data *string) error {
 	if err != nil {
 		return err
 	}
-	if len(keys) > 1 && !dictReplacementsIndependent(keys, regexes) {
-		orderErr := fmt.Errorf("resuball(%q): the result may depend on the order of the dict's keys, which gottp doesn't keep (Python TTP replaces in the order the dict is written; #336): %w", name, ErrNotPorted)
+	if written == nil && len(keys) > 1 && !dictReplacementsIndependent(keys, regexes) {
+		orderErr := fmt.Errorf("resuball(%q): the result may depend on the order of the dict's keys, which gottp doesn't know for this dict (Python TTP replaces in the order the dict is written; gottp knows it for a dict written in the template's <vars>, but not for a yaml mapping with a << merge key or a key that isn't a string, a dict passed to the parse (Parse vars, AddVars) or recorded during it, or one in a template saved by a gottp before v0.3): %w", name, ErrNotPorted)
 		if len(keys) > maxDictOrders {
 			return orderErr
 		}
@@ -1141,6 +1143,45 @@ func resubDict(name string, dict map[string]interface{}, data *string) error {
 	}
 	*data = out
 	return nil
+}
+
+// VarOrderKey is the kwargs key of the VarOrder the runtime passes to
+// resuball and replaceall. It can't name a template variable.
+const VarOrderKey = "\x00var_order"
+
+// VarOrder returns the written key order of dict, the value of the
+// template variable name, or nil when it isn't known: it is known for a
+// dict written in the template's <vars> (CompiledTemplate.VarsKeyOrder),
+// not for one passed to the parse or recorded during it.
+type VarOrder func(name string, dict map[string]interface{}) []string
+
+// dictOrder is the written key order of dict, the variable name's value,
+// from the runtime's VarOrder in kwargs, or nil.
+func dictOrder(kwargs map[string]interface{}, name string, dict map[string]interface{}) []string {
+	f, ok := kwargs[VarOrderKey].(VarOrder)
+	if !ok || len(dict) < 2 {
+		return nil
+	}
+	keys := f(name, dict)
+	if len(keys) != len(dict) {
+		return nil
+	}
+	for _, k := range keys {
+		if _, ok := dict[k]; !ok {
+			return nil
+		}
+	}
+	return keys
+}
+
+// sortedKeys returns m's keys, sorted.
+func sortedKeys(m map[string]interface{}) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // maxDictOrders is the most keys of a resuball dict variable whose
