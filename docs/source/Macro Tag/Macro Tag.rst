@@ -40,15 +40,19 @@ _ttp_ Dictionary
 ----------------
 
 In Python TTP, macros get ``_ttp_``, a dict with the template's variables, its
-functions and TTP's parser objects. In a Starlark macro gottp's ``_ttp_`` holds
-the data (`#206 <https://github.com/roc-ops/gottp/issues/206>`_):
+functions and TTP's parser objects. In a Starlark or JavaScript macro gottp's
+``_ttp_`` holds the data (`#206 <https://github.com/roc-ops/gottp/issues/206>`_,
+`#331 <https://github.com/roc-ops/gottp/issues/331>`_):
 
 * ``_ttp_["vars"]``: the template's ``<vars>``, the variables passed to the
   parse, and the variables of the input being parsed (``getfilename`` and the
   other getters' values, and values ``record()`` saved for the input). After
   the last input, as for an output macro, they are that input's.
 * ``_ttp_["global_vars"]``: the variables ``record()`` and
-  ``count(globvar=...)`` saved during the parse.
+  ``count(globvar=...)`` saved during the parse. A template's child
+  ``<template>``\ s share them, as in TTP, so a later child reads what an
+  earlier one saved (`#339 <https://github.com/roc-ops/gottp/issues/339>`_).
+  Each ``Parse`` starts with none; TTP's last for the whole process.
 * ``_ttp_["macro"]``: the template's macro functions, by name.
 * ``_ttp_["python_major_version"]``: ``3``.
 
@@ -69,7 +73,15 @@ function tables, ``"parser_object"``, ``"results_object"``, ``"template_obj"``,
 ``"ttp_object"``) hold Python objects, so gottp doesn't give them: reading one
 fails the parse with an error that says so, also in a match variable macro,
 where a ``KeyError`` would keep the value silently; ``"match" in _ttp_`` is
-``True``, as in TTP. A JavaScript macro's ``_ttp_`` is still empty.
+``True``, as in TTP.
+
+A JavaScript macro's ``_ttp_`` is an object with the same keys:
+``_ttp_.vars.myv`` and ``_ttp_["global_vars"]["n"]`` work, and
+``_ttp_.macro`` holds the block's functions. Setting, deleting or adding a
+property of ``_ttp_``, ``vars`` or ``global_vars``, or of a value read from
+them (``_ttp_.vars.lst.push(1)``), throws a ``TypeError``, which fails the
+parse; reading ``_ttp_.parser_object`` or another of TTP's objects throws
+too.
 
 A block's top-level code sees ``_ttp_`` as TTP's does when it loads the
 template, before any parse: ``python_major_version`` is ``3`` and ``vars``,
@@ -111,7 +123,10 @@ Return values are handled as in Python TTP
 * Anything else replaces the data. For a group macro that is usually a dict.
   A list of key/value pairs (``[["a", 1]]``) is saved as a dict, as in TTP; a
   string, or a list that isn't key/value pairs, fails the parse in both
-  engines (``ValueError`` or ``TypeError`` from the dict update).
+  engines (``ValueError`` or ``TypeError`` from the dict update). A two-key
+  dict in that list is a pair of its keys, as Python's ``dict.update`` reads
+  it: ``[{"a": 1, "b": 2}]`` saves ``{"a": "b"}``
+  (`#193 <https://github.com/roc-ops/gottp/issues/193>`_).
 * A match variable macro that returns a two-item tuple whose second item is a
   dict, ``(value, {"field": ...})``, sets the variable to ``value`` and adds
   the dict's fields.
@@ -161,8 +176,8 @@ Starlark is the default macro language. It is a dialect of Python with no
 options closest to Python (`#205 <https://github.com/roc-ops/gottp/issues/205>`_):
 ``if``, ``for`` and ``while`` at the top level, a top-level name assigned more
 than once, ``while`` loops, ``set()``, and functions that call themselves.
-Recursion deeper than 100,000 calls raises ``RecursionError``, where Python's
-limit is 1,000. ``load()`` is not allowed.
+Recursion deeper than about 1,000 calls raises ``RecursionError``, as Python's
+recursion limit does (see `Macro Limits`_). ``load()`` is not allowed.
 
 **Globals:** a macro can change its block's module-level dicts, lists and sets,
 as in Python, for a counter, a cache or a default record that later macros or
@@ -194,8 +209,8 @@ again for each ``Parse``.
 
 A block's top-level code that doesn't finish within 200,000,000 Starlark
 steps (a few seconds; ``while True:``, perhaps half typed in the editor)
-fails the compile, where Python TTP would hang. A macro call has no such
-limit.
+fails the compile, where Python TTP would hang. A macro call has the limits
+described in `Macro Limits`_.
 
 **Example:**
 
@@ -217,13 +232,17 @@ kept.
 * ``map(function, iterable, ...)`` and ``filter(function, iterable)``. These return a list where Python returns an iterator. A ``for`` loop, ``list()``, ``len()`` and indexing work the same, but the function runs on every item at once.
 * ``divmod(a, b)`` and ``pow(base, exp[, mod])``.
 * ``bin(n)``, ``oct(n)`` and ``hex(n)`` (#212).
-* ``str(b)`` and ``repr(b)`` of a ``bytes`` value give Python's ``b'...'`` text (``str(b"x")`` is ``"b'x'"``), where Starlark's ``str`` decodes the bytes (#233). Other values are Starlark's ``str`` and ``repr``; ``"%s" % b"x"``, ``"{}".format(b"x")`` and a bytes value inside a list or dict still print as Starlark does (``b"x"``).
+* ``str(x)`` and ``repr(x)`` give Python's text of a value (#233, #332): a string in Python's quotes and escapes (``repr("a")`` is ``'a'``, ``repr("it's")`` is ``"it's"``), lists, tuples, dicts and sets as Python writes them (``str(["a", 1])`` is ``['a', 1]``, ``str({"k": "v"})`` is ``{'k': 'v'}``, ``str((1,))`` is ``(1,)``, ``str(set())`` is ``set()``), ``bytes`` as ``b'x'`` and a float as Python's ``repr`` (``str(1000000.0)`` is ``1000000.0``, where Starlark writes ``1e+06``). A dict keeps its insertion order. ``print`` still writes Starlark's text.
+* ``"..." % args`` and ``"...".format(...)`` are Python's (#332): ``%s`` and ``{}`` write ``str(x)``, ``%r`` and ``{!r}`` write ``repr(x)``, and the flags, widths, precisions and format specs Python takes work (``"%-5s|%05.1f" % (s, x)``, ``"{:>8}".format(s)``, ``"{:,}".format(n)``), where Starlark rejects them. A number's remainder (``n % 2``) is Starlark's ``%``, which is Python's.
+* ``len(s)`` counts a string's characters, not its UTF-8 bytes, so ``len("é")`` is ``1`` (#341). Indexing and slicing a string (``s[0]``, ``s[-1]``, ``s[:3]``, ``s[::-1]``) and the offsets of ``find``, ``rfind``, ``index``, ``rindex``, ``count``, ``startswith`` and ``endswith`` count characters too, as in Python. A string that is all ASCII works as before.
+* ``type(x) == str`` is ``True`` for a string, as in Python, and so for ``int``, ``float``, ``bool``, ``list``, ``tuple``, ``dict``, ``set`` and ``bytes``, with ``!=``, ``type(x) in (str, bytes)`` and ``not in`` (#341). ``type(True) == int`` is ``False``, as in Python. ``type(x)`` itself is still Starlark's type name (``"string"``, ``"dict"``), so ``str(type(x))`` is ``string`` where Python gives ``<class 'str'>``, and a macro written for gottp that compares ``type(x) == "dict"`` keeps working.
 
 Their errors are worded as Python's (``TypeError: type str doesn't define __round__ method``), except a wrong number of arguments, which Starlark reports in its own words. Known differences, all from Starlark's types:
 
 * ``pow`` of a negative number to a fractional power raises ``ValueError``, because Starlark has no complex numbers. ``pow`` with a float uses Go's ``math.Pow``, which can differ from Python in the last bit or two.
 * ``divmod`` returns a tuple, which is a list in the results, as in Python TTP's JSON output.
 * ``isinstance(x, type(y))`` raises ``TypeError``, because Starlark's ``type()`` returns a string; use ``type(x) == type(y)``.
+* ``s %= args`` (``%`` as an augmented assignment) is Starlark's ``%``.
 
 **Python syntax:** a ``<macro>`` block is Python in TTP, so gottp reads these things Starlark lacks as Python does, and a block that uses them runs instead of being skipped with a compile warning (#212, #228):
 
@@ -355,6 +374,58 @@ can't be written inside a template.
 
 Anywhere else it is a parse error: on ``per_input`` output results, which are a list; on ``per_template`` results when the template has an anonymous group (a ``<group>`` without ``name``), which are also a list; and in match variable and input macros, which get a string. Use a custom function of that scope (``Functions.Output``, ``Functions.Match``, ``Functions.Input``) instead.
 
+Macro Limits
+------------
+
+Every call of a Starlark or JavaScript macro in a parse (a group, match
+variable, input or output macro, with every function it calls) runs with
+limits (`#330 <https://github.com/roc-ops/gottp/issues/330>`_), set with
+``gottp.MacroLimits`` in ``CompileOptions.MacroLimits`` (for every parse of
+the template) or ``ParseOptions.MacroLimits`` (for one parse, field by field
+over the compile's):
+
+* ``MaxSteps``: the most Starlark execution steps one call may take, about
+  150 million a second. JavaScript has no step count.
+* ``Timeout``: the longest one call may run.
+* ``MaxDepth``: the deepest one call may nest function calls.
+
+A call past ``MaxSteps`` or ``Timeout`` fails the parse with an error that
+matches ``gottp.ErrMacroLimit`` and names the macro; one past ``MaxDepth``
+fails it with Python's ``RecursionError: maximum recursion depth exceeded``,
+as Python TTP's parse fails. A zero field takes the default and a negative one
+turns the limit off. The defaults:
+
+==============  ========================  ==========================
+Limit           Default                   With ``Sandbox``
+==============  ========================  ==========================
+``MaxSteps``    none                      100,000,000 (about 0.7 s)
+``Timeout``     none                      2 s
+``MaxDepth``    1,000 (Python's)          1,000
+==============  ========================  ==========================
+
+Without ``Sandbox`` a macro that never finishes hangs the parse, as it hangs
+Python TTP's. For template text from an untrusted source, compile with
+``Sandbox``, or set the limits:
+
+.. code-block:: go
+
+   compiled, err := gottp.CompileTemplateWithOptions(text, &gottp.CompileOptions{
+       MacroLimits: &gottp.MacroLimits{MaxSteps: 10_000_000, Timeout: 500 * time.Millisecond},
+   })
+   ...
+   _, err = compiled.Parse(inputs, nil, nil)
+   if errors.Is(err, gottp.ErrMacroLimit) {
+       // a macro ran too long
+   }
+
+The limits are per call, so a parse with many records can take many times
+``Timeout``. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
+steps, so a recursion can go a little past ``MaxDepth``, and a call inside
+one long built-in (sorting a huge list) stops only when the built-in returns.
+No limit bounds a call's memory (``"a" * 10**9`` runs), and Python macros run
+without limits. A JavaScript block's top-level code that runs for 2 s when the
+template's runtime registers it is skipped, as a block that fails to load.
+
 Macro Errors
 ------------
 
@@ -365,6 +436,7 @@ gottp handles a macro that can't run as Python TTP 0.10.1 does:
 * **A name the macro uses but its block never defines** raises ``NameError`` whenever the macro evaluates it, as in Python, even in a truth test, a comparison or a plain assignment. The block's other macros still load and run. A name only another macro block defines is undefined here too, as each block runs with its own globals. If the block's top-level code evaluates such a name, for example in ``x = missing`` or a default argument, the template fails to load, as in TTP. Starlark lacks some Python built-ins even with the ones gottp adds, such as ``next`` and ``iter``, so a macro that calls one fails this way.
 * **A block that doesn't compile** (a syntax error) is skipped with a compile warning, as Python TTP logs a ``SyntaxError`` and skips the block. The other blocks still load.
 * **A block whose top-level code raises** fails the compile, as it fails Python TTP's template load.
+* **An input macro that returns something other than the text** (a ``str``), ``True``, ``False`` or ``None`` fails the parse with the exception Python TTP raises when it parses that value as the text, such as ``TypeError: expected string or bytes-like object, got 'tuple'`` for ``return data, True`` (`#340 <https://github.com/roc-ops/gottp/issues/340>`_). gottp used to parse the value's text.
 * **A malformed** ``macro()`` **call** fails the compile, as Python TTP raises ``TypeError``. Match variable, input and output ``macro()`` take exactly one name, positional or as ``macro_name=``, so ``macro()``, ``macro('a', 'b')`` and input or output ``macro=""`` and ``macro="a, b"`` are errors. A group ``macro()`` takes any number of names and no keywords.
 * **Macro names are read as written**, never as template variables, so a ``<vars>`` entry or a recorded variable with the same name as a macro doesn't hide it. Only a ``chain`` name (group ``chain="name"`` or match variable ``chain('name')``) is looked up in the template variables, as in Python TTP.
 

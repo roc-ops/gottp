@@ -100,11 +100,25 @@ Macros
   computes all its items at once, and one that isn't a call's argument
   (``g = (x for x in y)``) fails the compile (`#228 <https://github.com/roc-ops/gottp/issues/228>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#starlark>`__).
+* Starlark's ``str()``, ``repr()``, ``%``, ``str.format``, ``len()``, string
+  indexing and slicing, and ``type(x) == str`` follow Python
+  (`#332 <https://github.com/roc-ops/gottp/issues/332>`_,
+  `#341 <https://github.com/roc-ops/gottp/issues/341>`_); ``type(x)`` itself
+  is still Starlark's type name (``"string"``) and ``print`` writes Starlark's
+  text (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#starlark>`__).
 * A macro's changes to its block's globals last for one ``Parse``; in TTP they
   carry over to the next parse of the same parser (`#190 <https://github.com/roc-ops/gottp/issues/190>`_).
+* Each macro call has limits (``MacroLimits``): recursion fails past about
+  1,000 calls, as Python's does, and with ``Sandbox`` a call fails after
+  100,000,000 Starlark steps or 2 s, where TTP has no limit
+  (`#330 <https://github.com/roc-ops/gottp/issues/330>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#macro-limits-330>`__).
 * ``_ttp_`` holds ``vars``, ``global_vars``, ``macro`` and
-  ``python_major_version``, read-only, but not TTP's functions or Python
-  objects (`#206 <https://github.com/roc-ops/gottp/issues/206>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#_ttp_-in-macros-206>`__).
+  ``python_major_version``, read-only, in Starlark and JavaScript macros, but
+  not TTP's functions or Python objects; ``global_vars`` last for one
+  ``Parse``, shared by its child templates, where TTP's last for the process
+  (`#206 <https://github.com/roc-ops/gottp/issues/206>`_, `#331 <https://github.com/roc-ops/gottp/issues/331>`_,
+  `#339 <https://github.com/roc-ops/gottp/issues/339>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#_ttp_-in-macros-206>`__).
 * JavaScript macros are a gottp extension; TTP has none
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#javascript-languagejs-gottp-extension>`__).
 
