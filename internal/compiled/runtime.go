@@ -1557,7 +1557,11 @@ func (r *Runtime) templateVars(vars map[string]interface{}) map[string]interface
 // rejects raises its TypeError when a match reaches it, as TTP's call
 // does, and a built-in function gets the bound call. A function a parse or
 // compile option overrides gets the call as written.
-func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound []*match.Binding, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback bool, newFields *map[string]interface{}) (interface{}, error) {
+//
+// setUncalled is true on a line whose set() TTP never calls
+// (pattern.CompiledPattern.SetUncalled): a set() call Python's binding
+// rejects is skipped there, as TTP never makes it (#352).
+func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound []*match.Binding, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback, setUncalled bool, newFields *map[string]interface{}) (interface{}, error) {
 	result := value
 
 	// Pre-allocate kwargs map only if needed (for functions that require vars)
@@ -1567,26 +1571,47 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 
 	for i, c := range calls {
 		funcName := c.Name
+		builtin := false
 		if i < len(bound) && bound[i] != nil && !r.matchFuncOverridden(funcName) {
 			if err := bound[i].Err; err != nil {
+				if funcName == "set" && setUncalled {
+					continue
+				}
 				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, c.Text, err, raiseNote(err))}
 			}
 			c = bound[i].Call
+			builtin = true
 		}
-		// A string argument naming a template variable is that variable's
-		// value.
-		args := c.ResolvedStrs(vars)
-		if funcName == "resub" || funcName == "resuball" {
-			// They look a template variable up themselves, as TTP's do
-			// (they aren't in its get_arg_from_vars): a string variable
-			// is a literal to them, not a regex.
-			args = c.Strs
+		// TTP reads the positional string arguments of only some of its
+		// functions as template variables (get_arg_from_vars, #327);
+		// gottp also does for greaterthan, lessthan and the lookups'
+		// table names, and for every function that isn't TTP's or that
+		// an option overrides. The functions that look a parameter up
+		// themselves (append, cidr_match, resub, set, ...) get it as
+		// written.
+		args := c.Strs
+		pyArgs := c.Args
+		if !builtin || match.ArgFromVars(funcName) {
+			args = c.ResolvedStrs(vars)
+			if builtin {
+				pyArgs = resolvedArgs(c, vars)
+			}
 		}
 		hasKeywordArgs := len(c.Kwargs) > 0
 		keywordArgs := c.KwargStrs
 
 		if funcName == "macro" && !r.matchFuncOverridden(funcName) {
-			v, keep, fields, err := r.runMatchMacro(result, c, varName)
+			// A macro gets an ipaddress object as its text (#324); the
+			// object stays when the macro keeps the value.
+			in := result
+			text, isIP := match.IPText(result)
+			if isIP {
+				in = text
+			}
+			v, keep, fields, err := r.runMatchMacro(in, c, varName)
+			if s, isStr := v.(string); err == nil && keep && isIP && isStr && s == text {
+				v = result
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -1650,8 +1675,40 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 
 		// Get function from registry (checks runtime overrides first)
 		fn, ok := r.getMatchFunc(funcName)
+		if ok && builtin && (funcName == "lookup" || funcName == "rlookup" || funcName == "gpvlookup") {
+			// A table name that isn't a string, or a list or dict value
+			// for lookup, raises in TTP before the table is read.
+			if err := match.LookupArgError(funcName, match.BoundArgs(c), result); err != nil {
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, c.Text, err, raiseNote(err))}
+			}
+		}
+		if ok && builtin {
+			// TTP's function on a value or arguments that aren't strings,
+			// as Python runs it (#326), and the functions PyCall ports
+			// entirely (to_ip, to_net, cidr_match, ...).
+			res, handled, err := match.PyCall(funcName, result, pyArgs, match.Env{Vars: vars, Global: r.recordedVars})
+			if errors.Is(err, match.ErrNotPorted) {
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w", varName, c.Text, err)}
+			}
+			if err != nil {
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w%s", varName, c.Text, err, raiseNote(err))}
+			}
+			if handled {
+				if cr, isCond := res.(*match.ConditionResult); isCond {
+					if !cr.Condition {
+						return nil, fmt.Errorf("condition_failed")
+					}
+					res = cr.Value
+				}
+				result = res
+				continue
+			}
+		}
 		if !ok {
 			newResult, handled, err := r.matchTypeMethod(result, c)
+			if errors.Is(err, pymethod.ErrNotPorted) {
+				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w", varName, c.Text, err)}
+			}
 			if err != nil {
 				// The caller decides whether TTP evaluates this match
 				// at all (runReScope), and so whether the parse fails.
@@ -1781,6 +1838,26 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 				kwargs["_lookup_keys"] = lookupKeys
 				if funcName == "lookup" {
 					setLookupCallArgs(kwargs, c, args)
+				} else {
+					// rlookup and gpvlookup take their keys in the
+					// table's written order (#328), and their arguments
+					// as Python reads them.
+					lookupOrders := make(map[string]variable.VarsOrder)
+					for _, lookup := range r.compiled.Lookups {
+						if _, overridden := r.runtimeLookups[lookup.Name]; !overridden && lookup.KeyOrder != nil {
+							lookupOrders[lookup.Name] = lookup.KeyOrder
+						}
+					}
+					kwargs["_lookup_orders"] = lookupOrders
+					delete(kwargs, "_lookup_args")
+					if bound := match.BoundArgs(c); bound != nil {
+						if len(c.Args) > 0 && len(args) > 0 {
+							// A table name naming a template variable is
+							// its value (gottp's extension, #327).
+							bound["name"] = args[0]
+						}
+						kwargs["_lookup_args"] = bound
+					}
 				}
 				// Also pass match data for add_field support
 				if matchData != nil {
@@ -1812,8 +1889,11 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			}
 		}
 
-		// Execute function
-		newResult, err := fn(result, args, fnKwargs)
+		// Execute function. Any function PyCall left to it gets an
+		// ipaddress object as its text: the lookups, record, macro and
+		// the DNS functions read the value as text, as they did before
+		// to_ip returned objects (#324).
+		newResult, err := fn(match.Textify(result), args, fnKwargs)
 		if err != nil {
 			// A side effect the Sandbox option refuses fails the parse
 			// (sideEffectFunction), as does a case gottp can't do as TTP.
@@ -1855,8 +1935,37 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 	return result, nil
 }
 
+// textify is match.Textify, for extractMatchTTP, whose parameter match
+// hides the package.
+var textify = match.Textify
+
+// resolvedArgs returns c's positional arguments with each string that
+// names one of vars (c.Resolvable) replaced by that variable's value, as
+// TTP's get_arg_from_vars reads them; c.Args itself when none does.
+func resolvedArgs(c *call.Call, vars map[string]interface{}) []interface{} {
+	var out []interface{}
+	for i, a := range c.Args {
+		s, isStr := a.(string)
+		if !isStr || !c.Resolvable(i) {
+			continue
+		}
+		v, ok := vars[s]
+		if !ok {
+			continue
+		}
+		if out == nil {
+			out = append([]interface{}(nil), c.Args...)
+		}
+		out[i] = v
+	}
+	if out == nil {
+		return c.Args
+	}
+	return out
+}
+
 // argTypeChecked are the functions matchArgTypeError checks.
-var argTypeChecked = map[string]bool{"greaterthan": true, "lessthan": true, "append": true, "prepend": true, "truncate": true, "resub": true}
+var argTypeChecked = map[string]bool{"greaterthan": true, "lessthan": true, "truncate": true, "resub": true}
 
 // matchArgTypeError is the Python exception TTP's built-in match function
 // name raises on the value for an argument of a type it can't use, or nil
@@ -2011,7 +2120,13 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 			bound = nil
 		}
 		var newFields map[string]interface{}
-		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, variable.DefaultFallback, &newFields)
+		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, variable.DefaultFallback, compiledPattern.SetUncalled, &newFields)
+		// An ipaddress object a function left (to_ip, to_net, ...) is
+		// kept as its text (#324), in the fields a function added too.
+		processedValue = textify(processedValue)
+		for k, v := range newFields {
+			newFields[k] = textify(v)
+		}
 		if err != nil {
 			// Check if it's a condition failure
 			if strings.Contains(err.Error(), "condition_failed") {

@@ -1,0 +1,18 @@
+<lookup name="aux" load="python">
+abc = {"x": 1}
+mel = "Melbourne"
+</lookup>
+<lookup name="locations" load="ini">
+[cities]
+-mel- = 7 Name St, Melbourne
+-bri- = 8 Name St, Brisbane
+</lookup>
+<group name="a">
+a {{ a | rlookup("aux") }}
+</group>
+<group name="b">
+b {{ b | rlookup(name="aux", add_field="f") }}
+</group>
+<group name="c">
+c {{ c | rlookup("locations.cities", add_field="location") }}
+</group>

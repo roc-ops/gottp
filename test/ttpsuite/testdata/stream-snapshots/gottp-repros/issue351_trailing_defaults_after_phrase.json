@@ -1,0 +1,8 @@
+{
+ "records": [
+  {"group_path":"orphrase","src_range":[0,14],"record":{"a":"1","b":"2","desc":"foo bar"}},
+  {"group_path":"orphrase","src_range":[14,58],"record":{"a":"d","b":"e","desc":"a b c"}},
+  {"group_path":"phrase","src_range":[26,58],"record":{"a":"d","b":"e","c":"f","desc":"a b c"}},
+  {"group_path":"re","src_range":[40,58],"record":{"a":"baz","b":"qux","desc":"foo bar"}}
+ ]
+}

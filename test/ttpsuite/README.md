@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 185 / skipped-by-issue 10 / design 5 of 200
-gottp repros: pass 883 / skipped-by-issue 2 / design 30 of 915
-source-map parity: same 1118 / diverge 0 of 1118
-stream snapshots: 715 streamable of 1118 cases
+gottp repros: pass 904 / skipped-by-issue 2 / design 32 of 938
+source-map parity: same 1141 / diverge 0 of 1141
+stream snapshots: 737 streamable of 1141 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -888,10 +888,28 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue291_set_line_start_indicator` | ` vlan 10 {{ v \| set(ten) }} {{ _start_ }}` starts a record only on ` vlan 10`, not ` vlan 11`: the text check runs on a line with an indicator (#291) | passes |
 | `issue291_set_line_chain` | ` shutdown {{ d \| chain("s") }}`, with `s = "set(True)"`, doesn't match ` shutdown now`: a `set()` from a `chain()` gets the text check (#291) | passes |
 | `issue291_set_line_spacing` | ` mtu  9000` matches ` mtu 9000 {{ j \| set(True) }}` (other spacing), TTP drops it; ` mtu 1500` and ` shutdown now` match neither (#291) | design |
-| `issue338_set_cuts_line_regex` | `X {{ v }} {{ w \| set(bogus=1) }} Y {{ z }}` matches `X 1 Y 2`, so the malformed `set()` raises (#352); TTP's regex ends at the `set()` (#338's repro) | design |
+| `issue338_set_cuts_line_regex` | `X {{ v }} {{ w \| set(bogus=1) }} Y {{ z }}` matches `X 1 Y 2` and skips the malformed `set()`, which TTP never calls after a capture (#352); TTP's regex ends at the `set()` (#338's repro) | design |
 | `issue338_variable_after_set_gets_whole_line` | a variable after the `set()` captures on gottp's whole-line match; TTP's line ends at the `set()` and the variable gets the whole line (#338) | design |
 | `issue338_capture_before_set` | text and a variable after a `set()` that follows a capture are matched; TTP's line ends at the `set()` and never sets it (#154, #338) | design |
 | `issue338_text_after_set` | ` spanning-tree portfast {{ pf \| set(True) }} edge` and ` admin-status {{ a \| set(True) }} up` set on their lines; TTP sets neither (#338) | design |
+| `issue324_to_ip_attributes` | `to_ip` returns an `ipaddress` object whose `network`, `ip`, `version`, `with_netmask`, `with_hostmask`, `exploded`, `netmask` and `reverse_pointer` later functions read (#324's repro) | passes |
+| `issue324_to_net_attributes` | `to_net`'s `broadcast_address`, `num_addresses`, `prefixlen`, `supernet`, `hostmask`, `network_address` and `with_netmask` (#324) | passes |
+| `issue324_is_private_filter` | `to_ip \| is_private` and `to_ip \| is_global` filter, as a `True`/`False` attribute does (#324) | passes |
+| `issue324_ip_info_ipv6` | `ip_info` of an IPv6 interface and of a `to_ip` object (#324) | passes |
+| `issue324_to_ip_text_result` | `to_list`, `copy`, `sformat` and `to_int` of an `ipaddress` object (#324) | passes |
+| `issue324_ip_object_read_as_text` | `to_ip \| is_ip` and `to_ip \| equal("...")` read the object as its text; TTP's never match it (#324) | design |
+| `issue325_cidr_match_ipv6` | `cidr_match` with an IPv6 prefix and IPv6 values; an IPv4 value doesn't match (#325's repro) | passes |
+| `issue325_cidr_match_own_mask` | a value with its own mask matches when its network overlaps the prefix; text is kept (#325) | passes |
+| `issue325_cidr_match_var_prefix` | `cidr_match(PFX)` reads a template variable, and `to_ip \| cidr_match` takes the object (#325) | passes |
+| `issue326_non_string_values` | functions after `to_list`, `to_float` and `to_int` give Python's results (`append(1)`, `to_str`, `contains`, `to_list`, `cidr_match`, `unrange`) (#326's repro) | passes |
+| `issue326_non_string_arguments` | `item(1.5)`, `to_cidr`, `prepend(None)` on a list, `to_int \| to_net`, `contains(1)` on a list (#326) | passes |
+| `issue327_literal_arguments` | `unrange(V, ",")`, `resub("b", V)`, `replaceall("X", V)` and `join(V)` read `V` as text (#327's repro) | passes |
+| `issue327_get_arg_from_vars` | `contains`, `contains_re`, `sformat`, `append` and `equal` read a template variable (#327) | passes |
+| `issue327_greaterthan_lookup_read_variable` | `greaterthan(MIN)` and `lookup(TABLE)` read the variables; TTP reads the text and drops or finds nothing (#327) | design |
+| `issue328_rlookup` | `rlookup` gives the first key's value, or adds it with `add_field`, from a python lookup and an ini section (#328's repro) | passes |
+| `issue328_gpvlookup` | `gpvlookup` gives the list of matching keys, with `multimatch`, `add_field` and `record` (#328) | passes |
+| `issue351_trailing_defaults_after_phrase` | regex-less `default()` columns ending a line after `ORPHRASE`, `PHRASE` and `re(".+")` split as TTP does (#351's repro) | passes |
+| `issue352_uncalled_set_rejected_call` | `set(bogus=1)` and `set(1, 2)` after a capture are skipped, as TTP never calls them (#352's repro) | passes |
 | `issue114_group_validate_attribute` | the group `validate=` attribute adds `result=`, `info=` and `errors=` (#114's repro) | passes |
 | `issue259_group_validate_function_fields` | `functions="validate(...)"` adds TTP's `result=`, `info=` and `errors=` fields (#259's repro) | passes |
 | `issue259_group_validate_default_valid_field` | `validate('schema')` adds `valid`, from a variable named `schema` (#259) | passes |
@@ -965,14 +983,11 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | Issue | Cases | Also | Title |
 |---|---|---|---|
 | #276 | 4 |  | Output function validate_yangson (yangson YANG validation) is not ported |
-| #92 | 3 |  | to_ip does not accept "address netmask" |
-| #306 | 2 | 2 | lookup(template=...) and lookup(group=...) are ignored |
-| #80 | 2 |  | Missing output features (cerberus `validate`) |
-| #114 | 1 |  | Group validate= attribute is not applied |
+| #306 | 4 |  | lookup(template=...) and lookup(group=...) are ignored |
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 17 cases. Five more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). No repros are listed by issue. The table is built from `known_failures.json`; recount it from there when it changes.
+That is 10 cases. Five more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed under #336 (`resuball` with a dict variable whose order matters). The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

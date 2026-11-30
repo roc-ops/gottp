@@ -26,6 +26,7 @@ import (
 	"sort"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/pyipaddr"
 )
 
 // Error is a Python exception raised by a method, such as ValueError from
@@ -111,11 +112,12 @@ func init() {
 			namesByType[n] += t.name
 		}
 	}
+	initIPTypes()
 }
 
 // typeOf returns value's Python type; nil for a value of no ported type.
 func typeOf(value interface{}) *pyType {
-	switch value.(type) {
+	switch x := value.(type) {
 	case string:
 		return strType
 	case bool:
@@ -128,6 +130,8 @@ func typeOf(value interface{}) *pyType {
 		return listType
 	case map[string]interface{}:
 		return dictType
+	case pyipaddr.Value:
+		return ipType(x)
 	}
 	return nil
 }

@@ -1,0 +1,10 @@
+<group name="g">
+v {{ v | PHRASE | to_ip | network | to_str }}
+w {{ w | PHRASE | to_ip | ip | to_str }}
+x {{ x | to_ip | version }}
+y {{ y | PHRASE | to_ip | with_netmask }}
+z {{ z | PHRASE | to_ip | with_hostmask }}
+e {{ e | to_ip | exploded }}
+m {{ m | PHRASE | to_ip | netmask | to_str }}
+r {{ r | to_ip | reverse_pointer }}
+</group>

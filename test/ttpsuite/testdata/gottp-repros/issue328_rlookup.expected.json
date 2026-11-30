@@ -1,0 +1,34 @@
+[
+ [
+  {
+   "a": [
+    {
+     "a": {
+      "x": 1
+     }
+    },
+    {
+     "a": "Melbourne"
+    },
+    {
+     "a": "other"
+    }
+   ],
+   "b": {
+    "b": "abc",
+    "f": {
+     "x": 1
+    }
+   },
+   "c": [
+    {
+     "c": "vic-mel-core1",
+     "location": "7 Name St, Melbourne"
+    },
+    {
+     "c": "nsw-syd-core1"
+    }
+   ]
+  }
+ ]
+]

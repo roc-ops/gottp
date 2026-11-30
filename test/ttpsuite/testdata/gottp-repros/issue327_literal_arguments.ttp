@@ -1,0 +1,10 @@
+<vars>
+V = "-"
+N = "1"
+</vars>
+<group name="g">
+a {{ a | ORPHRASE | unrange(V, ",") }}
+b {{ b | ORPHRASE | resub("b", V) }}
+c {{ c | ORPHRASE | replaceall("X", V) }}
+d {{ d | ORPHRASE | join(V) }}
+</group>

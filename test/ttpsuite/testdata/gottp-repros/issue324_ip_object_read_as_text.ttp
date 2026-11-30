@@ -1,0 +1,9 @@
+<group name="a">
+a {{ a | to_ip | is_ip | to_str }}
+</group>
+<group name="b">
+b {{ b | to_ip | equal("10.0.0.2") | to_str }}
+</group>
+<group name="c">
+c {{ c }}
+</group>

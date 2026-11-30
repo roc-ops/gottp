@@ -276,6 +276,12 @@ type CompiledPattern struct {
 	// text to match: TTP makes them group defaults and has no regex for
 	// the line, so it calls none of its functions.
 	UnconditionalSet bool
+	// SetUncalled is true for a line with text, a set() variable and a
+	// capturing variable: TTP's check_matches calls the functions of the
+	// variables the match captured only, so it never calls that set()
+	// (set_func). gottp sets the variable whenever the line matches
+	// (#154); a set() call TTP's binding would reject is skipped (#352).
+	SetUncalled bool
 }
 
 // PopulateFlags computes the compile-time cached booleans from the pattern's
@@ -333,6 +339,19 @@ func (cp *CompiledPattern) PopulateFlags() {
 	}
 
 	cp.SetMatchLine = setMatchLine(cp.Original, cp.Variables)
+	cp.SetUncalled = false
+	if !cp.UnconditionalSet {
+		hasSet, captures := false, false
+		for name, v := range cp.Variables {
+			switch {
+			case v.HasSet:
+				hasSet = true
+			case name != VarIgnore && !IsNonCapturingVar(name) && !v.HasIgnore:
+				captures = true
+			}
+		}
+		cp.SetUncalled = hasSet && captures
+	}
 
 	vars := cp.orderedVariables()
 	cp.WholeMatch = false
@@ -582,6 +601,21 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 	if last >= 0 && ((last > 0 && canMatchSpace(variables[last-1].Pattern)) ||
 		(last+1 < len(variables) && canMatchSpace(variables[last+1].Pattern))) {
 		variables[last].wordFirst = true
+	}
+	// The same goes for a run of such variables that ends the line (the
+	// right-aligned columns of rightAlignedDefaults) after a variable that
+	// can match spaces: "D {{ desc | ORPHRASE }} {{ a | default("") }}
+	// {{ b | default("") }}" splits "D foo bar 1 2" as TTP does, desc
+	// "foo bar" (#351), and a line TTP's regex doesn't match keeps the
+	// right-aligned missing columns (#64, #166).
+	if last == len(variables)-1 {
+		start := last
+		for start > 0 && variables[start-1].DefaultFallback {
+			start--
+		}
+		if start < last && start > 0 && canMatchSpace(variables[start-1].Pattern) {
+			variables[last].wordFirst = true
+		}
 	}
 
 	return variables

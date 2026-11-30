@@ -1,3 +1,5 @@
 {
- "error": "ParseStream: match variable \"w\": set(bogus=1): TypeError: set_func() got an unexpected keyword argument 'bogus' (Python TTP's parse fails with this exception)"
+ "records": [
+  {"group_path":"g","src_range":[0,8],"record":{"v":"1","z":"2"}}
+ ]
 }

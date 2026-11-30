@@ -161,6 +161,23 @@ Matching and regexes
   that captures nothing; TTP reads it as a variable of that name, with a
   warning once per template
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-standalone--_exact_--or--_exact_space_--gottp-extension-160>`__).
+* ``to_ip`` and ``to_net`` return ``ipaddress`` objects whose attributes later
+  functions read, as in TTP; once the variable's functions are done the value
+  is kept as its text, where TTP keeps the object
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#ipaddress-values-once-a-variables-functions-are-done-deliberate-324>`__).
+  ``is_ip``, ``equal``, the lookups, ``record`` and ``macro`` read such a
+  value as its text, where TTP's reading drops the match or finds nothing
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#functions-that-read-an-ipaddress-value-as-its-text-gottp-extension-324>`__),
+  and ``packed``, ``hosts`` and the other network methods that return
+  iterators fail the parse
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#ipaddress-attributes-and-methods-gottp-doesnt-port-324>`__).
+* ``rlookup`` and ``gpvlookup`` fail the parse when more than one key of a
+  table whose order gottp doesn't know (a lookup's top level, an ``ini``
+  section) matches and the order matters, and ``replaceall`` fails the
+  parse when a dict variable's replacements give a result the order
+  changes
+  (`rlookup <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#rlookup-and-gpvlookup-on-a-table-whose-key-order-gottp-doesnt-know-328-370>`__,
+  `replaceall <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#replaceall-with-a-dict-variable-336-369>`__).
 * ``to``, ``notstartswith`` and ``notendswith`` are gottp extensions
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-functions-only-gottp-has-gottp-extension>`__).
 * ``{{ _start_ | re(...) }}`` matches the ``re()``; TTP ignores it
@@ -176,6 +193,15 @@ Function arguments and type methods
   text, both with a warning
   (`expressions <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#arguments-that-are-python-expressions-deliberate>`__,
   `unquoted words <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#unquoted-words-python-ttp-cant-evaluate-gottp-extension>`__).
+* ``greaterthan``, ``lessthan`` and the lookups' table name read a string
+  argument naming a template variable as its value; TTP reads the text
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#greaterthan-lessthan-and-the-lookups-table-name-read-a-template-variable-gottp-extension-327>`__).
+  A list or dict argument TTP looks up in its variables raises when a match
+  reaches the call, where TTP raises when it loads the template
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-list-or-dict-argument-that-ttp-looks-up-in-its-template-variables-326-373>`__).
+* A match variable's ``chain()`` sees the variables the template is built
+  with, as TTP's does; a variable passed only to ``Parse`` comes too late
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-match-variables-chain-naming-a-variable-given-only-when-parsing-357-372>`__).
 * Python type methods: in-place methods (``sort``, ``pop``, ...) and methods
   with no JSON result are not ported; ``get(x)`` is ``dict.get``; dict literal
   keys are strings
@@ -349,6 +375,29 @@ The comparison test suite also normalises
 `error messages <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#error-messages>`__, and notes that
 `list order <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#list-ordering>`__ and
 `to_unicode <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#unicode>`__ match.
+
+Changed since v0.2.0 to match TTP
+---------------------------------
+
+These changes are unreleased. Earlier gottp versions differed from TTP here;
+the
+`migration guide <https://github.com/roc-ops/gottp/blob/main/docs/MIGRATION_GUIDE.md#upgrading-from-v020>`__
+has the details:
+
+* ``to_ip`` and ``to_net`` return ``ipaddress`` objects, so ``network``,
+  ``version``, ``is_private`` and the other attributes work after them, and
+  ``cidr_match`` checks IPv4 and IPv6 networks and raises on a bad prefix
+  (`#324 <https://github.com/roc-ops/gottp/issues/324>`_,
+  `#325 <https://github.com/roc-ops/gottp/issues/325>`_).
+* Match functions handle values and arguments that aren't strings as Python
+  does, raising where TTP raises
+  (`#326 <https://github.com/roc-ops/gottp/issues/326>`_).
+* Only TTP's ``get_arg_from_vars`` functions read a string argument as a
+  template variable (`#327 <https://github.com/roc-ops/gottp/issues/327>`_).
+* ``rlookup`` and ``gpvlookup`` are TTP's
+  (`#328 <https://github.com/roc-ops/gottp/issues/328>`_).
+* A ``set()`` on a line without text needs a positional value, as in TTP
+  (`#329 <https://github.com/roc-ops/gottp/issues/329>`_).
 
 Changed in v0.2.0 to match TTP
 ------------------------------

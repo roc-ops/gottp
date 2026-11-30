@@ -259,6 +259,7 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 		if w := conditionalSetWarning(scope, cp); w != "" {
 			c.warnings = append(c.warnings, w)
 		}
+		c.uncalledSetWarnings(scope, cp)
 		if afterSet(cp) {
 			c.afterSetLines = append(c.afterSetLines, fmt.Sprintf("%s, line %q", scope, strings.TrimSpace(cp.Original)))
 		}
@@ -447,6 +448,7 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 		if err := c.regexArgs(scope, cl); err != nil {
 			return err
 		}
+		c.varNameArgs(scope, cl)
 		if scopeNames()[ScopeMatch].known[cl.Name] || matchTypeMethodName(cl.Name) {
 			continue
 		}
@@ -462,6 +464,35 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 	}
 	v.Calls() // read once, now
 	return nil
+}
+
+// varNameArgs warns about a positional string argument that names a
+// template variable where TTP's match function reads it as text, which
+// gottp does since v0.3 and read the variable's value before (#327):
+// such a template's results change on upgrading.
+func (c *callChecker) varNameArgs(scope string, cl *call.Call) {
+	for i, a := range cl.Args {
+		s, ok := a.(string)
+		if !ok {
+			continue
+		}
+		v, isVar := c.vars[s]
+		if !isVar {
+			continue
+		}
+		switch {
+		case match.ArgReadAsText(cl.Name):
+			c.warnings = append(c.warnings, fmt.Sprintf("%s: %s: argument %d, %q, names a template variable, but Python TTP's %s reads it as the text %q, and so does gottp since v0.3 (gottp before v0.3 read the variable's value)", scope, cl.Text, i+1, s, cl.Name, s))
+		case cl.Name == "replaceall" && i == 0 && len(cl.Args) > 1:
+			c.warnings = append(c.warnings, fmt.Sprintf("%s: %s: argument 1, %q, names a template variable, but Python TTP's replaceall reads its replacement as the text %q, and so does gottp since v0.3 (gottp before v0.3 read the variable's value)", scope, cl.Text, s, s))
+		case cl.Name == "replaceall":
+			switch v.(type) {
+			case []interface{}, map[string]interface{}:
+			default:
+				c.warnings = append(c.warnings, fmt.Sprintf("%s: %s: argument %d, %q, names a template variable that is neither a list nor a dict, for which Python TTP's replaceall replaces nothing, and so does gottp since v0.3 (gottp before v0.3 replaced the variable's value)", scope, cl.Text, i+1, s))
+			}
+		}
+	}
 }
 
 // regexArgs checks the regexes a match function takes as arguments, as
@@ -965,6 +996,27 @@ func hasFunction(v *pattern.MatchVariable, fn string) bool {
 		}
 	}
 	return false
+}
+
+// uncalledSetWarnings warns about each set() call Python's binding rejects
+// on a line whose set() TTP never calls (pattern.CompiledPattern.
+// SetUncalled): gottp skips it, so the variable isn't set (#352).
+func (c *callChecker) uncalledSetWarnings(scope string, cp *pattern.CompiledPattern) {
+	if !cp.SetUncalled {
+		return
+	}
+	for _, name := range variableNames(cp) {
+		v := cp.Variables[name]
+		if v == nil || !v.HasSet {
+			continue
+		}
+		vc := v.Calls()
+		for i, cl := range vc.All {
+			if b := vc.AllBound[i]; cl.Name == "set" && b != nil && b.Err != nil {
+				c.warnings = append(c.warnings, fmt.Sprintf("%s, match variable %q: %s is skipped: Python TTP never calls a set() on a line with a capturing variable, and its call would raise %v", scope, name, cl.Text, b.Err))
+			}
+		}
+	}
 }
 
 // conditionalSetWarning warns about a set() variable on a line with text

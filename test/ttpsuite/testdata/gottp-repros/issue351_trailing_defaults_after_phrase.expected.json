@@ -1,0 +1,29 @@
+[
+ [
+  {
+   "orphrase": [
+    {
+     "desc": "foo bar",
+     "a": "1",
+     "b": "2"
+    },
+    {
+     "desc": "a b c",
+     "a": "d",
+     "b": "e"
+    }
+   ],
+   "phrase": {
+    "desc": "a b c",
+    "a": "d",
+    "b": "e",
+    "c": "f"
+   },
+   "re": {
+    "desc": "foo bar",
+    "a": "baz",
+    "b": "qux"
+   }
+  }
+ ]
+]

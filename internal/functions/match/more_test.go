@@ -2,6 +2,8 @@ package match
 
 import (
 	"testing"
+
+	"github.com/roc-ops/gottp/internal/pyipaddr"
 )
 
 func TestToInt(t *testing.T) {
@@ -278,9 +280,9 @@ func TestToIP(t *testing.T) {
 				return
 			}
 			if err == nil && result != nil {
-				// Result should be a string
-				if _, ok := result.(string); !ok {
-					t.Errorf("toIP() result type = %T, want string", result)
+				// The result is an ipaddress object (#324).
+				if _, ok := result.(pyipaddr.Value); !ok {
+					t.Errorf("toIP() result type = %T, want an ipaddress object", result)
 				}
 			}
 		})

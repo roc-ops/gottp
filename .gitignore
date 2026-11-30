@@ -76,3 +76,9 @@ ttp-original/
 
 # Local Python venv for the comparison suite (see test/comparison/README.md)
 .venv-ttp/
+
+# Files TTP's and gottp's file returner write when a suite case runs with
+# test/ttpsuite/testdata/pytest as its working directory. The runners use a
+# temporary copy (record.py cmd_expect, ttpsuite_test.go enterPytestDir).
+test/ttpsuite/testdata/pytest/Output/
+test/ttpsuite/testdata/pytest/*-out/

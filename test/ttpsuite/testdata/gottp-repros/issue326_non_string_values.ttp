@@ -1,0 +1,10 @@
+<group name="g">
+a {{ a | to_list | append(1) }}
+b {{ b | to_list | to_str }}
+c {{ c | to_float | to_str }}
+d {{ d | to_list | contains("x") }}
+e {{ e | to_int | append("x") }}
+f {{ f | to_list | to_list }}
+h {{ h | to_int | cidr_match("10.0.0.0/8") }}
+i {{ i | to_list | unrange("-", ",") }}
+</group>

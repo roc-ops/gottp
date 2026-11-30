@@ -1,0 +1,9 @@
+<group name="g">
+n {{ n | to_net | broadcast_address | to_str }}
+c {{ c | to_net | num_addresses }}
+p {{ p | to_net | prefixlen }}
+s {{ s | to_net | supernet | to_str }}
+h {{ h | to_net | hostmask | to_str }}
+a {{ a | to_net | network_address | to_str }}
+i {{ i | to_net | with_netmask }}
+</group>

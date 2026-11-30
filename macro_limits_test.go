@@ -213,7 +213,10 @@ function m(data) { if (data.intf == "loop") { while (true) {} } data.ok = true; 
 interface {{ intf }}
 </group>`
 			}
-			ct := compileT(t, tmpl, &CompileOptions{MacroLimits: &MacroLimits{Timeout: 100 * time.Millisecond, MaxSteps: 2_000_000}})
+			// Timeout is wall-clock: 16 parses at once under -race on a
+			// shared CI runner can take well over 100 ms for a call that
+			// finishes, so it is generous; the endless loops still stop.
+			ct := compileT(t, tmpl, &CompileOptions{MacroLimits: &MacroLimits{Timeout: 2 * time.Second, MaxSteps: 2_000_000}})
 			var wg sync.WaitGroup
 			errs := make([]error, 16)
 			for i := range errs {

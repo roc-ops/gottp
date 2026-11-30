@@ -1,0 +1,6 @@
+<group name="private">
+ip {{ ip | to_ip | is_private | to_str }}
+</group>
+<group name="public">
+ip {{ ip | to_ip | is_global | to_str }}
+</group>

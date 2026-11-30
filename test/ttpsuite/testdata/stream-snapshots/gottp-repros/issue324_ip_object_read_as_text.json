@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"a","src_range":[0,29],"record":{"a":"10.0.0.1"}},
+  {"group_path":"b","src_range":[11,29],"record":{"b":"10.0.0.2"}},
+  {"group_path":"c","src_range":[22,29],"record":{"c":"kept"}}
+ ]
+}

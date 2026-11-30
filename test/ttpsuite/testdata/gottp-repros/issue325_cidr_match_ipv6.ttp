@@ -1,0 +1,3 @@
+<group name="g">
+v {{ v | cidr_match("2001:db8::/32") }}
+</group>

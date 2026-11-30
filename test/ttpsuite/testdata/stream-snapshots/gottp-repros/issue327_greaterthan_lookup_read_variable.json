@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"mtu","src_range":[0,9],"record":{"mtu":"1500"}},
+  {"group_path":"intf","src_range":[16,26],"record":{"intf":"uplink"}}
+ ]
+}

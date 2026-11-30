@@ -1,6 +1,12 @@
 {
  "_comment": "TTP 0.10.1 suite cases that don't match yet. issue = the issue the first strict difference belongs to; also = issues hit after it. A reason starting with 'design:' marks a deliberate difference. A case listed here that passes fails the test, so remove it when its issue is fixed.",
  "cases": {
+  "gottp-repros/issue324_ip_object_read_as_text": {
+   "reason": "design: is_ip and equal() read an ipaddress value (to_ip, to_net) as its text, as gottp read to_ip's text value before; Python TTP's is_ip and equal() never match the object, which drops the match (#324)"
+  },
+  "gottp-repros/issue327_greaterthan_lookup_read_variable": {
+   "reason": "design: greaterthan, lessthan and the lookups' table name read a string argument naming a template variable as that variable's value, as gottp always has; Python TTP reads the text, which drops the match or finds no table (#327)"
+  },
   "gottp-repros/issue136_start_re_extension": {
    "reason": "design: {{ _start_ | re(...) }} matches the re(), where TTP cuts the line's regex at _start_ and ignores the re() (#136)"
   },
@@ -67,7 +73,7 @@
    "reason": "design: gottp matches the text and variables after a set() variable on a line with text, and a set() after a capture is set whenever the line matches (#154), where TTP ends the line's regex at the set() variable and never sets it (#338; the compiler warns)"
   },
   "gottp-repros/issue338_set_cuts_line_regex": {
-   "reason": "design: gottp matches the text and variables after a set() variable on a line with text (#338), so \"X {{ v }} {{ w | set(bogus=1) }} Y {{ z }}\" matches \"X 1 Y 2\" and the malformed set() call raises TypeError (#352); TTP ends the line's regex at the set() variable, so the line doesn't match"
+   "reason": "design: gottp matches the text and variables after a set() variable on a line with text (#338), so \"X {{ v }} {{ w | set(bogus=1) }} Y {{ z }}\" matches \"X 1 Y 2\" and skips the malformed set() call, which TTP never makes on a line with a capture (#352); TTP ends the line's regex at the set() variable, so the line doesn't match"
   },
   "gottp-repros/issue338_text_after_set": {
    "reason": "design: gottp matches the text after a set() variable on a line with text (\" spanning-tree portfast {{ pf | set(True) }} edge\" sets pf on \" spanning-tree portfast edge\"), where TTP ends the line's regex at the set() variable and then never sets it (#338; the compiler warns)"
@@ -116,18 +122,12 @@
    "reason": "design: python macro (the macro uses an f-string)"
   },
   "test_group_lookup/test_group_lookup_in_template_results_per_input_action_update": {
-   "issue": 324,
-   "also": [
-    306
-   ],
-   "reason": "to_ip | network: gottp's to_ip value is text without the ipaddress attributes; then group lookup= with the template= source is not supported"
+   "issue": 306,
+   "reason": "group lookup= with the template= source (another template's results) is not supported; gottp warns and keeps the record"
   },
   "test_group_lookup/test_group_lookup_in_template_results_per_template_action_add_field": {
-   "issue": 324,
-   "also": [
-    306
-   ],
-   "reason": "to_ip | network: gottp's to_ip value is text without the ipaddress attributes; then group lookup= with the template= source is not supported"
+   "issue": 306,
+   "reason": "group lookup= with the template= source (another template's results) is not supported; gottp warns and keeps the record"
   },
   "test_group_lookup/test_group_lookup_using_group_from_another_input_action_update": {
    "issue": 306,

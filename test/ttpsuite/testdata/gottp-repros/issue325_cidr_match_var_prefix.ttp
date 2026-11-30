@@ -1,0 +1,7 @@
+<vars>
+PFX = "192.168.0.0/16"
+</vars>
+<group name="g">
+v {{ v | cidr_match(PFX) }}
+w {{ w | to_ip | cidr_match("192.168.0.0/16") | to_str }}
+</group>

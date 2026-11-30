@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/pyipaddr"
 )
 
 // str.format and format_map: Python's format string syntax and format
@@ -328,6 +329,8 @@ func pyStr(v interface{}) string {
 		return call.Str(float64(x))
 	case *big.Int:
 		return x.String()
+	case pyipaddr.Value:
+		return x.String()
 	}
 	if n, ok := toInt(v); ok {
 		if _, isBool := v.(bool); !isBool {
@@ -360,6 +363,8 @@ func pyRepr(v interface{}) string {
 			parts[i] = call.Repr(k) + ": " + pyRepr(x[k])
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
+	case pyipaddr.Value:
+		return pyipaddr.Repr(x)
 	}
 	return pyStr(v)
 }

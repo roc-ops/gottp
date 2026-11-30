@@ -2,7 +2,6 @@ package match
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
@@ -347,87 +346,14 @@ func lessthan(value interface{}, args []string, kwargs map[string]interface{}) (
 	return &ConditionResult{Value: value, Condition: ok && c == -1}, nil
 }
 
-// isIP is TTP's is_ip(data, *args) (ttp/match/ip.py): true when to_ip
-// reads the value as an IPv4 or IPv6 address or interface (#290); its
-// arguments are to_ip's.
+// isIP is TTP's is_ip(data, *args): see PyCall.
 func isIP(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	_, err := pyToIP(value, args)
-	return &ConditionResult{Value: value, Condition: err == nil}, nil
+	v, _, err := PyCall("is_ip", value, strArgs(args), Env{})
+	return v, err
 }
 
-// cidrMatch checks if IP address overlaps with given CIDR prefix
-//
-// A string to_ip can't read is kept: TTP's cidr_match catches to_ip's
-// ValueError and returns the value without a check.
+// cidrMatch is TTP's cidr_match(data, prefix): see pyCidrMatch.
 func cidrMatch(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	if len(args) == 0 {
-		return &ConditionResult{Value: value, Condition: false}, nil
-	}
-	if s, ok := value.(string); ok {
-		if _, err := pyToIP(s, nil); err != nil {
-			return value, nil
-		}
-	}
-
-	ipStr := strings.TrimSpace(fmt.Sprintf("%v", value))
-	cidrStr := strings.TrimSpace(args[0])
-	
-	// Parse CIDR (e.g., "192.168.0.0/24")
-	if !strings.Contains(cidrStr, "/") {
-		return &ConditionResult{Value: value, Condition: false}, nil
-	}
-	
-	parts := strings.Split(cidrStr, "/")
-	if len(parts) != 2 {
-		return &ConditionResult{Value: value, Condition: false}, nil
-	}
-	
-	networkStr := parts[0]
-	prefixLen, err := strconv.Atoi(parts[1])
-	if err != nil || prefixLen < 0 || prefixLen > 32 {
-		return &ConditionResult{Value: value, Condition: false}, nil
-	}
-	
-	// Simple check: if IP starts with the same network prefix
-	// This is a simplified implementation - for full CIDR matching,
-	// you'd need to convert IPs to integers and check bitwise
-	
-	// For now, do a simple prefix match on the IP string
-	// This works for simple cases but not perfect CIDR matching
-	networkParts := strings.Split(networkStr, ".")
-	ipParts := strings.Split(ipStr, ".")
-	
-	if len(networkParts) != 4 || len(ipParts) != 4 {
-		return &ConditionResult{Value: value, Condition: false}, nil
-	}
-	
-	// Check if IP is in the same network (simplified)
-	// Calculate how many octets to check based on prefix length
-	octetsToCheck := prefixLen / 8
-	bitsInLastOctet := prefixLen % 8
-	
-	// Check full octets
-	for i := 0; i < octetsToCheck && i < 4; i++ {
-		if networkParts[i] != ipParts[i] {
-			return &ConditionResult{Value: value, Condition: false}, nil
-		}
-	}
-	
-	// Check partial octet if needed
-	if bitsInLastOctet > 0 && octetsToCheck < 4 {
-		networkOctet, err1 := strconv.Atoi(networkParts[octetsToCheck])
-		ipOctet, err2 := strconv.Atoi(ipParts[octetsToCheck])
-		if err1 != nil || err2 != nil {
-			return &ConditionResult{Value: value, Condition: false}, nil
-		}
-		
-		// Create mask for the last octet
-		mask := (0xFF << (8 - bitsInLastOctet)) & 0xFF
-		if (networkOctet & mask) != (ipOctet & mask) {
-			return &ConditionResult{Value: value, Condition: false}, nil
-		}
-	}
-	
-	return &ConditionResult{Value: value, Condition: true}, nil
+	v, _, err := pyCidrMatch(value, strArgs(args), Env{})
+	return v, err
 }
-

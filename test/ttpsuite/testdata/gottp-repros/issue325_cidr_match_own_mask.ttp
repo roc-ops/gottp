@@ -1,0 +1,3 @@
+<group name="g">
+v {{ v | PHRASE | cidr_match("10.1.0.0/16") }}
+</group>

@@ -1,0 +1,44 @@
+[
+ [
+  {
+   "first": [
+    {
+     "f": [
+      "Core"
+     ]
+    },
+    {
+     "f": [
+      "Edge"
+     ]
+    },
+    {
+     "f": "nomatch"
+    }
+   ],
+   "all": [
+    {
+     "m": "sw-core-1",
+     "domains": [
+      "Core",
+      "Distribution"
+     ]
+    },
+    {
+     "m": "r5-x",
+     "domains": [
+      "Edge"
+     ]
+    }
+   ],
+   "recorded": {
+    "r": [
+     "Distribution"
+    ],
+    "d": [
+     "Distribution"
+    ]
+   }
+  }
+ ]
+]

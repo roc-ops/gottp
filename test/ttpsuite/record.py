@@ -205,6 +205,12 @@ def _write_cases(path, cases):
 
 
 def run_ttp(case):
+    # A case with returner="file" writes relative to the working directory,
+    # so never run one inside the repository's testdata/pytest: cmd_expect
+    # runs in a temporary copy, and a script importing run_ttp must too.
+    here = os.path.realpath(os.getcwd())
+    if here == os.path.realpath(PYTEST_DIR) or here.startswith(os.path.realpath(PYTEST_DIR) + os.sep):
+        raise RuntimeError("run_ttp: working directory is testdata/pytest; run in a copy (see cmd_expect)")
     from ttp import ttp
     saved = dict(os.environ)
     os.environ.update({k: os.path.abspath(v) if os.path.exists(v) else v

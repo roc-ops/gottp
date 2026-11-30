@@ -1,0 +1,45 @@
+[
+ [
+  {
+   "g": {
+    "b": {
+     "ip": "10.0.0.1",
+     "compressed": "10.0.0.1",
+     "exploded": "10.0.0.1",
+     "is_link_local": false,
+     "is_loopback": false,
+     "is_multicast": false,
+     "is_private": true,
+     "is_reserved": false,
+     "is_unspecified": false,
+     "max_prefixlen": 32,
+     "version": 4
+    },
+    "a": {
+     "compressed": "2001:db8::1/64",
+     "exploded": "2001:0db8:0000:0000:0000:0000:0000:0001/64",
+     "hostmask": "::ffff:ffff:ffff:ffff",
+     "ip": "2001:db8::1",
+     "is_link_local": false,
+     "is_loopback": false,
+     "is_multicast": false,
+     "is_private": true,
+     "is_reserved": false,
+     "is_unspecified": false,
+     "max_prefixlen": 128,
+     "netmask": "ffff:ffff:ffff:ffff::",
+     "network": "2001:db8::/64",
+     "version": 6,
+     "with_hostmask": "2001:db8::1/::ffff:ffff:ffff:ffff",
+     "with_netmask": "2001:db8::1/ffff:ffff:ffff:ffff::",
+     "with_prefixlen": "2001:db8::1/64",
+     "broadcast_address": "2001:db8::ffff:ffff:ffff:ffff",
+     "network_address": "2001:db8::",
+     "num_addresses": 18446744073709551616,
+     "hosts": 18446744073709551614,
+     "prefixlen": 64
+    }
+   }
+  }
+ ]
+]

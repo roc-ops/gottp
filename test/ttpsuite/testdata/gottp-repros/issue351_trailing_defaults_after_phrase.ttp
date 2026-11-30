@@ -1,0 +1,9 @@
+<group name="orphrase">
+D {{ desc | ORPHRASE }} {{ a | default("") }} {{ b | default("") }}
+</group>
+<group name="phrase">
+P {{ desc | PHRASE }} {{ a | default("x") }} {{ b | default("y") }} {{ c | default("z") }}
+</group>
+<group name="re">
+R {{ desc | re(".+") }} {{ a | default("") }} {{ b | default("") }}
+</group>
