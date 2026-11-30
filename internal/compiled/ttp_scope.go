@@ -397,6 +397,9 @@ func raiseNote(err error) string {
 	if errors.Is(err, macro.ErrTTPLimit) {
 		return " (a gottp limit: Python TTP's macros can do this)"
 	}
+	if errors.Is(err, macro.ErrLimit) {
+		return " (a gottp limit: Python TTP has none, and runs the macro to the end)"
+	}
 	return " (Python TTP's parse fails with this exception)"
 }
 

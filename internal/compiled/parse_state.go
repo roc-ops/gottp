@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -67,6 +68,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.lastDatumVars = nil
 	run.raised = &methodRaise{}
 	run.starlarkModule = nil
+	run.parseMacroLimits = macro.Limits{}
 	return &run
 }
 

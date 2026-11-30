@@ -37,6 +37,7 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 		r.parseOptVars = options.Vars
 		r.templateResults = options.TemplateResults
 		r.clearedInputs = options.ClearedInputs
+		r.parseMacroLimits = options.MacroLimits
 	}
 
 	// ParseOptions.Functions.Macro is looked up per parse (goMacro), not

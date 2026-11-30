@@ -112,6 +112,10 @@ type Runtime struct {
 	// starlarkModule is the parse's run of the template's Starlark macro
 	// blocks (starlarkMacros); nil until a Starlark macro runs.
 	starlarkModule *macro.StarlarkModule
+	// macroLimits are the template's macro limits (SetMacroLimits), and
+	// parseMacroLimits the parse's (ParseOptions.MacroLimits), unresolved
+	// (macro.ResolveLimits; see callLimits).
+	macroLimits, parseMacroLimits macro.Limits
 }
 
 // methodRaise is the first Python exception a type method raised in a
@@ -469,6 +473,9 @@ type ParseOptions struct {
 	// groups= or functions. A group's input= still picks the inputs that
 	// group parses.
 	ClearedInputs bool
+	// MacroLimits bound each macro call of the parse, over the template's
+	// (Runtime.SetMacroLimits): see macro.Limits and macro.ResolveLimits.
+	MacroLimits macro.Limits
 }
 
 // Parse executes the compiled template with given inputs and variables.
