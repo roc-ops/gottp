@@ -60,8 +60,9 @@ change the result. A template saved by an older gottp, which doesn't keep
 its ``<vars>`` dicts' order, fails the parse where that order matters:
 recompile it from its text.
 
-``format="n2g"`` isn't ported either. It isn't skipped: the template
-compiles with a warning, and the parse fails
+``format="n2g"`` draws yEd diagrams; its draw.io module, ``algo`` layouts,
+SVG nodes and other N2G methods aren't ported. They aren't skipped: the
+template compiles with a warning, and the parse fails
 (`#277 <https://github.com/roc-ops/gottp/issues/277>`_).
 
 A ``|`` inside quotes splits the function chain, as in TTP. If a piece can't be

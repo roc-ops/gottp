@@ -66,9 +66,12 @@ Not supported
   could change the result; messages that list
   a record's keys or a set's items can list them in another order
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#cerberus-validation>`__).
-* The ``n2g`` formatter isn't ported: the template compiles with a warning
-  and the parse fails (`#277 <https://github.com/roc-ops/gottp/issues/277>`_;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#the-n2g-formatter-fails-the-parse-277>`__).
+* The ``n2g`` formatter draws yEd diagrams (``module="yed"``, ``method``
+  ``from_list`` or ``from_dict``) as N2G does, byte for byte. The draw.io
+  module, ``algo`` layouts, SVG nodes (a node's ``pic``) and other N2G
+  methods aren't ported: the template compiles with a warning and the parse
+  fails (`#277 <https://github.com/roc-ops/gottp/issues/277>`_;
+  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#the-n2g-formatter-277>`__).
 * Output ``validate_yangson`` gives yangson's verdicts where gottp can
   decide them, but its ``exception`` texts are the last line of TTP's
   traceback, an object's
@@ -389,8 +392,8 @@ Outputs and numbers
   twice included, except that an address from ``to_ip`` or ``to_net`` is
   written as a string, where TTP writes its Python ``ipaddress`` object
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#yaml-and-pprint-formatters-263-279>`__).
-* The N2G formatter and the table formatter are not compared by the test
-  suite (``excel`` workbooks are compared cell by cell when openpyxl is
+* The table formatter is not compared by the comparison test
+  suite (the N2G formatter is checked against N2G 0.3.3 by ``test/ttpsuite``) (``excel`` workbooks are compared cell by cell when openpyxl is
   installed); jinja2 is
   compared template by template with Jinja2 3.1.6; the tabulate
   formatter is a port of python-tabulate 0.9.0, compared table by table

@@ -1,0 +1,6 @@
+node r1 R1
+node r2 R2
+node r1 dup
+link r1 r2 ab
+link r1 r3 ac
+link r1 r2 ab

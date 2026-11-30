@@ -1,0 +1,10 @@
+{
+ "records": [
+  {"group_path":"nodes","src_range":[0,11],"record":{"id":"r1","label":"R1"}},
+  {"group_path":"nodes","src_range":[11,22],"record":{"id":"r2","label":"R2"}},
+  {"group_path":"nodes","src_range":[22,76],"record":{"id":"r1","label":"dup"}},
+  {"group_path":"links","src_range":[34,48],"record":{"label":"ab","source":"r1","target":"r2"}},
+  {"group_path":"links","src_range":[48,62],"record":{"label":"ac","source":"r1","target":"r3"}},
+  {"group_path":"links","src_range":[62,76],"record":{"label":"ab","source":"r1","target":"r2"}}
+ ]
+}

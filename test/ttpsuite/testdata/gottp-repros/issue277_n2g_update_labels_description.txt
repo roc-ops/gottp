@@ -1,0 +1,7 @@
+link r1 r2 10.0.0.2 Gi1/0 & <up>
+ desc trunk to r2  
+ url http://x/?a=1&b=2
+link r2 r1 10.0.0.1 Gi0/1
+ tdesc core "router" one
+link r2 r1 10.0.0.1 Gi0/1
+link r1 r3 10.0.0.3 Te1/1 é

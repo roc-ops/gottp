@@ -1,3 +1,40 @@
 {
- "error": "ParseWithValidation: failed to process output functions: output format n2g is not supported by gottp: Python TTP draws the diagram with the N2G library, which gottp doesn't port (#277)"
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":false,"Matches":[]},
+   {"LineNumber":1,"Matched":false,"Matches":[]},
+   {"LineNumber":2,"Matched":false,"Matches":[]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"cdp*","PatternIndex":0,"Variables":{"target.id":{"StartCol":11,"EndCol":19}},"ResultPath":"cdp[0]"}]},
+   {"LineNumber":4,"Matched":false,"Matches":[]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":22,"GroupName":"cdp*","PatternIndex":1,"Variables":{"target.top_label":{"StartCol":14,"EndCol":22}},"ResultPath":"cdp[0]"}]},
+   {"LineNumber":6,"Matched":false,"Matches":[]},
+   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":75,"GroupName":"cdp*","PatternIndex":3,"Variables":{"src_label":{"StartCol":11,"EndCol":29},"trgt_label":{"StartCol":57,"EndCol":75}},"ResultPath":"cdp[0]"}]},
+   {"LineNumber":8,"Matched":false,"Matches":[]},
+   {"LineNumber":9,"Matched":false,"Matches":[]},
+   {"LineNumber":10,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"cdp*","PatternIndex":0,"Variables":{"target.id":{"StartCol":11,"EndCol":19}},"ResultPath":"cdp[1]"}]},
+   {"LineNumber":11,"Matched":false,"Matches":[]},
+   {"LineNumber":12,"Matched":true,"Matches":[{"StartCol":0,"EndCol":22,"GroupName":"cdp*","PatternIndex":1,"Variables":{"target.top_label":{"StartCol":14,"EndCol":22}},"ResultPath":"cdp[1]"}]},
+   {"LineNumber":13,"Matched":false,"Matches":[]},
+   {"LineNumber":14,"Matched":true,"Matches":[{"StartCol":0,"EndCol":75,"GroupName":"cdp*","PatternIndex":3,"Variables":{"src_label":{"StartCol":11,"EndCol":29},"trgt_label":{"StartCol":57,"EndCol":75}},"ResultPath":"cdp[1]"}]},
+   {"LineNumber":15,"Matched":false,"Matches":[]},
+   {"LineNumber":16,"Matched":false,"Matches":[]},
+   {"LineNumber":17,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"cdp*","PatternIndex":0,"Variables":{"target.id":{"StartCol":11,"EndCol":19}},"ResultPath":"cdp[2]"}]},
+   {"LineNumber":18,"Matched":false,"Matches":[]},
+   {"LineNumber":19,"Matched":true,"Matches":[{"StartCol":0,"EndCol":22,"GroupName":"cdp*","PatternIndex":1,"Variables":{"target.top_label":{"StartCol":14,"EndCol":22}},"ResultPath":"cdp[2]"}]},
+   {"LineNumber":20,"Matched":false,"Matches":[]},
+   {"LineNumber":21,"Matched":true,"Matches":[{"StartCol":0,"EndCol":76,"GroupName":"cdp*","PatternIndex":3,"Variables":{"src_label":{"StartCol":11,"EndCol":29},"trgt_label":{"StartCol":57,"EndCol":76}},"ResultPath":"cdp[2]"}]},
+   {"LineNumber":22,"Matched":false,"Matches":[]}
+  ],
+  "Default_Input\u00001": [
+   {"LineNumber":0,"Matched":false,"Matches":[]},
+   {"LineNumber":1,"Matched":false,"Matches":[]},
+   {"LineNumber":2,"Matched":false,"Matches":[]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"cdp*","PatternIndex":0,"Variables":{"target.id":{"StartCol":11,"EndCol":19}},"ResultPath":"cdp[0]"}]},
+   {"LineNumber":4,"Matched":false,"Matches":[]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":22,"GroupName":"cdp*","PatternIndex":1,"Variables":{"target.top_label":{"StartCol":14,"EndCol":22}},"ResultPath":"cdp[0]"}]},
+   {"LineNumber":6,"Matched":false,"Matches":[]},
+   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":75,"GroupName":"cdp*","PatternIndex":3,"Variables":{"src_label":{"StartCol":11,"EndCol":29},"trgt_label":{"StartCol":57,"EndCol":75}},"ResultPath":"cdp[0]"}]},
+   {"LineNumber":8,"Matched":false,"Matches":[]}
+  ]
+ }
 }

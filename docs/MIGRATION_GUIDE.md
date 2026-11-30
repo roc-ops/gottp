@@ -38,6 +38,7 @@ Source maps change too: a `[` inside a result key is now escaped in `MatchMappin
 19. **Starlark group macros that edit a lookup's result or a template variable's dict.** The edit now reaches every record of the parse that holds the dict, as in TTP; copy it first (`dict(d["x"])`) to change one record only ([Macros](#macros)).
 20. **Macro blocks with chained comparisons, chained assignment, unpacking, `del` or `assert`.** They now load and their macros run, where the block was skipped with a compile warning ([Macros](#macros)).
 21. **Long parses with `Sandbox`.** A parse of a `Sandbox` template now fails after 30 seconds of its own time (a `ParseStream` callback's time doesn't count); set `MacroLimits.ParseTimeout` (or -1) for longer ones, and pass `ParseOptions.Context` to cancel a parse yourself. The limit is checked between records, so a parse can run past it by as long as matching a group's lines against the input takes ([Macros](#macros)).
+22. **`format="n2g"` outputs.** They now return the yEd GraphML text, as Python TTP's n2g formatter does, where the parse failed. `module="drawio"`, `algo`, SVG nodes (`pic`) and N2G methods other than `from_list` and `from_dict` still fail the parse, with a compile warning ([#277](https://github.com/roc-ops/gottp/issues/277)).
 
 ### Macros
 
@@ -580,7 +581,7 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **`set()` on a line with text** after a capturing variable is applied whenever the line matches, and text or variables after a `set()` variable must match too, and capture. TTP applies `set()` only when the line is exactly that text, and ends the line's regex at the `set()` variable. A line of only text and `set()` variables matches only its text in both. GoTTP warns where the two differ.
 - **`{{ _start_ | re(...) }}`** applies the `re()`. TTP ignores it.
 - **`_ttp_` in macros** holds `vars`, `global_vars`, `macro` and `python_major_version`, read-only, but not TTP's functions (`_ttp_["match"]["to_ip"]`) or Python objects ([#206](https://github.com/roc-ops/gottp/issues/206)).
-- **`format="n2g"` fails the parse** ([#277](https://github.com/roc-ops/gottp/issues/277)). Output `validate_yangson` reports the last line of TTP's traceback as its `exception`, and fails the parse where gottp can't decide what yangson does ([#276](https://github.com/roc-ops/gottp/issues/276)).
+- **`format="n2g"` draws only yEd diagrams** ([#277](https://github.com/roc-ops/gottp/issues/277)): the draw.io module, `algo` layouts and SVG nodes fail the parse. Output `validate_yangson` reports the last line of TTP's traceback as its `exception`, and fails the parse where gottp can't decide what yangson does ([#276](https://github.com/roc-ops/gottp/issues/276)).
 - **Cerberus validation** (group `validate` and `cerberus`, output `validate`) fails the compile for a schema Cerberus rejects, where TTP raises when the function runs, for a schema with Python code in it, such as a lambda for `coerce`, and for a `regex` Go's RE2 can't express; a record with two fields of a rename chain or collision, whose renamed result depends on the record's field order, fails the parse ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md#cerberus-validation)).
 - **A top `<template>` with child templates and groups of its own** has its own tags (its `<input>` tags included) parsed as a template of their own, the last item of the results, after the children's, where TTP ignores them. The children's results are TTP's, in TTP's positions. A child's own child templates are part of that child; TTP drops them ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)). `GetWarnings()` names the case.
 - **`<extend>`** keeps template content that TTP drops while it expands the tag: the template lines after the tag, an `<extend>` right after one that adds no tags, and the `<vars>`, `<input>`, `<lookup>`, `<output>` and `<macro>` tags of a template that an extended template extends ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)).
@@ -808,7 +809,7 @@ compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 | Feature | Python TTP | GoTTP | Notes |
 |---------|------------|-------|-------|
 | Template syntax | ✅ | ✅ | See the differences above |
-| Match, group, input, output functions | ✅ | ✅ | Except group `str_to_unicode` and the `n2g` formatter |
+| Match, group, input, output functions | ✅ | ✅ | Except group `str_to_unicode`, and the `n2g` formatter's draw.io module and layouts |
 | Python macros | ✅ | ⚠️ | Run as Starlark; `_ttp_` has no TTP functions or objects; some syntax unsupported |
 | JavaScript macros | ❌ | ✅ | GoTTP only |
 | Go functions | ❌ | ✅ | `CompileOptions.Functions` / `ParseOptions.Functions` |

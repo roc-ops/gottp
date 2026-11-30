@@ -1,0 +1,4 @@
+<group name="links*">
+link {{ source }} {{ target }} {{ link_id }}
+</group>
+<output format="n2g" path="links"/>

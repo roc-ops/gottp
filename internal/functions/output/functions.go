@@ -8,6 +8,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/jinja2"
+	"github.com/roc-ops/gottp/internal/n2g"
 	"github.com/roc-ops/gottp/internal/pyfmt"
 	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/tabulate"
@@ -104,6 +105,23 @@ func (r *Registry) registerBuiltins() {
 	r.Register("excel", formatExcel)
 	r.Register("jinja2", formatJinja2)
 	r.Register("raw", formatRaw)
+	r.Register("n2g", formatN2G)
+}
+
+// formatN2G is Python TTP's n2g formatter (ttp/formatters/n2g_formatter.py)
+// for a yEd diagram, through gottp's port of N2G (package n2g): each
+// result, traversed to path as TTP's traverse does, goes to the diagram's
+// from_list or from_dict, and the formatter returns its GraphML text. An
+// unknown module returns the data unchanged, as TTP logs it and does; the
+// drawio module, algo layouts, SVG nodes and other methods fail.
+func formatN2G(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
+	out, _, err := n2g.Format(data, kwargs, func(d interface{}, path []string) (interface{}, error) {
+		if len(path) == 0 {
+			return d, nil
+		}
+		return tableTraverse(d, path, true)
+	})
+	return out, err
 }
 
 // signatures are the parameters of the built-in output functions whose

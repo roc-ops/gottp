@@ -101,10 +101,6 @@
   "gottp-repros/issue93_nested_extend_loads_all_tags": {
    "reason": "design: a template that a top-level extended template extends loads all its tags; TTP loads only its <group> and <extend> tags"
   },
-  "test_N2G_formatter/test_n2g_formatter": {
-   "issue": 277,
-   "reason": "format=\"n2g\" is not ported: the parse fails"
-  },
   "test_answers_and_docs/test_docs_ttp_dictionary_usage_example": {
    "reason": "design: python macro (uses _ttp_[\"match\"][\"to_ip\"] and the ipaddress object API)"
   },

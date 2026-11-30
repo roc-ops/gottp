@@ -27,8 +27,8 @@ GoTTP supports a number of output formatters.
      - Excel workbook (.xlsx), saved by ``returner="file"``
    * - ``jinja2`` ✅
      - Results rendered with a Jinja2 template from the output tag's text. gottp renders a subset of Jinja2 and fails on the rest (see below)
-   * - ``n2g`` ❌
-     - Not ported: ``format="n2g"`` fails the parse (#277). The section below describes TTP's formatter
+   * - ``n2g`` ✅
+     - yEd GraphML diagram, as N2G draws it. The draw.io module and layouts aren't ported (see below)
 
 raw
 ---
@@ -440,34 +440,53 @@ keeps the template's order, as in Jinja2.
 n2g
 ---
 
-Results formatted as network diagram XML. Supports GraphML (yEd) and draw.io formats.
+Results drawn as a network diagram, as Python TTP's ``n2g`` formatter draws
+it with the `N2G <https://github.com/dmulyalin/N2G>`_ library (0.3.x): the
+yEd GraphML text, byte for byte
+(`#277 <https://github.com/roc-ops/gottp/issues/277>`_).
 
-.. warning::
+The settings, as attributes or in the tag's body:
 
-   ``format="n2g"`` isn't ported: Python TTP draws the diagram with the N2G
-   library. gottp warns when the template compiles, and the parse fails with
-   ``output format n2g is not supported by gottp``
-   (`#277 <https://github.com/roc-ops/gottp/issues/277>`_).
+* ``module`` - ``yed`` (the default, in any case). ``drawio`` isn't ported:
+  the template compiles with a warning and the parse fails. Another name
+  returns the results unformatted, as TTP logs it and does.
+* ``path`` - dot-separated path to the data in each result, walked as
+  TTP's ``traverse`` walks it.
+* ``method`` - ``from_list`` (the default: a list of links) or ``from_dict``
+  (a dict with ``nodes``, ``links`` and ``edges`` lists). N2G's other
+  methods (``from_csv``, ``layout``, ...) aren't ported and fail the parse.
+* ``node_duplicates`` - ``skip`` (the default), ``log`` or ``update``: a
+  node added again updates its labels, description, width and height,
+  as N2G's ``update_node`` does.
+* ``link_duplicates`` - ``skip`` (the default) or ``log``.
+* ``method_kwargs`` - N2G's ``from_list`` and ``from_dict`` take none.
+* ``algo`` - an igraph layout. Not ported: the parse fails.
 
-This formatter takes structured data (list of dictionaries with nodes/links) and generates network topology diagrams.
-
-**Supported attributes:**
-
-* ``module`` - Diagram format: ``yed`` (GraphML) or ``drawio`` (draw.io XML)
-* ``path`` - Dot-separated path to results data
-* ``method`` - Data loading method: ``from_list`` (default), ``from_dict``, ``from_csv``
-* ``node_duplicates`` - How to handle duplicate nodes: ``skip`` (default), ``log``, ``update``
-* ``link_duplicates`` - How to handle duplicate links: ``skip`` (default), ``log``, ``update``
-* ``algo`` - Layout algorithm: ``grid``, ``kk`` (Kamada-Kawai-like)
+A link has ``source`` and ``target`` (a node id, or a dict with ``id`` and
+node settings such as ``top_label``, ``bottom_label``, ``label`` and
+``description``), and may have ``label``, ``src_label``, ``trgt_label``,
+``description``, ``url``, ``link_id`` and ``attributes``. A link's id is
+the md5 of its labels and ends, as in N2G. gottp also fails the parse on:
+a node with ``pic`` (an SVG node), ``attributes`` with more than one tag or
+attribute (the order N2G writes them in is the results' key order, which
+gottp doesn't keep, #376), and a node id or a value N2G formats into its
+XML that holds ``&``, ``<``, ``"`` or a tab or line break.
 
 **Example:**
 
 .. code-block:: xml
 
+   <group name="cdp*" expand="">
+   Device ID: {{ target.id }}
+     IP address: {{ target.top_label }}
+   Interface: {{ src_label }},  Port ID (outgoing port): {{ trgt_label }}
+   {{ source | set("hostname") }}
+   </group>
+
    <output format="n2g" returner="file" filename="network.graphml">
-   module = "yed"
    path = "cdp"
+   module = "yed"
+   node_duplicates = "update"
    method = "from_list"
-   algo = "grid"
    </output>
 

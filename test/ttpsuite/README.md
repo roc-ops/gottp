@@ -2,17 +2,17 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 197 / skipped-by-issue 2 / design 6 of 205
-gottp repros: pass 1042 / skipped-by-issue 1 / design 36 of 1079
-source-map parity: same 1251 / diverge 0 of 1251
-stream snapshots: 801 streamable of 1251 cases
+TTP 0.10.1 suite: pass 198 / skipped-by-issue 1 / design 6 of 205
+gottp repros: pass 1048 / skipped-by-issue 1 / design 36 of 1085
+source-map parity: same 1257 / diverge 0 of 1257
+stream snapshots: 806 streamable of 1257 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -1074,6 +1074,12 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue385_lookup_group_int_finds_int_key` | ...and the int 10 (`to_int`) does (#385) | passes |
 | `issue385_lookup_group_path_int_key` | ...nor does the path `a.7.vl` walk through the int key 7 (#385) | passes |
 | `issue385_match_lookup_group_earlier_input` | the match function's `lookup` with `group=` on an earlier input's results misses the int key (#385) | passes |
+| `issue277_n2g_from_dict` | `method = "from_dict"` with `nodes` and `links`, `module = "yEd"`: a repeated node and link are skipped, a link to an unknown node adds it (#277) | passes |
+| `issue277_n2g_from_dict_update` | `from_dict` with `node_duplicates = "update"`: a repeated node's labels are replaced and empty `n`, `t` and `b` labels added, as N2G's `update_node` does (#277) | passes |
+| `issue277_n2g_update_labels_description` | `from_list` with node dicts, `node_duplicates = "update"`, `link_duplicates = "log"`, descriptions (stripped), a url, `attributes` from `<vars>`, and `&`, `<`, `"` and `é` in labels (#277) | passes |
+| `issue277_n2g_link_id` | `link_id` gives the edge id `link_id:N`; a repeated `link_id` is skipped (#277) | passes |
+| `issue277_n2g_two_inputs_per_input` | two inputs' results go into one diagram; the second updates the first's nodes (#277) | passes |
+| `issue277_n2g_unknown_module` | `module="graphviz"` returns the results unformatted, as TTP logs it and does (#277) | passes |
 
 ## Source-map parity
 
@@ -1124,9 +1130,8 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | Issue | Cases | Also | Title |
 |---|---|---|---|
 | #414 | 1 |  | result dict key order: model TTP's insertion order (jinja2 prints dict keys in sorted order) |
-| #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 2 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue: `issue276_validate_yangson_to_xml_key_order` under #414 and `issue293_lookup_macro_edit_shared` under #383. The table is built from `known_failures.json`; recount it from there when it changes.
+That is 1 case. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue: `issue276_validate_yangson_to_xml_key_order` under #414 and `issue293_lookup_macro_edit_shared` under #383. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

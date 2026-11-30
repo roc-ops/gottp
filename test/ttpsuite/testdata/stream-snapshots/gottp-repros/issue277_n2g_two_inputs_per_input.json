@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"links","src_range":[0,20],"record":{"source":"h2","target":"h1","trgt_label":"Gi2"}}
+ ]
+}

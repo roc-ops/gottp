@@ -1,0 +1,5 @@
+<group name="links*">
+host {{ source | _start_ }}
+link {{ target }} {{ trgt_label }}
+</group>
+<output format="n2g" path="links" node_duplicates="update"/>

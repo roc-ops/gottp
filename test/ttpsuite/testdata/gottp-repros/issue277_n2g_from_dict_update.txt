@@ -1,0 +1,3 @@
+node r1 R1
+node r2 R2
+node r1 again

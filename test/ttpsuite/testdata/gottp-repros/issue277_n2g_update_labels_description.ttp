@@ -1,0 +1,15 @@
+<vars>
+ATTR = {"LineStyle": {"color": "#00FF00"}}
+</vars>
+<group name="links*" expand="">
+link {{ source }} {{ target.id }} {{ target.top_label }} {{ src_label | ORPHRASE }}
+ desc {{ description | ORPHRASE }}
+ tdesc {{ target.description | ORPHRASE }}
+ url {{ url }}
+ {{ attributes | set(ATTR) }}
+</group>
+<output format="n2g">
+path = "links"
+node_duplicates = "update"
+link_duplicates = "log"
+</output>
