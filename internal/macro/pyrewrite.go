@@ -34,7 +34,7 @@ import (
 // block binds itself (a function or variable called type or str) isn't a
 // built-in, so its comparisons stay as they are.
 func rewritePython(f *syntax.File, marks pyMarks) error {
-	rw := &pyRewriter{bound: boundNames(f), marks: marks}
+	rw := &pyRewriter{bound: boundNames(f), marks: marks, deleted: deletedNames(f)}
 	for _, stmt := range f.Stmts {
 		rw.stmt(stmt)
 	}
@@ -44,7 +44,11 @@ func rewritePython(f *syntax.File, marks pyMarks) error {
 type pyRewriter struct {
 	bound map[string]bool
 	marks pyMarks
-	err   error // the first UnsupportedSyntaxError
+	// deleted are the names a del deletes (#407): each read of one is
+	// checked (pyReadName).
+	deleted map[string]bool
+	depth   int   // the defs and lambdas the rewrite is in
+	err     error // the first UnsupportedSyntaxError
 }
 
 // typeBuiltins are the built-ins type() == compares with.
@@ -137,6 +141,21 @@ func cloneRead(e syntax.Expr) (syntax.Expr, bool) {
 // augmented rewrites s when it is x %= y or a marked x **= y, as
 // x = x % y or x = x ** y with the helper, and reports whether it was.
 func (rw *pyRewriter) augmented(s *syntax.AssignStmt) bool {
+	if setOp, ok := inplaceOps[s.Op]; ok && !isNumberOrNeg(s.RHS) && !isStrLiteral(s.RHS) {
+		// s |= t on a set holding a bool (#416); a target with a call in
+		// it stays Starlark's.
+		read, safe := cloneRead(s.LHS)
+		if !safe {
+			return false
+		}
+		rhs := rw.expr(s.RHS)
+		read = rw.expr(read)
+		s.LHS = rw.target(s.LHS)
+		s.Op = syntax.EQ
+		op := &syntax.Literal{Token: syntax.STRING, TokenPos: s.OpPos, Raw: `"` + setOp + `"`, Value: setOp}
+		s.RHS = helperCall(s.RHS, pyInplaceName, op, read, rhs)
+		return true
+	}
 	var name, op string
 	switch {
 	case s.Op == syntax.PERCENT_EQ:
@@ -159,6 +178,40 @@ func (rw *pyRewriter) augmented(s *syntax.AssignStmt) bool {
 	s.Op = syntax.EQ
 	s.RHS = helperCall(s.RHS, name, read, rhs)
 	return true
+}
+
+// inplaceOps are the augmented assignments pyInplaceName does, with
+// their operator's text (binOps).
+var inplaceOps = map[syntax.Token]string{syntax.PIPE_EQ: "|", syntax.AMP_EQ: "&", syntax.CIRCUMFLEX_EQ: "^", syntax.MINUS_EQ: "-"}
+
+// boolNumberOperands reports whether a op b, an ordering or a |, &, ^ or
+// -, could meet a bool and a number (or two sets or dicts) and so goes to
+// its helper (#416): neither operand is a str literal, and neither is a
+// number literal unless the other is True or False. x < 2 and n - 1 stay
+// Starlark's, which fails on a bool: rewriting them would slow every
+// macro's loops.
+func boolNumberOperands(a, b syntax.Expr) bool {
+	if isStrLiteral(a) || isStrLiteral(b) {
+		return false
+	}
+	if isNumberOrNeg(a) || isNumberOrNeg(b) {
+		return isBoolLiteral(a) || isBoolLiteral(b)
+	}
+	return true
+}
+
+// isBoolLiteral reports whether e is True or False, perhaps in
+// parentheses.
+func isBoolLiteral(e syntax.Expr) bool {
+	for {
+		p, ok := e.(*syntax.ParenExpr)
+		if !ok {
+			break
+		}
+		e = p.X
+	}
+	id, ok := e.(*syntax.Ident)
+	return ok && (id.Name == "True" || id.Name == "False")
 }
 
 // isNumber reports whether e is an int or float literal.
@@ -209,7 +262,9 @@ func (rw *pyRewriter) stmt(s syntax.Stmt) {
 		rw.stmts(s.Body)
 	case *syntax.DefStmt:
 		rw.params(s.Params)
+		rw.depth++
 		rw.stmts(s.Body)
+		rw.depth--
 	}
 }
 
@@ -227,8 +282,14 @@ func (rw *pyRewriter) params(params []syntax.Expr) {
 func (rw *pyRewriter) target(e syntax.Expr) syntax.Expr {
 	switch x := e.(type) {
 	case *syntax.IndexExpr:
+		container, safe := cloneRead(x.X)
+		keyed := !isStrLiteral(x.Y)
 		x.X = rw.expr(x.X)
 		x.Y = rw.expr(x.Y)
+		if keyed && safe {
+			// d[True] = v sets the key 1 d has (#416).
+			x.Y = helperCall(x.Y, pyKeyName, rw.expr(container), x.Y)
+		}
 	case *syntax.DotExpr:
 		x.X = rw.expr(x.X)
 	case *syntax.TupleExpr:
@@ -245,6 +306,40 @@ func (rw *pyRewriter) target(e syntax.Expr) syntax.Expr {
 		return rw.expr(e)
 	}
 	return e
+}
+
+// isStrLiteral reports whether e is a str or bytes literal, perhaps in
+// parentheses: no bool or int equals it.
+func isStrLiteral(e syntax.Expr) bool {
+	k := valueLiteralKind(e)
+	return k == "str" || k == "bytes"
+}
+
+// isKeywordArg reports whether the call argument e is name=value.
+func isKeywordArg(e syntax.Expr) bool {
+	b, ok := e.(*syntax.BinaryExpr)
+	return ok && b.Op == syntax.EQ
+}
+
+// boolEqOperands reports whether a == b could differ between Python and
+// Starlark: neither is a str literal or None (#416).
+func boolEqOperands(a, b syntax.Expr) bool {
+	for _, e := range [2]syntax.Expr{a, b} {
+		if isStrLiteral(e) {
+			return false
+		}
+		for {
+			p, ok := e.(*syntax.ParenExpr)
+			if !ok {
+				break
+			}
+			e = p.X
+		}
+		if id, ok := e.(*syntax.Ident); ok && id.Name == "None" {
+			return false
+		}
+	}
+	return true
 }
 
 // helperCall returns the call of the helper name with args, at e's position.
@@ -280,6 +375,13 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 	switch x := e.(type) {
 	case nil:
 		return nil
+	case *syntax.Ident:
+		if rw.deleted[x.Name] {
+			// A read of a name a del deletes fails after the del (#407).
+			depth := &syntax.Literal{Token: syntax.INT, TokenPos: x.NamePos, Raw: fmt.Sprint(rw.depth), Value: int64(rw.depth)}
+			return helperCall(x, pyReadName, x, depth)
+		}
+		return x
 	case *syntax.BinaryExpr:
 		// Read the operands before they are rewritten.
 		var is pyMark
@@ -335,6 +437,24 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 			if x.Op == syntax.NOT_IN {
 				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
 			}
+		case (x.Op == syntax.EQL || x.Op == syntax.NEQ) && boolEqOperands(x.X, x.Y):
+			// 1 == True (#416).
+			out = helperCall(x, pyEqName, x.X, x.Y)
+			if x.Op == syntax.NEQ {
+				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
+			}
+		case (x.Op == syntax.IN || x.Op == syntax.NOT_IN) && !isStrLiteral(x.X) && !isStrLiteral(x.Y):
+			// True in [1] (#416).
+			out = helperCall(x, pyInName, x.X, x.Y)
+			if x.Op == syntax.NOT_IN {
+				out = &syntax.UnaryExpr{OpPos: x.OpPos, Op: syntax.NOT, X: out}
+			}
+		case cmpHelperNames[x.Op] != "" && boolNumberOperands(x.X, x.Y):
+			// True < b (#416).
+			out = helperCall(x, cmpHelperNames[x.Op], x.X, x.Y)
+		case binHelperNames[x.Op] != "" && boolNumberOperands(x.X, x.Y):
+			// {1} | {True} is {1} (#416).
+			out = helperCall(x, binHelperNames[x.Op], x.X, x.Y)
 		case x.Op == syntax.PERCENT && !isNumberOrNeg(x.X):
 			// A number literal's remainder (7 % n) stays Starlark's; any
 			// other left side may be a format string ("%s" % 1.0 or
@@ -356,6 +476,13 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 		if dot, ok := x.Fn.(*syntax.DotExpr); ok {
 			recv := rw.expr(dot.X)
 			switch name := dot.Name.Name; {
+			case name == "get" && len(x.Args) > 0 && !isStrLiteral(x.Args[0]) && !isKeywordArg(x.Args[0]):
+				// d.get(True) finds the key 1 (#416).
+				return helperCall(x, pyGetName, append([]syntax.Expr{recv}, x.Args...)...)
+			case boolMethods[name] && len(x.Args) > 0 && !isStrLiteral(x.Args[0]):
+				// d.pop(True) finds the key 1 (#416).
+				lit := &syntax.Literal{Token: syntax.STRING, TokenPos: dot.Name.NamePos, Raw: `"` + name + `"`, Value: name}
+				return helperCall(x, pyBoolMethName, append([]syntax.Expr{recv, lit}, x.Args...)...)
 			case name == "format":
 				return helperCall(x, pyFormatName, append([]syntax.Expr{recv}, x.Args...)...)
 			case pyStrMethods[name]:
@@ -366,6 +493,10 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 			return x
 		}
 		x.Fn = rw.expr(x.Fn)
+		if id, ok := x.Fn.(*syntax.Ident); ok && (id.Name == pySetName || (id.Name == "dict" || id.Name == "set") && !rw.bound[id.Name]) {
+			// set([1, True]) has one item (#416).
+			return helperCall(x, pyBoolKeysName, x)
+		}
 		return x
 	case *syntax.DotExpr:
 		x.X = rw.expr(x.X)
@@ -404,11 +535,28 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 		}
 		return x
 	case *syntax.DictExpr:
+		strKeys := true
+		seen := map[string]bool{}
+		var args []syntax.Expr
 		for _, item := range x.List {
 			if entry, ok := item.(*syntax.DictEntry); ok {
+				if lit, ok := entry.Key.(*syntax.Literal); ok && lit.Token == syntax.STRING {
+					// {"a": 1, "a": 2}: Starlark's display fails.
+					k := fmt.Sprint(lit.Value)
+					strKeys = strKeys && !seen[k]
+					seen[k] = true
+				} else {
+					strKeys = false
+				}
 				entry.Key = rw.expr(entry.Key)
 				entry.Value = rw.expr(entry.Value)
+				args = append(args, entry.Key, entry.Value)
 			}
+		}
+		if !strKeys {
+			// {1: "a", True: "b", 1.0: "c"} is {1: 'c'}: keys equal in
+			// Python are one, the first, with the last value (#416).
+			return helperCall(x, pyDictDisplayName, args...)
 		}
 		return x
 	case *syntax.Comprehension:
@@ -422,10 +570,15 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 				cl.Cond = rw.expr(cl.Cond)
 			}
 		}
+		if _, isDict := x.Body.(*syntax.DictEntry); isDict {
+			return helperCall(x, pyBoolKeysName, x)
+		}
 		return x
 	case *syntax.LambdaExpr:
 		rw.params(x.Params)
+		rw.depth++
 		x.Body = rw.expr(x.Body)
+		rw.depth--
 		return x
 	}
 	return e

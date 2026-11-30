@@ -207,6 +207,9 @@ func pyHelpers() starlark.StringDict {
 	for k, v := range syntaxHelpers() {
 		h[k] = v
 	}
+	for k, v := range boolHelpers() {
+		h[k] = v
+	}
 	return h
 }
 
@@ -216,6 +219,11 @@ func pyIndexBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple
 		return nil, fmt.Errorf("%s: want 2 arguments", pyIndexName)
 	}
 	x, y := args[0], args[1]
+	switch x.(type) {
+	case starlark.String, *starlark.List, starlark.Tuple:
+		// A bool is an int index: [1, 2][True], "ab"[True] (#416).
+		y, _ = boolNumber(y)
+	}
 	if s, ok := x.(starlark.String); ok && !isASCII(string(s)) {
 		r := []rune(string(s))
 		i, err := starlark.AsInt32(y)
@@ -229,6 +237,13 @@ func pyIndexBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple
 			return nil, fmt.Errorf("IndexError: string index out of range")
 		}
 		return starlark.String(string(r[i])), nil
+	}
+	switch c := x.(type) {
+	case *starlark.Dict:
+		// A key equal in Python: {1: "a"}[True] (#416).
+		if v, found, err := pyDictGet(c, y); err == nil && found {
+			return v, nil
+		}
 	}
 	return starlarkIndex(x, y)
 }
@@ -318,6 +333,10 @@ func (runeSeq) Hash() (uint32, error)        { return 0, fmt.Errorf("unhashable"
 // sliceIndices are Python's (and Starlark's) slice indices of lo:hi:step
 // over n items, as Slice takes them.
 func sliceIndices(lo, hi, stepV starlark.Value, n int) (start, end, step int, err error) {
+	// A bool is an int (#416).
+	lo, _ = boolNumber(lo)
+	hi, _ = boolNumber(hi)
+	stepV, _ = boolNumber(stepV)
 	step = 1
 	if stepV != starlark.None {
 		if step, err = starlark.AsInt32(stepV); err != nil {
@@ -388,6 +407,18 @@ func pyStrMethodBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starl
 	}
 	x, nameV, rest := args[0], args[1], args[2:]
 	name, _ := starlark.AsString(nameV)
+	if seq, ok := x.(starlark.Indexable); ok && len(kwargs) == 0 && len(rest) >= 1 {
+		if _, isList := x.(*starlark.List); isList || x.Type() == "tuple" {
+			// A list's or tuple's index and count, with Python's ==, in
+			// which True is 1 (#416).
+			switch {
+			case name == "count" && len(rest) == 1:
+				return seqCount(seq, rest[0])
+			case name == "index" && len(rest) <= 3:
+				return seqIndex(seq, PyTypeName(x), rest)
+			}
+		}
+	}
 	method, err := getattr(x, name)
 	if err != nil {
 		return nil, err
@@ -1148,4 +1179,62 @@ func getattr(x starlark.Value, name string) (starlark.Value, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s has no .%s field or method", x.Type(), name)
+}
+
+// seqCount is a list's or tuple's count(v): the items equal to v in
+// Python.
+func seqCount(seq starlark.Indexable, v starlark.Value) (starlark.Value, error) {
+	n := 0
+	for i := 0; i < seq.Len(); i++ {
+		eq, err := pyEqual(seq.Index(i), v, maxCompareDepth)
+		if err != nil {
+			return nil, err
+		}
+		if eq {
+			n++
+		}
+	}
+	return starlark.MakeInt(n), nil
+}
+
+// seqIndex is a list's or tuple's index(v, start, end): the first item
+// equal to v in Python, between start and end (clamped, negative ones
+// from the end, as Python reads them).
+func seqIndex(seq starlark.Indexable, typ string, args starlark.Tuple) (starlark.Value, error) {
+	n := seq.Len()
+	bound := func(i int, def int) (int, error) {
+		if i >= len(args) || args[i] == starlark.None {
+			return def, nil
+		}
+		k, _ := boolNumber(args[i])
+		v, err := starlark.AsInt32(k)
+		if err != nil {
+			return 0, fmt.Errorf("TypeError: slice indices must be integers or have an __index__ method")
+		}
+		if v < 0 {
+			v += n
+		}
+		return max(0, min(v, n)), nil
+	}
+	start, err := bound(1, 0)
+	if err != nil {
+		return nil, err
+	}
+	end, err := bound(2, n)
+	if err != nil {
+		return nil, err
+	}
+	for i := start; i < end; i++ {
+		eq, err := pyEqual(seq.Index(i), args[0], maxCompareDepth)
+		if err != nil {
+			return nil, err
+		}
+		if eq {
+			return starlark.MakeInt(i), nil
+		}
+	}
+	if typ == "tuple" {
+		return nil, fmt.Errorf("ValueError: tuple.index(x): x not in tuple")
+	}
+	return nil, fmt.Errorf("ValueError: %s is not in list", pyReprOf(args[0]))
 }

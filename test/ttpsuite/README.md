@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277, #355, #272):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277, #355, #272, #402, #406, #407, #412, #413, #416):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 198 / skipped-by-issue 1 / design 6 of 205
-gottp repros: pass 1059 / skipped-by-issue 1 / design 36 of 1096
-source-map parity: same 1268 / diverge 0 of 1268
-stream snapshots: 817 streamable of 1268 cases
+gottp repros: pass 1084 / skipped-by-issue 2 / design 36 of 1122
+source-map parity: same 1278 / diverge 0 of 1278
+stream snapshots: 827 streamable of 1278 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -1091,6 +1091,32 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue272_format_attributes_concat` | `format_attributes="floatfmt='.'+'2f'"`: string concatenation (#272) | passes |
 | `issue272_format_attributes_dict_unpacking` | `format_attributes="**{'tablefmt':'grid'}"`: `**` dict unpacking (#272) | passes |
 | `issue272_traverse_conditional_expression` | `traverse="g if 1 else h"` walks `g`, as TTP evaluates it (#272) | passes |
+| `issue402_vars_ini_key_before_section` | a `<vars load="ini">` key before any `[section]` loads nothing, as configparser's `MissingSectionHeaderError` stops TTP's read, so `set("k")` sets the text (#402, fixed with #307) | passes |
+| `issue406_int_keys_csv_key_column` | `dynamic_path_key_to_int`: a csv `key=` column holds the int key (#406) | passes |
+| `issue406_int_keys_csv_dict_cell` | a csv cell holding a dict writes its int keys as ints (#406) | passes |
+| `issue406_int_keys_tabulate_key_column` | a tabulate `key=` column holds the int key (#406) | passes |
+| `issue406_int_keys_tabulate_int_headers` | int keys as tabulate headers, sorted by value (#406) | passes |
+| `issue406_int_keys_tabulate_dict_cell` | a tabulate cell holding a dict writes its int keys as ints (#406) | passes |
+| `issue406_int_keys_table_int_headers` | `format="table"`: int headers are ints (#406) | passes |
+| `issue406_int_keys_table_key_column` | `format="table"`: the `key=` column holds ints (#406) | passes |
+| `issue406_int_keys_csv_key_column_unsorted` | ...with the vlans in the input as 100, 9, 10: the rows keep that order, as TTP's `dict_to_list` walks the dict (#406) | passes |
+| `issue406_int_keys_csv_dict_cell_unsorted` | ...and a csv cell's dict writes the int keys in that order (#406) | passes |
+| `issue406_int_keys_tabulate_key_column_unsorted` | ...a tabulate `key=` column's rows in that order (#406) | passes |
+| `issue406_int_keys_tabulate_int_headers_unsorted` | ...int headers still sorted by value, as TTP's table formatter sorts them (#406) | passes |
+| `issue406_int_keys_tabulate_dict_cell_unsorted` | ...a tabulate cell's dict in that order (#406) | passes |
+| `issue406_int_keys_tabulate_dict_cell_nested_unsorted` | ...and the int keys of a child group's dict, 7, 3 and 12, 1, in their order too (#406) | passes |
+| `issue406_int_keys_table_int_headers_unsorted` | `format="table"`: int headers sorted by value (#406) | passes |
+| `issue406_int_keys_table_key_column_unsorted` | `format="table"`: the `key=` column's rows in the input's order (#406) | passes |
+| `issue406_int_keys_tabulate_dict_cell_mixed_keys` | a tabulate cell's dict with int keys and a str key: TTP writes `{100: ..., 9: ..., 'blue': ...}`; gottp fails the parse, as it doesn't keep the order of str keys | #414 |
+| `issue412_tuple_arg_startswith_re` | `startswith_re(("a",))` is the regex `^('a',)`: `a` is dropped, `'a',z` kept (#412) | passes |
+| `issue412_tuple_arg_endswith_re` | the same for `endswith_re` (#412) | passes |
+| `issue412_tuple_arg_notstartswith_re` | the same for `notstartswith_re` (#412) | passes |
+| `issue412_tuple_arg_notendswith_re` | the same for `notendswith_re` (#412) | passes |
+| `issue413_vars_python_unclosed_bracket_loads_nothing` | an unnamed `<vars>` with a bracket left open loads nothing, as TTP logs the `SyntaxError`; a named one fails the compile (#413, `TestNamedVarsUnreadablePythonAndTextFailCompile`) | passes |
+| `issue413_named_vars_python_pass_if_docstring` | a named `<vars>` with `pass`, `if x:` and a docstring loads `{x: 1, y: 2}`, as TTP's `exec` gives (#413; running the body as a macro block gives what gottp reads) | passes |
+| `issue413_vars_python_unexpected_indent_loads_nothing` | an unnamed `<vars>` with an indented line loads nothing, as TTP logs the `SyntaxError`, so `set("x")` sets the text (#413) | passes |
+| `issue407_macro_loop_else_starred_del` | a macro block with `for ... else` at the top level and in a macro, a starred loop target, `first, *rest = x` and `del tmp[1:], first` (#407) | passes |
+| `issue416_macro_bool_is_int` | a macro with `n % 2 == 1 == True`, `True in [1, 2]`, `{1: "one"}.get(True)`, `d[True] = v` on `{1: ...}` and `[1, True, 0].count(1)` (#416) | passes |
 
 ## Source-map parity
 
@@ -1142,7 +1168,7 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 |---|---|---|---|
 | #414 | 1 |  | result dict key order: model TTP's insertion order (jinja2 prints dict keys in sorted order) |
 
-That is 1 case. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue: `issue276_validate_yangson_to_xml_key_order` under #414 and `issue293_lookup_macro_edit_shared` under #383. The table is built from `known_failures.json`; recount it from there when it changes.
+That is 1 case. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed by issue, both under #414: `issue276_validate_yangson_to_xml_key_order` and `issue406_int_keys_tabulate_dict_cell_mixed_keys`. The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 

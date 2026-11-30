@@ -5,6 +5,10 @@
    "issue": 414,
    "reason": "validate_yangson's to_xml writes an object's members in the order of their names, as gottp's results order a dict's keys; TTP (yangson) writes them in the results' insertion order"
   },
+  "gottp-repros/issue406_int_keys_tabulate_dict_cell_mixed_keys": {
+   "issue": 414,
+   "reason": "a tabulate cell holding a dict with int keys (dynamic_path_key_to_int) and str keys fails the parse: TTP writes the keys in the order its results added them, and gottp doesn't keep the str keys' order, so it can't place the int keys among them"
+  },
   "gottp-repros/issue324_ip_object_read_as_text": {
    "reason": "design: is_ip and equal() read an ipaddress value (to_ip, to_net) as its text, as gottp read to_ip's text value before; Python TTP's is_ip and equal() never match the object, which drops the match (#324)"
   },

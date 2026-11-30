@@ -1941,7 +1941,13 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			// TTP's function on a value or arguments that aren't strings,
 			// as Python runs it (#326), and the functions PyCall ports
 			// entirely (to_ip, to_net, cidr_match, ...).
-			res, handled, err := match.PyCall(funcName, result, pyArgs, match.Env{Vars: vars, Global: r.recordedVars})
+			callArgs := pyArgs
+			switch funcName {
+			case "contains", "exclude", "sformat":
+				// Their errors name a tuple argument's type (#412).
+				callArgs = c.TupleArgs(pyArgs)
+			}
+			res, handled, err := match.PyCall(funcName, result, callArgs, match.Env{Vars: vars, Global: r.recordedVars})
 			if errors.Is(err, match.ErrNotPorted) {
 				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w", varName, c.Text, err)}
 			}
@@ -3014,9 +3020,14 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			fkwargs = maps.Clone(kwargs)
 			fkwargs["_template_content"] = o.JinjaTemplate()
 		}
-		if r.intKeys.Len() > 0 && (o.Format == "json" || o.Format == "yaml" || o.Format == "pprint") {
+		if r.intKeys.Len() > 0 && intKeyFormats[o.Format] {
 			fkwargs = maps.Clone(kwargs)
 			fkwargs[output.IntKeyArg] = r.intKeys.Lookup
+			if o.Format != "pprint" && o.Format != "yaml" && o.Format != "json" {
+				// str() of a cell's dict and a key= column's rows are
+				// in Python's dict order.
+				fkwargs[output.IntKeySeqArg] = r.intKeys.Seq
+			}
 		}
 		formatted, err := formatFn(result, nil, fkwargs)
 		if err != nil {
@@ -3059,7 +3070,13 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			if err := r.policy().For(`returner="terminal" prints to stdout`).Check(); err != nil {
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
-			printTerminal(result)
+			if r.intKeys.Len() > 0 {
+				if err := printTerminalIntKeys(result, r.intKeys); err != nil {
+					return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+				}
+			} else {
+				printTerminal(result)
+			}
 		case "file":
 			if !returners.Supported {
 				// The Sandbox option refuses the returner here too, as
@@ -3077,7 +3094,18 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			if dv == nil {
 				dv = vars
 			}
-			if err := returners.File(r.policy(), result, kwargs, returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
+			fileValue := result
+			if r.intKeys.Len() > 0 {
+				if _, isStr := result.(string); !isStr {
+					// Python's str() of the value, its int keys ints.
+					s, err := output.PythonStrIntKeys(result, r.intKeys.Lookup, r.intKeys.Seq)
+					if err != nil {
+						return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+					}
+					fileValue = s
+				}
+			}
+			if err := returners.File(r.policy(), fileValue, kwargs, returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
 		case "syslog":
@@ -3282,6 +3310,24 @@ func outputReturners(attr string, set bool) []string {
 		parts[i] = strings.TrimSpace(parts[i])
 	}
 	return parts
+}
+
+// printTerminalIntKeys is printTerminal with the results' int keys
+// (dynamic_path_key_to_int) written as ints, in the order they were added
+// to their dict, as Python's str() writes them (#406); a dict with int and
+// str keys fails (pyfmt.ErrMixedKeyOrder).
+func printTerminalIntKeys(value interface{}, ik *IntKeys) error {
+	switch value.(type) {
+	case string, []byte:
+		printTerminal(value)
+	default:
+		s, err := output.PythonStrIntKeys(value, ik.Lookup, ik.Seq)
+		if err != nil {
+			return err
+		}
+		fmt.Println(strings.ReplaceAll(s, `\n`, "\n"))
+	}
+	return nil
 }
 
 // printTerminal is TTP's terminal returner: print(value) for a string, and

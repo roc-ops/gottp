@@ -1,0 +1,26 @@
+<macro>
+LOOKUP = {}
+for name, *vlans in [("a", 1, 2), ("b",)]:
+    LOOKUP[name] = vlans
+else:
+    LOOKUP["done"] = True
+
+def chk(data):
+    parts = data["v"].split(",")
+    for p in parts:
+        if p == "x":
+            data["found"] = True
+            break
+    else:
+        data["found"] = False
+    first, *rest = parts
+    tmp = list(parts)
+    del tmp[1:], first
+    data["rest"] = rest
+    data["tmp"] = tmp
+    data["lookup"] = LOOKUP
+    return data
+</macro>
+<group name="g" macro="chk">
+v {{ v }}
+</group>

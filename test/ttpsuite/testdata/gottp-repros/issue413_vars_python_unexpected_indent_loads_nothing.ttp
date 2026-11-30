@@ -1,0 +1,7 @@
+<vars>
+x = "loaded"
+  y = "b"
+</vars>
+<group name="g">
+v {{ z | set("x") }}
+</group>

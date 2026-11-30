@@ -16,6 +16,10 @@ GoTTP supports the following variable loaders:
 * **csv** - CSV formatted data
 * **ini** - INI structured data
 
+``load="text"`` with a body fails the compile with TTP's ``ValueError``, as
+TTP's text loader returns the tag's text, which it can't add to the variables
+(`#413 <https://github.com/roc-ops/gottp/issues/413>`_).
+
 Examples
 --------
 
@@ -47,7 +51,7 @@ and errors for
 invalid literals (TTP drops the whole ``<vars>`` block; gottp keeps the value
 as written). An expression such as ``1 + 2`` is kept as its text
 (``"1 + 2"``), and a line that isn't ``name = value`` (``import os``) is
-skipped, each with a ``GetWarnings()`` entry. A bytes literal ``b"x"``, or a ``yaml``
+skipped, each with a ``GetWarnings()`` entry (in a named tag, see below). A body with a syntax error gottp finds (a bracket left open, ``x = (``, or closed wrongly, a string never closed, a line indented where no block starts, an indented body included) loads nothing, with a warning, as TTP logs the ``SyntaxError``. A bytes literal ``b"x"``, or a ``yaml``
 ``!!binary`` value, fails the compile, as gottp has no bytes value
 (`#242 <https://github.com/roc-ops/gottp/issues/242>`_).
 
@@ -68,7 +72,7 @@ A ``<vars>`` tag with a ``name`` attribute also saves its variables in the resul
 * Before the input's group records, the paths in sorted order, like a record: with ``results="per_template"`` the entries of several inputs at one path make a list, and a group that saves at the same path adds its records after them.
 * The path can hold ``{{ variables }}``: the tag's own variables (which are then not saved) or any template variable, such as a getter. A path that can't be formed is skipped.
 * A variable a getter left undefined (``gethostname`` on text without a prompt) is left out.
-* A tag that loads no variables (``{}`` in ``load="json"``, a body that is only a newline) saves nothing at its path, as in TTP (`#393 <https://github.com/roc-ops/gottp/issues/393>`_). A tag whose body TTP loads as ``None`` fails the compile with TTP's ``AttributeError: 'NoneType' object has no attribute 'keys'``: an empty body (``<vars name="v"></vars>``), a ``json`` body that doesn't parse or is ``null``, a ``yaml`` body that is null and a ``python`` body of only comments (`#403 <https://github.com/roc-ops/gottp/issues/403>`_). A ``python`` body with a syntax error, which TTP loads as ``None`` too, isn't caught yet (`#413 <https://github.com/roc-ops/gottp/issues/413>`_).
+* A tag that loads no variables (``{}`` in ``load="json"``, a body that is only a newline) saves nothing at its path, as in TTP (`#393 <https://github.com/roc-ops/gottp/issues/393>`_). A tag whose body TTP loads as ``None`` fails the compile with TTP's ``AttributeError: 'NoneType' object has no attribute 'keys'``: an empty body (``<vars name="v"></vars>``), a ``json`` body that doesn't parse or is ``null``, a ``yaml`` body that is null and a ``python`` body of only comments (`#403 <https://github.com/roc-ops/gottp/issues/403>`_). A named ``python`` body with a syntax error gottp finds fails the compile with that ``AttributeError`` too, as TTP loads it as ``None``. A named ``python`` body with a line that isn't ``name = value`` (``pass``, ``if x:``, ``x += 1``) or a value that isn't a literal (``1 + 2``) is also run as Python code, as a Starlark macro block: it loads when that gives the variables gottp's ``name = value`` reading gives, and fails the compile when it gives others or can't run, as TTP runs the code (`#413 <https://github.com/roc-ops/gottp/issues/413>`_).
 
 **YAML Format**
 

@@ -29,6 +29,6 @@ for c in calls:
         if isinstance(v,list): return [conv(i) for i in v]
         if isinstance(v,dict): return {str(k):conv(x) for k,x in v.items()}
         return v
-    res[c]={"name":a["name"],"args":conv(list(a["args"])),"kwargs":conv(a["kwargs"]),"strs":[str(x) if not isinstance(x,(tuple,)) else str(list(x)) for x in a["args"]]}
+    res[c]={"name":a["name"],"args":conv(list(a["args"])),"kwargs":conv(a["kwargs"]),"strs":[str(x) for x in a["args"]]}
 out["calls"]=res
 json.dump(out,open(sys.argv[1],"w"),indent=1)

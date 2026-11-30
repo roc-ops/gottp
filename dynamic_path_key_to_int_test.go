@@ -1,6 +1,9 @@
 package gottp
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -96,8 +99,12 @@ func TestDynamicPathKeyToIntFails(t *testing.T) {
 		{"second record at an int key", "<group name=\"static.5\">\nstatic {{ x }}\n</group>\n", "static a\nstatic b\n", `sets "static" to None`},
 		{"json with int and str keys", vlanTpl + "<output format=\"json\"/>", "vlan 1\n name a\nvlan a\n name b\n", `TypeError: '<' not supported between instances of 'str' and 'int'`},
 		{"yaml with int and str keys", vlanTpl + "<output format=\"yaml\"/>", "vlan 1\n name a\nvlan a\n name b\n", `int keys (1) and str keys ('a')`},
-		{"csv", vlanTpl + "<output format=\"csv\"/>", vlanData, `format "csv" with dynamic_path_key_to_int`},
-		{"terminal without a text format", vlanTpl + "<output returner=\"terminal\"/>", vlanData, `returner "terminal" without a text format`},
+		{"jinja2", vlanTpl + "<output format=\"jinja2\">{{ _data_ }}</output>", vlanData, `format "jinja2" with dynamic_path_key_to_int`},
+		{"syslog without a text format", vlanTpl + "<output returner=\"syslog\" servers=\"192.0.2.1\"/>", vlanData, `returner "syslog" without a text format`},
+		// TTP's csv formatter: sep.join(table[0]) of int headers (#406).
+		{"csv with int headers", vlanTpl + "<output format=\"csv\" path=\"vlans\"/>", vlanData, `TypeError: sequence item 0: expected str instance, int found`},
+		// TTP's table formatter: sorted() of int and str headers.
+		{"table with int and str headers", "<group name=\"{{ vid }}\">\nvlan {{ vid }}\n name {{ name }}\n</group>\n<group name=\"x\">\nx {{ y }}\n</group>\n<output format=\"table\"/>", "vlan 9\n name a\nx z\n", `TypeError: '<' not supported between instances of 'str' and 'int'`},
 		{"output function", vlanTpl + "<output dict_to_list=\"key_name='k'\" format=\"json\"/>", vlanData, `output function "dict_to_list"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -171,5 +178,84 @@ func TestDynamicPathKeyToIntTemplateLookup(t *testing.T) {
 				t.Errorf("results = %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// The terminal and file returners write Python's str() of the results with
+// the int keys as ints, as TTP prints them (#406). TTP 0.10.1 writes
+// [{'vlans': {9: {'name': 'a'}, 10: {'name': 'b'}, 100: {'name': 'c'}}}].
+func TestDynamicPathKeyToIntFileReturner(t *testing.T) {
+	dir := t.TempDir()
+	tpl := vlanTpl + "<output returner=\"file\" url=\"" + dir + "/\" filename=\"r.txt\"/>\n" +
+		"<output format=\"table\" path=\"vlans\" key=\"vid\" returner=\"file\" url=\"" + dir + "/\" filename=\"t.txt\"/>"
+	ct, err := CompileTemplate(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ct.Parse(Inputs{"Default_Input": vlanData}, nil, &ParseOptions{DynamicPathKeyToInt: true}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"r.txt": "[{'vlans': {9: {'name': 'a'}, 10: {'name': 'b'}, 100: {'name': 'c'}}}]",
+		"t.txt": "[['name', 'vid'], ['a', 9], ['b', 10], ['c', 100]]",
+	} {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%s = %s, want %s", name, got, want)
+		}
+	}
+}
+
+// The terminal and file returners and a key= column write the int keys in
+// the order they were added, as Python's dict keeps them, not sorted
+// (#406). TTP 0.10.1 gives the strings below for this input.
+func TestDynamicPathKeyToIntInsertionOrder(t *testing.T) {
+	const data = "vlan 100\n name a\nvlan 9\n name b\nvlan 10\n name c\n"
+	dir := t.TempDir()
+	tpl := vlanTpl + "<output returner=\"file\" url=\"" + dir + "/\" filename=\"r.txt\"/>\n" +
+		"<output format=\"table\" path=\"vlans\" key=\"vid\" returner=\"file\" url=\"" + dir + "/\" filename=\"t.txt\"/>"
+	ct, err := CompileTemplate(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ct.Parse(Inputs{"Default_Input": data}, nil, &ParseOptions{DynamicPathKeyToInt: true}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"r.txt": "[{'vlans': {100: {'name': 'a'}, 9: {'name': 'b'}, 10: {'name': 'c'}}}]",
+		"t.txt": "[['name', 'vid'], ['a', 100], ['b', 9], ['c', 10]]",
+	} {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%s = %s, want %s", name, got, want)
+		}
+	}
+
+	ct, err = CompileTemplate(vlanTpl + "<output returner=\"terminal\"/>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var perr error
+	stdout, _ := captureOutput(t, func() {
+		_, perr = ct.Parse(Inputs{"Default_Input": data}, nil, &ParseOptions{DynamicPathKeyToInt: true})
+	})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if want := "[{'vlans': {100: {'name': 'a'}, 9: {'name': 'b'}, 10: {'name': 'c'}}}]\n"; runtime.GOOS != "js" && stdout != want {
+		t.Errorf("terminal printed %q, want %q", stdout, want)
+	}
+
+	// A dict with int and str keys: TTP writes {100: ..., 9: ..., 'blue':
+	// ...}, in its results' order, which gottp doesn't keep for str keys.
+	_, err = ct.Parse(Inputs{"Default_Input": "vlan 100\n name a\nvlan blue\n name b\n"}, nil, &ParseOptions{DynamicPathKeyToInt: true})
+	if err == nil || !strings.Contains(err.Error(), "a dict with int and str keys") {
+		t.Errorf("mixed keys on the terminal: err = %v, want the key order error", err)
 	}
 }

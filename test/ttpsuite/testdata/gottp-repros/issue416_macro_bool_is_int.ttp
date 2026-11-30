@@ -1,0 +1,15 @@
+<macro>
+def chk(data):
+    n = int(data["n"])
+    data["odd"] = n % 2 == 1 == True
+    data["in"] = True in [1, 2]
+    data["key"] = {1: "one"}.get(n == 3)
+    d = {1: "a"}
+    d[True] = "b"
+    data["d"] = len(d)
+    data["count"] = [1, True, 0].count(1)
+    return data
+</macro>
+<group name="g" macro="chk">
+n {{ n }}
+</group>

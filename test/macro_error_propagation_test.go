@@ -8,8 +8,8 @@ import (
 )
 
 // TestGroupMacro_InvalidSyntaxWarnsAtCompileTime covers
-// https://github.com/roc-ops/gottp/issues/26. A walrus (n := x) isn't valid
-// syntax in Starlark, and gottp doesn't rewrite it (#377), so the macro
+// https://github.com/roc-ops/gottp/issues/26. A def without its colon isn't
+// valid syntax (in Python either), so the macro
 // source fails to compile at registration time - which is intentionally
 // non-fatal (matching Python TTP's "an unavailable macro is silently
 // skipped" behavior). Previously that compile failure was swallowed with
@@ -20,9 +20,8 @@ import (
 func TestGroupMacro_InvalidSyntaxWarnsAtCompileTime(t *testing.T) {
 	template := `<template>
 <macro>
-def relabel(data):
-    if (n := data["ifname"]):
-        data["name"] = n
+def relabel(data)
+    data["name"] = data["ifname"]
     return data
 </macro>
 <group name="interfaces*" macro="relabel">

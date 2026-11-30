@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,8],"record":{"found":true,"lookup":{"a":[1,2],"b":[],"done":true},"rest":["x","b"],"tmp":["a"],"v":"a,x,b"}},
+  {"group_path":"g","src_range":[8,14],"record":{"found":false,"lookup":{"a":[1,2],"b":[],"done":true},"rest":["d"],"tmp":["c"],"v":"c,d"}}
+ ]
+}

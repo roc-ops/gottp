@@ -207,6 +207,130 @@ var pySemanticsCases = []struct{ expr, want string }{
 	{"str(int)", "\"<class 'int'>\""},
 	{"str(type(int))", "\"<class 'type'>\""},
 	{"isinstance(True, int)", "True"},
+	// Python's bool is an int (#416): ==, in, dict keys, index, count.
+	{"1 == True", "True"},
+	{"0 == False", "True"},
+	{"True != 1", "False"},
+	{"1.0 == True", "True"},
+	{"2 == True", "False"},
+	{"(lambda x: x % 2 == 1 == True)(3)", "True"},
+	{"[1, 2] == [True, 2]", "True"},
+	{"(1,) == (True,)", "True"},
+	{"{1: 'a'} == {True: 'a'}", "True"},
+	{"[[0]] != [[False]]", "False"},
+	{"True in [1, 2]", "True"},
+	{"1 in [True]", "True"},
+	{"0 not in [False]", "False"},
+	{"1 in {True: 'x'}", "True"},
+	{"True in set([1])", "True"},
+	{"True in (2, 3)", "False"},
+	{"{1: 'a'}[True]", "'a'"},
+	{"{True: 'a'}[1]", "'a'"},
+	{"{1: 'a'}.get(True)", "'a'"},
+	{"{1: 'a'}.get(False, 'd')", "'d'"},
+	{"[1, 2][True]", "2"},
+	{"{1: 'a', True: 'b'}", "{1: 'b'}"},
+	{"{True: 'a', 1: 'b'}", "{True: 'b'}"},
+	{"len(set([1, True, 1.0]))", "1"},
+	{"dict([(0, 'a'), (False, 'b')])", "{0: 'b'}"},
+	{"{k: 1 for k in [1, True]}", "{1: 1}"},
+	{"[1, True].count(1)", "2"},
+	{"[0, 1].index(True)", "1"},
+	{"(True, 1).index(1)", "0"},
+	{"sum([True, True])", "2"},
+	{"int(True)", "1"}, // Sets, dict merges, tuple keys and displays (#416).
+	{"{1} | {True}", "{1}"},
+	{"{1, 2} - {True}", "{2}"},
+	{"{1, 2} & {True}", "{True}"},
+	{"{True} & {1, 2}", "{True}"},
+	{"{1} & {True}", "{True}"},
+	{"{True} & {1}", "{1}"},
+	{"{1} ^ {True}", "set()"},
+	{"{1, 2} ^ {True}", "{2}"},
+	{"{True, 3} ^ {1, 2}", "{2, 3}"},
+	{"{1}.union({True})", "{1}"},
+	{"{1}.union([True, 2])", "{1, 2}"},
+	{"{1, 2}.difference({True})", "{2}"},
+	{"{1, 2}.difference([True], [2])", "set()"},
+	{"{1, 2}.intersection({True})", "{True}"},
+	{"{1, 2}.intersection([True, 5])", "{True}"},
+	{"{1}.symmetric_difference({True})", "set()"},
+	{"{1}.symmetric_difference([True, 2])", "{2}"},
+	{"{1}.issubset({True})", "True"},
+	{"{1, 2}.issuperset([True])", "True"},
+	{"{1}.isdisjoint({True})", "False"},
+	{"{3}.isdisjoint([True])", "True"},
+	{"{2}.isdisjoint({3})", "True"},
+	{"(lambda s: [s.discard(True), s][1])({1})", "set()"},
+	{"(lambda s: [s.discard(True), s][1])({1, 2})", "{2}"},
+	{"(lambda s: [s.remove(True), s][1])({1, 2})", "{2}"},
+	{"(lambda s: s.remove(True))({2})", "RAISE KeyError"},
+	{"(lambda s: [s.update({True, 2}), s][1])({1})", "{1, 2}"},
+	{"(lambda s, t: [s | t, s - t, s & t, sorted(s ^ t)])({1, 2}, {True, 3})", "[{1, 2, 3}, {2}, {True}, [2, 3]]"},
+	{"{1: \"a\"} | {True: \"b\"}", "{1: 'b'}"},
+	{"{True: \"a\"} | {1: \"b\", 2: \"c\"}", "{True: 'b', 2: 'c'}"},
+	{"(lambda a, b: {**a, **b})({1: \"a\"}, {True: \"b\"})", "{1: 'b'}"},
+	{"(lambda a: {True: \"x\", **a})({1: \"y\"})", "{True: 'y'}"},
+	{"(True, \"x\") in {(1, \"x\"): 1}", "True"},
+	{"{(1, \"x\"): 1}.get((True, \"x\"))", "1"},
+	{"{(1, \"x\"): 1}[(True, \"x\")]", "1"},
+	{"{(True, \"x\"): 1}.get((1, \"x\"))", "1"},
+	{"((1, False),) in {((True, 0),)}", "True"},
+	{"len({(1,), (True,)})", "1"},
+	{"{(1,), (True,)}", "{(1,)}"},
+	{"{(1, \"a\"): 1, (True, \"a\"): 2}", "{(1, 'a'): 2}"},
+	{"(lambda d: [d.pop((True,)), d][1])({(1,): 1, 2: 2})", "{2: 2}"},
+	{"{(1,): \"a\"} == {(True,): \"a\"}", "True"},
+	{"{1: \"a\", True: \"b\", 1.0: \"c\"}", "{1: 'c'}"},
+	{"{\"a\": 1, \"a\": 2}", "{'a': 2}"},
+	{"{1.0: \"x\", 1: \"y\"}", "{1.0: 'y'}"},
+	{"{0: \"a\", False: \"b\", 0.0: \"c\", 1: \"d\"}", "{0: 'c', 1: 'd'}"},
+	{"{2} - {1}", "{2}"},
+	{"(lambda a, b: a - b)(5, 3)", "2"},
+	{"(lambda a, b: a | b)(5, 3)", "7"},
+	{"(lambda a, b: a & b)(6, 3)", "2"},
+	{"(lambda a, b: a ^ b)(6, 3)", "5"},
+	{"(lambda a, b: a | b)({\"a\": 1}, {\"b\": 2})", "{'a': 1, 'b': 2}"},
+	// Ordering, abs, range, indexes and &, |, ^, - with a bool (#416).
+	{"True < 2", "True"},
+	{"2 >= True", "True"},
+	{"False <= 0", "True"},
+	{"(lambda a, b: a > b)(True, 0.5)", "True"},
+	{"sorted([True, 0, 2])", "[0, True, 2]"},
+	{"sorted([True, 0, 2], reverse=True)", "[2, True, 0]"},
+	{"sorted([1, True, 0, False])", "[0, False, 1, True]"},
+	{"sorted([2, True, 1], key=lambda x: [x])", "[True, 1, 2]"},
+	{"sorted([\"bb\", \"a\"], key=len)", "['a', 'bb']"},
+	{"sorted([3, 1, 2])", "[1, 2, 3]"},
+	{"max(True, 0)", "True"},
+	{"max([0, False])", "0"},
+	{"min([1, True])", "1"},
+	{"min(True, 1, 2)", "True"},
+	{"max([1, 2], key=lambda x: x == 1)", "1"},
+	{"max([], default=5)", "5"},
+	{"min([3, 2])", "2"},
+	{"[True] < [2]", "True"},
+	{"(1, True) < (1, 2)", "True"},
+	{"(1, True) <= (1, 1)", "True"},
+	{"sorted([(1, True), (1, 0)])", "[(1, 0), (1, True)]"},
+	{"[1, 2] < [1, 2, 0]", "True"},
+	{"abs(True)", "1"},
+	{"abs(-3)", "3"},
+	{"\"abc\"[True]", "'b'"},
+	{"\"a\u00e9\"[True]", "'é'"},
+	{"\"abc\"[True:]", "'bc'"},
+	{"[1, 2, 3][False:True]", "[1]"},
+	{"list(range(True, 3))", "[1, 2]"},
+	{"list(range(3))", "[0, 1, 2]"},
+	{"(lambda a, b: a - b)(True, 1)", "0"},
+	{"(lambda a, b: a & b)(True, 1)", "1"},
+	{"(lambda a, b: a | b)(True, False)", "True"},
+	{"(lambda a, b: a ^ b)(True, True)", "False"},
+	{"(lambda a, b: a - b)(True, True)", "0"},
+	{"(lambda a, b: a - b)(2.5, True)", "1.5"},
+	{"True & 1", "1"},
+	{"1 - False", "1"},
+	{"(True) | 2", "3"},
 }
 
 // evalMacroExpr returns repr() of expr's value in a Starlark macro, or
@@ -322,6 +446,56 @@ func TestPythonSemanticsShadowing(t *testing.T) {
 		}
 		if got := pyReprOf(v); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.src, got, c.want)
+		}
+	}
+}
+
+// TestBoolIntStatements: a dict key set or deleted through a bool or an
+// int keeps the key Python's dict has (#416).
+func TestBoolIntStatements(t *testing.T) {
+	src := `def f():
+    d = {1: "a"}
+    d[True] = "b"
+    d[True] += "c"
+    e = {False: 0}
+    e[0] += 1
+    l = [1, 2]
+    l[True] = 5
+    g = {1: "x", 2: "y"}
+    del g[True]
+    h = {1: "a", 2: "b"}
+    h.update({True: "x"})
+    p = {0: "z"}.pop(False)
+    m = [True, 1, 2]
+    m.remove(1)
+    t = set([1])
+    t.add(True)
+    return [d, e, l, g, h, p, m, len(t)]
+`
+	globals, err := LoadStarlarkSource(src, PythonBuiltins())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := starlark.Call(&starlark.Thread{}, globals["f"], nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Python 3.12 gives this.
+	if got, want := pyReprOf(v), "[{1: 'bc'}, {False: 1}, [1, 5], {2: 'y'}, {1: 'x', 2: 'b'}, 'z', [1, 2], 1]"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// TestBoolIntLoudFailures: arithmetic between a bool and an int that
+// gottp doesn't rewrite (+, *, //, unary -, and orderings and &, |, ^ and
+// - of a name and a number literal), which Python computes, fails the
+// macro rather than give another value (#416).
+func TestBoolIntLoudFailures(t *testing.T) {
+	for _, expr := range []string{
+		"True + 1", "True * 3", "-True", "True // 1", `"ab" * True`, "(lambda x: x - 1)(True)", "(lambda x: x < 2)(True)",
+	} {
+		if got := evalMacroExpr(t, expr); !strings.HasPrefix(got, "RAISE ") {
+			t.Errorf("%s: got %s, want a failure", expr, got)
 		}
 	}
 }

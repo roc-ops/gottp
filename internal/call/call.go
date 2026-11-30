@@ -66,6 +66,36 @@ type Call struct {
 	unhashArg []string
 }
 
+// Tuple is a tuple argument where a function tells it from a list: its
+// Python type name is "tuple" and its str() is "(a, b)" ("(a,)" for one
+// item). Args holds a tuple as a []interface{}; TupleArgs wraps it.
+type Tuple []interface{}
+
+// TupleArgs returns args (Args, or a copy of them with template variables
+// resolved) with each argument that is a tuple literal as a Tuple, for the
+// functions whose result or error names the argument's type (#412). It
+// returns args itself when no argument is a tuple.
+func (c *Call) TupleArgs(args []interface{}) []interface{} {
+	if c.tupleArg == nil {
+		return args
+	}
+	var out []interface{}
+	for i, a := range args {
+		l, ok := a.([]interface{})
+		if !ok || !c.IsTuple(i) {
+			continue
+		}
+		if out == nil {
+			out = append([]interface{}{}, args...)
+		}
+		out[i] = Tuple(l)
+	}
+	if out == nil {
+		return args
+	}
+	return out
+}
+
 // IsTuple reports whether positional argument i is a tuple: a list and a
 // tuple are both []interface{} in Args.
 func (c *Call) IsTuple(i int) bool {
@@ -259,6 +289,10 @@ func (c *Call) derive() {
 		c.Strs = make([]string, len(c.Args))
 		c.strArg = make([]bool, len(c.Args))
 		for i, a := range c.Args {
+			if l, ok := a.([]interface{}); ok && c.IsTuple(i) {
+				// Python's str() of a tuple: "('a',)" (#412).
+				a = Tuple(l)
+			}
 			c.Strs[i] = Str(a)
 			_, c.strArg[i] = a.(string)
 		}
@@ -732,6 +766,15 @@ func Repr(v interface{}) string {
 			parts[i] = Repr(item)
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
+	case Tuple:
+		parts := make([]string, len(x))
+		for i, item := range x {
+			parts[i] = Repr(item)
+		}
+		if len(parts) == 1 {
+			return "(" + parts[0] + ",)"
+		}
+		return "(" + strings.Join(parts, ", ") + ")"
 	case map[string]interface{}:
 		keys := make([]string, 0, len(x))
 		for k := range x {

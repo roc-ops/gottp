@@ -430,7 +430,12 @@ yet. ``ttp()``'s ``dynamic_path_key_to_int`` is
 ``ParserOptions.DynamicPathKeyToInt`` (``ParseOptions.DynamicPathKeyToInt``
 for ``CompiledTemplate``): the Go results keep string keys (an int's
 decimal text, ``"7"`` for ``007``, as TTP's json writes it), and the json,
-yaml and pprint formatters write the keys TTP makes ints as ints.
+yaml, pprint, table, csv and tabulate formatters, and the terminal and file
+returners without a format, write the keys TTP makes ints as ints. Where
+TTP shows a dict in its insertion order (Python's ``str()``, a ``key=``
+column's rows), the int keys are in the order the parse added them, and a
+dict with int and str keys fails the parse, as gottp doesn't keep the
+order of str keys.
 
 As in TTP, a template picks its variable getters when it is added: a
 variable from ``ParserOptions.Vars`` or ``AddVars`` before ``AddTemplate``

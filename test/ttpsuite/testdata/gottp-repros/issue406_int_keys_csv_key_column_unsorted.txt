@@ -1,0 +1,6 @@
+vlan 100
+ name a
+vlan 9
+ name b
+vlan 10
+ name c

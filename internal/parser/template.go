@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/sandbox"
 	"github.com/roc-ops/gottp/internal/variable"
@@ -2180,6 +2182,26 @@ func (t *Template) parseVars(elem xmlElement) error {
 		}
 	}
 
+	if strings.EqualFold(load, "text") && (elem.Content != "" || attrs["include"] != "") {
+		// load_text returns the text, and parse_vars's self.vars.update of
+		// a non-empty str raises (each element is one character).
+		return fmt.Errorf("<vars load=%q>: ValueError: dictionary update sequence element #0 has length 1; 2 is required: Python TTP's text loader returns the tag's text, which parse_vars can't add to the variables, so it fails when it loads the template", load)
+	}
+
+	_, named := elem.Attrs["name"]
+	if strings.EqualFold(load, "python") && attrs["include"] == "" {
+		// A syntax error Python's compile is sure to raise: TTP's
+		// load_python logs it and loads nothing, and parse_vars then
+		// fails reading a named tag's keys (#413).
+		if err := variable.PythonSyntaxCheck(elem.Content); err != nil {
+			if named {
+				return fmt.Errorf("<vars name=%q>: AttributeError: 'NoneType' object has no attribute 'keys': its python body has a %v, so Python TTP's load_python loads None and parse_vars, which reads the keys a named tag loads, fails when it loads the template", name, err)
+			}
+			t.Warnings = append(t.Warnings, fmt.Sprintf("<vars> tag not loaded: %v", err))
+			elem.Content = ""
+		}
+	}
+
 	parsed := make(map[string]interface{})
 	var order variable.VarsOrder
 	if strings.TrimSpace(elem.Content) != "" || included != nil {
@@ -2193,6 +2215,11 @@ func (t *Template) parseVars(elem xmlElement) error {
 			// Python TTP loads a bytes value, which gottp can't, and
 			// raises a configparser interpolation error.
 			return fmt.Errorf("<vars>: %w", err)
+		}
+		if named && strings.EqualFold(load, "python") {
+			if err := namedPythonVarsError(name, elem.Content, vars, err, loader); err != nil {
+				return err
+			}
 		}
 		if err != nil {
 			// Python TTP logs the error and loads nothing from the tag.
@@ -2222,6 +2249,92 @@ func (t *Template) parseVars(elem xmlElement) error {
 		})
 	}
 	return nil
+}
+
+// namedPythonVarsError is the compile error of a named python <vars> tag
+// whose body gottp couldn't read in full (#413), or nil. Python TTP execs
+// the body: a syntax error makes load_python return None, and parse_vars
+// then raises reading a named tag's keys; other code runs and can set
+// variables gottp's name = value reading doesn't see. A named tag's
+// variables are saved in the results, so gottp fails the compile rather
+// than save other ones. body is the tag's text (empty with include=),
+// vars and loadErr what the loader loaded from it.
+//
+// A body with lines gottp skips (pass, if x:, x += 1) or values that
+// aren't literals (1 + 2) is run as Python code too, as a Starlark macro
+// block (macro.ExecPythonVars): when that gives the variables gottp read,
+// the tag loads, as before; when it gives others, or can't run, the
+// compile fails. Running it is no proof of TTP's result, so it only
+// keeps loading what gottp already loaded.
+func namedPythonVarsError(name, body string, vars map[string]interface{}, loadErr error, loader *variable.Loader) error {
+	var syn *variable.PythonSyntaxError
+	switch {
+	case errors.As(loadErr, &syn):
+		return fmt.Errorf("<vars name=%q>: AttributeError: 'NoneType' object has no attribute 'keys': its python body has a %v, so Python TTP's load_python loads None and parse_vars, which reads the keys a named tag loads, fails when it loads the template", name, loadErr)
+	case loadErr != nil:
+		return fmt.Errorf("<vars name=%q>: its python body doesn't load (%v); Python TTP runs it as Python code, and either fails when it loads the template (a syntax error loads None, whose keys a named tag reads) or saves variables gottp can't read, so gottp fails the compile", name, loadErr)
+	case len(loader.Skipped) == 0 && len(loader.NotLiteral) == 0:
+		return nil
+	}
+	what := ""
+	if len(loader.Skipped) > 0 {
+		what = fmt.Sprintf("line %q of its python body is not a name = value line gottp can read", loader.Skipped[0])
+	} else {
+		nl := loader.NotLiteral[0]
+		what = fmt.Sprintf("the value of %q in its python body, %s, is not a Python literal", nl.Key, nl.Value)
+	}
+	if body == "" {
+		return fmt.Errorf("<vars name=%q>: %s; Python TTP runs the body as Python code, and either fails when it loads the template or saves variables gottp doesn't read, so gottp fails the compile", name, what)
+	}
+	ran, err := macro.ExecPythonVars(body)
+	if err != nil {
+		return fmt.Errorf("<vars name=%q>: %s, and running the body as Python code in gottp fails (%v); Python TTP runs it, and either fails when it loads the template or saves variables gottp can't read, so gottp fails the compile", name, what, err)
+	}
+	if k, ok := varsDiffer(vars, ran); ok {
+		return fmt.Errorf("<vars name=%q>: %s, and running the body as Python code sets %s to %s where gottp's reading of its name = value lines gives %s; Python TTP runs it, so gottp fails the compile rather than save another value", name, what, k, varText(ran, k), varText(vars, k))
+	}
+	return nil
+}
+
+// varsDiffer returns the first name (sorted) whose value differs in a and
+// b, by their JSON text, or false when they hold the same variables.
+func varsDiffer(a, b map[string]interface{}) (string, bool) {
+	names := make([]string, 0, len(a)+len(b))
+	for k := range a {
+		names = append(names, k)
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		x, inA := a[k]
+		y, inB := b[k]
+		if inA != inB {
+			return k, true
+		}
+		jx, errX := json.Marshal(x)
+		jy, errY := json.Marshal(y)
+		if errX != nil || errY != nil || string(jx) != string(jy) {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+// varText is vars[k]'s JSON text, or "no value".
+func varText(vars map[string]interface{}, k string) string {
+	v, ok := vars[k]
+	if !ok {
+		return "no value"
+	}
+	j, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(j)
 }
 
 // varsLoadNone says why Python TTP's load_struct loads None for a <vars>

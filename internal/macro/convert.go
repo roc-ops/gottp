@@ -328,6 +328,8 @@ func (c *Converter) ToGo(v starlark.Value) (interface{}, error) {
 		return result, nil
 	case starlark.NoneType:
 		return nil, nil
+	case deletedName:
+		return nil, val.err()
 	default:
 		return val.String(), nil
 	}

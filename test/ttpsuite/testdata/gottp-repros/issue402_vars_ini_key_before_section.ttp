@@ -1,0 +1,7 @@
+<vars load="ini">
+k = 1
+</vars>
+<group name="g">
+interface {{ n }}
+  x {{ y | set("k") }}
+</group>

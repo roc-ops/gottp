@@ -136,10 +136,12 @@ func TestPythonBuiltinsErrors(t *testing.T) {
 
 // TestPythonBuiltinsDontShadowStarlark checks no built-in replaces one
 // Starlark has, but str and repr (#233, #332), len (#341), type and print
-// (#367), and the type built-ins, which are type objects (#367).
+// (#367), the type built-ins, which are type objects (#367), and sorted,
+// min, max, abs and range, which order or read a bool as an int (#416).
 func TestPythonBuiltinsDontShadowStarlark(t *testing.T) {
 	for name, v := range PythonBuiltins() {
-		if name == "str" || name == "repr" || name == "len" || name == "type" || name == "print" {
+		switch name {
+		case "str", "repr", "len", "type", "print", "sorted", "min", "max", "abs", "range":
 			continue
 		}
 		if _, ok := v.(*pyTypeObj); ok && typeBuiltins[name] {

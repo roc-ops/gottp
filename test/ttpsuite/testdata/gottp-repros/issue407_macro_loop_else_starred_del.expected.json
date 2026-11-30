@@ -1,0 +1,45 @@
+[
+ [
+  {
+   "g": [
+    {
+     "v": "a,x,b",
+     "found": true,
+     "rest": [
+      "x",
+      "b"
+     ],
+     "tmp": [
+      "a"
+     ],
+     "lookup": {
+      "a": [
+       1,
+       2
+      ],
+      "b": [],
+      "done": true
+     }
+    },
+    {
+     "v": "c,d",
+     "found": false,
+     "rest": [
+      "d"
+     ],
+     "tmp": [
+      "c"
+     ],
+     "lookup": {
+      "a": [
+       1,
+       2
+      ],
+      "b": [],
+      "done": true
+     }
+    }
+   ]
+  }
+ ]
+]

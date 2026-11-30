@@ -26,11 +26,16 @@ import (
 // use: one parse fills it, and the outputs run on its results read it.
 type IntKeys struct {
 	maps map[uintptr]*intKeyMap
+	next int // the next key's seq
 }
 
 type intKeyMap struct {
 	m    map[string]interface{} // keeps the map alive, so its address isn't reused
 	keys map[string]string      // key text -> the int's digits
+	// seq is the order the int keys were added to m in, which is the
+	// order Python's dict keeps them in (str() of the results, a key=
+	// column's rows, #406).
+	seq map[string]int
 }
 
 // NewIntKeys returns an empty table, for a parse with
@@ -58,6 +63,21 @@ func (ik *IntKeys) Lookup(m map[string]interface{}, k string) (string, bool) {
 	}
 	d, ok := e.keys[k]
 	return d, ok
+}
+
+// Seq reports whether the key k of m is an int, with the order it was
+// added to m in: of two int keys of m, the one with the smaller seq is
+// first in Python's dict.
+func (ik *IntKeys) Seq(m map[string]interface{}, k string) (int, bool) {
+	if ik == nil || m == nil {
+		return 0, false
+	}
+	e := ik.maps[reflect.ValueOf(m).Pointer()]
+	if e == nil {
+		return 0, false
+	}
+	n, ok := e.seq[k]
+	return n, ok
 }
 
 // pathKey records that the path key k of m is an int, if TTP makes it one.
@@ -89,10 +109,12 @@ func (ik *IntKeys) pathKey(m map[string]interface{}, k string, existed bool) err
 		return fmt.Errorf("dynamic_path_key_to_int: the result path key %s and the key %q are two keys in Python TTP (an int and a str), which gottp's string keys can't keep apart", digits, k)
 	}
 	if e == nil {
-		e = &intKeyMap{m: m, keys: map[string]string{}}
+		e = &intKeyMap{m: m, keys: map[string]string{}, seq: map[string]int{}}
 		ik.maps[ptr] = e
 	}
 	e.keys[k] = digits
+	e.seq[k] = ik.next
+	ik.next++
 	return nil
 }
 
@@ -202,18 +224,20 @@ func (ik *IntKeys) keysIn(v interface{}) []string {
 }
 
 // intKeyFormats are the formats that write a result's int keys as TTP
-// does: json (as strings, as json.dumps does), yaml and pprint, and no
-// format or raw, which return the results themselves.
-var intKeyFormats = map[string]bool{"": true, "raw": true, "json": true, "yaml": true, "pprint": true}
+// does: json (as strings, as json.dumps does), yaml and pprint, and table,
+// csv and tabulate (an int key in a cell's dict, a key= column or a
+// header, #406). They get IntKeys.Lookup as output.IntKeyArg.
+var intKeyFormats = map[string]bool{"json": true, "yaml": true, "pprint": true, "table": true, "csv": true, "tabulate": true}
 
 // checkIntKeyOutput fails an output that would show the results' int keys
-// (IntKeys) otherwise than TTP: a format other than intKeyFormats, a
-// custom formatter or returner, an output function other than traverse
-// (one that copies or rebuilds the results loses which keys are ints),
-// and a returner that prints or writes a value that isn't text (Python's
-// str() of it, which gottp writes with str keys). steps are the output's
-// steps (outputSteps), returners its returner names; value is what the
-// output starts from.
+// (IntKeys) otherwise than TTP: a format other than intKeyFormats, no
+// format or raw (which return the results themselves), a custom formatter
+// or returner, an output function other than traverse (one that copies or
+// rebuilds the results loses which keys are ints), and the syslog
+// returner without a text format (each message's JSON, which gottp writes
+// with str keys). The terminal and file returners write Python's str() of
+// a value with its int keys. steps are the output's steps (outputSteps),
+// returners its returner names; value is what the output starts from.
 func (ik *IntKeys) checkIntKeyOutput(label, format string, customFormat bool, steps, returners []string, customReturner func(string) bool, value interface{}) error {
 	if ik.Len() == 0 {
 		return nil
@@ -225,7 +249,7 @@ func (ik *IntKeys) checkIntKeyOutput(label, format string, customFormat bool, st
 	fail := func(what string) error {
 		return fmt.Errorf("%s: %s with dynamic_path_key_to_int: Python TTP gives it the int keys %s, which gottp's results hold as strings; use format json, yaml or pprint", label, what, strings.Join(keys, ", "))
 	}
-	if customFormat || !intKeyFormats[format] {
+	if customFormat || (format != "" && format != "raw" && !intKeyFormats[format]) {
 		return fail(fmt.Sprintf("format %q", format))
 	}
 	for _, s := range steps {
@@ -237,7 +261,7 @@ func (ik *IntKeys) checkIntKeyOutput(label, format string, customFormat bool, st
 		if customReturner(rt) {
 			return fail(fmt.Sprintf("custom returner %q", rt))
 		}
-		if (rt == "terminal" || rt == "file" || rt == "syslog") && (format == "" || format == "raw") {
+		if rt == "syslog" && (format == "" || format == "raw") {
 			return fail(fmt.Sprintf("returner %q without a text format", rt))
 		}
 	}
@@ -267,4 +291,32 @@ func (ik *IntKeys) checkValueToList(parts []pathPart) error {
 		}
 	}
 	return nil
+}
+
+// mergeOrder returns data's keys in the order mergeRecursively moves
+// them into another dict: data's int keys in the order data got them, as
+// TTP's data.items() walks them, so the dict they move to gets them in
+// that order (Seq); then the other keys, sorted.
+func (ik *IntKeys) mergeOrder(data map[string]interface{}) []string {
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if ik.Len() == 0 {
+		return keys
+	}
+	e := ik.maps[reflect.ValueOf(data).Pointer()]
+	if e == nil {
+		return keys
+	}
+	sort.SliceStable(keys, func(i, j int) bool {
+		a, aInt := e.seq[keys[i]]
+		b, bInt := e.seq[keys[j]]
+		if aInt != bInt {
+			return aInt
+		}
+		return aInt && a < b
+	})
+	return keys
 }
