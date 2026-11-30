@@ -624,10 +624,10 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		// load (load_python_exec catches only SyntaxError). The block is
 		// loaded once here, and each Runtime registers it as loaded.
 		var macroWarnings []string
-		if macro.Language == "python" || macro.Language == "py" {
+		if macroengine.IsPythonLanguage(macro.Language) {
 			// gottp has no Python engine (#104): a call of the block's
-			// macros fails the parse.
-			compiled.Warnings = append(compiled.Warnings, PythonMacroWarning(macro.Language))
+			// macros fails the parse. One warning for all the blocks.
+			compiled.Warnings = appendPythonMacroWarning(compiled.Warnings)
 		}
 		if macro.Language == "" || macro.Language == "starlark" {
 			loaded, raised, err := macroengine.LoadStarlarkBlock(macro.Content, tmpl.Sandbox || c.quiet)
@@ -661,9 +661,18 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			return nil, err
 		}
 		compiled.Templates = append(compiled.Templates, compiledChild)
-		// The child's function-call warnings are the template's too.
+		// The child's compile warnings are the template's too: those after
+		// its parse warnings, which the parser already gave this template
+		// (parser.Template.Warnings), so its function-call, macro, lookup
+		// and its own children's warnings.
 		compiled.unknownCalls = append(compiled.unknownCalls, compiledChild.unknownCalls...)
-		compiled.Warnings = append(compiled.Warnings, compiledChild.callWarnings...)
+		for _, w := range compiledChild.Warnings[min(len(childTmpl.Warnings), len(compiledChild.Warnings)):] {
+			if w == PythonMacroWarning() {
+				compiled.Warnings = appendPythonMacroWarning(compiled.Warnings)
+				continue
+			}
+			compiled.Warnings = append(compiled.Warnings, w)
+		}
 		compiled.callWarnings = append(compiled.callWarnings, compiledChild.callWarnings...)
 
 		// Hoist child template groups into root template for unified processing
@@ -975,9 +984,23 @@ func splitLines(text string) []string {
 	return strings.Split(text, "\n")
 }
 
-// PythonMacroWarning is the compile warning for a <macro language="python">
-// block: gottp doesn't run Python macros, so a parse that calls one of its
-// macros fails (macro.ErrPythonMacro).
-func PythonMacroWarning(language string) string {
-	return fmt.Sprintf("<macro language=%q>: gottp doesn't run Python macros, so a parse that calls one fails; leave the language attribute off to run the macro as Starlark, which has Python's built-ins and runs most TTP macros as they are", language)
+// PythonMacroWarning is the compile warning of a template with a <macro
+// language="python"> block, given once however many it has: gottp doesn't
+// run Python macros, so a parse fails (macro.ErrPythonMacro) when it calls
+// a macro such a block defines, or, while the template has one, a macro no
+// block gottp runs defines (the Python block might).
+func PythonMacroWarning() string {
+	return `<macro language="python">: gottp doesn't run Python macros, so a parse fails when it calls a macro a Python block defines, or, while the template has a Python block, a macro no other block defines; leave the language attribute off to run the block as Starlark, which has Python's built-ins and runs most TTP macros as they are, or write the macro in Go (CompileOptions.Functions.Macro)`
+}
+
+// appendPythonMacroWarning appends PythonMacroWarning to warnings unless it
+// is there already.
+func appendPythonMacroWarning(warnings []string) []string {
+	w := PythonMacroWarning()
+	for _, have := range warnings {
+		if have == w {
+			return warnings
+		}
+	}
+	return append(warnings, w)
 }

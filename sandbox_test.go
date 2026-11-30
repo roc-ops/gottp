@@ -289,8 +289,8 @@ func TestSandboxRefusesSideEffects(t *testing.T) {
 			tpl, packet := setUpSandboxCase(t, c)
 			ct, err := CompileTemplate(tpl)
 			if c.name == "python macro" {
-				// Without the python build tag the macro can't run;
-				// what matters is that nothing refused it.
+				// gottp doesn't run Python macros (#104); what matters
+				// is that nothing refused the template.
 				if errors.Is(err, ErrSandbox) {
 					t.Fatalf("CompileTemplate() = %v", err)
 				}
@@ -509,7 +509,8 @@ func TestSandboxSaveLoad(t *testing.T) {
 	for _, c := range sandboxCases {
 		if c.name == "python macro" || strings.Contains(c.template, "extend") || strings.Contains(c.template, "include") {
 			// <extend> and include= files are read in at compile; a
-			// python macro can't compile without the build tag.
+			// python macro is no side effect, as gottp doesn't run it
+			// (#104).
 			continue
 		}
 		t.Run(c.name, func(t *testing.T) {

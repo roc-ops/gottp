@@ -111,8 +111,9 @@ A: Yes, as Starlark. A ``<macro>`` without a ``language`` attribute runs as
 Starlark, which has Python's syntax for most code. gottp adds Python built-ins
 Starlark lacks and rewrites some Python-only syntax. f-strings, ``import``,
 ``try``, ``with`` and ``class`` still fail to compile
-(`#228 <https://github.com/roc-ops/gottp/issues/228>`_). The ``python`` build
-tag, which was meant to run CPython, doesn't build in this release
+(`#228 <https://github.com/roc-ops/gottp/issues/228>`_). gottp doesn't run
+CPython: a ``<macro language="python">`` compiles with a warning, and a parse
+that calls one of its macros fails
 (`#104 <https://github.com/roc-ops/gottp/issues/104>`_).
 
 **Q: Can a macro read template variables through ``_ttp_``?**

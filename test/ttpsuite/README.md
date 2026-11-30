@@ -1023,7 +1023,7 @@ That is 10 cases. Five more TTP suite cases are deliberate differences (`design:
 - **5 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, `import re`, f-strings, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API).
 - The other 3 fail first on #276 (`validate_yangson`).
 
-The `python` build tag doesn't help as it stands. `go build -tags python ./...` fails: cgo can't use CPython's type-check macros (`could not determine what C.PyBool_Check refers to` and five more in `internal/macro/python.go`), and `python_init.go` redefines `initPythonEngine`, which `starlark.go` already defines. Even when it builds, these templates would still run as Starlark, because they don't set `language="python"`. Whether TTP-style `<macro>` should run as Python is a policy decision for #60.
+gottp has no CPython engine: the `python` build tag meant to run one never compiled and was removed (#104). A `<macro language="python">` compiles with a warning, and a parse that calls one of its macros fails. These templates don't set `language="python"`, so they would run as Starlark in any case.
 
 ## Not ported
 

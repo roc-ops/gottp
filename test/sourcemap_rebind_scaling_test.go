@@ -66,8 +66,10 @@ func rebindNaNInput(n int) string {
 // or more when quadratic; the 20x limit sits between. Each size is the
 // best of several runs, the small size has 2,500 records so its time
 // (~10 ms) isn't noise-dominated, and bestScalingRatio measures again
-// when one attempt is over the limit, so a noisy runner doesn't fail it
-// (#335): a CI run gave 21x from a 5 ms baseline of 1,250 records.
+// when one attempt's ratio is over the limit, so a noisy runner doesn't
+// fail it (#335): a CI run gave 21x from a 5 ms baseline of 1,250 records.
+// A single run over an absolute limit (maxSmall, maxLarge) fails at once,
+// with no retry, so a quadratic rebind fails in seconds.
 func TestSourceMapRebindScalesLinearly(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing-sensitive; skipped in -short mode")
@@ -96,7 +98,20 @@ func TestSourceMapRebindScalesLinearly(t *testing.T) {
 				t.Fatalf("compile: %v", err)
 			}
 			opts := &gottp.ParseOptions{EnableSourceMap: true}
-			measure := func(n, runs int) time.Duration {
+			const (
+				small       = 2500
+				large       = small * 8
+				maxSlowdown = 20.0
+				// maxSmall and maxLarge are absolute limits a run fails at
+				// at once, with no other run or attempt: linear, the sizes
+				// take ~7 ms and ~60 ms on a laptop, and quadratic, ~3 s and
+				// ~190 s (10,000 records took 48 s before #187), so a
+				// regression fails in seconds instead of running the
+				// retries into the test binary's timeout.
+				maxSmall = 1 * time.Second
+				maxLarge = 5 * time.Second
+			)
+			measure := func(n, runs int, limit time.Duration) time.Duration {
 				inputs := gottp.Inputs{"Default_Input": tc.input(n)}
 				best := time.Duration(1<<62 - 1)
 				for i := 0; i < runs; i++ {
@@ -105,7 +120,12 @@ func TestSourceMapRebindScalesLinearly(t *testing.T) {
 					if err != nil {
 						t.Fatalf("parse %d: %v", n, err)
 					}
-					if d := time.Since(start); d < best {
+					d := time.Since(start)
+					if d > limit {
+						t.Fatalf("source-map rebind scaling regressed: one parse of %d child records took %v (limit %v). "+
+							"The #187 rebind has likely become quadratic again.", n, d, limit)
+					}
+					if d < best {
 						best = d
 					}
 					lines := res.SourceMap.Inputs["Default_Input"].Lines
@@ -125,24 +145,21 @@ func TestSourceMapRebindScalesLinearly(t *testing.T) {
 				return best
 			}
 
-			const (
-				small       = 2500
-				large       = small * 8
-				maxSlowdown = 20.0
-				maxLarge    = 5 * time.Second
-			)
-			// Large first, so the small size is timed with a warm
+			// One small run first, which fails in seconds when the rebind
+			// is quadratic, before any large run could take minutes. Then
+			// large first, so the small size is timed with a warm
 			// allocator (see TestParseGroupScalesLinearly).
+			measure(small, 1, maxSmall)
 			ratio, smallT, largeT := bestScalingRatio(t, maxSlowdown, func() (time.Duration, time.Duration) {
-				l := measure(large, 3)
-				return measure(small, 5), l
+				l := measure(large, 3, maxLarge)
+				return measure(small, 5, maxSmall), l
 			})
 			t.Logf("%d child records: %v; %d: %v; ratio %.1fx (linear would be %dx)",
 				small, smallT, large, largeT, ratio, large/small)
-			if ratio > maxSlowdown || largeT > maxLarge {
+			if ratio > maxSlowdown {
 				t.Errorf("source-map rebind scaling regressed: %dx more child records cost %.1fx more time "+
-					"(limit %.0fx), %v at %d (limit %v). The #187 rebind has likely become quadratic again.",
-					large/small, ratio, maxSlowdown, largeT, large, maxLarge)
+					"(limit %.0fx), %v at %d. The #187 rebind has likely become quadratic again.",
+					large/small, ratio, maxSlowdown, largeT, large)
 			}
 		})
 	}

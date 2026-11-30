@@ -125,7 +125,7 @@ Both are ports of TTP's now ([#328](https://github.com/roc-ops/gottp/issues/328)
 
 ### Removed
 
-- **The `python` build tag and its CPython macro engine** ([#104](https://github.com/roc-ops/gottp/issues/104)). It never compiled (cgo couldn't resolve the CPython macros it used, and `initPythonEngine` was defined twice), so no build used it. `go build -tags python` now builds as without the tag. A `<macro language="python">` compiles with a warning, also with `Sandbox`, which used to refuse it, and a parse that calls one of its macros fails, as before. Leave `language` off to run the macro as Starlark, or write it as a Go macro (`CompileOptions.Functions.Macro`).
+- **The `python` build tag and its CPython macro engine** ([#104](https://github.com/roc-ops/gottp/issues/104)). It never compiled (cgo couldn't resolve the CPython macros it used, and `initPythonEngine` was defined twice), so no build used it. `go build -tags python` now builds as without the tag. A `<macro language="python">` compiles with a warning, also with `Sandbox`, which used to refuse it. A parse that calls a macro such a block defines fails with `ErrPythonMacro`, whichever block comes first (with another `<macro>` block before it, the call used to be skipped silently), and so does a call of a macro no block defines while the template has a Python block. Leave `language` off to run the macro as Starlark, or write it as a Go macro (`CompileOptions.Functions.Macro`).
 - **`internal/formatters` and `returners.TerminalReturner`** ([#284](https://github.com/roc-ops/gottp/issues/284)). They were internal and unused by the runtime. The editor's YAML, table and CSV views now use the formatters an `<output format=...>` runs, so they show TTP's output (a table or CSV of nested results is no longer empty).
 
 ## Upgrading from v0.1.14 to v0.2.0
@@ -538,7 +538,7 @@ Macros that won't run:
 - macros that use TTP's functions or objects through `_ttp_` (`_ttp_["match"]["to_ip"]`, `_ttp_["results_object"]`), or write to `_ttp_` ([#206](https://github.com/roc-ops/gottp/issues/206)); reading `_ttp_["vars"]` and `_ttp_["global_vars"]` works
 - macros that use f-strings, `import`, `try`, `with`, classes or the other syntax Starlark lacks ([#228](https://github.com/roc-ops/gottp/issues/228)). The block is skipped, and `GetWarnings()` says why.
 
-gottp doesn't run `language="python"` macros ([#104](https://github.com/roc-ops/gottp/issues/104)): the template compiles with a warning, and a parse that calls one fails. Rewrite such macros for Starlark, or as Go functions with `CompileOptions.Functions.Macro`. See [Macro Tag](source/Macro%20Tag/).
+gottp doesn't run `language="python"` macros ([#104](https://github.com/roc-ops/gottp/issues/104)): the template compiles with a warning, and a parse that calls one fails with `ErrPythonMacro`. While the template has such a block, a call of a macro no block defines fails too, where TTP skips it. Rewrite such macros for Starlark, or as Go functions with `CompileOptions.Functions.Macro`. See [Macro Tag](source/Macro%20Tag/).
 
 GoTTP also runs JavaScript macros (`language="javascript"`). TTP doesn't have them.
 

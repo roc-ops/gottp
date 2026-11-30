@@ -178,13 +178,7 @@ func (r *Runtime) parseVarsOverride(names []string) bool {
 }
 
 func (r *Runtime) buildPipeline(g *compiler.CompiledGroup, vars map[string]interface{}) *groupPipeline {
-	pl := &groupPipeline{macroLang: "starlark", group: g}
-	for _, m := range r.compiled.Macros {
-		if m.Language != "" {
-			pl.macroLang = m.Language
-			break
-		}
-	}
+	pl := &groupPipeline{macroLang: r.macroLanguage(), group: g}
 	r.buildDefaults(pl, g, vars)
 
 	custom := r.customAttrGroupFunctions(g)
@@ -1000,6 +994,9 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 			}
 			continue
 		}
+		if err := r.pythonMacroCall(name); err != nil {
+			return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
+		}
 		if useStarlark {
 			if engine == nil {
 				m, err := r.starlarkMacros()
@@ -1017,6 +1014,7 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 			}
 			res, err := engine.ExecuteMacroStarlarkOn(thread, name, arg)
 			if err != nil {
+				err = r.pythonNotFound(name, err)
 				if !macroErrorIsNotFound(err) {
 					return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
 				}
@@ -1035,6 +1033,7 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 		}
 		res, arg, err := r.execMacro(pl.macroLang, name, value)
 		if err != nil {
+			err = r.pythonNotFound(name, err)
 			if !macroErrorIsNotFound(err) {
 				return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
 			}

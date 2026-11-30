@@ -112,6 +112,12 @@ type Runtime struct {
 	// starlarkModule is the parse's run of the template's Starlark macro
 	// blocks (starlarkMacros); nil until a Starlark macro runs.
 	starlarkModule *macro.StarlarkModule
+	// pythonMacros are the names the template's <macro language="python">
+	// blocks define at their top level (macro.PythonDefNames), and
+	// hasPythonMacros whether it has such a block: gottp doesn't run them
+	// (#104, pythonMacroCall and pythonNotFound).
+	pythonMacros    map[string]bool
+	hasPythonMacros bool
 	// macroLimits are the template's macro limits (SetMacroLimits), and
 	// parseMacroLimits the parse's (ParseOptions.MacroLimits), unresolved
 	// (macro.ResolveLimits; see callLimits).
@@ -219,6 +225,17 @@ func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFun
 
 	// Register macros from compiled template
 	for _, m := range compiled.Macros {
+		if macro.IsPythonLanguage(m.Language) {
+			// No engine runs it: its macros' calls fail the parse.
+			rt.hasPythonMacros = true
+			for _, name := range macro.PythonDefNames(m.Source) {
+				if rt.pythonMacros == nil {
+					rt.pythonMacros = map[string]bool{}
+				}
+				rt.pythonMacros[name] = true
+			}
+			continue
+		}
 		// Register macro source (functions will be extracted on execution)
 		// Don't ignore errors - if macro registration fails, we should know about it
 		var err error
@@ -2258,9 +2275,13 @@ func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string)
 			return &pyRaise{fmt.Errorf("match variable %q: macro %s failed: %w", varName, name, err)}
 		}
 	}
+	if err := r.pythonMacroCall(name); err != nil {
+		return nil, false, nil, fail(err)
+	}
 	if lang != "starlark" || isGo {
 		res, _, err := r.execMacro(lang, name, value)
 		if err != nil {
+			err = r.pythonNotFound(name, err)
 			if macroErrorIsNotFound(err) || macro.IsKeyError(err) {
 				return value, true, nil, nil
 			}
@@ -2280,6 +2301,7 @@ func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string)
 	}
 	res, err := engine.ExecuteMacroStarlarkOn(nil, name, engine.GoToStarlark(value))
 	if err != nil {
+		err = r.pythonNotFound(name, err)
 		if macroErrorIsNotFound(err) || macro.IsKeyError(err) {
 			return value, true, nil, nil
 		}
@@ -2442,6 +2464,9 @@ func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, er
 	if name == "" {
 		return data, false, nil
 	}
+	if err := r.pythonMacroCall(name); err != nil {
+		return "", false, fmt.Errorf("input macro %s failed: %w", name, err)
+	}
 	var res interface{}
 	typeName := ""
 	if _, isGo := r.goMacro(name); !isGo && r.macroLanguage() == "starlark" {
@@ -2452,6 +2477,7 @@ func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, er
 		}
 		sv, err := m.ExecuteMacroStarlarkOn(nil, name, m.GoToStarlark(data))
 		if err != nil {
+			err = r.pythonNotFound(name, err)
 			if macroErrorIsNotFound(err) {
 				return data, false, nil
 			}
@@ -2467,6 +2493,7 @@ func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, er
 		var err error
 		res, _, err = r.execMacro(r.macroLanguage(), name, data)
 		if err != nil {
+			err = r.pythonNotFound(name, err)
 			if macroErrorIsNotFound(err) {
 				return data, false, nil
 			}
@@ -2505,10 +2532,12 @@ func inputMacroResultError(typeName string) error {
 }
 
 // macroLanguage is the template's macro language: the first macro block's
-// that names one, else Starlark.
+// that names one, else Starlark. A <macro language="python"> block doesn't
+// count, as no engine runs it (#104): a call of its macros fails
+// (pythonMacroCall), whichever block comes first.
 func (r *Runtime) macroLanguage() string {
 	for _, m := range r.compiled.Macros {
-		if m.Language != "" {
+		if m.Language != "" && !macro.IsPythonLanguage(m.Language) {
 			return m.Language
 		}
 	}
@@ -2909,6 +2938,9 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 		return res, nil
 	}
 
+	if err := r.pythonMacroCall(name); err != nil {
+		return nil, fmt.Errorf("output macro %s failed: %w", name, err)
+	}
 	macroLang := r.macroLanguage()
 	if macroLang == "starlark" {
 		engine, err := r.starlarkMacros()
@@ -2918,6 +2950,7 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 		dataVal := engine.GoToStarlark(data)
 		res, err := engine.ExecuteMacroStarlarkOn(nil, name, dataVal)
 		if err != nil {
+			err = r.pythonNotFound(name, err)
 			if macroErrorIsNotFound(err) {
 				return data, nil
 			}
@@ -2932,6 +2965,7 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 
 	res, arg, err := r.execMacro(macroLang, name, data)
 	if err != nil {
+		err = r.pythonNotFound(name, err)
 		if macroErrorIsNotFound(err) {
 			return data, nil
 		}

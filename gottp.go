@@ -182,6 +182,16 @@ func (l *MacroLimits) internalLimits() macro.Limits {
 // parse with when the Sandbox option refuses one of its side effects.
 var ErrSandbox = sandbox.ErrDisallowed
 
+// ErrPythonMacro is the error (errors.Is) a parse fails with when it calls
+// a macro a <macro language="python"> block defines, which gottp doesn't
+// run (#104), whichever block comes first and whatever language the
+// template's other blocks are. While the template has such a block, a call
+// of a macro no block gottp runs defines fails with it too, as the Python
+// block might define it in a way gottp doesn't see (f = lambda ...); a
+// template without one skips that call, as Python TTP does. A Go macro of
+// the name (CompileOptions.Functions.Macro) runs instead.
+var ErrPythonMacro = macro.ErrPythonMacro
+
 // ErrInputNotBound is the error (errors.Is) PythonParser.AddInput and
 // AddInputWithOptions return when the input goes to no template: none is
 // added yet, or none has the name the input is for. Python TTP logs this

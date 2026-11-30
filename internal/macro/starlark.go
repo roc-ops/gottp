@@ -590,9 +590,11 @@ type MacroRegistry struct {
 	mu         sync.RWMutex
 }
 
-// ErrPythonMacro is the error a call of a <macro language="python"> macro
-// fails with: gottp doesn't run CPython (#104). A macro without a language
-// runs as Starlark, with Python's built-ins.
+// ErrPythonMacro is the error (errors.Is) a parse fails with when it calls
+// a macro a <macro language="python"> block defines, or, while the template
+// has such a block, a macro no block gottp runs defines (the Python block
+// might): gottp doesn't run CPython (#104). A macro without a language runs
+// as Starlark, with Python's built-ins.
 var ErrPythonMacro = errors.New(`gottp doesn't run Python macros (language="python"): leave the language attribute off to run the macro as Starlark, or write it as a Go macro (CompileOptions.Functions.Macro)`)
 
 // SetSandbox turns off what macros could do to the host, for the Sandbox
@@ -651,6 +653,8 @@ func (r *MacroRegistry) RegisterMacro(language, name, source string) error {
 		}
 		return r.javascript.RegisterMacro(name, source)
 	case "python", "py":
+		// Nothing to register: the Runtime fails a parse that calls the
+		// block's macros (ErrPythonMacro).
 		return ErrPythonMacro
 	default:
 		return fmt.Errorf("unsupported macro language: %s", language)

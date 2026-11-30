@@ -75,7 +75,9 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 #### Build
 
-- **The `python` build tag and its CPython macro engine are removed.** The tag never compiled, so no build used it; `go build -tags python` now builds as without the tag. A `<macro language="python">` compiles with a warning, also with `Sandbox`, which refused it, and a parse that calls one of its macros fails, as before, now saying to leave `language` off to run the macro as Starlark. See [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#removed). [#104](https://github.com/roc-ops/gottp/issues/104)
+- **The `python` build tag and its CPython macro engine are removed.** The tag never compiled, so no build used it; `go build -tags python` now builds as without the tag. A `<macro language="python">` compiles with one warning however many such blocks the template and its child templates have, also with `Sandbox`, which refused it. A parse that calls a macro such a block defines fails with an error that matches the new `ErrPythonMacro` and says to leave `language` off to run the macro as Starlark, whichever block comes first; with another `<macro>` block before the Python one, the call ran in that block's language, which didn't find the macro and skipped it silently. While the template has a Python block, a call of a macro no block defines fails with `ErrPythonMacro` too, as the Python block might define it. A Go macro of the name runs instead. See [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#removed). [#104](https://github.com/roc-ops/gottp/issues/104)
+
+- **A child template's compile warnings are the template's.** `GetWarnings` lists a child `<template>`'s macro, lookup and group warnings, where it listed only its function-call warnings.
 
 ### Added
 
@@ -100,7 +102,7 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ### Fixed
 
-- **The editor's YAML, table and CSV views are TTP's formatters.** They run the formatters an `<output format=...>` runs, so a table or CSV of nested results is no longer empty, and whole numbers stay ints. [#284](https://github.com/roc-ops/gottp/issues/284)
+- **The editor's YAML, table and CSV views are TTP's formatters.** They run the formatters an `<output format=...>` runs, so a table or CSV of nested results is no longer empty, and whole numbers stay ints. A table cell that isn't a string is Python's `str()` of it, as in the CSV view. Results that hold a NaN or an infinite float fail to show with a message saying to add `<output format="json"/>`, which writes them as TTP does. [#284](https://github.com/roc-ops/gottp/issues/284)
 - **A group macro's `[{k1: v1, k2: v2}]` as a path's first record saves `{k1: k2}`**, as TTP's `dict.update` reads the dict as its keys in order; the parse failed with a `TypeError`. [#193](https://github.com/roc-ops/gottp/issues/193)
 - **The macro validator warns only about real f-strings.** A dict key `data["f"]`, `x = 'f'` or an f-string inside another string or a comment no longer gives the f-string warning. [#232](https://github.com/roc-ops/gottp/issues/232)
 - **A JavaScript macro block's top-level code can read `_ttp_`.** The block failed to register, so its macros were skipped. [#331](https://github.com/roc-ops/gottp/issues/331)

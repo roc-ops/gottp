@@ -594,6 +594,12 @@ func pythonFalsy(v interface{}) bool {
 	return false
 }
 
+// PyStr is Python's str() of a cell of the table formatter's rows, as the
+// csv formatter writes it (pythonLikeString).
+func PyStr(val interface{}) string {
+	return pythonLikeString(val, false)
+}
+
 // pythonLikeString converts a Go value to Python-like string representation
 // This is used for CSV and pprint output to match Python TTP's behavior
 // sortKeys: if true, sort dict keys alphabetically (for pprint), otherwise use custom order (for CSV)

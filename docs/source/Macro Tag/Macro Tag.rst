@@ -291,8 +291,13 @@ Python Macros
 
 gottp doesn't run ``language="python"`` (or ``"py"``) macros
 (`#104 <https://github.com/roc-ops/gottp/issues/104>`_). Such a template
-compiles with a warning, and a parse that calls one of its macros fails
-(``gottp doesn't run Python macros``). An earlier ``python`` build tag, meant
+compiles with a warning, and a parse that calls a macro such a block defines
+(a top-level ``def``) fails with ``ErrPythonMacro`` (``gottp doesn't run
+Python macros``), whichever block comes first and whatever language the other
+blocks are. While the template has a Python block, a call of a macro no block
+gottp runs defines fails the same way, where TTP would skip it: the Python
+block might define it another way (``f = lambda ...``). A Go macro of the name
+(``CompileOptions.Functions.Macro``) runs instead. An earlier ``python`` build tag, meant
 to run them in CPython through CGO, never compiled and has been removed.
 
 You don't need it to port TTP macros. Leave ``language`` off: the macro runs as

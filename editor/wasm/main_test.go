@@ -69,7 +69,7 @@ func TestFormatViews(t *testing.T) {
 	if got, want := get(formatYAML), "- - interfaces:\n    - mtu: 1500\n      name: Gi1\n"; got != want {
 		t.Errorf("yaml:\n%q\nwant\n%q", got, want)
 	}
-	if got, want := get(formatTable), `[["interfaces"],["[{\"mtu\":1500,\"name\":\"Gi1\"}]"]]`; got != want {
+	if got, want := get(formatTable), `[["interfaces"],["[{'mtu': 1500, 'name': 'Gi1'}]"]]`; got != want {
 		t.Errorf("table: %s\nwant %s", got, want)
 	}
 	if got, want := get(formatCSV), "\"interfaces\"\n\"[{'mtu': 1500, 'name': 'Gi1'}]\""; got != want {
@@ -78,5 +78,31 @@ func TestFormatViews(t *testing.T) {
 	res := formatYAML(js.Null(), []js.Value{js.ValueOf("{")}).(map[string]interface{})
 	if res["error"] == nil {
 		t.Error("bad JSON: no error")
+	}
+}
+
+// Results that hold NaN can't go to the output pane as JSON: the parse
+// fails saying so, and <output format="json"> shows them.
+func TestMarshalResultsNaN(t *testing.T) {
+	ct, err := gottp.CompileTemplate("<group name=\"g\">\nv {{ x | to_float }}\n</group>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ct.Parse(gottp.Inputs{"Default_Input": "v nan\n"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := marshalResults(res); err == nil || !strings.Contains(err.Error(), `<output format="json"/>`) {
+		t.Errorf("marshalResults(%v) error %v", res, err)
+	}
+	ct, err = gottp.CompileTemplate("<group name=\"g\">\nv {{ x | to_float }}\n</group>\n<output format=\"json\"/>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err = ct.Parse(gottp.Inputs{"Default_Input": "v nan\n"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := marshalResults(res); err != nil || !strings.Contains(string(b), "NaN") {
+		t.Errorf("format=json: %s, %v", b, err)
 	}
 }

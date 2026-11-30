@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"syscall/js"
 	"unicode/utf16"
@@ -248,11 +250,9 @@ func parseTemplate(this js.Value, args []js.Value) interface{} {
 	}
 
 	// Serialize result data to JSON
-	resultJSON, err := json.Marshal(parseResult.Data)
+	resultJSON, err := marshalResults(parseResult.Data)
 	if err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("failed to serialize result: %v", err),
-		}
+		return map[string]interface{}{"error": err.Error()}
 	}
 
 	// Serialize validation results to JSON
@@ -319,6 +319,21 @@ func shortTagSpans(this js.Value, args []js.Value) interface{} {
 	return map[string]interface{}{"result": string(data)}
 }
 
+// marshalResults is a parse's results as JSON, for the output pane. A NaN
+// or infinite float (to_float of "nan") isn't JSON, so it fails with a
+// message saying so, and how to see the results as TTP writes them.
+func marshalResults(data interface{}) ([]byte, error) {
+	b, err := json.Marshal(data)
+	var unsupported *json.UnsupportedValueError
+	if errors.As(err, &unsupported) && unsupported.Value.Kind() == reflect.Float64 {
+		return nil, fmt.Errorf("failed to serialize result: the results hold %s, which JSON can't carry to the output pane; add <output format=\"json\"/> to the template to see them as Python TTP writes them (NaN, Infinity)", unsupported.Str)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to serialize result: %v", err)
+	}
+	return b, nil
+}
+
 // formatterResult runs the output formatter name, the one an <output
 // format=...> runs (Python TTP's), on the JSON data in args[0], read as
 // Python's json.loads reads it (whole numbers are ints).
@@ -343,7 +358,8 @@ func formatterResult(name string, args []js.Value) (interface{}, error) {
 
 // formatJSON formats data as JSON indented by two spaces, for the output
 // pane's JSON view (not format="json", TTP's, which indents by four and
-// sorts keys).
+// sorts keys). The data never holds NaN or Infinity: the parse fails to
+// pass such results to the pane (marshalResults).
 func formatJSON(this js.Value, args []js.Value) interface{} {
 	if len(args) < 1 {
 		return map[string]interface{}{"error": "missing dataJSON argument"}
@@ -369,25 +385,22 @@ func formatYAML(this js.Value, args []js.Value) interface{} {
 }
 
 // formatTable formats data as format="table" does and returns its rows,
-// headers first, as a JSON array of arrays of strings: a cell that isn't
-// a string is written as JSON.
+// headers first, as a JSON array of arrays of strings: each cell is
+// Python's str() of it, as format="csv" writes it (output.PyStr).
 func formatTable(this js.Value, args []js.Value) interface{} {
 	r, err := formatterResult("table", args)
 	if err != nil {
 		return map[string]interface{}{"error": err.Error()}
 	}
-	rows, _ := r.([][]interface{})
+	rows, ok := r.([][]interface{})
+	if !ok {
+		return map[string]interface{}{"error": fmt.Sprintf("table formatter returned a %T, not rows", r)}
+	}
 	table := make([][]string, len(rows))
 	for i, row := range rows {
 		table[i] = make([]string, len(row))
 		for j, cell := range row {
-			if s, ok := cell.(string); ok {
-				table[i][j] = s
-			} else if b, err := json.Marshal(cell); err == nil {
-				table[i][j] = string(b)
-			} else {
-				table[i][j] = fmt.Sprint(cell)
-			}
+			table[i][j] = output.PyStr(cell)
 		}
 	}
 	tableJSON, err := json.Marshal(table)
