@@ -1,0 +1,10 @@
+<vars>
+defs = {"zeta": 1, "alpha": 2}
+</vars>
+<group name="g" default="defs">
+interface {{ intf }}
+<group name="sub">
+  ipv6 {{ v6 }}
+</group>
+ {{ extra | set("fixed") }}
+</group>

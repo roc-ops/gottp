@@ -69,18 +69,21 @@ type CompiledTemplate struct {
 	// Variables (pre-parsed)
 	Vars map[string]interface{}
 
-	// VarsKeyOrder is the written order of the dicts of the Vars whose
-	// order a function reads, where the <vars> loader knows it
-	// (variable.KeyOrder): a variable a Cerberus validation (the group
-	// functions validate and cerberus, the output function validate)
-	// names as its schema, whose rules run in that order, and a dict
-	// variable resuball or replaceall names, whose replacements run in
-	// that order (#336, #369). Other variables' order isn't kept: nothing
-	// reads it. A template saved by a gottp without this field has no
-	// order for any variable, so a schema whose rules order matters, or a
-	// resuball or replaceall whose result does, fails its parse until the
-	// template is recompiled from its text.
+	// VarsKeyOrder is the written order of the dicts of the Vars, where
+	// the <vars> loader knows it (variable.KeyOrder), and the marks of
+	// their tuples: a Cerberus schema's rules run in that order, and
+	// resuball's and replaceall's replacements (#336, #369), and the
+	// results' copies of the dicts keep it (#414). A template saved by a
+	// gottp before v0.3 has the order only of the variables a function
+	// read it of (KeyOrderSaved), and one saved before v0.2 has none: a
+	// schema whose rules order matters, or a resuball or replaceall whose
+	// result does, fails its parse until the template is recompiled from
+	// its text. A saved template holds it as VarsKeyOrderShared.
 	VarsKeyOrder variable.VarsOrder `json:",omitempty" yaml:",omitempty"`
+	// VarsKeyOrderShared is VarsKeyOrder as a template saved since v0.3
+	// holds it, each distinct order once (SharedOrders); loading moves it
+	// to VarsKeyOrder.
+	VarsKeyOrderShared *variable.SharedOrders `json:",omitempty" yaml:",omitempty"`
 
 	// Vars with name attribute (to be stored in result structure)
 	VarsWithName []*CompiledVarsWithName
@@ -103,6 +106,13 @@ type CompiledTemplate struct {
 	// loaders' values; loading one fails when its ini data shows that
 	// they differ, and warns about any other ini tag (checkOldLoaders).
 	ConfigParserINI bool `json:",omitempty" yaml:",omitempty"`
+	// KeyOrderSaved is set on every template compiled since v0.3, which
+	// saves the written key order of every <vars> dict and <lookup>
+	// table (VarsKeyOrder, CompiledLookup.KeyOrder), which their copies in
+	// the results keep (#414). A template saved before has it only for
+	// the variables and lookups a function read it of: the others' copies
+	// walk their keys sorted, and loading one warns (checkKeyOrderSaved).
+	KeyOrderSaved bool `json:",omitempty" yaml:",omitempty"`
 
 	// Version for compatibility checking
 	Version string
@@ -148,6 +158,9 @@ type CompiledVarsWithName struct {
 	Name       string                 // name attribute (path in result structure)
 	Vars       map[string]interface{} // parsed vars
 	Attributes map[string]string      // all attributes
+	// KeyOrder is the order the tag wrote Vars' names in, which TTP saves
+	// them in (#414); nil when unknown or fewer than two.
+	KeyOrder []string `json:",omitempty" yaml:",omitempty"`
 }
 
 // CompiledGroup represents a compiled group with compiled regex patterns
@@ -310,10 +323,15 @@ type CompiledLookup struct {
 	// KeyOrder is the written order of the dicts inside Data (a python,
 	// yaml, json, ini or csv table's), which rlookup and gpvlookup take
 	// their keys in (#328), and TopKeyOrder that of Data's own keys
-	// (#370). Both are kept only for a lookup that an rlookup or
-	// gpvlookup names (keepReachableOrder); nil when none is known.
+	// (#370); the results' copies of its dicts keep them (#414). nil when
+	// none is known. A template saved before v0.3 has them only for a
+	// lookup that an rlookup or gpvlookup names (KeyOrderSaved).
 	KeyOrder    variable.VarsOrder `json:",omitempty" yaml:",omitempty"`
 	TopKeyOrder []string           `json:",omitempty" yaml:",omitempty"`
+	// KeyOrderShared is KeyOrder as a template saved since v0.3 holds
+	// it, each distinct order once (variable.SharedOrders), which a large
+	// table's rows mostly share; loading moves it to KeyOrder.
+	KeyOrderShared *variable.SharedOrders `json:",omitempty" yaml:",omitempty"`
 }
 
 // CompiledMacro represents a compiled macro (metadata only, source stored)
@@ -399,7 +417,8 @@ func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplat
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile template: %w", err)
 	}
-	ct.keepReachableOrder()
+	// Every variable's and lookup's written order is kept: the results
+	// hold copies of their dicts, which keep it (#414).
 	if len(opts.Vars) > 0 {
 		ct.setCompileVars(maps.Clone(opts.Vars))
 	}
@@ -463,6 +482,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		VarsWithName:    []*CompiledVarsWithName{},
 		NamedVarsInVars: true,
 		ConfigParserINI: true,
+		KeyOrderSaved:   true,
 		Sandbox:         tmpl.Sandbox,
 		// Parse warnings, e.g. text outside any <group> that is ignored.
 		Warnings: append([]string{}, tmpl.Warnings...),
@@ -534,6 +554,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 						for k, v := range parsedVars {
 							compiledVarsWithName.Vars[k] = v
 						}
+						compiledVarsWithName.KeyOrder = varLoader.TopKeyOrder(parsedVars)
 					}
 					// If parsing fails, we'll just skip it (vars might be empty or invalid)
 				}
@@ -542,6 +563,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 				for k, v := range varsWithName.Vars {
 					compiledVarsWithName.Vars[k] = v
 				}
+				compiledVarsWithName.KeyOrder = varsWithName.KeyOrder
 			}
 
 			compiled.VarsWithName = append(compiled.VarsWithName, compiledVarsWithName)
@@ -820,61 +842,6 @@ func fatalVarsError(err error) error {
 		return fmt.Errorf("<vars>: %w", err)
 	}
 	return nil
-}
-
-// keepReachableOrder drops from VarsKeyOrder, in t and its child
-// templates, the order of every variable that no function anywhere in the
-// template reads it of (a Cerberus validation's schema, a resuball or
-// replaceall dict), and from Lookups the order of every lookup no rlookup
-// or gpvlookup names: only those orders are read, so a large <vars> dict
-// or <lookup> table costs nothing in the saved template. A Parse vars
-// value never takes a template variable's order, so a variable named only
-// by a Parse var needs none. A template with <macro> blocks keeps the
-// marks of every variable's tuples (variable.TupleMark): its macros get
-// them as tuples in _ttp_["vars"].
-func (t *CompiledTemplate) keepReachableOrder() {
-	keep := map[string]bool{}
-	keepLookups := map[string]bool{}
-	macros := false
-	var collect func(*CompiledTemplate)
-	collect = func(ct *CompiledTemplate) {
-		macros = macros || len(ct.Macros) > 0
-		for name := range ct.cerberusVars {
-			keep[name] = true
-		}
-		for name := range ct.orderVars {
-			keep[name] = true
-		}
-		for name := range ct.orderLookups {
-			keepLookups[name] = true
-		}
-		for _, child := range ct.Templates {
-			collect(child)
-		}
-		if ct.Own != nil {
-			collect(ct.Own)
-		}
-	}
-	collect(t)
-	var prune func(*CompiledTemplate)
-	prune = func(ct *CompiledTemplate) {
-		ct.VarsKeyOrder.Keep(keep, macros)
-		if len(ct.VarsKeyOrder) == 0 {
-			ct.VarsKeyOrder = nil
-		}
-		for _, lk := range ct.Lookups {
-			if !keepLookups[lk.Name] {
-				lk.KeyOrder, lk.TopKeyOrder = nil, nil
-			}
-		}
-		for _, child := range ct.Templates {
-			prune(child)
-		}
-		if ct.Own != nil {
-			prune(ct.Own)
-		}
-	}
-	prune(t)
 }
 
 // addVarsKeyOrder records order, the written order of vars, variables

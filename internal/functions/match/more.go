@@ -272,7 +272,8 @@ func lookupResults(value interface{}, rt ResultsTable, kwargs map[string]interfa
 	default:
 		return nil, pymethod.Raise("TypeError", "'%s' object is not subscriptable", pymethod.TypeName(data))
 	}
-	found = DeepCopyValue(found)
+	copies, _ := kwargs["_lookup_copies"].(*SharedCopies)
+	found = copies.Fresh(found)
 	addField := kwargs["_lookup_add_field"]
 	if b, ok := addField.(bool); ok && !b {
 		return found, nil
@@ -537,7 +538,7 @@ func sformat(value interface{}, args []string, kwargs map[string]interface{}) (i
 	}
 	// The runtime runs TTP's sformat through PyCall; this registry entry
 	// does the same for a direct call.
-	out, _, err := pySformat(value, args[0])
+	out, _, err := pySformat(value, args[0], nil)
 	return out, err
 }
 

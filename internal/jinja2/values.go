@@ -2,6 +2,7 @@ package jinja2
 
 import (
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"math"
 	"math/big"
 	"sort"
@@ -22,8 +23,8 @@ type undefined struct{ msg string }
 type tuple []interface{}
 
 // dict is a Python dict with str keys, which keeps its insertion order as
-// Python's does: a dict the template builds walks in the template's order.
-// A dict of the results walks in sorted key order (normalizeValue).
+// Python's does: a dict the template builds walks in the template's order,
+// a dict of the results in the results' order (RenderOrdered), or sorted.
 type dict struct {
 	keys []string
 	m    map[string]interface{}
@@ -132,8 +133,15 @@ func objectTypeRepr(v interface{}) string {
 	return "'" + typeName(v) + " object'"
 }
 
-// normalizeValue converts a Go value of the results to its form here.
+// normalizeValue converts a Go value of the results to its form here,
+// a dict's keys sorted.
 func normalizeValue(v interface{}) (interface{}, error) {
+	return normalizeValueKeys(v, nil)
+}
+
+// normalizeValueKeys is normalizeValue with a dict's keys in keys's order
+// (sorted when keys is nil).
+func normalizeValueKeys(v interface{}, keys keyorder.KeysFunc) (interface{}, error) {
 	switch x := v.(type) {
 	case nil, string, bool, float64, int, tuple:
 		return x, nil
@@ -162,7 +170,7 @@ func normalizeValue(v interface{}) (interface{}, error) {
 	case []interface{}:
 		out := make([]interface{}, len(x))
 		for i, item := range x {
-			n, err := normalizeValue(item)
+			n, err := normalizeValueKeys(item, keys)
 			if err != nil {
 				return nil, err
 			}
@@ -178,11 +186,10 @@ func normalizeValue(v interface{}) (interface{}, error) {
 	case *dict, *markup:
 		return x, nil
 	case map[string]interface{}:
-		// A result's dict: gottp's results don't keep Python's key
-		// order, so its keys are walked sorted.
+		// A result's dict, its keys in the results' order.
 		out := newDict(len(x))
-		for _, k := range sortedKeys(x) {
-			n, err := normalizeValue(x[k])
+		for _, k := range keyorder.Of(keys, x) {
+			n, err := normalizeValueKeys(x[k], keys)
 			if err != nil {
 				return nil, err
 			}

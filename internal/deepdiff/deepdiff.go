@@ -11,14 +11,16 @@
 // differ in form only, because a Go result can't hold them: a Python type
 // (old_type, new_type) is its str() text, "<class 'int'>", and a set of
 // paths (dictionary_item_added at verbose_level 0 and 1) is a list, in
-// DeepDiff's order. gottp's dicts keep no insertion order, so DeepDiff's
-// walk visits a dict's keys in sorted order.
+// DeepDiff's order. DeepDiff's walk visits a dict's keys in the order the
+// results have them (Options.Order, #414), or sorted, and the report's
+// dicts get DeepDiff's insertion order there.
 //
 // Arguments gottp doesn't port are errors (see Options).
 package deepdiff
 
 import (
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"math"
 	"sort"
 	"strconv"
@@ -33,6 +35,10 @@ type Options struct {
 	CutoffDistanceForPairs     float64
 	CutoffIntersectionForPairs float64
 	MaxPasses                  int
+	// Order, when not nil, gives the dicts of t1 and t2 their key order,
+	// which DeepDiff walks them in, and records the key order of the
+	// report's dicts (#414). nil walks keys sorted.
+	Order *keyorder.Table
 }
 
 // DefaultOptions are DeepDiff's defaults.
@@ -279,6 +285,9 @@ func Diff(t1, t2 interface{}, o Options) (map[string]interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A dict normalize copied keeps the order of the one it came from.
+	o.Order.CarryDeep(n1, t1)
+	o.Order.CarryDeep(n2, t2)
 	d := &differ{o: o, hashes: newHasher()}
 	t := tree{}
 	d.diff(&level{t1: n1, t2: n2}, t)
@@ -286,7 +295,7 @@ func Diff(t1, t2 interface{}, o Options) (map[string]interface{}, error) {
 		return nil, d.err
 	}
 	mutualAddRemovesToValueChanges(t)
-	return textView(t, o.VerboseLevel), nil
+	return textView(t, o.VerboseLevel, o.Order), nil
 }
 
 func (d *differ) diff(l *level, t tree) {
@@ -346,7 +355,7 @@ func (d *differ) diffDict(l *level, t tree) {
 	m1, m2 := l.t1.(map[string]interface{}), l.t2.(map[string]interface{})
 	keys := func(m map[string]interface{}) []string {
 		var out []string
-		for _, k := range sortedKeys(m) {
+		for _, k := range d.o.Order.Keys(m) {
 			if !strings.HasPrefix(k, "__") {
 				out = append(out, k)
 			}
@@ -772,25 +781,32 @@ func mutualAddRemovesToValueChanges(t tree) {
 }
 
 // textView is DeepDiff's TextResult for t.
-func textView(t tree, verbose int) map[string]interface{} {
+func textView(t tree, verbose int, ko *keyorder.Table) map[string]interface{} {
+	// put is m[k] = v, recording the key's place in m, as Python's dict
+	// keeps it.
+	put := func(m map[string]interface{}, k string, v interface{}) {
+		ko.Add(m, k)
+		m[k] = v
+	}
 	out := map[string]interface{}{}
 	if ls := t[typeChanges]; len(ls) > 0 {
 		m := map[string]interface{}{}
 		for _, l := range ls {
 			entry := map[string]interface{}{"old_type": TypeRepr(l.t1), "new_type": TypeRepr(l.t2)}
+			ko.Set(entry, []string{"old_type", "new_type"})
 			path := l.path(false)
 			if verbose > 1 {
 				if np := l.path(true); np != path {
-					entry["new_path"] = np
+					put(entry, "new_path", np)
 				}
 			}
 			if verbose > 0 {
-				entry["old_value"] = l.t1
-				entry["new_value"] = l.t2
+				put(entry, "old_value", l.t1)
+				put(entry, "new_value", l.t2)
 			}
-			m[path] = entry
+			put(m, path, entry)
 		}
-		out[typeChanges] = m
+		put(out, typeChanges, m)
 	}
 	for _, rt := range []string{dictionaryItemAdded, dictionaryItemRemoved} {
 		ls := t[rt]
@@ -800,9 +816,9 @@ func textView(t tree, verbose int) map[string]interface{} {
 		if verbose >= 2 {
 			m := map[string]interface{}{}
 			for _, l := range ls {
-				m[l.path(false)] = reported(l)
+				put(m, l.path(false), reported(l))
 			}
-			out[rt] = m
+			put(out, rt, m)
 			continue
 		}
 		var paths []interface{}
@@ -814,24 +830,25 @@ func textView(t tree, verbose int) map[string]interface{} {
 				paths = append(paths, p)
 			}
 		}
-		out[rt] = paths
+		put(out, rt, paths)
 	}
 	if ls := t[valuesChanged]; len(ls) > 0 && verbose > 0 {
 		m := map[string]interface{}{}
 		for _, l := range ls {
 			path := l.path(false)
 			entry := map[string]interface{}{"new_value": l.t2, "old_value": l.t1}
+			ko.Set(entry, []string{"new_value", "old_value"})
 			if verbose > 1 {
 				if np := l.path(true); np != path {
-					entry["new_path"] = np
+					put(entry, "new_path", np)
 				}
 			}
 			if l.hasDiff {
-				entry["diff"] = l.diff
+				put(entry, "diff", l.diff)
 			}
-			m[path] = entry
+			put(m, path, entry)
 		}
-		out[valuesChanged] = m
+		put(out, valuesChanged, m)
 	}
 	for _, rt := range []string{iterableItemAdded, iterableItemRemoved} {
 		ls := t[rt]
@@ -840,16 +857,18 @@ func textView(t tree, verbose int) map[string]interface{} {
 		}
 		m := map[string]interface{}{}
 		for _, l := range ls {
-			m[l.path(false)] = reported(l)
+			put(m, l.path(false), reported(l))
 		}
-		out[rt] = m
+		put(out, rt, m)
 	}
 	if ls := t[iterableItemMoved]; len(ls) > 0 && verbose > 1 {
 		m := map[string]interface{}{}
 		for _, l := range ls {
-			m[l.path(false)] = map[string]interface{}{"new_path": l.path(true), "value": l.t2}
+			moved := map[string]interface{}{"new_path": l.path(true), "value": l.t2}
+			ko.Set(moved, []string{"new_path", "value"})
+			put(m, l.path(false), moved)
 		}
-		out[iterableItemMoved] = m
+		put(out, iterableItemMoved, m)
 	}
 	return out
 }

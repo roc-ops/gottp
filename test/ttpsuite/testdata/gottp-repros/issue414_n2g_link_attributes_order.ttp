@@ -1,0 +1,18 @@
+<group name="links*">
+link {{ source }} {{ target }}
+<group name="attributes">
+<group name="LineStyle">
+ line {{ width }} {{ type }} {{ color }} {{ zorder }} {{ alpha }}
+</group>
+<group name="ZTag">
+ ztag {{ zb }} {{ za }}
+</group>
+<group name="BendStyle">
+ bend {{ zcustom }} {{ smoothed }} {{ acustom }}
+</group>
+<group name="ATag">
+ atag {{ y }} {{ x }}
+</group>
+</group>
+</group>
+<output format="n2g" path="links"/>

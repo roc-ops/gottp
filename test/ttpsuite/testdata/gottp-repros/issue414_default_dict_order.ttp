@@ -1,0 +1,7 @@
+<vars>
+d = {"zone": "dc", "rack": 7, "abc": "x"}
+</vars>
+<group name="g" default="d">
+interface {{ name }}
+ ip address {{ ip }} {{ mask }}
+</group>

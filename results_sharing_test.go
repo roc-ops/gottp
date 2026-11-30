@@ -92,8 +92,9 @@ func TestDeepdiffAddFieldSnapshot(t *testing.T) {
 		// diff2 compares the results holding diff1, so its snapshot holds
 		// diff1, as TTP's new_value does.
 		two = `[[{"a":[{"x":"1"}]}],{"a":[{"x":"1"}],"diff1":` + diff1 + `,"diff2":{"type_changes":{"root":{"new_type":"\u003cclass 'dict'\u003e","new_value":{"a":[{"x":"1"}],"diff1":` + diff1 + `},"old_type":"\u003cclass 'list'\u003e","old_value":[{"a":[{"x":"1"}]}]}}}}]`
-		// Python's str() quotes a string holding ' with " (#265).
-		report = `{'type_changes': {'root': {'new_type': "<class 'dict'>", 'new_value': {'a': [{'x': '1'}]}, 'old_type': "<class 'list'>", 'old_value': [{'a': [{'x': '1'}]}]}}}`
+		// Python's str() quotes a string holding ' with " (#265), and
+		// keeps DeepDiff's key order (#414).
+		report = `{'type_changes': {'root': {'old_type': "<class 'list'>", 'new_type': "<class 'dict'>", 'old_value': [{'a': [{'x': '1'}]}], 'new_value': {'a': [{'x': '1'}]}}}}`
 	)
 	in := Inputs{"Default_Input": "A 1\n"}
 	for _, c := range []struct {
@@ -108,7 +109,7 @@ func TestDeepdiffAddFieldSnapshot(t *testing.T) {
 		{"tabulate", "<output format=\"tabulate\"/>\n", "",
 			"a             diff1\n------------  " + strings.Repeat("-", len(report)) + "\n[{'x': '1'}]  " + report},
 		{"jinja2", "<output format=\"jinja2\">\n{{ _data_ }}\n</output>\n", "",
-			"\n{'a': [{'x': '1'}], 'diff1': {'type_changes': {'root': {'new_type': \"<class 'dict'>\", 'new_value': {'a': [{'x': '1'}]}, 'old_type': \"<class 'list'>\", 'old_value': [{'a': [{'x': '1'}]}]}}}}"},
+			"\n{'a': [{'x': '1'}], 'diff1': " + report + "}"},
 		{"yaml", "<output format=\"yaml\"/>\n", "",
 			"a:\n- x: '1'\ndiff1:\n  type_changes:\n    root:\n      new_type: <class 'dict'>\n      new_value:\n        a:\n        - x: '1'\n      old_type: <class 'list'>\n      old_value:\n      - a:\n        - x: '1'\n"},
 		{"pprint", "<output format=\"pprint\"/>\n", "",

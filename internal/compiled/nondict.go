@@ -238,7 +238,7 @@ func nonDictItemize(value interface{}, key string, hasPath bool, dyn map[string]
 		return false, err
 	}
 	tmp := map[string]interface{}{}
-	if err := pyUpdate(tmp, value); err != nil {
+	if err := pyUpdate(tmp, value, nil); err != nil {
 		return false, err
 	}
 	for k, v := range tmp {

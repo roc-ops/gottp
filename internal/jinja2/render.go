@@ -1,6 +1,7 @@
 package jinja2
 
 import (
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"strings"
 )
 
@@ -56,14 +57,21 @@ func Compile(src string) (*Template, error) {
 }
 
 // Render renders the template with vars, as Jinja2's
-// template.render(**vars) does.
+// template.render(**vars) does. A dict of vars walks its keys sorted.
 func (t *Template) Render(vars map[string]interface{}) (string, error) {
+	return t.RenderOrdered(vars, nil)
+}
+
+// RenderOrdered is Render with each dict of vars walking its keys in
+// keys's order (sorted when keys is nil): the order Python TTP's results
+// have them in (#414).
+func (t *Template) RenderOrdered(vars map[string]interface{}, keys keyorder.KeysFunc) (string, error) {
 	top := &scope{vars: map[string]interface{}{}}
 	for k, v := range vars {
 		if t.sets[k] {
 			return "", errorf("unsupported", 0, "assigning %s, a variable the template is rendered with", k)
 		}
-		n, err := normalizeValue(v)
+		n, err := normalizeValueKeys(v, keys)
 		if err != nil {
 			return "", err
 		}

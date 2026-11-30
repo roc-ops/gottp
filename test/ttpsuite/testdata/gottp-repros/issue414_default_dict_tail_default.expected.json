@@ -1,0 +1,27 @@
+[
+ [
+  {
+   "g": [
+    {
+     "intf": "Gi1",
+     "desc": "none",
+     "zeta": 1,
+     "mtu": "1400",
+     "alpha": 2,
+     "speed": "auto",
+     "sub": {
+      "v6": "2001:db8::1/64"
+     }
+    },
+    {
+     "desc": "uplink",
+     "intf": "Gi2",
+     "zeta": 1,
+     "mtu": 1500,
+     "alpha": 2,
+     "speed": "auto"
+    }
+   ]
+  }
+ ]
+]

@@ -79,6 +79,7 @@ type VarsWithName struct {
 	Vars       map[string]interface{} // parsed vars
 	Load       string                 // load attribute (python, yaml, json, etc.)
 	Attributes map[string]string      // all attributes
+	KeyOrder   []string               // the written order of Vars' names, when known (#414)
 }
 
 // Group represents a parsing group
@@ -2204,10 +2205,12 @@ func (t *Template) parseVars(elem xmlElement) error {
 
 	parsed := make(map[string]interface{})
 	var order variable.VarsOrder
+	var top []string
 	if strings.TrimSpace(elem.Content) != "" || included != nil {
 		loader := variable.NewLoader()
 		vars, err := loader.LoadTag(elem.Content, included, load, attrs["key"])
 		order = loader.KeyOrder(vars)
+		top = loader.TopKeyOrder(vars)
 		t.Warnings = append(t.Warnings, loader.Warnings...)
 		t.Warnings = append(t.Warnings, PythonLineWarnings("vars", loader)...)
 		var interp *variable.INIInterpolationError
@@ -2246,6 +2249,7 @@ func (t *Template) parseVars(elem xmlElement) error {
 			Load:       load,
 			Attributes: attrs,
 			Vars:       parsed,
+			KeyOrder:   top,
 		})
 	}
 	return nil

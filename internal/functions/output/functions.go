@@ -2,6 +2,7 @@ package output
 
 import (
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"math/big"
 	"sort"
 	"strconv"
@@ -116,7 +117,7 @@ func (r *Registry) registerBuiltins() {
 // unknown module returns the data unchanged, as TTP logs it and does; the
 // drawio module, algo layouts, SVG nodes and other methods fail.
 func formatN2G(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	out, _, err := n2g.Format(data, kwargs, func(d interface{}, path []string) (interface{}, error) {
+	out, _, err := n2g.Format(data, kwargs, KeyOrderOf(kwargs).Func(), func(d interface{}, path []string) (interface{}, error) {
 		if len(path) == 0 {
 			return d, nil
 		}
@@ -233,13 +234,12 @@ func holdsDict(data interface{}) bool {
 // path=None, strict=False) (ttp/output/transform.py): data, traversed to
 // path first when there is one, is a dict of dicts, turned into the list of
 // its values with each key added as key_name; a list is turned item by
-// item (without path), so results keep their list levels (#275). A dict
-// with a value that isn't a dict is returned unchanged, and anything that
-// is neither a dict nor a list gives [], as in TTP. The list follows the
-// dict's keys in sorted order: gottp's dicts keep no insertion order. As
-// in TTP, key_name is added to the values in place. TTP adds it even to
-// the values before the first value that isn't a dict, in the dict's
-// order; gottp, which has no such order, leaves that dict as it is.
+// item (without path), so results keep their list levels (#275). The list
+// follows the dict's key order (KeyOrderArg; sorted for a dict whose order
+// isn't recorded). As in TTP, key_name is added to the values in place,
+// and a dict with a value that isn't a dict is returned unchanged, after
+// key_name was added to the values before that value. Anything that is
+// neither a dict nor a list gives [], as in TTP.
 func dictToList(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	keyName := call.Str(outputArg(kwargs, "key_name", "key"))
 	// path=None (or empty) doesn't traverse, as TTP's "if path:".
@@ -250,35 +250,45 @@ func dictToList(data interface{}, args []string, kwargs map[string]interface{}) 
 			return nil, err
 		}
 	}
-	return convertDictToList(data, keyName), nil
+	return convertDictToList(data, keyName, KeyOrderOf(kwargs)), nil
 }
 
 // convertDictToList is dict_to_list on data without a path.
-func convertDictToList(data interface{}, keyName string) interface{} {
+func convertDictToList(data interface{}, keyName string, ko *keyorder.Table) interface{} {
 	result := []interface{}{}
 	switch v := data.(type) {
 	case map[string]interface{}:
-		keys := make([]string, 0, len(v))
-		for k, val := range v {
-			if _, ok := val.(map[string]interface{}); !ok {
+		for _, k := range ko.Keys(v) {
+			item, ok := v[k].(map[string]interface{})
+			if !ok {
 				return v
 			}
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
 			// In place, as TTP's v.update({key_name: k}): data that
 			// holds the same dict (a deepdiff result) sees the key too.
-			item := v[k].(map[string]interface{})
+			ko.Add(item, keyName)
 			item[keyName] = k
 			result = append(result, item)
 		}
 	case []interface{}:
 		for _, item := range v {
-			result = append(result, convertDictToList(item, keyName))
+			result = append(result, convertDictToList(item, keyName, ko))
 		}
 	}
 	return result
+}
+
+// KeyOrderArg is the kwargs key under which the runtime passes a built-in
+// output function or formatter the results' key order (a
+// *keyorder.Table, #414): the order Python TTP's dicts have their keys
+// in, which dict_to_list lists a dict's values in, and Python's str() of
+// a cell (csv, tabulate) and the jinja2 formatter walk a dict's keys in.
+const KeyOrderArg = "_key_order"
+
+// KeyOrderOf returns the key order in kwargs (KeyOrderArg), or nil: keys
+// sorted.
+func KeyOrderOf(kwargs map[string]interface{}) *keyorder.Table {
+	ko, _ := kwargs[KeyOrderArg].(*keyorder.Table)
+	return ko
 }
 
 // isEqual is Python TTP's is_equal (ttp/output/is_equal.py): it compares
@@ -300,11 +310,13 @@ func isEqual(data interface{}, args []string, kwargs map[string]interface{}) (in
 	if !ok {
 		description = "None"
 	}
-	return map[string]interface{}{
+	out := map[string]interface{}{
 		"output_name":        kwargs["_output_name"],
 		"output_description": description,
 		"is_equal":           equal,
-	}, nil
+	}
+	KeyOrderOf(kwargs).Set(out, []string{"output_name", "output_description", "is_equal"})
+	return out, nil
 }
 
 // formatJSON converts data to a JSON string as Python TTP's json formatter
@@ -327,7 +339,13 @@ func formatJSON(data interface{}, args []string, kwargs map[string]interface{}) 
 // yaml.dump(data, default_flow_style=False), which pyfmt.YAMLDump writes
 // byte for byte (#263).
 func formatYAML(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	s, err := pyfmt.YAMLDumpWith(data, intKeyOptions(kwargs))
+	opts := intKeyOptions(kwargs)
+	if opts != nil {
+		// A dict with int and str keys in its insertion order, as PyYAML
+		// writes one it can't sort (#414).
+		opts.MixedKeyOrder = KeyOrderOf(kwargs).Func()
+	}
+	s, err := pyfmt.YAMLDumpWith(data, opts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal YAML: %w", err)
 	}
@@ -427,23 +445,25 @@ func formatTable(data interface{}, args []string, kwargs map[string]interface{})
 			strict = value == "True" || value == "true" || value == "1"
 		}
 	}
-	return buildTable(data, path, headers, missing, key, strict, intKeyFunc(kwargs), intKeySeqFunc(kwargs))
+	return buildTable(data, path, headers, missing, key, strict, KeyOrderOf(kwargs), intKeyFunc(kwargs))
 }
 
 // BuildTable is the table formatter with its settings read: the rows,
 // headers first, that format="table" makes of data. The excel formatter
-// makes each sheet's rows with it.
-func BuildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool) ([][]interface{}, error) {
-	return buildTable(data, path, headers, missing, key, strict, nil, nil)
+// makes each sheet's rows with it. ko is the results' key order, which
+// key= lists a dict's rows in (nil: sorted).
+func BuildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool, ko *keyorder.Table) ([][]interface{}, error) {
+	return buildTable(data, path, headers, missing, key, strict, ko, nil)
 }
 
 // buildTable is formatTable with its settings read. intKey reports the
 // results' int keys (dynamic_path_key_to_int, IntKeyArg), nil for none:
 // a key= column holds such a key as an int, and a header made of one is
-// an int, as in TTP (#406). seq gives the order the int keys were added
-// in (IntKeySeqArg): a key= column's rows are in that order, as TTP's
-// dict_to_list walks the dict.
-func buildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool, intKey func(map[string]interface{}, string) (string, bool), seq func(map[string]interface{}, string) (int, bool)) ([][]interface{}, error) {
+// an int, as in TTP (#406). A key= column's rows, int keys or str, come
+// in the dict's order (ko), as TTP's dict_to_list walks the dict, and are
+// the results' dicts themselves, which get the key= column in place, as
+// TTP's do: the later outputs and the results see it.
+func buildTable(data interface{}, path, headers []string, missing interface{}, key string, strict bool, ko *keyorder.Table, intKey func(map[string]interface{}, string) (string, bool)) ([][]interface{}, error) {
 	var sourceData []interface{}
 	switch v := data.(type) {
 	case []interface{}:
@@ -452,16 +472,12 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 		sourceData = []interface{}{v}
 	}
 	var rows []map[string]interface{}
-	// srcs[i] is the results' map whose keys rows[i] has (rows[i] itself,
-	// or the record a key= row copies), where intKey finds its int keys.
-	var srcs []map[string]interface{}
 	addRow := func(v interface{}) error {
 		m, ok := v.(map[string]interface{})
 		if !ok {
 			return fmt.Errorf("table row is not a dictionary: %v", v)
 		}
 		rows = append(rows, m)
-		srcs = append(srcs, m)
 		return nil
 	}
 	for _, datum := range sourceData {
@@ -482,30 +498,24 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 		case map[string]interface{}:
 			if key == "" {
 				rows = append(rows, v)
-				srcs = append(srcs, v)
 				continue
 			}
 			// dict_to_list: a value that isn't a dict makes TTP add
-			// the dict's keys as rows, which then fail.
-			keys := make([]string, 0, len(v))
-			for k, val := range v {
-				keys = append(keys, k)
-				if _, ok := val.(map[string]interface{}); !ok {
+			// the dict's keys as rows, which then fail. The rows come in
+			// the dict's order.
+			keys := ko.Keys(v)
+			for _, k := range keys {
+				if _, ok := v[k].(map[string]interface{}); !ok {
 					return nil, fmt.Errorf("key=%q: value of %q is not a dictionary", key, k)
 				}
 			}
-			sort.Strings(keys)
-			if intKey != nil {
-				if err := intKeyRowOrder(v, keys, intKey, seq); err != nil {
-					return nil, err
-				}
-			}
 			for _, k := range keys {
-				src := v[k].(map[string]interface{})
-				row := make(map[string]interface{}, len(src)+1)
-				for rk, rv := range src {
-					row[rk] = rv
-				}
+				// In place, as TTP's dict_to_list does (v.update({key:
+				// k})): the results' dict gets the key, which the later
+				// outputs and the results see; a key it has keeps its
+				// place, a new one goes last.
+				row := v[k].(map[string]interface{})
+				ko.Add(row, key)
 				row[key] = k
 				if intKey != nil {
 					if d, ok := intKey(v, k); ok {
@@ -514,7 +524,6 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 					}
 				}
 				rows = append(rows, row)
-				srcs = append(srcs, src)
 			}
 		}
 	}
@@ -523,10 +532,10 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 	var intHeaders map[string]string
 	if len(headers) == 0 {
 		seen := map[string]bool{}
-		for i, row := range rows {
+		for _, row := range rows {
 			for k := range row {
 				if intKey != nil {
-					if d, ok := intKey(srcs[i], k); ok {
+					if d, ok := intKey(row, k); ok {
 						if intHeaders == nil {
 							intHeaders = map[string]string{}
 						}
@@ -578,46 +587,6 @@ func buildTable(data interface{}, path, headers []string, missing interface{}, k
 		table = append(table, row)
 	}
 	return table, nil
-}
-
-// intKeyRowOrder puts keys, the keys of v that dict_to_list makes rows
-// of, in the order TTP's dict walks them: a dict whose keys are all ints
-// in the order they were added (seq). A dict with int and str keys fails
-// (pyfmt.ErrMixedKeyOrder), as gottp doesn't keep the str keys' order;
-// without seq the int keys come first, by value.
-func intKeyRowOrder(v map[string]interface{}, keys []string, intKey func(map[string]interface{}, string) (string, bool), seq func(map[string]interface{}, string) (int, bool)) error {
-	ints := 0
-	for _, k := range keys {
-		if _, ok := intKey(v, k); ok {
-			ints++
-		}
-	}
-	if ints == 0 {
-		return nil
-	}
-	if seq != nil {
-		if ints != len(keys) {
-			return pyfmt.ErrMixedKeyOrder
-		}
-		sort.SliceStable(keys, func(i, j int) bool {
-			a, _ := seq(v, keys[i])
-			b, _ := seq(v, keys[j])
-			return a < b
-		})
-		return nil
-	}
-	sort.SliceStable(keys, func(i, j int) bool {
-		a, aInt := intKey(v, keys[i])
-		b, bInt := intKey(v, keys[j])
-		if aInt != bInt || !aInt {
-			return aInt && !bInt
-		}
-		if len(a) != len(b) {
-			return len(a) < len(b)
-		}
-		return a < b
-	})
-	return nil
 }
 
 // digitsInt is the int of an int key's decimal digits: an int, or a
@@ -732,48 +701,40 @@ func PyStr(val interface{}) string {
 
 // pythonLikeString is Python's str(val) (pyfmt.Str) for a csv, tabulate
 // or table cell: a string is its own text, and a string inside a list or
-// dict is quoted and escaped as Python's repr() writes it. Go maps keep no
-// insertion order, so a dict's keys are in cellKeyLess's order.
+// dict is quoted and escaped as Python's repr() writes it. A dict's keys
+// are sorted; pythonCellString gives them the results' order.
 func pythonLikeString(val interface{}) string {
-	return pyStrOrdered(val, cellKeyLess)
+	return pyStrOrdered(val, nil)
+}
+
+// pythonCellString is pythonLikeString with a dict's keys in ko's order,
+// the order TTP's dict has them in (#414), and the results' int keys
+// (dynamic_path_key_to_int, IntKeyArg; nil for none) written as ints
+// among them, as Python's str() writes a dict (#406).
+func pythonCellString(val interface{}, ko *keyorder.Table, intKey func(map[string]interface{}, string) (string, bool)) string {
+	if intKey == nil {
+		return pyStrOrdered(val, ko.Func())
+	}
+	return pyStrWith(val, ko.Func(), &pyfmt.Options{IntKey: intKey})
 }
 
 // pyStrOrdered is pyfmt.StrOrdered of val, a Workbook its own text.
-func pyStrOrdered(val interface{}, less func(a, b string) bool) string {
-	return pyStrWith(val, less, nil)
+func pyStrOrdered(val interface{}, keys keyorder.KeysFunc) string {
+	return pyStrWith(val, keys, nil)
 }
 
 // pyStrWith is pyStrOrdered read with opts (pyfmt.StrWith).
-func pyStrWith(val interface{}, less func(a, b string) bool, opts *pyfmt.Options) string {
+func pyStrWith(val interface{}, keys keyorder.KeysFunc, opts *pyfmt.Options) string {
 	if w, ok := val.(Workbook); ok {
 		return w.String()
 	}
-	s, err := pyfmt.StrWith(val, less, opts)
+	s, err := pyfmt.StrWith(val, keys, opts)
 	if err != nil {
 		// Results never hold themselves; a value that does is written
 		// as Go writes it rather than dropped.
 		return fmt.Sprint(val)
 	}
 	return s
-}
-
-// cellKeyLess orders a dict cell's keys: "ip" before "interface" before
-// the rest, sorted. TTP prints a dict in the order its results added the
-// keys, which gottp's maps don't keep; for the most common template
-// (interface {{ interface }} / ip address {{ ip }}) TTP adds ip first, and
-// this order gives its text. Other records differ in key order (#414).
-func cellKeyLess(a, b string) bool {
-	return cellKeyRank(a) < cellKeyRank(b)
-}
-
-func cellKeyRank(k string) int {
-	switch k {
-	case "ip":
-		return 0
-	case "interface":
-		return 1
-	}
-	return 2
 }
 
 // formatCSV converts data to CSV string using table formatter
@@ -801,6 +762,7 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 	}
 
 	// Use table formatter first
+	ko := KeyOrderOf(kwargs)
 	table, err := formatTable(data, args, kwargs)
 	if err != nil {
 		return nil, err
@@ -828,7 +790,7 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 			return nil, fmt.Errorf("TypeError: sequence item %d: expected str instance, %s found", i, pyTypeName(val))
 		}
 		// Convert to Python-like string representation (CSV uses insertion order, not sorted)
-		headerRow[i] = pythonLikeString(val)
+		headerRow[i] = pythonCellString(val, ko, nil)
 	}
 	// Join with quoted separator and wrap in quotes
 	result := quote + strings.Join(headerRow, sepQuoted) + quote
@@ -839,9 +801,7 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 		rowStr := make([]string, len(row))
 		for i, val := range row {
 			// Convert to Python-like string representation (CSV uses insertion order, not sorted)
-			if rowStr[i], err = cellString(val, kwargs); err != nil {
-				return nil, err
-			}
+			rowStr[i] = pythonCellString(val, ko, ik)
 		}
 		// Join with quoted separator and wrap in quotes
 		result += fmt.Sprintf(rowFormatter, strings.Join(rowStr, sepQuoted))
@@ -875,33 +835,6 @@ func intKeyOptions(kwargs map[string]interface{}) *pyfmt.Options {
 func intKeyFunc(kwargs map[string]interface{}) func(map[string]interface{}, string) (string, bool) {
 	f, _ := kwargs[IntKeyArg].(func(map[string]interface{}, string) (string, bool))
 	return f
-}
-
-// IntKeySeqArg is the formatter argument that gives the table, csv and
-// tabulate formatters the order the results' int keys were added in: a
-// func(map[string]interface{}, string) (int, bool), as
-// pyfmt.Options.IntKeySeq.
-const IntKeySeqArg = "_int_key_seq"
-
-// intKeySeqFunc is IntKeySeqArg's function in kwargs, nil when there is
-// none.
-func intKeySeqFunc(kwargs map[string]interface{}) func(map[string]interface{}, string) (int, bool) {
-	f, _ := kwargs[IntKeySeqArg].(func(map[string]interface{}, string) (int, bool))
-	return f
-}
-
-// cellString is pythonLikeString with the results' int keys (kwargs'
-// IntKeyArg, none when it has none) written as ints, in the order they
-// were added (IntKeySeqArg), as Python's str() writes a dict.
-func cellString(val interface{}, kwargs map[string]interface{}) (string, error) {
-	intKey := intKeyFunc(kwargs)
-	if intKey == nil {
-		return pythonLikeString(val), nil
-	}
-	if w, ok := val.(Workbook); ok {
-		return w.String(), nil
-	}
-	return pyfmt.StrWith(val, cellKeyLess, &pyfmt.Options{IntKey: intKey, IntKeySeq: intKeySeqFunc(kwargs)})
 }
 
 // formatTabulate is Python TTP's tabulate formatter
@@ -948,9 +881,7 @@ func formatTabulate(data interface{}, args []string, kwargs map[string]interface
 		for j, v := range row {
 			switch v.(type) {
 			case []interface{}, map[string]interface{}:
-				if cells[j], err = cellString(v, kwargs); err != nil {
-					return nil, err
-				}
+				cells[j] = pythonCellString(v, KeyOrderOf(kwargs), intKeyFunc(kwargs))
 			default:
 				cells[j] = v
 			}
@@ -977,17 +908,18 @@ func formatJinja2(data interface{}, args []string, kwargs map[string]interface{}
 			out, err = nil, fmt.Errorf("jinja2 formatter: internal error rendering the template (a gottp bug): %v", r)
 		}
 	}()
-	return renderJinja2(templateContent, data)
+	return renderJinja2(templateContent, data, KeyOrderOf(kwargs))
 }
 
 // renderJinja2 compiles and renders a jinja2 output's template with the
-// results as _data_; a variable so a test can make it panic.
-var renderJinja2 = func(templateContent string, data interface{}) (interface{}, error) {
+// results as _data_, whose dicts walk their keys in ko's order (#414); a
+// variable so a test can make it panic.
+var renderJinja2 = func(templateContent string, data interface{}, ko *keyorder.Table) (interface{}, error) {
 	tpl, err := jinja2.Compile(templateContent)
 	if err != nil {
 		return nil, err
 	}
-	return tpl.Render(map[string]interface{}{"_data_": data})
+	return tpl.RenderOrdered(map[string]interface{}{"_data_": data}, ko.Func())
 }
 
 // formatRaw returns data as-is (no formatting)
@@ -998,22 +930,23 @@ func formatRaw(data interface{}, args []string, kwargs map[string]interface{}) (
 // PythonStr is Python's str(v) for parsed results, as TTP's terminal
 // returner prints them: strings inside lists and dicts are quoted and
 // escaped as Python's repr() writes them (pyfmt.Repr), None,
-// True and False are spelled as in Python, and dict keys are sorted (Go maps
-// keep no insertion order).
+// True and False are spelled as in Python, and dict keys are sorted.
 func PythonStr(v interface{}) string {
 	return pyStrOrdered(v, nil)
 }
 
-// PythonStrIntKeys is PythonStr with the results' int keys
-// (dynamic_path_key_to_int) written as ints, in the order they were added
-// to their dict, as Python's str() writes them: intKey and seq report
-// them, as pyfmt.Options.IntKey and IntKeySeq. A dict with int and str
-// keys fails (pyfmt.ErrMixedKeyOrder).
-func PythonStrIntKeys(v interface{}, intKey func(map[string]interface{}, string) (string, bool), seq func(map[string]interface{}, string) (int, bool)) (string, error) {
-	if w, ok := v.(Workbook); ok {
-		return w.String(), nil
-	}
-	return pyfmt.StrWith(v, nil, &pyfmt.Options{IntKey: intKey, IntKeySeq: seq})
+// PythonStrOrdered is PythonStr with each dict's keys in ko's order, the
+// order Python TTP's dicts have them in (#414).
+func PythonStrOrdered(v interface{}, ko *keyorder.Table) string {
+	return pyStrOrdered(v, ko.Func())
+}
+
+// PythonStrIntKeys is PythonStrOrdered with the results' int keys
+// (dynamic_path_key_to_int; intKey reports them, as pyfmt.Options.IntKey)
+// written as ints among the str keys, in ko's order, as Python's str()
+// writes them (#406).
+func PythonStrIntKeys(v interface{}, ko *keyorder.Table, intKey func(map[string]interface{}, string) (string, bool)) string {
+	return pythonCellString(v, ko, intKey)
 }
 
 // Traverse is Python TTP's traverse output function

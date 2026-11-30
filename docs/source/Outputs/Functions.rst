@@ -161,14 +161,12 @@ can't hold them:
 * ``old_type`` and ``new_type`` are strings, the text Python prints for the
   type, such as ``"<class 'int'>"``.
 * With ``verbose_level`` 0 or 1, ``dictionary_item_added`` and
-  ``dictionary_item_removed`` are lists of paths. gottp's dicts keep no
-  insertion order, so DeepDiff's walk visits a dict's keys in sorted order.
-  When several keys of one dict are added or removed, their paths come in
-  that order, where DeepDiff lists them in the dict's insertion order. That
-  is the order TTP's results added the keys, which isn't always the order of
-  the input's lines (a later line can fill a key of an earlier match, and
-  ``set``, ``default`` and group functions add keys too), so neither order
-  can be read as line order.
+  ``dictionary_item_removed`` are lists of paths. DeepDiff's walk visits a
+  dict's keys in the order TTP's results added them (#414), which isn't
+  always the order of the input's lines (a later line's new keys come
+  before the record's, and ``set``, ``default`` and group functions add
+  keys too), so it can't be read as line order; the report's dicts have
+  DeepDiff's key order.
 
 Where Python TTP logs an error and returns the results unchanged
 (``input_before`` with ``results="per_template"``, an unknown ``mode``),
@@ -226,13 +224,14 @@ Turns a dict of dicts into the list of its values, with each key added under
 * With ``path``, the data is traversed first (see ``traverse``; ``strict``
   defaults to ``False`` here, so a missing key gives ``[]``).
 * A list is turned item by item, so the results keep their list levels.
-* A dict with a value that isn't a dict is returned unchanged, and anything
+* A dict with a value that isn't a dict is returned unchanged, after
+  ``key_name`` was added to the values before that value, as in TTP; anything
   that is neither a dict nor a list gives ``[]``. So without ``path``,
   results such as ``[[{"x": [...]}]]`` stay as they are.
 * The arguments can be positional, in that order: ``dict_to_list('k', 'x')``.
 * As in TTP, ``key_name`` is added to the values in place.
-* The list follows the dict's keys in sorted order; TTP keeps the dict's
-  insertion order (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-dict_to_list-275>`__).
+* The list follows the dict's key order, TTP's insertion order (#414; sorted
+  for a dict whose order gottp doesn't know, `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#dict-key-order-414>`__).
 
 **Example:**
 
@@ -440,12 +439,15 @@ verdict that may differ from yangson's:
 * when an item has it: an XPath expression (a ``when``, ``must``, leafref or
   ``unique`` path) that makes yangson raise a Python exception (``'a' < 1``),
   or that reads the first node of a node-set, or picks one by position, where
-  the node-set mixes members of several names (gottp's results don't keep the
-  raw data's member order). A ``when`` counts when an item has an object
+  the node-set mixes members of several names of an object whose member order
+  gottp doesn't know (one the parse didn't record: a dict a custom function
+  made, say; see `#414 <https://github.com/roc-ops/gottp/issues/414>`_). A
+  ``when`` counts when an item has an object
   the node may be a member of, even without the node, as yangson evaluates
   them all; metadata annotations in a data model that
   defines ``md:annotation``; and, with ``to_xml=True``, two ``anydata``
-  values yangson fails to encode in two different ways;
+  values yangson fails to encode in two different ways, in an item with an
+  object whose member order gottp doesn't know;
 * when an item has a value of the node: an ``instance-identifier``, a
   decimal64 ``NaN``, and a ``pattern`` Go's regular expressions can't
   express (a repeat over 1000), and an ``anydata`` value nested more than
@@ -473,12 +475,13 @@ it.
 
 * ``"exception"`` holds the last line of TTP's traceback, not the whole
   traceback (whose other lines name TTP's and yangson's source files).
-* An object's members are checked, and written by ``to_xml``, in the order of
-  their names, the order gottp's results give a dict's keys; yangson takes
-  the order TTP's results inserted them
-  (`#414 <https://github.com/roc-ops/gottp/issues/414>`_). So with several
-  errors gottp may report another one than TTP, and ``to_xml``'s elements may
-  come in another order.
+* An object's members are checked, read by XPath, and written by
+  ``to_xml``, in the order TTP's results inserted them, as yangson takes them
+  (`#414 <https://github.com/roc-ops/gottp/issues/414>`_). A dict whose order
+  the parse didn't record (one a custom function made) has its members in the
+  order of their names: with several errors in it gottp may report another
+  one than TTP, and ``to_xml``'s elements may come in another order (XPath
+  and ``anydata`` cases that depend on it can't be decided, above).
 * TTP keeps the modules its library generation read in module-level
   variables, so a later ``validate_yangson`` in the same Python process also
   lists the modules of earlier calls' directories; gottp reads each

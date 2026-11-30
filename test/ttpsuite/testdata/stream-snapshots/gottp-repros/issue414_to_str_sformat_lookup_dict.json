@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"h","src_range":[0,11],"record":{"f":{"alpha":2,"mid":{"b":2,"q":1},"zeta":1},"w":"X {'zeta': 1, 'alpha': 2, 'mid': {'q': 1, 'b': 2}} X {'q': 1, 'b': 2}","y":"r1","z":"{'zeta': 1, 'alpha': 2, 'mid': {'q': 1, 'b': 2}}"}}
+ ]
+}

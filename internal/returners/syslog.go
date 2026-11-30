@@ -47,8 +47,8 @@ var facilityNames = map[string]int{
 // value is taken as a list of items (anything else as a one-item list).
 // For each server, in turn, each item that isn't empty is traversed along
 // path, and what that gives is sent unless it is empty: each message is
-// "<priority>" followed by the item as json.dumps writes it (keys sorted:
-// Go maps keep no insertion order). An item path doesn't fit is skipped, as
+// "<priority>" followed by the item as json.dumps writes it, its keys in
+// the results' order (output.KeyOrderArg, #414). An item path doesn't fit is skipped, as
 // TTP logs it and goes on; a message that can't be sent is dropped.
 //
 // A setting TTP fails on (port="abc", interval="5", a server that doesn't
@@ -170,7 +170,7 @@ func Syslog(p sandbox.Policy, value interface{}, kwargs map[string]interface{}) 
 			if !facilityOK {
 				return
 			}
-			msg, err := pyjson.Dumps(v)
+			msg, err := pyjson.DumpsOrdered(v, output.KeyOrderOf(kwargs).Func())
 			if err != nil {
 				return
 			}

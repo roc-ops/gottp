@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,107],"record":{"d":"uplink to core","name":"Gi2","vid":"20"}},
+  {"group_path":"g","src_range":[107,199],"record":{"d":"server","name":"Gi1","vid":"10"}}
+ ]
+}

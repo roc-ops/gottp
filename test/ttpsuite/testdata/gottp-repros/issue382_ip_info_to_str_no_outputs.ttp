@@ -1,0 +1,6 @@
+<group>
+v {{ x | to_ip | ip_info | to_str }}
+</group>
+<group name="i">
+i {{ y | to_ip | ip_info | to_str }}
+</group>

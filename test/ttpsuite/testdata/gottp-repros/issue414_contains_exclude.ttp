@@ -1,0 +1,5 @@
+<group name="g" contains="ip" exclude="zzz">
+interface {{ name | contains("Gi") }}
+ ip address {{ ip }} {{ mask }}
+ description {{ d | ORPHRASE }}
+</group>

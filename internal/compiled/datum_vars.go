@@ -2,6 +2,7 @@ package compiled
 
 import (
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"sort"
 	"strconv"
 	"strings"
@@ -279,8 +280,10 @@ func (r *Runtime) storeVarsWithName(results map[string]interface{}, dv map[strin
 	for _, vw := range r.compiled.VarsWithName {
 		// A tag that loads no variables adds no path, as TTP's
 		// parse_vars adds the path only for the keys it loaded (#393).
-		for k := range vw.Vars {
-			byPath[vw.Name] = append(byPath[vw.Name], k)
+		// In the order the tag wrote them, as TTP's parse_vars appends
+		// them (#414); others sorted.
+		if len(vw.Vars) > 0 {
+			byPath[vw.Name] = append(byPath[vw.Name], keyorder.Ordered(vw.KeyOrder, vw.Vars)...)
 		}
 	}
 	paths := make([]string, 0, len(byPath))
@@ -295,6 +298,7 @@ func (r *Runtime) storeVarsWithName(results map[string]interface{}, dv map[strin
 		result := make(map[string]interface{}, len(byPath[path]))
 		for _, k := range byPath[path] {
 			if v, ok := dv[k]; ok {
+				r.keyOrder.Add(result, k)
 				result[k] = r.shareCopy(v)
 			}
 		}
@@ -306,7 +310,7 @@ func (r *Runtime) storeVarsWithName(results map[string]interface{}, dv map[strin
 		if !ok {
 			continue
 		}
-		if _, err := saveCurElements(results, parts, result, r.intKeys); err != nil {
+		if _, err := saveCurElements(results, parts, result, r.intKeys, r.keyOrder); err != nil {
 			return err
 		}
 	}

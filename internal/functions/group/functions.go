@@ -3,6 +3,7 @@ package group
 import (
 	"fmt"
 	"github.com/roc-ops/gottp/internal/cerberus"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"math"
 	"math/big"
 	"reflect"
@@ -54,6 +55,16 @@ type Internal struct {
 	// set writes one), which tell those keys from string keys of the same
 	// text (#322).
 	PyKeys map[string]interface{}
+	// KeyOrder records the key order of the results (#414): a function
+	// that adds several keys to a record adds them in TTP's order with
+	// put.
+	KeyOrder *keyorder.Table
+}
+
+// put sets m[k] = v, recording a new key's place, last.
+func (in *Internal) put(m map[string]interface{}, k string, v interface{}) {
+	in.KeyOrder.Add(m, k)
+	m[k] = v
 }
 
 // internalOf returns kwargs' *Internal, or an empty one for a direct call.
@@ -421,23 +432,30 @@ func expand(data map[string]interface{}, args []string, kwargs map[string]interf
 	}
 
 	ret := make(map[string]interface{})
+	in := internalOf(kwargs)
 
 	// Python TTP walks the keys in insertion order, so a plain key such as
 	// "config" (say, from the record a merge_with_last line is merged into)
-	// comes before "config.mtu", which then goes into that map. Go maps
-	// have no order: take the keys without a dot first, then the rest,
-	// each sorted, so the result doesn't depend on map order.
-	keys := make([]string, 0, len(data))
-	for key := range data {
-		keys = append(keys, key)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		di, dj := strings.Contains(keys[i], "."), strings.Contains(keys[j], ".")
-		if di != dj {
-			return !di
+	// comes before "config.mtu", which then goes into that map. The
+	// record's order is KeyOrder's (#414); without it, the keys without a
+	// dot come first, then the rest, each sorted, so the result doesn't
+	// depend on map order.
+	var keys []string
+	if in.KeyOrder != nil {
+		keys = in.KeyOrder.Keys(data)
+	} else {
+		keys = make([]string, 0, len(data))
+		for key := range data {
+			keys = append(keys, key)
 		}
-		return keys[i] < keys[j]
-	})
+		sort.Slice(keys, func(i, j int) bool {
+			di, dj := strings.Contains(keys[i], "."), strings.Contains(keys[j], ".")
+			if di != dj {
+				return !di
+			}
+			return keys[i] < keys[j]
+		})
+	}
 
 	// Expand match variable names to dictionary
 	for _, key := range keys {
@@ -449,7 +467,7 @@ func expand(data map[string]interface{}, args []string, kwargs map[string]interf
 		for i, k := range parts {
 			if i == len(parts)-1 {
 				// Last key - set the value
-				ref[k] = value
+				in.put(ref, k, value)
 				break
 			}
 
@@ -466,7 +484,7 @@ func expand(data map[string]interface{}, args []string, kwargs map[string]interf
 			} else {
 				// Key doesn't exist - create new map
 				newMap := make(map[string]interface{})
-				ref[k] = newMap
+				in.put(ref, k, newMap)
 				ref = newMap
 			}
 		}

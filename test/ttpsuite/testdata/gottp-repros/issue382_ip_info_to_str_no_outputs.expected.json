@@ -1,0 +1,14 @@
+[
+ [
+  [
+   {
+    "x": "{'ip': '10.0.0.1', 'compressed': '10.0.0.1', 'exploded': '10.0.0.1', 'is_link_local': False, 'is_loopback': False, 'is_multicast': False, 'is_private': True, 'is_reserved': False, 'is_unspecified': False, 'max_prefixlen': 32, 'version': 4}"
+   },
+   {
+    "i": {
+     "y": "{'compressed': '10.0.0.1/24', 'exploded': '10.0.0.1/24', 'hostmask': '0.0.0.255', 'ip': '10.0.0.1', 'is_link_local': False, 'is_loopback': False, 'is_multicast': False, 'is_private': True, 'is_reserved': False, 'is_unspecified': False, 'max_prefixlen': 32, 'netmask': '255.255.255.0', 'network': '10.0.0.0/24', 'version': 4, 'with_hostmask': '10.0.0.1/0.0.0.255', 'with_netmask': '10.0.0.1/255.255.255.0', 'with_prefixlen': '10.0.0.1/24', 'broadcast_address': '10.0.0.255', 'network_address': '10.0.0.0', 'num_addresses': 256, 'hosts': 254, 'prefixlen': 24}"
+    }
+   }
+  ]
+ ]
+]

@@ -1,0 +1,6 @@
+<lookup name="tbl" load="json">
+{"r1": {"zeta": 1, "alpha": 2, "mid": {"q": 1, "b": 2}}}
+</lookup>
+<group name="h" sformat="'F={f} M={f[mid]!r}', 's'">
+y {{ y | lookup("tbl", add_field="f") }}
+</group>

@@ -73,6 +73,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.parseLateVars = nil
 	run.knownGetters = nil
 	run.intKeys = nil
+	run.keyOrder = nil
 	run.templateResults = nil
 	run.lookupTemplates = nil
 	run.earlierResult = nil

@@ -3,6 +3,7 @@ package macro
 import (
 	"errors"
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"sort"
 
 	"go.starlark.net/starlark"
@@ -24,6 +25,9 @@ type TTPData struct {
 	// and list indexes) is one, or nil when none is. A macro gets such a
 	// list as a tuple, as Python TTP's does.
 	Tuples func(name string, v interface{}) func(path []interface{}) bool
+	// KeyOrder gives the macro's data's dicts their key order, and
+	// records that of the dicts it returns (#414); nil sorts.
+	KeyOrder *keyorder.Table
 }
 
 // ErrTTPLimit is the error, wrapped, of a macro using _ttp_ in a way

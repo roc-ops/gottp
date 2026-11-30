@@ -117,14 +117,15 @@ func validate(data map[string]interface{}, args []string, kwargs map[string]inte
 	if err != nil {
 		return data, true, err
 	}
-	data[resultKey] = res.Valid
+	in := internalOf(kwargs)
+	in.put(data, resultKey, res.Valid)
 	if pyTruthy(p["info"]) {
 		info, ok, err := Sformat(data, p["info"], kwargs)
 		if err != nil {
 			return data, true, err
 		}
 		if ok {
-			data["info"] = info
+			in.put(data, "info", info)
 		}
 	}
 	if pyTruthy(p["errors"]) {
@@ -132,7 +133,7 @@ func validate(data map[string]interface{}, args []string, kwargs map[string]inte
 		if err != nil {
 			return data, true, err
 		}
-		data[errorsKey] = res.Errors
+		in.put(data, errorsKey, res.Errors)
 	}
 	return data, true, nil
 }
@@ -172,13 +173,15 @@ func cerberusValidate(data map[string]interface{}, args []string, kwargs map[str
 // info uses it: s.format(**data), or on KeyError with the recorded and
 // template variables under the record's values; ok is false when that
 // raises KeyError too (no field is added). Any other exception is the
-// error.
+// error. A dict a field writes has its keys in the order of the
+// Internal's KeyOrder (#414).
 func Sformat(data map[string]interface{}, s interface{}, kwargs map[string]interface{}) (string, bool, error) {
 	str, isStr := s.(string)
 	if !isStr {
 		return "", false, fmt.Errorf("AttributeError: '%s' object has no attribute 'format'", pymethod.TypeName(s))
 	}
-	out, err := pymethod.FormatKeywords(str, data)
+	keys := internalOf(kwargs).KeyOrder.Func()
+	out, err := pymethod.FormatKeywordsOrdered(str, keys, data)
 	if err == nil {
 		return out, true, nil
 	}
@@ -197,7 +200,7 @@ func Sformat(data map[string]interface{}, s interface{}, kwargs map[string]inter
 	for k, v := range data {
 		kw[k] = v
 	}
-	out, err = pymethod.FormatKeywords(str, kw)
+	out, err = pymethod.FormatKeywordsOrdered(str, keys, kw)
 	if err == nil {
 		return out, true, nil
 	}

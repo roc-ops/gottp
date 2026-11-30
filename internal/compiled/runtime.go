@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/pyre"
 
@@ -110,6 +111,9 @@ type Runtime struct {
 	// intKeys are ParseOptions.IntKeys: nil without
 	// dynamic_path_key_to_int.
 	intKeys *IntKeys
+	// keyOrder is the key order of the dicts of the parse's results
+	// (ParseOptions.KeyOrder, #414); nil records none.
+	keyOrder *keyorder.Table
 	// groupOutputs are the group-specific outputs of the template's top
 	// groups (resolveGroupOutputs), and outputVars the variables output
 	// functions resolve their arguments against; set by parseDatums.
@@ -685,6 +689,11 @@ type ParseOptions struct {
 	// IntKeys). Pass the same table to RunOutputs for the results the
 	// parse returned.
 	IntKeys *IntKeys
+	// KeyOrder, when not nil, records the key order of the dicts of the
+	// parse's results, the order Python TTP's dicts have their keys in
+	// (#414); the parse's outputs print and walk dicts in it. Pass the same
+	// table to RunOutputs for the results the parse returned.
+	KeyOrder *keyorder.Table
 	// Context, when not nil, stops the parse once it is done (#363): it is
 	// checked between records and while a macro runs.
 	Context context.Context
@@ -820,6 +829,10 @@ func (r *Runtime) ParseStream(
 	if err := r.parseStreamGate(vars); err != nil {
 		return err
 	}
+	// With ParseOptions.KeyOrder, or for the template's macros: the
+	// order of each record, and of every map that left it, is dropped once
+	// fn has had it (sweepStream).
+	r.startKeyOrder(true)
 
 	datums, err := r.mapDatums(inputs)
 	if err != nil {
@@ -877,8 +890,13 @@ func (r *Runtime) ParseStream(
 			if err != nil {
 				return fmt.Errorf("failed to process input functions for %s: %w", d.name, err)
 			}
+			// The datum's variables keep their order for all its records.
+			r.keyOrder.Persist()
 
-			if err := r.parseGroupStream(g, processedInputData, dvars, emit); err != nil {
+			err = r.parseGroupStream(g, processedInputData, dvars, emit)
+			// What the datum's last records left (#414).
+			r.sweepStream()
+			if err != nil {
 				return err
 			}
 			if err := r.raised.get(); err != nil {
@@ -1173,6 +1191,7 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 		}
 		return process(rec.result, smr, rec.order)
 	})
+	asm.allOrder = r.keyOrder != nil
 	for i, m := range allMatches {
 		if err := asm.add(asmMatch{idx: i, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result, order: m.order}); err != nil {
 			return nil, nil, err
@@ -1274,7 +1293,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		yrec = copyRecord(m)
 		fs.pathVals.note(yrec, fs.pathVals.of(m))
 	}
-	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys)
+	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
 	if err == nil && fs.yang {
 		fs.noteYANG(yrec, smr)
 	}
@@ -1312,7 +1331,7 @@ func (fs *flatSaver) saveNonDict(value interface{}, smr *smRecord) (bool, error)
 			return false, nil
 		}
 	}
-	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys)
+	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
 	return err == nil, err
 }
 
@@ -1328,7 +1347,7 @@ func (fs *flatSaver) saveItem(value interface{}, smr *smRecord) (bool, error) {
 		return false, nil
 	}
 	parts[len(parts)-1].formatter = "*"
-	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys)
+	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
 	return err == nil, err
 }
 
@@ -1601,7 +1620,34 @@ func (r *Runtime) parseGroupStream(
 	sc := newRunReScope(group)
 	startFound := false
 
-	asm := newAssembler(newAsmGroup(group), false, func(rec asmRecord) error {
+	// After fn has a record (or a group function dropped it), the key
+	// order of the maps that left the parse is dropped (sweepStream):
+	// every map but those of the matches
+	// the assembler holds (pending, and the one being added, inflight) and
+	// of its current record (#414).
+	var asm *assembler
+	var inflight map[string]interface{}
+	sweep := func() {
+		if !r.keyOrder.InSession() {
+			return
+		}
+		live := make([]interface{}, 0, len(asm.pending)+2)
+		for _, m := range asm.pending {
+			if m.result != nil {
+				live = append(live, m.result)
+			}
+		}
+		if inflight != nil {
+			live = append(live, inflight)
+		}
+		if asm.rec != nil {
+			live = append(live, asm.rec.result)
+		}
+		r.sweepStream(live...)
+	}
+	asm = newAssembler(newAsmGroup(group), false, func(rec asmRecord) error {
+		// Also after a record a group function dropped.
+		defer sweep()
 		if sc.certain {
 			// A raise that fails the parse was seen: emit nothing more.
 			return nil
@@ -1637,6 +1683,7 @@ func (r *Runtime) parseGroupStream(
 		}
 		return fn(filtered, rec.srcRange, group.NormalizedPath)
 	})
+	asm.allOrder = r.keyOrder != nil
 
 	// Streamability rule 4: every pattern must be line-anchored (or the group
 	// must have _start_; in practice the engine auto-anchors). Enforce
@@ -1716,14 +1763,17 @@ func (r *Runtime) parseGroupStream(
 			if keep != nil && !keep(patternIdx, lineStartOffset, lineEnd) {
 				continue
 			}
-			if err := asm.add(asmMatch{
+			inflight = result
+			err := asm.add(asmMatch{
 				idx:     matchIdx,
 				pattern: patternIdx,
 				start:   lineStartOffset,
 				end:     lineEnd,
 				result:  result,
 				order:   order,
-			}); err != nil {
+			})
+			inflight = nil
+			if err != nil {
 				return err
 			}
 			matchIdx++
@@ -1819,6 +1869,24 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 	// Most functions don't need vars, so we avoid the allocation overhead
 	var kwargs map[string]interface{}
 	needsVars := false
+	// chainOrder holds the key order of the dicts this chain's built-in
+	// functions return (ip_info's) when the parse records none, so a
+	// later to_str in the chain writes them in TTP's order (#382).
+	var chainOrder *keyorder.Table
+	noteDictOrder := func(funcName string, m map[string]interface{}) {
+		keys := match.DictKeyOrder(funcName, m)
+		if keys == nil {
+			return
+		}
+		if r.keyOrder != nil {
+			r.keyOrder.Set(m, keys)
+			return
+		}
+		if chainOrder == nil {
+			chainOrder = keyorder.New()
+		}
+		chainOrder.Set(m, keys)
+	}
 
 	for i, c := range calls {
 		funcName := c.Name
@@ -1978,7 +2046,19 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 				// Their errors name a tuple argument's type (#412).
 				callArgs = c.TupleArgs(pyArgs)
 			}
-			res, handled, err := match.PyCall(funcName, result, callArgs, match.Env{Vars: vars, Global: r.recordedVars})
+			env := match.Env{Vars: vars, Global: r.recordedVars}
+			switch funcName {
+			case "to_str", "sformat":
+				// str() of a dict in its key order (#382, #414): the
+				// parse's, or that of the dicts this chain's functions
+				// returned (ip_info's) when it records none.
+				if ko := r.keyOrder; ko != nil {
+					env.Keys = ko.Func()
+				} else if chainOrder != nil {
+					env.Keys = chainOrder.Func()
+				}
+			}
+			res, handled, err := match.PyCall(funcName, result, callArgs, env)
 			if errors.Is(err, match.ErrNotPorted) {
 				return nil, &pyRaise{fmt.Errorf("match variable %q: %s: %w", varName, c.Text, err)}
 			}
@@ -1991,6 +2071,10 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 						return nil, fmt.Errorf("condition_failed")
 					}
 					res = cr.Value
+				}
+				if m, isMap := res.(map[string]interface{}); isMap {
+					// ip_info's dict, in TTP's key order (#414).
+					noteDictOrder(funcName, m)
 				}
 				result = res
 				continue
@@ -2235,6 +2319,11 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			result = condResult.Value
 		} else {
 			result = newResult
+		}
+		if m, ok := result.(map[string]interface{}); ok && !r.matchFuncOverridden(funcName) {
+			// A built-in function's dict has the keys in TTP's order
+			// (ip_info's, #414).
+			noteDictOrder(funcName, m)
 		}
 	}
 
@@ -2641,7 +2730,7 @@ func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string)
 	if err != nil {
 		return nil, false, nil, nil, fail(err)
 	}
-	res, err := engine.ExecuteMacroStarlarkOn(nil, name, engine.GoToStarlark(value))
+	res, err := engine.ExecuteMacroStarlarkOn(nil, name, engine.GoToStarlarkOrdered(value, r.keyOrder))
 	if err != nil {
 		err = r.pythonNotFound(name, err)
 		if macroErrorIsNotFound(err) || macro.IsKeyError(err) {
@@ -2657,12 +2746,12 @@ func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string)
 	case starlark.Tuple:
 		if len(v) == 2 {
 			if d, ok := v[1].(*starlark.Dict); ok {
-				f, err := engine.StarlarkToGo(d)
+				f, err := engine.StarlarkToGoOrdered(d, r.keyOrder)
 				if err != nil {
 					return nil, false, nil, nil, fail(err)
 				}
 				fields, _ := f.(map[string]interface{})
-				x, err := engine.StarlarkToGo(v[0])
+				x, err := engine.StarlarkToGoOrdered(v[0], r.keyOrder)
 				if err != nil {
 					return nil, false, nil, nil, fail(err)
 				}
@@ -2675,7 +2764,7 @@ func (r *Runtime) runMatchMacro(value interface{}, c *call.Call, varName string)
 			}
 		}
 	}
-	x, err := engine.StarlarkToGo(res)
+	x, err := engine.StarlarkToGoOrdered(res, r.keyOrder)
 	if err != nil {
 		return nil, false, nil, nil, fail(err)
 	}
@@ -2834,7 +2923,7 @@ func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, er
 		if err != nil {
 			return "", false, fmt.Errorf("input macro %s failed: %w", name, err)
 		}
-		sv, err := m.ExecuteMacroStarlarkOn(nil, name, m.GoToStarlark(data))
+		sv, err := m.ExecuteMacroStarlarkOn(nil, name, m.GoToStarlarkOrdered(data, r.keyOrder))
 		if err != nil {
 			err = r.pythonNotFound(name, err)
 			if macroErrorIsNotFound(err) {
@@ -2844,7 +2933,7 @@ func (r *Runtime) runInputMacro(name, data string) (result string, stop bool, er
 		}
 		switch sv.(type) {
 		case starlark.String, starlark.Bool, starlark.NoneType:
-			res, _ = m.StarlarkToGo(sv) // a scalar: no error
+			res, _ = m.StarlarkToGoOrdered(sv, r.keyOrder) // a scalar: no error
 		default:
 			typeName = macro.PyTypeName(sv)
 		}
@@ -3046,19 +3135,14 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
 		}
-		fkwargs := kwargs
+		// The formatter gets the results' key order (#414).
+		fkwargs := maps.Clone(kwargs)
+		fkwargs[output.KeyOrderArg] = r.keyOrder
 		if o.Format == "jinja2" {
-			fkwargs = maps.Clone(kwargs)
 			fkwargs["_template_content"] = o.JinjaTemplate()
 		}
 		if r.intKeys.Len() > 0 && intKeyFormats[o.Format] {
-			fkwargs = maps.Clone(kwargs)
 			fkwargs[output.IntKeyArg] = r.intKeys.Lookup
-			if o.Format != "pprint" && o.Format != "yaml" && o.Format != "json" {
-				// str() of a cell's dict and a key= column's rows are
-				// in Python's dict order.
-				fkwargs[output.IntKeySeqArg] = r.intKeys.Seq
-			}
 		}
 		formatted, err := formatFn(result, nil, fkwargs)
 		if err != nil {
@@ -3101,13 +3185,7 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			if err := r.policy().For(`returner="terminal" prints to stdout`).Check(); err != nil {
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
-			if r.intKeys.Len() > 0 {
-				if err := printTerminalIntKeys(result, r.intKeys); err != nil {
-					return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
-				}
-			} else {
-				printTerminal(result)
-			}
+			printTerminal(result, r.keyOrder, r.intKeys)
 		case "file":
 			if !returners.Supported {
 				// The Sandbox option refuses the returner here too, as
@@ -3129,14 +3207,10 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			if r.intKeys.Len() > 0 {
 				if _, isStr := result.(string); !isStr {
 					// Python's str() of the value, its int keys ints.
-					s, err := output.PythonStrIntKeys(result, r.intKeys.Lookup, r.intKeys.Seq)
-					if err != nil {
-						return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
-					}
-					fileValue = s
+					fileValue = output.PythonStrIntKeys(result, r.keyOrder, r.intKeys.Lookup)
 				}
 			}
-			if err := returners.File(r.policy(), fileValue, kwargs, returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
+			if err := returners.File(r.policy(), fileValue, r.returnerKwargs(kwargs), returners.FileOutput{Name: name, Vars: dv, Now: now}); err != nil {
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
 		case "syslog":
@@ -3148,7 +3222,7 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 				}
 				continue
 			}
-			if err := returners.Syslog(r.policy(), result, kwargs); err != nil {
+			if err := returners.Syslog(r.policy(), result, r.returnerKwargs(kwargs)); err != nil {
 				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
 			}
 		case "self":
@@ -3264,6 +3338,8 @@ func (r *Runtime) runOutputCall(o *compiler.CompiledOutput, c *call.Call, result
 		if checked {
 			kwargs = bound
 		}
+		// The results' key order (#414).
+		kwargs[output.KeyOrderArg] = r.keyOrder
 		if funcName == "is_equal" {
 			// TTP's is_equal reads the output object: its tag_load,
 			// name and description attribute.
@@ -3343,38 +3419,34 @@ func outputReturners(attr string, set bool) []string {
 	return parts
 }
 
-// printTerminalIntKeys is printTerminal with the results' int keys
-// (dynamic_path_key_to_int) written as ints, in the order they were added
-// to their dict, as Python's str() writes them (#406); a dict with int and
-// str keys fails (pyfmt.ErrMixedKeyOrder).
-func printTerminalIntKeys(value interface{}, ik *IntKeys) error {
-	switch value.(type) {
-	case string, []byte:
-		printTerminal(value)
-	default:
-		s, err := output.PythonStrIntKeys(value, ik.Lookup, ik.Seq)
-		if err != nil {
-			return err
-		}
-		fmt.Println(strings.ReplaceAll(s, `\n`, "\n"))
-	}
-	return nil
-}
-
 // printTerminal is TTP's terminal returner: print(value) for a string, and
 // print(str(value).replace("\\n", "\n")) for anything else, so the line
 // ends with a newline. str(value) is Python's repr of the value; gottp
-// prints its Python-style form (output.PythonStr), with dict keys sorted,
-// as Go maps keep no insertion order. The colour attributes are ignored.
-func printTerminal(value interface{}) {
+// prints its Python-style form (output.PythonStrOrdered), with each dict's
+// keys in ko's order, TTP's (#414), and the results' int keys
+// (dynamic_path_key_to_int, ik; nil for none) written as ints among them
+// (#406). The colour attributes are ignored.
+func printTerminal(value interface{}, ko *keyorder.Table, ik *IntKeys) {
 	switch v := value.(type) {
 	case string:
 		fmt.Println(v)
 	case []byte:
 		fmt.Println(string(v))
 	default:
-		fmt.Println(strings.ReplaceAll(output.PythonStr(v), `\n`, "\n"))
+		s := output.PythonStrOrdered(v, ko)
+		if ik.Len() > 0 {
+			s = output.PythonStrIntKeys(v, ko, ik.Lookup)
+		}
+		fmt.Println(strings.ReplaceAll(s, `\n`, "\n"))
 	}
+}
+
+// returnerKwargs is kwargs, the output's settings, with the results' key
+// order for a built-in returner (output.KeyOrderArg, #414).
+func (r *Runtime) returnerKwargs(kwargs map[string]interface{}) map[string]interface{} {
+	rk := maps.Clone(kwargs)
+	rk[output.KeyOrderArg] = r.keyOrder
+	return rk
 }
 
 // runOutputMacroAttr runs an output's macro attribute, which Python TTP
@@ -3421,7 +3493,7 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 		if err != nil {
 			return nil, fmt.Errorf("output macro %s failed: %w", name, err)
 		}
-		dataVal := engine.GoToStarlark(data)
+		dataVal := engine.GoToStarlarkOrdered(data, r.keyOrder)
 		res, err := engine.ExecuteMacroStarlarkOn(nil, name, dataVal)
 		if err != nil {
 			err = r.pythonNotFound(name, err)
@@ -3434,7 +3506,7 @@ func (r *Runtime) runOutputMacro(name string, data interface{}) (interface{}, er
 			// The macro may have changed its argument in place.
 			res = dataVal
 		}
-		out, err := engine.StarlarkToGo(res)
+		out, err := engine.StarlarkToGoOrdered(res, r.keyOrder)
 		if err != nil {
 			return nil, fmt.Errorf("output macro %s failed: %w", name, err)
 		}

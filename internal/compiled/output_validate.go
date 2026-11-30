@@ -54,13 +54,14 @@ func (r *Runtime) runOutputValidate(c *call.Call, data interface{}, vars map[str
 			return nil, fmt.Errorf("output function validate failed: %w", err)
 		}
 		out := map[string]interface{}{resultKey: res.Valid}
+		r.keyOrder.Set(out, []string{resultKey, "info"})
 		if info := bound["info"]; truthy(info) {
 			out["info"] = info
 			kwargs := make(map[string]interface{}, len(r.lastDatumVars)+1)
 			for k, v := range r.lastDatumVars {
 				kwargs[k] = v
 			}
-			kwargs[group.InternalKey] = &group.Internal{RecordedVars: r.recordedVars}
+			kwargs[group.InternalKey] = &group.Internal{RecordedVars: r.recordedVars, KeyOrder: r.keyOrder}
 			if s, ok, err := group.Sformat(item, info, kwargs); err == nil && ok {
 				out["info"] = s
 			}
@@ -70,6 +71,7 @@ func (r *Runtime) runOutputValidate(c *call.Call, data interface{}, vars map[str
 			if err != nil {
 				return nil, fmt.Errorf("output function validate failed: %w", err)
 			}
+			r.keyOrder.Add(out, errorsKey)
 			out[errorsKey] = res.Errors
 		}
 		return out, nil

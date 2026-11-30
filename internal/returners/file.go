@@ -105,7 +105,7 @@ func File(p sandbox.Policy, value interface{}, kwargs map[string]interface{}, ou
 		}
 		return nil
 	}
-	text := pymethod.Str(value)
+	text := pymethod.StrOrdered(value, output.KeyOrderOf(kwargs).Func())
 	if runtime.GOOS == "windows" {
 		text = strings.ReplaceAll(text, "\n", "\r\n")
 	}

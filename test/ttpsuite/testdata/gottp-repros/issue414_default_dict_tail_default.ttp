@@ -1,0 +1,12 @@
+<vars>
+defs = {"zeta": 1, "mtu": 1500, "alpha": 2}
+</vars>
+<group name="g" default="defs">
+interface {{ intf }}
+ description {{ desc | default("none") }}
+<group name="sub">
+  ipv6 address {{ v6 }}
+</group>
+ mtu {{ mtu | default(9000) }}
+ speed {{ speed | default("auto") }}
+</group>

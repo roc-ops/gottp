@@ -131,13 +131,19 @@ record: the macro gets the group's last record with the line's new keys
 added at the end (``router {{ r }}``, a child group, then `` asn {{ asn }}``
 gives ``r``, the child's key, ``asn``).
 
-A key a group function or an earlier macro run adds, a child group's key,
-two fields one variable's ``lookup`` and ``macro()`` both add, and the keys
-of the dicts inside ``data`` come in sorted order where TTP's insertion
-order isn't tracked, so the order is the same on every parse
+The keys group functions add before the macro come next, in the order of
+the functions (sorted among the keys one function adds), and a child
+group's key and the keys of the dicts inside ``data`` (a child record, a
+lookup's result, a template variable's dict) have the order TTP's results
+gave them (`#410 <https://github.com/roc-ops/gottp/issues/410>`_,
+`#414 <https://github.com/roc-ops/gottp/issues/414>`_). A dict a macro
+returns keeps the order the macro gave it, for the next macro and the
+outputs. A dict whose order gottp doesn't know (one passed to the parse)
+has its keys sorted, the same on every parse
 (`#365 <https://github.com/roc-ops/gottp/issues/365>`_). A JavaScript
-macro's ``Object.keys(data)`` is sorted: TTP has no JavaScript macros to
-follow.
+macro's ``Object.keys(data)`` gives the same order, but that JavaScript
+puts integer-like keys (``"10"``) first
+(`#409 <https://github.com/roc-ops/gottp/issues/409>`_).
 
 The records of one parse share a lookup's result or a template variable's
 dict (``lookup(add_field=...)``, ``set``), as Python TTP's records share the

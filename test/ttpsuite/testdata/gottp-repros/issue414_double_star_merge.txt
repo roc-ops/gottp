@@ -1,0 +1,13 @@
+interface Gi2
+ description uplink to core
+ ip address 10.0.0.2 255.255.255.0
+ vlan 20
+ vlan 30
+ shutdown
+!
+interface Gi1
+ ip address 10.0.0.1 255.255.255.0
+ description server
+ vlan 10
+!
+hostname R1

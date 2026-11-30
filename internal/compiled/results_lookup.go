@@ -2,6 +2,7 @@ package compiled
 
 import (
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
@@ -256,9 +257,12 @@ func (r *Runtime) ReadsTemplateResults() bool {
 // (ParseOptions.FormedResults), as a later template's lookup(template=)
 // reads them: a copy when the template has outputs, which may change the
 // results in place, as TTP runs outputs only after every template parsed.
-func (r *Runtime) KeepFormed(formed interface{}) interface{} {
+// The copy's dicts keep their key order, which ko records (#414).
+func (r *Runtime) KeepFormed(formed interface{}, ko *keyorder.Table) interface{} {
 	if r.compiled != nil && len(r.compiled.Outputs) > 0 {
-		return deepCopyValue(formed)
+		c := deepCopyValue(formed)
+		ko.CarryDeep(c, formed)
+		return c
 	}
 	return formed
 }

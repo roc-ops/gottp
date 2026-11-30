@@ -24,9 +24,8 @@ API
   With ``dynamic_path_key_to_int`` the Go results keep string keys, the
   json, yaml, pprint, table, csv and tabulate formatters and the terminal
   and file returners write the keys TTP makes ints as TTP does (in the
-  order they were added, where TTP's dict order shows), and anything else
-  that would show them, or a dict with int and str keys there, fails the
-  parse
+  order they were added, among the str keys, where TTP's dict order
+  shows), and anything else that would show them fails the parse
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#dynamic_path_key_to_int-keeps-string-keys-385>`__). TTP's keyword
   arguments go in an options struct, and ``add_function`` takes Go funcs. A
   directory given to ``AddTemplate`` or ``AddInput`` is read in name order,
@@ -77,23 +76,27 @@ Not supported
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#the-n2g-formatter-277>`__).
 * Output ``validate_yangson`` gives yangson's verdicts where gottp can
   decide them, but its ``exception`` texts are the last line of TTP's
-  traceback, an object's
-  members are checked and written by ``to_xml`` in name order, and what
+  traceback, and what
   gottp can't decide as yangson does fails the parse
   (`#276 <https://github.com/roc-ops/gottp/issues/276>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate_yangson-276>`__).
 * Output ``deepdiff`` gives a type in ``type_changes`` as text
-  (``"<class 'int'>"``), lists added and removed dict keys in sorted order
-  (TTP lists them in the order its results added them, which isn't
-  always the order of the lines),
-  and fails the parse for DeepDiff arguments it doesn't port
+  (``"<class 'int'>"``) and fails the parse for DeepDiff arguments it
+  doesn't port
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-deepdiff-type-names-key-order-and-unported-arguments>`__).
-* ``format="jinja2"`` renders a subset of Jinja2 and fails on the rest, and
-  walks the keys of a dict of the results in sorted order, when it prints
-  one and when it iterates one (``.items()``, ``.keys()``, ``for k in d``,
-  ``|join``, ``|list``), where TTP uses insertion order (a dict the
-  template builds keeps its order) (#414;
-  `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#jinja2-formatter>`__).
+* ``format="jinja2"`` renders a subset of Jinja2 and fails on the rest
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#jinja2-formatter>`__).
+* A dict of the results has its keys in TTP's order wherever an output
+  shows it (jinja2, csv, tabulate and table cells, ``dict_to_list``,
+  Python's ``str()`` of the results, syslog, ``deepdiff``,
+  ``validate_yangson``, macros) (`#414 <https://github.com/roc-ops/gottp/issues/414>`_),
+  but a dict whose order gottp doesn't know, such as one passed to the
+  parse or made by a custom function, has its keys sorted, and so do the
+  keys one group function adds in one call; a template whose results
+  don't show the order (no outputs, macros, or functions such as
+  ``to_str`` or ``sformat`` of a lookup's dict) records none unless
+  ``ParseOptions.KeyOrder`` asks for it, and gives the same results
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#dict-key-order-414>`__).
 * An ``<input>``'s ``url``, a group's ``input=`` and ``AddTemplate`` read
   files as TTP does, with a directory's files in name order (TTP takes the
   file system's order); a ``url`` that names no file or directory fails the
@@ -127,11 +130,11 @@ Macros
   ``print`` and ``%=`` (`#367 <https://github.com/roc-ops/gottp/issues/367>`_);
   ``type(x) == "dict"`` is still ``True``, for macros written for gottp
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#starlark>`__).
-* A Starlark group macro's ``data`` has its keys in TTP's order
-  (`#376 <https://github.com/roc-ops/gottp/issues/376>`_), but a key a group
-  function added, and the keys of the dicts inside it, come after, sorted
-  (`#365 <https://github.com/roc-ops/gottp/issues/365>`_); a JavaScript
-  macro's keys are sorted.
+* A macro's ``data`` has its keys in TTP's order, the dicts inside it too
+  (`#376 <https://github.com/roc-ops/gottp/issues/376>`_,
+  `#410 <https://github.com/roc-ops/gottp/issues/410>`_); a JavaScript
+  object puts integer-like keys first, as JavaScript does
+  (`#409 <https://github.com/roc-ops/gottp/issues/409>`_).
 * A macro whose result holds itself fails the parse
   (``ErrMacroCyclicResult``), where TTP keeps the cycle
   (`#396 <https://github.com/roc-ops/gottp/issues/396>`_); so does a parse
@@ -355,9 +358,6 @@ Template structure
 Outputs and numbers
 -------------------
 
-* Output ``dict_to_list`` lists a dict's values in the sorted order of its
-  keys, where TTP uses insertion order
-  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-dict_to_list-275>`__).
 * A group's ``output=`` with ``results="per_template"`` and several inputs
   keeps every input's other results in the first item and adds the group's
   output results after it; TTP adds the later inputs' records to the last
@@ -383,8 +383,8 @@ Outputs and numbers
   compiled template reused across parses writes a new file each time; a
   filename's ``strftime`` directives are written as macOS writes them on
   every platform, so on Linux, where TTP uses glibc, unknown directives,
-  ``%+``, ``%v``, field widths and the ``^`` and ``#`` flags differ; dict
-  keys are sorted in the text written and sent; and in the browser (js/wasm)
+  ``%+``, ``%v``, field widths and the ``^`` and ``#`` flags differ; and in
+  the browser (js/wasm)
   build ``file`` and ``syslog`` do nothing. The ``excel`` formatter is
   opt-in, ``import _ "github.com/roc-ops/gottp/excel"``, as TTP's needs
   openpyxl installed; without the import a template with ``format="excel"``
@@ -412,7 +412,7 @@ See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_
 
 The comparison test suite also normalises
 `float precision <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#float-precision>`__,
-`key order <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#dictionarymap-key-ordering>`__ and
+`key order <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#dict-key-order-414>`__ and
 `error messages <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#error-messages>`__, and notes that
 `list order <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#list-ordering>`__ and
 `to_unicode <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#unicode>`__ match.

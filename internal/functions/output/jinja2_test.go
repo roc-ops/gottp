@@ -3,13 +3,15 @@ package output
 import (
 	"strings"
 	"testing"
+
+	"github.com/roc-ops/gottp/internal/keyorder"
 )
 
 // A panic while rendering fails the output with an error.
 func TestFormatJinja2RecoversPanic(t *testing.T) {
 	saved := renderJinja2
 	defer func() { renderJinja2 = saved }()
-	renderJinja2 = func(string, interface{}) (interface{}, error) {
+	renderJinja2 = func(string, interface{}, *keyorder.Table) (interface{}, error) {
 		panic("boom")
 	}
 	out, err := formatJinja2(nil, nil, map[string]interface{}{"_template_content": "{{ _data_ }}"})

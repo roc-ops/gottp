@@ -1,0 +1,5 @@
+<group name="intf.{{ name }}">
+interface {{ name }}
+ ip address {{ ip }} {{ mask }}
+</group>
+<output dict_to_list="key_name='nm', path='intf'"/>

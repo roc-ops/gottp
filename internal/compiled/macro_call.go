@@ -54,6 +54,7 @@ func (r *Runtime) ttpData() macro.TTPData {
 		Vars:       r.ttpVars,
 		GlobalVars: func() map[string]interface{} { return r.recordedVars },
 		Tuples:     r.varTuples,
+		KeyOrder:   r.keyOrder,
 	}
 }
 
@@ -127,15 +128,15 @@ func (r *Runtime) execMacro(lang, name string, data interface{}) (result, arg in
 		if err != nil {
 			return nil, nil, err
 		}
-		sv := m.GoToStarlark(data)
+		sv := m.GoToStarlarkOrdered(data, r.keyOrder)
 		res, err := m.ExecuteMacroStarlarkOn(nil, name, sv)
 		if err != nil {
 			return nil, nil, err
 		}
-		if result, err = m.StarlarkToGo(res); err != nil {
+		if result, err = m.StarlarkToGoOrdered(res, r.keyOrder); err != nil {
 			return nil, nil, fmt.Errorf("macro %s: %w", name, err)
 		}
-		if arg, err = m.StarlarkToGo(sv); err != nil {
+		if arg, err = m.StarlarkToGoOrdered(sv, r.keyOrder); err != nil {
 			return nil, nil, fmt.Errorf("macro %s: %w", name, err)
 		}
 		return result, arg, nil

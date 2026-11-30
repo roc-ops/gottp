@@ -40,6 +40,7 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 		r.parseLateVars = options.LateVars
 		r.knownGetters = options.KnownVariableGetters
 		r.intKeys = options.IntKeys
+		r.keyOrder = options.KeyOrder
 		r.templateResults = options.TemplateResults
 		r.lookupTemplates = options.LookupTemplates
 		r.clearedInputs = options.ClearedInputs
@@ -634,6 +635,7 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	r = run
 
 	vars = r.applyParseOptions(vars, options)
+	r.startKeyOrder(false)
 	datums, err := datumsOf(r)
 	if err != nil {
 		return nil, err

@@ -5,6 +5,7 @@ package python
 import (
 	"errors"
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -48,6 +49,10 @@ const (
 //     results="per_template" keeps the last parse's results only).
 type Parser struct {
 	templates []*parserTemplate
+	// dictOrder is the key order of the dict dictionary returned last
+	// (keyorder.Table.SetOnly): concurrent reads of the results record
+	// into it under its lock.
+	dictOrder *keyorder.Table
 	// vars are the variables added (Options.Vars and AddVars), which a
 	// template added later starts with: TTP's ttp.vars.
 	vars map[string]interface{}
@@ -194,6 +199,9 @@ type parserTemplate struct {
 	// intKeys are the int keys of the template's results, with
 	// Options.DynamicPathKeyToInt; nil without.
 	intKeys *compiled.IntKeys
+	// keyOrder is the key order of the dicts of the template's results
+	// (#414).
+	keyOrder *keyorder.Table
 }
 
 // NewParser creates a new Python-compatible parser
@@ -209,7 +217,7 @@ func (p *Parser) policy() sandbox.Policy {
 // NewParserWithOptions creates a new Python-compatible parser with
 // options; nil options are NewParser's.
 func NewParserWithOptions(options *Options) *Parser {
-	p := &Parser{vars: make(map[string]interface{})}
+	p := &Parser{vars: make(map[string]interface{}), dictOrder: keyorder.New()}
 	if options != nil {
 		p.sandbox = options.Sandbox
 		p.basePath = options.BasePath
@@ -314,6 +322,7 @@ func (p *Parser) addTemplates(templates []*parserTemplate) {
 		if p.intKeys {
 			t.intKeys = compiled.NewIntKeys()
 		}
+		t.keyOrder = keyorder.New()
 	}
 	p.templates = append(p.templates, templates...)
 }
@@ -717,6 +726,21 @@ func (p *Parser) Parse() error {
 	for _, t := range p.templates {
 		reads = reads || t.compiled.ReadsTemplateResults
 	}
+	for _, t := range p.templates {
+		if t.compiled.ResultsMethod != "per_input" {
+			// This parse's results replace the last parse's.
+			t.keyOrder = keyorder.New()
+		}
+	}
+	// A template's lookup(template=...) and deepdiff read the other
+	// templates' results, in their order.
+	tables := make([]*keyorder.Table, len(p.templates))
+	for i, t := range p.templates {
+		tables[i] = t.keyOrder
+	}
+	for _, t := range p.templates {
+		t.keyOrder.SetParents(tables...)
+	}
 	for i, t := range p.templates {
 		runtime := compiled.NewRuntimeWithCache(t.compiled, nil, t.pipelines)
 		opts := p.parseOptions(i)
@@ -728,7 +752,7 @@ func (p *Parser) Parse() error {
 			formed[i] = r
 			t.lookupFormed = r
 			if reads {
-				t.lookupFormed = runtime.KeepFormed(r)
+				t.lookupFormed = runtime.KeepFormed(r, t.keyOrder)
 			}
 		}
 		deferred.SetParseOptions(i, opts)
@@ -749,11 +773,14 @@ func (p *Parser) Parse() error {
 
 // keepResults stores the results of the first n templates, which Parse
 // parsed: results are their results now, formed those their parses
-// formed.
+// formed. Each template's key order then keeps only the maps those hold
+// (#414): not a dict a macro replaced, a dropped record, or the results
+// an output replaced.
 func (p *Parser) keepResults(results, formed []interface{}, n int) {
 	for i, t := range p.templates[:n] {
 		t.results = results[i]
 		t.formed, _ = formed[i].([]interface{})
+		t.keyOrder.Retain(t.results, t.formed, t.lookupFormed)
 	}
 }
 
@@ -770,6 +797,7 @@ func (p *Parser) parseOptions(i int) *compiled.ParseOptions {
 		LateVars:             t.varsAfter,
 		KnownVariableGetters: t.knownGetters,
 		IntKeys:              t.intKeys,
+		KeyOrder:             t.keyOrder,
 		// lookup(template=...) reads the first template of that name in
 		// TTP's _templates (#306): an earlier one's results of this
 		// parse, a per_input template's own results so far, or else the
@@ -860,6 +888,7 @@ func (p *Parser) ResultDictionary() map[string]interface{} {
 // template's results passed through run when it isn't nil.
 func (p *Parser) dictionary(names []string, run func(i int) (interface{}, error)) (map[string]interface{}, error) {
 	m := make(map[string]interface{}, len(p.templates))
+	order := make([]string, 0, len(p.templates))
 	for i, t := range p.templates {
 		if !selected(t, names) {
 			continue
@@ -874,9 +903,31 @@ func (p *Parser) dictionary(names []string, run func(i int) (interface{}, error)
 				return nil, err
 			}
 		}
+		if _, ok := m[t.name]; !ok {
+			order = append(order, t.name)
+		}
 		m[t.name] = r
 	}
+	// Reading the results changes nothing of the parser's but this
+	// table, which is locked.
+	p.dictOrder.SetOnly(m, order)
 	return m, nil
+}
+
+// KeyOrder returns the key order of the dicts of the results (#414): each
+// template's, and that of the dict ResultDictionary or
+// ResultWithOptions("dictionary") returned last.
+func (p *Parser) KeyOrder() []*keyorder.Table {
+	tables := make([]*keyorder.Table, 0, len(p.templates)+1)
+	for _, t := range p.templates {
+		if t.keyOrder != nil {
+			tables = append(tables, t.keyOrder)
+		}
+	}
+	if p.dictOrder != nil {
+		tables = append(tables, p.dictOrder)
+	}
+	return tables
 }
 
 // ResultWithOptions returns parsing results as Python TTP's result does:
@@ -949,10 +1000,17 @@ func (p *Parser) resultOutput(opts ResultOptions) (func(i int) (interface{}, err
 	return func(i int) (interface{}, error) {
 		t := p.templates[i]
 		runtime := compiled.NewRuntimeWithCache(t.compiled, nil, t.pipelines)
-		r, err := runtime.RunOutputs(ct.Outputs, t.results, p.templateVars(t), p.parseOptions(i))
+		o := p.parseOptions(i)
+		// The output's own dicts that it doesn't return are dropped
+		// from the template's key order.
+		sess := t.keyOrder.Session()
+		o.KeyOrder = sess
+		r, err := runtime.RunOutputs(ct.Outputs, t.results, p.templateVars(t), o)
 		if err != nil {
+			sess.Sweep(nil)
 			return nil, fmt.Errorf("result output: %w", err)
 		}
+		sess.Sweep(nil, r)
 		return r, nil
 	}, nil
 }
@@ -1000,6 +1058,7 @@ func (p *Parser) ClearResult(names ...string) {
 		if t.intKeys != nil {
 			t.intKeys = compiled.NewIntKeys()
 		}
+		t.keyOrder = keyorder.New()
 		if _, ok := t.results.(map[string]interface{}); ok {
 			// A per_template result is a dict, which clear() empties.
 			t.results = map[string]interface{}{}

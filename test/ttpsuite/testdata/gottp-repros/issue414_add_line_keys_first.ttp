@@ -1,0 +1,8 @@
+<group name="g">
+interface {{ interface }}
+ ip address {{ ip }} {{ mask }}
+</group>
+<output format="jinja2">
+{% for i in _data_[0]["g"] %}{{ i }}
+{% endfor %}
+</output>

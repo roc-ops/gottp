@@ -305,12 +305,12 @@ func TestCidrMatchBool(t *testing.T) {
 	}
 }
 
-// Only the orders a function reads are kept in the compiled template:
-// resuball's and replaceall's <vars> dicts and the lookups rlookup and
-// gpvlookup name, so a large dict or table no function reads the order of
-// adds nothing to the saved template. A template saved without them fails
-// the parse when the order matters (#336, #369, #370).
-func TestKeyOrderKeptOnlyWhereRead(t *testing.T) {
+// The written order of every <vars> dict and <lookup> table is kept in the
+// compiled template: resuball, replaceall, rlookup and gpvlookup read it,
+// and the results keep it in their copies of the dicts (#414). A template
+// saved without them fails the parse when the order matters (#336, #369,
+// #370).
+func TestKeyOrderKeptInTemplate(t *testing.T) {
 	ct, err := CompileTemplate(`<vars>
 R = {"X": "a", "Y": "X"}
 P = {"Gi": ["GigabitEthernet"], "Te": ["TenGigabitEthernet"]}
@@ -336,13 +336,37 @@ w {{ w | rlookup("used") | lookup("unused") }}
 		vars = append(vars, k)
 	}
 	sort.Strings(vars)
-	if !reflect.DeepEqual(vars, []string{"P", "R"}) {
-		t.Errorf("VarsKeyOrder variables %v, want [P R]", vars)
+	if !reflect.DeepEqual(vars, []string{"P", "R", "big"}) {
+		t.Errorf("VarsKeyOrder variables %v, want [P R big]", vars)
 	}
 	for _, lk := range ct.compiled.Lookups {
-		has := lk.KeyOrder != nil || lk.TopKeyOrder != nil
-		if has != (lk.Name == "used") {
-			t.Errorf("lookup %q keeps its order: %v", lk.Name, has)
+		if lk.KeyOrder == nil && lk.TopKeyOrder == nil {
+			t.Errorf("lookup %q has no order", lk.Name)
+		}
+	}
+
+	// Saved, each distinct order once (#414), and loaded, in every
+	// format, the template has its orders back.
+	for _, f := range []SerializationFormat{FormatJSON, FormatYAML, FormatGob} {
+		data, err := SaveCompiledTemplateToBytes(ct, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := LoadCompiledTemplateFromBytes(data, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(back.compiled.VarsKeyOrder, ct.compiled.VarsKeyOrder) {
+			t.Errorf("%s: VarsKeyOrder %v, want %v", f, back.compiled.VarsKeyOrder, ct.compiled.VarsKeyOrder)
+		}
+		for i, lk := range back.compiled.Lookups {
+			want := ct.compiled.Lookups[i]
+			if !reflect.DeepEqual(lk.KeyOrder, want.KeyOrder) || !reflect.DeepEqual(lk.TopKeyOrder, want.TopKeyOrder) || lk.KeyOrderShared != nil {
+				t.Errorf("%s: lookup %q order %v %v, want %v %v", f, lk.Name, lk.KeyOrder, lk.TopKeyOrder, want.KeyOrder, want.TopKeyOrder)
+			}
+		}
+		if ct.compiled.VarsKeyOrderShared != nil || ct.compiled.VarsKeyOrder == nil {
+			t.Errorf("%s: saving changed the template", f)
 		}
 	}
 
@@ -355,9 +379,10 @@ w {{ w | rlookup("used") | lookup("unused") }}
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	delete(m, "VarsKeyOrder")
+	delete(m, "VarsKeyOrderShared")
 	for _, lk := range m["Lookups"].([]interface{}) {
 		delete(lk.(map[string]interface{}), "TopKeyOrder")
+		delete(lk.(map[string]interface{}), "KeyOrderShared")
 	}
 	data, _ = json.Marshal(m)
 	old, err := LoadCompiledTemplateFromBytes(data, FormatJSON)

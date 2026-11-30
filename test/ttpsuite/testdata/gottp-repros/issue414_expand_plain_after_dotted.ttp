@@ -1,0 +1,3 @@
+<group name="h" expand="">
+x {{ a.b }} {{ a }}
+</group>

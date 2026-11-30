@@ -32,6 +32,39 @@ type SharedCopies struct {
 	template *StableSet
 	roots    []interface{}
 	stable   map[identity]bool
+	// onCopy, when set, is called with each value copied and its copy
+	// (SetOnCopy).
+	onCopy func(src, dst interface{})
+	// shared holds the identities of the dicts Share and Copy share.
+	shared map[uintptr]bool
+}
+
+// IsShared reports whether m is a dict s shares between the parse's
+// records (Share, Copy).
+func (s *SharedCopies) IsShared(m map[string]interface{}) bool {
+	if s == nil || m == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shared[reflect.ValueOf(m).Pointer()]
+}
+
+// SetOnCopy makes s call f with each value it copies and the copy, as
+// the runtime records the copy's dict key order (#414).
+func (s *SharedCopies) SetOnCopy(f func(src, dst interface{})) {
+	if s != nil {
+		s.onCopy = f
+	}
+}
+
+// Fresh returns a new copy of v (DeepCopyValue), shared with nothing.
+func (s *SharedCopies) Fresh(v interface{}) interface{} {
+	c := DeepCopyValue(v)
+	if s != nil && s.onCopy != nil {
+		s.onCopy(v, c)
+	}
+	return c
 }
 
 // StableSet holds the identities of the lists and dicts in a compiled
@@ -122,7 +155,7 @@ func identityOf(v interface{}) (identity, bool) {
 func (s *SharedCopies) Share(scope, v interface{}) interface{} {
 	id, ok := identityOf(v)
 	if !ok || s == nil {
-		return DeepCopyValue(v)
+		return s.Fresh(v)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -134,8 +167,14 @@ func (s *SharedCopies) shareLocked(scope interface{}, id identity, v interface{}
 	if e, ok := s.copies[key]; ok {
 		return e.copy
 	}
-	c := DeepCopyValue(v)
+	c := s.Fresh(v)
 	s.copies[key] = shareEntry{src: v, copy: c}
+	if m, ok := c.(map[string]interface{}); ok && m != nil {
+		if s.shared == nil {
+			s.shared = map[uintptr]bool{}
+		}
+		s.shared[reflect.ValueOf(m).Pointer()] = true
+	}
 	return c
 }
 
@@ -145,7 +184,7 @@ func (s *SharedCopies) shareLocked(scope interface{}, id identity, v interface{}
 func (s *SharedCopies) Copy(scope, v interface{}) interface{} {
 	id, ok := identityOf(v)
 	if !ok || s == nil {
-		return DeepCopyValue(v)
+		return s.Fresh(v)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,7 +196,7 @@ func (s *SharedCopies) Copy(scope, v interface{}) interface{} {
 			}
 		}
 		if !s.stable[id] {
-			return DeepCopyValue(v)
+			return s.Fresh(v)
 		}
 	}
 	return s.shareLocked(scope, id, v)

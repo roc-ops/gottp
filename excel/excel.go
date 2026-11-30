@@ -194,7 +194,7 @@ func format(data interface{}, args []string, kwargs map[string]interface{}) (int
 		if s, ok := det["strict"]; ok {
 			strict = !output.PythonFalsy(s)
 		}
-		rows, err := output.BuildTable(data, path, headers, missing, key, strict)
+		rows, err := output.BuildTable(data, path, headers, missing, key, strict, output.KeyOrderOf(kwargs))
 		if err != nil {
 			return nil, fmt.Errorf("excel formatter: tab %q: %w", name, err)
 		}

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/variable"
 )
 
 // checkOldLoaders checks a template saved by a gottp before v0.3
@@ -144,4 +146,79 @@ func oldBytesVars(vars map[string]interface{}) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// checkKeyOrderSaved warns, for a template saved by a gottp that didn't
+// save the key order of its <vars> dicts and <lookup> tables
+// (KeyOrderSaved unset), about those with a dict of more than one key:
+// the copies the results get of them (a lookup's add_field, a default=
+// dict, set) walk their keys sorted, not in the order they were written,
+// which is Python TTP's (#414). Recompiling the template from its text
+// gives TTP's order.
+func (t *CompiledTemplate) checkKeyOrderSaved() {
+	for _, child := range t.Templates {
+		child.checkKeyOrderSaved()
+	}
+	if t.Own != nil {
+		t.Own.checkKeyOrderSaved()
+	}
+	if t.KeyOrderSaved {
+		return
+	}
+	var tags []string
+	var vars []string
+	for name, v := range t.Vars {
+		if hasMultiKeyDict(v, 0) && !hasDictOrder(t.VarsKeyOrder.Var(name)) {
+			vars = append(vars, name)
+		}
+	}
+	if len(vars) > 0 {
+		sort.Strings(vars)
+		tags = append(tags, "<vars> "+strings.Join(vars, ", "))
+	}
+	for _, l := range t.Lookups {
+		if l.KeyOrder == nil && l.TopKeyOrder == nil && hasMultiKeyDict(l.Data, 0) {
+			tags = append(tags, fmt.Sprintf("<lookup name=%q>", l.Name))
+		}
+	}
+	if len(tags) > 0 {
+		t.Warnings = append(t.Warnings, fmt.Sprintf("%s: the template was saved by a gottp before v0.3, which didn't save the order of their dicts' keys, so the results' copies of them have their keys sorted, not in Python TTP's order (#414); recompile the template from its text", strings.Join(tags, "; ")))
+	}
+}
+
+// hasDictOrder reports whether o holds a dict's order (not only the
+// marks of tuples, variable.TupleMark).
+func hasDictOrder(o variable.KeyOrder) bool {
+	for _, keys := range o {
+		if !(len(keys) == 1 && keys[0] == variable.TupleMark[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasMultiKeyDict reports whether v is or holds a dict of more than one
+// key, whose key order shows.
+func hasMultiKeyDict(v interface{}, depth int) bool {
+	if depth > 100 {
+		return false
+	}
+	switch x := v.(type) {
+	case map[string]interface{}:
+		if len(x) > 1 {
+			return true
+		}
+		for _, item := range x {
+			if hasMultiKeyDict(item, depth+1) {
+				return true
+			}
+		}
+	case []interface{}:
+		for _, item := range x {
+			if hasMultiKeyDict(item, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -1,0 +1,7 @@
+<group name="g">
+{{ _start_ }}
+interface {{ name }}
+ description {{ d | ORPHRASE }}
+ ip address {{ ip }} {{ mask }}
+!{{ _end_ }}
+</group>

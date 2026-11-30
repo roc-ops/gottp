@@ -3,6 +3,7 @@ package gottp
 import (
 	"context"
 	"fmt"
+	"github.com/roc-ops/gottp/internal/keyorder"
 	"maps"
 	"reflect"
 	"slices"
@@ -559,6 +560,88 @@ type ParseResult struct {
 	ValidationResults map[string]*yang.ValidationResult // YANG validation results by group name
 	SourceMap         *SourceMap                        // Source map tracking input positions to results (optional)
 	KeyFields         map[string][]string               // group name -> key field names (from keys= attribute on <group>)
+	// KeyOrder gives the keys of the dicts in Data in the order Python
+	// TTP's results have them (see KeyOrder). It is nil when the parse
+	// recorded none: one without ParseOptions.KeyOrder, of a template
+	// whose results' order shows nowhere (see KeyOrder).
+	KeyOrder *KeyOrder
+}
+
+// KeyOrder gives the keys of the dicts of a parse's results in the order
+// Python TTP's dicts have them: the order its results added them (#414).
+// gottp's results are Go maps, which keep no order, so the parse records
+// each map's key order beside the results, by the map's identity.
+//
+// TTP's order is the order _results_class builds each record in, which is
+// not the template's line order: a later line's new keys come before the
+// record's (TTP's result.update(record)), a joinmatches line's after
+// them, a match function's fields right after their variable; then the
+// group's defaults, in template order, then the keys each group function
+// adds, in the order of the functions (sorted among one function's); a
+// path's keys and child groups' keys go into a dict in the order they are
+// first saved there. A dict a macro returns has its order.
+//
+// Keys of a map the parse didn't record (one the caller made, or one an
+// output function built), and keys added to a recorded map afterwards,
+// come after the recorded ones, sorted. Maps copied from the results are
+// other maps: their keys are sorted.
+//
+// The outputs that keep a dict's order (the jinja2 formatter, csv,
+// tabulate and table cells and key= rows, dict_to_list, Python's str() of
+// the results with returner="terminal" or "file" and no format, the syslog
+// returner's JSON, deepdiff, validate_yangson) and the parse's macros use
+// it; json, yaml and pprint sort keys, as TTP's do. A parse records it
+// when its template has outputs or macros, or functions whose results
+// depend on it (a match function's to_str or sformat of a lookup's or a
+// variable's dict, a group's sformat, validate or expand), or when
+// ParseOptions.KeyOrder asks for it; recording costs memory for every
+// record, so a parse of any other template records none. Either way its
+// results are the PythonParser's.
+//
+// A KeyOrder holds alive the maps of the results it records, as long as
+// it is reachable: a parse keeps only its results' maps in it, and a
+// ParseStream only the record its callback has. It is safe for concurrent
+// use, and one KeyOrder may serve parses that run concurrently.
+type KeyOrder struct {
+	tables []*keyorder.Table
+}
+
+// newKeyOrder is the KeyOrder of t, nil for none.
+func newKeyOrder(t *keyorder.Table) *KeyOrder {
+	if t == nil {
+		return nil
+	}
+	return &KeyOrder{tables: []*keyorder.Table{t}}
+}
+
+// NewKeyOrder returns an empty KeyOrder, for ParseOptions.KeyOrder.
+func NewKeyOrder() *KeyOrder {
+	return &KeyOrder{tables: []*keyorder.Table{keyorder.New()}}
+}
+
+// Keys returns m's keys in Python TTP's order (see KeyOrder); a new slice.
+// A nil KeyOrder gives them sorted.
+func (o *KeyOrder) Keys(m map[string]interface{}) []string {
+	return slices.Clone(o.keys(m))
+}
+
+func (o *KeyOrder) keys(m map[string]interface{}) []string {
+	if o != nil {
+		for _, t := range o.tables {
+			if t.Has(m) {
+				return t.Keys(m)
+			}
+		}
+	}
+	return keyorder.Sorted(m)
+}
+
+// table is the table a parse records into.
+func (o *KeyOrder) table() *keyorder.Table {
+	if o == nil || len(o.tables) == 0 {
+		return nil
+	}
+	return o.tables[0]
 }
 
 // SourceMap tracks which parts of input text matched which template patterns
@@ -817,7 +900,7 @@ func (ct *CompiledTemplate) ParseWithValidation(inputs Inputs, vars Vars, option
 // match naming its child (MatchMapping.Template). Every template is
 // parsed before any template's outputs run, as in Python TTP, so a
 // deepdiff template_before can name any child (DeferredTemplates).
-func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool) (*ParseResult, error) {
+func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool) (res *ParseResult, err error) {
 	inputMap := make(map[string]string, len(inputs))
 	for k, v := range inputs {
 		inputMap[k] = v
@@ -836,6 +919,33 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		return nil, err
 	}
 	defer opts.Shared.Release()
+	if opts.KeyOrder == nil {
+		// Recorded where the template shows it: its outputs and macros,
+		// and functions whose results depend on it (NeedsKeyOrder).
+		for _, t := range targets {
+			if t.rt.NeedsKeyOrder() {
+				opts.KeyOrder = keyorder.New()
+				break
+			}
+		}
+	}
+	keyOrder := newKeyOrder(opts.KeyOrder)
+	if opts.KeyOrder != nil {
+		// The parse records through its own session, and drops, when it
+		// returns, the order of every map it recorded that its results
+		// don't hold (a dict a macro replaced, a dropped record, a copy
+		// for lookup(template=...)), so the KeyOrder holds the results'
+		// maps only (#414).
+		sess := opts.KeyOrder.Session()
+		opts.KeyOrder = sess
+		defer func() {
+			if res != nil {
+				sess.Sweep(nil, res.Data)
+			} else {
+				sess.Sweep(nil)
+			}
+		}()
+	}
 
 	names := make([]string, len(targets))
 	for i, t := range targets {
@@ -867,7 +977,8 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 			return nil, err
 		}
 		return &ParseResult{
-			Data:              shapeResults(structure, false, targets, datas),
+			Data:              shapeResults(structure, false, targets, datas, opts.KeyOrder),
+			KeyOrder:          keyOrder,
 			ValidationResults: validationResults,
 			SourceMap:         convertSourceMap(sm),
 			KeyFields:         keyFields,
@@ -877,6 +988,7 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 	result := &ParseResult{
 		ValidationResults: make(map[string]*yang.ValidationResult),
 		KeyFields:         make(map[string][]string),
+		KeyOrder:          keyOrder,
 	}
 	var merged *compiled.SourceMap
 	prefixes := validationPrefixes(targets)
@@ -899,7 +1011,7 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		o.FormedResults = func(res interface{}) {
 			formed[i] = res
 			if reads {
-				formed[i] = rt.KeepFormed(res)
+				formed[i] = rt.KeepFormed(res, o.KeyOrder)
 			}
 		}
 		o.LookupTemplates = func(name string) (interface{}, bool, bool) {
@@ -946,7 +1058,7 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 	if err != nil {
 		return nil, fmt.Errorf("template %q: %w", targets[failed].name, err)
 	}
-	result.Data = shapeResults(structure, true, targets, datas)
+	result.Data = shapeResults(structure, true, targets, datas, opts.KeyOrder)
 	result.SourceMap = convertSourceMap(merged)
 	return result, nil
 }
@@ -1030,7 +1142,7 @@ func structureOf(options *ParseOptions) (string, error) {
 // and datas, one each) for structure (ParseOptions.Structure). With the
 // default structure ("") one template without child templates gives its
 // results as they are, and child templates give a list.
-func shapeResults(structure string, children bool, targets []parseTarget, datas []interface{}) interface{} {
+func shapeResults(structure string, children bool, targets []parseTarget, datas []interface{}, ko *keyorder.Table) interface{} {
 	switch structure {
 	case StructureDictionary:
 		m := make(map[string]interface{}, len(targets))
@@ -1039,6 +1151,7 @@ func shapeResults(structure string, children bool, targets []parseTarget, datas 
 			// root's own results, which TTP doesn't have, never replace a
 			// child's.
 			if _, taken := m[t.name]; t.name != "" && !(t.own && taken) {
+				ko.Add(m, t.name)
 				m[t.name] = datas[i]
 			}
 		}
@@ -1065,6 +1178,7 @@ func internalParseOptions(options *ParseOptions, validate bool) (*compiled.Parse
 		return &compiled.ParseOptions{Shared: compiled.NewParseShared()}, nil
 	}
 	opts := &compiled.ParseOptions{
+		KeyOrder:        options.KeyOrder.table(),
 		EnableSourceMap: options.EnableSourceMap,
 		Lookups:         options.Lookups,
 		Vars:            options.Vars,
@@ -1398,6 +1512,14 @@ type ParseOptions struct {
 	// MacroLimits bound each macro call of this parse, field by field
 	// over CompileOptions.MacroLimits (see MacroLimits); nil keeps those.
 	MacroLimits *MacroLimits
+
+	// KeyOrder, when not nil, is where the parse records the key order of
+	// the dicts of its results (NewKeyOrder; see KeyOrder), for a caller
+	// of Parse or ParseStream; ParseWithValidation also returns it in
+	// ParseResult.KeyOrder. One KeyOrder may serve several parses, also
+	// concurrent ones; it keeps their results' maps alive while it is
+	// reachable (ParseStream drops each record's once fn returns).
+	KeyOrder *KeyOrder
 
 	// Context, when not nil, cancels the parse (#363): once it is done,
 	// the parse stops at its next record, or in the macro call running
@@ -1947,6 +2069,17 @@ func (p *PythonParser) GetTemplate() string {
 // one's are kept, as in TTP. The maps are copies the caller may change.
 func (p *PythonParser) GetInputLoad() map[string]map[string]interface{} {
 	return p.parser.GetInputLoad()
+}
+
+// KeyOrder gives the key order of the dicts of the parser's results, as
+// Python TTP's have them (see KeyOrder): those of Result,
+// ResultDictionary and ResultWithOptions without an output.
+// A PythonParser records it for every parse of every template, whether
+// or not the template shows it (unlike Parse), since ResultWithOptions may
+// run an output on the results later; it keeps the order of the results'
+// maps only.
+func (p *PythonParser) KeyOrder() *KeyOrder {
+	return &KeyOrder{tables: p.parser.KeyOrder()}
 }
 
 // GetWarnings returns the warnings of the templates added, as

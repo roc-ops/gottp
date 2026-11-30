@@ -1,0 +1,8 @@
+<group name="vlans.{{ vid }}">
+vlan {{ vid }}
+ vid {{ vid }}
+ name {{ name }}
+ desc {{ d }}
+</group>
+<output format="tabulate" path="vlans" key="vid" returner="terminal"/>
+<output format="table" path="vlans" key="name" returner="terminal"/>

@@ -1,0 +1,6 @@
+vlan 100
+ vid 7
+ name a
+vlan 200
+ name b
+ desc x

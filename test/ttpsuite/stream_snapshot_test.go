@@ -113,6 +113,7 @@ func TestStreamSnapshots(t *testing.T) {
 // emits group records only; it never runs outputs, <vars name> or lookups
 // that add data.
 var streamParityExceptions = map[string]string{
+	"gottp-repros/issue414_add_line_keys_first":                                                "<output format=jinja2> turns Parse's result into text",
 	"gottp-repros/issue293_lookup_macro_edit_shared":                                           "a later record's macro edits a dict the records share after ParseStream emitted the first record (#383)",
 	"gottp-repros/issue355_cerberus_tuple_output":                                              "<output validate> replaces Parse's result with the validation verdict",
 	"gottp-repros/issue383_macro_shared_dict_drop_replace":                                     "a later record's macro edits a dict the records share after ParseStream emitted the first record (#383)",
