@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 197 / skipped-by-issue 2 / design 6 of 205
-gottp repros: pass 979 / skipped-by-issue 2 / design 33 of 1014
-source-map parity: same 1213 / diverge 0 of 1213
-stream snapshots: 771 streamable of 1213 cases
+gottp repros: pass 983 / skipped-by-issue 2 / design 33 of 1018
+source-map parity: same 1217 / diverge 0 of 1217
+stream snapshots: 775 streamable of 1217 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -1009,6 +1009,10 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue276_validate_yangson_library_in_tag` | the YANG library in the output tag's text, with `load="text"` (#276) | passes |
 | `issue276_validate_yangson_two_inputs_one_invalid` | two inputs, one invalid, with `metadata=False` (#276) | passes |
 | `issue276_validate_yangson_two_inputs_to_xml` | two inputs with `to_xml=True`, a leaf-list among the members (#276) | passes |
+| `issue276_validate_yangson_python_word_escape` | `pattern '\w+'` takes `a_b`: outside a class `\w` is Python's (#276) | passes |
+| `issue276_validate_yangson_python_space_escape` | `pattern '\S+'` rejects a no-break space: Python's `\s` is Unicode whitespace (#276) | passes |
+| `issue276_validate_yangson_multiline_string` | a multi-line double-quoted `pattern` keeps its line break and indentation, as yangson reads it (#276) | passes |
+| `issue276_validate_yangson_dq_escape_metadata_false` | `pattern "\d+"` (an invalid escape in a double-quoted string) fails to load the data model: `False` (#276) | passes |
 
 ## Source-map parity
 

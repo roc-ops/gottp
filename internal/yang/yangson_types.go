@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -102,9 +103,20 @@ func (m *YangsonModel) makeType(yt *yang.YangType, entry *yang.Entry, ns string,
 	switch yt.Kind {
 	case yang.Ystring:
 		for _, p := range yt.Pattern {
-			cp := compilePattern(p)
-			if cp.err != nil {
-				bad("pattern '%s' of node %s: %v", p, entry.Name, cp.err)
+			cp := compileYangsonPattern(p)
+			switch cp.kind {
+			case ysPatternInvalid:
+				// elementpath's RegexError: yangson's DataModel raises
+				// InvalidArgument when it builds the type.
+				m.loadError(p, &PythonError{Type: "yangson.exceptions.InvalidArgument", Message: p})
+				bad("pattern '%s' of node %s: %s", p, entry.Name, cp.why)
+				continue
+			case ysPatternLoadUnknown:
+				m.loadError(p, unsupported("validate_yangson: pattern '%s' of node %s: %s, so gottp can't tell whether yangson loads the data model", p, entry.Name, cp.why))
+				bad("pattern '%s' of node %s: %s", p, entry.Name, cp.why)
+				continue
+			case ysPatternValueUnsupported:
+				bad("validate_yangson can't check pattern '%s' of node %s: %s", p, entry.Name, cp.why)
 				continue
 			}
 			invert, ambiguous := m.ms.patternModifier(p)
@@ -213,7 +225,11 @@ func (m *YangsonModel) makeType(yt *yang.YangType, entry *yang.Entry, ns string,
 			break
 		}
 		tns, _ := target.InstantiatingModule()
+		// yangson doesn't build the target's type for the leafref: its
+		// patterns are the target node's.
+		m.inRef++
 		ref, err := m.makeType(target.Type, target, tns, depth+1)
+		m.inRef--
 		if err != nil {
 			bad("%s", err.What)
 		}
@@ -236,6 +252,72 @@ func (m *YangsonModel) makeType(yt *yang.YangType, entry *yang.Entry, ns string,
 		return t, t.bad
 	}
 	return t, nil
+}
+
+// loadError records a pattern of a node's type that makes yangson's
+// DataModel fail (or that gottp can't tell doesn't), when yangson builds
+// the type.
+func (m *YangsonModel) loadError(p string, err error) {
+	if m.inRef > 0 {
+		return
+	}
+	if m.patternErrs == nil {
+		m.patternErrs = map[string]error{}
+	}
+	if _, ok := m.patternErrs[p]; !ok {
+		m.patternErrs[p] = err
+		m.patternOrder = append(m.patternOrder, p)
+	}
+}
+
+// patternLoadError is the error yangson's DataModel raises for the
+// patterns of the loaded modules, nil when it raises none: the
+// InvalidArgument of a pattern elementpath rejects in a node's type. A
+// pattern gottp can't tell about, one of a statement gottp doesn't build
+// a type for (a typedef no node uses, an rpc's), and several
+// InvalidArguments, of which yangson raises the first it builds, are an
+// UnsupportedError.
+func (m *YangsonModel) patternLoadError() error {
+	var other []string
+	collect := func(mods map[string]*yang.Module) {
+		var walk func(st *yang.Statement)
+		walk = func(st *yang.Statement) {
+			if st == nil {
+				return
+			}
+			if st.Keyword == "pattern" {
+				if cp := compileYangsonPattern(st.Argument); cp.kind == ysPatternInvalid || cp.kind == ysPatternLoadUnknown {
+					if _, built := m.patternErrs[st.Argument]; !built {
+						other = append(other, st.Argument)
+					}
+				}
+			}
+			for _, sub := range st.SubStatements() {
+				walk(sub)
+			}
+		}
+		for _, mod := range mods {
+			walk(mod.Source)
+		}
+	}
+	collect(m.ms.mset.Modules)
+	collect(m.ms.mset.SubModules)
+	for _, p := range m.patternOrder {
+		if _, ok := m.patternErrs[p].(*UnsupportedError); ok {
+			return m.patternErrs[p]
+		}
+	}
+	if len(other) > 0 {
+		sort.Strings(other)
+		return unsupported("validate_yangson: pattern '%s' is one elementpath (yangson's regular expressions) rejects or Python's re may, in a statement gottp doesn't build a type for, so gottp can't tell whether yangson loads the data model", other[0])
+	}
+	switch len(m.patternOrder) {
+	case 0:
+		return nil
+	case 1:
+		return m.patternErrs[m.patternOrder[0]]
+	}
+	return unsupported("validate_yangson: patterns '%s' and '%s' are ones elementpath (yangson's regular expressions) rejects; yangson's DataModel raises InvalidArgument for the first it builds, which gottp can't tell", m.patternOrder[0], m.patternOrder[1])
 }
 
 // findPatternStmt finds the pattern statement p in the type statement t.

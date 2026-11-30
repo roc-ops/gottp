@@ -56,7 +56,10 @@ func parsePyDecimal(s string, fd int) (interface{}, error) {
 	if !ok1 || !ok2 || ip+fp == "" {
 		return nil, nil
 	}
-	e := int64(0)
+	// The exponent is read as a big.Int and never used as a power of ten
+	// directly: decimal.Decimal accepts exponents up to about 10**18, and
+	// 10**e for such an e doesn't fit in memory.
+	e := new(big.Int)
 	if exp != "" || strings.ContainsAny(t, "eE") {
 		es := exp
 		eneg := false
@@ -68,36 +71,55 @@ func parsePyDecimal(s string, fd int) (interface{}, error) {
 		if !ok || ed == "" {
 			return nil, nil
 		}
-		n, ok := new(big.Int).SetString(ed, 10)
-		if !ok || n.BitLen() > 40 {
+		e.SetString(ed, 10)
+		if eneg {
+			e.Neg(e)
+		}
+	}
+	// The coefficient's digits and the exponent of its last digit.
+	c := strings.TrimLeft(ip+fp, "0")
+	if c == "" {
+		c = "0"
+	}
+	e.Sub(e, big.NewInt(int64(len(fp))))
+	// decimal.Decimal(s) raises InvalidOperation for an exponent outside
+	// libmpdec's limits: the adjusted exponent at most MAX_EMAX and the
+	// exponent at least MIN_ETINY.
+	adj := new(big.Int).Add(e, big.NewInt(int64(len(c)-1)))
+	if adj.Cmp(big.NewInt(decMaxEmax)) > 0 || e.Cmp(big.NewInt(decMinEtiny)) < 0 {
+		return nil, nil
+	}
+	// Quantize to fd fraction digits, rounding half to even: q is the
+	// coefficient times 10**k.
+	k := new(big.Int).Add(e, big.NewInt(int64(fd)))
+	q := new(big.Int)
+	switch {
+	case c == "0":
+	case k.Sign() >= 0:
+		// The result has len(c)+k digits; more than the context's
+		// precision (28) is InvalidOperation.
+		if k.Cmp(big.NewInt(int64(28-len(c)))) > 0 {
 			return nil, nil
 		}
-		e = n.Int64()
-		if eneg {
-			e = -e
-		}
-	}
-	coef, _ := new(big.Int).SetString(ip+fp, 10)
-	e -= int64(len(fp))
-	r := new(big.Rat).SetInt(coef)
-	if e > 0 {
-		r.Mul(r, new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(e), nil)))
-	} else if e < 0 {
-		r.Quo(r, new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(-e), nil)))
-	}
-	// Quantize: round r*10^fd half to even.
-	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(fd)), nil)
-	x := new(big.Rat).Mul(r, new(big.Rat).SetInt(scale))
-	q, rem := new(big.Int).QuoRem(x.Num(), x.Denom(), new(big.Int))
-	twice := new(big.Int).Mul(rem, big.NewInt(2))
-	switch twice.Cmp(x.Denom()) {
-	case 1:
-		q.Add(q, big.NewInt(1))
-	case 0:
-		if q.Bit(0) == 1 {
+		q.SetString(c, 10)
+		q.Mul(q, new(big.Int).Exp(big.NewInt(10), k, nil))
+	case new(big.Int).Neg(k).Cmp(big.NewInt(int64(len(c)))) > 0:
+		// Below a tenth of the last place: rounds to zero.
+	default:
+		coef, _ := new(big.Int).SetString(c, 10)
+		den := new(big.Int).Exp(big.NewInt(10), new(big.Int).Neg(k), nil)
+		var rem big.Int
+		q.QuoRem(coef, den, &rem)
+		switch new(big.Int).Mul(&rem, big.NewInt(2)).Cmp(den) {
+		case 1:
 			q.Add(q, big.NewInt(1))
+		case 0:
+			if q.Bit(0) == 1 {
+				q.Add(q, big.NewInt(1))
+			}
 		}
 	}
+	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(fd)), nil)
 	if len(q.String()) > 28 {
 		return nil, nil // the quantized coefficient exceeds the context's precision
 	}
@@ -135,6 +157,13 @@ func decimalStr(d ysDecimal) string {
 	}
 	return sign + c[:len(c)-d.fd] + "." + c[len(c)-d.fd:]
 }
+
+// libmpdec's exponent limits (64-bit): MAX_EMAX, and MIN_ETINY, which is
+// MIN_EMIN - (MAX_PREC - 1).
+const (
+	decMaxEmax  = 999999999999999999
+	decMinEtiny = -1999999999999999997
+)
 
 func itoa(n int) string { return big.NewInt(int64(n)).String() }
 
@@ -247,17 +276,17 @@ func (m *YangsonModel) derived(id, base ysIdent, depth int) bool {
 // scanFeatureEnums reports whether a module has an enum or bit with an
 // if-feature, which goyang's types don't keep.
 func (m *YangsonModel) scanFeatureEnums() bool {
-	var walk func(s *yang.Statement) bool
-	walk = func(s *yang.Statement) bool {
+	var walk func(s *ysStmt) bool
+	walk = func(s *ysStmt) bool {
 		if s == nil {
 			return false
 		}
-		if s.Keyword == "enum" || s.Keyword == "bit" {
-			if findSub(s, "if-feature", "") != nil {
+		if s.pref == "" && (s.kw == "enum" || s.kw == "bit") {
+			if s.find1("if-feature", "") != nil {
 				return true
 			}
 		}
-		for _, sub := range s.SubStatements() {
+		for _, sub := range s.subs {
 			if walk(sub) {
 				return true
 			}

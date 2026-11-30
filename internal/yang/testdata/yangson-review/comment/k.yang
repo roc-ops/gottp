@@ -1,0 +1,5 @@
+// a comment
+module k {
+  namespace "urn:k"; prefix k;
+  leaf x { type string; }
+}

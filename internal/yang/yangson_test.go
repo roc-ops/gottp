@@ -15,7 +15,7 @@ import (
 // osFS reads the test data from disk.
 type osFS struct{}
 
-func (osFS) ReadFile(p string) ([]byte, error)      { return os.ReadFile(p) }
+func (osFS) ReadFile(p string) ([]byte, error)       { return os.ReadFile(p) }
 func (osFS) ReadDir(d string) ([]fs.DirEntry, error) { return os.ReadDir(d) }
 
 // ysTestCase is an instance validated by validate_yangson's port and by
@@ -394,12 +394,68 @@ var ysModelCases = []struct {
 		"yangson.exceptions.FeaturePrerequisiteError: t-ys:fc"},
 	{"import not in the library", ietfDir, `{"ietf-yang-library:modules-state": {"module-set-id": "", "module": [{"name": "ietf-interfaces", "revision": "2018-02-20", "conformance-type": "implement"}]}}`,
 		"yangson.exceptions.ModuleNotRegistered: ietf-yang-types"},
+	// yangson's module parser (ModuleParser) and file reading. A library
+	// of "" is Python TTP's _make_library of the directory.
+	{"invalid escape in a double-quoted string", ysRev + "m2dq", "", `yangson.exceptions.InvalidArgument: \d+`},
+	{"invalid escape in a multi-line string", ysRev + "mlesc", ysLib("e", ""), `     c\qd`},
+	{"not UTF-8, made library", ysRev + "badutf8", "", "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 60: invalid continuation byte"},
+	{"not UTF-8", ysRev + "badutf8", ysLib("u", ""), "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 60: invalid continuation byte"},
+	{"module without a revision", ysRev + "norev", ysLib("n", "2020-01-01"), "AttributeError: 'NoneType' object has no attribute 'argument'"},
+	{"comment before the module, made library", ysRev + "comment", "", "yangson.exceptions.UnexpectedInput: line 1, column 0: expected YANG identifier"},
+	{"module without a prefix", ysRev + "noprefix", ysLib("np", ""), "yangson.exceptions.StatementNotFound: `prefix' in `module \"np\" { ... }'"},
+	{"text after the module", ysRev + "trailing", ysLib("t", ""), "yangson.exceptions.UnexpectedInput: line 5, column 0: expected end of input"},
+	{"unterminated string", ysRev + "unterminated", ysLib("s", ""), "yangson.exceptions.EndOfInput: line 5, column 0"},
+	{"one-line module", ysRev + "oneline", ysLib("o", ""), "yangson.exceptions.UnexpectedInput: module o { namespace \"urn:o\"; prefix o; leaf x { type string §} }: expected ';', '{'"},
+	{"belongs-to without a prefix", ysRev + "subnoprefix", "", "yangson.exceptions.StatementNotFound: `prefix' in `belongs-to \"sm\";'"},
+}
+
+const ysRev = "testdata/yangson-review/"
+
+// ysLib is the library of one implemented module.
+func ysLib(name, rev string) string {
+	return `{"ietf-yang-library:modules-state": {"module-set-id": "", "module": [{"name": "` + name + `", "revision": "` + rev + `", "conformance-type": "implement"}]}}`
+}
+
+// ysModelUnsupported are data models yangson loads, or raises for, in a
+// way gottp can't follow: LoadYangsonModel fails with an
+// UnsupportedError.
+var ysModelUnsupported = []struct {
+	name, dir, library, want string
+}{
+	{"two revisions of a module", ysRev + "m4", "", "the YANG library lists module d at two revisions"},
+	{"a pattern Python's re rejects", ysRev + "reerror", ysLib("r", ""), "so gottp can't tell whether yangson loads the data model"},
+	{"derived range and length wider than the base's", ysRev + "wide", ysLib("w", ""), "validate_yangson: goyang, which gottp loads the YANG modules with, rejects them, where yangson may not: failed to process YANG modules: w:6:"},
+	{"a choice directly in a choice", ysRev + "chch", ysLib("c", ""), "validate_yangson: goyang, which gottp loads the YANG modules with, rejects them, where yangson may not: failed to parse YANG module 'c': c:5:"},
+}
+
+func TestYangsonModelUnsupported(t *testing.T) {
+	for _, c := range ysModelUnsupported {
+		lib := c.library
+		if lib == "" {
+			b, err := os.ReadFile(filepath.Join(c.dir, "library.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lib = string(b)
+		}
+		_, err := LoadYangsonModel(osFS{}, lib, c.dir)
+		var ue *UnsupportedError
+		if !errors.As(err, &ue) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want an UnsupportedError with %q", c.name, err, c.want)
+		}
+	}
 }
 
 func TestYangsonModelErrors(t *testing.T) {
 	py := os.Getenv("GOTTP_YANGSON_PYTHON")
 	for _, c := range ysModelCases {
-		_, err := LoadYangsonModel(osFS{}, c.library, c.dir)
+		lib, err := c.library, error(nil)
+		if lib == "" {
+			lib, err = MakeYangsonLibrary(osFS{}, c.dir)
+		}
+		if err == nil {
+			_, err = LoadYangsonModel(osFS{}, lib, c.dir)
+		}
 		var pe *PythonError
 		if !errors.As(err, &pe) || pe.Error() != c.want {
 			t.Errorf("%s: got %v, want %s", c.name, err, c.want)
@@ -407,7 +463,11 @@ func TestYangsonModelErrors(t *testing.T) {
 		if py == "" {
 			continue
 		}
-		in, _ := json.Marshal(map[string]interface{}{"dir": c.dir, "library": c.library, "cases": []interface{}{}})
+		var library interface{} = c.library
+		if c.library == "" {
+			library = nil
+		}
+		in, _ := json.Marshal(map[string]interface{}{"dir": c.dir, "library": library, "cases": []interface{}{}})
 		cmd := exec.Command(py, "-I", filepath.Join("testdata", "yangson_instance_oracle.py"))
 		cmd.Stdin = strings.NewReader(string(in))
 		out, err := cmd.Output()

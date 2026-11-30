@@ -17,12 +17,12 @@ from xml.etree import ElementTree as ET
 
 req = json.load(sys.stdin)
 lib = req.get("library")
-if lib is None:
-    from ttp.output import validate_yangson as vy
-    vy.modmap.clear()
-    vy.submodmap.clear()
-    lib = vy._make_library(req["dir"])
 try:
+    if lib is None:
+        from ttp.output import validate_yangson as vy
+        vy.modmap.clear()
+        vy.submodmap.clear()
+        lib = vy._make_library(req["dir"])
     dm = DataModel(yltxt=lib, mod_path=[req["dir"]])
 except Exception:
     print(json.dumps({"model": traceback.format_exc().strip().splitlines()[-1]}))

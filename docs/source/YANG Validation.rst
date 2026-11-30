@@ -10,8 +10,8 @@ function ``validate_yangson``, which gottp ports too
 :doc:`Outputs/Functions`). The two share gottp's YANG engine but differ:
 
 * ``validate_yangson`` validates the whole result of each input as an RFC
-  7951 instance, from the root, and gives yangson's verdicts and errors in
-  the output's result, in TTP's shape. It loads the modules from a directory
+  7951 instance, from the root, and gives yangson's verdicts and errors
+  (where gottp can decide them) in the output's result, in TTP's shape. It loads the modules from a directory
   and a YANG library, as yangson does, and fails the parse where gottp can't
   decide what yangson does (a ``when`` or ``must`` outside the XPath subset
   below, for one), rather than give another verdict.

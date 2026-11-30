@@ -1,0 +1,4 @@
+module s {
+  namespace "urn:s"; prefix s;
+  description "abc;
+}

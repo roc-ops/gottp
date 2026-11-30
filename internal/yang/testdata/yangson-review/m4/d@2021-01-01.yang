@@ -1,0 +1,3 @@
+module d { namespace "urn:d"; prefix d; revision 2021-01-01;
+  typedef dt { type string { length "1..10"; } }
+  container new { leaf x { type string; } } }

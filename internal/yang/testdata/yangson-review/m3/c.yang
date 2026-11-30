@@ -1,0 +1,48 @@
+module c {
+  yang-version 1.1;
+  namespace "urn:c"; prefix c;
+  include csub;
+  feature fa;
+  feature fb { if-feature fa; }
+  identity ib;
+  identity i1 { base ib; if-feature fb; }
+  identity i2 { base ib; }
+  grouping g {
+    leaf gl { type string; }
+    leaf gm { type string; }
+    container gc { leaf x { type string; } }
+  }
+  container top {
+    uses g {
+      refine gm { mandatory true; }
+      refine gc { presence "p"; }
+    }
+    leaf sw { type string; }
+    list ul { key "k"; unique "u1 u2"; leaf k { type string; } leaf u1 { type string; } leaf u2 { type string; } }
+    list kl { config false; leaf a { type string; } }
+    list ord { key k; ordered-by user; min-elements 1; leaf k { type string; } }
+    choice ch {
+      default cb;
+      case ca { leaf a1 { type string; } }
+      case cb { leaf b1 { type string; default "q"; } }
+      leaf shorthand { type string; }
+      case cn { choice nested { case n1 { leaf nn1 { type string; mandatory true; } } case n2 { leaf nn2 { type string; } } } }
+    }
+    container fc { if-feature fa; leaf z { type string; } }
+    container fc2 { if-feature "not fa"; leaf z { type string; } }
+    leaf idr { type identityref { base ib; } }
+    leaf u { type union { type leafref { path "../ul/k"; } type enumeration { enum none; } } }
+    leaf ue { type union { type empty; type string; } }
+    leaf ui { type union { type identityref { base ib; } type int8; } }
+    leaf lrr { type leafref { path "/c:top/c:ul[c:k=current()/../c:sw]/c:u1"; } }
+    leaf lrf { type leafref { path "../ul/k"; require-instance false; } }
+    leaf lri { type leafref { path "../num"; require-instance false; } }
+    leaf num { type uint8; }
+    anydata ad;
+    anyxml ax;
+    leaf-list nll { config false; type string; min-elements 1; }
+    container mcont { leaf mm { type string; mandatory true; } }
+    leaf sub1 { type string; }
+  }
+  augment "/c:top" { if-feature fa; leaf aug1 { type string; mandatory true; } }
+}

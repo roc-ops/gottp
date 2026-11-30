@@ -1,0 +1,12 @@
+module c {
+  namespace "urn:c"; prefix c;
+  container top {
+    choice outer {
+      choice inner {
+        leaf a { type string; }
+        leaf b { type string; }
+      }
+      leaf z { type string; }
+    }
+  }
+}

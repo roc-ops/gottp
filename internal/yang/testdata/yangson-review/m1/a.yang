@@ -1,0 +1,45 @@
+module a {
+  yang-version 1.1;
+  namespace "urn:a"; prefix a;
+
+  feature f1;
+  feature f2;
+  identity base;
+  identity d1 { base base; }
+  identity d2 { base d1; }
+  typedef t1 { type string { length "2..10"; pattern "[a-z]+"; } }
+  typedef t2 { type t1 { length "3..5"; pattern "[a-c]+"; pattern "x.*" { modifier invert-match; } } }
+  typedef r1 { type int32 { range "1..100"; } }
+  typedef r2 { type r1 { range "10..20 | 50"; } }
+  container top {
+    leaf s2 { type t2; }
+    leaf r { type r2; }
+    leaf u1 { type union { type int8; type string { pattern "[0-9]+"; } } }
+    leaf u2 { type union { type string; type int8; } }
+    leaf u3 { type union { type int64; type boolean; } }
+    leaf u4 { type union { type decimal64 { fraction-digits 2; } type enumeration { enum x; } } }
+    leaf u5 { type union { type uint8; type int64; } }
+    leaf em { type empty; }
+    leaf bi { type bits { bit p { position 0; } bit q { position 3; } } }
+    leaf en { type enumeration { enum x; enum y; } }
+    leaf en1 { type enumeration { enum x; enum z; } }
+    leaf idr { type identityref { base base; } }
+    leaf lr { type leafref { path "../l/k"; require-instance false; } }
+    leaf lr2 { type leafref { path "/a:top/a:l/a:k"; } }
+    list l { key "k"; leaf k { type string; } leaf v { type int8; } }
+    list l2 { key "k1 k2"; leaf k1 { type string; } leaf k2 { type int8; }
+      list inner { key "n"; leaf n { type uint8; } leaf m { type string; mandatory true; } } }
+    choice ch { mandatory true;
+      case c1 { leaf c1a { type string; mandatory true; } leaf c1b { type string; } }
+      case c2 { container cc { leaf m { type string; mandatory true; } } }
+    }
+    container np { leaf m { type string; mandatory true; } }
+    leaf-list ll { type string; min-elements 1; max-elements 2; }
+    container st { config false; leaf c { type int8; } container sub { leaf z { type string; mandatory true; } } }
+    leaf d64 { type decimal64 { fraction-digits 18; } }
+    leaf bin { type binary { length "1..2"; } }
+    leaf iff { if-feature "f1 and not f2"; type string; }
+    leaf dfl { type string; default "x"; }
+    leaf w1 { when "../dfl = 'x'"; type string; }
+  }
+}

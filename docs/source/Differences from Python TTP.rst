@@ -67,8 +67,9 @@ Not supported
 * The ``n2g`` formatter isn't ported: the template compiles with a warning
   and the parse fails (`#277 <https://github.com/roc-ops/gottp/issues/277>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#the-n2g-formatter-fails-the-parse-277>`__).
-* Output ``validate_yangson`` gives yangson's verdicts, but its
-  ``exception`` texts are the last line of TTP's traceback, an object's
+* Output ``validate_yangson`` gives yangson's verdicts where gottp can
+  decide them, but its ``exception`` texts are the last line of TTP's
+  traceback, an object's
   members are checked and written by ``to_xml`` in name order, and what
   gottp can't decide as yangson does fails the parse
   (`#276 <https://github.com/roc-ops/gottp/issues/276>`_;

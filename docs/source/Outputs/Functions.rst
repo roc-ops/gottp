@@ -372,8 +372,9 @@ validate_yangson
 Validates the results against YANG modules as Python TTP does with the
 yangson library (1.6.7). gottp runs no Python: it ports yangson's checks
 onto its own YANG engine (the one behind the group ``yang`` attribute, see
-:doc:`../YANG Validation`), and its verdicts, and the error texts it
-reports, are yangson's.
+:doc:`../YANG Validation`). Where it can decide what yangson does, its
+verdict and the error text it reports are yangson's; where it can't, the
+parse fails (see below).
 
 **The data model.** The YANG library (RFC 7895
 ``ietf-yang-library:modules-state`` JSON, the only form yangson 1.6.7 reads)
@@ -393,6 +394,17 @@ imports) gives TTP's result for it: ``"comment"`` is ``Failed to instantiate
 DataModel, check YANG library and path to YANG modules.``, ``"exception"``
 the error, ``"success"`` is ``False`` and ``"valid"`` is ``{}``; with
 ``metadata=False``, ``False``.
+
+The module files are read as yangson reads them: as UTF-8 (a file that
+isn't fails with ``UnicodeDecodeError``), with yangson's parser, so a
+double-quoted string keeps its line breaks and indentation and an escape
+other than ``\n``, ``\t``, ``\"`` and ``\\`` fails to load
+(``InvalidArgument``). A ``pattern`` is compiled as yangson compiles it
+(elementpath's translation to Python's ``re``): an escape outside a
+character class has Python's meaning (``\w`` is a letter, a digit or
+``_``, ``\s`` is any Unicode whitespace), one inside a class XSD's; class
+subtraction, ``\i``, ``\c`` and ``\p{IsBlock}`` work, and a pattern
+elementpath rejects fails to load (``InvalidArgument``).
 
 **The validation.** Each item of the results (one per input with
 ``results="per_input"``, the default) is an RFC 7951 JSON instance: the top
@@ -421,13 +433,27 @@ TTP's result holds: ``yangson.exceptions.SchemaError:
 returns ``"result"`` when every item is valid, and ``False`` otherwise.
 
 Where gottp can't decide what yangson does, the parse fails with an error
-that names the construct, rather than return a verdict that may differ from
-yangson's: a ``when`` or ``must`` outside gottp's XPath subset (absolute
-paths, predicates, arithmetic; see :doc:`../YANG Validation`), a leafref
-path with a predicate, an ``instance-identifier``, a ``deviation``, a
-refine gottp doesn't apply, metadata annotations, an RPC or notification in
-the data, and a leafref, ``unique`` or ``when`` that reaches an absent node
-with a default.
+that starts ``output function validate_yangson failed: gottp can't decide
+what yangson does here:`` and names the construct, rather than return a
+verdict that may differ from yangson's:
+
+* when an item has it: a ``when`` or ``must`` outside gottp's XPath subset
+  (absolute paths, predicates, arithmetic; see :doc:`../YANG Validation`), a
+  leafref path with a predicate, a leafref, ``unique`` or ``when`` that
+  reaches an absent node with a default, metadata annotations, and an RPC or
+  notification in the data;
+* when an item has a value of the node: an ``instance-identifier``, an
+  identityref with several bases, an ``if-feature`` on an enum or bit of a
+  typedef, a decimal64 ``NaN``, and a ``pattern`` Go's regular expressions
+  can't express (a repeat over 1000);
+* when the data model loads: a ``deviation``; a refine gottp doesn't apply;
+  a YANG library that lists one module at two revisions; a ``pattern``
+  whose translation Python's ``re`` may reject (``\q``, ``a{3,2}``,
+  ``(?:a)``), where yangson's DataModel fails or may; a double-quoted
+  string with more escapes than Python's recursion limit lets yangson read;
+  and modules goyang (which gottp loads them with) rejects where yangson
+  may not, such as a derived type whose ``range`` or ``length`` is wider
+  than its base's, or a ``choice`` directly inside a ``choice``.
 
 The ``Sandbox`` option refuses ``validate_yangson``, which reads files, and
 the browser (js/wasm) build, which has no filesystem, fails the parse with

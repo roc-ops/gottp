@@ -89,8 +89,9 @@ type ysNode struct {
 	hasDefault bool
 	unique     [][][]string // a list's unique statements: each a list of paths
 	// bad, when set, is why gottp can't validate an instance of the
-	// node's parent the way yangson does.
-	bad *UnsupportedError
+	// node's parent the way yangson does; badInst why it can't validate
+	// an instance of the node itself.
+	bad, badInst *UnsupportedError
 }
 
 // mustExpr is a must statement.
@@ -351,9 +352,11 @@ func (b *schemaBuilder) node(parent *ysNode, entry *yang.Entry, name string, chi
 	}
 	switch n.kind {
 	case ysLeaf, ysLeafList:
+		// A type gottp can't check fails the validation when a value of
+		// the node is cooked (fromRaw), not when the node is absent.
 		t, err := b.m.newType(child.Type, child, n)
-		if err != nil {
-			n.bad = err
+		if t == nil {
+			t = &ysType{bad: err, model: b.m}
 		}
 		n.typ = t
 		n.hasDefault = len(child.DefaultValues()) > 0
@@ -394,7 +397,7 @@ func (b *schemaBuilder) node(parent *ysNode, entry *yang.Entry, name string, chi
 			}
 			kn := n.dataChild(k, n.ns)
 			if kn == nil {
-				n.bad = unsupported("the key %s of list %s", k, name)
+				n.badInst = unsupported("the key %s of list %s", k, name)
 				continue
 			}
 			n.keys = append(n.keys, kn)
@@ -434,7 +437,6 @@ func statementStatus(entry *yang.Entry) (nodeStatus, bool) {
 	}
 	return statusCurrent, false
 }
-
 
 // postProcess sets the mandatory children of the internal nodes, as
 // yangson's _post_process does: children first, then a list's keys.

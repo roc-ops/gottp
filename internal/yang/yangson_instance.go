@@ -165,6 +165,9 @@ func (c *cooker) object(sn *ysNode, raw interface{}, jptr string, parent *yinst,
 		if ch.bad != nil {
 			return nil, ch.bad
 		}
+		if ch.badInst != nil {
+			return nil, ch.badInst
+		}
 		iname := ch.name
 		if jptr == "" || sn.ns != ch.ns {
 			iname = ch.ns + ":" + ch.name

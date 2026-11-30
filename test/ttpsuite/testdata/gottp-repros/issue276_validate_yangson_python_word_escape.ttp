@@ -1,0 +1,4 @@
+<group name="p276:top">
+w {{ w }}
+</group>
+<output validate_yangson="yang_mod_dir='../gottp-repros/issue276_yangson_parser.extended', yang_mod_lib='../gottp-repros/issue276_yangson_parser.extended/library.json', metadata=False"/>

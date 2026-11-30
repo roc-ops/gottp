@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/openconfig/goyang/pkg/yang"
 )
@@ -39,12 +40,28 @@ type PythonError struct {
 	Message string
 }
 
-// Error is the last line of the exception's traceback.
+// Error is the last line of the exception's traceback, as
+// traceback.format_exc().strip().splitlines()[-1] gives it.
 func (e *PythonError) Error() string {
-	if e.Message == "" {
-		return e.Type
+	s := e.Type
+	if e.Message != "" {
+		s += ": " + e.Message
 	}
-	return e.Type + ": " + e.Message
+	s = strings.TrimFunc(s, isPySpace)
+	if i := strings.LastIndexFunc(s, isPyLineBreak); i >= 0 {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		s = s[i+size:]
+	}
+	return s
+}
+
+// isPyLineBreak reports whether str.splitlines() splits at r.
+func isPyLineBreak(r rune) bool {
+	switch r {
+	case '\n', '\r', '\v', '\f', 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029:
+		return true
+	}
+	return false
 }
 
 func yangsonError(class, format string, args ...interface{}) *PythonError {
@@ -108,7 +125,7 @@ func MakeYangsonLibrary(fsys FileSystem, dir string) (string, error) {
 	}
 	type modRec struct {
 		name, rev, namespace string
-		importOnly           bool
+		haveNS, importOnly   bool
 		features             []string
 		includes             [][2]string // name, revision-date ("" for none)
 		hasRev               []bool
@@ -134,52 +151,51 @@ func MakeYangsonLibrary(fsys FileSystem, dir string) (string, error) {
 		if err != nil {
 			return "", osError(err, path)
 		}
-		stmts, err := yang.Parse(string(data), path)
-		if err != nil || len(stmts) == 0 {
-			return "", unsupported("goyang can't parse %s: %v", path, err)
+		mst, _, err := loadModuleText(data, path, true, "", "")
+		if err != nil {
+			return "", err
 		}
-		mst := stmts[0]
-		submod := mst.Keyword == "submodule"
+		submod := mst.kw == "submodule"
 		importOnly := true
 		rev := ""
 		var features []string
 		var includes [][2]string
 		var hasRev []bool
 		namespace, haveNS := "", false
-		for _, sst := range mst.SubStatements() {
+		for _, sst := range mst.subs {
+			// _module_entry compares the keyword only, and keeps None
+			// arguments, which gottp doesn't.
+			if sst.arg == nil && (sst.kw == "revision" || sst.kw == "feature" || sst.kw == "namespace" || sst.kw == "include") {
+				return "", unsupported("validate_yangson: the %s statement of %s has no argument", sst.kw, path)
+			}
 			switch {
-			case rev == "" && sst.Keyword == "revision":
-				rev = sst.Argument
-			case importOnly && yangDataKeywords[sst.Keyword]:
+			case rev == "" && sst.kw == "revision":
+				rev = sst.argument()
+			case importOnly && yangDataKeywords[sst.kw]:
 				importOnly = false
-			case sst.Keyword == "feature":
-				features = append(features, sst.Argument)
+			case sst.kw == "feature":
+				features = append(features, sst.argument())
 			case submod:
-			case sst.Keyword == "namespace":
-				namespace, haveNS = sst.Argument, true
-			case sst.Keyword == "include":
+			case sst.kw == "namespace":
+				namespace, haveNS = sst.argument(), true
+			case sst.kw == "include":
 				rd, has := "", false
-				for _, s := range sst.SubStatements() {
-					if s.Keyword == "revision-date" {
-						rd, has = s.Argument, true
-						break
-					}
+				if r := sst.find1("revision-date", ""); r != nil {
+					rd, has = r.argument(), true
 				}
-				includes = append(includes, [2]string{sst.Argument, rd})
+				includes = append(includes, [2]string{sst.argument(), rd})
 				hasRev = append(hasRev, has)
 			}
 		}
+		if mst.arg == nil {
+			return "", unsupported("validate_yangson: the module statement of %s has no argument", path)
+		}
 		if submod {
-			subs[mst.Argument] = &subRec{rev: rev, importOnly: importOnly, features: features}
+			subs[mst.argument()] = &subRec{rev: rev, importOnly: importOnly, features: features}
 			continue
 		}
-		if !haveNS {
-			// rec["namespace"] is missing: men["namespace"] =
-			// mrec["namespace"] raises KeyError.
-			return "", &PythonError{Type: "KeyError", Message: "'namespace'"}
-		}
-		key := [2]string{mst.Argument, rev}
-		rec := &modRec{name: mst.Argument, rev: rev, namespace: namespace, importOnly: importOnly,
+		key := [2]string{mst.argument(), rev}
+		rec := &modRec{name: mst.argument(), rev: rev, namespace: namespace, haveNS: haveNS, importOnly: importOnly,
 			features: features, includes: includes, hasRev: hasRev}
 		if i, ok := modIndex[key]; ok {
 			mods[i] = rec
@@ -190,6 +206,10 @@ func MakeYangsonLibrary(fsys FileSystem, dir string) (string, error) {
 	}
 	var marr []interface{}
 	for _, m := range mods {
+		if !m.haveNS {
+			// men["namespace"] = mrec["namespace"] raises KeyError.
+			return "", &PythonError{Type: "KeyError", Message: "'namespace'"}
+		}
 		men := orderedJSON{{"name", m.name}, {"revision", m.rev}, {"namespace", m.namespace}}
 		fts := append([]string(nil), m.features...)
 		impOnly := m.importOnly
@@ -269,7 +289,7 @@ type yangsonModule struct {
 	submodules   []*yangsonModule
 	main         *yangsonModule // the module a submodule belongs to; itself for a module
 	text         string
-	stmt         *yang.Statement
+	stmt         *ysStmt
 	prefix       string
 	imports      []yangsonImport
 	isSubmodule  bool
@@ -291,9 +311,15 @@ type YangsonModel struct {
 	sequence    []string // implemented modules in yangson's processing order
 	root        *ysNode
 	features    map[string]map[string]bool // module -> supported features
-	identities  map[ysIdent][]ysIdent       // identity -> its bases
+	identities  map[ysIdent][]ysIdent      // identity -> its bases
 	// hasFeatureEnums is set when an enum or bit has an if-feature.
 	hasFeatureEnums bool
+	// patternErrs are the patterns of the nodes' types that make the
+	// data model fail to load (patternLoadError), in patternOrder;
+	// inRef is set while a leafref's target type is made.
+	patternErrs  map[string]error
+	patternOrder []string
+	inRef        int
 }
 
 // LoadYangsonModel loads the data model of library (YANG library JSON
@@ -379,6 +405,11 @@ func LoadYangsonModel(fsys FileSystem, library, dir string) (*YangsonModel, erro
 		if err := m.readModule(fsys, dir, ym); err != nil {
 			return nil, err
 		}
+		if prev, ok := m.byName[name]; ok {
+			// yangson keeps each revision; goyang, which gottp loads the
+			// modules with, keeps one module of a name.
+			return nil, unsupported("validate_yangson: the YANG library lists module %s at two revisions (%s and %s), which gottp can't load as yangson does", name, pyStrRepr(prev.rev), pyStrRepr(rev))
+		}
 		if fl, ok := o["feature"]; ok {
 			arr, ok := fl.([]interface{})
 			if !ok {
@@ -414,9 +445,15 @@ func LoadYangsonModel(fsys FileSystem, library, dir string) (*YangsonModel, erro
 				if err := m.readModule(fsys, dir, sm); err != nil {
 					return nil, err
 				}
-				if sm.stmt.Keyword != "submodule" || findSub(sm.stmt, "belongs-to", name) == nil {
-					return nil, yangsonError("StatementNotFound", "`belongs-to' in `%s'", sm.stmt.Keyword)
+				bt := sm.stmt.find1("belongs-to", name)
+				if bt == nil {
+					return nil, yangsonError("StatementNotFound", "`belongs-to' in `%s'", sm.stmt)
 				}
+				p := bt.find1("prefix", "")
+				if p == nil {
+					return nil, yangsonError("StatementNotFound", "`prefix' in `%s'", bt)
+				}
+				sm.prefix = p.argument()
 				ym.submodules = append(ym.submodules, sm)
 				ids[[2]string{sname, srev}] = sm
 			}
@@ -481,38 +518,31 @@ func (m *YangsonModel) readModule(fsys FileSystem, dir string, ym *yangsonModule
 			}
 			return osError(err, fn)
 		}
-		stmts, err := yang.Parse(string(data), fn)
-		if err != nil || len(stmts) == 0 {
-			return unsupported("goyang can't parse %s: %v", fn, err)
+		st, text, err := loadModuleText(data, fn, false, ym.name, ym.rev)
+		if errors.Is(err, errContentMismatch) {
+			continue // ModuleNameMismatch, ModuleRevisionMismatch
 		}
-		st := stmts[0]
-		if st.Argument != ym.name {
-			continue // ModuleNameMismatch
+		if err != nil {
+			return err
 		}
-		if ym.rev != "" {
-			if r := findSub(st, "revision", ""); r == nil || r.Argument != ym.rev {
-				continue // ModuleRevisionMismatch
-			}
-		}
-		ym.text = string(data)
+		ym.text = text
 		ym.stmt = st
-		if ym.isSubmodule {
-			if bt := findSub(st, "belongs-to", ""); bt != nil {
-				if p := findSub(bt, "prefix", ""); p != nil {
-					ym.prefix = p.Argument
-				}
+		if !ym.isSubmodule {
+			p := st.find1("prefix", "")
+			if p == nil {
+				return yangsonError("StatementNotFound", "`prefix' in `%s'", st)
 			}
-		} else if p := findSub(st, "prefix", ""); p != nil {
-			ym.prefix = p.Argument
-		} else {
-			return yangsonError("StatementNotFound", "`prefix' in `%s'", st.Keyword)
+			ym.prefix = p.argument()
 		}
-		for _, sub := range st.SubStatements() {
-			switch sub.Keyword {
+		for _, sub := range st.subs {
+			if sub.pref != "" {
+				continue
+			}
+			switch sub.kw {
 			case "import":
-				imp := yangsonImport{name: sub.Argument}
-				if rd := findSub(sub, "revision-date", ""); rd != nil {
-					imp.rev, imp.hasRev = rd.Argument, true
+				imp := yangsonImport{name: sub.argument()}
+				if rd := sub.find1("revision-date", ""); rd != nil {
+					imp.rev, imp.hasRev = rd.argument(), true
 				}
 				ym.imports = append(ym.imports, imp)
 			case "deviation":
@@ -613,15 +643,15 @@ func (m *YangsonModel) build() error {
 				return unsupported("submodule %s has a deviation statement, which gottp's port of validate_yangson doesn't apply as yangson does", sm.name)
 			}
 			if err := ms.AddModule(sm.name, sm.text); err != nil {
-				return err
+				return goyangError(err)
 			}
 		}
 		if err := ms.AddModule(ym.name, ym.text); err != nil {
-			return err
+			return goyangError(err)
 		}
 	}
 	if err := ms.ProcessAllModules(); err != nil {
-		return err
+		return goyangError(err)
 	}
 	m.features = map[string]map[string]bool{}
 	var names []string
@@ -665,7 +695,17 @@ func (m *YangsonModel) build() error {
 	}
 	m.identityGraph()
 	m.hasFeatureEnums = m.scanFeatureEnums()
-	return m.buildSchema()
+	if err := m.buildSchema(); err != nil {
+		return err
+	}
+	return m.patternLoadError()
+}
+
+// goyangError is an error of goyang's loading the modules, which
+// yangson may load (it doesn't check a derived type's range or length
+// against its base's, and reads a choice directly in a choice).
+func goyangError(err error) error {
+	return unsupported("validate_yangson: goyang, which gottp loads the YANG modules with, rejects them, where yangson may not: %v", err)
 }
 
 // FileError is Python's exception for reading the file path that failed

@@ -1,0 +1,11 @@
+module r { namespace "urn:r"; prefix r;
+  container top {
+    leaf a { type string { pattern "x
+        y"; } }
+    leaf b { type string { pattern "x  
+  y"; } }
+    leaf c { type string { pattern "[a-z]+" + '[0-9]'; } }
+    leaf d { type string { pattern "x\ty"; } }
+    leaf e { type string { pattern "a\nb"; } }
+  }
+}
