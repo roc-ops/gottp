@@ -71,11 +71,11 @@ func (r *Runtime) lookupTable(name string) (map[string]interface{}, variable.PyK
 // place and returned. An error is the Python exception TTP raises.
 func (lk *groupLookup) run(r *Runtime, data map[string]interface{}) (map[string]interface{}, error) {
 	if lk.source.active(lk.name) {
-		table, err := r.resultsLookupData(lk.source, true)
+		table, get, err := r.resultsLookupData(lk.source, true)
 		if err != nil {
 			return nil, err
 		}
-		return lk.apply(data, table, nil, nil, nil)
+		return lk.apply(data, table, nil, nil, nil, get)
 	}
 	if !truthy(lk.name) {
 		// No table: TTP does nothing.
@@ -112,15 +112,17 @@ func (lk *groupLookup) run(r *Runtime, data map[string]interface{}) (map[string]
 		lookupData = next
 	}
 
-	return lk.apply(data, lookupData, pyKeys, path, r.sharedCopies)
+	return lk.apply(data, lookupData, pyKeys, path, r.sharedCopies, nil)
 }
 
 // apply is the rest of TTP's lookup, on the lookup data it found at path
 // (whose non-string keys are pyKeys). copies shares the copies of a
 // <lookup> table's values within the parse; it is nil for a table from
 // parse results, whose values are copied each time (they change as the
-// parse goes on).
-func (lk *groupLookup) apply(data map[string]interface{}, lookupData interface{}, pyKeys variable.PyKeys, path []string, copies *match.SharedCopies) (map[string]interface{}, error) {
+// parse goes on). get, when not nil, finds a key in a table from parse
+// results with dynamic_path_key_to_int (resultsGetter), in place of
+// pyKeys.
+func (lk *groupLookup) apply(data map[string]interface{}, lookupData interface{}, pyKeys variable.PyKeys, path []string, copies *match.SharedCopies, get resultsGet) (map[string]interface{}, error) {
 	// TTP: found_value = lookup_data[data[key]] when lookup_data is a dict;
 	// a KeyError keeps the record as it is.
 	var found interface{}
@@ -140,6 +142,12 @@ func (lk *groupLookup) apply(data map[string]interface{}, lookupData interface{}
 		// The key is found by its Python value: the int 1 finds the
 		// key 1 only, not the key "1", as in TTP.
 		v, ok := pyKeys.Get(table, path, value)
+		if get != nil {
+			var err error
+			if v, ok, err = get(table, value); err != nil {
+				return nil, err
+			}
+		}
 		if !ok {
 			return data, nil
 		}

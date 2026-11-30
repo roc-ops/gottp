@@ -1,0 +1,7 @@
+<vars>
+v = "x"
+</vars>
+<group name="g">
+i {{ n }}
+{{ h | set(v) }}
+</group>

@@ -162,7 +162,7 @@ func set(value interface{}, args []string, kwargs map[string]interface{}) (inter
 // add_field); without them they come from args.
 func lookup(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
 	if rt, ok := kwargs[ResultsTableKey].(ResultsTable); ok {
-		return lookupResults(value, rt.Data, kwargs)
+		return lookupResults(value, rt, kwargs)
 	}
 	tablePath, haveName := kwargs["_lookup_name"].(string)
 	if !haveName {
@@ -224,12 +224,17 @@ const ResultsTableKey = "_lookup_results"
 // lookup(group=...) found in the parse results, walked along its path.
 type ResultsTable struct {
 	Data interface{}
+	// Get, when not nil, finds a key of a dict in Data as Python does,
+	// for results whose keys aren't all strs (dynamic_path_key_to_int):
+	// it reports whether key is one, and fails where it can't tell.
+	Get func(table map[string]interface{}, key interface{}) (interface{}, bool, error)
 }
 
 // lookupResults is TTP's lookup on lookup data from parse results:
 // found_value = lookup_data[data], where a KeyError keeps the value and any
 // other exception (lookup data that isn't a dict) raises.
-func lookupResults(value, data interface{}, kwargs map[string]interface{}) (interface{}, error) {
+func lookupResults(value interface{}, rt ResultsTable, kwargs map[string]interface{}) (interface{}, error) {
+	data := rt.Data
 	var found interface{}
 	switch d := data.(type) {
 	case map[string]interface{}:
@@ -239,7 +244,14 @@ func lookupResults(value, data interface{}, kwargs map[string]interface{}) (inte
 		}
 		s, isStr := value.(string)
 		v, ok := d[s]
-		if !isStr || !ok {
+		ok = ok && isStr
+		if rt.Get != nil {
+			var err error
+			if v, ok, err = rt.Get(d, value); err != nil {
+				return nil, err
+			}
+		}
+		if !ok {
 			return value, nil
 		}
 		found = v

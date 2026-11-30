@@ -281,6 +281,20 @@ func (o *CompiledOutput) Setting(key string) (interface{}, bool) {
 	return v, ok
 }
 
+// setCompileVars sets the CompileVars of ct, its child templates and its
+// own template (Own), which a parse runs as templates of their own: Python
+// TTP gives each child template the parser's variables (ttp_vars), and a
+// variable among them that names a getter is a getter in each (#399).
+func (ct *CompiledTemplate) setCompileVars(vars map[string]interface{}) {
+	ct.CompileVars = vars
+	for _, child := range ct.Templates {
+		child.setCompileVars(vars)
+	}
+	if ct.Own != nil {
+		ct.Own.CompileVars = vars
+	}
+}
+
 // CompiledLookup represents a compiled lookup table
 type CompiledLookup struct {
 	Name       string
@@ -387,7 +401,7 @@ func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplat
 	}
 	ct.keepReachableOrder()
 	if len(opts.Vars) > 0 {
-		ct.CompileVars = maps.Clone(opts.Vars)
+		ct.setCompileVars(maps.Clone(opts.Vars))
 	}
 	if opts.Sandbox {
 		if err := CheckSandbox(ct, opts.Custom); err != nil {

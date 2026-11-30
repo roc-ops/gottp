@@ -8,6 +8,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/pattern"
+	"github.com/roc-ops/gottp/internal/pymethod"
 )
 
 // A top group with child groups is parsed as Python TTP 0.10.1 parses it
@@ -600,7 +601,7 @@ func (t *treeRun) saveNonDict(tg *treeGroup, value interface{}, smr *smRecord, m
 		}
 		return nil
 	}
-	if _, err := saveAt(t.results, parts, value, smr, t.obs); err != nil {
+	if _, err := saveAt(t.results, parts, value, smr, t.obs, t.r.intKeys); err != nil {
 		return err
 	}
 	t.count[tg]++
@@ -637,7 +638,9 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		if smr != nil {
 			before = snapshotShape(target)
 		}
-		mergeRecursively(target, m)
+		if err := mergeRecursively(target, m, t.r.intKeys); err != nil {
+			return err
+		}
 		if smr != nil {
 			// A macro on the record returns copies of the child records
 			// already saved in target, which the merge puts in their
@@ -661,7 +664,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		// validates the record's own fields as it was parsed.
 		yrec = copyRecord(m)
 	}
-	if saved, err := saveAt(t.results, parts, m, smr, t.obs); !saved || err != nil {
+	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys); !saved || err != nil {
 		return err
 	}
 	if merges {
@@ -692,7 +695,7 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	}
 	parts[len(parts)-1].formatter = "*"
 	rec := t.ic.rec // the record item came from, for YANG
-	if saved, err := saveAt(t.results, parts, item, smr, t.obs); !saved || err != nil {
+	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys); !saved || err != nil {
 		return err
 	}
 	if tg == t.top {
@@ -936,10 +939,13 @@ func (t *treeRun) formPath(tg *treeGroup, m map[string]interface{}) ([]pathPart,
 // in the input's dynamic-path cache), else the cache's, else a recorded
 // var's or a template variable's. It fails (TTP drops the record) when a
 // variable has no value, which is also the case when a group function or
-// macro removed it from the record.
+// macro removed it from the record. With dynamic_path_key_to_int a key of
+// digits is the decimal text of the int TTP makes of it
+// (IntKeys.normalize), but for one after a "_", which TTP's dict_by_path
+// doesn't convert.
 func (r *Runtime) formPath(segs []string, m map[string]interface{}, vars map[string]interface{}) ([]pathPart, bool) {
 	parts := make([]pathPart, 0, len(segs))
-	for _, seg := range segs {
+	for i, seg := range segs {
 		key := strings.TrimRight(seg, "*")
 		formatter := seg[len(key):]
 		if strings.Contains(key, "{{") {
@@ -948,6 +954,9 @@ func (r *Runtime) formPath(segs []string, m map[string]interface{}, vars map[str
 			if !ok {
 				return nil, false
 			}
+		}
+		if r.intKeys != nil && (i == 0 || parts[i-1].key != "_") {
+			key = r.intKeys.normalize(key)
 		}
 		parts = append(parts, pathPart{key: key, formatter: formatter})
 	}
@@ -985,7 +994,7 @@ func (r *Runtime) resolveSegment(seg string, m map[string]interface{}, vars map[
 // was stored at. It reports whether data was stored (an empty record or
 // value is not added to a list), and fails where TTP raises saving a value
 // that is not a dict (saveCurElementsAt).
-func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr *smRecord, obs *smObserver) (bool, error) {
+func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr *smRecord, obs *smObserver, ik *IntKeys) (bool, error) {
 	// An empty record already at the path is filled by data (TTP updates
 	// it; saveCurElements stores data in its place), so its matches belong
 	// to data's record.
@@ -1001,7 +1010,7 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 		}
 		fresh = !isMap && len(el) == 0 && parts[len(parts)-1].key != "_"
 	}
-	saved, at, err := saveCurElementsAt(root, parts, data)
+	saved, at, err := saveCurElementsAt(root, parts, data, ik)
 	if err != nil {
 		return false, err
 	}
@@ -1133,8 +1142,8 @@ const (
 
 // saveCurElements ports save_curelements for a record saved at parts below
 // root (the top group's last record).
-func saveCurElements(root map[string]interface{}, parts []pathPart, data interface{}) (saveResult, error) {
-	saved, _, err := saveCurElementsAt(root, parts, data)
+func saveCurElements(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys) (saveResult, error) {
+	saved, _, err := saveCurElementsAt(root, parts, data, ik)
 	return saved, err
 }
 
@@ -1147,10 +1156,13 @@ func saveCurElements(root map[string]interface{}, parts []pathPart, data interfa
 // calls a dict method on it raises: it updates an empty element (any value
 // but an empty string or list, or a list of pairs, raises), it merges into
 // a "**" or "_" path, and so on (pyDictUpdate).
-func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}) (saveResult, []pathPart, error) {
+func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys) (saveResult, []pathPart, error) {
 	orig := parts
 	parts = append([]pathPart(nil), parts...)
-	e := dictByPath(parts, root)
+	e, err := dictByPath(parts, root, ik)
+	if err != nil {
+		return saveSkipped, orig, err
+	}
 	// dict_by_path pops a leading "_" from the record's own PATH list when
 	// more follows, so value_to_list below sees the path without it.
 	if len(parts) > 1 && parts[0].key == "_" {
@@ -1177,6 +1189,10 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 				// result_data.update(E)
 				return saveSkipped, orig, noAttr(data, "update")
 			}
+			// TTP keeps a str key of data apart from an int key of el.
+			if err := ik.strKeysOnto(el, dataMap); err != nil {
+				return saveSkipped, orig, err
+			}
 			for k, v := range el {
 				dataMap[k] = v
 			}
@@ -1184,7 +1200,10 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 				el[k] = v
 			}
 		case len(el) != 0:
-			if err := valueToList(root, parts, data); err != nil {
+			if err := ik.checkValueToList(parts); err != nil {
+				return saveSkipped, orig, err
+			}
+			if err := valueToList(root, parts, data, ik); err != nil {
 				return saveSkipped, orig, err
 			}
 			if parts[len(parts)-1].key == "_" {
@@ -1242,80 +1261,121 @@ func truthy(v interface{}) bool {
 
 // dictByPath ports dict_by_path: it walks parts from element, creating
 // missing keys as list_to_dict_fwd does and entering the last item of every
-// list, and returns the element at the end (a map, or a *listRef).
-func dictByPath(parts []pathPart, element map[string]interface{}) interface{} {
+// list, and returns the element at the end (a map, or a *listRef). With ik
+// (dynamic_path_key_to_int) it records the keys TTP makes ints.
+func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys) (interface{}, error) {
 	cur := element
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
+		strKey := false
 		if name == "_" {
 			if i == len(parts)-1 {
-				return cur
+				return cur, nil
 			}
 			i++
 			name = parts[i].key
+			// dict_by_path doesn't convert the key after a "_": a str of
+			// digits finds only a str key; else list_to_dict_fwd adds the
+			// int key and ELEMENT[name] raises.
+			if _, isInt, _ := pymethod.PathKeyInt(name); isInt && ik != nil {
+				if _, present := cur[name]; !present || ik.isInt(cur, name) {
+					return nil, pyExc("KeyError", "%s", call.Repr(name))
+				}
+				strKey = true
+			}
 		}
 		v, ok := cur[name]
 		if !ok {
-			for k, nv := range listToDictFwd(parts[i:]) {
+			branch, err := listToDictFwd(parts[i:], ik)
+			if err != nil {
+				return nil, err
+			}
+			for k, nv := range branch {
 				cur[k] = nv
 			}
 			v = cur[name]
+		}
+		if !strKey {
+			if err := ik.pathKey(cur, name, ok); err != nil {
+				return nil, err
+			}
 		}
 		if i == len(parts)-1 {
 			if l, ok := v.([]interface{}); ok {
 				c, key := cur, name
 				ref := &listRef{list: &l}
 				ref.store = func() { c[key] = *ref.list }
-				return ref
+				return ref, nil
 			}
 			if m, ok := v.(map[string]interface{}); ok {
-				return m
+				return m, nil
 			}
-			return nil
+			return nil, nil
 		}
 		switch t := v.(type) {
 		case map[string]interface{}:
 			cur = t
 		case []interface{}:
 			if len(t) == 0 {
-				m := listToDictFwd(parts[i+1:])
+				m, err := listToDictFwd(parts[i+1:], ik)
+				if err != nil {
+					return nil, err
+				}
+				for k := range m {
+					if err := ik.pathKey(m, k, false); err != nil {
+						return nil, err
+					}
+				}
 				t = append(t, m)
 				cur[name] = t
 			}
 			last, ok := t[len(t)-1].(map[string]interface{})
 			if !ok {
-				return nil
+				return nil, nil
 			}
 			cur = last
 		default:
-			return nil
+			return nil, nil
 		}
 	}
-	return cur
+	return cur, nil
 }
 
 // listToDictFwd ports list_to_dict_fwd: the nested branch for parts, with a
-// list where a segment ends in a single "*".
-func listToDictFwd(parts []pathPart) map[string]interface{} {
+// list where a segment ends in a single "*". The branch's top key is
+// recorded in ik by the caller, which moves it into its map.
+func listToDictFwd(parts []pathPart, ik *IntKeys) (map[string]interface{}, error) {
 	if len(parts) == 0 {
-		return map[string]interface{}{}
+		return map[string]interface{}{}, nil
 	}
 	// TTP's list_to_dict_fwd means to skip a "_" here too, but it compares
 	// the (key, formatter) tuple with "_", so a "_" is always a key.
 	name := parts[0].key
-	if parts[0].formatter == "*" {
-		if len(parts) == 1 {
-			return map[string]interface{}{name: []interface{}{}}
+	var inner interface{}
+	if parts[0].formatter == "*" && len(parts) == 1 {
+		inner = []interface{}{}
+	} else {
+		sub, err := listToDictFwd(parts[1:], ik)
+		if err != nil {
+			return nil, err
 		}
-		return map[string]interface{}{name: []interface{}{listToDictFwd(parts[1:])}}
+		for k := range sub {
+			if err := ik.pathKey(sub, k, false); err != nil {
+				return nil, err
+			}
+		}
+		inner = sub
+		if parts[0].formatter == "*" {
+			inner = []interface{}{sub}
+		}
 	}
-	return map[string]interface{}{name: listToDictFwd(parts[1:])}
+	return map[string]interface{}{name: inner}, nil
 }
 
 // valueToList ports value_to_list: the map at parts below data becomes a
 // list holding it and result; with a "_" last segment result is merged into
 // it instead.
-func valueToList(data map[string]interface{}, parts []pathPart, result interface{}) error {
+func valueToList(data map[string]interface{}, parts []pathPart, result interface{}, ik *IntKeys) error {
 	var cur interface{} = data
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
@@ -1329,6 +1389,9 @@ func valueToList(data map[string]interface{}, parts []pathPart, result interface
 						return noAttr(l[len(l)-1], "update")
 					}
 					return nil
+				}
+				if err := ik.strKeysOnto(m, result); err != nil {
+					return err
 				}
 				return pyDictUpdate(m, result)
 			}
@@ -1380,15 +1443,30 @@ func replaceEmpty(root map[string]interface{}, parts []pathPart, el, data map[st
 }
 
 // mergeRecursively ports _merge_recursively: data's values go into element,
-// merging into maps element already holds.
-func mergeRecursively(element, data map[string]interface{}) {
+// merging into maps element already holds. A key of data that ik records
+// as an int stays one in element.
+func mergeRecursively(element, data map[string]interface{}, ik *IntKeys) error {
+	// TTP's element.get(nk) misses an int key for the str nk, and sets
+	// the str key beside it.
+	if err := ik.strKeysOnto(element, data); err != nil {
+		return err
+	}
 	for k, v := range data {
 		if dm, ok := v.(map[string]interface{}); ok {
 			if em, ok := element[k].(map[string]interface{}); ok && len(em) > 0 {
-				mergeRecursively(em, dm)
+				if err := ik.moved(data, element, k); err != nil {
+					return err
+				}
+				if err := mergeRecursively(em, dm, ik); err != nil {
+					return err
+				}
 				continue
 			}
 		}
+		if err := ik.moved(data, element, k); err != nil {
+			return err
+		}
 		element[k] = v
 	}
+	return nil
 }

@@ -1,0 +1,3 @@
+<group name="v.{{vid}}">
+vlan {{vid}} {{name}}
+</group>

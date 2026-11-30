@@ -1,0 +1,2 @@
+vlan ١٠ a
+vlan 7 b

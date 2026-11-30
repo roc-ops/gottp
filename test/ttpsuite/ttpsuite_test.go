@@ -47,8 +47,16 @@ type ttpCase struct {
 	// Method is the parser method the case calls instead of Parse and
 	// Result: "get_template" (GetTemplate) or "get_input_load"
 	// (GetInputLoad). Expected is what TTP's method returned.
-	Method   string      `json:"method,omitempty"`
-	Expected interface{} `json:"expected"`
+	Method string `json:"method,omitempty"`
+	// Vars are ttp(vars=...) for a repro (NAME.options.json): the
+	// parser's variables before the template is added
+	// (ParserOptions.Vars). VarsAfter are add_vars after it (AddVars).
+	Vars      map[string]interface{} `json:"vars,omitempty"`
+	VarsAfter map[string]interface{} `json:"vars_after,omitempty"`
+	// DynamicPathKeyToInt is ttp(dynamic_path_key_to_int=True)
+	// (ParserOptions.DynamicPathKeyToInt).
+	DynamicPathKeyToInt bool        `json:"dynamic_path_key_to_int,omitempty"`
+	Expected            interface{} `json:"expected"`
 }
 
 // knownFailure is one entry in known_failures.json: either a tracking issue
@@ -125,14 +133,19 @@ func loadRepros(t *testing.T) []ttpCase {
 		}
 		if b, err := os.ReadFile(stem + ".options.json"); err == nil {
 			var opts struct {
-				Structure string `json:"structure"`
-				Method    string `json:"method"`
+				Structure string                 `json:"structure"`
+				Method    string                 `json:"method"`
+				Vars      map[string]interface{} `json:"vars"`
+				VarsAfter map[string]interface{} `json:"vars_after"`
+				KeyToInt  bool                   `json:"dynamic_path_key_to_int"`
 			}
 			if err := json.Unmarshal(b, &opts); err != nil {
 				t.Fatalf("%s.options.json: %v", stem, err)
 			}
 			c.Structure = opts.Structure
 			c.Method = opts.Method
+			c.Vars, c.VarsAfter = opts.Vars, opts.VarsAfter
+			c.DynamicPathKeyToInt = opts.KeyToInt
 		} else if !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
@@ -245,9 +258,12 @@ func runCase(c ttpCase) (interface{}, error) {
 }
 
 func parseCase(c ttpCase) (interface{}, error) {
-	p := gottp.NewParser()
+	p := gottp.NewParserWithOptions(&gottp.ParserOptions{Vars: c.Vars, DynamicPathKeyToInt: c.DynamicPathKeyToInt})
 	if err := p.AddTemplate(c.Template); err != nil {
 		return nil, fmt.Errorf("AddTemplate: %w", err)
+	}
+	if c.VarsAfter != nil {
+		p.AddVars(c.VarsAfter)
 	}
 	for _, in := range c.Inputs {
 		templateName := in.TemplateName

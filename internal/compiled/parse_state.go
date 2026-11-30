@@ -66,6 +66,9 @@ func (r *Runtime) beginParse() *Runtime {
 	run.pipelines = nil
 	run.parseVars = nil
 	run.parseOptVars = nil
+	run.parseLateVars = nil
+	run.knownGetters = nil
+	run.intKeys = nil
 	run.templateResults = nil
 	run.lookupTemplates = nil
 	run.earlierResult = nil

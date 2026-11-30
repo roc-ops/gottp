@@ -39,8 +39,18 @@ import (
 // TTP shares the dict, such as a lookup's result added to several
 // records, or the results' dicts in a deepdiff report (#293).
 func YAMLDump(data interface{}) (string, error) {
-	v, err := newVal(data, 0)
+	return YAMLDumpWith(data, nil)
+}
+
+// YAMLDumpWith is YAMLDump, reading data with opts. A dict with both int
+// and str keys fails: PyYAML can't sort its keys, and writes them in the
+// dict's insertion order, which gottp's results don't keep.
+func YAMLDumpWith(data interface{}, opts *Options) (string, error) {
+	v, err := newValWith(data, 0, opts)
 	if err != nil {
+		return "", err
+	}
+	if err := checkMixedKeys(v, map[*val]bool{}); err != nil {
 		return "", err
 	}
 	root := (&representer{objects: map[identity]*ynode{}}).represent(v)
@@ -103,7 +113,11 @@ func (r *representer) represent(v *val) *ynode {
 		n := &ynode{k: kDict}
 		r.remember(v, n)
 		for i, k := range v.keys {
-			n.keys = append(n.keys, scalar(tagStr, k))
+			if v.intKeys != nil && v.intKeys[i] {
+				n.keys = append(n.keys, scalar(tagInt, k))
+			} else {
+				n.keys = append(n.keys, scalar(tagStr, k))
+			}
 			n.items = append(n.items, r.represent(v.items[i]))
 		}
 		return n
@@ -762,4 +776,29 @@ func (e *emitter) writePlain(text []rune, split bool) {
 		}
 		end++
 	}
+}
+
+// checkMixedKeys fails for a dict in v with both int and str keys.
+func checkMixedKeys(v *val, seen map[*val]bool) error {
+	if seen[v] {
+		return nil
+	}
+	seen[v] = true
+	if v.mixedKeys {
+		var ints, strs []string
+		for i, k := range v.keys {
+			if v.intKeys[i] {
+				ints = append(ints, k)
+			} else {
+				strs = append(strs, call.Repr(k))
+			}
+		}
+		return fmt.Errorf("yaml formatter: a dict has int keys (%s) and str keys (%s), which PyYAML writes in the dict's insertion order, unsorted; gottp's results keep no insertion order", strings.Join(ints, ", "), strings.Join(strs, ", "))
+	}
+	for _, item := range v.items {
+		if err := checkMixedKeys(item, seen); err != nil {
+			return err
+		}
+	}
+	return nil
 }

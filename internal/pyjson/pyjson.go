@@ -35,8 +35,18 @@ import (
 // *big.Int, json.Number, maps and slices is written as encoding/json
 // writes it and then re-read, so a struct's JSON field names are used.
 func DumpsTTP(data interface{}) (string, error) {
+	return DumpsTTPWith(data, nil)
+}
+
+// DumpsTTPWith is DumpsTTP where intKey reports the keys that are Python
+// ints, with their digits (Python TTP's dynamic_path_key_to_int): a dict
+// whose keys are all ints is sorted by value and each key written as the
+// int's digits, as json.dumps writes it; a dict with int and str keys
+// fails with the TypeError sort_keys raises in Python. nil reads every
+// key as a str.
+func DumpsTTPWith(data interface{}, intKey func(m map[string]interface{}, k string) (string, bool)) (string, error) {
 	var b strings.Builder
-	if err := (encoder{}).write(&b, data, 0, 0); err != nil {
+	if err := (encoder{intKey: intKey}).write(&b, data, 0, 0); err != nil {
 		return "", err
 	}
 	return b.String(), nil
@@ -61,7 +71,10 @@ const maxDepth = 1000
 
 // encoder writes the indented form, or with compact json.dumps's default
 // form: no newlines, and ", " between items.
-type encoder struct{ compact bool }
+type encoder struct {
+	compact bool
+	intKey  func(m map[string]interface{}, k string) (string, bool)
+}
 
 func (e encoder) newline(b *strings.Builder, level int) {
 	if e.compact {
@@ -120,6 +133,11 @@ func (e encoder) write(b *strings.Builder, v interface{}, level, depth int) erro
 		keys := make([]string, 0, len(v))
 		for k := range v {
 			keys = append(keys, k)
+		}
+		if e.intKey != nil {
+			if done, err := e.writeIntKeyObject(b, v, keys, level, depth); done || err != nil {
+				return err
+			}
 		}
 		return e.writeObject(b, keys, func(k string) interface{} { return v[k] }, level, depth)
 	case []interface{}:
@@ -355,4 +373,46 @@ func Numbers(v interface{}) interface{} {
 		}
 	}
 	return v
+}
+
+// writeIntKeyObject writes m when e.intKey makes any of its keys an int;
+// done is false when none is.
+func (e encoder) writeIntKeyObject(b *strings.Builder, m map[string]interface{}, keys []string, level, depth int) (bool, error) {
+	digits := make(map[string]string, len(keys))
+	for _, k := range keys {
+		if d, ok := e.intKey(m, k); ok {
+			digits[k] = d
+		}
+	}
+	if len(digits) == 0 {
+		return false, nil
+	}
+	if len(digits) != len(keys) {
+		return true, fmt.Errorf("TypeError: '<' not supported between instances of 'str' and 'int' (json.dumps sort_keys with int and str keys)")
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, c := digits[keys[i]], digits[keys[j]]
+		if len(a) != len(c) {
+			return len(a) < len(c)
+		}
+		return a < c
+	})
+	b.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+			if e.compact {
+				b.WriteByte(' ')
+			}
+		}
+		e.newline(b, level+1)
+		writeString(b, digits[k])
+		b.WriteString(": ")
+		if err := e.write(b, m[k], level+1, depth+1); err != nil {
+			return true, err
+		}
+	}
+	e.newline(b, level)
+	b.WriteByte('}')
+	return true, nil
 }

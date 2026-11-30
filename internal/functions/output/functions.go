@@ -292,7 +292,11 @@ func isEqual(data interface{}, args []string, kwargs map[string]interface{}) (in
 // does: json.dumps(data, sort_keys=True, indent=4, separators=(',', ': '))
 // with json.dumps's ensure_ascii, so the text matches TTP's (#200, #208).
 func formatJSON(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	s, err := pyjson.DumpsTTP(data)
+	var intKey func(map[string]interface{}, string) (string, bool)
+	if f, ok := kwargs[IntKeyArg].(func(map[string]interface{}, string) (string, bool)); ok {
+		intKey = f
+	}
+	s, err := pyjson.DumpsTTPWith(data, intKey)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal JSON: %w", err)
 	}
@@ -304,7 +308,7 @@ func formatJSON(data interface{}, args []string, kwargs map[string]interface{}) 
 // yaml.dump(data, default_flow_style=False), which pyfmt.YAMLDump writes
 // byte for byte (#263).
 func formatYAML(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	s, err := pyfmt.YAMLDump(data)
+	s, err := pyfmt.YAMLDumpWith(data, intKeyOptions(kwargs))
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal YAML: %w", err)
 	}
@@ -711,7 +715,21 @@ func formatCSV(data interface{}, args []string, kwargs map[string]interface{}) (
 // (ttp/formatters/pprint_formatter.py): pprint.pformat(data, indent=4),
 // which pyfmt.PFormat writes byte for byte (#279).
 func formatPPrint(data interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	return pyfmt.PFormat(data)
+	return pyfmt.PFormatWith(data, intKeyOptions(kwargs))
+}
+
+// IntKeyArg is the formatter argument that gives the yaml and pprint
+// formatters the results' int keys (dynamic_path_key_to_int): a
+// func(map[string]interface{}, string) (string, bool), as
+// pyfmt.Options.IntKey.
+const IntKeyArg = "_int_key"
+
+// intKeyOptions reads IntKeyArg from kwargs.
+func intKeyOptions(kwargs map[string]interface{}) *pyfmt.Options {
+	if f, ok := kwargs[IntKeyArg].(func(map[string]interface{}, string) (string, bool)); ok {
+		return &pyfmt.Options{IntKey: f}
+	}
+	return nil
 }
 
 // formatTabulate is Python TTP's tabulate formatter

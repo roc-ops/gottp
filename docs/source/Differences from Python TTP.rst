@@ -20,9 +20,11 @@ API
   ``CompileTemplate`` and call ``Parse`` as often as you like; a
   ``CompiledTemplate`` is immutable and safe for concurrent use. The
   Python-style ``NewParser()`` API works as ``ttp()`` does, with a method for
-  each of its entry points and an option for each constructor argument but
-  ``dynamic_path_key_to_int``
-  (`#385 <https://github.com/roc-ops/gottp/issues/385>`_). TTP's keyword
+  each of its entry points and an option for each constructor argument.
+  With ``dynamic_path_key_to_int`` the Go results keep string keys, the
+  json, yaml and pprint formatters write the keys TTP makes ints as TTP
+  does, and anything else that would show them fails the parse
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#dynamic_path_key_to_int-keeps-string-keys-385>`__). TTP's keyword
   arguments go in an options struct, and ``add_function`` takes Go funcs. A
   directory given to ``AddTemplate`` or ``AddInput`` is read in name order,
   where TTP takes the file system's. See :doc:`API reference`.

@@ -63,6 +63,8 @@ type Parser struct {
 	sandbox bool
 	// basePath is Options.BasePath.
 	basePath string
+	// intKeys is Options.DynamicPathKeyToInt.
+	intKeys bool
 }
 
 // Options are the options of NewParserWithOptions.
@@ -84,6 +86,10 @@ type Options struct {
 	// input= path, joined as text (base_path + url). A template's child
 	// <template>s get it from their parent.
 	BasePath string
+	// DynamicPathKeyToInt is Python TTP's
+	// ttp(dynamic_path_key_to_int=True): each template records the result
+	// path keys TTP makes ints (compiled.ParseOptions.IntKeys).
+	DynamicPathKeyToInt bool
 }
 
 // TemplateOptions are the options of AddTemplateWithOptions: the
@@ -168,6 +174,11 @@ type parserTemplate struct {
 	// which the template's <vars> override; varsAfter are those added
 	// after, which override its <vars>.
 	varsBefore, varsAfter map[string]interface{}
+	// knownGetters are the custom variable getters AddFunctions had added
+	// when the template was added: the only custom getters the template
+	// has, as Python TTP's template picks its getters when it is created
+	// (#400).
+	knownGetters map[string]bool
 	// lookups are the lookups AddLookup added to the template.
 	lookups map[string]map[string]interface{}
 	// lookupOrders is the written key order of each of lookups, which
@@ -180,6 +191,9 @@ type parserTemplate struct {
 	// lookupFormed are the template's results before its outputs, as
 	// another template's lookup(template=...) reads them (#306).
 	lookupFormed interface{}
+	// intKeys are the int keys of the template's results, with
+	// Options.DynamicPathKeyToInt; nil without.
+	intKeys *compiled.IntKeys
 }
 
 // NewParser creates a new Python-compatible parser
@@ -199,6 +213,7 @@ func NewParserWithOptions(options *Options) *Parser {
 	if options != nil {
 		p.sandbox = options.Sandbox
 		p.basePath = options.BasePath
+		p.intKeys = options.DynamicPathKeyToInt
 		maps.Copy(p.vars, options.Vars)
 	}
 	return p
@@ -286,9 +301,19 @@ func (p *Parser) AddTemplateWithOptions(template string, options *TemplateOption
 // addTemplates adds templates to the parser, each starting with the
 // parser's variables, as Python TTP's _template_class gets ttp_vars.
 func (p *Parser) addTemplates(templates []*parserTemplate) {
+	known := make(map[string]bool)
+	if p.functions != nil {
+		for name := range p.functions.Variable {
+			known[name] = true
+		}
+	}
 	for _, t := range templates {
 		t.varsBefore = maps.Clone(p.vars)
+		t.knownGetters = known
 		t.results = []interface{}{}
+		if p.intKeys {
+			t.intKeys = compiled.NewIntKeys()
+		}
 	}
 	p.templates = append(p.templates, templates...)
 }
@@ -740,6 +765,11 @@ func (p *Parser) parseOptions(i int) *compiled.ParseOptions {
 		LookupKeyOrders: t.lookupOrders,
 		Functions:       p.functions,
 		ClearedInputs:   t.clearedInputs,
+		// Variables added after the template override its <vars> but
+		// not its getters, which TTP picked when the template was added.
+		LateVars:             t.varsAfter,
+		KnownVariableGetters: t.knownGetters,
+		IntKeys:              t.intKeys,
 		// lookup(template=...) reads the first template of that name in
 		// TTP's _templates (#306): an earlier one's results of this
 		// parse, a per_input template's own results so far, or else the
@@ -761,15 +791,15 @@ func (p *Parser) parseOptions(i int) *compiled.ParseOptions {
 
 // templateVars returns the variables to parse t with, which the parse
 // puts over t's <vars>: the parser's variables when t was added, but not
-// those t's <vars> sets, and then every variable added since.
+// those t's <vars> sets. The variables added since go over them as
+// ParseOptions.LateVars (parseOptions).
 func (p *Parser) templateVars(t *parserTemplate) map[string]interface{} {
-	vars := make(map[string]interface{}, len(t.varsBefore)+len(t.varsAfter))
+	vars := make(map[string]interface{}, len(t.varsBefore))
 	for k, v := range t.varsBefore {
 		if _, ok := t.compiled.Vars[k]; !ok {
 			vars[k] = v
 		}
 	}
-	maps.Copy(vars, t.varsAfter)
 	return vars
 }
 
@@ -967,6 +997,9 @@ func (p *Parser) ClearResult(names ...string) {
 			continue
 		}
 		t.formed = nil
+		if t.intKeys != nil {
+			t.intKeys = compiled.NewIntKeys()
+		}
 		if _, ok := t.results.(map[string]interface{}); ok {
 			// A per_template result is a dict, which clear() empties.
 			t.results = map[string]interface{}{}

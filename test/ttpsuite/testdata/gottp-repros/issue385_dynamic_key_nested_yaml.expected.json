@@ -1,0 +1,3 @@
+[
+ "- vlans:\n    3:\n      ports:\n        1: {}\n    20:\n      ports:\n        3: {}\n        12: {}\n"
+]

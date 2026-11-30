@@ -1,0 +1,4 @@
+<group name="x.{{ k }}">
+k {{ k }} {{ v }}
+</group>
+<output format="pprint"/>

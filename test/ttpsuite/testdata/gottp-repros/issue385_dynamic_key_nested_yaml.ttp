@@ -1,0 +1,7 @@
+<group name="vlans.{{ vid }}">
+vlan {{ vid }}
+<group name="ports.{{ p }}">
+ port {{ p }}
+</group>
+</group>
+<output format="yaml"/>

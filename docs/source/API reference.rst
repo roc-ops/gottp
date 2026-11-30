@@ -424,9 +424,19 @@ child ``<template>`` tags adds one item per child. ``ResultDictionary`` keys
 the same results by template name, as ``result(structure="dictionary")``.
 
 TTP's ``parse(one, multi)`` pick single or multiple processes; gottp parses
-in the calling goroutine. ``ttp()``'s ``dynamic_path_key_to_int``
-(`#385 <https://github.com/roc-ops/gottp/issues/385>`_) and
-``add_function``'s ``add_ttp`` have no counterpart yet.
+in the calling goroutine. ``add_function``'s ``add_ttp`` has no counterpart
+yet. ``ttp()``'s ``dynamic_path_key_to_int`` is
+``ParserOptions.DynamicPathKeyToInt`` (``ParseOptions.DynamicPathKeyToInt``
+for ``CompiledTemplate``): the Go results keep string keys (an int's
+decimal text, ``"7"`` for ``007``, as TTP's json writes it), and the json,
+yaml and pprint formatters write the keys TTP makes ints as ints.
+
+As in TTP, a template picks its variable getters when it is added: a
+variable from ``ParserOptions.Vars`` or ``AddVars`` before ``AddTemplate``
+that names a getter is a getter, a value ``AddVars`` adds after it is used
+only when the template's getter of that name finds nothing, and a custom
+getter ``AddFunction`` adds after ``AddTemplate`` is not one for that
+template.
 
 Example
 -------

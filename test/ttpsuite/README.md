@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,7 +10,7 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 197 / skipped-by-issue 2 / design 6 of 205
-gottp repros: pass 1005 / skipped-by-issue 2 / design 36 of 1043
+gottp repros: pass 1031 / skipped-by-issue 2 / design 37 of 1070
 source-map parity: same 1242 / diverge 0 of 1242
 stream snapshots: 796 streamable of 1242 cases
 ```
@@ -34,7 +34,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 
 ## gottp repros
 
-`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order, each with an optional `"template_name"` for TTP's `add_input`) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). An optional `NAME.options.json` (`{"structure": "dictionary"}`) gives the `structure` argument of TTP's `result()`, and the Go runner then calls `ResultDictionary()`; `{"method": "get_template"}` (or `"get_input_load"`) calls that method instead of parsing, as a suite case's `method` does. A repro of a template with child `<template>`s gives its inputs `"template_name": "_all_"`: TTP's `add_input` adds data to the top template by default, which TTP drops when it has child templates, while gottp's `AddInput` adds it to every template, so the Go runner accepts only `""` and `"_all_"` as `template_name` and fails the repro on any other value. The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s, or a file or directory that it reads (an `<input url=...>`, a group's `input=`, a template given as a path), is `NAME.extended` in the same directory: both runners copy those files and directories to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. A repro that reads a directory with several files keeps its result independent of their order (`results="per_template"` with a dynamic path, or filters that keep one file), since TTP takes the file system's order and gottp sorts the names. An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
+`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order, each with an optional `"template_name"` for TTP's `add_input`) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). An optional `NAME.options.json` (`{"structure": "dictionary"}`) gives the `structure` argument of TTP's `result()`, and the Go runner then calls `ResultDictionary()`; `{"method": "get_template"}` (or `"get_input_load"`) calls that method instead of parsing, as a suite case's `method` does. `"vars"` is TTP's `ttp(vars=...)` (`ParserOptions.Vars`), `"vars_after"` an `add_vars` after the template is added (`AddVars`), and `"dynamic_path_key_to_int": true` TTP's `ttp()` argument (`ParserOptions.DynamicPathKeyToInt`); the source-map and stream tests, which parse with `CompiledTemplate`, leave out a repro that sets any of them. A repro of a template with child `<template>`s gives its inputs `"template_name": "_all_"`: TTP's `add_input` adds data to the top template by default, which TTP drops when it has child templates, while gottp's `AddInput` adds it to every template, so the Go runner accepts only `""` and `"_all_"` as `template_name` and fails the repro on any other value. The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s, or a file or directory that it reads (an `<input url=...>`, a group's `input=`, a template given as a path), is `NAME.extended` in the same directory: both runners copy those files and directories to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. A repro that reads a directory with several files keeps its result independent of their order (`results="per_template"` with a dynamic path, or filters that keep one file), since TTP takes the file system's order and gottp sorts the names. An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
 
 | Repro | Issue |
 |---|---|
@@ -1038,6 +1038,33 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue371_match_sformat_positional_fields` | the match `sformat` is `str.format(value)`: `{0}-{0}`, `{:>5}`, `{!r}`, `{0[0]}` (#371) | passes |
 | `issue371_match_sformat_named_field_keeps_value` | a named field (`{x}`) keeps the value, as TTP's `KeyError` does, and later functions still run (#371) | passes |
 | `issue371_match_sformat_int_format_spec` | `{:,}` and `{:08.2f}` on a `to_int` value (#371) | passes |
+| `issue399_ttp_vars_getter` | `ttp(vars={"v": "gethostname"})`: `v` is the hostname (#399) | passes |
+| `issue399_ttp_vars_getter_not_found` | ...and undefined for an input without a prompt (#399) | passes |
+| `issue399_ttp_vars_getter_vars_tag_wins` | a `<vars>` value of the name is no getter (#399) | passes |
+| `issue399_ttp_vars_getter_child_template` | child templates get the getter too (#399) | passes |
+| `issue399_add_vars_after_is_text` | `add_vars` after the template: the getter's name is text (#399) | passes |
+| `issue399_ttp_vars_getter_add_vars_after` | a value `add_vars` adds after the template doesn't stop a `ttp(vars=...)` getter (#399) | passes |
+| `issue399_vars_tag_getter_add_vars_after` | ...nor a `<vars>` getter (#399) | passes |
+| `issue399_vars_tag_getter_add_vars_after_not_found` | ...whose variable takes the added value for an input without a prompt (#399) | passes |
+| `issue399_output_condition_add_vars_after` | an output `condition=` sees the value added after the template (#399) | passes |
+| `issue399_output_condition_ttp_vars_getter` | ...and no value for a `ttp(vars=...)` getter (#399) | passes |
+| `issue385_dynamic_key_results` | `dynamic_path_key_to_int`: the results' keys, dynamic and static, as json gives them (#385) | passes |
+| `issue385_dynamic_key_json` | `format="json"` sorts the int keys by value (#385) | passes |
+| `issue385_dynamic_key_yaml` | `format="yaml"` writes `9:`, `10:`, `100:` (#385) | passes |
+| `issue385_dynamic_key_pprint` | `format="pprint"` writes `{9: ...}` (#385) | passes |
+| `issue385_dynamic_key_leading_zero_yaml` | `010` is the int `10` (#385) | passes |
+| `issue385_dynamic_key_mixed_pprint` | pprint puts int keys before str keys (#385) | passes |
+| `issue385_dynamic_key_nested_yaml` | int keys at two levels (#385) | passes |
+| `issue385_dynamic_key_traverse_yaml` | `traverse` keeps the int keys (#385) | passes |
+| `issue385_second_record_at_int_key` | a second record at `static.5`: TTP sets `static` to `None`; gottp fails the parse (#385) | design |
+| `issue385_dynamic_key_leading_zero_results` | the key `007` is `"7"` in the results, as TTP's json writes the int 7 (#385) | passes |
+| `issue385_dynamic_key_unicode_digits_results` | the key `١٠` is `"10"` (#385) | passes |
+| `issue385_dynamic_key_one_int_list` | `01` and `1` at a `*` path are one int key and one list (#385) | passes |
+| `issue385_null_path_str_key` | a key of digits after `_` finds a str key of that text (#385) | passes |
+| `issue385_lookup_group_str_misses_int_key` | `lookup` with `group=`: the str `"10"` doesn't find the int key 10 (#385) | passes |
+| `issue385_lookup_group_int_finds_int_key` | ...and the int 10 (`to_int`) does (#385) | passes |
+| `issue385_lookup_group_path_int_key` | ...nor does the path `a.7.vl` walk through the int key 7 (#385) | passes |
+| `issue385_match_lookup_group_earlier_input` | the match function's `lookup` with `group=` on an earlier input's results misses the int key (#385) | passes |
 
 ## Source-map parity
 

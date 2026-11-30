@@ -1,0 +1,10 @@
+[
+ {
+  "name": "in1",
+  "data": "vlan 10 data\n"
+ },
+ {
+  "name": "in2",
+  "data": "port 1 10\n"
+ }
+]

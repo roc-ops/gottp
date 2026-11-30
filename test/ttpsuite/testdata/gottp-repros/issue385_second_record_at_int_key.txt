@@ -1,0 +1,2 @@
+static s1
+static s2
