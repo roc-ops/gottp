@@ -119,9 +119,13 @@ func Bind(c *call.Call) *Binding {
 	}
 	if getArgFromVars[c.Name] {
 		// get_arg_from_vars looks each positional argument up in a dict:
-		// a list or a dict raises when TTP builds the template.
-		for _, a := range c.Args {
-			if unhashable(a) {
+		// a list or a dict, or a tuple holding one, raises when TTP builds
+		// the template. Any other tuple is hashable (equal(("a",))).
+		for i, a := range c.Args {
+			if kind := c.Unhashable(i); kind != "" {
+				return &Binding{Err: pymethod.Raise("TypeError", "unhashable type: '%s'", kind)}
+			}
+			if !c.IsTuple(i) && unhashable(a) {
 				return &Binding{Err: unhashableError(a)}
 			}
 		}

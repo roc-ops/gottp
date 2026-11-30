@@ -68,12 +68,6 @@ func (r *Registry) registerBuiltins() {
 	r.RegisterConditionFunctions()
 }
 
-
-
-
-
-
-
 // join is TTP's join(data, char) (ttp/match/string.py): a list is joined
 // with char, as Python's char.join(data), and any other value is returned
 // unchanged (#234). As in Python, a list item that isn't a string raises
@@ -110,53 +104,39 @@ func ip(value interface{}, args []string, kwargs map[string]interface{}) (interf
 	return str, nil // Return as-is if not valid IP
 }
 
-// macEUI converts MAC address to EUI format (matching Python TTP behavior)
-// Python TTP: removes delimiters, converts to lowercase, formats with colons
-// Example: "0007.1122.7a73" -> "00:07:11:22:7a:73"
+// macEUI converts a MAC address to EUI format, as TTP's mac_eui does:
+// it removes the delimiters [.:-], lowercases, pads an alphanumeric
+// result of fewer than 12 characters with "0"s and joins it in pairs
+// with colons ("0007.1122.7a73" -> "00:07:11:22:7a:73"). Text that isn't
+// alphanumeric after that (also empty text, or text with spaces) is
+// returned unchanged. Like TTP, it doesn't strip the value.
 func macEUI(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
-	str := strings.TrimSpace(fmt.Sprintf("%v", value))
-
-	// Optimize separator removal: use a single pass with strings.Map
-	// This is more efficient than multiple ReplaceAll calls
+	str := fmt.Sprintf("%v", value)
 	var buf strings.Builder
-	buf.Grow(len(str)) // Pre-allocate capacity
-
+	buf.Grow(len(str))
 	for _, r := range str {
 		if r != ':' && r != '-' && r != '.' {
 			buf.WriteRune(r)
 		}
 	}
-	str = buf.String()
-
-	// Convert to lowercase (matching Python TTP behavior)
-	str = strings.ToLower(str)
-
-	// Validate: should only contain letters and numbers
-	if !isAlphanumeric(str) {
-		return value, nil // Return original if not alphanumeric
+	mac := pymethod.Lower(buf.String())
+	if !pymethod.IsAlnum(mac) {
+		return value, nil
 	}
-
-	// Pad with zeros if length is less than 12 (handles trailing zeros stripped by devices)
-	if len(str) < 12 {
-		str = str + strings.Repeat("0", 12-len(str))
+	rs := []rune(mac)
+	for len(rs) < 12 {
+		rs = append(rs, '0')
 	}
-
-	// Convert to EUI format with colons (xx:xx:xx:xx:xx:xx) - lowercase
-	if len(str) == 12 {
-		// Use string concatenation instead of fmt.Sprintf for better performance
-		result := str[0:2] + ":" + str[2:4] + ":" + str[4:6] + ":" +
-			str[6:8] + ":" + str[8:10] + ":" + str[10:12]
-		return result, nil
-	}
-	return str, nil
-}
-
-// isAlphanumeric checks if a string contains only alphanumeric characters
-func isAlphanumeric(s string) bool {
-	for _, r := range s {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
-			return false
+	var out strings.Builder
+	for i := 0; i < len(rs); i += 2 {
+		if i > 0 {
+			out.WriteByte(':')
 		}
+		end := i + 2
+		if end > len(rs) {
+			end = len(rs)
+		}
+		out.WriteString(string(rs[i:end]))
 	}
-	return true
+	return out.String(), nil
 }

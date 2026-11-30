@@ -573,6 +573,7 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 		variable := e.parseVariableWithVars(match[1], vars)
 		variables = append(variables, variable)
 	}
+	dropSetOnlyLineRegexes(line, variables)
 
 	// Of the line's default() variables without a pattern of their own,
 	// only the last keeps the .*? fallback (#64), so it can match a
@@ -651,6 +652,29 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 	}
 
 	return variables
+}
+
+// dropSetOnlyLineRegexes gives the set() variables of line, a line of
+// text whose only variables are set() variables and indicators (a
+// CompiledPattern.SetMatchLine line), the regex .*?, whatever regex
+// their functions give them: TTP's regex_deleteVar cuts the line's regex
+// at a set() variable, so its ROW, _line_, DIGIT or re() doesn't count,
+// and set_func checks the line's text instead. With its own regex
+// "foo {{ y | ROW | set("a") }}" didn't match "foo", which TTP sets.
+func dropSetOnlyLineRegexes(line string, variables []*MatchVariable) {
+	byName := make(map[string]*MatchVariable, len(variables))
+	for _, v := range variables {
+		v.HasSet = hasFunctionNamed(v, "set")
+		byName[v.Name] = v
+	}
+	if setMatchLine(line, byName) == "" {
+		return
+	}
+	for _, v := range variables {
+		if v.HasSet && !hasFunctionNamed(v, VarIgnore) {
+			v.Pattern = `.*?`
+		}
+	}
 }
 
 // canMatchSpace reports whether regex pat can match a space: it has a

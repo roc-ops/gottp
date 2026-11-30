@@ -68,7 +68,7 @@ A ``<vars>`` tag with a ``name`` attribute also saves its variables in the resul
 * Before the input's group records, the paths in sorted order, like a record: with ``results="per_template"`` the entries of several inputs at one path make a list, and a group that saves at the same path adds its records after them.
 * The path can hold ``{{ variables }}``: the tag's own variables (which are then not saved) or any template variable, such as a getter. A path that can't be formed is skipped.
 * A variable a getter left undefined (``gethostname`` on text without a prompt) is left out.
-* A tag that loads no variables (``{}`` in ``load="json"``, an empty body) saves nothing at its path, as in TTP (`#393 <https://github.com/roc-ops/gottp/issues/393>`_).
+* A tag that loads no variables (``{}`` in ``load="json"``, a body that is only a newline) saves nothing at its path, as in TTP (`#393 <https://github.com/roc-ops/gottp/issues/393>`_). A tag whose body TTP loads as ``None`` fails the compile with TTP's ``AttributeError: 'NoneType' object has no attribute 'keys'``: an empty body (``<vars name="v"></vars>``), a ``json`` body that doesn't parse or is ``null``, a ``yaml`` body that is null and a ``python`` body of only comments (`#403 <https://github.com/roc-ops/gottp/issues/403>`_). A ``python`` body with a syntax error, which TTP loads as ``None`` too, isn't caught yet (`#413 <https://github.com/roc-ops/gottp/issues/413>`_).
 
 **YAML Format**
 

@@ -581,21 +581,25 @@ func emptyFirstLoop(re *syntax.Regexp) bool {
 }
 
 // emptyLoopCaptures returns the capture groups of re that can match empty
-// inside a repetition (of more than one iteration) whose body can match
-// empty, or nil. Python's re runs one more iteration of such a repetition
-// once the text is used up, which matches empty and sets those groups to
-// an empty capture at the match's end: (a|)+ on "a" gives group 1 "",
-// (\d*\.?)+ on "1.2" gives "". Go's regexp never runs that iteration and
-// keeps the capture of the one before ("a", "2"), so the matches are the
-// same but these captures differ (#337). A group that can't match empty,
-// such as (a) in (?:(a)|)+, keeps its last capture in both.
+// inside a greedy repetition without a maximum (*, +, {n,}) whose body can
+// match empty, or nil. Python's re runs one more iteration of such a
+// repetition once the text is used up, which matches empty and sets those
+// groups to an empty capture at the match's end: (a|)+ on "a" gives group
+// 1 "", (\d*\.?)+ on "1.2" gives "". Go's regexp never runs that
+// iteration and keeps the capture of the one before ("a", "2"), so the
+// matches are the same but these captures differ (#337). A group that
+// can't match empty, such as (a) in (?:(a)|)+, keeps its last capture in
+// both. A bounded repetition ((a|){1,3}), which Go runs as optional
+// copies of its body, and a lazy one ((a?)+?, (a|)*?b) capture what
+// Python's do: TestEmptyLoopCaptureReplacement checks them against
+// Python's results.
 func emptyLoopCaptures(re *syntax.Regexp) map[int]bool {
 	var caps map[int]bool
 	var walk func(re *syntax.Regexp, inLoop bool)
 	walk = func(re *syntax.Regexp, inLoop bool) {
 		switch re.Op {
 		case syntax.OpStar, syntax.OpPlus, syntax.OpRepeat:
-			if (re.Op != syntax.OpRepeat || re.Max < 0 || re.Max > 1) && nullable(re.Sub[0]) {
+			if re.Flags&syntax.NonGreedy == 0 && (re.Op != syntax.OpRepeat || re.Max < 0) && nullable(re.Sub[0]) {
 				inLoop = true
 			}
 		case syntax.OpCapture:

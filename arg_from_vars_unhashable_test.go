@@ -1,6 +1,7 @@
 package gottp
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,11 @@ func TestArgFromVarsUnhashableFailsCompile(t *testing.T) {
 		{`exclude("x", [1])`, "list"},
 		{`sformat([1])`, "list"},
 		{`contains_re(["a"])`, "list"},
+		// A tuple holding a list or a dict, at any depth, is unhashable.
+		{`equal(("a", ["b"]))`, "list"},
+		{`equal(("a", {"b": 1}))`, "dict"},
+		{`equal(("a", (1, [2])))`, "list"},
+		{`contains("b", ("a", [1]))`, "list"},
 	} {
 		_, err := CompileTemplate("<group name=\"g\">\nv {{ v | " + tt.fn + " }}\n</group>")
 		if err == nil || !strings.Contains(err.Error(), "TypeError: unhashable type: '"+tt.kind+"'") {
@@ -24,9 +30,33 @@ func TestArgFromVarsUnhashableFailsCompile(t *testing.T) {
 	}
 	// A tuple is hashable, and other functions don't look their arguments
 	// up at load.
-	for _, fn := range []string{`sformat((1, 2))`, `is_in([1])`} {
+	for _, fn := range []string{`sformat((1, 2))`, `is_in([1])`, `equal((("a",), "b"))`} {
 		if _, err := CompileTemplate("<group name=\"g\">\nv {{ v | " + fn + " }}\n</group>"); err != nil {
 			t.Errorf("%s: err = %v, want none", fn, err)
+		}
+	}
+}
+
+// A tuple argument of equal or notequal is hashable: TTP compares the
+// value with it, which a string never equals, so equal(("a",)) drops the
+// match and notequal(("a",)) keeps it; gottp failed the parse with
+// "unhashable type: 'list'".
+func TestArgFromVarsTupleCompares(t *testing.T) {
+	for _, tt := range []struct{ fn, want string }{
+		{`equal(("a",))`, `[{}]`},
+		{`notequal(("a",))`, `[{"g":{"x":"a"}}]`},
+	} {
+		c, err := CompileTemplate("<group name=\"g\">\nv {{ x | " + tt.fn + " }}\n</group>")
+		if err != nil {
+			t.Fatalf("%s: %v", tt.fn, err)
+		}
+		res, err := c.Parse(Inputs{"Default_Input": "v a\n"}, nil, nil)
+		if err != nil {
+			t.Fatalf("%s: parse: %v", tt.fn, err)
+		}
+		b, _ := json.Marshal(res)
+		if string(b) != tt.want {
+			t.Errorf("%s: got %s, want %s", tt.fn, b, tt.want)
 		}
 	}
 }

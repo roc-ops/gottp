@@ -48,7 +48,7 @@ Action functions transform match results into desired state.
    * - ``join`` ✅
      - ``join(char)``: join a list of strings into a string with ``char``, as Python's ``char.join()``. A value that isn't a list is returned unchanged (``to_int | join(",")`` keeps the int), and a list item that isn't a string raises ``TypeError``, as in TTP. The argument is required, as in TTP: ``join`` alone raises ``TypeError``
    * - ``mac_eui`` ✅
-     - Transform MAC address to EUI format (e.g., "00:07:11:22:7a:73")
+     - Transform MAC address to EUI format (e.g., "00:07:11:22:7a:73"), as TTP's: remove ``.``, ``:`` and ``-``, lowercase, pad with ``0`` to 12 characters and join in pairs with ``:``. A value that isn't then letters and digits (one with spaces, an empty one) is kept as it is; the value isn't stripped
    * - ``count`` ✅
      - ``count(var="name", globvar="name")``: add one to an input variable (``var``) or a variable kept across inputs (``globvar``) on every match, keeping the value. A ``<vars name>`` tag saves an input variable's total; a ``set()`` default naming it gets the total. A group reading a variable that ``count`` adds to (through a default, a match function argument or ``functions=``) can't be streamed; a ``count`` nobody reads can.
    * - ``record`` ✅
@@ -80,7 +80,7 @@ Action functions transform match results into desired state.
    * - ``sformat`` ✅
      - ``sformat(string)``: ``string`` with each ``{}`` replaced by the value's ``str()``. A ``string`` that isn't a string raises ``AttributeError``, as in TTP
    * - ``resub`` ✅
-     - ``resub(old, new, count=1)``: Python's ``re.sub``. It replaces the first match by default. The replacement uses Python's syntax (``\1``, ``\g<name>``; ``$`` is a plain character). ``old`` can name a template variable: its value is matched as plain text (``re.escape``), as in TTP. A replacement that names a group that can match empty inside a repeated group that can match empty (``\1`` of ``(a|)+``) fails: Python's capture is that of the repetition's last, empty, iteration, which gottp's regex engine doesn't run (`#337 <https://github.com/roc-ops/gottp/issues/337>`_)
+     - ``resub(old, new, count=1)``: Python's ``re.sub``. It replaces the first match by default. The replacement uses Python's syntax (``\1``, ``\g<name>``; ``$`` is a plain character). ``old`` can name a template variable: its value is matched as plain text (``re.escape``), as in TTP. A replacement that names a group that can match empty inside a greedy repetition without a maximum whose body can match empty (``\1`` of ``(a|)+``; not of ``(a|){1,3}`` or ``(a|)+?``) fails: Python's capture is that of the repetition's last, empty, iteration, which gottp's regex engine doesn't run (`#337 <https://github.com/roc-ops/gottp/issues/337>`_)
    * - ``prepend`` ✅
      - Prepend provided string at the beginning of match result
    * - ``append`` ✅

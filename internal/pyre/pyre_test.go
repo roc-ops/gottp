@@ -194,6 +194,7 @@ func TestEmptyLoopCaptureReplacement(t *testing.T) {
 		{`((a)|b?)+`, `<\1>`, "ab"},
 		{`(a?)+`, `<\g<1>>`, "aa"},
 		{`(?P<x>a|)*`, `<\g<x>>`, "a"},
+		{`(a|){2,}`, `<\1>`, "a"},
 	} {
 		re, err := Compile(tc.pattern)
 		if err != nil {
@@ -214,6 +215,14 @@ func TestEmptyLoopCaptureReplacement(t *testing.T) {
 		{`(?:(a)|)+`, `<\1>`, "a", "<a><>"},
 		{`(a|b)+`, `<\1>`, "ab", "<b>"},
 		{`(a|)`, `<\1>`, "a", "<a><>"},
+		// A bounded or lazy repetition captures what Python's does (the
+		// results are Python's re.sub).
+		{`(a|){1,3}`, `<\1>`, "a", "<><>"},
+		{`(a|){1,3}`, `<\1>`, "aaaa", "<a><><>"},
+		{`(a|){2}`, `<\1>`, "a", "<><>"},
+		{`(\d*\.?){1,4}`, `<\1>`, "1.2", "<><>"},
+		{`(a?)+?`, `<\1>`, "aa", "<a><a><>"},
+		{`(a|)*?b`, `<\1>`, "aab", "<a>"},
 	} {
 		re, err := Compile(tc.pattern)
 		if err != nil {

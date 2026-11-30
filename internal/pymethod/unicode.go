@@ -238,3 +238,20 @@ func decimalValue(r rune) rune {
 	}
 	return (r - start) % 10
 }
+
+// Lower is Python's str.lower.
+func Lower(s string) string { return pyLower(s) }
+
+// IsAlnum is Python's str.isalnum: s is not empty and every character
+// is alphanumeric.
+func IsAlnum(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !isAlnum(r) {
+			return false
+		}
+	}
+	return true
+}

@@ -1,0 +1,9 @@
+re aabb.ccdd.eeff  
+re aabb.ccdd.eeff	
+re 
+ aa-bb 
+w aabbccddeeff0011
+w aabbccddeeff001
+w ...
+w ÄBCDEF
+w aabbc

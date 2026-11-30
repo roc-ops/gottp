@@ -576,27 +576,24 @@ var getArgFromVars = map[string]bool{
 }
 
 // unhashableVarsArg fails the compile on a list or dict positional
-// argument of a getArgFromVars function: TTP's dict lookup of it raises
-// TypeError when the template loads, whatever the data (#373). gottp
-// raised it only when a match reached the call.
+// argument of a getArgFromVars function, or a tuple holding one at any
+// depth (equal(("a", ["b"]))): TTP's dict lookup of it raises TypeError
+// when the template loads, whatever the data (#373). gottp raised it only
+// when a match reached the call.
 func unhashableVarsArg(scope string, cl *call.Call) error {
 	if !getArgFromVars[cl.Name] {
 		return nil
 	}
-	for i, a := range cl.Args {
-		kind := ""
-		switch a.(type) {
-		case []interface{}:
-			if cl.IsTuple(i) {
-				continue // a tuple is hashable
-			}
-			kind = "list"
-		case map[string]interface{}:
-			kind = "dict"
-		default:
+	for i := range cl.Args {
+		kind := cl.Unhashable(i)
+		if kind == "" {
 			continue
 		}
-		return fmt.Errorf("%s: %s: TypeError: unhashable type: '%s': Python TTP looks argument %d up among the template variables when it loads the template, which fails on a %s", scope, cl.Text, kind, i+1, kind)
+		what := "a " + kind
+		if cl.IsTuple(i) {
+			what = "a tuple holding a " + kind
+		}
+		return fmt.Errorf("%s: %s: TypeError: unhashable type: '%s': Python TTP looks argument %d up among the template variables when it loads the template, which fails on %s", scope, cl.Text, kind, i+1, what)
 	}
 	return nil
 }

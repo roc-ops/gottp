@@ -150,7 +150,8 @@ Matching and regexes
   repetition at the empty match; one that tries a non-empty match first, such as
   ``(a|)+``, matches as in Python but captures its last non-empty iteration,
   where Python captures a last empty one, so a ``resub`` or ``resuball``
-  replacement that names such a group fails
+  replacement that names such a group in a greedy repetition without a
+  maximum fails
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-repeated-group-that-can-match-empty-337>`__).
 * A scoped ``(?a:...)`` negated category at the start of a regex (``(?a:\S)``)
   finds what Python's regex engine matches; CPython's ``re.search`` skips

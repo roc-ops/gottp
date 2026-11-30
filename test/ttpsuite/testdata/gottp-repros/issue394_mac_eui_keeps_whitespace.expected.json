@@ -1,0 +1,63 @@
+[
+ [
+  {
+   "re": [
+    {
+     "m": "aabb.ccdd.eeff  "
+    },
+    {
+     "m": "aabb.ccdd.eeff\t"
+    },
+    {
+     "m": ""
+    }
+   ],
+   "line": [
+    {
+     "m": "re aabb.ccdd.eeff  "
+    },
+    {
+     "m": "re aabb.ccdd.eeff\t"
+    },
+    {
+     "m": "re "
+    },
+    {
+     "m": " aa-bb "
+    },
+    {
+     "m": "w aabbccddeeff0011"
+    },
+    {
+     "m": "w aabbccddeeff001"
+    },
+    {
+     "m": "w ..."
+    },
+    {
+     "m": "w ÄBCDEF"
+    },
+    {
+     "m": "w aabbc"
+    }
+   ],
+   "word": [
+    {
+     "m": "aa:bb:cc:dd:ee:ff:00:11"
+    },
+    {
+     "m": "aa:bb:cc:dd:ee:ff:00:1"
+    },
+    {
+     "m": "..."
+    },
+    {
+     "m": "äb:cd:ef:00:00:00"
+    },
+    {
+     "m": "aa:bb:c0:00:00:00"
+    }
+   ]
+  }
+ ]
+]
