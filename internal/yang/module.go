@@ -21,6 +21,7 @@ type ModuleSet struct {
 	patternUses    map[string]patternUse // pattern string -> whether it is used with invert-match
 	orphans        map[string][]string   // module not loaded -> loaded submodules that belong to it
 	ambiguous      map[string][]string   // prefix several modules claim -> those modules, sorted
+	deviated       map[*yang.Entry]bool  // entries a deviation changes
 }
 
 // NewModuleSet creates a new empty ModuleSet
@@ -28,10 +29,19 @@ func NewModuleSet() *ModuleSet {
 	return &ModuleSet{
 		modules:        make(map[string]*yang.Module),
 		schemas:        make(map[string]*yang.Entry),
-		mset:           yang.NewModules(),
+		mset:           newModules(),
 		addedModules:   make(map[string]bool),
 		prefixToModule: make(map[string]string),
 	}
+}
+
+// newModules returns an empty goyang module set that keeps each entry's
+// uses statements (Entry.Uses), so the validator can tell a node a uses
+// with a when or if-feature added (conditional).
+func newModules() *yang.Modules {
+	ms := yang.NewModules()
+	ms.ParseOptions.StoreUses = true
+	return ms
 }
 
 // AddModule adds a YANG module to the set
@@ -145,6 +155,14 @@ func (ms *ModuleSet) ProcessAllModules() (err error) {
 	}
 	ms.ambiguous = make(map[string][]string)
 	ms.assignPrefixes(modulePrefixes)
+	ms.deviated = map[*yang.Entry]bool{}
+	for _, entry := range ms.schemas {
+		for _, d := range entry.Deviations {
+			if target := entry.Find(d.DeviatedPath); target != nil {
+				ms.deviated[target] = true
+			}
+		}
+	}
 
 	return ms.registerSubmodules()
 }
@@ -338,6 +356,13 @@ func (ms *ModuleSet) patternModifier(p string) (invert, ambiguous bool) {
 	return use == patternInverted, use == patternPlain|patternInverted
 }
 
+// isDeviated reports whether a deviation changes entry.
+func (ms *ModuleSet) isDeviated(entry *yang.Entry) bool {
+	ms.mu.RLock()
+	defer ms.mu.RUnlock()
+	return ms.deviated[entry]
+}
+
 // GetModule retrieves a module by name
 func (ms *ModuleSet) GetModule(name string) (*yang.Module, bool) {
 	ms.mu.RLock()
@@ -382,7 +407,7 @@ func (ms *ModuleSet) Clear() {
 	ms.schemas = make(map[string]*yang.Entry)
 	ms.addedModules = make(map[string]bool)
 	ms.prefixToModule = make(map[string]string)
-	ms.mset = yang.NewModules() // Reset the shared Modules instance
+	ms.mset = newModules() // Reset the shared Modules instance
 	ms.patternUses = nil
 	ms.orphans = nil
 	ms.ambiguous = nil

@@ -282,8 +282,8 @@ type treeRun struct {
 	matches []patternMatch
 	nextDef int // position of the next default start, past the input
 
-	// top0 holds the records saved at the top group's path, for YANG
-	// validation; itemized holds the top group's itemized values.
+	// top0 holds the records saved at the top group's path, the group's
+	// result; itemized holds the top group's itemized values.
 	top0       []map[string]interface{}
 	itemized   []interface{}
 	isItemized bool
@@ -294,10 +294,26 @@ type treeRun struct {
 	// ic is where itemize with a path saves (the input's results).
 	ic itemizeCtx
 
+	// topYang and topYangSM are the records YANG validates at the top
+	// group's path, as they were parsed (see flatSaver.yangRecs), and
+	// their smRecords when source maps are on.
+	topYang   []map[string]interface{}
+	topYangSM []*smRecord
+
 	// yangOrder and yangLists collect each nested group's records per
-	// parent record, for YANG validation once the tree is complete.
+	// parent record, for YANG validation once the tree is complete, and
+	// yangSMs their smRecords.
 	yangOrder []yangKey
 	yangLists map[yangKey][]map[string]interface{}
+	yangSMs   map[yangKey][]*smRecord
+	// yangFills are the copies YANG validates of records a "**" path
+	// merged, which the child records saved into the merged map after
+	// them don't reach; result adds that data to them (fillYANG).
+	yangFills []yangFill
+	// yangIncomplete holds the records YANG validates (by identity) that
+	// hold only some of their data: an itemized record of a group with
+	// children, whose records are saved nowhere.
+	yangIncomplete map[uintptr]bool
 	// pathVals holds, per saved record of a yang= group (by identity), the
 	// path-variable values forming its path removed from it, so YANG
 	// validates the record as it was matched.
@@ -307,6 +323,12 @@ type treeRun struct {
 type yangKey struct {
 	g      *treeGroup
 	parent int
+}
+
+// yangFill is the copy rec YANG validates of a record a "**" path merged
+// into stored, the map in the results.
+type yangFill struct {
+	rec, stored map[string]interface{}
 }
 
 // parseTree parses a top group with child groups (see the top of this file).
@@ -326,7 +348,7 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 	if t.results == nil {
 		t.results = make(map[string]interface{})
 	}
-	t.ic = itemizeCtx{root: t.results, dyn: r.pathResolver.dynPathCache}
+	t.ic = itemizeCtx{root: t.results, dyn: r.pathResolver.dynPathCache, keepRec: r.yangValidator != nil}
 
 	// TTP's DATATEXT is "\n" + data + "\n\n", and run_re's top region is
 	// DATATEXT[0:-1]. Regions are kept in DATATEXT offsets (input offset
@@ -626,14 +648,29 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		}
 		return nil
 	}
+	yrec := m
+	merges := t.r.yangValidator != nil && parts[len(parts)-1].formatter == "**"
+	if merges {
+		// The merge updates m with the values already at the path; YANG
+		// validates the record's own fields as it was parsed.
+		yrec = copyRecord(m)
+	}
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs); !saved || err != nil {
 		return err
 	}
-	t.pathVals.note(m, taken)
+	if merges {
+		// The record's child groups save into the map the record went to;
+		// result adds what they save to yrec.
+		if stored := lastMapAt(t.results, parts); stored != nil {
+			t.yangFills = append(t.yangFills, yangFill{rec: yrec, stored: stored})
+		}
+	}
+	t.pathVals.note(yrec, taken)
 	if t.topLevel(tg) {
 		t.top0 = append(t.top0, m)
 	}
-	t.noteSaved(tg, m)
+	t.count[tg]++
+	t.noteYANG(tg, yrec, smr)
 	return nil
 }
 
@@ -648,6 +685,7 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 		return nil
 	}
 	parts[len(parts)-1].formatter = "*"
+	rec := t.ic.rec // the record item came from, for YANG
 	if saved, err := saveAt(t.results, parts, item, smr, t.obs); !saved || err != nil {
 		return err
 	}
@@ -655,14 +693,35 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 		t.isItemized = true
 		t.itemized = append(t.itemized, item)
 	}
+	if rec != nil {
+		if len(tg.children) > 0 {
+			// The record's child groups find no dict to save into (the
+			// path holds the itemized values), so YANG checks only the
+			// fields the record holds.
+			if t.yangIncomplete == nil {
+				t.yangIncomplete = make(map[uintptr]bool)
+			}
+			t.yangIncomplete[mapID(rec)] = true
+		}
+		t.noteYANG(tg, rec, smr)
+	}
 	return nil
 }
 
-// noteSaved counts m as one more saved record of tg (and collects it for
-// YANG validation).
-func (t *treeRun) noteSaved(tg *treeGroup, m map[string]interface{}) {
-	t.count[tg]++
-	if tg.yang != "" && tg.parent != nil && t.r.yangValidator != nil {
+// noteYANG collects rec, a record of tg as it was parsed whose smRecord is
+// smr, for YANG validation: at the top group's path, or in the list of
+// tg's records under their parent record.
+func (t *treeRun) noteYANG(tg *treeGroup, rec map[string]interface{}, smr *smRecord) {
+	if t.r.yangValidator == nil {
+		return
+	}
+	if t.topLevel(tg) && t.top.yang != "" {
+		t.topYang = append(t.topYang, rec)
+		if t.obs != nil {
+			t.topYangSM = append(t.topYangSM, smr)
+		}
+	}
+	if tg.yang != "" && tg.parent != nil {
 		parentIdx := 0
 		for p := tg.parent; p != nil; p = p.parent {
 			if n := t.count[p]; n > 0 {
@@ -677,7 +736,13 @@ func (t *treeRun) noteSaved(tg *treeGroup, m map[string]interface{}) {
 		if _, seen := t.yangLists[key]; !seen {
 			t.yangOrder = append(t.yangOrder, key)
 		}
-		t.yangLists[key] = append(t.yangLists[key], m)
+		t.yangLists[key] = append(t.yangLists[key], rec)
+		if t.obs != nil {
+			if t.yangSMs == nil {
+				t.yangSMs = make(map[yangKey][]*smRecord)
+			}
+			t.yangSMs[key] = append(t.yangSMs[key], smr)
+		}
 	}
 }
 
@@ -984,6 +1049,40 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 	return true, nil
 }
 
+// fillYANG adds to each copy in yangFills, under the keys it doesn't have,
+// the data in the map its record was merged into: what the record's child
+// groups saved into it, so that YANG validates and type-checks it with
+// the record (and, as in the results, what earlier records merged there).
+// The record's own fields keep their values as parsed.
+func (t *treeRun) fillYANG() {
+	for _, f := range t.yangFills {
+		for k, v := range f.stored {
+			if _, ok := f.rec[k]; !ok {
+				f.rec[k] = v
+			}
+		}
+	}
+	t.yangFills = nil
+}
+
+// incomplete reports which of recs, records YANG validates, hold only some
+// of their data (yangIncomplete), or is nil when all are complete.
+func (t *treeRun) incomplete(recs []map[string]interface{}) func(int) bool {
+	var flags []bool
+	for i, rec := range recs {
+		if t.yangIncomplete[mapID(rec)] {
+			if flags == nil {
+				flags = make([]bool, len(recs))
+			}
+			flags[i] = true
+		}
+	}
+	if flags == nil {
+		return nil
+	}
+	return func(i int) bool { return i < len(flags) && flags[i] }
+}
+
 // result is the top group's result, as parseGroup returns it: its records
 // (each already saved at its own path in the input's results), or the
 // itemized values, or nil when it saved nothing. It also validates the
@@ -992,16 +1091,20 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 	r := t.r
 	var jobs []yangJob
 	if r.yangValidator != nil {
-		if t.top.yang != "" && len(t.top0) > 0 {
-			jobs = append(jobs, yangJob{key: t.top.cg.Name, path: t.top.yang, name: t.top.cg.Name, group: t.top.cg, data: t.pathVals.restoreAll(t.top0)})
+		t.fillYANG()
+		if t.top.yang != "" && len(t.topYang) > 0 {
+			jobs = append(jobs, yangJob{key: t.top.cg.Name, path: t.top.yang, name: t.top.cg.Name, group: t.top.cg,
+				data: t.pathVals.restoreAll(t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang)})
 		}
 		for _, key := range t.yangOrder {
-			list := t.pathVals.restoreAll(t.yangLists[key])
+			recs := t.yangLists[key]
+			list := t.pathVals.restoreAll(recs)
 			var data interface{} = list
 			if len(list) == 1 {
 				data = list[0]
 			}
-			jobs = append(jobs, yangJob{key: fmt.Sprintf("%s[%d]", key.g.cg.Name, key.parent), path: key.g.yang, name: key.g.cg.Name, group: key.g.cg, data: data})
+			jobs = append(jobs, yangJob{key: fmt.Sprintf("%s[%d]", key.g.cg.Name, key.parent), path: key.g.yang, name: key.g.cg.Name, group: key.g.cg, data: data,
+				loc: yangLocator(t.yangSMs[key]), incomplete: t.incomplete(recs)})
 		}
 	}
 	if t.isItemized {

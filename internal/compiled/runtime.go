@@ -439,11 +439,14 @@ type RuntimeFunctions struct {
 
 // ParseOptions contains options for parsing
 type ParseOptions struct {
-	YANGModuleSet   *yang.ModuleSet                   // YANG modules for validation
-	EnableSourceMap bool                              // Enable source map collection
-	Lookups         map[string]map[string]interface{} // Runtime lookup tables
-	Vars            map[string]interface{}            // Runtime variables
-	Functions       *RuntimeFunctions                 // Custom function overrides
+	YANGModuleSet *yang.ModuleSet // YANG modules for validation
+	// YANGStrictListKeys makes a missing list key an error, not a warning
+	// (yang.Validator.StrictListKeys).
+	YANGStrictListKeys bool
+	EnableSourceMap    bool                              // Enable source map collection
+	Lookups            map[string]map[string]interface{} // Runtime lookup tables
+	Vars               map[string]interface{}            // Runtime variables
+	Functions          *RuntimeFunctions                 // Custom function overrides
 	// TemplateResults gives the results of the templates parsed before
 	// this one, for the deepdiff output function's template_before; nil
 	// when there are none.
@@ -782,6 +785,12 @@ type yangJob struct {
 	key, path, name string
 	group           *compiler.CompiledGroup
 	data            interface{}
+	// loc locates the records' fields in the input (nil when source maps
+	// are off).
+	loc yang.Locator
+	// incomplete reports the records that hold only some of their data
+	// (yang.Validator.ValidateRecords); nil when all are complete.
+	incomplete func(item int) bool
 }
 
 // validateYANG runs the YANG validations of one top group's result. With
@@ -791,7 +800,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		return
 	}
 	for _, j := range jobs {
-		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.Validate(j.data, j.path, j.name))
+		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecords(j.data, j.path, j.name, j.loc, j.incomplete))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -876,8 +885,8 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 	})
 
 	pl := r.pipelineFor(group, vars)
-	ic := &itemizeCtx{root: r.treeResults, dyn: r.pathResolver.dynPathCache}
 	fs := r.newFlatSaver(group, vars)
+	ic := &itemizeCtx{root: r.treeResults, dyn: r.pathResolver.dynPathCache, keepRec: fs.yang}
 	fr := &flatRecords{}
 	// process runs the group's pipeline on one record and saves the result
 	// (TTP's processgrp and save_curelements).
@@ -896,6 +905,9 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 			saved, err := fs.saveItem(value, smr)
 			if saved {
 				fr.items = append(fr.items, value)
+				if fs.yang && ic.rec != nil {
+					fs.noteYANG(ic.rec, smr)
+				}
 			}
 			return err
 		}
@@ -960,6 +972,20 @@ type flatSaver struct {
 	// then holds the path values forming each record's path removed.
 	yang     bool
 	pathVals pathValues
+	// yangRecs are the records YANG validates, as they were parsed: each
+	// saved record, a copy of one a "**" path merges (which the merge
+	// changes), and the record an itemized value came from. yangSM holds
+	// their smRecords when source maps are on.
+	yangRecs []map[string]interface{}
+	yangSM   []*smRecord
+}
+
+// noteYANG adds rec, whose smRecord is smr, to the records YANG validates.
+func (fs *flatSaver) noteYANG(rec map[string]interface{}, smr *smRecord) {
+	fs.yangRecs = append(fs.yangRecs, rec)
+	if fs.obs != nil {
+		fs.yangSM = append(fs.yangSM, smr)
+	}
 }
 
 func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]interface{}) *flatSaver {
@@ -994,8 +1020,26 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		}
 		fs.pathVals.note(m, taken)
 	}
+	yrec := m
+	if fs.yang && parts[len(parts)-1].formatter == "**" {
+		// The merge updates m with the values already at the path.
+		yrec = copyRecord(m)
+		fs.pathVals.note(yrec, fs.pathVals[mapID(m)])
+	}
 	_, err := saveAt(fs.results, parts, m, smr, fs.obs)
+	if err == nil && fs.yang {
+		fs.noteYANG(yrec, smr)
+	}
 	return err == nil, err
+}
+
+// copyRecord is a shallow copy of m.
+func copyRecord(m map[string]interface{}) map[string]interface{} {
+	c := make(map[string]interface{}, len(m))
+	for k, v := range m {
+		c[k] = v
+	}
+	return c
 }
 
 // saveNonDict saves a group macro's result that is not a dict (#97) as TTP
@@ -1207,19 +1251,18 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 	}
 
 	var jobs []yangJob
-	if r.yangValidator != nil && fr.records != nil {
-		if yangPath, ok := group.Attributes["yang"]; ok && yangPath != "" {
-			jobs = append(jobs, yangJob{key: group.Name, path: yangPath, name: group.Name, group: group, data: fs.pathVals.restoreAll(fr.records)})
-		}
+	if fs.yang && len(fs.yangRecs) > 0 {
+		jobs = append(jobs, yangJob{key: group.Name, path: group.Attributes["yang"], name: group.Name, group: group,
+			data: fs.pathVals.restoreAll(fs.yangRecs), loc: yangLocator(fs.yangSM)})
 	}
 
 	if pl.itemizes {
 		// The group's result is the list of itemized values (TTP's itemize
 		// makes the record's path end in "*").
 		if len(fr.items) == 0 {
-			return nil, nil, nil
+			return nil, jobs, nil
 		}
-		return fr.items, nil, nil
+		return fr.items, jobs, nil
 	}
 	if len(fr.records) == 0 {
 		return nil, jobs, nil

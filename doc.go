@@ -128,7 +128,8 @@
 // A group with a yang="module:path/to/list" attribute is validated against
 // the modules in ParseOptions.YANGModules by ParseWithValidation. Parse does
 // not validate, and ParseStream refuses such a template when YANGModules is
-// set.
+// set. A record or list entry without its list's key is a warning, one per
+// list and key, unless ParseOptions.YANGStrictListKeys makes it an error.
 //
 // # Saving Compiled Templates
 //
