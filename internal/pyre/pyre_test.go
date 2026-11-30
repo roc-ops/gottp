@@ -154,6 +154,27 @@ func TestUnsupportedConstructs(t *testing.T) {
 	}
 }
 
+// TestEmptyFirstLoop pins the repetitions that fail the compile because
+// Python ends them at an empty iteration where Go's RE2 tries the next
+// choice, so they find other matches (#337), and realistic ones that find
+// the same matches and compile.
+func TestEmptyFirstLoop(t *testing.T) {
+	for _, p := range []string{`(?:|a)+`, `(\s*|-)+`, `(?:a??)+`, `(?:a*?b?)+`, `(?:a*|b)+`,
+		`(?:a|b?|c)*`, `(?:b|(?:|a))+`, `(?:x?(?:|a))+`, `(?:|a){2,3}`, `x(?:a{0,2}?)*`} {
+		_, err := Compile(p)
+		e, ok := err.(*Error)
+		if !ok || !e.Unsupported || !strings.Contains(e.Msg, "repeated group") {
+			t.Errorf("Compile(%q) = %v, want an unsupported repeated group error", p, err)
+		}
+	}
+	for _, p := range []string{`(\d*\.?)+`, `(?:[\w-]*\s?)+`, `(a|)+`, `(?:a|\s*)+`, `(?:(?:|a)b)+`,
+		`(?:|a)?`, `(?:|a){1}`, `(?:.*?,)*`, `(\S+?\s*)+`, `(?:a|b)*?`} {
+		if _, err := Compile(p); err != nil {
+			t.Errorf("Compile(%q) = %v, want it to compile", p, err)
+		}
+	}
+}
+
 func TestPythonErrors(t *testing.T) {
 	for _, tc := range []struct{ pattern, msg string }{
 		{`\e`, `bad escape \e`},

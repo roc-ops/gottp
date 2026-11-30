@@ -556,3 +556,53 @@ func nullable(re *syntax.Regexp) bool {
 	}
 	return true // OpEmptyMatch and the assertions
 }
+
+// emptyFirstLoop reports whether re has a repetition (of more than one
+// iteration) whose body can match empty and, at some choice in it, tries
+// an empty match before a non-empty one: an alternative that can match
+// empty before another one, or a lazy ??, *? or {0,n}?. Python's re ends
+// the repetition at an iteration that matched empty, where Go's RE2 goes on
+// to the next choice, so the two find other matches (#337). A body whose
+// preferred choice is the non-empty one, such as (\d*\.?)+, finds the same
+// matches; only the capture of a last empty iteration differs.
+func emptyFirstLoop(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpStar, syntax.OpPlus, syntax.OpRepeat:
+		if (re.Op != syntax.OpRepeat || re.Max < 0 || re.Max > 1) && nullable(re.Sub[0]) && prefersEmpty(re.Sub[0]) {
+			return true
+		}
+	}
+	for _, sub := range re.Sub {
+		if emptyFirstLoop(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// prefersEmpty reports whether re has a choice that tries an empty match
+// before a non-empty one (emptyFirstLoop).
+func prefersEmpty(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub[:len(re.Sub)-1] {
+			if nullable(sub) {
+				return true
+			}
+		}
+	case syntax.OpQuest, syntax.OpStar:
+		if re.Flags&syntax.NonGreedy != 0 {
+			return true
+		}
+	case syntax.OpRepeat:
+		if re.Min == 0 && re.Flags&syntax.NonGreedy != 0 {
+			return true
+		}
+	}
+	for _, sub := range re.Sub {
+		if prefersEmpty(sub) {
+			return true
+		}
+	}
+	return false
+}

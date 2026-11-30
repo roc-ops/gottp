@@ -160,6 +160,10 @@ func Compile(src string) (*Regexp, error) {
 		}
 		return nil, &Error{Pattern: src, Pos: -1, Msg: msg, Unsupported: true}
 	}
+	if parsed, err := syntax.Parse(a.expr, syntax.Perl); err == nil && emptyFirstLoop(parsed) {
+		return nil, &Error{Pattern: src, Pos: -1, Unsupported: true,
+			Msg: "a repeated group that can match empty and tries an empty match before a non-empty one, such as (?:|a)+, (\\s*|-)+ or (?:a??)+ (Python ends the repetition at the empty match, Go's RE2 doesn't; #337)"}
+	}
 	if a.markerClash && (a.asciiBoundary || a.pyDollar) {
 		return nil, &Error{Pattern: src, Pos: -1, Unsupported: true,
 			Msg: "a literal U+10FFF0-U+10FFFF (pyre's VM uses them) with $ or a (?a) \\b or \\B"}

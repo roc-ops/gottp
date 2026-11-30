@@ -1517,6 +1517,19 @@ func (r *Runtime) namesVar(name string, vars map[string]interface{}) bool {
 	return ok
 }
 
+// templateVars returns the template variables resub and resuball read:
+// the datum's, over the parse-wide recorded ones.
+func (r *Runtime) templateVars(vars map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(vars)+len(r.recordedVars))
+	for k, v := range r.recordedVars {
+		out[k] = v
+	}
+	for k, v := range vars {
+		out[k] = v
+	}
+	return out
+}
+
 // processFunctions runs a match variable's function calls on value. The
 // calls were read when the template compiled (MatchVariable.Calls), so
 // nothing is parsed per match.
@@ -1647,8 +1660,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 
 		// Only create kwargs map if function needs it (chain, a user macro function, or functions that use vars)
 		// This avoids unnecessary map creation and copying for most functions
-		needsKwargs := funcName == "equal" || funcName == "notequal" || funcName == "macro" || funcName == "lookup" || funcName == "gpvlookup" || funcName == "rlookup" || funcName == "let" || funcName == "record" || funcName == "set" || funcName == "replaceall" || funcName == "resuball" || funcName == "unrange" || hasKeywordArgs ||
-			(funcName == "resub" && len(c.Strs) > 0 && r.namesVar(c.Strs[0], vars))
+		needsKwargs := funcName == "equal" || funcName == "notequal" || funcName == "macro" || funcName == "lookup" || funcName == "gpvlookup" || funcName == "rlookup" || funcName == "let" || funcName == "record" || funcName == "set" || funcName == "replaceall" || funcName == "resuball" || funcName == "unrange" || hasKeywordArgs
 		if needsKwargs {
 			if !needsVars {
 				kwargs = make(map[string]interface{}, len(vars)+len(keywordArgs)+3) // Pre-allocate with capacity
@@ -1773,8 +1785,19 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 			}
 		}
 
+		// resub and resuball look a name up only among the template
+		// variables (TTP's _ttp_["vars"]), never among keyword arguments,
+		// this call's or an earlier one's left in kwargs.
+		fnKwargs := kwargs
+		if (funcName == "resub" || funcName == "resuball") && !r.matchFuncOverridden(funcName) {
+			fnKwargs = nil
+			if funcName == "resuball" || (len(c.Strs) > 0 && r.namesVar(c.Strs[0], vars)) {
+				fnKwargs = r.templateVars(vars)
+			}
+		}
+
 		// Execute function
-		newResult, err := fn(result, args, kwargs)
+		newResult, err := fn(result, args, fnKwargs)
 		if err != nil {
 			// A side effect the Sandbox option refuses fails the parse
 			// (sideEffectFunction), as does a case gottp can't do as TTP.

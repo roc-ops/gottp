@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 181 / skipped-by-issue 13 / design 6 of 200
-gottp repros: pass 832 / skipped-by-issue 0 / design 19 of 851
-source-map parity: same 1054 / diverge 0 of 1054
-stream snapshots: 655 streamable of 1054 cases
+gottp repros: pass 846 / skipped-by-issue 2 / design 19 of 867
+source-map parity: same 1070 / diverge 0 of 1070
+stream snapshots: 671 streamable of 1070 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -862,6 +862,8 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue224_resub_string_var_literal` | so does `resub` (#224) | passes |
 | `issue224_resuball_dict_and_list_vars` | dict, list (non-string items skipped) and int variables, and a replacement that names a variable (#224) | passes |
 | `issue224_resuball_dict_order` | a dict whose replacements depend on their order fails the parse; TTP replaces in the dict's order (#336) | #336 |
+| `issue224_resuball_dict_three_keys` | a three-key dict that sorted order and its reverse agree on, but TTP's written order doesn't, fails the parse (#336) | #336 |
+| `issue224_resub_count_keyword` | `resub`'s `count=`, `old=` and `new=` keywords; a keyword argument is never read as a template variable (#224) | passes |
 | `issue225_re_ignorecase_dotless_i` | `(?i:i\\w+)` matches `ıx`, `İx` and `Ix` (#225's repro) | passes |
 | `issue225_re_ascii_ignorecase` | `(?ai:k\\w)` doesn't match the Kelvin sign, and `(?i:[^a-z]+)` doesn't match `ı` (#225) | passes |
 | `issue225_contains_re_ignorecase` | `contains_re("(?i)İ")` keeps `i` and `I` (#225) | passes |

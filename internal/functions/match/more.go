@@ -1233,43 +1233,43 @@ func resuball(value interface{}, args []string, kwargs map[string]interface{}) (
 // TTP does; it fails the parse rather than give another result.
 var ErrNotPorted = errors.New("not ported from TTP")
 
-// templateVar returns the template variable name from a function's kwargs,
-// which also hold the runtime's own entries.
+// templateVar returns the template variable name: resub and resuball get
+// only the template variables (TTP's _ttp_["vars"]) as kwargs.
 func templateVar(kwargs map[string]interface{}, name string) (interface{}, bool) {
-	switch name {
-	case "_recorded_vars", "_datum_vars", "_match_data", "_var_name", "_lookup_tables", "_lookup_keys", "_set_value", "_equal_value":
-		return nil, false
-	}
 	v, ok := kwargs[name]
 	return v, ok
 }
 
 // resubDict runs resuball's replacements from the dict variable name: each
 // key replaces its regex, or each regex of its list. TTP runs them in the
-// dict's order, which gottp's dicts don't keep (#336), so they run in key
-// order, and a result that the order changes (the reverse order gives
-// another) is an error rather than a guess.
+// order the dict is written, which gottp's dicts don't keep (#336). When
+// the keys' replacements can't interact (dictReplacementsIndependent), any
+// order gives TTP's result; otherwise a dict of up to maxDictOrders keys
+// runs in every order, and a result that the order changes fails the
+// parse, as does a larger dict, rather than guess.
 func resubDict(name string, dict map[string]interface{}, data *string) error {
 	keys := make([]string, 0, len(dict))
 	for k := range dict {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	regexes := make(map[string][]string, len(keys))
+	for _, k := range keys {
+		switch old := dict[k].(type) {
+		case []interface{}:
+			for _, item := range old {
+				if r, ok := item.(string); ok {
+					regexes[k] = append(regexes[k], r)
+				}
+			}
+		case string:
+			regexes[k] = []string{old}
+		}
+	}
 	run := func(order []string) (string, error) {
 		s := *data
 		for _, newValue := range order {
-			var regexes []string
-			switch old := dict[newValue].(type) {
-			case []interface{}:
-				for _, item := range old {
-					if r, ok := item.(string); ok {
-						regexes = append(regexes, r)
-					}
-				}
-			case string:
-				regexes = []string{old}
-			}
-			for _, r := range regexes {
+			for _, r := range regexes[newValue] {
 				var err error
 				if s, err = pySub(r, newValue, s, 0); err != nil {
 					return s, err
@@ -1282,17 +1282,105 @@ func resubDict(name string, dict map[string]interface{}, data *string) error {
 	if err != nil {
 		return err
 	}
-	if len(keys) > 1 {
-		rev := make([]string, len(keys))
-		for i, k := range keys {
-			rev[len(keys)-1-i] = k
+	if len(keys) > 1 && !dictReplacementsIndependent(keys, regexes) {
+		orderErr := fmt.Errorf("resuball(%q): the result may depend on the order of the dict's keys, which gottp doesn't keep (Python TTP replaces in the order the dict is written; #336): %w", name, ErrNotPorted)
+		if len(keys) > maxDictOrders {
+			return orderErr
 		}
-		if other, err := run(rev); err == nil && other != out {
-			return fmt.Errorf("resuball(%q): the result depends on the order of the dict's keys, which gottp doesn't keep (Python TTP replaces in the order the dict is written; #336): %w", name, ErrNotPorted)
+		same := true
+		permute(keys, func(order []string) bool {
+			if other, err := run(order); err != nil || other != out {
+				same = false
+			}
+			return same
+		})
+		if !same {
+			return orderErr
 		}
 	}
 	*data = out
 	return nil
+}
+
+// maxDictOrders is the most keys of a resuball dict variable whose
+// replacements gottp runs in every order (6! = 720 orders).
+const maxDictOrders = 6
+
+// permute calls f with each order of keys (Heap's algorithm) until f
+// returns false; keys is reordered in place.
+func permute(keys []string, f func([]string) bool) {
+	c := make([]int, len(keys))
+	if !f(keys) {
+		return
+	}
+	for i := 1; i < len(keys); {
+		if c[i] < i {
+			if i%2 == 0 {
+				keys[0], keys[i] = keys[i], keys[0]
+			} else {
+				keys[c[i]], keys[i] = keys[i], keys[c[i]]
+			}
+			if !f(keys) {
+				return
+			}
+			c[i]++
+			i = 1
+		} else {
+			c[i] = 0
+			i++
+		}
+	}
+}
+
+// dictReplacementsIndependent reports whether the replacements of
+// different keys can't change each other's matches, so that any order
+// gives the same result: every regex is plain text, and none overlaps a
+// regex or the replacement of another key (dictTextsOverlap). A regex
+// that isn't plain text may match a replacement or the text around it, so
+// it is never independent.
+func dictReplacementsIndependent(keys []string, regexes map[string][]string) bool {
+	for _, k := range keys {
+		for _, r := range regexes[k] {
+			if strings.ContainsAny(r, `.^$*+?{}[]\|()`) {
+				return false
+			}
+		}
+	}
+	for i, ki := range keys {
+		for _, kj := range keys[i+1:] {
+			for _, ri := range regexes[ki] {
+				if dictTextsOverlap(ri, kj) {
+					return false
+				}
+				for _, rj := range regexes[kj] {
+					if dictTextsOverlap(ri, rj) {
+						return false
+					}
+				}
+			}
+			for _, rj := range regexes[kj] {
+				if dictTextsOverlap(rj, ki) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// dictTextsOverlap reports whether a match of the text a and a match of
+// the text b could share or touch characters: either is empty, one holds
+// the other, or an end of one is a start of the other.
+func dictTextsOverlap(a, b string) bool {
+	if a == "" || b == "" || strings.Contains(a, b) || strings.Contains(b, a) {
+		return true
+	}
+	for n := 1; n < len(a) && n < len(b); n++ {
+		if strings.HasSuffix(a, b[:n]) || strings.HasSuffix(b, a[:n]) {
+			return true
+		}
+	}
+	return false
 }
 
 // rlookup performs reverse lookup - finds the key in lookup table that matches the value

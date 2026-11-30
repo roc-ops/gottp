@@ -1,3 +1,3 @@
 {
- "error": "ParseStream: match variable \"w\": resuball(\"D\"): the result depends on the order of the dict's keys, which gottp doesn't keep (Python TTP replaces in the order the dict is written; #336): not ported from TTP"
+ "error": "ParseStream: match variable \"w\": resuball(\"D\"): the result may depend on the order of the dict's keys, which gottp doesn't keep (Python TTP replaces in the order the dict is written; #336): not ported from TTP"
 }

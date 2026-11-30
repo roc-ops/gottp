@@ -265,20 +265,21 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Why:** Go's RE2 engine has no backtracking. Before #151, a line's regex failed with Go's error text and a function's regex silently dropped the value (`contains_re("(?=a)")` dropped the variable, where TTP keeps or filters it). The error names the function, the argument and the construct with its position in the argument: `contains_re argument 1 "(?=a)": lookahead (?=...) at position 0 is not supported`.
 - **Test status:** `TestRegexUnsupportedConstructsFailCompile` and `TestRegexArgumentErrorNamesArgument` in `test/`; `TestUnsupportedConstructs` in `internal/pyre`.
 
-### A repeated group whose last iteration is empty (#337)
-- **gottp:** a quantified group that can match the empty string keeps the capture of its last non-empty iteration: `(a|)+` on `a` matches `a` with group 1 `a`.
-- **Python TTP 0.10.1:** Python's `re` runs one more iteration, which matches empty, and keeps that: group 1 is `""`. The match itself is the same.
-- **Why:** Go's regexp (and pyre's VM, which follows it) never enters an iteration that matches empty. Only the capture of such a group differs. Tracked in #337.
+### A repeated group that can match empty (#337)
+- **gottp:** a quantified group whose body can match empty and, at some choice, tries an empty match before a non-empty one fails the compile, with an error naming the construct: `(?:|a)+`, `(\s*|-)+`, `(?:a*|b)+`, `(?:a??)+` and `(?:a*?b?)+` are rejected, in a line's regex and in the regex arguments of the regex functions. A quantified group whose body can match empty but tries a non-empty match first, such as `(\d*\.?)+`, `(?:[\w-]*\s?)+` or `(a|)+`, compiles and finds the same matches as Python; only its capture differs: it keeps the capture of its last non-empty iteration, so `(a|)+` on `a` matches `a` with group 1 `a`.
+- **Python TTP 0.10.1:** Python's `re` ends a repetition at an iteration that matched empty. So `(?:|a)+` on `aa` finds an empty match at each position (`re.sub` and `re.finditer` give other matches than gottp would), and `(a|)+` on `a` runs one more, empty, iteration, whose capture it keeps: group 1 is `""`.
+- **Why:** Go's regexp (and pyre's VM, which follows it) never ends a repetition at an empty iteration; it goes on to the next choice. Where that changes the matches, gottp fails rather than give other ones. Tracked in #337.
+- **Test status:** `TestEmptyFirstLoop` in `internal/pyre`.
 
-### `resuball` with a dict variable whose replacements depend on their order (#336)
-- **gottp:** `resuball("D")` runs the dict's replacements in the sorted order of its keys. When running them in the reverse order gives another result, the parse fails with an error naming the variable: with `D = {"X": "a", "Y": "X", "W": "Y", "U": "W"}`, `resuball("D")` on `a` fails.
-- **Python TTP 0.10.1:** replaces in the order the dict is written: `U`.
-- **Why:** gottp's `<vars>` dicts don't keep their key order, so the order TTP uses is unknown; before #224 the order changed from run to run. A dict whose replacements don't depend on their order (no key is matched by another entry's regex) works as in TTP. Tracked in #336.
-- **Test status:** `gottp-repros/issue224_resuball_dict_order` (in `test/ttpsuite/known_failures.json`).
+### `resuball` with a dict variable whose replacements may depend on their order (#336)
+- **gottp:** `resuball("D")` with a dict variable runs the dict's replacements in the sorted order of its keys when no two keys' replacements can interact: every regex is plain text, and none overlaps another key's regex or replacement. Otherwise a dict of up to 6 keys runs in every order, and the parse fails, with an error naming the variable, if any two orders give different results; a dict of more keys fails whenever its replacements can interact. With `D = {"A": "x", "C": "y", "B": "AC"}`, `resuball("D")` on `xy` fails.
+- **Python TTP 0.10.1:** replaces in the order the dict is written: `B`.
+- **Why:** gottp's `<vars>` dicts don't keep their key order, so the order TTP uses is unknown; before #224 the order changed from run to run. Tracked in #336.
+- **Test status:** `gottp-repros/issue224_resuball_dict_order` and `issue224_resuball_dict_three_keys` (in `test/ttpsuite/known_failures.json`); `TestResubDictOrder` and `TestDictReplacementsIndependent` in `internal/functions/match`.
 
-### `re.search` and a scoped `(?a:...)` class at the start of a regex (CPython quirk)
-- **gottp:** a regex matches what Python's regex engine matches: `(?a:[\D])` finds `٠` (an Arabic-Indic digit, which isn't an ASCII digit).
-- **Python 3.12:** `re.search` skips ahead with a set of first characters that ignores a scoped `(?a:...)` for a category in a class that starts the regex, so `re.search(r"(?a:[\D])", "٠")` finds nothing, though `re.fullmatch` matches. With anything before the class (`x(?a:[\D])`), or with `(?a)` for the whole regex, the two agree.
+### `re.search` and a scoped `(?a:...)` category at the start of a regex (CPython quirk)
+- **gottp:** a regex matches what Python's regex engine matches: `(?a:\S)` finds a no-break space (U+00A0, which isn't ASCII whitespace), and `(?a:[\D])` finds `٠` (an Arabic-Indic digit, which isn't an ASCII digit).
+- **Python 3.12:** `re.search` skips ahead with a set of first characters that ignores a scoped `(?a:...)` for a negated category (`\D`, `\S`, `\W`, or `\d`, `\s`, `\w` in a negated class such as `[^\d]`) that starts the regex, bare or in a class, so `re.search(r"(?a:\S)", "\xa0")` and `re.search(r"(?a:[\D])", "٠")` find nothing, though `re.fullmatch` matches. With anything before it (`x(?a:\S)`), or with `(?a)` for the whole regex, the two agree.
 - **Why:** a bug in CPython's search optimization, not part of `re`'s meaning. Templates rarely scope `(?a:...)` this way.
 - **Test status:** `internal/pyre/testdata/gen_golden.py` reports such patterns and records the engine's answer.
 

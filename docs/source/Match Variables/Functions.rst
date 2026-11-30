@@ -102,7 +102,7 @@ Action functions transform match results into desired state.
    * - ``replaceall`` ✅
      - Run string replace for all given value pairs (old1, new1, old2, new2, ...)
    * - ``resuball`` ✅
-     - ``resuball(new, old1, old2, ...)``: replace every match of each regex with ``new``, as TTP does; with one argument it is a regex replaced with ``""``. An argument naming a template variable is, as in TTP: a string, matched as plain text; a list, of regexes (items that aren't strings are skipped); a dict, of replacements to a regex or a list of regexes. gottp runs a dict's replacements in key order and fails the parse when the result depends on the order (`#336 <https://github.com/roc-ops/gottp/issues/336>`_)
+     - ``resuball(new, old1, old2, ...)``: replace every match of each regex with ``new``, as TTP does; with one argument it is a regex replaced with ``""``. An argument naming a template variable is, as in TTP: a string, matched as plain text; a list, of regexes (items that aren't strings are skipped); a dict, of replacements to a regex or a list of regexes. gottp doesn't keep a dict's order, so it fails the parse when the dict's replacements can interact and their order may change the result (`#336 <https://github.com/roc-ops/gottp/issues/336>`_)
    * - ``rlookup`` ✅
      - Reverse lookup table (find key by value)
    * - ``to_net`` ✅
