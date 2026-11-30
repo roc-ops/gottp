@@ -24,15 +24,13 @@ import (
 type input struct {
 	Name string `json:"name"`
 	Data string `json:"data"`
-	// Constructor marks data passed as ttp(data=...) rather than add_input().
-	// gottp's Python-style API has only AddInput, so both use it here.
+	// Constructor marks data passed as ttp(data=...) rather than add_input():
+	// TTP adds it to every template (template_name="_all_").
 	Constructor bool `json:"constructor,omitempty"`
 	// TemplateName is add_input's template_name for a repro input
 	// (NAME.inputs.json); empty is TTP's default, "_root_template_". A
 	// template with child <template>s needs "_all_" for its children to
-	// get the data in TTP. gottp's AddInput always adds the data to every
-	// template, which is what "" (with one template) and "_all_" give, so
-	// those are the only values the Go runner accepts (reproInputs).
+	// get the data, in TTP and in gottp.
 	TemplateName string `json:"template_name,omitempty"`
 }
 
@@ -160,11 +158,6 @@ func reproInputs(stem string) ([]input, error) {
 		if err := json.Unmarshal(b, &inputs); err != nil {
 			return nil, fmt.Errorf("%s.inputs.json: %w", stem, err)
 		}
-		for _, in := range inputs {
-			if in.TemplateName != "" && in.TemplateName != "_all_" {
-				return nil, fmt.Errorf("%s.inputs.json: template_name %q: the Go runner adds every input to every template, so it supports only \"\" and \"_all_\"", stem, in.TemplateName)
-			}
-		}
 		return inputs, nil
 	} else if !os.IsNotExist(err) {
 		return nil, err
@@ -251,7 +244,13 @@ func parseCase(c ttpCase) (interface{}, error) {
 		return nil, fmt.Errorf("AddTemplate: %w", err)
 	}
 	for _, in := range c.Inputs {
-		p.AddInput(in.Data, in.Name)
+		templateName := in.TemplateName
+		if in.Constructor {
+			templateName = gottp.AllTemplates
+		}
+		if err := p.AddInputWithOptions(in.Data, &gottp.InputOptions{InputName: in.Name, TemplateName: templateName}); err != nil {
+			return nil, fmt.Errorf("AddInput: %w", err)
+		}
 	}
 	if err := p.Parse(); err != nil {
 		return nil, fmt.Errorf("Parse: %w", err)

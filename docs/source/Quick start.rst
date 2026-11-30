@@ -169,13 +169,17 @@ For easier migration from Python TTP, you can use the stateful API:
    if err := parser.AddTemplate(template); err != nil {
        panic(err)
    }
-   parser.AddInput(data, "Default_Input") // data first, then the input name
+   // data first, then the input name; the input goes to the templates
+   // named "_root_template_" (gottp.AllTemplates: every one)
+   if err := parser.AddInput(data, "Default_Input"); err != nil {
+       panic(err)
+   }
    if err := parser.Parse(); err != nil {
        panic(err)
    }
    result := parser.Result() // []interface{}, one item per template
 
-   // Clear for next use
+   // Results add up across Parse calls, as in TTP; clear for next use
    parser.ClearInput()
    parser.ClearResult()
 

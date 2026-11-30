@@ -383,7 +383,9 @@ func TestChildTemplatesPythonParser(t *testing.T) {
 	if err := p.AddTemplate(twoChildren); err != nil {
 		t.Fatal(err)
 	}
-	p.AddInput("A 1\nB 2\n", "Default_Input")
+	if err := p.AddInputWithOptions("A 1\nB 2\n", &gottp.InputOptions{TemplateName: gottp.AllTemplates}); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.Parse(); err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +505,9 @@ A {{ c }}
 	if err := p.AddTemplate(tpl); err != nil {
 		t.Fatal(err)
 	}
-	p.AddInput("A 1", "Default_Input")
+	if err := p.AddInputWithOptions("A 1", &gottp.InputOptions{TemplateName: gottp.AllTemplates}); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.Parse(); err != nil {
 		t.Fatal(err)
 	}
@@ -580,7 +584,9 @@ A {{ c }}
 </template>`); err != nil {
 		t.Fatal(err)
 	}
-	p.AddInput("A 1", "Default_Input")
+	if err := p.AddInputWithOptions("A 1", &gottp.InputOptions{TemplateName: gottp.AllTemplates}); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.Parse(); err != nil {
 		t.Fatal(err)
 	}

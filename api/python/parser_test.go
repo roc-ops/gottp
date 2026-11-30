@@ -97,7 +97,9 @@ func TestAddTemplateDirectory(t *testing.T) {
 		if err := p.AddTemplate(template); err != nil {
 			t.Fatalf("AddTemplate(%q): %v", template, err)
 		}
-		p.AddInput("i 1", "")
+		if err := p.AddInputWithOptions("i 1", &InputOptions{TemplateName: AllTemplates}); err != nil {
+			t.Fatal(err)
+		}
 		if err := p.Parse(); err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +156,9 @@ func TestResultOwnResultsLastAcrossTemplates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p.AddInput("interface Gi1\nvlan 10\nhostname R1\n", "")
+	if err := p.AddInputWithOptions("interface Gi1\nvlan 10\nhostname R1\n", &InputOptions{TemplateName: AllTemplates}); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.Parse(); err != nil {
 		t.Fatal(err)
 	}

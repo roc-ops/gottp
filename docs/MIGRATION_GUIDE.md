@@ -47,6 +47,22 @@ A template's `<input url=...>`, a top-level group's `input=` naming a path, and 
 
 A compiled template saved by v0.1.14 loads and reads the files its inputs name; its `<input>` bodies were read when it was compiled, so compile it again to apply body parameters.
 
+### The Python-style API
+
+`PythonParser` now works as Python TTP's `ttp()` class ([#198](https://github.com/roc-ops/gottp/issues/198), [#199](https://github.com/roc-ops/gottp/issues/199), [#311](https://github.com/roc-ops/gottp/issues/311)). Code that adds one template, then its input, then parses once gets the same results, unless the template has a `name` attribute or child templates. Check these:
+
+- **An input goes only to the templates named `"_root_template_"`**, as TTP's `add_input` default does. It used to go to every template. A template with a `name` attribute, or child `<template>` tags, now gets no data from `AddInput`, so its results are empty: add the input with `AddInputWithOptions(data, &gottp.InputOptions{InputName: name, TemplateName: gottp.AllTemplates})`, or the template's name. `GetWarnings()` reports an input added to no template.
+- **An input goes only to the templates added before it.** Call `AddTemplate` first. An input added before any template is parsed by none.
+- **Results add up across `Parse` calls**, as in TTP: a second `Parse` adds its results to the first's. Call `ClearResult()` before parsing new data if you read `Result()` after each parse.
+- **Variables added before a template are defaults** that the template's `<vars>` override. Variables added after the template still override its `<vars>`. Call `AddVars` after `AddTemplate` to keep the old precedence.
+- **`ClearInput` also clears the template's own `<input>` data**, so a later `Parse` reads only inputs added after it.
+- **`AddInput` returns an error**, and reads a file or directory when the data is the path of one. Calls that ignore the result still compile; a method value of type `func(string, string)` doesn't. A parser made with `ParserOptions{Sandbox: true}` takes the data only as text.
+- **`ClearInput` and `ClearResult` take template names** (`...string`); calls with none clear every template, as before.
+
+### `ValidateTemplate`
+
+`ValidateTemplate` now compiles the template and returns `CompileTemplate`'s error ([#245](https://github.com/roc-ops/gottp/issues/245)). It used to return an error only for text without a `<template>` or `<group>` tag, so it now rejects broken templates it passed, and accepts text with no tag (top-level match variables, as TTP does). `ValidateTemplateWithOptions` also returns the warnings.
+
 ### Integers past 64 bits
 
 `to_int` (the match variable function and the group function) now gives an integer of any size, as Python's `int()` does ([#278](https://github.com/roc-ops/gottp/issues/278)). Code that reads its results in Go sees these types:
@@ -210,17 +226,38 @@ parser := gottp.NewParser()
 if err := parser.AddTemplate(template); err != nil {
 	log.Fatal(err)
 }
-parser.AddInput(data, "Default_Input")
+if err := parser.AddInput(data, "Default_Input"); err != nil {
+	log.Fatal(err)
+}
 if err := parser.Parse(); err != nil {
 	log.Fatal(err)
 }
 result := parser.Result()
 parser.ClearInput()
+parser.ClearResult()
 ```
 
 As in TTP, `AddTemplate` reads a template file when its argument is the path of one, absolute, relative to the working directory or inside the `TTP_TEMPLATES_DIR` directory, in that order; otherwise the argument is the template text. A directory adds each file in it as a template, as in TTP, in name order where TTP takes the file system's order. `CompileTemplate` takes template text only, never a path. Neither is safe for template text from an untrusted source: in either, a template's `<extend template=...>`, `<vars include=...>`, `<lookup include=...>`, `<input url=...>` and group `input=` read any file the process can, and the file's text can show in warnings, results and errors, as in TTP. A parser made with `NewParserWithOptions(&gottp.ParserOptions{Sandbox: true})` reads `AddTemplate`'s argument only as template text and refuses such reads (see [Templates from an untrusted source](#templates-from-an-untrusted-source)).
 
-It covers `add_template`, `add_input`, `add_vars`, `parse`, `result()` with no arguments, `result(structure="dictionary")` (`ResultDictionary()`), `clear_input` and `clear_result`. TTP's other entry points and `result()` arguments are not there ([#199](https://github.com/roc-ops/gottp/issues/199)). `AddInput` adds the data to every template, child templates included, as TTP's `add_input(template_name="_all_")` does; TTP's default adds it to the top template only, which it drops when the template has child templates.
+`PythonParser` has a method for each of `ttp()`'s, with TTP's keyword arguments in an options struct:
+
+| Python TTP | gottp |
+|---|---|
+| `ttp(vars=v)` | `NewParserWithOptions(&gottp.ParserOptions{Vars: v})` |
+| `ttp(template=t, data=d)` | `AddTemplate(t)`, then `AddInputWithOptions(d, &gottp.InputOptions{TemplateName: gottp.AllTemplates})` |
+| `add_template(t, template_name=n, filters=f)` | `AddTemplateWithOptions(t, &gottp.TemplateOptions{Name: n, Filters: f})` |
+| `add_input(d, input_name=i, template_name=n, groups=g)` | `AddInputWithOptions(d, &gottp.InputOptions{InputName: i, TemplateName: n, Groups: g})` |
+| `set_input(...)` | `SetInput(d, &gottp.InputOptions{...})` |
+| `clear_input(template_name=n)` | `ClearInput(n)` |
+| `add_vars(v)` | `AddVars(v)` |
+| `add_lookup(name, text_data=..., include=..., load=..., key=...)` | `AddLookup(name, &gottp.LookupOptions{...})` |
+| `add_function(fun, scope, name)` | `AddFunction(fn, scope, name)`, with a `MatchFunc`, `GroupFunc`, `InputFunc`, `OutputFunc` or `MacroFunc` |
+| `parse()` | `Parse()` |
+| `result()`, `result(structure="dictionary")` | `Result()`, `ResultDictionary()` |
+| `result(templates=..., structure=..., format=..., returner=..., functions=...)` | `ResultWithOptions(&gottp.ResultOptions{...})` |
+| `clear_result(templates=...)` | `ClearResult(names...)` |
+
+It works as TTP does: an input goes only to the templates already added whose name is the one given (`"_root_template_"` by default, `gottp.AllTemplates` for every one), so a template with a `name` attribute or child templates needs its name or `AllTemplates`; variables added before a template are defaults its `<vars>` override, and those added after override them; a lookup goes to the templates already added; and results add up across `Parse` calls until `ClearResult`. As in TTP, `AddInput` reads a file or directory when its data is the path of one. `parse(one, multi)` has no counterpart (gottp parses in the calling goroutine), nor do `get_input_load`, `get_template` and `add_function`'s `returners`, `formatters` and `variable` scopes ([#347](https://github.com/roc-ops/gottp/issues/347)), or `ttp()`'s `base_path` and `dynamic_path_key_to_int` ([#348](https://github.com/roc-ops/gottp/issues/348)).
 
 ### Templates from an untrusted source
 

@@ -13,25 +13,39 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/sandbox"
-	"github.com/roc-ops/gottp/internal/validator"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
-// ValidateTemplate runs a basic check on a template string: it returns an
-// error only when the text has no <template> or <group> tag (or <g> or
-// <grp>, TTP's short names for <group>). It does not
-// find the errors CompileTemplate finds (see issue #245); use
-// CompileTemplate and GetWarnings to check a template.
+// ValidateTemplate checks a template string: it compiles it as
+// CompileTemplate does and returns CompileTemplate's error, or nil when
+// CompileTemplate accepts it. It is ValidateTemplateWithOptions with no
+// options, without the warnings.
 func ValidateTemplate(templateStr string) error {
-	v := validator.NewValidator()
-	result := v.ValidateTemplateString(templateStr, "")
-	if !result.Valid {
-		if len(result.Errors) > 0 {
-			return result.Errors[0]
-		}
-		return fmt.Errorf("template validation failed")
+	_, err := ValidateTemplateWithOptions(templateStr, nil)
+	return err
+}
+
+// ValidateTemplateWithOptions checks a template string: it compiles it
+// as CompileTemplateWithOptions does and returns the compile's warnings
+// (GetWarnings) and its error. It parses nothing, so the template's
+// outputs, returners and functions don't run; and the print of a Starlark
+// macro block's top-level code, which runs as a template compiles, prints
+// nothing. As with CompileTemplate, the compile reads the files the
+// template's <extend>, <vars include=...> and <lookup include=...> name;
+// for template text from an untrusted source, set options.Sandbox, which
+// refuses those and the template's other side effects (ErrSandbox).
+func ValidateTemplateWithOptions(templateStr string, options *CompileOptions) (warnings []string, err error) {
+	opts := compilerOptions(options)
+	opts.Quiet = true
+	ct, err := compiler.CompileTextWithOptions(templateStr, opts)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	result, err := withCompileFunctions(newCompiledTemplate(ct), options)
+	if err != nil {
+		return nil, err
+	}
+	return result.GetWarnings(), nil
 }
 
 // CompileTemplate compiles a TTP template text into a CompiledTemplate.
@@ -1071,14 +1085,18 @@ func (ct *CompiledTemplate) NewRuntime() *Runtime {
 	return r
 }
 
-// NewParser creates a new Python-compatible parser (stateful API)
+// NewParser creates a new Python-compatible parser (stateful API): Python
+// TTP's ttp(). See PythonParser.
 func NewParser() *PythonParser {
 	return &PythonParser{
 		parser: python.NewParser(),
 	}
 }
 
-// ParserOptions are the options of NewParserWithOptions.
+// ParserOptions are the options of NewParserWithOptions: the arguments of
+// Python TTP's ttp() that gottp has. ttp(template=T, data=D) is
+// NewParserWithOptions, then AddTemplate(T) and
+// AddInputWithOptions(D, &InputOptions{TemplateName: AllTemplates}).
 type ParserOptions struct {
 	// Sandbox turns off every side effect the parser's templates could
 	// cause, for templates from an untrusted source, as
@@ -1089,8 +1107,14 @@ type ParserOptions struct {
 	// ErrSandbox, for an argument that looks like a path to a template:
 	// one line with no tag or match variable that has a "/" or "\", ends
 	// in .ttp or .txt, or starts with "ttp://". It decides from the text
-	// alone and never looks at the file system.
+	// alone and never looks at the file system. AddInput then takes its
+	// data only as text, never as a path; AddLookup fails, with
+	// ErrSandbox, for an Include; and ResultWithOptions fails, with
+	// ErrSandbox, for a returner other than "self".
 	Sandbox bool
+	// Vars are variables for every template: Python TTP's ttp(vars=...),
+	// the same as AddVars before the first AddTemplate.
+	Vars Vars
 }
 
 // NewParserWithOptions creates a new Python-compatible parser with
@@ -1098,26 +1122,107 @@ type ParserOptions struct {
 func NewParserWithOptions(options *ParserOptions) *PythonParser {
 	var opts *python.Options
 	if options != nil {
-		opts = &python.Options{Sandbox: options.Sandbox}
+		opts = &python.Options{Sandbox: options.Sandbox, Vars: options.Vars}
 	}
 	return &PythonParser{
 		parser: python.NewParserWithOptions(opts),
 	}
 }
 
-// PythonParser provides Python-compatible API
+// Names Python TTP's ttp class gives by default.
+const (
+	// DefaultInputName is the name of an input added without one.
+	DefaultInputName = python.DefaultInputName
+	// RootTemplateName is the name of a template added without one and
+	// without a name attribute, and the template AddInput adds an input
+	// to by default.
+	RootTemplateName = python.RootTemplateName
+	// AllTemplates, as InputOptions.TemplateName or a name given to
+	// ClearInput, names every template.
+	AllTemplates = python.AllTemplates
+)
+
+// TemplateOptions are the options of PythonParser.AddTemplateWithOptions:
+// the template_name and filters of Python TTP's add_template.
+type TemplateOptions = python.TemplateOptions
+
+// InputOptions are the options of PythonParser.AddInputWithOptions and
+// SetInput: the input_name, template_name and groups of Python TTP's
+// add_input.
+type InputOptions = python.InputOptions
+
+// LookupOptions are the options of PythonParser.AddLookup: the text_data,
+// include, load and key of Python TTP's add_lookup.
+type LookupOptions = python.LookupOptions
+
+// ResultOptions are the options of PythonParser.ResultWithOptions: the
+// templates, structure and output keyword arguments (format, returner,
+// functions, ...) of Python TTP's result.
+type ResultOptions = python.ResultOptions
+
+// PythonParser is a stateful parser that works as Python TTP's ttp class
+// does. Its methods are ttp's, by the same names:
+//
+//	ttp(vars=..)                  NewParserWithOptions(&ParserOptions{Vars: ..})
+//	add_template(t)               AddTemplate(t)
+//	add_template(t, template_name, filters)
+//	                              AddTemplateWithOptions(t, &TemplateOptions{..})
+//	add_input(data, input_name)   AddInput(data, inputName)
+//	add_input(data, input_name, template_name, groups)
+//	                              AddInputWithOptions(data, &InputOptions{..})
+//	set_input(..)                 SetInput(data, &InputOptions{..})
+//	clear_input(template_name)    ClearInput(templateNames...)
+//	add_vars(vars)                AddVars(vars)
+//	add_lookup(name, ..)          AddLookup(name, &LookupOptions{..})
+//	add_function(fun, scope, name) AddFunction(fn, scope, name)
+//	parse()                       Parse()
+//	result()                      Result()
+//	result(structure="dictionary") ResultDictionary()
+//	result(templates, structure, format, returner, functions, ..)
+//	                              ResultWithOptions(&ResultOptions{..})
+//	clear_result(templates)       ClearResult(templateNames...)
+//
+// As in TTP, each template keeps its own inputs, variables, lookups and
+// results:
+//   - an input goes to the templates already added whose name is
+//     InputOptions.TemplateName, RootTemplateName by default (AddInput
+//     always), or every template for AllTemplates; so an input added
+//     before any template, or one AddInput adds to a template with a name
+//     attribute or to child <template>s, is parsed by none, and
+//     GetWarnings says so;
+//   - variables added before a template are its defaults, which its
+//     <vars> override; those added after override its <vars>;
+//   - a lookup goes to the templates already added;
+//   - each Parse adds its results to those of the parses before it, until
+//     ClearResult (results="per_template" keeps the last parse's).
+//
+// TTP's parse(one, multi) choose single or multiple processes: gottp
+// parses in the calling goroutine, so they have no counterpart.
 type PythonParser struct {
 	parser *python.Parser
 }
 
-// AddTemplate adds a template. As in Python TTP, template is the path of a
-// template file when there is a file at it, absolute or relative to the
-// working directory, or else inside the directory the TTP_TEMPLATES_DIR
-// environment variable names; the path of a directory of templates when
-// there is a directory at it, absolute or relative to the working
-// directory, which adds each file in it as a template of its own, in name
-// order (Python TTP takes the file system's order); otherwise it is the
-// template text. CompileTemplate takes template text only, never a path.
+// AddTemplate adds a template named RootTemplateName (unless it has a name
+// attribute): AddTemplateWithOptions with no options.
+func (p *PythonParser) AddTemplate(template string) error {
+	return p.parser.AddTemplate(template)
+}
+
+// AddTemplateWithOptions adds a template, as Python TTP's add_template
+// does. As in Python TTP, template is the path of a template file when
+// there is a file at it, absolute or relative to the working directory,
+// or else inside the directory the TTP_TEMPLATES_DIR environment variable
+// names; the path of a directory of templates when there is a directory at
+// it, absolute or relative to the working directory, which adds each file
+// in it as a template of its own, in name order (Python TTP takes the file
+// system's order); otherwise it is the template text. CompileTemplate
+// takes template text only, never a path. A template with child
+// <template>s adds each child as a template of its own.
+//
+// options.Name names the template when it has no name attribute, and
+// options.Filters picks the templates to load (see TemplateOptions). The
+// template starts with the variables added so far as defaults, which its
+// <vars> override; inputs and lookups added before it are not its own.
 //
 // Neither is safe for template text from an untrusted source: a template's
 // <extend template=...>, <vars include=...>, <lookup include=...>,
@@ -1127,22 +1232,150 @@ type PythonParser struct {
 // NewParserWithOptions and ParserOptions.Sandbox (CompileTemplate:
 // CompileOptions.Sandbox), which turns those reads, and the template's
 // other side effects, off; AddTemplate then takes template text only.
-func (p *PythonParser) AddTemplate(template string) error {
-	return p.parser.AddTemplate(template)
+func (p *PythonParser) AddTemplateWithOptions(template string, options *TemplateOptions) error {
+	return p.parser.AddTemplateWithOptions(template, options)
 }
 
-// AddInput adds input data under inputName. Note the order: the data comes
-// first. Adding a second input under the same name keeps both, as TTP does.
-func (p *PythonParser) AddInput(data, inputName string) {
-	p.parser.AddInput(data, inputName)
+// AddInput adds data as the input inputName (DefaultInputName when empty)
+// of the templates named RootTemplateName, as Python TTP's
+// add_input(data, input_name) does: AddInputWithOptions with only
+// InputName set. Note the order: the data comes first.
+func (p *PythonParser) AddInput(data, inputName string) error {
+	return p.parser.AddInput(data, inputName)
 }
 
-// AddVars adds variables
+// AddInputWithOptions adds data as an input of the templates already added
+// whose name is options.TemplateName (RootTemplateName when empty, every
+// template for AllTemplates), parsed by the groups options.Groups names
+// (every group when empty), as Python TTP's add_input does. Data added
+// again under the same input name is parsed after the earlier data of
+// that name, unless it is the same text or file, which is parsed once.
+//
+// As in Python TTP, data that is the path of a file (absolute or relative
+// to the working directory, or else inside TTP_TEMPLATES_DIR) adds the
+// file's text, and the path of a directory adds the text of each file in
+// it (not its subdirectories), sorted by name, each parsed on its own;
+// getfilename gives the file's path. Other data is text. So data from an
+// untrusted source can read any file the process can; a parser made with
+// ParserOptions.Sandbox takes data only as text. CompiledTemplate.Parse
+// takes text only.
+func (p *PythonParser) AddInputWithOptions(data string, options *InputOptions) error {
+	return p.parser.AddInputWithOptions(data, options)
+}
+
+// SetInput replaces the inputs of the templates options.TemplateName names
+// with data: ClearInput, then AddInputWithOptions, as Python TTP's
+// set_input does.
+func (p *PythonParser) SetInput(data string, options *InputOptions) error {
+	return p.parser.SetInput(data, options)
+}
+
+// AddVars adds variables, as Python TTP's add_vars does: to each template
+// already added, where they override its <vars>, and to the defaults of
+// each template added later, whose <vars> override them.
 func (p *PythonParser) AddVars(vars Vars) {
 	p.parser.AddVars(map[string]interface{}(vars))
 }
 
-// Parse parses all inputs
+// AddLookup adds the lookup table name to each template already added, as
+// Python TTP's add_lookup does; it replaces a template's <lookup> of the
+// name. The table is loaded as a <lookup> tag's text is, with
+// options.Load (python by default), from options.TextData and the file
+// options.Include names. A parser made with ParserOptions.Sandbox refuses
+// Include, with an error that matches ErrSandbox.
+func (p *PythonParser) AddLookup(name string, options *LookupOptions) error {
+	return p.parser.AddLookup(name, options)
+}
+
+// AddFunction adds a custom function that templates call by name, as
+// Python TTP's add_function(fun, scope, name) does. scope and fn's type
+// go together:
+//
+//	"match"   MatchFunc
+//	"group"   GroupFunc
+//	"input"   InputFunc
+//	"output"  OutputFunc
+//	"macro"   MacroFunc
+//
+// fn may also be a func literal of that type's signature. A Go func has
+// no name for TTP's default, so name is required. TTP's other scopes
+// (returners, formatters, variable) and add_ttp have no counterpart.
+// A function of a name already added in its scope replaces it. As TTP
+// advises, add a function before the templates that call it: it is known
+// when they compile, so it can replace a built-in that ParserOptions.Sandbox
+// refuses, and a group function is checked where a group attribute calls
+// it. Every later Parse can call it either way.
+func (p *PythonParser) AddFunction(fn interface{}, scope, name string) error {
+	if name == "" {
+		return fmt.Errorf("AddFunction: a name is required")
+	}
+	fns := &Functions{}
+	ok := false
+	switch scope {
+	case "match":
+		var f MatchFunc
+		if f, ok = fn.(MatchFunc); !ok {
+			var lit func(interface{}, []string, map[string]interface{}) (interface{}, error)
+			if lit, ok = fn.(func(interface{}, []string, map[string]interface{}) (interface{}, error)); ok {
+				f = lit
+			}
+		}
+		fns.Match = map[string]MatchFunc{name: f}
+	case "group":
+		var f GroupFunc
+		if f, ok = fn.(GroupFunc); !ok {
+			var lit func(map[string]interface{}, []string, map[string]interface{}) (map[string]interface{}, bool, error)
+			if lit, ok = fn.(func(map[string]interface{}, []string, map[string]interface{}) (map[string]interface{}, bool, error)); ok {
+				f = lit
+			}
+		}
+		fns.Group = map[string]GroupFunc{name: f}
+	case "input":
+		var f InputFunc
+		if f, ok = fn.(InputFunc); !ok {
+			var lit func(string, []string, map[string]interface{}) (string, bool, error)
+			if lit, ok = fn.(func(string, []string, map[string]interface{}) (string, bool, error)); ok {
+				f = lit
+			}
+		}
+		fns.Input = map[string]InputFunc{name: f}
+	case "output":
+		var f OutputFunc
+		if f, ok = fn.(OutputFunc); !ok {
+			var lit func(interface{}, []string, map[string]interface{}) (interface{}, error)
+			if lit, ok = fn.(func(interface{}, []string, map[string]interface{}) (interface{}, error)); ok {
+				f = lit
+			}
+		}
+		fns.Output = map[string]OutputFunc{name: f}
+	case "macro":
+		var f MacroFunc
+		if f, ok = fn.(MacroFunc); !ok {
+			var lit func(map[string]interface{}, []string, map[string]interface{}) (map[string]interface{}, bool, error)
+			if lit, ok = fn.(func(map[string]interface{}, []string, map[string]interface{}) (map[string]interface{}, bool, error)); ok {
+				f = lit
+			}
+		}
+		fns.Macro = map[string]MacroFunc{name: f}
+	default:
+		return fmt.Errorf("AddFunction: scope %q is not one gottp supports (match, group, input, output or macro)", scope)
+	}
+	if !ok {
+		return fmt.Errorf("AddFunction: a %s function is a %s, not a %T", scope, functionTypeNames[scope], fn)
+	}
+	p.parser.AddFunctions(convertFunctions(fns))
+	return nil
+}
+
+// functionTypeNames are the function types of AddFunction's scopes.
+var functionTypeNames = map[string]string{
+	"match": "MatchFunc", "group": "GroupFunc", "input": "InputFunc", "output": "OutputFunc", "macro": "MacroFunc",
+}
+
+// Parse parses each template's inputs with it, as Python TTP's parse
+// does, and adds the results to that template's results from earlier
+// parses (until ClearResult). A template's outputs run on all of its
+// results.
 func (p *PythonParser) Parse() error {
 	return p.parser.Parse()
 }
@@ -1155,23 +1388,54 @@ func (p *PythonParser) Result() []interface{} {
 }
 
 // ResultDictionary returns the results keyed by template name, as Python
-// TTP's result(structure="dictionary"): a template's name attribute
-// ("_root_template_" when it has none), or for a child template without
-// one its index among its parent's child templates ("0", "1", ...). A top
-// template's own results (a template with child templates and groups of
-// its own) never replace another template's under one name.
+// TTP's result(structure="dictionary"): a template's name attribute (or
+// the name it was added with, RootTemplateName by default), or for a
+// child template without one its index among its parent's child templates
+// ("0", "1", ...). A top template's own results (a template with child
+// templates and groups of its own) never replace another template's under
+// one name.
 func (p *PythonParser) ResultDictionary() map[string]interface{} {
 	return p.parser.ResultDictionary()
 }
 
-// ClearInput clears inputs
-func (p *PythonParser) ClearInput() {
-	p.parser.ClearInput()
+// ResultWithOptions returns the results as Python TTP's result(templates,
+// structure, **kwargs) does: of the templates options.Templates names
+// (every one when empty), in options.Structure ("list", the default, and
+// "flat_list" give a []interface{}; "dictionary" a map[string]interface{}),
+// and run through an output when options set Format, Returner, Functions
+// or Attributes, as an <output> tag with those attributes runs, with the
+// template's macros and functions. Returner is "self" unless set. A parser
+// made with ParserOptions.Sandbox refuses another returner, with an error
+// that matches ErrSandbox.
+func (p *PythonParser) ResultWithOptions(options *ResultOptions) (interface{}, error) {
+	return p.parser.ResultWithOptions(options)
 }
 
-// ClearResult clears results
-func (p *PythonParser) ClearResult() {
-	p.parser.ClearResult()
+// ClearInput clears the inputs of the templates named templateNames (every
+// template when there are none, or for AllTemplates), as Python TTP's
+// clear_input does. The data of their <input> tags and group input= files
+// is cleared too: a later Parse reads only inputs added after.
+func (p *PythonParser) ClearInput(templateNames ...string) {
+	p.parser.ClearInput(templateNames...)
+}
+
+// ClearResult clears the results of the templates named templateNames
+// (every template when there are none), as Python TTP's clear_result does.
+func (p *PythonParser) ClearResult(templateNames ...string) {
+	p.parser.ClearResult(templateNames...)
+}
+
+// TemplateNames returns the name of each template, in Result's order.
+func (p *PythonParser) TemplateNames() []string {
+	return p.parser.TemplateNames()
+}
+
+// GetWarnings returns the warnings of the templates added, as
+// CompiledTemplate.GetWarnings gives them (leaving out those about a
+// function AddFunction added), then the parser's own, such as an input
+// added to no template (which Python TTP logs).
+func (p *PythonParser) GetWarnings() []string {
+	return p.parser.GetWarnings()
 }
 
 // SaveCompiledTemplate saves a compiled template to bytes in the specified format

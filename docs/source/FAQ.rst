@@ -105,10 +105,8 @@ template compiles with a warning and the parse fails
 **Q: Where are my template's problems reported?**
 
 A: Broken syntax is a compile error from ``CompileTemplate``. Problems gottp
-can work around are in ``GetWarnings()``. ``ValidateTemplate`` only checks
-that the text has a ``<template>`` or ``<group>`` tag
-(`#245 <https://github.com/roc-ops/gottp/issues/245>`_); use
-``CompileTemplate`` and ``GetWarnings()``.
+can work around are in ``GetWarnings()``. ``ValidateTemplateWithOptions``
+gives both without parsing anything.
 
 Performance
 -----------

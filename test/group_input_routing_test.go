@@ -247,7 +247,9 @@ func TestGroupInputRoutingMapAPI(t *testing.T) {
 			}
 			sort.Strings(names)
 			for _, name := range names {
-				p.AddInput(tt.inputs[name], name)
+				if err := p.AddInputWithOptions(tt.inputs[name], &gottp.InputOptions{InputName: name, TemplateName: gottp.AllTemplates}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := p.Parse(); err != nil {
 				t.Fatal(err)
