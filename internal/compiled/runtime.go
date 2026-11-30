@@ -2718,14 +2718,26 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 	if fn, ok := kwargs["filename"].(string); ok {
 		kwargs["filename"] = returners.Strftime(fn, now)
 	}
+	// A custom formatter or returner gets TTP's **self.attributes.
+	var ttpAttrs map[string]interface{}
+	customAttrs := func() map[string]interface{} {
+		if ttpAttrs == nil {
+			ttpAttrs = ttpOutputAttributes(o, kwargs)
+		}
+		return deepCopyValue(ttpAttrs).(map[string]interface{})
+	}
 	// An unknown format is skipped, as Python TTP logs a warning and
 	// skips it (the compiler warned, #273).
-	if custom, ok := r.customFormatter(o.Format); ok {
+	format := o.Format
+	if format == "" {
+		format = "raw" // TTP's default, which a custom "raw" replaces
+	}
+	if custom, ok := r.customFormatter(format); ok {
 		// A custom formatter (Python TTP's add_function scope
 		// "formatters") replaces a built-in one of the name.
-		formatted, err := custom(result, maps.Clone(kwargs))
+		formatted, err := custom(result, customAttrs())
 		if err != nil {
-			return nil, fmt.Errorf("custom output format %s failed: %w", o.Format, err)
+			return nil, fmt.Errorf("custom output format %s failed: %w", format, err)
 		}
 		result = formatted
 	} else if formatFn, ok := r.getOutputFormatter(o.Format); ok && o.Format != "raw" {
@@ -2762,7 +2774,7 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			// A custom returner (Python TTP's add_function scope
 			// "returners") replaces a built-in one of the name; "self"
 			// still returns the value.
-			if err := custom(result, maps.Clone(kwargs)); err != nil {
+			if err := custom(result, customAttrs()); err != nil {
 				return nil, fmt.Errorf("%s: custom returner %s failed: %w", outputLabel(o), returner, err)
 			}
 			if returner == "self" {
@@ -3173,4 +3185,60 @@ func setLookupCallArgs(kwargs map[string]interface{}, c *call.Call, args []strin
 		}
 	}
 	kwargs["_lookup_add_field"] = addField
+}
+
+// ttpOutputAttributes returns an output's settings as Python TTP's
+// _outputter_class keeps them in self.attributes, which it passes to a
+// formatter and to each returner as **self.attributes: the defaults
+// returner="self", format="raw" and load="python" (load="text" with
+// format="jinja2"), the tag's attributes and its body's settings, then
+// get_attributes' conversions: returner is a list of names, path a list
+// of keys, headers a list (of a string), format_attributes a dict of
+// "args" and "kwargs" and condition its list of arguments. settings is
+// the output's settings with filename already formatted by strftime.
+func ttpOutputAttributes(o *compiler.CompiledOutput, settings map[string]interface{}) map[string]interface{} {
+	attrs := map[string]interface{}{"returner": "self", "format": "raw", "load": "python"}
+	for k, v := range settings {
+		attrs[k] = deepCopyValue(v)
+	}
+	if o.Settings != nil {
+		if f, _ := o.Settings["format"].(string); f == "jinja2" {
+			attrs["load"] = "text"
+		}
+	}
+	splitStrip := func(s, sep string) []interface{} {
+		parts := strings.Split(s, sep)
+		out := make([]interface{}, len(parts))
+		for i, p := range parts {
+			out[i] = strings.TrimSpace(p)
+		}
+		return out
+	}
+	if s, ok := attrs["returner"].(string); ok {
+		attrs["returner"] = splitStrip(s, ",")
+	}
+	if s, ok := attrs["path"].(string); ok {
+		attrs["path"] = splitStrip(s, ".")
+	}
+	if s, ok := attrs["headers"].(string); ok {
+		attrs["headers"] = splitStrip(s, ",")
+	}
+	if s, ok := attrs["format_attributes"].(string); ok {
+		args, kwargs := []interface{}{}, map[string]interface{}{}
+		if c, err := call.Parse("format_attributes(" + s + ")"); err == nil {
+			args = append(args, c.Args...)
+			for _, kw := range c.Kwargs {
+				kwargs[kw.Key] = kw.Value
+			}
+		}
+		attrs["format_attributes"] = map[string]interface{}{"args": args, "kwargs": kwargs}
+	}
+	if s, ok := attrs["condition"].(string); ok {
+		args := []interface{}{}
+		if c, err := call.Parse("condition(" + s + ")"); err == nil {
+			args = append(args, c.Args...)
+		}
+		attrs["condition"] = args
+	}
+	return attrs
 }

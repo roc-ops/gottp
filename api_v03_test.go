@@ -185,3 +185,75 @@ func TestCustomFormatterReturnerVariableFunctions(t *testing.T) {
 		}
 	}
 }
+
+// CompileOptions.Vars are saved with the compiled template, so a template
+// loaded from a save parses with them as the compiled one does (#372).
+func TestCompileOptionsVarsSaveLoad(t *testing.T) {
+	const tpl = "<group name=\"i\">\ninterface {{ name | chain(\"fns\") }}\n {{ s | set(\"site\") }}\n</group>\n"
+	vars := gottp.Vars{"fns": "upper", "site": "varsite", "n": []interface{}{1, map[string]interface{}{"k": "v"}}}
+	ct, err := gottp.CompileTemplateWithOptions(tpl, &gottp.CompileOptions{Vars: vars})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"i":{"name":"GI1","s":"varsite"}}]`
+	for _, format := range []string{"gob", "json", "yaml"} {
+		t.Run(format, func(t *testing.T) {
+			b, err := gottp.SaveCompiledTemplate(ct, format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := gottp.LoadCompiledTemplate(b, format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := loaded.Parse(gottp.Inputs{"x": "interface Gi1\n"}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := json.Marshal(got); string(b) != want {
+				t.Errorf("got %s\nwant %s", b, want)
+			}
+			// A load's options.Vars are added over the saved ones.
+			loaded, err = gottp.LoadCompiledTemplateWithOptions(b, gottp.SerializationFormat(format), &gottp.CompileOptions{Vars: gottp.Vars{"site": "loadsite"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err = loaded.Parse(gottp.Inputs{"x": "interface Gi1\n"}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := json.Marshal(got); string(b) != `[{"i":{"name":"GI1","s":"loadsite"}}]` {
+				t.Errorf("with load vars: got %s", b)
+			}
+		})
+	}
+}
+
+// A group chain= naming a CompileOptions.Vars or ParserOptions.Vars
+// variable reads the chain from it without a warning (#372). TTP 0.10.1
+// gives [[{"g": {"n": "a", "y": "x"}}]] for ttp(vars=...).
+func TestGroupChainCompileVarNoWarning(t *testing.T) {
+	const tpl = "<group name=\"g\" chain=\"c1\">\ni {{ n }}\n</group>"
+	vars := gottp.Vars{"c1": "contains('n') | set('x', 'y')"}
+	ct, err := gottp.CompileTemplateWithOptions(tpl, &gottp.CompileOptions{Vars: vars})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := ct.GetWarnings(); len(w) > 0 {
+		t.Errorf("CompileOptions.Vars warnings: %q", w)
+	}
+	got, err := ct.Parse(gottp.Inputs{"x": "i a"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(got); string(b) != `[{"g":{"n":"a","y":"x"}}]` {
+		t.Errorf("got %s", b)
+	}
+	p := gottp.NewParserWithOptions(&gottp.ParserOptions{Vars: vars})
+	if err := p.AddTemplate(tpl); err != nil {
+		t.Fatal(err)
+	}
+	if w := p.GetWarnings(); len(w) > 0 {
+		t.Errorf("ParserOptions.Vars warnings: %q", w)
+	}
+}

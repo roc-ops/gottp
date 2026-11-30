@@ -1,0 +1,1 @@
+"<template>\n  <group name=\"a\">\na {{x}}\n</group>\n<group name=\"b\">\nb {{y}}\n</group>\n\n</template>"

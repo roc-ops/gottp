@@ -9507,6 +9507,221 @@
     }
    ]
   },
+  "ttpsuite/test_ttp_parser_methods/test_get_input_load_anonymous_template": {
+   "groups": [
+    {
+     "method": "group",
+     "name": "_anonymous_",
+     "patterns": [
+      {
+       "action": "start",
+       "is_line": false,
+       "role": "start"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      }
+     ]
+    }
+   ]
+  },
+  "ttpsuite/test_ttp_parser_methods/test_get_input_load_child_templates": {
+   "groups": [
+    {
+     "method": "group",
+     "name": "{{ timestamp }}.{{ interface }}",
+     "patterns": [
+      {
+       "action": "start",
+       "is_line": false,
+       "role": "start"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      }
+     ]
+    },
+    {
+     "method": "group",
+     "name": "{{ timestamp }}.{{ interface }}",
+     "patterns": [
+      {
+       "action": "start",
+       "is_line": false,
+       "role": "start"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      }
+     ]
+    }
+   ]
+  },
+  "ttpsuite/test_ttp_parser_methods/test_get_input_load_default_template": {
+   "groups": [
+    {
+     "method": "group",
+     "name": "{{ timestamp }}.{{ interface }}",
+     "patterns": [
+      {
+       "action": "start",
+       "is_line": false,
+       "role": "start"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      }
+     ]
+    }
+   ]
+  },
+  "ttpsuite/test_ttp_parser_methods/test_get_template_method": {
+   "groups": [
+    {
+     "method": "group",
+     "name": "_anonymous_*",
+     "patterns": [
+      {
+       "action": "start",
+       "is_line": false,
+       "role": "start"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      }
+     ]
+    }
+   ]
+  },
+  "ttpsuite/test_ttp_parser_methods/test_get_template_method_nested_templates": {
+   "groups": [
+    {
+     "children": [
+      {
+       "method": "group",
+       "name": "bgp.config",
+       "patterns": [
+        {
+         "action": "start",
+         "is_line": false,
+         "role": "start"
+        }
+       ]
+      },
+      {
+       "children": [
+        {
+         "method": "group",
+         "name": "bgp.vrfs*.config",
+         "patterns": [
+          {
+           "action": "start",
+           "is_line": false,
+           "role": "start"
+          }
+         ]
+        }
+       ],
+       "method": "group",
+       "name": "bgp.vrfs*",
+       "patterns": [
+        {
+         "action": "start",
+         "is_line": false,
+         "role": "start"
+        },
+        {
+         "action": "add",
+         "is_line": false,
+         "role": "ordinary"
+        }
+       ]
+      }
+     ],
+     "method": "group",
+     "name": "bgp",
+     "patterns": [
+      {
+       "action": "start",
+       "is_line": false,
+       "role": "start"
+      }
+     ]
+    },
+    {
+     "method": "group",
+     "name": "vlans.{{ vlan }}",
+     "patterns": [
+      {
+       "action": "start",
+       "is_line": false,
+       "role": "start"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      }
+     ]
+    },
+    {
+     "method": "group",
+     "name": "_anonymous_*",
+     "patterns": [
+      {
+       "action": "start",
+       "is_line": false,
+       "role": "start"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      },
+      {
+       "action": "add",
+       "is_line": false,
+       "role": "ordinary"
+      }
+     ]
+    }
+   ]
+  },
   "ttpsuite/test_ttp_parser_methods/test_quick_parse_function": {
    "groups": [
     {

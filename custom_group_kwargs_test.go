@@ -2,6 +2,8 @@ package gottp_test
 
 import (
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/roc-ops/gottp"
@@ -78,5 +80,50 @@ func TestCustomGroupFunctionKeywordArguments(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A custom group function may change the args and kwargs it gets: each
+// call has its own copy, so concurrent parses of one compiled template
+// don't share a call's list or dict arguments or the template's variables
+// (#349). Run with -race.
+func TestCustomGroupFunctionKwargsConcurrent(t *testing.T) {
+	tpl := "<vars>\ntv = [1, 2]\n</vars>\n<group functions=\"myFun('a', l=[1, 2], d={'k': 'v'})\">\ninterface {{ interface }}\n</group>"
+	var bad atomic.Int32
+	fn := gottp.GroupFunc(func(data map[string]interface{}, args []string, kwargs map[string]interface{}) (map[string]interface{}, bool, error) {
+		l, _ := kwargs["l"].([]interface{})
+		d, _ := kwargs["d"].(map[string]interface{})
+		tv, _ := kwargs["tv"].([]interface{})
+		if len(args) != 1 || args[0] != "a" || len(l) != 2 || !reflect.DeepEqual(l[0], 1) || d["k"] != "v" || len(tv) != 2 || !reflect.DeepEqual(tv[0], 1) {
+			bad.Add(1)
+		}
+		args[0] = "changed"
+		l[0] = "changed"
+		d["k"] = "changed"
+		d["new"] = 1
+		tv[0] = "changed"
+		kwargs["l"] = nil
+		return data, true, nil
+	})
+	ct, err := gottp.CompileTemplateWithOptions(tpl, &gottp.CompileOptions{Functions: &gottp.Functions{Group: map[string]gottp.GroupFunc{"myFun": fn}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				if _, err := ct.Parse(gottp.Inputs{"x": "interface Lo1\ninterface Lo2"}, nil, nil); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if n := bad.Load(); n != 0 {
+		t.Errorf("%d calls saw arguments an earlier call changed", n)
 	}
 }

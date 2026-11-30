@@ -3,6 +3,7 @@ package compiler
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"runtime"
 	"slices"
@@ -143,8 +144,16 @@ type callChecker struct {
 // checkCalls reads every function call of t's own groups, inputs and outputs
 // (child templates check their own) and returns the first error. It fills
 // t.unknownCalls and appends its warnings to t.Warnings.
-func checkCalls(t *CompiledTemplate) error {
-	c := &callChecker{vars: t.Vars, varsOrder: t.VarsKeyOrder}
+func checkCalls(t *CompiledTemplate, compileVars map[string]interface{}) error {
+	// The groups see the variables the template is compiled with
+	// (Options.Vars), which its <vars> override, as compileGroup does.
+	vars := t.Vars
+	if len(compileVars) > 0 {
+		vars = make(map[string]interface{}, len(compileVars)+len(t.Vars))
+		maps.Copy(vars, compileVars)
+		maps.Copy(vars, t.Vars)
+	}
+	c := &callChecker{vars: vars, varsOrder: t.VarsKeyOrder}
 	for _, g := range t.Groups {
 		if err := c.group(g, ""); err != nil {
 			return err

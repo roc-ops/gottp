@@ -2,22 +2,22 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 ```
 
 ```
-TTP 0.10.1 suite: pass 185 / skipped-by-issue 10 / design 5 of 200
-gottp repros: pass 927 / skipped-by-issue 3 / design 33 of 963
+TTP 0.10.1 suite: pass 189 / skipped-by-issue 10 / design 6 of 205
+gottp repros: pass 931 / skipped-by-issue 3 / design 33 of 967
 source-map parity: same 1166 / diverge 0 of 1166
 stream snapshots: 759 streamable of 1166 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
 
-- `TestTTPSuite`: TTP's own 200 cases against TTP 0.10.1's results (below).
+- `TestTTPSuite`: TTP's own 205 cases against TTP 0.10.1's results (below).
 - `TestGottpRepros`: gottp bug repros against TTP 0.10.1's results ([gottp repros](#gottp-repros)).
 - `TestSourceMapParity`: every case from both, plus the gottp-only cases in `testdata/sourcemap-parity`, parsed with source maps off and on, must give the same data and key fields ([Source-map parity](#source-map-parity)).
 - `TestSourceMapSnapshots`: the source map of every parity case must match its snapshot in `testdata/sourcemap-snapshots` ([Source-map snapshots](#source-map-snapshots)).
@@ -26,7 +26,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 
 ## How it works
 
-- `testdata/cases/<module>.json` holds 200 cases, one file per TTP test module. Each case has the template, the inputs, the TTP test it came from (`source`) and the result Python TTP 0.10.1 returned (`expected`).
+- `testdata/cases/<module>.json` holds 205 cases, one file per TTP test module. Each case has the template, the inputs, the TTP test it came from (`source`) and the result Python TTP 0.10.1 returned (`expected`). A case with `method` (`get_template` or `get_input_load`) calls that method instead of parsing, and `expected` is what TTP's method returned; the source-map and stream tests leave such a case out.
 - `ttpsuite_test.go` runs each case as a subtest through gottp's Python-style API (`NewParser`, `AddTemplate`, `AddInput`, `Parse`, `Result`) with the working directory set to a temporary copy of `testdata/pytest`, so the templates' `./assets/...` paths resolve and an output with `returner="file"` writes into the copy, not the repository (`record.py` runs TTP in a copy too). The result is compared **strictly**: there is no list-unwrapping normalization, because that normalization hid #62. (`test/comparison` is strict too now, except for the tests in its `looseListLevels` table.)
 - `known_failures.json` lists every case that doesn't match yet. `issue` is the issue its first strict difference belongs to, `also` lists issues the case hits after that, and `reason` is one line. A reason starting with `design:` marks a deliberate difference.
 - The test fails when a case differs and isn't listed, when a listed case passes ("remove it from known_failures.json"), and when the table names a case that doesn't exist. So the table can't go stale: fixing an issue makes its cases fail until their entries are removed.
@@ -34,7 +34,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 
 ## gottp repros
 
-`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order, each with an optional `"template_name"` for TTP's `add_input`) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). An optional `NAME.options.json` (`{"structure": "dictionary"}`) gives the `structure` argument of TTP's `result()`, and the Go runner then calls `ResultDictionary()`. A repro of a template with child `<template>`s gives its inputs `"template_name": "_all_"`: TTP's `add_input` adds data to the top template by default, which TTP drops when it has child templates, while gottp's `AddInput` adds it to every template, so the Go runner accepts only `""` and `"_all_"` as `template_name` and fails the repro on any other value. The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s, or a file or directory that it reads (an `<input url=...>`, a group's `input=`, a template given as a path), is `NAME.extended` in the same directory: both runners copy those files and directories to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. A repro that reads a directory with several files keeps its result independent of their order (`results="per_template"` with a dynamic path, or filters that keep one file), since TTP takes the file system's order and gottp sorts the names. An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
+`testdata/gottp-repros/` holds minimal repros of gottp bugs: `NAME.ttp` (template), `NAME.txt` (the `Default_Input` data) or `NAME.inputs.json` (several inputs: a list of `{"name", "data"}`, added in order, each with an optional `"template_name"` for TTP's `add_input`) and `NAME.expected.json` (Python TTP 0.10.1's result, written by `record.py expect`). An optional `NAME.options.json` (`{"structure": "dictionary"}`) gives the `structure` argument of TTP's `result()`, and the Go runner then calls `ResultDictionary()`; `{"method": "get_template"}` (or `"get_input_load"`) calls that method instead of parsing, as a suite case's `method` does. A repro of a template with child `<template>`s gives its inputs `"template_name": "_all_"`: TTP's `add_input` adds data to the top template by default, which TTP drops when it has child templates, while gottp's `AddInput` adds it to every template, so the Go runner accepts only `""` and `"_all_"` as `template_name` and fails the repro on any other value. The case name is `gottp-repros/NAME`; `NAME` starts with the issue number. `TestGottpRepros` runs them like the suite cases, through the Python-style API, and they share `known_failures.json`, so each one turns on when its issue is fixed. To add one, write the `.ttp` and the `.txt` (or `.inputs.json`) and run `record.py expect`. A template that a repro `<extend>`s, or a file or directory that it reads (an `<input url=...>`, a group's `input=`, a template given as a path), is `NAME.extended` in the same directory: both runners copy those files and directories to `../gottp-repros/` beside the copy of `testdata/pytest` they run in, so the repro names it `../gottp-repros/NAME.extended`. A repro that reads a directory with several files keeps its result independent of their order (`results="per_template"` with a dynamic path, or filters that keep one file), since TTP takes the file system's order and gottp sorts the names. An optional `NAME.env.json` sets environment variables for the repro, like a suite case's `env`: an object whose values are paths relative to `testdata/pytest` (`{"TTP_TEMPLATES_DIR": "../gottp-repros"}`).
 
 | Repro | Issue |
 |---|---|
@@ -958,6 +958,10 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue308_output_include_yaml` | `<output load="yaml" include=...>` loads the file's `format: json` (#308) | passes |
 | `issue308_output_include_after_body` | the file's settings come after the body's (#308) | passes |
 | `issue308_output_include_python` | `include=` with the default `python` loader (#308) | passes |
+| `issue347_get_template_nested_extends` | `get_template` of `<extend macro=...>` in a group and a nested group, and a top-level `<extend>`: `test_get_template_method_nested_templates` with the macros written without f-strings (#347) | passes |
+| `issue347_get_template_starts_with_group` | `get_template` of a template that starts with `<group>`: TTP wraps it in `<template>` with the text beside the tags (#347) | passes |
+| `issue347_get_template_template_without_tags` | `get_template` of a `<template>` without tags: TTP writes it inside an `_anonymous_` group (#347) | passes |
+| `issue347_get_template_text_extend` | `get_template` of `<extend>`s of a text-only template, in a group and at the top: the text goes into the parent's text, the blank tail after the tag is dropped (#347) | passes |
 
 ## Source-map parity
 
@@ -1012,29 +1016,29 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 | #265 | 1 |  | Python str() form of results (jinja2 prints dict keys in sorted order) |
 | #277 | 1 |  | format="n2g" (N2G diagram formatter) is not ported |
 
-That is 10 cases. Five more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed under #336 (`resuball` with a dict variable whose order matters). The table is built from `known_failures.json`; recount it from there when it changes.
+That is 10 cases. Six more TTP suite cases are deliberate differences (`design:` in `known_failures.json`). Two repros are listed under #336 (`resuball` with a dict variable whose order matters). The table is built from `known_failures.json`; recount it from there when it changes.
 
 #62 (top-level anonymous group loses one list level) was the first difference in 65 cases. Its fix made 26 of them pass; the other 39 are listed under the issue they hit next, which for 11 of them is one of four new issues (#110, #112, #113, #114).
 
 ## Python macros (design)
 
-23 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 15 of the 23 pass. Two of them (`test_tail_match_no_group_functions_processing` and `test_interface_template_not_collecting_all_data_solution`) pass since #212, which reads a generator expression argument, an unknown escape and iterating a string as Python does, and adds `bin()`.
+24 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 15 of the 24 pass. Two of them (`test_tail_match_no_group_functions_processing` and `test_interface_template_not_collecting_all_data_solution`) pass since #212, which reads a generator expression argument, an unknown escape and iterating a string as Python does, and adds `bin()`.
 
-- **5 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, `import re`, f-strings, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API).
+- **6 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, `import re`, f-strings, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API). One of them, `test_get_template_method_nested_templates`, has a twin repro with the macros written without f-strings, `issue347_get_template_nested_extends`, which passes.
 - The other 3 fail first on #276 (`validate_yangson`).
 
 gottp has no CPython engine: the `python` build tag meant to run one never compiled and was removed (#104). A `<macro language="python">` compiles with a warning, and a parse that calls one of its macros fails. These templates don't set `language="python"`, so they would run as Starlark in any case.
 
 ## Not ported
 
-TTP 0.10.1's `test/pytest` has 288 tests. The recorder writes 286 records (2 tests are skipped upstream); 200 are auto-portable and live here. The other 86 need parser APIs or arguments the Python-style API doesn't have:
+TTP 0.10.1's `test/pytest` has 288 tests. The recorder writes 286 records (2 tests are skipped upstream); 205 are auto-portable and live here. The other 81 need parser APIs or arguments the Python-style API doesn't have:
 
 | Bucket | Records |
 |---|---|
 | `result(structure=…)` / `returner=` / `format=` kwargs | 15 |
 | no `result()` call (tests that assert errors or logs) | 15 |
 | `add_input(template_name=…/groups=…)` | 13 |
-| `get_input_load` / `get_template` / `clear_result` / `set_input` / `add_template` | 12 |
+| `clear_result` / `set_input` / `add_template` | 7 |
 | `add_function` (Python callables) | 11 |
 | same input name added twice | 6 |
 | several parser objects | 5 |
@@ -1043,7 +1047,7 @@ TTP 0.10.1's `test/pytest` has 288 tests. The recorder writes 286 records (2 tes
 | non-string data | 1 |
 | `parse()` arguments | 1 |
 
-(The research report counts 16 for the first bucket and 3 for "other"; one test has both `parse()` arguments and `result()` kwargs and is counted once here.) With the packages in `requirements.txt` only, `extract` sees 283 records because 3 upstream tests skip without `ttp_templates`; the 200 auto-portable cases are the same.
+(The research report counts 16 for the first bucket and 3 for "other"; one test has both `parse()` arguments and `result()` kwargs and is counted once here.) With the packages in `requirements.txt` only, `extract` sees 283 records because 3 upstream tests skip without `ttp_templates`; the 205 auto-portable cases are the same.
 
 ## Licence
 

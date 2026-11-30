@@ -1,5 +1,71 @@
 [
  {
+  "name": "test_ttp_parser_methods/test_get_input_load_default_template",
+  "source": "test/pytest/test_ttp_parser_methods.py::test_get_input_load_default_template",
+  "method": "get_input_load",
+  "template": "\n<input name=\"my_input\" load=\"yaml\">\nmy_params:\n  key1: val1\n  key2: val2\n  \nmore_params:\n  - item1\n  - item2\n  - item3\n</input>\n\n<group name = \"{{ timestamp }}.{{ interface }}\">\n{{ interface }} is up, line protocol is up\n     {{ in_pkts}} packets input, 25963 bytes, 0 no buffer\n     {{ out_pkts }} packets output, 26812 bytes, 0 underruns\n</group>\n",
+  "inputs": [],
+  "expected": {
+   "_root_template_": {
+    "my_input": {
+     "my_params": {
+      "key1": "val1",
+      "key2": "val2"
+     },
+     "more_params": [
+      "item1",
+      "item2",
+      "item3"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "test_ttp_parser_methods/test_get_input_load_child_templates",
+  "source": "test/pytest/test_ttp_parser_methods.py::test_get_input_load_child_templates",
+  "method": "get_input_load",
+  "template": "\n<template name=\"template_1\">\n<input name=\"my_input\" load=\"yaml\">\nmy_params:\n  key1: val1\n  key2: val2\n</input>\n\n<group name = \"{{ timestamp }}.{{ interface }}\">\n{{ interface }} is up, line protocol is up\n     {{ in_pkts}} packets input, 25963 bytes, 0 no buffer\n     {{ out_pkts }} packets output, 26812 bytes, 0 underruns\n</group>\n</template>\n\n<template name=\"template_2\">\n<input name=\"my_input\" load=\"yaml\"> \nmore_params:\n  - item1\n  - item2\n  - item3\n</input>\n\n<group name = \"{{ timestamp }}.{{ interface }}\">\n{{ interface }} is up, line protocol is up\n     {{ in_pkts}} packets input, 25963 bytes, 0 no buffer\n     {{ out_pkts }} packets output, 26812 bytes, 0 underruns\n</group>\n</template>\n",
+  "inputs": [],
+  "expected": {
+   "template_1": {
+    "my_input": {
+     "my_params": {
+      "key1": "val1",
+      "key2": "val2"
+     }
+    }
+   },
+   "template_2": {
+    "my_input": {
+     "more_params": [
+      "item1",
+      "item2",
+      "item3"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "test_ttp_parser_methods/test_get_input_load_anonymous_template",
+  "source": "test/pytest/test_ttp_parser_methods.py::test_get_input_load_anonymous_template",
+  "method": "get_input_load",
+  "template": "\n{{ interface }} is up, line protocol is up\n     {{ in_pkts}} packets input, 25963 bytes, 0 no buffer\n     {{ out_pkts }} packets output, 26812 bytes, 0 underruns\n",
+  "inputs": [
+   {
+    "name": "Default_Input",
+    "data": "\nsome data\n    ",
+    "constructor": true
+   }
+  ],
+  "expected": {
+   "_root_template_": {
+    "Default_Input": {}
+   }
+  }
+ },
+ {
   "name": "test_ttp_parser_methods/test_quick_parse_function",
   "source": "test/pytest/test_ttp_parser_methods.py::test_quick_parse_function",
   "template": "\n<group>\ninterface {{ interface }}\n description {{ description | ORPHRASE }}\n ip address {{ ip }} {{ mask }}\n</group>\n",
@@ -50,5 +116,21 @@
     ]
    ]
   ]
+ },
+ {
+  "name": "test_ttp_parser_methods/test_get_template_method",
+  "source": "test/pytest/test_ttp_parser_methods.py::test_get_template_method",
+  "method": "get_template",
+  "template": "\n<group>\ninterface {{ interface }}\n description {{ description | ORPHRASE }}\n ip address {{ ip }} {{ mask }}\n</group>\n    ",
+  "inputs": [],
+  "expected": "<template>\n\n<group>\ninterface {{ interface }}\n description {{ description | ORPHRASE }}\n ip address {{ ip }} {{ mask }}\n</group>\n    \n</template>"
+ },
+ {
+  "name": "test_ttp_parser_methods/test_get_template_method_nested_templates",
+  "source": "test/pytest/test_ttp_parser_methods.py::test_get_template_method_nested_templates",
+  "method": "get_template",
+  "template": "\n<macro>\ndef indent1(template_text):\n    return \"\\n\".join(f\" {line}\" for line in template_text.splitlines())\n    \ndef indent2(template_text):\n    return \"\\n\".join(f\"  {line}\" for line in template_text.splitlines())\n</macro>\n\n<group name=\"bgp\">\nrouter bgp {{ asn }}\n <extend template=\"./assets/test_extend_tag_bgp_config.txt\" macro=\"indent1\"/>\n \n\n <group name=\"vrfs*\">\n vrf {{ vrf }}\n  rd {{ rd }}\n  <extend template=\"./assets/test_extend_tag_bgp_config.txt\" macro=\"indent2\"/>\n </group>\n \n</group>\n\n<extend template=\"./assets/extend_vlan.txt\"/>\n\n<group>\ninterface {{ interface }}\n description {{ description | ORPHRASE }}\n ip address {{ ip }} {{ mask }}\n</group>\n    ",
+  "inputs": [],
+  "expected": "<template>\n\n<macro>\ndef indent1(template_text):\n    return \"\\n\".join(f\" {line}\" for line in template_text.splitlines())\n    \ndef indent2(template_text):\n    return \"\\n\".join(f\"  {line}\" for line in template_text.splitlines())\n</macro>\n\n<group name=\"bgp\">\nrouter bgp {{ asn }}\n <group name=\"config\">\n router-id {{ rid }}\n </group>\n<group name=\"vrfs*\">\n vrf {{ vrf }}\n  rd {{ rd }}\n  <group name=\"config\">\n  router-id {{ rid }}\n  </group>\n</group>\n \n</group>\n\n<group name=\"vlans.{{ vlan }}\">\nvlan {{ vlan }}\n name {{ name }}\n</group>\n<group>\ninterface {{ interface }}\n description {{ description | ORPHRASE }}\n ip address {{ ip }} {{ mask }}\n</group>\n    \n</template>"
  }
 ]

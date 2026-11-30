@@ -45,7 +45,7 @@ def _wrap(name):
             r = orig(self, *a, **kw)
         finally:
             _cur["depth"] -= 1
-        if name == "result":
+        if name in ("result", "get_template", "get_input_load"):
             rec["ret"] = _jsonable(copy.deepcopy(r)) if not isinstance(r, str) else r
         return r
 

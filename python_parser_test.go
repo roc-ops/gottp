@@ -283,6 +283,8 @@ var apiCases = []apiCase{
 	{"get_input_load", nil, []apiCall{addT("<input name=\"I\" load=\"yaml\">\nk: 1\nl: [a, b]\n</input>\n<input name=\"T\" load=\"text\">\ni x\n</input>\n<input name=\"P\">\nurl = \"/nonexistent\"\nextensions = [\"txt\"]\n</input>\n<group name=\"g\" input=\"I\">\ni {{ n }}\n</group>"),
 		addI("i X"), addT("<template name=\"a\"><input load=\"yaml\">x: 1</input><group>i {{ i }}</group></template>\n<template><group>j {{ j }}</group></template>"), {Op: "get_input_load"}},
 		`[{"_root_template_":{"Default_Input":{},"I":{"k":1,"l":["a","b"]},"P":{"extensions":["txt"],"url":"/nonexistent"},"T":{}},"a":{"Default_Input":{"x":1}},"1":{}}]`},
+	{"get_input_load of group input paths", nil, []apiCall{addT("<input name=\"I\" load=\"yaml\">\nk: 1\n</input>\n<group name=\"g\" input=\"some/path, I\">\ni {{ n }}\n<group name=\"c\" input=\"other/path\">\nx {{ x }}\n</group>\n</group>\n<group name=\"z\" input=\"dir/\">\nz {{ n }}\n</group>"), {Op: "get_input_load"}},
+		`[{"_root_template_":{"I":{"k":1},"some/path":{},"dir/":{}}}]`},
 }
 
 func TestPythonParserMatchesTTP(t *testing.T) {

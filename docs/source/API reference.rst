@@ -227,17 +227,36 @@ Custom functions
    type VariableFunc  func(data, dataName string) (interface{}, error)
 
 A custom group function gets a call's positional arguments in ``args`` and
-its keyword arguments in ``kwargs``, as Python values, over the template
-variables: ``<group myFun="upper=True">`` and ``functions="myFun(upper=True)"``
-call it with no ``args`` and ``kwargs["upper"] == true``, as TTP calls
-``func(data, *args, **kwargs)``.
+its keyword arguments in ``kwargs``, as TTP calls ``func(data, *args,
+**kwargs)``: ``<group myFun="upper=True">`` and
+``functions="myFun(upper=True)"`` call it with no ``args`` and
+``kwargs["upper"] == true``. Two things differ from TTP, because ``args``
+is a ``[]string``:
+
+- a positional argument arrives as its text, Python's ``str()`` of the
+  value (``myFun(2, None, True)`` gives ``"2"``, ``"None"`` and
+  ``"True"``), where a keyword argument is a Python value (``2``, ``nil``,
+  ``true``, a ``[]interface{}`` or a ``map[string]interface{}``);
+- ``kwargs`` also holds the template's variables (``<vars>``,
+  ``CompileOptions.Vars`` and the variables the parse passes), under the
+  call's keyword arguments, as gottp's custom group functions always got
+  them. TTP passes only the call's keyword arguments.
+
+Each call gets its own ``args`` and ``kwargs``, with copies of their lists
+and dicts, so a function may change them, also while other goroutines
+parse with the same compiled template.
 
 ``Formatter``, ``Returner`` and ``Variable`` are Python TTP's
 ``add_function`` scopes ``formatters``, ``returners`` and ``variable``. A
-formatter runs for an output whose ``format=`` names it and gets the
-output's data and its settings (``**attributes`` in TTP); its value replaces
-the data. A returner runs for each output whose ``returner=`` list names it,
-with the formatted value and the settings. A variable getter runs for each
+formatter runs for an output whose ``format=`` names it (``"raw"`` for an
+output without ``format=``, TTP's default) and gets the output's data and
+its attributes as TTP's output object keeps them (``**self.attributes``):
+the defaults ``returner``, ``format`` and ``load``, every setting of the tag
+and its body, with ``returner``, ``path`` and ``headers`` as lists,
+``format_attributes`` as ``{"args": [...], "kwargs": {...}}`` and
+``condition`` as its list of arguments. Its value replaces the data. A
+returner runs for each output whose ``returner=`` list names it, with the
+formatted value and the same attributes. A variable getter runs for each
 input datum on a ``<vars>`` variable whose value is its name
 (``<vars>host = "myGetter"</vars>``), with the datum's text and name (its
 file's path, or ``"text_data"``); a falsy value leaves the variable
@@ -387,10 +406,18 @@ url and group ``input=`` path as text (``base_path + url``), so end it with
 are expanded, as TTP's ``get_template``: each written as Python's
 ElementTree writes it (comments dropped, ``<tag />`` for an empty tag), a
 template with child templates as its children's texts, joined with
-``"\n"``. ``GetInputLoad`` returns ``{template: {input: parameters}}``: the
+``"\n"``. A template that isn't one ``<template>`` element is wrapped as TTP
+wraps it, ``"<template>\n" + text + "\n</template>"``, an element an
+``<extend>`` adds keeps the text after it in its own file, and the blank
+text after an ``<extend>`` tag is left out, as TTP drops it. Where gottp's
+``<extend>`` keeps template lines that TTP drops (the lines after the tag,
+see ``test/comparison/KNOWN_DIFFERENCES.md``), they are written.
+``GetInputLoad`` returns ``{template: {input: parameters}}``: the
 parameters each ``<input>`` tag's body loaded as (``{"k": 1}`` for
 ``<input name="I" load="yaml">k: 1</input>``), or an empty map for an input
-without (``load="text"``, or one ``AddInput`` added). ``ResultWithOptions`` runs its output as an ``<output>`` tag with
+without (``load="text"``, or one ``AddInput`` added) and for each path a
+top-level group's ``input=`` names, which TTP adds as an input. The maps
+are copies. ``ResultWithOptions`` runs its output as an ``<output>`` tag with
 those attributes would, with the template's macros and functions.
 
 ``Result`` has one item per template, as TTP's ``result()``: a template with

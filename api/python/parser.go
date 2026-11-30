@@ -995,9 +995,10 @@ func (p *Parser) GetTemplate() string {
 // TTP's get_input_load does: {"_root_template_": {"I": {"k": 1}}} for
 // <input name="I" load="yaml">k: 1</input>. An input whose tag has no
 // such body (load="text", or no tag: one AddInput added) has an empty
-// map. Of two templates of one name, or two inputs of one name in a
+// map, and so has a path a top-level group's input= names (TTP adds it as
+// an input). Of two templates of one name, or two inputs of one name in a
 // template, the later one's are kept, as in TTP. A root template's own
-// tags are left out.
+// tags are left out. The maps are copies.
 func (p *Parser) GetInputLoad() map[string]map[string]interface{} {
 	out := make(map[string]map[string]interface{}, len(p.templates))
 	for _, t := range p.templates {
@@ -1008,7 +1009,8 @@ func (p *Parser) GetInputLoad() map[string]map[string]interface{} {
 		for _, in := range t.compiled.Inputs {
 			params := map[string]interface{}{}
 			if in.Parameters != nil {
-				params = in.Parameters
+				// A copy: the caller may change it.
+				params = copyValue(in.Parameters).(map[string]interface{})
 			}
 			inputs[in.Name] = params
 		}
@@ -1017,7 +1019,38 @@ func (p *Parser) GetInputLoad() map[string]map[string]interface{} {
 				inputs[in.Name] = map[string]interface{}{}
 			}
 		}
+		// A top-level group's input= that names no input is a path the
+		// group reads, which TTP adds as an input of that name
+		// (update_inputs_with_groups).
+		for _, g := range t.compiled.Groups {
+			for _, name := range strings.Split(g.Input, ",") {
+				if name = strings.TrimSpace(name); name != "" {
+					if _, ok := inputs[name]; !ok {
+						inputs[name] = map[string]interface{}{}
+					}
+				}
+			}
+		}
 		out[t.name] = inputs
 	}
 	return out
+}
+
+// copyValue returns a copy of v with its maps and slices copied too.
+func copyValue(v interface{}) interface{} {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		m := make(map[string]interface{}, len(t))
+		for k, e := range t {
+			m[k] = copyValue(e)
+		}
+		return m
+	case []interface{}:
+		l := make([]interface{}, len(t))
+		for i, e := range t {
+			l[i] = copyValue(e)
+		}
+		return l
+	}
+	return v
 }

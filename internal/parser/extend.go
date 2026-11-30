@@ -161,6 +161,7 @@ func (x *extender) expand(parent *xmlElement, top bool, group string, depth int)
 		headEnd = offsets[0]
 	}
 	var text strings.Builder
+	var skip [][2]int // blank tails of the <extend> tags, for elementText
 	children := make([]xmlElement, 0, len(parent.Children))
 	childOffsets := make([]int, 0, len(parent.Children))
 	for i, child := range parent.Children {
@@ -169,6 +170,16 @@ func (x *extender) expand(parent *xmlElement, top bool, group string, depth int)
 			added, extText, isText, err := x.load(child, top, group, depth)
 			if err != nil {
 				return err
+			}
+			// TTP drops the tag's tail with the tag (handle_extend).
+			// gottp keeps a tail with template lines, so only a blank
+			// one is left out of the template's text.
+			tailEnd := len(parent.Content)
+			if i+1 < len(offsets) {
+				tailEnd = offsets[i+1]
+			}
+			if offsets[i] < tailEnd && tailEnd <= len(parent.Content) && strings.TrimSpace(parent.Content[offsets[i]:tailEnd]) == "" {
+				skip = append(skip, [2]int{offsets[i], tailEnd})
 			}
 			if isText {
 				text.WriteString(extText)
@@ -192,9 +203,18 @@ func (x *extender) expand(parent *xmlElement, top bool, group string, depth int)
 		for i := range childOffsets {
 			childOffsets[i] += text.Len()
 		}
+		for i := range skip {
+			skip[i][0] += text.Len()
+			skip[i][1] += text.Len()
+		}
+		for i := range parent.SkipText {
+			parent.SkipText[i][0] += text.Len()
+			parent.SkipText[i][1] += text.Len()
+		}
 	}
 	parent.Children = children
 	parent.ChildOffsets = childOffsets
+	parent.SkipText = append(parent.SkipText, skip...)
 	return nil
 }
 
@@ -231,9 +251,12 @@ func (x *extender) load(ext xmlElement, top bool, group string, depth int) (adde
 	}
 	if top && root.Attrs["name"] != "" {
 		// A template that is a named <template> becomes a nested
-		// template.
+		// template. TTP puts it in place as the child of
+		// "<template>\n{text}\n</template>", so its tail is "\n".
+		root.Tail, root.HasTail = "\n", true
 		return []xmlElement{root}, "", false, nil
 	}
+	setTails(&root)
 	kept, dropped := filterExtend(root.Children, ext.Attrs, top)
 	if len(dropped) > 0 {
 		x.warnings = append(x.warnings, fmt.Sprintf("<extend template=%q> inside group %q loads only the extended template's <group> and <extend> tags, as in Python TTP: its %s ignored", path, group, dropped))
@@ -246,6 +269,26 @@ func (x *extender) load(ext xmlElement, top bool, group string, depth int) (adde
 		x.warnings = append(x.warnings, fmt.Sprintf("<extend template=%q>: the text of a template it extends is ignored, as in Python TTP, because %q has tags: %q", path, path, line))
 	}
 	return holder.Children, "", false, nil
+}
+
+// setTails gives each child of an extended template's root the text after
+// it in the root as its Tail, which elementText writes after the element
+// wherever an <extend> puts it, as TTP's ElementTree keeps an element's
+// tail with the element.
+func setTails(root *xmlElement) {
+	for i := range root.Children {
+		if i >= len(root.ChildOffsets) {
+			return
+		}
+		start, end := root.ChildOffsets[i], len(root.Content)
+		if i+1 < len(root.ChildOffsets) {
+			end = root.ChildOffsets[i+1]
+		}
+		if start > end || end > len(root.Content) {
+			continue
+		}
+		root.Children[i].Tail, root.Children[i].HasTail = root.Content[start:end], true
+	}
 }
 
 // extendedText returns the text of an extended template that is only text,

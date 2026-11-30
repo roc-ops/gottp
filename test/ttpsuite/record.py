@@ -26,7 +26,10 @@ Two commands:
 
 A record is auto-portable when the test uses one ttp object, calls only
 __init__/add_input/parse/result, calls result() with no arguments, adds
-string inputs with unique names, and gets a JSON-serializable result.
+string inputs with unique names, and gets a JSON-serializable result. A
+test that calls get_template() or get_input_load() instead of result() is
+auto-portable too: its case has "method" set to that method's name and
+"expected" is what the method returned.
 
 Usage: python -I test/ttpsuite/record.py expect   (from any cwd)
 """
@@ -50,6 +53,8 @@ REQUIREMENTS = os.path.join(HERE, "..", "comparison", "requirements.txt")
 INIT_KW = ["data", "template", "log_level", "log_file", "base_path", "vars",
            "dynamic_path_key_to_int"]
 ALLOWED = {"__init__", "add_input", "parse", "result"}
+# Methods a case can call instead of result() (the case's "method").
+METHODS = {"get_template", "get_input_load"}
 # Asset directories under test/pytest that cases read. The .xlsx file and
 # TTP_TEMPLATES_DIR_TEST belong to tests that are not auto-portable.
 ASSET_DIRS = ["assets", "mock_data", "yang_modules"]
@@ -104,7 +109,7 @@ def classify(r):
         return "no ttp object", None
     if len(ids) > 1:
         return "several parser objects", None
-    extra = {c["m"] for c in calls} - ALLOWED
+    extra = {c["m"] for c in calls} - ALLOWED - METHODS
     if extra:
         return "api: " + ",".join(sorted(extra)), None
     init = next(c for c in calls if c["m"] == "__init__")
@@ -142,7 +147,12 @@ def classify(r):
     names = [i["name"] for i in inputs]
     if len(names) != len(set(names)):
         return "same input name added twice", None
+    methods = [c for c in calls if c["m"] in METHODS]
     res = [c for c in calls if c["m"] == "result"]
+    if methods and (res or len(methods) > 1):
+        return "several of result/get_template/get_input_load", None
+    if methods:
+        res = methods
     if not res:
         return "no result() call", None
     if res[0]["args"] or res[0]["kwargs"]:
@@ -157,6 +167,8 @@ def classify(r):
     case = {"name": f"{module}/{test}", "source": r["test"]}
     if r.get("env"):
         case["env"] = r["env"]  # paths relative to testdata/pytest
+    if methods:
+        case["method"] = methods[0]["m"]
     case.update({"template": tmpl, "inputs": inputs, "expected": exp})
     return "auto-portable", case
 
@@ -230,6 +242,10 @@ def _run_ttp(ttp, case):
         if not inp.get("constructor"):
             parser.add_input(inp["data"], input_name=inp["name"],
                              template_name=inp.get("template_name", "_root_template_"))
+    if case.get("method"):
+        # get_template() or get_input_load(), which need no parse.
+        result = getattr(parser, case["method"])()
+        return json.loads(json.dumps(result))
     parser.parse()
     result = parser.result(structure=case.get("structure", "list"))
     return json.loads(json.dumps(result, default=_deepdiff_jsonable))
@@ -308,7 +324,8 @@ def repro_case(stem):
     optional "template_name" for add_input), with STEM.env.json when there
     is one, in the same shape as testdata/cases/*.json (ttpsuite_test.go
     loadRepros). An optional STEM.options.json gives result()'s
-    "structure"."""
+    "structure", or a "method" (get_template, get_input_load) to call
+    instead of parse() and result()."""
     with open(os.path.join(REPROS_DIR, stem + ".ttp"), encoding="utf-8") as f:
         tmpl = f.read()
     inputs_path = os.path.join(REPROS_DIR, stem + ".inputs.json")
@@ -337,7 +354,10 @@ def repro_case(stem):
     options_path = os.path.join(REPROS_DIR, stem + ".options.json")
     if os.path.exists(options_path):
         with open(options_path, encoding="utf-8") as f:
-            case["structure"] = json.load(f)["structure"]
+            opts = json.load(f)
+        for k in ("structure", "method"):
+            if k in opts:
+                case[k] = opts[k]
     return case
 
 

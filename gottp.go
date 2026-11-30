@@ -286,7 +286,14 @@ func withCompileFunctions(result *CompiledTemplate, options *CompileOptions) (*C
 	if options != nil {
 		result.macroLimits = options.MacroLimits.internalLimits()
 		if len(options.Vars) > 0 {
-			result.vars = maps.Clone(map[string]interface{}(options.Vars))
+			// The compile put them in result.vars already. A load
+			// (LoadCompiledTemplateWithOptions) adds them over the saved
+			// ones, as parse defaults only: chain() and re() were read
+			// when the template was compiled.
+			if result.vars == nil {
+				result.vars = make(map[string]interface{}, len(options.Vars))
+			}
+			maps.Copy(result.vars, options.Vars)
 		}
 	}
 	// Convert and store compile-time functions
@@ -377,7 +384,9 @@ type CompiledTemplate struct {
 }
 
 func newCompiledTemplate(ct *compiler.CompiledTemplate) *CompiledTemplate {
-	return &CompiledTemplate{compiled: ct, pipelines: compiled.NewPipelineCache(), children: compiled.ChildTemplates(ct)}
+	// CompileOptions.Vars come with the compiled template, so a template
+	// loaded from a save has them too (#372).
+	return &CompiledTemplate{compiled: ct, pipelines: compiled.NewPipelineCache(), children: compiled.ChildTemplates(ct), vars: maps.Clone(ct.CompileVars)}
 }
 
 // childTemplates returns ct's child templates (compiled.ChildTemplates),
@@ -1779,9 +1788,11 @@ func (p *PythonParser) TemplateNames() []string {
 // written as Python's ElementTree writes it, as in TTP: attribute values in
 // double quotes, an empty tag as "<tag />", comments left out, and a
 // template without tags as an _anonymous_ group. A template with child
-// <template>s gives each child's text. The text is the template as gottp
-// read it, so it can differ from TTP's for a template TTP can't read as
-// XML.
+// <template>s gives each child's text. The blank text after an <extend>
+// tag is left out, as TTP drops it; the template lines after one, which
+// gottp keeps and TTP drops, are written. The text is the template as
+// gottp read it, so it can differ from TTP's for a template TTP can't read
+// as XML.
 func (p *PythonParser) GetTemplate() string {
 	return p.parser.GetTemplate()
 }
@@ -1791,8 +1802,9 @@ func (p *PythonParser) GetTemplate() string {
 // TTP's get_input_load does: {"_root_template_": {"I": {"k": 1}}} for
 // <input name="I" load="yaml">k: 1</input>. An input whose tag has no body
 // that loads as parameters (load="text", or an input AddInput added) has
-// an empty map. Of two templates or inputs of one name, the later one's
-// are kept, as in TTP.
+// an empty map, and so has a path a top-level group's input= names, which
+// TTP adds as an input. Of two templates or inputs of one name, the later
+// one's are kept, as in TTP. The maps are copies the caller may change.
 func (p *PythonParser) GetInputLoad() map[string]map[string]interface{} {
 	return p.parser.GetInputLoad()
 }
@@ -1875,7 +1887,10 @@ func LoadCompiledTemplateFromBytes(data []byte, format SerializationFormat) (*Co
 // a template with a side effect fails to load, with an error that matches
 // ErrSandbox, and the template's parses refuse side effects, whatever
 // the bytes say. Its <extend> and include= files, which the compile read,
-// are in the bytes already.
+// are in the bytes already. The CompileOptions.Vars the template was
+// compiled with are in the bytes too; options.Vars are added over them as
+// defaults for every parse, but chain() and re() don't see them, since
+// they were read when the template was compiled.
 func LoadCompiledTemplateWithOptions(data []byte, format SerializationFormat, options *CompileOptions) (*CompiledTemplate, error) {
 	ct, err := compiler.LoadCompiledTemplateFromBytes(data, format)
 	if err != nil {

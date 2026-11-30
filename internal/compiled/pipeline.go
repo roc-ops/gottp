@@ -724,16 +724,25 @@ func (r *Runtime) groupKwargs(vars map[string]interface{}, builtin bool, default
 		n += len(r.recordedVars)
 	}
 	kwargs := make(map[string]interface{}, n)
+	// A custom function gets its own copy of each list or dict value: the
+	// compiled template's variables are shared by concurrent parses, and
+	// the others by the records after this one (#349).
+	own := func(v interface{}) interface{} {
+		if builtin {
+			return v
+		}
+		return deepCopyValue(v)
+	}
 	for k, v := range r.compiled.Vars {
-		kwargs[k] = v
+		kwargs[k] = own(v)
 	}
 	if !builtin {
 		for k, v := range r.recordedVars {
-			kwargs[k] = v
+			kwargs[k] = own(v)
 		}
 	}
 	for k, v := range vars {
-		kwargs[k] = v
+		kwargs[k] = own(v)
 	}
 	if builtin {
 		in := &group.Internal{RecordedVars: r.recordedVars, DatumVars: vars, Defaults: defaults, CerberusSchema: r.cerberusSchema}
@@ -825,9 +834,16 @@ func (r *Runtime) runPipeline(pl *groupPipeline, rec map[string]interface{}, var
 			}
 			kwargs := r.groupKwargs(vars, step.builtin, defaults, step)
 			for k, v := range step.callKwargs {
-				kwargs[k] = v
+				// step is cached and shared by concurrent parses: each
+				// call gets its own copy of a list or dict argument
+				// (#349).
+				kwargs[k] = deepCopyValue(v)
 			}
-			out, ok, err = step.fn(data, step.args, kwargs)
+			args := step.args
+			if !step.builtin {
+				args = append([]string{}, args...)
+			}
+			out, ok, err = step.fn(data, args, kwargs)
 			if err != nil {
 				if step.custom {
 					return nil, false, false, fmt.Errorf("custom group function %s failed: %w", step.name, err)

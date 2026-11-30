@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -103,6 +104,12 @@ type CompiledTemplate struct {
 	// parse refuses any it still meets (a group's input= then names only
 	// an input the caller passes, never a file).
 	Sandbox bool `json:",omitempty" yaml:",omitempty"`
+	// CompileVars are the variables the template was compiled with
+	// (Options.Vars; gottp's CompileOptions.Vars), which every parse gets
+	// under the template's <vars>. They are saved with the template, so
+	// a loaded template parses with them too (#372); a template saved
+	// before they were has none.
+	CompileVars map[string]interface{} `json:",omitempty" yaml:",omitempty"`
 
 	// unknownCalls are the unknown function names checkCalls found, and
 	// callWarnings all its warnings (in Warnings too), which a parent
@@ -352,6 +359,9 @@ func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplat
 		return nil, fmt.Errorf("failed to compile template: %w", err)
 	}
 	ct.keepCerberusVarsOrder()
+	if len(opts.Vars) > 0 {
+		ct.CompileVars = maps.Clone(opts.Vars)
+	}
 	if opts.Sandbox {
 		if err := CheckSandbox(ct, opts.Custom); err != nil {
 			return nil, fmt.Errorf("failed to compile template: %w", err)
@@ -563,7 +573,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	}
 
 	// Read every function call once, now (package call).
-	if err := checkCalls(compiled); err != nil {
+	if err := checkCalls(compiled, c.vars); err != nil {
 		return nil, err
 	}
 

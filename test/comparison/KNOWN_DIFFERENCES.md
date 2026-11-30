@@ -546,6 +546,15 @@ gottp expands `<extend>` tags as Python TTP's `handle_extend` does, putting the 
 
 Inside a group, both load only the extended template's `<group>` and `<extend>` tags, as TTP documents; gottp warns about the tags it ignores. An extended template that is only text adds its text before the group's first child tag in both, as TTP appends it to the group's own text.
 
+### Custom group functions' arguments (gottp, documented)
+- **gottp:** a custom group function (`Functions.Group`, `AddFunction(fn, "group", ...)`) gets a call's positional arguments as text in `args []string`, Python's `str()` of each (`myFun(2, None, True)` gives `"2"`, `"None"`, `"True"`), and `kwargs` holds the template's variables under the call's keyword arguments (#349).
+- **Python TTP 0.10.1:** calls `func(data, *args, **kwargs)` with the positional arguments as Python values (`2`, `None`, `True`) and only the call's keyword arguments in `kwargs`.
+- **Why:** `GroupFunc`'s `args` is a `[]string`, and custom group functions have always had the template's variables in `kwargs` (they have no `_ttp_`); changing either breaks existing functions. Each call gets its own copies, so a function may change them.
+
+### `GetTemplate` writes the template gottp uses (gottp, deliberate)
+- **gottp:** `GetTemplate` writes the template as TTP's `get_template` does, after its `<extend>` tags are expanded, except where gottp's expansion keeps what TTP's drops (`<extend>` keeps what TTP drops, above): the template lines after an `<extend>` tag are written, and an `<extend>` after one that adds no tags is expanded. A blank tail after an `<extend>` is left out, as TTP drops it.
+- **Python TTP 0.10.1:** writes its own expansion, without those lines and with the skipped `<extend>` tag.
+
 ## Compile errors and warnings
 
 ### Broken function calls are compile errors
@@ -568,11 +577,7 @@ These are tracked as issues in the "v0.3 TTP parity" milestone. The TTP-suite ca
 
 - `lookup(template=...)` and `lookup(group=...)` are ignored, in the match and the group function (#306).
 - The `ini` loader doesn't follow configparser: `[DEFAULT]` keys aren't added to every section, and `%(name)s` interpolation and continuation lines aren't read (#307).
-- `to_ip` and `to_net` give text, not `ipaddress` objects, so `to_ip | network` and the other attributes aren't found; `to_net` keeps text that isn't a network; `to_ip("ipv4")`/`("ipv6")` raise with gottp's own message (#324).
-- `cidr_match` checks IPv4 addresses only and doesn't raise on a bad prefix (#325).
-- Match functions go on with a non-string value or argument where TTP raises (`exclude(1)`, `sformat(1)`, `item("x")`, `to_int | uptimeparse`), beyond the cases #317 fixed (#326).
-- Every string argument of a match function that names a template variable is that variable's value; TTP reads only the positional arguments of its `get_arg_from_vars` functions so (#327).
-- `rlookup` and `gpvlookup` differ from TTP's (#328).
-- A `set()` without a value on a line with no text loads, where TTP fails with `IndexError` (#329).
-- The Python-style API has no counterpart for `get_input_load`, `get_template`, `add_function`'s `returners`, `formatters` and `variable` scopes (#347), or `ttp()`'s `base_path` and `dynamic_path_key_to_int` (#348).
+- `ParserOptions` has no counterpart for `ttp()`'s `dynamic_path_key_to_int` (#385).
+- A variable passed with `ttp(vars=...)` (or `add_vars` before `add_template`) whose value names a variable getter (`gethostname`) runs the getter in TTP; gottp keeps the name as text (#399).
+- A custom variable getter added after `add_template` is not a getter for that template in TTP; in gottp it is (#400).
 - The full list is the [v0.3 TTP parity milestone](https://github.com/roc-ops/gottp/milestone/3).
