@@ -1,27 +1,26 @@
 package macro
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"sync"
+	"time"
 
 	"github.com/dop251/goja"
 )
 
 // JavaScriptEngine executes JavaScript macros
 type JavaScriptEngine struct {
-	vm        *goja.Runtime
-	mu        sync.RWMutex
-	macros    map[string]string // macro name -> source code
+	mu         sync.RWMutex
+	macros     map[string]string // macro name -> source code
 	ttpContext map[string]interface{}
 }
 
 // NewJavaScriptEngine creates a new JavaScript macro engine
 func NewJavaScriptEngine() *JavaScriptEngine {
-	vm := goja.New()
 	return &JavaScriptEngine{
-		vm:        vm,
-		macros:    make(map[string]string),
+		macros:     make(map[string]string),
 		ttpContext: make(map[string]interface{}),
 	}
 }
@@ -32,8 +31,7 @@ func (e *JavaScriptEngine) RegisterMacro(name, source string) error {
 	defer e.mu.Unlock()
 
 	// Validate the JavaScript code
-	_, err := e.vm.RunString(source)
-	if err != nil {
+	if err := validateJS(source); err != nil {
 		return fmt.Errorf("failed to validate JavaScript macro %s: %w", name, err)
 	}
 
@@ -48,14 +46,34 @@ func (e *JavaScriptEngine) RegisterMacroSource(source string) error {
 	defer e.mu.Unlock()
 
 	// Validate the source
-	_, err := e.vm.RunString(source)
-	if err != nil {
+	if err := validateJS(source); err != nil {
 		return fmt.Errorf("failed to validate JavaScript macro source: %w", err)
 	}
 
 	// Store source
 	e.macros["_source_"] = source
 	return nil
+}
+
+// jsBlockTimeout is the longest a JavaScript block's top-level code may
+// run when it is registered, as MaxBlockSteps bounds a Starlark block's.
+const jsBlockTimeout = 2 * time.Second
+
+// validateJS runs a block's source in a new VM, with the load-time _ttp_
+// (jsLoadTimeTTP) that its top-level code sees when a macro call runs it,
+// and returns its error.
+func validateJS(source string) error {
+	vm := goja.New()
+	vm.SetMaxCallStackSize(DefaultMaxDepth)
+	timer := time.AfterFunc(jsBlockTimeout, func() {
+		vm.Interrupt(fmt.Errorf("%w: it ran for %s, gottp's limit, perhaps in a loop that never ends", ErrBlockSteps, jsBlockTimeout))
+	})
+	defer timer.Stop()
+	if err := vm.Set("_ttp_", jsLoadTimeTTP(vm)); err != nil {
+		return err
+	}
+	_, err := vm.RunString(source)
+	return err
 }
 
 // ExecuteMacro executes a JavaScript macro function
@@ -67,51 +85,79 @@ func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContex
 // ExecuteMacroArg is ExecuteMacro that also returns the macro's argument
 // as the macro left it, so a caller can keep what a macro changed in place
 // and returned nothing for (#188), as a Starlark macro's change is kept.
+// ttpContext, or else SetTTPContext's, is the macro's _ttp_ object, as it
+// is; it runs with compileLimits.
 func (e *JavaScriptEngine) ExecuteMacroArg(name string, data interface{}, ttpContext map[string]interface{}) (result, arg interface{}, err error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	// Create a new VM for this execution (thread-safe)
-	vm := goja.New()
-
-	// Set up _ttp_ context
-	if ttpContext != nil {
+	e.mu.RLock()
+	if ttpContext == nil {
+		ttpContext = e.ttpContext
+	}
+	e.mu.RUnlock()
+	return e.call(name, data, func(vm *goja.Runtime, _ *goja.Object) (goja.Value, error) {
 		ttpObj := vm.NewObject()
 		for k, v := range ttpContext {
 			if err := ttpObj.Set(k, e.goToJS(vm, v)); err != nil {
-				return nil, nil, fmt.Errorf("failed to set _ttp_ context: %w", err)
+				return nil, fmt.Errorf("failed to set _ttp_ context: %w", err)
 			}
 		}
-		vm.Set("_ttp_", ttpObj)
-	} else if e.ttpContext != nil {
-		ttpObj := vm.NewObject()
-		for k, v := range e.ttpContext {
-			if err := ttpObj.Set(k, e.goToJS(vm, v)); err != nil {
-				return nil, nil, fmt.Errorf("failed to set _ttp_ context: %w", err)
-			}
-		}
-		vm.Set("_ttp_", ttpObj)
-	}
+		return ttpObj, nil
+	}, compileLimits)
+}
 
+// ExecuteMacroCall is ExecuteMacroArg for a parse's macro call (#331):
+// the macro's _ttp_ holds d's vars and global_vars, read-only, as a
+// Starlark macro's do, python_major_version (3) and macro, the block's
+// functions; and the call runs with limits, resolved (ResolveLimits).
+func (e *JavaScriptEngine) ExecuteMacroCall(name string, data interface{}, d TTPData, limits Limits) (result, arg interface{}, err error) {
+	return e.call(name, data, func(vm *goja.Runtime, macros *goja.Object) (goja.Value, error) {
+		return jsTTP(vm, e, d, macros)
+	}, limits)
+}
+
+// call runs macro name on data in a new VM: the block's source runs with
+// the load-time _ttp_ (empty vars, global_vars and macro, as a Starlark
+// block's top-level code sees), then the macro with the _ttp_ ttp makes,
+// given the block's functions.
+func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja.Runtime, macros *goja.Object) (goja.Value, error), limits Limits) (result, arg interface{}, err error) {
 	// Find macro source
-	var source string
-	var found bool
-
-	if s, ok := e.macros[name]; ok {
-		source = s
-		found = true
-	} else if s, ok := e.macros["_source_"]; ok {
-		source = s
-		found = true
+	e.mu.RLock()
+	source, found := e.macros[name]
+	if !found {
+		source, found = e.macros["_source_"]
 	}
-
+	e.mu.RUnlock()
 	if !found {
 		return nil, nil, notFound(name)
 	}
 
-	// Execute the macro source
+	// A new VM for each call: nothing is shared between calls or parses.
+	vm := goja.New()
+	if limits.MaxDepth > 0 {
+		vm.SetMaxCallStackSize(limits.MaxDepth)
+	}
+	if limits.Timeout > 0 {
+		timer := time.AfterFunc(limits.Timeout, func() { vm.Interrupt(timeoutError(limits.Timeout)) })
+		defer timer.Stop()
+	}
+	limitErr := func(err error) error {
+		var so *goja.StackOverflowError
+		if errors.As(err, &so) {
+			return depthError(limits.MaxDepth)
+		}
+		var ie *goja.InterruptedError
+		if errors.As(err, &ie) {
+			if le, ok := ie.Value().(error); ok {
+				return le
+			}
+		}
+		return err
+	}
+
+	if err := vm.Set("_ttp_", jsLoadTimeTTP(vm)); err != nil {
+		return nil, nil, err
+	}
 	if _, err := vm.RunString(source); err != nil {
-		return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", err)
+		return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", limitErr(err))
 	}
 
 	// Get the function. A name the source doesn't define is skipped, as
@@ -126,13 +172,21 @@ func (e *JavaScriptEngine) ExecuteMacroArg(name string, data interface{}, ttpCon
 		return nil, nil, notCallable(jsTypeName(val))
 	}
 
+	ttpVal, err := ttp(vm, jsMacros(vm))
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := vm.Set("_ttp_", ttpVal); err != nil {
+		return nil, nil, err
+	}
+
 	// Convert data to JS value
 	dataVal := e.goToJS(vm, data)
 
 	// Call the function
 	res, err := fn(goja.Undefined(), dataVal)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
+		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, limitErr(err))
 	}
 
 	// Convert result back to Go value
@@ -213,7 +267,7 @@ func (e *JavaScriptEngine) jsToGo(v goja.Value) interface{} {
 	}
 
 	exported := v.Export()
-	
+
 	// Handle common types
 	switch val := exported.(type) {
 	case string, int, int64, float64, bool, nil:
@@ -240,4 +294,3 @@ func (e *JavaScriptEngine) SetTTPContext(context map[string]interface{}) {
 	defer e.mu.Unlock()
 	e.ttpContext = context
 }
-

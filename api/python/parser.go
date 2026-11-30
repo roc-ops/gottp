@@ -628,9 +628,13 @@ func mergeFuncs[F any](dst, src map[string]F) map[string]F {
 // included. A template's deepdiff template_before can name a template
 // added (or a child template) before it.
 func (p *Parser) Parse() error {
+	// Every template's parse shares one global_vars, as TTP's templates
+	// share _ttp_["global_vars"] (#339).
+	globalVars := make(map[string]interface{})
 	for i, t := range p.templates {
 		runtime := compiled.NewRuntimeWithCache(t.compiled, nil, t.pipelines)
 		opts := p.parseOptions(i)
+		opts.GlobalVars = globalVars
 		if t.compiled.ResultsMethod == "per_input" {
 			opts.PriorResults = t.formed
 		}

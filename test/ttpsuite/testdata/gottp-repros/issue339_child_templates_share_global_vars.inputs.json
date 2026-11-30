@@ -1,0 +1,7 @@
+[
+ {
+  "name": "Default_Input",
+  "data": "hostname r1\nhostname r2\ninterface Gi1\n",
+  "template_name": "_all_"
+ }
+]

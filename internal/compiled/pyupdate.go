@@ -98,8 +98,13 @@ func pyUpdate(el map[string]interface{}, v interface{}) error {
 					return pyExc("ValueError", "dictionary update sequence element #%d has length %d; 2 is required", i, len(p))
 				}
 				// Iterating a dict gives its keys, in insertion order, which
-				// a Go map doesn't keep.
-				return pyExc("TypeError", "gottp can't update a dict from a dict's keys (element #%d, #193)", i)
+				// a Go map doesn't keep: a group macro's dict has its order
+				// recorded (dictKeys); any other can't be read.
+				keys, ok := dictKeys(p)
+				if !ok {
+					return pyExc("TypeError", "gottp can't update a dict from a dict's keys (element #%d, #193)", i)
+				}
+				key, val = keys[0], keys[1]
 			default:
 				return pyExc("TypeError", "cannot convert dictionary update sequence element #%d to a sequence", i)
 			}

@@ -127,12 +127,15 @@ const MaxBlockSteps = 200_000_000
 var ErrBlockSteps = errors.New("macro block's top-level code did not finish")
 
 // initBlock runs prog, a macro block's program, with predeclared, with
-// MaxBlockSteps (ErrBlockSteps) and Python's names for errors (nameError).
+// MaxBlockSteps (ErrBlockSteps), Python's recursion limit
+// (DefaultMaxDepth) and Python's names for errors (nameError).
 func initBlock(prog *starlark.Program, predeclared starlark.StringDict) (starlark.StringDict, error) {
 	thread := &starlark.Thread{Name: "macro"}
-	thread.SetMaxExecutionSteps(MaxBlockSteps)
+	var g guard
+	g.arm(thread, compileLimits)
 	globals, err := prog.Init(thread, predeclared)
-	if err != nil && thread.ExecutionSteps() >= MaxBlockSteps {
+	err = g.done(thread, err)
+	if errors.Is(err, ErrLimit) {
 		return globals, fmt.Errorf("%w: it ran %d Starlark steps, gottp's limit, perhaps in a loop that never ends; Python TTP would hang loading it", ErrBlockSteps, uint64(MaxBlockSteps))
 	}
 	return globals, nameError(err)
@@ -151,6 +154,9 @@ func compileStarlarkSource(source string, predeclared starlark.StringDict) (*sta
 		}
 		if predeclared.Has(pyIterName) {
 			wrapForIterables(f)
+		}
+		if predeclared.Has(pyIndexName) {
+			rewritePython(f)
 		}
 		return starlark.FileProgram(f, isPredeclared)
 	}
@@ -389,7 +395,7 @@ func (e *StarlarkEngine) ExecuteMacroStarlarkOn(thread *starlark.Thread, name st
 	e.mu.RLock()
 	fn := e.globals[name]
 	e.mu.RUnlock()
-	return callMacro(thread, name, fn, dataVal)
+	return callMacro(thread, name, fn, dataVal, compileLimits, nil)
 }
 
 // ExecuteMacro executes a Starlark macro function
@@ -723,6 +729,18 @@ func (r *MacroRegistry) ExecuteMacro(language, name string, data interface{}, tt
 func (r *MacroRegistry) ExecuteMacroArg(language, name string, data interface{}) (result, arg interface{}, err error) {
 	if _, ok := r.GoMacro(name); !ok && (language == "javascript" || language == "js") {
 		return r.javascript.ExecuteMacroArg(name, data, nil)
+	}
+	result, err = r.ExecuteMacro(language, name, data, nil)
+	return result, data, err
+}
+
+// ExecuteMacroCall is ExecuteMacroArg for a parse's call of a macro that
+// isn't Starlark (a parse runs Starlark macros in its own module): a
+// JavaScript macro gets d as its _ttp_ (#331) and runs with limits,
+// resolved (ResolveLimits). A Python macro gets neither.
+func (r *MacroRegistry) ExecuteMacroCall(language, name string, data interface{}, d TTPData, limits Limits) (result, arg interface{}, err error) {
+	if _, ok := r.GoMacro(name); !ok && (language == "javascript" || language == "js") {
+		return r.javascript.ExecuteMacroCall(name, data, d, limits)
 	}
 	result, err = r.ExecuteMacro(language, name, data, nil)
 	return result, data, err

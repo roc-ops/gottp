@@ -530,3 +530,37 @@ func pyIter(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []st
 	}
 	return args[0], nil
 }
+
+// HasFString reports whether src, a macro block's Python source, has an
+// f-string: a string literal whose prefix has an f (f"...", rf'...',
+// F"""...""") (#232). Text inside other string literals and comments
+// doesn't count, nor does an f that isn't a literal's prefix (data["f"]).
+func HasFString(src string) bool {
+	nop := func(int, string, int) {}
+	for i := 0; i < len(src); {
+		c := src[i]
+		switch {
+		case c == '#':
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+		case c == '"' || c == '\'':
+			i = scanPyString(src, i, i, nop)
+		case isIdentPart(c):
+			j := i
+			for j < len(src) && isIdentPart(src[j]) {
+				j++
+			}
+			if word := src[i:j]; j < len(src) && (src[j] == '"' || src[j] == '\'') && isStringPrefix(word) {
+				if strings.ContainsAny(word, "fF") {
+					return true
+				}
+				j = scanPyString(src, i, j, nop)
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	return false
+}

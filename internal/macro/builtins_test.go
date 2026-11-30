@@ -135,10 +135,10 @@ func TestPythonBuiltinsErrors(t *testing.T) {
 }
 
 // TestPythonBuiltinsDontShadowStarlark checks no built-in replaces one
-// Starlark has, but str and repr (#233).
+// Starlark has, but str and repr (#233, #332) and len (#341).
 func TestPythonBuiltinsDontShadowStarlark(t *testing.T) {
 	for name := range PythonBuiltins() {
-		if name == "str" || name == "repr" {
+		if name == "str" || name == "repr" || name == "len" {
 			continue
 		}
 		if _, ok := starlark.Universe[name]; ok {

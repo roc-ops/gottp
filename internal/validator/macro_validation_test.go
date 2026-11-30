@@ -48,6 +48,18 @@ func TestValidateMacroSource_FStringDetection(t *testing.T) {
 			language: "javascript",
 			wantWarn: false,
 		},
+		// Not f-strings (#232): an f that isn't a literal's prefix, and
+		// f-string-like text inside a string or comment.
+		{name: "dict key f", source: "def f(data):\n    data[\"f\"] = 1\n    return data\n", language: "starlark"},
+		{name: "string 'f'", source: "x = 'f'\n", language: "starlark"},
+		{name: "string ending in f", source: "x = \"if'\"\n", language: "starlark"},
+		{name: "f-string in a string", source: "x = 'say f\"hi\"'\n", language: "starlark"},
+		{name: "f-string in a comment", source: "x = 1  # f\"{x}\"\n", language: "starlark"},
+		{name: "triple-quoted text", source: "x = '''f\"{x}\"'''\n", language: "starlark"},
+		{name: "number then quote", source: "x = [0xf, 'a']\n", language: "starlark"},
+		{name: "rf prefix", source: "x = rf'{1}'\n", language: "starlark", wantWarn: true},
+		{name: "Fr prefix", source: "x = Fr\"{1}\"\n", language: "starlark", wantWarn: true},
+		{name: "triple-quoted f-string", source: "x = f'''{1}'''\n", language: "starlark", wantWarn: true},
 		{
 			name:     "empty language defaults to starlark",
 			source:   `def test(data): return f"{data}"`,

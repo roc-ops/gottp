@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -67,12 +68,15 @@ func (r *Runtime) beginParse() *Runtime {
 	run.lastDatumVars = nil
 	run.raised = &methodRaise{}
 	run.starlarkModule = nil
+	run.parseMacroLimits = macro.Limits{}
+	run.dictOrders = &dictOrderSet{}
 	return &run
 }
 
 // finishParse publishes run's outputs on r for GetValidationResults and
 // GetKeyFields.
 func (r *Runtime) finishParse(run *Runtime) {
+	run.dictOrders.forget()
 	r.lastParse.mu.Lock()
 	defer r.lastParse.mu.Unlock()
 	r.lastParse.validationResults = run.validationResults

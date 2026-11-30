@@ -1,0 +1,18 @@
+<macro>
+def m(data):
+    d = data["desc"]
+    data["len"] = len(d)
+    data["first"] = d[0]
+    data["last"] = d[-1]
+    data["head"] = d[:3]
+    data["rev"] = d[::-1]
+    data["dash_at"] = d.find("—")
+    data["is_str"] = type(d) == str
+    data["not_int"] = type(d) != int
+    data["kind"] = "text" if type(d) in (str, bytes) else "other"
+    return data
+</macro>
+<group name="i" macro="m">
+interface {{ intf }}
+ description {{ desc | ORPHRASE }}
+</group>

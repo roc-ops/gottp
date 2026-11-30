@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"i","src_range":[0,44],"record":{"dash_at":5,"desc":"Café — uplink","first":"C","head":"Caf","intf":"Gi1","is_str":true,"kind":"text","last":"k","len":13,"not_int":true,"rev":"knilpu — éfaC"}}
+ ]
+}

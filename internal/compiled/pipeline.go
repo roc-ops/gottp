@@ -969,7 +969,9 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 	// real tuple, as in TTP; in Go it is a list, as in TTP's JSON results,
 	// and is saved like one (#146).
 	toGo := func() {
-		value, sv = engine.StarlarkToGo(sv), nil
+		value = engine.StarlarkToGo(sv)
+		r.recordDictOrders(sv, value)
+		sv = nil
 	}
 	for _, name := range names {
 		if fn, ok := r.goMacro(name); ok {

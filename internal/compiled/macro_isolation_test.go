@@ -332,3 +332,52 @@ func TestJavaScriptMacroInPlace(t *testing.T) {
 		t.Errorf("output macro: got %s, want %s", got, want)
 	}
 }
+
+// TestTTPInJavaScriptMacros checks a JavaScript macro's _ttp_ (#331): the
+// same keys as a Starlark macro's, vars and global_vars read-only.
+func TestTTPInJavaScriptMacros(t *testing.T) {
+	for _, tt := range []struct{ body, want, wantErr string }{
+		{`data.v = _ttp_["vars"]["myv"] + (_ttp_.vars.opt || "-");`, "map[name:r1 v:Xparse]", ""},
+		{`data.v = Object.keys(_ttp_).sort();`, "map[name:r1 v:[global_vars macro python_major_version vars]]", ""},
+		{`data.v = _ttp_["python_major_version"];`, "map[name:r1 v:3]", ""},
+		{`data.v = typeof _ttp_["macro"]["m"];`, "map[name:r1 v:function]", ""},
+		{`data.v = _ttp_["global_vars"]["rec"];`, "map[name:r1 v:r1]", ""},
+		{`data.v = JSON.stringify(_ttp_.vars.lst);`, "map[name:r1 v:[1]]", ""},
+		{`data.v = ["match" in _ttp_, "vars" in _ttp_, "nope" in _ttp_];`, "map[name:r1 v:[true true false]]", ""},
+		{`_ttp_["vars"]["x"] = 1;`, "", `_ttp_["vars"] is read-only`},
+		{`_ttp_["x"] = 1;`, "", `_ttp_ is read-only`},
+		{`delete _ttp_.vars.myv;`, "", `_ttp_["vars"] is read-only`},
+		{`_ttp_["vars"]["lst"].push(2);`, "", `_ttp_["vars"] is read-only`},
+		{`data.v = _ttp_["parser_object"];`, "", `_ttp_["parser_object"] is not available`},
+	} {
+		src := "<vars>\nmyv = \"X\"\nlst = [1]\n</vars>\n<macro language=\"js\">\nfunction m(data) {\n    " + tt.body + "\n    return data;\n}\n</macro>\n<group name=\"g\" macro=\"m\">\nhostname {{ name | record(\"rec\") }}\n</group>\n"
+		rt := NewRuntime(compileForMacroTest(t, src))
+		res, err := rt.Parse(map[string]string{"Default_Input": "hostname r1"}, nil, &ParseOptions{Vars: map[string]interface{}{"opt": "parse"}})
+		if tt.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("%s: error %v, want %q", tt.body, err, tt.wantErr)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", tt.body, err)
+			continue
+		}
+		if got := fmt.Sprint(res); got != "[map[g:"+tt.want+"]]" {
+			t.Errorf("%s: got %s, want %s", tt.body, got, tt.want)
+		}
+	}
+}
+
+// TestTTPInJavaScriptBlockTopLevel: a JavaScript block's top-level code
+// sees the load-time _ttp_, empty vars, as a Starlark block's does.
+func TestTTPInJavaScriptBlockTopLevel(t *testing.T) {
+	src := "<vars>\nmyv = \"X\"\n</vars>\n<macro language=\"js\">\nvar LOAD = JSON.stringify([_ttp_.vars, _ttp_.global_vars, _ttp_.python_major_version]);\nfunction m(data) { data.v = [LOAD, _ttp_.vars.myv]; return data; }\n</macro>\n<group name=\"g\" macro=\"m\">\nhostname {{ name }}\n</group>\n"
+	res, err := NewRuntime(compileForMacroTest(t, src)).Parse(map[string]string{"Default_Input": "hostname r1"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprint(res), "[map[g:map[name:r1 v:[[{},{},3] X]]]]"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

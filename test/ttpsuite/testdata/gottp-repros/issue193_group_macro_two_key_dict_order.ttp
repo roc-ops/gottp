@@ -1,0 +1,10 @@
+<macro>
+def m(data):
+    d = {}
+    d["zz"] = data["intf"]
+    d["aa"] = "x"
+    return [d, ("k", "v")]
+</macro>
+<group name="g" macro="m">
+interface {{ intf }}
+</group>

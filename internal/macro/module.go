@@ -19,7 +19,14 @@ import (
 type StarlarkModule struct {
 	engine  *StarlarkEngine
 	globals map[string]starlark.Value
+	// limits bound each macro call (SetLimits), with guard.
+	limits Limits
+	guard  guard
 }
+
+// SetLimits sets the limits of the module's macro calls, resolved
+// (ResolveLimits). A new module has DefaultMaxDepth only.
+func (m *StarlarkModule) SetLimits(l Limits) { m.limits = l }
 
 // starlarkBlock is a registered macro block: its program, and the globals
 // of its run at registration when every parse may share them (shared).
@@ -103,7 +110,7 @@ func (e *StarlarkEngine) NewModule(ttp func() starlark.Value) (*StarlarkModule, 
 	e.mu.RUnlock()
 	if predeclared == nil {
 		// Every block's globals can be shared: they are the engine's.
-		return &StarlarkModule{engine: e, globals: all}, nil
+		return &StarlarkModule{engine: e, globals: all, limits: Limits{MaxDepth: DefaultMaxDepth}}, nil
 	}
 	var ttpValue starlark.Value = starlark.NewDict(0)
 	if ttp != nil {
@@ -116,7 +123,7 @@ func (e *StarlarkEngine) NewModule(ttp func() starlark.Value) (*StarlarkModule, 
 	if t != nil {
 		t.loading = true
 	}
-	m := &StarlarkModule{engine: e, globals: make(map[string]starlark.Value)}
+	m := &StarlarkModule{engine: e, globals: make(map[string]starlark.Value), limits: Limits{MaxDepth: DefaultMaxDepth}}
 	for _, b := range blocks {
 		globals := b.shared
 		if globals == nil {
@@ -138,9 +145,9 @@ func (e *StarlarkEngine) NewModule(ttp func() starlark.Value) (*StarlarkModule, 
 }
 
 // ExecuteMacroStarlarkOn is StarlarkEngine.ExecuteMacroStarlarkOn on the
-// module's globals.
+// module's globals, with the module's limits.
 func (m *StarlarkModule) ExecuteMacroStarlarkOn(thread *starlark.Thread, name string, dataVal starlark.Value) (starlark.Value, error) {
-	return callMacro(thread, name, m.globals[name], dataVal)
+	return callMacro(thread, name, m.globals[name], dataVal, m.limits, &m.guard)
 }
 
 // ExecuteMacro runs macro name on data, a Go value, and returns its result
@@ -161,8 +168,9 @@ func (m *StarlarkModule) StarlarkToGo(v starlark.Value) interface{} { return m.e
 
 // callMacro calls fn, the value of the macro name (nil when no block
 // defines it, which fails with ErrMacroNotFound), on dataVal, on thread (a
-// new one when nil).
-func callMacro(thread *starlark.Thread, name string, fn starlark.Value, dataVal starlark.Value) (starlark.Value, error) {
+// new one when nil), with limits (resolved), enforced by g (a new guard
+// when nil).
+func callMacro(thread *starlark.Thread, name string, fn starlark.Value, dataVal starlark.Value, limits Limits, g *guard) (starlark.Value, error) {
 	if fn == nil {
 		return nil, notFound(name)
 	}
@@ -174,8 +182,12 @@ func callMacro(thread *starlark.Thread, name string, fn starlark.Value, dataVal 
 		// Python TTP calls whatever the name holds.
 		return nil, notCallable(fn.Type())
 	}
+	if g == nil {
+		g = &guard{}
+	}
+	g.arm(thread, limits)
 	result, err := starlark.Call(thread, callable, starlark.Tuple{dataVal}, nil)
-	if err != nil {
+	if err = g.done(thread, err); err != nil {
 		return nil, fmt.Errorf("failed to call macro function %s: %w", name, nameError(err))
 	}
 	return result, nil

@@ -2,7 +2,6 @@ package validator
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
@@ -244,9 +243,9 @@ func ValidateCheckedMacroSource(source, language string, raised bool, checkErr e
 		return warnings
 	}
 	
-	// Check for Python f-strings (f"..." or f'...')
-	fStringPattern := regexp.MustCompile(`\bf["']`)
-	if fStringPattern.MatchString(source) {
+	// Check for Python f-strings (f"..." or f'...'), outside other
+	// strings and comments (#232).
+	if macro.HasFString(source) {
 		warnings = append(warnings, "macro contains Python f-string syntax (f\"...\" or f'...'). Starlark does not support f-strings. Use string concatenation with + or .format() instead.")
 	}
 	

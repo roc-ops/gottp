@@ -33,20 +33,37 @@ func (r *Runtime) starlarkMacros() (*macro.StarlarkModule, error) {
 	if r.starlarkModule != nil {
 		return r.starlarkModule, nil
 	}
-	ttp := func() starlark.Value {
-		return macro.NewTTPDict(macro.TTPData{
-			Vars:       r.ttpVars,
-			GlobalVars: func() map[string]interface{} { return r.recordedVars },
-		})
-	}
+	ttp := func() starlark.Value { return macro.NewTTPDict(r.ttpData()) }
 	m, err := r.macroRegistry.GetStarlarkEngine().NewModule(ttp)
 	if err != nil {
 		return nil, err
 	}
+	m.SetLimits(r.callLimits())
 	if r.raised != nil { // a per-parse copy (beginParse)
 		r.starlarkModule = m
 	}
 	return m, nil
+}
+
+// ttpData is the data of a parse's macros' _ttp_ (#206, #331).
+func (r *Runtime) ttpData() macro.TTPData {
+	return macro.TTPData{
+		Vars:       r.ttpVars,
+		GlobalVars: func() map[string]interface{} { return r.recordedVars },
+	}
+}
+
+// SetMacroLimits sets the template's macro limits (CompileOptions
+// MacroLimits), unresolved: each macro call of a parse runs with them,
+// under the parse's ParseOptions.MacroLimits (callLimits). Call it before
+// the Runtime parses.
+func (r *Runtime) SetMacroLimits(l macro.Limits) { r.macroLimits = l }
+
+// callLimits are the limits of the parse's macro calls (#330): the
+// parse's, over the template's, over the defaults (macro.ResolveLimits),
+// which the Sandbox option tightens.
+func (r *Runtime) callLimits() macro.Limits {
+	return macro.ResolveLimits(r.policy().Enabled, r.macroLimits, r.parseMacroLimits)
 }
 
 // ttpVars are a macro's _ttp_["vars"], as TTP's parser vars: the variables
@@ -84,7 +101,7 @@ func (r *Runtime) execMacro(lang, name string, data interface{}) (result, arg in
 		}
 		return m.StarlarkToGo(res), m.StarlarkToGo(sv), nil
 	}
-	return r.macroRegistry.ExecuteMacroArg(lang, name, data)
+	return r.macroRegistry.ExecuteMacroCall(lang, name, data, r.ttpData(), r.callLimits())
 }
 
 // macroKeepsData reports whether a group macro's result, as a Go value,

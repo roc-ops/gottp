@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/roc-ops/gottp/api/python"
 	"github.com/roc-ops/gottp/internal/compiled"
@@ -124,8 +125,59 @@ type CompileOptions struct {
 	// load those with LoadCompiledTemplateWithOptions and Sandbox, which
 	// checks the loaded template as the compile does.
 	//
-	// Sandbox doesn't bound the time or memory a parse takes.
+	// Sandbox doesn't bound the memory a parse takes. It does tighten
+	// the default MacroLimits: each macro call may run 100,000,000
+	// Starlark steps and 2 seconds.
 	Sandbox bool
+
+	// MacroLimits bound each macro call of the template's parses; nil
+	// gives the defaults (see MacroLimits). ParseOptions.MacroLimits
+	// overrides them for one parse.
+	MacroLimits *MacroLimits
+}
+
+// MacroLimits bound each call of a Starlark or JavaScript macro in a
+// parse: a group, match, input or output macro, with every function it
+// calls. A call that runs past MaxSteps or Timeout fails the parse with an
+// error that matches ErrMacroLimit; one that recurses past MaxDepth fails
+// it with Python's RecursionError, as Python TTP's parse fails.
+//
+// A zero field takes the default, and a negative one turns the limit off.
+// The defaults are MaxDepth 1000, Python's recursion limit, and no step
+// or time limit, as in Python TTP, where a macro that never finishes
+// hangs the parse; with the Sandbox option they are MaxSteps 100,000,000
+// (about 0.7 s of Starlark) and Timeout 2 s. Each field of
+// ParseOptions.MacroLimits overrides CompileOptions.MacroLimits', which
+// overrides the default.
+//
+// None of the limits bound a call's memory (x = "a" * 10**9), and Python
+// macros (-tags python) run without them. A macro block's top-level code
+// has its own limit, which is always on: 200,000,000 Starlark steps, at the
+// compile and in each parse that runs it again.
+type MacroLimits struct {
+	// MaxSteps is the most Starlark execution steps one call may take,
+	// about 150 million a second. JavaScript has no step count.
+	MaxSteps int64
+	// Timeout is the longest one call may run. Starlark checks it between
+	// steps, so a call inside one long built-in (sorting a huge list)
+	// stops only when that returns.
+	Timeout time.Duration
+	// MaxDepth is the deepest one call may nest function calls. Starlark
+	// checks it every few hundred steps, so a recursion can go a little
+	// deeper before it fails.
+	MaxDepth int
+}
+
+// ErrMacroLimit is the error (errors.Is) a parse fails with when a macro
+// call runs past MacroLimits.MaxSteps or MacroLimits.Timeout.
+var ErrMacroLimit = macro.ErrLimit
+
+// internalLimits is l for the runtime; the zero Limits for nil.
+func (l *MacroLimits) internalLimits() macro.Limits {
+	if l == nil {
+		return macro.Limits{}
+	}
+	return macro.Limits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth}
 }
 
 // ErrSandbox is the error (errors.Is) a template fails to compile, load or
@@ -200,6 +252,9 @@ func CompileTemplateWithOptions(templateText string, options *CompileOptions) (*
 // template's calls of them.
 func withCompileFunctions(result *CompiledTemplate, options *CompileOptions) (*CompiledTemplate, error) {
 	ct := result.compiled
+	if options != nil {
+		result.macroLimits = options.MacroLimits.internalLimits()
+	}
 	// Convert and store compile-time functions
 	if options != nil && options.Functions != nil {
 		result.compileFunctions = convertFunctions(options.Functions)
@@ -276,6 +331,8 @@ type CompiledTemplate struct {
 	// parses, each as a template of its own (compiled.ChildTemplates); nil
 	// for a template without.
 	children []*compiled.ChildTemplate
+	// macroLimits are CompileOptions.MacroLimits.
+	macroLimits macro.Limits
 }
 
 func newCompiledTemplate(ct *compiler.CompiledTemplate) *CompiledTemplate {
@@ -339,17 +396,21 @@ type parseTarget struct {
 func (ct *CompiledTemplate) targets() ([]parseTarget, bool) {
 	children := ct.childTemplates()
 	if children == nil {
+		rt := compiled.NewRuntimeWithCache(ct.compiled, ct.compileFunctions, ct.pipelines)
+		rt.SetMacroLimits(ct.macroLimits)
 		return []parseTarget{{
 			name:   ct.compiled.Name,
-			rt:     compiled.NewRuntimeWithCache(ct.compiled, ct.compileFunctions, ct.pipelines),
+			rt:     rt,
 			groups: ct.compiled.Groups,
 		}}, false
 	}
 	targets := make([]parseTarget, len(children))
 	for i, c := range children {
+		rt := compiled.NewChildRuntime(c.Compiled, ct.compileFunctions, c.Pipelines, ct.compiled.Sandbox)
+		rt.SetMacroLimits(ct.macroLimits)
 		targets[i] = parseTarget{
 			name:   c.Name,
-			rt:     compiled.NewChildRuntime(c.Compiled, ct.compileFunctions, c.Pipelines, ct.compiled.Sandbox),
+			rt:     rt,
 			groups: c.Compiled.Groups,
 			own:    c.Own,
 		}
@@ -557,6 +618,15 @@ func (ct *CompiledTemplate) ParseStream(
 			return &TemplateNotStreamableError{Reasons: reasons}
 		}
 	}
+	if children {
+		// The children share one global_vars, as TTP's templates do (#339).
+		o := &compiled.ParseOptions{}
+		if opts != nil {
+			*o = *opts
+		}
+		o.GlobalVars = make(map[string]interface{})
+		opts = o
+	}
 	for _, t := range targets {
 		err := t.rt.ParseStream(inputMap, varMap, opts, fn)
 		// Translate the internal stream-gate error into the public one.
@@ -642,12 +712,15 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		KeyFields:         make(map[string][]string),
 	}
 	var merged *compiled.SourceMap
+	// The children share one global_vars, as TTP's templates do (#339).
+	globalVars := make(map[string]interface{})
 	for i, t := range targets {
 		names[i] = t.name
 		o := &compiled.ParseOptions{}
 		if opts != nil {
 			*o = *opts
 		}
+		o.GlobalVars = globalVars
 		o.TemplateResults = func(name string) (interface{}, bool) {
 			for j := 0; j < i; j++ {
 				if names[j] == name {
@@ -770,6 +843,7 @@ func internalParseOptions(options *ParseOptions, validate bool) (*compiled.Parse
 		Lookups:         options.Lookups,
 		Vars:            options.Vars,
 		Functions:       convertFunctions(options.Functions),
+		MacroLimits:     options.MacroLimits.internalLimits(),
 	}
 	if validate && options.YANGModules != nil {
 		moduleSet, err := loadYANGModules(options.YANGModules)
@@ -1004,6 +1078,10 @@ type ParseOptions struct {
 	// name (TemplateNames) to its results. Any other value fails the parse.
 	// ParseStream checks it and ignores it.
 	Structure string
+
+	// MacroLimits bound each macro call of this parse, field by field
+	// over CompileOptions.MacroLimits (see MacroLimits); nil keeps those.
+	MacroLimits *MacroLimits
 }
 
 // Runtime provides access to the underlying runtime for advanced operations
@@ -1094,6 +1172,7 @@ func (ct *CompiledTemplate) NewRuntime() *Runtime {
 		groups:  ct.compiled.Groups,
 		name:    ct.compiled.Name,
 	}
+	r.runtime.SetMacroLimits(ct.macroLimits)
 	if targets, children := ct.targets(); children {
 		r.children = targets
 	}

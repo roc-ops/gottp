@@ -1,10 +1,27 @@
 # Migration Guide
 
-This guide covers three things:
+This guide covers four things:
 
+- [Upgrading from v0.2.0](#upgrading-from-v020) to the next release.
 - [Upgrading from v0.1.14 to v0.2.0](#upgrading-from-v0114-to-v020).
 - [Upgrading to v0.1.14](#upgrading-to-v0114) from an earlier GoTTP release.
 - [Migrating from Python TTP](#migrating-from-python-ttp) to GoTTP.
+
+## Upgrading from v0.2.0
+
+The next release makes more of Starlark macros follow Python, adds limits to each macro call, and fixes macro behaviour where gottp differed from TTP. Templates whose macros print lists, dicts or floats, index or measure non-ASCII text, compare `type(x)` with a type, recurse more than 1,000 calls deep, return a non-text value from an input macro, or read `_ttp_["global_vars"]` across child templates can give different results; check those. Re-run templates with `macro=` against known inputs before you upgrade; [CHANGELOG.md](../CHANGELOG.md#unreleased) lists every change.
+
+### Macros
+
+- **`str()`, `repr()`, `%` and `str.format` write Python's text** ([#332](https://github.com/roc-ops/gottp/issues/332)). A macro that builds a key, a description or a field from `str()` of a list or dict, `repr()` of a string, `"%s" % [...]` or `"{}".format({...})` now gives Python's quotes (`['a', 1]`, `{'k': 'v'}`, `'a'`), where it gave Starlark's (`["a", 1]`, `{"k": "v"}`, `"a"`); a set is `{1, 2}` or `set()`, not `set([1, 2])`; and a float is Python's `repr` (`1000000.0`, `1e+16`), where Starlark wrote `1e+06` from 1e6 up. Code downstream that matches the old text needs updating. `%` widths and flags (`"%-10s"`, `"%05.1f"`) and format specs (`"{:>8}"`) now work, where they failed the parse.
+- **`len()`, indexing and slicing count a string's characters** ([#341](https://github.com/roc-ops/gottp/issues/341)). For text with non-ASCII characters (`"Café"`, `"—"`, a `\N{BULLET}`), `len(s)`, `s[i]`, `s[:n]`, `s[::-1]` and the offsets of `find`, `rfind`, `index`, `rindex`, `count`, `startswith` and `endswith` are Python's, where they counted UTF-8 bytes (so `len("é")` was 2 and `s[:3]` could cut a character in half). ASCII text is unchanged.
+- **`type(x) == str` is `True` for a string** ([#341](https://github.com/roc-ops/gottp/issues/341)), as for `int`, `float`, `bool`, `list`, `tuple`, `dict`, `set` and `bytes`, with `!=`, `in` and `not in`. It was always `False`, so the other branch ran. `type(x) == "dict"`, Starlark's way, still works.
+- **Recursion stops at about 1,000 calls**, Python's limit, with `RecursionError` ([#330](https://github.com/roc-ops/gottp/issues/330)). It stopped at 100,000. A macro that recursed deeper fails the parse; raise the limit with `MacroLimits{MaxDepth: n}`, or `-1` for none.
+- **Templates compiled with `Sandbox` limit each macro call** to 100,000,000 Starlark steps and 2 seconds, and fail the parse with an error matching `ErrMacroLimit` past either ([#330](https://github.com/roc-ops/gottp/issues/330)). Without `Sandbox` there is no step or time limit unless you set `CompileOptions.MacroLimits` or `ParseOptions.MacroLimits` (see [Macro Limits](source/Macro%20Tag/Macro%20Tag.rst)).
+- **An input macro must return the text, `True`, `False` or `None`** ([#340](https://github.com/roc-ops/gottp/issues/340)). One that returns a tuple (`return data, True`), a list, a number, a dict or bytes fails the parse with TTP's exception (`TypeError: expected string or bytes-like object, got 'tuple'`). gottp used to parse the value's text, which gave wrong results.
+- **Child templates share `_ttp_["global_vars"]`** ([#339](https://github.com/roc-ops/gottp/issues/339)). A value one child `<template>` saves with `record()` or `count(globvar=)` is seen by the later children's macros and functions, as in TTP. A later child that read a variable of that name and got nothing now gets the value.
+- **A group macro's `[{"a": 1, "b": 2}]` as a path's first record saves `{"a": "b"}`**, as Python's `dict.update` reads a dict as its keys ([#193](https://github.com/roc-ops/gottp/issues/193)). It failed the parse.
+- **A JavaScript macro's `_ttp_` holds data** ([#331](https://github.com/roc-ops/gottp/issues/331)): `vars`, `global_vars`, `macro` and `python_major_version`, read-only, as a Starlark macro's. A JavaScript macro that read `_ttp_["vars"]` failed; one that wrote to `_ttp_` now throws a `TypeError`, which fails the parse. A JavaScript call's depth is limited to 1,000 too.
 
 ## Upgrading from v0.1.14 to v0.2.0
 

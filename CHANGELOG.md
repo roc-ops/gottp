@@ -4,6 +4,32 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Breaking changes
+
+#### Macros
+
+- **Starlark's `str()` and `repr()` write Python's text.** A string is in Python's quotes (`repr("a")` is `'a'`), lists, tuples, dicts and sets are written as Python writes them (`str(["a", 1])` is `['a', 1]`, `str({"k": "v"})` is `{'k': 'v'}`, `str(set())` is `set()`), bytes are `b'x'` inside a list or dict too, and a float is Python's `repr` (`str(1000000.0)` is `1000000.0`, where Starlark wrote `1e+06`). A macro that built text with `str()` gave Starlark's. [#332](https://github.com/roc-ops/gottp/issues/332)
+- **`%` and `str.format` in Starlark macros are Python's.** `"%s" % ["a"]`, `"%r" % "a"` and `"{}".format({"k": 1})` write Python's text, and the flags, widths, precisions and format specs Python takes (`"%-5s"`, `"%05.1f"`, `"{:>8}"`, `"{:,}"`) work, where Starlark failed the parse. A number's remainder (`n % 2`) is unchanged. [#332](https://github.com/roc-ops/gottp/issues/332)
+- **`len()`, indexing and slicing of a string in a Starlark macro count characters.** `len("é")` is `1`, and `s[i]`, `s[:n]`, `s[::-1]` and the offsets of `find`, `rfind`, `index`, `rindex`, `count`, `startswith` and `endswith` count characters, as in Python, where they counted UTF-8 bytes. Text that is all ASCII is unchanged. [#341](https://github.com/roc-ops/gottp/issues/341)
+- **`type(x) == str` is `True` for a string in a Starlark macro.** So are the comparisons with `int`, `float`, `bool`, `list`, `tuple`, `dict`, `set` and `bytes`, with `!=`, `in` and `not in`, as in Python; they were always `False`, so a macro took the other branch. `type(x)` still returns Starlark's type name, so `type(x) == "dict"` still works. [#341](https://github.com/roc-ops/gottp/issues/341)
+- **A macro's recursion stops at about 1,000 calls.** It fails the parse with `RecursionError`, as Python's recursion limit does in TTP; Starlark's limit was 100,000 calls. `MacroLimits.MaxDepth` sets it. [#330](https://github.com/roc-ops/gottp/issues/330)
+- **With `Sandbox`, each macro call may run 100,000,000 Starlark steps and 2 seconds.** A call that runs longer fails the parse with an error that matches `ErrMacroLimit`, where it ran to the end or hung. [#330](https://github.com/roc-ops/gottp/issues/330)
+- **An input macro that doesn't return the text fails the parse.** A result other than a string, `True`, `False` or `None` (`return data, True`, a list, a number, a dict, bytes) fails with the exception Python TTP raises, such as `TypeError: expected string or bytes-like object, got 'tuple'`, where gottp parsed the value's text as the input. [#340](https://github.com/roc-ops/gottp/issues/340)
+- **Child templates share `_ttp_["global_vars"]`.** A value one child `<template>` saves with `record()` or `count(globvar=)` is seen by the later children's macros and functions, as in TTP; each child had its own. Each `Parse` still starts with none. [#339](https://github.com/roc-ops/gottp/issues/339)
+- **A JavaScript macro's `_ttp_` holds the parse's data, read-only.** Writing to `_ttp_`, its `vars` or its `global_vars` throws a `TypeError`, which fails the parse. [#331](https://github.com/roc-ops/gottp/issues/331)
+
+### Added
+
+- **`MacroLimits` bounds each macro call.** `CompileOptions.MacroLimits` and `ParseOptions.MacroLimits` set `MaxSteps` (Starlark steps), `Timeout` and `MaxDepth` for every Starlark and JavaScript macro call of a parse; a call past `MaxSteps` or `Timeout` fails the parse with an error matching the new `ErrMacroLimit`. A negative field turns a limit off. [#330](https://github.com/roc-ops/gottp/issues/330)
+- **A JavaScript macro's `_ttp_` holds `vars`, `global_vars`, `macro` and `python_major_version`**, as a Starlark macro's does; it was an empty object. [#331](https://github.com/roc-ops/gottp/issues/331)
+
+### Fixed
+
+- **A group macro's `[{k1: v1, k2: v2}]` as a path's first record saves `{k1: k2}`**, as TTP's `dict.update` reads the dict as its keys in order; the parse failed with a `TypeError`. [#193](https://github.com/roc-ops/gottp/issues/193)
+- **The macro validator warns only about real f-strings.** A dict key `data["f"]`, `x = 'f'` or an f-string inside another string or a comment no longer gives the f-string warning. [#232](https://github.com/roc-ops/gottp/issues/232)
+- **A JavaScript macro block's top-level code can read `_ttp_`.** The block failed to register, so its macros were skipped. [#331](https://github.com/roc-ops/gottp/issues/331)
+- **Parses running JavaScript macros at once no longer wait for each other.** Each call held the engine's lock while it ran. [#331](https://github.com/roc-ops/gottp/issues/331)
+
 ## [v0.2.0] - 2026-11-30
 
 v0.2 brings GoTTP to parity with Python TTP 0.10.1 for the features it ports. New in this release: the jinja2 formatter, the `deepdiff` and `validate` output functions, Cerberus 1.3.8 validation, the `file` and `syslog` returners and the excel formatter, `<extend>` inside groups and with its filters, child templates with one result per child, inputs that read the files their `url` names, `<vars>` and `<lookup>` `include=` with every loader, `CompileOptions.Sandbox` for untrusted template text, and a Python-style API (`PythonParser`) that covers the rest of TTP's `ttp()` class. Many changes make results, errors and formatter text follow TTP, so templates that worked in v0.1.14 can give different results or fail; read the breaking changes below and [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#upgrading-from-v0114-to-v020) ("Upgrading from v0.1.14 to v0.2.0") before you upgrade, and check `CompiledTemplate.GetWarnings()`. Most entries under Fixed also change results, towards TTP's. Remaining differences from TTP are in [test/comparison/KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md); TTP-suite compliance is tracked in [test/ttpsuite/README.md](test/ttpsuite/README.md).

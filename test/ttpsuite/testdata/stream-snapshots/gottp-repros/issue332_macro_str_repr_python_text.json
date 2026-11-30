@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"i","src_range":[0,18],"record":{"as_str":"['Gi1/0/1', 1, 1.5, None, True]","big":"1000000.0","dict_str":"{'name': 'Gi1/0/1', 'vlans': (10,)}","fmt":"{'a': 1} 'q'      r 1000000.0 set()","intf":"Gi1/0/1","pct":"['a']|'Gi1/0/1'|    x|7   |0.67","repr":"'Gi1/0/1'"}}
+ ]
+}
