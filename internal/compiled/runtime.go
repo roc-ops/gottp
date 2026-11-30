@@ -79,10 +79,10 @@ type Runtime struct {
 	// parses and of the inputs parsed so far (TTP's template_obj.results),
 	// for lookup(group=...) and lookup(template=...) of this template; ok
 	// is false past the last. nil outside parseDatums.
-	earlierResult func(i int) (result interface{}, ok bool)
-	clearedInputs    bool                              // per-parse ParseOptions.ClearedInputs
-	compileFunctions *RuntimeFunctions                 // compile-time custom function overrides from CompileOptions
-	smObs            *smObserver                       // source-map observer for this parse; nil when source maps are off
+	earlierResult    func(i int) (result interface{}, ok bool)
+	clearedInputs    bool              // per-parse ParseOptions.ClearedInputs
+	compileFunctions *RuntimeFunctions // compile-time custom function overrides from CompileOptions
+	smObs            *smObserver       // source-map observer for this parse; nil when source maps are off
 	// treeResults is the results map of the input being parsed, where a
 	// child group with an absolute path outside its top group's saves its
 	// records (tree.go); set by the orchestrator before each parseGroup.
