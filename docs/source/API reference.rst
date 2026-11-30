@@ -191,9 +191,15 @@ of the results, ...). A parse records it when the template has outputs or
 macros, which show it; for any other, pass ``ParseOptions.KeyOrder``
 (``NewKeyOrder()``) to get it, which costs memory for every record.
 ``ParseResult.KeyOrder`` is the parse's, or nil when it recorded none.
-``ParseStream`` records a record's order in ``ParseOptions.KeyOrder`` while
-``fn`` has the record, and forgets it after, so the stream stays bounded.
-A ``KeyOrder`` keeps the maps it recorded alive while it is reachable.
+``ParseStream`` keeps a record's order in ``ParseOptions.KeyOrder`` while
+``fn`` has the record, and drops it after, with that of every dict that left
+a record (a dict a macro replaced, a dropped record), so the stream stays
+bounded. A parse keeps the order of its results' maps only, and a
+``KeyOrder`` keeps them alive while it is reachable. One ``KeyOrder`` may
+serve parses that run concurrently. A compiled template saved by a gottp
+before v0.3 has the order only of the ``<vars>`` and ``<lookup>`` dicts a
+function read it of: loading one warns, and the results' copies of its other
+dicts have their keys sorted until it is recompiled from its text.
 
 .. code-block:: go
 
@@ -340,7 +346,7 @@ Python-compatible API
    func (p *PythonParser) Result() []interface{}
    func (p *PythonParser) ResultDictionary() map[string]interface{}
    func (p *PythonParser) ResultWithOptions(options *ResultOptions) (interface{}, error)
-   func (p *PythonParser) KeyOrder() *KeyOrder // the results' key order, always recorded
+   func (p *PythonParser) KeyOrder() *KeyOrder // the results' key order, recorded for every parse
    func (p *PythonParser) ClearResult(templateNames ...string)
    func (p *PythonParser) TemplateNames() []string
    func (p *PythonParser) GetWarnings() []string

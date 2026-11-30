@@ -119,3 +119,26 @@ func TestKeyOrderSurvivesMemoryReuse(t *testing.T) {
 		}
 	}
 }
+
+// A VarsOrder saved as SharedOrders expands to itself: the rest shape's
+// names come from the data, but for those it doesn't hold as a dict or a
+// list, and a name of data without an order stays without one (#414).
+func TestSharedOrdersRoundTrip(t *testing.T) {
+	a := KeyOrder{"": {"z", "a"}, "z": {"y", "x"}}
+	b := KeyOrder{"": {"b", "a"}}
+	o := VarsOrder{"r1": a, "r2": a, "r3": a, "r4": b, "gone": a, "scalar": a}
+	data := map[string]interface{}{
+		"r1": map[string]interface{}{}, "r2": map[string]interface{}{}, "r3": []interface{}{},
+		"r4": map[string]interface{}{}, "none": map[string]interface{}{}, "scalar": 1,
+	}
+	s := o.Share(data)
+	if s.Rest == 0 || len(s.Shapes) != 2 || !reflect.DeepEqual(s.None, []string{"none"}) || !reflect.DeepEqual(s.Names[s.Rest-1], []string{"gone", "scalar"}) {
+		t.Fatalf("Share: %+v", s)
+	}
+	if got := s.Expand(data); !reflect.DeepEqual(got, o) {
+		t.Errorf("Expand: %v, want %v", got, o)
+	}
+	if (VarsOrder{}).Share(data) != nil || (*SharedOrders)(nil).Expand(data) != nil {
+		t.Error("empty")
+	}
+}

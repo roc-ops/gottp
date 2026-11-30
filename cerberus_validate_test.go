@@ -172,7 +172,7 @@ func TestCerberusRuleOrderSurvivesSaving(t *testing.T) {
 }
 
 // TestCerberusOldSaveFailsLoudly: a template saved by a gottp that didn't
-// save the written order of its <vars> dicts (no VarsKeyOrder) fails the
+// save the written order of its <vars> dicts (no VarsKeyOrderShared) fails the
 // parse when a schema's rules order matters, telling to recompile it.
 func TestCerberusOldSaveFailsLoudly(t *testing.T) {
 	ct, err := CompileTemplate(ruleOrderTemplate)
@@ -187,10 +187,10 @@ func TestCerberusOldSaveFailsLoudly(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := m["VarsKeyOrder"]; !ok {
-		t.Fatal("the saved template has no VarsKeyOrder")
+	if _, ok := m["VarsKeyOrderShared"]; !ok {
+		t.Fatal("the saved template has no VarsKeyOrderShared")
 	}
-	delete(m, "VarsKeyOrder")
+	delete(m, "VarsKeyOrderShared")
 	data, _ = json.Marshal(m)
 	old, err := LoadCompiledTemplateFromBytes(data, FormatJSON)
 	if err != nil {

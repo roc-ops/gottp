@@ -595,8 +595,10 @@ type ParseResult struct {
 // asks for it; recording costs memory for every record, so a parse of
 // any other template records none.
 //
-// A KeyOrder holds every map it recorded alive, as long as it is
-// reachable. It is safe for concurrent use once the parse returned.
+// A KeyOrder holds alive the maps of the results it records, as long as
+// it is reachable: a parse keeps only its results' maps in it, and a
+// ParseStream only the record its callback has. It is safe for concurrent
+// use, and one KeyOrder may serve parses that run concurrently.
 type KeyOrder struct {
 	tables []*keyorder.Table
 }
@@ -895,7 +897,7 @@ func (ct *CompiledTemplate) ParseWithValidation(inputs Inputs, vars Vars, option
 // match naming its child (MatchMapping.Template). Every template is
 // parsed before any template's outputs run, as in Python TTP, so a
 // deepdiff template_before can name any child (DeferredTemplates).
-func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool) (*ParseResult, error) {
+func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool) (res *ParseResult, err error) {
 	inputMap := make(map[string]string, len(inputs))
 	for k, v := range inputs {
 		inputMap[k] = v
@@ -924,6 +926,22 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		}
 	}
 	keyOrder := newKeyOrder(opts.KeyOrder)
+	if opts.KeyOrder != nil {
+		// The parse records through its own session, and drops, when it
+		// returns, the order of every map it recorded that its results
+		// don't hold (a dict a macro replaced, a dropped record, a copy
+		// for lookup(template=...)), so the KeyOrder holds the results'
+		// maps only (#414).
+		sess := opts.KeyOrder.Session()
+		opts.KeyOrder = sess
+		defer func() {
+			if res != nil {
+				sess.Sweep(nil, res.Data)
+			} else {
+				sess.Sweep(nil)
+			}
+		}()
+	}
 
 	names := make([]string, len(targets))
 	for i, t := range targets {
@@ -1494,8 +1512,9 @@ type ParseOptions struct {
 	// KeyOrder, when not nil, is where the parse records the key order of
 	// the dicts of its results (NewKeyOrder; see KeyOrder), for a caller
 	// of Parse or ParseStream; ParseWithValidation also returns it in
-	// ParseResult.KeyOrder. One KeyOrder may serve several parses; it
-	// keeps their results' maps alive while it is reachable.
+	// ParseResult.KeyOrder. One KeyOrder may serve several parses, also
+	// concurrent ones; it keeps their results' maps alive while it is
+	// reachable (ParseStream drops each record's once fn returns).
 	KeyOrder *KeyOrder
 
 	// Context, when not nil, cancels the parse (#363): once it is done,
@@ -2051,8 +2070,10 @@ func (p *PythonParser) GetInputLoad() map[string]map[string]interface{} {
 // KeyOrder gives the key order of the dicts of the parser's results, as
 // Python TTP's have them (see KeyOrder): those of Result,
 // ResultDictionary and ResultWithOptions without an output.
-// A PythonParser always records it, as the results' format is chosen
-// when they are read.
+// A PythonParser records it for every parse of every template, with or
+// without outputs and macros (unlike Parse), since ResultWithOptions may
+// run an output on the results later; it keeps the order of the results'
+// maps only.
 func (p *PythonParser) KeyOrder() *KeyOrder {
 	return &KeyOrder{tables: p.parser.KeyOrder()}
 }

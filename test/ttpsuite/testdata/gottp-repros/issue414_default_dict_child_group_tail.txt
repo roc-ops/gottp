@@ -1,0 +1,2 @@
+interface Gi1
+  ipv6 2001:db8::1

@@ -635,7 +635,7 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	r = run
 
 	vars = r.applyParseOptions(vars, options)
-	r.startKeyOrder()
+	r.startKeyOrder(false)
 	datums, err := datumsOf(r)
 	if err != nil {
 		return nil, err

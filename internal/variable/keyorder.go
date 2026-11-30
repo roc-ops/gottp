@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"sort"
+	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -480,4 +483,154 @@ func yamlKeyOrder(data []byte, v interface{}, record func([]interface{}, []strin
 		}
 	}
 	walk(&doc, v, nil, 0)
+}
+
+// SharedOrders is a VarsOrder as a saved template holds it: each distinct
+// KeyOrder once, in Shapes, and in Names[i] the variables (or lookup
+// rows) whose KeyOrder is Shapes[i]. A large <lookup> table's rows mostly
+// have one shape, which a VarsOrder would repeat for each row (#414):
+// that shape, Shapes[Rest-1] when Rest isn't 0, lists no names, and is
+// the KeyOrder of every name of the data whose value is a dict or a list
+// and that no other shape lists nor None does (None: those without one).
+type SharedOrders struct {
+	Shapes [][]OrderPath
+	Names  [][]string
+	Rest   int      `json:",omitempty" yaml:",omitempty"`
+	None   []string `json:",omitempty" yaml:",omitempty"`
+}
+
+// OrderPath is one entry of a KeyOrder: a path and its dict's keys.
+type OrderPath struct {
+	Path string   `json:"P" yaml:"p"`
+	Keys []string `json:"K" yaml:"k"`
+}
+
+// Share returns o, the order of the values of data (a variables' or a
+// lookup table's dict), as a SharedOrders; nil for an empty o. The result
+// doesn't depend on map order.
+func (o VarsOrder) Share(data map[string]interface{}) *SharedOrders {
+	if len(o) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(o))
+	for name := range o {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	s := &SharedOrders{}
+	byShape := map[string]int{}
+	for _, name := range names {
+		sub := o[name]
+		key := shapeKey(sub)
+		i, ok := byShape[key]
+		if !ok {
+			i = len(s.Shapes)
+			byShape[key] = i
+			s.Shapes = append(s.Shapes, orderPaths(sub))
+			s.Names = append(s.Names, nil)
+		}
+		s.Names[i] = append(s.Names[i], name)
+	}
+	// The shape with the most names is the rest: it lists only its names
+	// that data doesn't hold as a dict or list, and None lists those of
+	// data's names with such a value that have no order.
+	rest := 0
+	for i := range s.Names {
+		if len(s.Names[i]) > len(s.Names[rest]) {
+			rest = i
+		}
+	}
+	if len(s.Names[rest]) > 1 {
+		for name, v := range data {
+			if _, ok := o[name]; !ok && isContainer(v) {
+				s.None = append(s.None, name)
+			}
+		}
+		sort.Strings(s.None)
+		s.Rest = rest + 1
+		var listed []string
+		for _, name := range s.Names[rest] {
+			if v, ok := data[name]; !ok || !isContainer(v) {
+				listed = append(listed, name)
+			}
+		}
+		s.Names[rest] = listed
+	}
+	return s
+}
+
+// Expand returns the VarsOrder s holds, nil for a nil s; data is the
+// value Share was given. The names of one shape share its KeyOrder, which
+// must not change.
+func (s *SharedOrders) Expand(data map[string]interface{}) VarsOrder {
+	if s == nil {
+		return nil
+	}
+	o := VarsOrder{}
+	shapes := make([]KeyOrder, len(s.Shapes))
+	for i, paths := range s.Shapes {
+		shapes[i] = make(KeyOrder, len(paths))
+		for _, p := range paths {
+			shapes[i][p.Path] = p.Keys
+		}
+	}
+	for i, names := range s.Names {
+		if i >= len(shapes) {
+			break
+		}
+		for _, name := range names {
+			o[name] = shapes[i]
+		}
+	}
+	if s.Rest > 0 && s.Rest <= len(shapes) {
+		none := make(map[string]bool, len(s.None))
+		for _, name := range s.None {
+			none[name] = true
+		}
+		for name, v := range data {
+			if _, listed := o[name]; !listed && !none[name] && isContainer(v) {
+				o[name] = shapes[s.Rest-1]
+			}
+		}
+	}
+	return o
+}
+
+// isContainer reports whether v is a dict or a list.
+func isContainer(v interface{}) bool {
+	switch v.(type) {
+	case map[string]interface{}, []interface{}:
+		return true
+	}
+	return false
+}
+
+// orderPaths is o's entries, sorted by path.
+func orderPaths(o KeyOrder) []OrderPath {
+	out := make([]OrderPath, 0, len(o))
+	for p, keys := range o {
+		out = append(out, OrderPath{Path: p, Keys: keys})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// shapeKey is a text that two KeyOrders have alike when they hold the
+// same orders.
+func shapeKey(o KeyOrder) string {
+	paths := make([]string, 0, len(o))
+	for p := range o {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	var b strings.Builder
+	for _, p := range paths {
+		b.WriteString(strconv.Quote(p))
+		for _, k := range o[p] {
+			b.WriteByte(' ')
+			b.WriteString(strconv.Quote(k))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
 }

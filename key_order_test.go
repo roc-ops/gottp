@@ -1,9 +1,12 @@
 package gottp
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -189,4 +192,344 @@ func TestKeyOrderIPInfoToStr(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The templates of the key order leak tests: each makes maps that leave
+// its records (#414).
+var keyOrderLeakTemplates = []struct{ name, template string }{
+	// A group macro returns a new dict: the macro's data dict leaves.
+	{"macro_new_dict", `<macro>
+def m1(data):
+    return {"z": 1, "a": data.get("intf")}
+</macro>
+<group name="g" macro="m1">
+interface {{ intf }}
+ description {{ d }}
+</group>`},
+	// A macro drops most records.
+	{"dropped_records", `<macro>
+def keep(data):
+    return data.get("d") == "keep"
+</macro>
+<group name="g" macro="keep">
+interface {{ intf }}
+ description {{ d }}
+</group>`},
+	// A macro drops every record but the first and the last.
+	{"nearly_all_dropped", `<macro>
+def ends(data):
+    return data.get("intf") in ("Gi0", "Gi19999")
+</macro>
+<group name="g" macro="ends">
+interface {{ intf }}
+ description {{ d }}
+</group>`},
+	// A macro adds a dict value and a second one replaces it.
+	{"replaced_value", `<macro>
+def add(data):
+    data["sub"] = {"y": 1, "x": data.get("intf")}
+    return data
+def replace(data):
+    data["sub"] = {"w": 2, "v": 1}
+    return data
+</macro>
+<group name="g" macro="add, replace">
+interface {{ intf }}
+ description {{ d }}
+</group>`},
+}
+
+// keyOrderLeakInput is n records, every tenth with description keep.
+func keyOrderLeakInput(n int) string {
+	var sb strings.Builder
+	for i := 0; i < n; i++ {
+		d := "drop"
+		if i%10 == 0 {
+			d = "keep"
+		}
+		fmt.Fprintf(&sb, "interface Gi%d\n description %s\n", i, d)
+	}
+	return sb.String()
+}
+
+// ParseStream drops the key order of the maps that leave its records (a
+// dict a macro replaced, a dropped record, a replaced value) as it goes:
+// the table and the heap stay flat however many records stream (#414).
+func TestKeyOrderParseStreamBounded(t *testing.T) {
+	const n = 20000
+	in := Inputs{"Default_Input": keyOrderLeakInput(n)}
+	for _, c := range keyOrderLeakTemplates {
+		t.Run(c.name, func(t *testing.T) {
+			ct, err := CompileTemplate(c.template)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ko := NewKeyOrder()
+			maxLen, records := 0, 0
+			var heapEarly, heapLate uint64
+			heap := func() uint64 {
+				runtime.GC()
+				var ms runtime.MemStats
+				runtime.ReadMemStats(&ms)
+				return ms.HeapAlloc
+			}
+			err = ct.ParseStream(in, nil, &ParseOptions{KeyOrder: ko}, func(rec map[string]interface{}, _ [2]int, _ string) error {
+				records++
+				if l := ko.table().Len(); l > maxLen {
+					maxLen = l
+				}
+				if records == 100 || records == 1 && c.name == "nearly_all_dropped" {
+					heapEarly = heap()
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			heapLate = heap()
+			if records < 100 && c.name != "nearly_all_dropped" || records < 2 {
+				t.Fatalf("%d records", records)
+			}
+			if maxLen > 20 {
+				t.Errorf("the table held up to %d maps during the stream", maxLen)
+			}
+			if l := ko.table().Len(); l != 0 {
+				t.Errorf("the table holds %d maps after the stream", l)
+			}
+			if heapLate > heapEarly && heapLate-heapEarly > 4<<20 {
+				t.Errorf("the heap grew %d bytes over %d records", heapLate-heapEarly, records)
+			}
+		})
+	}
+}
+
+// countMaps counts the maps reachable from v.
+func countMaps(v interface{}, seen map[uintptr]bool) int {
+	switch x := v.(type) {
+	case map[string]interface{}:
+		p := reflect.ValueOf(x).Pointer()
+		if seen[p] {
+			return 0
+		}
+		seen[p] = true
+		n := 1
+		for _, item := range x {
+			n += countMaps(item, seen)
+		}
+		return n
+	case []interface{}:
+		n := 0
+		for _, item := range x {
+			n += countMaps(item, seen)
+		}
+		return n
+	}
+	return 0
+}
+
+// Parse and the PythonParser keep the key order of their results' maps
+// only, not of the maps that left them (#414).
+func TestKeyOrderParseKeepsResultsOnly(t *testing.T) {
+	in := keyOrderLeakInput(500)
+	for _, c := range keyOrderLeakTemplates {
+		t.Run(c.name, func(t *testing.T) {
+			ct, err := CompileTemplate(c.template)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ko := NewKeyOrder()
+			res, err := ct.Parse(Inputs{"Default_Input": in}, nil, &ParseOptions{KeyOrder: ko})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l, reach := ko.table().Len(), countMaps(res, map[uintptr]bool{}); l > reach {
+				t.Errorf("Parse: the table holds %d maps, the results %d", l, reach)
+			}
+			p := NewParser()
+			if err := p.AddTemplate(c.template); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.AddInput(in, "Default_Input"); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 3; i++ {
+				if err := p.Parse(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reach := countMaps(p.Result(), map[uintptr]bool{})
+			total := 0
+			for _, tb := range p.KeyOrder().tables {
+				total += tb.Len()
+			}
+			if total > reach+1 {
+				t.Errorf("PythonParser: the tables hold %d maps, the results %d", total, reach)
+			}
+		})
+	}
+}
+
+// One KeyOrder may serve parses that run concurrently (go test -race).
+func TestKeyOrderSharedConcurrentParses(t *testing.T) {
+	ct, err := CompileTemplate(keyOrderTemplate + "\n" + keyOrderLeakTemplates[0].template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ko := NewKeyOrder()
+	in := Inputs{"Default_Input": strings.Repeat(keyOrderInput, 20)}
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for g := 0; g < 8; g++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 5; i++ {
+				res, err := ct.Parse(in, nil, &ParseOptions{KeyOrder: ko})
+				if err != nil {
+					errs <- err
+					return
+				}
+				rec := res.([]interface{})[0].(map[string]interface{})["intf"].([]interface{})[0].(map[string]interface{})
+				if got := strings.Join(ko.Keys(rec), ","); got != "ip,mask,d,interface" {
+					errs <- fmt.Errorf("keys %s", got)
+					return
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			err := ct.ParseStream(in, nil, &ParseOptions{KeyOrder: ko}, func(rec map[string]interface{}, _ [2]int, path string) error {
+				if path == "intf" && rec["d"] != nil {
+					if got := strings.Join(ko.Keys(rec), ","); got != "ip,mask,d,interface" {
+						return fmt.Errorf("streamed keys %s", got)
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+}
+
+// A template saved by a gottp that didn't save its <vars> dicts' and
+// <lookup> tables' key order (no KeyOrderSaved) warns when it loads: the
+// results' copies of them have their keys sorted (#414). One saved now
+// loads without the warning.
+func TestKeyOrderOldSavedTemplateWarns(t *testing.T) {
+	tpl := `<vars>
+d = {"zeta": 1, "alpha": 2}
+one = {"k": 1}
+</vars>
+<lookup name="l" load="python">
+r1 = {"z": 1, "a": 2}
+</lookup>
+<group name="g" default="d">
+interface {{ intf }}
+</group>`
+	ct, err := CompileTemplate(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := SaveCompiledTemplate(ct, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	warned := func(ct *CompiledTemplate) string {
+		for _, w := range ct.GetWarnings() {
+			if strings.Contains(w, "#414") {
+				return w
+			}
+		}
+		return ""
+	}
+	now, err := LoadCompiledTemplate(data, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := warned(now); w != "" {
+		t.Errorf("a template saved now warns: %s", w)
+	}
+	var doc map[string]interface{}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["KeyOrderSaved"] != true {
+		t.Fatalf("saved template has no KeyOrderSaved")
+	}
+	// As an older gottp saved it: no marker, and no order for variables
+	// and lookups no function read it of.
+	delete(doc, "KeyOrderSaved")
+	delete(doc, "VarsKeyOrderShared")
+	for _, l := range doc["Lookups"].([]interface{}) {
+		delete(l.(map[string]interface{}), "KeyOrderShared")
+		delete(l.(map[string]interface{}), "TopKeyOrder")
+	}
+	oldData, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := LoadCompiledTemplate(oldData, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := warned(old)
+	if !strings.Contains(w, "<vars> d;") || !strings.Contains(w, `<lookup name="l">`) || !strings.Contains(w, "recompile") || strings.Contains(w, "one") {
+		t.Errorf("warning = %q", w)
+	}
+}
+
+// BenchmarkParseStreamKeyOrder streams 20,000 records of a template with
+// a group macro that returns a new dict, which records the key order and
+// drops it as it goes (#414).
+func BenchmarkParseStreamKeyOrder(b *testing.B) {
+	ct, err := CompileTemplate(keyOrderLeakTemplates[0].template)
+	if err != nil {
+		b.Fatal(err)
+	}
+	in := Inputs{"Default_Input": keyOrderLeakInput(20000)}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if err := ct.ParseStream(in, nil, nil, func(map[string]interface{}, [2]int, string) error { return nil }); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// Reading a PythonParser's results from several goroutines records the
+// dictionary's order under a lock: no race (go test -race).
+func TestKeyOrderPythonParserConcurrentReads(t *testing.T) {
+	p := NewParser()
+	if err := p.AddTemplate(keyOrderTemplate); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.AddInput(keyOrderInput, "Default_Input"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Parse(); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				d := p.ResultDictionary()
+				_ = p.KeyOrder().Keys(d)
+				rec := d[RootTemplateName].([]interface{})[0].(map[string]interface{})["intf"].([]interface{})[0].(map[string]interface{})
+				if got := strings.Join(p.KeyOrder().Keys(rec), ","); got != "ip,mask,d,interface" {
+					t.Errorf("keys %s", got)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

@@ -117,12 +117,21 @@ func (r *Runtime) NeedsKeyOrder() bool { return NeedsKeyOrder(r.compiled) }
 // variables' and lookups' written order, and the order
 // ParseOptions.LookupKeyOrders gives the lookups the parse passes, and
 // records the order of the copies the parse makes of them.
-func (r *Runtime) startKeyOrder() {
+//
+// With session set (ParseStream), the parse records through its own
+// session (keyorder.Table.Session), so that it can drop the order of the
+// maps that left its records as it goes (sweepStream); the order it sets
+// up here (its lookups') stays.
+func (r *Runtime) startKeyOrder(session bool) {
 	if r.keyOrder == nil {
 		if !NeedsKeyOrder(r.compiled) {
 			return
 		}
 		r.keyOrder = keyorder.New()
+	}
+	if session && !r.keyOrder.InSession() {
+		r.keyOrder = r.keyOrder.Session()
+		defer r.keyOrder.Persist()
 	}
 	r.keyOrder.AddParent(r.shared.staticKeyOrder(r.compiled))
 	for name, o := range r.runtimeOrders {
@@ -139,4 +148,22 @@ func (r *Runtime) copyOrdered(v interface{}) interface{} {
 	c := deepCopyValue(v)
 	r.keyOrder.CarryDeep(c, v)
 	return c
+}
+
+// sweepStream drops, in a stream (startKeyOrder with session), the key
+// order of the maps the parse recorded that nothing it keeps reaches: the
+// records fn had, the dicts a macro or a function replaced, the records a
+// group dropped (#414). It keeps the maps reachable from live (the
+// matches not yet assembled into a record), the parse's recorded
+// variables (record()'s values, which later records read) and the dicts
+// the parse shares between its records (match.SharedCopies), so the
+// table stays as small as the stream's state.
+func (r *Runtime) sweepStream(live ...interface{}) {
+	if !r.keyOrder.InSession() || r.keyOrder.Logged() == 0 {
+		return
+	}
+	if len(r.recordedVars) > 0 {
+		live = append(live, r.recordedVars)
+	}
+	r.keyOrder.Sweep(r.sharedCopies.IsShared, live...)
 }

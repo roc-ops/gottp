@@ -2,7 +2,9 @@ package keyorder
 
 import (
 	"reflect"
+	"sync"
 	"testing"
+	"time"
 )
 
 func keys(t *Table, m map[string]interface{}) []string { return t.Keys(m) }
@@ -78,8 +80,8 @@ func TestParentsCopyDeepForget(t *testing.T) {
 	tb := New()
 	tb.AddParent(static)
 	tb.AddParent(static)
-	if len(tb.parents) != 1 {
-		t.Errorf("parents %d", len(tb.parents))
+	if len(tb.s.parents) != 1 {
+		t.Errorf("parents %d", len(tb.s.parents))
 	}
 	if got := keys(tb, inner); !reflect.DeepEqual(got, []string{"z", "a"}) {
 		t.Errorf("parent's order: %v", got)
@@ -106,5 +108,148 @@ func TestParentsCopyDeepForget(t *testing.T) {
 	}
 	if got := static.Recorded(inner); !reflect.DeepEqual(got, []string{"z", "a"}) {
 		t.Errorf("parent changed: %v", got)
+	}
+}
+
+func TestSessionSweep(t *testing.T) {
+	tb := New()
+	old := map[string]interface{}{"b": 1, "a": 2}
+	tb.Set(old, []string{"b", "a"})
+	sess := tb.Session()
+	if !sess.InSession() || tb.InSession() || !sess.SameTable(tb) {
+		t.Fatal("session flags")
+	}
+	// Recording a map the table held logs nothing.
+	sess.Set(old, []string{"a", "b"})
+	in := map[string]interface{}{"y": 1, "x": 2}
+	out := map[string]interface{}{"z": in, "q": 1}
+	dead := map[string]interface{}{"d": 1, "c": 2}
+	shared := map[string]interface{}{"s": map[string]interface{}{"u": 1, "t": 2}, "r": 1}
+	sess.Set(in, []string{"y", "x"})
+	sess.Set(out, []string{"z", "q"})
+	sess.Set(dead, []string{"d", "c"})
+	sess.Set(shared, []string{"s", "r"})
+	sess.Set(shared["s"].(map[string]interface{}), []string{"u", "t"})
+	sess.Add(dead, "e") // logged once
+	if got := sess.Logged(); got != 5 {
+		t.Fatalf("logged %d, want 5", got)
+	}
+	n := sess.Sweep(func(m map[string]interface{}) bool { return id(m) == id(shared) }, []interface{}{out})
+	if n != 1 || tb.Has(dead) || !tb.Has(in) || !tb.Has(out) || !tb.Has(old) || !tb.Has(shared["s"].(map[string]interface{})) {
+		t.Errorf("Sweep dropped %d; dead %v in %v out %v old %v", n, tb.Has(dead), tb.Has(in), tb.Has(out), tb.Has(old))
+	}
+	// The maps live from roots stay logged; those keep kept don't.
+	if got := sess.Logged(); got != 2 {
+		t.Errorf("logged %d after Sweep, want 2 (in, out)", got)
+	}
+	if n := sess.Sweep(nil, out); n != 0 || !tb.Has(in) {
+		t.Errorf("second Sweep dropped %d", n)
+	}
+	if n := sess.Sweep(nil); n != 2 || tb.Has(in) || !tb.Has(shared) {
+		t.Errorf("Sweep without roots dropped %d", n)
+	}
+	// Another session's maps are not this one's.
+	other := tb.Session()
+	mine := map[string]interface{}{"m": 1}
+	theirs := map[string]interface{}{"o": 1}
+	sess.Set(mine, []string{"m"})
+	other.Set(theirs, []string{"o"})
+	sess.Sweep(nil)
+	if tb.Has(mine) || !tb.Has(theirs) {
+		t.Errorf("Sweep crossed sessions: mine %v theirs %v", tb.Has(mine), tb.Has(theirs))
+	}
+	// Persist keeps what was logged.
+	other.Persist()
+	other.Sweep(nil)
+	if !tb.Has(theirs) {
+		t.Errorf("Persist")
+	}
+	tb.Set(in, []string{"y", "x"})
+	if n := tb.Retain(out); n == 0 || tb.Has(theirs) || !tb.Has(in) {
+		t.Errorf("Retain dropped %d", n)
+	}
+}
+
+// TestConcurrentSessions records into one table from several goroutines
+// while others read it (go test -race).
+func TestConcurrentSessions(t *testing.T) {
+	tb := New()
+	static := New()
+	sm := map[string]interface{}{"b": 1, "a": 2}
+	static.Set(sm, []string{"b", "a"})
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sess := tb.Session()
+			sess.AddParent(static)
+			var keep []interface{}
+			for i := 0; i < 200; i++ {
+				m := map[string]interface{}{"y": 1, "x": 2}
+				sess.Set(m, []string{"y", "x"})
+				sess.Add(m, "w")
+				m["w"] = 3
+				c := map[string]interface{}{"y": 1, "x": 2, "w": 3}
+				sess.Carry(c, m)
+				sess.CarryDeep([]interface{}{map[string]interface{}{"b": 1, "a": 2}}, []interface{}{sm})
+				if got := tb.Keys(m); !reflect.DeepEqual(got, []string{"y", "x", "w"}) {
+					t.Errorf("Keys %v", got)
+					return
+				}
+				_ = tb.Len()
+				if i%2 == 0 {
+					keep = append(keep, m)
+				}
+				if i%50 == 49 {
+					sess.Sweep(nil, keep...)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// Tables that are each other's parents (the Python-style API's
+// templates') record concurrently without waiting on each other.
+func TestMutualParentsConcurrent(t *testing.T) {
+	a, b := New(), New()
+	a.SetParents(a, b)
+	b.SetParents(a, b)
+	ma := map[string]interface{}{"y": 1, "x": 2}
+	mb := map[string]interface{}{"q": 1, "p": 2}
+	a.Set(ma, []string{"y", "x"})
+	b.Set(mb, []string{"q", "p"})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for g := 0; g < 8; g++ {
+			wg.Add(1)
+			go func(g int) {
+				defer wg.Done()
+				t1, other := a, mb
+				if g%2 == 1 {
+					t1, other = b, ma
+				}
+				for i := 0; i < 2000; i++ {
+					c := map[string]interface{}{}
+					for k, v := range other {
+						c[k] = v
+					}
+					t1.Carry(c, other)
+					t1.CarryDeep([]interface{}{c}, []interface{}{other})
+					t1.Settle(c)
+					t1.Add(c, "z")
+					_ = t1.Keys(other)
+				}
+			}(g)
+		}
+		wg.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("tables that are each other's parents deadlocked")
 	}
 }

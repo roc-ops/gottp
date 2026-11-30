@@ -15,9 +15,9 @@ gottp repros: pass 1085 / skipped-by-issue 2 / design 36 of 1123
 source-map parity: same 1279 / diverge 0 of 1279
 stream snapshots: 828 streamable of 1279 cases
 TTP 0.10.1 suite: pass 199 / skipped-by-issue 0 / design 6 of 205
-gottp repros: pass 1116 / skipped-by-issue 0 / design 37 of 1153
-source-map parity: same 1309 / diverge 0 of 1309
-stream snapshots: 840 streamable of 1309 cases
+gottp repros: pass 1118 / skipped-by-issue 0 / design 37 of 1155
+source-map parity: same 1311 / diverge 0 of 1311
+stream snapshots: 840 streamable of 1311 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -1149,6 +1149,8 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue414_jinja2_path_keys` | jinja2 walks the paths' keys in the order they were first saved (#414) | passes |
 | `issue414_vars_name_order` | a `<vars name>` tag's variables in its written order, and a dict of it in its own (#414) | passes |
 | `issue414_default_dict_order` | a `default=` dict's keys after the record's, in the dict's order (#414) | passes |
+| `issue414_default_dict_child_group_tail` | ...after the group's own lines and before a `set()` line after a child group (TTP's `get_regexes` adds them at the end of the group's text) (#414) | passes |
+| `issue414_default_dict_tail_default` | ...and before the `default()` variables of the lines after a child group; a dict key a tail line also defaults keeps the dict's place (#414) | passes |
 | `issue414_expand_order` | `expand` builds the nested dicts in the record's order (#414) | passes |
 | `issue414_double_star_merge` | two groups merged at a `**` path: the second's new keys after the first's (#414) | passes |
 | `issue410_group_function_keys_before_macro` | the keys group functions add before a macro come in the order of the functions (#410) | passes |

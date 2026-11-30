@@ -345,6 +345,31 @@ w {{ w | rlookup("used") | lookup("unused") }}
 		}
 	}
 
+	// Saved, each distinct order once (#414), and loaded, in every
+	// format, the template has its orders back.
+	for _, f := range []SerializationFormat{FormatJSON, FormatYAML, FormatGob} {
+		data, err := SaveCompiledTemplateToBytes(ct, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := LoadCompiledTemplateFromBytes(data, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(back.compiled.VarsKeyOrder, ct.compiled.VarsKeyOrder) {
+			t.Errorf("%s: VarsKeyOrder %v, want %v", f, back.compiled.VarsKeyOrder, ct.compiled.VarsKeyOrder)
+		}
+		for i, lk := range back.compiled.Lookups {
+			want := ct.compiled.Lookups[i]
+			if !reflect.DeepEqual(lk.KeyOrder, want.KeyOrder) || !reflect.DeepEqual(lk.TopKeyOrder, want.TopKeyOrder) || lk.KeyOrderShared != nil {
+				t.Errorf("%s: lookup %q order %v %v, want %v %v", f, lk.Name, lk.KeyOrder, lk.TopKeyOrder, want.KeyOrder, want.TopKeyOrder)
+			}
+		}
+		if ct.compiled.VarsKeyOrderShared != nil || ct.compiled.VarsKeyOrder == nil {
+			t.Errorf("%s: saving changed the template", f)
+		}
+	}
+
 	// Saved without the orders, as an older gottp saved it.
 	data, err := SaveCompiledTemplateToBytes(ct, FormatJSON)
 	if err != nil {
@@ -354,9 +379,10 @@ w {{ w | rlookup("used") | lookup("unused") }}
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	delete(m, "VarsKeyOrder")
+	delete(m, "VarsKeyOrderShared")
 	for _, lk := range m["Lookups"].([]interface{}) {
 		delete(lk.(map[string]interface{}), "TopKeyOrder")
+		delete(lk.(map[string]interface{}), "KeyOrderShared")
 	}
 	data, _ = json.Marshal(m)
 	old, err := LoadCompiledTemplateFromBytes(data, FormatJSON)

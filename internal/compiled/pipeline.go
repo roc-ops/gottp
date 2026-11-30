@@ -348,8 +348,28 @@ func (r *Runtime) buildDefaults(pl *groupPipeline, g *compiler.CompiledGroup, va
 	// TTP's group.defaults gets a variable's default where the template
 	// defines it: at the variable's first occurrence with the group's
 	// default= string, else at the first one with default() or an
-	// unconditional set().
+	// unconditional set(). A default= dict's keys go in after the group's
+	// own text, before the lines after a child group (tail lines): TTP's
+	// get_regexes updates group.defaults with the dict at the end of each
+	// call, the first for the group's text, the others for the tails.
+	var dictOrder []string
+	if len(dict) > 0 {
+		dictOrder = r.keyOrder.Keys(dict)
+		if r.keyOrder == nil {
+			dictOrder = r.shared.staticKeyOrder(r.compiled).Keys(dict)
+		}
+	}
+	dictAdded := false
+	addDict := func() {
+		if !dictAdded {
+			dictAdded = true
+			pl.defaultOrder = appendMissing(pl.defaultOrder, dictOrder)
+		}
+	}
 	for _, cp := range g.Patterns {
+		if cp.Tail {
+			addDict()
+		}
 		for _, name := range cp.VariableOrder {
 			if _, ok := defaults[name]; !ok || slices.Contains(pl.defaultOrder, name) || pattern.IsIndicatorVar(name) {
 				continue
@@ -368,7 +388,8 @@ func (r *Runtime) buildDefaults(pl *groupPipeline, g *compiler.CompiledGroup, va
 			}
 		}
 	}
-	if len(defaults) > len(pl.defaultOrder) {
+	addDict()
+	{
 		// Defaults of variables outside VariableOrder (hand-built
 		// patterns), sorted.
 		var rest []string
@@ -379,13 +400,6 @@ func (r *Runtime) buildDefaults(pl *groupPipeline, g *compiler.CompiledGroup, va
 		}
 		slices.Sort(rest)
 		pl.defaultOrder = append(pl.defaultOrder, rest...)
-	}
-	if len(dict) > 0 {
-		dictOrder := r.keyOrder.Keys(dict)
-		if r.keyOrder == nil {
-			dictOrder = r.shared.staticKeyOrder(r.compiled).Keys(dict)
-		}
-		pl.defaultOrder = appendMissing(pl.defaultOrder, dictOrder)
 	}
 	for k, v := range dict {
 		defaults[k] = v

@@ -49,7 +49,9 @@ const (
 //     results="per_template" keeps the last parse's results only).
 type Parser struct {
 	templates []*parserTemplate
-	// dictOrder is the key order of the dict dictionary returned last.
+	// dictOrder is the key order of the dict dictionary returned last
+	// (keyorder.Table.SetOnly): concurrent reads of the results record
+	// into it under its lock.
 	dictOrder *keyorder.Table
 	// vars are the variables added (Options.Vars and AddVars), which a
 	// template added later starts with: TTP's ttp.vars.
@@ -215,7 +217,7 @@ func (p *Parser) policy() sandbox.Policy {
 // NewParserWithOptions creates a new Python-compatible parser with
 // options; nil options are NewParser's.
 func NewParserWithOptions(options *Options) *Parser {
-	p := &Parser{vars: make(map[string]interface{})}
+	p := &Parser{vars: make(map[string]interface{}), dictOrder: keyorder.New()}
 	if options != nil {
 		p.sandbox = options.Sandbox
 		p.basePath = options.BasePath
@@ -771,11 +773,14 @@ func (p *Parser) Parse() error {
 
 // keepResults stores the results of the first n templates, which Parse
 // parsed: results are their results now, formed those their parses
-// formed.
+// formed. Each template's key order then keeps only the maps those hold
+// (#414): not a dict a macro replaced, a dropped record, or the results
+// an output replaced.
 func (p *Parser) keepResults(results, formed []interface{}, n int) {
 	for i, t := range p.templates[:n] {
 		t.results = results[i]
 		t.formed, _ = formed[i].([]interface{})
+		t.keyOrder.Retain(t.results, t.formed, t.lookupFormed)
 	}
 }
 
@@ -883,7 +888,7 @@ func (p *Parser) ResultDictionary() map[string]interface{} {
 // template's results passed through run when it isn't nil.
 func (p *Parser) dictionary(names []string, run func(i int) (interface{}, error)) (map[string]interface{}, error) {
 	m := make(map[string]interface{}, len(p.templates))
-	ko := keyorder.New()
+	order := make([]string, 0, len(p.templates))
 	for i, t := range p.templates {
 		if !selected(t, names) {
 			continue
@@ -898,10 +903,14 @@ func (p *Parser) dictionary(names []string, run func(i int) (interface{}, error)
 				return nil, err
 			}
 		}
-		ko.Add(m, t.name)
+		if _, ok := m[t.name]; !ok {
+			order = append(order, t.name)
+		}
 		m[t.name] = r
 	}
-	p.dictOrder = ko
+	// Reading the results changes nothing of the parser's but this
+	// table, which is locked.
+	p.dictOrder.SetOnly(m, order)
 	return m, nil
 }
 
@@ -991,10 +1000,17 @@ func (p *Parser) resultOutput(opts ResultOptions) (func(i int) (interface{}, err
 	return func(i int) (interface{}, error) {
 		t := p.templates[i]
 		runtime := compiled.NewRuntimeWithCache(t.compiled, nil, t.pipelines)
-		r, err := runtime.RunOutputs(ct.Outputs, t.results, p.templateVars(t), p.parseOptions(i))
+		o := p.parseOptions(i)
+		// The output's own dicts that it doesn't return are dropped
+		// from the template's key order.
+		sess := t.keyOrder.Session()
+		o.KeyOrder = sess
+		r, err := runtime.RunOutputs(ct.Outputs, t.results, p.templateVars(t), o)
 		if err != nil {
+			sess.Sweep(nil)
 			return nil, fmt.Errorf("result output: %w", err)
 		}
+		sess.Sweep(nil, r)
 		return r, nil
 	}, nil
 }

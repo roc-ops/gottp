@@ -33,6 +33,7 @@ const (
 
 // SaveCompiledTemplate saves a compiled template to a writer
 func SaveCompiledTemplate(compiled *CompiledTemplate, w io.Writer, format SerializationFormat) error {
+	compiled = compiled.forSave()
 	switch format {
 	case FormatGob:
 		encoder := gob.NewEncoder(w)
@@ -81,6 +82,7 @@ func LoadCompiledTemplate(r io.Reader, format SerializationFormat) (*CompiledTem
 		return nil, fmt.Errorf("unsupported format: %s", format)
 	}
 
+	compiled.expandSharedOrders()
 	// The indicator profile is derived, not saved: rebuild it so a template
 	// saved under older rules also gets the current (Python TTP) ones.
 	compiled.rebuildProfiles()
@@ -93,6 +95,7 @@ func LoadCompiledTemplate(r io.Reader, format SerializationFormat) (*CompiledTem
 	if err := compiled.checkOldLoaders(); err != nil {
 		return nil, err
 	}
+	compiled.checkKeyOrderSaved()
 	compiled.markLoaded()
 	compiled.fillNamedVars()
 	compiled.fillTemplateIndex()
@@ -280,4 +283,79 @@ func (t *CompiledTemplate) fillNamedVars() {
 			}
 		}
 	}
+}
+
+// forSave returns the template as it is saved: a copy whose variables'
+// and lookups' key orders hold each distinct order once
+// (VarsKeyOrderShared, CompiledLookup.KeyOrderShared), and the same for
+// its child templates and Own. t doesn't change.
+func (t *CompiledTemplate) forSave() *CompiledTemplate {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	if len(c.VarsKeyOrder) > 0 {
+		c.VarsKeyOrderShared = c.VarsKeyOrder.Share(c.Vars)
+		c.VarsKeyOrder = nil
+	}
+	if len(c.Lookups) > 0 {
+		c.Lookups = make([]*CompiledLookup, len(t.Lookups))
+		for i, l := range t.Lookups {
+			if l == nil || len(l.KeyOrder) == 0 {
+				c.Lookups[i] = l
+				continue
+			}
+			lc := *l
+			data, _ := l.Data.(map[string]interface{})
+			lc.KeyOrderShared = l.KeyOrder.Share(data)
+			lc.KeyOrder = nil
+			c.Lookups[i] = &lc
+		}
+	}
+	if len(c.Templates) > 0 {
+		c.Templates = make([]*CompiledTemplate, len(t.Templates))
+		for i, child := range t.Templates {
+			c.Templates[i] = child.forSave()
+		}
+	}
+	c.Own = t.Own.forSave()
+	return &c
+}
+
+// expandSharedOrders moves the key orders a template was saved with
+// (forSave) back to VarsKeyOrder and CompiledLookup.KeyOrder, in t, its
+// child templates and Own.
+func (t *CompiledTemplate) expandSharedOrders() {
+	if t == nil {
+		return
+	}
+	if t.VarsKeyOrderShared != nil {
+		o := t.VarsKeyOrderShared.Expand(t.Vars)
+		if t.VarsKeyOrder == nil {
+			t.VarsKeyOrder = o
+		} else {
+			for name, sub := range o {
+				t.VarsKeyOrder[name] = sub
+			}
+		}
+		t.VarsKeyOrderShared = nil
+	}
+	for _, l := range t.Lookups {
+		if l != nil && l.KeyOrderShared != nil {
+			data, _ := l.Data.(map[string]interface{})
+			o := l.KeyOrderShared.Expand(data)
+			if l.KeyOrder == nil {
+				l.KeyOrder = o
+			} else {
+				for name, sub := range o {
+					l.KeyOrder[name] = sub
+				}
+			}
+			l.KeyOrderShared = nil
+		}
+	}
+	for _, child := range t.Templates {
+		child.expandSharedOrders()
+	}
+	t.Own.expandSharedOrders()
 }

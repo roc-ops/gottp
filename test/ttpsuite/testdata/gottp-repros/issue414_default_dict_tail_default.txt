@@ -1,0 +1,5 @@
+interface Gi1
+  ipv6 address 2001:db8::1/64
+ mtu 1400
+interface Gi2
+ description uplink

@@ -829,9 +829,10 @@ func (r *Runtime) ParseStream(
 	if err := r.parseStreamGate(vars); err != nil {
 		return err
 	}
-	// With ParseOptions.KeyOrder, or for the template's macros: each
-	// record's order is dropped once fn has it (emit).
-	r.startKeyOrder()
+	// With ParseOptions.KeyOrder, or for the template's macros: the
+	// order of each record, and of every map that left it, is dropped once
+	// fn has had it (sweepStream).
+	r.startKeyOrder(true)
 
 	datums, err := r.mapDatums(inputs)
 	if err != nil {
@@ -850,10 +851,6 @@ func (r *Runtime) ParseStream(
 		// ParseTimeout (#363).
 		r.parseShared.pause()
 		defer r.parseShared.resume()
-		// The record's key order (ParseOptions.KeyOrder) is kept while
-		// fn has the record, and dropped after, so the table stays as
-		// small as the stream's state (#414).
-		defer r.keyOrder.ForgetAll(record, r.sharedCopies.IsShared)
 		return fn(record, srcRange, groupPath)
 	}
 
@@ -893,8 +890,13 @@ func (r *Runtime) ParseStream(
 			if err != nil {
 				return fmt.Errorf("failed to process input functions for %s: %w", d.name, err)
 			}
+			// The datum's variables keep their order for all its records.
+			r.keyOrder.Persist()
 
-			if err := r.parseGroupStream(g, processedInputData, dvars, emit); err != nil {
+			err = r.parseGroupStream(g, processedInputData, dvars, emit)
+			// What the datum's last records left (#414).
+			r.sweepStream()
+			if err != nil {
 				return err
 			}
 			if err := r.raised.get(); err != nil {
@@ -1618,7 +1620,34 @@ func (r *Runtime) parseGroupStream(
 	sc := newRunReScope(group)
 	startFound := false
 
-	asm := newAssembler(newAsmGroup(group), false, func(rec asmRecord) error {
+	// After fn has a record (or a group function dropped it), the key
+	// order of the maps that left the parse is dropped (sweepStream):
+	// every map but those of the matches
+	// the assembler holds (pending, and the one being added, inflight) and
+	// of its current record (#414).
+	var asm *assembler
+	var inflight map[string]interface{}
+	sweep := func() {
+		if !r.keyOrder.InSession() {
+			return
+		}
+		live := make([]interface{}, 0, len(asm.pending)+2)
+		for _, m := range asm.pending {
+			if m.result != nil {
+				live = append(live, m.result)
+			}
+		}
+		if inflight != nil {
+			live = append(live, inflight)
+		}
+		if asm.rec != nil {
+			live = append(live, asm.rec.result)
+		}
+		r.sweepStream(live...)
+	}
+	asm = newAssembler(newAsmGroup(group), false, func(rec asmRecord) error {
+		// Also after a record a group function dropped.
+		defer sweep()
 		if sc.certain {
 			// A raise that fails the parse was seen: emit nothing more.
 			return nil
@@ -1734,14 +1763,17 @@ func (r *Runtime) parseGroupStream(
 			if keep != nil && !keep(patternIdx, lineStartOffset, lineEnd) {
 				continue
 			}
-			if err := asm.add(asmMatch{
+			inflight = result
+			err := asm.add(asmMatch{
 				idx:     matchIdx,
 				pattern: patternIdx,
 				start:   lineStartOffset,
 				end:     lineEnd,
 				result:  result,
 				order:   order,
-			}); err != nil {
+			})
+			inflight = nil
+			if err != nil {
 				return err
 			}
 			matchIdx++
