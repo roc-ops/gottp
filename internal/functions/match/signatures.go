@@ -147,16 +147,17 @@ func Bind(c *call.Call) *Binding {
 	literal := make([]bool, last+1)
 	for i, p := range s.sig.Params[:last+1] {
 		args = append(args, bound[p])
-		literal[i] = i >= len(c.Args) && !selfLookup[c.Name]
+		literal[i] = i >= len(c.Args) && selfLookup[c.Name] != p
 	}
 	args = append(args, extra...)
 	return &Binding{Call: c.WithArgs(args, kwargs, literal)}
 }
 
-// selfLookup are the functions that look their argument up among the
+// selfLookup maps the functions that look one parameter up among the
 // template variables themselves (_ttp_["vars"].get(char, char)), however
-// it is passed: append, prepend, cidr_match and resub.
-var selfLookup = map[string]bool{"append": true, "prepend": true, "cidr_match": true, "resub": true}
+// it is passed, to that parameter: append, prepend and cidr_match look up
+// their only one, resub only old.
+var selfLookup = map[string]string{"append": "char", "prepend": "char", "cidr_match": "prefix", "resub": "old"}
 
 // withoutKwarg returns kwargs without the keyword argument key.
 func withoutKwarg(kwargs []call.Kwarg, key string) []call.Kwarg {

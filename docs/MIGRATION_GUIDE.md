@@ -81,7 +81,21 @@ Match variable functions now bind their arguments as their Python definitions do
 - **Keyword arguments are used.** `resub(old="a", new="X")`, `item(item_index=0)`, `equal(value="x")` and the like now pass the argument, where v0.1.14 ignored it. A keyword argument is never a template variable's name, so `equal(value="V")` compares with the text `V`; write `equal("V")` to compare with the variable `V`.
 - **`{{ v | ignore }}` fails the parse** with `KeyError: 'v'`. Write `{{ ignore }}` (or `{{ ignore("regex") }}`) to skip a value.
 - **`void` drops the line's match.** v0.1.14 saved the variable as `null` and kept the line's other values. Remove `void` to keep them.
-- **`to_float` fails on text that isn't a number** (`ValueError`), as `to_ip` does on text that isn't an IP address. For a column that is sometimes text (a value with a `!` suffix, `N/A`), drop `to_float` and convert in a macro, which can handle the text (`test/memory/testdata/show_cable-modem.ttp` does this for a `!`-suffixed rx-power).
+- **`to_float` fails on text that isn't a number** (`ValueError`), as `to_ip` does on text that isn't an IP address. For a column that is sometimes text (a value with a `!` suffix, `N/A`), drop `to_float` and convert in a macro that checks the text first. gottp runs macros in Starlark, which has no `try`, so a macro written with `try: float(data) except ValueError:` doesn't compile: gottp skips the macro block with only a `GetWarnings()` warning and the value stays text. Check instead, which works the same in TTP and gottp:
+
+  ```
+  <macro>
+  def safe_float(data):
+      text = data.rstrip("!")
+      body = text[1:] if text[:1] in ("-", "+") else text
+      if body.replace(".", "", 1).isdigit():
+          return float(text)
+      return data
+  </macro>
+  ... {{ rx | macro("safe_float") }} ...
+  ```
+
+  On `1.5`, `-`, `-3.2!`, `N/A` and `.5` it gives `1.5`, `"-"`, `-3.2`, `"N/A"` and `0.5` in both. A `re=` guard before `to_float` also avoids the error, but drops the rows whose value isn't a number.
 - **`truncate(n)` keeps `n` words**, not `n` characters. For characters, use a macro or `re()`.
 - **`raise` fails the parse** with `RuntimeError`, as in TTP; v0.1.14 dropped the variable.
 - **`contains` without arguments drops the match.**

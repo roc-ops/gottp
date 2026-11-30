@@ -57,7 +57,11 @@ def decompose_flags(data):
     if rx != None:
         rx_str = str(rx)
         data["rx-power-at-max"] = "!" in rx_str
-        data["rx-power"] = float(rx_str.replace("!", ""))
+        num = rx_str.replace("!", "")
+        body = num[1:] if num[:1] in ("-", "+") else num
+        # Starlark has no try: check the text is a number before float().
+        if body.replace(".", "", 1).isdigit():
+            data["rx-power"] = float(num)
     return data
 </macro>
 
