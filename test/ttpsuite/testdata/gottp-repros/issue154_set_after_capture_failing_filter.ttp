@@ -1,0 +1,4 @@
+<group name="g">
+up {{ cn }} {{ lc | set("abc") | contains("z") }}
+down {{ dn }} {{ ld | contains("x") | set("abc") }}
+</group>

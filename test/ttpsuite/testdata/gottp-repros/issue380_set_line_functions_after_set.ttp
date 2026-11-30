@@ -1,0 +1,15 @@
+<vars>
+myvar = "vv"
+</vars>
+<group name="g">
+v {{ x }}
+foo {{ a | set('abc') | upper }}
+bar {{ b | set('10') | to_int }}
+baz {{ c | set('abc') | append('X') | upper }}
+qux {{ d | set(myvar) | upper }}
+net {{ e | set('10.1.1.1/16') | to_ip | network | to_str }}
+yes no {{ f | set(True) | to_str }}
+keep {{ g | set('abc') | contains('b') }}
+drop {{ h | set('abc') | contains('z') }}
+off {{ i | set(False) | let("admin", "down") }}
+</group>

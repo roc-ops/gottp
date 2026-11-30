@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,45],"record":{"a":"ABC","admin":"down","b":10,"c":"ABCX","d":"VV","e":"10.1.0.0/16","f":"True","g":"abc","i":false,"x":"1"}}
+ ]
+}

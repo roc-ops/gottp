@@ -1,0 +1,6 @@
+v 1
+foo
+bar
+baz
+emp
+dfl
