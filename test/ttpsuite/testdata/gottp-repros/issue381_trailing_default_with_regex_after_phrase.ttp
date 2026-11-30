@@ -1,0 +1,6 @@
+<group name="d">
+D {{ desc | ORPHRASE }} {{ a | DIGIT | default("") }} {{ b | default("") }}
+</group>
+<group name="p">
+P {{ desc | PHRASE }} {{ a | DIGIT | default("0") }} {{ b | WORD | default("-") }}
+</group>

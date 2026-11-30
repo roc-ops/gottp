@@ -2284,9 +2284,16 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		// The set function should have already set it via _match_data
 		// For set(), we don't save the processedValue - the set function sets the value directly
 		if variable.HasSet {
-			// The set function should have already set the value in result via _match_data
-			// Don't overwrite it with processedValue - set() handles the value setting
-			// Just skip saving processedValue - the value is already set by set()
+			// set() wrote its value into result (_match_data). On a line
+			// of text whose only variables are set() variables, TTP runs
+			// the functions after set() on that value and saves what they
+			// return (#380). On the other set() lines (a gottp
+			// extension, #154, #338) the value set() wrote is kept.
+			if compiledPattern.SetMatchLine != "" {
+				if _, set := result[variable.Name]; set {
+					result[variable.Name] = processedValue
+				}
+			}
 			for k, v := range newFields {
 				result[k] = v
 			}

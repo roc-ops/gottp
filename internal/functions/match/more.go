@@ -147,9 +147,9 @@ func set(value interface{}, args []string, kwargs map[string]interface{}) (inter
 		}
 	}
 
-	// Return the original value (don't replace match result)
-	// Note: For set(), we return the original value, but the actual value is set via _match_data
-	return value, nil
+	// The functions after set() run on the value it sets, as in TTP's
+	// set_func, which returns it (#380).
+	return finalValue, nil
 }
 
 // lookup looks up a value in a lookup table, as Python TTP's lookup does:

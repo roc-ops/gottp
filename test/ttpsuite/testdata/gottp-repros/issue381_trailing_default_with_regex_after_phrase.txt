@@ -1,0 +1,6 @@
+D foo bar 1 2 3
+D foo bar 1 2
+D foo 1 x
+D a 1 2 3 4
+P up link 10 20 eth
+P up link 10 x

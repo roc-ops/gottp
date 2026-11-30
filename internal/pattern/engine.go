@@ -617,6 +617,21 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 			variables[last].wordFirst = true
 		}
 	}
+	// And for a run of two or more default() variables ending the line
+	// after a variable that can match spaces, some with a regex of their
+	// own (DIGIT): TTP's regex makes their separators one or more spaces,
+	// where gottp's are optional, so "D {{ desc | ORPHRASE }} {{ a | DIGIT
+	// | default("") }} {{ b | default("") }}" splits "D foo bar 1 2 3" as
+	// TTP does, desc "foo bar 1" (#381).
+	if n := len(variables); n > 2 && hasFunctionNamed(variables[n-1], "default") {
+		start := n - 1
+		for start > 0 && hasFunctionNamed(variables[start-1], "default") {
+			start--
+		}
+		if start < n-1 && start > 0 && canMatchSpace(variables[start-1].Pattern) {
+			variables[n-1].wordFirst = true
+		}
+	}
 
 	return variables
 }
@@ -947,15 +962,23 @@ func (e *Engine) fallbackRegex(line string, variables []*MatchVariable, exactSpa
 	ttpVars := make([]*MatchVariable, len(variables))
 	for i, v := range variables {
 		ttpVars[i] = v
-		if v.DefaultFallback || v.Pattern == PatternDefaultWord && hasFunctionNamed(v, "default") {
-			w := &MatchVariable{Name: v.Name, Pattern: PatternWORD}
-			for _, f := range v.Functions {
-				if FunctionName(f) != "default" {
-					w.Functions = append(w.Functions, f)
-				}
-			}
-			ttpVars[i] = w
+		if !hasFunctionNamed(v, "default") {
+			continue
 		}
+		// A default() variable in TTP's regex: a WORD when it has no
+		// regex of its own, its regex otherwise, with the separators
+		// around it as written (default() makes them optional in
+		// gottp's regex, #381).
+		w := &MatchVariable{Name: v.Name, Pattern: v.Pattern}
+		if v.DefaultFallback || v.Pattern == PatternDefaultWord {
+			w.Pattern = PatternWORD
+		}
+		for _, f := range v.Functions {
+			if FunctionName(f) != "default" {
+				w.Functions = append(w.Functions, f)
+			}
+		}
+		ttpVars[i] = w
 	}
 	ttp, err := e.generateRegex(line, ttpVars, exactSpace, exact)
 	if err != nil {
