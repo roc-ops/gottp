@@ -169,7 +169,9 @@ don't reach the other children:
 * An ``<output>`` in a child runs on that child's results only. A
   ``deepdiff`` output's ``template_before`` names an earlier child template
   to compare with.
-* Data passed to ``Parse`` (or ``AddInput``) goes to every child template;
+* Data passed to ``Parse`` goes to every child template (with ``AddInput``,
+  as in TTP, only when ``InputOptions.TemplateName`` is ``AllTemplates`` or
+  the child's name);
   the top template's ``<input>`` tags' data doesn't, as in TTP. A child's
   ``<input>`` tags and its groups' ``input=`` route the data within that
   child only.

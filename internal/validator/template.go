@@ -223,36 +223,6 @@ func (v *Validator) validateGroupFunctionString(funcStr, context, templateName s
 	}
 }
 
-// shortGroupTagRe finds TTP's short group tags, <g> and <grp>.
-var shortGroupTagRe = regexp.MustCompile(`<(?:g|grp)[\s/>]`)
-
-// ValidateTemplateString validates a template string before parsing
-func (v *Validator) ValidateTemplateString(templateStr, templateName string) *ValidationResult {
-	result := &ValidationResult{
-		Valid:    true,
-		Errors:   []error{},
-		Warnings: []string{},
-	}
-
-	// Basic XML structure validation
-	if !strings.Contains(templateStr, "<template") && !strings.Contains(templateStr, "<group") &&
-		!shortGroupTagRe.MatchString(templateStr) {
-		result.Errors = append(result.Errors, errors.NewContextError(
-			"template does not contain <template> or <group> tags", templateName, 0, nil,
-		))
-	}
-
-	// Check for balanced XML tags (basic check)
-	openTags := strings.Count(templateStr, "<")
-	closeTags := strings.Count(templateStr, ">")
-	if openTags != closeTags {
-		result.Warnings = append(result.Warnings, "unbalanced XML tags detected")
-	}
-
-	result.Valid = len(result.Errors) == 0
-	return result
-}
-
 // ValidateMacroSource validates macro source code and returns warnings for
 // Python-specific features that are not compatible with Starlark
 func ValidateMacroSource(source, language string) []string {

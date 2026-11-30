@@ -265,6 +265,8 @@ func (m *CompiledMacro) Loaded() *macroengine.LoadedBlock { return m.loaded }
 // Compiler compiles templates into CompiledTemplate structures
 type Compiler struct {
 	patternEngine *pattern.Engine
+	// quiet is Options.Quiet.
+	quiet bool
 }
 
 // NewCompiler creates a new template compiler
@@ -290,6 +292,11 @@ type Options struct {
 	// in scope (compile-time functions), which the Sandbox option allows
 	// whatever its name; nil when it provides none.
 	Custom func(scope Scope, name string) bool
+	// Quiet makes the print of a Starlark macro block's top-level code,
+	// which runs as the template compiles, print nothing, as the Sandbox
+	// option does, for a compile that only checks the template. The
+	// compiled template's macros then print nothing either.
+	Quiet bool
 }
 
 // CompileTextWithOptions is CompileText with options.
@@ -298,7 +305,9 @@ func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplat
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse template: %w", err)
 	}
-	ct, err := NewCompiler().CompileTemplate(tmpl)
+	c := NewCompiler()
+	c.quiet = opts.Quiet
+	ct, err := c.CompileTemplate(tmpl)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile template: %w", err)
 	}
@@ -564,7 +573,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		// loaded once here, and each Runtime registers it as loaded.
 		var macroWarnings []string
 		if macro.Language == "" || macro.Language == "starlark" {
-			loaded, raised, err := macroengine.LoadStarlarkBlock(macro.Content, tmpl.Sandbox)
+			loaded, raised, err := macroengine.LoadStarlarkBlock(macro.Content, tmpl.Sandbox || c.quiet)
 			if raised {
 				return nil, fmt.Errorf("macro: %v; Python TTP fails to load the template with this exception", err)
 			}

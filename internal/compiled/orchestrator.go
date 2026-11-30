@@ -35,6 +35,7 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 	if options != nil {
 		r.parseOptVars = options.Vars
 		r.templateResults = options.TemplateResults
+		r.clearedInputs = options.ClearedInputs
 	}
 
 	// ParseOptions.Functions.Macro is looked up per parse (goMacro), not
@@ -187,9 +188,18 @@ func (r *Runtime) loadGroupInput(gi groupInput) ([]fileDatum, error) {
 // Input is one datum of a named input, as Python TTP's add_input adds it.
 // Several may share a name: TTP appends each to that input's data
 // (_template_class.update_input), and parses every one.
+//
+// File is the path Data was read from, when it was (Python TTP's
+// add_input of a file or directory path): getfilename gives it, and two
+// datums of one name and file are one. Groups are the input's groups=
+// (add_input's groups): the names of the top-level groups that parse the
+// datum, "all" (or none) for every group; the groups of a name's datums
+// add up, as TTP adds them to the input's.
 type Input struct {
-	Name string
-	Data string
+	Name   string
+	Data   string
+	File   string
+	Groups []string
 }
 
 // inputDatum is one datum a parse runs the groups on. name is its input's
@@ -212,6 +222,9 @@ type inputDatum struct {
 	// name is one of a <template>'s <input> tags, the datum fills that tag
 	// and keeps the tag's groups= (KNOWN_DIFFERENCES.md).
 	fillsTag bool
+	// groups are the groups= lists of the passed inputs that gave the
+	// datum (Input.Groups), one per input.
+	groups [][]string
 	// tags lists the <template>s (CompiledInput.Template) whose <input>
 	// tag supplied the datum: only they parse it, as in Python TTP a
 	// template's inputs are its own.
@@ -298,6 +311,10 @@ func (r *Runtime) collectDatums(inputs []Input, fillTags bool) ([]inputDatum, er
 		data, file string
 		// tags are the templates whose tags or groups supplied a file.
 		tags map[int]bool
+		// passed is set for an entry an Input gave, and groups are the
+		// groups= lists of the Inputs that gave it.
+		passed bool
+		groups [][]string
 	}
 	var order []string
 	data := make(map[string][]*entry)
@@ -312,8 +329,13 @@ func (r *Runtime) collectDatums(inputs []Input, fillTags bool) ([]inputDatum, er
 		for _, have := range data[name] {
 			if have.file == e.file && (e.file != "" || have.data == e.data) {
 				for t := range e.tags {
+					if have.tags == nil {
+						have.tags = make(map[int]bool)
+					}
 					have.tags[t] = true
 				}
+				have.passed = have.passed || e.passed
+				have.groups = append(have.groups, e.groups...)
 				return
 			}
 		}
@@ -324,7 +346,11 @@ func (r *Runtime) collectDatums(inputs []Input, fillTags bool) ([]inputDatum, er
 			add(name, &entry{data: f.data, file: f.path, tags: map[int]bool{template: true}})
 		}
 	}
-	for _, in := range r.compiled.Inputs {
+	tagInputs := r.compiled.Inputs
+	if r.clearedInputs {
+		tagInputs = nil
+	}
+	for _, in := range tagInputs {
 		filled := fillTags && passed[in.Name] != nil
 		switch {
 		case in.Load == "text" && in.Data != "":
@@ -347,7 +373,11 @@ func (r *Runtime) collectDatums(inputs []Input, fillTags bool) ([]inputDatum, er
 			add(in.Name, nil)
 		}
 	}
-	for _, gi := range r.groupInputNames() {
+	var groupInputs []groupInput
+	if !r.clearedInputs {
+		groupInputs = r.groupInputNames()
+	}
+	for _, gi := range groupInputs {
 		add(gi.name, nil)
 		files, err := r.loadGroupInput(gi)
 		if err != nil {
@@ -356,7 +386,11 @@ func (r *Runtime) collectDatums(inputs []Input, fillTags bool) ([]inputDatum, er
 		addFiles(gi.name, files, gi.template)
 	}
 	for i := range inputs {
-		add(inputs[i].Name, &entry{data: inputs[i].Data})
+		groups := inputs[i].Groups
+		if len(groups) == 0 {
+			groups = []string{"all"}
+		}
+		add(inputs[i].Name, &entry{data: inputs[i].Data, file: inputs[i].File, passed: true, groups: [][]string{groups}})
 	}
 	var datums []inputDatum
 	for _, name := range order {
@@ -367,10 +401,15 @@ func (r *Runtime) collectDatums(inputs []Input, fillTags bool) ([]inputDatum, er
 			}
 			datum := inputDatum{key: key, name: name, data: e.data, file: e.file, fillsTag: fillTags}
 			switch {
+			case e.passed:
+				datum.passed = true
+				datum.tags = e.tags
+				datum.groups = e.groups
 			case e.file != "":
 				datum.tags = e.tags
 			case passed[name][e.data]:
 				datum.passed = true
+				datum.groups = [][]string{{"all"}}
 			default:
 				datum.tags = r.tagTemplates(name, e.data)
 			}
@@ -468,7 +507,7 @@ func (r *Runtime) routeTemplate(t int, tops []*compiler.CompiledGroup, groups []
 	}
 	groupLists := make(map[string][][]string)
 	for _, in := range r.compiled.Inputs {
-		if in.Template != t {
+		if in.Template != t || r.clearedInputs {
 			continue
 		}
 		tagged[in.Name] = true
@@ -482,7 +521,7 @@ func (r *Runtime) routeTemplate(t int, tops []*compiler.CompiledGroup, groups []
 	// TTP's add_input does.
 	for _, d := range datums {
 		if d.passed && !(d.fillsTag && tagged[d.name]) {
-			groupLists[d.name] = append(groupLists[d.name], []string{"all"})
+			groupLists[d.name] = append(groupLists[d.name], d.groups...)
 		}
 	}
 
@@ -668,7 +707,12 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	// An anonymous group's results become the result (Python TTP form_results).
 	var templateResults interface{}
 	if perInput {
-		resultsList := make([]interface{}, 0, len(datums))
+		var prior []interface{}
+		if options != nil {
+			prior = options.PriorResults
+		}
+		resultsList := make([]interface{}, 0, len(prior)+len(datums))
+		resultsList = append(resultsList, prior...)
 		for _, d := range datums {
 			resultsList = append(resultsList, formResultsWithItems(resultsPerInput[d.key], groupItems[d.key]))
 		}
@@ -679,6 +723,9 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 			items = append(items, groupItems[d.key]...)
 		}
 		templateResults = formResultsWithItems(results, items)
+	}
+	if options != nil && options.FormedResults != nil {
+		options.FormedResults(templateResults)
 	}
 
 	// The template's outputs replace its results with what they return: a
@@ -993,4 +1040,16 @@ func (r *Runtime) customAttrGroupFunctions(group *compiler.CompiledGroup) []stri
 	}
 	sort.Strings(names)
 	return names
+}
+
+// RunOutputs runs outputs, in order, on results, as the template's own
+// outputs run at the end of a parse, with the template's macros, lookups
+// and functions and vars (merged with options as a parse merges them):
+// Python TTP's result(**kwargs), whose outputter runs on a template's
+// results with the template's macros.
+func (r *Runtime) RunOutputs(outputs []*compiler.CompiledOutput, results interface{}, vars map[string]interface{}, options *ParseOptions) (interface{}, error) {
+	run := r.beginParse()
+	vars = run.applyParseOptions(vars, options)
+	run.outputVars = vars
+	return run.runOutputs(outputs, results, vars)
 }

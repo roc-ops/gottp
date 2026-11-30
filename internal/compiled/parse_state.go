@@ -62,6 +62,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.parseVars = nil
 	run.parseOptVars = nil
 	run.templateResults = nil
+	run.clearedInputs = false
 	run.lastDatumVars = nil
 	run.raised = &methodRaise{}
 	run.starlarkModule = nil

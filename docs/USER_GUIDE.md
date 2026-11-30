@@ -361,7 +361,7 @@ warning: group "g", match variable "s": unknown match variable function "uper" i
 
 Warnings cover, among others: an unknown function name (with similar names when there are some), a `|` inside quotes that splits a function chain (as it does in TTP), an argument that isn't a Python literal, a `set()` that TTP would apply differently on a line with other text, a TTP function GoTTP doesn't support, and a macro block that failed to compile. TTP logs most of these and carries on. Check `GetWarnings()` after compiling a template you haven't used with GoTTP before.
 
-`gottp.ValidateTemplate` only checks that the text contains a `<template>` or `<group>` tag. It doesn't find the errors `CompileTemplate` finds ([#245](https://github.com/roc-ops/gottp/issues/245)). Use `CompileTemplate` and `GetWarnings()` to check a template.
+`gottp.ValidateTemplate` compiles a template and returns `CompileTemplate`'s error, without parsing anything. `gottp.ValidateTemplateWithOptions(text, options)` also returns the warnings `GetWarnings()` would give. The compile reads the files `<extend>` and `include=` name; set `CompileOptions.Sandbox` for template text from an untrusted source.
 
 ## Custom Functions
 

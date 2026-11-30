@@ -16,12 +16,17 @@ Compiling templates
    func CompileTemplate(templateText string) (*CompiledTemplate, error)
    func CompileTemplateWithOptions(templateText string, options *CompileOptions) (*CompiledTemplate, error)
    func ValidateTemplate(templateStr string) error
+   func ValidateTemplateWithOptions(templateStr string, options *CompileOptions) (warnings []string, err error)
 
    func (ct *CompiledTemplate) GetWarnings() []string
 
-``ValidateTemplate`` only checks that the text has a ``<template>`` or
-``<group>`` tag (`#245 <https://github.com/roc-ops/gottp/issues/245>`_); to
-check a template, use ``CompileTemplate`` and ``GetWarnings()``.
+``ValidateTemplate`` compiles the template and returns ``CompileTemplate``'s
+error, or nil. ``ValidateTemplateWithOptions`` compiles it as
+``CompileTemplateWithOptions`` does and also returns the warnings
+``GetWarnings()`` would give. Neither parses, so no output, returner or
+function runs, and a Starlark macro's top-level ``print`` prints nothing. The
+compile still reads the files ``<extend>`` and ``include=`` name; set
+``CompileOptions.Sandbox`` for template text from an untrusted source.
 
 A ``CompiledTemplate`` is immutable and safe for concurrent use.
 ``CompileOptions.Functions`` adds custom functions to the compiled template
@@ -224,24 +229,115 @@ Python-compatible API
 .. code-block:: go
 
    func NewParser() *PythonParser
+   func NewParserWithOptions(options *ParserOptions) *PythonParser
 
    func (p *PythonParser) AddTemplate(template string) error
-   func (p *PythonParser) AddInput(data, inputName string)
+   func (p *PythonParser) AddTemplateWithOptions(template string, options *TemplateOptions) error
+   func (p *PythonParser) AddInput(data, inputName string) error
+   func (p *PythonParser) AddInputWithOptions(data string, options *InputOptions) error
+   func (p *PythonParser) SetInput(data string, options *InputOptions) error
+   func (p *PythonParser) ClearInput(templateNames ...string)
    func (p *PythonParser) AddVars(vars Vars)
+   func (p *PythonParser) AddLookup(name string, options *LookupOptions) error
+   func (p *PythonParser) AddFunction(fn interface{}, scope, name string) error
    func (p *PythonParser) Parse() error
    func (p *PythonParser) Result() []interface{}
    func (p *PythonParser) ResultDictionary() map[string]interface{}
-   func (p *PythonParser) ClearInput()
-   func (p *PythonParser) ClearResult()
+   func (p *PythonParser) ResultWithOptions(options *ResultOptions) (interface{}, error)
+   func (p *PythonParser) ClearResult(templateNames ...string)
+   func (p *PythonParser) TemplateNames() []string
+   func (p *PythonParser) GetWarnings() []string
+
+   type ParserOptions struct {
+       Sandbox bool
+       Vars    Vars // ttp(vars=...)
+   }
+   type TemplateOptions struct {
+       Name    string   // template_name; RootTemplateName when empty
+       Filters []string // filters
+   }
+   type InputOptions struct {
+       InputName    string   // input_name; DefaultInputName when empty
+       TemplateName string   // template_name; RootTemplateName when empty, AllTemplates for every one
+       Groups       []string // groups; every group when empty
+   }
+   type LookupOptions struct {
+       TextData, Include, Load, Key string
+   }
+   type ResultOptions struct {
+       Templates  []string
+       Structure  string // "list" (default), "dictionary" or "flat_list"
+       Format     string // output keyword arguments: run an output on each template's results
+       Returner   string // "self" unless set
+       Functions  string
+       Attributes map[string]string // other <output> attributes
+   }
+
+   const DefaultInputName = "Default_Input"
+   const RootTemplateName = "_root_template_"
+   const AllTemplates = "_all_"
+
+``PythonParser`` works as TTP's ``ttp`` class, method for method:
+
+======================================================  =========================================================
+TTP                                                     gottp
+======================================================  =========================================================
+``ttp(vars=v)``                                         ``NewParserWithOptions(&ParserOptions{Vars: v})``
+``ttp(template=t, data=d)``                             ``AddTemplate(t)``, then ``AddInputWithOptions(d, &InputOptions{TemplateName: AllTemplates})``
+``add_template(t, template_name, filters)``             ``AddTemplateWithOptions(t, &TemplateOptions{...})``
+``add_input(d, input_name, template_name, groups)``     ``AddInputWithOptions(d, &InputOptions{...})``
+``set_input(...)``                                      ``SetInput(d, &InputOptions{...})``
+``clear_input(template_name)``                          ``ClearInput(names...)``
+``add_vars(v)``                                         ``AddVars(v)``
+``add_lookup(name, text_data, include, load, key)``     ``AddLookup(name, &LookupOptions{...})``
+``add_function(fun, scope, name)``                      ``AddFunction(fn, scope, name)``
+``parse()``                                             ``Parse()``
+``result(templates, structure, format=..., ...)``       ``ResultWithOptions(&ResultOptions{...})``
+``clear_result(templates)``                             ``ClearResult(names...)``
+======================================================  =========================================================
+
+As in TTP, each template keeps its own inputs, variables, lookups and results:
+
+* An input goes to the templates already added whose name is
+  ``InputOptions.TemplateName``: ``RootTemplateName`` by default, and always
+  for ``AddInput``. A template with a ``name`` attribute, and child
+  ``<template>`` tags, get an input only when it names them or
+  ``AllTemplates``. An input added before any template is parsed by none.
+  ``GetWarnings`` reports an input that went to no template.
+* Variables added before a template are its defaults, which its ``<vars>``
+  override; variables added after override its ``<vars>``.
+* A lookup goes to the templates already added, and replaces a template's
+  ``<lookup>`` of the name.
+* Each ``Parse`` adds its results to those of earlier parses, until
+  ``ClearResult``; a template with ``results="per_template"`` keeps the last
+  parse's. A template's outputs run on all its results.
+* ``ClearInput`` also clears the data of the templates' ``<input>`` tags and
+  group ``input=`` files.
 
 Note the argument order of ``AddInput``: the data comes first, then the input
-name. ``AddInput`` with a name that was already added keeps both inputs, as TTP
-does. ``AddInput`` adds the data to every template, child templates included,
-as TTP's ``add_input(template_name="_all_")`` does.
+name. An input added again under the same name is parsed after the earlier
+one, unless it is the same text or file, as TTP does. As in TTP, data that is
+the path of a file or directory adds the file's text, or each file's in the
+directory (sorted by name); a parser made with ``ParserOptions.Sandbox`` takes
+data only as text.
+
+``AddFunction`` takes a ``MatchFunc``, ``GroupFunc``, ``InputFunc``,
+``OutputFunc`` or ``MacroFunc`` for the scopes ``"match"``, ``"group"``,
+``"input"``, ``"output"`` and ``"macro"``. A Go func has no name, so ``name``
+is required. ``ResultWithOptions`` runs its output as an ``<output>`` tag with
+those attributes would, with the template's macros and functions.
 
 ``Result`` has one item per template, as TTP's ``result()``: a template with
 child ``<template>`` tags adds one item per child. ``ResultDictionary`` keys
 the same results by template name, as ``result(structure="dictionary")``.
+
+TTP's ``parse(one, multi)`` pick single or multiple processes; gottp parses
+in the calling goroutine. ``get_input_load``, ``get_template`` and
+``add_function``'s ``returners``, ``formatters`` and ``variable`` scopes
+(`#347 <https://github.com/roc-ops/gottp/issues/347>`_), and ``ttp()``'s
+``base_path`` and ``dynamic_path_key_to_int``
+(`#348 <https://github.com/roc-ops/gottp/issues/348>`_) have no counterpart
+yet.
 
 Example
 -------

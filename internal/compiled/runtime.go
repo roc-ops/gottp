@@ -73,6 +73,7 @@ type Runtime struct {
 	runtimeLookups   map[string]map[string]interface{} // per-parse runtime lookup tables from ParseOptions
 	runtimeFunctions *RuntimeFunctions                 // per-parse custom function overrides from ParseOptions
 	templateResults  TemplateResults                   // per-parse results of the templates parsed before (ParseOptions)
+	clearedInputs    bool                              // per-parse ParseOptions.ClearedInputs
 	compileFunctions *RuntimeFunctions                 // compile-time custom function overrides from CompileOptions
 	smObs            *smObserver                       // source-map observer for this parse; nil when source maps are off
 	// treeResults is the results map of the input being parsed, where a
@@ -447,6 +448,23 @@ type ParseOptions struct {
 	// this one, for the deepdiff output function's template_before; nil
 	// when there are none.
 	TemplateResults TemplateResults
+	// PriorResults are a per_input template's results from earlier parses
+	// (Python TTP's template.results, which each parse appends to until
+	// clear_result): this parse's results are appended to them before the
+	// template's outputs run, and the parse returns the whole list. nil
+	// for none. A per_template template ignores it, as TTP replaces its
+	// results on each parse.
+	PriorResults []interface{}
+	// FormedResults, when set, is called with the template's results
+	// before its outputs run (PriorResults included): what a later parse
+	// passes as PriorResults.
+	FormedResults func(results interface{})
+	// ClearedInputs parses as Python TTP does after clear_input: the
+	// template's <input> tags and its groups' input= files give no data,
+	// and an input passed under a tag's name gets none of the tag's
+	// groups= or functions. A group's input= still picks the inputs that
+	// group parses.
+	ClearedInputs bool
 }
 
 // Parse executes the compiled template with given inputs and variables.
@@ -2061,7 +2079,7 @@ func (r *Runtime) processInputFunctions(inputName string, data string, vars map[
 		}
 	}
 
-	if inputConfig == nil {
+	if inputConfig == nil || r.clearedInputs {
 		// No input config found, return data as-is
 		return data, nil
 	}
