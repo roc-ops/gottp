@@ -24,7 +24,7 @@ Source maps change too: a `[` inside a result key is now escaped in `MatchMappin
 5. **Arguments that aren't strings.** `exclude(1)`, `contains(None)`, `sformat(1)`, `item("x")`, `resub(1, "X")` and a list or dict argument to `equal`, `contains` and the other functions that read a variable fail the parse, as in TTP. Quote the argument.
 6. **`set()` on a line of its own.** It needs a positional value: `{{ f | set("x") }}`, not `set(value="x")`, which fails the compile.
 7. **Code that reads source map ResultPaths.** Unescape `\[` as you unescape `\.`; only unescaped `[n]`s at a segment's end are indices, and a segment can have more than one (`a[0][1]`, a list in a list). To find a child template's item of the results, use `MatchMapping.TemplateIndex`, not a lookup of `Template` in `TemplateNames` ([Source maps](#source-maps)).
-7. **Custom group functions that read `key=value` from `args`.** Keyword arguments now arrive in `kwargs` as Python values (`kwargs["upper"] == true`), and `args` holds only the positional ones ([Custom group functions](#custom-group-functions)).
+8. **Custom group functions that read `key=value` from `args`.** Keyword arguments now arrive in `kwargs` as Python values (`kwargs["upper"] == true`), and `args` holds only the positional ones ([Custom group functions](#custom-group-functions)).
 
 ### Macros
 
