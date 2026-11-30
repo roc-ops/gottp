@@ -287,12 +287,12 @@ func TestCustomGroupAttributeIsReadAtCompileTime(t *testing.T) {
 }
 
 // TestRawTextArguments: an unquoted word Python TTP can't evaluate
-// (set(auto-decision) is "auto" - "decision" in Python, and TTP exits) and
-// an argument that is a Python expression rather than a literal (D1) both
-// compile. gottp passes the argument's raw text and warns: for the word,
-// that Python TTP fails on it, with the quoted call to use instead; for
-// the expression, that Python TTP evaluates it (#157 review, a deliberate
-// gottp extension; see test/comparison/KNOWN_DIFFERENCES.md).
+// (set(auto-decision) is "auto" - "decision" in Python, and TTP exits)
+// compiles: gottp passes the argument's raw text and warns that Python TTP
+// fails on it, with the quoted call to use instead (#157 review, a
+// deliberate gottp extension; see test/comparison/KNOWN_DIFFERENCES.md).
+// An argument that is a Python expression Python TTP evaluates is
+// evaluated the same way (#272).
 func TestRawTextArguments(t *testing.T) {
 	cases := []struct {
 		name, tmpl, data, want string
@@ -306,11 +306,11 @@ func TestRawTextArguments(t *testing.T) {
 			warn: []string{`match variable "mode"`, "Python TTP evaluates it as a Python expression and fails", `set("auto-decision")`},
 		},
 		{
-			name: "set dots and dashes",
-			tmpl: "<group name=\"g\">\nx {{ v }} {{ mode | set(...-...) }}\n</group>\n",
+			name: "set dashes",
+			tmpl: "<group name=\"g\">\nx {{ v }} {{ mode | set(-VM-) }}\n</group>\n",
 			data: "x 1\n",
-			want: "[map[g:map[mode:...-... v:1]]]",
-			warn: []string{`set("...-...")`},
+			want: "[map[g:map[mode:-VM- v:1]]]",
+			warn: []string{`set("-VM-")`},
 		},
 		{
 			name: "containsall attribute",
@@ -321,10 +321,9 @@ func TestRawTextArguments(t *testing.T) {
 		},
 		{
 			name: "expression",
-			tmpl: "<group name=\"g\">\nx {{ v | set(1+2) }} {{ w | sformat(\"a\"+\"{}\") }}\n</group>\n",
-			data: "x 1 2\n",
-			want: "[map[g:map[v:1+2 w:\"a\"+\"2\"]]]",
-			warn: []string{"is a Python expression, not a literal: Python TTP evaluates it; gottp passes its text \"1+2\" unevaluated"},
+			tmpl: "<group name=\"g\">\nx {{ w | sformat(\"a\"+\"{}\") }} {{ u | replace(\"a\", \"b\"*2) }}\ny {{ v | set(1+2) }}\n</group>\n",
+			data: "x 2 ab\ny\n",
+			want: "[map[g:map[u:bbb v:3 w:a2]]]",
 		},
 	}
 	for _, tc := range cases {
@@ -344,6 +343,17 @@ func TestRawTextArguments(t *testing.T) {
 				t.Errorf("got %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestExpressionArgumentsFail: an argument that is a Python expression,
+// not a bare word, fails the compile when Python TTP fails on it (#272).
+func TestExpressionArgumentsFail(t *testing.T) {
+	for _, arg := range []string{`...-...`, `-x`, `None + 1`, `x - 1`, `1.5//0.0`, `1 # comment`} {
+		_, err := gottp.CompileTemplate("<group name=\"g\">\nx {{ v | set(" + arg + ") }}\n</group>\n")
+		if err == nil || !strings.Contains(err.Error(), "Python TTP") {
+			t.Errorf("set(%s): compile error %v, want Python's failure", arg, err)
+		}
 	}
 }
 

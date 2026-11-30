@@ -2,6 +2,7 @@ package call
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -148,6 +149,8 @@ func TestParseErrors(t *testing.T) {
 		`f([1, 2)`,
 		"f(\"a\nb\")",
 		`f(` + strings.Repeat("[", 500) + strings.Repeat("]", 500) + `)`,
+		// expressions Python evaluates and fails on, not bare words
+		`set(...-...)`, `f(None + 1)`, `f(-x)`, `f(~x)`, `f(0 / x)`, `f(x - 1_0)`, `f(1.5//0.0)`, `f(1 # comment)`, `f(1 < None)`,
 	} {
 		if c, err := Parse(text); err == nil {
 			t.Errorf("Parse(%q) = %+v, want an error", text, c)
@@ -155,35 +158,20 @@ func TestParseErrors(t *testing.T) {
 	}
 }
 
-// TestParseRawArgs: arguments that aren't Python literals are passed as
-// their raw text, with a note. A bare word that Python TTP fails to
-// evaluate gets a note suggesting quotes; an expression Python TTP would
-// evaluate gets a note that gottp doesn't (D1).
+// TestParseRawArgs: a bare word that Python TTP fails to evaluate is
+// passed as its raw text, with a note suggesting quotes.
 func TestParseRawArgs(t *testing.T) {
 	for _, tc := range []struct {
 		text, arg string
-		bare      bool
 		suggest   string
 	}{
-		{`f(Gig Eth)`, `Gig Eth`, true, `f("Gig Eth")`},
-		{`f(-VM-)`, `-VM-`, true, `f("-VM-")`},
-		{`f(1.1.1.1)`, `1.1.1.1`, true, `f("1.1.1.1")`},
-		{`set(auto-decision)`, `auto-decision`, true, `set("auto-decision")`},
-		{`containsall(af-marker)`, `af-marker`, true, `containsall("af-marker")`},
-		{`set(...-...)`, `...-...`, true, `set("...-...")`},
-		{`set(k=a\b-c)`, `a\b-c`, true, `set(k="a\\b-c")`},
-		{`f(*x)`, `*x`, false, ""},
-		{`f(**x)`, `**x`, false, ""},
-		{`f({"a" 1})`, `{"a" 1}`, false, ""},
-		{`set(1+2)`, `1+2`, false, ""},
-		{`sformat("a"+"b")`, `"a"+"b"`, false, ""},
-		{`f(x.upper())`, `x.upper()`, false, ""},
-		{`f(f"{x}")`, `f"{x}"`, false, ""},
-		{`f(1e400)`, `1e400`, false, ""},
-		{`f("\N{EN DASH}")`, `"\N{EN DASH}"`, false, ""},
-		{`f({1, 2})`, `{1, 2}`, false, ""},
-		{`f([x for x in y])`, `[x for x in y]`, false, ""},
-		{`f(a#b)`, `a#b`, true, `f("a#b")`},
+		{`f(Gig Eth)`, `Gig Eth`, `f("Gig Eth")`},
+		{`f(-VM-)`, `-VM-`, `f("-VM-")`},
+		{`f(1.1.1.1)`, `1.1.1.1`, `f("1.1.1.1")`},
+		{`set(auto-decision)`, `auto-decision`, `set("auto-decision")`},
+		{`containsall(af-marker)`, `af-marker`, `containsall("af-marker")`},
+		{`set(k=a\b-c)`, `a\b-c`, `set(k="a\\b-c")`},
+		{`f(a#b)`, `a#b`, `f("a#b")`},
 	} {
 		c, err := Parse(tc.text)
 		if err != nil {
@@ -196,16 +184,75 @@ func TestParseRawArgs(t *testing.T) {
 		} else if len(c.Kwargs) == 1 {
 			got = c.Kwargs[0].Value
 		}
-		if got != tc.arg || len(c.Notes) != 1 {
-			t.Errorf("Parse(%q): arg %#v, notes %q; want %q and one note", tc.text, got, c.Notes, tc.arg)
+		if got != tc.arg || len(c.Notes) != 1 || len(c.BareWords) != 1 || c.BareWords[0] != tc.arg {
+			t.Errorf("Parse(%q): arg %#v, notes %q, bare words %q; want %q and one note", tc.text, got, c.Notes, c.BareWords, tc.arg)
 			continue
 		}
-		note := c.Notes[0]
-		if tc.bare != strings.Contains(note, "fails") {
-			t.Errorf("Parse(%q): note %q, want bare=%v", tc.text, note, tc.bare)
-		}
-		if tc.suggest != "" && !strings.Contains(note, "e.g. "+tc.suggest+",") {
+		if note := c.Notes[0]; !strings.Contains(note, "e.g. "+tc.suggest+",") {
 			t.Errorf("Parse(%q): note %q, want suggestion %s", tc.text, note, tc.suggest)
+		}
+	}
+}
+
+// TestParseSetDisplayArg: an argument that is a set display, such as an
+// unquoted format string (sformat({x}-{x}, y)), keeps its text with a note,
+// as before #272: Python TTP passes a set, which its functions fail on.
+func TestParseSetDisplayArg(t *testing.T) {
+	for _, text := range []string{`sformat({x}, y)`, `sformat({x}-{x}, y)`, `sformat({x} {x}, y)`, `f({1, 2})`} {
+		c, err := Parse(text)
+		if err != nil {
+			t.Errorf("Parse(%q): %v", text, err)
+			continue
+		}
+		if len(c.Notes) != 1 || !strings.Contains(c.Notes[0], "is a Python set display") || len(c.BareWords) != 1 {
+			t.Errorf("Parse(%q): notes %q, bare words %q", text, c.Notes, c.BareWords)
+		}
+	}
+}
+
+// TestParseExpressionArgs: an argument that is a Python expression is
+// evaluated as Python TTP's eval evaluates it (#272); one Python fails on
+// and one gottp doesn't evaluate fail, saying which.
+func TestParseExpressionArgs(t *testing.T) {
+	for text, want := range map[string]interface{}{
+		`f(*x)`:            "x",
+		`set(1+2)`:         3,
+		`f("a"+"b")`:       "ab",
+		`f(f"{x}")`:        "x",
+		`f(1e400)`:         math.Inf(1),
+		`f(g if 1 else g)`: "g",
+		`f(2**3 - 1)`:      7,
+		`f('ab'[::-1])`:    "ba",
+	} {
+		c, err := Parse(text)
+		if err != nil {
+			t.Errorf("Parse(%q): %v", text, err)
+			continue
+		}
+		if len(c.Args) != 1 || c.Args[0] != want || len(c.Notes) != 0 {
+			t.Errorf("Parse(%q): args %#v, notes %q; want %#v", text, c.Args, c.Notes, want)
+		}
+	}
+	for text, want := range map[string]string{
+		`f(**x)`:                "TypeError: _get_args_kwargs() argument after ** must be a mapping, not str",
+		`f({"a" 1})`:            "is not valid Python (SyntaxError",
+		`f("\N{EN DASH}")`:      `gottp doesn't evaluate: a \N{...} escape`,
+		`f([{1, 2}])`:           "gottp doesn't evaluate: a set display",
+		`f([x for x in y])`:     "gottp doesn't evaluate: a comprehension",
+		`f(lambda: 1)`:          "gottp doesn't evaluate: a lambda",
+		`f(re)`:                 "gottp doesn't evaluate: the name re",
+		`f(1/0)`:                "fails with ZeroDivisionError: division by zero, and exits",
+		`f(1 in 2)`:             "TypeError: argument of type 'int' is not iterable",
+		`f(a;b)`:                "is not valid Python",
+		`f(x.upper)`:            "gottp doesn't evaluate: the method object",
+		`f('a'*10**7)`:          "too large",
+		`f(2**100000)`:          "too large",
+		`f(1, **{'k': 1}, k=2)`: "got multiple values for keyword argument 'k'",
+		`f(**{'k': 1}, 2)`:      "positional argument follows keyword argument unpacking",
+	} {
+		_, err := Parse(text)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Parse(%q): error %v, want one with %q", text, err, want)
 		}
 	}
 }

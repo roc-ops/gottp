@@ -48,7 +48,13 @@ format_attributes
 
 Arguments for the formatter, written as a Python call's arguments. The
 ``tabulate`` formatter passes them to tabulate, as TTP does; see
-:doc:`Formatters`. Other formatters ignore them.
+:doc:`Formatters`. Other formatters ignore them. Like a function's
+arguments, they can be Python expressions, which gottp evaluates as TTP
+does: ``tablefmt=f'grid'``, ``floatfmt='.'+'2f'`` and
+``**{'tablefmt': 'grid'}`` all work (see "Arguments" in
+:doc:`../Match Variables/Functions`). As in TTP, they are evaluated when
+the template compiles, whatever the format: ``format_attributes="1/0"``
+fails the compile.
 
 **Example:**
 

@@ -1,0 +1,4 @@
+<group name="g">
+i {{ v }} {{ n }}
+</group>
+<output traverse="g if 1 else h"/>

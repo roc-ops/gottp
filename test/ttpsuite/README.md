@@ -2,7 +2,7 @@
 
 Python TTP 0.10.1's own test suite (`test/pytest` in [dmulyalin/ttp](https://github.com/dmulyalin/ttp)), replayed through gottp. This is the compliance measure for the baseline (#60).
 
-Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277, #355):
+Current result (Baseline v0.1.14: #68, #136, #121, #139, #76, #87, #155, #167, #112, #97, #147, #192, #146, #203, #71, #66, #72, #159, #140, #67, #154, #165, #166, #151, #168, #135, #169, #182, #191, #194, #73, #212, #200, #208, #187, #197, #209; v0.2 TTP parity: #98, #110, #102, #255, #101, #262, #80, #145, #254, #266, #273, #274, #275, #74, #93, #202, #239, #95, #268, #288, #77, #281, #96, #247, #250, #289, #299, #246, #94, #240, #211, #296, #196, #220, #261, #234, #278, #222, #235, #75, #298, #244, #305, #317, #243, #248, #290, #318, #92, #217, #85, #188, #190, #205, #206, #228, #233, #215, #216, #224, #225, #291, #177, #181, #218, #219, #226, #227, #114, #195, #259; v0.3 TTP parity: #324, #325, #326, #327, #328, #329, #352, #357, #351, #270, #286, #293, #297, #302, #303, #308, #310, #347, #315, #322, #380, #381, #306, #336, #369, #370, #307, #242, #276, #394, #395, #373, #393, #337, #403, #265, #316, #371, #385, #399, #400, #383, #376, #377, #396, #277, #355, #272):
 
 ```
 go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
@@ -10,9 +10,9 @@ go test ./test/ttpsuite -v | grep -E 'suite:|repros:|parity:|snapshots:'
 
 ```
 TTP 0.10.1 suite: pass 198 / skipped-by-issue 1 / design 6 of 205
-gottp repros: pass 1054 / skipped-by-issue 1 / design 36 of 1091
-source-map parity: same 1263 / diverge 0 of 1263
-stream snapshots: 812 streamable of 1263 cases
+gottp repros: pass 1059 / skipped-by-issue 1 / design 36 of 1096
+source-map parity: same 1268 / diverge 0 of 1268
+stream snapshots: 817 streamable of 1268 cases
 ```
 
 The Go tests need no Python, so they run in plain `go test ./...` and in CI. There are six:
@@ -1086,6 +1086,11 @@ Function-call pins for refactor F (#36), recorded from TTP 0.10.1. F1 gives matc
 | `issue277_n2g_link_id` | `link_id` gives the edge id `link_id:N`; a repeated `link_id` is skipped (#277) | passes |
 | `issue277_n2g_two_inputs_per_input` | two inputs' results go into one diagram; the second updates the first's nodes (#277) | passes |
 | `issue277_n2g_unknown_module` | `module="graphviz"` returns the results unformatted, as TTP logs it and does (#277) | passes |
+| `issue272_match_function_expressions` | match variable functions' arguments are Python expressions TTP evaluates: `"a"+"{}"`, `"b"*2`, `1+2`, an f-string calling a str method, `'-'.join([...])`, a conditional expression (#272) | passes |
+| `issue272_format_attributes_fstring` | `format_attributes="tablefmt=f'grid'"`: an f-string (#272) | passes |
+| `issue272_format_attributes_concat` | `format_attributes="floatfmt='.'+'2f'"`: string concatenation (#272) | passes |
+| `issue272_format_attributes_dict_unpacking` | `format_attributes="**{'tablefmt':'grid'}"`: `**` dict unpacking (#272) | passes |
+| `issue272_traverse_conditional_expression` | `traverse="g if 1 else h"` walks `g`, as TTP evaluates it (#272) | passes |
 
 ## Source-map parity
 

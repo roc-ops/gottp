@@ -40,7 +40,7 @@ func TestFormatTabulateBadAttributes(t *testing.T) {
 		"bogus=1":              "unexpected keyword argument 'bogus'",
 		"'grid'":               "multiple values for argument 'headers'",
 		"headers=['x']":        "multiple values for keyword argument 'headers'",
-		"showindex=range(1,3)": "not a literal",
+		"showindex=range(1,3)": "TypeError: 'str' object is not callable",
 		"intfmt=','":           "Cannot specify ','",
 	} {
 		_, err := formatTabulate(data, nil, map[string]interface{}{"path": "g", "format_attributes": attrs})

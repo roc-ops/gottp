@@ -2972,11 +2972,15 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 	}
 	// A custom formatter or returner gets TTP's **self.attributes.
 	var ttpAttrs map[string]interface{}
-	customAttrs := func() map[string]interface{} {
+	customAttrs := func() (map[string]interface{}, error) {
 		if ttpAttrs == nil {
-			ttpAttrs = ttpOutputAttributes(o, kwargs)
+			a, err := ttpOutputAttributes(o, kwargs)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", outputLabel(o), err)
+			}
+			ttpAttrs = a
 		}
-		return deepCopyValue(ttpAttrs).(map[string]interface{})
+		return deepCopyValue(ttpAttrs).(map[string]interface{}), nil
 	}
 	// An unknown format is skipped, as Python TTP logs a warning and
 	// skips it (the compiler warned, #273).
@@ -2987,7 +2991,11 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 	if custom, ok := r.customFormatter(format); ok {
 		// A custom formatter (Python TTP's add_function scope
 		// "formatters") replaces a built-in one of the name.
-		formatted, err := custom(result, customAttrs())
+		attrs, err := customAttrs()
+		if err != nil {
+			return nil, err
+		}
+		formatted, err := custom(result, attrs)
 		if err != nil {
 			return nil, fmt.Errorf("custom output format %s failed: %w", format, err)
 		}
@@ -3031,7 +3039,11 @@ func (r *Runtime) runOutput(o *compiler.CompiledOutput, data interface{}, vars m
 			// A custom returner (Python TTP's add_function scope
 			// "returners") replaces a built-in one of the name; "self"
 			// still returns the value.
-			if err := custom(result, customAttrs()); err != nil {
+			attrs, err := customAttrs()
+			if err != nil {
+				return nil, err
+			}
+			if err := custom(result, attrs); err != nil {
 				return nil, fmt.Errorf("%s: custom returner %s failed: %w", outputLabel(o), returner, err)
 			}
 			if returner == "self" {
@@ -3472,7 +3484,7 @@ func setLookupCallArgs(kwargs map[string]interface{}, c *call.Call, args []strin
 // of keys, headers a list (of a string), format_attributes a dict of
 // "args" and "kwargs" and condition its list of arguments. settings is
 // the output's settings with filename already formatted by strftime.
-func ttpOutputAttributes(o *compiler.CompiledOutput, settings map[string]interface{}) map[string]interface{} {
+func ttpOutputAttributes(o *compiler.CompiledOutput, settings map[string]interface{}) (map[string]interface{}, error) {
 	attrs := map[string]interface{}{"returner": "self", "format": "raw", "load": "python"}
 	for k, v := range settings {
 		attrs[k] = deepCopyValue(v)
@@ -3500,12 +3512,14 @@ func ttpOutputAttributes(o *compiler.CompiledOutput, settings map[string]interfa
 		attrs["headers"] = splitStrip(s, ",")
 	}
 	if s, ok := attrs["format_attributes"].(string); ok {
-		args, kwargs := []interface{}{}, map[string]interface{}{}
-		if c, err := call.Parse("format_attributes(" + s + ")"); err == nil {
-			args = append(args, c.Args...)
-			for _, kw := range c.Kwargs {
-				kwargs[kw.Key] = kw.Value
-			}
+		// The compiler read it (an output built by hand is read here).
+		c, err := compiler.ReadFormatAttributes(s)
+		if err != nil {
+			return nil, err
+		}
+		args, kwargs := append([]interface{}{}, c.Args...), map[string]interface{}{}
+		for _, kw := range c.Kwargs {
+			kwargs[kw.Key] = kw.Value
 		}
 		attrs["format_attributes"] = map[string]interface{}{"args": args, "kwargs": kwargs}
 	}
@@ -3516,5 +3530,5 @@ func ttpOutputAttributes(o *compiler.CompiledOutput, settings map[string]interfa
 		}
 		attrs["condition"] = args
 	}
-	return attrs
+	return attrs, nil
 }
