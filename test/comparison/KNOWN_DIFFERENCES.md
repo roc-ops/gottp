@@ -125,7 +125,7 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 - **gottp:** `geoip_lookup` is a placeholder. It returns empty fields for every IP, with or without a database (the `database=` argument is ignored), and changes the value's shape: `ip {{ ip | geoip_lookup("country") }}` on `ip 8.8.8.8` gives `{"ip": {"country_code": "", "country_name": "", "ip": "8.8.8.8"}}`.
 - **Python TTP 0.10.1:** leaves the value unchanged without a database: `{"ip": "8.8.8.8"}`.
 - **Test Status**: Skipped in comparison tests
-- **Issue:** none filed; `geoip_lookup` is a placeholder until one is.
+- **Issue:** [#427](https://github.com/roc-ops/gottp/issues/427).
 
 ### Database and URL loaders
 - **gottp:** not available: no template attribute loads data from a database or an HTTP URL. An `<input>`'s `url` names files, as in TTP. Pass other data to `Parse` instead.
