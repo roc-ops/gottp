@@ -3,6 +3,7 @@ package compiler
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -120,6 +121,10 @@ type callChecker struct {
 	// afterSetLines are the template lines with text or a variable after
 	// a set() variable (afterSet), warned about once per template.
 	afterSetLines []string
+	// exactLines are the template lines with a standalone {{ _exact_ }}
+	// or {{ _exact_space_ }} that Python TTP reads as a variable (#160),
+	// warned about once per template.
+	exactLines []string
 }
 
 // checkCalls reads every function call of t's own groups, inputs and outputs
@@ -133,6 +138,9 @@ func checkCalls(t *CompiledTemplate) error {
 		}
 	}
 	if w := afterSetWarning(c.afterSetLines); w != "" {
+		c.warnings = append(c.warnings, w)
+	}
+	if w := exactVariableWarning(c.exactLines); w != "" {
 		c.warnings = append(c.warnings, w)
 	}
 	for _, in := range t.Inputs {
@@ -240,6 +248,9 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 		if afterSet(cp) {
 			c.afterSetLines = append(c.afterSetLines, fmt.Sprintf("%s, line %q", scope, strings.TrimSpace(cp.Original)))
 		}
+		if exactVariable(cp) {
+			c.exactLines = append(c.exactLines, fmt.Sprintf("%s, line %q", scope, strings.TrimSpace(cp.Original)))
+		}
 	}
 	// An attribute that is no option and no group function fails TTP's
 	// parse (#298); a custom group function of that name drops the
@@ -288,7 +299,14 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 			return err
 		}
 	}
+	chainAttr, chainName := "chain", strings.TrimSpace(g.Chain)
+	if g.Chain == "" {
+		chainAttr, chainName = "functions", strings.TrimSpace(g.Functions)
+	}
 	for _, item := range ResolveGroupChain(g, c.vars) {
+		if c.parseVarChain(scope, chainAttr, chainName, item) {
+			continue
+		}
 		calls, err := c.chain(scope, ScopeGroup, "group", item)
 		if err != nil {
 			return err
@@ -546,6 +564,30 @@ func (c *callChecker) chain(scope string, s Scope, kind, chain string) ([]*call.
 	}
 	return calls, nil
 }
+
+// parseVarChain handles a group's chain= or functions= attribute (attr)
+// whose value name is a bare name that is no group function and no <vars>
+// variable, item being what ResolveGroupChain made of it. A variable the
+// parse passes can hold the chain (#227), so the warning says that instead
+// of calling the name an unknown function. It reports whether it did.
+func (c *callChecker) parseVarChain(scope, attr, name, item string) bool {
+	if item != name || !bareName.MatchString(name) {
+		return false
+	}
+	if _, ok := c.vars[name]; ok {
+		return false
+	}
+	names := scopeNames()[ScopeGroup]
+	if names.known[name] || names.unsupported[name] {
+		return false
+	}
+	w := fmt.Sprintf("%s: %s=%q is no group function and no <vars> variable: it is skipped unless the parse passes a variable %q that holds the functions", scope, attr, name, name)
+	c.unknown = append(c.unknown, UnknownCall{Scope: ScopeGroup, Name: name, Warning: w})
+	c.warnings = append(c.warnings, w)
+	return true
+}
+
+var bareName = regexp.MustCompile(`^\w+$`)
 
 // notes warns about the arguments of cl that aren't Python literals.
 func (c *callChecker) notes(scope string, cl *call.Call) {
@@ -940,6 +982,31 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 		before = name
 	}
 	return ""
+}
+
+// exactVariable reports whether cp has a standalone {{ _exact_ }} or
+// {{ _exact_space_ }}, which Python TTP reads as a match variable of that
+// name: a WORD variable the line needs and the results get, or, on a line
+// whose regex is cut before it with no capture left (a set() line), the
+// whole matched line. gottp reads it as an indicator that only keeps the
+// line's digits (or spaces) exact, captures nothing and needs no space
+// before it (#160).
+func exactVariable(cp *pattern.CompiledPattern) bool {
+	return cp.Variables[pattern.IndicatorExact] != nil || cp.Variables[pattern.IndicatorExactSpace] != nil
+}
+
+// exactVariableWarning is the one warning for a template's lines with a
+// standalone {{ _exact_ }} or {{ _exact_space_ }} (exactVariable), or ""
+// for none.
+func exactVariableWarning(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	more := ""
+	if len(lines) > 1 {
+		more = fmt.Sprintf(" (and %d more lines)", len(lines)-1)
+	}
+	return fmt.Sprintf("%s%s: not portable to Python TTP: TTP reads a standalone {{ _exact_ }} (or {{ _exact_space_ }}) as a WORD variable of that name, so the line needs another word and the results get it (after a set(), the whole line); gottp reads it as an indicator (#160)", lines[0], more)
 }
 
 // afterSet reports whether cp, a line with text, has text or a variable

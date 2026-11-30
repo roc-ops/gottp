@@ -1,0 +1,6 @@
+int a
+ mtu 1500
+ speed 100
+int b
+ mtu  1500 
+ speed 10 

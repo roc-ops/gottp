@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,1117],"record":{"Name":"desc","Port":"Gi1","Status":"up   10","Vlan":""}},
+  {"group_path":"g","src_range":[1117,2234],"record":{"Name":"x","Port":"Gi2","Status":"down 20","Vlan":""}}
+ ]
+}

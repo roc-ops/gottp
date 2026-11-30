@@ -497,13 +497,19 @@ func (t *treeRun) runRe(tg *treeGroup, start, end int) {
 		for i := endSpan; i < len(t.in.data) && t.in.data[i] == '\r'; i++ {
 			after++
 		}
-		kept := t.matches[:first]
-		for _, m := range t.matches[first:] {
-			if m.spanStart <= after {
-				kept = append(kept, m)
-			}
-		}
-		t.matches = kept
+		// Of the group's start matches of one line past the end, TTP
+		// keeps the 2nd, 4th, ...: its list.remove inside a for loop
+		// over the same list skips the item after each one it removes
+		// (#181, runReScope.cutKeep). The matches of the line that
+		// other groups added before are never removed and come first,
+		// so they don't change which. The group's matches are in run_re's
+		// order: start patterns in template order, then end patterns
+		// (which never start past the end).
+		var past pastLineCount
+		kept := filterByLine(t.matches[first:], func(m *patternMatch) bool {
+			return m.spanStart <= after || past.keep(m.spanStart)
+		})
+		t.matches = t.matches[:first+len(kept)]
 	}
 
 	for _, pi := range tg.ordinary {

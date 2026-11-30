@@ -62,6 +62,14 @@ func (r *Runtime) applyParseOptions(vars map[string]interface{}, options *ParseO
 			vars[k] = v
 		}
 	}
+	// A chain= or functions= may name a variable the parse passes, so
+	// whether the parse must match every group before it finishes any is
+	// decided again with the parse's variables (#227).
+	if len(r.parseVars) > 0 || len(r.parseOptVars) > 0 {
+		compileGroupFns := r.compileFunctions != nil && len(r.compileFunctions.Group) > 0
+		r.finishAfterAll = compiler.FinishAfterAllMatchedVars(r.compiled, compileGroupFns, vars)
+		r.writesVars = compiler.FinishAfterAllMatchedVars(r.compiled, true, vars)
+	}
 	return vars
 }
 

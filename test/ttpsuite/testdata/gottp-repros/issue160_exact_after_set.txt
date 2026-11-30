@@ -1,0 +1,6 @@
+channel 1
+ shutdown
+channel 2
+ no shutdown
+channel 3
+ shutdown 1

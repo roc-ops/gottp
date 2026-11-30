@@ -1,0 +1,9 @@
+<template results="per_input">
+<group name="a">
+a {{ x }}
+{{ z | set("v") }}
+</group>
+<group name="b">
+b {{ y | record("v") }}
+</group>
+</template>

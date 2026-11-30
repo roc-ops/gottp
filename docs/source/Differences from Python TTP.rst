@@ -130,6 +130,10 @@ Matching and regexes
   matched and captured; TTP ends the line's regex at the ``set()`` variable.
   gottp warns once per template
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#text-and-variables-after-a-set-on-a-line-with-text-gottp-extension-213-338>`__).
+* A standalone ``{{ _exact_ }}`` or ``{{ _exact_space_ }}`` is an indicator
+  that captures nothing; TTP reads it as a variable of that name, with a
+  warning once per template
+  (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-standalone--_exact_--or--_exact_space_--gottp-extension-160>`__).
 * ``to``, ``notstartswith`` and ``notendswith`` are gottp extensions
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#match-functions-only-gottp-has-gottp-extension>`__).
 * ``{{ _start_ | re(...) }}`` matches the ``re()``; TTP ignores it

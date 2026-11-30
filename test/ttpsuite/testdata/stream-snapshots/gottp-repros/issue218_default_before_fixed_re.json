@@ -1,0 +1,6 @@
+{
+ "records": [
+  {"group_path":"g","src_range":[0,11],"record":{"a":"w1 w2","b":"1 2"}},
+  {"group_path":"g","src_range":[11,19],"record":{"a":"w1","b":"1 2"}}
+ ]
+}

@@ -3,6 +3,7 @@ package pattern
 import (
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"sort"
 	"strconv"
@@ -63,13 +64,23 @@ func IsMarkerVar(name string) bool {
 
 // IsNonCapturingVar reports whether a variable named name captures nothing:
 // ignore, _start_, _end_, _exact_ or _exact_space_. Unlike IsIndicatorVar it
-// excludes _line_, which captures the whole line.
+// excludes _line_, which captures the whole line. A standalone {{ _exact_ }}
+// is a gottp extension: Python TTP reads it as a WORD variable named _exact_
+// (#160, KNOWN_DIFFERENCES).
 func IsNonCapturingVar(name string) bool {
 	switch name {
 	case VarIgnore, IndicatorStart, IndicatorEnd, IndicatorExact, IndicatorExactSpace:
 		return true
 	}
 	return false
+}
+
+// IsExactIndicator reports whether a variable named name is a standalone
+// {{ _exact_ }} or {{ _exact_space_ }}, which has no capture group in the
+// line's regex (GenerateRegexFromVariables), unlike the other
+// non-capturing variables.
+func IsExactIndicator(name string) bool {
+	return name == IndicatorExact || name == IndicatorExactSpace
 }
 
 // MatchVariable represents a parsed match variable
@@ -87,6 +98,11 @@ type MatchVariable struct {
 	// DefaultFallback is true when Pattern is the .*? the engine gives a
 	// default() variable with no pattern of its own (not a user re(".*?")).
 	DefaultFallback bool
+
+	// wordFirst marks a DefaultFallback variable next to a variable that
+	// can match spaces: its line tries TTP's regex first (#218, see
+	// GenerateRegexFromVariables). Only regex generation reads it.
+	wordFirst bool
 
 	// calls is Functions read as calls (see Calls), built once.
 	calls atomic.Pointer[VariableCalls]
@@ -252,6 +268,10 @@ type CompiledPattern struct {
 	// text or a variable after the set() variable keeps gottp's
 	// whole-line match (gottp extension).
 	SetMatchLine string
+	// fallbackGroups is, for a line that tries TTP's regex first (#218,
+	// fallbackPrefix), the number of groups of each of its two regexes;
+	// Matcher maps the matches to them.
+	fallbackGroups int
 	// UnconditionalSet is true for a line of set() variables without
 	// text to match: TTP makes them group defaults and has no regex for
 	// the line, so it calls none of its functions.
@@ -267,6 +287,10 @@ func (cp *CompiledPattern) PopulateFlags() {
 		regexStr = cp.Regex.String()
 	}
 	cp.HasAnchors = strings.Contains(regexStr, "^") || strings.Contains(regexStr, "$")
+	cp.fallbackGroups = 0
+	if strings.HasPrefix(regexStr, fallbackPrefix) && cp.Regex != nil {
+		cp.fallbackGroups = (cp.Regex.NumSubexp() - 1) / 2
+	}
 
 	hasOnlySpecial := true
 	patternHasJoinMatches := false
@@ -548,8 +572,47 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 			last = i
 		}
 	}
+	// Next to a variable that can match spaces (PHRASE, ORPHRASE, a re()
+	// with a space), the .*? would take that variable's text, or give it
+	// all of it, and split the text differently from TTP's WORD (#218):
+	// " {{ a | default("x") }} {{ b | PHRASE }}" gives a "p", b "q r" for
+	// " p q r". The line then tries TTP's regex first, and falls back to
+	// the .*? one only for a line TTP's doesn't match (which TTP drops),
+	// so no line the .*? matched is lost.
+	if last >= 0 && ((last > 0 && canMatchSpace(variables[last-1].Pattern)) ||
+		(last+1 < len(variables) && canMatchSpace(variables[last+1].Pattern))) {
+		variables[last].wordFirst = true
+	}
 
 	return variables
+}
+
+// canMatchSpace reports whether regex pat can match a space: it has a
+// literal space, a class with one or an any-character. A regex Go can't
+// parse is taken as matching none.
+func canMatchSpace(pat string) bool {
+	re, err := syntax.Parse(pat, syntax.Perl)
+	if err != nil {
+		return false
+	}
+	var walk func(re *syntax.Regexp) bool
+	walk = func(re *syntax.Regexp) bool {
+		switch re.Op {
+		case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+			return true
+		case syntax.OpLiteral:
+			return slices.Contains(re.Rune, ' ')
+		case syntax.OpCharClass:
+			for i := 0; i+1 < len(re.Rune); i += 2 {
+				if re.Rune[i] <= ' ' && ' ' <= re.Rune[i+1] {
+					return true
+				}
+			}
+			return false
+		}
+		return slices.ContainsFunc(re.Sub, walk)
+	}
+	return walk(re)
 }
 
 // trailingDefaultRun returns the index of the first of two or more default()
@@ -607,6 +670,12 @@ func rightAlignedDefaults(k int) string {
 // PatternDefaultWord is the pattern of a default() variable without a
 // pattern of its own that a later such variable on its line follows.
 const PatternDefaultWord = `\S*`
+
+// fallbackPrefix starts the regex of a line that tries TTP's regex first
+// and gottp's regex second (#218): "(?:()" + ttp + "|" + gottp + ")". The
+// empty group says which one matched; CompiledPattern.Matcher maps the
+// groups back to the variables.
+const fallbackPrefix = "(?:()"
 
 // parseVariableWithVars parses a variable string into a MatchVariable with access to template variables
 func (e *Engine) parseVariableWithVars(variableStr string, vars map[string]interface{}) *MatchVariable {
@@ -830,6 +899,110 @@ func (e *Engine) GenerateRegex(line string, exactSpace, exact bool) (string, []*
 
 // GenerateRegexFromVariables generates a regex pattern from a template line using pre-extracted variables
 func (e *Engine) GenerateRegexFromVariables(line string, variables []*MatchVariable, exactSpace, exact bool) (string, error) {
+	if slices.ContainsFunc(variables, func(v *MatchVariable) bool { return v.wordFirst }) {
+		return e.fallbackRegex(line, variables, exactSpace, exact)
+	}
+	return e.generateRegex(line, variables, exactSpace, exact)
+}
+
+// fallbackRegex is the regex of a line with a wordFirst variable: TTP's
+// regex, where each default() variable without a pattern of its own is a
+// WORD that needs its column, tried first; then gottp's, where they are
+// \S* and the last one .*? (#64), for a line TTP's doesn't match (#218).
+func (e *Engine) fallbackRegex(line string, variables []*MatchVariable, exactSpace, exact bool) (string, error) {
+	ttpVars := make([]*MatchVariable, len(variables))
+	for i, v := range variables {
+		ttpVars[i] = v
+		if v.DefaultFallback || v.Pattern == PatternDefaultWord && hasFunctionNamed(v, "default") {
+			w := &MatchVariable{Name: v.Name, Pattern: PatternWORD}
+			for _, f := range v.Functions {
+				if FunctionName(f) != "default" {
+					w.Functions = append(w.Functions, f)
+				}
+			}
+			ttpVars[i] = w
+		}
+	}
+	ttp, err := e.generateRegex(line, ttpVars, exactSpace, exact)
+	if err != nil {
+		return "", err
+	}
+	gottp, err := e.generateRegex(line, variables, exactSpace, exact)
+	if err != nil {
+		return "", err
+	}
+	if ttp == gottp {
+		return gottp, nil
+	}
+	return fallbackPrefix + ttp + "|" + gottp + ")", nil
+}
+
+// Matcher returns the engine to run cp's regex on s (pyre's ForText). For
+// a line that tries TTP's regex first (#218), its matches have one group
+// per capture, as for any other line.
+func (cp *CompiledPattern) Matcher(s string, allASCII bool) pyre.Matcher {
+	m := cp.Regex.ForText(s, allASCII)
+	if cp.fallbackGroups == 0 {
+		return m
+	}
+	return fallbackMatcher{m, cp.fallbackGroups}
+}
+
+// FallbackGroups is, for a line that tries TTP's regex first and gottp's
+// second (#218), the number of groups of each; 0 for other lines.
+func (cp *CompiledPattern) FallbackGroups() int { return cp.fallbackGroups }
+
+// fallbackMatcher maps the groups of a fallbackPrefix regex, 1 + 2n, to
+// the n groups of whichever of its two regexes matched.
+type fallbackMatcher struct {
+	pyre.Matcher
+	n int
+}
+
+func (f fallbackMatcher) indices(loc []int) []int {
+	if loc == nil {
+		return nil
+	}
+	first := 4 // the first regex's groups, after the empty group
+	if loc[2] < 0 {
+		first += 2 * f.n
+	}
+	out := make([]int, 2+2*f.n)
+	out[0], out[1] = loc[0], loc[1]
+	copy(out[2:], loc[first:first+2*f.n])
+	return out
+}
+
+func (f fallbackMatcher) FindStringSubmatchIndex(s string) []int {
+	return f.indices(f.Matcher.FindStringSubmatchIndex(s))
+}
+
+func (f fallbackMatcher) FindStringSubmatch(s string) []string {
+	loc := f.FindStringSubmatchIndex(s)
+	if loc == nil {
+		return nil
+	}
+	out := make([]string, len(loc)/2)
+	for i := range out {
+		if loc[2*i] >= 0 {
+			out[i] = s[loc[2*i]:loc[2*i+1]]
+		}
+	}
+	return out
+}
+
+func (f fallbackMatcher) FindAllStringSubmatchIndex(s string, n int) [][]int {
+	all := f.Matcher.FindAllStringSubmatchIndex(s, n)
+	for i, loc := range all {
+		all[i] = f.indices(loc)
+	}
+	return all
+}
+
+func (f fallbackMatcher) NumSubexp() int { return f.n }
+
+// generateRegex is GenerateRegexFromVariables for one regex.
+func (e *Engine) generateRegex(line string, variables []*MatchVariable, exactSpace, exact bool) (string, error) {
 	if len(variables) == 0 {
 		// Lines without variables are treated as literal text that must match exactly
 		// Escape the line and return it as a regex pattern
@@ -929,8 +1102,10 @@ func (e *Engine) GenerateRegexFromVariables(line string, variables []*MatchVaria
 			text := line[lastEnd:match[0]]
 			escaped := e.escapeText(text, exactSpace, exact)
 			// Make the space before the variable optional for a _start_ or
-			// _end_ variable with its own re() (any other is cut above) and
-			// for a variable with default() or set().
+			// _end_ variable with its own re() (any other is cut above), for
+			// a variable with default() or set(), and for a standalone
+			// {{ _exact_ }} or {{ _exact_space_ }}, which matches nothing, so
+			// " mtu {{ x }} {{ _exact_ }}" matches " mtu 1500" (#160).
 			if i < len(variables) {
 				hasDefault := false
 				hasSet := false
@@ -942,7 +1117,8 @@ func (e *Engine) GenerateRegexFromVariables(line string, variables []*MatchVaria
 						hasSet = true
 					}
 				}
-				if variables[i].Name == "_start_" || variables[i].Name == "_end_" || hasDefault || hasSet {
+				name := variables[i].Name
+				if name == IndicatorStart || name == IndicatorEnd || name == IndicatorExact || name == IndicatorExactSpace || hasDefault || hasSet {
 					// Make trailing space optional for _start_, _end_, and variables with default() or set()
 					if t := strings.TrimSuffix(escaped, `[ \t]+`); t != escaped {
 						escaped = t + `[ \t]*`

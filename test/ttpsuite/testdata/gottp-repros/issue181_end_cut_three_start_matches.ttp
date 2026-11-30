@@ -1,0 +1,6 @@
+<group name="g">
+{{ a | _line_ }}
+{{ b | _line_ | _start_ }}
+{{ c | _line_ | _start_ }}
+end {{ e | _end_ }}
+</group>

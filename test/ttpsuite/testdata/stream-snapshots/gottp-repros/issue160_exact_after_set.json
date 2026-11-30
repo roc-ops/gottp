@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"ch","src_range":[0,20],"record":{"id":1,"state":"down"}},
+  {"group_path":"ch","src_range":[20,43],"record":{"id":2}},
+  {"group_path":"ch","src_range":[43,65],"record":{"id":3}}
+ ]
+}

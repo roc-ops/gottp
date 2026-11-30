@@ -1,0 +1,3 @@
+<group name="g*">
+mtu {{ x }} {{ _exact_ }}
+</group>

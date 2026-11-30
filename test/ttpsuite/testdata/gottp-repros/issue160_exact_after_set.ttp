@@ -1,0 +1,4 @@
+<group name="ch*">
+channel {{ id | to_int }}
+ shutdown{{ state | set(down) }}{{ _exact_ }}
+</group>

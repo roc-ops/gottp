@@ -1,0 +1,3 @@
+<group name="g*">
+a  {{ x }} {{ _exact_space_ }}
+</group>

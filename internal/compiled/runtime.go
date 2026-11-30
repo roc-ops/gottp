@@ -852,13 +852,9 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 	// run_re narrows the region to the last end match: matches past it are
 	// dropped (#139).
 	if keep := sc.cutKeep(); keep != nil {
-		kept := allMatches[:0]
-		for _, m := range allMatches {
-			if keep(m.patternIdx, m.spanStart, m.spanEnd) {
-				kept = append(kept, m)
-			}
-		}
-		allMatches = kept
+		allMatches = filterByLine(allMatches, func(m *patternMatch) bool {
+			return keep(m.patternIdx, m.spanStart, m.spanEnd)
+		})
 	}
 	return func() (interface{}, []yangJob, error) {
 		return r.finishFlatMatches(group, inputData, vars, allMatches, startFound)
@@ -1137,12 +1133,12 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 			var match []string
 			var info *smMatchInfo
 			if sm {
-				if loc := compiledPattern.Regex.ForText(line, in.ascii).FindStringSubmatchIndex(line); loc != nil {
+				if loc := compiledPattern.Matcher(line, in.ascii).FindStringSubmatchIndex(line); loc != nil {
 					match = submatchStrings(line, loc)
 					info = &smMatchInfo{idx: loc, base: in.offsets[lineIdx]}
 				}
 			} else {
-				match = compiledPattern.Regex.ForText(line, in.ascii).FindStringSubmatch(line)
+				match = compiledPattern.Matcher(line, in.ascii).FindStringSubmatch(line)
 			}
 			if match == nil {
 				continue
@@ -1182,7 +1178,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 		return dst
 	}
 	region := in.data[lo:hi]
-	for _, indices := range compiledPattern.Regex.ForText(region, in.ascii).FindAllStringSubmatchIndex(region, -1) {
+	for _, indices := range compiledPattern.Matcher(region, in.ascii).FindAllStringSubmatchIndex(region, -1) {
 		if len(indices) < 2 {
 			continue
 		}
@@ -1443,7 +1439,7 @@ func (r *Runtime) parseGroupStream(
 				continue
 			}
 
-			match := compiledPattern.Regex.ForText(line, allASCII).FindStringSubmatch(line)
+			match := compiledPattern.Matcher(line, allASCII).FindStringSubmatch(line)
 			if match == nil {
 				continue
 			}
@@ -1597,10 +1593,13 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 		// kept as it is, an empty or blank one too (#165). gottp's one
 		// extension: the .*? the engine gives a default() variable without
 		// a pattern of its own (#64) matches a missing last column, and
-		// that empty capture takes the default.
+		// that empty capture takes the default. The default is then the
+		// value as it is, as for a record without the line, which TTP
+		// doesn't run the variable's functions on either: the functions
+		// after default() are skipped (#219).
 		if funcName == "default" && !r.matchFuncOverridden(funcName) {
 			if defaultFallback && strings.TrimSpace(fmt.Sprintf("%v", result)) == "" {
-				result = defaultOf(c)
+				return defaultOf(c), nil
 			}
 			continue
 		}
@@ -1959,7 +1958,10 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		} else if pattern.IsNonCapturingVar(varName) {
 			// Skip special variables that don't save values
 			// Note: _line_ should NOT be skipped - it captures the line content when used with joinmatches
-			varIndex++
+			// A standalone _exact_ has no capture group to skip.
+			if !pattern.IsExactIndicator(varName) {
+				varIndex++
+			}
 			continue
 		} else if varIndex < len(match) {
 			// For variables with set(), we need to process them even if they don't match (varIndex >= len(match))

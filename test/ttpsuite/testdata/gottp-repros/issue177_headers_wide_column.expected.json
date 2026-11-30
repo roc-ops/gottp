@@ -1,0 +1,20 @@
+[
+ [
+  {
+   "g": [
+    {
+     "Port": "Gi1",
+     "Name": "desc",
+     "Status": "up   10",
+     "Vlan": ""
+    },
+    {
+     "Port": "Gi2",
+     "Name": "x",
+     "Status": "down 20",
+     "Vlan": ""
+    }
+   ]
+  }
+ ]
+]

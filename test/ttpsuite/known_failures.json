@@ -7,11 +7,40 @@
   "gottp-repros/issue154_conditional_set_after_variable": {
    "reason": "design: a set() on a line with text, after a variable, is set whenever the line matches, where TTP never sets it (#154; the compiler warns)"
   },
+  "gottp-repros/issue160_exact_after_set": {
+   "reason": "design: a standalone {{ _exact_ }} after a set() variable is an indicator that captures nothing, so \" shutdown{{ s | set(down) }}{{ _exact_ }}\" sets s with no _exact_ key; TTP reads it as a variable, which gets the whole matched line (#160)"
+  },
+  "gottp-repros/issue160_exact_before_variable": {
+   "reason": "design: a standalone {{ _exact_ }} before a variable is an indicator that captures nothing, so \"mtu {{ _exact_ }} {{ x }}\" captures x on \"mtu 1500\"; TTP reads it as a WORD variable named _exact_, so the line needs two words there (#160)"
+  },
+  "gottp-repros/issue160_exact_space_variable": {
+   "reason": "design: a standalone {{ _exact_space_ }} is an indicator that captures nothing; TTP reads it as a WORD variable named _exact_space_ that the line needs and the results get (#160)"
+  },
+  "gottp-repros/issue160_exact_space_variable_trailing_space": {
+   "reason": "design: a standalone {{ _exact_space_ }} is an indicator that captures nothing and needs no space before it, so \"v {{ x }} {{ _exact_space_ }}\" matches \"v ab \" and \"v cd\"; TTP reads it as a WORD variable that the line needs, so it matches neither (#160)"
+  },
+  "gottp-repros/issue160_exact_variable": {
+   "reason": "design: a standalone {{ _exact_ }} is an indicator that captures nothing and needs no space before it, so \"mtu 1500\" matches; TTP reads it as a WORD variable named _exact_ that the line needs and the results get (\"mtu 9000 jumbo\" gives _exact_: \"jumbo\") (#160)"
+  },
   "gottp-repros/issue166_trailing_defaults_fill_from_right": {
    "reason": "design: trailing default() columns with fewer values than columns are filled from the right, so a blank column before the last stays blank (\"49155 US 0 <blank> 0\" gives scn \"\", asfid \"0\"), where TTP drops the line (#64, #166)"
   },
   "gottp-repros/issue166_two_defaults_missing_columns": {
    "reason": "design: two trailing default() variables also match a line with one column or none (the values fill the last columns, the defaults the rest) and the last takes any further text, where TTP drops the line (#64, #166)"
+  },
+  "gottp-repros/issue218_default_before_fixed_re": {
+   "reason": "design: a default() variable without a regex before a re() that can match a space takes more than a word when TTP's one-word split doesn't match, so the line TTP drops still matches (#64, #218)"
+  },
+  "gottp-repros/issue219_fallback_default_skips_chain": {
+   "reason": "design: a trailing default() variable without a regex matches a missing last column (#64), and the column then takes the default as it is, without the functions after default() (\"abc\" for default(\"abc\") | upper), as for a record without the line; TTP drops the line (#219)"
+  },
+  "gottp-repros/issue224_resuball_dict_order": {
+   "issue": 336,
+   "reason": "resuball with a dict variable whose replacements depend on the dict's key order fails the parse: gottp's dicts don't keep that order"
+  },
+  "gottp-repros/issue224_resuball_dict_three_keys": {
+   "issue": 336,
+   "reason": "resuball with a dict variable of three keys whose replacements may depend on the dict's key order fails the parse: gottp's dicts don't keep that order"
   },
   "gottp-repros/issue228_generator_reused": {
    "reason": "design: a generator expression that isn't a call's argument (g = (x for x in y)) fails the compile, where TTP runs it: gottp would compute it as a list, which can be iterated again, so list(g) twice would give a different result (#228)"
@@ -69,14 +98,6 @@
   },
   "gottp-repros/issue93_nested_extend_loads_all_tags": {
    "reason": "design: a template that a top-level extended template extends loads all its tags; TTP loads only its <group> and <extend> tags"
-  },
-  "gottp-repros/issue224_resuball_dict_order": {
-   "issue": 336,
-   "reason": "resuball with a dict variable whose replacements depend on the dict's key order fails the parse: gottp's dicts don't keep that order"
-  },
-  "gottp-repros/issue224_resuball_dict_three_keys": {
-   "issue": 336,
-   "reason": "resuball with a dict variable of three keys whose replacements may depend on the dict's key order fails the parse: gottp's dicts don't keep that order"
   },
   "test_N2G_formatter/test_n2g_formatter": {
    "issue": 277,

@@ -1,0 +1,3 @@
+<group name="g">
+ {{ a | default("x") }} {{ b | PHRASE | default("y") }}
+</group>
