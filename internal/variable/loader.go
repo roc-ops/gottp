@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"reflect"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/pyjson"
@@ -32,12 +31,17 @@ type Loader struct {
 	keys   keyTypes // collects them while LoadTag loads
 	// order and pathOrder collect the dicts' written order while Load
 	// loads (see KeyOrder).
-	order     map[uintptr][]string
+	order     dictOrders
 	pathOrder VarsOrder
 	// top is the written order of the loaded data's top-level keys (see
 	// TopKeyOrder).
 	top []string
 }
+
+// testHookLine, when set (by a test), runs before LoadPython reads each
+// line: a test forces a garbage collection there, so a value a later line
+// replaces is freed and its memory reused.
+var testHookLine func()
 
 // NotLiteralLine is a name = value line whose value is not a Python
 // literal (see Loader.NotLiteral).
@@ -55,8 +59,20 @@ func (l *Loader) Load(data string, format string) (map[string]interface{}, error
 	l.order, l.pathOrder, l.top = nil, nil, nil
 	switch strings.ToLower(format) {
 	case "python":
-		l.order = map[uintptr][]string{}
-		return l.LoadPython(data)
+		l.order = dictOrders{}
+		v, err := l.LoadPython(data)
+		if _, ok := l.order[tuplesSeen]; !ok {
+			return v, err
+		}
+		// Its tuples are pyTuples: record their paths, and make them
+		// the lists gottp's values hold.
+		for name, x := range v {
+			walkTuples(x, []interface{}{name}, l.recordPath, 1)
+		}
+		for name, x := range v {
+			v[name] = convertTuples(x, 1)
+		}
+		return v, err
 	case "yaml":
 		v, err := l.LoadYAML(data)
 		if err == nil {
@@ -147,6 +163,9 @@ func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 	depth := 0
 
 	for _, line := range lines {
+		if testHookLine != nil {
+			testHookLine()
+		}
 		line = stripPythonComment(strings.TrimSpace(line))
 
 		// Skip empty lines and comments
@@ -267,7 +286,7 @@ func (l *Loader) loadPythonExpression(data string) (map[string]interface{}, erro
 	}
 	if err == nil {
 		if m, ok := v.(map[string]interface{}); ok {
-			if keys, ok := l.order[reflect.ValueOf(m).Pointer()]; ok {
+			if keys, ok := l.order.keys(m); ok {
 				l.top = keys
 			}
 			return m, nil

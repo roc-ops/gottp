@@ -18,6 +18,12 @@ type TTPData struct {
 	// GlobalVars is _ttp_["global_vars"]: the variables record() and
 	// count(globvar=) saved in the parse.
 	GlobalVars func() map[string]interface{}
+	// Tuples, when not nil, tells the lists of v, the value of the
+	// variable name in Vars, that were written as tuples: it returns a
+	// function that reports whether the list at a path from v (dict keys
+	// and list indexes) is one, or nil when none is. A macro gets such a
+	// list as a tuple, as Python TTP's does.
+	Tuples func(name string, v interface{}) func(path []interface{}) bool
 }
 
 // ErrTTPLimit is the error, wrapped, of a macro using _ttp_ in a way
@@ -86,7 +92,7 @@ func NewTTPDict(d TTPData) starlark.Value {
 			"macro":                starlark.NewDict(0),
 			"python_major_version": starlark.MakeInt(3),
 			"global_vars":          &liveDict{name: `_ttp_["global_vars"]`, get: d.GlobalVars},
-			"vars":                 &liveDict{name: `_ttp_["vars"]`, get: d.Vars},
+			"vars":                 &liveDict{name: `_ttp_["vars"]`, get: d.Vars, tuples: d.Tuples},
 		},
 	}
 	return t
@@ -177,7 +183,61 @@ func (t *ttpDict) AttrNames() []string { return mappingAttrNames }
 type liveDict struct {
 	name string
 	get  func() map[string]interface{}
+	// tuples, when not nil, marks the lists written as tuples (see
+	// TTPData.Tuples).
+	tuples func(name string, v interface{}) func(path []interface{}) bool
 }
+
+// value converts the value v of the key k to Starlark, frozen.
+func (d *liveDict) value(k string, v interface{}) starlark.Value {
+	if d.tuples != nil {
+		if isTuple := d.tuples(k, v); isTuple != nil {
+			sv := toStarlarkTuples(v, nil, isTuple, 0)
+			sv.Freeze()
+			return sv
+		}
+	}
+	return frozen(v)
+}
+
+// toStarlarkTuples is ToStarlark that makes each list under v that
+// isTuple reports, by its path from v, a tuple.
+func toStarlarkTuples(v interface{}, path []interface{}, isTuple func([]interface{}) bool, depth int) starlark.Value {
+	if depth > maxTupleDepth {
+		return (*Converter)(nil).ToStarlark(v)
+	}
+	sub := func(k interface{}) []interface{} {
+		return append(append(make([]interface{}, 0, len(path)+1), path...), k)
+	}
+	switch x := v.(type) {
+	case []interface{}:
+		items := make([]starlark.Value, len(x))
+		for i, item := range x {
+			items[i] = toStarlarkTuples(item, sub(i), isTuple, depth+1)
+		}
+		if isTuple(path) {
+			return starlark.Tuple(items)
+		}
+		return starlark.NewList(items)
+	case map[string]interface{}:
+		// As ToStarlark converts a map: its keys sorted.
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		dict := starlark.NewDict(len(x))
+		for _, k := range keys {
+			_ = dict.SetKey(starlark.String(k), toStarlarkTuples(x[k], sub(k), isTuple, depth+1))
+		}
+		return dict
+	}
+	return (*Converter)(nil).ToStarlark(v)
+}
+
+// maxTupleDepth bounds how deeply toStarlarkTuples follows the paths of
+// tuples: as deep as a <vars> literal nests.
+const maxTupleDepth = 100
 
 func (d *liveDict) String() string        { return d.dict().String() }
 func (d *liveDict) Type() string          { return "dict" }
@@ -195,7 +255,7 @@ func (d *liveDict) Get(k starlark.Value) (starlark.Value, bool, error) {
 	if !ok {
 		return nil, false, nil
 	}
-	return frozen(v), true, nil
+	return d.value(string(s), v), true, nil
 }
 
 func (d *liveDict) SetKey(k, v starlark.Value) error {
@@ -217,7 +277,7 @@ func (d *liveDict) Items() []starlark.Tuple {
 	keys := d.sortedKeys()
 	items := make([]starlark.Tuple, len(keys))
 	for i, k := range keys {
-		items[i] = starlark.Tuple{starlark.String(k), frozen(m[k])}
+		items[i] = starlark.Tuple{starlark.String(k), d.value(k, m[k])}
 	}
 	return items
 }

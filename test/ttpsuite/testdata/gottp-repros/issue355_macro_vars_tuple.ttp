@@ -1,0 +1,20 @@
+<vars>
+tv = ('a', 'b')
+nested = {'e': (), 'x': ('p', ['q', ('r',)])}
+lst = ['a', 'b']
+</vars>
+<macro>
+def m(data):
+    v = _ttp_["vars"]
+    data["s"] = str(v["tv"])
+    data["r"] = repr(v["tv"])
+    data["tuple"] = isinstance(v["tv"], tuple)
+    data["list_is_tuple"] = isinstance(v["lst"], tuple)
+    data["nested"] = str(v["nested"])
+    data["inner_list"] = isinstance(v["nested"]["x"][1], list)
+    data["len"] = len(v["tv"])
+    return data
+</macro>
+<group name="g" macro="m">
+i {{ a }}
+</group>

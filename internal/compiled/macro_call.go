@@ -53,7 +53,37 @@ func (r *Runtime) ttpData() macro.TTPData {
 	return macro.TTPData{
 		Vars:       r.ttpVars,
 		GlobalVars: func() map[string]interface{} { return r.recordedVars },
+		Tuples:     r.varTuples,
 	}
+}
+
+// varTuples tells the lists of v, the value of the variable name, written
+// as tuples (macro.TTPData.Tuples): those the template's <vars> recorded
+// (CompiledTemplate.VarsKeyOrder) when v is that variable's own value, not
+// one the parse or the input replaced it with.
+func (r *Runtime) varTuples(name string, v interface{}) func(path []interface{}) bool {
+	if r.compiled == nil {
+		return nil
+	}
+	order := r.compiled.VarsKeyOrder.Var(name)
+	if !order.HasTuples() || !sameVar(r.compiled.Vars[name], v) {
+		return nil
+	}
+	return order.IsTuple
+}
+
+// sameVar reports whether a and b are the same dict or list (not equal
+// ones): the same map, or slices of the same elements.
+func sameVar(a, b interface{}) bool {
+	switch x := a.(type) {
+	case map[string]interface{}:
+		y, ok := b.(map[string]interface{})
+		return ok && x != nil && y != nil && mapID(x) == mapID(y)
+	case []interface{}:
+		y, ok := b.([]interface{})
+		return ok && cap(x) > 0 && len(x) == len(y) && cap(x) == cap(y) && &x[:1][0] == &y[:1][0]
+	}
+	return false
 }
 
 // SetMacroLimits sets the template's macro limits (CompileOptions

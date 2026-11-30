@@ -66,17 +66,21 @@ func TestPySortStable(t *testing.T) {
 
 func TestPySortOracle(t *testing.T) {
 	// Any CPython 3.12 (the version gottp's port follows; 3.13 changed
-	// count_run): GOTTP_PYTHON's, or GOTTP_YANGSON_PYTHON's.
+	// count_run): GOTTP_PYTHON's, GOTTP_YANGSON_PYTHON's, or python3 on
+	// PATH (CI's). It needs no package, only the sort.
 	var py string
-	for _, env := range []string{"GOTTP_PYTHON", "GOTTP_YANGSON_PYTHON"} {
-		p := os.Getenv(env)
-		if p != "" && exec.Command(p, "-I", "-c", "import sys; sys.exit(sys.version_info[:2] != (3, 12))").Run() == nil {
+	candidates := []string{os.Getenv("GOTTP_PYTHON"), os.Getenv("GOTTP_YANGSON_PYTHON")}
+	if p, err := exec.LookPath("python3"); err == nil {
+		candidates = append(candidates, p)
+	}
+	for _, p := range candidates {
+		if p != "" && exec.Command(p, "-I", "-c", "import sys; sys.exit(sys.implementation.name != 'cpython' or sys.version_info[:2] != (3, 12))").Run() == nil {
 			py = p
 			break
 		}
 	}
 	if py == "" {
-		t.Skip("neither GOTTP_PYTHON nor GOTTP_YANGSON_PYTHON is a CPython 3.12")
+		t.Skip("none of GOTTP_PYTHON, GOTTP_YANGSON_PYTHON and python3 on PATH is a CPython 3.12")
 	}
 	cases := sortCases()
 	var keys [][]int

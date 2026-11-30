@@ -295,7 +295,9 @@ type treeRun struct {
 	// savedOrder is the key order (asmRecord.order) of each record saved
 	// whose group asks for one, keyed by the saved map's identity: a
 	// merge_with_last record rebuilt on it gets its keys first (#376).
-	savedOrder map[uintptr][]string
+	// An entry holds its map, so the map's memory isn't reused for
+	// another record while the entry lasts.
+	savedOrder map[uintptr]savedKeyOrder
 
 	// ic is where itemize with a path saves (the input's results).
 	ic itemizeCtx
@@ -565,7 +567,7 @@ func (t *treeRun) save(rec asmRecord) error {
 	order := rec.order
 	if rec.group.keyOrder {
 		if target != nil {
-			order = mergedOrder(t.savedOrder[mapID(target)], target, rec.order)
+			order = mergedOrder(t.savedOrderOf(target), target, rec.order)
 		}
 		// The record's defaults follow its values, in template order, as
 		// processgrp adds them.
@@ -587,17 +589,31 @@ func (t *treeRun) save(rec asmRecord) error {
 	if m, ok := value.(map[string]interface{}); ok {
 		if rec.group.keyOrder {
 			if t.savedOrder == nil {
-				t.savedOrder = make(map[uintptr][]string)
+				t.savedOrder = make(map[uintptr]savedKeyOrder)
 			}
-			id := mapID(m)
+			saved := m
 			if target != nil {
-				id = mapID(target)
+				saved = target
 			}
-			t.savedOrder[id] = order
+			t.savedOrder[mapID(saved)] = savedKeyOrder{m: saved, order: order}
 		}
 		return t.saveRecord(tg, m, smr, target)
 	}
 	return t.saveNonDict(tg, value, smr, rec.mergeWithLast)
+}
+
+// savedKeyOrder is a savedOrder entry: the saved map and its key order.
+type savedKeyOrder struct {
+	m     map[string]interface{}
+	order []string
+}
+
+// savedOrderOf is the key order saved for m, or nil.
+func (t *treeRun) savedOrderOf(m map[string]interface{}) []string {
+	if e, ok := t.savedOrder[mapID(m)]; ok && mapID(e.m) == mapID(m) {
+		return e.order
+	}
+	return nil
 }
 
 // mergedOrder is the key order of a merge_with_last record rebuilt on

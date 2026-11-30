@@ -1,0 +1,16 @@
+[
+ [
+  {
+   "g": {
+    "a": "x",
+    "s": "('a', 'b')",
+    "r": "('a', 'b')",
+    "tuple": true,
+    "list_is_tuple": false,
+    "nested": "{'e': (), 'x': ('p', ['q', ('r',)])}",
+    "inner_list": true,
+    "len": 2
+   }
+  }
+ ]
+]

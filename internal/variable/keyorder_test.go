@@ -1,7 +1,10 @@
 package variable
 
 import (
+	"fmt"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -65,8 +68,53 @@ func TestKeyOrderSetVars(t *testing.T) {
 	if !reflect.DeepEqual(o, want) {
 		t.Errorf("%v, want %v", o, want)
 	}
-	o.Keep(map[string]bool{"t": true})
+	o.Keep(map[string]bool{"t": true}, false)
 	if want := (VarsOrder{"t": {`[]`: {"d", "c"}}}); !reflect.DeepEqual(o, want) {
 		t.Errorf("Keep: %v, want %v", o, want)
+	}
+	// With tuples, a variable keep doesn't hold keeps its tuple marks.
+	o = VarsOrder{"s": {`[]`: {"b", "a"}, `["b"]`: TupleMark}, "t": {`[]`: {"d", "c"}}, "u": {`[]`: {"f", "e"}}}
+	o.Keep(map[string]bool{"t": true}, true)
+	if want := (VarsOrder{"s": {`["b"]`: TupleMark}, "t": {`[]`: {"d", "c"}}}); !reflect.DeepEqual(o, want) {
+		t.Errorf("Keep with tuples: %v, want %v", o, want)
+	}
+}
+
+// TestKeyOrderSurvivesMemoryReuse: a value a later line replaces is
+// garbage, whose memory a later value may get; its tuple mark or its
+// dict order must not pass to that value. The test collects garbage
+// before each line, so a later list or dict is likely to get a freed
+// tuple's or dict's memory (#355).
+func TestKeyOrderSurvivesMemoryReuse(t *testing.T) {
+	testHookLine = runtime.GC
+	defer func() { testHookLine = nil }()
+	var text strings.Builder
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&text, "t = ('b', 'c')\nd = {'y': 1, 'x': 2}\nl%d = ['b', 'c']\ne%d = {'x': 1, 'y': 2}\n", i, i)
+	}
+	text.WriteString("sch = {'a': {'excludes': ['b', 'c']}, 'b': {}, 'c': {}}\n")
+	for run := 0; run < 5; run++ {
+		l := NewLoader()
+		vars, err := l.Load(text.String(), "python")
+		if err != nil {
+			t.Fatal(err)
+		}
+		order := l.KeyOrder(vars)
+		for name, v := range vars {
+			if _, isList := v.([]interface{}); isList && name != "t" && order.Var(name).IsTuple(nil) {
+				t.Fatalf("run %d: the list %s = %v is marked a tuple", run, name, v)
+			}
+			if name[0] == 'e' {
+				if keys, ok := order.Var(name).Keys(nil); ok && !reflect.DeepEqual(keys, []string{"x", "y"}) {
+					t.Fatalf("run %d: %s has the order %v, want [x y]", run, name, keys)
+				}
+			}
+		}
+		if order.Var("sch").IsTuple([]interface{}{"a", "excludes"}) {
+			t.Fatalf("run %d: sch's excludes list is marked a tuple", run)
+		}
+		if !order.Var("t").IsTuple(nil) {
+			t.Fatalf("run %d: t is not marked a tuple", run)
+		}
 	}
 }

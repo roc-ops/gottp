@@ -24,7 +24,9 @@ import (
 //
 // A list written as a tuple (a python literal's) is recorded too, at its
 // path, as TupleMark: gottp's values hold it as a list, which a Cerberus
-// schema must tell from a tuple.
+// schema and a macro must tell from a tuple. The loader knows it by its
+// type (pyTuple), never by its address: a list may get the memory of a
+// tuple a later line replaced.
 type KeyOrder map[string][]string
 
 // TupleMark is the KeyOrder entry of a list that was written as a tuple.
@@ -37,6 +39,16 @@ func (o KeyOrder) IsTuple(path []interface{}) bool {
 	}
 	keys, ok := o[KeyOrderPath(path)]
 	return ok && isTupleMark(keys)
+}
+
+// HasTuples reports whether o marks any list as a tuple.
+func (o KeyOrder) HasTuples() bool {
+	for _, keys := range o {
+		if isTupleMark(keys) {
+			return true
+		}
+	}
+	return false
 }
 
 func isTupleMark(keys []string) bool {
@@ -94,12 +106,24 @@ func (o VarsOrder) SetVars(vars map[string]interface{}, order VarsOrder) {
 	}
 }
 
-// Keep drops the order of every variable keep doesn't hold.
-func (o VarsOrder) Keep(keep map[string]bool) {
-	for name := range o {
-		if !keep[name] {
-			delete(o, name)
+// Keep drops the order of every variable keep doesn't hold, but for its
+// tuple marks when tuples is set.
+func (o VarsOrder) Keep(keep map[string]bool, tuples bool) {
+	for name, sub := range o {
+		if keep[name] {
+			continue
 		}
+		if tuples && sub.HasTuples() {
+			marks := KeyOrder{}
+			for path, keys := range sub {
+				if isTupleMark(keys) {
+					marks[path] = keys
+				}
+			}
+			o[name] = marks
+			continue
+		}
+		delete(o, name)
 	}
 }
 
@@ -158,7 +182,13 @@ func (l *Loader) KeyOrder(vars map[string]interface{}) VarsOrder {
 		}
 	}
 	for name, sub := range l.pathOrder {
-		out[name] = sub
+		if out[name] == nil {
+			out[name] = sub
+			continue
+		}
+		for k, keys := range sub {
+			out[name][k] = keys
+		}
 	}
 	if len(out) == 0 {
 		return nil
@@ -166,30 +196,97 @@ func (l *Loader) KeyOrder(vars map[string]interface{}) VarsOrder {
 	return out
 }
 
+// dictOrders holds, while a python literal loads, each dict's keys in
+// written order, by the dict's identity. An entry holds its dict, so the
+// dict stays alive as long as the entry: a dict a later line replaces
+// can't free its memory for another dict, which would take its order.
+// The entry at tuplesSeen, which is no dict's address, marks a load that
+// read a tuple (a pyTuple).
+type dictOrders map[uintptr]dictOrder
+
+const tuplesSeen uintptr = 0
+
+type dictOrder struct {
+	m    map[string]interface{}
+	keys []string
+}
+
+// keys returns the written order of m's keys, if recorded.
+func (o dictOrders) keys(m map[string]interface{}) ([]string, bool) {
+	e, ok := o[reflect.ValueOf(m).Pointer()]
+	if !ok || reflect.ValueOf(e.m).Pointer() != reflect.ValueOf(m).Pointer() || !sameKeys(e.keys, m) {
+		return nil, false
+	}
+	return e.keys, true
+}
+
+// pyTuple is a python literal's tuple while the loader tracks tuples (see
+// KeyOrder): convertTuples makes it a []interface{}, as gottp's values
+// hold tuples, once walkTuples or walkKeyOrder has recorded its path.
+type pyTuple []interface{}
+
 // walkKeyOrder records, with record, the order of each dict under v that
-// order (by the dict's identity) holds.
-func walkKeyOrder(v interface{}, path []interface{}, order map[uintptr][]string, record func([]interface{}, []string), depth int) {
+// order holds, and TupleMark for each pyTuple.
+func walkKeyOrder(v interface{}, path []interface{}, order dictOrders, record func([]interface{}, []string), depth int) {
 	if depth > maxLiteralDepth {
 		return
 	}
 	switch x := v.(type) {
 	case map[string]interface{}:
-		if keys, ok := order[reflect.ValueOf(x).Pointer()]; ok && len(keys) > 1 && sameKeys(keys, x) {
+		if keys, ok := order.keys(x); ok && len(keys) > 1 {
 			record(path, keys)
 		}
 		for k, child := range x {
 			walkKeyOrder(child, append(append([]interface{}(nil), path...), k), order, record, depth+1)
 		}
-	case []interface{}:
-		if cap(x) > 0 {
-			if keys, ok := order[reflect.ValueOf(x).Pointer()]; ok && isTupleMark(keys) {
-				record(path, TupleMark)
-			}
+	case pyTuple:
+		record(path, TupleMark)
+		for i, child := range x {
+			walkKeyOrder(child, append(append([]interface{}(nil), path...), i), order, record, depth+1)
 		}
+	case []interface{}:
 		for i, child := range x {
 			walkKeyOrder(child, append(append([]interface{}(nil), path...), i), order, record, depth+1)
 		}
 	}
+}
+
+// walkTuples records, with record, TupleMark at the path of each pyTuple
+// under v.
+func walkTuples(v interface{}, path []interface{}, record func([]interface{}, []string), depth int) {
+	walkKeyOrder(v, path, nil, func(path []interface{}, keys []string) {
+		if isTupleMark(keys) {
+			record(path, keys)
+		}
+	}, depth)
+}
+
+// convertTuples makes each pyTuple under v a []interface{}, in place in
+// v's dicts and lists, and returns v (as a []interface{} when it is a
+// pyTuple). A value reached twice (b = a) is converted once.
+func convertTuples(v interface{}, depth int) interface{} {
+	if depth > maxLiteralDepth {
+		return v
+	}
+	switch x := v.(type) {
+	case map[string]interface{}:
+		for k, child := range x {
+			switch child.(type) {
+			case map[string]interface{}, []interface{}, pyTuple:
+				x[k] = convertTuples(child, depth+1)
+			}
+		}
+	case pyTuple:
+		return convertTuples([]interface{}(x), depth)
+	case []interface{}:
+		for i, child := range x {
+			switch child.(type) {
+			case map[string]interface{}, []interface{}, pyTuple:
+				x[i] = convertTuples(child, depth+1)
+			}
+		}
+	}
+	return v
 }
 
 // sameKeys reports whether keys are m's keys.
@@ -208,7 +305,7 @@ func sameKeys(keys []string, m map[string]interface{}) bool {
 // recordOrder records m's keys in written order, for KeyOrder.
 func (p *pyLiteralParser) recordOrder(m map[string]interface{}, keys []string) {
 	if p.order != nil && len(keys) > 1 {
-		p.order[reflect.ValueOf(m).Pointer()] = keys
+		p.order[reflect.ValueOf(m).Pointer()] = dictOrder{m: m, keys: keys}
 	}
 }
 

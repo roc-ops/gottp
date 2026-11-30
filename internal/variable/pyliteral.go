@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"reflect"
 	"strconv"
 	"strings"
 	"unicode"
@@ -30,14 +29,14 @@ func parsePythonLiteralKeys(s string, kt keyTypes) (interface{}, bool) {
 
 // parsePythonLiteralOrder is parsePythonLiteralKeys that also records each
 // dict's keys in written order in order, by the dict's identity.
-func parsePythonLiteralOrder(s string, kt keyTypes, order map[uintptr][]string) (interface{}, bool) {
+func parsePythonLiteralOrder(s string, kt keyTypes, order dictOrders) (interface{}, bool) {
 	v, err := parsePythonLiteralErr(s, kt, order)
 	return v, err == nil
 }
 
 // parsePythonLiteralErr is parsePythonLiteralOrder that returns why s is
 // not a literal: ErrBytesLiteral for a bytes literal in it.
-func parsePythonLiteralErr(s string, kt keyTypes, order map[uintptr][]string) (interface{}, error) {
+func parsePythonLiteralErr(s string, kt keyTypes, order dictOrders) (interface{}, error) {
 	p := &pyLiteralParser{s: s, keys: kt, order: order}
 	p.skipSpace()
 	v, err := p.value()
@@ -60,14 +59,14 @@ func PythonLiteral(s string) (interface{}, bool) {
 // PythonLiteralOrder is PythonLiteral that also gives the written order of
 // the value's dicts, with paths from the value (see KeyOrder).
 func PythonLiteralOrder(s string) (interface{}, KeyOrder, bool) {
-	order := map[uintptr][]string{}
+	order := dictOrders{}
 	v, ok := parsePythonLiteralOrder(s, nil, order)
 	if !ok {
 		return nil, nil, false
 	}
 	out := KeyOrder{}
 	walkKeyOrder(v, nil, order, func(path []interface{}, keys []string) { out[KeyOrderPath(path)] = keys }, 0)
-	return v, out, true
+	return convertTuples(v, 0), out, true
 }
 
 // PythonStringLiteral evaluates s as a Python string literal (quotes,
@@ -101,8 +100,9 @@ type pyLiteralParser struct {
 	unhashable string
 	// keys, when not nil, records the dicts' keys that aren't strings.
 	keys keyTypes
-	// order, when not nil, records each dict's keys in written order.
-	order map[uintptr][]string
+	// order, when not nil, records each dict's keys in written order,
+	// and a tuple is read as a pyTuple.
+	order dictOrders
 }
 
 // maxLiteralDepth bounds how deeply lists, tuples and dicts nest, so a
@@ -243,12 +243,16 @@ func (p *pyLiteralParser) sequence(end byte) (interface{}, error) {
 			}
 			p.tuple = end == ')'
 			if p.tuple && p.order != nil {
-				// Record it, by its identity: a tuple keeps a
-				// backing array of its own even when empty.
+				// A tuple while the loader tracks them: its type marks
+				// it, until the load records its path and makes it a
+				// list (convertTuples). It keeps a backing array of
+				// its own even when empty, so it is never the same
+				// slice as another value.
 				if cap(items) == 0 {
 					items = make([]interface{}, 0, 1)
 				}
-				p.order[reflect.ValueOf(items).Pointer()] = TupleMark
+				p.order[tuplesSeen] = dictOrder{}
+				return pyTuple(items), nil
 			}
 			return items, nil
 		}
@@ -663,6 +667,8 @@ func fStringText(s string) (string, error) {
 // True, 1 and 1.0 are the same key, and "1" another.
 func pyKeyIdentity(k interface{}) string {
 	switch x := k.(type) {
+	case pyTuple:
+		return pyKeyIdentity(convertTuples(x, 0))
 	case bool:
 		if x {
 			return "n:1"
