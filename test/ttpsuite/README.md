@@ -342,7 +342,7 @@ The Go tests need no Python, so they run in plain `go test ./...` and in CI. The
 | `issue194_excludeall_empty_attribute` | passes; `excludeall=""` drops every record (#194) |
 | `issue194_keeping_empty_attributes` | passes; empty `containsall`, `exclude`, `del`, `to_int` and `expand` keep the record (#194) |
 
-Record-assembly pins for refactor C (#60). Each is a minimal template for one rule of TTP's `_results_class` (one winning match per position, start/startempty/add/join/end), recorded from TTP 0.10.1. Since refactor C1 gottp assembles records with a port of `_results_class` (`internal/compiled/assembler.go`), and since C2 a group with children and all its descendants go through one assembler (`internal/compiled/tree.go`), so most of them pass. Those gottp still gets wrong are in `known_failures.json` under the issue named by their prefix; `issue60_asm_*` cases without a dedicated issue are listed under #60.
+Record-assembly pins for refactor C (#60). Each is a minimal template for one rule of TTP's `_results_class` (one winning match per position, start/startempty/add/join/end), recorded from TTP 0.10.1. Since refactor C1 gottp assembles records with a port of `_results_class` (`internal/compiled/assembler.go`), and since C2 a group with children and all its descendants go through one assembler (`internal/compiled/tree.go`). Every one of them passes.
 
 | Repro | Rule |
 |---|---|
@@ -1212,7 +1212,7 @@ Cases per issue (first strict difference), and how many more cases hit the issue
 24 cases use `<macro>`. gottp runs `<macro>` code as Starlark unless the tag says `language="python"` (`internal/parser/template.go`, `parseMacro`), and TTP's templates never set it. 18 of the 24 pass. Two of them (`test_tail_match_no_group_functions_processing` and `test_interface_template_not_collecting_all_data_solution`) pass since #212, which reads a generator expression argument, an unknown escape and iterating a string as Python does, and adds `bin()`.
 
 - **6 are skipped as `design: python macro`**: their macro code isn't valid Starlark (`import ipaddress`, `import re`, f-strings, `_ttp_["match"]["to_ip"]` with the `ipaddress` object API). One of them, `test_get_template_method_nested_templates`, has a twin repro with the macros written without f-strings, `issue347_get_template_nested_extends`, which passes.
-- The other 3, the `test_yangson_*` cases, pass since #276 ports `validate_yangson`.
+- The four `test_yangson_*` cases, among the 18 that pass, pass since #276 ports `validate_yangson`.
 
 gottp has no CPython engine: the `python` build tag meant to run one never compiled and was removed (#104). A `<macro language="python">` compiles with a warning, and a parse that calls one of its macros fails. These templates don't set `language="python"`, so they would run as Starlark in any case.
 

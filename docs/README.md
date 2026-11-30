@@ -3,7 +3,7 @@
 This directory holds GoTTP's documentation:
 
 - [USER_GUIDE.md](USER_GUIDE.md): the user guide (Markdown)
-- [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md): upgrading from v0.1.14 to v0.2.0 and from earlier releases, and migrating from Python TTP
+- [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md): upgrading from v0.2.0 to v0.3.0 and from earlier releases, and migrating from Python TTP
 - `source/`: the reference documentation (Sphinx, reStructuredText)
 - [VIEWING_DOCS.md](VIEWING_DOCS.md): ways to read the documentation
 
@@ -47,7 +47,7 @@ The documentation is organized to mirror the original Python TTP documentation s
 - **Outputs** - Output formatters and returners
 - **Template Variables** - Variable system
 - **Lookup Tables** - Lookup table system
-- **Macro Tag** - Macro system (Starlark, JavaScript; Python macros don't build in this release, #104)
+- **Macro Tag** - Macro system (Starlark, JavaScript; `language="python"` macros don't run, #104)
 - **Template Tag** - Template container
 - **Extend Tag** - Template extension
 - **Doc Tag** - Documentation tags

@@ -19,7 +19,7 @@ This adds a line like this to your ``go.mod``:
 
 .. code-block:: text
 
-   require github.com/roc-ops/gottp v0.2.0
+   require github.com/roc-ops/gottp v0.3.0
 
 Dependencies
 ------------

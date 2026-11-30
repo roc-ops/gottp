@@ -40,7 +40,7 @@ GoTTP adds:
   load it later.
 * **Compile warnings**: ``GetWarnings()`` reports template problems, such as
   unknown function names and Python TTP functions gottp doesn't support
-  (in ``functions=``; the attribute forms don't warn).
+  (in ``functions=``, ``chain=`` and as a group attribute).
 * **YANG validation**: check records against a YANG schema with the group
   ``yang`` attribute. See :doc:`YANG Validation`.
 * **Source maps and streaming**: ``ParseWithValidation`` can record which input
@@ -61,14 +61,14 @@ GoTTP reads TTP templates and aims to give the same results as Python TTP
   macro code.
 * ``_ttp_`` in macros holds TTP's variables but not its functions or Python
   objects (`#206 <https://github.com/roc-ops/gottp/issues/206>`_).
-* Output ``validate`` (`#80 <https://github.com/roc-ops/gottp/issues/80>`_)
-  is not supported.
 * Regexes run on Go's RE2 engine, so backreferences and lookaround are compile
   errors.
 
 There is no command-line tool and no multiprocessing mode; use goroutines
 instead. All of TTP's returners and most of its output formatters work,
-``jinja2`` for a subset of Jinja2 and ``n2g`` for yEd diagrams (#277). An
+``jinja2`` for a subset of Jinja2 and ``n2g`` for yEd diagrams (its draw.io
+module and layouts aren't ported,
+`#277 <https://github.com/roc-ops/gottp/issues/277>`_). An
 ``<input>`` tag's ``url`` and a group's ``input=`` read files, as in TTP.
 
 See :doc:`Differences from Python TTP` for the full summary.
