@@ -299,8 +299,9 @@ A group macro that returns `False` drops the record. `True` or `None` keeps the 
 
 What doesn't work yet:
 
-- **`_ttp_` is an empty dict** ([#206](https://github.com/roc-ops/gottp/issues/206)). TTP gives macros `_ttp_["vars"]`, `_ttp_["match"]` and so on. In GoTTP a group macro that reads `_ttp_["vars"]` fails the parse (`key "vars" not in dict`), and a match variable macro that does leaves the value unchanged. Pass values through `<vars>` and match or group functions instead.
-- **Some Python syntax doesn't compile in Starlark**: f-strings, `import`, `try`, `while`, classes, and the cases in [#228](https://github.com/roc-ops/gottp/issues/228) and [#205](https://github.com/roc-ops/gottp/issues/205). A macro block that fails to compile is skipped, as TTP skips a block with a `SyntaxError`, and `GetWarnings()` says why.
+- **`_ttp_` holds data only** ([#206](https://github.com/roc-ops/gottp/issues/206)). A macro reads `_ttp_["vars"]` and `_ttp_["global_vars"]` as in TTP, but can't write to them, and TTP's functions and objects (`_ttp_["match"]`, `_ttp_["parser_object"]`) aren't there: reading one fails the parse.
+- **Some Python syntax doesn't compile in Starlark**: f-strings, `import`, `try`, `with`, classes and `global` ([#228](https://github.com/roc-ops/gottp/issues/228)). A macro block that fails to compile is skipped, as TTP skips a block with a `SyntaxError`, and `GetWarnings()` says why.
+- **A macro's changes to its block's globals last for one `Parse`** ([#190](https://github.com/roc-ops/gottp/issues/190)); in TTP they carry over to the next parse of the same parser.
 
 ### JavaScript
 

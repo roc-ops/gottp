@@ -27,6 +27,7 @@ def test(data):
 			wantConcatenation: false,
 		},
 		{
+			// Adjacent string literals compile, joined as in Python (#228).
 			name: "macro with implicit string concatenation",
 			template: `<template>
 <macro>
@@ -36,7 +37,7 @@ def test():
 <group name="test">test</group>
 </template>`,
 			wantFString:    false,
-			wantConcatenation: true,
+			wantConcatenation: false,
 		},
 		{
 			name: "macro with both issues",
@@ -48,7 +49,7 @@ def test(data):
 <group name="test">test</group>
 </template>`,
 			wantFString:    true,
-			wantConcatenation: true,
+			wantConcatenation: false,
 		},
 		{
 			name: "valid macro (no warnings)",
@@ -88,7 +89,7 @@ def test2():
 <group name="test">test</group>
 </template>`,
 			wantFString:    true,
-			wantConcatenation: true,
+			wantConcatenation: false,
 		},
 	}
 

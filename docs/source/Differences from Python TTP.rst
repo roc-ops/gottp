@@ -80,10 +80,15 @@ Macros
 
 * A ``<macro>`` without ``language`` is Starlark with Python built-ins and some
   Python-only syntax added. f-strings, ``import``, ``try``, ``with``,
-  ``while``, ``class`` and a few other forms still fail to compile (`#228 <https://github.com/roc-ops/gottp/issues/228>`_;
+  ``class`` and ``global`` still fail to compile. A generator expression
+  computes all its items at once, and one that isn't a call's argument
+  (``g = (x for x in y)``) fails the compile (`#228 <https://github.com/roc-ops/gottp/issues/228>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#starlark>`__).
-* ``_ttp_`` is an empty dict, so macros can't read template variables through
-  it (`#206 <https://github.com/roc-ops/gottp/issues/206>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#_ttp_-is-empty-in-macros-206>`__).
+* A macro's changes to its block's globals last for one ``Parse``; in TTP they
+  carry over to the next parse of the same parser (`#190 <https://github.com/roc-ops/gottp/issues/190>`_).
+* ``_ttp_`` holds ``vars``, ``global_vars``, ``macro`` and
+  ``python_major_version``, read-only, but not TTP's functions or Python
+  objects (`#206 <https://github.com/roc-ops/gottp/issues/206>`_; `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#_ttp_-in-macros-206>`__).
 * JavaScript macros are a gottp extension; TTP has none
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#javascript-languagejs-gottp-extension>`__).
 

@@ -1,0 +1,5 @@
+vrf A
+ interface Gi1
+ interface Gi2
+vrf B
+ interface Gi3

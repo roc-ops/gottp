@@ -280,24 +280,7 @@ func ValidateCheckedMacroSource(source, language string, raised bool, checkErr e
 		warnings = append(warnings, "macro contains Python f-string syntax (f\"...\" or f'...'). Starlark does not support f-strings. Use string concatenation with + or .format() instead.")
 	}
 	
-	// Check for implicit string concatenation (adjacent string literals)
-	// Pattern: "string1" "string2" or 'string1' 'string2'
-	// This is tricky because we need to avoid matching strings that are part of expressions
-	// We'll look for patterns like: "..." "..." or '...' '...' on the same line
-	// Go's regexp doesn't support backreferences, so we'll check for both patterns separately
-	lines := strings.Split(source, "\n")
-	for lineNum, line := range lines {
-		// Look for adjacent double-quoted strings: "..." "..."
-		doubleQuotePattern := regexp.MustCompile(`"[^"]*"\s+"[^"]*"`)
-		// Look for adjacent single-quoted strings: '...' '...'
-		singleQuotePattern := regexp.MustCompile(`'[^']*'\s+'[^']*'`)
-		
-		if doubleQuotePattern.MatchString(line) || singleQuotePattern.MatchString(line) {
-			warnings = append(warnings, fmt.Sprintf("macro contains implicit string concatenation (adjacent string literals) on line %d. Starlark does not support implicit concatenation. Use + operator to concatenate strings explicitly.", lineNum+1))
-		}
-	}
-
-	// The checks above only catch specific known Python-isms by pattern
+	// The check above only catches a specific known Python-ism by pattern
 	// matching. Actually attempt to compile the source as Starlark so any
 	// other invalid construct (e.g. `del`, which this version of
 	// go.starlark.net doesn't support at all) is caught too. Without this,
@@ -309,7 +292,11 @@ func ValidateCheckedMacroSource(source, language string, raised bool, checkErr e
 	// A name the block uses but doesn't define is not an error here: as in
 	// Python, using it raises NameError when the macro runs (#146). A block
 	// whose top-level code raises fails the compile (see the compiler).
-	if checkErr != nil && !raised {
+	if macro.IsGottpRefusal(checkErr) {
+		// gottp's own refusal of a block Python TTP runs, which fails the
+		// compile.
+		warnings = append(warnings, fmt.Sprintf("macro fails the compile: %v", checkErr))
+	} else if checkErr != nil && !raised {
 		warnings = append(warnings, fmt.Sprintf("macro failed to compile as Starlark and is skipped, as Python TTP skips a macro block with a SyntaxError; its macros are not available at parse time: %v", checkErr))
 	}
 

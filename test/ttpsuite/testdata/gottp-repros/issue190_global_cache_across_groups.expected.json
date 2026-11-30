@@ -1,0 +1,26 @@
+[
+ [
+  {
+   "interfaces": [
+    {
+     "desc": "uplink to core",
+     "intf": "Gi1"
+    },
+    {
+     "desc": "access port",
+     "intf": "Gi2"
+    }
+   ],
+   "ospf": [
+    {
+     "intf": "Gi1",
+     "desc": "uplink to core"
+    },
+    {
+     "intf": "Gi3",
+     "desc": "unknown"
+    }
+   ]
+  }
+ ]
+]

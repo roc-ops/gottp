@@ -1,0 +1,5 @@
+{
+ "records": [
+  {"group_path":"trunk","src_range":[0,36],"record":{"first":"10","last":"13","vlans":[10,11,12,13]}}
+ ]
+}

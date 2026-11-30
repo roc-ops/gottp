@@ -149,6 +149,8 @@ var streamParityExceptions = map[string]string{
 	"gottp-repros/issue145_condition_int_value":                                                "an <output format=json> whose condition holds turns Parse's result into text",
 	"gottp-repros/issue145_condition_true_runs_group_output":                                   "a group-specific <output format=json> whose condition holds turns the group's result into text",
 	"gottp-repros/issue145_condition_true_runs_macro":                                          "an output macro whose condition holds replaces Parse's result",
+	"gottp-repros/issue190_global_counter_output_macro":                                        "an output macro adds a record to Parse's result",
+	"gottp-repros/issue206_global_vars_output_macro":                                           "an output macro adds a record to Parse's result",
 	"gottp-repros/issue145_condition_undef_value_runs":                                         "an <output format=json> whose condition holds turns Parse's result into text",
 	"gottp-repros/issue145_functions_json_then_format":                                         "<output format=json> turns Parse's result into text",
 	"gottp-repros/issue145_multiple_outputs_returners":                                         "<output format=json> turns Parse's result into text",

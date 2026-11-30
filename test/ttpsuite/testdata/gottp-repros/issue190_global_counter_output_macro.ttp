@@ -1,0 +1,13 @@
+<macro>
+stats = {"records": 0}
+def count(data):
+    stats["records"] += 1
+    return data
+def add_stats(data):
+    data.append({"stats": dict(stats)})
+    return data
+</macro>
+<group name="interfaces" macro="count">
+interface {{ intf }}
+</group>
+<output macro="add_stats"/>

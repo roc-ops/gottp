@@ -80,6 +80,8 @@ func TestValidateMacroSource_FStringDetection(t *testing.T) {
 	}
 }
 
+// TestValidateMacroSource_ImplicitStringConcatenation checks adjacent
+// string literals no longer warn: they compile, joined as in Python (#228).
 func TestValidateMacroSource_ImplicitStringConcatenation(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -92,21 +94,21 @@ func TestValidateMacroSource_ImplicitStringConcatenation(t *testing.T) {
 			name:     "adjacent double-quoted strings",
 			source:   `def test(): return "hello" "world"`,
 			language: "starlark",
-			wantWarn: true,
+			wantWarn: false,
 			wantLine: 1,
 		},
 		{
 			name:     "adjacent single-quoted strings",
 			source:   `def test(): return 'hello' 'world'`,
 			language: "starlark",
-			wantWarn: true,
+			wantWarn: false,
 			wantLine: 1,
 		},
 		{
 			name:     "adjacent strings on multiline",
 			source:   "def test():\n    result = \"hello\" \"world\"\n    return result",
 			language: "starlark",
-			wantWarn: true,
+			wantWarn: false,
 			wantLine: 2,
 		},
 		{
@@ -172,7 +174,7 @@ func TestValidateMacroSource_CombinedWarnings(t *testing.T) {
 			source:         `def test(): return f"{data}" "extra"`,
 			language:       "starlark",
 			wantFString:    true,
-			wantConcatenation: true,
+			wantConcatenation: false,
 		},
 		{
 			name:           "only f-string",
@@ -186,7 +188,7 @@ func TestValidateMacroSource_CombinedWarnings(t *testing.T) {
 			source:         `def test(): return "hello" "world"`,
 			language:       "starlark",
 			wantFString:    false,
-			wantConcatenation: true,
+			wantConcatenation: false,
 		},
 		{
 			name:           "neither issue",
@@ -295,9 +297,16 @@ func TestValidateMacroSource_PythonOnlySyntax(t *testing.T) {
 	if warnings := ValidateMacroSource(source, "starlark"); len(warnings) != 0 {
 		t.Errorf("warnings = %v, want none", warnings)
 	}
-	// A generator expression in its own parentheses, not a call's sole
-	// argument, isn't rewritten, so it still fails to compile.
-	if warnings := ValidateMacroSource("def m(data):\n    return (c for c in data)\n", "starlark"); len(warnings) != 1 {
-		t.Errorf("warnings = %v, want the compile warning", warnings)
+	// A generator expression in its own parentheses is rewritten too
+	// when it is a call's argument (#228); one that isn't is refused, as
+	// the compile refuses it; an f-string still fails to compile.
+	if warnings := ValidateMacroSource("def m(data):\n    return sum((c for c in data))\n", "starlark"); len(warnings) != 0 {
+		t.Errorf("warnings = %v, want none", warnings)
+	}
+	if warnings := ValidateMacroSource("def m(data):\n    return (c for c in data)\n", "starlark"); len(warnings) != 1 || !strings.Contains(warnings[0], "not supported in gottp's macros") || strings.Contains(warnings[0], "SyntaxError") {
+		t.Errorf("warnings = %v, want the generator expression's error", warnings)
+	}
+	if warnings := ValidateMacroSource("def m(data):\n    return f\"{data}\"\n", "starlark"); len(warnings) == 0 {
+		t.Error("no warnings, want the compile warning")
 	}
 }

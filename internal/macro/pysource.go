@@ -3,19 +3,39 @@ package macro
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"unicode"
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
+	"golang.org/x/text/unicode/runenames"
 )
 
 // pythonSource rewrites Python syntax that Starlark's parser rejects into
 // the Starlark that means the same thing, so a <macro> block written as
 // Python compiles as TTP's exec would run it (#212). It changes only:
 //
-//   - A generator expression that is a call's only argument is wrapped in
-//     brackets: f(x for x in y) becomes f([x for x in y]). That is the only
-//     place Python allows one without its own parentheses.
+//   - A generator expression that is a call's argument is wrapped in
+//     brackets, making it a list comprehension: f(x for x in y) becomes
+//     f([x for x in y]) and f(a, (x for x in y)) becomes
+//     f(a, ([x for x in y])) (#228). Every item is computed at once, where
+//     Python's generator computes each when it is asked for: any(f(x) for
+//     x in y) calls f on every item, where Python stops at the first true
+//     one. A generator expression anywhere else, g = (x for x in y), is
+//     an error (*UnsupportedSyntaxError): Python's generator can be
+//     iterated only once, so list(g) twice, or zip(g, g), would give a
+//     different result as a list.
+//   - Adjacent string literals, which Python joins ("a" "b" is "ab"), are
+//     joined with + inside parentheses: ("a" + "b"), so the joined string
+//     is one operand, as in Python ("%s-" "%s" % v formats "%s-%s"). A u
+//     prefix is dropped, as Python 3's str needs none (#228).
+//   - A \N{name} escape in a str literal is written as the \u or \U escape
+//     of the character Unicode names name (case-insensitive, as Python's);
+//     a name Unicode doesn't have is left for Starlark to reject, as
+//     Python rejects it (#228).
 //   - An escape Python doesn't recognise in a non-raw string or bytes
 //     literal (\S, \d, \., ...) has its backslash doubled, so the string
 //     keeps the backslash as Python's does (Python 3.12 warns but keeps it).
@@ -27,11 +47,15 @@ import (
 // newline is added or removed, so line numbers in Starlark's errors stay
 // right; a column after an inserted character on the same line moves right
 // by the characters inserted before it.
-func pythonSource(src string) string {
+func pythonSource(src string) (string, error) {
 	type insert struct {
 		at  int
 		s   string
 		del int // bytes of src replaced, from at
+		// first is set for a generator expression's "[", which goes
+		// before any other insertion at its offset: the "(" of a run of
+		// string literals that starts the generator's item.
+		first bool
 	}
 	var edits []insert
 	type frame struct {
@@ -40,14 +64,38 @@ func pythonSource(src string) string {
 		call     bool
 		sawFor   bool
 		sawComma bool
+		// arg is set for a "(" that starts an argument of a call: the
+		// first token after the call's "(", one of its commas or a
+		// keyword argument's "=".
+		arg bool
 	}
 	var stack []frame
-	add := func(at int, s string, del int) { edits = append(edits, insert{at, s, del}) }
+	add := func(at int, s string, del int) { edits = append(edits, insert{at: at, s: s, del: del}) }
 	// prev is the last significant token before the current one: an
 	// identifier or keyword, a closing bracket, or "" for anything else.
 	prev := ""
-	// afterComma is whether the last token (not a comment) was a comma.
-	afterComma := false
+	// lastPunct is the last token (not a comment) when it was punctuation
+	// (a comma, a bracket, an operator), 0 otherwise.
+	var lastPunct byte
+	// A run of adjacent string literals: runStart is the offset of the
+	// first one (its prefix), runEnd the offset after the last, runLen how
+	// many there are; 0 when the last token wasn't a string literal.
+	runStart, runEnd, runLen := 0, 0, 0
+	endRun := func() {
+		if runLen > 1 {
+			edits = append(edits, insert{at: runStart, s: "("}, insert{at: runEnd, s: ")"})
+		}
+		runLen = 0
+	}
+	str := func(start, end int) {
+		if runLen > 0 {
+			add(runEnd, " +", 0)
+		} else {
+			runStart = start
+		}
+		runEnd = end
+		runLen++
+	}
 	for i := 0; i < len(src); {
 		c := src[i]
 		switch {
@@ -59,13 +107,19 @@ func pythonSource(src string) string {
 		case c == '\\' && i+1 < len(src) && (src[i+1] == '\n' || src[i+1] == '\r'):
 			i += 2 // line continuation outside a string
 			continue
+		case c == '\n' && len(stack) == 0:
+			endRun() // a newline outside brackets ends the statement
+			i++
+			continue
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f':
 			i++
 			continue
 		case c == '"' || c == '\'':
-			i = scanPyString(src, i, i, add)
+			end := scanPyString(src, i, i, add)
+			str(i, end)
+			i = end
 			prev = ")" // a string can be called in Python ("".join is a dot)
-			afterComma = false
+			lastPunct = 0
 			continue
 		case isIdentStart(c):
 			j := i
@@ -73,12 +127,15 @@ func pythonSource(src string) string {
 				j++
 			}
 			word := src[i:j]
-			afterComma = false
+			lastPunct = 0
 			if j < len(src) && (src[j] == '"' || src[j] == '\'') && isStringPrefix(word) {
-				i = scanPyString(src, i, j, add)
+				end := scanPyString(src, i, j, add)
+				str(i, end)
+				i = end
 				prev = ")"
 				continue
 			}
+			endRun()
 			if word == "for" && len(stack) > 0 {
 				stack[len(stack)-1].sawFor = true
 			}
@@ -86,28 +143,39 @@ func pythonSource(src string) string {
 			i = j
 			continue
 		case c >= '0' && c <= '9':
+			endRun()
 			// A number, which may be followed by letters (1e5, 0x1f, 1j).
 			for i < len(src) && (isIdentPart(src[i]) || src[i] == '.') {
 				i++
 			}
 			prev = ""
-			afterComma = false
+			lastPunct = 0
 			continue
 		case c == '(' || c == '[' || c == '{':
+			endRun()
 			call := c == '(' && (prev == ")" || (prev != "" && !pyKeywords[prev]))
-			stack = append(stack, frame{open: c, at: i, call: call})
+			n := len(stack)
+			arg := c == '(' && !call && n > 0 && stack[n-1].call && (lastPunct == '(' || lastPunct == ',' || lastPunct == '=')
+			stack = append(stack, frame{open: c, at: i, call: call, arg: arg})
 			prev = ""
 		case c == ')' || c == ']' || c == '}':
+			endRun()
 			if n := len(stack); n > 0 {
 				f := stack[n-1]
 				stack = stack[:n-1]
+				// A for directly in parentheses is a generator expression:
+				// a call's only argument or in parentheses of its own.
 				// f(x for x in y,) is a SyntaxError in Python too.
-				if c == ')' && f.open == '(' && f.call && f.sawFor && !f.sawComma && !afterComma {
-					edits = append(edits, insert{f.at + 1, "[", 0}, insert{i, "]", 0})
+				if c == ')' && f.open == '(' && f.sawFor && !f.sawComma && lastPunct != ',' {
+					if !f.call && !(f.arg && endsArg(src, i+1)) {
+						return "", unsupported(src, f.at, "a generator expression that isn't a call's argument, such as g = (x for x in y), is not supported in gottp's macros: gottp computes it as a list, which, unlike Python's generator, can be iterated more than once; write a list comprehension, [x for x in y], or pass the generator straight to the call that uses it")
+					}
+					edits = append(edits, insert{at: f.at + 1, s: "[", first: true}, insert{at: i, s: "]"})
 				}
 			}
 			prev = ")"
 		case c == ',':
+			endRun()
 			// A comma before the for is another argument; one after it is
 			// in the for's targets or iterable.
 			if n := len(stack); n > 0 && !stack[n-1].sawFor {
@@ -115,15 +183,29 @@ func pythonSource(src string) string {
 			}
 			prev = ""
 		default:
+			endRun()
 			prev = ""
 		}
-		afterComma = c == ','
+		lastPunct = c
 		i++
 	}
+	endRun()
 	if len(edits) == 0 {
-		return src
+		return src, nil
 	}
-	sort.SliceStable(edits, func(a, b int) bool { return edits[a].at < edits[b].at })
+	// At one offset, insertions go before a replacement (a string's
+	// prefix), a generator expression's "[" first, and the others in the
+	// order they were made.
+	sort.SliceStable(edits, func(a, b int) bool {
+		ea, eb := edits[a], edits[b]
+		if ea.at != eb.at {
+			return ea.at < eb.at
+		}
+		if (ea.del == 0) != (eb.del == 0) {
+			return ea.del == 0
+		}
+		return ea.first && !eb.first
+	})
 	var b strings.Builder
 	b.Grow(len(src) + len(edits))
 	last := 0
@@ -133,7 +215,46 @@ func pythonSource(src string) string {
 		last = e.at + e.del
 	}
 	b.WriteString(src[last:])
-	return b.String()
+	return b.String(), nil
+}
+
+// UnsupportedSyntaxError is the error of a macro block that uses Python
+// syntax gottp's macros don't support, where Python TTP runs it: gottp
+// refuses the block rather than run it differently.
+type UnsupportedSyntaxError struct {
+	Pos syntax.Position
+	Msg string
+}
+
+func (e *UnsupportedSyntaxError) Error() string { return fmt.Sprintf("%s: %s", e.Pos, e.Msg) }
+
+// unsupported returns the UnsupportedSyntaxError msg at offset at of src.
+func unsupported(src string, at int, msg string) error {
+	line := strings.Count(src[:at], "\n") + 1
+	col := at - strings.LastIndexByte(src[:at], '\n')
+	return &UnsupportedSyntaxError{Pos: syntax.MakePosition(&macroFileName, int32(line), int32(col)), Msg: msg}
+}
+
+var macroFileName = "<macro>"
+
+// endsArg reports whether the next token of src from offset i ends a
+// call's argument: a comma or the call's ")".
+func endsArg(src string, i int) bool {
+	for i < len(src) {
+		switch c := src[i]; {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f':
+			i++
+		case c == '\\' && i+1 < len(src) && (src[i+1] == '\n' || src[i+1] == '\r'):
+			i += 2
+		case c == '#':
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+		default:
+			return c == ',' || c == ')'
+		}
+	}
+	return false
 }
 
 // scanPyString scans the string literal whose prefix starts at start and
@@ -209,8 +330,22 @@ func scanPyString(src string, start, q int, add func(at int, s string, del int))
 				add(i+1, "u00", 1)
 			}
 			i += 2
-		case (n == 'u' || n == 'U' || n == 'N') && !isBytes:
-			i += 2 // Python's \u, \U and \N{name}; Starlark has no \N
+		case n == 'N' && !isBytes:
+			// Python's \N{name}, which Starlark doesn't have.
+			if j := strings.IndexByte(src[i:], '}'); i+2 < len(src) && src[i+2] == '{' && j > 0 {
+				if r, ok := lookupRuneName(src[i+3 : i+j]); ok {
+					esc := fmt.Sprintf(`\u%04x`, r)
+					if r > 0xffff {
+						esc = fmt.Sprintf(`\U%08x`, r)
+					}
+					add(i, esc, j+1)
+					i += j + 1
+					continue
+				}
+			}
+			i += 2
+		case (n == 'u' || n == 'U') && !isBytes:
+			i += 2 // Python's \u and \U, which Starlark has
 		default:
 			// Python keeps the backslash of an escape it doesn't know.
 			add(i, `\`, 0)
@@ -219,6 +354,50 @@ func scanPyString(src string, start, q int, add func(at int, s string, del int))
 	}
 	return i
 }
+
+// lookupRuneName returns the character Unicode names name, ignoring case,
+// as Python's \N{name}: a character's name, or CJK UNIFIED IDEOGRAPH-XXXX.
+// Python also knows Unicode's name aliases and Hangul syllable names; this
+// doesn't. A name is looked up by a scan of every character, which takes
+// up to about 10ms, so the answer is cached (runeNames).
+func lookupRuneName(name string) (rune, bool) {
+	if name == "" || strings.ContainsAny(name, "\n\\'\"") {
+		return 0, false
+	}
+	key := strings.ToUpper(name)
+	if hex, ok := strings.CutPrefix(key, "CJK UNIFIED IDEOGRAPH-"); ok {
+		r, err := strconv.ParseUint(hex, 16, 32)
+		if err == nil && (len(hex) == 4 || len(hex) == 5) && runenames.Name(rune(r)) == "<CJK Ideograph>" {
+			return rune(r), true
+		}
+		return 0, false
+	}
+	if r, ok := runeNames.Load(key); ok {
+		r := r.(rune)
+		return r, r >= 0
+	}
+	found := rune(-1)
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if n := runenames.Name(r); n != "" && n[0] != '<' && strings.EqualFold(n, name) {
+			found = r
+			break
+		}
+	}
+	if runeNamesLen.Add(1) <= maxRuneNames {
+		runeNames.Store(key, found)
+	}
+	return found, found >= 0
+}
+
+// runeNames caches lookupRuneName's answers, by upper-case name: the
+// character, or -1 for a name Unicode doesn't have. It keeps at most
+// maxRuneNames, so a stream of made-up names can't grow it without bound.
+var (
+	runeNames    sync.Map
+	runeNamesLen atomic.Int64
+)
+
+const maxRuneNames = 4096
 
 func isHex(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'

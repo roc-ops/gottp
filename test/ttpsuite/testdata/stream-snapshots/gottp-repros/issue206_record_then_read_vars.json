@@ -1,0 +1,7 @@
+{
+ "records": [
+  {"group_path":"system","src_range":[0,49],"record":{"hostname":"R1","site":"DC1"}},
+  {"group_path":"interfaces","src_range":[21,35],"record":{"host":"R1","intf":"Gi1","site":"DC1"}},
+  {"group_path":"interfaces","src_range":[35,49],"record":{"host":"R1","intf":"Gi2","site":"DC1"}}
+ ]
+}

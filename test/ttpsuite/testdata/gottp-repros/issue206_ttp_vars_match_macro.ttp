@@ -1,0 +1,10 @@
+<vars>
+myv = "X"
+</vars>
+<macro>
+def m(data):
+    return data + _ttp_["vars"]["myv"]
+</macro>
+<group name="i">
+interface {{ intf | macro("m") }}
+</group>

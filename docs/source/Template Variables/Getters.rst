@@ -36,12 +36,19 @@ On ``r1#show run`` followed by an interface, this gives ``{"info": {"hostname": 
 Variables in macros
 -------------------
 
-Python TTP gives macros the template variables in ``_ttp_["vars"]``. In gottp
-``_ttp_`` is an empty dict
-(`#206 <https://github.com/roc-ops/gottp/issues/206>`_), so a group macro that
-reads ``_ttp_["vars"]["hostname"]`` fails the parse with
-``key "vars" not in dict``. Until that is fixed, put the value on the record
-first (for example with ``set``) and read it from ``data`` in the macro.
+A macro reads the template variables, the getters' values and the values
+``record`` saved for the input in ``_ttp_["vars"]``, and the values ``record``
+and ``count(globvar=...)`` saved during the parse in ``_ttp_["global_vars"]``,
+as in Python TTP (`#206 <https://github.com/roc-ops/gottp/issues/206>`_). Both
+are read-only in gottp.
+
+.. code-block:: xml
+
+   <macro>
+   def add_host(data):
+       data["host"] = _ttp_["vars"].get("hostname", "unknown")
+       return data
+   </macro>
 
 Recording Variables
 -------------------
@@ -57,7 +64,7 @@ Variables can be recorded during parsing using the ``record`` match function or 
     ip address {{ ip }}
    </group>
 
-The recorded variable ``last_interface`` can then be accessed in other groups (macros can't read it, `#206 <https://github.com/roc-ops/gottp/issues/206>`_). As in Python TTP, ``record`` writes two places:
+The recorded variable ``last_interface`` can then be accessed in other groups (and in macros, through ``_ttp_["vars"]``). As in Python TTP, ``record`` writes two places:
 
 * the input's variables, which dynamic paths, ``<vars name>`` results and the group functions ``equal``, ``contains_val`` and ``exclude_val`` read for the rest of that input;
 * the parse-wide recorded variables, which group defaults (``set()`` on a line without text, ``default=``), and the group functions ``set`` and ``sformat`` read in later inputs too.

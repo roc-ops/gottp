@@ -60,6 +60,14 @@ func (e *JavaScriptEngine) RegisterMacroSource(source string) error {
 
 // ExecuteMacro executes a JavaScript macro function
 func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContext map[string]interface{}) (interface{}, error) {
+	res, _, err := e.ExecuteMacroArg(name, data, ttpContext)
+	return res, err
+}
+
+// ExecuteMacroArg is ExecuteMacro that also returns the macro's argument
+// as the macro left it, so a caller can keep what a macro changed in place
+// and returned nothing for (#188), as a Starlark macro's change is kept.
+func (e *JavaScriptEngine) ExecuteMacroArg(name string, data interface{}, ttpContext map[string]interface{}) (result, arg interface{}, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -71,7 +79,7 @@ func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContex
 		ttpObj := vm.NewObject()
 		for k, v := range ttpContext {
 			if err := ttpObj.Set(k, e.goToJS(vm, v)); err != nil {
-				return nil, fmt.Errorf("failed to set _ttp_ context: %w", err)
+				return nil, nil, fmt.Errorf("failed to set _ttp_ context: %w", err)
 			}
 		}
 		vm.Set("_ttp_", ttpObj)
@@ -79,7 +87,7 @@ func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContex
 		ttpObj := vm.NewObject()
 		for k, v := range e.ttpContext {
 			if err := ttpObj.Set(k, e.goToJS(vm, v)); err != nil {
-				return nil, fmt.Errorf("failed to set _ttp_ context: %w", err)
+				return nil, nil, fmt.Errorf("failed to set _ttp_ context: %w", err)
 			}
 		}
 		vm.Set("_ttp_", ttpObj)
@@ -98,13 +106,12 @@ func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContex
 	}
 
 	if !found {
-		return nil, notFound(name)
+		return nil, nil, notFound(name)
 	}
 
 	// Execute the macro source
-	_, err := vm.RunString(source)
-	if err != nil {
-		return nil, fmt.Errorf("failed to execute JavaScript macro: %w", err)
+	if _, err := vm.RunString(source); err != nil {
+		return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", err)
 	}
 
 	// Get the function. A name the source doesn't define is skipped, as
@@ -112,24 +119,24 @@ func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContex
 	// Python's TypeError, as TTP calls whatever the name holds.
 	val := vm.Get(name)
 	if val == nil {
-		return nil, notFound(name)
+		return nil, nil, notFound(name)
 	}
 	fn, ok := goja.AssertFunction(val)
 	if !ok {
-		return nil, notCallable(jsTypeName(val))
+		return nil, nil, notCallable(jsTypeName(val))
 	}
 
 	// Convert data to JS value
 	dataVal := e.goToJS(vm, data)
 
 	// Call the function
-	result, err := fn(goja.Undefined(), dataVal)
+	res, err := fn(goja.Undefined(), dataVal)
 	if err != nil {
-		return nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
+		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
 	}
 
 	// Convert result back to Go value
-	return e.jsToGo(result), nil
+	return e.jsToGo(res), e.jsToGo(dataVal), nil
 }
 
 // jsTypeName is the JavaScript type of v, as typeof gives it.

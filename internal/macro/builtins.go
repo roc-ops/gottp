@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"strings"
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
@@ -23,9 +24,10 @@ import (
 //     Python returns a complex number, which Starlark doesn't have.
 //
 // It also holds the helper that makes for loops iterate a string by its
-// characters (see wrapForIterables, #212). None of the names shadows a
-// Starlark built-in. A new dict is returned each call, so callers may add
-// to it.
+// characters (see wrapForIterables, #212). Only str and repr shadow a
+// Starlark built-in: they give a bytes value as Python's repr, b'...'
+// (#233), where Starlark's str decodes it, and otherwise call Starlark's.
+// A new dict is returned each call, so callers may add to it.
 func PythonBuiltins() starlark.StringDict {
 	return starlark.StringDict{
 		pyIterName:   starlark.NewBuiltin(pyIterName, pyIter),
@@ -39,7 +41,63 @@ func PythonBuiltins() starlark.StringDict {
 		"bin":        starlark.NewBuiltin("bin", pyIntString(2, "0b")),
 		"oct":        starlark.NewBuiltin("oct", pyIntString(8, "0o")),
 		"hex":        starlark.NewBuiltin("hex", pyIntString(16, "0x")),
+		"str":        pyStr,
+		"repr":       pyRepr,
 	}
+}
+
+// pyStr and pyRepr are str and repr (see pyBytesAsRepr). pyStr is one
+// value, so that isinstance knows it as str.
+var (
+	pyStr  = starlark.NewBuiltin("str", pyBytesAsRepr("str"))
+	pyRepr = starlark.NewBuiltin("repr", pyBytesAsRepr("repr"))
+)
+
+// pyBytesAsRepr returns str or repr: a bytes argument gives Python's repr
+// of it, and any other call is Starlark's built-in of that name.
+func pyBytesAsRepr(name string) func(*starlark.Thread, *starlark.Builtin, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
+	builtin := starlark.Universe[name].(*starlark.Builtin)
+	return func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		if len(args) == 1 && len(kwargs) == 0 {
+			if b, ok := args[0].(starlark.Bytes); ok {
+				return starlark.String(pyBytesRepr(string(b))), nil
+			}
+		}
+		return starlark.Call(thread, builtin, args, kwargs)
+	}
+}
+
+// pyBytesRepr is Python's repr of bytes b: b'...', in double quotes when b
+// has a single quote and no double quote, with \\, \t, \n, \r, the quote and
+// any byte outside printable ASCII escaped.
+func pyBytesRepr(b string) string {
+	quote := byte('\'')
+	if strings.IndexByte(b, '\'') >= 0 && strings.IndexByte(b, '"') < 0 {
+		quote = '"'
+	}
+	var sb strings.Builder
+	sb.WriteString("b")
+	sb.WriteByte(quote)
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		switch {
+		case c == quote || c == '\\':
+			sb.WriteByte('\\')
+			sb.WriteByte(c)
+		case c == '\t':
+			sb.WriteString(`\t`)
+		case c == '\n':
+			sb.WriteString(`\n`)
+		case c == '\r':
+			sb.WriteString(`\r`)
+		case c < 0x20 || c >= 0x7f:
+			fmt.Fprintf(&sb, `\x%02x`, c)
+		default:
+			sb.WriteByte(c)
+		}
+	}
+	sb.WriteByte(quote)
+	return sb.String()
 }
 
 // pyIntString returns bin, oct or hex, as Python 3's: an int (or bool) in
@@ -63,16 +121,6 @@ func pyIntString(base int, prefix string) func(*starlark.Thread, *starlark.Built
 			v.Neg(v)
 		}
 		return starlark.String(sign + prefix + v.Text(base)), nil
-	}
-}
-
-// addPythonBuiltins adds PythonBuiltins to predeclared, keeping any name
-// predeclared already defines.
-func addPythonBuiltins(predeclared starlark.StringDict) {
-	for name, fn := range PythonBuiltins() {
-		if _, ok := predeclared[name]; !ok {
-			predeclared[name] = fn
-		}
 	}
 }
 
@@ -239,6 +287,7 @@ func abs64(n int64) int64 {
 // to the type() names they stand for.
 var pyTypeNames = map[starlark.Value]string{
 	starlark.Universe["str"]:   "string",
+	pyStr:                      "string",
 	starlark.Universe["int"]:   "int",
 	starlark.Universe["float"]: "float",
 	starlark.Universe["bool"]:  "bool",

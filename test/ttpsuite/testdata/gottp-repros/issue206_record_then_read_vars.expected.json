@@ -1,0 +1,22 @@
+[
+ [
+  {
+   "system": {
+    "site": "DC1",
+    "hostname": "R1"
+   },
+   "interfaces": [
+    {
+     "intf": "Gi1",
+     "host": "R1",
+     "site": "DC1"
+    },
+    {
+     "intf": "Gi2",
+     "host": "R1",
+     "site": "DC1"
+    }
+   ]
+  }
+ ]
+]

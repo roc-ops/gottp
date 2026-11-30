@@ -1,0 +1,14 @@
+<vars name="counters">
+interfaces_up = 0
+</vars>
+
+<group name="interfaces*">
+{{ interface }}  {{ ip }}  YES {{ ignore }}  {{ status | equal("up") | count(var="interfaces_up", globvar="overall_interfaces_up") }}   {{ protocol }}
+</group>
+
+<output macro="add_glob_counters"/>
+
+<macro>
+def add_glob_counters(data):
+    data.append({ "overall_interfaces_up": _ttp_["global_vars"]["overall_interfaces_up"] })
+</macro>

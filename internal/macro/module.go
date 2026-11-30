@@ -1,0 +1,182 @@
+package macro
+
+import (
+	"fmt"
+	"strings"
+
+	"go.starlark.net/starlark"
+)
+
+// StarlarkModule is one parse's run of a StarlarkEngine's macro blocks.
+// Python TTP runs a template's <macro> blocks once, and its macros may then
+// change the blocks' globals: a counter, a cache, a shared default record
+// (#190). A StarlarkEngine is shared by every parse of a compiled template,
+// so its own globals stay frozen, and each parse runs the blocks again in a
+// module of its own: the parse's macros change only the module's globals,
+// never another parse's.
+//
+// A module belongs to one parse and is not safe for concurrent use.
+type StarlarkModule struct {
+	engine  *StarlarkEngine
+	globals map[string]starlark.Value
+}
+
+// starlarkBlock is a registered macro block: its program, and the globals
+// of its run at registration when every parse may share them (shared).
+type starlarkBlock struct {
+	prog   *starlark.Program
+	shared starlark.StringDict
+}
+
+// newStarlarkBlock returns the block of prog, compiled from source, whose
+// run at registration gave globals. A parse can share those globals, and
+// skip running the block again, when none of them can be changed: every
+// one is a function, a built-in or an immutable value (not a dict, list or
+// set, not a function with such a default or a closure), since Starlark,
+// like Python without a global statement, gives a function no way to
+// rebind a global. The block must not read _ttp_, which differs from parse
+// to parse.
+func newStarlarkBlock(prog *starlark.Program, source string, globals starlark.StringDict) starlarkBlock {
+	b := starlarkBlock{prog: prog}
+	if strings.Contains(source, "_ttp_") {
+		return b
+	}
+	for _, v := range globals {
+		if !immutable(v) {
+			return b
+		}
+	}
+	b.shared = globals
+	return b
+}
+
+// immutable reports whether nothing can change v (see newStarlarkBlock).
+func immutable(v starlark.Value) bool {
+	switch v := v.(type) {
+	case starlark.NoneType, starlark.Bool, starlark.Int, starlark.Float, starlark.String, starlark.Bytes, *starlark.Builtin:
+		return true
+	case starlark.Tuple:
+		for _, x := range v {
+			if !immutable(x) {
+				return false
+			}
+		}
+		return true
+	case *starlark.Function:
+		if v.NumFreeVars() > 0 {
+			return false
+		}
+		for i := 0; i < v.NumParams(); i++ {
+			if d := v.ParamDefault(i); d != nil && !immutable(d) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// NewModule runs the engine's macro blocks, in the order they were
+// registered, with ttp's value as their _ttp_ (an empty dict when ttp is
+// nil; see NewTTPDict), and returns their globals as a module. A block
+// whose globals every parse can share (newStarlarkBlock) isn't run again,
+// and ttp is called only when a block is. The blocks' top-level code sees
+// a _ttp_ from NewTTPDict as TTP's top-level code sees its _ttp_ when it
+// loads the template, with empty vars, global_vars and macro; the macros
+// see the parse's. A block's top-level code that raises fails it: it ran
+// once already at the compile, with the same _ttp_, so this is code that
+// differs from run to run.
+func (e *StarlarkEngine) NewModule(ttp func() starlark.Value) (*StarlarkModule, error) {
+	e.mu.RLock()
+	blocks := e.blocks
+	all := e.globals
+	var predeclared starlark.StringDict
+	for _, b := range blocks {
+		if b.shared == nil {
+			predeclared = make(starlark.StringDict, len(e.predeclared)+1)
+			for k, v := range e.predeclared {
+				predeclared[k] = v
+			}
+			break
+		}
+	}
+	e.mu.RUnlock()
+	if predeclared == nil {
+		// Every block's globals can be shared: they are the engine's.
+		return &StarlarkModule{engine: e, globals: all}, nil
+	}
+	var ttpValue starlark.Value = starlark.NewDict(0)
+	if ttp != nil {
+		ttpValue = ttp()
+	}
+	predeclared["_ttp_"] = ttpValue
+	// The blocks' top-level code sees TTP's load-time _ttp_; the macros,
+	// when they run, see the parse's.
+	t, _ := ttpValue.(*ttpDict)
+	if t != nil {
+		t.loading = true
+	}
+	m := &StarlarkModule{engine: e, globals: make(map[string]starlark.Value)}
+	for _, b := range blocks {
+		globals := b.shared
+		if globals == nil {
+			var err error
+			e.runs.Add(1)
+			if globals, err = initBlock(b.prog, predeclared); err != nil {
+				return nil, fmt.Errorf("macro block failed: %w", err)
+			}
+		}
+		for k, v := range globals {
+			m.globals[k] = v
+		}
+	}
+	if t != nil {
+		t.loading = false
+		t.setMacros(m.globals)
+	}
+	return m, nil
+}
+
+// ExecuteMacroStarlarkOn is StarlarkEngine.ExecuteMacroStarlarkOn on the
+// module's globals.
+func (m *StarlarkModule) ExecuteMacroStarlarkOn(thread *starlark.Thread, name string, dataVal starlark.Value) (starlark.Value, error) {
+	return callMacro(thread, name, m.globals[name], dataVal)
+}
+
+// ExecuteMacro runs macro name on data, a Go value, and returns its result
+// as a Go value.
+func (m *StarlarkModule) ExecuteMacro(name string, data interface{}) (interface{}, error) {
+	res, err := m.ExecuteMacroStarlarkOn(nil, name, m.engine.goToStarlark(data))
+	if err != nil {
+		return nil, err
+	}
+	return m.engine.starlarkToGo(res), nil
+}
+
+// GoToStarlark converts a Go value to a Starlark value.
+func (m *StarlarkModule) GoToStarlark(v interface{}) starlark.Value { return m.engine.goToStarlark(v) }
+
+// StarlarkToGo converts a Starlark value to a Go value.
+func (m *StarlarkModule) StarlarkToGo(v starlark.Value) interface{} { return m.engine.starlarkToGo(v) }
+
+// callMacro calls fn, the value of the macro name (nil when no block
+// defines it, which fails with ErrMacroNotFound), on dataVal, on thread (a
+// new one when nil).
+func callMacro(thread *starlark.Thread, name string, fn starlark.Value, dataVal starlark.Value) (starlark.Value, error) {
+	if fn == nil {
+		return nil, notFound(name)
+	}
+	if thread == nil {
+		thread = &starlark.Thread{Name: "macro"}
+	}
+	callable, ok := fn.(starlark.Callable)
+	if !ok {
+		// Python TTP calls whatever the name holds.
+		return nil, notCallable(fn.Type())
+	}
+	result, err := starlark.Call(thread, callable, starlark.Tuple{dataVal}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to call macro function %s: %w", name, nameError(err))
+	}
+	return result, nil
+}

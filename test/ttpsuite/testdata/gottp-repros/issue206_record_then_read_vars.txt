@@ -1,0 +1,4 @@
+hostname R1
+site DC1
+interface Gi1
+interface Gi2

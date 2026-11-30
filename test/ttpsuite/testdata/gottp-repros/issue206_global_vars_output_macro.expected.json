@@ -1,0 +1,39 @@
+[
+ [
+  {
+   "counters": {
+    "interfaces_up": 2
+   },
+   "interfaces": [
+    {
+     "interface": "GigabitEthernet0/2",
+     "ip": "unassigned",
+     "status": "up",
+     "protocol": "up"
+    },
+    {
+     "interface": "GigabitEthernet0/3",
+     "ip": "unassigned",
+     "status": "up",
+     "protocol": "up"
+    }
+   ]
+  },
+  {
+   "counters": {
+    "interfaces_up": 1
+   },
+   "interfaces": [
+    {
+     "interface": "Vlan41",
+     "ip": "172.29.52.34",
+     "status": "up",
+     "protocol": "up"
+    }
+   ]
+  },
+  {
+   "overall_interfaces_up": 3
+  }
+ ]
+]

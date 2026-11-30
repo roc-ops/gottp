@@ -1,0 +1,11 @@
+<macro>
+def f(data):
+    data["s"] = str(b"x")
+    data["r"] = repr(b"it's")
+    data["e"] = str(b"a\tb\x00")
+    data["plain"] = str(5)
+    return data
+</macro>
+<group name="g" macro="f">
+x {{ x }}
+</group>

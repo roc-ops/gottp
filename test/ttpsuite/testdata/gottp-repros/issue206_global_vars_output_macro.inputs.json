@@ -1,0 +1,4 @@
+[
+ {"name": "device-1", "data": "device-1#show ip int brief\nInterface              IP-Address      OK? Method Status                Protocol\nGigabitEthernet0/2     unassigned      YES unset  up                    up\nGigabitEthernet0/3     unassigned      YES unset  up                    up\nGigabitEthernet0/4     unassigned      YES unset  down                  down\n"},
+ {"name": "device-2", "data": "device-2#show ip int brief\nInterface              IP-Address      OK? Method Status                Protocol\nVlan20                 172.29.50.3     YES NVRAM  down                  down\nVlan41                 172.29.52.34    YES NVRAM  up                    up\nGigabitEthernet0/1     unassigned      YES unset  down                  down\n"}
+]

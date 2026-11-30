@@ -250,7 +250,17 @@ type CompiledMacro struct {
 	Language   string // "starlark", "javascript", "python"
 	Source     string // macro source code
 	Attributes map[string]string
+	// loaded is a Starlark block as the compile loaded it, for every
+	// Runtime to register without running it again (Loaded). It isn't
+	// serialized: a template loaded from its serialized form runs each
+	// block again for each Runtime.
+	loaded *macroengine.LoadedBlock
 }
+
+// Loaded returns the Starlark block as the compile loaded it, or nil (a
+// block of another language, one that failed, or a template not compiled
+// in this process).
+func (m *CompiledMacro) Loaded() *macroengine.LoadedBlock { return m.loaded }
 
 // Compiler compiles templates into CompiledTemplate structures
 type Compiler struct {
@@ -550,17 +560,19 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		compiled.Macros = append(compiled.Macros, compiledMacro)
 
 		// A block whose top-level code raises fails Python TTP's template
-		// load (load_python_exec catches only SyntaxError).
+		// load (load_python_exec catches only SyntaxError). The block is
+		// loaded once here, and each Runtime registers it as loaded.
 		var macroWarnings []string
 		if macro.Language == "" || macro.Language == "starlark" {
-			check := macroengine.CheckStarlarkSource
-			if tmpl.Sandbox {
-				check = macroengine.CheckStarlarkSourceQuiet
-			}
-			raised, err := check(macro.Content)
+			loaded, raised, err := macroengine.LoadStarlarkBlock(macro.Content, tmpl.Sandbox)
 			if raised {
 				return nil, fmt.Errorf("macro: %v; Python TTP fails to load the template with this exception", err)
 			}
+			if macroengine.IsGottpRefusal(err) {
+				// gottp's own refusal, of a block Python TTP runs.
+				return nil, fmt.Errorf("macro: %w", err)
+			}
+			compiledMacro.loaded = loaded
 			// Validate macro source for Python-specific syntax that's not
 			// compatible with Starlark, with the check's result, so the
 			// block's top-level code runs once here.

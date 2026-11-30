@@ -1,0 +1,8 @@
+{
+ "records": [
+  {"group_path":"interfaces","src_range":[0,42],"record":{"desc":"uplink to core","intf":"Gi1"}},
+  {"group_path":"interfaces","src_range":[42,121],"record":{"desc":"access port","intf":"Gi2"}},
+  {"group_path":"ospf","src_range":[81,101],"record":{"desc":"uplink to core","intf":"Gi1"}},
+  {"group_path":"ospf","src_range":[101,121],"record":{"desc":"unknown","intf":"Gi3"}}
+ ]
+}

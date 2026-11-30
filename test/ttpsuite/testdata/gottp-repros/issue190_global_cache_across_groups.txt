@@ -1,0 +1,6 @@
+interface Gi1
+ description uplink to core
+interface Gi2
+ description access port
+ ospf interface Gi1
+ ospf interface Gi3

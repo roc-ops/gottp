@@ -1,0 +1,16 @@
+<macro>
+descriptions = {}
+def save(data):
+    descriptions[data["intf"]] = data.get("desc", "")
+    return data
+def lookup(data):
+    data["desc"] = descriptions.get(data["intf"], "unknown")
+    return data
+</macro>
+<group name="interfaces" macro="save">
+interface {{ intf }}
+ description {{ desc | ORPHRASE }}
+</group>
+<group name="ospf" macro="lookup">
+ ospf interface {{ intf }}
+</group>

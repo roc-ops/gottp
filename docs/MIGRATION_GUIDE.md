@@ -115,6 +115,17 @@ Groups read their attributes and child tags as Python TTP does:
 - **`lookup()` finds a value by its Python value** ([#75](https://github.com/roc-ops/gottp/issues/75)), as in TTP. A value after `to_int` no longer finds an ini, csv or json table's key, or a `ParseOptions.Lookups` key, which are strings; drop the `to_int` before the lookup, or write the table's keys as ints in a python or yaml table. A string match no longer finds a yaml table's int key (`65100:`); quote the key (`"65100":`).
 - **A tag that its own end tag doesn't close fails the compile** ([#305](https://github.com/roc-ops/gottp/issues/305)), as TTP fails to load the template: an `<input>` inside a group without `</input>`, or a `<group>` without `</group>`. Close the tag where it ends; v0.1.14 closed it at the next end tag, so the lines after it went into it.
 
+### Macros
+
+Starlark macros run more of TTP's macro code, which can change the results of a template whose macros used to be skipped or failed ([#190](https://github.com/roc-ops/gottp/issues/190), [#205](https://github.com/roc-ops/gottp/issues/205), [#206](https://github.com/roc-ops/gottp/issues/206), [#228](https://github.com/roc-ops/gottp/issues/228), [#233](https://github.com/roc-ops/gottp/issues/233), [#188](https://github.com/roc-ops/gottp/issues/188), [#85](https://github.com/roc-ops/gottp/issues/85)):
+
+- **Blocks that were skipped now run.** A `<macro>` block with top-level `if`, `for` or `while`, a top-level name assigned twice, a `while` loop, a generator expression in its own parentheses as a call's argument (`sum((x for x in y))`), adjacent string literals (`"a" "b"`) or a `\N{name}` escape compiled with a `GetWarnings()` entry and was skipped, so its macros were "not found" and the data was kept. Now the macros run. Check the templates that had such a warning. A generator expression that isn't a call's argument (`g = (x for x in y)`), which was skipped the same way, now fails the compile: write a list comprehension.
+- **A macro that calls itself, or changes a module-level dict or list, runs.** It used to fail the parse (`called recursively`, `cannot insert into frozen hash table`). A block's globals start afresh for each `Parse`, so a counter counts within one parse, also when parses of one compiled template run at once.
+- **`_ttp_` holds data.** `_ttp_["vars"]` and `_ttp_["global_vars"]` are the parse's variables, so a macro that read them, which failed (`key "vars" not in dict`) or, in a match variable macro, kept the value, gets the value. `_ttp_` is read-only: a macro that wrote to it, which did nothing, now fails the parse. Write the value with `record()`. Reading `_ttp_["match"]` or TTP's other functions and objects fails with an error naming the key.
+- **`str(b"x")` and `repr(b"x")` are `"b'x'"`**, as in Python; `str` gave the bytes decoded (`"x"`).
+- **A JavaScript group or output macro keeps its in-place changes** when it returns `undefined`, `null`, `true` or `1`. A group macro that returned `1` used to replace the record with `1`.
+- **A macro passed in `ParseOptions.Functions.Macro` runs only in that `Parse`.** It stayed registered on the compiled template, so a later `Parse` without it, or a concurrent one, could run it. Pass it to every `Parse` that needs it, or use `CompileOptions.Functions.Macro`.
+
 ## Upgrading to v0.1.14
 
 v0.1.14 makes GoTTP's matching and results follow Python TTP 0.10.1 much more closely. Several changes alter the results of existing templates. Re-run your templates against known inputs before you upgrade, and read `CompiledTemplate.GetWarnings()`: many templates that now behave differently also produce a warning. This section lists the changes most likely to affect you; [CHANGELOG.md](../CHANGELOG.md#v0114---2026-11-29) lists every change, and its Breaking changes section the ones most likely to change a working template.
@@ -246,7 +257,7 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **`default()` without a regex** keeps a lazy `.*?` regex, so it also matches an empty or missing last column. TTP uses `WORD` and drops the line.
 - **`set()` on a line with text** is applied whenever the line matches. TTP applies it only when the line is exactly that text. GoTTP warns where the two differ.
 - **`{{ _start_ | re(...) }}`** applies the `re()`. TTP ignores it.
-- **`_ttp_` is empty in macros** ([#206](https://github.com/roc-ops/gottp/issues/206)).
+- **`_ttp_` in macros** holds `vars`, `global_vars`, `macro` and `python_major_version`, read-only, but not TTP's functions (`_ttp_["match"]["to_ip"]`) or Python objects ([#206](https://github.com/roc-ops/gottp/issues/206)).
 - **Group `lookup` is not supported** ([#75](https://github.com/roc-ops/gottp/issues/75)), nor is output `validate` ([#80](https://github.com/roc-ops/gottp/issues/80)). Output `validate_yangson` and `format="n2g"` fail the parse ([#276](https://github.com/roc-ops/gottp/issues/276), [#277](https://github.com/roc-ops/gottp/issues/277)).
 - **A top `<template>` with child templates and groups of its own** has its own tags (its `<input>` tags included) parsed as a template of their own, the last item of the results, after the children's, where TTP ignores them. The children's results are TTP's, in TTP's positions. A child's own child templates are part of that child; TTP drops them ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)). `GetWarnings()` names the case.
 - **`<extend>`** keeps template content that TTP drops while it expands the tag: the template lines after the tag, an `<extend>` right after one that adds no tags, and the `<vars>`, `<input>`, `<lookup>`, `<output>` and `<macro>` tags of a template that an extended template extends ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)).
@@ -279,8 +290,8 @@ def process(data):
 
 Macros that won't run:
 
-- macros that read `_ttp_` ([#206](https://github.com/roc-ops/gottp/issues/206))
-- macros that use f-strings, `import`, `try`, `while`, classes or the other syntax Starlark lacks ([#228](https://github.com/roc-ops/gottp/issues/228), [#205](https://github.com/roc-ops/gottp/issues/205)). The block is skipped, and `GetWarnings()` says why.
+- macros that use TTP's functions or objects through `_ttp_` (`_ttp_["match"]["to_ip"]`, `_ttp_["results_object"]`), or write to `_ttp_` ([#206](https://github.com/roc-ops/gottp/issues/206)); reading `_ttp_["vars"]` and `_ttp_["global_vars"]` works
+- macros that use f-strings, `import`, `try`, `with`, classes or the other syntax Starlark lacks ([#228](https://github.com/roc-ops/gottp/issues/228)). The block is skipped, and `GetWarnings()` says why.
 
 `language="python"` needs a `-tags python` build, which doesn't compile in this release ([#104](https://github.com/roc-ops/gottp/issues/104)). Rewrite such macros for Starlark, or as Go functions with `CompileOptions.Functions.Macro`. See [Macro Tag](source/Macro%20Tag/).
 

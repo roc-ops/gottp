@@ -1,0 +1,10 @@
+<macro>
+def m(data):
+    gen = (c for c in data["n"])
+    data["first"] = list(gen)
+    data["second"] = list(gen)
+    return data
+</macro>
+<group name="g" macro="m">
+x {{ n }}
+</group>

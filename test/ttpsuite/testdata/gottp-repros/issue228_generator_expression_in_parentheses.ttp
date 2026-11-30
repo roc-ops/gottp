@@ -1,0 +1,10 @@
+<macro>
+def m(data):
+    data["l"] = list((c for c in data["n"]))
+    data["total"] = sum((int(c) for c in data["n"] if c.isdigit()))
+    data["joined"] = "-".join(sorted((c.upper() for c in data["n"])))
+    return data
+</macro>
+<group name="g" macro="m">
+x {{ n }}
+</group>

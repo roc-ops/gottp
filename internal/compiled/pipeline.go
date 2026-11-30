@@ -12,6 +12,7 @@ import (
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/functions/group"
+	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/pattern"
 )
 
@@ -942,8 +943,8 @@ func (r *Runtime) itemizeToPath(ic *itemizeCtx, path []string, rec map[string]in
 // its argument in place and returns None keeps the change (#97). A Go macro
 // gets the Go map; it may change it in place and return nil to keep it.
 func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}) (interface{}, bool, error) {
-	engine := r.macroRegistry.GetStarlarkEngine()
-	useStarlark := pl.macroLang == "starlark" && engine != nil
+	useStarlark := pl.macroLang == "starlark"
+	var engine *macro.StarlarkModule
 	// sv holds the data as Starlark while Starlark macros run; nil when the
 	// data is the Go value in value.
 	var sv starlark.Value
@@ -955,16 +956,13 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 		value, sv = engine.StarlarkToGo(sv), nil
 	}
 	for _, name := range names {
-		if r.macroRegistry.HasGoMacro(name) {
+		if fn, ok := r.goMacro(name); ok {
 			if sv != nil {
 				toGo()
 			}
-			res, err := r.macroRegistry.ExecuteMacro("go", name, value, nil)
+			res, err := macro.RunGoMacro(name, fn, value, nil)
 			if err != nil {
-				if !macroErrorIsNotFound(err) {
-					return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
-				}
-				continue
+				return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
 			}
 			switch v := res.(type) {
 			case bool:
@@ -979,6 +977,13 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 			continue
 		}
 		if useStarlark {
+			if engine == nil {
+				m, err := r.starlarkMacros()
+				if err != nil {
+					return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
+				}
+				engine = m
+			}
 			arg := sv
 			if arg == nil {
 				arg = engine.GoToStarlark(value)
@@ -986,7 +991,7 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 			if thread == nil {
 				thread = &starlark.Thread{Name: "macro"}
 			}
-			res, err := engine.ExecuteMacroStarlarkOn(thread, name, arg, nil)
+			res, err := engine.ExecuteMacroStarlarkOn(thread, name, arg)
 			if err != nil {
 				if !macroErrorIsNotFound(err) {
 					return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
@@ -1004,25 +1009,23 @@ func (r *Runtime) runMacros(pl *groupPipeline, names []string, value interface{}
 			}
 			continue
 		}
-		res, err := r.macroRegistry.ExecuteMacro(pl.macroLang, name, value, nil)
+		res, arg, err := r.execMacro(pl.macroLang, name, value)
 		if err != nil {
 			if !macroErrorIsNotFound(err) {
 				return nil, false, fmt.Errorf("group macro %s failed: %w", name, err)
 			}
 			continue // not found: skipped, as in TTP
 		}
-		switch v := res.(type) {
-		case nil:
-		case bool:
-			if !v {
-				return nil, false, nil
-			}
-		case map[string]interface{}:
-			if v != nil {
-				value = v
-			}
-		default:
-			value = v
+		if b, ok := res.(bool); ok && !b {
+			return nil, false, nil
+		}
+		if macroKeepsData(res) {
+			// Kept, with what the macro changed in place (#188).
+			value = arg
+			continue
+		}
+		if m, ok := res.(map[string]interface{}); !ok || m != nil {
+			value = res
 		}
 	}
 	if sv != nil {

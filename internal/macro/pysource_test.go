@@ -3,6 +3,7 @@ package macro
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"reflect"
@@ -31,10 +32,31 @@ func TestPythonSource(t *testing.T) {
 		{"f(x for x in y,  # c\n)", "f(x for x in y,  # c\n)"},
 		// a comma in a comment isn't a trailing comma
 		{"any(c.isdigit() for c in s  # trailing,\n)", "any([c.isdigit() for c in s  # trailing,\n])"},
-		{`f(a, (b for b in c))`, `f(a, (b for b in c))`},
-		{`x = (b for b in c)`, `x = (b for b in c)`},
-		{`if (b for b in c): pass`, `if (b for b in c): pass`},
-		{`return (b for b in c)`, `return (b for b in c)`},
+		// a generator expression in parentheses of its own that is a
+		// call's argument (#228)
+		{`f(a, (b for b in c))`, `f(a, ([b for b in c]))`},
+		{`sum((x for x in y))`, `sum(([x for x in y]))`},
+		{`f((x for x in y), b)`, `f(([x for x in y]), b)`},
+		{`f(k=(x for x in y))`, `f(k=([x for x in y]))`},
+		{"f((x for x in y)  # c\n)", "f(([x for x in y])  # c\n)"},
+		{`x = (a, b)`, `x = (a, b)`},
+		// a generator expression whose item starts with a run of adjacent
+		// string literals: the generator's "[" goes before the run's "("
+		{`"-".join("a" "b" for c in [1, 2])`, `"-".join([("a" + "b") for c in [1, 2]])`},
+		{`f(("a" "b" for c in y))`, `f(([("a" + "b") for c in y]))`},
+		{`f(u"a" "b" for c in y)`, `f([("a" + "b") for c in y])`},
+		{`f(x for x in "a" "b")`, `f([x for x in ("a" + "b")])`},
+		// adjacent string literals are joined (#228)
+		{`"a" "b"`, `("a" + "b")`},
+		{`u"x" "y"`, `("x" + "y")`},
+		{`"%s-" "%s" % v`, `("%s-" + "%s") % v`},
+		{"x = (\"a\"\n     \"b\")", "x = ((\"a\" +\n     \"b\"))"},
+		{"x = \"a\" \\\n    'b'", "x = (\"a\" + \\\n    'b')"},
+		{"x = \"a\"\ny = \"b\"", "x = \"a\"\ny = \"b\""},
+		{`f("a", "b")`, `f("a", "b")`},
+		{`"a" + "b"`, `"a" + "b"`},
+		{`"a" "b".upper()`, `("a" + "b").upper()`},
+		{`"a" r"\d" b`, `("a" + r"\d") b`},
 		{`f([x for x in y])`, `f([x for x in y])`},
 		{`f({k: v for k, v in y})`, `f({k: v for k, v in y})`},
 		{`f("x for x in y")`, `f("x for x in y")`},
@@ -50,7 +72,11 @@ func TestPythonSource(t *testing.T) {
 		{`b"\u00e9\N{X}\d"`, `b"\\u00e9\\N{X}\\d"`},
 		{`u"\S"`, `"\\S"`},
 		// valid escapes, raw strings, f-strings and comments are left alone
-		{`"\n\t\r\\\'\"\a\b\f\v\0\177\x41\u00e9\U0001F600\N{BULLET}"`, `"\n\t\r\\\'\"\a\b\f\v\0\177\x41\u00e9\U0001F600\N{BULLET}"`},
+		{`"\n\t\r\\\'\"\a\b\f\v\0\177\x41\u00e9\U0001F600"`, `"\n\t\r\\\'\"\a\b\f\v\0\177\x41\u00e9\U0001F600"`},
+		// \N{name} becomes the character's \u or \U escape (#228)
+		{`"\N{BULLET}\N{degree sign}\N{GRINNING FACE}\N{CJK UNIFIED IDEOGRAPH-4E00}"`, `"\u2022\u00b0\U0001f600\u4e00"`},
+		{`"\N{NO SUCH NAME}"`, `"\N{NO SUCH NAME}"`},
+		{`r"\N{BULLET}"`, `r"\N{BULLET}"`},
 		{"\"a\\\nb\"", "\"a\\\nb\""},
 		{`r"\S+\"" + R'\d'`, `r"\S+\"" + r'\d'`},
 		{`rb"\S" + Br"\d"`, `rb"\S" + rb"\d"`},
@@ -70,11 +96,42 @@ func TestPythonSource(t *testing.T) {
 		{`bar"\S"`, `bar"\\S"`},
 	}
 	for _, tt := range tests {
-		if got := pythonSource(tt.in); got != tt.want {
+		got, err := pythonSource(tt.in)
+		if err != nil {
+			t.Errorf("pythonSource(%q): %v", tt.in, err)
+			continue
+		}
+		if got != tt.want {
 			t.Errorf("pythonSource(%q)\n got %q\nwant %q", tt.in, got, tt.want)
 		}
-		if got := pythonSource(tt.in); strings.Count(got, "\n") != strings.Count(tt.in, "\n") {
+		if strings.Count(got, "\n") != strings.Count(tt.in, "\n") {
 			t.Errorf("pythonSource(%q) changed the line count", tt.in)
+		}
+	}
+}
+
+// TestPythonSource_GeneratorNotArgument checks that a generator
+// expression that isn't a call's argument fails, naming the construct and
+// its position, rather than being computed as a list, which can be
+// iterated twice where Python's generator can't.
+func TestPythonSource_GeneratorNotArgument(t *testing.T) {
+	for _, tt := range []struct{ in, pos string }{
+		{`x = (b for b in c)`, "<macro>:1:5"},
+		{`if (b for b in c): pass`, "<macro>:1:4"},
+		{"def f():\n    return (b for b in c)", "<macro>:2:12"},
+		{`x = (a for a in b), c`, "<macro>:1:5"},
+		{`f((x for x in y) + z)`, "<macro>:1:3"},
+		{`f((x for x in y)[0])`, "<macro>:1:3"},
+		{`[(x for x in y)]`, "<macro>:1:2"},
+	} {
+		_, err := pythonSource(tt.in)
+		var u *UnsupportedSyntaxError
+		if !errors.As(err, &u) {
+			t.Errorf("pythonSource(%q): error %v, want an UnsupportedSyntaxError", tt.in, err)
+			continue
+		}
+		if !strings.HasPrefix(err.Error(), tt.pos+": ") || !strings.Contains(err.Error(), "generator expression") {
+			t.Errorf("pythonSource(%q): error %q, want one at %s naming the generator expression", tt.in, err, tt.pos)
 		}
 	}
 }
@@ -123,6 +180,33 @@ var pythonSourceCases = []string{
 
 def f():
     return list("ab")`,
+	// #228
+	`def f():
+    return list((c.upper() for c in "ab")), sum((int(c) for c in "123")), max((len(w) for w in ["a", "abc"]))`,
+	`def f():
+    return "-".join("a" "b" for c in [1, 2]), list(("x" 'y' for c in "ab")), sorted(c for c in "b" "a")`,
+	`def f():
+    return u"x" "y", ("interface " "Gi1"
+        " up"), "%s-" "%s" % ("a", "b"), "a" 'b'.upper()`,
+	`def f():
+    return "\N{BULLET} \N{degree sign}\N{GRINNING FACE}", "\N{EM DASH}"`,
+	// #233
+	`def f():
+    return str(b"x"), repr(b"it's"), str(b'say "hi"'), str(b"a\tb\x00\xff\\"), str(5), str("s"), isinstance("s", str)`,
+	// #205
+	`N = 0
+for i in range(3):
+    N += i
+if N > 2:
+    N = N * 10
+def fact(n):
+    return 1 if n <= 1 else n * fact(n - 1)
+def f():
+    i, out = 0, []
+    while len(out) != 3:
+        out.append(i)
+        i += 1
+    return N, fact(5), out`,
 }
 
 // TestPythonSourceDifferential runs each of pythonSourceCases in Python
@@ -180,14 +264,25 @@ print(json.dumps(out))
 func TestLoadStarlarkSource_PythonOnlyErrors(t *testing.T) {
 	for _, src := range []string{
 		"def f():\n    return f\"{1}\"\n",
-		"def f():\n    return (x for x in [1])\n",
-		"def f():\n    return \"\\N{BULLET}\"\n",
+		"def f():\n    return \"\\N{NO SUCH NAME}\"\n",
 	} {
 		_, err := LoadStarlarkSource(src, PythonBuiltins())
 		if err == nil {
 			t.Errorf("%q: compiled, want an error", src)
 		} else if !strings.Contains(err.Error(), ":2:") {
 			t.Errorf("%q: error %v, want it on line 2", src, err)
+		}
+	}
+}
+
+// BenchmarkLoadNamedEscape loads a block with a \N{name} escape at the end
+// of Unicode's name table, which is looked up once and then cached.
+func BenchmarkLoadNamedEscape(b *testing.B) {
+	src := "SEP = \"\\N{TAG LATIN SMALL LETTER Z}\"\n"
+	predeclared := PythonBuiltins()
+	for i := 0; i < b.N; i++ {
+		if _, err := LoadStarlarkSource(src, predeclared); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

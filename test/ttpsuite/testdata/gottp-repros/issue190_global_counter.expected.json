@@ -1,0 +1,23 @@
+[
+ [
+  {
+   "interfaces": [
+    {
+     "intf": "Gi1",
+     "index": 1,
+     "before": ""
+    },
+    {
+     "intf": "Gi2",
+     "index": 2,
+     "before": "Gi1"
+    },
+    {
+     "intf": "Gi3",
+     "index": 3,
+     "before": "Gi1,Gi2"
+    }
+   ]
+  }
+ ]
+]
