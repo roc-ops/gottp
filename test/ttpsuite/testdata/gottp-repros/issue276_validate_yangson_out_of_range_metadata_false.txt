@@ -1,0 +1,2 @@
+device r1
+ mtu 10

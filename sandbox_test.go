@@ -191,6 +191,13 @@ var sandboxCases = []sandboxCase{
 		effect:   resultHas("from-dir-input"),
 	},
 	{
+		name:     "validate_yangson output function",
+		files:    map[string]string{"y/m.yang": "module m { namespace \"urn:m\"; prefix m; container g { leaf k { type string; } } }"},
+		template: "<group name=\"m:g\">\nkey {{ k }}\n</group>\n<output validate_yangson=\"'y'\"/>",
+		want:     `output function validate_yangson reads YANG module files`,
+		effect:   resultHas(`"valid":{"0":true}`),
+	},
+	{
 		name:     "returner file",
 		template: "<group name=\"g\">\nkey {{ k }}\n</group>\n<output returner=\"file\" url=\"out/\" filename=\"x.txt\"/>",
 		want:     `returner="file" writes a file`,

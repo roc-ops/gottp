@@ -60,10 +60,9 @@ change the result. A template saved by an older gottp, which doesn't keep
 its ``<vars>`` dicts' order, fails the parse where that order matters:
 recompile it from its text.
 
-The output function ``validate_yangson`` and ``format="n2g"`` aren't ported
-either. They aren't skipped: the template compiles with a warning, and the
-parse fails (`#276 <https://github.com/roc-ops/gottp/issues/276>`_,
-`#277 <https://github.com/roc-ops/gottp/issues/277>`_).
+``format="n2g"`` isn't ported either. It isn't skipped: the template
+compiles with a warning, and the parse fails
+(`#277 <https://github.com/roc-ops/gottp/issues/277>`_).
 
 A ``|`` inside quotes splits the function chain, as in TTP. If a piece can't be
 read, as in ``replace("a|b", "x")``, that is a compile error; its message

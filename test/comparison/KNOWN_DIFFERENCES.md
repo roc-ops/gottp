@@ -8,7 +8,7 @@ For current pass counts (TTP suite, repros, comparison tests), see [`test/ttpsui
 
 ## Python TTP functions gottp doesn't support
 
-Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as a group attribute (`<group str_to_unicode="">`) it warns the same way (#251). Output `validate_yangson` and `format="n2g"` aren't skipped: they fail the parse (see below).
+Each of these is skipped when the template runs. In the `functions=`/`chain=` form it compiles with a `GetWarnings()` entry ("is a Python TTP function that is not supported by gottp; it is skipped"). Written as a group attribute (`<group str_to_unicode="">`) it warns the same way (#251). `format="n2g"` isn't skipped: it fails the parse (see below).
 
 ### Group `str_to_unicode`
 - **gottp:** `str_to_unicode` is skipped (Go strings are already Unicode).
@@ -19,10 +19,24 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
 - **Why:** the results a later template's outputs return are no lookup table; `Inputs` is a Go map, which has no order; a stream doesn't keep the results of earlier inputs.
 - **Test status:** `gottp-repros/issue306_*` and the four `test_group_lookup` suite cases pass; `TestLookupTemplateRaises`, `TestLookupResultsNotStreamable`, `TestLookupTemplateAfterClearResult` (in `api/python`) and `TestLookupGroupScalesLinearly`.
 
-### Output `validate_yangson` and the `n2g` formatter fail the parse (#276, #277)
-- **gottp:** both wrap large Python libraries (yangson, N2G) that gottp doesn't port. A template that uses `validate_yangson` (as an attribute or in `functions=`) or `format="n2g"` compiles with a `GetWarnings()` entry, and the parse fails with `output function validate_yangson is not supported by gottp` or `output format n2g is not supported by gottp`. Before v0.2, `validate_yangson` was skipped silently and `n2g` failed with `unknown output format: n2g`. For YANG validation use a group's `yang=` attribute with `ParseWithValidation` (see `docs/source/YANG Validation.rst`).
-- **Python TTP 0.10.1:** validates the results with yangson (#276), or draws a yEd or draw.io diagram with N2G (#277).
-- **gottp's `yang=` compared with yangson:** `yang=` follows RFC 7950, as yangson does, with these differences:
+### The `n2g` formatter fails the parse (#277)
+- **gottp:** `format="n2g"` wraps the N2G library, which gottp doesn't port. A template that uses it compiles with a `GetWarnings()` entry, and the parse fails with `output format n2g is not supported by gottp`. Before v0.2 it failed with `unknown output format: n2g`.
+- **Python TTP 0.10.1:** draws a yEd or draw.io diagram with N2G.
+- **Test status:** `test_N2G_formatter/test_n2g_formatter` in `test/ttpsuite`.
+
+### Output `validate_yangson` (#276)
+- **gottp:** ports yangson 1.6.7's validation onto gottp's YANG engine (`internal/yang`, `yangson_*.go`), with no Python: the data model from a YANG library (the tag's text, `yang_mod_lib` or made from `yang_mod_dir` as TTP's `_make_library` makes it), the RFC 7951 decoding (`from_raw`), yangson's schema patterns, types, `when`, `must`, keys, `unique`, counts, leafref targets and content types, and its XML encoding. Its verdicts are yangson's, and so are its error texts, with these differences:
+  - `exception` holds the last line of the traceback TTP's result holds (`yangson.exceptions.SchemaError: {/t:devices/device[name="r1"]} missing-data: expected 'mtu'`), not the whole traceback, whose other lines name TTP's and yangson's source files.
+  - An object's members are checked, and `to_xml` writes them, in the order of their names, the order gottp's results give a dict's keys. yangson takes the order TTP's results inserted them, which gottp doesn't keep (#265), so with several errors in an item gottp may report another one than yangson, and `to_xml`'s elements may come in another order (the `issue276_validate_yangson_to_xml_key_order` repro).
+  - Where gottp can't decide what yangson does, the parse fails with an error naming the construct, rather than give a verdict that may differ: a `when` or `must` outside the XPath subset of `internal/yang/xpath.go` (absolute paths, predicates, arithmetic, other functions) or that reaches an absent node with a default; a leafref path with a predicate; a `unique` or leafref path that reaches an absent node with a default; an `instance-identifier`; a `deviation`; a refine gottp doesn't apply; an `if-feature` on an enum or bit of a typedef; an identityref with several bases; metadata annotations; an RPC, action or notification in the data; and the XML of an `anydata` node. yangson evaluates every `when` of an object before it checks the object; gottp evaluates one only when the check reads it, so a `when` gottp can't evaluate fails the parse only where its value matters.
+  - A YANG library that isn't valid JSON fails to load in both, with Go's JSON error message in `exception` where TTP has Python's.
+  - TTP keeps the modules `_make_library` read in module-level variables, so a later call in the same Python process also lists the modules of earlier calls' directories (and fails to find them in a new directory); gottp reads each directory afresh.
+  - The `Sandbox` option refuses `validate_yangson`, which reads files, and the browser (js/wasm) build fails the parse with it.
+- **Python TTP 0.10.1:** validates the results with yangson and returns `{"result", "exception", "valid", "comment"}`, or the results or `False` with `metadata=False`.
+- **Test status:** the four `test_yangson_*` cases of `test/ttpsuite` and the `issue276_*` repros pass, but `issue276_validate_yangson_to_xml_key_order` (#265). `TestYangsonInstanceOracle` and `TestYangsonModelErrors` in `internal/yang`, run with `GOTTP_YANGSON_PYTHON` set to a Python with yangson 1.6.7 and Python TTP, check every case's verdict, error text and XML against yangson.
+
+### Group `yang=` compared with yangson
+- **gottp:** a group's `yang=` attribute (`ParseWithValidation`) validates parsed records against the node its path names, which `validate_yangson` doesn't do. It follows RFC 7950, as yangson does, with these differences:
   - `when` is evaluated with a small XPath 1.0 subset (relative paths, comparisons, `and`/`or`, `not()`, `count()`, `derived-from()`, `derived-from-or-self()` and a few string functions). A `when` gottp can't decide is unknown: the node is not required and its data is checked as if it existed, where yangson may report `missing-data` or `member-not-allowed` (#345). Unknown are absolute paths, predicates, arithmetic and other functions; a path above the record, to a node the record doesn't hold, or reaching more than 256 nodes; an identityref compared as a string; the dummy node's string value; and the comparisons where XPath 1.0 and yangson (which compares Python values) differ: a node-set with a boolean, `=`/`!=` between a number and a node that isn't an integer leaf, values of different types, and strings that aren't plainly numbers.
   - Where gottp decides a `when`, its verdict is meant to be yangson's: `TestWhenXPathOracle` checks every decided case of `xpath_test.go`, and `TestYangsonOracle` the `when` cases of `validator_cluster_test.go`, against yangson 1.6.7. One decided case is known to differ, where gottp follows RFC 7950 and is the more lenient: yangson evaluates a `when` on a list at the dummy node, as RFC 7950 7.21.5 says, and then again inside each entry, so it rejects two entries of `list l { when "count(../l) = 1"; ... }` with `member-not-allowed`, which gottp accepts.
   - `if-feature` is evaluated only when `YANGModules.Features` is set. By default it is unknown, as above, where yangson treats every feature its YANG library doesn't list as unsupported (#345).
@@ -32,7 +46,7 @@ Each of these is skipped when the template runs. In the `functions=`/`chain=` fo
   - `must` isn't checked.
   - A single record where a list is expected counts as one entry. A child group with one record saves it as a map, which is not RFC 7951 JSON for a list.
   - `TestYangsonOracle` in `internal/yang`, run with `GOTTP_YANGSON_PYTHON` set to a Python with yangson 1.6.7, compares the verdicts of `validator_cluster_test.go`'s cases with yangson's; `TestWhenXPathOracle` compares the `when` expressions gottp decides.
-- **Test status:** the `test_yangson_*` cases and `test_N2G_formatter/test_n2g_formatter` in `test/ttpsuite`. Three `test_yangson_*` cases write `validate_yangson` in the output tag's body, which gottp reads since #101, so they fail the parse too.
+- **Python TTP 0.10.1:** has no such feature; `validate_yangson` (above) validates whole results.
 
 ### Output `deepdiff`: type names, key order and unported arguments
 - **gottp:** `deepdiff` runs DeepDiff 8.6's algorithm (`internal/deepdiff`, tested against DeepDiff 8.6.2 on 4000 generated comparisons) and gives the same report keys, values and `root[...]` paths, with these differences:

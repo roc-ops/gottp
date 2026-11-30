@@ -42,8 +42,8 @@ func TestTTPFunctionNames(t *testing.T) {
 
 // TestUnsupportedTTPFunctionWarning: a Python TTP function gottp doesn't
 // implement is "not supported by gottp", with no suggestions, not unknown.
-// deepdiff and validate (#80) and the group function lookup (#75) are
-// supported; validate_yangson warns that the parse fails (#276).
+// deepdiff and validate (#80), validate_yangson (#276) and the group
+// function lookup (#75) are supported.
 func TestUnsupportedTTPFunctionWarning(t *testing.T) {
 	ct := compileText(t, `<group name="g" functions="lookup('x') | str_to_unicode">
 v {{ x }}
@@ -58,8 +58,8 @@ v {{ x }}
 			}
 		}
 	}
-	if n != 2 {
-		t.Errorf("got %d 'not supported' warnings, want 2: %q", n, ct.Warnings)
+	if n != 1 {
+		t.Errorf("got %d 'not supported' warnings, want 1: %q", n, ct.Warnings)
 	}
 	for _, w := range ct.Warnings {
 		if strings.Contains(w, "lookup") {
@@ -71,8 +71,8 @@ v {{ x }}
 		if strings.Contains(w, `"validate"`) {
 			t.Errorf("validate is supported, but warns: %q", w)
 		}
-		if strings.Contains(w, "validate_yangson") && !strings.Contains(w, "the parse fails") {
-			t.Errorf("validate_yangson warning %q: want it to say the parse fails", w)
+		if strings.Contains(w, "validate_yangson") {
+			t.Errorf("validate_yangson is supported, but warns: %q", w)
 		}
 	}
 }

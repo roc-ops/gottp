@@ -1,0 +1,5 @@
+device r1
+ mtu 1500
+device r2
+ mtu 9000
+ shutdown

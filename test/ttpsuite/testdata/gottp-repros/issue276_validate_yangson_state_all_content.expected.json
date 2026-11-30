@@ -1,0 +1,23 @@
+[
+ {
+  "result": [
+   {
+    "t276:devices": {
+     "device": [
+      {
+       "name": "r1",
+       "stats": {
+        "in": 5
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "exception": {},
+  "valid": {
+   "0": true
+  },
+  "comment": ""
+ }
+]

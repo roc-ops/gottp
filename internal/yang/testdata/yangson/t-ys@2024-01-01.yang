@@ -1,0 +1,114 @@
+module t-ys {
+  yang-version 1.1;
+  namespace "urn:t:t-ys";
+  prefix ys;
+
+  revision 2024-01-01;
+
+  feature fa;
+  feature fb;
+  feature fc { if-feature fb; }
+
+  identity base-id;
+  identity a-id { base base-id; }
+  identity b-id { base a-id; }
+  identity other;
+
+  typedef percent { type uint8 { range "0..100"; } }
+  typedef name-str { type string { length "1..8"; pattern "[a-z][a-z0-9]*"; } }
+
+  grouping g-addr {
+    leaf ip { type string; mandatory true; }
+    leaf plen { type uint8 { range "0..32"; } }
+  }
+
+  container top {
+    leaf s { type string; }
+    leaf n8 { type int8; }
+    leaf u32 { type uint32; }
+    leaf i64 { type int64; }
+    leaf u64 { type uint64; }
+    leaf pct { type percent; }
+    leaf nm { type name-str; }
+    leaf d2 { type decimal64 { fraction-digits 2; range "-10.5..10.5"; } }
+    leaf b { type boolean; }
+    leaf e { type empty; }
+    leaf en { type enumeration { enum up; enum down; } }
+    leaf bits { type bits { bit x { position 2; } bit y { position 0; } bit z; } }
+    leaf bin { type binary { length "0..4"; } }
+    leaf idr { type identityref { base base-id; } }
+    leaf un { type union { type int32 { range "1..10"; } type enumeration { enum auto; } } }
+    leaf lr { type leafref { path "../items/item/name"; } }
+    leaf lr2 { type leafref { path "/ys:top/ys:s"; require-instance false; } }
+    leaf fl { if-feature fa; type string; }
+    leaf fl2 { if-feature fb; type string; }
+    leaf dep { status deprecated; type string; mandatory true; }
+    leaf-list ll { type string; max-elements 3; }
+    leaf-list lln { config false; type int8; }
+    leaf dflt { type string; default "d"; }
+    container pres { presence "p"; leaf m { type string; mandatory true; } }
+    container np { leaf m2 { type string; } }
+    container st {
+      config false;
+      leaf counter { type uint32; mandatory true; }
+    }
+    choice ch {
+      case c1 { leaf a1 { type string; } leaf a2 { type string; } }
+      case c2 { leaf b1 { type string; mandatory true; } }
+      leaf c3 { type string; }
+    }
+    choice mch {
+      mandatory true;
+      leaf x1 { type string; }
+      leaf x2 { type string; }
+    }
+    container items {
+      list item {
+        key name;
+        unique "val";
+        min-elements 0;
+        max-elements 3;
+        leaf name { type string; }
+        leaf val { type int32; }
+        leaf kind { type string; }
+        container w {
+          when "../kind = 'special'";
+          leaf q { type string; }
+        }
+        leaf wl { when "../kind = 'wl'"; type string; mandatory true; }
+        leaf mustl { type int32; must ". > 5" { error-message "too small"; } }
+      }
+      list kl {
+        leaf v { type string; }
+      }
+      list k2 {
+        key "a b";
+        leaf a { type string; }
+        leaf b { type int8; }
+      }
+    }
+    uses g-addr { when "s = 'addr'"; }
+    anydata any;
+    leaf-list idl { type identityref { base base-id; } }
+    choice one {
+      case only { leaf solo { type string; } }
+    }
+    leaf wp { when "../items/item[name = 'x']"; type string; }
+    leaf mabs { type string; must "count(/ys:top/ys:ll) < 2"; }
+    container wc {
+      when "../s = 'wc'";
+      leaf wcl { type string; }
+    }
+    container req {
+      presence "r";
+      leaf rq { type string; mandatory true; }
+      leaf rq2 { type string; mandatory true; }
+      list rl { key k; min-elements 1; leaf k { type string; } }
+    }
+  }
+
+  augment "/ys:top" {
+    when "ys:s = 'aug'";
+    leaf aug-leaf { type string; mandatory true; }
+  }
+}

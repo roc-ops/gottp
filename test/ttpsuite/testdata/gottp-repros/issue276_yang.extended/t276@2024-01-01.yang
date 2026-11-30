@@ -1,0 +1,21 @@
+module t276 {
+  yang-version 1.1;
+  namespace "urn:t:t276";
+  prefix t;
+
+  revision 2024-01-01;
+
+  container devices {
+    list device {
+      key name;
+      leaf name { type string; }
+      leaf mtu { type uint16 { range "68..9216"; } }
+      leaf enabled { type boolean; }
+      leaf-list tag { type string; }
+      container stats {
+        config false;
+        leaf in { type uint32; }
+      }
+    }
+  }
+}

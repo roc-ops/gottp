@@ -1,0 +1,4 @@
+device r1
+ mtu 1500
+device r1
+ mtu 1600

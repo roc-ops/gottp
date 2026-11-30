@@ -2960,6 +2960,10 @@ func (r *Runtime) runOutputCall(o *compiler.CompiledOutput, c *call.Call, result
 			// Python TTP's validate (Cerberus), which reads the
 			// template variables.
 			return r.runOutputValidate(c, result, vars)
+		case "validate_yangson":
+			// Python TTP's validate_yangson (YANG validation with
+			// yangson), which reads the output's tag text.
+			return r.runValidateYangson(o, c, result)
 		case "macro":
 			// Python TTP's macro(data, macro_name): one name, as written
 			// (the compiler checked the call, #146; TTP doesn't read the

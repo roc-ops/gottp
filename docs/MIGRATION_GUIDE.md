@@ -559,7 +559,7 @@ GoTTP reads TTP templates, and most give the same results. These are the differe
 - **`set()` on a line with text** after a capturing variable is applied whenever the line matches, and text or variables after a `set()` variable must match too, and capture. TTP applies `set()` only when the line is exactly that text, and ends the line's regex at the `set()` variable. A line of only text and `set()` variables matches only its text in both. GoTTP warns where the two differ.
 - **`{{ _start_ | re(...) }}`** applies the `re()`. TTP ignores it.
 - **`_ttp_` in macros** holds `vars`, `global_vars`, `macro` and `python_major_version`, read-only, but not TTP's functions (`_ttp_["match"]["to_ip"]`) or Python objects ([#206](https://github.com/roc-ops/gottp/issues/206)).
-- **Group `lookup`'s `template=` and `group=` sources are not supported** ([#306](https://github.com/roc-ops/gottp/issues/306)). Output `validate_yangson` and `format="n2g"` fail the parse ([#276](https://github.com/roc-ops/gottp/issues/276), [#277](https://github.com/roc-ops/gottp/issues/277)).
+- **`format="n2g"` fails the parse** ([#277](https://github.com/roc-ops/gottp/issues/277)). Output `validate_yangson` reports the last line of TTP's traceback as its `exception`, and fails the parse where gottp can't decide what yangson does ([#276](https://github.com/roc-ops/gottp/issues/276)).
 - **Cerberus validation** (group `validate` and `cerberus`, output `validate`) fails the compile for a schema Cerberus rejects, where TTP raises when the function runs, for a schema with Python code in it, such as a lambda for `coerce`, and for a `regex` Go's RE2 can't express; a record with two fields of a rename chain or collision, whose renamed result depends on the record's field order, fails the parse ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md#cerberus-validation)).
 - **A top `<template>` with child templates and groups of its own** has its own tags (its `<input>` tags included) parsed as a template of their own, the last item of the results, after the children's, where TTP ignores them. The children's results are TTP's, in TTP's positions. A child's own child templates are part of that child; TTP drops them ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)). `GetWarnings()` names the case.
 - **`<extend>`** keeps template content that TTP drops while it expands the tag: the template lines after the tag, an `<extend>` right after one that adds no tags, and the `<vars>`, `<input>`, `<lookup>`, `<output>` and `<macro>` tags of a template that an extended template extends ([KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md)).
@@ -787,12 +787,12 @@ compiled, _ = gottp.LoadCompiledTemplate(data, "gob")
 | Feature | Python TTP | GoTTP | Notes |
 |---------|------------|-------|-------|
 | Template syntax | ✅ | ✅ | See the differences above |
-| Match, group, input, output functions | ✅ | ✅ | Except group `str_to_unicode`, group `lookup`'s `template=` and `group=` sources, output `validate_yangson` and the `n2g` formatter |
+| Match, group, input, output functions | ✅ | ✅ | Except group `str_to_unicode` and the `n2g` formatter |
 | Python macros | ✅ | ⚠️ | Run as Starlark; `_ttp_` has no TTP functions or objects; some syntax unsupported |
 | JavaScript macros | ❌ | ✅ | GoTTP only |
 | Go functions | ❌ | ✅ | `CompileOptions.Functions` / `ParseOptions.Functions` |
 | Template extension | ✅ | ✅ | gottp keeps some template content TTP drops; `ttp://` paths aren't read from the ttp_templates package |
-| YANG validation | `validate_yangson` | `ParseWithValidation` | Different features; see the User Guide |
+| YANG validation | `validate_yangson` | `validate_yangson`, `ParseWithValidation` | `ParseWithValidation` (group `yang=`) is gottp's own; see the User Guide |
 | Stateless parsing | ❌ | ✅ | |
 | Saved compiled templates | ❌ | ✅ | gob, JSON, YAML |
 | Streaming | ❌ | ✅ | `ParseStream` |

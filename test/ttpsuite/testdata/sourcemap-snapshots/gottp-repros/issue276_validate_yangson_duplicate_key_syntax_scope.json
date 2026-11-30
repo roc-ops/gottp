@@ -1,0 +1,11 @@
+{
+ "inputs": {
+  "Default_Input": [
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"t276:devices.device*","PatternIndex":0,"Variables":{"name":{"StartCol":7,"EndCol":9}},"ResultPath":"t276:devices.device[0]"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"t276:devices.device*","PatternIndex":1,"Variables":{"mtu":{"StartCol":5,"EndCol":9}},"ResultPath":"t276:devices.device[0]"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"t276:devices.device*","PatternIndex":0,"Variables":{"name":{"StartCol":7,"EndCol":9}},"ResultPath":"t276:devices.device[1]"}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"t276:devices.device*","PatternIndex":1,"Variables":{"mtu":{"StartCol":5,"EndCol":9}},"ResultPath":"t276:devices.device[1]"}]},
+   {"LineNumber":4,"Matched":false,"Matches":[]}
+  ]
+ }
+}
