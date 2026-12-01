@@ -1,0 +1,3 @@
+# The self-validating parser format is consumer-neutral
+
+A self-validating parser is stored as a plain folder (a manifest, the template, an optional schema, the samples with their version evidence, and the approved output for each sample) in a format gottp defines and documents itself. It does not copy the directory layout or YANG module naming of any one consumer, even our first one, which would have been the cheaper start: gottp is meant to be used by others, and since we control that consumer too, it adapts to this format rather than the reverse. Each consumer keeps its own mapping onto the format in its own repository.
