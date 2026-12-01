@@ -44,7 +44,7 @@ Tunnel100              10.255.0.1      YES manual up                    up` },
         ],
     };
     const GOOD_TEMPLATE = `<group void="">
-Interface {{ ignore }} OK? Method Status Protocol
+Interface IP-Address OK? Method Status Protocol {{ _start_ }}
 </group>
 
 <group name="interfaces*">
@@ -250,8 +250,8 @@ Interface {{ ignore }} OK? Method Status Protocol
         // scripted refine: put unmatched all-word header/separator lines in a void group
         const lits = new Set();
         (S.gate ? S.gate.samples : []).forEach(s => s.unmatched.forEach(u => { if (!/\d/.test(u.text)) lits.add(u.text.trim()); }));
-        // (a void line needs at least one variable, or it never matches: hence {{ ignore }})
-        if (lits.size && !/void=/.test(t)) t = `<group void="">\n${[...lits].map(l => l.replace(/^(\S+)\s+\S+/, '$1 {{ ignore }}')).join('\n')}\n</group>\n\n` + t;
+        // (a void line needs at least one variable, or it never matches: {{ _start_ }} keeps every word literal)
+        if (lits.size && !/void=/.test(t)) t = `<group void="">\n${[...lits].map(l => l.replace(/\s+/g, ' ') + ' {{ _start_ }}').join('\n')}\n</group>\n\n` + t;
         if (/\{\{ status \}\}/.test(t)) t = t.replace('{{ status }}', '{{ status | ORPHRASE }}');
         tplEd().setValue(t);
         S.feedback.push({ who: 'model', text: 'Updated the template (diff in the template pane).' });
