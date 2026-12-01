@@ -56,8 +56,12 @@ The revision of a schema file, in the YANG sense.
 _Avoid_: version (reserved for software version)
 
 **Self-validating parser**:
-A template, optionally paired with a schema, plus its samples and the platform, software version and command it applies to.
+A template, optionally paired with a schema, plus its samples, the approved output for each sample, how it was produced, and the platform, software version and command it applies to. Its format belongs to no single consumer.
 _Avoid_: validated template
+
+**Version evidence**:
+The captured output of the command that reports a device's software version (such as `show version`), stored with a sample to confirm which software version produced it. A sample without it has a software version that is only asserted, or unknown.
+_Avoid_: version sample, version file
 
 **Drift**:
 Output from a newer sample that fails a self-validating parser built from earlier samples of the same command and software version.
