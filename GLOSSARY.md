@@ -42,6 +42,10 @@ _Avoid_: skipped line
 A pattern that captures a whole line or arbitrary text without structure, which matches every line and so defeats the unmatched-line check.
 _Avoid_: wildcard line
 
+**Template allowlist**:
+The versioned list of template features a generated template may use. Any feature not on it fails the check for generated templates; a person may go beyond it in a human-edited template.
+_Avoid_: denylist, safe subset
+
 ### Validation
 
 **Schema**:
