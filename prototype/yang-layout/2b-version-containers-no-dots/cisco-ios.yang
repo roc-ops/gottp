@@ -1,0 +1,15 @@
+module cisco-ios {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:cisco-ios";
+  prefix ios;
+  include cisco-ios-show-ip-interface-brief;
+  include cisco-ios-show-version;
+  container v15-2 {
+    container show-ip-interface-brief { uses show-ip-interface-brief-v1; }
+    container show-version { uses show-version-v1; }
+  }
+  container v17-3 {
+    container show-ip-interface-brief { uses show-ip-interface-brief-v2; }
+    container show-version { uses show-version-v1; }
+  }
+}

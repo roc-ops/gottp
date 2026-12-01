@@ -1,0 +1,7 @@
+submodule cisco-ios-15.2-show-version {
+  yang-version 1.1;
+  belongs-to cisco-ios-15.2 { prefix ios152; }
+  container show-version {
+    container version { leaf hostname { type string; } leaf uptime { type string; } }
+  }
+}

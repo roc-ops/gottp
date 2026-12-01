@@ -1,0 +1,14 @@
+module cisco-ios-15.2-show-ip-interface-brief {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:cisco-ios:15.2:show-ip-interface-brief";
+  prefix sipib;
+  list interfaces {
+    key interface;
+      leaf interface { type string; }
+      leaf ip { type string; }
+      leaf ok { type enumeration { enum YES; enum NO; } }
+      leaf method { type string; }
+      leaf status { type string; }
+      leaf protocol { type string; }
+  }
+}

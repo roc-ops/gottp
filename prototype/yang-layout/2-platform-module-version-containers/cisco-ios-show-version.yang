@@ -1,0 +1,7 @@
+submodule cisco-ios-show-version {
+  yang-version 1.1;
+  belongs-to cisco-ios { prefix ios; }
+  grouping show-version-v1 {
+    container version { leaf hostname { type string; } leaf uptime { type string; } }
+  }
+}

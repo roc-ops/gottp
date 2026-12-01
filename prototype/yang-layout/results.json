@@ -1,0 +1,29 @@
+{
+  "1-module-per-command": {
+    "bad data (ok=MAYBE)": "group interfaces*: valid=false\n  ERROR   Field 'ok' has invalid value \"MAYBE\" in item 0, expected one of YES, NO\n",
+    "good data": "group interfaces*: valid=true\n"
+  },
+  "2-platform-module-version-containers": {
+    "bad data (ok=MAYBE)": "group interfaces*: valid=false\n  ERROR   YANG path not found: path 'v15/2/show-ip-interface-brief/interfaces' not found in module 'cisco-ios': node 'v15' not found at path '' (available children: [v15.2 v17.3])\n",
+    "good data": "group interfaces*: valid=false\n  ERROR   YANG path not found: path 'v15/2/show-ip-interface-brief/interfaces' not found in module 'cisco-ios': node 'v15' not found at path '' (available children: [v15.2 v17.3])\n",
+    "module forgot an include": "LOAD/PARSE ERROR: failed to load YANG modules: failed to process YANG modules: cisco-ios:8:30: unknown group: show-version-v1; cisco-ios:12:30: unknown group: show-version-v1; currently loaded modules: [cisco-ios cisco-ios-show-ip-interface-brief cisco-ios-show-version]",
+    "path one level too high": "group interfaces*: valid=false\n  ERROR   YANG path not found: path 'v15/2/show-ip-interface-brief' not found in module 'cisco-ios': node 'v15' not found at path '' (available children: [v15.2 v17.3])\n",
+    "submodule loaded without its module": "group interfaces*: valid=false\n  ERROR   YANG path not found: module or prefix 'cisco-ios' not found; submodule cisco-ios-show-ip-interface-brief belongs to cisco-ios, which is not loaded (available modules: [], available prefixes: [])\n",
+    "v17.3 path (vrf added)": "group interfaces*: valid=false\n  ERROR   YANG path not found: path 'v17/3/show-ip-interface-brief/interfaces' not found in module 'cisco-ios': node 'v17' not found at path '' (available children: [v15.2 v17.3])\n",
+    "yang= names the submodule": "group interfaces*: valid=false\n  ERROR   YANG path not found: module or prefix 'cisco-ios-show-ip-interface-brief' not found (available modules: [cisco-ios], available prefixes: [ios])\n"
+  },
+  "2b-version-containers-no-dots": {
+    "bad data (ok=MAYBE)": "group interfaces*: valid=false\n  ERROR   Field 'ok' has invalid value \"MAYBE\" in item 0, expected one of YES, NO\n",
+    "good data": "group interfaces*: valid=true\n",
+    "module forgot an include": "LOAD/PARSE ERROR: failed to load YANG modules: failed to process YANG modules: cisco-ios:8:30: unknown group: show-version-v1; cisco-ios:12:30: unknown group: show-version-v1; currently loaded modules: [cisco-ios cisco-ios-show-ip-interface-brief cisco-ios-show-version]",
+    "path one level too high": "group interfaces*: valid=false\n  ERROR   YANG path 'cisco-ios:v15-2/show-ip-interface-brief' defines none of the fields interface, ip, method, ok, protocol, status; the path must name the node each match maps to (a list, not its container): did you mean cisco-ios:v15-2/show-ip-interface-brief/interfaces?\n  WARNING Field 'interface' not defined in YANG schema\n  WARNING Field 'ip' not defined in YANG schema\n  WARNING Field 'method' not defined in YANG schema\n  WARNING Field 'ok' not defined in YANG schema\n  WARNING Field 'protocol' not defined in YANG schema\n  WARNING Field 'status' not defined in YANG schema\n  WARNING Field 'interface' not defined in YANG schema\n  WARNING Field 'ip' not defined in YANG schema\n  WARNING Field 'method' not defined in YANG schema\n  WARNING Field 'ok' not defined in YANG schema\n  WARNING Field 'protocol' not defined in YANG schema\n  WARNING Field 'status' not defined in YANG schema\n",
+    "submodule loaded without its module": "group interfaces*: valid=false\n  ERROR   YANG path not found: module or prefix 'cisco-ios' not found; submodule cisco-ios-show-ip-interface-brief belongs to cisco-ios, which is not loaded (available modules: [], available prefixes: [])\n",
+    "v17.3 path (vrf added)": "group interfaces*: valid=true\n",
+    "yang= names the submodule": "group interfaces*: valid=false\n  ERROR   YANG path not found: module or prefix 'cisco-ios-show-ip-interface-brief' not found (available modules: [cisco-ios], available prefixes: [ios])\n"
+  },
+  "3-module-per-platform-version": {
+    "bad data (ok=MAYBE)": "group interfaces*: valid=false\n  ERROR   Field 'ok' has invalid value \"MAYBE\" in item 0, expected one of YES, NO\n",
+    "good data": "group interfaces*: valid=true\n",
+    "path one level too high": "group interfaces*: valid=false\n  ERROR   YANG path 'cisco-ios-15.2:show-ip-interface-brief' defines none of the fields interface, ip, method, ok, protocol, status; the path must name the node each match maps to (a list, not its container): did you mean cisco-ios-15.2:show-ip-interface-brief/interfaces?\n  WARNING Field 'interface' not defined in YANG schema\n  WARNING Field 'ip' not defined in YANG schema\n  WARNING Field 'method' not defined in YANG schema\n  WARNING Field 'ok' not defined in YANG schema\n  WARNING Field 'protocol' not defined in YANG schema\n  WARNING Field 'status' not defined in YANG schema\n  WARNING Field 'interface' not defined in YANG schema\n  WARNING Field 'ip' not defined in YANG schema\n  WARNING Field 'method' not defined in YANG schema\n  WARNING Field 'ok' not defined in YANG schema\n  WARNING Field 'protocol' not defined in YANG schema\n  WARNING Field 'status' not defined in YANG schema\n"
+  }
+}

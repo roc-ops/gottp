@@ -1,0 +1,7 @@
+module cisco-ios-15.2 {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:cisco-ios:15.2";
+  prefix ios152;
+  include cisco-ios-15.2-show-ip-interface-brief;
+  include cisco-ios-15.2-show-version;
+}

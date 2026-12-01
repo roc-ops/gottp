@@ -1,0 +1,28 @@
+submodule cisco-ios-show-ip-interface-brief {
+  yang-version 1.1;
+  belongs-to cisco-ios { prefix ios; }
+  grouping show-ip-interface-brief-v1 {
+    list interfaces {
+      key interface;
+      leaf interface { type string; }
+      leaf ip { type string; }
+      leaf ok { type enumeration { enum YES; enum NO; } }
+      leaf method { type string; }
+      leaf status { type string; }
+      leaf protocol { type string; }
+    }
+  }
+  grouping show-ip-interface-brief-v2 {
+    description "17.3 added a vrf column";
+    list interfaces {
+      key interface;
+      leaf interface { type string; }
+      leaf ip { type string; }
+      leaf ok { type enumeration { enum YES; enum NO; } }
+      leaf method { type string; }
+      leaf status { type string; }
+      leaf protocol { type string; }
+      leaf vrf { type string; }
+    }
+  }
+}

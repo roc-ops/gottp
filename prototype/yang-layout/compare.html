@@ -1,0 +1,103 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0;font-size:13px}
+.opt{border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:14px}
+h2{margin:0 0 4px;font-size:15px}
+.sub{color:var(--muted-foreground);margin-bottom:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:560px){.grid{grid-template-columns:1fr}}
+pre{margin:0;background:var(--code-background);padding:10px;border-radius:calc(var(--radius) - 2px);font-family:var(--font-mono);font-size:11.5px;line-height:1.45;overflow-x:auto}
+.lbl{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted-foreground);margin:10px 0 4px}
+code{font-family:var(--font-mono);font-size:12px;background:var(--code-background);padding:1px 5px;border-radius:4px}
+ul{margin:0;padding-left:18px}li{margin:2px 0}
+.r{display:flex;gap:8px;align-items:baseline;margin:3px 0}
+.chip{font-size:11px;padding:1px 7px;border-radius:99px;white-space:nowrap;font-weight:600}
+.ok{background:color-mix(in srgb,var(--success) 20%,transparent);color:var(--success)}
+.bad{background:var(--destructive-surface,color-mix(in srgb,var(--destructive) 20%,transparent));color:var(--destructive)}
+.k{color:var(--chart-1)}.c{color:var(--chart-3)}.s{color:var(--chart-4)}.m{color:var(--muted-foreground)}
+.warnc{background:color-mix(in srgb,var(--warning) 22%,transparent);color:var(--warning)}
+.pro{color:var(--success)}.con{color:var(--warning)}
+</style></head><body>
+
+<div class="opt">
+<h2>Option 1: one module per command (today's #43 naming rule)</h2>
+<div class="sub">Each command's YANG module stands alone; nothing groups them.</div>
+<div class="grid">
+<div><div class="lbl">Files</div><pre><span class="m">schemas/</span>
+  <span class="k">cisco-ios-15.2-show-ip-interface-brief</span>.yang
+  <span class="k">cisco-ios-15.2-show-version</span>.yang
+  <span class="k">cisco-ios-17.3-show-ip-interface-brief</span>.yang
+  <span class="k">cisco-ios-17.3-show-version</span>.yang   <span class="m">← copy</span></pre>
+<div class="lbl">Template binding</div><code>yang="cisco-ios-15.2-show-ip-interface-brief:interfaces"</code></div>
+<div><div class="lbl">How it behaves</div><ul>
+<li class="pro">Add a command: one new file, nothing else changes</li>
+<li class="pro">Each parser folder is self-contained</li>
+<li class="con">No list of commands per platform without tooling that scans names</li>
+<li class="con">New version: copy every module, even unchanged ones</li></ul>
+<div class="lbl">gottp test (caught = loud failure, as intended)</div>
+<div class="r"><span class="chip ok">valid</span> good data</div>
+<div class="r"><span class="chip bad">caught</span> ok=MAYBE: “expected one of YES, NO”</div></div>
+</div></div>
+
+<div class="opt">
+<h2>Option 2: platform module, version containers, command submodules (your idea)</h2>
+<div class="sub">Fill in platform → main module exists. Each command adds a submodule; each version is a container.</div>
+<div class="grid">
+<div><div class="lbl">Files</div><pre><span class="k">cisco-ios</span>.yang                       <span class="m">main module</span>
+  include <span class="s">cisco-ios-show-ip-interface-brief</span>
+  include <span class="s">cisco-ios-show-version</span>   <span class="m">← command list</span>
+  container <span class="c">v15-2</span>
+    container show-ip-interface-brief
+      uses show-ip-interface-brief-<b>v1</b>
+    container show-version
+      uses show-version-v1
+  container <span class="c">v17-3</span>
+    container show-ip-interface-brief
+      uses show-ip-interface-brief-<b>v2</b> <span class="m">← drifted</span>
+    container show-version
+      uses show-version-v1          <span class="m">← shared</span>
+<span class="s">cisco-ios-show-ip-interface-brief</span>.yang <span class="m">submodule</span>
+  grouping …-v1 { list interfaces … }
+  grouping …-v2 { … + leaf vrf }
+<span class="s">cisco-ios-show-version</span>.yang            <span class="m">submodule</span></pre>
+<div class="lbl">Template binding</div><code>yang="cisco-ios:v15-2/show-ip-interface-brief/interfaces"</code></div>
+<div><div class="lbl">How it behaves</div><ul>
+<li class="pro">The <code>include</code> lines are the command catalog</li>
+<li class="pro">New version reuses unchanged commands with one <code>uses</code> line</li>
+<li class="pro">Output drift is visible: v1 vs v2 grouping</li>
+<li class="con">Every new command or version edits the main module</li>
+<li class="con">Gate 2 needs the main module + all its submodules loaded</li>
+<li class="con">Version names can't contain dots (see below)</li></ul>
+<div class="lbl">gottp test (caught = loud failure, as intended)</div>
+<div class="r"><span class="chip ok">valid</span> good data, v15-2 path</div>
+<div class="r"><span class="chip ok">valid</span> good data, v17-3 path (v2 grouping)</div>
+<div class="r"><span class="chip bad">caught</span> ok=MAYBE: “expected one of YES, NO”</div>
+<div class="r"><span class="chip bad">caught</span> path one level too high: “did you mean …/interfaces?”</div>
+<div class="r"><span class="chip bad">caught</span> submodule without main module: “belongs to cisco-ios, which is not loaded”</div>
+<div class="r"><span class="chip bad">caught</span> main module missing an include: “unknown group: show-version-v1”</div>
+<div class="r"><span class="chip warnc">problem</span> container named <code>v15.2</code>: gottp reads the dot as a path separator, “node 'v15' not found”</div></div>
+</div></div>
+
+<div class="opt">
+<h2>Option 3: one module per platform + version, command submodules</h2>
+<div class="sub">A middle ground: one main module per software version, no version container.</div>
+<div class="grid">
+<div><div class="lbl">Files</div><pre><span class="k">cisco-ios-15.2</span>.yang                   <span class="m">main module</span>
+  include <span class="s">cisco-ios-15.2-show-ip-interface-brief</span>
+  include <span class="s">cisco-ios-15.2-show-version</span>
+<span class="s">cisco-ios-15.2-show-ip-interface-brief</span>.yang
+  container show-ip-interface-brief { list interfaces … }
+<span class="s">cisco-ios-15.2-show-version</span>.yang
+<span class="k">cisco-ios-17.3</span>.yang  <span class="m">+ its own submodules (copies)</span></pre>
+<div class="lbl">Template binding</div><code>yang="cisco-ios-15.2:show-ip-interface-brief/interfaces"</code></div>
+<div><div class="lbl">How it behaves</div><ul>
+<li class="pro">Command catalog per version via <code>include</code></li>
+<li class="pro">Shorter path; dots fine in module names</li>
+<li class="con">A submodule belongs to one module, so nothing is shared across versions</li>
+<li class="con">Same edit-the-main-module cost as option 2</li></ul>
+<div class="lbl">gottp test (caught = loud failure, as intended)</div>
+<div class="r"><span class="chip ok">valid</span> good data</div>
+<div class="r"><span class="chip bad">caught</span> ok=MAYBE: “expected one of YES, NO”</div>
+<div class="r"><span class="chip bad">caught</span> path one level too high: “did you mean …/interfaces?”</div></div>
+</div></div>
+</body></html>
