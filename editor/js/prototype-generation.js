@@ -282,8 +282,14 @@ Interface IP-Address OK? Method Status Protocol {{ _start_ }}
                 });
             }
         })(out, 'root');
-        const mod = (S.key.command || 'command').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
-        let y = `module ${mod} {\n  yang-version 1.1;\n  namespace "urn:gottp:${mod}";\n  prefix p;\n`;
+        // naming rule from the artifact decision (gottp#43): module <platform>-<software_version>-<command_stem>,
+        // namespace <base>:<platform>:<software_version>:<command_stem>, base urn:gottp:parser
+        const clean = v => String(v || '').trim().toLowerCase().replace(/[^a-z0-9_.]+/g, '-').replace(/^-+|-+$/g, '');
+        const k = { platform: clean(S.key.platform) || 'unknown-platform', version: clean(S.key.version) || 'unknown', command: clean(S.key.command) || 'command' };
+        let mod = `${k.platform}-${k.version}-${k.command}`;
+        if (!/^[a-z_]/.test(mod)) mod = '_' + mod;
+        const ns = `urn:gottp:parser:${k.platform}:${k.version}:${k.command}`;
+        let y = `module ${mod} {\n  yang-version 1.1;\n  namespace "${ns}";\n  prefix p;\n\n  description\n    "Inferred by gottp from ${S.samples.length} sample(s) of '${String(S.key.command).replace(/"/g, "'")}'\n     on ${String(S.key.platform).replace(/"/g, "'")} ${String(S.key.version).replace(/"/g, "'")}.";\n`;
         Object.entries(lists).forEach(([k, l]) => {
             y += `\n  list ${k} {\n    config false;\n`;
             Object.entries(l.fields).forEach(([f, F]) => { y += `    leaf ${f} {\n      type ${F.int ? 'int64' : 'string'};${F.n === l.n ? '\n      mandatory true;' : ''}\n    }\n`; });
