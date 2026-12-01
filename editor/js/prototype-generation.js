@@ -44,11 +44,11 @@ Tunnel100              10.255.0.1      YES manual up                    up` },
         ],
     };
     const GOOD_TEMPLATE = `<group void="">
-Interface              IP-Address      OK? Method Status                Protocol
+Interface {{ ignore }} OK? Method Status Protocol
 </group>
 
 <group name="interfaces*">
-{{ interface }} {{ ip_address }} {{ ok }} {{ method }} {{ status | ORPHRASE }} {{ protocol }}
+{{ interface | exclude("Interface") }} {{ ip_address }} {{ ok }} {{ method }} {{ status | ORPHRASE }} {{ protocol }}
 </group>`;
 
     // ------------------------------------------------------------ shared model (not layout)
@@ -123,6 +123,11 @@ Interface              IP-Address      OK? Method Status                Protocol
                     if (!lm || !lm.Matched) { r.unmatched.push({ line: i + 1, text: line, why: SEP.test(line) ? 'separator not in a void group' : 'no template line matches' }); return; }
                     const ranges = [];
                     (lm.Matches || []).forEach(m => Object.values(m.Variables || {}).forEach(v => ranges.push(v)));
+                    const ms = lm.Matches || [];
+                    if (ms.some(m => !m.GroupName) && ms.some(m => m.GroupName)) {
+                        r.unmatched.push({ line: i + 1, text: line, why: `ignored line also matched by data group ${ms.find(m => m.GroupName).GroupName} (fake record)` });
+                        return;
+                    }
                     const isVoid = ranges.length === 0;
                     if (isVoid) return;
                     const re = /\S+/g; let m;
@@ -245,7 +250,8 @@ Interface              IP-Address      OK? Method Status                Protocol
         // scripted refine: put unmatched all-word header/separator lines in a void group
         const lits = new Set();
         (S.gate ? S.gate.samples : []).forEach(s => s.unmatched.forEach(u => { if (!/\d/.test(u.text)) lits.add(u.text.trim()); }));
-        if (lits.size && !/void=/.test(t)) t = `<group void="">\n${[...lits].join('\n')}\n</group>\n\n` + t;
+        // (a void line needs at least one variable, or it never matches: hence {{ ignore }})
+        if (lits.size && !/void=/.test(t)) t = `<group void="">\n${[...lits].map(l => l.replace(/^(\S+)\s+\S+/, '$1 {{ ignore }}')).join('\n')}\n</group>\n\n` + t;
         if (/\{\{ status \}\}/.test(t)) t = t.replace('{{ status }}', '{{ status | ORPHRASE }}');
         tplEd().setValue(t);
         S.feedback.push({ who: 'model', text: 'Updated the template (diff in the template pane).' });
@@ -314,10 +320,26 @@ Interface              IP-Address      OK? Method Status                Protocol
         pane.className = 'pane-container proto-side';
         main.appendChild(pane);
         // sample selector in input pane header
+        let collapsed = false;
+        try { collapsed = localStorage.getItem('proto-gen-collapsed') === '1'; } catch (e) { /* no storage */ }
+        const relayout = () => requestAnimationFrame(() => [inEd(), tplEd(), getOutputEditor()].forEach(e => e && e.layout()));
+        const setCollapsed = v => { collapsed = v; try { localStorage.setItem('proto-gen-collapsed', v ? '1' : '0'); } catch (e) { /* no storage */ } render(); relayout(); };
         const render = () => {
             const fails = failureList(S.gate);
+            pane.classList.toggle('collapsed', collapsed);
+            if (collapsed) {
+                // collapsed rail: gate status at a glance, one-click generate, click anywhere else to expand
+                const g = S.gate;
+                pane.innerHTML = `<button class="proto-rail-btn" id="pA-open" title="Expand Generate panel">«</button>
+                  <div class="proto-rail-gate ${g ? (g.pass ? 'ok' : 'bad') : ''}" title="${g ? (g.pass ? 'gate 1 passes' : `gate 1: ${g.failCount} failures`) : 'gate 1 not run'}">${g ? (g.pass ? '✓' : g.failCount) : '·'}</div>
+                  <button class="proto-rail-btn" id="pA-gen-mini" title="Generate" ${S.busy ? 'disabled' : ''}>✨</button>
+                  <div class="proto-rail-label" id="pA-open2">Generate${S.busy ? ' …' : ''}</div>`;
+                pane.querySelector('#pA-open').onclick = pane.querySelector('#pA-open2').onclick = () => setCollapsed(false);
+                pane.querySelector('#pA-gen-mini').onclick = generateAll;
+                return;
+            }
             pane.innerHTML = `
-            <div class="pane-header"><span class="pane-title">Generate</span><span>${gateSummary(S.gate)}</span></div>
+            <div class="pane-header"><span class="pane-title">Generate</span><span>${gateSummary(S.gate)} <button class="proto-link" id="pA-close" title="Collapse to a thin rail">»</button></span></div>
             <div class="proto-scroll">
               <section><h4>Parser key</h4>${keyFields()}</section>
               <section><h4>Samples <button class="proto-link" id="pA-add">+ add</button></h4>
@@ -342,6 +364,7 @@ Interface              IP-Address      OK? Method Status                Protocol
               <section><button class="button-primary" id="pA-accept" ${S.gate && S.gate.pass ? '' : 'disabled'}>Save parser</button></section>
             </div>`;
             bindKeyFields(pane);
+            pane.querySelector('#pA-close').onclick = () => setCollapsed(true);
             pane.querySelectorAll('[data-s]').forEach(li => li.onclick = () => showSample(+li.dataset.s));
             pane.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => choose(+b.dataset.pick));
             pane.querySelectorAll('[data-jump]').forEach(li => li.onclick = () => { const [s, l] = li.dataset.jump.split(','); reveal(+s, +l); });
