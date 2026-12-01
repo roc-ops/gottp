@@ -93,7 +93,9 @@ Interface IP-Address OK? Method Status Protocol {{ _start_ }}
     const SEP = /^[\s\-=*+_|.~!#:]*$/;
     async function runOn(template, text) {
         const c = await wasmBridge.compileTemplate(template);
-        const p = await wasmBridge.parseTemplate(c.compiledJSON, JSON.stringify({ Default_Input: text }), null, null, c.cacheKey, true, null);
+        const mods = app.state.yangModules || {};
+        const yangJSON = Object.keys(mods).length ? JSON.stringify({ Modules: mods }) : null;
+        const p = await wasmBridge.parseTemplate(c.compiledJSON, JSON.stringify({ Default_Input: text }), null, yangJSON, c.cacheKey, true, null);
         return p;
     }
     function allowlist(template) {
@@ -108,13 +110,19 @@ Interface IP-Address OK? Method Status Protocol {{ _start_ }}
         return out;
     }
     async function gate1(template) {
-        const res = { pass: false, compileError: '', allow: allowlist(template), samples: [], output: null };
+        const res = { pass: false, compileError: '', allow: allowlist(template), samples: [], output: null,
+            gate2: { on: /\byang\s*=\s*"/.test(template), problems: [] } };
         for (let si = 0; si < S.samples.length; si++) {
             const text = S.samples[si].text;
             const r = { unmatched: [], uncaptured: [], lines: text.split('\n').length };
             try {
                 const p = await runOn(template, text);
                 if (si === S.active) res.output = p.data;
+                // gate 2: gottp's YANG validation results; warnings count too (a too-high path only warns)
+                Object.entries(p.validationResults || {}).forEach(([where, v]) => {
+                    (v && v.Errors || []).forEach(e => res.gate2.problems.push({ sample: si, kind: 'error', text: `${where}: ${e.Message || e.message || JSON.stringify(e)}` }));
+                    (v && v.Warnings || []).forEach(e => res.gate2.problems.push({ sample: si, kind: 'warning', text: `${where}: ${e.Message || e.message || JSON.stringify(e)}` }));
+                });
                 const sm = p.sourceMap && p.sourceMap.Inputs && p.sourceMap.Inputs.Default_Input;
                 const lines = text.split('\n');
                 lines.forEach((line, i) => {
@@ -145,6 +153,7 @@ Interface IP-Address OK? Method Status Protocol {{ _start_ }}
         const fails = res.samples.reduce((n, s) => n + s.unmatched.length + s.uncaptured.length, 0);
         res.failCount = fails + res.allow.length + (res.compileError ? 1 : 0);
         res.pass = res.failCount === 0;
+        res.gate2.pass = res.gate2.on && !res.compileError && res.gate2.problems.length === 0;
         res.singleSample = S.samples.filter(s => s.text.trim()).length < 2;
         return res;
     }
@@ -283,16 +292,28 @@ Interface IP-Address OK? Method Status Protocol {{ _start_ }}
         S.schema = y + '}\n';
         emit();
     }
-    function addSchemaToYang() {
+    async function addSchemaToYang() {
         if (!S.schema) inferSchema();
         const name = S.schema.match(/module (\S+)/)[1];
-        app.state.yangModules[name] = S.schema;
-        app.updateYANGModulesList && app.updateYANGModulesList();
-        app.showNotification(`Schema "${name}" added to YANG modules (prototype)`, 'success');
+        try { await app.tryLoadYANGModule(name, S.schema); }
+        catch (e) { app.showNotification(`Schema did not load: ${e.message}`, 'error'); return; }
+        // bind: each data group whose name is a list in the schema gets yang="<module>:<list>"
+        const lists = [...S.schema.matchAll(/^\s*list (\S+) \{/gm)].map(m => m[1]);
+        let t = tplEd().getValue(), bound = [];
+        t = t.replace(/<group\b([^>]*?)\bname="([^"*]+)\*?"([^>]*)>/g, (all, a, n, b) => {
+            if (!lists.includes(n) || /\byang=/.test(all)) return all;
+            bound.push(n);
+            return all.replace(/>$/, ` yang="${name}:${n}">`);
+        });
+        if (bound.length) tplEd().setValue(t);
+        app.showNotification(bound.length ? `Schema "${name}" loaded; bound to group(s) ${bound.join(', ')}. Gate 2 is on.` : `Schema "${name}" loaded, but no group name matches its lists, so gate 2 is still off.`, bound.length ? 'success' : 'warning');
+        recheck();
+        app.process();
     }
     function accept() {
         const g = S.gate;
         if (!g || !g.pass) { app.showNotification('Gate 1 must pass before the parser can be saved', 'error'); return; }
+        if (g.gate2.on && !g.gate2.pass) { app.showNotification('Gate 2 must pass: the output does not validate against the schema', 'error'); return; }
         const k = S.key;
         app.showNotification(`Prototype: would save self-validating parser ${k.platform}/${k.version}/${k.command} (${S.samples.length} samples${S.schema ? ', schema' : ''})`, 'success');
     }
@@ -307,7 +328,8 @@ Interface IP-Address OK? Method Status Protocol {{ _start_ }}
     function gateSummary(g) {
         if (!g) return '<span class="proto-pill">gate 1: not run</span>';
         const pill = g.pass ? '<span class="proto-pill ok">gate 1 ✓</span>' : `<span class="proto-pill bad">gate 1 ✗ ${g.failCount}</span>`;
-        return pill + (g.singleSample ? ' <span class="proto-pill warn" title="Only one sample: the template is not checked against other outputs">generalization unverified</span>' : '');
+        const pill2 = !g.gate2.on ? '' : g.gate2.pass ? ' <span class="proto-pill ok">gate 2 ✓</span>' : ` <span class="proto-pill bad">gate 2 ✗ ${g.gate2.problems.length}</span>`;
+        return pill + pill2 + (g.singleSample ? ' <span class="proto-pill warn" title="Only one sample: the template is not checked against other outputs">generalization unverified</span>' : '');
     }
     function candRows(onPick) {
         return S.candidates.map((c, i) => `<tr class="${i === S.chosen ? 'sel' : ''}" data-cand="${i}"><td>${c.label}</td><td>${c.gate.pass ? '✓' : '✗ ' + c.gate.failCount}</td><td>${c.gate.samples.map(s => s.unmatched.length).join(' / ')}</td><td><button class="proto-link" data-pick="${i}">use</button></td></tr>`).join('');
@@ -332,6 +354,7 @@ Interface IP-Address OK? Method Status Protocol {{ _start_ }}
                 const g = S.gate;
                 pane.innerHTML = `<button class="proto-rail-btn" id="pA-open" title="Expand Generate panel">«</button>
                   <div class="proto-rail-gate ${g ? (g.pass ? 'ok' : 'bad') : ''}" title="${g ? (g.pass ? 'gate 1 passes' : `gate 1: ${g.failCount} failures`) : 'gate 1 not run'}">${g ? (g.pass ? '✓' : g.failCount) : '·'}</div>
+                  ${g && g.gate2.on ? `<div class="proto-rail-gate g2 ${g.gate2.pass ? 'ok' : 'bad'}" title="${g.gate2.pass ? 'gate 2 passes' : `gate 2: ${g.gate2.problems.length} problems`}">${g.gate2.pass ? '✓' : g.gate2.problems.length}</div>` : ''}
                   <button class="proto-rail-btn" id="pA-gen-mini" title="Generate" ${S.busy ? 'disabled' : ''}>✨</button>
                   <div class="proto-rail-label" id="pA-open2">Generate${S.busy ? ' …' : ''}</div>`;
                 pane.querySelector('#pA-open').onclick = pane.querySelector('#pA-open2').onclick = () => setCollapsed(false);
@@ -353,15 +376,19 @@ Interface IP-Address OK? Method Status Protocol {{ _start_ }}
               <section><h4>Gate 1 ${S.gate ? (S.gate.pass ? '✓' : `✗ (${fails.length})`) : ''}</h4>
                 <ul class="proto-fails">${fails.map(f => `<li class="k-${f.kind}" ${f.line ? `data-jump="${f.sample},${f.line}"` : ''}>${f.line ? `<b>s${f.sample + 1}:${f.line}</b> ` : ''}${esc(f.text)}</li>`).join('') || '<li class="none">—</li>'}</ul>
               </section>
+              <section><h4>Gate 2 (schema) ${!S.gate || !S.gate.gate2.on ? '<small class="proto-hint">off</small>' : S.gate.gate2.pass ? '✓' : `✗ (${S.gate.gate2.problems.length})`}</h4>
+                ${!S.gate || !S.gate.gate2.on ? '<p class="proto-hint">Turns on when a group has yang="module:list" (use "load schema and bind" below).</p>'
+                  : `<ul class="proto-fails">${S.gate.gate2.problems.map(f => `<li class="k-${f.kind === 'error' ? 'unmatched' : 'uncaptured'}"><b>s${f.sample + 1}</b> ${f.kind}: ${esc(f.text)}</li>`).join('') || '<li class="none">output validates against the schema on every sample</li>'}</ul>`}
+              </section>
               <section><h4>Refine with feedback</h4>
                 <div class="proto-chat">${S.feedback.map(m => `<div class="m ${m.who.replace(' ', '')}"><b>${m.who}</b><pre>${esc(m.text)}</pre></div>`).join('')}</div>
                 <textarea id="pA-note" rows="2" placeholder="e.g. status can be two words; name the list interfaces"></textarea>
                 <button class="button-secondary" id="pA-refine" ${S.busy || !tplEd().getValue().trim() ? 'disabled' : ''}>Refine</button>
               </section>
               <section><h4>Schema (optional) <button class="proto-link" id="pA-infer">infer from output</button></h4>
-                ${S.schema ? `<pre class="proto-code">${esc(S.schema)}</pre><button class="proto-link" id="pA-yang">add to YANG modules (enables gate 2)</button>` : '<p class="proto-hint">Off. Only needed if you want gate 2 (output validates against a schema).</p>'}
+                ${S.schema ? `<pre class="proto-code">${esc(S.schema)}</pre><button class="proto-link" id="pA-yang">load schema and bind to template (turns on gate 2)</button>` : '<p class="proto-hint">Off. Only needed if you want gate 2 (output validates against a schema).</p>'}
               </section>
-              <section><button class="button-primary" id="pA-accept" ${S.gate && S.gate.pass ? '' : 'disabled'}>Save parser</button></section>
+              <section><button class="button-primary" id="pA-accept" ${S.gate && S.gate.pass && (!S.gate.gate2.on || S.gate.gate2.pass) ? '' : 'disabled'}>Save parser</button></section>
             </div>`;
             bindKeyFields(pane);
             pane.querySelector('#pA-close').onclick = () => setCollapsed(true);
