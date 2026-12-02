@@ -1,19 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gottp:schema:parser-result:1",
-  "title": "gottp engine result (check, parse, failure report, test)",
-  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport) or a test run over a library (library.TestResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
+  "title": "gottp engine result (check, parse, failure report, test, approve, stamp)",
+  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport), a test run over a library (library.TestResult), an approval (parser.ApproveResult) or a stamp (library.StampResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
   "type": "object",
   "required": ["kind", "format_version"],
   "properties": {
-    "kind": {"enum": ["check", "parse", "failure-report", "test"]},
+    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp"]},
     "format_version": {"const": 1}
   },
   "allOf": [
     {"if": {"properties": {"kind": {"const": "check"}}}, "then": {"$ref": "#/$defs/check_result"}},
     {"if": {"properties": {"kind": {"const": "parse"}}}, "then": {"$ref": "#/$defs/parse_result"}},
     {"if": {"properties": {"kind": {"const": "failure-report"}}}, "then": {"$ref": "#/$defs/failure_report"}},
-    {"if": {"properties": {"kind": {"const": "test"}}}, "then": {"$ref": "#/$defs/test_result"}}
+    {"if": {"properties": {"kind": {"const": "test"}}}, "then": {"$ref": "#/$defs/test_result"}},
+    {"if": {"properties": {"kind": {"const": "approve"}}}, "then": {"$ref": "#/$defs/approve_result"}},
+    {"if": {"properties": {"kind": {"const": "stamp"}}}, "then": {"$ref": "#/$defs/stamp_result"}}
   ],
   "$defs": {
     "line": {"type": "integer", "minimum": 1},
@@ -268,6 +270,62 @@
             }
           }
         }
+      }
+    },
+    "change": {
+      "description": "parser.Change: one file approve or stamp writes, against the file there now.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "status", "data"],
+      "if": {"properties": {"status": {"const": "new"}}}, "then": {"not": {"required": ["previous"]}},
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sample": {"description": "The sample whose approved output this is; absent for a manifest.", "type": "string", "minLength": 1},
+        "status": {"description": "new: no such file yet; changed: its bytes differ; unchanged: it already holds exactly these bytes and isn't written.", "enum": ["new", "changed", "unchanged"]},
+        "differences": {"description": "For a changed approved output, the differences from the current approved output to the new one; empty when only formatting changed or the current one isn't JSON.", "type": "array", "items": {"$ref": "#/$defs/difference"}},
+        "previous": {"description": "The file's current text.", "type": "string"},
+        "data": {"description": "The file's new text.", "type": "string"}
+      }
+    },
+    "approve_result": {
+      "description": "parser.ApproveResult: gottp approve. The gates' verdict on the samples being approved and, when they passed, the diff and the files to write. A person step: never served over MCP.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "parser", "gottp_version", "accepted", "passed", "allowlist_version", "failures", "warnings", "samples", "reports", "changes"],
+      "if": {"properties": {"passed": {"const": false}}}, "then": {"properties": {"changes": {"items": {"not": {}}}}},
+      "properties": {
+        "kind": {"const": "approve"},
+        "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
+        "parser": {"$ref": "#/$defs/parser_ref"},
+        "sample": {"description": "The one sample approved; absent when every sample is.", "type": "string", "minLength": 1},
+        "gottp_version": {"description": "The gottp version approving, stamped as provenance.gottp_version unless stamp_kept says why not.", "type": "string", "minLength": 1},
+        "accepted": {"description": "The time stamped as provenance.accepted: RFC 3339, UTC, to the second.", "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+        "stamp_kept": {"description": "When one sample is approved and another sample of the parser doesn't pass its full test: why provenance.gottp_version keeps its old value.", "type": "string", "minLength": 1},
+        "passed": {"description": "True when the gates passed on every sample being approved, with no parser-level failure.", "type": "boolean"},
+        "allowlist_version": {"$ref": "#/$defs/allowlist_version"},
+        "failures": {"$ref": "#/$defs/failures"},
+        "warnings": {"$ref": "#/$defs/failures"},
+        "samples": {"description": "The gates' results on the samples being approved; never a compare.", "type": "array", "items": {"$ref": "#/$defs/sample_result"}},
+        "reports": {"type": "array", "items": {"$ref": "#/$defs/failure_report"}},
+        "changes": {"description": "When the gates passed: each sample's approved output, then the stamped manifest when anything is written.", "type": "array", "items": {"$ref": "#/$defs/change"}}
+      }
+    },
+    "stamp_result": {
+      "description": "library.StampResult: gottp stamp. The test run it rests on and, when that passed, the manifests re-stamped. A person step: never served over MCP.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "gottp_version", "refused", "test", "changes", "current"],
+      "if": {"properties": {"refused": {"const": true}}}, "then": {"properties": {"changes": {"items": {"not": {}}}, "current": {"items": {"not": {}}}}},
+      "properties": {
+        "kind": {"const": "stamp"},
+        "format_version": {"const": 1},
+        "gottp_version": {"description": "The gottp version stamped.", "type": "string", "minLength": 1},
+        "refused": {"description": "True when the test run didn't pass, so nothing is stamped.", "type": "boolean"},
+        "test": {"$ref": "#/$defs/test_result"},
+        "changes": {"description": "The manifests whose stamp changes, sorted by path.", "type": "array", "items": {"$ref": "#/$defs/change"}},
+        "current": {"description": "The selected parsers already stamped with this gottp version, sorted.", "type": "array", "items": {"type": "string", "minLength": 1}}
       }
     }
   }

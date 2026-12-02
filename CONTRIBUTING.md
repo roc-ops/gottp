@@ -67,6 +67,15 @@ cd cmd/gottp && go test -race ./...
 
 While its `go.mod` points at the engine through `replace github.com/roc-ops/gottp => ../..`, `go install github.com/roc-ops/gottp/cmd/gottp@<version>` cannot work: `go install` refuses modules with `replace` directives. To make the command installable at a release, drop the `replace`, require the released root module version, and tag the nested module as well (`cmd/gottp/vX.Y.Z` beside `vX.Y.Z`).
 
+A gottp built from a checkout is a development build: `gottp version` says `(devel)`, and `gottp approve` and `gottp stamp` refuse to write a stamp (`--dry-run` still works), since `(devel)` names no engine. To approve or stamp with a build from source, set the version the CLI reads, `github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version`, with `-ldflags`, from the repository root:
+
+```bash
+go build -C cmd/gottp -ldflags "-X github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version=v0.5.0" -o gottp .
+./cmd/gottp/gottp version   # gottp v0.5.0 (go1.25.x)
+```
+
+Use the version of the release the checkout is at: the stamp tells everyone which engine vouched for a parser.
+
 ### Comparison Tests
 
 ```bash
