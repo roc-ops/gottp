@@ -89,7 +89,7 @@ The device operating-system family a self-validating parser is keyed to, such as
 _Avoid_: vendor (a vendor has several platforms), OS (on its own)
 
 **Schema bundle**:
-The YANG modules generated from a parser library for one platform: a main module and the submodules for its commands.
+The YANG modules generated from a parser library's schemas for one platform: one module per software version, holding a submodule for each command, plus the templates rewritten to point into it. It is always regenerated from the library, never edited or stored in it.
 _Avoid_: YANG model, schema (for the whole bundle)
 
 ### Privacy
