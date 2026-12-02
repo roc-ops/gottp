@@ -20,7 +20,7 @@ type ID struct {
 	Sample string
 }
 
-var sampleNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var sampleNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 // ParseID parses a library-relative path id.
 func ParseID(s string) (ID, error) {
@@ -35,7 +35,7 @@ func ParseID(s string) (ID, error) {
 	}
 	id := ID{Platform: parts[0], SoftwareVersion: parts[1], CommandStem: parts[2]}
 	if len(parts) == 5 {
-		if !sampleNameRe.MatchString(parts[4]) {
+		if !sampleNameRe.MatchString(parts[4]) || strings.HasSuffix(parts[4], ".txt") {
 			return ID{}, fmt.Errorf("%q is not a library path: %q is not a sample name", s, parts[4])
 		}
 		id.Sample = parts[4]

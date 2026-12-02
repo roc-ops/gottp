@@ -220,3 +220,9 @@ func TestCleanName(t *testing.T) {
 		}
 	}
 }
+
+// A missing parser folder is one problem, not one per missing file.
+func TestLoadMissingFolder(t *testing.T) {
+	_, err := parser.Load(fstest.MapFS{}, "nope")
+	assertOneProblem(t, err, "nope", "cannot read folder")
+}

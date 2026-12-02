@@ -65,6 +65,8 @@ CI also runs `go vet ./...`, `go test -race`, staticcheck and `GOOS=js GOARCH=wa
 cd cmd/gottp && go test -race ./...
 ```
 
+While its `go.mod` points at the engine through `replace github.com/roc-ops/gottp => ../..`, `go install github.com/roc-ops/gottp/cmd/gottp@<version>` cannot work: `go install` refuses modules with `replace` directives. To make the command installable at a release, drop the `replace`, require the released root module version, and tag the nested module as well (`cmd/gottp/vX.Y.Z` beside `vX.Y.Z`).
+
 ### Comparison Tests
 
 ```bash

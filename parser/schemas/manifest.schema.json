@@ -20,7 +20,7 @@
     "samples": {
       "description": "One entry per samples/<name>.txt, keyed by name.",
       "type": "object",
-      "propertyNames": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+      "propertyNames": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
       "additionalProperties": {"$ref": "#/$defs/sample"}
     },
     "sensitive": {
@@ -41,7 +41,7 @@
     "timestamp": {
       "description": "RFC 3339 timestamp.",
       "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"
     },
     "provenance": {
       "description": "How and when the parser was made.",
@@ -76,7 +76,7 @@
       "properties": {
         "software_version": {"$ref": "#/$defs/name"},
         "version_source": {"description": "How the software version is known.", "enum": ["evidence", "asserted", "unknown"]},
-        "version_evidence": {"type": "string", "pattern": "^evidence/[A-Za-z0-9][A-Za-z0-9._-]*\\.txt$"},
+        "version_evidence": {"type": "string", "pattern": "^evidence/[a-z0-9][a-z0-9._-]*\\.txt$"},
         "anonymized": {"type": "boolean"},
         "anonymizer_rules_version": {"type": "integer", "minimum": 1}
       },

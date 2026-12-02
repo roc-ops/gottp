@@ -98,7 +98,7 @@ func (l *loader) entries(rel string) []fs.DirEntry {
 	}
 	var out []fs.DirEntry
 	for _, e := range ents {
-		if Ignored(e.Name(), e.IsDir()) {
+		if Ignored(e.Name(), e.IsDir()) && (e.IsDir() || strings.HasPrefix(e.Name(), ".") || e.Type().IsRegular()) {
 			continue
 		}
 		if !e.IsDir() && !e.Type().IsRegular() {
@@ -120,6 +120,10 @@ func (l *loader) read(rel string) []byte {
 }
 
 func (l *loader) load() *Parser {
+	if _, err := fs.Stat(l.fsys, l.dir); err != nil {
+		l.fail(l.dir, "cannot read folder: %v", err)
+		return nil
+	}
 	var hasManifest, hasTemplate, hasSchema bool
 	samples := map[string]bool{}  // sample name -> present
 	expected := map[string]bool{} // sample name -> present

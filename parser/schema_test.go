@@ -82,6 +82,8 @@ func TestManifestSchemaAgreesWithDecoder(t *testing.T) {
 		"missing generator":          r(goodManifest, "  generator: human\n", ""),
 		"bad generator":              r(goodManifest, "generator: human", "generator: robot"),
 		"bad timestamp":              r(goodManifest, "created: 2026-12-01T10:00:00Z", "created: yesterday"),
+		"impossible timestamp":       r(goodManifest, "created: 2026-12-01T10:00:00Z", "created: 2026-13-45T99:00:00Z"),
+		"uppercase sample name":      r(goodManifest, "  edge-2:\n", "  Edge-2:\n"),
 		"date only":                  r(goodManifest, "created: 2026-12-01T10:00:00Z", "created: 2026-12-01"),
 		"human_edited string":        r(goodManifest, "human_edited: true", "human_edited: 'true'"),
 		"bad reference hash":         r(fullManifest, "hash: sha256:0123", "hash: md5:0123"),

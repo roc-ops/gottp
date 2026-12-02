@@ -108,10 +108,10 @@ type SampleMeta struct {
 var (
 	cleanRe        = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	hasAlnumRe     = regexp.MustCompile(`[A-Za-z0-9]`)
-	timestampRe    = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$`)
+	timestampRe    = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
 	hashRe         = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	sampleNameRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	evidencePathRe = regexp.MustCompile(`^evidence/[A-Za-z0-9][A-Za-z0-9._-]*\.txt$`)
+	sampleNameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+	evidencePathRe = regexp.MustCompile(`^evidence/[a-z0-9][a-z0-9._-]*\.txt$`)
 	noSpaceRe      = regexp.MustCompile(`^\S+$`)
 )
 
@@ -195,7 +195,7 @@ func (p *Provenance) validate(at string) error {
 func (s SampleMeta) validate(name string) error {
 	at := "samples." + name
 	if !sampleNameRe.MatchString(name) {
-		return fmt.Errorf("samples: sample name %q must start with a letter or digit and hold only letters, digits, '.', '_' and '-'", name)
+		return fmt.Errorf("samples: sample name %q must start with a lowercase letter or digit and hold only lowercase letters, digits, '.', '_' and '-' (names differing only in case would clash on case-insensitive file systems)", name)
 	}
 	if err := needName(at+".software_version", s.SoftwareVersion); err != nil {
 		return err

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"sort"
+	"strings"
 
 	"github.com/roc-ops/gottp/parser"
 )
@@ -74,7 +75,7 @@ func (l *libLoader) dirs(dir string, allowed map[string]bool, level string) (sub
 	}
 	for _, e := range ents {
 		name := e.Name()
-		if parser.Ignored(name, e.IsDir()) {
+		if parser.Ignored(name, e.IsDir()) && (e.IsDir() || strings.HasPrefix(name, ".") || e.Type().IsRegular()) {
 			continue
 		}
 		p := join(dir, name)
@@ -151,6 +152,9 @@ func (l *libLoader) loadPlatform(dir string) {
 // none is returned.
 func (l *libLoader) loadVersion(plat *Platform, v, vdir string) {
 	parsers, _ := l.dirs(vdir, nil, "a software version folder (expected parser folders)")
+	if len(parsers) == 0 && parser.CleanName(v) != v {
+		l.fail(vdir, "folder name %q is not a cleaned name (should be %q); software version folders are named by the cleanup rule", v, parser.CleanName(v))
+	}
 	var firstVersion, firstVersionAt string
 	stems := map[string]string{} // cleaned command -> manifest path
 	for _, stem := range parsers {

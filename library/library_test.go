@@ -75,6 +75,12 @@ func TestLoadBadLibraries(t *testing.T) {
 		{"platform folder name mismatch", func(f fstest.MapFS) {
 			moveDir(f, "other-os", "otheros")
 		}, "otheros/platform.yaml", `folder name "otheros" should be "other-os"`},
+		{"unclean empty version folder", func(f fstest.MapFS) {
+			f["other-os/Not Clean/.keep"] = &fstest.MapFile{}
+		}, "other-os/Not Clean", "not a cleaned name"},
+		{"symlinked markdown file", func(f fstest.MapFS) {
+			f["other-os/LINK.md"] = &fstest.MapFile{Mode: fs.ModeSymlink}
+		}, "other-os/LINK.md", "not a regular file"},
 		{"version folder name mismatch", func(f fstest.MapFS) {
 			moveDir(f, "other-os/9-0", "other-os/9.0")
 		}, "other-os/9.0/show-arp/manifest.yaml", `folder name "9.0" should be "9-0"`},

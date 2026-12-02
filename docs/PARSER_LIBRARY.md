@@ -127,7 +127,7 @@ Identity:
 | `reference_doc` | `name` and `hash` (`sha256:<hex>`) of the vendor documentation used; never its text. |
 | `previous` | The earlier revision's provenance, kept when a parser is replaced. |
 
-`samples` holds one entry per `samples/<name>.txt`, keyed by `<name>` (a letter or digit, then letters, digits, `.`, `_` or `-`):
+`samples` holds one entry per `samples/<name>.txt`, keyed by `<name>` (a lowercase letter or digit, then lowercase letters, digits, `.`, `_` or `-`; lowercase only, so two names can never clash on a case-insensitive file system):
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -173,6 +173,13 @@ The published JSON Schemas (draft 2020-12) let a text editor check the files as 
 
 They follow the strict decoders, which are what gottp uses at run time; gottp doesn't evaluate the schemas itself. The folder and cross-file rules above are checked only by the loader.
 
+Known gaps, where a schema accepts something the decoder rejects:
+
+- An integer written with a fraction, such as `format_version: 1.0`. JSON Schema counts `1.0` as the integer `1`; the decoder rejects it as a float.
+- An impossible day of the month, such as `2026-02-30T10:00:00Z`. The schemas check each part's range; the decoder also checks the calendar.
+
+`guard.yaml` is allowed in the layout but not yet validated; its format and schema come with the sample guard.
+
 ## Library digest
 
 The library digest is the library's only version identity, written `sha256:<hex>`. It is computed on demand and never stored.
@@ -198,5 +205,6 @@ Shared rules:
 - `--library <dir>` names the library root. Without it, gottp uses the nearest folder holding `library.yaml`, walking up from the current folder.
 - Parsers and samples are named by library-relative path ids: `<platform>/<software_version>/<command_stem>[/samples/<name>]` (`library.ParseID`).
 - `--format text|json` picks the output format.
+- Writes never overwrite and each file is written atomically (a temporary file, then a rename). A command that writes several files is atomic per file, not as a set.
 - Exit codes: `0` ok, `1` a check failed, `2` the library or the invocation is broken, `3` the sample guard blocked.
 - Writes never overwrite an existing file. Each file is written to a temporary file and linked into place, so it appears whole or not at all. `--dry-run` prints the files a command would write and writes nothing.

@@ -31,6 +31,7 @@ func TestParseID(t *testing.T) {
 		"example-os/1.2/show-version", "example-os/1-2-3-a/show-version/expected/edge-1",
 		"example-os/1-2-3-a/show-version/samples", "example-os/1-2-3-a/show-version/samples/edge-1.txt/x",
 		"example-os/../show-version", "example-os/1-2-3-a/show-version/samples/.hidden",
+		"example-os/1-2-3-a/show-version/samples/edge-1.txt", "example-os/1-2-3-a/show-version/samples/Edge-1",
 	} {
 		if _, err := library.ParseID(s); err == nil {
 			t.Errorf("ParseID(%q) accepted", s)
