@@ -83,6 +83,10 @@ _Avoid_: drift (for template or engine changes)
 One sample together with its approved output; a self-validating parser is checked by running each of its test cases.
 _Avoid_: fixture, golden file
 
+**Approval**:
+A person accepting a parser's current output for a sample as its approved output; never done by an LLM.
+_Avoid_: accept (used for findings), bless
+
 **Failure report**:
 The structured record a self-validating parser emits when it fails: enough input, template, schema and failing rule to reproduce the failure.
 
