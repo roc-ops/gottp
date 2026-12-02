@@ -1,8 +1,10 @@
-package yangcheck
+package parser_test
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/roc-ops/gottp/parser"
 )
 
 const baseModule = `module base {
@@ -20,14 +22,14 @@ const userModule = `module user {
   }
 }`
 
-func TestCheckAcceptsValidModule(t *testing.T) {
-	if err := Check("base", baseModule, nil); err != nil {
+func TestCheckYANGModuleAcceptsValidModule(t *testing.T) {
+	if err := parser.CheckYANGModule("base", baseModule, nil); err != nil {
 		t.Fatalf("valid module rejected: %v", err)
 	}
 }
 
-func TestCheckRejectsSyntaxError(t *testing.T) {
-	err := Check("broken", "module broken { namespace \"urn:x\"; prefix x; leaf a { type string; ", nil)
+func TestCheckYANGModuleRejectsSyntaxError(t *testing.T) {
+	err := parser.CheckYANGModule("broken", "module broken { namespace \"urn:x\"; prefix x; leaf a { type string; ", nil)
 	if err == nil {
 		t.Fatal("module with unbalanced braces was accepted")
 	}
@@ -39,8 +41,8 @@ func TestCheckRejectsSyntaxError(t *testing.T) {
 	}
 }
 
-func TestCheckRejectsGarbage(t *testing.T) {
-	err := Check("garbage", "this is not yang at all", nil)
+func TestCheckYANGModuleRejectsGarbage(t *testing.T) {
+	err := parser.CheckYANGModule("garbage", "this is not yang at all", nil)
 	if err == nil {
 		t.Fatal("garbage was accepted")
 	}
@@ -49,14 +51,14 @@ func TestCheckRejectsGarbage(t *testing.T) {
 	}
 }
 
-func TestCheckRejectsEmptyContent(t *testing.T) {
-	if err := Check("empty", "   \n", nil); err == nil {
+func TestCheckYANGModuleRejectsEmptyContent(t *testing.T) {
+	if err := parser.CheckYANGModule("empty", "   \n", nil); err == nil {
 		t.Fatal("empty content was accepted")
 	}
 }
 
-func TestCheckReportsMissingImport(t *testing.T) {
-	err := Check("user", userModule, nil)
+func TestCheckYANGModuleReportsMissingImport(t *testing.T) {
+	err := parser.CheckYANGModule("user", userModule, nil)
 	if err == nil {
 		t.Fatal("module with unresolved import was accepted")
 	}
@@ -68,16 +70,16 @@ func TestCheckReportsMissingImport(t *testing.T) {
 	}
 }
 
-func TestCheckResolvesImportsAgainstLoadedModules(t *testing.T) {
+func TestCheckYANGModuleResolvesImportsAgainstLoadedModules(t *testing.T) {
 	loaded := map[string]string{"base": baseModule}
-	if err := Check("user", userModule, loaded); err != nil {
+	if err := parser.CheckYANGModule("user", userModule, loaded); err != nil {
 		t.Fatalf("import of an already-loaded module not resolved: %v", err)
 	}
 }
 
-func TestCheckRejectsSemanticError(t *testing.T) {
+func TestCheckYANGModuleRejectsSemanticError(t *testing.T) {
 	bad := `module bad { namespace "urn:bad"; prefix x; leaf a { type nosuchtype; } }`
-	err := Check("bad", bad, nil)
+	err := parser.CheckYANGModule("bad", bad, nil)
 	if err == nil {
 		t.Fatal("module with unknown type was accepted")
 	}
@@ -86,21 +88,33 @@ func TestCheckRejectsSemanticError(t *testing.T) {
 	}
 }
 
-func TestCheckReplacingLoadedModuleIsNotADuplicate(t *testing.T) {
+func TestCheckYANGModuleReplacingLoadedModuleIsNotADuplicate(t *testing.T) {
 	loaded := map[string]string{"base": baseModule}
-	if err := Check("base", baseModule, loaded); err != nil {
+	if err := parser.CheckYANGModule("base", baseModule, loaded); err != nil {
 		t.Fatalf("re-loading a module under its own name rejected: %v", err)
 	}
 }
 
-func TestCheckIgnoresErrorsOwnedByOtherLoadedModules(t *testing.T) {
+func TestCheckYANGModuleIgnoresErrorsOwnedByOtherLoadedModules(t *testing.T) {
 	// A previously stored module that no longer parses or resolves must not
 	// block loading an unrelated, valid module.
 	loaded := map[string]string{
 		"junk":   "not yang",
 		"orphan": `module orphan { namespace "urn:o"; prefix o; import gone { prefix g; } }`,
 	}
-	if err := Check("base", baseModule, loaded); err != nil {
+	if err := parser.CheckYANGModule("base", baseModule, loaded); err != nil {
 		t.Fatalf("unrelated loaded-module errors blamed on new module: %v", err)
+	}
+}
+
+// The module check returns gottp's own validation error type.
+func TestCheckYANGModuleReturnsValidationError(t *testing.T) {
+	err := parser.CheckYANGModule("user", userModule, nil)
+	ve, ok := err.(*parser.ValidationError)
+	if !ok {
+		t.Fatalf("want *parser.ValidationError, got %T", err)
+	}
+	if ve.Severity != parser.SeverityError || ve.Module != "user" || ve.Error() != ve.Message {
+		t.Errorf("unexpected validation error %+v", ve)
 	}
 }

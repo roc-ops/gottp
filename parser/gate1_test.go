@@ -55,6 +55,7 @@ func gate1(t *testing.T, provenance, tmpl string, samples map[string]string) *pa
 	if err != nil {
 		t.Fatalf("Gate1: %v", err)
 	}
+	checkResultJSON(t, "gate1_result", res)
 	return res
 }
 

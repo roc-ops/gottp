@@ -11,11 +11,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/roc-ops/gottp"
-	"github.com/roc-ops/gottp/editor/internal/yangcheck"
 	_ "github.com/roc-ops/gottp/excel"
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pyjson"
+	enginecheck "github.com/roc-ops/gottp/parser"
 )
 
 // Cache compiled templates to avoid JSON deserialization overhead
@@ -456,7 +456,7 @@ func loadYANGModule(this js.Value, args []js.Value) interface{} {
 		}
 	}
 
-	if err := yangcheck.Check(moduleName, moduleContent, loaded); err != nil {
+	if err := enginecheck.CheckYANGModule(moduleName, moduleContent, loaded); err != nil {
 		return map[string]interface{}{
 			"error": err.Error(),
 		}

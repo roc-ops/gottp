@@ -67,6 +67,8 @@ func TestManifestSchemaAgreesWithDecoder(t *testing.T) {
 		}
 		return strings.Replace(doc, old, new, 1)
 	}
+	good["expect_empty"] = r(goodManifest, "    version_source: unknown\n", "    version_source: unknown\n    expect_empty: true\n")
+	good["expect_empty false"] = r(goodManifest, "    version_source: unknown\n", "    version_source: unknown\n    expect_empty: false\n")
 	good["human with allowlist"] = r(goodManifest, "  human_edited: true\n", "  human_edited: true\n  allowlist_version: 1\n")
 	bad := map[string]string{
 		"unknown top field":          goodManifest + "comand: x\n",
@@ -103,6 +105,7 @@ func TestManifestSchemaAgreesWithDecoder(t *testing.T) {
 		"anonymized no rules":        r(fullManifest, "    anonymizer_rules_version: 1\n", ""),
 		"rules not anonymized":       r(fullManifest, "    anonymized: true\n", ""),
 		"rules version zero":         r(fullManifest, "anonymizer_rules_version: 1", "anonymizer_rules_version: 0"),
+		"expect_empty string":        r(goodManifest, "    version_source: unknown\n", "    version_source: unknown\n    expect_empty: 'yes'\n"),
 		"bad sample name":            r(goodManifest, "  edge-2:\n", "  -edge-2:\n"),
 		"bad sensitive kind":         r(goodManifest, "interfaces.description: description", "interfaces.description: secretish"),
 		"sensitive path with space":  r(goodManifest, "interfaces.description: description", "'interfaces description': description"),

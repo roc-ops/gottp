@@ -55,6 +55,18 @@ func DumpsTTPWith(data interface{}, intKey func(m map[string]interface{}, k stri
 
 const indent = "    "
 
+// DumpsCompact returns data as Python's json.dumps(data, sort_keys=True,
+// separators=(",", ":")) writes it: on one line with no spaces, keys
+// sorted, and strings and numbers as DumpsTTP writes them (a whole float
+// keeps ".0"; & < > are not escaped).
+func DumpsCompact(data interface{}) (string, error) {
+	var b strings.Builder
+	if err := (encoder{compact: true, tight: true}).write(&b, data, 0, 0); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
 // Dumps returns data as Python's json.dumps(data) writes it with its
 // defaults: on one line, with ", " and ": " between items, ensure_ascii and
 // allow_nan, as DumpsTTP describes. Python keeps a dict's insertion order;
@@ -80,7 +92,9 @@ const maxDepth = 1000
 // form: no newlines, and ", " between items.
 type encoder struct {
 	compact bool
-	intKey  func(m map[string]interface{}, k string) (string, bool)
+	// tight drops the spaces after "," and ":" (compact only).
+	tight  bool
+	intKey func(m map[string]interface{}, k string) (string, bool)
 	// keysOf gives a dict's keys in order (json.dumps without
 	// sort_keys); nil sorts them.
 	keysOf keyorder.KeysFunc
@@ -176,13 +190,17 @@ func (e encoder) writeObjectInOrder(b *strings.Builder, keys []string, get func(
 	for i, k := range keys {
 		if i > 0 {
 			b.WriteByte(',')
-			if e.compact {
+			if e.compact && !e.tight {
 				b.WriteByte(' ')
 			}
 		}
 		e.newline(b, level+1)
 		writeString(b, k)
-		b.WriteString(": ")
+		if e.tight {
+			b.WriteByte(':')
+		} else {
+			b.WriteString(": ")
+		}
 		if err := e.write(b, get(k), level+1, depth+1); err != nil {
 			return err
 		}
@@ -201,7 +219,7 @@ func (e encoder) writeArray(b *strings.Builder, n int, get func(int) interface{}
 	for i := 0; i < n; i++ {
 		if i > 0 {
 			b.WriteByte(',')
-			if e.compact {
+			if e.compact && !e.tight {
 				b.WriteByte(' ')
 			}
 		}
@@ -419,7 +437,7 @@ func (e encoder) writeIntKeyObject(b *strings.Builder, m map[string]interface{},
 	for i, k := range keys {
 		if i > 0 {
 			b.WriteByte(',')
-			if e.compact {
+			if e.compact && !e.tight {
 				b.WriteByte(' ')
 			}
 		}

@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gottp:schema:parser-result:1",
+  "title": "gottp engine result (check, parse, failure report)",
+  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult) or a failure report (parser.FailureReport), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
+  "type": "object",
+  "required": ["kind", "format_version"],
+  "properties": {
+    "kind": {"enum": ["check", "parse", "failure-report"]},
+    "format_version": {"const": 1}
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "check"}}}, "then": {"$ref": "#/$defs/check_result"}},
+    {"if": {"properties": {"kind": {"const": "parse"}}}, "then": {"$ref": "#/$defs/parse_result"}},
+    {"if": {"properties": {"kind": {"const": "failure-report"}}}, "then": {"$ref": "#/$defs/failure_report"}}
+  ],
+  "$defs": {
+    "line": {"type": "integer", "minimum": 1},
+    "allowlist_version": {"description": "The template allowlist version gate 1 checked against.", "type": "integer", "minimum": 1},
+    "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}},
+    "parser_ref": {
+      "description": "The parser a result is about.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "platform", "software_version", "command", "command_stem"],
+      "properties": {
+        "path": {"description": "The parser folder: a library-relative path id, or \".\" for a standalone parser.", "type": "string", "minLength": 1},
+        "platform": {"type": "string"},
+        "software_version": {"type": "string"},
+        "command": {"type": "string"},
+        "command_stem": {"type": "string"}
+      }
+    },
+    "failure": {
+      "description": "One broken rule of gate 1, gate 2 or the compare.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "message"],
+      "properties": {
+        "rule": {
+          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Check: no-samples, schema-missing, output-mismatch, approved-output.",
+          "enum": [
+            "compile", "parse", "unmatched-line", "ignore-outside-void", "ignore-pattern", "catch-all",
+            "uncaptured-digits", "outside-group", "double-match", "dropped-match", "allowlist",
+            "schema-module", "schema-binding", "yang-error", "yang-warning", "empty-output", "expect-empty",
+            "non-finite-number",
+            "no-samples", "schema-missing", "output-mismatch", "approved-output"
+          ]
+        },
+        "message": {"type": "string", "minLength": 1},
+        "sample": {"description": "The sample's name, for a failure seen in a sample.", "type": "string", "minLength": 1},
+        "lines": {"description": "1-based sample line numbers.", "type": "array", "items": {"$ref": "#/$defs/line"}},
+        "template_line": {"description": "1-based line of template.ttp.", "$ref": "#/$defs/line"},
+        "template_text": {"type": "string", "minLength": 1},
+        "validation": {"$ref": "#/$defs/validation_error"},
+        "differences": {"type": "array", "items": {"$ref": "#/$defs/difference"}}
+      }
+    },
+    "validation_error": {
+      "description": "gottp's YANG validation error: a schema module that doesn't load, or output that doesn't fit the schema.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severity", "message"],
+      "properties": {
+        "severity": {"enum": ["error", "warning"]},
+        "message": {"type": "string", "minLength": 1},
+        "module": {"type": "string", "minLength": 1},
+        "group": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "field": {"type": "string", "minLength": 1},
+        "line": {"$ref": "#/$defs/line"},
+        "column": {"$ref": "#/$defs/line"}
+      }
+    },
+    "difference": {
+      "description": "One difference between the output and the approved output.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "kind"],
+      "properties": {
+        "path": {"description": "JSON Pointer (RFC 6901); \"\" is the whole output.", "type": "string", "pattern": "^(/([^~]|~[01])*)*$"},
+        "kind": {"enum": ["changed", "missing", "extra"]},
+        "expected": {"description": "The approved output's value; absent for extra."},
+        "actual": {"description": "The output's value; absent for missing."}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "changed"}}}, "then": {"required": ["expected", "actual"]}},
+        {"if": {"properties": {"kind": {"const": "missing"}}}, "then": {"required": ["expected"], "not": {"required": ["actual"]}}},
+        {"if": {"properties": {"kind": {"const": "extra"}}}, "then": {"required": ["actual"], "not": {"required": ["expected"]}}}
+      ]
+    },
+    "step_result": {
+      "description": "The outcome of one check on one sample.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "failures"],
+      "properties": {
+        "passed": {"type": "boolean"},
+        "failures": {"$ref": "#/$defs/failures"}
+      }
+    },
+    "sample_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample", "status", "gate1"],
+      "properties": {
+        "sample": {"type": "string", "minLength": 1},
+        "status": {"enum": ["pass", "fail", "unapproved"]},
+        "unapproved": {"const": true},
+        "gate1": {"$ref": "#/$defs/step_result"},
+        "gate2": {"$ref": "#/$defs/step_result"},
+        "compare": {"$ref": "#/$defs/step_result"}
+      }
+    },
+    "gate1_result": {
+      "description": "parser.Gate1Result: gate 1 over every sample.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "allowlist_version", "failures", "warnings"],
+      "properties": {
+        "passed": {"type": "boolean"},
+        "allowlist_version": {"$ref": "#/$defs/allowlist_version"},
+        "failures": {"$ref": "#/$defs/failures"},
+        "warnings": {"$ref": "#/$defs/failures"}
+      }
+    },
+    "gate2_result": {
+      "description": "parser.Gate2Result: gate 2 over every sample.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "failures"],
+      "properties": {
+        "passed": {"type": "boolean"},
+        "module": {"type": "string", "minLength": 1},
+        "failures": {"$ref": "#/$defs/failures"}
+      }
+    },
+    "check_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "parser", "passed", "allowlist_version", "failures", "warnings", "samples", "reports"],
+      "properties": {
+        "kind": {"const": "check"},
+        "format_version": {"const": 1},
+        "parser": {"$ref": "#/$defs/parser_ref"},
+        "passed": {"type": "boolean"},
+        "allowlist_version": {"$ref": "#/$defs/allowlist_version"},
+        "failures": {"$ref": "#/$defs/failures"},
+        "warnings": {"$ref": "#/$defs/failures"},
+        "samples": {"type": "array", "items": {"$ref": "#/$defs/sample_result"}},
+        "reports": {"type": "array", "items": {"$ref": "#/$defs/failure_report"}}
+      }
+    },
+    "parse_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "parser", "passed", "allowlist_version", "failures", "warnings", "sample"],
+      "properties": {
+        "kind": {"const": "parse"},
+        "format_version": {"const": 1},
+        "parser": {"$ref": "#/$defs/parser_ref"},
+        "passed": {"type": "boolean"},
+        "allowlist_version": {"$ref": "#/$defs/allowlist_version"},
+        "failures": {"$ref": "#/$defs/failures"},
+        "warnings": {"$ref": "#/$defs/failures"},
+        "sample": {"$ref": "#/$defs/sample_result"},
+        "output": {"description": "The parse's output."},
+        "report": {"$ref": "#/$defs/failure_report"}
+      }
+    },
+    "failure_report": {
+      "description": "Enough to reproduce a failure: sample text, template, schema, outputs and every failing rule.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "parser", "template", "allowlist_version", "generator", "strict_allowlist", "failures"],
+      "properties": {
+        "kind": {"const": "failure-report"},
+        "format_version": {"const": 1},
+        "parser": {"$ref": "#/$defs/parser_ref"},
+        "sample": {"type": "string", "minLength": 1},
+        "input": {"description": "The sample's text.", "type": "string"},
+        "template": {"description": "template.ttp.", "type": "string"},
+        "schema": {"description": "schema.yang, when the parser has one.", "type": "string"},
+        "allowlist_version": {"$ref": "#/$defs/allowlist_version"},
+        "generator": {"description": "The parser's provenance generator.", "enum": ["heuristic", "model", "hybrid", "human"]},
+        "human_edited": {"description": "The parser's provenance human_edited.", "type": "boolean"},
+        "strict_allowlist": {"description": "Whether an allowlist breach failed (a generated template nobody edited) rather than warned.", "type": "boolean"},
+        "expect_empty": {"description": "The sample was marked as expecting output with no record.", "type": "boolean"},
+        "context_samples": {
+          "description": "Other samples of the parser whose lines a template-level gate 1 rule (the exclude exception) needs to judge the template as the run did. Re-run the report with them in the parser.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "input"],
+            "properties": {"name": {"type": "string", "minLength": 1}, "input": {"type": "string"}}
+          }
+        },
+        "approved_output": {"description": "The sample's approved output."},
+        "output": {"description": "The parse's output."},
+        "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}}
+      }
+    }
+  }
+}

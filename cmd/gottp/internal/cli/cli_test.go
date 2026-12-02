@@ -3,7 +3,9 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,8 +49,19 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 	}
 }
 
-// listTree returns every path under root, sorted.
+// listTree returns every path under root, sorted, without contents.
 func listTree(t *testing.T, root string) []string {
+	t.Helper()
+	names := treeSnapshot(t, root)
+	for i, n := range names {
+		names[i], _, _ = strings.Cut(n, " sha256:")
+	}
+	return names
+}
+
+// treeSnapshot lists every path under root, sorted, each file with the
+// SHA-256 of its contents, so a rewrite shows as a change.
+func treeSnapshot(t *testing.T, root string) []string {
 	t.Helper()
 	var out []string
 	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
@@ -56,7 +69,15 @@ func listTree(t *testing.T, root string) []string {
 			t.Fatal(err)
 		}
 		rel, _ := filepath.Rel(root, p)
-		out = append(out, filepath.ToSlash(rel))
+		entry := filepath.ToSlash(rel)
+		if !d.IsDir() {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry += fmt.Sprintf(" sha256:%x", sha256.Sum256(b))
+		}
+		out = append(out, entry)
 		return nil
 	})
 	sort.Strings(out)

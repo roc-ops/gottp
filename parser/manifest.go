@@ -109,6 +109,11 @@ type SampleMeta struct {
 	Anonymized      bool   `yaml:"anonymized,omitempty"`
 	// AnonymizerRulesVersion is set exactly when Anonymized is true.
 	AnonymizerRulesVersion *int `yaml:"anonymizer_rules_version,omitempty"`
+	// ExpectEmpty marks a sample whose command legitimately prints
+	// nothing to record (such as "no neighbors"): gate 2 then wants output
+	// with no record, and fails one with records. Unmarked, output with
+	// no record fails gate 2.
+	ExpectEmpty bool `yaml:"expect_empty,omitempty"`
 }
 
 var (
