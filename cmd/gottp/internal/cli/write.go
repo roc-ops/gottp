@@ -78,3 +78,62 @@ func writeNew(path string, data []byte) (err error) {
 	}
 	return nil
 }
+
+// replaceFiles writes the files an engine operation returned under root,
+// replacing any that exist: the caller has already decided they may be
+// replaced. Each file is written to a temporary file in its folder, synced,
+// then renamed into place, so a reader sees the old file or the whole new
+// one. A command that writes several files is atomic per file, not as a
+// set. With dryRun it only checks and writes nothing.
+func replaceFiles(root string, files []library.File, dryRun bool) error {
+	targets := make([]string, len(files))
+	for i, f := range files {
+		if !filepath.IsLocal(filepath.FromSlash(f.Path)) {
+			return fmt.Errorf("refusing to write %q: not a path inside %s", f.Path, root)
+		}
+		targets[i] = filepath.Join(root, filepath.FromSlash(f.Path))
+		if fi, err := os.Lstat(targets[i]); err == nil && !fi.Mode().IsRegular() {
+			return broken("refusing to replace %s: not a regular file", targets[i])
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	if dryRun {
+		return nil
+	}
+	for i, f := range files {
+		if err := writeReplace(targets[i], f.Data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeReplace atomically writes path with data, replacing it if it exists.
+func writeReplace(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".gottp-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		tmp.Close()
+		os.Remove(tmp.Name())
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
