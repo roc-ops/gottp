@@ -393,7 +393,7 @@ func (t *treeRun) finish(inputLen int) (interface{}, []yangJob, error) {
 		asm.credit = func(g *asmGroup, idx int) {
 			tg := t.groups[g.id]
 			if rec := t.lastSM[tg]; rec != nil {
-				t.obs.addMatches(rec, tg.cg, t.matches, []int{idx})
+				t.obs.addMatches(rec, tg.cg, t.matches, []int{idx}, nil)
 			}
 		}
 	}
@@ -540,7 +540,7 @@ func (t *treeRun) save(rec asmRecord) error {
 
 	var smr *smRecord
 	if t.obs != nil {
-		smr = t.obs.recordTree(tg.cg, t.matches, rec.used)
+		smr = t.obs.recordTree(tg.cg, t.matches, rec.used, rec.dropped)
 		t.lastSM[tg] = smr
 	}
 

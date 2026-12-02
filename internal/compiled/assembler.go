@@ -168,6 +168,10 @@ type asmRecord struct {
 	// used holds the idx of every match the record took (start, add, join
 	// and end), in input order; nil unless the assembler tracks them.
 	used []int
+	// dropped maps the idx of a match the record took to the names of
+	// its values the record already had, so they were dropped (addValues);
+	// nil unless the assembler tracks used matches and one was dropped.
+	dropped map[int][]string
 	// srcRange is [start of the starting match, end]: the end of the match
 	// that ended the record, else the start of the match that started the
 	// next one, else the end passed to finish.
@@ -182,6 +186,7 @@ type asmCurrent struct {
 	group         *asmGroup
 	result        map[string]interface{}
 	used          []int
+	dropped       map[int][]string // see asmRecord.dropped
 	start         int
 	closedAt      int // end of the match that ended the group, or -1
 	mergeWithLast bool
@@ -563,6 +568,11 @@ func (a *assembler) addValues(m asmMatch) {
 	for k, v := range m.result {
 		if _, ok := a.rec.result[k]; !ok {
 			a.rec.result[k] = v
+		} else if a.trackUsed && m.idx >= 0 {
+			if a.rec.dropped == nil {
+				a.rec.dropped = make(map[int][]string)
+			}
+			a.rec.dropped[m.idx] = append(a.rec.dropped[m.idx], k)
 		}
 	}
 	if a.ordered(a.rec.group) {
@@ -684,7 +694,7 @@ func (a *assembler) emitRecord(rec *asmCurrent, end int) error {
 	if rec.closedAt >= 0 {
 		end = rec.closedAt
 	}
-	return a.emit(asmRecord{group: rec.group, result: rec.result, mergeWithLast: rec.mergeWithLast, used: rec.used, srcRange: [2]int{rec.start, end}, order: rec.order})
+	return a.emit(asmRecord{group: rec.group, result: rec.result, mergeWithLast: rec.mergeWithLast, used: rec.used, dropped: rec.dropped, srcRange: [2]int{rec.start, end}, order: rec.order})
 }
 
 // joinMatchesCharOf is the join character of a joinmatches call: its first

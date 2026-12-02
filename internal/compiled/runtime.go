@@ -1187,7 +1187,7 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 		r.matchCollector.Clear()
 		var smr *smRecord
 		if obs != nil {
-			smr = obs.recordTree(group, allMatches, rec.used)
+			smr = obs.recordTree(group, allMatches, rec.used, rec.dropped)
 		}
 		return process(rec.result, smr, rec.order)
 	})

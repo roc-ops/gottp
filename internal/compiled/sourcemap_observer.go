@@ -180,6 +180,7 @@ type smMatch struct {
 	vars       map[string]*VarRange
 	values     map[string]interface{} // the match's extracted values (for #25 aliasing)
 	rec        *smRecord
+	dropped    []string // names of the values the record already had (assembler addValues)
 }
 
 // smMatchInfo carries a match's submatch indices from the matching phase to
@@ -228,17 +229,19 @@ func (o *smObserver) position(abs int) (line, col int) {
 }
 
 // recordTree creates the smRecord of one record of group and an smMatch for
-// every match it consumed (used holds the indices into allMatches). A
-// default start, which matched no text, has no smMatch.
-func (o *smObserver) recordTree(group *compiler.CompiledGroup, allMatches []patternMatch, used []int) *smRecord {
+// every match it consumed (used holds the indices into allMatches, dropped
+// the names of the values the record dropped, by index). A default start,
+// which matched no text, has no smMatch.
+func (o *smObserver) recordTree(group *compiler.CompiledGroup, allMatches []patternMatch, used []int, dropped map[int][]string) *smRecord {
 	rec := o.newRecord(group)
-	o.addMatches(rec, group, allMatches, used)
+	o.addMatches(rec, group, allMatches, used, dropped)
 	return rec
 }
 
 // addMatches adds an smMatch to rec for each match of group at the indices
-// used of allMatches.
-func (o *smObserver) addMatches(rec *smRecord, group *compiler.CompiledGroup, allMatches []patternMatch, used []int) {
+// used of allMatches; dropped holds, by index, the names of the values the
+// record dropped (nil for none).
+func (o *smObserver) addMatches(rec *smRecord, group *compiler.CompiledGroup, allMatches []patternMatch, used []int, dropped map[int][]string) {
 	for _, mi := range used {
 		m := &allMatches[mi]
 		if m.patternIdx >= len(group.Patterns) {
@@ -254,6 +257,7 @@ func (o *smObserver) addMatches(rec *smRecord, group *compiler.CompiledGroup, al
 			patternIdx: m.patternIdx,
 			values:     m.result,
 			rec:        rec,
+			dropped:    dropped[mi],
 		}
 		act := group.Profile().Pattern(m.patternIdx).Action
 		sm.vars = o.varRanges(group.Patterns[m.patternIdx], m.sm, line, act == compiler.ActionAdd || act == compiler.ActionJoin)
@@ -438,8 +442,30 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 			PatternIndex: m.patternIdx,
 			Variables:    m.vars,
 			ResultPath:   pathOf(m.rec),
+			Group:        m.group,
+			Dropped:      droppedVars(m, root),
 		})
 	}
+}
+
+// droppedVars returns the names of m's captured variables whose values
+// never reached the results, sorted: the values its record already had,
+// or all of them when the record was dropped. nil when none.
+func droppedVars(m *smMatch, root func(*smRecord) *smRecord) []string {
+	var out []string
+	if r := root(m.rec); r == nil || r.dropped {
+		for name := range m.vars {
+			out = append(out, name)
+		}
+	} else {
+		for _, name := range m.dropped {
+			if _, ok := m.vars[name]; ok {
+				out = append(out, name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // aliasMacroRenames gives fields a group macro renamed the source span of the

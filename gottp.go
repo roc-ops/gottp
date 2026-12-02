@@ -19,6 +19,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/sandbox"
+	"github.com/roc-ops/gottp/internal/smhook"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -701,6 +702,27 @@ type MatchMapping struct {
 	// apart two children with one name. It is 0 (and left out of JSON) for
 	// the first child and for a template without child templates.
 	TemplateIndex int `json:",omitempty"`
+
+	// group is the compiled group whose pattern matched, and dropped the
+	// captured variables whose values never reached the results; gottp's
+	// parser package reads them (internal/smhook).
+	group   *compiler.CompiledGroup
+	dropped []string
+}
+
+func init() {
+	smhook.Compiled = func(ct any) *compiler.CompiledTemplate {
+		if c, ok := ct.(*CompiledTemplate); ok && c != nil {
+			return c.compiled
+		}
+		return nil
+	}
+	smhook.Match = func(m any) (*compiler.CompiledGroup, []string) {
+		if mm, ok := m.(*MatchMapping); ok && mm != nil {
+			return mm.group, mm.dropped
+		}
+		return nil, nil
+	}
 }
 
 // VarRange represents the character range for a variable within a match
@@ -2268,6 +2290,8 @@ func convertSourceMap(internal *compiled.SourceMap) *SourceMap {
 					Template:      internalMatch.Template,
 					TemplateIndex: internalMatch.TemplateIndex,
 					Variables:     make(map[string]*VarRange),
+					group:         internalMatch.Group,
+					dropped:       internalMatch.Dropped,
 				}
 
 				for varName, internalVarRange := range internalMatch.Variables {

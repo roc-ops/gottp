@@ -1236,17 +1236,33 @@ doneParsingRoot:
 	return root, strayText.String(), shortTagWarnings, nil
 }
 
+// The starts of the compile warnings about template text outside any
+// <group>, which gottp and Python TTP ignore: TopTextIgnoredWarning and
+// nestedTopTextIgnoredWarning. The quoted first ignored line follows.
+// gottp's parser package matches warnings by them (IsTextOutsideGroupWarning).
+const (
+	TopTextIgnoredPrefix       = "top-level text outside any <group> is ignored because the template has XML tags (as in Python TTP): "
+	NestedTopTextIgnoredPrefix = "text outside any <group> in a nested <template> is ignored (as in Python TTP): "
+)
+
 // TopTextIgnoredWarning is the compile warning for text outside any
 // <group> that is ignored because the template has XML tags; line is the
 // first ignored line.
 func TopTextIgnoredWarning(line string) string {
-	return fmt.Sprintf("top-level text outside any <group> is ignored because the template has XML tags (as in Python TTP): %q", line)
+	return TopTextIgnoredPrefix + strconv.Quote(line)
 }
 
 // nestedTopTextIgnoredWarning is the compile warning for text outside any
 // <group> in a nested <template>, which Python TTP never parses.
 func nestedTopTextIgnoredWarning(line string) string {
-	return fmt.Sprintf("text outside any <group> in a nested <template> is ignored (as in Python TTP): %q", line)
+	return NestedTopTextIgnoredPrefix + strconv.Quote(line)
+}
+
+// IsTextOutsideGroupWarning reports whether w is a compile warning about
+// template text outside any <group> (TopTextIgnoredWarning or its nested
+// <template> variant).
+func IsTextOutsideGroupWarning(w string) bool {
+	return strings.HasPrefix(w, TopTextIgnoredPrefix) || strings.HasPrefix(w, NestedTopTextIgnoredPrefix)
 }
 
 // FirstTextLine returns the first non-blank line of text, trimmed, or "".

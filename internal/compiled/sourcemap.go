@@ -1,5 +1,7 @@
 package compiled
 
+import "github.com/roc-ops/gottp/internal/compiler"
+
 // SourceMap tracks which parts of input text matched which template patterns
 type SourceMap struct {
 	// Inputs maps an input's name to its source map. When an input has
@@ -43,6 +45,17 @@ type MatchMapping struct {
 	// (CompiledTemplate.TemplateNames), set with Template; it tells apart
 	// two children with one name.
 	TemplateIndex int
+	// Group is the compiled group whose pattern matched: it tells apart
+	// groups that share a name (two groups named "x", a void and a data
+	// group, unnamed groups). The public source map doesn't carry it;
+	// gottp's parser package reads it (internal/smhook).
+	Group *compiler.CompiledGroup
+	// Dropped names the variables the match captured whose values never
+	// reached the results, sorted: the record already had a value of that
+	// name (TTP keeps the first; a repeated line that isn't a start,
+	// joinmatches or _line_ line adds nothing), or the whole record was
+	// dropped. nil when every captured value was kept.
+	Dropped []string
 }
 
 // VarRange represents the character range for a variable within a match
