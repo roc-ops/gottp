@@ -92,6 +92,24 @@ _Avoid_: vendor (a vendor has several platforms), OS (on its own)
 The YANG modules generated from a parser library for one platform: a main module and the submodules for its commands.
 _Avoid_: YANG model, schema (for the whole bundle)
 
+### Privacy
+
+**Sample guard**:
+The check that runs whenever parser data leaves the machine and blocks it while it holds unaccepted findings.
+_Avoid_: scrubber, PII filter
+
+**Finding**:
+A value the sample guard flags as possibly identifying a real network, such as an address, hostname, serial or secret.
+_Avoid_: hit, leak
+
+**Accepted finding**:
+A finding a person has declared safe to publish, so the sample guard no longer blocks on it.
+_Avoid_: whitelisted value, exception
+
+**Anonymizer**:
+The step that replaces findings in samples and approved outputs with consistent, same-shaped fake values, and proves the parser still produces the same output.
+_Avoid_: scrubber, redactor
+
 ### Generation
 
 **Reference doc**:
