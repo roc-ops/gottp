@@ -34,7 +34,7 @@ This document covers setting up a development environment, running the tests, an
 
 - `gottp.go`, `doc.go`, ...: the public API (package `gottp`).
 - `api/python/`: the Python-style API behind `NewParser`.
-- `parser/`, `library/`: the engine for self-validating parsers and parser libraries (see [docs/PARSER_LIBRARY.md](docs/PARSER_LIBRARY.md)). Their JSON Schemas are in `parser/schemas/` and `library/schemas/`.
+- `parser/`, `library/`, `guard/`: the engine for self-validating parsers, parser libraries and the sample guard (see [docs/PARSER_LIBRARY.md](docs/PARSER_LIBRARY.md)). Their JSON Schemas are in `parser/schemas/`, `library/schemas/` and `guard/schemas/`.
 - `cmd/gottp/`: the `gottp` command, a nested module on Go 1.25.
 - `internal/`: the parser, compiler, runtime, pattern engine, functions, macros, formatters and YANG validation.
 - `test/`: integration tests. `test/comparison/` compares GoTTP with Python TTP; `test/ttpsuite/` replays TTP 0.10.1's own test suite and the gottp issue repros.

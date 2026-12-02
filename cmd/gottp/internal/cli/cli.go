@@ -48,8 +48,9 @@ type command struct {
 var commands = []command{
 	{"init", "[--name <name>] [--description <text>] [--dry-run] [<dir>]", "create a new, empty parser library", runInit},
 	{"info", "[--library <dir>]", "show a library's name, id, format version, digest and parser counts", runInfo},
+	{"guard", "[--library <dir>] [--staged] [<path>...] | accept <file> --value <v> --kind <k> --reason <text> [--by <name>]", "run the sample guard over the library (or the staged files); 'accept' records a safe finding in guard.yaml", runGuard},
 	{"parse", "[--library <dir>] [--expect-empty] <parser> <sample-file>", "run gate 1 and gate 2 on a sample file and print the output; no compare, writes nothing", runParse},
-	{"test", "[--library <dir>] [<path>...]", "check every test case of the library, or of the platform, software version and parser folders named; writes nothing", runTest},
+	{"test", "[--library <dir>] [--reports <file>] [<path>...]", "check every test case of the library, or of the platform, software version and parser folders named; writes nothing but --reports", runTest},
 	{"version", "", "show the gottp version", runVersion},
 }
 

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gottp:schema:guard:1",
+  "title": "gottp sample guard accepted findings (guard.yaml)",
+  "description": "Findings a person accepted as safe to publish, so the sample guard no longer blocks on them. At the library root for the whole library, or in a parser folder for that parser. Format version 1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version"],
+  "properties": {
+    "format_version": {"description": "The guard.yaml format version.", "const": 1},
+    "accepted": {
+      "description": "The accepted findings, sorted by scope, kind, then value. A (scope, kind, value) may appear only once.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/acceptance"}
+    }
+  },
+  "$defs": {
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "kind", "scope", "reason", "accepted_by", "accepted_at"],
+      "properties": {
+        "value": {"description": "The literal value the finding flagged.", "type": "string", "minLength": 1},
+        "kind": {
+          "description": "The finding's kind, or anonymized for a fake value the anonymizer produced (it accepts the value whatever its kind).",
+          "enum": ["anonymized", "asn", "description", "domain", "email", "hostname", "ipv4", "ipv6", "mac", "secret", "serial", "username"]
+        },
+        "scope": {
+          "description": "library (library root only), parser (parser folder only), or one file: its path relative to the folder holding this guard.yaml.",
+          "type": "string",
+          "pattern": "^(?:[^/\\\\.\\s][^/\\\\]*|\\.[^/\\\\.][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\.][^/\\\\]*|\\.\\.[^/\\\\]+))*$"
+        },
+        "reason": {"description": "Why the value is safe to publish.", "type": "string", "pattern": "\\S"},
+        "accepted_by": {"description": "Who accepted it: a person, never an LLM.", "type": "string", "pattern": "\\S"},
+        "accepted_at": {
+          "description": "When it was accepted (RFC 3339).",
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"
+        }
+      }
+    }
+  }
+}

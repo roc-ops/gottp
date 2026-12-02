@@ -1,19 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gottp:schema:parser-result:1",
-  "title": "gottp engine result (check, parse, failure report, test)",
-  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport) or a test run over a library (library.TestResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
+  "title": "gottp engine result (check, parse, failure report, test, guard)",
+  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport) a test run over a library (library.TestResult) or a sample guard run (guard.Result), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
   "type": "object",
   "required": ["kind", "format_version"],
   "properties": {
-    "kind": {"enum": ["check", "parse", "failure-report", "test"]},
+    "kind": {"enum": ["check", "parse", "failure-report", "test", "guard"]},
     "format_version": {"const": 1}
   },
   "allOf": [
     {"if": {"properties": {"kind": {"const": "check"}}}, "then": {"$ref": "#/$defs/check_result"}},
     {"if": {"properties": {"kind": {"const": "parse"}}}, "then": {"$ref": "#/$defs/parse_result"}},
     {"if": {"properties": {"kind": {"const": "failure-report"}}}, "then": {"$ref": "#/$defs/failure_report"}},
-    {"if": {"properties": {"kind": {"const": "test"}}}, "then": {"$ref": "#/$defs/test_result"}}
+    {"if": {"properties": {"kind": {"const": "test"}}}, "then": {"$ref": "#/$defs/test_result"}},
+    {"if": {"properties": {"kind": {"const": "guard"}}}, "then": {"$ref": "#/$defs/guard_result"}}
   ],
   "$defs": {
     "line": {"type": "integer", "minimum": 1},
@@ -268,6 +269,50 @@
             }
           }
         }
+      }
+    },
+    "guard_result": {
+      "description": "guard.Result: a sample guard run (gottp guard, failure-report export). Findings never hold the flagged value, only a masked preview.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "paths", "passed", "files", "accepted", "findings", "problems"],
+      "properties": {
+        "kind": {"const": "guard"},
+        "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
+        "paths": {"description": "The selection, sorted. Empty for everything.", "type": "array", "items": {"type": "string", "minLength": 1}},
+        "passed": {"description": "True when there is no finding and no problem: the data may leave.", "type": "boolean"},
+        "files": {"description": "The number of files scanned.", "type": "integer", "minimum": 0},
+        "accepted": {"description": "The number of findings an acceptance in guard.yaml covers.", "type": "integer", "minimum": 0},
+        "findings": {"description": "The findings no acceptance covers, sorted by file, line, column, pointer and kind. Each blocks.", "type": "array", "items": {"$ref": "#/$defs/finding"}},
+        "problems": {
+          "description": "What the guard couldn't check, sorted by path. Each blocks.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "message"],
+            "properties": {"path": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}}
+          }
+        }
+      }
+    },
+    "finding": {
+      "description": "One value the sample guard flags.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "line", "column", "kind", "layer", "preview"],
+      "properties": {
+        "file": {"type": "string", "minLength": 1},
+        "line": {"$ref": "#/$defs/line"},
+        "column": {"description": "1-based, in bytes.", "type": "integer", "minimum": 1},
+        "pointer": {"description": "In a JSON file: the JSON Pointer of the string, number or key holding the value.", "type": "string", "pattern": "^(/([^~]|~[01])*)*$"},
+        "kind": {"enum": ["asn", "description", "domain", "email", "hostname", "ipv4", "ipv6", "mac", "secret", "serial", "username"]},
+        "layer": {"enum": ["pattern", "field"]},
+        "rule": {"description": "The secret-line rule that found a secret.", "type": "string", "pattern": "^secret-[0-9]+[a-z]?$"},
+        "variable": {"description": "The sensitive variable's path (field layer).", "type": "string", "minLength": 1},
+        "preview": {"description": "The value masked: never the whole value.", "type": "string"}
       }
     }
   }
