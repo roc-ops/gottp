@@ -34,7 +34,7 @@ This document covers setting up a development environment, running the tests, an
 
 - `gottp.go`, `doc.go`, ...: the public API (package `gottp`).
 - `api/python/`: the Python-style API behind `NewParser`.
-- `parser/`, `library/`: the engine for self-validating parsers and parser libraries (see [docs/PARSER_LIBRARY.md](docs/PARSER_LIBRARY.md)). Their JSON Schemas are in `parser/schemas/` and `library/schemas/`.
+- `parser/`, `library/`, `guard/`: the engine for self-validating parsers, parser libraries and the sample guard (see [docs/PARSER_LIBRARY.md](docs/PARSER_LIBRARY.md)). Their JSON Schemas are in `parser/schemas/`, `library/schemas/` and `guard/schemas/`.
 - `cmd/gottp/`: the `gottp` command, a nested module on Go 1.25.
 - `internal/`: the parser, compiler, runtime, pattern engine, functions, macros, formatters and YANG validation.
 - `test/`: integration tests. `test/comparison/` compares GoTTP with Python TTP; `test/ttpsuite/` replays TTP 0.10.1's own test suite and the gottp issue repros.
@@ -66,6 +66,15 @@ cd cmd/gottp && go test -race ./...
 ```
 
 While its `go.mod` points at the engine through `replace github.com/roc-ops/gottp => ../..`, `go install github.com/roc-ops/gottp/cmd/gottp@<version>` cannot work: `go install` refuses modules with `replace` directives. To make the command installable at a release, drop the `replace`, require the released root module version, and tag the nested module as well (`cmd/gottp/vX.Y.Z` beside `vX.Y.Z`).
+
+A gottp built from a checkout is a development build: `gottp version` says `(devel)`, and `gottp approve` and `gottp stamp` refuse to write a stamp (`--dry-run` still works), since `(devel)` names no engine. To approve or stamp with a build from source, set the version the CLI reads, `github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version`, with `-ldflags`, from the repository root:
+
+```bash
+go build -C cmd/gottp -ldflags "-X github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version=v0.5.0" -o gottp .
+./cmd/gottp/gottp version   # gottp v0.5.0 (go1.25.x)
+```
+
+Use the version of the release the checkout is at: the stamp tells everyone which engine vouched for a parser.
 
 ### The editor
 

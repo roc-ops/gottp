@@ -21,6 +21,7 @@ const diffContext = 3
 func runTest(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
+	reportsFlag := fl.String("reports", "", "write the failure reports to this file (a JSON array), through the sample guard; exit 3 and write nothing when it blocks")
 	pos, err := e.parse(fl, args, -1)
 	if err != nil {
 		return err
@@ -29,16 +30,13 @@ func runTest(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	var paths []string
-	typed := map[string]string{} // library path → the argument as typed
-	for _, p := range pos {
-		// Shell completion writes "./" before and "/" after a folder.
-		lp := strings.TrimPrefix(strings.TrimRight(p, "/"), "./")
-		if _, ok := typed[lp]; !ok {
-			typed[lp] = p
+	reportsPath := ""
+	if *reportsFlag != "" {
+		if reportsPath, err = checkReportsPath(root, e.abs(*reportsFlag)); err != nil {
+			return err
 		}
-		paths = append(paths, lp)
 	}
+	paths, typed := selectionPaths(pos)
 	opts := &library.TestOptions{Paths: paths}
 	// A development build has no version a parser could be stamped with,
 	// so stamps are compared only for a released gottp.
@@ -54,11 +52,16 @@ func runTest(_ context.Context, e *env, args []string) error {
 		return broken("library %s: %v", root, err)
 	}
 	if e.format == "json" {
-		if err := e.json(res); err != nil {
+		if err := e.guardedJSON(root, res, res.LibraryID, res.LibraryDigest); err != nil {
 			return err
 		}
 	} else {
 		e.printTest(res)
+	}
+	if reportsPath != "" {
+		if err := e.exportReports(root, reportsPath, res); err != nil {
+			return err
+		}
 	}
 	if len(res.Problems) > 0 {
 		problems := make([]*parser.Problem, len(res.Problems))
@@ -71,6 +74,21 @@ func runTest(_ context.Context, e *env, args []string) error {
 		return &exitError{code: ExitCheckFailed}
 	}
 	return nil
+}
+
+// selectionPaths turns selection arguments into library paths, with a map
+// from each back to the argument as typed. Shell completion writes "./"
+// before and "/" after a folder; both are dropped.
+func selectionPaths(args []string) (paths []string, typed map[string]string) {
+	typed = map[string]string{}
+	for _, p := range args {
+		lp := strings.TrimPrefix(strings.TrimRight(p, "/"), "./")
+		if _, ok := typed[lp]; !ok {
+			typed[lp] = p
+		}
+		paths = append(paths, lp)
+	}
+	return paths, typed
 }
 
 // printTest writes a test result as text: each parser's verdict with its

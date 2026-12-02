@@ -2,7 +2,7 @@
 
 A **parser library** is a folder of self-validating parsers arranged by platform, then software version, then command. A **self-validating parser** is a template, an optional schema, its samples, the approved output for each sample, and a manifest saying what it is for and how it was made. Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
 
-This page describes format version 1 of the folders and files, the rules the loader enforces, the library digest, and the `gottp` command. The Go API is in the packages `github.com/roc-ops/gottp/parser` and `github.com/roc-ops/gottp/library`.
+This page describes format version 1 of the folders and files, the rules the loader enforces, the library digest, and the `gottp` command. The Go API is in the packages `github.com/roc-ops/gottp/parser`, `github.com/roc-ops/gottp/library` and `github.com/roc-ops/gottp/guard` (the sample guard).
 
 ## Layout
 
@@ -139,7 +139,7 @@ Identity:
 | `anonymizer_rules_version` | exactly when `anonymized` is true | The anonymizer rules version used. |
 | `expect_empty` | no | `true` when the sample's command legitimately prints nothing to record (for example "no neighbors"). Gate 2 then wants output with no record and fails output with records. Without it, output with no record fails gate 2. |
 
-`sensitive` maps a variable path to a finding kind for the sample guard: `asn`, `description`, `domain`, `email`, `hostname`, `ipv4`, `ipv6`, `mac`, `secret`, `serial` or `username` adds a tag, and `none` removes a default one.
+`sensitive` maps a variable path to a finding kind for the sample guard: `asn`, `description`, `domain`, `email`, `hostname`, `ipv4`, `ipv6`, `mac`, `secret`, `serial` or `username` adds a tag, and `none` removes a default one. A variable's path is its groups' names, outermost first and without a trailing `*`, then its name: `interfaces.description`. A key matches the variable path it equals or ends (on a `.`), so `peer_as` matches `bgp.neighbors.peer_as`; the longest matching key wins. See [The sample guard](#the-sample-guard).
 
 The template alone holds ignored lines (as `void` groups) and the schema binding (`yang=`); the manifest repeats neither.
 
@@ -182,7 +182,7 @@ Known gaps, where a schema accepts something the decoder rejects:
 - An integer written with a fraction, such as `format_version: 1.0`. JSON Schema counts `1.0` as the integer `1`; the decoder rejects it as a float.
 - An impossible day of the month, such as `2026-02-30T10:00:00Z`. The schemas check each part's range; the decoder also checks the calendar.
 
-`guard.yaml` is allowed in the layout but not yet validated; its format and schema come with the sample guard.
+`guard.yaml` has its own JSON Schema, [`guard/schemas/guard.schema.json`](../guard/schemas/guard.schema.json) (see [`guard.yaml`](#guardyaml-accepted-findings)). The loader allows it and leaves it to the sample guard, which decodes it strictly. Known gap: the schema can't say that a scope, kind and value appear once; the decoder does.
 
 ## Gate 1 and the template allowlist
 
@@ -317,11 +317,11 @@ Every failing sample gets a failure report: enough to reproduce the failure with
 
 Running the report's template and schema again, with a provenance made from the report and the context samples in the parser, on the report's input gives the same failures. A parser with no samples and a parser-level failure gets one report with no sample. An unapproved sample with no failure gets none.
 
-The report carries the sample's text in full, so it holds real device data. Reports are written only by front ends, and writing one to a file is a way out of the machine that the sample guard will check (a later slice).
+The report carries the sample's text in full, so it holds real device data. Reports are written only by front ends, and only through the sample guard: `guard.ExportFailureReports` is the one way to export them (`gottp test --reports <file>`), and it has no unguarded variant. See [Guarded failure-report export](#guarded-failure-report-export).
 
 ## Result format
 
-`parser.CheckResult`, `parser.ParseResult`, `parser.FailureReport` and `library.TestResult` (see [The test runner](#the-test-runner)) are the engine's one published result format. Their JSON is the only format for `--format json`, and later for MCP and the WebAssembly bridge. Each document has `kind` (`check`, `parse`, `failure-report` or `test`) and `format_version` (`parser.ResultFormatVersion`, now 1).
+`parser.CheckResult`, `parser.ParseResult`, `parser.FailureReport`, `library.TestResult` (see [The test runner](#the-test-runner)), `parser.ApproveResult` and `library.StampResult` (see [Approve and stamp](#approve-and-stamp-person-steps)) and `guard.Result` (see [The sample guard](#the-sample-guard)) are the engine's one published result format. Their JSON is the only format for `--format json`, and later for MCP and the WebAssembly bridge. Each document has `kind` (`check`, `parse`, `failure-report`, `test`, `approve`, `stamp` or `guard`) and `format_version` (`parser.ResultFormatVersion`, now 1).
 
 A result run over a library carries the library's `library_id` (the `id` in `library.yaml`) and `library_digest`, so it says which library state was tested. A check result and every failure report in it carry both, as does a `gottp parse` result and its report (`SetLibrary`). A result of a standalone parser has neither. Both fields are optional, so the format version stays 1. The JSON Schema, versioned with gottp, is [`parser/schemas/result.schema.json`](../parser/schemas/result.schema.json) (`parser.ResultSchema()`). Its `$defs` also describe `parser.Gate1Result`, `parser.Gate2Result` and a difference.
 
@@ -417,6 +417,146 @@ The result, `kind: test`:
 - A stamp from a different gottp version, or no stamp, is information and never fails the run. Re-running after a gottp upgrade or a template edit is a normal run.
 - The runner checks each parser on its own and never builds schema bundles.
 
+## Approve and stamp (person steps)
+
+Approving output and stamping a parser are **person steps**: a person takes them, from the command line or the editor, and no front end that serves an LLM or another automated caller (the MCP server first of all) may offer them. `library.PersonSteps()` returns (a copy of) every person step (`approve`, `stamp`, `init`, `guard accept`, `anonymize`, `export bundle`, `zip export`, `zip import`), and `library.IsPersonStep` checks one. The engine returns the files these steps write and never writes them itself.
+
+### Approve
+
+`(*parser.Parser).Approve(opts)` approves one sample (`opts.Sample`) or every sample of a parser. `library.Approve(fsys, id, opts)` does the same for the parser, or the sample, that a library-relative id names; the library must load cleanly.
+
+1. It runs gate 1, and gate 2 when the parser has a schema, on the samples being approved. It never compares, since the output is what's being approved. If any parser-level failure or any of those samples fails, it returns the failures and failure reports, and **no file**. When one sample is approved, only that sample's own failures count; another failing sample doesn't stop it.
+2. If the gates pass, each sample's **approved output** is the parse's output written as Python TTP's json formatter writes it (`json.dumps(data, sort_keys=True, indent=4)`): keys sorted, four-space indentation, a whole float kept as `3.0`, characters past U+007E as `\u` escapes, nothing HTML-escaped, and a final newline. It is the same JSON the compare reads, so `gottp test` straight after an approval passes. An `expect_empty` sample gets its (empty) approved output like any other: `[{}]`, laid out the same way.
+3. It returns the diff of each approved output against the file there now: `new`, `changed` (with the differences by JSON Pointer, as the compare lists them, and both texts), or `unchanged` (exactly the same bytes, and not written).
+4. It returns the manifest with `provenance.gottp_version` set to the approving gottp's version and `provenance.accepted` to the time of approval (RFC 3339, UTC, to the second).
+5. When one sample is approved, `gottp_version` is set only if every other sample of the parser passes its full test (gates and compare). Otherwise the old stamp stays, and `stamp_kept` says why (which samples fail or have no approved output). So approving one sample never stamps a parser that stamp would refuse to stamp.
+
+Approve changes nothing else in `provenance`. `generator`, `human_edited`, `allowlist_version`, `created` and `previous` stay as they were: approval vouches for the output, not for who wrote the template, and changing `human_edited` would loosen the template allowlist. When no approved output changes and the stamp's gottp version is already current (or kept), there is nothing to write.
+
+The result is an `approve` document in the result format (`parser.ApproveResult`): the gates' results, the failure reports and the `changes`, each with its `path`, `status`, `differences`, `previous` and new `data`.
+
+### Stamp
+
+`library.Stamp(fsys, opts)` re-stamps `provenance.gottp_version` on the selected parsers, after a test run over the same selection (`library.Test`, same paths) shows that every test case still passes unchanged. If anything fails (a check, an unapproved sample, a library problem, or paths that match no parser), it refuses and returns no file. Otherwise it returns the manifest of each parser whose stamp differs, with only `gottp_version` changed. `accepted` stays, since no output is newly approved. Parsers already stamped with this version are listed as current. The library is read once, so the manifests written are the ones the run checked. The result is a `stamp` document (`library.StampResult`) holding the test run.
+
+### Manifest edits
+
+Approve and stamp edit `manifest.yaml` with `parser.StampManifest`. It sets only `gottp_version` (and, for approve, `accepted`). Keys keep their order, comments are kept, and a field the manifest doesn't have yet goes in its place in `provenance`'s field order (`generator`, `model_id`, `model_version`, `generator_version`, `gottp_version`, `created`, `accepted`, ...). The file is written again with two-space indentation, so other layout may be normalised: other indentation, blank lines (dropped), flow style, CRLF line endings (written as LF), a byte order mark (dropped) and document markers (`---`, `...`, dropped). A two-space-indented manifest with none of these keeps every other line as it was. A replaced value keeps its quoting style; a new value YAML would read as another type is quoted. The result must load with the strict decoder as the same manifest with the new stamp, or the edit fails loudly.
+
+## The sample guard
+
+The sample guard (package `guard`) runs whenever parser data leaves the machine, and blocks it while it holds unaccepted findings. A **finding** is a value that may identify a real network. The guard reads through `io/fs.FS` and never writes.
+
+`guard.Scan(fsys, opts)` scans a library, or a standalone parser folder, and returns a `guard.Result`. `opts.Paths` selects files or folders (library-relative); empty scans everything. Dotfiles and dot folders are scanned too (by the pattern layer): a stray capture such as `samples/.raw-capture.txt` leaves with a zip or a copy of the folder. Only a `.git` folder is skipped (a file named `.git` is scanned). File and folder names are scanned too (see [Detection](#detection)). A file that isn't UTF-8 text, or holds a NUL byte, is a problem that blocks, since the guard can't read it; a file starting with a UTF-16 byte order mark is decoded and scanned.
+
+### Detection
+
+Two layers find findings:
+
+| Layer | Covers | Finds |
+|---|---|---|
+| pattern | every file (the template, manifest, schema, samples, version evidence, approved outputs, `*.md` notes, `library.yaml`, `platform.yaml`, dotfiles), `guard.yaml`'s free text, and every file's and folder's name | IPv4 and IPv6 addresses; MACs as `aa:bb:cc:dd:ee:ff` (or net-snmp's `0:1a:2b:3c:4d:5e`), `aa-bb-cc-dd-ee-ff`, `aabb.ccdd.eeff` and Huawei's `00e0-fc12-3456`; email addresses; secret lines; in a name, also a dotted host name (`rtr1.corp-internal.zz`, kind `hostname`) |
+| field | samples (through the parser's source map, `(*parser.Parser).Captures`) and approved outputs (by object key) | the values of sensitive variables |
+
+In a JSON file the pattern layer scans each string and object key, decoded; the finding's line and column are where the string, number or key starts, and `pointer` names it. A pointer part that holds a flagged value (an address used as a key) is masked.
+
+A candidate that isn't an address where it stands doesn't hide one inside it: `ID:2600::1` and `Gi0/0:2600::1` flag `2600::1`, `be:02:00:00:aa:bb:cc` flags `02:00:00:aa:bb:cc`, and a trailing `:` (`from 2600::5: icmp_seq=1`) is not part of the address. An IPv6 candidate is not an address where it stands when a hex digit or `.` comes before it, or a hex digit, `:` or `.` and a digit after it; another letter may touch it (`ip2600::1`, `2600::1via`). When no window inside a rejected candidate gives a value the guard reports, the candidate itself is reported, even in a range the guard never flags: those ranges apply only to a value that stands on its own. So `Tu0/64:ff9b::a01:203` flags `64:ff9b::a01:203` (the multicast-looking `ff9b::a01:203` doesn't hide it), and `00:1b:2b:3c:4d:5e:10`, `001a.2b3c.4d5e.1` and a Cisco DHCP client id (`0100.1a2b.3c4d.5e`) are flagged as MACs. A Huawei-style MAC is found only where it stands on its own, since a run of dashed groups of four is most likely a UUID.
+
+**File and folder names.** The pattern layer runs over every segment of each file's path, the file name without its extension. A finding there is against the path (the file's, or the folder's), with `line` and `column` 0, and the value is masked wherever the guard shows the path (`notes/core-10******.txt`): in that finding, in every other finding of the file and in problems. Rename the file, or accept the value with scope `parser` or `library` (a file scope would write the value into `guard.yaml`'s `scope`, where the guard flags it).
+
+**Secret lines** use Netconan's password and SNMP community rules (themselves from RANCID), ported to Go's RE2. Their notices are in [`guard/NOTICE`](../guard/NOTICE), with Netconan's licence in [`guard/LICENSE-netconan`](../guard/LICENSE-netconan). Every rule ported: lookbehinds became consumed, non-capturing prefixes, the always-true lookahead of `isis password` was dropped, and the `set community` rule's lookahead became a check of the text after the value. Netconan's reserved-word list (config keywords it never replaces) is not ported, so a keyword in a secret's place is flagged; accept it. In a parser's `template.ttp` (and a failure report's `template`), a value holding `{{` is a template variable, not a secret; anywhere else (`enable secret hunter2{{x` in a sample) it is a secret. Every rule group runs, so every secret on a line is found (Netconan stops at the first group that matches); a rule that only says the line holds a secret reports the whole match, unless another rule found a value inside it, and such whole matches that overlap on a line are one finding. A YANG list's `key` statement is not a secret line in the parser's own `schema.yang` (at `<parser>/schema.yang`, and a failure report's `schema`), outside strings and comments: `key hunter2;` inside a multi-line `description` is flagged, as is a `key` line in any other file. A finding's `rule` names the rule (`secret-<n>`).
+
+The guard adds rules of its own (`guard-secret-<n>`), case-insensitive: `password`, `passwd`, `secret`, `community`, `key`, `psk` or `token` followed by `:` or `=` and a value (`Password: hunter2`, `"psk": "…"`, `snmp_community=…`). The name may go on after the keyword (`"password_hash": …`), and the keyword may end a longer name after `_` or `-` or as a camelCase word (`api_token=…`, `"snmpCommunity": …`, `"md5Key": …`), but not inside a word (`monkey: banana` passes). Also `password` or `passwd` in any case before its value, as Netconan's rule reads it in lower case (`PASSWORD hunter2`); a bearer token (`Authorization: Bearer …`); and a PEM private key's first line (`-----BEGIN RSA PRIVATE KEY-----`), which says the lines after it are a key.
+
+**Sensitive variables.** A variable is sensitive when the manifest's `sensitive:` map tags it (see [`manifest.yaml`](#manifestyaml)), or else when its name (any case) is on the default list (`guard.DefaultSensitive()`):
+
+| Kind | Default names |
+|---|---|
+| `hostname` | `hostname`, `host`, `host_name`, `device`, `device_name`, `sysname`, `system_name`, `router_name`, `switch_name` |
+| `domain` | `domain`, `domain_name`, `fqdn` |
+| `serial` | `serial`, `sn`, `serial_number`, `serial_no`, `serialnum`, `chassis_serial` |
+| `username` | `user`, `username`, `user_name`, `login` |
+| `description` | `description`, `desc`, `descr` |
+| `asn` | `asn`, `as_number`, `local_as`, `remote_as`, `peer_as`, `neighbor_as`, `local_asn`, `remote_asn`, `peer_asn`, `bgp_as` |
+| `email` | `email`, `mail` |
+| `secret` | `password`, `passwd`, `secret`, `community`, `psk`, `pre_shared_key` |
+
+`none` in the manifest removes a default tag. In an approved output, a value's variable path is its object keys with array indexes left out (`/0/interfaces/1/description` is `interfaces.description`). Free-text descriptions are a kind of their own, `description`.
+
+A group with a dynamic path (`name="devices.{{ hostname }}"`) puts captured values into object keys. Such a key (one that isn't a name the template writes) is checked as the value of its variable (`devices.hostname`), told from the group paths; when more than one variable could have made it, it is flagged as a `secret`, the strictest kind. In variable paths these keys read as `{{ hostname }}` (or `{{ ? }}`), never as the value.
+
+**Never flagged** (both layers):
+
+- documentation ranges: `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`, `3fff::/20`; the MAC block `00-00-5E-00-53-xx`; `example.com`, `example.net`, `example.org` and their subdomains, and names under `.example`, `.test`, `.invalid` and `.localhost` (emails, and the values of `hostname` and `domain` variables); AS numbers 64496–64511 and 65536–65551;
+- loopback (`127.0.0.0/8`, `::1`), and `0.0.0.0` and `::`;
+- masks and wildcard masks: an IPv4 address whose bits change between 1 and 0 at most once (`255.255.255.0`, `0.0.0.255`), as Netconan reads them;
+- link-local (`169.254.0.0/16`, `fe80::/10`);
+- multicast (`224.0.0.0/4`, `ff00::/8`, a MAC with the group bit set, broadcast), and the all-zero MAC.
+
+Their near misses are flagged: `192.0.3.1`, `2001:db9::1`, `169.253.0.1`, `255.0.255.0`.
+
+Netconan's reserved-word list (about 5,600 config keywords it never treats as a secret) is not ported: it only cuts false positives, and a person can accept those.
+
+**Not detected:** host names in file text (only the field layer's `hostname` and `domain` variables, and file and folder names, find them), MACs in other notations (`001a2b3c4d5e` with no separators), and secrets in a form none of the rules knows.
+
+### Findings and results
+
+A finding carries `file`, `line`, `column` (1-based, in bytes; both 0 for a value in a file's or folder's name), `pointer` (in a JSON file), `kind`, `layer`, `rule` (a secret) or `variable` (the field layer), and `preview`: the value masked, never the value itself. A preview keeps at most three of the first characters of a value longer than four characters and replaces the rest with `*`, so its length shows (`guard.Preview`). A secret's preview is a fixed mask, `••••••••` (`guard.SecretMask`), with neither its length nor any character (`guard.PreviewKind`). `Finding` prints through `fmt` (`%v`, `%+v`, `%#v`) without its value.
+
+The result, `kind: guard`:
+
+```json
+{
+  "kind": "guard", "format_version": 1,
+  "library_id": "0b9f6a1c-3d2e-4f50-8a7b-6c5d4e3f2a10", "library_digest": "sha256:...",
+  "paths": [], "passed": false, "files": 12, "accepted": 3,
+  "findings": [{"file": "example-os/1-2-3-a/show-interfaces/samples/edge-1.txt", "line": 4, "column": 9,
+                "kind": "serial", "layer": "field", "variable": "interfaces.serial", "preview": "FO********"}],
+  "problems": []
+}
+```
+
+`passed` is true when there is no finding and no problem. A **problem** is something the guard couldn't check, and it blocks too: a parser that doesn't load or whose template can't parse a sample (so its field layer can't run), a file that isn't UTF-8 text or holds NUL, an approved output that isn't JSON (scanned as text), a broken `guard.yaml`, or one in the wrong place. A problem's message masks the values it quotes (`"cor*********"`).
+
+### `guard.yaml`: accepted findings
+
+A person accepts a finding in `guard.yaml`, at the library root (for the whole library) or in a parser folder (for that parser). The guard never runs on load, local display or local parsing.
+
+```yaml
+format_version: 1
+accepted:
+  - value: 10.0.3.7
+    kind: ipv4
+    scope: samples/edge-1.txt
+    reason: Lab address, published on purpose.
+    accepted_by: Test Person
+    accepted_at: "2026-12-02T10:00:00Z"
+```
+
+| Field | Meaning |
+|---|---|
+| `value` | The literal value. It is stored as it is: a person accepting it has declared it safe to publish, and the guard compares values exactly. |
+| `kind` | The finding's kind, or `anonymized`: a fake value the anonymizer produced, accepted whatever kind a finding of it has. |
+| `scope` | `library` (only at the library root): anywhere in the library. `parser` (only in a parser folder): anywhere in that parser. Otherwise one file, relative to the folder holding the `guard.yaml`. |
+| `reason` | Why it is safe. |
+| `accepted_by`, `accepted_at` | Who accepted it (a person, never an LLM) and when (RFC 3339). |
+
+**`guard.yaml` is published with the library.** It holds every accepted value as it is, and names the person who accepted each one (`accepted_by`, which `gottp guard accept` takes from `git config user.name` unless `--by` is given). Write a reason and a name you are happy to publish. The guard scans `guard.yaml` too, all but the accepted values: an address, email or secret in a `reason` or `accepted_by` is a finding no acceptance covers, so a reason may need rewording if it trips the guard (`default password: none` reads as a secret line; write `no default password set`).
+
+Matching is exact: an acceptance covers the value as written, so a MAC or IPv6 address in another case (`02:00:00:AA:BB:CC` and `02:00:00:aa:bb:cc`) needs its own.
+
+An acceptance unblocks a finding of its value and kind only within its scope: a file-scoped one doesn't cover the same value in another sample, and a parser's doesn't cover another parser. `guard.Accept(fsys, req)` returns the new `guard.yaml` for its caller to write, with entries sorted by scope, kind and value, so the same entries always give the same bytes; it refuses a scope, kind and value already there. `guard.ParseFile` decodes the file strictly.
+
+### Guarded failure-report export
+
+`guard.ExportFailureReports(fsys, name, reports)` is the only way to export failure reports. It writes the reports as an indented JSON array and scans it: the pattern layer over the whole file, and the field layer over each report's input and context samples (through its template; a template that can't parse them is a problem that blocks) and its approved output and output. A finding is accepted by an acceptance of the library, of the report's parser, or of a file of that parser whose text the report carries (its sample, approved output, template, schema or context samples). When the guard blocks it returns no file and a `*guard.Blocked` error holding the result.
+
+### Guarded command output
+
+`guard.CheckOutput(fsys, name, data)` runs the guard over a JSON document about to leave the machine: the exact bytes a command prints with `--format json`. The pattern layer scans every string and key. Each failure report in it (an object whose `kind` is `failure-report`) is scoped and checked by variable as an export is. A value elsewhere (a problem message quoting a manifest, a compare failure, an approval's new approved output) is accepted by an acceptance of the library, of the parser the enclosing result names (any of its files), or of the file an enclosing object's `path` names (a problem, a change). It blocks with a `*guard.Blocked` error, and returns an error when the data isn't JSON.
+
+`gottp test`, `gottp parse`, `gottp approve` and `gottp stamp` print their `--format json` results through it: on a block the guard's result (masked) is printed in their place and they exit 3. The command line can't print a value that can hold a failure report any other way: its JSON printer checks every value's type and refuses one that can.
+
 ## Library digest
 
 The library digest is the library's only version identity, written `sha256:<hex>`. It is computed on demand and never stored.
@@ -433,11 +573,16 @@ cd cmd/gottp && go build -o gottp .
 
 | Command | Does |
 |---|---|
+| `gottp approve [--library <dir>] [--yes] [--dry-run] <parser>[/samples/<name>]` | A person step. Approves a parser's samples, or one sample: runs the gates and, if they pass, shows the diff of each approved output against the current one (a unified diff, from `/dev/null` for a new one) and of the manifest, then asks `Type yes to approve` on stderr (stdout holds only the diff) and reads the answer from stdin. Only `yes` (in any case) writes. Any other answer, none, or Ctrl-C writes nothing and exits 1. If the library's files change while it asks, it refuses (exit 1) and writes nothing: run it again to see the new diff. Approving one sample keeps the old stamp when another sample fails its test, and says why. `--yes` approves without asking, for a script a person runs deliberately. `--dry-run` shows the diff and the files it would write, and writes nothing. Every file is first written to a temporary file and synced; then all are renamed into place, the manifest last. If a write fails, the error lists the files written and not written. Failing gates print the failures and exit 1 with nothing written. With `--format json` (which needs `--yes` or `--dry-run`) it prints the `approve` result, through the sample guard (it carries failure reports and the approved outputs): on a block it prints the `guard` result in its place and exits 3, after writing when `--yes` approved. A development build has no version to stamp, so it refuses (exit 2), except with `--dry-run`; the error shows how to build one with a version (see CONTRIBUTING.md). |
 | `gottp init [--name <name>] [--description <text>] [--dry-run] [<dir>]` | Writes `library.yaml` with a fresh `id` into `<dir>` (default: the current folder). Refuses a folder holding anything but dotfiles, and a folder inside another library. The name defaults to the folder's name. |
 | `gottp info [--library <dir>]` | Prints the name, `id`, `format_version`, digest and parser counts per platform and software version. |
-| `gottp parse [--library <dir>] [--expect-empty] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id (a leading `./` and a trailing `/` are dropped); the sample file can be anywhere, and its name without the extension is the sample name (the whole name for a file such as `.txt`). `--expect-empty` says the sample legitimately has nothing to record. With `--format json` it prints a `parse` result. A broken library is exit 2, even when the named parser loads. |
+| `gottp parse [--library <dir>] [--expect-empty] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id (a leading `./` and a trailing `/` are dropped); the sample file can be anywhere, and its name without the extension is the sample name (the whole name for a file such as `.txt`). `--expect-empty` says the sample legitimately has nothing to record. With `--format json` it prints a `parse` result; when the result carries a failure report, the sample guard checks it first, and on a block prints the `guard` result in its place and exits 3. A broken library is exit 2, even when the named parser loads. |
 | `gottp schema infer [--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <parser>` | Runs the schema inferrer on a parser and writes `schema.yang` and the template with its `yang=` binding, each atomically (a temporary file, then a rename). It refuses when the parser already has a `schema.yang`, even with `--dry-run`, unless `--replace` is given. A file whose bytes don't change is left alone and reported as unchanged. `--revision` defaults to today (UTC). `--dry-run` prints each file it would write, with its contents, and writes nothing; with `--format json` it prints the module, namespace and files with their contents. A schema the inferrer can't infer, or that fails gate 2, is exit 1 with the failures on stderr, and nothing is written. |
-| `gottp test [--library <dir>] [<path>...]` | Runs the test runner over the whole library, or over the platform, software version and parser folders named (library-relative; a leading `./` and a trailing `/` are dropped). The text output lists each parser as `ok` or `FAIL` with its failures. A compare failure shows a unified diff of the pretty-printed approved output and output (sorted keys, numbers as written). Unapproved samples and information (stamps) are listed apart, followed by a summary. The stamps are compared with this gottp's version, but not for a development build. Library problems go to stderr. With `--format json` it prints the `test` result. Exit 0 when everything passed, 1 when a check failed, a sample is unapproved or the paths matched no parser, and 2 when the library or the invocation is broken (every loadable parser is still checked and shown first). It never writes. |
+| `gottp stamp [--library <dir>] [--dry-run] [<path>...]` | A person step. Re-stamps the gottp version on the parsers of the whole library, or of the folders named (selected as `gottp test` selects them), only if every selected test passes unchanged. Otherwise it prints the test run, refuses and writes nothing, with `gottp test`'s exit codes: 1 for a failure, an unapproved sample or paths that match no parser, 2 for a broken library or invocation. Only `provenance.gottp_version` changes. `--dry-run` lists the parsers it would stamp. With `--format json` it prints the `stamp` result, through the sample guard (its test run carries failure reports): on a block it prints the `guard` result in its place and exits 3. If a manifest can't be written, the error lists the parsers stamped and not stamped. A development build refuses (exit 2), except with `--dry-run`. |
+| `gottp test [--library <dir>] [<path>...]` | Runs the test runner over the whole library, or over the platform, software version and parser folders named (library-relative; a leading `./` and a trailing `/` are dropped). The text output lists each parser as `ok` or `FAIL` with its failures. A compare failure shows a unified diff of the pretty-printed approved output and output (sorted keys, numbers as written). Unapproved samples and information (stamps) are listed apart, followed by a summary. The stamps are compared with this gottp's version, but not for a development build. Library problems go to stderr. With `--format json` it prints the `test` result, through the sample guard (all of it: its failure reports carry samples, and a problem may quote a file), so on a block it prints the `guard` result in its place (masked findings) and exits 3. The text view is local display and is not guarded. Exit 0 when everything passed, 1 when a check failed, a sample is unapproved or the paths matched no parser, and 2 when the library or the invocation is broken (every loadable parser is still checked and shown first). It never writes, but for `--reports` (below). |
+| `gottp guard [--library <dir>] [--staged] [<path>...]` | Runs the sample guard over the library, or over the files and folders named (library-relative). With `--staged` it scans the library's files as git's index holds them, which is what the next commit holds: a pre-commit hook. `--staged` covers the library folder only, not the rest of the repository. It works from a pre-commit hook, in a linked worktree too: gottp's own git commands run without the `GIT_DIR` and `GIT_WORK_TREE` git exports to a hook (they find the repository from the library folder), and keep `GIT_INDEX_FILE`, the index the commit is made from. A finding in a file's or folder's name is listed as `<path> (name)`. It lists each finding with its file, line, column, kind and masked preview, and each problem. With `--format json` it prints the `guard` result. Exit 0 when nothing blocks, 3 when a finding blocks, 2 when only a problem does (the guard couldn't check something) or the invocation is broken. It never writes. |
+| `gottp guard accept [--library <dir>] <file> --value <value> --kind <kind> --reason <text> [--by <name>] [--scope file\|parser\|library] [--at <time>] [--dry-run]` | Records a finding as accepted in `guard.yaml`: the file's parser folder's for scope `file` (the default: that file only) or `parser`, the library root's for `library`. "Who" is `--by`, or `git config user.name`; without either it fails. "When" is `--at`, or now. It refuses a scope, kind and value already accepted. `accept` comes first, before any flag. |
+| `gottp test --reports <file> ...` | Also writes every failure report of the run, as a JSON array, to `<file>`, through the sample guard. When the guard blocks it writes nothing, lists the findings on stderr and exits 3. The file must not exist and must be outside the library. |
 | `gottp version` | Prints the gottp version. |
 
 Shared rules:
@@ -446,7 +591,7 @@ Shared rules:
 - Parsers and samples are named by library-relative path ids: `<platform>/<software_version>/<command_stem>[/samples/<name>]` (`library.ParseID`).
 - `--format text|json` picks the output format.
 - Exit codes: `0` ok, `1` a check failed, `2` the library or the invocation is broken, `3` the sample guard blocked.
-- Writes never overwrite an existing file, except where a command says so (`schema infer` rewrites the template and, with `--replace`, the schema). Each file is written to a temporary file and then linked into place, or renamed over the file it replaces, so it appears whole or not at all. A command that writes several files is atomic per file, not as a set. `--dry-run` prints the files a command would write and writes nothing.
+- Writes never overwrite an existing file, except where a command says so (`schema infer` rewrites the template and, with `--replace`, the schema; `approve` replaces approved outputs and the manifest; `stamp` replaces manifests). Each file is written to a temporary file and then linked into place, or renamed over the file it replaces, so it appears whole or not at all. A command that writes several files is atomic per file, not as a set. `--dry-run` prints the files a command would write and writes nothing.
 
 ## The editor
 

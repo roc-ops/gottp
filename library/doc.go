@@ -15,6 +15,11 @@
 // Test is the test runner: it checks every test case of the library, or of
 // the folders selected, and returns the results in a fixed, sorted order.
 //
+// Approve and Stamp are person steps (PersonSteps), which no MCP server or
+// other automated front end may offer: Approve approves a parser's or a
+// sample's output and stamps the parser, and Stamp re-stamps parsers whose
+// tests all pass unchanged. Both return the files to write.
+//
 // The package reads through io/fs.FS and never writes. Init returns the files
 // a new library needs for the caller to write.
 package library
