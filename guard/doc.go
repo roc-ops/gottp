@@ -6,8 +6,8 @@
 //
 //   - the pattern layer, over raw text: IPv4 and IPv6 addresses, MACs in
 //     three notations (aa:bb:cc:dd:ee:ff, aa-bb-cc-dd-ee-ff, aabb.ccdd.eeff),
-//     email addresses, and secret lines (Netconan's rules, ported to RE2;
-//     see NOTICE);
+//     email addresses, and secret lines (Netconan's rules, ported to RE2,
+//     see NOTICE; and the guard's own);
 //   - the field layer, through a parser's source map and its approved
 //     outputs: the values of sensitive variables, by default names
 //     (DefaultSensitive) and the manifest's sensitive tags.

@@ -10,7 +10,7 @@ import (
 
 const goodGuard = `format_version: 1
 accepted:
-  - value: 192.0.3.1
+  - value: 10.0.3.1
     kind: ipv4
     scope: library
     reason: Lab address, published on purpose.
@@ -49,8 +49,8 @@ func TestGuardSchemaAgreesWithDecoder(t *testing.T) {
 		"unknown field":       goodGuard + "extra: 1\n",
 		"unknown entry field": r("    kind: ipv4\n", "    kind: ipv4\n    note: x\n"),
 		"format_version 2":    r("format_version: 1", "format_version: 2"),
-		"missing value":       r("  - value: 192.0.3.1\n    kind: ipv4", "  - kind: ipv4"),
-		"empty value":         r("value: 192.0.3.1", "value: ''"),
+		"missing value":       r("  - value: 10.0.3.1\n    kind: ipv4", "  - kind: ipv4"),
+		"empty value":         r("value: 10.0.3.1", "value: ''"),
 		"bad kind":            r("kind: ipv4", "kind: ip"),
 		"none kind":           r("kind: ipv4", "kind: none"),
 		"missing scope":       r("    scope: library\n", ""),
@@ -63,7 +63,7 @@ func TestGuardSchemaAgreesWithDecoder(t *testing.T) {
 		"missing by":          r("    accepted_by: Test Person\n    accepted_at: 2026-12-02T10:00:00Z\n", "    accepted_at: 2026-12-02T10:00:00Z\n"),
 		"bad time":            r("accepted_at: 2026-12-02T10:00:00Z", "accepted_at: yesterday"),
 		"date only":           r("accepted_at: 2026-12-02T10:00:00Z", "accepted_at: 2026-12-02"),
-		"number value":        r("value: 192.0.3.1", "value: 65001"),
+		"number value":        r("value: 10.0.3.1", "value: 65001"),
 		"list not object":     "- value: x\n",
 	}
 	for name, doc := range good {
@@ -84,7 +84,7 @@ func TestGuardSchemaAgreesWithDecoder(t *testing.T) {
 	}
 	// A repeated (scope, kind, value) is a decoder-only rule (a known gap
 	// of the schema).
-	dup := goodGuard + "  - value: 192.0.3.1\n    kind: ipv4\n    scope: library\n    reason: again\n    accepted_by: B\n    accepted_at: 2026-12-02T11:00:00Z\n"
+	dup := goodGuard + "  - value: 10.0.3.1\n    kind: ipv4\n    scope: library\n    reason: again\n    accepted_by: B\n    accepted_at: 2026-12-02T11:00:00Z\n"
 	if _, err := guard.ParseFile([]byte(dup)); err == nil {
 		t.Error("decoder accepts a repeated entry")
 	}

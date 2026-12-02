@@ -215,7 +215,8 @@ func unenclose(v string) (string, int) {
 	}
 }
 
-// secretHits finds the secrets in one line with the ported rules. As in
+// secretHits finds the secrets in one line with the ported rules and the
+// guard's own (guardSecretRules). As in
 // Netconan, runs of whitespace are read as one space; columns are mapped
 // back to the line as written. A value holding "{{" is a template
 // variable, not a secret.
@@ -243,8 +244,8 @@ func secretHits(line string) []hit {
 		return nil
 	}
 	var out []hit
-	for _, g := range secretGroups {
-		matched := false
+	var whole []hit // hits of rules that only say the line holds a secret
+	for _, g := range append(secretGroups, guardSecretRules...) {
 		for _, r := range g {
 			for _, m := range r.re.FindAllStringSubmatchIndex(text, -1) {
 				s, e := m[0], m[1]
@@ -262,7 +263,6 @@ func secretHits(line string) []hit {
 				if r.skip != nil && r.skip(text[s:]) {
 					continue
 				}
-				matched = true
 				raw := text[s:e]
 				lead := len(raw) - len(strings.TrimLeft(raw, " "))
 				v, head := unenclose(strings.TrimSpace(raw))
@@ -270,11 +270,28 @@ func secretHits(line string) []hit {
 					continue
 				}
 				col := s + lead + head
-				out = append(out, hit{col: origin[col], value: v, kind: KindSecret, rule: r.id})
+				h := hit{col: origin[col], value: v, kind: KindSecret, rule: r.id}
+				if r.group == 0 {
+					h.end = origin[col+len(v)-1] + 1
+					whole = append(whole, h)
+				} else {
+					out = append(out, h)
+				}
 			}
 		}
-		if matched {
-			break
+	}
+	// Every rule group runs (Netconan stops at the first group with a
+	// match), so every secret on a line is found. A whole-match hit is
+	// dropped when a rule found a value inside it: the value is the
+	// secret, and the line is covered.
+	for _, w := range whole {
+		covered := false
+		for _, h := range out {
+			covered = covered || (h.col >= w.col && h.col < w.end)
+		}
+		if !covered {
+			w.end = 0
+			out = append(out, w)
 		}
 	}
 	return out

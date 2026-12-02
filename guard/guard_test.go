@@ -85,17 +85,34 @@ func kindsIn(res *guard.Result) []string {
 	return out
 }
 
-// Each pattern kind is found, with its line and column.
+// Each pattern kind is found, with its line and column, including an
+// address right after a rejected candidate ("ID:2600::1", a MAC after a
+// label, an address with a trailing ":"). Fixtures use 10.x, fd00::/8 and
+// locally administered MACs, except where the case needs a public address.
+// TestPatternExactValues checks each value found is exactly the address.
 func TestPatternKindsDetected(t *testing.T) {
 	sample := strings.Join([]string{
-		"peer 192.0.3.1 up",                      // ipv4 (just outside TEST-NET-1)
-		"addr 2001:db9::1",                       // ipv6 (just outside 2001:db8::/32)
-		"mac 02:00:00:aa:bb:01",                  // colon MAC (locally administered)
-		"mac 02-00-00-aa-bb-02",                  // dash MAC
-		"mac 0200.00aa.bb03",                     // Cisco MAC
-		"contact noc@corp-lab.net",               // email
-		"snmp-server community s3cr3tcomm RO",    // secret
-		"username admin password 7 0822455D0A16", // secret
+		"peer 10.1.2.3 up",
+		"addr fd00::7",
+		"mac 02:00:00:aa:bb:01",
+		"mac 02-00-00-aa-bb-02",
+		"mac 0200.00aa.bb03",
+		"contact noc@corp-lab.zz",
+		"snmp-server community s3cr3tcomm RO",
+		"username admin password 7 0822455D0A16",
+		"address:2600:1f18::5",
+		"ipv6:2600::1",
+		"nexthop:fd00::1",
+		"ID:2600::1",
+		"MAC:02:00:00:AA:BB:CC",
+		"mac:02:00:00:aa:bb:cc",
+		"hw:02:00:00:aa:bb:cc",
+		"a:02:00:00:aa:bb:cc",
+		"be:02:00:00:aa:bb:cc",
+		"64 bytes from 2600:1f18::5: icmp_seq=1",
+		"neighbor 2600::1:",
+		"2600::1: up",
+		"Gi0/0:2600::1",
 		"",
 	}, "\n")
 	res := scan(t, textLib(sample))
@@ -108,6 +125,19 @@ func TestPatternKindsDetected(t *testing.T) {
 		pdir + "/samples/edge-1.txt:6:9 email pattern",
 		pdir + "/samples/edge-1.txt:7:23 secret pattern",
 		pdir + "/samples/edge-1.txt:8:27 secret pattern",
+		pdir + "/samples/edge-1.txt:9:9 ipv6 pattern",
+		pdir + "/samples/edge-1.txt:10:6 ipv6 pattern",
+		pdir + "/samples/edge-1.txt:11:9 ipv6 pattern",
+		pdir + "/samples/edge-1.txt:12:4 ipv6 pattern",
+		pdir + "/samples/edge-1.txt:13:5 mac pattern",
+		pdir + "/samples/edge-1.txt:14:5 mac pattern",
+		pdir + "/samples/edge-1.txt:15:4 mac pattern",
+		pdir + "/samples/edge-1.txt:16:3 mac pattern",
+		pdir + "/samples/edge-1.txt:17:4 mac pattern",
+		pdir + "/samples/edge-1.txt:18:15 ipv6 pattern",
+		pdir + "/samples/edge-1.txt:19:10 ipv6 pattern",
+		pdir + "/samples/edge-1.txt:20:1 ipv6 pattern",
+		pdir + "/samples/edge-1.txt:21:7 ipv6 pattern",
 	}
 	if got := summary(res); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -166,7 +196,7 @@ func TestExclusionsAndNearMisses(t *testing.T) {
 		{"email documentation", "ops@example.com", false},
 		{"email documentation subdomain", "ops@lab.example.org", false},
 		{"email .test", "ops@noc.test", false},
-		{"email near miss", "ops@example.co", true},
+		{"email near miss", "ops@noc.test.zz", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res := scan(t, textLib("value "+c.value+" end\n"))
@@ -304,7 +334,7 @@ func TestFieldExclusions(t *testing.T) {
 	if len(res.Findings) > 0 {
 		t.Fatalf("documentation values flagged: %v", summary(res))
 	}
-	res = scan(t, lib(tags, tmpl, "neighbor 192.0.3.1 remote-as 64512 host edge.corp.net\n", "", nil))
+	res = scan(t, lib(tags, tmpl, "neighbor 10.0.3.1 remote-as 64512 host edge.corp.zz\n", "", nil))
 	if got := kindsIn(res); strings.Join(got, " ") != "ipv4 asn hostname" {
 		// The pattern and the field layer find the same ipv4 at the
 		// same place: one finding.
@@ -327,7 +357,7 @@ func guardYAML(as ...guard.Acceptance) string {
 
 // An acceptance unblocks a finding only within its scope.
 func TestAcceptanceScopes(t *testing.T) {
-	const ip = "192.0.3.7"
+	const ip = "10.0.3.7"
 	other := "example-os/1-2-3-a/show-arp"
 	base := func() fstest.MapFS {
 		fs := textLib("peer " + ip + "\n")
@@ -359,7 +389,7 @@ func TestAcceptanceScopes(t *testing.T) {
 		{"anonymized accepts any kind", "guard.yaml", guardYAML(acc(ip, "anonymized", "library")), nil},
 		{"wrong kind", "guard.yaml", guardYAML(acc(ip, "ipv6", "library")),
 			[]string{"example-os/1-2-3-a/show-arp/samples/edge-1.txt", "example-os/notes.md", pdir + "/samples/edge-1.txt", pdir + "/samples/edge-2.txt"}},
-		{"other value", "guard.yaml", guardYAML(acc("192.0.3.8", "ipv4", "library")),
+		{"other value", "guard.yaml", guardYAML(acc("10.0.3.8", "ipv4", "library")),
 			[]string{"example-os/1-2-3-a/show-arp/samples/edge-1.txt", "example-os/notes.md", pdir + "/samples/edge-1.txt", pdir + "/samples/edge-2.txt"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -418,8 +448,8 @@ func TestFieldLayerProblems(t *testing.T) {
 
 // Paths select what is scanned.
 func TestScanPaths(t *testing.T) {
-	fs := textLib("peer 192.0.3.1\n")
-	fs["example-os/notes.md"] = &fstest.MapFile{Data: []byte("peer 192.0.3.2\n")}
+	fs := textLib("peer 10.0.3.1\n")
+	fs["example-os/notes.md"] = &fstest.MapFile{Data: []byte("peer 10.0.3.2\n")}
 	if got := summary(scan(t, fs, "example-os/notes.md")); len(got) != 1 || !strings.HasPrefix(got[0], "example-os/notes.md:1:6") {
 		t.Fatalf("file selection: %v", got)
 	}
@@ -430,7 +460,7 @@ func TestScanPaths(t *testing.T) {
 		t.Fatal("a missing path is not an error")
 	}
 	// guard.yaml itself is never scanned: its values are accepted.
-	fs["guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("192.0.3.1", "ipv4", "library"), acc("192.0.3.2", "ipv4", "library")))}
+	fs["guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("10.0.3.1", "ipv4", "library"), acc("10.0.3.2", "ipv4", "library")))}
 	if res := scan(t, fs); !res.Passed {
 		t.Fatalf("guard.yaml scanned: %v", summary(res))
 	}
@@ -439,11 +469,11 @@ func TestScanPaths(t *testing.T) {
 // A masked preview never holds the whole value, whatever its kind.
 func TestPreviewsNeverHoldTheValue(t *testing.T) {
 	sample := strings.Join([]string{
-		"peer 192.0.3.1",
-		"addr 2001:db9::77",
+		"peer 10.1.2.3",
+		"addr fd00::77",
 		"mac 02:00:00:aa:bb:01",
 		"mac 0200.00aa.bb03",
-		"mail noc@corp-lab.net",
+		"mail noc@corp-lab.zz",
 		"snmp-server community abc RO",
 		"snmp-server community x RO",
 		"snmp-server community **** RO",
@@ -471,7 +501,11 @@ func TestPreviewsNeverHoldTheValue(t *testing.T) {
 		if strings.Contains(f.Preview, value) || strings.Contains(string(b), value) && len(value) > 1 {
 			t.Errorf("%s finding shows its value %q: %s", f.Kind, value, b)
 		}
-		if len([]rune(f.Preview)) != len([]rune(value)) {
+		if f.Kind == guard.KindSecret {
+			if f.Preview != guard.SecretMask {
+				t.Errorf("secret preview %q isn't the fixed mask", f.Preview)
+			}
+		} else if len([]rune(f.Preview)) != len([]rune(value)) {
 			t.Errorf("%s preview %q doesn't keep the length of %q", f.Kind, f.Preview, value)
 		}
 	}
@@ -480,7 +514,7 @@ func TestPreviewsNeverHoldTheValue(t *testing.T) {
 			t.Errorf("no %s finding to check (%v)", k, summary(res))
 		}
 	}
-	for _, v := range []string{"", "a", "ab", "****", "#", "abcdefgh", "192.0.3.1", "日本語のホスト名"} {
+	for _, v := range []string{"", "a", "ab", "****", "#", "abcdefgh", "10.0.3.1", "日本語のホスト名"} {
 		p := guard.Preview(v)
 		if v != "" && strings.Contains(p, v) {
 			t.Errorf("Preview(%q) = %q holds the value", v, p)
@@ -490,8 +524,8 @@ func TestPreviewsNeverHoldTheValue(t *testing.T) {
 
 // guard.yaml: Accept writes a deterministic file, and refuses a repeat.
 func TestAcceptWritesDeterministicGuardFile(t *testing.T) {
-	fs := textLib("peer 192.0.3.1 and 192.0.3.2\n")
-	req := guard.AcceptRequest{File: pdir + "/samples/edge-1.txt", Value: "192.0.3.2", Kind: "ipv4", Reason: "lab", By: "Test Person", At: "2026-12-02T10:00:00Z"}
+	fs := textLib("peer 10.0.3.1 and 10.0.3.2\n")
+	req := guard.AcceptRequest{File: pdir + "/samples/edge-1.txt", Value: "10.0.3.2", Kind: "ipv4", Reason: "lab", By: "Test Person", At: "2026-12-02T10:00:00Z"}
 	f1, err := guard.Accept(fs, req)
 	if err != nil {
 		t.Fatal(err)
@@ -500,20 +534,20 @@ func TestAcceptWritesDeterministicGuardFile(t *testing.T) {
 		t.Fatalf("path %q", f1.Path)
 	}
 	fs[f1.Path] = &fstest.MapFile{Data: f1.Data}
-	req.Value = "192.0.3.1"
+	req.Value = "10.0.3.1"
 	f2, err := guard.Accept(fs, req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := `format_version: 1
 accepted:
-  - value: 192.0.3.1
+  - value: 10.0.3.1
     kind: ipv4
     scope: samples/edge-1.txt
     reason: lab
     accepted_by: Test Person
     accepted_at: "2026-12-02T10:00:00Z"
-  - value: 192.0.3.2
+  - value: 10.0.3.2
     kind: ipv4
     scope: samples/edge-1.txt
     reason: lab

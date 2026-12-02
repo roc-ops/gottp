@@ -1,6 +1,8 @@
 package guard
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +12,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/roc-ops/gottp/parser"
 )
@@ -59,6 +65,32 @@ type Finding struct {
 	// parserDir is the parser folder whose guard.yaml applies, or ""
 	// when the finding is outside a parser.
 	parserDir string
+	// unacceptable is true for a finding no acceptance covers: one in a
+	// guard.yaml's own free text.
+	unacceptable bool
+}
+
+// String describes the finding without its value: file, line, column,
+// kind, layer and the masked preview. fmt's %v and %+v use it.
+func (f Finding) String() string {
+	where := fmt.Sprintf("%s:%d:%d", f.File, f.Line, f.Column)
+	if f.Pointer != "" {
+		where += " " + f.Pointer
+	}
+	detail := f.Layer
+	if f.Variable != "" {
+		detail += " " + f.Variable
+	}
+	if f.Rule != "" {
+		detail += " " + f.Rule
+	}
+	return fmt.Sprintf("%s %s %q (%s)", where, f.Kind, f.Preview, detail)
+}
+
+// GoString is fmt's %#v: the exported fields only, never the value.
+func (f Finding) GoString() string {
+	return fmt.Sprintf("guard.Finding{File:%q, Line:%d, Column:%d, Pointer:%q, Kind:%q, Layer:%q, Rule:%q, Variable:%q, Preview:%q}",
+		f.File, f.Line, f.Column, f.Pointer, f.Kind, f.Layer, f.Rule, f.Variable, f.Preview)
 }
 
 // Result is a sample guard run: the findings no acceptance covers, which
@@ -104,12 +136,16 @@ type Options struct {
 // Scan runs the sample guard over the files of fsys, a library or a
 // standalone parser folder. It reads only and never writes.
 //
-// The pattern layer scans every file but guard.yaml: IPv4 and IPv6
+// The pattern layer scans every file: IPv4 and IPv6
 // addresses, MACs in three notations, emails and secret lines. The field
 // layer parses each parser's samples (parser.Parser.Captures) and reads its
 // approved outputs, and flags the values of sensitive variables (the default
 // names, DefaultSensitive, and the manifest's sensitive tags). Dotfiles and
-// dot folders are skipped, as the library digest skips them.
+// dot folders get the pattern layer too; only .git is skipped. A file that
+// isn't UTF-8 text (or UTF-16 with a byte order mark, which is decoded), or
+// holds a NUL byte, is a problem. In guard.yaml the pattern layer scans
+// everything but the accepted values, and no acceptance covers what it finds
+// there.
 //
 // A finding is accepted, and doesn't block, when an entry of guard.yaml with
 // its value and kind (or kind anonymized) covers its file: the library root's
@@ -156,7 +192,10 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 		if err != nil {
 			return err
 		}
-		if p != "." && strings.HasPrefix(d.Name(), ".") {
+		// Dotfiles and dot folders leave with the library too (a zip of
+		// the folder, a careless copy): the pattern layer scans them. Only
+		// git's own folder is skipped.
+		if d.Name() == ".git" {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -171,7 +210,9 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 			}
 			return nil
 		}
-		if d.Name() == parser.ManifestFile {
+		// A manifest under a dot folder makes no parser (the loader skips
+		// dot folders): its files get the pattern layer only.
+		if d.Name() == parser.ManifestFile && !inDotFolder(p) {
 			parserDirs[path.Dir(p)] = true
 		}
 		files = append(files, p)
@@ -184,7 +225,7 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 	s.loadAcceptances(files)
 
 	for _, f := range files {
-		if path.Base(f) == FileName || !selected(f) {
+		if !selected(f) {
 			continue
 		}
 		data, err := fs.ReadFile(fsys, f)
@@ -192,6 +233,10 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
 		res.Files++
+		if path.Base(f) == FileName {
+			s.patternGuardFile(f, data)
+			continue
+		}
 		s.patternFile(f, data)
 	}
 
@@ -231,8 +276,21 @@ type scanner struct {
 	findings []Finding
 }
 
+// problem records what the guard couldn't check. The values the message
+// quotes (an error often quotes what it read) are masked.
 func (s *scanner) problem(p, format string, args ...any) {
-	s.res.Problems = append(s.res.Problems, parser.Problem{Path: p, Message: fmt.Sprintf(format, args...)})
+	s.res.Problems = append(s.res.Problems, parser.Problem{Path: p, Message: maskQuoted(fmt.Sprintf(format, args...))})
+}
+
+// inDotFolder reports whether a file is under a folder whose name starts
+// with ".".
+func inDotFolder(file string) bool {
+	for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
+		if strings.HasPrefix(path.Base(dir), ".") {
+			return true
+		}
+	}
+	return false
 }
 
 // parserOf returns the parser folder holding file, or "" for none.
@@ -290,6 +348,9 @@ func (s *scanner) loadAcceptances(files []string) {
 
 // accepted reports whether an acceptance covers a finding.
 func (s *scanner) accepted(f *Finding) bool {
+	if f.unacceptable {
+		return false
+	}
 	files := f.scopes
 	if files == nil {
 		files = []string{f.File}
@@ -337,7 +398,8 @@ func (s *scanner) accepted(f *Finding) bool {
 // patternFile runs the pattern layer over one file: line by line, or for a
 // JSON file over each decoded string and key.
 func (s *scanner) patternFile(name string, data []byte) {
-	if strings.HasSuffix(name, ".json") {
+	data, ok := s.text(name, data)
+	if ok && strings.HasSuffix(name, ".json") {
 		leaves, err := walkJSON(data)
 		if err == nil {
 			s.patternJSON(name, data, leaves, nil)
@@ -345,11 +407,7 @@ func (s *scanner) patternFile(name string, data []byte) {
 		}
 		s.problem(name, "not one JSON value (%v): scanned as text", err)
 	}
-	for i, line := range strings.Split(string(data), "\n") {
-		for _, h := range lineHits(strings.TrimSuffix(line, "\r")) {
-			s.add(Finding{File: name, Line: i + 1, Column: h.col + 1, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value})
-		}
-	}
+	s.patternLines(name, data, false)
 }
 
 // patternJSON runs the pattern layer over the strings and keys of a JSON
@@ -362,8 +420,10 @@ func (s *scanner) patternJSON(name string, data []byte, leaves []jsonLeaf, scope
 			continue
 		}
 		line, col := pos.at(l.offset)
+		_, field := reportField(l.pointer)
+		yang := scopeOf != nil && field == "schema"
 		for _, text := range strings.Split(l.value, "\n") {
-			for _, h := range lineHits(strings.TrimSuffix(text, "\r")) {
+			for _, h := range textHits(strings.TrimSuffix(text, "\r"), yang) {
 				f := Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value}
 				if scopeOf != nil {
 					f.scopes, f.parserDir = scopeOf(l)
@@ -374,8 +434,109 @@ func (s *scanner) patternJSON(name string, data []byte, leaves []jsonLeaf, scope
 	}
 }
 
+// text returns a file's text for the pattern layer: the file as it is when
+// it is UTF-8, decoded when it starts with a UTF-16 byte order mark. A file
+// that is neither, or holds a NUL byte, is a problem (the guard can't read
+// it as text, so it can't vouch for it); its bytes are still scanned, and ok
+// is false.
+func (s *scanner) text(name string, data []byte) ([]byte, bool) {
+	if len(data) >= 2 && (data[0] == 0xff && data[1] == 0xfe || data[0] == 0xfe && data[1] == 0xff) {
+		if len(data)%2 == 0 {
+			order := binary.ByteOrder(binary.LittleEndian)
+			if data[0] == 0xfe {
+				order = binary.BigEndian
+			}
+			u := make([]uint16, 0, len(data)/2-1)
+			for i := 2; i < len(data); i += 2 {
+				u = append(u, order.Uint16(data[i:]))
+			}
+			text := []byte(string(utf16.Decode(u)))
+			if !bytes.ContainsRune(text, 0) {
+				return text, true
+			}
+		}
+		s.problem(name, "starts with a UTF-16 byte order mark but isn't UTF-16 text without NUL, so the guard can't read it")
+		return data, false
+	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		s.problem(name, "is not UTF-8 text (or holds a NUL byte), so the guard can't read it; save it as UTF-8 text")
+		return data, false
+	}
+	return data, true
+}
+
+// patternGuardFile runs the pattern layer over a guard.yaml: every scalar
+// but the accepted values themselves (reasons and names are free text). A
+// guard.yaml that doesn't read as YAML is scanned whole, as text.
+func (s *scanner) patternGuardFile(name string, data []byte) {
+	data, _ = s.text(name, data)
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		s.patternLines(name, data, true)
+		return
+	}
+	var walk func(n *yaml.Node, skip bool)
+	walk = func(n *yaml.Node, skip bool) {
+		switch n.Kind {
+		case yaml.DocumentNode, yaml.SequenceNode:
+			for _, c := range n.Content {
+				walk(c, false)
+			}
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				walk(n.Content[i], false)
+				walk(n.Content[i+1], n.Content[i].Value == "value")
+			}
+		case yaml.ScalarNode:
+			if skip {
+				return
+			}
+			for j, text := range strings.Split(n.Value, "\n") {
+				for _, h := range lineHits(strings.TrimSuffix(text, "\r")) {
+					line, col := n.Line, n.Column
+					// A plain one-line scalar is where it is written: the
+					// column is exact. Otherwise it is the scalar's start.
+					if n.Style == 0 && j == 0 && !strings.Contains(n.Value, "\n") {
+						col += h.col
+					}
+					s.add(Finding{File: name, Line: line, Column: col, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value, unacceptable: true})
+				}
+			}
+		case yaml.AliasNode:
+			if n.Alias != nil {
+				walk(n.Alias, skip)
+			}
+		}
+	}
+	walk(&doc, false)
+}
+
+// patternLines runs the pattern layer over text line by line.
+func (s *scanner) patternLines(name string, data []byte, unacceptable bool) {
+	yang := path.Base(name) == parser.SchemaFile
+	for i, line := range strings.Split(string(data), "\n") {
+		for _, h := range textHits(strings.TrimSuffix(line, "\r"), yang) {
+			s.add(Finding{File: name, Line: i + 1, Column: h.col + 1, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value, unacceptable: unacceptable})
+		}
+	}
+}
+
 func lineHits(line string) []hit {
 	return append(patternHits(line), secretHits(line)...)
+}
+
+// yangKeyRe is a YANG list's key statement (key name; or key "a b";),
+// which Netconan's key rules read as a secret line.
+var yangKeyRe = regexp.MustCompile(`^\s*key\s+(?:"[A-Za-z_][A-Za-z0-9_.-]*(?:\s+[A-Za-z_][A-Za-z0-9_.-]*)*"|'[A-Za-z_][A-Za-z0-9_.-]*(?:\s+[A-Za-z_][A-Za-z0-9_.-]*)*'|[A-Za-z_][A-Za-z0-9_.-]*)\s*;\s*$`)
+
+// textHits is lineHits for a line of a file's text; yang is true in
+// schema.yang (or a report's schema), where a list's key statement is not a
+// secret line.
+func textHits(line string, yang bool) []hit {
+	if yang && yangKeyRe.MatchString(line) {
+		return patternHits(line)
+	}
+	return lineHits(line)
 }
 
 // fieldParser runs the field layer over the selected samples and approved
@@ -399,6 +560,7 @@ func (s *scanner) fieldParser(dir string, files []string) {
 		want[f] = true
 	}
 	tags := p.Manifest.Sensitive
+	dyn := dynamicKeysOf(string(p.Template))
 	for _, smp := range p.Samples {
 		if want[smp.Path] {
 			caps, err := p.Captures(smp.Text)
@@ -415,28 +577,51 @@ func (s *scanner) fieldParser(dir string, files []string) {
 			if err != nil {
 				continue // the pattern layer reported it
 			}
-			s.fieldJSON(smp.ExpectedPath, smp.Expected, leaves, 0, tags, nil)
+			s.fieldJSON(smp.ExpectedPath, smp.Expected, leaves, 0, tags, dyn, nil)
 		}
 	}
 }
 
 // fieldJSON runs the field layer over a JSON document's values: a value is
 // a sensitive variable's when its object keys, from skip on, joined by "."
-// name one.
-func (s *scanner) fieldJSON(name string, data []byte, leaves []jsonLeaf, skip int, tags map[string]string, scopeOf func(jsonLeaf) ([]string, string)) {
+// name one. With dyn (the template has dynamic group paths), a key that holds
+// a captured value is checked as its variable's value, or flagged as a
+// secret, the strictest kind, when the variable can't be told; such keys
+// read as "{{ variable }}" in variable paths.
+func (s *scanner) fieldJSON(name string, data []byte, leaves []jsonLeaf, skip int, tags map[string]string, dyn *dynamicKeys, scopeOf func(jsonLeaf) ([]string, string)) {
 	pos := newPositions(data)
 	for _, l := range leaves {
-		if l.isKey || len(l.keys) <= skip {
+		if len(l.keys) <= skip {
 			continue
 		}
 		keys := l.keys[skip:]
 		line, col := pos.at(l.offset)
-		variable := strings.Join(keys, ".")
-		f := Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Layer: LayerField, Variable: variable, value: l.value}
+		f := Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Layer: LayerField, value: l.value}
 		if scopeOf != nil {
 			f.scopes, f.parserDir = scopeOf(l)
 		}
-		s.fieldValue(f, variable, keys[len(keys)-1], tags)
+		if l.isKey {
+			dynamic, v := dyn.variable(keys)
+			if !dynamic || strings.TrimSpace(l.value) == "" {
+				continue
+			}
+			parent := dyn.path(keys[:len(keys)-1])
+			if v == "" {
+				f.Variable = strings.Join(append(parent, "{{ ? }}"), ".")
+				f.Kind = KindSecret
+				s.add(f)
+				continue
+			}
+			f.Variable = strings.Join(append(parent, v), ".")
+			s.fieldValue(f, f.Variable, v, tags)
+			continue
+		}
+		path := keys
+		if dyn != nil {
+			path = dyn.path(keys)
+		}
+		f.Variable = strings.Join(path, ".")
+		s.fieldValue(f, f.Variable, keys[len(keys)-1], tags)
 	}
 }
 
@@ -503,7 +688,7 @@ func parseASN(v string) (uint64, bool) {
 }
 
 func (s *scanner) add(f Finding) {
-	f.Preview = Preview(f.value)
+	f.Preview = PreviewKind(f.Kind, f.value)
 	s.findings = append(s.findings, f)
 }
 
@@ -526,6 +711,16 @@ func (s *scanner) finish() {
 		}
 		seen[k] = len(uniq)
 		uniq = append(uniq, f)
+	}
+	// A pointer names object keys, which may be values (an address as a
+	// key, a dynamic group path): a part holding a value flagged in the
+	// same file is masked.
+	flagged := map[string][]string{}
+	for _, f := range uniq {
+		flagged[f.File] = append(flagged[f.File], f.value)
+	}
+	for i := range uniq {
+		uniq[i].Pointer = maskPointer(uniq[i].Pointer, flagged[uniq[i].File])
 	}
 	for _, f := range uniq {
 		if s.accepted(&f) {
@@ -555,6 +750,25 @@ func (s *scanner) finish() {
 	})
 	sort.SliceStable(s.res.Problems, func(i, j int) bool { return s.res.Problems[i].Path < s.res.Problems[j].Path })
 	s.res.Passed = len(s.res.Findings) == 0 && len(s.res.Problems) == 0
+}
+
+// maskPointer masks each part of a JSON Pointer that is one of values, or
+// holds one of three bytes or more.
+func maskPointer(ptr string, values []string) string {
+	if ptr == "" {
+		return ptr
+	}
+	parts := strings.Split(ptr, "/")
+	for i, p := range parts[1:] {
+		seg := strings.ReplaceAll(strings.ReplaceAll(p, "~1", "/"), "~0", "~")
+		for _, v := range values {
+			if v != "" && (seg == v || len(v) >= 3 && strings.Contains(seg, v)) {
+				parts[i+1] = strings.ReplaceAll(strings.ReplaceAll(Preview(seg), "~", "~0"), "/", "~1")
+				break
+			}
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 // positions turns byte offsets into 1-based lines and columns.

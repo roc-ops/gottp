@@ -42,7 +42,8 @@ func plural(n int, one, many string) string {
 // The file is the reports as an indented JSON array, with a trailing
 // newline; the same reports give the same bytes. The guard scans it with the
 // pattern layer, and with the field layer each report's input (through its
-// template, when that parses it) and its approved output and output. A
+// template, as are its context samples; a template that can't parse them is
+// a problem that blocks) and its approved output and output. A
 // finding in a report is accepted by an acceptance of the library, of the
 // report's parser, or of a file of that parser the report carries the text of
 // (the sample, its approved output, the template, the schema, a context
@@ -130,11 +131,12 @@ func ExportFailureReports(fsys fs.FS, name string, reports []parser.FailureRepor
 	}
 	s.patternJSON(name, data, leaves, scopeOf)
 
-	// The field layer: each report's input through its template, and its
-	// approved output and output by key.
+	// The field layer: each report's input and context samples through its
+	// template, and its approved output and output by key.
 	pos := newPositions(data)
 	for i, r := range reports {
 		tags := sensitiveTags(fsys, path.Clean(r.Parser.Path))
+		dyn := dynamicKeysOf(r.Template)
 		var sub []jsonLeaf
 		prefix := "/" + strconv.Itoa(i) + "/"
 		for _, l := range leaves {
@@ -142,29 +144,37 @@ func ExportFailureReports(fsys fs.FS, name string, reports []parser.FailureRepor
 				sub = append(sub, l)
 			}
 		}
-		s.fieldJSON(name, data, sub, 1, tags, scopeOf)
-		if r.Input == "" {
-			continue
+		s.fieldJSON(name, data, sub, 1, tags, dyn, scopeOf)
+		texts := []string{prefix + "input"}
+		for j := range r.ContextSamples {
+			texts = append(texts, prefix+"context_samples/"+strconv.Itoa(j)+"/input")
 		}
-		p := &parser.Parser{Template: []byte(r.Template), Manifest: parser.Manifest{Sensitive: tags}}
-		caps, err := p.Captures([]byte(r.Input))
-		if err != nil {
-			continue // the template doesn't parse it: the pattern layer covers the input
-		}
-		var inputLeaf *jsonLeaf
-		for j := range leaves {
-			if leaves[j].pointer == prefix+"input" && !leaves[j].isKey {
-				inputLeaf = &leaves[j]
+		var p *parser.Parser
+		for _, ptr := range texts {
+			var leaf *jsonLeaf
+			for j := range leaves {
+				if leaves[j].pointer == ptr && !leaves[j].isKey {
+					leaf = &leaves[j]
+				}
 			}
-		}
-		if inputLeaf == nil {
-			continue
-		}
-		line, col := pos.at(inputLeaf.offset)
-		for _, c := range caps {
-			f := Finding{File: name, Line: line, Column: col, Pointer: inputLeaf.pointer, Layer: LayerField, Variable: c.Variable, value: c.Value}
-			f.scopes, f.parserDir = scopeOf(*inputLeaf)
-			s.fieldValue(f, c.Variable, c.Name, tags)
+			if leaf == nil || leaf.value == "" {
+				continue
+			}
+			if p == nil {
+				p = &parser.Parser{Template: []byte(r.Template), Manifest: parser.Manifest{Sensitive: tags}}
+			}
+			caps, err := p.Captures([]byte(leaf.value))
+			if err != nil {
+				// Loud: what the guard can't check by variable blocks.
+				s.problem(name, "report %d (%s): the template can't parse %s, so the guard can't check it by variable: %v", i, r.Parser.Path, strings.TrimPrefix(ptr, prefix), err)
+				continue
+			}
+			line, col := pos.at(leaf.offset)
+			for _, c := range caps {
+				f := Finding{File: name, Line: line, Column: col, Pointer: leaf.pointer, Layer: LayerField, Variable: c.Variable, value: c.Value}
+				f.scopes, f.parserDir = scopeOf(*leaf)
+				s.fieldValue(f, c.Variable, c.Name, tags)
+			}
 		}
 	}
 	s.finish()

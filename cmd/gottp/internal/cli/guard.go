@@ -184,7 +184,7 @@ func runGuardAccept(_ context.Context, e *env, args []string) error {
 	if *dryRun {
 		verb = "would write"
 	}
-	e.printf("accepted %s %q for %s\n%s %s\n", *kind, guard.Preview(*value), file, verb, target)
+	e.printf("accepted %s %q for %s\n%s %s\n", *kind, guard.PreviewKind(*kind, *value), file, verb, target)
 	return nil
 }
 
@@ -248,7 +248,9 @@ func stagedFS(ctx context.Context, root string) (fs.FS, error) {
 		return nil, broken("the library %s is not inside the git repository %s", root, top)
 	}
 	prefix = filepath.ToSlash(prefix)
-	list, err := gitOutput(ctx, top, "ls-files", "--stage", "-z", "--", prefix)
+	// --literal-pathspecs: the library's folder name is a path, never a
+	// pattern.
+	list, err := gitOutput(ctx, top, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", prefix)
 	if err != nil {
 		return nil, broken("--staged: %v", err)
 	}
@@ -349,10 +351,7 @@ func checkReportsPath(root, abs string) (string, error) {
 // When the guard blocks it writes nothing, lists the findings on stderr and
 // returns exit 3.
 func (e *env) exportReports(root, target string, res *library.TestResult) error {
-	var reports []parser.FailureReport
-	for i := range res.Parsers {
-		reports = append(reports, res.Parsers[i].Reports...)
-	}
+	reports := testReports(res)
 	name := filepath.Base(target)
 	f, _, err := guard.ExportFailureReports(os.DirFS(root), name, reports)
 	if blocked, ok := guard.IsBlocked(err); ok {
@@ -369,4 +368,35 @@ func (e *env) exportReports(root, target string, res *library.TestResult) error 
 	}
 	fmt.Fprintf(e.inv.Stderr, "wrote %d failure %s to %s\n", len(reports), plural(len(reports), "report", "reports"), target)
 	return nil
+}
+
+// testReports collects a test run's failure reports.
+func testReports(res *library.TestResult) []parser.FailureReport {
+	var reports []parser.FailureReport
+	for i := range res.Parsers {
+		reports = append(reports, res.Parsers[i].Reports...)
+	}
+	return reports
+}
+
+// guardedJSON prints v, a result carrying failure reports, as JSON only when
+// the sample guard lets those reports leave (guard.ExportFailureReports):
+// machine output is what gets piped, saved and pasted. When the guard blocks
+// it prints the guard's result (masked findings) in v's place, says so on
+// stderr, and returns exit 3. The text view, for a person at the terminal,
+// is local display and isn't guarded.
+func (e *env) guardedJSON(root string, v any, reports []parser.FailureReport, id, digest string) error {
+	_, _, err := guard.ExportFailureReports(os.DirFS(root), "stdout", reports)
+	if blocked, ok := guard.IsBlocked(err); ok {
+		blocked.SetLibrary(id, digest)
+		if err := e.json(blocked); err != nil {
+			return err
+		}
+		fmt.Fprintf(e.inv.Stderr, "gottp %s: the sample guard blocks the JSON output, whose failure reports hold values no guard.yaml accepts; its findings are printed instead (masked). Accept or anonymize them, or use the text output.\n", e.cmd.name)
+		return &exitError{code: ExitGuardBlocked}
+	}
+	if err != nil {
+		return broken("failure reports: %v", err)
+	}
+	return e.json(v)
 }

@@ -17,12 +17,14 @@ type hit struct {
 	value string
 	kind  string
 	rule  string
+	end   int // a whole-match secret's end, while secretHits runs
 }
 
 var (
 	ipv4Re = regexp.MustCompile(`[0-9]{1,3}(?:\.[0-9]{1,3}){3}`)
 	// ipv6Re finds candidates; netip decides what is an address.
-	ipv6Re      = regexp.MustCompile(`(?:[0-9A-Fa-f]{0,4}:){2,7}(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f]{1,4})?`)
+	// Up to 8 colon-terminated groups: 1:2:3:4:5:6:7:: and ::2:3:4:5:6:7:8.
+	ipv6Re      = regexp.MustCompile(`(?:[0-9A-Fa-f]{0,4}:){2,8}(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f]{1,4})?`)
 	macColonRe  = regexp.MustCompile(`[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}`)
 	macDashRe   = regexp.MustCompile(`[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5}`)
 	macDottedRe = regexp.MustCompile(`[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}`)
@@ -40,23 +42,28 @@ func isAlnum(c byte) bool {
 // patternHits finds the addresses and emails in one line of text. Values the
 // guard never flags (documentation ranges, loopback, unspecified, masks and
 // wildcard masks, link-local, multicast) are left out.
+//
+// A candidate the regex finds but that isn't an address where it stands
+// (glued to a word, or not parsing) doesn't hide one inside it: the search
+// goes on from the candidate's next byte, so "ID:2600::1" yields 2600::1.
+// An IPv6 candidate ending in ":" is also tried without it ("2600::1:").
 func patternHits(line string) []hit {
 	var out []hit
 	var v6spans [][2]int
-	for _, m := range ipv6Re.FindAllStringIndex(line, -1) {
-		s, e := m[0], m[1]
-		if s > 0 && (isAlnum(line[s-1]) || line[s-1] == ':' || line[s-1] == '.') {
+	for pos := 0; pos < len(line); {
+		m := ipv6Re.FindStringIndex(line[pos:])
+		if m == nil {
+			break
+		}
+		s, e := pos+m[0], pos+m[1]
+		v, ok := ipv6At(line, s, e)
+		if !ok {
+			pos = s + 1
 			continue
 		}
-		if e < len(line) && (isAlnum(line[e]) || line[e] == ':' || (line[e] == '.' && e+1 < len(line) && isDigit(line[e+1]))) {
-			continue
-		}
-		v := line[s:e]
-		a, err := netip.ParseAddr(v)
-		if err != nil || !a.Is6() {
-			continue
-		}
-		v6spans = append(v6spans, [2]int{s, e})
+		pos = s + len(v)
+		a, _ := netip.ParseAddr(v)
+		v6spans = append(v6spans, [2]int{s, s + len(v)})
 		if a.Is4In6() {
 			if neverFlaggedIPv4(a.Unmap()) {
 				continue
@@ -92,21 +99,25 @@ func patternHits(line string) []hit {
 		out = append(out, hit{col: s, value: line[s:e], kind: KindIPv4})
 	}
 	for _, re := range []*regexp.Regexp{macColonRe, macDashRe, macDottedRe} {
-		for _, m := range re.FindAllStringIndex(line, -1) {
-			s, e := m[0], m[1]
+		for pos := 0; pos < len(line); {
+			m := re.FindStringIndex(line[pos:])
+			if m == nil {
+				break
+			}
+			s, e := pos+m[0], pos+m[1]
 			sep := line[s+2]
 			if re == macDottedRe {
 				sep = '.'
 			}
-			if s > 0 && (isHex(line[s-1]) || line[s-1] == sep) {
+			// Glued to more hex, or followed by another group: not a MAC
+			// here; one may start inside it ("be:02:00:00:aa:bb:cc").
+			if (s > 0 && isHex(line[s-1])) ||
+				(e < len(line) && (isHex(line[e]) || (line[e] == sep && e+1 < len(line) && isHex(line[e+1])))) ||
+				inV6(s) {
+				pos = s + 1
 				continue
 			}
-			if e < len(line) && (isHex(line[e]) || (line[e] == sep && e+1 < len(line) && isHex(line[e+1]))) {
-				continue
-			}
-			if inV6(s) {
-				continue
-			}
+			pos = e
 			v := line[s:e]
 			if neverFlaggedMAC(macBytes(v)) {
 				continue
@@ -124,6 +135,37 @@ func patternHits(line string) []hit {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].col < out[j].col })
 	return out
+}
+
+// ipv6At returns the IPv6 address the candidate line[s:e] is, or the
+// candidate without a trailing ":", when it parses and stands apart: not
+// glued to a letter, digit or "." before it, nor to a letter, digit, ":" or
+// a "." and digit after it. A ":" before it is allowed ("ipv6:2600::1"),
+// but a short decimal group right after "/" is a port, not the address's
+// start ("Gi0/0:2600::1" is 2600::1).
+func ipv6At(line string, s, e int) (string, bool) {
+	if s > 0 && (isAlnum(line[s-1]) || line[s-1] == '.') {
+		return "", false
+	}
+	if s > 0 && line[s-1] == '/' {
+		g, _, _ := strings.Cut(line[s:e], ":")
+		if len(g) > 0 && len(g) <= 2 && isDigit(g[0]) && (len(g) == 1 || isDigit(g[1])) {
+			return "", false
+		}
+	}
+	for _, end := range []int{e, e - 1} {
+		if end < e && line[end] != ':' {
+			break
+		}
+		if end < len(line) && (isAlnum(line[end]) || (end == e && line[end] == ':') || (line[end] == '.' && end+1 < len(line) && isDigit(line[end+1]))) {
+			continue
+		}
+		v := line[s:end]
+		if a, err := netip.ParseAddr(v); err == nil && a.Is6() && a.Zone() == "" {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 // parseIPv4 reads a dotted quad, allowing leading zeros (read as decimal,

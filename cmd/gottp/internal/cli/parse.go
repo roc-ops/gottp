@@ -71,7 +71,11 @@ func runParse(_ context.Context, e *env, args []string) error {
 	}
 	res.SetLibrary(lib.Config.ID, digest)
 	if e.format == "json" {
-		if err := e.json(res); err != nil {
+		var reports []parser.FailureReport
+		if res.Report != nil {
+			reports = append(reports, *res.Report)
+		}
+		if err := e.guardedJSON(root, res, reports, lib.Config.ID, digest); err != nil {
 			return err
 		}
 	} else {

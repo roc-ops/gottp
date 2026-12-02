@@ -46,7 +46,7 @@ func reports(t *testing.T, fs fstest.MapFS) []parser.FailureReport {
 // The export blocks on an unaccepted finding, writes nothing, and is
 // unblocked only by an acceptance within the finding's scope.
 func TestExportFailureReportsBlocks(t *testing.T) {
-	fs := failingLib("Gi0/0 192.0.3.9 edge.example.net\n", "other.example.org")
+	fs := failingLib("Gi0/0 10.0.3.9 edge.example.net\n", "other.example.org")
 	rs := reports(t, fs)
 	file, res, err := guard.ExportFailureReports(fs, "reports.json", rs)
 	got, blocked := guard.IsBlocked(err)
@@ -57,7 +57,7 @@ func TestExportFailureReportsBlocks(t *testing.T) {
 	var kinds []string
 	for _, f := range res.Findings {
 		if f.File != "reports.json" || f.Pointer == "" {
-			t.Errorf("finding not placed in the export: %+v", f)
+			t.Errorf("finding not placed in the export: %s:%d:%d %s %s", f.File, f.Line, f.Column, f.Pointer, f.Kind)
 		}
 		kinds = append(kinds, f.Kind+"@"+f.Pointer)
 	}
@@ -69,13 +69,13 @@ func TestExportFailureReportsBlocks(t *testing.T) {
 	}
 
 	// An acceptance of another file of the parser doesn't cover it.
-	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("192.0.3.9", "ipv4", "template.ttp")))}
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("10.0.3.9", "ipv4", "template.ttp")))}
 	if _, _, err := guard.ExportFailureReports(fs, "reports.json", rs); err == nil {
 		t.Fatal("an acceptance of template.ttp unblocked the sample's value")
 	}
 	// Accepting it for the sample covers the input, the output and the
 	// failure quoting it (failures quote the files the report carries).
-	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("192.0.3.9", "ipv4", "samples/edge-1.txt")))}
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("10.0.3.9", "ipv4", "samples/edge-1.txt")))}
 	file, res, err = guard.ExportFailureReports(fs, "reports.json", rs)
 	if err != nil || file == nil || !res.Passed || res.Accepted != 3 {
 		t.Fatalf("accepted for the sample: err=%v res=%+v", err, res)
@@ -91,12 +91,12 @@ func TestExportFailureReportsBlocks(t *testing.T) {
 	// A parser-scope acceptance in another parser doesn't cover it.
 	other := "example-os/1-2-3-a/show-arp"
 	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("other", "hostname", "parser")))}
-	fs[other+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("192.0.3.9", "ipv4", "parser")))}
+	fs[other+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("10.0.3.9", "ipv4", "parser")))}
 	if _, _, err := guard.ExportFailureReports(fs, "reports.json", rs); err == nil {
 		t.Fatal("another parser's acceptance unblocked the export")
 	}
 	// The library scope covers it.
-	fs["guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("192.0.3.9", "ipv4", "library")))}
+	fs["guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("10.0.3.9", "ipv4", "library")))}
 	if _, _, err := guard.ExportFailureReports(fs, "reports.json", rs); err != nil {
 		t.Fatalf("library acceptance: %v", err)
 	}
