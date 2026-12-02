@@ -189,15 +189,16 @@ Gate 1 compiles the template with `CompileOptions.Sandbox`, parses each sample w
 
 | Rule | Fails when |
 |---|---|
-| `compile` | The template doesn't compile with `Sandbox`, or compiles with a warning. |
+| `compile` | The template doesn't compile with `Sandbox`, or compiles with a warning (other than the warning about text outside a group, which `outside-group` reports). |
 | `parse` | Parsing a sample fails. |
 | `unmatched-line` | A sample line that isn't blank or whitespace-only is matched by no template line and ignored by no `void` group. |
-| `ignore-outside-void` | An `ignore` variable sits outside a `void` group. Only `void` groups ignore lines: a line is ignored when only `void` group lines matched it. |
-| `ignore-pattern` | A `void` group line has no variable (it would never match), or has a variable other than `_start_`, `_end_`, `_exact_` or `ignore("<literal text or separator regex>")`. A header is ignored with its literal words ending in `{{ _start_ }}`; a separator with `{{ ignore("-+") }}`. A bare `{{ ignore }}`, a capture, `_line_` or a regex such as `\S+` would ignore anything. |
-| `catch-all` | `_line_` is used outside a `void` group, or a template line's only capturing variable is `ROW`, `PHRASE`, `ORPHRASE` or a `re()` of arbitrary text (an unescaped `.` or a negated class under `*`, `+` or `{n,}`). This holds even with literal text on the line: `description {{ d \| ORPHRASE }}` fails; `{{ name }} {{ d \| ORPHRASE }}` passes. |
+| `ignore-outside-void` | An `ignore` variable sits outside a `void` group. Only `void` groups ignore lines: a line is ignored when only `void` group lines matched it. Whether a match is a `void` group's is decided by the group that actually matched, never by its name, so a `void` and a data group with one name, or unnamed groups, are told apart. |
+| `ignore-pattern` | A `void` group line has no variable (it would never match), or has a variable other than `_start_`, `_end_`, `_exact_` or `ignore("<literal text or separator regex>")`. A header is ignored with its literal words ending in `{{ _start_ }}`; a separator with `{{ ignore("-+") }}`. A bare `{{ ignore }}`, a capture, `_line_`, a regex such as `\S+`, or a pattern name (`ignore("WORD")`, `ignore("DIGIT")`, any name in gottp's pattern registry, which gottp and Python TTP read as that pattern) would ignore anything. |
+| `catch-all` | Every capturing variable on a template line is a catch-all and the line has no literal word of two or more letters (and no digit) to anchor it. A capture is a catch-all when the regex gottp compiles for it fully matches a run of words, spaces and punctuation (`foo bar-baz x/y, z` or `foo bar-baz x/y`) or the empty string: `ROW`, `PHRASE`, `ORPHRASE`, `_line_`, and any `re()` that behaves like them (`.*`, `[\w /-]+`, `(\S+\s?)+`, `\s*`). The regex is tested, not read. `description {{ d \| ORPHRASE }}` and `{{ name }} {{ d \| ORPHRASE }}` pass; `{{ a \| ORPHRASE }} {{ b \| ORPHRASE }}`, `{{ a \| ROW }}{{ b \| re("\\s*") }}` and `Gi0/0 {{ rest \| ORPHRASE }}` fail. |
 | `uncaptured-digits` | A token holding a digit, on a line a data group matched, has a digit outside every captured variable. This also catches values written into the template as literals (`slot 1/0`). |
-| `outside-group` | A template line is outside any `<group>`, which gottp and Python TTP both drop. A template with no tags at all fails too. |
+| `outside-group` | A template line is outside any `<group>`, which gottp and Python TTP both drop. Each such line is a failure of its own. A template with no tags at all fails too. |
 | `void-and-data` | A sample line is matched by both a `void` group and a data group: the data row made a record of an ignored header (the fake header record). |
+| `dropped-match` | A sample line a data group matched has captured values that never reach the output. TTP keeps a record's first value of each name, so a second ` ip address {{ ip \| IP }} {{ mask \| IP }}` line under one `interface {{ name }}` is matched and silently dropped, in gottp and Python TTP alike. |
 | `allowlist` | The template uses a feature outside the template allowlist (below). |
 
 Each failure carries the rule, a message, the sample's name, the 1-based sample line numbers, and the 1-based line of `template.ttp` with its text (when a template line applies). Failures are sorted: template failures first by template line, then sample failures by sample, line and rule.
@@ -216,7 +217,7 @@ The template allowlist is versioned data owned by gottp ([`parser/allowlists/`](
 | Tags | `<template>` (one optional wrapper, with no attributes) and `<group>`. Not `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>`, `<doc>`, or a `<template>` inside a `<template>`. |
 | Group attributes | `name`, `void` (empty: `void=""`), `method="table"`, `yang`. |
 | Nesting | At most 3 levels of groups. |
-| Indicators | `_start_`, `_end_`, `_exact_`; `_line_` only in `void` groups (gate 1). |
+| Indicators | `_start_`, `_end_`, `_exact_`. (Version 1 also lists `_line_`, but gate 1's `ignore-pattern` and `catch-all` rules forbid it everywhere, so version 2 drops it.) |
 | Patterns | `DIGIT`, `WORD`, `PHRASE`, `ORPHRASE`, `ROW`, `IP`, `IPV6`, `PREFIX`, `PREFIXV6`, `MAC`, and `re("<regex>")` with the regex quoted inline. |
 | Ignoring | `ignore("<literal or separator regex>")`, only in `void` groups (gate 1). |
 | Collecting | `joinmatches`, `to_list`. |
@@ -225,7 +226,9 @@ The template allowlist is versioned data owned by gottp ([`parser/allowlists/`](
 
 Everything else is outside it: value rewriting (`replace`, `resub`, `sformat`, `set`, `strip`, ...), every other filter (`contains`, `equal`, ...), macros, `_headers_`.
 
-Version 1 is the allowlist as first decided, with no filters. Version 2 adds the header exception. A template whose data row also matches the header line gets a fake header record, which gate 1 fails (`void-and-data`). `exclude("Interface")` on the data row's first variable drops it:
+**No regex alternation.** A generated template can't use `|` in a regex: `|` splits a variable's function chain, so `re("up|down")` is read as `re("up` and `down")`, and the usual escape, a named regex in `<vars>`, is not allowed. Write one regex per template line, or a class that covers the values (`re("[a-z]+")`).
+
+Version 1 is the allowlist as first decided, with no filters. Version 2 adds the header exception and drops `_line_`. A template whose data row also matches the header line gets a fake header record, which gate 1 fails (`void-and-data`). `exclude("Interface")` on the data row's first variable drops it:
 
 ```
 <group void="">
