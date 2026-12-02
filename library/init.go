@@ -6,14 +6,13 @@ import (
 	"fmt"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/roc-ops/gottp/parser"
 )
 
-// File is one file an engine operation asks its caller to write.
-type File struct {
-	// Path is slash-separated and relative to the library root.
-	Path string
-	Data []byte
-}
+// File is one file an engine operation asks its caller to write. Its Path
+// is slash-separated and relative to the library root.
+type File = parser.File
 
 // InitOptions describe a new library.
 type InitOptions struct {

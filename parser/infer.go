@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"math/big"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/roc-ops/gottp"
+	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/smhook"
 )
 
@@ -29,7 +32,9 @@ type InferOptions struct {
 	// else the library default. Required; it must hold no whitespace.
 	NamespaceBase string
 	// Revision is the schema's revision date, "YYYY-MM-DD". Empty writes
-	// no revision statement.
+	// no revision statement. When the parser has a schema that differs
+	// from the inferred one only in its revision, the existing revision
+	// (or its lack of one) is kept, so re-inferring changes nothing.
 	Revision string
 }
 
@@ -91,17 +96,19 @@ func SchemaNamespace(base string, m Manifest) string {
 }
 
 var (
-	yangIdentRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
-	groupNameRe   = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_-]*)(\*?)$`)
-	leafNameRe    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
-	revisionRe    = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
-	whitespaceRe  = regexp.MustCompile(`\s`)
-	xmlNamePrefix = regexp.MustCompile(`(?i)^xml`)
+	yangIdentRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+	groupNameRe  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_-]*)(\*?)$`)
+	leafNameRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
+	revisionRe   = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	whitespaceRe = regexp.MustCompile(`\s`)
+	// schemaRevisionRe finds the revision statement inferrerYANG writes.
+	schemaRevisionRe = regexp.MustCompile(`(?m)^  revision ([0-9]{4}-[0-9]{2}-[0-9]{2});$`)
 )
 
-// yangIdent reports whether s can be a YANG identifier.
+// yangIdent reports whether s can be a YANG 1.1 identifier. (YANG 1.0
+// kept names starting with "xml" back; YANG 1.1 doesn't.)
 func yangIdent(s string) bool {
-	return yangIdentRe.MatchString(s) && !xmlNamePrefix.MatchString(s)
+	return yangIdentRe.MatchString(s)
 }
 
 // InferSchema is the schema inferrer. It derives a standalone schema for p
@@ -114,8 +121,10 @@ func yangIdent(s string) bool {
 // with no key named after the group, nested groups nested lists. Each
 // captured variable becomes a leaf typed from the template alone: to_int
 // int64, to_float decimal64, to_list (or joinmatches of numbers) a
-// leaf-list, IP, IPV6, PREFIX, PREFIXV6 and MAC a local string typedef with
-// a pattern, anything else string. A leaf is mandatory when it is in every
+// leaf-list, set() of a literal the literal's type (boolean, int64,
+// decimal64 or string), IP, IPV6, PREFIX, PREFIXV6 and MAC a local string
+// typedef with a pattern when it is the variable's only regex, anything
+// else string. A leaf is mandatory when it is in every
 // record of its group across every sample. Each outermost data group is
 // bound with yang=, and every other yang= is removed. The template is
 // otherwise kept byte for byte.
@@ -123,8 +132,10 @@ func yangIdent(s string) bool {
 // It fails loudly (an *InferError) on anything it can't describe: a
 // template that doesn't compile, no samples, a sample whose parse fails, a
 // group with no name or a name that isn't a plain identifier (a path, a
-// dynamic name, "**"), a data group inside a void group, output it can't
-// trace to a group or variable, and a schema that doesn't pass gate 2.
+// dynamic name, "**"), a data group inside a void group, a data group
+// with nothing to record, a group to_int, a set() whose value it can't
+// type, output it can't trace to a group or variable, and a schema that
+// doesn't pass gate 2.
 func (p *Parser) InferSchema(opts InferOptions) (*InferResult, error) {
 	if opts.NamespaceBase == "" || whitespaceRe.MatchString(opts.NamespaceBase) {
 		return nil, inferFail("the namespace base %q is empty or holds whitespace", opts.NamespaceBase)
@@ -137,7 +148,7 @@ func (p *Parser) InferSchema(opts InferOptions) (*InferResult, error) {
 	module := SchemaModuleName(p.Manifest)
 	container := CleanName(p.Manifest.CommandStem)
 	if !yangIdent(module) || !yangIdent(container) {
-		return nil, inferFail("module name %q or container name %q is not a YANG identifier (a YANG identifier starts with a letter or underscore, and not with xml)", module, container)
+		return nil, inferFail("module name %q or container name %q is not a YANG identifier (a YANG identifier starts with a letter or underscore)", module, container)
 	}
 	if len(p.Samples) == 0 {
 		return nil, inferFail("the parser has no samples: the schema inferrer infers from the output of every sample, so it needs at least one")
@@ -174,6 +185,17 @@ func (p *Parser) InferSchema(opts InferOptions) (*InferResult, error) {
 	}
 	namespace := SchemaNamespace(opts.NamespaceBase, p.Manifest)
 	schema := tree.yang(module, namespace, opts.Revision, container)
+	// Re-inferring a schema that changes only in its revision keeps the
+	// existing schema, revision and all.
+	if p.Schema != nil && !bytes.Equal(schema, p.Schema) {
+		old := ""
+		if m := schemaRevisionRe.FindSubmatch(p.Schema); m != nil {
+			old = string(m[1])
+		}
+		if same := tree.yang(module, namespace, old, container); bytes.Equal(same, p.Schema) {
+			schema = same
+		}
+	}
 
 	// The proof: the new template and schema pass gate 2 on every sample.
 	proved := *p
@@ -210,6 +232,7 @@ const (
 	typeString    = "string"
 	typeInt64     = "int64"
 	typeDecimal64 = "decimal64"
+	typeBoolean   = "boolean"
 )
 
 // patternTypedefs maps a gottp pattern name to the local string typedef the
@@ -223,18 +246,30 @@ var patternTypedefs = map[string]struct{ name, pattern string }{
 	"MAC":      {"mac-address", `([0-9a-fA-F]{2}(:|\.|-)){5}[0-9a-fA-F]{2}|([0-9a-fA-F]{4}(:|\.|-)){2}[0-9a-fA-F]{4}`},
 }
 
+// regexFunctions are the functions that give a variable a regex to match:
+// re() and the named patterns.
+var regexFunctions = map[string]bool{
+	"re": true, "DIGIT": true, "WORD": true, "PHRASE": true, "ORPHRASE": true, "ROW": true,
+	"IP": true, "PREFIX": true, "IPV6": true, "PREFIXV6": true, "MAC": true,
+}
+
 // keepsValue lists the functions that never change a captured value's
 // text: with only these, a value captured with a pattern still matches it.
 var keepsValue = map[string]bool{
-	"re": true, "exclude": true, "to_list": true,
+	"exclude": true, "to_list": true,
 	"_start_": true, "_end_": true, "_exact_": true, "_exact_space_": true,
-	"DIGIT": true, "WORD": true, "PHRASE": true, "ORPHRASE": true, "ROW": true,
-	"IP": true, "PREFIX": true, "IPV6": true, "PREFIXV6": true, "MAC": true,
+}
+
+// setKeeps lists the functions a set() variable may also have: they don't
+// change the value set() sets.
+var setKeeps = map[string]bool{
+	"set": true, "_start_": true, "_end_": true, "_exact_": true, "_exact_space_": true,
 }
 
 // leafType is what the template says about a variable's values.
 type leafType struct {
-	// base is typeString, typeInt64, typeDecimal64, or a typedef name.
+	// base is typeString, typeInt64, typeDecimal64, typeBoolean, or a
+	// typedef name.
 	base string
 	list bool
 }
@@ -246,12 +281,16 @@ func (t leafType) String() string {
 	return t.base
 }
 
-// varType derives a variable's type from its functions alone.
-func varType(v *tmplVar) (leafType, error) {
-	var numeric, pat string
+// varType derives a variable's type from its functions alone. vars are the
+// template's variables, which a set() argument can name.
+func varType(v *tmplVar, vars map[string]any) (leafType, error) {
+	var numeric string
+	var regexes []string // the pattern of each regex function
 	var list, join, keeps = false, false, true
 	for _, c := range v.calls {
 		switch c.Name {
+		case "set":
+			return setType(v, c, vars)
 		case "to_int", "to_float":
 			t := typeInt64
 			if c.Name == "to_float" {
@@ -267,16 +306,16 @@ func varType(v *tmplVar) (leafType, error) {
 		case "joinmatches":
 			join = true
 		}
-		name := c.Name
-		if name == "re" && len(c.Args) == 1 {
-			if s, ok := c.Args[0].(string); ok {
-				if _, ok := patternTypedefs[s]; ok {
-					name = s
+		if regexFunctions[c.Name] {
+			name := c.Name
+			if name == "re" {
+				name = ""
+				if len(c.Args) == 1 {
+					name, _ = c.Args[0].(string)
 				}
 			}
-		}
-		if td, ok := patternTypedefs[name]; ok && pat == "" {
-			pat = td.name
+			regexes = append(regexes, name)
+			continue
 		}
 		if !keepsValue[c.Name] {
 			keeps = false
@@ -290,10 +329,58 @@ func varType(v *tmplVar) (leafType, error) {
 	case join && !list:
 		// joinmatches of text joins the matches into one string.
 		return leafType{base: typeString}, nil
-	case pat != "" && keeps:
-		return leafType{base: pat, list: list}, nil
+	}
+	// A pattern's typedef only when it is the variable's only regex: with
+	// any other, the variable can capture values the pattern doesn't
+	// match.
+	if td, ok := patternTypedefs[firstOf(regexes)]; ok && len(regexes) == 1 && keeps {
+		return leafType{base: td.name, list: list}, nil
 	}
 	return leafType{base: typeString, list: list}, nil
+}
+
+func firstOf(s []string) string {
+	if len(s) == 0 {
+		return ""
+	}
+	return s[0]
+}
+
+// setType is the type of a set() variable: the value set() sets, as
+// Python reads its literal.
+func setType(v *tmplVar, set *call.Call, vars map[string]any) (leafType, error) {
+	for _, c := range v.calls {
+		if !setKeeps[c.Name] {
+			return leafType{}, fmt.Errorf("variable %q has set() and %s(), so the schema inferrer can't tell the type of its value", v.name, c.Name)
+		}
+	}
+	var value any
+	switch {
+	case len(set.Args) > 0:
+		value = set.Args[0]
+	default:
+		kw, ok := set.Kwarg("value")
+		if !ok {
+			return leafType{}, fmt.Errorf("variable %q has set() with no value", v.name)
+		}
+		value = kw
+	}
+	switch val := value.(type) {
+	case bool:
+		return leafType{base: typeBoolean}, nil
+	case int, int64, *big.Int:
+		return leafType{base: typeInt64}, nil
+	case float64:
+		return leafType{base: typeDecimal64}, nil
+	case string:
+		if _, ok := vars[val]; ok {
+			return leafType{}, fmt.Errorf("variable %q sets the value of template variable %q, whose type the schema inferrer doesn't read: set a literal instead", v.name, val)
+		}
+		return leafType{base: typeString}, nil
+	case nil:
+		return leafType{}, fmt.Errorf("variable %q has set(None), which outputs null, and a YANG leaf can't hold null", v.name)
+	}
+	return leafType{}, fmt.Errorf("variable %q sets a %T, which no YANG leaf type the schema inferrer writes holds", v.name, value)
 }
 
 // inferNode is one list of the schema: the records of one or more groups
@@ -344,6 +431,9 @@ func buildInferTree(info *templateInfo) (*inferTree, error) {
 				return inferFail("group %s (template line %d): the schema inferrer needs every data group named with a plain identifier, optionally ending in * (no path, no dynamic name, no **), so its records have a list to go in", groupLabel(g.cg), g.tagLine)
 			}
 			name := m[1]
+			if fn := groupConverter(g.cg, info.compiled.Vars); fn != "" {
+				return inferFail("group %s (template line %d) converts its values with the group function %s, and the schema inferrer types each leaf from its match variable alone: use {{ var | %s }} on its variables instead", groupLabel(g.cg), g.tagLine, fn, fn)
+			}
 			n := parent.children[name]
 			if n == nil {
 				if _, clash := parent.leaves[name]; clash {
@@ -358,10 +448,10 @@ func buildInferTree(info *templateInfo) (*inferTree, error) {
 					if !v.captures() {
 						continue
 					}
-					if !leafNameRe.MatchString(v.name) || !yangIdent(v.name) {
+					if !leafNameRe.MatchString(v.name) {
 						return inferFail("variable %q (template line %d) is not a name a YANG leaf can have", v.name, l.number)
 					}
-					t, err := varType(v)
+					t, err := varType(v, info.compiled.Vars)
 					if err != nil {
 						return inferFail("%v (template line %d)", err, l.number)
 					}
@@ -389,7 +479,42 @@ func buildInferTree(info *templateInfo) (*inferTree, error) {
 	if len(top.children) == 0 {
 		return nil, inferFail("the template has no data group, so there is nothing for a schema to describe")
 	}
+	if err := top.noEmptyLists(); err != nil {
+		return nil, err
+	}
 	return &inferTree{top: top}, nil
+}
+
+// noEmptyLists fails on a list with no leaf and no child list, which YANG
+// doesn't allow: its groups record nothing.
+func (n *inferNode) noEmptyLists() error {
+	for _, k := range sortedKeys(n.children) {
+		c := n.children[k]
+		if len(c.leaves) == 0 && len(c.children) == 0 {
+			return inferFail("group %q (template line %d) captures no variable and has no child group, so its list would be empty, which YANG doesn't allow: if it only marks where records start or end, make it void (<group void=\"\">)", c.name, c.groups[0].tagLine)
+		}
+		if err := c.noEmptyLists(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// groupConverter returns the name of a group function of cg that changes
+// its values' types (to_int, as an attribute or in functions= or chain=),
+// or "".
+func groupConverter(cg *compiler.CompiledGroup, vars map[string]any) string {
+	if _, ok := cg.Attributes["to_int"]; ok {
+		return "to_int"
+	}
+	for _, item := range compiler.ResolveGroupChain(cg, vars) {
+		for _, part := range call.Split(item) {
+			if c, err := call.Parse(part); err == nil && c.Name == "to_int" {
+				return "to_int"
+			}
+		}
+	}
+	return ""
 }
 
 // noDataGroups fails on a data group anywhere inside the void group v.
@@ -557,9 +682,11 @@ func writeBindings(text string, info *templateInfo, module, container string) (s
 		repl       string
 	}
 	want := map[*tmplGroup]string{} // group -> yang= value; "" removes
+	var order []*tmplGroup          // the groups in template order
 	var walk func(gs []*tmplGroup, outermost bool)
 	walk = func(gs []*tmplGroup, outermost bool) {
 		for _, g := range gs {
+			order = append(order, g)
 			if outermost && !g.void {
 				name := groupNameRe.FindStringSubmatch(g.cg.Attributes["name"])[1]
 				want[g] = module + ":" + container + "/" + name
@@ -579,7 +706,8 @@ func writeBindings(text string, info *templateInfo, module, container string) (s
 		}
 	}
 	var edits []edit
-	for g, value := range want {
+	for _, g := range order {
+		value := want[g]
 		_, has := g.cg.Attributes["yang"]
 		if value == "" && !has {
 			continue

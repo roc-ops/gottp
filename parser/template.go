@@ -98,7 +98,7 @@ func analyzeTemplate(text string, ct *compiler.CompiledTemplate) *templateInfo {
 		if parent != nil {
 			g.depth = parent.depth + 1
 		}
-		if i := info.find(cursor, func(l string) bool { return groupTagRe.MatchString(l) }); i >= 0 {
+		if i := info.findGroupTag(cursor); i >= 0 {
 			g.tagLine = i + 1
 			cursor = i + 1
 		}
@@ -204,6 +204,10 @@ type templateXML struct {
 	// outside lists the 1-based lines holding text outside any <group>,
 	// <macro>, <doc> or other tag's body.
 	outside []int
+	// groupTags holds the 1-based line each <group> tag starts on, for
+	// the tags that are groups: not in a comment, <doc>, <vars> or any
+	// other tag's body.
+	groupTags map[int]bool
 	// err is set when the template isn't XML gate 1 can read.
 	err error
 }
@@ -218,7 +222,7 @@ type xmlTemplateTag struct {
 // does, skipping comments. A bare "<" that can't start a tag ("for
 // <{{ vr }}>") is read as text, and a missing end tag is supplied.
 func readTemplateXML(text string) *templateXML {
-	out := &templateXML{}
+	out := &templateXML{groupTags: map[int]bool{}}
 	escaped := bareLessThanRe.ReplaceAllString(text, "&lt;$1")
 	d := xml.NewDecoder(strings.NewReader("<_root_>" + escaped + "</_root_>"))
 	d.Strict = false
@@ -249,6 +253,15 @@ func readTemplateXML(text string) *templateXML {
 					tag.attrs = append(tag.attrs, a.Name.Local)
 				}
 				out.templates = append(out.templates, tag)
+			}
+			if name == "group" {
+				inGroups := true
+				for _, s := range stack {
+					inGroups = inGroups && (s == "_root_" || s == "template" || s == "group")
+				}
+				if inGroups {
+					out.groupTags[line] = true
+				}
 			}
 			stack = append(stack, name)
 		case xml.EndElement:
@@ -285,7 +298,25 @@ func readTemplateXML(text string) *templateXML {
 // tag.
 var bareLessThanRe = regexp.MustCompile(`<([^A-Za-z_/!?]|$)`)
 
-var groupTagRe = regexp.MustCompile(`(?i)<group(\s|>|/)`)
+// groupTagRe finds a "<group" that may start a <group> tag, its
+// attributes perhaps on the lines after.
+var groupTagRe = regexp.MustCompile(`(?im)<group(\s|>|/|$)`)
+
+// findGroupTag returns the index of the first template line at or after
+// from that starts a <group> tag, or -1. A "<group" in a comment, a <doc>
+// or <vars> is not one; when the template can't be read as XML, any
+// "<group" counts.
+func (t *templateInfo) findGroupTag(from int) int {
+	if t.xml.err != nil {
+		return t.find(from, groupTagRe.MatchString)
+	}
+	for i := from; i < len(t.lines); i++ {
+		if t.xml.groupTags[i+1] {
+			return i
+		}
+	}
+	return -1
+}
 
 // find returns the index of the first template line at or after from that
 // ok accepts, or -1.

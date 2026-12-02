@@ -444,3 +444,222 @@ func TestInferSchemaProofFailsLoudly(t *testing.T) {
 		t.Fatalf("want a yang-error on sample a, got %v", err)
 	}
 }
+
+// inferOne infers the schema of a one-sample parser and returns the
+// result and the fs with the inferred files written.
+func inferOne(t *testing.T, tmpl string, samples map[string]string) (*parser.InferResult, fstest.MapFS) {
+	t.Helper()
+	fsys := inferParser(".", tmpl, samples)
+	res := infer(t, loadAt(t, fsys, "."))
+	return res, withFiles(fsys, res.Files)
+}
+
+// gate2Passes checks gate 2 on the parser in fsys.
+func gate2Passes(t *testing.T, fsys fs.FS) {
+	t.Helper()
+	g2, err := loadAt(t, fsys, ".").Gate2()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !g2.Passed {
+		t.Fatalf("gate 2 failed:\n%s", describe(g2.Failures))
+	}
+}
+
+// leafType returns the type statement of leaf name in schema.
+func leafType(t *testing.T, schema []byte, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`leaf(?:-list)? ` + regexp.QuoteMeta(name) + ` \{\n\s*type ([^;{]+)`).FindSubmatch(schema)
+	if m == nil {
+		t.Fatalf("no leaf %s in:\n%s", name, schema)
+	}
+	return strings.TrimSpace(string(m[1]))
+}
+
+// TestInferSchemaTypedefOnlyForASinglePattern: a pattern typedef is used
+// only when that pattern is the variable's only regex. A variable that can
+// match anything else is a string, so a later sample with a value the
+// pattern doesn't match still passes gate 2.
+func TestInferSchemaTypedefOnlyForASinglePattern(t *testing.T) {
+	for _, c := range []struct{ vars, value, want string }{
+		{`IP | WORD`, "192.0.2.1", "string"},
+		{`WORD | IP`, "192.0.2.1", "string"},
+		{`re("IP") | re("WORD")`, "192.0.2.1", "string"},
+		{`IP | PREFIX`, "192.0.2.1", "string"},
+		{`IP | re("[a-z]+")`, "192.0.2.1", "string"},
+		{`IP | IP`, "192.0.2.1", "string"},
+		{`ORPHRASE`, "192.0.2.1", "string"},
+		{`IP`, "192.0.2.1", "ipv4-address"},
+		{`re("IP")`, "192.0.2.1", "ipv4-address"},
+		{`PREFIX | to_list`, "192.0.2.0/24", "ipv4-prefix"},
+		{`MAC | exclude("ffff")`, "0200.5e00.0001", "mac-address"},
+	} {
+		t.Run(c.vars, func(t *testing.T) {
+			tmpl := "<group name=\"route\">\nnext-hop {{ nh | " + c.vars + " }}\n</group>\n"
+			res, _ := inferOne(t, tmpl, map[string]string{"a": "next-hop " + c.value + "\n"})
+			if got := leafType(t, res.Schema, "nh"); got != c.want {
+				t.Fatalf("type %s, want %s", got, c.want)
+			}
+		})
+	}
+	// The second sample's value isn't an IP; the schema still holds it.
+	tmpl := "<group name=\"route\">\nnext-hop {{ nh | IP | WORD }}\n</group>\n"
+	_, fsys := inferOne(t, tmpl, map[string]string{"a": "next-hop 192.0.2.1\n"})
+	fsys["samples/b.txt"] = &fstest.MapFile{Data: []byte("next-hop Null0\n")}
+	m := string(fsys["manifest.yaml"].Data) + "  b:\n    software_version: 17.3.4a\n    version_source: asserted\n"
+	fsys["manifest.yaml"] = &fstest.MapFile{Data: []byte(m)}
+	gate2Passes(t, fsys)
+}
+
+// TestInferSchemaGroupWithNothingToRecordFails: a data group that captures
+// no variable and has no child group would be an empty list, which YANG
+// forbids; the inferrer says to make it void.
+func TestInferSchemaGroupWithNothingToRecordFails(t *testing.T) {
+	tmpl := "<group name=\"hdr\">\nHeader {{ _start_ }}\n</group>\n<group name=\"intf\">\ninterface {{ name }}\n</group>\n"
+	p := loadAt(t, inferParser(".", tmpl, map[string]string{"a": "Header\ninterface Gi0\n"}), ".")
+	_, err := p.InferSchema(inferOpts)
+	var ie *parser.InferError
+	if !errors.As(err, &ie) {
+		t.Fatalf("want an *InferError, got %v", err)
+	}
+	if !strings.Contains(err.Error(), `"hdr"`) || !strings.Contains(err.Error(), "void") {
+		t.Fatalf("error %q doesn't name the group and suggest void", err)
+	}
+}
+
+// TestInferSchemaSetLiteral: set() with a literal outputs the literal as
+// Python reads it, so the leaf's type follows the literal.
+func TestInferSchemaSetLiteral(t *testing.T) {
+	tmpl := `<group name="intf">
+interface {{ name | _start_ }}
+ shutdown {{ disabled | set(True) }}
+ no keepalive {{ keepalive | set(False) }}
+ one {{ one | set(1) }}
+ negative {{ neg | set(-3) }}
+ half {{ half | set(0.5) }}
+ word {{ word | set(up) }}
+ quoted {{ quoted | set("1") }}
+</group>
+`
+	sample := "interface Gi0\n shutdown\n no keepalive\n one\n negative\n half\n word\n quoted\ninterface Gi1\n"
+	res, fsys := inferOne(t, tmpl, map[string]string{"a": sample})
+	for leaf, want := range map[string]string{
+		"disabled": "boolean", "keepalive": "boolean", "one": "int64", "neg": "int64",
+		"half": "decimal64", "word": "string", "quoted": "string",
+	} {
+		if got := leafType(t, res.Schema, leaf); got != want {
+			t.Errorf("leaf %s: type %s, want %s", leaf, got, want)
+		}
+	}
+	gate2Passes(t, fsys)
+}
+
+func TestInferSchemaSetFailsLoudly(t *testing.T) {
+	for _, c := range []struct{ name, tmpl, want string }{
+		{"none", "<group name=\"a\">\nx {{ v }}\n shut {{ s | set(None) }}\n</group>\n", "set(None)"},
+		{"template variable", "<vars>\nstate = \"up\"\n</vars>\n<group name=\"a\">\nx {{ v }}\n shut {{ s | set(state) }}\n</group>\n", "template variable"},
+		{"group to_int", "<group name=\"a\" to_int=\"v\">\nx {{ v }}\n</group>\n", "to_int"},
+		{"group functions to_int", "<group name=\"a\" functions=\"to_int('v')\">\nx {{ v }}\n</group>\n", "to_int"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := loadAt(t, inferParser(".", c.tmpl, map[string]string{"a": "x 1\n shut\n"}), ".")
+			_, err := p.InferSchema(inferOpts)
+			var ie *parser.InferError
+			if !errors.As(err, &ie) {
+				t.Fatalf("want an *InferError, got %v", err)
+			}
+			if !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error %q doesn't say %q", err, c.want)
+			}
+		})
+	}
+}
+
+// TestInferSchemaFindsTheGroupTags: a <group> tag split over lines is
+// found, and "<group" in a comment, a <doc> or <vars> is not a tag.
+func TestInferSchemaFindsTheGroupTags(t *testing.T) {
+	cases := []struct{ name, before, tag, want string }{
+		{"multi-line tag", "", "<group\n  name=\"intf\">", "<group\n  name=\"intf\" yang=\"%s\">"},
+		{"doc", "<doc>\nsome <group> words\n</doc>\n", "<group name=\"intf\">", "<group name=\"intf\" yang=\"%s\">"},
+		{"comment", "<!-- <group name=\"intf\"> -->\n", "<group name=\"intf\">", "<group name=\"intf\" yang=\"%s\">"},
+		{"vars", "<vars>\nnote = \"see <group name='x'>\"\n</vars>\n", "<group name=\"intf\">", "<group name=\"intf\" yang=\"%s\">"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			body := "\ninterface {{ name | _start_ }}\n mtu {{ mtu | to_int }}\n</group>\n"
+			res, fsys := inferOne(t, c.before+c.tag+body, map[string]string{"a": "interface Gi0\n mtu 1500\n"})
+			want := c.before + fmt.Sprintf(c.want, res.Module+":show-interfaces/intf") + body
+			if got := string(res.Template); got != want {
+				t.Fatalf("template:\n%s\nwant:\n%s", got, want)
+			}
+			gate2Passes(t, fsys)
+			// Line numbers stay right: a yang-error names the group's
+			// tag line.
+			bad := withFiles(fsys, nil)
+			bad["samples/a.txt"] = &fstest.MapFile{Data: []byte("interface Gi0\n mtu auto\n")}
+			g2, err := loadAt(t, bad, ".").Gate2()
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantLine := strings.Count(c.before, "\n") + 1
+			found := false
+			for _, f := range g2.Failures {
+				found = found || f.TemplateLine == wantLine
+			}
+			if g2.Passed || !found {
+				t.Fatalf("want a gate 2 failure at template line %d, got:\n%s", wantLine, describe(g2.Failures))
+			}
+		})
+	}
+}
+
+// TestInferSchemaXMLPrefixedNames: YANG 1.1 lets an identifier start
+// with "xml".
+func TestInferSchemaXMLPrefixedNames(t *testing.T) {
+	tmpl := "<group name=\"xml_info\">\nversion {{ xml_version }}\n</group>\n"
+	res, fsys := inferOne(t, tmpl, map[string]string{"a": "version 1.0\n"})
+	if got := leafType(t, res.Schema, "xml_version"); got != "string" {
+		t.Fatalf("type %s", got)
+	}
+	gate2Passes(t, fsys)
+}
+
+// TestInferSchemaKeepsTheRevisionOfAnUnchangedSchema: re-inferring a
+// schema that differs only in its revision keeps the existing file.
+func TestInferSchemaKeepsTheRevisionOfAnUnchangedSchema(t *testing.T) {
+	fsys := inferParser(".", inferTemplate, inferSamples(), "idle")
+	first := infer(t, loadAt(t, fsys, "."))
+	p := loadAt(t, withFiles(fsys, first.Files), ".")
+	for _, rev := range []string{"2027-01-15", ""} {
+		res, err := p.InferSchema(parser.InferOptions{NamespaceBase: inferOpts.NamespaceBase, Revision: rev})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(res.Schema, first.Schema) {
+			t.Fatalf("revision %q: the schema changed:\n%s", rev, res.Schema)
+		}
+	}
+	// A schema that changes takes the new revision.
+	changed := withFiles(fsys, first.Files)
+	changed["schema.yang"] = &fstest.MapFile{Data: bytes.Replace(first.Schema, []byte("mandatory true;"), nil, 1)}
+	res, err := loadAt(t, changed, ".").InferSchema(parser.InferOptions{NamespaceBase: inferOpts.NamespaceBase, Revision: "2027-01-15"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(res.Schema), "revision 2027-01-15;") {
+		t.Fatalf("want the new revision:\n%s", res.Schema)
+	}
+}
+
+// TestInferSchemaErrorOrderIsDeterministic: with two groups the inferrer
+// can't bind, the error names the first in the template, every time.
+func TestInferSchemaErrorOrderIsDeterministic(t *testing.T) {
+	tmpl := "<group name=\"a\"><group name=\"n1\">\nx {{ v }}\n</group></group>\n<group name=\"b\"><group name=\"n2\">\ny {{ w }}\n</group></group>\n"
+	p := loadAt(t, inferParser(".", tmpl, map[string]string{"a": "x 1\ny 2\n"}), ".")
+	for i := 0; i < 20; i++ {
+		_, err := p.InferSchema(inferOpts)
+		if err == nil || !strings.Contains(err.Error(), "template line 1 ") {
+			t.Fatalf("run %d: want the error for template line 1, got %v", i, err)
+		}
+	}
+}
