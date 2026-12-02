@@ -175,7 +175,10 @@ func (e *env) printDiff(parserPath, sample string, rep *parser.FailureReport) {
 	if err1 != nil || err2 != nil {
 		return
 	}
-	d := udiff.Unified(parserPath+"/expected/"+sample+".json", parserPath+"/samples/"+sample+".txt (output)", want, got, diffContext)
+	d, minimal := udiff.Unified(parserPath+"/expected/"+sample+".json", parserPath+"/samples/"+sample+".txt (output)", want, got, diffContext)
+	if !minimal {
+		fmt.Fprintf(e.inv.Stdout, "    (the outputs differ too much for a shortest diff; some changed regions are shown whole)\n")
+	}
 	for _, l := range strings.SplitAfter(d, "\n") {
 		if l != "" {
 			fmt.Fprintf(e.inv.Stdout, "    %s", l)

@@ -1,5 +1,7 @@
 // Package udiff writes a unified diff of two texts, line by line, as
-// "diff -u" does. It finds a shortest edit script with Myers' algorithm.
+// "diff -u" does. It finds a shortest edit script with Myers' linear-space
+// algorithm (divide and conquer on the middle snake), so memory grows with
+// the lines, not with the edits.
 package udiff
 
 import (
@@ -7,10 +9,13 @@ import (
 	"strings"
 )
 
-// maxEdits bounds the edit script search. Past it, the differing middle of
-// the two texts (after their common start and end) is shown as one
-// replaced block: still a correct diff, only not a minimal one.
-const maxEdits = 4000
+// maxWork bounds the search, in diagonal steps and line comparisons, so a
+// diff of two huge, wholly different texts still ends in seconds. It is
+// about 12 times what 20,000 lines with every third changed take (9×10^7,
+// a quarter of a second). Past it, each region not yet searched is shown
+// as one replaced block: still a correct diff, only not a minimal one, and
+// Unified says so.
+var maxWork = 1 << 30
 
 type opKind byte
 
@@ -22,25 +27,27 @@ const (
 
 type op struct {
 	kind opKind
-	a, b int // 0-based line in a (equal, delete) and b (equal, insert)
+	a, b int // 0-based line in a and b where the op is
 }
 
 // Unified returns the unified diff of a and b with context lines of
 // context, headed "--- aName" and "+++ bName", or "" when they are equal.
 // A text that doesn't end in a newline gets diff's
-// "\ No newline at end of file" marker.
-func Unified(aName, bName, a, b string, context int) string {
+// "\ No newline at end of file" marker. minimal is false when the texts
+// differ too much to search for a shortest edit script within the bound:
+// the diff is then still correct, but may change more lines than it must.
+func Unified(aName, bName, a, b string, context int) (diff string, minimal bool) {
 	if a == b {
-		return ""
+		return "", true
 	}
 	al, bl := lines(a), lines(b)
-	ops := diff(al, bl)
+	ops, minimal := editScript(al, bl)
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "--- %s\n+++ %s\n", aName, bName)
 	for _, h := range hunks(ops, context) {
 		writeHunk(&sb, ops[h[0]:h[1]], al, bl)
 	}
-	return sb.String()
+	return sb.String(), minimal
 }
 
 // lines splits s into lines, each keeping its newline; a last line without
@@ -56,118 +63,170 @@ func lines(s string) []string {
 	return out
 }
 
-// diff returns the edit script turning a into b.
-func diff(a, b []string) []op {
-	var ops []op
-	pre := 0
-	for pre < len(a) && pre < len(b) && a[pre] == b[pre] {
-		ops = append(ops, op{opEqual, pre, pre})
-		pre++
+// differ finds an edit script with Myers' linear-space algorithm. vf and vb
+// are the forward and backward furthest-reaching x on each diagonal, reused
+// by every middle-snake search.
+type differ struct {
+	a, b   []string
+	vf, vb []int
+	work   int
+	capped bool
+	ops    []op
+}
+
+// editScript returns the edit script turning a into b, deletions before
+// insertions in each changed run, and whether it is a shortest one.
+func editScript(a, b []string) ([]op, bool) {
+	size := (len(a)+len(b)+1)/2 + 2
+	d := &differ{a: a, b: b, vf: make([]int, 2*size+1), vb: make([]int, 2*size+1), work: maxWork}
+	d.ops = make([]op, 0, max(len(a), len(b)))
+	d.compare(0, len(a), 0, len(b))
+	groupRuns(d.ops)
+	return d.ops, !d.capped
+}
+
+// compare appends the edit script turning a[a0:a1] into b[b0:b1].
+func (d *differ) compare(a0, a1, b0, b1 int) {
+	for a0 < a1 && b0 < b1 && d.a[a0] == d.b[b0] {
+		d.ops = append(d.ops, op{opEqual, a0, b0})
+		a0++
+		b0++
 	}
 	suf := 0
-	for suf < len(a)-pre && suf < len(b)-pre && a[len(a)-1-suf] == b[len(b)-1-suf] {
+	for a1-suf > a0 && b1-suf > b0 && d.a[a1-1-suf] == d.b[b1-1-suf] {
 		suf++
 	}
-	ma, mb := a[pre:len(a)-suf], b[pre:len(b)-suf]
-	mid, ok := myers(ma, mb)
-	if !ok {
-		mid = nil
-		for i := range ma {
-			mid = append(mid, op{opDel, i, 0})
+	a1, b1 = a1-suf, b1-suf
+	switch {
+	case a0 == a1 || b0 == b1:
+		d.replace(a0, a1, b0, b1)
+	default:
+		x, y, u, v, ok := d.middleSnake(a0, a1, b0, b1)
+		if !ok {
+			d.capped = true
+			d.replace(a0, a1, b0, b1)
+			break
 		}
-		for j := range mb {
-			mid = append(mid, op{opIns, len(ma), j})
+		d.compare(a0, x, b0, y)
+		for ; x < u; x, y = x+1, y+1 {
+			d.ops = append(d.ops, op{opEqual, x, y})
 		}
+		d.compare(u, a1, v, b1)
 	}
-	for _, o := range mid {
-		o.a += pre
-		o.b += pre
-		ops = append(ops, o)
+	for i := 0; i < suf; i++ {
+		d.ops = append(d.ops, op{opEqual, a1 + i, b1 + i})
 	}
-	for i := suf; i > 0; i-- {
-		ops = append(ops, op{opEqual, len(a) - i, len(b) - i})
-	}
-	return ops
 }
 
-// myers finds a shortest edit script, or reports false when it needs more
-// than maxEdits edits. Each step keeps only the furthest points it
-// reached, so memory grows with the square of the edits, not the lines.
-func myers(a, b []string) ([]op, bool) {
-	n, m := len(a), len(b)
-	if n == 0 && m == 0 {
-		return nil, true
+// replace appends a[a0:a1] deleted and b[b0:b1] inserted.
+func (d *differ) replace(a0, a1, b0, b1 int) {
+	for i := a0; i < a1; i++ {
+		d.ops = append(d.ops, op{opDel, i, b0})
 	}
-	max := n + m
-	if max > maxEdits {
-		max = maxEdits
+	for j := b0; j < b1; j++ {
+		d.ops = append(d.ops, op{opIns, a1, j})
 	}
-	off := max + 1
-	v := make([]int, 2*max+3)
-	var trace [][]int
-	for d := 0; d <= max; d++ {
-		trace = append(trace, append([]int(nil), v[off-d:off+d+1]...))
-		for k := -d; k <= d; k += 2 {
-			var x int
-			if k == -d || (k != d && v[off+k-1] < v[off+k+1]) {
-				x = v[off+k+1]
-			} else {
-				x = v[off+k-1] + 1
-			}
-			y := x - k
-			for x < n && y < m && a[x] == b[y] {
-				x++
-				y++
-			}
-			v[off+k] = x
-			if x >= n && y >= m {
-				return backtrack(trace, n, m), true
-			}
-		}
-	}
-	return nil, false
 }
 
-func backtrack(trace [][]int, n, m int) []op {
-	var rev []op
-	x, y := n, m
-	for d := len(trace) - 1; d >= 0; d-- {
-		v := trace[d] // v[k+d] is the furthest x on diagonal k after d-1 edits
-		at := func(k int) int { return v[k+d] }
-		k := x - y
-		var prevK int
-		if k == -d || (k != d && at(k-1) < at(k+1)) {
-			prevK = k + 1
-		} else {
-			prevK = k - 1
+// middleSnake finds the middle snake of a shortest edit script turning
+// a[a0:a1] into b[b0:b1], both non-empty and differing at both ends: the
+// diagonal run from (x, y) to (u, v), in absolute lines, that a shortest
+// path crosses halfway. It reports false past the work bound.
+func (d *differ) middleSnake(a0, a1, b0, b1 int) (x, y, u, v int, ok bool) {
+	n, m := a1-a0, b1-b0
+	delta := n - m
+	odd := delta&1 != 0
+	maxD := (n + m + 1) / 2
+	off := maxD + 1
+	vf, vb := d.vf, d.vb
+	vf[off+1], vb[off+1] = 0, 0
+	for e := 0; e <= maxD; e++ {
+		d.work -= 2*e + 2
+		if d.work < 0 {
+			return 0, 0, 0, 0, false
 		}
-		prevX := 0
-		if d > 0 {
-			prevX = at(prevK)
-		}
-		prevY := prevX - prevK
-		if d == 0 {
-			prevY = 0
-		}
-		for x > prevX && y > prevY {
-			x--
-			y--
-			rev = append(rev, op{opEqual, x, y})
-		}
-		if d > 0 {
-			if x == prevX {
-				y--
-				rev = append(rev, op{opIns, x, y})
+		// Forward: x is how far along a the path on diagonal k reaches.
+		for k := -e; k <= e; k += 2 {
+			var px int
+			if k == -e || (k != e && vf[off+k-1] < vf[off+k+1]) {
+				px = vf[off+k+1]
 			} else {
-				x--
-				rev = append(rev, op{opDel, x, y})
+				px = vf[off+k-1] + 1
+			}
+			py := px - k
+			sx, sy := px, py
+			for px < n && py < m && d.a[a0+px] == d.b[b0+py] {
+				px++
+				py++
+			}
+			d.work -= px - sx
+			vf[off+k] = px
+			// Backward diagonal kr = delta - k, reached with e-1 edits.
+			if kr := delta - k; odd && kr >= -(e-1) && kr <= e-1 && px+vb[off+kr] >= n {
+				return a0 + sx, b0 + sy, a0 + px, b0 + py, true
+			}
+		}
+		// Backward: x is how many lines from the end of a the path on
+		// diagonal kr reaches.
+		for kr := -e; kr <= e; kr += 2 {
+			var px int
+			if kr == -e || (kr != e && vb[off+kr-1] < vb[off+kr+1]) {
+				px = vb[off+kr+1]
+			} else {
+				px = vb[off+kr-1] + 1
+			}
+			py := px - kr
+			sx, sy := px, py
+			for px < n && py < m && d.a[a1-1-px] == d.b[b1-1-py] {
+				px++
+				py++
+			}
+			d.work -= px - sx
+			vb[off+kr] = px
+			if k := delta - kr; !odd && k >= -e && k <= e && px+vf[off+k] >= n {
+				return a1 - px, b1 - py, a1 - sx, b1 - sy, true
 			}
 		}
 	}
-	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
-		rev[i], rev[j] = rev[j], rev[i]
+	panic("udiff: no middle snake") // unreachable: a path has at most n+m edits
+}
+
+// groupRuns puts the deletions of each changed run before its insertions,
+// as diff -u shows them. The script still turns a into b, and is as short.
+func groupRuns(ops []op) {
+	for i := 0; i < len(ops); {
+		if ops[i].kind == opEqual {
+			i++
+			continue
+		}
+		j := i
+		for j < len(ops) && ops[j].kind != opEqual {
+			j++
+		}
+		var dels, inss []op
+		for _, o := range ops[i:j] {
+			if o.kind == opDel {
+				dels = append(dels, o)
+			} else {
+				inss = append(inss, o)
+			}
+		}
+		if len(dels) > 0 && len(inss) > 0 {
+			aEnd, bStart := dels[len(dels)-1].a+1, inss[0].b
+			k := i
+			for _, o := range dels {
+				o.b = bStart
+				ops[k] = o
+				k++
+			}
+			for _, o := range inss {
+				o.a = aEnd
+				ops[k] = o
+				k++
+			}
+		}
+		i = j
 	}
-	return rev
 }
 
 // hunks returns [start, end) ranges of ops, each a change with up to
