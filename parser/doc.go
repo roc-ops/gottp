@@ -25,7 +25,10 @@
 // failure report for each failing sample; Parser.Parse runs the gates on any
 // sample text, and Parser.Captures maps sample text to the variables that
 // captured it (the sample guard's field layer). CheckResult, ParseResult and
-// FailureReport are the engine's published result format (ResultSchema). See
+// FailureReport are the engine's published result format (ResultSchema).
+// Parser.InferSchema is the schema inferrer: it derives schema.yang and the
+// template's yang= bindings from the template and every sample's output, and
+// returns them as files. See
 // docs/PARSER_LIBRARY.md.
 //
 // The package reads through io/fs.FS and never writes.

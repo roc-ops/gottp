@@ -198,8 +198,8 @@ func libraryPath(root, abs string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-// replaceGuardFile writes guard.yaml atomically (a temporary file, then a
-// rename), refusing when the file changed since it was read (before, or
+// replaceGuardFile writes guard.yaml atomically (writeNew, or writeReplace:
+// a temporary file, then a rename), refusing when the file changed since it was read (before, or
 // readErr when it didn't exist).
 func replaceGuardFile(target string, data, before []byte, readErr error) error {
 	now, err := os.ReadFile(target)
@@ -213,27 +213,7 @@ func replaceGuardFile(target string, data, before []byte, readErr error) error {
 	if fi, err := os.Lstat(target); err != nil || !fi.Mode().IsRegular() {
 		return broken("refusing to replace %s: not a regular file", target)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".gottp-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		tmp.Close()
-		os.Remove(tmp.Name())
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), target)
+	return writeReplace(target, data)
 }
 
 // gitOutput runs git in dir and returns its stdout. Only the CLI calls git.

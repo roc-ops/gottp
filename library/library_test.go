@@ -40,6 +40,12 @@ func TestLoadGoodLibrary(t *testing.T) {
 	if got := lib.Platforms[1].NamespaceBase(lib.Config); got != "urn:example:parsers" {
 		t.Fatalf("platform namespace base default: %q", got)
 	}
+	if got := lib.NamespaceBase(lib.Parsers[0]); got != "urn:example:os" {
+		t.Fatalf("parser namespace base from platform.yaml: %q", got)
+	}
+	if got := lib.NamespaceBase(lib.Parsers[3]); got != "urn:example:parsers" {
+		t.Fatalf("parser namespace base from library.yaml: %q", got)
+	}
 	if got := lib.Parsers[0].Samples[0].Path; got != "example-os/1-2-3-a/show-interfaces-brief/samples/edge-1.txt" {
 		t.Fatalf("sample path not library-relative: %q", got)
 	}
