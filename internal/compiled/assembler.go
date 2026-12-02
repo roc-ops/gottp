@@ -170,7 +170,8 @@ type asmRecord struct {
 	used []int
 	// dropped maps the idx of a match the record took to the names of
 	// its values the record already had, so they were dropped (addValues);
-	// nil unless the assembler tracks used matches and one was dropped.
+	// nil unless the assembler tracks dropped values (trackDropped) and
+	// one was dropped.
 	dropped map[int][]string
 	// srcRange is [start of the starting match, end]: the end of the match
 	// that ended the record, else the start of the match that started the
@@ -197,6 +198,10 @@ type asmCurrent struct {
 type assembler struct {
 	groups    []*asmGroup // by id
 	trackUsed bool
+	// trackDropped, with trackUsed, records the values a record dropped
+	// (asmRecord.dropped), for a source map with detail
+	// (ParseOptions.SourceMapDetail).
+	trackDropped bool
 	// credit, when set (with trackUsed), takes an end match that ended a
 	// group other than the current record's (a parent's end line while a
 	// child record is open), so the caller can credit it to that group's
@@ -568,7 +573,7 @@ func (a *assembler) addValues(m asmMatch) {
 	for k, v := range m.result {
 		if _, ok := a.rec.result[k]; !ok {
 			a.rec.result[k] = v
-		} else if a.trackUsed && m.idx >= 0 {
+		} else if a.trackDropped && m.idx >= 0 {
 			if a.rec.dropped == nil {
 				a.rec.dropped = make(map[int][]string)
 			}

@@ -305,3 +305,19 @@ interface {{ name }}
  ip address {{ ip | IP }} {{ mask | IP }}
 </group>`, "interface Gi0/0\n ip address 192.0.2.1 255.255.255.0\n ip address 192.0.2.9 255.255.255.0\ninterface Gi0/1\n ip address 198.51.100.1 255.255.255.0\n", nil, nil)
 }
+
+// A nested data row that also matches its parent's start line takes the
+// line, and the parent's own value is lost in gottp and Python TTP alike;
+// gate 1 fails it as a double match (parser.RuleDoubleMatch).
+func TestGate1DoubleMatchParity(t *testing.T) {
+	requirePythonTTP(t)
+	RunComparison(t, "gate1_double_match", `<group name="p">
+Section {{ s | DIGIT }}
+<group void="">
+Header {{ _start_ }}
+</group>
+<group name="x*">
+{{ a | WORD }} {{ b | DIGIT }}
+</group>
+</group>`, "Section 1\nHeader\nfoo 1\nbar 2\n", nil, nil)
+}

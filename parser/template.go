@@ -2,6 +2,7 @@ package parser
 
 import (
 	"encoding/xml"
+	"html"
 	"io"
 	"regexp"
 	"sort"
@@ -52,9 +53,12 @@ type tmplGroup struct {
 type tmplLine struct {
 	group  *tmplGroup
 	number int // 1-based line in the template text; 0 if not found
-	text   string
-	vars   []*tmplVar
-	cp     *pattern.CompiledPattern
+	// text is the line as the template has it, for reports; src is the
+	// line as gottp compiled it, with XML entities decoded.
+	text string
+	src  string
+	vars []*tmplVar
+	cp   *pattern.CompiledPattern
 }
 
 // tmplVar is one {{ ... }} on a template line.
@@ -88,10 +92,11 @@ func analyzeTemplate(text string, ct *compiler.CompiledTemplate) *templateInfo {
 	cursor := 0
 	var build func(cg *compiler.CompiledGroup, parent *tmplGroup) *tmplGroup
 	build = func(cg *compiler.CompiledGroup, parent *tmplGroup) *tmplGroup {
+		// void comes from the group's own attribute: TTP outputs the
+		// data of a data group inside a void group.
 		g := &tmplGroup{cg: cg, parent: parent, depth: 1, void: isVoid(cg)}
 		if parent != nil {
 			g.depth = parent.depth + 1
-			g.void = g.void || parent.void
 		}
 		if i := info.find(cursor, func(l string) bool { return groupTagRe.MatchString(l) }); i >= 0 {
 			g.tagLine = i + 1
@@ -103,10 +108,13 @@ func analyzeTemplate(text string, ct *compiler.CompiledTemplate) *templateInfo {
 				if cp.Tail != tail {
 					continue
 				}
-				l := &tmplLine{group: g, text: strings.TrimSpace(cp.Original), cp: cp, vars: lexVars(cp.Original)}
-				want := l.text
-				if j := info.find(cursor, func(s string) bool { return strings.TrimSpace(s) == want }); j >= 0 {
+				src := strings.TrimSpace(cp.Original)
+				l := &tmplLine{group: g, text: src, src: src, cp: cp, vars: lexVars(cp.Original)}
+				// The compiled pattern has the line's XML entities
+				// decoded ("&amp;" is "&"); the template text doesn't.
+				if j := info.find(cursor, func(s string) bool { return strings.TrimSpace(html.UnescapeString(s)) == src }); j >= 0 {
 					l.number = j + 1
+					l.text = strings.TrimSpace(info.lines[j])
 					cursor = j + 1
 				}
 				g.lines[i] = l
@@ -341,9 +349,15 @@ func (v *tmplVar) has(fn string) bool {
 	return false
 }
 
-// catchAllProbes are runs of words, spaces and punctuation: a capture
-// whose regex fully matches one of them captures arbitrary text.
-var catchAllProbes = []string{"foo bar-baz x/y, z", "foo bar-baz x/y"}
+// catchAllProbes are runs of words and spaces, in several cases, with and
+// without punctuation: a capture whose regex fully matches one of them
+// captures arbitrary text. A value's typed shape (WORD, DIGIT, IP, MAC,
+// "Gi\S+") matches none of them.
+var catchAllProbes = []string{
+	"foo bar baz", "Foo Bar 12", "FOO BAR",
+	"foo/bar baz", "foo-bar baz",
+	"foo bar-baz x/y, z", "foo bar-baz x/y",
+}
 
 // catchAll reports whether v, a capturing variable of line l, is a
 // catch-all capture: its compiled regex fully matches a catch-all probe or
@@ -378,25 +392,62 @@ func catchAllRegex(re string) bool {
 	return false
 }
 
-// hasLiteralWord reports whether a template line holds, outside its
-// variables, a word of two or more letters with no digit ("description",
-// "Total:", "IP-Address"; not "Gi0/0"), which anchors a line of catch-all
-// captures.
-func hasLiteralWord(line string) bool {
-	for _, tok := range strings.Fields(varRe.ReplaceAllString(line, " ")) {
-		if strings.ContainsAny(tok, "0123456789") {
+// hasAnchorWord reports whether the line holds a literal word that
+// anchors a line of catch-all captures (#41 addendum 2): a word of two or
+// more letters with no digit ("description", "Total:", "IP-Address"; not
+// "Gi0/0"), set apart by whitespace from every variable ("Gi{{ a | ROW }}"
+// has none), and not between two capturing variables ("{{ a | ORPHRASE }}
+// up {{ b | ORPHRASE }}" has none). Rule 5 asks only when every capture on
+// the line is a catch-all.
+func (l *tmplLine) hasAnchorWord() bool {
+	// Each variable becomes one NUL, so a word touching a variable holds
+	// a NUL; caps[i] is whether the i-th variable captures.
+	var caps []bool
+	masked := varRe.ReplaceAllStringFunc(l.src, func(m string) string {
+		vs := lexVars(m)
+		caps = append(caps, len(vs) == 1 && (vs[0].captures() || vs[0].has("_line_")))
+		return "\x00"
+	})
+	seen := 0 // variables before the current word
+	for _, tok := range strings.FieldsFunc(masked, func(r rune) bool { return r == ' ' || r == '\t' }) {
+		if strings.ContainsRune(tok, 0) {
+			seen += strings.Count(tok, "\x00")
 			continue
 		}
-		run := 0
-		for _, c := range tok {
-			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
-				run++
-				if run >= 2 {
-					return true
-				}
-			} else {
-				run = 0
+		if !literalWord(tok) {
+			continue
+		}
+		before, after := false, false
+		for i, c := range caps {
+			if c && i < seen {
+				before = true
 			}
+			if c && i >= seen {
+				after = true
+			}
+		}
+		if !(before && after) {
+			return true
+		}
+	}
+	return false
+}
+
+// literalWord reports whether tok is a word of two or more letters with no
+// digit.
+func literalWord(tok string) bool {
+	if strings.ContainsAny(tok, "0123456789") {
+		return false
+	}
+	run := 0
+	for _, c := range tok {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			run++
+			if run >= 2 {
+				return true
+			}
+		} else {
+			run = 0
 		}
 	}
 	return false

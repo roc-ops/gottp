@@ -8,6 +8,8 @@ import (
 
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/compiled"
+	"github.com/roc-ops/gottp/internal/compiler"
 	ttpparser "github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/smhook"
 )
@@ -30,9 +32,11 @@ const (
 	// separator regex (a pattern name such as WORD is neither).
 	RuleIgnorePattern = "ignore-pattern"
 	// RuleCatchAll: a template line whose captures are all catch-alls
-	// (each one's regex fully matches a run of words, spaces and
-	// punctuation, or the empty string: ROW, PHRASE, ORPHRASE, _line_ or a
-	// re() like them), with no literal word of two or more letters.
+	// (each one's regex fully matches a run of words and spaces, with or
+	// without punctuation, or the empty string: ROW, PHRASE, ORPHRASE,
+	// _line_ or a re() like them), with no anchor word: a literal word of
+	// two or more letters, set apart from every variable by whitespace
+	// and not between two captures.
 	RuleCatchAll = "catch-all"
 	// RuleUncapturedDigits: a digit-bearing token of a matched data line
 	// that is not inside a captured variable.
@@ -40,9 +44,11 @@ const (
 	// RuleOutsideGroup: a template line outside any group, which gottp and
 	// Python TTP drop.
 	RuleOutsideGroup = "outside-group"
-	// RuleVoidAndData: a sample line matched by both a void group and a
-	// data group (the fake header record).
-	RuleVoidAndData = "void-and-data"
+	// RuleDoubleMatch: a sample line matched by more than one group, void
+	// or data, such as the fake header record (a data row that also
+	// matches a header a void group ignores). A match exclude drops
+	// doesn't count.
+	RuleDoubleMatch = "double-match"
 	// RuleDroppedMatch: a sample line a data group matched whose captured
 	// values never reach the output, such as a repeated line TTP keeps
 	// only once per record.
@@ -243,9 +249,9 @@ func (g *gate1) templateRules() {
 				allCatchAll = allCatchAll && l.catchAll(v)
 			}
 		}
-		// Rule 5: a line of catch-all captures needs a literal word.
-		if len(capturing) > 0 && allCatchAll && !hasLiteralWord(l.text) {
-			at(RuleCatchAll, "%s captures arbitrary text (a run of words, spaces and punctuation, or nothing) and no literal word anchors the line: capture with a typed pattern (DIGIT, IP, a re() of the value's shape) or keep a literal word on the line", strings.Join(capturing, " and "))
+		// Rule 5: a line of catch-all captures needs an anchor word.
+		if len(capturing) > 0 && allCatchAll && !l.hasAnchorWord() {
+			at(RuleCatchAll, "%s captures arbitrary text (a run of words, spaces and punctuation, or nothing) and no literal word anchors the line: capture with a typed pattern (DIGIT, IP, a re() of the value's shape) or keep a literal word of two or more letters on the line, set apart from every variable by spaces and not between two catch-alls", strings.Join(capturing, " and "))
 		}
 	})
 }
@@ -391,17 +397,23 @@ func (a *callArgs) oneQuotedString() bool {
 
 var tokenRe = regexp.MustCompile(`\S+`)
 
-// sample checks the rules seen in one sample's source map: 2, 6 and the
-// void/data double match.
+// sample checks the rules seen in one sample's source map: 2, 6, 8 and
+// the double match.
 func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
-	res, err := ct.ParseWithValidation(gottp.Inputs{sampleInput: string(s.Text)}, nil, &gottp.ParseOptions{EnableSourceMap: true})
+	sm, err := smhook.Parse(ct, map[string]string{sampleInput: string(s.Text)})
 	if err != nil {
 		g.fail(Failure{Rule: RuleParse, Message: err.Error(), Sample: s.Name})
 		return
 	}
-	var lines []*gottp.LineMapping
-	if res.SourceMap != nil && res.SourceMap.Inputs[sampleInput] != nil {
-		lines = res.SourceMap.Inputs[sampleInput].Lines
+	var lines []*compiled.LineMapping
+	if in := sm.Inputs[sampleInput]; in != nil {
+		lines = in.Lines
+	}
+	// unused holds, by line, the matches no record took (TTP drops them):
+	// they don't make a line matched, but their groups matched it.
+	unused := map[int][]compiled.UnusedMatch{}
+	for _, u := range sm.Unused[sampleInput] {
+		unused[u.Line] = append(unused[u.Line], u)
 	}
 	text := strings.Split(string(s.Text), "\n")
 	for i, raw := range text {
@@ -410,7 +422,7 @@ func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
 			continue // whitespace-only lines are exempt
 		}
 		n := i + 1
-		var lm *gottp.LineMapping
+		var lm *compiled.LineMapping
 		if i < len(lines) {
 			lm = lines[i]
 		}
@@ -420,24 +432,35 @@ func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
 		}
 		// A match is void or data by the compiled group that made it,
 		// never by its name.
-		var data []*gottp.MatchMapping
+		var data []*compiled.MatchMapping
 		var dataLines []*tmplLine
 		var dropped [][]string
-		void := false
+		var voidLines []*tmplLine
+		groups := map[*compiler.CompiledGroup]bool{}
 		for _, m := range lm.Matches {
-			cg, drop := smhook.Match(m)
-			tl := g.info.lineOf(cg, m.PatternIndex)
+			var d *compiled.MatchDetail
+			if sm.Detail != nil {
+				d = sm.Detail[m]
+			}
+			if d == nil {
+				d = &compiled.MatchDetail{}
+			}
+			groups[d.Group] = true
+			tl := g.info.lineOf(d.Group, m.PatternIndex)
 			if tl != nil && tl.group.void {
-				void = true
+				voidLines = append(voidLines, tl)
 				continue
 			}
 			data = append(data, m)
 			dataLines = append(dataLines, tl)
-			dropped = append(dropped, drop)
+			dropped = append(dropped, d.Dropped)
 		}
-		if len(data) == 0 {
-			g.ignored = append(g.ignored, line)
-			continue
+		var others []*tmplLine
+		for _, u := range unused[i] {
+			if !groups[u.Group] {
+				groups[u.Group] = true
+				others = append(others, g.info.lineOf(u.Group, u.PatternIndex))
+			}
 		}
 		at := func(tl *tmplLine, rule, msg string) {
 			f := Failure{Rule: rule, Message: msg, Sample: s.Name, Lines: []int{n}}
@@ -446,8 +469,12 @@ func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
 			}
 			g.fail(f)
 		}
-		if void {
-			at(dataLines[0], RuleVoidAndData, "a void group and a data group both match this line: the data group makes a record of an ignored line (exclude its text on the data row, or use a pattern it can't match)")
+		if len(groups) > 1 {
+			g.doubleMatch(at, voidLines, dataLines, others)
+		}
+		if len(data) == 0 {
+			g.ignored = append(g.ignored, line)
+			continue
 		}
 		// Rule 8: every captured value reaches the output.
 		for k, drop := range dropped {
@@ -480,6 +507,24 @@ func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
 	}
 }
 
+// doubleMatch reports a sample line more than one group matched, at the
+// template line that also matched it: the first data line beside a void
+// group (the fake header record), else the last in the template. others
+// are the lines of matches TTP dropped.
+func (g *gate1) doubleMatch(at func(*tmplLine, string, string), voidLines, dataLines, others []*tmplLine) {
+	if len(voidLines) > 0 && len(dataLines) > 0 {
+		at(dataLines[0], RuleDoubleMatch, "a void group and a data group both match this line: the data group makes a record of an ignored line (exclude its text on the data row, or use a pattern it can't match)")
+		return
+	}
+	var tl *tmplLine
+	for _, l := range append(append(append([]*tmplLine{}, voidLines...), dataLines...), others...) {
+		if l != nil && (tl == nil || l.number > tl.number) {
+			tl = l
+		}
+	}
+	at(tl, RuleDoubleMatch, "more than one group matches this line: each sample line must be matched by one group only (give the rows patterns that can't match each other's lines)")
+}
+
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return one
@@ -488,7 +533,7 @@ func plural(n int, one, many string) string {
 }
 
 // captured reports whether column col is inside a variable of a match.
-func captured(matches []*gottp.MatchMapping, col int) bool {
+func captured(matches []*compiled.MatchMapping, col int) bool {
 	for _, m := range matches {
 		for _, r := range m.Variables {
 			if r.StartCol <= col && col < r.EndCol {

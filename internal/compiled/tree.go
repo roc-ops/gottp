@@ -296,6 +296,9 @@ type treeRun struct {
 
 	count  map[*treeGroup]int       // records saved per group
 	lastSM map[*treeGroup]*smRecord // the smRecord of each group's last record
+	// used marks, with source map detail, the matches a record took, so
+	// the others are recorded as unused (SourceMap.Unused); nil otherwise.
+	used []bool
 
 	// ic is where itemize with a path saves (the input's results).
 	ic itemizeCtx
@@ -388,12 +391,14 @@ func (t *treeRun) finish(inputLen int) (interface{}, []yangJob, error) {
 	}
 	asm := newTreeAssembler(asmGroups, t.obs != nil, t.save)
 	asm.allOrder = t.r.keyOrder != nil
+	asm.trackDropped = t.obs != nil && t.obs.detail
 	if t.obs != nil {
 		t.lastSM = make(map[*treeGroup]*smRecord)
 		asm.credit = func(g *asmGroup, idx int) {
 			tg := t.groups[g.id]
 			if rec := t.lastSM[tg]; rec != nil {
 				t.obs.addMatches(rec, tg.cg, t.matches, []int{idx}, nil)
+				t.markUsed(idx)
 			}
 		}
 	}
@@ -403,10 +408,28 @@ func (t *treeRun) finish(inputLen int) (interface{}, []yangJob, error) {
 			return nil, nil, err
 		}
 	}
+	if t.obs != nil && t.obs.detail {
+		t.used = make([]bool, len(t.matches))
+	}
 	if err := asm.finish(inputLen); err != nil {
 		return nil, nil, err
 	}
+	for i, u := range t.used {
+		if !u {
+			m := &t.matches[i]
+			t.obs.addUnused(t.groups[m.group].cg, m)
+		}
+	}
 	return t.result()
+}
+
+// markUsed marks matches a record took, with source map detail (used).
+func (t *treeRun) markUsed(idx ...int) {
+	for _, i := range idx {
+		if i >= 0 && i < len(t.used) {
+			t.used[i] = true
+		}
+	}
 }
 
 func (t *treeRun) rank(m *patternMatch) int {
@@ -542,6 +565,7 @@ func (t *treeRun) save(rec asmRecord) error {
 	if t.obs != nil {
 		smr = t.obs.recordTree(tg.cg, t.matches, rec.used, rec.dropped)
 		t.lastSM[tg] = smr
+		t.markUsed(rec.used...)
 	}
 
 	result := rec.result

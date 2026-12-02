@@ -258,6 +258,11 @@ func TestGate1RuleCatchAll(t *testing.T) {
 		"anchored ROW":           "Total: {{ rest | ROW }}",
 		"typed regex":            `{{ name | re("[A-Za-z]+\\d+/\\d+") }} {{ rest | ORPHRASE }}`,
 		"word default not catch": "{{ name }}",
+		"typed WORD":             "{{ name | WORD }}",
+		"typed DIGIT":            "{{ n | DIGIT }}",
+		"typed IP":               "{{ ip | IP }}",
+		"typed MAC":              "{{ mac | MAC }}",
+		"name regex":             `{{ name | re("Gi\\S+") }}`,
 	} {
 		t.Run("pass "+name, func(t *testing.T) {
 			res := gate1(t, generatedV2, "<group name=\"a\">\n"+line+"\n</group>\n", map[string]string{"s": sample})
@@ -283,13 +288,34 @@ func TestGate1RuleCatchAll(t *testing.T) {
 		"lone [^] regex":          `{{ text | re("[^\\n]+") }}`,
 		"named ROW in re":         `{{ text | re("ROW") }}`,
 		"punctuation only around": `: {{ text | ORPHRASE }} ;`,
+		// Catch-alls of words and spaces alone, with no punctuation.
+		"word class and space":  `{{ a | re("[\\w ]+") }}`,
+		"word and space class":  `{{ a | re("[\\w\\s]+") }}`,
+		"alnum class and space": `{{ a | re("[A-Za-z0-9 ]+") }}`,
+		"words joined by space": `{{ a | re("\\w+(?: \\w+)*") }}`,
+		"word slash space":      `{{ a | re("[\\w/ ]+") }}`,
+		"anything but a dash":   `{{ a | re("[^-]+") }}`,
+		// The anchor word must stand apart from every variable and not
+		// sit between two catch-alls (#41 addendum 2).
+		"word glued to a ROW":       "Gi{{ a | ROW }}",
+		"word between two phrases":  "{{ a | ORPHRASE }} up {{ b | ORPHRASE }}",
+		"word glued after a phrase": "{{ a | ORPHRASE }}up",
 	} {
 		t.Run("fail "+name, func(t *testing.T) {
-			fs := wantFail(t, gate1(t, generatedV2, "<group name=\"a\">\n"+line+"\n</group>\n", map[string]string{"s": sample}), parser.RuleCatchAll)
-			if fs[0].TemplateLine != 2 || fs[0].TemplateText != line {
-				t.Errorf("template line = %d %q, want 2 %q", fs[0].TemplateLine, fs[0].TemplateText, line)
+			// Each one fails on a sample of words and numbers too.
+			for _, sample := range []string{sample, "uplink to core 7\nbackup link 12\n"} {
+				fs := wantFail(t, gate1(t, generatedV2, "<group name=\"a\">\n"+line+"\n</group>\n", map[string]string{"s": sample}), parser.RuleCatchAll)
+				if fs[0].TemplateLine != 2 || fs[0].TemplateText != line {
+					t.Errorf("template line = %d %q, want 2 %q", fs[0].TemplateLine, fs[0].TemplateText, line)
+				}
 			}
 		})
+	}
+
+	// A template line with an XML entity is still found in the template.
+	fs := wantFail(t, gate1(t, generatedV2, "<group name=\"a\">\n&amp; {{ a | ROW }}\n</group>\n", map[string]string{"s": "& uplink to core\n"}), parser.RuleCatchAll)
+	if fs[0].TemplateLine != 2 || fs[0].TemplateText != "&amp; {{ a | ROW }}" {
+		t.Errorf("entity line: template line = %d %q, want 2 %q", fs[0].TemplateLine, fs[0].TemplateText, "&amp; {{ a | ROW }}")
 	}
 }
 
@@ -352,33 +378,84 @@ func TestGate1RuleOutsideGroup(t *testing.T) {
 	wantFail(t, gate1(t, generatedV2, "{{ name }} {{ status }}\n", map[string]string{"s": sample}), parser.RuleOutsideGroup)
 }
 
-// The fake header record: a line matched by both a void group and a data
-// group fails.
-func TestGate1RuleVoidAndData(t *testing.T) {
+// Double match: a sample line matched by more than one group fails. The
+// fake header record is a line matched by both a void group and a data
+// group.
+func TestGate1RuleDoubleMatch(t *testing.T) {
 	wantPass(t, gate1(t, generatedV2, tableTyped, map[string]string{"edge-1": tableSample}))
 
 	res := gate1(t, generatedV2, tableNoExclude, map[string]string{"edge-1": tableSample})
-	fs := wantFail(t, res, parser.RuleVoidAndData)
+	fs := wantFail(t, res, parser.RuleDoubleMatch)
 	if !reflect.DeepEqual(fs[0].Lines, []int{1}) || fs[0].TemplateLine != 5 {
 		t.Errorf("want sample line 1 and the data row (template line 5), got:\n%s", describe(fs))
 	}
 	// Named void groups count as void too.
 	named := strings.Replace(tableNoExclude, `<group void="">`, `<group name="header" void="">`, 1)
-	wantFail(t, gate1(t, generatedV2, named, map[string]string{"edge-1": tableSample}), parser.RuleVoidAndData)
+	wantFail(t, gate1(t, generatedV2, named, map[string]string{"edge-1": tableSample}), parser.RuleDoubleMatch)
 
 	// Void and data are told apart by the group that matched, never by
 	// its name: an unnamed data group beside an unnamed void group, and
 	// a data group with a void group's name, still make the fake header
 	// record.
 	unnamed := strings.Replace(tableNoExclude, `<group name="interfaces*">`, `<group>`, 1)
-	fs = wantFail(t, gate1(t, generatedV2, unnamed, map[string]string{"edge-1": tableSample}), parser.RuleVoidAndData)
+	fs = wantFail(t, gate1(t, generatedV2, unnamed, map[string]string{"edge-1": tableSample}), parser.RuleDoubleMatch)
 	if !reflect.DeepEqual(fs[0].Lines, []int{1}) || fs[0].TemplateLine != 5 {
 		t.Errorf("unnamed data group: want sample line 1 and template line 5, got:\n%s", describe(fs))
 	}
 	sameName := strings.Replace(strings.Replace(tableNoExclude, `<group void="">`, `<group name="x" void="">`, 1), `<group name="interfaces*">`, `<group name="x">`, 1)
-	fs = wantFail(t, gate1(t, generatedV2, sameName, map[string]string{"edge-1": tableSample}), parser.RuleVoidAndData)
+	fs = wantFail(t, gate1(t, generatedV2, sameName, map[string]string{"edge-1": tableSample}), parser.RuleDoubleMatch)
 	if !reflect.DeepEqual(fs[0].Lines, []int{1}) || fs[0].TemplateLine != 5 {
 		t.Errorf("same-name groups: want sample line 1 and template line 5, got:\n%s", describe(fs))
+	}
+
+	// Any line more than one group matches fails, void or data (#41
+	// addendum 2). A nested data row that also matches its parent's
+	// start line makes a record of it.
+	nested := `<group name="p">
+Section {{ s | DIGIT }}
+<group void="">
+Header {{ _start_ }}
+</group>
+<group name="x*">
+{{ a | WORD }} {{ b | DIGIT }}
+</group>
+</group>
+`
+	fs = wantFail(t, gate1(t, generatedV2, nested, map[string]string{"s": "Section 1\nHeader\nfoo 1\nbar 2\n"}), parser.RuleDoubleMatch)
+	if len(fs) != 1 || !reflect.DeepEqual(fs[0].Lines, []int{1}) || fs[0].TemplateLine != 7 {
+		t.Errorf("nested: want one failure on sample line 1 from the child row (template line 7), got:\n%s", describe(fs))
+	}
+	// Two void groups matching one line fail too.
+	wantFail(t, gate1(t, generatedV2, tableTyped+voidHeader, map[string]string{"edge-1": tableSample}), parser.RuleDoubleMatch)
+
+	// No false failures: a table group, child groups and joinmatches.
+	samples := map[string]string{"s": "Section 1\nfoo 1\nbar 2\nSection 2\nbaz 3\n"}
+	for name, tmpl := range map[string]string{
+		"table":       "<group name=\"t\" method=\"table\">\nSection {{ s | DIGIT }}\n{{ a | re(\"[a-z]+\") }} {{ b | DIGIT }}\n</group>\n",
+		"child":       "<group name=\"p\">\nSection {{ s | DIGIT }}\n<group name=\"x*\">\n{{ a | re(\"[a-z]+\") }} {{ b | DIGIT }}\n</group>\n</group>\n",
+		"joinmatches": "<group name=\"p\">\nSection {{ s | DIGIT }}\n{{ a | re(\"[a-z]+\") | joinmatches }} {{ b | DIGIT | joinmatches }}\n</group>\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := gate1(t, generatedV2, tmpl, samples)
+			if slices.Contains(rules(res.Failures), parser.RuleDoubleMatch) {
+				t.Fatalf("unexpected double match:\n%s", describe(res.Failures))
+			}
+		})
+	}
+}
+
+// A data group inside a void group is a data group: TTP outputs its data,
+// so gate 1 checks its lines as data lines, not as void lines.
+func TestGate1DataGroupInVoidGroup(t *testing.T) {
+	tmpl := func(row string) string {
+		return "<group void=\"\">\nPorts {{ _start_ }}\n<group name=\"port*\">\n" + row + "\n</group>\n</group>\n"
+	}
+	sample := map[string]string{"s": "Ports\nport 1 up\nport 2 down\n"}
+	wantPass(t, gate1(t, generatedV2, tmpl("port {{ port | DIGIT }} {{ status }}"), sample))
+	res := gate1(t, generatedV2, tmpl("port 1 {{ status }}"), sample)
+	wantFail(t, res, parser.RuleUncapturedDigits)
+	if slices.Contains(rules(res.Failures), parser.RuleIgnorePattern) {
+		t.Errorf("the data child's line is checked as a void line:\n%s", describe(res.Failures))
 	}
 }
 
@@ -404,7 +481,7 @@ func TestGate1RuleDroppedMatch(t *testing.T) {
 // allowed when its text is in a line a void group ignores.
 func TestGate1ExcludeHeaderException(t *testing.T) {
 	t.Run("fails without exclude", func(t *testing.T) {
-		wantFail(t, gate1(t, generatedV2, tableNoExclude, map[string]string{"edge-1": tableSample}), parser.RuleVoidAndData)
+		wantFail(t, gate1(t, generatedV2, tableNoExclude, map[string]string{"edge-1": tableSample}), parser.RuleDoubleMatch)
 	})
 	t.Run("passes with a qualifying exclude", func(t *testing.T) {
 		res := gate1(t, generatedV2, tableExclude, map[string]string{"edge-1": tableSample})

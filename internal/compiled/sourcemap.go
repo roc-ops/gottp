@@ -11,6 +11,38 @@ type SourceMap struct {
 	// i-th after it by the name, a NUL and i ("Default_Input\x001"). An
 	// input's files come in name order.
 	Inputs map[string]*InputSourceMap
+	// Detail holds, for each match, what gottp's parser package (gate 1)
+	// needs beyond the public source map; nil unless the parse set
+	// ParseOptions.SourceMapDetail, so ordinary source maps cost nothing
+	// more.
+	Detail map[*MatchMapping]*MatchDetail
+	// Unused lists by input, with SourceMapDetail, the regex matches no
+	// record took (TTP drops them: a parent's start line a child's row
+	// also matches, a line before any start), which the input's Lines
+	// leave out; nil otherwise.
+	Unused map[string][]UnusedMatch
+}
+
+// UnusedMatch is a regex match no record took (SourceMap.Unused).
+type UnusedMatch struct {
+	Line         int                     // 0-indexed line number
+	Group        *compiler.CompiledGroup // the group whose pattern matched
+	PatternIndex int                     // pattern index within the group
+}
+
+// MatchDetail is what a parse with ParseOptions.SourceMapDetail records
+// about one match (SourceMap.Detail).
+type MatchDetail struct {
+	// Group is the compiled group whose pattern matched: it tells apart
+	// groups that share a name (two groups named "x", a void and a data
+	// group, unnamed groups).
+	Group *compiler.CompiledGroup
+	// Dropped names the variables the match captured whose values never
+	// reached the results, sorted: the record already had a value of that
+	// name (TTP keeps the first; a repeated line that isn't a start,
+	// joinmatches or _line_ line adds nothing), or the whole record was
+	// dropped. nil when every captured value was kept.
+	Dropped []string
 }
 
 // InputSourceMap contains source mapping for a single input
@@ -45,17 +77,6 @@ type MatchMapping struct {
 	// (CompiledTemplate.TemplateNames), set with Template; it tells apart
 	// two children with one name.
 	TemplateIndex int
-	// Group is the compiled group whose pattern matched: it tells apart
-	// groups that share a name (two groups named "x", a void and a data
-	// group, unnamed groups). The public source map doesn't carry it;
-	// gottp's parser package reads it (internal/smhook).
-	Group *compiler.CompiledGroup
-	// Dropped names the variables the match captured whose values never
-	// reached the results, sorted: the record already had a value of that
-	// name (TTP keeps the first; a repeated line that isn't a start,
-	// joinmatches or _line_ line adds nothing), or the whole record was
-	// dropped. nil when every captured value was kept.
-	Dropped []string
 }
 
 // VarRange represents the character range for a variable within a match
