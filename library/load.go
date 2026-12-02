@@ -45,6 +45,19 @@ func (p *Platform) NamespaceBase(lib Config) string {
 	return lib.NamespaceBase()
 }
 
+// NamespaceBase returns the schema namespace base of a parser of the
+// library: its platform's override, else the library's, else
+// DefaultNamespaceBase. It is the base the schema inferrer
+// (parser.InferOptions.NamespaceBase) names the parser's schema with.
+func (l *Library) NamespaceBase(p *parser.Parser) string {
+	for _, plat := range l.Platforms {
+		if plat.Config.Platform == p.Manifest.Platform {
+			return plat.NamespaceBase(l.Config)
+		}
+	}
+	return l.Config.NamespaceBase()
+}
+
 // Load loads the library whose root (holding library.yaml) is the root of
 // fsys. It checks every parser it can, so one broken parser doesn't hide
 // another. On any problem it returns a *parser.LoadError listing every

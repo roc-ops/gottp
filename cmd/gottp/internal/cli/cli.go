@@ -49,6 +49,7 @@ var commands = []command{
 	{"init", "[--name <name>] [--description <text>] [--dry-run] [<dir>]", "create a new, empty parser library", runInit},
 	{"info", "[--library <dir>]", "show a library's name, id, format version, digest and parser counts", runInfo},
 	{"parse", "[--library <dir>] [--expect-empty] <parser> <sample-file>", "run gate 1 and gate 2 on a sample file and print the output; no compare, writes nothing", runParse},
+	{"schema", "infer [flags] <parser>", "infer a parser's schema.yang and write its template's yang= binding", runSchema},
 	{"test", "[--library <dir>] [<path>...]", "check every test case of the library, or of the platform, software version and parser folders named; writes nothing", runTest},
 	{"version", "", "show the gottp version", runVersion},
 }

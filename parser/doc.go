@@ -24,7 +24,10 @@
 // Parser.Check runs every test case (gate 1, gate 2, compare) and gives a
 // failure report for each failing sample; Parser.Parse runs the gates on any
 // sample text. CheckResult, ParseResult and FailureReport are the engine's
-// published result format (ResultSchema). See docs/PARSER_LIBRARY.md.
+// published result format (ResultSchema). Parser.InferSchema is the schema
+// inferrer: it derives schema.yang and the template's yang= bindings from
+// the template and every sample's output, and returns them as files. See
+// docs/PARSER_LIBRARY.md.
 //
 // The package reads through io/fs.FS and never writes.
 package parser
