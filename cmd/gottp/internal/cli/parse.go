@@ -16,6 +16,7 @@ import (
 func runParse(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
+	expectEmpty := fl.Bool("expect-empty", false, "the sample legitimately has nothing to record (as a manifest's expect_empty marks a library sample): gate 2 wants output with no record")
 	pos, err := e.parse(fl, args, 2)
 	if err != nil {
 		return err
@@ -23,7 +24,9 @@ func runParse(_ context.Context, e *env, args []string) error {
 	if len(pos) != 2 {
 		return broken("want a parser and a sample file (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
 	}
-	id, err := library.ParseID(pos[0])
+	// Shell completion writes "./" before and "/" after a folder.
+	idArg := strings.TrimPrefix(strings.TrimRight(pos[0], "/"), "./")
+	id, err := library.ParseID(idArg)
 	if err != nil {
 		return broken("%v", err)
 	}
@@ -53,8 +56,12 @@ func runParse(_ context.Context, e *env, args []string) error {
 		return broken("no parser %s in library %s", id, root)
 	}
 
-	name := strings.TrimSuffix(filepath.Base(samplePath), filepath.Ext(samplePath))
-	res, err := p.Parse(name, text)
+	base := filepath.Base(samplePath)
+	name := strings.TrimSuffix(base, filepath.Ext(base))
+	if name == "" {
+		name = base // ".txt": nothing is left without the extension
+	}
+	res, err := p.Parse(name, text, &parser.ParseOptions{ExpectEmpty: *expectEmpty})
 	if err != nil {
 		return broken("%s: %v", id, err)
 	}

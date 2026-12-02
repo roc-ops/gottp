@@ -70,7 +70,7 @@ samples:
 
 func TestParsePrintsOutput(t *testing.T) {
 	root, samples := parseLibrary(t)
-	before := listTree(t, root)
+	before := treeSnapshot(t, root)
 	r := run(t, root, "parse", parseParser, filepath.Join(samples, "good.txt"))
 	if r.code != 0 {
 		t.Fatalf("parse: %+v", r)
@@ -90,14 +90,14 @@ func TestParsePrintsOutput(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("parse of a library sample with a stale approved output must not compare: %+v", r)
 	}
-	if after := listTree(t, root); !reflect.DeepEqual(before, after) {
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("parse wrote files:\nbefore %v\nafter  %v", before, after)
 	}
 }
 
 func TestParseGateFailuresExit1(t *testing.T) {
 	root, samples := parseLibrary(t)
-	before := listTree(t, root)
+	before := treeSnapshot(t, root)
 	for file, rule := range map[string]string{"gate1.txt": parser.RuleUnmatchedLine, "gate2.txt": parser.RuleYANGError} {
 		r := run(t, root, "parse", parseParser, filepath.Join(samples, file))
 		if r.code != 1 {
@@ -110,7 +110,7 @@ func TestParseGateFailuresExit1(t *testing.T) {
 			t.Errorf("%s: stdout should still be the output: %q", file, r.stdout)
 		}
 	}
-	if after := listTree(t, root); !reflect.DeepEqual(before, after) {
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("parse wrote files:\nbefore %v\nafter  %v", before, after)
 	}
 }
@@ -161,5 +161,67 @@ func TestParseInvocationErrorsExit2(t *testing.T) {
 	writeTree(t, root, map[string]string{parseParser + "/stray.bin": "x"})
 	if r := run(t, root, "parse", parseParser, sample); r.code != 2 || !strings.Contains(r.stderr, "stray.bin") {
 		t.Errorf("broken library: want exit 2 naming the file, got %+v", r)
+	}
+}
+
+// A sample with no record fails gate 2 unless --expect-empty says the
+// command legitimately prints nothing to record.
+func TestParseExpectEmpty(t *testing.T) {
+	root, samples := parseLibrary(t)
+	writeTree(t, samples, map[string]string{"empty.txt": ""})
+	empty := filepath.Join(samples, "empty.txt")
+	r := run(t, root, "parse", parseParser, empty)
+	if r.code != 1 || !strings.Contains(r.stderr, parser.RuleEmptyOutput) {
+		t.Fatalf("want exit 1 naming %s, got %+v", parser.RuleEmptyOutput, r)
+	}
+	if r := run(t, root, "parse", "--expect-empty", parseParser, empty); r.code != 0 {
+		t.Fatalf("--expect-empty: want exit 0, got %+v", r)
+	}
+	r = run(t, root, "parse", "--expect-empty", parseParser, filepath.Join(samples, "good.txt"))
+	if r.code != 1 || !strings.Contains(r.stderr, parser.RuleExpectEmpty) {
+		t.Fatalf("--expect-empty with records: want exit 1 naming %s, got %+v", parser.RuleExpectEmpty, r)
+	}
+}
+
+// A sample file whose name is all extension keeps its whole base name.
+func TestParseSampleNameFromAnExtensionOnlyFile(t *testing.T) {
+	root, samples := parseLibrary(t)
+	writeTree(t, samples, map[string]string{".txt": "Gi0/0 192.0.2.1 up\n"})
+	r := run(t, root, "parse", "--format", "json", parseParser, filepath.Join(samples, ".txt"))
+	if r.code != 0 {
+		t.Fatalf("want exit 0, got %+v", r)
+	}
+	var doc struct {
+		Sample struct {
+			Sample string `json:"sample"`
+		} `json:"sample"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || doc.Sample.Sample != ".txt" {
+		t.Fatalf("sample name = %q (%v), want \".txt\"", doc.Sample.Sample, err)
+	}
+}
+
+// The parser id may carry a leading "./" and a trailing "/", as shell
+// completion writes it.
+func TestParseTrimsTheParserID(t *testing.T) {
+	root, samples := parseLibrary(t)
+	sample := filepath.Join(samples, "good.txt")
+	for _, id := range []string{"./" + parseParser, parseParser + "/", "./" + parseParser + "/"} {
+		if r := run(t, root, "parse", id, sample); r.code != 0 {
+			t.Errorf("%s: want exit 0, got %+v", id, r)
+		}
+	}
+}
+
+// The output is written as Python TTP writes it: nothing HTML-escaped, in
+// text and JSON mode.
+func TestParseDoesNotEscapeHTML(t *testing.T) {
+	root, samples := parseLibrary(t)
+	writeTree(t, samples, map[string]string{"html.txt": "Gi<a&b> 192.0.2.1 up\n"})
+	for _, format := range []string{"text", "json"} {
+		r := run(t, root, "parse", "--format", format, parseParser, filepath.Join(samples, "html.txt"))
+		if !strings.Contains(r.stdout, `"Gi<a&b>"`) || strings.Contains(r.stdout, "\\u00") {
+			t.Errorf("%s: want <a&b> written as it is, got %+v", format, r)
+		}
 	}
 }

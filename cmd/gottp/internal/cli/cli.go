@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,7 +48,7 @@ type command struct {
 var commands = []command{
 	{"init", "[--name <name>] [--description <text>] [--dry-run] [<dir>]", "create a new, empty parser library", runInit},
 	{"info", "[--library <dir>]", "show a library's name, id, format version, digest and parser counts", runInfo},
-	{"parse", "[--library <dir>] <parser> <sample-file>", "run gate 1 and gate 2 on a sample file and print the output; no compare, writes nothing", runParse},
+	{"parse", "[--library <dir>] [--expect-empty] <parser> <sample-file>", "run gate 1 and gate 2 on a sample file and print the output; no compare, writes nothing", runParse},
 	{"version", "", "show the gottp version", runVersion},
 }
 
@@ -180,11 +181,16 @@ func (e *env) abs(p string) string {
 // sorted by encoding/json; result structs declare their fields in sorted
 // order.
 func (e *env) json(v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	// No HTML escaping: output text is written as it is, as Python TTP
+	// writes it.
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
 		return err
 	}
-	_, err = e.inv.Stdout.Write(append(b, '\n'))
+	_, err := e.inv.Stdout.Write(b.Bytes())
 	return err
 }
 
