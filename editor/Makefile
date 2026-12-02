@@ -1,8 +1,15 @@
-.PHONY: build clean wasm-exec
+.PHONY: build clean wasm wasm-exec
 
-# Go installation path (defaults to system Go)
+# The Go toolchain the committed gottp.wasm is built with. With -trimpath and
+# -buildvcs=false the build is reproducible: the same toolchain gives the same
+# bytes on any machine and checkout path, and CI rebuilds it to check that the
+# committed file isn't stale. Change it (and rebuild) to move to a new Go.
+export GOTOOLCHAIN := go1.25.3
+
+# Go installation path (the pinned toolchain's)
 GO := go
-GOROOT := $(shell go env GOROOT)
+GOROOT := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go env GOROOT)
+WASM_FLAGS := -trimpath -buildvcs=false
 
 # Output directory
 OUTPUT_DIR := .
@@ -10,11 +17,15 @@ WASM_FILE := gottp.wasm
 WASM_EXEC := wasm_exec.js
 
 build: wasm-exec
-	@echo "Building GoTTP WASM module..."
 	@echo "Ensuring dependencies are up to date..."
 	cd wasm && $(GO) mod tidy
-	cd wasm && GOOS=js GOARCH=wasm $(GO) build -o ../$(WASM_FILE) .
+	$(MAKE) wasm
 	@echo "Build complete: $(WASM_FILE)"
+
+# wasm builds gottp.wasm alone, reproducibly (what CI checks).
+wasm:
+	@echo "Building GoTTP WASM module with $(GOTOOLCHAIN)..."
+	cd wasm && GOOS=js GOARCH=wasm $(GO) build $(WASM_FLAGS) -o ../$(WASM_FILE) .
 
 wasm-exec:
 	@echo "Copying wasm_exec.js..."
@@ -43,6 +54,7 @@ help:
 	@echo ""
 	@echo "Targets:"
 	@echo "  build      - Build WASM module and copy wasm_exec.js"
+	@echo "  wasm       - Build gottp.wasm only, reproducibly (as CI checks it)"
 	@echo "  wasm-exec  - Copy wasm_exec.js from Go installation"
 	@echo "  clean      - Remove build artifacts"
 	@echo "  help       - Show this help message"

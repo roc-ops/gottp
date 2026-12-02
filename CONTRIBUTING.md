@@ -67,6 +67,17 @@ cd cmd/gottp && go test -race ./...
 
 While its `go.mod` points at the engine through `replace github.com/roc-ops/gottp => ../..`, `go install github.com/roc-ops/gottp/cmd/gottp@<version>` cannot work: `go install` refuses modules with `replace` directives. To make the command installable at a release, drop the `replace`, require the released root module version, and tag the nested module as well (`cmd/gottp/vX.Y.Z` beside `vX.Y.Z`).
 
+### The editor
+
+`editor/wasm` is its own module too. Its WebAssembly bridge to the engine (`editor/wasm/bridge`) has no `syscall/js`, so its tests run on the host; the editor's library stores and safe-DOM helpers have Node tests (Node 22, no npm packages):
+
+```bash
+cd editor/wasm && go test -race ./bridge/... && GOOS=js GOARCH=wasm go vet ./...
+node --test editor/test/*.test.js   # from the repo root
+```
+
+`editor/gottp.wasm` is committed. After changing the engine or the bridge, rebuild it with `make -C editor wasm` (a pinned toolchain, `-trimpath`, reproducible) and commit it: CI rebuilds it and fails when the committed file is stale.
+
 ### Comparison Tests
 
 ```bash

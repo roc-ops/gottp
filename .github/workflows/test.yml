@@ -136,9 +136,12 @@ jobs:
         working-directory: editor/wasm
         run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./bridge/...
 
-      - name: Build the editor's WebAssembly
-        working-directory: editor/wasm
-        run: GOOS=js GOARCH=wasm go build -o /dev/null .
+      # The build is reproducible (pinned toolchain, -trimpath), so a rebuild
+      # must give the committed file byte for byte.
+      - name: The committed editor/gottp.wasm is current
+        run: |
+          make -C editor wasm
+          git diff --exit-code --stat editor/gottp.wasm || { echo "::error file=editor/gottp.wasm::stale: run make -C editor wasm and commit it"; exit 1; }
 
       - name: Node tests
         run: node --test editor/test/*.test.js
