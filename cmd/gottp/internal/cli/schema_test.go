@@ -277,3 +277,26 @@ func TestSchemaInferInvocationErrorsExit2(t *testing.T) {
 		}
 	}
 }
+
+// TestSchemaInferKeepsTheRevisionOfAnUnchangedSchema: re-inferring on a
+// later day, with nothing else changed, leaves schema.yang as it was.
+func TestSchemaInferKeepsTheRevisionOfAnUnchangedSchema(t *testing.T) {
+	root := inferLibrary(t, "", "")
+	if r := run(t, root, "schema", "infer", "--revision", "2026-12-02", inferParserID); r.code != 0 {
+		t.Fatalf("schema infer: %+v", r)
+	}
+	before := treeSnapshot(t, root)
+	r := run(t, root, "schema", "infer", "--revision", "2027-01-15", "--replace", inferParserID)
+	if r.code != 0 {
+		t.Fatalf("re-infer: %+v", r)
+	}
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(after, before) {
+		t.Fatalf("re-inferring an unchanged schema changed files:\nbefore %v\nafter %v", before, after)
+	}
+	dir := filepath.Join(root, filepath.FromSlash(inferParserID))
+	for _, f := range []string{"schema.yang", "template.ttp"} {
+		if !strings.Contains(r.stdout, "unchanged "+filepath.Join(dir, f)) {
+			t.Errorf("stdout doesn't say %s is unchanged: %q", f, r.stdout)
+		}
+	}
+}

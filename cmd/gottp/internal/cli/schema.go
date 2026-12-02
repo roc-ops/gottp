@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -110,11 +111,11 @@ func runSchemaInfer(_ context.Context, e *env, args []string) error {
 	var unchanged []string
 	for _, f := range res.Files {
 		old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path)))
-		if err == nil && string(old) == string(f.Data) {
+		if err == nil && bytes.Equal(old, f.Data) {
 			unchanged = append(unchanged, f.Path)
 			continue
 		}
-		files = append(files, library.File{Path: f.Path, Data: f.Data})
+		files = append(files, f)
 	}
 	if err := replaceFiles(root, files, *dryRun); err != nil {
 		return err
