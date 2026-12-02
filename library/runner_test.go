@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -358,6 +360,126 @@ func TestRunnerOrderIsStableUnderParallelism(t *testing.T) {
 		}
 		if !bytes.Equal(b, first) {
 			t.Fatalf("parallelism %d gave a different result from parallelism 1", par)
+		}
+	}
+}
+
+// Paths that match no parser check nothing, and a run that checks nothing
+// it was asked to check fails. A whole library with no parsers, and no
+// paths given, still passes.
+func TestRunnerSelectionMatchingNothingFails(t *testing.T) {
+	f := runnerLibrary()
+	f["empty-os/platform.yaml"] = &fstest.MapFile{Data: []byte("platform: Empty OS\n")}
+	f["example-os/3-0"] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+	for _, sel := range [][]string{{"empty-os"}, {"example-os/3-0"}, {"empty-os", "example-os/3-0"}} {
+		res := runTests(t, f, &library.TestOptions{Paths: sel})
+		if res.Passed || !res.SelectionEmpty || len(res.Parsers) != 0 || len(res.Problems) != 0 {
+			t.Errorf("%v: want a failed run with selection_empty and no problems, got passed=%v selection_empty=%v %+v",
+				sel, res.Passed, res.SelectionEmpty, res)
+		}
+	}
+	// One path matching a parser is enough.
+	res := runTests(t, f, &library.TestOptions{Paths: []string{"empty-os", pArp}})
+	if !res.Passed || res.SelectionEmpty || len(res.Parsers) != 1 {
+		t.Errorf("a path matching a parser: got passed=%v selection_empty=%v", res.Passed, res.SelectionEmpty)
+	}
+	// The whole library is never an empty selection, even with no parsers.
+	empty := fstest.MapFS{"library.yaml": {Data: []byte(libraryYAML)}}
+	if res := runTests(t, empty, nil); !res.Passed || res.SelectionEmpty {
+		t.Errorf("a library with no parsers: got passed=%v selection_empty=%v", res.Passed, res.SelectionEmpty)
+	}
+	if res := runTests(t, f, nil); !res.Passed || res.SelectionEmpty {
+		t.Errorf("whole library: got passed=%v selection_empty=%v", res.Passed, res.SelectionEmpty)
+	}
+}
+
+// Parsers under a broken platform.yaml are still checked: every parser that
+// can be loaded is. The library is still broken.
+func TestRunnerBrokenPlatformStillChecksItsParsers(t *testing.T) {
+	for name, cfg := range map[string]*fstest.MapFile{
+		"wrong platform": {Data: []byte("platform: Wrong\n")},
+		"invalid":        {Data: []byte("platfrom: Other-OS\n")},
+		"missing":        nil,
+	} {
+		f := runnerLibrary()
+		if cfg == nil {
+			delete(f, "other-os/platform.yaml")
+		} else {
+			f["other-os/platform.yaml"] = cfg
+		}
+		res := runTests(t, f, nil)
+		if res.Passed || len(res.Problems) != 1 || res.Problems[0].Path != "other-os/platform.yaml" {
+			t.Errorf("%s: want one problem on other-os/platform.yaml, got %+v", name, res.Problems)
+		}
+		if want := []string{pInterfaces, pIPInt, pOther, pArp}; !reflect.DeepEqual(paths(res), want) {
+			t.Errorf("%s: checked %v, want %v", name, paths(res), want)
+		}
+		if res.Summary.Parsers != 4 || res.Summary.ParsersPassed != 4 {
+			t.Errorf("%s: summary = %+v", name, res.Summary)
+		}
+		// Selecting it checks it too, and isn't an empty selection.
+		res = runTests(t, f, &library.TestOptions{Paths: []string{"other-os"}})
+		if res.SelectionEmpty || !reflect.DeepEqual(paths(res), []string{pArp}) {
+			t.Errorf("%s: selecting other-os checked %v", name, paths(res))
+		}
+	}
+}
+
+// openCounter counts how often each regular file is opened.
+type openCounter struct {
+	fs.FS
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func (c *openCounter) Open(name string) (fs.File, error) {
+	f, err := c.FS.Open(name)
+	if err == nil {
+		if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() {
+			c.mu.Lock()
+			c.n[name]++
+			c.mu.Unlock()
+		}
+	}
+	return f, err
+}
+
+// The digest is of the very bytes the checks read: each file is read once.
+func TestRunnerReadsEachFileOnce(t *testing.T) {
+	f := runnerLibrary()
+	c := &openCounter{FS: f, n: map[string]int{}}
+	res, err := library.Test(c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := library.Digest(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.LibraryDigest != want || !res.Passed {
+		t.Fatalf("digest %s, want %s; passed %v", res.LibraryDigest, want, res.Passed)
+	}
+	for name, n := range c.n {
+		if n != 1 {
+			t.Errorf("%s read %d times", name, n)
+		}
+	}
+	if len(c.n) != len(f) {
+		t.Errorf("read %d files, the library has %d", len(c.n), len(f))
+	}
+}
+
+// A path error names the path as given and shows the expected form once.
+func TestRunnerPathErrorMessage(t *testing.T) {
+	const hint = "<platform>[/<software_version>[/<command_stem>]]"
+	for _, bad := range []string{"no-such-os", "./x", "Example OS", "a/b/c/d", ""} {
+		_, err := library.Test(runnerLibrary(), &library.TestOptions{Paths: []string{bad}})
+		var pe *library.PathError
+		if !errors.As(err, &pe) || pe.Path != bad {
+			t.Fatalf("%q: got %v", bad, err)
+		}
+		if msg := err.Error(); strings.Count(msg, hint) != 1 || !strings.HasPrefix(msg, strconv.Quote(bad)) {
+			t.Errorf("%q: message %q", bad, msg)
 		}
 	}
 }

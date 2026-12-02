@@ -47,15 +47,23 @@ type TestResult struct {
 	FormatVersion int `json:"format_version"`
 	// LibraryID is library.yaml's id; absent when library.yaml is broken.
 	LibraryID string `json:"library_id,omitempty"`
-	// LibraryDigest is the library digest of the files as they were read.
+	// LibraryDigest is the library digest of the very bytes the checks
+	// read: the library is read once, into memory. Absent when it can't be
+	// computed (a problem then says why).
 	LibraryDigest string `json:"library_digest,omitempty"`
 	// GottpVersion is TestOptions.GottpVersion, the version stamps were
 	// compared with; absent when none was given.
 	GottpVersion string `json:"gottp_version,omitempty"`
 	// Paths is the selection, sorted; empty for the whole library.
 	Paths []string `json:"paths"`
-	// Passed is true when the library has no problem and every checked
-	// parser passed: no sample failed and none is unapproved.
+	// SelectionEmpty is true when Paths were given but no parser under
+	// them was checked: there is none, or none that loads. Nothing was
+	// checked that was asked for, so the run fails. A whole-library run is
+	// never an empty selection, even over a library with no parsers.
+	SelectionEmpty bool `json:"selection_empty"`
+	// Passed is true when the library has no problem, every checked parser
+	// passed (no sample failed and none is unapproved), and the selection
+	// isn't empty.
 	Passed  bool        `json:"passed"`
 	Summary TestSummary `json:"summary"`
 	// Parsers are the check results, sorted by parser path. Each carries
@@ -107,7 +115,12 @@ type PathError struct {
 	Reason string
 }
 
-func (e *PathError) Error() string { return fmt.Sprintf("%q: %s", e.Path, e.Reason) }
+// PathHint is the form a selection path takes.
+const PathHint = "a library-relative <platform>[/<software_version>[/<command_stem>]]"
+
+func (e *PathError) Error() string {
+	return fmt.Sprintf("%q: %s (want %s)", e.Path, e.Reason, PathHint)
+}
 
 // Test runs every test case of the selected parsers of the library at the
 // root of fsys: for each parser, parser.Check (gate 1, gate 2 when it has a
@@ -122,7 +135,10 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 	if opts == nil {
 		opts = &TestOptions{}
 	}
-	sel, err := selection(fsys, opts.Paths)
+	// The library is read once: the checks and the digest see the same
+	// bytes, even if the folder changes during the run.
+	snap, digest, digestErr := snapshot(fsys)
+	sel, err := selection(snap, opts.Paths)
 	if err != nil {
 		return nil, err
 	}
@@ -131,8 +147,9 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 		GottpVersion: opts.GottpVersion,
 		Paths:        sel, Parsers: []parser.CheckResult{},
 		Problems: []parser.Problem{}, Information: []Information{},
+		LibraryDigest: digest,
 	}
-	lib, err := Load(fsys)
+	lib, err := Load(snap)
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):
@@ -145,20 +162,21 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 	if lib != nil {
 		res.LibraryID = lib.Config.ID
 	}
-	if digest, err := Digest(fsys); err != nil {
-		res.Problems = append(res.Problems, parser.Problem{Path: ".", Message: "cannot compute the library digest: " + err.Error()})
-	} else {
-		res.LibraryDigest = digest
+	if digestErr != nil {
+		res.Problems = append(res.Problems, parser.Problem{Path: ".", Message: "cannot compute the library digest: " + digestErr.Error()})
 	}
 
+	// Parsers under a broken platform.yaml are checked too: every parser
+	// that loads is.
 	var todo []*parser.Parser
 	if lib != nil {
-		for _, p := range lib.Parsers {
+		for _, p := range append(append([]*parser.Parser(nil), lib.Parsers...), lib.unplaced...) {
 			if selected(p.Dir, sel) {
 				todo = append(todo, p)
 			}
 		}
 	}
+	sort.Slice(todo, func(i, j int) bool { return todo[i].Dir < todo[j].Dir })
 	checks := checkAll(todo, opts.Parallelism)
 	for i, p := range todo {
 		c := checks[i]
@@ -215,7 +233,8 @@ func (res *TestResult) summarise() {
 		}
 	}
 	res.Summary = s
-	res.Passed = s.Problems == 0 && s.ParsersFailed == 0
+	res.SelectionEmpty = len(res.Paths) > 0 && s.Parsers == 0
+	res.Passed = s.Problems == 0 && s.ParsersFailed == 0 && !res.SelectionEmpty
 }
 
 type checked struct {
@@ -297,17 +316,16 @@ func selection(fsys fs.FS, paths []string) ([]string, error) {
 }
 
 func checkPath(fsys fs.FS, p string) error {
-	const want = "want a library-relative <platform>[/<software_version>[/<command_stem>]]"
 	if p == "" || p == "." || !fs.ValidPath(p) {
-		return &PathError{p, "not a library path: " + want}
+		return &PathError{p, "not a library path"}
 	}
 	parts := strings.Split(p, "/")
 	if len(parts) > 3 {
-		return &PathError{p, "not a platform, software version or parser folder: " + want}
+		return &PathError{p, "not a platform, software version or parser folder"}
 	}
 	for _, part := range parts {
 		if parser.CleanName(part) != part {
-			return &PathError{p, fmt.Sprintf("%q is not a cleaned folder name: %s", part, want)}
+			return &PathError{p, fmt.Sprintf("%q is not a cleaned folder name", part)}
 		}
 	}
 	fi, err := fs.Stat(fsys, p)

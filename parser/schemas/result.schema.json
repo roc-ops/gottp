@@ -214,7 +214,8 @@
       "description": "library.TestResult: a test run over a library (gottp test). Parsers, problems and information are sorted, whatever the parallelism.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "format_version", "paths", "passed", "summary", "parsers", "problems", "information"],
+      "if": {"properties": {"selection_empty": {"const": true}}}, "then": {"properties": {"passed": {"const": false}}},
+      "required": ["kind", "format_version", "paths", "selection_empty", "passed", "summary", "parsers", "problems", "information"],
       "properties": {
         "kind": {"const": "test"},
         "format_version": {"const": 1},
@@ -222,7 +223,8 @@
         "library_digest": {"$ref": "#/$defs/library_digest"},
         "gottp_version": {"description": "The gottp version stamps were compared with.", "type": "string", "minLength": 1},
         "paths": {"description": "The selection: library-relative platform, software version or parser folders, sorted. Empty for the whole library.", "type": "array", "items": {"type": "string", "minLength": 1}},
-        "passed": {"description": "True when the library has no problem and every checked parser passed (no sample failed or is unapproved).", "type": "boolean"},
+        "selection_empty": {"description": "True when paths were given but no parser under them was checked (there is none, or none that loads); the run then fails. Never true for a whole-library run.", "type": "boolean"},
+        "passed": {"description": "True when the library has no problem, every checked parser passed (no sample failed or is unapproved), and the selection isn't empty.", "type": "boolean"},
         "summary": {
           "type": "object",
           "additionalProperties": false,
@@ -239,7 +241,7 @@
             "information": {"type": "integer", "minimum": 0}
           }
         },
-        "parsers": {"description": "A check result per selected parser that loaded, sorted by path.", "type": "array", "items": {"$ref": "#/$defs/check_result"}},
+        "parsers": {"description": "A check result per selected parser that loaded, sorted by path, including parsers under a broken platform.yaml.", "type": "array", "items": {"$ref": "#/$defs/check_result"}},
         "problems": {
           "description": "What makes the library broken: load problems and parsers the checks couldn't run on, sorted by path.",
           "type": "array",
