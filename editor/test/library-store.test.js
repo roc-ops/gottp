@@ -233,6 +233,11 @@ test('zip: "changed since last export"', async () => {
     await store.replaceAll(libraryMap(), { name: 'example.zip' });
     assert.equal(await store.changedSinceExport(), false, 'a fresh import is the zip it came from');
     assert.equal((await store.status()).changedSinceExport, false);
+    // Until the first export, the badge compares with the import.
+    assert.deepEqual(ls.badgeOf(await store.status()), {
+        text: 'Working copy: example.zip · unchanged since import',
+        title: 'Zip mode: the working copy is kept in this browser until you export it',
+    });
 
     const s = new ls.LibrarySession(store);
     await s.open();
@@ -247,10 +252,13 @@ test('zip: "changed since last export"', async () => {
     // A new file, then an export.
     await s.save({ reason: 'add', files: [{ path: `${P}/samples/core-2.txt`, data: 'y\n' }] });
     assert.equal(await store.changedSinceExport(), true);
+    assert.equal((await store.status()).detail, 'changed since import');
     await store.markExported();
     assert.equal(await store.changedSinceExport(), false);
+    assert.equal((await store.status()).detail, 'unchanged since last export');
     await s.save({ reason: 'remove', files: [{ path: `${P}/samples/core-2.txt`, data: null }] });
     assert.equal(await store.changedSinceExport(), true);
+    assert.equal((await store.status()).detail, 'changed since last export');
 });
 
 test('zip: a working copy only takes library files', async () => {
@@ -265,4 +273,144 @@ test('zip: a working copy only takes library files', async () => {
 test('hashBytes is SHA-256', async () => {
     assert.equal(await ls.hashBytes(enc('')), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
     assert.equal(await ls.hashBytes('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});
+
+// Two tabs on one working copy save the same file at the same time: each
+// session read the same bytes, and their steps interleave (both hash, both
+// open their transaction). IndexedDB runs the two readwrite transactions
+// one after the other, and the check is inside each, so exactly one wins.
+test('zip: two sessions saving the same file at once: one saves, one conflicts', async () => {
+    const idb = new FakeIndexedDB();
+    const first = await workingCopy(idb);
+    await first.replaceAll(libraryMap(), { name: 'example.zip' });
+    const second = await workingCopy(idb);
+    const a = new ls.LibrarySession(first);
+    const b = new ls.LibrarySession(second);
+    await a.open();
+    await b.open();
+    const path = `${P}/template.ttp`;
+    const results = await Promise.allSettled([
+        a.save({ reason: 'tab a', files: [{ path, data: 'from a\n' }] }),
+        b.save({ reason: 'tab b', files: [{ path, data: 'from b\n' }] }),
+    ]);
+    const ok = results.filter(r => r.status === 'fulfilled');
+    const refused = results.filter(r => r.status === 'rejected');
+    assert.equal(ok.length, 1, 'exactly one save goes through');
+    assert.equal(refused.length, 1);
+    assert.ok(refused[0].reason instanceof ls.ConflictError, String(refused[0].reason));
+    assert.deepEqual(refused[0].reason.paths, [path]);
+    const winner = ok[0].value.reason === 'tab a' ? 'from a\n' : 'from b\n';
+    assert.equal(dec(await first.readFile(path)), winner);
+    assert.deepEqual((await first.history()).map(r => r.reason), [ok[0].value.reason]);
+});
+
+test('fake IndexedDB runs overlapping readwrite transactions one after another', async () => {
+    const store = await workingCopy();
+    await store.replaceAll(libraryMap(), { name: 'example.zip' });
+    const order = [];
+    const t1 = store.db.transaction(['files'], 'readwrite');
+    const t2 = store.db.transaction(['files'], 'readwrite');
+    const r1 = t1.objectStore('files').get('library.yaml');
+    r1.onsuccess = () => {
+        order.push('t1 read');
+        t1.objectStore('files').put(enc('one'), 'library.yaml');
+    };
+    const r2 = t2.objectStore('files').get('library.yaml');
+    r2.onsuccess = () => order.push(`t2 read ${dec(r2.result)}`);
+    await Promise.all([new Promise(r => { t1.oncomplete = r; }), new Promise(r => { t2.oncomplete = r; })]);
+    assert.deepEqual(order, ['t1 read', 't2 read one'], 't2 starts after t1 commits and sees its write');
+});
+
+test('folder: a save that fails part way says what was written', async () => {
+    for (const hook of ['createWritable', 'close']) {
+        const dir = await folderLibrary();
+        const s = new ls.LibrarySession(new ls.FolderStore(dir, { now: fixedNow }));
+        await s.open();
+        dir.failures[hook].add(`${P}/template.ttp`);
+        const err = await s.save({
+            reason: 'edit',
+            files: [
+                { path: `${P}/manifest.yaml`, data: 'mine\n' },
+                { path: `${P}/template.ttp`, data: 'mine\n' },
+            ],
+        }).then(() => null, e => e);
+        assert.ok(err instanceof ls.PartialWriteError, `${hook}: ${err}`);
+        assert.deepEqual(err.written, [`${P}/manifest.yaml`]);
+        assert.deepEqual(err.failed.map(f => f.path), [`${P}/template.ttp`]);
+        assert.match(err.message, /saved .*manifest\.yaml; not saved: .*template\.ttp/);
+        assert.equal(await dir.get(`${P}/manifest.yaml`), 'mine\n');
+        assert.equal(await dir.get(`${P}/template.ttp`), LIBRARY[`${P}/template.ttp`], `${hook}: the failed file is untouched`);
+        // The written file is recorded as saved: saving it again is no conflict.
+        dir.failures[hook].clear();
+        await s.save({ reason: 'again', files: [{ path: `${P}/manifest.yaml`, data: 'mine again\n' }, { path: `${P}/template.ttp`, data: 'mine\n' }] });
+        assert.equal(await dir.get(`${P}/template.ttp`), 'mine\n');
+        assert.deepEqual((await s.store.history()).map(r => r.paths), [[`${P}/manifest.yaml`], [`${P}/manifest.yaml`, `${P}/template.ttp`]]);
+    }
+});
+
+test('folder: ensureWritable asks for write access', async () => {
+    const dir = await folderLibrary();
+    const store = new ls.FolderStore(dir);
+    await store.ensureWritable(); // no permission API: nothing to ask
+    dir.requestPermission = async () => 'denied';
+    await assert.rejects(store.ensureWritable(), /no permission/);
+    dir.requestPermission = async () => 'granted';
+    await store.ensureWritable();
+    assert.deepEqual(ls.badgeOf(await store.status()), { text: 'Folder: example-parsers', title: 'Folder mode: saves go straight to disk' });
+});
+
+/**
+ * MemoryStore is a minimal third store, written against the store interface
+ * alone: the session, the badge and saving need nothing else from it.
+ */
+class MemoryStore {
+    constructor(files) {
+        this.kind = 'memory';
+        this.files = new Map([...files].map(([p, b]) => [p, b.slice()]));
+        this.log = [];
+    }
+
+    async listFiles() {
+        return [...this.files.keys()].sort();
+    }
+
+    async readFile(path) {
+        return this.files.has(path) ? this.files.get(path).slice() : null;
+    }
+
+    async writeChangeSet(cs, expected) {
+        const conflicts = expected ? await ls.checkExpected(this, expected) : [];
+        if (conflicts.length) {
+            throw new ls.ConflictError(conflicts);
+        }
+        for (const f of cs.files) {
+            if (f.data === null) {
+                this.files.delete(f.path);
+            } else {
+                this.files.set(f.path, f.data.slice());
+            }
+        }
+        this.log.push({ reason: cs.reason, paths: cs.files.map(f => f.path), deleted: [], at: fixedNow() });
+    }
+
+    async history() {
+        return this.log.slice();
+    }
+
+    async status() {
+        return { kind: this.kind, label: 'Memory: test', detail: `${this.log.length} saves` };
+    }
+}
+
+test('a third store needs only the store interface', async () => {
+    const store = new MemoryStore(libraryMap());
+    const s = new ls.LibrarySession(store);
+    const files = await s.open();
+    assert.deepEqual([...files.keys()], Object.keys(LIBRARY).sort());
+    const rec = await s.save({ reason: 'edit', files: [{ path: `${P}/template.ttp`, data: 'x\n' }] });
+    assert.equal(rec.reason, 'edit');
+    store.files.set(`${P}/template.ttp`, enc('elsewhere\n'));
+    await assert.rejects(s.save({ reason: 'edit', files: [{ path: `${P}/template.ttp`, data: 'y\n' }] }), ls.ConflictError);
+    assert.deepEqual(await s.rescan(), { changed: [`${P}/template.ttp`], added: [], removed: [] });
+    assert.deepEqual(ls.badgeOf(await store.status()), { text: 'Memory: test · 1 saves', title: '' });
 });

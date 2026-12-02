@@ -26,6 +26,10 @@ class FakeFileHandle {
     }
 
     async createWritable() {
+        const fail = this.dir.root().failures;
+        if (fail.createWritable.has(this.path())) {
+            throw domError('NoModificationAllowedError', `can't write ${this.path()}`);
+        }
         const chunks = [];
         let closed = false;
         return {
@@ -38,6 +42,9 @@ class FakeFileHandle {
             // As in Chromium, the file changes only when the writable closes.
             close: async () => {
                 closed = true;
+                if (fail.close.has(this.path())) {
+                    throw domError('QuotaExceededError', `can't close ${this.path()}`);
+                }
                 const n = chunks.reduce((s, c) => s + c.length, 0);
                 const out = new Uint8Array(n);
                 let off = 0;
@@ -68,6 +75,9 @@ class FakeDirectoryHandle {
         this.children = new Map();
         if (!parent) {
             this.writes = []; // every file written, in order (root only)
+            // Failure hooks (root only): paths whose createWritable() or
+            // writable close() throws, as a full disk or a locked file would.
+            this.failures = { createWritable: new Set(), close: new Set() };
         }
     }
 
@@ -223,18 +233,41 @@ class FakeObjectStore {
     }
 }
 
+/**
+ * FakeTransaction runs as IndexedDB schedules transactions: it starts only
+ * when no earlier unfinished transaction over an overlapping scope blocks
+ * it (a readwrite one blocks, and is blocked by, any other), so overlapping
+ * readwrite transactions run one after another, each seeing the last one's
+ * commit. Requests made before it starts wait.
+ */
 class FakeTransaction {
     constructor(db, names, mode) {
         this.db = db;
         this.mode = mode;
         this.names = names;
-        this.staged = new Map(names.map(n => [n, new Map(db.data.get(n))]));
+        this.staged = null;
+        this.started = false;
+        this.waiting = []; // requests made before the transaction started
         this.pending = 0;
         this.finished = false;
         this.oncomplete = null;
         this.onerror = null;
         this.onabort = null;
         this.error = null;
+        db.txs.push(this);
+        setTimeout(() => db.schedule(), 0);
+    }
+
+    overlaps(other) {
+        return (this.mode === 'readwrite' || other.mode === 'readwrite') && this.names.some(n => other.names.includes(n));
+    }
+
+    start() {
+        this.started = true;
+        this.staged = new Map(this.names.map(n => [n, new Map(this.db.data.get(n))]));
+        for (const run of this.waiting.splice(0)) {
+            run();
+        }
         // A transaction with no request still completes.
         setTimeout(() => this.maybeCommit(), 0);
     }
@@ -258,7 +291,11 @@ class FakeTransaction {
         }
         const r = new FakeRequest();
         this.pending++;
-        setTimeout(() => {
+        const run = () => setTimeout(() => {
+            if (this.finished) {
+                this.pending--;
+                return; // aborted
+            }
             try {
                 r.result = fn();
                 if (r.onsuccess) {
@@ -274,15 +311,35 @@ class FakeTransaction {
             this.pending--;
             setTimeout(() => this.maybeCommit(), 0);
         }, 0);
+        if (this.started) {
+            run();
+        } else {
+            this.waiting.push(run);
+        }
         return r;
     }
 
+    abort() {
+        if (this.finished) {
+            throw domError('InvalidStateError', 'the transaction has finished');
+        }
+        this.finished = true;
+        this.aborted = true;
+        this.end();
+        setTimeout(() => {
+            if (this.onabort) {
+                this.onabort();
+            }
+        }, 0);
+    }
+
     maybeCommit() {
-        if (this.finished || this.pending > 0) {
+        if (!this.started || this.finished || this.pending > 0) {
             return;
         }
         this.finished = true;
         if (this.error) {
+            this.end();
             if (this.onabort) {
                 this.onabort();
             }
@@ -293,18 +350,45 @@ class FakeTransaction {
                 this.db.data.set(n, m);
             }
         }
+        this.end();
         if (this.oncomplete) {
             this.oncomplete();
         }
     }
+
+    end() {
+        this.db.txs = this.db.txs.filter(t => t !== this);
+        setTimeout(() => this.db.schedule(), 0);
+    }
 }
 
 class FakeDatabase {
-    constructor(name, data) {
+    constructor(name, entry) {
         this.name = name;
-        this.data = data; // Map<storeName, Map<key, value>>, shared across opens
+        this.entry = entry; // shared across opens: {data, txs}
+        const data = entry.data; // Map<storeName, Map<key, value>>
+        this.data = data;
         const names = () => [...data.keys()];
         this.objectStoreNames = { contains: n => data.has(n), get length() { return names().length; } };
+    }
+
+    // Transactions are scheduled across every connection to the database.
+    get txs() {
+        return this.entry.txs;
+    }
+
+    set txs(v) {
+        this.entry.txs = v;
+    }
+
+    schedule() {
+        const txs = this.txs;
+        for (let i = 0; i < txs.length; i++) {
+            const t = txs[i];
+            if (!t.started && !txs.slice(0, i).some(e => e.overlaps(t))) {
+                t.start();
+            }
+        }
     }
 
     createObjectStore(name) {
@@ -341,10 +425,10 @@ class FakeIndexedDB {
             let entry = this.dbs.get(name);
             const upgrade = !entry || entry.version < version;
             if (!entry) {
-                entry = { version, data: new Map() };
+                entry = { version, data: new Map(), txs: [] };
                 this.dbs.set(name, entry);
             }
-            r.result = new FakeDatabase(name, entry.data);
+            r.result = new FakeDatabase(name, entry);
             if (upgrade) {
                 entry.version = version;
                 if (r.onupgradeneeded) {

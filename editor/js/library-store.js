@@ -10,28 +10,42 @@
  *   - WorkingCopyStore: the working copy of a library imported from a zip,
  *     kept in IndexedDB so it survives a reload.
  *
- * A store's interface (a git-backed store would be a third implementation,
- * and nothing else would change):
+ * A store's interface (a git-backed store would be a third implementation in
+ * its own file, and nothing else would change):
  *
- *   kind                       'folder' | 'zip'
- *   label                      what the toolbar shows
+ *   kind                       a short name of the store ('folder', 'zip')
  *   listFiles()                → Promise<string[]>: the library's files,
  *                                library-relative, sorted; dotfiles and dot
  *                                folders (such as .git) are left out
  *   readFile(path)             → Promise<Uint8Array|null> (null: no file)
- *   writeChangeSet(changeSet)  → Promise: writes one change set's files
- *                                (data null deletes), and records the change
- *                                set; called only by LibrarySession, after
- *                                its checks
+ *   writeChangeSet(changeSet, expected)
+ *                              → Promise: writes one change set's files
+ *                                (data null deletes) and records the change
+ *                                set. expected (Map<path, sha256|null>, null:
+ *                                no file) is what the session read: when any
+ *                                file the change set touches no longer
+ *                                matches, the store throws ConflictError and
+ *                                writes nothing. A store that can't write the
+ *                                change set whole throws PartialWriteError,
+ *                                naming what it wrote. Called only by
+ *                                LibrarySession, after its own checks.
  *   history()                  → Promise<ChangeSetRecord[]>: the change sets
  *                                saved through the store, oldest first
- *   status()                   → Promise<{kind, label, changedSinceExport?}>
+ *   status()                   → Promise<{kind, label, title?, detail?}>:
+ *                                the toolbar badge's text (label, then
+ *                                detail) and tooltip (title)
+ *   ensureWritable()           optional → Promise: asks for write access
+ *                                before a save; throws StoreError when it
+ *                                isn't granted
+ *
+ * checkExpected() is the conflict check for a store that has no atomic
+ * compare-and-write: it re-reads and hashes the files just before the write.
  *
  * LibrarySession is the one way the editor reads and saves. It records each
  * file's content hash (SHA-256) when it reads the library. Every save is
- * one named change set ({reason, files: [{path, data}]}), and before
- * writing it re-reads each file the change set touches and refuses with a
- * ConflictError when any changed since it was read: no last write wins.
+ * one named change set ({reason, files: [{path, data}]}), and the store
+ * refuses it with a ConflictError when any file it touches changed since
+ * it was read: no last write wins.
  * rescan() compares the store with the recorded hashes, for the tab-focus
  * refresh. Only library files are ever written: no editor state, caches or
  * test results go into the library.
@@ -54,6 +68,21 @@
             super(`changed since the library was read, so nothing was saved: ${paths.join(', ')}`);
             this.name = 'ConflictError';
             this.paths = paths;
+        }
+    }
+
+    /**
+     * A save that wrote some of its files and not others (a folder store
+     * writes each file atomically, not the change set). written lists the
+     * paths written, failed the paths not written with why: [{path, message}].
+     */
+    class PartialWriteError extends StoreError {
+        constructor(written, failed) {
+            const what = written.length ? `saved ${written.join(', ')}` : 'nothing was saved';
+            super(`${what}; not saved: ${failed.map(f => `${f.path} (${f.message})`).join(', ')}`);
+            this.name = 'PartialWriteError';
+            this.written = written;
+            this.failed = failed;
         }
     }
 
@@ -136,6 +165,24 @@
         return { reason: changeSet.reason.trim(), files: out };
     }
 
+    /**
+     * checkExpected re-reads each path of expected (Map<path, sha256|null>)
+     * from store and returns the paths whose content no longer matches:
+     * changed, removed, or created since. For stores with no atomic
+     * compare-and-write; the caller writes right after.
+     */
+    async function checkExpected(store, expected) {
+        const out = [];
+        for (const [p, then] of expected) {
+            const data = await store.readFile(p);
+            const now = data === null ? null : await hashBytes(data);
+            if (now !== then) {
+                out.push(p);
+            }
+        }
+        return out;
+    }
+
     function record(changeSet, at) {
         return {
             reason: changeSet.reason,
@@ -166,9 +213,22 @@
             this.dir = dir;
             this.label = `Folder: ${dir.name}`;
             this.now = options.now || (() => new Date().toISOString());
-            // Change sets saved in this session. The folder holds only the
-            // library; the person's git keeps its history.
+            // Change sets saved in this session, in memory only. The folder
+            // holds only the library; the person's git keeps its history.
             this.log = [];
+            // Saves through this store run one after another.
+            this.queue = Promise.resolve();
+        }
+
+        /** ensureWritable asks for write access to the folder. */
+        async ensureWritable() {
+            if (typeof this.dir.requestPermission !== 'function') {
+                return;
+            }
+            const perm = await this.dir.requestPermission({ mode: 'readwrite' });
+            if (perm !== 'granted') {
+                throw new StoreError('no permission to write to the folder, so nothing was saved');
+            }
         }
 
         async listFiles() {
@@ -216,35 +276,75 @@
             }
         }
 
-        async writeChangeSet(changeSet) {
-            for (const f of changeSet.files) {
-                if (f.data === null) {
-                    try {
-                        const { dir, name } = await this.parentOf(f.path, false);
-                        await dir.removeEntry(name);
-                    } catch (err) {
-                        if (!isNotFound(err)) {
-                            throw err;
-                        }
-                    }
-                    continue;
-                }
-                const { dir, name } = await this.parentOf(f.path, true);
-                const fh = await dir.getFileHandle(name, { create: true });
-                // A writable writes to a swap file that replaces the file
-                // on close, so each file is written whole or not at all.
-                const w = await fh.createWritable();
-                try {
-                    await w.write(f.data);
-                    await w.close();
-                } catch (err) {
-                    if (typeof w.abort === 'function') {
-                        await w.abort().catch(() => {});
-                    }
-                    throw err;
+        /**
+         * writeChangeSet writes each file atomically (a writable writes a swap
+         * file that replaces the file on close), as the gottp command does;
+         * the change set as a whole is not atomic, so a failure part way
+         * through throws PartialWriteError naming what was written.
+         *
+         * The conflict check re-reads the files just before writing. The
+         * File System Access API has no lock or compare-and-write, so a
+         * program writing the same file in the moment between that re-read
+         * and the write (the gottp command, git, another tab) still goes
+         * unnoticed: a small gap no folder store can close. Saves through
+         * this store are queued, so the editor itself never races itself.
+         */
+        writeChangeSet(changeSet, expected) {
+            const run = this.queue.then(() => this.writeNow(changeSet, expected));
+            this.queue = run.catch(() => {});
+            return run;
+        }
+
+        async writeNow(changeSet, expected) {
+            if (expected) {
+                const conflicts = await checkExpected(this, expected);
+                if (conflicts.length > 0) {
+                    throw new ConflictError(conflicts);
                 }
             }
-            this.log.push(record(changeSet, this.now()));
+            const written = [];
+            const failed = [];
+            for (const f of changeSet.files) {
+                try {
+                    await this.writeOne(f);
+                    written.push(f.path);
+                } catch (err) {
+                    failed.push({ path: f.path, message: (err && err.message) || String(err) });
+                }
+            }
+            if (written.length > 0) {
+                const done = { ...changeSet, files: changeSet.files.filter(f => written.includes(f.path)) };
+                this.log.push(record(done, this.now()));
+            }
+            if (failed.length > 0) {
+                throw new PartialWriteError(written, failed);
+            }
+        }
+
+        async writeOne(f) {
+            if (f.data === null) {
+                try {
+                    const { dir, name } = await this.parentOf(f.path, false);
+                    await dir.removeEntry(name);
+                } catch (err) {
+                    if (!isNotFound(err)) {
+                        throw err;
+                    }
+                }
+                return;
+            }
+            const { dir, name } = await this.parentOf(f.path, true);
+            const fh = await dir.getFileHandle(name, { create: true });
+            const w = await fh.createWritable();
+            try {
+                await w.write(f.data);
+                await w.close();
+            } catch (err) {
+                if (typeof w.abort === 'function') {
+                    await w.abort().catch(() => {});
+                }
+                throw err;
+            }
         }
 
         async history() {
@@ -252,7 +352,7 @@
         }
 
         async status() {
-            return { kind: this.kind, label: this.label };
+            return { kind: this.kind, label: this.label, title: 'Folder mode: saves go straight to disk' };
         }
     }
 
@@ -335,7 +435,7 @@
                     throw new StoreError(`not a library file: ${JSON.stringify(p)}`);
                 }
             }
-            const hashes = await hashAll(files);
+            const hashes = Object.fromEntries(await hashAll(files));
             const tx = this.db.transaction([FILES, META], 'readwrite');
             const fs = tx.objectStore(FILES);
             fs.clear();
@@ -345,8 +445,12 @@
             tx.objectStore(META).put({
                 source: source.name || '',
                 importedAt: this.now(),
+                exportedAt: null,
                 changeSets: [],
-                exportedHashes: Object.fromEntries(hashes),
+                // The hash of every file, kept with the files in the same
+                // transactions, so a save compares and writes atomically.
+                hashes: hashes,
+                exportedHashes: { ...hashes },
             }, STATE);
             await done(tx);
         }
@@ -382,24 +486,72 @@
             return out;
         }
 
-        async writeChangeSet(changeSet) {
-            const state = await this.state();
-            if (!state) {
-                throw new StoreError('no working copy is open');
-            }
-            // One transaction: the whole change set and its record, or none.
-            const tx = this.db.transaction([FILES, META], 'readwrite');
-            const fs = tx.objectStore(FILES);
+        /**
+         * writeChangeSet compares and writes in one readwrite transaction:
+         * it reads the working copy's file hashes, refuses with a
+         * ConflictError (aborting, so nothing is written) when any file of
+         * expected no longer matches, and otherwise writes the files, their
+         * hashes and the change set's record. IndexedDB runs readwrite
+         * transactions over the same stores one after another, so two tabs
+         * saving the same file can't both pass the check.
+         */
+        async writeChangeSet(changeSet, expected) {
+            // Hashing is asynchronous and can't run inside the transaction
+            // (it would commit), so the new hashes are worked out first.
+            const newHashes = new Map();
             for (const f of changeSet.files) {
-                if (f.data === null) {
-                    fs.delete(f.path);
-                } else {
-                    fs.put(f.data.slice(), f.path);
-                }
+                newHashes.set(f.path, f.data === null ? null : await hashBytes(f.data));
             }
-            state.changeSets = (state.changeSets || []).concat([record(changeSet, this.now())]);
-            tx.objectStore(META).put(state, STATE);
-            await done(tx);
+            const tx = this.db.transaction([FILES, META], 'readwrite');
+            const finished = done(tx);
+            finished.catch(() => {}); // awaited below unless refused (aborted)
+            // Everything runs in the request's callback, while the
+            // transaction is active: no await between the check and the write.
+            const refusal = await new Promise((resolve, reject) => {
+                const refuse = (err) => {
+                    tx.abort();
+                    resolve(err);
+                };
+                const r = tx.objectStore(META).get(STATE);
+                r.onerror = () => reject(r.error);
+                r.onsuccess = () => {
+                    const state = r.result;
+                    if (!state) {
+                        refuse(new StoreError('no working copy is open'));
+                        return;
+                    }
+                    const hashes = state.hashes || {};
+                    const conflicts = [];
+                    for (const [p, then] of expected || []) {
+                        const now = Object.prototype.hasOwnProperty.call(hashes, p) ? hashes[p] : null;
+                        if (now !== then) {
+                            conflicts.push(p);
+                        }
+                    }
+                    if (conflicts.length > 0) {
+                        refuse(new ConflictError(conflicts));
+                        return;
+                    }
+                    const fs = tx.objectStore(FILES);
+                    for (const f of changeSet.files) {
+                        if (f.data === null) {
+                            fs.delete(f.path);
+                            delete hashes[f.path];
+                        } else {
+                            fs.put(f.data.slice(), f.path);
+                            hashes[f.path] = newHashes.get(f.path);
+                        }
+                    }
+                    state.hashes = hashes;
+                    state.changeSets = (state.changeSets || []).concat([record(changeSet, this.now())]);
+                    tx.objectStore(META).put(state, STATE);
+                    resolve(null);
+                };
+            });
+            if (refusal) {
+                throw refusal;
+            }
+            await finished;
         }
 
         async history() {
@@ -417,8 +569,8 @@
             if (!state) {
                 throw new StoreError('no working copy is open');
             }
-            const hashes = await hashAll(await this.readAll());
-            state.exportedHashes = Object.fromEntries(hashes);
+            state.exportedHashes = { ...state.hashes };
+            state.exportedAt = this.now();
             const tx = this.db.transaction([META], 'readwrite');
             tx.objectStore(META).put(state, STATE);
             await done(tx);
@@ -438,21 +590,27 @@
             if (!state.exportedHashes) {
                 return true;
             }
-            const now = await hashAll(await this.readAll());
+            const now = state.hashes || {};
             const then = state.exportedHashes;
             const thenPaths = Object.keys(then);
-            if (thenPaths.length !== now.size) {
+            if (thenPaths.length !== Object.keys(now).length) {
                 return true;
             }
-            return thenPaths.some(p => now.get(p) !== then[p]);
+            return thenPaths.some(p => now[p] !== then[p]);
         }
 
         async status() {
             const state = await this.state();
+            const changed = await this.changedSinceExport();
+            // Until the first export, the working copy is compared with the
+            // zip it was imported from.
+            const since = state && state.exportedAt ? 'last export' : 'import';
             return {
                 kind: this.kind,
                 label: state && state.source ? `${this.label}: ${state.source}` : this.label,
-                changedSinceExport: await this.changedSinceExport(),
+                title: 'Zip mode: the working copy is kept in this browser until you export it',
+                detail: `${changed ? 'changed' : 'unchanged'} since ${since}`,
+                changedSinceExport: changed,
             };
         }
     }
@@ -487,44 +645,49 @@
             return files;
         }
 
+        /** expected is what the session read of paths: Map<path, sha256|null>. */
+        expected(paths) {
+            return new Map(paths.map(p => [p, this.hashes.has(p) ? this.hashes.get(p) : null]));
+        }
+
         /**
          * conflicts re-reads the given paths and returns those whose content
          * differs from what was read: changed, removed, or created since.
          */
         async conflicts(paths) {
-            const out = [];
-            for (const p of paths) {
-                const data = await this.store.readFile(p);
-                const now = data === null ? null : await hashBytes(data);
-                const then = this.hashes.has(p) ? this.hashes.get(p) : null;
-                if (now !== then) {
-                    out.push(p);
-                }
-            }
-            return out;
+            return checkExpected(this.store, this.expected(paths));
         }
 
-        /**
-         * save writes one named change set: {reason, files: [{path, data}]}
-         * (data null deletes the file). It refuses with a ConflictError,
-         * writing nothing, when any file it touches changed since it was
-         * read, and with a StoreError for anything but library files.
-         * Returns the change set's record.
-         */
-        async save(changeSet) {
-            const cs = normalizeChangeSet(changeSet);
-            const conflicts = await this.conflicts(cs.files.map(f => f.path));
-            if (conflicts.length > 0) {
-                throw new ConflictError(conflicts);
-            }
-            await this.store.writeChangeSet(cs);
-            for (const f of cs.files) {
+        async recordSaved(files) {
+            for (const f of files) {
                 if (f.data === null) {
                     this.hashes.delete(f.path);
                 } else {
                     this.hashes.set(f.path, await hashBytes(f.data));
                 }
             }
+        }
+
+        /**
+         * save writes one named change set: {reason, files: [{path, data}]}
+         * (data null deletes the file). The store refuses it with a
+         * ConflictError, writing nothing, when any file it touches changed
+         * since it was read; a StoreError refuses anything but library
+         * files. A PartialWriteError says which files were written: the
+         * session records those as saved, so the next save of them isn't
+         * taken for a conflict. Returns the change set's record.
+         */
+        async save(changeSet) {
+            const cs = normalizeChangeSet(changeSet);
+            try {
+                await this.store.writeChangeSet(cs, this.expected(cs.files.map(f => f.path)));
+            } catch (err) {
+                if (err instanceof PartialWriteError) {
+                    await this.recordSaved(cs.files.filter(f => err.written.includes(f.path)));
+                }
+                throw err;
+            }
+            await this.recordSaved(cs.files);
             const history = await this.store.history();
             return history[history.length - 1];
         }
@@ -581,9 +744,20 @@
         }
     }
 
+    /** badgeOf is the toolbar badge for a store's status(): {text, title}. */
+    function badgeOf(status) {
+        return {
+            text: status.detail ? `${status.label} · ${status.detail}` : status.label,
+            title: status.title || '',
+        };
+    }
+
     const api = {
         StoreError,
         ConflictError,
+        PartialWriteError,
+        checkExpected,
+        badgeOf,
         isLibraryPath,
         hashBytes,
         normalizeChangeSet,
