@@ -1,0 +1,210 @@
+# Parser libraries
+
+A **parser library** is a folder of self-validating parsers arranged by platform, then software version, then command. A **self-validating parser** is a template, an optional schema, its samples, the approved output for each sample, and a manifest saying what it is for and how it was made. Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
+
+This page describes format version 1 of the folders and files, the rules the loader enforces, the library digest, and the `gottp` command. The Go API is in the packages `github.com/roc-ops/gottp/parser` and `github.com/roc-ops/gottp/library`.
+
+## Layout
+
+```
+<library>/
+  library.yaml
+  guard.yaml                       # optional: accepted findings for the whole library
+  <platform>/
+    platform.yaml
+    <software_version>/            # "unknown" is an ordinary software version
+      <command_stem>/              # a parser folder
+        manifest.yaml
+        template.ttp
+        schema.yang                # optional
+        guard.yaml                 # optional: accepted findings for this parser
+        samples/<name>.txt         # each sample has an entry in the manifest
+        expected/<name>.json       # the approved output for samples/<name>.txt
+        evidence/<file>.txt        # version evidence, named by a sample's version_evidence
+```
+
+A parser folder is also valid on its own, without a library around it (`parser.Load`).
+
+Dotfiles and dot folders (such as `.git`) and `*.md` files are allowed anywhere and ignored by the loader. Any other file the loader doesn't expect is an error. Symlinks are an error.
+
+## Names: the cleanup rule
+
+The manifests and `platform.yaml` files are the truth; folder names are derived from them with one rule (`parser.CleanName`):
+
+1. lowercase everything;
+2. replace each run of characters outside `[a-z0-9]` with one `-`;
+3. trim leading and trailing dashes.
+
+`15.2(4)M3` becomes `15-2-4-m3`, and `Cisco IOS-XE` becomes `cisco-ios-xe`. A field with no ASCII letter or digit has no folder name and is an error.
+
+| Folder | Must be |
+|---|---|
+| `<platform>` | the cleaned `platform` of its `platform.yaml` |
+| `<software_version>` | the cleaned `software_version` of every manifest in it |
+| `<command_stem>` | the manifest's `command_stem`, which must already be clean |
+
+## `library.yaml`
+
+```yaml
+description: Parsers for our lab devices.
+format_version: 1
+id: 0b9f6a1c-3d2e-4f50-8a7b-6c5d4e3f2a10
+name: lab-parsers
+schema:
+  namespace_base: urn:example:parsers
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `format_version` | yes | The folder format version, `1`. It is not the library's version. |
+| `id` | yes | A random lowercase UUID written when the library is created. It ties the library to its anonymizer key, which is kept outside the library. |
+| `name` | yes | The library's name. |
+| `description` | no | Free text. |
+| `schema.namespace_base` | no | Base of schema namespaces. Default `urn:gottp:parser`. A `schema:` block must set it. |
+
+A library has no version field. Its version identity is its library digest.
+
+## `platform.yaml`
+
+```yaml
+display_name: Example OS (lab)
+platform: Example OS
+schema:
+  namespace_base: urn:example:os
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `platform` | yes | The exact string every manifest under this platform must hold. |
+| `display_name` | no | A name to show. |
+| `schema.namespace_base` | no | Overrides the library's namespace base for this platform. |
+
+## `manifest.yaml`
+
+```yaml
+format_version: 1
+platform: Example OS
+software_version: 1.2(3)A
+command: show interfaces brief
+command_stem: show-interfaces-brief
+provenance:
+  generator: human
+  gottp_version: v0.4.0
+  created: 2026-12-01T10:00:00Z
+  human_edited: true
+samples:
+  edge-1:
+    software_version: 1.2(3)A
+    version_source: evidence
+    version_evidence: evidence/edge-1-version.txt
+  edge-2:
+    software_version: unknown
+    version_source: unknown
+sensitive:
+  interfaces.description: description
+```
+
+Identity:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `format_version` | yes | `1`. |
+| `platform` | yes | Must equal the `platform` of the platform's `platform.yaml` exactly. |
+| `software_version` | yes | The software version, or `unknown`. |
+| `command` | yes | The full command, with no alias expansion. |
+| `command_stem` | yes | The cleaned form of `command` (the cleanup rule below); the parser folder is named after it. |
+
+`provenance` (required, with `generator`):
+
+| Field | Meaning |
+|---|---|
+| `generator` | `heuristic`, `model`, `hybrid` or `human`. |
+| `model_id`, `model_version` | The model that generated the template. |
+| `generator_version` | The generator or prompt version. |
+| `gottp_version` | The gottp version that last checked the parser. |
+| `created`, `accepted` | RFC 3339 timestamps. |
+| `human_edited` | Whether a person edited the template. |
+| `reference_doc` | `name` and `hash` (`sha256:<hex>`) of the vendor documentation used; never its text. |
+| `previous` | The earlier revision's provenance, kept when a parser is replaced. |
+
+`samples` holds one entry per `samples/<name>.txt`, keyed by `<name>` (a lowercase letter or digit, then lowercase letters, digits, `.`, `_` or `-`; lowercase only, so two names can never clash on a case-insensitive file system):
+
+| Field | Required | Meaning |
+|---|---|---|
+| `software_version` | yes | The sample's software version. |
+| `version_source` | yes | How it is known: `evidence` (confirmed by version evidence), `asserted` (a person said so; unconfirmed) or `unknown` (then `software_version` is `unknown`). |
+| `version_evidence` | with `evidence` only | `evidence/<file>.txt`, the captured `show version` style output. |
+| `anonymized` | no | `true` once the anonymizer has rewritten the sample. |
+| `anonymizer_rules_version` | exactly when `anonymized` is true | The anonymizer rules version used. |
+
+`sensitive` maps a variable path to a finding kind for the sample guard: `asn`, `description`, `domain`, `email`, `hostname`, `ipv4`, `ipv6`, `mac`, `secret`, `serial` or `username` adds a tag, and `none` removes a default one.
+
+The template alone holds ignored lines (as `void` groups) and the schema binding (`yang=`); the manifest repeats neither.
+
+## Loading
+
+The YAML files are decoded strictly. Each of these is an error:
+
+- a field gottp doesn't know, a duplicate key, an anchor or alias, or more than one YAML document;
+- a value of the wrong YAML type. A string field needs a string, so quote values YAML reads as numbers: `software_version: "9.0"`;
+- a missing required field, or a value outside its allowed set or pattern.
+
+The loader also fails on:
+
+- a folder name that isn't the cleaned form of its field;
+- a manifest whose `platform` differs from its `platform.yaml`;
+- a parser in the wrong software version folder;
+- two different software versions in one folder that clean to the same name (a collision after cleanup);
+- a `command_stem` that isn't the cleaned form of `command` (so two parsers for one command can never sit under one software version);
+- an unexpected file or folder;
+- a missing `library.yaml`, `platform.yaml`, `manifest.yaml` or `template.ttp`;
+- a sample without a manifest entry, or an entry without its sample; an approved output without its sample; version evidence that is missing or that no sample names;
+- a sample with `version_source: evidence` whose `software_version` disagrees with the parser's.
+
+Every error names its file, relative to the library root. `library.Load` checks every parser it can, so one broken parser doesn't hide another; it returns all the problems together with the parsers that loaded cleanly.
+
+## JSON Schemas
+
+The published JSON Schemas (draft 2020-12) let a text editor check the files as you type:
+
+- [`library/schemas/library.schema.json`](../library/schemas/library.schema.json)
+- [`library/schemas/platform.schema.json`](../library/schemas/platform.schema.json)
+- [`parser/schemas/manifest.schema.json`](../parser/schemas/manifest.schema.json)
+
+They follow the strict decoders, which are what gottp uses at run time; gottp doesn't evaluate the schemas itself. The folder and cross-file rules above are checked only by the loader.
+
+Known gaps, where a schema accepts something the decoder rejects:
+
+- An integer written with a fraction, such as `format_version: 1.0`. JSON Schema counts `1.0` as the integer `1`; the decoder rejects it as a float.
+- An impossible day of the month, such as `2026-02-30T10:00:00Z`. The schemas check each part's range; the decoder also checks the calendar.
+
+`guard.yaml` is allowed in the layout but not yet validated; its format and schema come with the sample guard.
+
+## Library digest
+
+The library digest is the library's only version identity, written `sha256:<hex>`. It is computed on demand and never stored.
+
+It covers the library's file set: every regular file under the root except dotfiles and dot folders. This is the file set a zip export of the library holds. For each file, in byte-wise order of its library-relative path, the SHA-256 takes the path, a zero byte, the file's length as an 8-byte big-endian integer, and the file's bytes. The same contents always give the same digest, and any change to a path or a byte gives a new one.
+
+## The `gottp` command
+
+`gottp` is a nested module, `cmd/gottp`, and needs Go 1.25:
+
+```bash
+cd cmd/gottp && go build -o gottp .
+```
+
+| Command | Does |
+|---|---|
+| `gottp init [--name <name>] [--description <text>] [--dry-run] [<dir>]` | Writes `library.yaml` with a fresh `id` into `<dir>` (default: the current folder). Refuses a folder holding anything but dotfiles, and a folder inside another library. The name defaults to the folder's name. |
+| `gottp info [--library <dir>]` | Prints the name, `id`, `format_version`, digest and parser counts per platform and software version. |
+| `gottp version` | Prints the gottp version. |
+
+Shared rules:
+
+- `--library <dir>` names the library root. Without it, gottp uses the nearest folder holding `library.yaml`, walking up from the current folder.
+- Parsers and samples are named by library-relative path ids: `<platform>/<software_version>/<command_stem>[/samples/<name>]` (`library.ParseID`).
+- `--format text|json` picks the output format.
+- Writes never overwrite and each file is written atomically (a temporary file, then a rename). A command that writes several files is atomic per file, not as a set.
+- Exit codes: `0` ok, `1` a check failed, `2` the library or the invocation is broken, `3` the sample guard blocked.
+- Writes never overwrite an existing file. Each file is written to a temporary file and linked into place, so it appears whole or not at all. `--dry-run` prints the files a command would write and writes nothing.

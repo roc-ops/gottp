@@ -80,3 +80,28 @@ jobs:
 
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
+
+  # The gottp command is a nested module on Go 1.25 (the engine packages
+  # stay on the root module's Go version). The root jobs don't reach it.
+  cmd-gottp:
+    name: cmd/gottp (Go 1.25)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cmd/gottp
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cmd/gottp/go.mod
+          cache-dependency-path: cmd/gottp/go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test -race
+        run: go test -race -count=1 ./...
+
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...

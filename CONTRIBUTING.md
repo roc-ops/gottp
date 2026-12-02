@@ -34,6 +34,8 @@ This document covers setting up a development environment, running the tests, an
 
 - `gottp.go`, `doc.go`, ...: the public API (package `gottp`).
 - `api/python/`: the Python-style API behind `NewParser`.
+- `parser/`, `library/`: the engine for self-validating parsers and parser libraries (see [docs/PARSER_LIBRARY.md](docs/PARSER_LIBRARY.md)). Their JSON Schemas are in `parser/schemas/` and `library/schemas/`.
+- `cmd/gottp/`: the `gottp` command, a nested module on Go 1.25.
 - `internal/`: the parser, compiler, runtime, pattern engine, functions, macros, formatters and YANG validation.
 - `test/`: integration tests. `test/comparison/` compares GoTTP with Python TTP; `test/ttpsuite/` replays TTP 0.10.1's own test suite and the gottp issue repros.
 - `examples/`: runnable example programs.
@@ -54,6 +56,16 @@ GOTTP_PYTHON=/path/to/.venv-ttp/bin/python go test ./...
 Without Python TTP 0.10.1, `test/comparison` **fails**; it doesn't skip. To skip it on purpose, set `GOTTP_SKIP_PYTHON_TTP=1`. The differential tests in `internal/pyre`, `internal/pymethod` and others compare with Python 3.12 and skip when `GOTTP_PYTHON` isn't set.
 
 CI also runs `go vet ./...`, `go test -race`, staticcheck and `GOOS=js GOARCH=wasm go build ./...`.
+
+### The gottp command
+
+`cmd/gottp` is its own module on Go 1.25, so `go test ./...` at the root doesn't reach it. Test it from its folder (with an older Go, `GOTOOLCHAIN=auto` downloads 1.25):
+
+```bash
+cd cmd/gottp && go test -race ./...
+```
+
+While its `go.mod` points at the engine through `replace github.com/roc-ops/gottp => ../..`, `go install github.com/roc-ops/gottp/cmd/gottp@<version>` cannot work: `go install` refuses modules with `replace` directives. To make the command installable at a release, drop the `replace`, require the released root module version, and tag the nested module as well (`cmd/gottp/vX.Y.Z` beside `vX.Y.Z`).
 
 ### Comparison Tests
 
