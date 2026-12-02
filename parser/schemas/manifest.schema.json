@@ -83,7 +83,8 @@
         "version_source": {"description": "How the software version is known.", "enum": ["evidence", "asserted", "unknown"]},
         "version_evidence": {"type": "string", "pattern": "^evidence/[a-z0-9][a-z0-9._-]*\\.txt$"},
         "anonymized": {"type": "boolean"},
-        "anonymizer_rules_version": {"type": "integer", "minimum": 1}
+        "anonymizer_rules_version": {"type": "integer", "minimum": 1},
+        "expect_empty": {"description": "The sample's command legitimately prints nothing to record: gate 2 wants output with no record, and fails one with records.", "type": "boolean"}
       },
       "allOf": [
         {

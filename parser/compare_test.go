@@ -3,6 +3,7 @@ package parser_test
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/roc-ops/gottp/parser"
@@ -122,5 +123,18 @@ func TestDifferenceJSON(t *testing.T) {
 	want := `[{"path":"/a","kind":"missing","expected":1},{"path":"/b","kind":"extra","actual":null}]`
 	if string(b) != want {
 		t.Fatalf("got %s\nwant %s", b, want)
+	}
+}
+
+// Decoding stops at a nesting depth, as encoding/json does, rather than
+// recursing without bound.
+func TestCompareCapsNestingDepth(t *testing.T) {
+	deep := strings.Repeat("[", 10001) + strings.Repeat("]", 10001)
+	if _, err := parser.Compare([]byte(deep), []byte("[]")); err == nil || !strings.Contains(err.Error(), "nested") {
+		t.Fatalf("want a nesting error, got %v", err)
+	}
+	ok := strings.Repeat("[", 10000) + strings.Repeat("]", 10000)
+	if ds, err := parser.Compare([]byte(ok), []byte(ok)); err != nil || len(ds) != 0 {
+		t.Fatalf("depth 10000 must compare: %v %v", ds, err)
 	}
 }

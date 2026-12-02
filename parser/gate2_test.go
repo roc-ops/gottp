@@ -1,8 +1,10 @@
 package parser_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -47,6 +49,8 @@ type fixture struct {
 	schema     string            // "" for none
 	samples    map[string]string // name -> text
 	expected   map[string]string // name -> approved output
+	// expectEmpty lists the samples the manifest marks expect_empty.
+	expectEmpty []string
 }
 
 func (f fixture) fs() fstest.MapFS {
@@ -70,6 +74,9 @@ func (f fixture) fs() fstest.MapFS {
 	}
 	for _, n := range names {
 		fmt.Fprintf(&m, "  %s:\n    software_version: 1.2(3)A\n    version_source: asserted\n", n)
+		if slices.Contains(f.expectEmpty, n) {
+			m.WriteString("    expect_empty: true\n")
+		}
 		fsys["samples/"+n+".txt"] = &fstest.MapFile{Data: []byte(f.samples[n])}
 	}
 	for n, out := range f.expected {
@@ -195,4 +202,82 @@ func TestGate2TemplateMustBindToTheSchema(t *testing.T) {
 	if fs[0].TemplateLine != 1 || !strings.Contains(fs[0].Message, "other-module") {
 		t.Errorf("want the binding's template line and module, got:\n%s", describe(fs))
 	}
+}
+
+// Every data group must be bound with yang= or sit inside a bound group,
+// so every output value is checked against the schema. Void groups don't
+// count.
+func TestGate2EveryDataGroupMustBeCovered(t *testing.T) {
+	t.Run("unbound sibling", func(t *testing.T) {
+		tmpl := ifTemplate + "<group name=\"other\">\nTotal {{ total | DIGIT | to_int }}\n</group>\n"
+		res := gate2(t, fixture{template: tmpl, schema: ifSchema, samples: map[string]string{"edge-1": ifSample + "Total 2\n"}})
+		fs := wantGate2Fail(t, res, parser.RuleSchemaBinding)
+		if len(fs) != 1 || fs[0].TemplateLine != 4 || fs[0].Sample != "" || !strings.Contains(fs[0].Message, `"other"`) {
+			t.Errorf("want one schema-binding failure on group \"other\" (template line 4), got:\n%s", describe(fs))
+		}
+	})
+	t.Run("unbound parent", func(t *testing.T) {
+		tmpl := "<group name=\"dev\">\nDevice {{ host | WORD }}\n" + ifTemplate + "</group>\n"
+		res := gate2(t, fixture{template: tmpl, schema: ifSchema, samples: map[string]string{"edge-1": "Device edge-1\n" + ifSample}})
+		fs := wantGate2Fail(t, res, parser.RuleSchemaBinding)
+		if len(fs) != 1 || fs[0].TemplateLine != 1 || !strings.Contains(fs[0].Message, `"dev"`) {
+			t.Errorf("want one schema-binding failure on group \"dev\" (template line 1), got:\n%s", describe(fs))
+		}
+	})
+	t.Run("void groups don't count", func(t *testing.T) {
+		tmpl := "<group void=\"\">\nPort Address State {{ _start_ }}\n</group>\n" + ifTemplate
+		res := gate2(t, fixture{template: tmpl, schema: ifSchema, samples: map[string]string{"edge-1": "Port Address State\n" + ifSample}})
+		if !res.Passed {
+			t.Fatalf("want pass, got:\n%s", describe(res.Failures))
+		}
+	})
+}
+
+// ifNoneTemplate is ifTemplate with a void group for the line a device
+// prints when it has no interfaces.
+const ifNoneTemplate = "<group void=\"\">\nNo interfaces configured {{ _start_ }}\n</group>\n" + ifTemplate
+
+// A sample no bound group makes a record from fails gate 2, unless the
+// manifest marks it expect_empty; a marked sample with records fails too.
+func TestGate2EmptyOutput(t *testing.T) {
+	cases := map[string]fixture{
+		"empty sample":          {template: ifTemplate, schema: ifSchema, samples: map[string]string{"none": ""}, expected: map[string]string{"none": "[{}]"}},
+		"bound group no record": {template: ifNoneTemplate, schema: ifSchema, samples: map[string]string{"none": "No interfaces configured\n"}, expected: map[string]string{"none": "[{}]"}},
+	}
+	for name, f := range cases {
+		t.Run(name, func(t *testing.T) {
+			res := check(t, f)
+			s := res.Samples[0]
+			if res.Passed || s.Gate2 == nil || s.Gate2.Passed || s.Gate2.Failures[0].Rule != parser.RuleEmptyOutput {
+				t.Fatalf("want an empty-output gate 2 failure, got %+v", s)
+			}
+			if s.Compare == nil || !s.Compare.Passed {
+				t.Errorf("the output matches its approved output: %+v", s.Compare)
+			}
+			wantGate2Fail(t, gate2(t, f), parser.RuleEmptyOutput)
+
+			f.expectEmpty = []string{"none"}
+			if res := check(t, f); !res.Passed {
+				b, _ := json.MarshalIndent(res.Samples, "", "  ")
+				t.Fatalf("marked expect_empty, want pass, got %s", b)
+			}
+			if res := gate2(t, f); !res.Passed {
+				t.Fatalf("marked expect_empty, want gate 2 to pass, got:\n%s", describe(res.Failures))
+			}
+		})
+	}
+	t.Run("marked sample with records", func(t *testing.T) {
+		res := check(t, fixture{template: ifTemplate, schema: ifSchema, samples: map[string]string{"edge-1": ifSample},
+			expected: map[string]string{"edge-1": ifOutput}, expectEmpty: []string{"edge-1"}})
+		s := res.Samples[0]
+		if res.Passed || s.Gate2 == nil || s.Gate2.Passed || s.Gate2.Failures[0].Rule != parser.RuleExpectEmpty {
+			t.Fatalf("want an expect-empty gate 2 failure, got %+v", s)
+		}
+	})
+	t.Run("no schema, no gate 2", func(t *testing.T) {
+		plain := strings.Replace(ifTemplate, ` yang="example-os-1-2-3-a-show-interfaces-brief:interfaces/interface"`, "", 1)
+		if res := check(t, fixture{template: plain, samples: map[string]string{"none": ""}, expected: map[string]string{"none": "[{}]"}}); !res.Passed {
+			t.Fatalf("without a schema gate 2 doesn't apply, want pass: %+v", res.Samples)
+		}
+	})
 }

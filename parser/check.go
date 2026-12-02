@@ -2,6 +2,7 @@ package parser
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -148,6 +149,23 @@ type FailureReport struct {
 	// AllowlistVersion is the template allowlist version gate 1 checked
 	// against.
 	AllowlistVersion int `json:"allowlist_version"`
+	// Generator and HumanEdited are the parser's provenance, which decide
+	// StrictAllowlist: whether an allowlist breach failed (a generated
+	// template nobody edited) or only warned. A re-run needs them to
+	// reach the same verdict.
+	Generator       string `json:"generator"`
+	HumanEdited     bool   `json:"human_edited,omitempty"`
+	StrictAllowlist bool   `json:"strict_allowlist"`
+	// ExpectEmpty is true when the sample was marked as expecting output
+	// with no record (the manifest's expect_empty, or
+	// ParseOptions.ExpectEmpty).
+	ExpectEmpty bool `json:"expect_empty,omitempty"`
+	// ContextSamples are the parser's other samples whose lines a
+	// template-level gate 1 rule needs to judge the template as this run
+	// did: for each exclude() text the sample's own ignored lines don't
+	// hold, one sample whose do. Re-run the report with them in the
+	// parser.
+	ContextSamples []ContextSample `json:"context_samples,omitempty"`
 	// ApprovedOutput is the sample's approved output (absent when it is
 	// unapproved, or isn't JSON), and Output the parse's output (absent
 	// when the parse failed).
@@ -156,6 +174,22 @@ type FailureReport struct {
 	// Failures lists every failing rule: the parser-level failures, then
 	// the sample's gate 1, gate 2 and compare failures.
 	Failures []Failure `json:"failures"`
+}
+
+// ContextSample is a sample a failure report carries for its
+// template-level rules.
+type ContextSample struct {
+	Name  string `json:"name"`
+	Input string `json:"input"`
+}
+
+// ParseOptions are Parse's options.
+type ParseOptions struct {
+	// ExpectEmpty says the sample legitimately has nothing to record, as
+	// the manifest's expect_empty says of a library sample: gate 2 then
+	// wants output with no record. Without it, output with no record
+	// fails gate 2.
+	ExpectEmpty bool
 }
 
 func (p *Parser) ref() ParserRef {
@@ -170,7 +204,7 @@ func (p *Parser) ref() ParserRef {
 //
 // It returns an error only when the checks can't run (see Gate1).
 func (p *Parser) Check() (*CheckResult, error) {
-	g1, err := p.Gate1()
+	g1, g, err := p.gate1()
 	if err != nil {
 		return nil, err
 	}
@@ -201,11 +235,11 @@ func (p *Parser) Check() (*CheckResult, error) {
 		sr, run := r.sample(s, bySample[s.Name], true, len(res.Failures) > 0)
 		res.Samples = append(res.Samples, sr)
 		if sr.Status == StatusFail {
-			res.Reports = append(res.Reports, r.report(g1.AllowlistVersion, res.Failures, &s, sr, run))
+			res.Reports = append(res.Reports, r.report(g1.AllowlistVersion, res.Failures, &s, sr, run, p.contextSamples(g, s.Name)))
 		}
 	}
 	if len(p.Samples) == 0 && len(res.Failures) > 0 {
-		res.Reports = append(res.Reports, r.report(g1.AllowlistVersion, res.Failures, nil, SampleResult{}, nil))
+		res.Reports = append(res.Reports, r.report(g1.AllowlistVersion, res.Failures, nil, SampleResult{}, nil, nil))
 	}
 	res.Passed = len(res.Failures) == 0
 	for _, sr := range res.Samples {
@@ -218,25 +252,46 @@ func (p *Parser) Check() (*CheckResult, error) {
 // named name that need not be one of p's, and returns the output. It never
 // compares and never writes. A gate failure comes with a failure report.
 //
-// It returns an error only when the gates can't run (see Gate1).
-func (p *Parser) Parse(name string, text []byte) (*ParseResult, error) {
+// Gate 1's template-level rules (the exclude exception, which looks for
+// the excluded text in lines the samples ignore) are judged over p's own
+// samples and text together, as Check judges them; only text's own sample
+// failures are kept, so another sample's failures never fail it. The
+// sample has no manifest entry, so opts says whether it expects output
+// with no record; nil means it doesn't.
+//
+// It returns an error when name is empty, or when the gates can't run
+// (see Gate1).
+func (p *Parser) Parse(name string, text []byte, opts *ParseOptions) (*ParseResult, error) {
+	if name == "" {
+		return nil, errors.New("the sample needs a name")
+	}
+	if opts == nil {
+		opts = &ParseOptions{}
+	}
+	s := Sample{Name: name, Path: name, Text: text, Meta: SampleMeta{ExpectEmpty: opts.ExpectEmpty}}
+	// Gate 1 sees text under a name no sample can have (manifest names
+	// start with a lowercase letter or digit), so it can't be confused
+	// with one of p's samples.
 	q := *p
-	s := Sample{Name: name, Path: name, Text: text}
-	q.Samples = []Sample{s}
-	g1, err := q.Gate1()
+	inner := s
+	inner.Name = parseSampleName
+	q.Samples = append(append([]Sample{}, p.Samples...), inner)
+	g1, g, err := q.gate1()
 	if err != nil {
 		return nil, err
 	}
-	r := q.prepare()
+	r := p.prepare()
 	res := &ParseResult{
-		Kind: KindParse, FormatVersion: ResultFormatVersion, Parser: q.ref(),
+		Kind: KindParse, FormatVersion: ResultFormatVersion, Parser: p.ref(),
 		AllowlistVersion: g1.AllowlistVersion, Warnings: g1.Warnings,
 	}
 	var own []Failure
 	for _, f := range g1.Failures {
-		if f.Sample == "" {
+		switch f.Sample {
+		case "":
 			res.Failures = append(res.Failures, f)
-		} else {
+		case parseSampleName:
+			f.Sample = name
 			own = append(own, f)
 		}
 	}
@@ -252,10 +307,27 @@ func (p *Parser) Parse(name string, text []byte) (*ParseResult, error) {
 	}
 	res.Passed = sr.Status == StatusPass
 	if !res.Passed {
-		rep := r.report(g1.AllowlistVersion, res.Failures, &s, sr, run)
+		rep := r.report(g1.AllowlistVersion, res.Failures, &s, sr, run, q.contextSamples(g, parseSampleName))
 		res.Report = &rep
 	}
 	return res, nil
+}
+
+// parseSampleName is the name Parse gives its sample in gate 1.
+const parseSampleName = "<parse>"
+
+// contextSamples are the samples a report on sample needs for its
+// template-level rules (gate1.context).
+func (p *Parser) contextSamples(g *gate1, sample string) []ContextSample {
+	var out []ContextSample
+	for _, name := range g.context(sample) {
+		for _, s := range p.Samples {
+			if s.Name == name {
+				out = append(out, ContextSample{Name: s.Name, Input: string(s.Text)})
+			}
+		}
+	}
+	return out
 }
 
 // parserFailures are the failures of the template and schema alone that
@@ -337,14 +409,17 @@ func compareFailures(s Sample, output []byte) []Failure {
 }
 
 // report builds the failure report of sample s (nil for the parser alone).
-func (r *engineRun) report(allowlist int, parserFailures []Failure, s *Sample, sr SampleResult, run *sampleRun) FailureReport {
+func (r *engineRun) report(allowlist int, parserFailures []Failure, s *Sample, sr SampleResult, run *sampleRun, context []ContextSample) FailureReport {
+	prov := r.p.Manifest.Provenance
 	rep := FailureReport{
 		Kind: KindFailureReport, FormatVersion: ResultFormatVersion, Parser: r.p.ref(),
 		Template: string(r.p.Template), Schema: string(r.p.Schema), AllowlistVersion: allowlist,
+		Generator: prov.Generator, HumanEdited: prov.HumanEdited, StrictAllowlist: prov.StrictAllowlist(),
+		ContextSamples: context,
 	}
 	rep.Failures = append([]Failure{}, parserFailures...)
 	if s != nil {
-		rep.Sample, rep.Input = s.Name, string(s.Text)
+		rep.Sample, rep.Input, rep.ExpectEmpty = s.Name, string(s.Text), s.Meta.ExpectEmpty
 		if s.Expected != nil && json.Valid(s.Expected) {
 			rep.ApprovedOutput = append(json.RawMessage(nil), s.Expected...)
 		}

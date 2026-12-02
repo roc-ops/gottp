@@ -137,6 +137,7 @@ Identity:
 | `version_evidence` | with `evidence` only | `evidence/<file>.txt`, the captured `show version` style output. |
 | `anonymized` | no | `true` once the anonymizer has rewritten the sample. |
 | `anonymizer_rules_version` | exactly when `anonymized` is true | The anonymizer rules version used. |
+| `expect_empty` | no | `true` when the sample's command legitimately prints nothing to record (for example "no neighbors"). Gate 2 then wants output with no record and fails output with records. Without it, output with no record fails gate 2. |
 
 `sensitive` maps a variable path to a finding kind for the sample guard: `asn`, `description`, `domain`, `email`, `hostname`, `ipv4`, `ipv6`, `mac`, `secret`, `serial` or `username` adds a tag, and `none` removes a default one.
 
@@ -254,9 +255,14 @@ Every allowed feature except `yang` gives the same output in gottp and Python TT
 | Rule | Fails when |
 |---|---|
 | `schema-module` | `schema.yang` doesn't load on its own: a syntax error, an unknown type, an import (a standalone schema imports nothing), or anything but exactly one `module` statement. Gate 2 then validates no sample. |
-| `schema-binding` | No group binds to the schema's module with `yang="<module>:<path>"`, or a `yang=` names another module. |
+| `schema-binding` | No group binds to the schema's module with `yang="<module>:<path>"`, a `yang=` names another module, or a data group is neither bound with `yang=` nor inside a bound group (so some output would go unchecked). Void groups make no output and don't count. Only the outermost uncovered group is reported. |
 | `yang-error` | The output breaks the schema: a missing mandatory leaf, a value outside its type, a path that names no node. |
 | `yang-warning` | YANG validation warns about the output: a field the schema doesn't define, a list entry without its key. |
+| `empty-output` | No bound group made a record from the sample (the output is `[{}]`), so nothing in it was checked, and the sample isn't marked `expect_empty`. |
+| `expect-empty` | The sample is marked `expect_empty`, but the output has records. |
+| `non-finite-number` | The output holds NaN or an infinity (for example `to_float` of `nan`), which JSON can't hold. Python TTP writes `NaN` and `Infinity`, which aren't JSON, so gottp fails loudly instead. This is a gate 2 failure when gate 2 runs, otherwise a gate 1 failure. |
+
+The output is written as Python TTP writes JSON: a float that is a whole number keeps its `.0` (`to_float` of `3` is `3.0`, `to_int` is `3`), other floats are written as Python's `repr` writes them (`1e+20`), and `&`, `<` and `>` are written as they are. Keys are sorted and the output is compact (no spaces). A non-ASCII character is written as a `\uXXXX` escape, as Python's `json.dumps` writes it.
 
 A `yang-error` or `yang-warning` failure carries gottp's validation error (`parser.ValidationError`: severity, message, module, group, YANG path, field, and the sample line and column) and the template line of the bound group. No type from gottp's internal YANG packages appears in the API.
 
@@ -291,9 +297,25 @@ The check passes only when there is at least one sample and every sample passes.
 
 Parser-level failures (gate 1 template failures, gate 2 `schema-module` and `schema-binding`, `schema-missing`, `no-samples`) are listed once, in the check result's `failures`, and fail every sample.
 
+### Parse
+
+`(*parser.Parser).Parse(name, text, opts)` runs gate 1 and gate 2 on any sample text and returns a `parse` result with the output. It never compares. The name must not be empty. Gate 1's template-level rules (the `exclude` header exception, which looks for the excluded text in lines the samples ignore) are judged over the parser's own samples and the new text together, as `Check` judges them. Only the new sample's own sample failures are kept, so another sample's failure never fails it, and its name may equal a library sample's.
+
+An ad-hoc sample has no manifest entry, so nothing marks it `expect_empty`: output with no record fails gate 2 unless `opts.ExpectEmpty` is set (`gottp parse --expect-empty`).
+
 ### Failure reports
 
-Every failing sample gets a failure report: enough to reproduce the failure without the parser folder. It holds the parser's identity, the sample's name and text, the template, the schema, the template allowlist version, the approved output and the output, and every failing rule (the parser-level failures first, then the sample's gate 1, gate 2 and compare failures). Running the report's template, schema and input again gives the same failures. A parser with no samples and a parser-level failure gets one report with no sample. An unapproved sample with no failure gets none.
+Every failing sample gets a failure report: enough to reproduce the failure without the parser folder. It holds:
+
+- the parser's identity;
+- the sample's name and text, and `expect_empty` when the sample was marked;
+- the template and the schema;
+- the template allowlist version, and the provenance that decides whether an allowlist breach fails or warns: `generator`, `human_edited` and the resulting `strict_allowlist`;
+- `context_samples`: the parser's other samples whose lines a template-level gate 1 rule needs. For each `exclude()` text that the sample's own ignored lines don't hold, it carries one sample whose ignored lines do. A sample without the table header needs one to keep the exclude exception;
+- the approved output and the output;
+- every failing rule: the parser-level failures first, then the sample's gate 1, gate 2 and compare failures.
+
+Running the report's template and schema again, with a provenance made from the report and the context samples in the parser, on the report's input gives the same failures. A parser with no samples and a parser-level failure gets one report with no sample. An unapproved sample with no failure gets none.
 
 The report carries the sample's text in full, so it holds real device data. Reports are written only by front ends, and writing one to a file is a way out of the machine that the sample guard will check (a later slice).
 
@@ -342,7 +364,7 @@ cd cmd/gottp && go build -o gottp .
 |---|---|
 | `gottp init [--name <name>] [--description <text>] [--dry-run] [<dir>]` | Writes `library.yaml` with a fresh `id` into `<dir>` (default: the current folder). Refuses a folder holding anything but dotfiles, and a folder inside another library. The name defaults to the folder's name. |
 | `gottp info [--library <dir>]` | Prints the name, `id`, `format_version`, digest and parser counts per platform and software version. |
-| `gottp parse [--library <dir>] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id; the sample file can be anywhere. With `--format json` it prints a `parse` result. A broken library is exit 2, even when the named parser loads. |
+| `gottp parse [--library <dir>] [--expect-empty] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id (a leading `./` and a trailing `/` are dropped); the sample file can be anywhere, and its name without the extension is the sample name (the whole name for a file such as `.txt`). `--expect-empty` says the sample legitimately has nothing to record. With `--format json` it prints a `parse` result. A broken library is exit 2, even when the named parser loads. |
 | `gottp version` | Prints the gottp version. |
 
 Shared rules:

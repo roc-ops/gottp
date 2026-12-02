@@ -160,3 +160,13 @@ func TestLoads(t *testing.T) {
 		}
 	}
 }
+
+func TestDumpsCompact(t *testing.T) {
+	got, err := DumpsCompact(map[string]interface{}{"b": []interface{}{3.0, 3, "<a&b>"}, "a": map[string]interface{}{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"a":{},"b":[3.0,3,"<a&b>"]}`; got != want {
+		t.Errorf("DumpsCompact = %s, want %s", got, want)
+	}
+}

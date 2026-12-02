@@ -38,11 +38,12 @@
       "required": ["rule", "message"],
       "properties": {
         "rule": {
-          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, yang-error, yang-warning. Check: no-samples, schema-missing, output-mismatch, approved-output.",
+          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Check: no-samples, schema-missing, output-mismatch, approved-output.",
           "enum": [
             "compile", "parse", "unmatched-line", "ignore-outside-void", "ignore-pattern", "catch-all",
             "uncaptured-digits", "outside-group", "double-match", "dropped-match", "allowlist",
-            "schema-module", "schema-binding", "yang-error", "yang-warning",
+            "schema-module", "schema-binding", "yang-error", "yang-warning", "empty-output", "expect-empty",
+            "non-finite-number",
             "no-samples", "schema-missing", "output-mismatch", "approved-output"
           ]
         },
@@ -171,7 +172,7 @@
       "description": "Enough to reproduce a failure: sample text, template, schema, outputs and every failing rule.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "format_version", "parser", "template", "allowlist_version", "failures"],
+      "required": ["kind", "format_version", "parser", "template", "allowlist_version", "generator", "strict_allowlist", "failures"],
       "properties": {
         "kind": {"const": "failure-report"},
         "format_version": {"const": 1},
@@ -181,6 +182,20 @@
         "template": {"description": "template.ttp.", "type": "string"},
         "schema": {"description": "schema.yang, when the parser has one.", "type": "string"},
         "allowlist_version": {"$ref": "#/$defs/allowlist_version"},
+        "generator": {"description": "The parser's provenance generator.", "enum": ["heuristic", "model", "hybrid", "human"]},
+        "human_edited": {"description": "The parser's provenance human_edited.", "type": "boolean"},
+        "strict_allowlist": {"description": "Whether an allowlist breach failed (a generated template nobody edited) rather than warned.", "type": "boolean"},
+        "expect_empty": {"description": "The sample was marked as expecting output with no record.", "type": "boolean"},
+        "context_samples": {
+          "description": "Other samples of the parser whose lines a template-level gate 1 rule (the exclude exception) needs to judge the template as the run did. Re-run the report with them in the parser.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "input"],
+            "properties": {"name": {"type": "string", "minLength": 1}, "input": {"type": "string"}}
+          }
+        },
         "approved_output": {"description": "The sample's approved output."},
         "output": {"description": "The parse's output."},
         "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}}

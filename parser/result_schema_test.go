@@ -2,6 +2,14 @@ package parser_test
 
 import (
 	"encoding/json"
+	"go/ast"
+	goparser "go/parser"
+	"go/token"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -78,5 +86,65 @@ func TestResultSchemaRejects(t *testing.T) {
 		if err := s.Validate(v); err == nil {
 			t.Errorf("%s: the schema accepted %s", name, doc)
 		}
+	}
+}
+
+// The result schema's rule enum lists exactly the parser.Rule* constants,
+// read from the package's source.
+func TestResultSchemaRuleEnumMatchesConstants(t *testing.T) {
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := goparser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok || gd.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				vs := spec.(*ast.ValueSpec)
+				for i, n := range vs.Names {
+					if !strings.HasPrefix(n.Name, "Rule") || i >= len(vs.Values) {
+						continue
+					}
+					lit, ok := vs.Values[i].(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						t.Fatalf("%s is not a string literal", n.Name)
+					}
+					v, _ := strconv.Unquote(lit.Value)
+					want = append(want, v)
+				}
+			}
+		}
+	}
+	var doc struct {
+		Defs struct {
+			Failure struct {
+				Properties struct {
+					Rule struct {
+						Enum []string `json:"enum"`
+					} `json:"rule"`
+				} `json:"properties"`
+			} `json:"failure"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(parser.ResultSchema(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := doc.Defs.Failure.Properties.Rule.Enum
+	sort.Strings(got)
+	sort.Strings(want)
+	if len(want) < 10 || !reflect.DeepEqual(got, want) {
+		t.Errorf("schema rule enum = %v\nRule* constants = %v", got, want)
 	}
 }

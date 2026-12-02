@@ -106,6 +106,13 @@ const sampleInput = "Default_Input"
 // It returns an error only when it cannot run: the allowlist version is
 // missing for a generated template or unknown to this gottp.
 func (p *Parser) Gate1() (*Gate1Result, error) {
+	res, _, err := p.gate1()
+	return res, err
+}
+
+// gate1 is Gate1, also returning the run, which knows the lines each
+// sample ignored.
+func (p *Parser) gate1() (*Gate1Result, *gate1, error) {
 	prov := p.Manifest.Provenance
 	version := LatestAllowlistVersion()
 	switch {
@@ -114,11 +121,11 @@ func (p *Parser) Gate1() (*Gate1Result, error) {
 	case prov.Generated():
 		// Load's decoder already rejects a generated template without an
 		// allowlist version; this guards a Parser built by hand.
-		return nil, fmt.Errorf("provenance.allowlist_version is missing: a generated template (generator %s) is checked against the allowlist version it was accepted under", prov.Generator)
+		return nil, nil, fmt.Errorf("provenance.allowlist_version is missing: a generated template (generator %s) is checked against the allowlist version it was accepted under", prov.Generator)
 	}
 	allow, err := TemplateAllowlist(version)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	g := &gate1{p: p, allow: allow, strict: prov.StrictAllowlist()}
 	g.run()
@@ -132,7 +139,7 @@ func (p *Parser) Gate1() (*Gate1Result, error) {
 	sortFailures(res.Failures)
 	sortFailures(res.Warnings)
 	res.Passed = len(res.Failures) == 0
-	return res, nil
+	return res, g, nil
 }
 
 type gate1 struct {
@@ -142,10 +149,12 @@ type gate1 struct {
 	info     *templateInfo
 	failures []Failure
 	warnings []Failure
-	// ignored lists the text of every sample line only void groups
-	// matched, for the exclude exception.
-	ignored []string
+	// ignored lists every sample line only void groups matched, for the
+	// exclude exception.
+	ignored []ignoredLine
 }
+
+type ignoredLine struct{ sample, text string }
 
 func (g *gate1) fail(f Failure) { g.failures = append(g.failures, f) }
 
@@ -479,7 +488,7 @@ func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
 			g.doubleMatch(at, voidLines, dataLines, others)
 		}
 		if len(data) == 0 {
-			g.ignored = append(g.ignored, line)
+			g.ignored = append(g.ignored, ignoredLine{s.Name, line})
 			continue
 		}
 		// Rule 8: every captured value reaches the output.
@@ -550,9 +559,10 @@ func captured(matches []*compiled.MatchMapping, col int) bool {
 	return false
 }
 
-// excludeCondition checks the exclude exception: its text must be in a
-// line a void group ignores, in at least one sample.
-func (g *gate1) excludeCondition() {
+// excludeTexts lists the text of every exclude() the header exception
+// may allow (on a data-group variable, one literal text argument), in
+// template order; a breach of its form is reported elsewhere.
+func (g *gate1) excludeTexts(fn func(l *tmplLine, v *tmplVar, name, text string)) {
 	g.eachLine(func(l *tmplLine) {
 		if l.group.void {
 			return
@@ -566,19 +576,57 @@ func (g *gate1) excludeCondition() {
 				if !a.oneQuotedString() || !literalText(c.Strs[0]) {
 					continue // already a breach
 				}
-				found := false
-				for _, ig := range g.ignored {
-					if strings.Contains(ig, c.Strs[0]) {
-						found = true
-						break
-					}
-				}
-				if !found {
-					g.breach(l, 0, "", "{{ %s }}: %s(%q) is allowed only to drop a header a void group ignores, and no ignored line of any sample holds %q", v.text, c.Name, c.Strs[0], c.Strs[0])
-				}
+				fn(l, v, c.Name, c.Strs[0])
 			}
 		}
 	})
+}
+
+// ignoredIn reports whether a line sample ignored holds text; any sample
+// for "".
+func (g *gate1) ignoredIn(sample, text string) bool {
+	for _, ig := range g.ignored {
+		if (sample == "" || ig.sample == sample) && strings.Contains(ig.text, text) {
+			return true
+		}
+	}
+	return false
+}
+
+// excludeCondition checks the exclude exception: its text must be in a
+// line a void group ignores, in at least one sample.
+func (g *gate1) excludeCondition() {
+	g.excludeTexts(func(l *tmplLine, v *tmplVar, name, text string) {
+		if !g.ignoredIn("", text) {
+			g.breach(l, 0, "", "{{ %s }}: %s(%q) is allowed only to drop a header a void group ignores, and no ignored line of any sample holds %q", v.text, name, text, text)
+		}
+	})
+}
+
+// context lists the other samples whose ignored lines a template-level
+// rule needs to judge the template as it does with sample in it: for
+// each exclude text sample's own ignored lines don't hold, the first
+// other sample (by name) whose do. Sorted by name.
+func (g *gate1) context(sample string) []string {
+	if g == nil || g.info == nil {
+		return nil
+	}
+	var out []string
+	g.excludeTexts(func(_ *tmplLine, _ *tmplVar, _, text string) {
+		if g.ignoredIn(sample, text) {
+			return
+		}
+		for _, s := range g.p.Samples {
+			if s.Name != sample && g.ignoredIn(s.Name, text) {
+				if !containsString(out, s.Name) {
+					out = append(out, s.Name)
+				}
+				return
+			}
+		}
+	})
+	sort.Strings(out)
+	return out
 }
 
 func sortFailures(fs []Failure) {

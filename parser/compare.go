@@ -72,7 +72,7 @@ type jsonValue struct {
 func decodeExact(data []byte) (*jsonValue, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	v, err := decodeValue(dec)
+	v, err := decodeValue(dec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,11 @@ func decodeExact(data []byte) (*jsonValue, error) {
 	return v, nil
 }
 
-func decodeValue(dec *json.Decoder) (*jsonValue, error) {
+// maxDepth is the deepest nesting of arrays and objects decodeValue reads,
+// as encoding/json caps it.
+const maxDepth = 10000
+
+func decodeValue(dec *json.Decoder, depth int) (*jsonValue, error) {
 	tok, err := dec.Token()
 	if err != nil {
 		if err == io.EOF {
@@ -100,11 +104,14 @@ func decodeValue(dec *json.Decoder) (*jsonValue, error) {
 	case string:
 		return &jsonValue{kind: 's', s: t}, nil
 	case json.Delim:
+		if depth >= maxDepth {
+			return nil, fmt.Errorf("JSON nested more than %d levels deep", maxDepth)
+		}
 		switch t {
 		case '[':
 			v := &jsonValue{kind: 'a', arr: []*jsonValue{}}
 			for dec.More() {
-				el, err := decodeValue(dec)
+				el, err := decodeValue(dec, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -123,7 +130,7 @@ func decodeValue(dec *json.Decoder) (*jsonValue, error) {
 				if _, dup := v.obj[k]; dup {
 					return nil, fmt.Errorf("object key %q is repeated", k)
 				}
-				el, err := decodeValue(dec)
+				el, err := decodeValue(dec, depth+1)
 				if err != nil {
 					return nil, err
 				}

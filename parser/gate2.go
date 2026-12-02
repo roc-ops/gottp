@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/smhook"
 	"github.com/roc-ops/gottp/internal/yang"
 )
@@ -20,7 +24,9 @@ const (
 	// holds other than exactly one module.
 	RuleSchemaModule = "schema-module"
 	// RuleSchemaBinding: no group of the template binds to schema.yang's
-	// module with yang=, or a yang= names another module.
+	// module with yang=, a yang= names another module, or a data group is
+	// neither bound nor inside a bound group (void groups don't count), so
+	// some output would go unchecked.
 	RuleSchemaBinding = "schema-binding"
 	// RuleYANGError: the output breaks the schema (a YANG error).
 	RuleYANGError = "yang-error"
@@ -28,6 +34,17 @@ const (
 	// a field the schema doesn't define. Gate 2 counts a warning as a
 	// failure.
 	RuleYANGWarning = "yang-warning"
+	// RuleEmptyOutput: no bound group made a record from the sample, so
+	// nothing of it was checked against the schema, and the manifest
+	// doesn't mark the sample expect_empty.
+	RuleEmptyOutput = "empty-output"
+	// RuleExpectEmpty: the sample is marked expect_empty, but the output
+	// has records.
+	RuleExpectEmpty = "expect-empty"
+	// RuleNonFiniteNumber: the output holds NaN or an infinity, which JSON
+	// can't hold (Python TTP writes them as NaN and Infinity, which aren't
+	// JSON). A gate 2 failure when gate 2 runs, else a gate 1 failure.
+	RuleNonFiniteNumber = "non-finite-number"
 )
 
 // Gate2Result is the outcome of gate 2 over every sample of a parser.
@@ -141,7 +158,33 @@ func (p *Parser) prepare() *engineRun {
 	if !bound && len(r.schemaFailures) == 0 {
 		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: fmt.Sprintf("no group binds to %s's module %q: add yang=\"%s:<path to list>\" to the group whose records it describes", SchemaFile, name, name)})
 	}
+	if bound {
+		r.schemaFailures = append(r.schemaFailures, r.uncovered()...)
+	}
 	return r
+}
+
+// uncovered reports each data group that is neither bound with yang= nor
+// inside a bound group: its values would reach the output unchecked. Void
+// groups make no output, so they don't count. Only the outermost such
+// group is reported: everything inside it is below unchecked output.
+func (r *engineRun) uncovered() []Failure {
+	var out []Failure
+	var walk func(gs []*tmplGroup)
+	walk = func(gs []*tmplGroup) {
+		for _, g := range gs {
+			if _, bound := g.cg.Attributes["yang"]; bound {
+				continue
+			}
+			if g.void {
+				walk(g.children)
+				continue
+			}
+			out = append(out, Failure{Rule: RuleSchemaBinding, Message: fmt.Sprintf("group %s is a data group with no yang= binding and no bound group around it, so its output isn't checked against %s: bind it with yang=, or move it inside a bound group", groupLabel(g.cg), SchemaFile), TemplateLine: g.tagLine, TemplateText: r.templateLine(g.tagLine)})
+		}
+	}
+	walk(r.info.groups)
+	return out
 }
 
 type binding struct {
@@ -204,16 +247,126 @@ func (r *engineRun) run(s Sample) *sampleRun {
 		out.parseFailure = &Failure{Rule: RuleParse, Message: err.Error(), Sample: s.Name}
 		return out
 	}
-	b, err := json.Marshal(res.Data)
+	if at, v, ok := nonFinite(res.Data, ""); ok {
+		out.parseFailure = &Failure{Rule: RuleNonFiniteNumber, Message: fmt.Sprintf("the output holds %s at %q, which JSON can't hold (Python TTP writes it so, but that isn't JSON): capture the value with a pattern that can't match nan or inf, or don't convert it to a float", pyjson.FloatRepr(mustFloat(v)), at), Sample: s.Name}
+		return out
+	}
+	b, err := pyjson.DumpsCompact(res.Data)
 	if err != nil {
 		out.parseFailure = &Failure{Rule: RuleParse, Message: "the output can't be written as JSON: " + err.Error(), Sample: s.Name}
 		return out
 	}
-	out.output = b
+	out.output = json.RawMessage(b)
 	if validate {
 		out.gate2 = r.validationFailures(s.Name, res.ValidationResults)
+		empty := emptyOutput(res.Data)
+		switch {
+		case empty && !s.Meta.ExpectEmpty:
+			out.gate2 = append(out.gate2, Failure{Rule: RuleEmptyOutput, Message: "no bound group made a record from this sample, so nothing in it was checked against " + SchemaFile + ": fix the template, or, if the command legitimately prints nothing to record, mark the sample expect_empty: true in " + ManifestFile, Sample: s.Name})
+		case !empty && s.Meta.ExpectEmpty:
+			out.gate2 = append(out.gate2, Failure{Rule: RuleExpectEmpty, Message: "the sample is marked expect_empty in " + ManifestFile + ", but the output has records: remove the mark, or fix the template", Sample: s.Name})
+		}
 	}
 	return out
+}
+
+// emptyOutput reports whether a parse's output holds no record: every
+// result is an empty object (or an empty list of them).
+func emptyOutput(v any) bool {
+	switch v := v.(type) {
+	case nil:
+		return true
+	case []any:
+		for _, e := range v {
+			if !emptyOutput(e) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		return len(v) == 0
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < rv.Len(); i++ {
+			if !emptyOutput(rv.Index(i).Interface()) {
+				return false
+			}
+		}
+		return true
+	case reflect.Map:
+		return rv.Len() == 0
+	}
+	return false
+}
+
+// nonFinite finds a NaN or infinite float in v, returning its JSON
+// Pointer and the value.
+func nonFinite(v any, at string) (string, any, bool) {
+	switch x := v.(type) {
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return at, x, true
+		}
+	case float32:
+		if f := float64(x); math.IsNaN(f) || math.IsInf(f, 0) {
+			return at, x, true
+		}
+	case []any:
+		for i, e := range x {
+			if p, f, ok := nonFinite(e, at+"/"+strconv.Itoa(i)); ok {
+				return p, f, true
+			}
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if p, f, ok := nonFinite(x[k], at+"/"+EscapePointerToken(k)); ok {
+				return p, f, true
+			}
+		}
+	default:
+		rv := reflect.ValueOf(v)
+		switch rv.Kind() {
+		case reflect.Slice, reflect.Array:
+			for i := 0; i < rv.Len(); i++ {
+				if p, f, ok := nonFinite(rv.Index(i).Interface(), at+"/"+strconv.Itoa(i)); ok {
+					return p, f, true
+				}
+			}
+		case reflect.Map:
+			if rv.Type().Key().Kind() != reflect.String {
+				return "", nil, false
+			}
+			keys := make([]string, 0, rv.Len())
+			for _, k := range rv.MapKeys() {
+				keys = append(keys, k.String())
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				if p, f, ok := nonFinite(rv.MapIndex(reflect.ValueOf(k).Convert(rv.Type().Key())).Interface(), at+"/"+EscapePointerToken(k)); ok {
+					return p, f, true
+				}
+			}
+		case reflect.Pointer, reflect.Interface:
+			if !rv.IsNil() {
+				return nonFinite(rv.Elem().Interface(), at)
+			}
+		}
+	}
+	return "", nil, false
+}
+
+func mustFloat(v any) float64 {
+	if f, ok := v.(float32); ok {
+		return float64(f)
+	}
+	return v.(float64)
 }
 
 func (r *engineRun) validationFailures(sample string, results map[string]*yang.ValidationResult) []Failure {
