@@ -47,6 +47,7 @@ type command struct {
 var commands = []command{
 	{"init", "[--name <name>] [--description <text>] [--dry-run] [<dir>]", "create a new, empty parser library", runInit},
 	{"info", "[--library <dir>]", "show a library's name, id, format version, digest and parser counts", runInfo},
+	{"parse", "[--library <dir>] <parser> <sample-file>", "run gate 1 and gate 2 on a sample file and print the output; no compare, writes nothing", runParse},
 	{"version", "", "show the gottp version", runVersion},
 }
 
