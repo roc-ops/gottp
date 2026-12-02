@@ -104,6 +104,62 @@ func TestApproveOneSampleIgnoresTheOthers(t *testing.T) {
 	if got, want := paths(res.Files), []string{"expected/edge-1.json", "manifest.yaml"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("files = %v, want %v", got, want)
 	}
+	if !strings.Contains(res.StampKept, "edge-2 fails") {
+		t.Errorf("edge-2 fails its gates, so the stamp must stay: %q", res.StampKept)
+	}
+}
+
+// Approving one sample writes its approved output and accepted, but sets
+// gottp_version only when every other sample passes its full test.
+func TestApproveOneSampleStampsOnlyWhenTheOthersPass(t *testing.T) {
+	stamped := humanMade + "  gottp_version: v0.4.0\n"
+	wrong := strings.Replace(ifApproved, `"up"`, `"down"`, 1)
+	cases := map[string]struct {
+		expected map[string]string
+		version  string // the gottp_version after approving edge-1
+		kept     string // in StampKept; "" when stamped
+	}{
+		"edge-2 passes":     {map[string]string{"edge-2": ifApproved}, "v0.5.0", ""},
+		"edge-2 compare":    {map[string]string{"edge-2": wrong}, "v0.4.0", "stamped by gottp v0.4.0, because not every other sample passes its test: edge-2 fails"},
+		"edge-2 unapproved": {nil, "v0.4.0", "edge-2 has no approved output"},
+		"edge-2 not JSON":   {map[string]string{"edge-2": "not json\n"}, "v0.4.0", "edge-2 fails"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := fixture{provenance: stamped, template: ifTemplate, schema: ifSchema, samples: map[string]string{"edge-1": ifSample, "edge-2": ifSample}, expected: c.expected}
+			fsys := f.fs()
+			res := approve(t, fsys, "edge-1")
+			if !res.Passed || !strings.Contains(res.StampKept, c.kept) || (c.kept == "") != (res.StampKept == "") {
+				t.Fatalf("passed=%v stamp kept %q, want %q", res.Passed, res.StampKept, c.kept)
+			}
+			if got, want := paths(res.Files), []string{"expected/edge-1.json", "manifest.yaml"}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("files = %v, want %v", got, want)
+			}
+			m, err := parser.ParseManifest(res.Files[1].Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.Provenance.GottpVersion != c.version || m.Provenance.Accepted != approveAccepted {
+				t.Errorf("provenance = %+v, want gottp_version %s, accepted %s", m.Provenance, c.version, approveAccepted)
+			}
+			// With edge-1's output already approved and the stamp kept,
+			// approving it again writes nothing.
+			apply(fsys, res.Files)
+			if again := approve(t, fsys, "edge-1"); c.kept != "" && len(again.Files) != 0 {
+				t.Errorf("approving again rewrote %v", paths(again.Files))
+			}
+		})
+	}
+
+	// An unstamped parser stays unstamped.
+	f := fixture{template: ifTemplate, schema: ifSchema, samples: map[string]string{"edge-1": ifSample, "edge-2": ifSample}}
+	res := approve(t, f.fs(), "edge-1")
+	if !strings.Contains(res.StampKept, "stays unstamped") {
+		t.Errorf("stamp kept %q", res.StampKept)
+	}
+	if m, err := parser.ParseManifest(res.Files[1].Data); err != nil || m.Provenance.GottpVersion != "" {
+		t.Errorf("an unstamped parser got stamped: %v %+v", err, m)
+	}
 }
 
 func TestApproveUnknownSample(t *testing.T) {
@@ -330,9 +386,30 @@ sensitive:
 		t.Errorf("numeric version: %v %+v\n%s", err, m, num)
 	}
 
+	// accepted alone leaves the version as it is.
+	acc, err := parser.StampManifest(got, "", "2026-12-03T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Replace(want, approveAccepted, "2026-12-03T00:00:00Z", 1); string(acc) != want {
+		t.Errorf("accepted alone:\n%s\nwant:\n%s", acc, want)
+	}
+
+	// A replaced value keeps its quoting style.
+	quoted := strings.Replace(strings.Replace(in,
+		"  model_id: example-model\n", "  model_id: example-model\n  gottp_version: 'v0.4.0'\n", 1),
+		"accepted: 2026-11-30T09:00:00Z", `accepted: "2026-11-30T09:00:00Z"`, 1)
+	q, err := parser.StampManifest([]byte(quoted), "v0.5.0", approveAccepted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Replace(strings.Replace(quoted, "'v0.4.0'", "'v0.5.0'", 1), `"2026-11-30T09:00:00Z"`, `"`+approveAccepted+`"`, 1); string(q) != want {
+		t.Errorf("quoting style:\n%s\nwant:\n%s", q, want)
+	}
+
 	for name, bad := range map[string]struct{ data, version string }{
-		"no version":   {in, ""},
-		"not manifest": {"format_version: 1\n", "v0.5.0"},
+		"nothing to stamp": {in, ""},
+		"not manifest":     {"format_version: 1\n", "v0.5.0"},
 	} {
 		if _, err := parser.StampManifest([]byte(bad.data), bad.version, ""); err == nil {
 			t.Errorf("%s: want an error", name)

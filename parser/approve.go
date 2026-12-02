@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -54,9 +55,17 @@ type ApproveResult struct {
 	// Sample is ApproveOptions.Sample; absent when every sample is
 	// approved.
 	Sample string `json:"sample,omitempty"`
-	// GottpVersion and Accepted are the stamp written into provenance.
+	// GottpVersion and Accepted are the stamp written into provenance:
+	// GottpVersion as provenance.gottp_version, unless StampKept says why
+	// the parser keeps its old one, and Accepted as provenance.accepted.
 	GottpVersion string `json:"gottp_version"`
 	Accepted     string `json:"accepted"`
+	// StampKept is set when one sample is approved and another sample of
+	// the parser doesn't pass its full test (gates and compare, or has no
+	// approved output): provenance.gottp_version keeps its old value, and
+	// StampKept says why. Approving one sample never stamps a parser that
+	// stamp would refuse to stamp.
+	StampKept string `json:"stamp_kept,omitempty"`
 	// Passed is true when the gates passed: no parser-level failure, and
 	// every sample being approved passed gate 1 and gate 2. When false,
 	// Changes and Files are empty.
@@ -138,10 +147,15 @@ func (r *ApproveResult) SetLibrary(id, digest string) {
 // U+007E as \u escapes and nothing HTML-escaped, then a newline. It is the
 // same JSON the compare reads, so a test run straight after passes.
 //
+// Approving one sample (opts.Sample) writes its approved output and
+// provenance.accepted, but sets provenance.gottp_version only when every
+// other sample of p passes its full test (gates and compare); otherwise
+// the old stamp stays and StampKept says why.
+//
 // Files lists only what changes: an approved output with exactly the bytes
 // it would get isn't written, and when no approved output changes and the
-// stamp's gottp version is already opts.GottpVersion, there is nothing to
-// write.
+// stamp's gottp version is already opts.GottpVersion (or is kept), there
+// is nothing to write.
 //
 // It returns an error when the options are incomplete, when opts.Sample
 // isn't one of p's samples (ErrNoSuchSample), or when the gates can't run
@@ -236,16 +250,47 @@ func (p *Parser) Approve(opts *ApproveOptions) (*ApproveResult, error) {
 		}
 		res.Changes = append(res.Changes, c)
 	}
-	if !changed && p.Manifest.Provenance.GottpVersion == opts.GottpVersion {
+	stampVersion := opts.GottpVersion
+	if opts.Sample != "" && p.Manifest.Provenance.GottpVersion != opts.GottpVersion {
+		if why := r.othersFailing(p, opts.Sample, bySample); why != "" {
+			stampVersion = ""
+			old := "unstamped"
+			if v := p.Manifest.Provenance.GottpVersion; v != "" {
+				old = "stamped by gottp " + v
+			}
+			res.StampKept = fmt.Sprintf("the parser stays %s, because not every other sample passes its test: %s", old, why)
+		}
+	}
+	if !changed && (stampVersion == "" || p.Manifest.Provenance.GottpVersion == stampVersion) {
 		return res, nil
 	}
-	m, err := StampManifest(p.ManifestData, opts.GottpVersion, res.Accepted)
+	m, err := StampManifest(p.ManifestData, stampVersion, res.Accepted)
 	if err != nil {
 		return nil, err
 	}
 	res.Changes = append(res.Changes, Change{Path: p.join(ManifestFile), Status: ChangeChanged, Previous: string(p.ManifestData), Data: string(m)})
 	res.Files = append(res.Files, File{Path: p.join(ManifestFile), Data: m})
 	return res, nil
+}
+
+// othersFailing runs the full test (gates and compare) on every sample of p
+// but the one named sample, and says which don't pass; empty when they
+// all do.
+func (r *engineRun) othersFailing(p *Parser, sample string, gate1 map[string][]Failure) string {
+	var why []string
+	for _, s := range p.Samples {
+		if s.Name == sample {
+			continue
+		}
+		sr, _ := r.sample(s, gate1[s.Name], true, false)
+		switch sr.Status {
+		case StatusFail:
+			why = append(why, s.Name+" fails")
+		case StatusUnapproved:
+			why = append(why, s.Name+" has no approved output")
+		}
+	}
+	return strings.Join(why, ", ")
 }
 
 // ApprovedOutput returns a parse's output (JSON, as Check's compare reads

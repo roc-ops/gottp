@@ -25,19 +25,22 @@ func AcceptedTime(t time.Time) string {
 }
 
 // StampManifest returns the manifest.yaml data with provenance.gottp_version
-// set to gottpVersion and, when accepted isn't empty, provenance.accepted
-// set to accepted (an RFC 3339 timestamp). It changes nothing else: every
-// other field keeps its value, keys keep their order and comments are
-// kept. A field the manifest doesn't have yet goes in Provenance's field
-// order. The YAML is written again with two-space indentation, so other
-// layout (indentation, blank lines inside a mapping, flow style) may be
-// normalised. Approve and stamp use it; it writes nothing.
+// set to gottpVersion and provenance.accepted set to accepted (an RFC 3339
+// timestamp); an empty value leaves that field as it is, and at least one
+// must be given. It changes nothing else: every other field keeps its
+// value, keys keep their order, comments are kept, and a replaced value
+// keeps its quoting style. A field the manifest doesn't have yet goes in
+// Provenance's field order. The YAML is written again with two-space
+// indentation, so other layout may be normalised: indentation other than
+// two spaces, blank lines, flow style, CRLF line endings (written as LF),
+// a byte order mark (dropped) and document markers (--- and ...). Approve
+// and stamp use it; it writes nothing.
 //
 // It fails when data isn't a manifest the strict decoder loads, or when
 // the result wouldn't load as the same manifest with the new stamp.
 func StampManifest(data []byte, gottpVersion, accepted string) ([]byte, error) {
-	if gottpVersion == "" {
-		return nil, errors.New("no gottp version to stamp")
+	if gottpVersion == "" && accepted == "" {
+		return nil, errors.New("no gottp version or accepted time to stamp")
 	}
 	before, err := ParseManifest(data)
 	if err != nil {
@@ -51,7 +54,9 @@ func StampManifest(data []byte, gottpVersion, accepted string) ([]byte, error) {
 	if prov == nil || prov.Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("%s: provenance is not a mapping", ManifestFile)
 	}
-	setScalar(prov, "gottp_version", gottpVersion)
+	if gottpVersion != "" {
+		setScalar(prov, "gottp_version", gottpVersion)
+	}
 	if accepted != "" {
 		setScalar(prov, "accepted", accepted)
 	}
@@ -69,7 +74,9 @@ func StampManifest(data []byte, gottpVersion, accepted string) ([]byte, error) {
 		return nil, fmt.Errorf("the stamped %s doesn't load: %w", ManifestFile, err)
 	}
 	want := *before
-	want.Provenance.GottpVersion = gottpVersion
+	if gottpVersion != "" {
+		want.Provenance.GottpVersion = gottpVersion
+	}
 	if accepted != "" {
 		want.Provenance.Accepted = accepted
 	}
@@ -93,11 +100,17 @@ func mappingValue(m *yaml.Node, key string) *yaml.Node {
 }
 
 // setScalar sets provenance key to the string value, adding the key in
-// provenanceOrder's place when it's missing. A value that would read as
-// another YAML type is quoted.
+// provenanceOrder's place when it's missing. A replaced value keeps its
+// quoting style; otherwise a value that would read as another YAML type is
+// quoted.
 func setScalar(m *yaml.Node, key, value string) {
 	if v := mappingValue(m, key); v != nil {
-		*v = yaml.Node{Kind: yaml.ScalarNode, Tag: strTag(value), Value: value, LineComment: v.LineComment, HeadComment: v.HeadComment, FootComment: v.FootComment}
+		style := v.Style & (yaml.SingleQuotedStyle | yaml.DoubleQuotedStyle)
+		tag := strTag(value)
+		if style != 0 {
+			tag = "!!str"
+		}
+		*v = yaml.Node{Kind: yaml.ScalarNode, Style: style, Tag: tag, Value: value, LineComment: v.LineComment, HeadComment: v.HeadComment, FootComment: v.FootComment}
 		return
 	}
 	rank := slices.Index(provenanceOrder, key)

@@ -10,20 +10,24 @@ import (
 	"github.com/roc-ops/gottp/parser"
 )
 
-// PersonSteps names the engine operations only a person may take. A front
-// end that serves an LLM or any other automated caller, the MCP server
-// first of all, must never offer them: approving output, vouching for a
-// parser with a stamp, accepting a finding and releasing data are a
-// person's decisions. The command line and the editor offer them, and the
-// editor asks before it acts.
-var PersonSteps = []string{
+// personSteps is the list PersonSteps returns a copy of.
+var personSteps = []string{
 	"anonymize", "approve", "export bundle", "guard accept", "init",
 	"stamp", "zip export", "zip import",
 }
 
+// PersonSteps returns the names of the engine operations only a person may
+// take, sorted; each call returns a new copy, so a caller can't change the
+// list. A front end that serves an LLM or any other automated caller, the
+// MCP server first of all, must never offer them: approving output,
+// vouching for a parser with a stamp, accepting a finding and releasing
+// data are a person's decisions. The command line and the editor offer
+// them, and the editor asks before it acts.
+func PersonSteps() []string { return slices.Clone(personSteps) }
+
 // IsPersonStep reports whether the named operation is a person step
 // (PersonSteps), such as "approve" or "stamp".
-func IsPersonStep(name string) bool { return slices.Contains(PersonSteps, name) }
+func IsPersonStep(name string) bool { return slices.Contains(personSteps, name) }
 
 // ErrNoSuchParser is returned by Approve for an id naming no parser of the
 // library.

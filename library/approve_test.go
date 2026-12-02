@@ -200,6 +200,17 @@ func TestStampErrors(t *testing.T) {
 }
 
 func TestPersonSteps(t *testing.T) {
+	steps := library.PersonSteps()
+	for _, op := range steps {
+		if !library.IsPersonStep(op) {
+			t.Errorf("%s is listed but isn't a person step", op)
+		}
+	}
+	// PersonSteps returns a copy: changing it changes nothing.
+	steps[0] = "test"
+	if library.IsPersonStep("test") || library.PersonSteps()[0] == "test" {
+		t.Errorf("PersonSteps must return a copy")
+	}
 	for _, op := range []string{"approve", "stamp", "init", "guard accept", "anonymize", "export bundle", "zip export", "zip import"} {
 		if !library.IsPersonStep(op) {
 			t.Errorf("%s is a person step", op)
