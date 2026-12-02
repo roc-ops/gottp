@@ -125,6 +125,7 @@ Identity:
 | `created`, `accepted` | RFC 3339 timestamps. |
 | `human_edited` | Whether a person edited the template. |
 | `reference_doc` | `name` and `hash` (`sha256:<hex>`) of the vendor documentation used; never its text. |
+| `allowlist_version` | The template allowlist version the template was accepted under (`1` or `2`). Required when `generator` is `heuristic`, `model` or `hybrid`. Gate 1 re-checks the template against this version, so a later allowlist never quietly changes the verdict on an older parser. A human-made parser without it is checked against the latest version. |
 | `previous` | The earlier revision's provenance, kept when a parser is replaced. |
 
 `samples` holds one entry per `samples/<name>.txt`, keyed by `<name>` (a lowercase letter or digit, then lowercase letters, digits, `.`, `_` or `-`; lowercase only, so two names can never clash on a case-insensitive file system):
@@ -179,6 +180,67 @@ Known gaps, where a schema accepts something the decoder rejects:
 - An impossible day of the month, such as `2026-02-30T10:00:00Z`. The schemas check each part's range; the decoder also checks the calendar.
 
 `guard.yaml` is allowed in the layout but not yet validated; its format and schema come with the sample guard.
+
+## Gate 1 and the template allowlist
+
+`(*parser.Parser).Gate1()` runs gate 1 over every sample of a loaded parser and returns a `*parser.Gate1Result`. It reads only and never writes.
+
+Gate 1 compiles the template with `CompileOptions.Sandbox`, parses each sample with the source map on, and checks these rules. Any sample failing a rule fails the template. Each rule has an id, the `rule` of a failure:
+
+| Rule | Fails when |
+|---|---|
+| `compile` | The template doesn't compile with `Sandbox`, or compiles with a warning. |
+| `parse` | Parsing a sample fails. |
+| `unmatched-line` | A sample line that isn't blank or whitespace-only is matched by no template line and ignored by no `void` group. |
+| `ignore-outside-void` | An `ignore` variable sits outside a `void` group. Only `void` groups ignore lines: a line is ignored when only `void` group lines matched it. |
+| `ignore-pattern` | A `void` group line has no variable (it would never match), or has a variable other than `_start_`, `_end_`, `_exact_` or `ignore("<literal text or separator regex>")`. A header is ignored with its literal words ending in `{{ _start_ }}`; a separator with `{{ ignore("-+") }}`. A bare `{{ ignore }}`, a capture, `_line_` or a regex such as `\S+` would ignore anything. |
+| `catch-all` | `_line_` is used outside a `void` group, or a template line's only capturing variable is `ROW`, `PHRASE`, `ORPHRASE` or a `re()` of arbitrary text (an unescaped `.` or a negated class under `*`, `+` or `{n,}`). This holds even with literal text on the line: `description {{ d \| ORPHRASE }}` fails; `{{ name }} {{ d \| ORPHRASE }}` passes. |
+| `uncaptured-digits` | A token holding a digit, on a line a data group matched, has a digit outside every captured variable. This also catches values written into the template as literals (`slot 1/0`). |
+| `outside-group` | A template line is outside any `<group>`, which gottp and Python TTP both drop. A template with no tags at all fails too. |
+| `void-and-data` | A sample line is matched by both a `void` group and a data group: the data row made a record of an ignored header (the fake header record). |
+| `allowlist` | The template uses a feature outside the template allowlist (below). |
+
+Each failure carries the rule, a message, the sample's name, the 1-based sample line numbers, and the 1-based line of `template.ttp` with its text (when a template line applies). Failures are sorted: template failures first by template line, then sample failures by sample, line and rule.
+
+```json
+{"rule": "uncaptured-digits", "message": "digit-bearing token \"1/0\" is not inside a captured variable",
+ "sample": "edge-1", "lines": [1], "template_line": 2, "template_text": "slot 1/0 {{ status }}"}
+```
+
+### Template allowlist
+
+The template allowlist is versioned data owned by gottp ([`parser/allowlists/`](../parser/allowlists/)), read with `parser.TemplateAllowlist(version)`. `parser.AllowlistVersions()` lists the versions and `parser.LatestAllowlistVersion()` gives the newest.
+
+| | Allowed |
+|---|---|
+| Tags | `<template>` (one optional wrapper, with no attributes) and `<group>`. Not `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>`, `<doc>`, or a `<template>` inside a `<template>`. |
+| Group attributes | `name`, `void` (empty: `void=""`), `method="table"`, `yang`. |
+| Nesting | At most 3 levels of groups. |
+| Indicators | `_start_`, `_end_`, `_exact_`; `_line_` only in `void` groups (gate 1). |
+| Patterns | `DIGIT`, `WORD`, `PHRASE`, `ORPHRASE`, `ROW`, `IP`, `IPV6`, `PREFIX`, `PREFIXV6`, `MAC`, and `re("<regex>")` with the regex quoted inline. |
+| Ignoring | `ignore("<literal or separator regex>")`, only in `void` groups (gate 1). |
+| Collecting | `joinmatches`, `to_list`. |
+| Typing | `to_int`, `to_float`. |
+| Header exception (version 2) | `exclude("<literal text>")` on a data-group variable, only when the text is in a line a `void` group of the same template ignores, in at least one sample. |
+
+Everything else is outside it: value rewriting (`replace`, `resub`, `sformat`, `set`, `strip`, ...), every other filter (`contains`, `equal`, ...), macros, `_headers_`.
+
+Version 1 is the allowlist as first decided, with no filters. Version 2 adds the header exception. A template whose data row also matches the header line gets a fake header record, which gate 1 fails (`void-and-data`). `exclude("Interface")` on the data row's first variable drops it:
+
+```
+<group void="">
+Interface              IP-Address      OK? Method Status    Protocol {{ _start_ }}
+</group>
+<group name="interfaces*">
+{{ interface | exclude("Interface") }} {{ ip }} {{ ok }} {{ method }} {{ status }} {{ protocol }}
+</group>
+```
+
+Prefer a data row the header can't match (a typed pattern such as `IP` or `DIGIT`) and use `exclude` only when there is none. A real data line holding the excluded text (`InterfaceVlan10 ...`) is then matched by nothing, so it is an unmatched line and gate 1 fails: nothing is dropped silently.
+
+**Strictness follows provenance.** For a generated template (`generator` `heuristic`, `model` or `hybrid`, not `human_edited`), leaving the allowlist is a gate 1 failure. For a human-made or human-edited template it is a warning in `Gate1Result.Warnings`, and the template can still pass. The other gate 1 rules apply to every template.
+
+Every allowed feature except `yang` gives the same output in gottp and Python TTP. `test/comparison/allowlist_parity_test.go` holds a case for each feature of every allowlist version and fails when a feature has none.
 
 ## Library digest
 
