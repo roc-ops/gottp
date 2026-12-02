@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -204,14 +205,18 @@ func TestTestBrokenLibraryExit2(t *testing.T) {
 	if r.code != 2 || json.Unmarshal([]byte(r.stdout), &doc) != nil || len(doc.Problems) != 1 {
 		t.Errorf("JSON: want exit 2 and one problem, got %+v", r)
 	}
+	var raw any
+	if err := json.Unmarshal([]byte(r.stdout), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := testResultSchema(t).Validate(raw); err != nil {
+		t.Errorf("broken-library JSON doesn't fit the result schema: %v\n%s", err, r.stdout)
+	}
 }
 
 func TestTestJSONIsTheResultFormat(t *testing.T) {
 	root := testLibrary(t)
-	schema, err := jsonschema.Compile(parser.ResultSchema())
-	if err != nil {
-		t.Fatal(err)
-	}
+	schema := testResultSchema(t)
 	info := run(t, root, "info", "--format", "json")
 	var lib struct {
 		ID     string `json:"id"`
@@ -282,5 +287,80 @@ func TestTestInvocationErrorsExit2(t *testing.T) {
 	}
 	if r := run(t, t.TempDir(), "test"); r.code != 2 {
 		t.Errorf("no library: want exit 2, got %+v", r)
+	}
+}
+
+// testResultSchema compiles the published result schema.
+func testResultSchema(t *testing.T) *jsonschema.Schema {
+	t.Helper()
+	schema, err := jsonschema.Compile(parser.ResultSchema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// Paths matching no parser check nothing: exit 1. The JSON says why.
+func TestTestSelectionMatchingNothingExit1(t *testing.T) {
+	root := testLibrary(t)
+	writeTree(t, root, map[string]string{"empty-os/platform.yaml": "platform: Empty OS\n"})
+	r := runTest(t, root, "empty-os")
+	if r.code != 1 || !strings.Contains(r.stdout, "No parser matched empty-os") {
+		t.Fatalf("want exit 1 saying nothing matched, got %+v", r)
+	}
+	r = runTest(t, root, "--format", "json", "empty-os")
+	var doc map[string]any
+	if r.code != 1 || json.Unmarshal([]byte(r.stdout), &doc) != nil || doc["selection_empty"] != true || doc["passed"] != false {
+		t.Fatalf("JSON: want exit 1 and selection_empty, got %+v", r)
+	}
+	if err := testResultSchema(t).Validate(doc); err != nil {
+		t.Errorf("JSON doesn't fit the result schema: %v", err)
+	}
+	// A path matching a parser beside it is enough.
+	if r := runTest(t, root, "empty-os", "other-os"); r.code != 0 {
+		t.Errorf("want exit 0, got %+v", r)
+	}
+}
+
+// A library with no parsers, tested whole, passes: init then test works.
+func TestTestEmptyLibraryExit0(t *testing.T) {
+	dir := t.TempDir()
+	if r := run(t, dir, "init", "--name", "example-parsers", "lib"); r.code != 0 {
+		t.Fatalf("init: %+v", r)
+	}
+	if r := runTest(t, filepath.Join(dir, "lib")); r.code != 0 || !strings.Contains(r.stdout, "0 parsers") {
+		t.Fatalf("want exit 0, got %+v", r)
+	}
+}
+
+// Parsers under a broken platform.yaml are still checked; the run exits 2.
+func TestTestBrokenPlatformStillChecksItsParsers(t *testing.T) {
+	root := testLibrary(t)
+	writeTree(t, root, map[string]string{"other-os/platform.yaml": "platform: Wrong\n"})
+	r := runTest(t, root)
+	if r.code != 2 || !strings.Contains(r.stderr, "other-os/platform.yaml") || !strings.Contains(r.stdout, "ok   "+tOther) {
+		t.Fatalf("want exit 2 naming platform.yaml, with %s checked, got %+v", tOther, r)
+	}
+	r = runTest(t, root, "--format", "json")
+	var doc struct {
+		Summary struct {
+			Parsers       int `json:"parsers"`
+			ParsersPassed int `json:"parsers_passed"`
+		} `json:"summary"`
+	}
+	if r.code != 2 || json.Unmarshal([]byte(r.stdout), &doc) != nil || doc.Summary.Parsers != 3 || doc.Summary.ParsersPassed != 3 {
+		t.Fatalf("JSON: want exit 2 and 3 parsers checked, got %+v", r)
+	}
+}
+
+// A bad path is echoed as typed, with the expected form shown once.
+func TestTestPathErrorMessages(t *testing.T) {
+	root := testLibrary(t)
+	const hint = "<platform>[/<software_version>[/<command_stem>]]"
+	for _, bad := range []string{"./", "/", "././x", "no-such-os/", "./Example OS"} {
+		r := runTest(t, root, bad)
+		if r.code != 2 || !strings.Contains(r.stderr, strconv.Quote(bad)) || strings.Count(r.stderr, hint) != 1 {
+			t.Errorf("%q: want exit 2, the path as typed and the hint once, got %+v", bad, r)
+		}
 	}
 }

@@ -30,9 +30,14 @@ func runTest(_ context.Context, e *env, args []string) error {
 		return err
 	}
 	var paths []string
+	typed := map[string]string{} // library path → the argument as typed
 	for _, p := range pos {
 		// Shell completion writes "./" before and "/" after a folder.
-		paths = append(paths, strings.TrimPrefix(strings.TrimRight(p, "/"), "./"))
+		lp := strings.TrimPrefix(strings.TrimRight(p, "/"), "./")
+		if _, ok := typed[lp]; !ok {
+			typed[lp] = p
+		}
+		paths = append(paths, lp)
 	}
 	opts := &library.TestOptions{Paths: paths}
 	// A development build has no version a parser could be stamped with,
@@ -43,7 +48,7 @@ func runTest(_ context.Context, e *env, args []string) error {
 	res, err := library.Test(os.DirFS(root), opts)
 	var pe *library.PathError
 	if errors.As(err, &pe) {
-		return broken("%v (paths are library-relative: <platform>[/<software_version>[/<command_stem>]])", err)
+		return broken("%q: %s (want %s)", typed[pe.Path], pe.Reason, library.PathHint)
 	}
 	if err != nil {
 		return broken("library %s: %v", root, err)
@@ -111,6 +116,9 @@ func (e *env) printTest(res *library.TestResult) {
 		for _, in := range res.Information {
 			fmt.Fprintf(w, "  %s: %s\n", in.Parser, in.Message)
 		}
+	}
+	if res.SelectionEmpty {
+		fmt.Fprintf(w, "\nNo parser matched %s: nothing was checked, so the run fails.\n", strings.Join(res.Paths, ", "))
 	}
 	s := res.Summary
 	fmt.Fprintf(w, "\n%d %s: %d passed, %d failed. %d %s: %d passed, %d failed, %d unapproved.",
