@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -55,25 +56,145 @@ func ExportFailureReports(fsys fs.FS, name string, reports []parser.FailureRepor
 	if reports == nil {
 		reports = []parser.FailureReport{}
 	}
+	data, err := encodeJSON(reports)
+	if err != nil {
+		return nil, nil, err
+	}
+	embedded := make([]embeddedReport, len(reports))
+	for i, r := range reports {
+		embedded[i] = embeddedReport{pointer: "/" + strconv.Itoa(i), report: r}
+	}
+	res, err := checkJSON(fsys, name, data, embedded, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !res.Passed {
+		return nil, res, &Blocked{Result: res}
+	}
+	return &parser.File{Path: name, Data: data}, res, nil
+}
+
+// CheckOutput runs the sample guard over a JSON document about to leave the
+// machine (a command's --format json output): the exact bytes that will be
+// printed. name is what the findings call it ("stdout").
+//
+// The pattern layer scans every string, number and key of the document.
+// Each failure report in it (an object whose kind is "failure-report") is
+// checked as ExportFailureReports checks one: scoped to its parser's files,
+// with its input, context samples and outputs checked by variable. A value
+// elsewhere is accepted by an acceptance of the library, or of the parser
+// the enclosing result names (any of that parser's files), or of the file
+// an enclosing object's path names (a problem, a change).
+//
+// When the guard blocks it returns the result and a *Blocked error. It
+// returns another error when data isn't one JSON document. It reads only and
+// never writes.
+func CheckOutput(fsys fs.FS, name string, data []byte) (*Result, error) {
+	var doc any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("%s is not JSON: %w", name, err)
+	}
+	var embedded []embeddedReport
+	var find func(ptr string, v any) error
+	find = func(ptr string, v any) error {
+		switch v := v.(type) {
+		case map[string]any:
+			if v["kind"] == parser.KindFailureReport {
+				b, err := json.Marshal(v)
+				if err != nil {
+					return err
+				}
+				var r parser.FailureReport
+				if err := json.Unmarshal(b, &r); err != nil {
+					return fmt.Errorf("%s %s: a failure report that doesn't decode: %w", name, ptr, err)
+				}
+				embedded = append(embedded, embeddedReport{pointer: ptr, report: r})
+				return nil
+			}
+			for k, c := range v {
+				if err := find(ptr+"/"+escapePointer(k), c); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for i, c := range v {
+				if err := find(ptr+"/"+strconv.Itoa(i), c); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := find("", doc); err != nil {
+		return nil, err
+	}
+	sort.Slice(embedded, func(i, j int) bool { return embedded[i].pointer < embedded[j].pointer })
+	res, err := checkJSON(fsys, name, data, embedded, true)
+	if err != nil {
+		return nil, err
+	}
+	if !res.Passed {
+		return res, &Blocked{Result: res}
+	}
+	return res, nil
+}
+
+func encodeJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(reports); err != nil {
-		return nil, nil, err
+	if err := enc.Encode(v); err != nil {
+		return nil, err
 	}
-	data := buf.Bytes()
+	return buf.Bytes(), nil
+}
 
+func escapePointer(k string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(k, "~", "~0"), "/", "~1")
+}
+
+func unescapePointer(k string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(k, "~1", "/"), "~0", "~")
+}
+
+// embeddedReport is a failure report inside a JSON document, at pointer.
+type embeddedReport struct {
+	pointer string
+	report  parser.FailureReport
+}
+
+// checkJSON runs the guard over a JSON document holding failure reports
+// at the given pointers. With outside, a value outside every report is
+// scoped by what encloses it (CheckOutput); otherwise only the library's
+// acceptances cover it.
+func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, outside bool) (*Result, error) {
 	res := &Result{Kind: KindGuard, FormatVersion: parser.ResultFormatVersion, Paths: []string{}, Findings: []Finding{}, Problems: []parser.Problem{}, Files: 1}
 	s := &scanner{fsys: fsys, res: res, parserDirs: map[string]bool{}}
-	var files []string
-	for _, r := range reports {
-		dir := path.Clean(r.Parser.Path)
+	for _, e := range reports {
+		dir := path.Clean(e.report.Parser.Path)
 		if !fs.ValidPath(dir) {
-			return nil, nil, fmt.Errorf("failure report for parser %q: not a path relative to the root", r.Parser.Path)
+			return nil, fmt.Errorf("failure report for parser %q: not a path relative to the root", e.report.Parser.Path)
 		}
 		s.parserDirs[dir] = true
 	}
+	// Every parser of the library, so an enclosing result's parser has its
+	// acceptances too.
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return fs.SkipDir
+		}
+		if !d.IsDir() && d.Name() == parser.ManifestFile && !inDotFolder(p) {
+			s.parserDirs[path.Dir(p)] = true
+		}
+		return nil
+	})
+	var files []string
 	if _, err := fs.Stat(fsys, FileName); err == nil {
 		files = append(files, FileName)
 	}
@@ -83,68 +204,116 @@ func ExportFailureReports(fsys fs.FS, name string, reports []parser.FailureRepor
 			files = append(files, g)
 		}
 	}
+	sort.Strings(files)
 	s.loadAcceptances(files)
 
 	leaves, err := walkJSON(data)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	scopeOf := func(l jsonLeaf) ([]string, string) {
-		i, field := reportField(l.pointer)
-		if i < 0 || i >= len(reports) {
-			return []string{}, ""
+	var doc any
+	if outside {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber()
+		if err := dec.Decode(&doc); err != nil {
+			return nil, err
 		}
-		r := reports[i]
+	}
+	// reportAt returns the report a pointer is inside, and the pointer's
+	// rest within it ("/input", "/context_samples/0/input").
+	reportAt := func(ptr string) (int, string) {
+		for i, e := range reports {
+			if ptr == e.pointer || strings.HasPrefix(ptr, e.pointer+"/") {
+				return i, strings.TrimPrefix(ptr, e.pointer)
+			}
+		}
+		return -1, ""
+	}
+	parserFiles := map[string][]string{}
+	filesOf := func(dir string) []string {
+		if fl, ok := parserFiles[dir]; ok {
+			return fl
+		}
+		fl := []string{}
+		_ = fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				fl = append(fl, p)
+			}
+			return nil
+		})
+		parserFiles[dir] = fl
+		return fl
+	}
+	ctxOf := func(l jsonLeaf) leafCtx {
+		i, rest := reportAt(l.pointer)
+		if i < 0 {
+			if outside {
+				return s.outsideCtx(doc, l.pointer, filesOf)
+			}
+			return leafCtx{scoped: true, scopes: []string{}}
+		}
+		r := reports[i].report
 		dir := path.Clean(r.Parser.Path)
 		in := func(rel string) string { return path.Join(dir, rel) }
 		sample := in(parser.SamplesDir + "/" + r.Sample + ".txt")
 		expected := in(parser.ExpectedDir + "/" + r.Sample + ".json")
-		var scopes []string
+		parts := strings.SplitN(strings.TrimPrefix(rest, "/"), "/", 3)
+		field := parts[0]
+		c := leafCtx{scoped: true, parserDir: dir}
 		switch field {
 		case "input":
-			scopes = []string{sample}
+			c.scopes = []string{sample}
 		case "approved_output":
-			scopes = []string{expected}
+			c.scopes = []string{expected}
 		case "output":
-			scopes = []string{sample, expected}
+			c.scopes = []string{sample, expected}
 		case "template":
-			scopes = []string{in(parser.TemplateFile)}
+			c.scopes = []string{in(parser.TemplateFile)}
+			c.mode = modeTemplate
 		case "schema":
-			scopes = []string{in(parser.SchemaFile)}
+			c.scopes = []string{in(parser.SchemaFile)}
+			c.mode = modeYANG
 		case "parser":
-			scopes = []string{in(parser.ManifestFile)}
+			c.scopes = []string{in(parser.ManifestFile)}
 		case "context_samples":
-			if j, ok := contextIndex(l.pointer); ok && j < len(r.ContextSamples) {
-				scopes = []string{in(parser.SamplesDir + "/" + r.ContextSamples[j].Name + ".txt")}
+			if len(parts) > 1 {
+				if j, err := strconv.Atoi(parts[1]); err == nil && j < len(r.ContextSamples) {
+					c.scopes = []string{in(parser.SamplesDir + "/" + r.ContextSamples[j].Name + ".txt")}
+				}
 			}
 		default:
 			// failures and the rest quote what the report carries.
-			scopes = []string{sample, expected, in(parser.TemplateFile), in(parser.SchemaFile)}
-			for _, c := range r.ContextSamples {
-				scopes = append(scopes, in(parser.SamplesDir+"/"+c.Name+".txt"))
+			c.scopes = []string{sample, expected, in(parser.TemplateFile), in(parser.SchemaFile)}
+			for _, cs := range r.ContextSamples {
+				c.scopes = append(c.scopes, in(parser.SamplesDir+"/"+cs.Name+".txt"))
 			}
 		}
 		if r.Sample == "" {
-			scopes = []string{in(parser.TemplateFile), in(parser.SchemaFile), in(parser.ManifestFile)}
+			c.scopes = []string{in(parser.TemplateFile), in(parser.SchemaFile), in(parser.ManifestFile)}
 		}
-		return scopes, dir
+		if c.scopes == nil {
+			c.scopes = []string{}
+		}
+		return c
 	}
-	s.patternJSON(name, data, leaves, scopeOf)
+	s.patternJSON(name, data, leaves, ctxOf)
 
 	// The field layer: each report's input and context samples through its
 	// template, and its approved output and output by key.
 	pos := newPositions(data)
-	for i, r := range reports {
+	for i, e := range reports {
+		r := e.report
 		tags := sensitiveTags(fsys, path.Clean(r.Parser.Path))
 		dyn := dynamicKeysOf(r.Template)
+		prefix := e.pointer + "/"
+		skip := len(pointerKeys(e.pointer)) + 1
 		var sub []jsonLeaf
-		prefix := "/" + strconv.Itoa(i) + "/"
 		for _, l := range leaves {
 			if strings.HasPrefix(l.pointer, prefix+"approved_output") || strings.HasPrefix(l.pointer, prefix+"output") {
 				sub = append(sub, l)
 			}
 		}
-		s.fieldJSON(name, data, sub, 1, tags, dyn, scopeOf)
+		s.fieldJSON(name, data, sub, skip, tags, dyn, ctxOf)
 		texts := []string{prefix + "input"}
 		for j := range r.ContextSamples {
 			texts = append(texts, prefix+"context_samples/"+strconv.Itoa(j)+"/input")
@@ -170,41 +339,79 @@ func ExportFailureReports(fsys fs.FS, name string, reports []parser.FailureRepor
 				continue
 			}
 			line, col := pos.at(leaf.offset)
-			for _, c := range caps {
-				f := Finding{File: name, Line: line, Column: col, Pointer: leaf.pointer, Layer: LayerField, Variable: c.Variable, value: c.Value}
-				f.scopes, f.parserDir = scopeOf(*leaf)
-				s.fieldValue(f, c.Variable, c.Name, tags)
+			c := ctxOf(*leaf)
+			for _, cp := range caps {
+				f := Finding{File: name, Line: line, Column: col, Pointer: leaf.pointer, Layer: LayerField, Variable: cp.Variable, value: cp.Value}
+				f.scopes, f.parserDir = c.scopes, c.parserDir
+				s.fieldValue(f, cp.Variable, cp.Name, tags)
 			}
 		}
 	}
 	s.finish()
-	if !res.Passed {
-		return nil, res, &Blocked{Result: res}
-	}
-	return &parser.File{Path: name, Data: data}, res, nil
+	return res, nil
 }
 
-// reportField splits a pointer into the exported array a report's index and
-// its top-level field.
-func reportField(ptr string) (int, string) {
-	parts := strings.SplitN(strings.TrimPrefix(ptr, "/"), "/", 3)
-	if len(parts) < 2 {
-		return -1, ""
+// pointerKeys lists the object keys (not array indexes) on a pointer's way,
+// as jsonLeaf.keys does.
+func pointerKeys(ptr string) []string {
+	var out []string
+	if ptr == "" {
+		return out
 	}
-	i, err := strconv.Atoi(parts[0])
-	if err != nil {
-		return -1, ""
+	for _, p := range strings.Split(strings.TrimPrefix(ptr, "/"), "/") {
+		if _, err := strconv.Atoi(p); err == nil {
+			continue
+		}
+		out = append(out, unescapePointer(p))
 	}
-	return i, parts[1]
+	return out
 }
 
-func contextIndex(ptr string) (int, bool) {
-	parts := strings.Split(strings.TrimPrefix(ptr, "/"), "/")
-	if len(parts) < 3 {
-		return 0, false
+// outsideCtx scopes a value of an output document that is in no failure
+// report: by the nearest enclosing object naming a parser ("parser":
+// {"path": …}), covered by any acceptance of that parser; or naming a file
+// of the library ("path": …), covered by that file's acceptances; else by
+// the library's alone.
+func (s *scanner) outsideCtx(doc any, ptr string, filesOf func(string) []string) leafCtx {
+	var chain []any
+	node := doc
+	chain = append(chain, node)
+	if ptr != "" {
+		for _, seg := range strings.Split(strings.TrimPrefix(ptr, "/"), "/") {
+			switch n := node.(type) {
+			case map[string]any:
+				node = n[unescapePointer(seg)]
+			case []any:
+				i, err := strconv.Atoi(seg)
+				if err != nil || i < 0 || i >= len(n) {
+					node = nil
+				} else {
+					node = n[i]
+				}
+			default:
+				node = nil
+			}
+			chain = append(chain, node)
+		}
 	}
-	j, err := strconv.Atoi(parts[2])
-	return j, err == nil
+	for i := len(chain) - 1; i >= 0; i-- {
+		m, ok := chain[i].(map[string]any)
+		if !ok {
+			continue
+		}
+		if pm, ok := m["parser"].(map[string]any); ok {
+			if dir, ok := pm["path"].(string); ok && fs.ValidPath(path.Clean(dir)) && s.parserDirs[path.Clean(dir)] {
+				dir = path.Clean(dir)
+				return leafCtx{scoped: true, scopes: filesOf(dir), parserDir: dir}
+			}
+		}
+		if p, ok := m["path"].(string); ok && fs.ValidPath(p) {
+			if fi, err := fs.Stat(s.fsys, p); err == nil && fi.Mode().IsRegular() {
+				return leafCtx{scoped: true, scopes: []string{p}, parserDir: s.parserOf(p)}
+			}
+		}
+	}
+	return leafCtx{scoped: true, scopes: []string{}}
 }
 
 // sensitiveTags reads a parser's manifest sensitive map, or nil when the

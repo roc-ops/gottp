@@ -2,9 +2,6 @@ package cli_test
 
 import (
 	"encoding/json"
-	"go/ast"
-	goparser "go/parser"
-	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -392,65 +389,105 @@ func TestGuardStagedLiteralPathspec(t *testing.T) {
 	}
 }
 
-// The CLI prints no JSON carrying failure reports except through the
-// guard: a function that gets a result holding them (library.Test, a
-// parser's Parse or Check) prints JSON with guardedJSON, never e.json.
-func TestNoUnguardedJSON(t *testing.T) {
-	files, err := filepath.Glob("*.go")
+// gottp approve and gottp stamp print their JSON through the guard: their
+// results carry failure reports.
+func TestApproveAndStampJSONGuarded(t *testing.T) {
+	const value = "10.0.3.77"
+	root := testLibrary(t)
+	writeTree(t, root, map[string]string{gSample: "Gi0/0 " + value + " up\nTotal " + value + " zz\n"})
+	for _, args := range [][]string{
+		{"stamp", "--dry-run", "--format", "json"},
+		{"approve", "--dry-run", "--format", "json", tInterfaces},
+	} {
+		r := runNoWrite(t, root, args...)
+		if r.code != 3 {
+			t.Fatalf("%v: exit %d, want 3: %+v", args, r.code, r)
+		}
+		if strings.Contains(r.stdout+r.stderr, value) {
+			t.Fatalf("%v: the value is printed:\n%s\n%s", args, r.stdout, r.stderr)
+		}
+		var res guard.Result
+		if err := json.Unmarshal([]byte(r.stdout), &res); err != nil || res.Kind != "guard" || res.Passed {
+			t.Fatalf("%v: stdout isn't the guard's result: %v\n%s", args, err, r.stdout)
+		}
+	}
+}
+
+// The guard checks the exact JSON printed, not only its failure reports: a
+// problem message quoting a manifest's text is masked too.
+func TestJSONOutputGuardedWhole(t *testing.T) {
+	const value = "10.0.3.99"
+	root := testLibrary(t)
+	manifest := filepath.Join(root, tInterfaces, "manifest.yaml")
+	data, err := os.ReadFile(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fset := token.NewFileSet()
-	checked := 0
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := goparser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, d := range f.Decls {
-			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
-				continue
-			}
-			var producer, plain, guarded bool
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				pkg := ""
-				if id, ok := sel.X.(*ast.Ident); ok {
-					pkg = id.Name
-				}
-				switch sel.Sel.Name {
-				case "Test":
-					producer = producer || pkg == "library"
-				case "Check", "Parse":
-					// A parser's, not time.Parse or a flag set's.
-					producer = producer || (pkg != "time" && pkg != "fs" && pkg != "fl" && pkg != "url" && pkg != "netip")
-				case "json":
-					plain = true
-				case "guardedJSON":
-					guarded = true
-				}
-				return true
-			})
-			if producer && plain {
-				t.Errorf("%s: %s prints JSON with e.json next to a result that carries failure reports", name, fd.Name.Name)
-			}
-			if producer && guarded {
-				checked++
-			}
-		}
+	writeTree(t, root, map[string]string{tInterfaces + "/manifest.yaml": string(data) + value + ": x\n"})
+	r := runTest(t, root, "--format", "json")
+	if r.code != 3 {
+		t.Fatalf("exit %d, want 3: %+v", r.code, r)
 	}
-	if checked < 2 {
-		t.Fatalf("found %d commands printing failure reports through guardedJSON, want gottp test and gottp parse", checked)
+	if strings.Contains(r.stdout+r.stderr, value) {
+		t.Fatalf("the value is printed:\n%s\n%s", r.stdout, r.stderr)
+	}
+	var res guard.Result
+	if err := json.Unmarshal([]byte(r.stdout), &res); err != nil || res.Kind != "guard" || len(res.Findings) == 0 || res.Findings[0].Preview != guard.Preview(value) {
+		t.Fatalf("stdout isn't the guard's masked result: %v\n%s", err, r.stdout)
+	}
+	// gottp guard masks it the same way.
+	g := runNoWrite(t, root, "guard")
+	if g.code != 3 || strings.Contains(g.stdout+g.stderr, value) || !strings.Contains(g.stdout, guard.Preview(value)) {
+		t.Fatalf("gottp guard: %+v", g)
+	}
+}
+
+// A value in a file's name is flagged against the path, masked.
+func TestGuardFlagsFileNames(t *testing.T) {
+	root := testLibrary(t)
+	writeTree(t, root, map[string]string{"notes/core-10.0.3.9.txt": "clean\n", "notes/rtr1.corp-internal.zz.txt": "clean\n"})
+	r := runNoWrite(t, root, "guard")
+	if r.code != 3 || strings.Contains(r.stdout, "10.0.3.9") || strings.Contains(r.stdout, "corp-internal") ||
+		!strings.Contains(r.stdout, "(name)") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// --staged works from a pre-commit hook in a linked worktree, where git
+// exports GIT_DIR: the library folder is not taken for the repository's
+// top.
+func TestGuardStagedLinkedWorktreeHook(t *testing.T) {
+	hermeticGit(t)
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	if r := run(t, repo, "init", "--name", "example-parsers", "lib"); r.code != 0 {
+		t.Fatalf("init: %+v", r)
+	}
+	files := map[string]string{"example-os/platform.yaml": "platform: Example OS\n"}
+	for k, v := range testParserFiles(tInterfaces, "Example OS", "1.2(3)A", "show interfaces brief", "show-interfaces-brief", "edge-1") {
+		files[k] = v
+	}
+	writeTree(t, filepath.Join(repo, "lib"), files)
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "clean library")
+	wt := filepath.Join(t.TempDir(), "wt")
+	git(t, repo, "worktree", "add", "-q", wt)
+	root := filepath.Join(wt, "lib")
+	writeTree(t, root, map[string]string{gSample: "Gi0/0 10.0.3.77 up\nGi0/1 198.51.100.2 down\n"})
+	git(t, wt, "add", "-A")
+
+	// What git exports to a hook in the linked worktree.
+	gitDir, err := exec.Command("git", "-C", wt, "rev-parse", "--absolute-git-dir").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := strings.TrimSpace(string(gitDir))
+	t.Setenv("GIT_DIR", dir)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(dir, "index"))
+	for _, cwd := range []string{wt, root} {
+		r := runNoWrite(t, cwd, "guard", "--staged", "--library", root)
+		if r.code != 3 || !strings.HasPrefix(r.stdout, "BLOCK "+gSample+":1:7 ipv4") || strings.Count(r.stdout, "BLOCK ") != 1 {
+			t.Fatalf("from %s: %+v", cwd, r)
+		}
 	}
 }

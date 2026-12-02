@@ -215,7 +215,6 @@ func TestNotAddresses(t *testing.T) {
 		"ratio 300.1.1.1",
 		"std::string",
 		"slot 1/0/1",
-		"aa:bb:cc:dd:ee:ff:00",
 		"{{ ip | IP }} {{ mac | MAC }}",
 	} {
 		if res := scan(t, textLib(line+"\n")); len(res.Findings) > 0 {

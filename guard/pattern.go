@@ -24,10 +24,16 @@ var (
 	ipv4Re = regexp.MustCompile(`[0-9]{1,3}(?:\.[0-9]{1,3}){3}`)
 	// ipv6Re finds candidates; netip decides what is an address.
 	// Up to 8 colon-terminated groups: 1:2:3:4:5:6:7:: and ::2:3:4:5:6:7:8.
-	ipv6Re      = regexp.MustCompile(`(?:[0-9A-Fa-f]{0,4}:){2,8}(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f]{1,4})?`)
-	macColonRe  = regexp.MustCompile(`[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}`)
+	ipv6Re = regexp.MustCompile(`(?:[0-9A-Fa-f]{0,4}:){2,8}(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f]{1,4})?`)
+	// macColonRe takes one-digit groups too, as net-snmp writes them
+	// (0:1a:2b:3c:4d:5e).
+	macColonRe  = regexp.MustCompile(`[0-9A-Fa-f]{1,2}(?::[0-9A-Fa-f]{1,2}){5}`)
 	macDashRe   = regexp.MustCompile(`[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5}`)
 	macDottedRe = regexp.MustCompile(`[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}`)
+	// macHuaweiRe is Huawei's notation (00e0-fc12-3456). It is found only
+	// where it stands on its own: inside a longer run of dashed hex groups
+	// it is most likely part of a UUID.
+	macHuaweiRe = regexp.MustCompile(`[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}`)
 	emailRe     = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
 )
 
@@ -41,12 +47,17 @@ func isAlnum(c byte) bool {
 
 // patternHits finds the addresses and emails in one line of text. Values the
 // guard never flags (documentation ranges, loopback, unspecified, masks and
-// wildcard masks, link-local, multicast) are left out.
+// wildcard masks, link-local, multicast) are left out, but only when the
+// candidate stands on its own.
 //
 // A candidate the regex finds but that isn't an address where it stands
-// (glued to a word, or not parsing) doesn't hide one inside it: the search
-// goes on from the candidate's next byte, so "ID:2600::1" yields 2600::1.
-// An IPv6 candidate ending in ":" is also tried without it ("2600::1:").
+// (glued to more hex digits, or followed by another group) doesn't hide one
+// inside it: each later window inside it is tried, so "ID:2600::1" yields
+// 2600::1. When no window gives a value the guard reports (none is an
+// address, or each one is in a range the guard never flags), the original
+// candidate is reported as it is, so "Tu0/64:ff9b::a01:203" can't hide
+// behind the multicast-looking ff9b::a01:203. An IPv6 candidate ending in
+// ":" is also tried without it ("2600::1:").
 func patternHits(line string) []hit {
 	var out []hit
 	var v6spans [][2]int
@@ -56,22 +67,40 @@ func patternHits(line string) []hit {
 			break
 		}
 		s, e := pos+m[0], pos+m[1]
-		v, ok := ipv6At(line, s, e)
-		if !ok {
+		if wordGlued(line, s, e) {
 			pos = s + 1
 			continue
 		}
-		pos = s + len(v)
-		a, _ := netip.ParseAddr(v)
-		v6spans = append(v6spans, [2]int{s, s + len(v)})
-		if a.Is4In6() {
-			if neverFlaggedIPv4(a.Unmap()) {
-				continue
+		if v, ok := ipv6At(line, s, e); ok {
+			pos = s + len(v)
+			v6spans = append(v6spans, [2]int{s, s + len(v)})
+			if reportableIPv6(v) {
+				out = append(out, hit{col: s, value: v, kind: KindIPv6})
 			}
-		} else if neverFlaggedIPv6(a) {
 			continue
 		}
-		out = append(out, hit{col: s, value: v, kind: KindIPv6})
+		pos = e
+		found := false
+		for t := s + 1; t < e; t++ {
+			mm := ipv6Re.FindStringIndex(line[t:])
+			if mm == nil || t+mm[0] >= e {
+				break
+			}
+			t += mm[0]
+			v, ok := ipv6At(line, t, t+mm[1]-mm[0])
+			if ok && reportableIPv6(v) {
+				out = append(out, hit{col: t, value: v, kind: KindIPv6})
+				v6spans = append(v6spans, [2]int{t, t + len(v)})
+				pos, found = t+len(v), true
+				break
+			}
+		}
+		if !found {
+			if v, ok := ipv6Value(line[s:e]); ok && hexGroups(v) >= 2 {
+				out = append(out, hit{col: s, value: v, kind: KindIPv6})
+				v6spans = append(v6spans, [2]int{s, s + len(v)})
+			}
+		}
 	}
 	inV6 := func(s int) bool {
 		for _, sp := range v6spans {
@@ -98,31 +127,57 @@ func patternHits(line string) []hit {
 		}
 		out = append(out, hit{col: s, value: line[s:e], kind: KindIPv4})
 	}
-	for _, re := range []*regexp.Regexp{macColonRe, macDashRe, macDottedRe} {
+	for _, mr := range []struct {
+		re        *regexp.Regexp
+		sep       byte
+		aloneOnly bool
+	}{{macColonRe, ':', false}, {macDashRe, '-', false}, {macDottedRe, '.', false}, {macHuaweiRe, '-', true}} {
+		// alone reports whether the candidate line[s:e] stands on its own:
+		// not glued to more hex, nor followed by another group.
+		alone := func(s, e int) bool {
+			return !(s > 0 && isHex(line[s-1])) &&
+				!(e < len(line) && (isHex(line[e]) || (line[e] == mr.sep && e+1 < len(line) && isHex(line[e+1]))))
+		}
 		for pos := 0; pos < len(line); {
-			m := re.FindStringIndex(line[pos:])
+			m := mr.re.FindStringIndex(line[pos:])
 			if m == nil {
 				break
 			}
 			s, e := pos+m[0], pos+m[1]
-			sep := line[s+2]
-			if re == macDottedRe {
-				sep = '.'
-			}
-			// Glued to more hex, or followed by another group: not a MAC
-			// here; one may start inside it ("be:02:00:00:aa:bb:cc").
-			if (s > 0 && isHex(line[s-1])) ||
-				(e < len(line) && (isHex(line[e]) || (line[e] == sep && e+1 < len(line) && isHex(line[e+1])))) ||
-				inV6(s) {
+			if inV6(s) {
 				pos = s + 1
 				continue
 			}
-			pos = e
-			v := line[s:e]
-			if neverFlaggedMAC(macBytes(v)) {
+			if alone(s, e) {
+				pos = e
+				if v := line[s:e]; !neverFlaggedMAC(macBytes(v)) {
+					out = append(out, hit{col: s, value: v, kind: KindMAC})
+				}
 				continue
 			}
-			out = append(out, hit{col: s, value: v, kind: KindMAC})
+			if mr.aloneOnly {
+				pos = s + 1
+				continue
+			}
+			// Glued: a MAC may start inside it ("be:02:00:00:aa:bb:cc").
+			pos = e
+			found := false
+			for t := s + 1; t < e; t++ {
+				mm := mr.re.FindStringIndex(line[t:])
+				if mm == nil || t+mm[0] >= e {
+					break
+				}
+				t += mm[0]
+				te := t + mm[1] - mm[0]
+				if !inV6(t) && alone(t, te) && !neverFlaggedMAC(macBytes(line[t:te])) {
+					out = append(out, hit{col: t, value: line[t:te], kind: KindMAC})
+					pos, found = te, true
+					break
+				}
+			}
+			if !found {
+				out = append(out, hit{col: s, value: line[s:e], kind: KindMAC})
+			}
 		}
 	}
 	for _, m := range emailRe.FindAllStringIndex(line, -1) {
@@ -137,14 +192,62 @@ func patternHits(line string) []hit {
 	return out
 }
 
+// wordGlued reports whether the IPv6 candidate line[s:e] starts inside a
+// word: after a letter that isn't a hex digit, with a first group shorter
+// than four digits ("v6" of "ipv6:2600::1", "d" of "std::string"). Such a
+// start is no candidate at all; the search goes on from the next byte.
+func wordGlued(line string, s, e int) bool {
+	if s == 0 || isHex(line[s-1]) || !isAlnum(line[s-1]) || isDigit(line[s-1]) {
+		return false
+	}
+	g, _, _ := strings.Cut(line[s:e], ":")
+	return len(g) < 4
+}
+
+// hexGroups counts an IPv6 address's groups that hold digits.
+func hexGroups(v string) int {
+	n := 0
+	for _, g := range strings.Split(v, ":") {
+		if g != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// reportableIPv6 reports whether v, an IPv6 address, is one the guard
+// flags where it stands on its own.
+func reportableIPv6(v string) bool {
+	a, err := netip.ParseAddr(v)
+	if err != nil {
+		return false
+	}
+	if a.Is4In6() {
+		return !neverFlaggedIPv4(a.Unmap())
+	}
+	return !neverFlaggedIPv6(a)
+}
+
+// ipv6Value returns the candidate, or the candidate without a trailing ":",
+// when it is an IPv6 address.
+func ipv6Value(c string) (string, bool) {
+	for _, v := range []string{c, strings.TrimSuffix(c, ":")} {
+		if a, err := netip.ParseAddr(v); err == nil && a.Is6() && a.Zone() == "" {
+			return v, true
+		}
+	}
+	return "", false
+}
+
 // ipv6At returns the IPv6 address the candidate line[s:e] is, or the
 // candidate without a trailing ":", when it parses and stands apart: not
-// glued to a letter, digit or "." before it, nor to a letter, digit, ":" or
-// a "." and digit after it. A ":" before it is allowed ("ipv6:2600::1"),
-// but a short decimal group right after "/" is a port, not the address's
-// start ("Gi0/0:2600::1" is 2600::1).
+// glued to a hex digit or "." before it, nor to a hex digit, ":" or a "."
+// and digit after it. Another letter may touch it ("ip2600::1",
+// "2600::1via"). A ":" before it is allowed ("ipv6:2600::1"), but a short
+// decimal group right after "/" is a port, not the address's start
+// ("Gi0/0:2600::1" is 2600::1).
 func ipv6At(line string, s, e int) (string, bool) {
-	if s > 0 && (isAlnum(line[s-1]) || line[s-1] == '.') {
+	if s > 0 && (isHex(line[s-1]) || line[s-1] == '.') {
 		return "", false
 	}
 	if s > 0 && line[s-1] == '/' {
@@ -157,7 +260,7 @@ func ipv6At(line string, s, e int) (string, bool) {
 		if end < e && line[end] != ':' {
 			break
 		}
-		if end < len(line) && (isAlnum(line[end]) || (end == e && line[end] == ':') || (line[end] == '.' && end+1 < len(line) && isDigit(line[end+1]))) {
+		if end < len(line) && (isHex(line[end]) || (end == e && line[end] == ':') || (line[end] == '.' && end+1 < len(line) && isDigit(line[end+1]))) {
 			continue
 		}
 		v := line[s:end]
@@ -235,17 +338,23 @@ func neverFlaggedIPv6(a netip.Addr) bool {
 	return false
 }
 
-// macBytes reads the six bytes of a MAC in any of the three notations.
+// macBytes reads the six bytes of a MAC in any of its notations: six
+// groups of one or two digits, or three groups of four.
 func macBytes(s string) [6]byte {
-	var hex []byte
-	for i := 0; i < len(s); i++ {
-		if isHex(s[i]) {
-			hex = append(hex, s[i])
+	groups := strings.FieldsFunc(s, func(r rune) bool { return r == ':' || r == '-' || r == '.' })
+	var hex string
+	for _, g := range groups {
+		if len(groups) == 6 && len(g) == 1 {
+			g = "0" + g
 		}
+		hex += g
 	}
 	var b [6]byte
 	for i := range b {
-		v, _ := strconv.ParseUint(string(hex[2*i:2*i+2]), 16, 8)
+		if 2*i+2 > len(hex) {
+			break
+		}
+		v, _ := strconv.ParseUint(hex[2*i:2*i+2], 16, 8)
 		b[i] = byte(v)
 	}
 	return b

@@ -92,6 +92,9 @@ func libraryIdentity(fsys fs.FS) (string, string) {
 func (e *env) printGuard(w io.Writer, res *guard.Result, staged bool) {
 	for _, f := range res.Findings {
 		where := fmt.Sprintf("%s:%d:%d", f.File, f.Line, f.Column)
+		if f.Line == 0 {
+			where = f.File + " (name)" // the value is in the file's or folder's name
+		}
 		if f.Pointer != "" {
 			where += " " + f.Pointer
 		}
@@ -224,9 +227,30 @@ func replaceGuardFile(target string, data, before []byte, readErr error) error {
 	return nil
 }
 
+// gitCommand runs git in dir. GIT_DIR and GIT_WORK_TREE are removed from
+// its environment: git exports them to a hook (a pre-commit hook running
+// gottp guard --staged), and with GIT_DIR set, git takes dir itself as the
+// top of the working tree, so a library in a subfolder (in a linked
+// worktree above all) would be read wrong. git finds the repository from
+// dir instead. GIT_INDEX_FILE stays: in a hook it names the index the
+// commit is made from (git commit <paths> uses a temporary one).
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	env := os.Environ()
+	kept := env[:0:0]
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "GIT_DIR=") || strings.HasPrefix(kv, "GIT_WORK_TREE=") {
+			continue
+		}
+		kept = append(kept, kv)
+	}
+	cmd.Env = kept
+	return cmd
+}
+
 // gitOutput runs git in dir and returns its stdout. Only the CLI calls git.
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := gitCommand(ctx, dir, args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -298,7 +322,7 @@ func stagedFS(ctx context.Context, root string) (fs.FS, error) {
 		for _, b := range blobs {
 			in.WriteString(b.sha + "\n")
 		}
-		cmd := exec.CommandContext(ctx, "git", "-C", top, "cat-file", "--batch")
+		cmd := gitCommand(ctx, top, "cat-file", "--batch")
 		cmd.Stdin = &in
 		var out, errb bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &errb
@@ -387,24 +411,30 @@ func testReports(res *library.TestResult) []parser.FailureReport {
 	return reports
 }
 
-// guardedJSON prints v, a result carrying failure reports, as JSON only when
-// the sample guard lets those reports leave (guard.ExportFailureReports):
-// machine output is what gets piped, saved and pasted. When the guard blocks
-// it prints the guard's result (masked findings) in v's place, says so on
+// guardedJSON prints v as JSON only when the sample guard lets it leave
+// (guard.CheckOutput over the exact bytes printed): machine output is what
+// gets piped, saved and pasted. It is the only way to print a value that
+// holds failure reports (e.json refuses one). When the guard blocks it
+// prints the guard's result (masked findings) in v's place, says so on
 // stderr, and returns exit 3. The text view, for a person at the terminal,
 // is local display and isn't guarded.
-func (e *env) guardedJSON(root string, v any, reports []parser.FailureReport, id, digest string) error {
-	_, _, err := guard.ExportFailureReports(os.DirFS(root), "stdout", reports)
+func (e *env) guardedJSON(root string, v any, id, digest string) error {
+	data, err := encodeJSON(v)
+	if err != nil {
+		return err
+	}
+	_, err = guard.CheckOutput(os.DirFS(root), "stdout", data)
 	if blocked, ok := guard.IsBlocked(err); ok {
 		blocked.SetLibrary(id, digest)
 		if err := e.json(blocked); err != nil {
 			return err
 		}
-		fmt.Fprintf(e.inv.Stderr, "gottp %s: the sample guard blocks the JSON output, whose failure reports hold values no guard.yaml accepts; its findings are printed instead (masked). Accept or anonymize them, or use the text output.\n", e.cmd.name)
+		fmt.Fprintf(e.inv.Stderr, "gottp %s: the sample guard blocks the JSON output, which holds values no guard.yaml accepts; its findings are printed instead (masked). Accept or anonymize them, or use the text output.\n", e.cmd.name)
 		return &exitError{code: ExitGuardBlocked}
 	}
 	if err != nil {
-		return broken("failure reports: %v", err)
+		return broken("the sample guard can't check the JSON output: %v", err)
 	}
-	return e.json(v)
+	_, err = e.inv.Stdout.Write(data)
+	return err
 }

@@ -63,6 +63,7 @@ package guard
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -218,9 +219,9 @@ func unenclose(v string) (string, int) {
 // secretHits finds the secrets in one line with the ported rules and the
 // guard's own (guardSecretRules). As in
 // Netconan, runs of whitespace are read as one space; columns are mapped
-// back to the line as written. A value holding "{{" is a template
-// variable, not a secret.
-func secretHits(line string) []hit {
+// back to the line as written. With templateVars (a template's text), a
+// value holding "{{" is a template variable, not a secret.
+func secretHits(line string, templateVars bool) []hit {
 	// Collapse whitespace, remembering where each byte came from.
 	var b strings.Builder
 	var origin []int
@@ -266,7 +267,7 @@ func secretHits(line string) []hit {
 				raw := text[s:e]
 				lead := len(raw) - len(strings.TrimLeft(raw, " "))
 				v, head := unenclose(strings.TrimSpace(raw))
-				if v == "" || strings.Contains(v, "{{") {
+				if v == "" || (templateVars && strings.Contains(v, "{{")) {
 					continue
 				}
 				col := s + lead + head
@@ -284,7 +285,22 @@ func secretHits(line string) []hit {
 	// match), so every secret on a line is found. A whole-match hit is
 	// dropped when a rule found a value inside it: the value is the
 	// secret, and the line is covered.
+	// Whole-match hits that overlap each other on the line are one
+	// finding: the first, widened to cover the others.
+	sort.SliceStable(whole, func(i, j int) bool { return whole[i].col < whole[j].col })
+	var merged []hit
 	for _, w := range whole {
+		if n := len(merged); n > 0 && w.col < merged[n-1].end {
+			if w.end > merged[n-1].end {
+				m := &merged[n-1]
+				m.value = line[m.col:w.end]
+				m.end = w.end
+			}
+			continue
+		}
+		merged = append(merged, w)
+	}
+	for _, w := range merged {
 		covered := false
 		for _, h := range out {
 			covered = covered || (h.col >= w.col && h.col < w.end)

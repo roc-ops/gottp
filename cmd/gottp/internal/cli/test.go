@@ -52,7 +52,7 @@ func runTest(_ context.Context, e *env, args []string) error {
 		return broken("library %s: %v", root, err)
 	}
 	if e.format == "json" {
-		if err := e.guardedJSON(root, res, testReports(res), res.LibraryID, res.LibraryDigest); err != nil {
+		if err := e.guardedJSON(root, res, res.LibraryID, res.LibraryDigest); err != nil {
 			return err
 		}
 	} else {

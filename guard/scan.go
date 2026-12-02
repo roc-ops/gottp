@@ -41,7 +41,9 @@ type Finding struct {
 	File string `json:"file"`
 	// Line and Column are 1-based; Column counts bytes. In a JSON file
 	// they are where the string, number or key holding the value starts,
-	// and Pointer names it.
+	// and Pointer names it. Both are 0 for a value in the name of the file,
+	// or of the folder File names; a value flagged in a name is masked in
+	// File (and in every other finding's File and problem).
 	Line   int `json:"line"`
 	Column int `json:"column"`
 	// Pointer is the JSON Pointer (RFC 6901) of the string, number or key
@@ -68,6 +70,9 @@ type Finding struct {
 	// unacceptable is true for a finding no acceptance covers: one in a
 	// guard.yaml's own free text.
 	unacceptable bool
+	// inPath is true for a finding in the file's (or folder's) path: Line
+	// and Column are 0.
+	inPath bool
 }
 
 // String describes the finding without its value: file, line, column,
@@ -195,11 +200,8 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 		// Dotfiles and dot folders leave with the library too (a zip of
 		// the folder, a careless copy): the pattern layer scans them. Only
 		// git's own folder is skipped.
-		if d.Name() == ".git" {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
+		if d.Name() == ".git" && d.IsDir() {
+			return fs.SkipDir
 		}
 		if d.IsDir() {
 			return nil
@@ -233,6 +235,7 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
 		res.Files++
+		s.patternPath(f)
 		if path.Base(f) == FileName {
 			s.patternGuardFile(f, data)
 			continue
@@ -274,6 +277,8 @@ type scanner struct {
 	// entries.
 	accepts  map[string][]Acceptance
 	findings []Finding
+	// pathsSeen are the paths whose segments patternPath scanned.
+	pathsSeen map[string]bool
 }
 
 // problem records what the guard couldn't check. The values the message
@@ -410,29 +415,101 @@ func (s *scanner) patternFile(name string, data []byte) {
 	s.patternLines(name, data, false)
 }
 
+// textMode says how the pattern layer reads a text: a template's variables
+// ("{{") are not secrets, and a parser's YANG schema has key statements
+// that are not secret lines.
+type textMode int
+
+const (
+	modePlain textMode = iota
+	modeTemplate
+	modeYANG
+)
+
+// leafCtx is how a value of an exported or printed JSON document is
+// scoped and read.
+type leafCtx struct {
+	// scoped is true when scopes and parserDir replace the file's own.
+	scoped    bool
+	scopes    []string
+	parserDir string
+	mode      textMode
+}
+
 // patternJSON runs the pattern layer over the strings and keys of a JSON
-// file. scopeOf, when set, gives a leaf's acceptance scope (an exported
-// file).
-func (s *scanner) patternJSON(name string, data []byte, leaves []jsonLeaf, scopeOf func(jsonLeaf) ([]string, string)) {
+// file. ctxOf, when set, gives a leaf's acceptance scope and text mode (an
+// exported or printed document).
+func (s *scanner) patternJSON(name string, data []byte, leaves []jsonLeaf, ctxOf func(jsonLeaf) leafCtx) {
 	pos := newPositions(data)
 	for _, l := range leaves {
 		if l.number {
 			continue
 		}
 		line, col := pos.at(l.offset)
-		_, field := reportField(l.pointer)
-		yang := scopeOf != nil && field == "schema"
-		for _, text := range strings.Split(l.value, "\n") {
-			for _, h := range textHits(strings.TrimSuffix(text, "\r"), yang) {
-				f := Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value}
-				if scopeOf != nil {
-					f.scopes, f.parserDir = scopeOf(l)
-				}
-				s.add(f)
+		var c leafCtx
+		if ctxOf != nil {
+			c = ctxOf(l)
+		}
+		for _, h := range textHits(l.value, c.mode) {
+			f := Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value}
+			if c.scoped {
+				f.scopes, f.parserDir = c.scopes, c.parserDir
 			}
+			s.add(f)
 		}
 	}
 }
+
+// modeOf returns how the pattern layer reads a file: a parser's own
+// template.ttp and schema.yang, at their exact paths, are read as such.
+func (s *scanner) modeOf(name string) textMode {
+	if !s.parserDirs[path.Dir(name)] {
+		return modePlain
+	}
+	switch path.Base(name) {
+	case parser.TemplateFile:
+		return modeTemplate
+	case parser.SchemaFile:
+		return modeYANG
+	}
+	return modePlain
+}
+
+// patternPath runs the pattern layer over the segments of a file's path:
+// the file's name and each folder's, once per folder. A finding is against
+// the path (the file's, or the folder's), with line and column 0.
+func (s *scanner) patternPath(file string) {
+	if s.pathsSeen == nil {
+		s.pathsSeen = map[string]bool{}
+	}
+	parts := strings.Split(file, "/")
+	for i := range parts {
+		p := strings.Join(parts[:i+1], "/")
+		if s.pathsSeen[p] {
+			continue
+		}
+		s.pathsSeen[p] = true
+		seg := parts[i]
+		var hits []hit
+		hits = append(hits, lineHits(seg, false)...)
+		name := seg
+		if p == file {
+			name = strings.TrimSuffix(seg, path.Ext(seg))
+		}
+		for _, m := range hostnameRe.FindAllString(name, -1) {
+			if !documentationDomain(m) {
+				hits = append(hits, hit{value: m, kind: KindHostname})
+			}
+		}
+		for _, h := range hits {
+			s.add(Finding{File: p, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value, inPath: true})
+		}
+	}
+}
+
+// hostnameRe is a dotted name in a file or folder name: two labels or more,
+// the last starting with a letter ("rtr1.corp-internal.zz").
+var hostnameRe = regexp.MustCompile(`[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]`)
 
 // text returns a file's text for the pattern layer: the file as it is when
 // it is UTF-8, decoded when it starts with a UTF-16 byte order mark. A file
@@ -492,7 +569,7 @@ func (s *scanner) patternGuardFile(name string, data []byte) {
 				return
 			}
 			for j, text := range strings.Split(n.Value, "\n") {
-				for _, h := range lineHits(strings.TrimSuffix(text, "\r")) {
+				for _, h := range lineHits(strings.TrimSuffix(text, "\r"), false) {
 					line, col := n.Line, n.Column
 					// A plain one-line scalar is where it is written: the
 					// column is exact. Otherwise it is the scalar's start.
@@ -513,30 +590,103 @@ func (s *scanner) patternGuardFile(name string, data []byte) {
 
 // patternLines runs the pattern layer over text line by line.
 func (s *scanner) patternLines(name string, data []byte, unacceptable bool) {
-	yang := path.Base(name) == parser.SchemaFile
-	for i, line := range strings.Split(string(data), "\n") {
-		for _, h := range textHits(strings.TrimSuffix(line, "\r"), yang) {
+	mode := s.modeOf(name)
+	if unacceptable {
+		mode = modePlain
+	}
+	text := string(data)
+	exempt := yangKeyLines(text, mode)
+	for i, line := range strings.Split(text, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		hs := lineHits(line, mode == modeTemplate)
+		if exempt[i] {
+			hs = patternHits(line)
+		}
+		for _, h := range hs {
 			s.add(Finding{File: name, Line: i + 1, Column: h.col + 1, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value, unacceptable: unacceptable})
 		}
 	}
 }
 
-func lineHits(line string) []hit {
-	return append(patternHits(line), secretHits(line)...)
+// lineHits finds the pattern layer's values in one line. With templateVars,
+// a secret holding "{{" is a template variable and is skipped.
+func lineHits(line string, templateVars bool) []hit {
+	return append(patternHits(line), secretHits(line, templateVars)...)
+}
+
+// textHits runs the pattern layer over a (multi-line) text in a mode.
+func textHits(text string, mode textMode) []hit {
+	exempt := yangKeyLines(text, mode)
+	var out []hit
+	for i, line := range strings.Split(text, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if exempt[i] {
+			out = append(out, patternHits(line)...)
+			continue
+		}
+		out = append(out, lineHits(line, mode == modeTemplate)...)
+	}
+	return out
 }
 
 // yangKeyRe is a YANG list's key statement (key name; or key "a b";),
 // which Netconan's key rules read as a secret line.
 var yangKeyRe = regexp.MustCompile(`^\s*key\s+(?:"[A-Za-z_][A-Za-z0-9_.-]*(?:\s+[A-Za-z_][A-Za-z0-9_.-]*)*"|'[A-Za-z_][A-Za-z0-9_.-]*(?:\s+[A-Za-z_][A-Za-z0-9_.-]*)*'|[A-Za-z_][A-Za-z0-9_.-]*)\s*;\s*$`)
 
-// textHits is lineHits for a line of a file's text; yang is true in
-// schema.yang (or a report's schema), where a list's key statement is not a
-// secret line.
-func textHits(line string, yang bool) []hit {
-	if yang && yangKeyRe.MatchString(line) {
-		return patternHits(line)
+// yangKeyLines returns, in a YANG schema (modeYANG), the lines that are a
+// list's key statement: a line that starts outside any string or comment
+// and matches yangKeyRe. Inside a multi-line description string, "key
+// hunter2;" is text like any other.
+func yangKeyLines(text string, mode textMode) map[int]bool {
+	if mode != modeYANG {
+		return nil
 	}
-	return lineHits(line)
+	out := map[int]bool{}
+	const (
+		code = iota
+		dquote
+		squote
+		block
+	)
+	state := code
+	for i, line := range strings.Split(text, "\n") {
+		if state == code && yangKeyRe.MatchString(strings.TrimSuffix(line, "\r")) {
+			out[i] = true
+		}
+		for j := 0; j < len(line); j++ {
+			c := line[j]
+			switch state {
+			case code:
+				switch {
+				case c == '"':
+					state = dquote
+				case c == '\'':
+					state = squote
+				case c == '/' && j+1 < len(line) && line[j+1] == '/':
+					j = len(line)
+				case c == '/' && j+1 < len(line) && line[j+1] == '*':
+					state = block
+					j++
+				}
+			case dquote:
+				if c == '\\' {
+					j++
+				} else if c == '"' {
+					state = code
+				}
+			case squote:
+				if c == '\'' {
+					state = code
+				}
+			case block:
+				if c == '*' && j+1 < len(line) && line[j+1] == '/' {
+					state = code
+					j++
+				}
+			}
+		}
+	}
+	return out
 }
 
 // fieldParser runs the field layer over the selected samples and approved
@@ -588,7 +738,7 @@ func (s *scanner) fieldParser(dir string, files []string) {
 // a captured value is checked as its variable's value, or flagged as a
 // secret, the strictest kind, when the variable can't be told; such keys
 // read as "{{ variable }}" in variable paths.
-func (s *scanner) fieldJSON(name string, data []byte, leaves []jsonLeaf, skip int, tags map[string]string, dyn *dynamicKeys, scopeOf func(jsonLeaf) ([]string, string)) {
+func (s *scanner) fieldJSON(name string, data []byte, leaves []jsonLeaf, skip int, tags map[string]string, dyn *dynamicKeys, ctxOf func(jsonLeaf) leafCtx) {
 	pos := newPositions(data)
 	for _, l := range leaves {
 		if len(l.keys) <= skip {
@@ -597,8 +747,9 @@ func (s *scanner) fieldJSON(name string, data []byte, leaves []jsonLeaf, skip in
 		keys := l.keys[skip:]
 		line, col := pos.at(l.offset)
 		f := Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Layer: LayerField, value: l.value}
-		if scopeOf != nil {
-			f.scopes, f.parserDir = scopeOf(l)
+		if ctxOf != nil {
+			c := ctxOf(l)
+			f.scopes, f.parserDir = c.scopes, c.parserDir
 		}
 		if l.isKey {
 			dynamic, v := dyn.variable(keys)
@@ -655,7 +806,7 @@ func fieldNeverFlagged(kind, v string) bool {
 		}
 		return neverFlaggedIPv6(a)
 	case KindMAC:
-		for _, re := range []*regexp.Regexp{macColonRe, macDashRe, macDottedRe} {
+		for _, re := range []*regexp.Regexp{macColonRe, macDashRe, macDottedRe, macHuaweiRe} {
 			if m := re.FindString(v); m == v {
 				return neverFlaggedMAC(macBytes(v))
 			}
@@ -728,6 +879,30 @@ func (s *scanner) finish() {
 			continue
 		}
 		s.res.Findings = append(s.res.Findings, f)
+	}
+	// A value in a file or folder name is masked wherever a path shows it:
+	// in every finding's file and every problem.
+	var inPath []Finding
+	for _, f := range uniq {
+		if f.inPath {
+			inPath = append(inPath, f)
+		}
+	}
+	sort.SliceStable(inPath, func(i, j int) bool { return len(inPath[i].value) > len(inPath[j].value) })
+	maskPaths := func(text string) string {
+		for _, f := range inPath {
+			text = strings.ReplaceAll(text, f.value, f.Preview)
+		}
+		return text
+	}
+	if len(inPath) > 0 {
+		for i := range s.res.Findings {
+			s.res.Findings[i].File = maskPaths(s.res.Findings[i].File)
+		}
+		for i := range s.res.Problems {
+			s.res.Problems[i].Path = maskPaths(s.res.Problems[i].Path)
+			s.res.Problems[i].Message = maskPaths(s.res.Problems[i].Message)
+		}
 	}
 	sort.SliceStable(s.res.Findings, func(i, j int) bool {
 		a, b := s.res.Findings[i], s.res.Findings[j]

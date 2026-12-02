@@ -87,12 +87,19 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 	}
 
 	if e.format == "json" {
+		written := false
 		if res.Passed && !*dryRun {
 			if err := writeApproval(root, res); err != nil {
 				return err
 			}
+			written = len(res.Files) > 0
 		}
-		if err := e.json(res); err != nil {
+		// The result carries failure reports and the approved outputs: it
+		// is printed through the sample guard.
+		if err := e.guardedJSON(root, res, res.LibraryID, res.LibraryDigest); err != nil {
+			if written {
+				fmt.Fprintf(e.inv.Stderr, "gottp approve: %s was approved and its files written; only the JSON output is blocked.\n", id)
+			}
 			return err
 		}
 		if !res.Passed {
@@ -289,7 +296,12 @@ func runStamp(_ context.Context, e *env, args []string) error {
 		}
 	}
 	if e.format == "json" {
-		if err := e.json(res); err != nil {
+		// The result carries the test run's failure reports: it is
+		// printed through the sample guard.
+		if err := e.guardedJSON(root, res, res.Test.LibraryID, res.Test.LibraryDigest); err != nil {
+			if !res.Refused && !*dryRun && len(res.Changes) > 0 {
+				fmt.Fprintf(e.inv.Stderr, "gottp stamp: the parsers were stamped; only the JSON output is blocked.\n")
+			}
 			return err
 		}
 	} else if res.Refused {

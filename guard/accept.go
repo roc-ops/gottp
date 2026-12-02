@@ -240,7 +240,7 @@ func Accept(fsys fs.FS, req AcceptRequest) (parser.File, error) {
 		return parser.File{}, fmt.Errorf("scope %q is not one of file, parser, library", req.Scope)
 	}
 	if path.Base(file) == FileName {
-		return parser.File{}, fmt.Errorf("%s is the accepted-findings file; the guard doesn't scan it", file)
+		return parser.File{}, fmt.Errorf("%s is the accepted-findings file: no acceptance covers a finding in it; reword or remove the flagged text instead", file)
 	}
 	if err := a.validate(); err != nil {
 		return parser.File{}, err
