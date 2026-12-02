@@ -14,6 +14,9 @@ type Parser struct {
 	// Dir is the parser folder ("." for a standalone parser at the FS root).
 	Dir      string
 	Manifest Manifest
+	// ManifestData is manifest.yaml as read, which Approve and
+	// StampManifest edit.
+	ManifestData []byte
 	// Template is template.ttp.
 	Template []byte
 	// Schema is schema.yang, or nil when the parser has none.
@@ -163,7 +166,8 @@ func (l *loader) load() *Parser {
 		return nil
 	}
 	mPath := l.join(ManifestFile)
-	m, err := ParseManifest(l.read(ManifestFile))
+	mData := l.read(ManifestFile)
+	m, err := ParseManifest(mData)
 	if err != nil {
 		l.fail(mPath, "%v", err)
 		return nil
@@ -172,7 +176,7 @@ func (l *loader) load() *Parser {
 	if want := CleanName(m.Command); m.CommandStem != want {
 		l.fail(mPath, "command_stem %q should be %q, the cleaned form of command %q", m.CommandStem, want, m.Command)
 	}
-	p := &Parser{Dir: l.dir, Manifest: *m}
+	p := &Parser{Dir: l.dir, Manifest: *m, ManifestData: mData}
 	referenced := map[string]bool{}
 	for _, name := range sortedKeys(m.Samples) {
 		meta := m.Samples[name]
