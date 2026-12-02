@@ -78,6 +78,20 @@ _Avoid_: regression (for device output changes)
 **Failure report**:
 The structured record a self-validating parser emits when it fails: enough input, template, schema and failing rule to reproduce the failure.
 
+### Library
+
+**Parser library**:
+A versioned collection of self-validating parsers, arranged by platform, then software version, then command.
+_Avoid_: repo, catalog, collection
+
+**Platform**:
+The device operating-system family a self-validating parser is keyed to, such as Cisco IOS; the top level of a parser library.
+_Avoid_: vendor (a vendor has several platforms), OS (on its own)
+
+**Schema bundle**:
+The YANG modules generated from a parser library for one platform: a main module and the submodules for its commands.
+_Avoid_: YANG model, schema (for the whole bundle)
+
 ### Generation
 
 **Reference doc**:
