@@ -44,6 +44,9 @@ class GottpEditor {
             this.loadWorkspaceFromStorage(); // Load options before setting up listeners
             this.setupEventListeners();
             this.setupKeyboardShortcuts();
+            // Library mode: with no library open it does nothing, and the
+            // editor is the scratch pad.
+            this.library = new LibraryMode(this);
             // Apply colors after everything is set up
             this.updateSourceMapColors();
             wasmBridge.init().then(() => this.updateShortTagHighlights(), () => {});
@@ -168,7 +171,8 @@ class GottpEditor {
             'file-menu-btn',
             'config-menu-btn',
             'actions-menu-btn',
-            'workspace-menu-btn'
+            'workspace-menu-btn',
+            'library-menu-btn'
         ];
         
         menuButtons.forEach(btnId => {
@@ -217,6 +221,9 @@ class GottpEditor {
         const value = inputEditor.getValue();
         this.state.inputs['Default_Input'] = value;
         this.saveStateToStorage();
+        if (this.library) {
+            this.library.onEditorChange('input');
+        }
         
         if (this.state.autoProcess) {
             this.debounceProcess();
@@ -236,6 +243,9 @@ class GottpEditor {
             monaco.editor.setModelMarkers(model, 'yang-validation', []);
         }
         this.saveStateToStorage();
+        if (this.library) {
+            this.library.onEditorChange('template');
+        }
         
         if (this.state.autoProcess) {
             this.debounceProcess();
@@ -381,8 +391,14 @@ class GottpEditor {
             this.displayOutput(parseResult.data);
             this.updateOutputStats(compileTime, executionTime);
             
-            // Display validation errors if any
-            this.displayValidationErrors(parseResult.validationResults);
+            // Display validation errors if any. With a library open, the
+            // verdict (YANG warnings included) is the engine's, shown by
+            // library mode, so the scratch pad's own YANG markers stay off.
+            if (this.library && this.library.isOpen()) {
+                this.displayValidationErrors(null);
+            } else {
+                this.displayValidationErrors(parseResult.validationResults);
+            }
             
             // Visualize source map if available
             if (parseResult.sourceMap) {
@@ -489,7 +505,7 @@ class GottpEditor {
                         tableWrapper.className = 'table-wrapper';
                         outputDiv.appendChild(tableWrapper);
                     }
-                    tableWrapper.innerHTML = this.formatTableAsHTML(table);
+                    tableWrapper.replaceChildren(this.formatTableAsDOM(table));
                     tableWrapper.style.display = 'block';
                     return; // Exit early for table format
                 case 'csv':
@@ -546,39 +562,46 @@ class GottpEditor {
                     monaco.editor.setModelLanguage(model, 'plaintext');
                 }
             } else {
-                outputDiv.innerHTML = `<pre class="error">Error formatting output: ${error.message}</pre>`;
+                const pre = document.createElement('pre');
+                pre.className = 'error';
+                pre.textContent = `Error formatting output: ${error.message}`;
+                outputDiv.replaceChildren(pre);
             }
         }
     }
     
-    formatTableAsHTML(table) {
+    // formatTableAsDOM builds the table output with DOM APIs: its headers
+    // and cells are output text (a library's sample can hold anything).
+    formatTableAsDOM(table) {
         if (!table || table.length === 0) {
-            return '<p>No data to display</p>';
+            const p = document.createElement('p');
+            p.textContent = 'No data to display';
+            return p;
         }
-        
-        let html = '<table style="width: 100%; border-collapse: collapse;">';
-        
-        // Header row
-        if (table.length > 0) {
-            html += '<thead><tr>';
-            table[0].forEach(header => {
-                html += `<th style="border: 1px solid var(--border-color); padding: 8px; text-align: left; background-color: var(--bg-secondary);">${this.escapeHtml(header)}</th>`;
-            });
-            html += '</tr></thead>';
-        }
-        
-        // Data rows
-        html += '<tbody>';
+        const cell = (tag, text, header) => {
+            const c = document.createElement(tag);
+            c.style.border = '1px solid var(--border-color)';
+            c.style.padding = '8px';
+            if (header) {
+                c.style.textAlign = 'left';
+                c.style.backgroundColor = 'var(--bg-secondary)';
+            }
+            c.textContent = text === undefined || text === null ? '' : String(text);
+            return c;
+        };
+        const t = document.createElement('table');
+        t.style.width = '100%';
+        t.style.borderCollapse = 'collapse';
+        const head = document.createElement('tr');
+        head.append(...table[0].map(h => cell('th', h, true)));
+        t.createTHead().append(head);
+        const body = t.createTBody();
         for (let i = 1; i < table.length; i++) {
-            html += '<tr>';
-            table[i].forEach(cell => {
-                html += `<td style="border: 1px solid var(--border-color); padding: 8px;">${this.escapeHtml(cell)}</td>`;
-            });
-            html += '</tr>';
+            const tr = document.createElement('tr');
+            tr.append(...table[i].map(c => cell('td', c, false)));
+            body.append(tr);
         }
-        html += '</tbody></table>';
-        
-        return html;
+        return t;
     }
     
     displayError(message) {
@@ -591,14 +614,15 @@ class GottpEditor {
             }
         } else {
             const outputDiv = document.getElementById('output-display');
-            outputDiv.innerHTML = `<pre class="error">${this.escapeHtml(message)}</pre>`;
+            const pre = document.createElement('pre');
+            pre.className = 'error';
+            pre.textContent = message;
+            outputDiv.replaceChildren(pre);
         }
     }
     
     escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
+        return SafeDOM.escapeHtml(text);
     }
     
     clearAll() {
@@ -675,13 +699,19 @@ class GottpEditor {
             const example = examples[key];
             const item = document.createElement('div');
             item.className = 'example-item';
-            item.innerHTML = `
-                <h3>${this.escapeHtml(example.name)}</h3>
-                <p style="color: var(--text-secondary); margin: 8px 0;">${this.escapeHtml(example.description)}</p>
-                <button class="button-primary" data-example="${key}">Load</button>
-            `;
+            const h3 = document.createElement('h3');
+            h3.textContent = example.name;
+            const p = document.createElement('p');
+            p.style.color = 'var(--text-secondary)';
+            p.style.margin = '8px 0';
+            p.textContent = example.description;
+            const button = document.createElement('button');
+            button.className = 'button-primary';
+            button.dataset.example = key;
+            button.textContent = 'Load';
+            item.append(h3, p, button);
             
-            item.querySelector('button').addEventListener('click', () => {
+            button.addEventListener('click', () => {
                 this.loadExample(key);
                 this.closeModal('example-modal');
             });
@@ -903,27 +933,11 @@ class GottpEditor {
         const list = document.getElementById('lookups-list');
         const tableNames = Object.keys(this.state.lookups);
 
-        if (tableNames.length === 0) {
-            list.innerHTML = '<div style="color: var(--text-secondary); text-align: center; padding: 20px;">No lookup tables loaded</div>';
-            return;
-        }
-
-        list.innerHTML = tableNames.map(name => {
+        SafeDOM.renderRemovableList(list, tableNames.map(name => {
             const table = this.state.lookups[name];
             const entryCount = table && typeof table === 'object' ? Object.keys(table).length : 0;
-            return `
-            <div class="lookup-item" style="display: flex; justify-content: space-between; align-items: center; padding: 10px; border-bottom: 1px solid var(--border-color);">
-                <div class="lookup-item-header">
-                    <strong class="lookup-item-name">${this.escapeHtml(name)}</strong>
-                    <div style="color: var(--text-secondary); font-size: 12px; margin-top: 4px;">
-                        ${entryCount} ${entryCount === 1 ? 'entry' : 'entries'}
-                    </div>
-                </div>
-                <div class="lookup-item-actions">
-                    <button class="button-secondary" onclick="app.removeLookup('${this.escapeHtml(name)}')" style="padding: 4px 12px; font-size: 12px;">Remove</button>
-                </div>
-            </div>`;
-        }).join('');
+            return { name, detail: `${entryCount} ${entryCount === 1 ? 'entry' : 'entries'}` };
+        }), name => this.removeLookup(name), 'No lookup tables loaded');
     }
 
     removeLookup(name) {
@@ -1146,20 +1160,30 @@ class GottpEditor {
                 const workspace = workspaces[name];
                 const item = document.createElement('div');
                 item.className = 'workspace-item';
-                item.innerHTML = `
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <div>
-                            <strong>${this.escapeHtml(name)}</strong>
-                            <p style="color: var(--text-secondary); font-size: 12px; margin: 4px 0;">
-                                ${new Date(workspace.timestamp).toLocaleString()}
-                            </p>
-                        </div>
-                        <div>
-                            <button class="btn-small btn-edit" data-workspace="${name}" data-action="load">Load</button>
-                            <button class="btn-small btn-delete" data-workspace="${name}" data-action="delete">Delete</button>
-                        </div>
-                    </div>
-                `;
+                const row = document.createElement('div');
+                row.style.display = 'flex';
+                row.style.justifyContent = 'space-between';
+                row.style.alignItems = 'center';
+                const info = document.createElement('div');
+                const strong = document.createElement('strong');
+                strong.textContent = name;
+                const when = document.createElement('p');
+                when.style.color = 'var(--text-secondary)';
+                when.style.fontSize = '12px';
+                when.style.margin = '4px 0';
+                when.textContent = new Date(workspace.timestamp).toLocaleString();
+                info.append(strong, when);
+                const actions = document.createElement('div');
+                for (const [action, cls, text] of [['load', 'btn-edit', 'Load'], ['delete', 'btn-delete', 'Delete']]) {
+                    const b = document.createElement('button');
+                    b.className = `btn-small ${cls}`;
+                    b.dataset.workspace = name;
+                    b.dataset.action = action;
+                    b.textContent = text;
+                    actions.append(b);
+                }
+                row.append(info, actions);
+                item.append(row);
                 
                 item.querySelector('[data-action="load"]').addEventListener('click', () => {
                     this.loadWorkspaceByName(name);
@@ -1266,6 +1290,11 @@ class GottpEditor {
             sourceMapsEnabled: this.state.sourceMapsEnabled,
             sourceMapColors: this.state.sourceMapColors
         }));
+        // With a library open, the panes hold the library's files: the
+        // scratch pad's saved state is left as it was until it comes back.
+        if (this.library && this.library.isOpen()) {
+            return;
+        }
         const state = {
             template: this.state.template,
             inputs: this.state.inputs,
@@ -1385,7 +1414,10 @@ class GottpEditor {
         const container = document.getElementById('notifications');
         const notification = document.createElement('div');
         notification.className = `notification ${type}`;
-        notification.innerHTML = `<div class="notification-message">${this.escapeHtml(message)}</div>`;
+        const text = document.createElement('div');
+        text.className = 'notification-message';
+        text.textContent = message;
+        notification.append(text);
         
         container.appendChild(notification);
         
@@ -1490,9 +1522,10 @@ class GottpEditor {
         });
     }
 
+    // extractYANGModuleName reads a module's name from its text, ignoring
+    // comments; only a YANG identifier is a name (else fallback).
     extractYANGModuleName(content, fallback) {
-        const match = content.match(/^\s*(?:sub)?module\s+([^\s{]+)/m);
-        return match ? match[1] : fallback;
+        return SafeDOM.extractYANGModuleName(content, fallback);
     }
 
     // Validates a module (syntax, and imports against the modules already
@@ -1591,22 +1624,12 @@ class GottpEditor {
         const list = document.getElementById('yang-modules-list');
         const modules = Object.keys(this.state.yangModules);
         
-        if (modules.length === 0) {
-            list.innerHTML = '<div style="color: var(--text-secondary); text-align: center; padding: 20px;">No YANG modules loaded</div>';
-            return;
-        }
-        
-        list.innerHTML = modules.map(name => `
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px; border-bottom: 1px solid var(--border-color);">
-                <div>
-                    <strong>${this.escapeHtml(name)}</strong>
-                    <div style="color: var(--text-secondary); font-size: 12px; margin-top: 4px;">
-                        ${this.state.yangModules[name].length} bytes
-                    </div>
-                </div>
-                <button class="button-secondary" onclick="app.removeYANGModule('${this.escapeHtml(name)}')" style="padding: 4px 12px; font-size: 12px;">Remove</button>
-            </div>
-        `).join('');
+        // Built with DOM APIs: a module's name can come from a library's
+        // schema.yang, so it is only ever text.
+        SafeDOM.renderRemovableList(list, modules.map(name => ({
+            name,
+            detail: `${this.state.yangModules[name].length} bytes`,
+        })), name => this.removeYANGModule(name), 'No YANG modules loaded');
     }
     
     removeYANGModule(moduleName) {

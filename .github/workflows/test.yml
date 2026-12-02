@@ -105,3 +105,43 @@ jobs:
 
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
+
+  # The editor: its WebAssembly bridge to the engine (a nested module,
+  # editor/wasm, that the root jobs don't reach) and its Node tests (the
+  # library stores, over fakes of File System Access and IndexedDB).
+  editor:
+    name: editor (WebAssembly bridge, Node tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: editor/wasm/go.mod
+          cache-dependency-path: editor/wasm/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: go vet
+        working-directory: editor/wasm
+        run: go vet ./bridge/... && GOOS=js GOARCH=wasm go vet ./...
+
+      - name: bridge tests
+        working-directory: editor/wasm
+        run: go test -race -count=1 ./bridge/...
+
+      - name: staticcheck
+        working-directory: editor/wasm
+        run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./bridge/...
+
+      # The build is reproducible (pinned toolchain, -trimpath), so a rebuild
+      # must give the committed file byte for byte.
+      - name: The committed editor/gottp.wasm is current
+        run: |
+          make -C editor wasm
+          git diff --exit-code --stat editor/gottp.wasm || { echo "::error file=editor/gottp.wasm::stale: run make -C editor wasm and commit it"; exit 1; }
+
+      - name: Node tests
+        run: node --test editor/test/*.test.js
