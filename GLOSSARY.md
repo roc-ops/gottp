@@ -93,8 +93,12 @@ The structured record a self-validating parser emits when it fails: enough input
 ### Library
 
 **Parser library**:
-A versioned collection of self-validating parsers, arranged by platform, then software version, then command.
+A versioned collection of self-validating parsers, arranged by platform, then software version, then command. Its version identity is its library digest; its format version names the folder format it follows, not the library's version.
 _Avoid_: repo, catalog, collection
+
+**Library digest**:
+The fingerprint of a parser library's exact contents, and the library's only version identity: the same contents always give the same digest, and any change gives a new one.
+_Avoid_: library version, release, revision
 
 **Platform**:
 The device operating-system family a self-validating parser is keyed to, such as Cisco IOS; the top level of a parser library.
