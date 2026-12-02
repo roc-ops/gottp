@@ -211,8 +211,9 @@ func TestHostAccessScanFindsEachWay(t *testing.T) {
 // internal/sandbox reads a file or the environment, writes, uses the
 // network or prints, unless hostAccessGuards says how that file is guarded:
 // a new way for a template to read a file must take a sandbox.Policy, so
-// the Sandbox option covers it. Tests, examples (programs of their own)
-// and the Python TTP sources are not scanned.
+// the Sandbox option covers it. Tests, examples and cmd/gottp (programs of
+// their own, which no template reaches) and the Python TTP sources are not
+// scanned.
 func TestHostAccessGoesThroughSandbox(t *testing.T) {
 	seen := map[string]bool{}
 	var unguarded []string
@@ -222,7 +223,7 @@ func TestHostAccessGoesThroughSandbox(t *testing.T) {
 		}
 		if d.IsDir() {
 			switch path {
-			case "ttp-original", "examples", "test", "do-work", "internal/sandbox", ".git":
+			case "ttp-original", "examples", "cmd/gottp", "test", "do-work", "internal/sandbox", ".git":
 				return filepath.SkipDir
 			}
 			if strings.HasPrefix(d.Name(), ".") && path != "." {
