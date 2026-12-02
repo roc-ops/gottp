@@ -547,16 +547,6 @@ class GottpWasmBridge {
         return this.engineCall('engineTest', files, JSON.stringify(options));
     }
 
-    /** engineInfo: what `gottp info` reports (library.ReadInfo). */
-    engineInfo(files) {
-        return this.engineCall('engineInfo', files);
-    }
-
-    /** engineDigest: the library digest (library.Digest). */
-    engineDigest(files) {
-        return this.engineCall('engineDigest', files);
-    }
-
     /** engineCheck: every test case of one parser ((*parser.Parser).Check). */
     engineCheck(files, parserDir) {
         return this.engineCall('engineCheck', files, parserDir);

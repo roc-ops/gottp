@@ -525,6 +525,33 @@ body {
     gap: 8px;
 }
 
+/* Lists with a Remove button per row (YANG modules, lookup tables),
+   built by SafeDOM.renderRemovableList. */
+.removable-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.removable-item-detail {
+    color: var(--text-secondary);
+    font-size: 12px;
+    margin-top: 4px;
+}
+
+.removable-item-remove {
+    padding: 4px 12px;
+    font-size: 12px;
+}
+
+.removable-empty {
+    color: var(--text-secondary);
+    text-align: center;
+    padding: 20px;
+}
+
 .btn-small {
     padding: 4px 8px;
     font-size: 12px;
