@@ -15,8 +15,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"sort"
+	"strings"
 	"testing/fstest"
+	"unicode/utf8"
 
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
@@ -27,13 +31,40 @@ import (
 type Files map[string][]byte
 
 // FS returns an in-memory fs.FS over the files. Folders are implied by the
-// paths.
+// paths. Every engine call checks the files first (Check): FS itself takes
+// the keys as they are.
 func (f Files) FS() fs.FS {
 	m := make(fstest.MapFS, len(f))
 	for p, data := range f {
 		m[p] = &fstest.MapFile{Data: data, Mode: 0o644}
 	}
 	return m
+}
+
+// Check refuses files whose keys aren't library-relative paths an fs.FS can
+// hold: every key must pass fs.ValidPath (no leading slash, no empty, "."
+// or ".." segment), be valid UTF-8, and hold no backslash or NUL. The
+// error names the first bad key in sorted order.
+func (f Files) Check() error {
+	bad := make([]string, 0)
+	for p := range f {
+		if !utf8.ValidString(p) || !fs.ValidPath(p) || p == "." || strings.ContainsAny(p, "\\\x00") {
+			bad = append(bad, p)
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	sort.Strings(bad)
+	return fmt.Errorf("files: %q is not a library-relative path (slash-separated, no leading slash, no empty, \".\" or \"..\" segment, no backslash or NUL, valid UTF-8)", bad[0])
+}
+
+// checked runs call when the files pass Check, and refuses them otherwise.
+func checked(files Files, call func(fs.FS) *Response) *Response {
+	if err := files.Check(); err != nil {
+		return &Response{Error: err.Error()}
+	}
+	return call(files.FS())
 }
 
 // Response is what every engine call returns to JavaScript, as JSON.
@@ -104,25 +135,6 @@ func problems(le *parser.LoadError) []parser.Problem {
 	return out
 }
 
-// Digest returns library.Digest of the files, as a JSON string.
-func Digest(files Files) *Response {
-	d, err := library.Digest(files.FS())
-	if err != nil {
-		return failure(err)
-	}
-	return result(d)
-}
-
-// Info returns library.ReadInfo of the files: what `gottp info --format
-// json` prints. A broken library gives no result and its load problems.
-func Info(files Files) *Response {
-	info, err := library.ReadInfo(files.FS())
-	if err != nil {
-		return failure(err)
-	}
-	return result(info)
-}
-
 // TestOptions are Test's options, as JavaScript passes them.
 type TestOptions struct {
 	Paths        []string `json:"paths"`
@@ -132,11 +144,13 @@ type TestOptions struct {
 // Test runs library.Test over the files: what `gottp test --format json`
 // prints. A selection path that isn't a folder of the library is an error.
 func Test(files Files, opts TestOptions) *Response {
-	res, err := library.Test(files.FS(), &library.TestOptions{Paths: opts.Paths, GottpVersion: opts.GottpVersion})
-	if err != nil {
-		return failure(err)
-	}
-	return result(res)
+	return checked(files, func(fsys fs.FS) *Response {
+		res, err := library.Test(fsys, &library.TestOptions{Paths: opts.Paths, GottpVersion: opts.GottpVersion})
+		if err != nil {
+			return failure(err)
+		}
+		return result(res)
+	})
 }
 
 // loadParser loads the parser folder dir from files, which need hold no
@@ -145,6 +159,9 @@ func Test(files Files, opts TestOptions) *Response {
 func loadParser(files Files, dir string) (*parser.Parser, *Response) {
 	if dir == "" {
 		dir = "."
+	}
+	if err := files.Check(); err != nil {
+		return nil, &Response{Error: err.Error()}
 	}
 	p, err := parser.Load(files.FS(), dir)
 	if err != nil {

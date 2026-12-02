@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"reflect"
@@ -111,20 +112,6 @@ func TestTestBadPath(t *testing.T) {
 	}
 }
 
-func TestInfoAndDigestEqualEngine(t *testing.T) {
-	info, err := library.ReadInfo(engineFS())
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantResult(t, bridge.Info(files(t)), engineJSON(t, info))
-
-	d, err := library.Digest(engineFS())
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantResult(t, bridge.Digest(files(t)), engineJSON(t, d))
-}
-
 func TestCheckEqualsEngine(t *testing.T) {
 	for _, dir := range []string{pInterfaces, pArpStale, pArpPass} {
 		p, err := parser.Load(engineFS(), dir)
@@ -226,8 +213,9 @@ func TestLoad(t *testing.T) {
 			{Expected: pInterfaces + "/expected/edge-1.json", Name: "edge-1", Path: pInterfaces + "/samples/edge-1.txt", SoftwareVersion: "1.2(3)A", VersionSource: "asserted"},
 			{Name: "edge-2", Path: pInterfaces + "/samples/edge-2.txt", SoftwareVersion: "1.2(3)A", VersionSource: "asserted"},
 		},
-		Schema:   pInterfaces + "/schema.yang",
-		Template: pInterfaces + "/template.ttp",
+		Schema:       pInterfaces + "/schema.yang",
+		SchemaModule: "example-os-1-2-3-a-show-interfaces-brief",
+		Template:     pInterfaces + "/template.ttp",
 	}
 	if !reflect.DeepEqual(ifp, wantIf) {
 		t.Errorf("parser entry:\n got %+v\nwant %+v", ifp, wantIf)
@@ -371,5 +359,92 @@ func TestImportZipRefuses(t *testing.T) {
 	_, resp := bridge.ImportZip(zipOf(t, broken, nil))
 	if r := decode(t, resp); len(r.Problems) != 1 || r.Problems[0].Path != pArpPass+"/stray.txt" {
 		t.Errorf("a broken library lists the loader's problems: %+v", r)
+	}
+}
+
+// xssPayload is a comment that a regex reading of schema.yang took for the
+// module statement: its "module name" is an HTML attribute injection.
+const xssPayload = "/*\nmodule a\"onmouseover=\"document.title='XSS-FIRED'\"\n*/\n"
+
+// The module name the editor shows comes from the engine's YANG parser,
+// which reads comments as comments.
+func TestLoadSchemaModuleIgnoresComments(t *testing.T) {
+	f := files(t)
+	f[pInterfaces+"/schema.yang"] = append([]byte(xssPayload), f[pInterfaces+"/schema.yang"]...)
+	got := decode(t, bridge.Load(f))
+	var res bridge.LoadResult
+	if err := json.Unmarshal(got.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range res.Parsers {
+		if p.Parser.Path == pInterfaces && p.SchemaModule != "example-os-1-2-3-a-show-interfaces-brief" {
+			t.Errorf("schema module %q, want the module the YANG parser reads", p.SchemaModule)
+		}
+	}
+	// A schema that holds no module gives no name (gate 2 says why).
+	f[pInterfaces+"/schema.yang"] = []byte(xssPayload)
+	var res2 bridge.LoadResult
+	if err := json.Unmarshal(decode(t, bridge.Load(f)).Result, &res2); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range res2.Parsers {
+		if p.Parser.Path == pInterfaces && p.SchemaModule != "" {
+			t.Errorf("schema module %q for a schema with no module", p.SchemaModule)
+		}
+	}
+}
+
+// Every call refuses file keys that aren't library-relative paths, with an
+// error and no crash.
+func TestBadFileKeys(t *testing.T) {
+	for _, key := range []string{"/abs.txt", "./x.txt", "example-os/../y.txt", "../evil.txt", "a//b.txt", `a\b.txt`, "a\x00b.txt", "\xff.txt", ".", ""} {
+		f := files(t)
+		f[key] = []byte("x\n")
+		pf := only(files(t), pInterfaces)
+		pf[key] = []byte("x\n")
+		calls := map[string]*bridge.Response{
+			"Load":  bridge.Load(f),
+			"Test":  bridge.Test(f, bridge.TestOptions{}),
+			"Check": bridge.Check(pf, pInterfaces),
+			"Parse": bridge.Parse(pf, pInterfaces, "draft", []byte("x\n"), false),
+		}
+		for name, resp := range calls {
+			if r := decode(t, resp); r.Error == "" || r.Result != nil {
+				t.Errorf("%s with key %q: want an error and no result, got %+v", name, key, r)
+			}
+		}
+	}
+}
+
+func TestImportZipLimits(t *testing.T) {
+	many := map[string]string{"library.yaml": "x"}
+	for i := 0; i < bridge.MaxZipEntries; i++ {
+		many[fmt.Sprintf("d/%05d.txt", i)] = ""
+	}
+	big := zipOf(t, map[string]string{"library.yaml": "x"}, func(zw *zip.Writer) {
+		w, _ := zw.Create("big.txt")
+		chunk := make([]byte, 1<<20)
+		for i := 0; i <= bridge.MaxZipSize>>20; i++ {
+			w.Write(chunk)
+		}
+	})
+	cases := map[string][]byte{
+		"too many entries": zipOf(t, many, nil),
+		"too large":        big,
+		"not UTF-8":        zipOf(t, map[string]string{"library.yaml": "x", "a\xff.txt": "x"}, nil),
+		"NUL":              zipOf(t, map[string]string{"library.yaml": "x", "a\x00.txt": "x"}, nil),
+	}
+	for name, data := range cases {
+		got, resp := bridge.ImportZip(data)
+		if r := decode(t, resp); got != nil || r.Error == "" || r.Result != nil {
+			t.Errorf("%s: want a refusal and no files, got %d files, %+v", name, len(got), r)
+		}
+	}
+	// Exactly MaxZipEntries entries is within the limit: the zip is
+	// refused only because it isn't a library.
+	delete(many, "d/00000.txt")
+	_, resp := bridge.ImportZip(zipOf(t, many, nil))
+	if r := decode(t, resp); strings.Contains(r.Error, "entries") {
+		t.Errorf("%d entries must be allowed: %s", bridge.MaxZipEntries, r.Error)
 	}
 }

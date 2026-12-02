@@ -62,16 +62,6 @@ func engineLoad(_ js.Value, args []js.Value) any {
 	return filesCall(args, bridge.Load)
 }
 
-// engineInfo(files) → bridge.Info.
-func engineInfo(_ js.Value, args []js.Value) any {
-	return filesCall(args, bridge.Info)
-}
-
-// engineDigest(files) → bridge.Digest.
-func engineDigest(_ js.Value, args []js.Value) any {
-	return filesCall(args, bridge.Digest)
-}
-
 // engineTest(files, optionsJSON?) → bridge.Test.
 func engineTest(_ js.Value, args []js.Value) any {
 	var opts bridge.TestOptions

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
@@ -16,7 +17,12 @@ import (
 // MaxZipSize is the most a zip import unpacks, in bytes, over all its
 // files: a parser library is text, so anything larger is refused rather
 // than read into the browser's memory.
-const MaxZipSize = 256 << 20
+const MaxZipSize = 64 << 20
+
+// MaxZipEntries is the most entries (files, folders and the dot entries
+// left out) a zip import reads: ample for a text library, and a bound on
+// the work a zip of many tiny entries can ask for.
+const MaxZipEntries = 10000
 
 // KindZipImport is the kind of a ZipImportResult.
 const KindZipImport = "zip-import"
@@ -40,8 +46,9 @@ type ZipImportResult struct {
 //
 // The engine's own zip reader belongs to the zip export and import slice
 // (#457); this reader keeps to what import needs and refuses anything
-// unusual loudly: absolute paths, "..", backslashes, duplicate entries,
-// symlinks and other non-regular entries.
+// unusual loudly: absolute paths, "..", backslashes, NULs, names that
+// aren't UTF-8, duplicate entries, symlinks and other non-regular entries,
+// more than MaxZipEntries entries and more than MaxZipSize bytes.
 func ImportZip(data []byte) (Files, *Response) {
 	files, err := readZip(data)
 	if err != nil {
@@ -70,6 +77,9 @@ func readZip(data []byte) (Files, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, fmt.Errorf("not a zip file: %w", err)
+	}
+	if len(zr.File) > MaxZipEntries {
+		return nil, fmt.Errorf("more than %d entries (a library zip holds a parser library's text files)", MaxZipEntries)
 	}
 	files := Files{}
 	dirs := map[string]bool{}
@@ -128,6 +138,10 @@ func readZip(data []byte) (Files, error) {
 
 func checkEntryName(name string) error {
 	switch {
+	case !utf8.ValidString(name):
+		return fmt.Errorf("%q: an entry name that isn't valid UTF-8", name)
+	case strings.Contains(name, "\x00"):
+		return fmt.Errorf("%q: a NUL in an entry name", name)
 	case name == "" || name == "/":
 		return fmt.Errorf("an entry has an empty name")
 	case strings.Contains(name, "\\"):

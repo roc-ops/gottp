@@ -48,8 +48,12 @@ type ParserEntry struct {
 	Parser      parser.ParserRef `json:"parser"`
 	Samples     []SampleEntry    `json:"samples"`
 	// Schema is the path of schema.yang; absent when the parser has none.
-	Schema   string `json:"schema,omitempty"`
-	Template string `json:"template"`
+	Schema string `json:"schema,omitempty"`
+	// SchemaModule is the name of the module schema.yang holds, as gate 2
+	// reads it (parser.SchemaModule); absent when there is no schema or
+	// it doesn't hold exactly one module (gate 2 then says why).
+	SchemaModule string `json:"schema_module,omitempty"`
+	Template     string `json:"template"`
 }
 
 // SampleEntry is one sample of a parser.
@@ -70,6 +74,9 @@ type SampleEntry struct {
 // loaded cleanly, together with the problems; the editor shows both, as
 // `gottp test` checks every parser that loads.
 func Load(files Files) *Response {
+	if err := files.Check(); err != nil {
+		return &Response{Error: err.Error()}
+	}
 	fsys := files.FS()
 	lib, err := library.Load(fsys)
 	var le *parser.LoadError
@@ -132,6 +139,9 @@ func parserEntry(p *parser.Parser) ParserEntry {
 	}
 	if p.Schema != nil {
 		e.Schema = join(p.Dir, parser.SchemaFile)
+		if name, err := parser.SchemaModule(p.Schema); err == nil {
+			e.SchemaModule = name
+		}
 	}
 	for _, s := range p.Samples {
 		e.Samples = append(e.Samples, SampleEntry{
