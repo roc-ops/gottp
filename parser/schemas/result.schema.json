@@ -1,23 +1,26 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gottp:schema:parser-result:1",
-  "title": "gottp engine result (check, parse, failure report)",
-  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult) or a failure report (parser.FailureReport), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
+  "title": "gottp engine result (check, parse, failure report, test)",
+  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport) or a test run over a library (library.TestResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
   "type": "object",
   "required": ["kind", "format_version"],
   "properties": {
-    "kind": {"enum": ["check", "parse", "failure-report"]},
+    "kind": {"enum": ["check", "parse", "failure-report", "test"]},
     "format_version": {"const": 1}
   },
   "allOf": [
     {"if": {"properties": {"kind": {"const": "check"}}}, "then": {"$ref": "#/$defs/check_result"}},
     {"if": {"properties": {"kind": {"const": "parse"}}}, "then": {"$ref": "#/$defs/parse_result"}},
-    {"if": {"properties": {"kind": {"const": "failure-report"}}}, "then": {"$ref": "#/$defs/failure_report"}}
+    {"if": {"properties": {"kind": {"const": "failure-report"}}}, "then": {"$ref": "#/$defs/failure_report"}},
+    {"if": {"properties": {"kind": {"const": "test"}}}, "then": {"$ref": "#/$defs/test_result"}}
   ],
   "$defs": {
     "line": {"type": "integer", "minimum": 1},
     "allowlist_version": {"description": "The template allowlist version gate 1 checked against.", "type": "integer", "minimum": 1},
     "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}},
+    "library_id": {"description": "The id of the library the result was run over (library.yaml's id).", "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+    "library_digest": {"description": "The library digest of the library the result was run over: which library state was tested.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "parser_ref": {
       "description": "The parser a result is about.",
       "type": "object",
@@ -142,6 +145,8 @@
       "properties": {
         "kind": {"const": "check"},
         "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
         "parser": {"$ref": "#/$defs/parser_ref"},
         "passed": {"type": "boolean"},
         "allowlist_version": {"$ref": "#/$defs/allowlist_version"},
@@ -158,6 +163,8 @@
       "properties": {
         "kind": {"const": "parse"},
         "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
         "parser": {"$ref": "#/$defs/parser_ref"},
         "passed": {"type": "boolean"},
         "allowlist_version": {"$ref": "#/$defs/allowlist_version"},
@@ -176,6 +183,8 @@
       "properties": {
         "kind": {"const": "failure-report"},
         "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
         "parser": {"$ref": "#/$defs/parser_ref"},
         "sample": {"type": "string", "minLength": 1},
         "input": {"description": "The sample's text.", "type": "string"},
@@ -199,6 +208,64 @@
         "approved_output": {"description": "The sample's approved output."},
         "output": {"description": "The parse's output."},
         "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}}
+      }
+    },
+    "test_result": {
+      "description": "library.TestResult: a test run over a library (gottp test). Parsers, problems and information are sorted, whatever the parallelism.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "paths", "passed", "summary", "parsers", "problems", "information"],
+      "properties": {
+        "kind": {"const": "test"},
+        "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
+        "gottp_version": {"description": "The gottp version stamps were compared with.", "type": "string", "minLength": 1},
+        "paths": {"description": "The selection: library-relative platform, software version or parser folders, sorted. Empty for the whole library.", "type": "array", "items": {"type": "string", "minLength": 1}},
+        "passed": {"description": "True when the library has no problem and every checked parser passed (no sample failed or is unapproved).", "type": "boolean"},
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["parsers", "parsers_passed", "parsers_failed", "samples", "samples_passed", "samples_failed", "samples_unapproved", "problems", "information"],
+          "properties": {
+            "parsers": {"type": "integer", "minimum": 0},
+            "parsers_passed": {"type": "integer", "minimum": 0},
+            "parsers_failed": {"type": "integer", "minimum": 0},
+            "samples": {"type": "integer", "minimum": 0},
+            "samples_passed": {"type": "integer", "minimum": 0},
+            "samples_failed": {"type": "integer", "minimum": 0},
+            "samples_unapproved": {"description": "Unapproved samples: counted apart from failed ones, and failing the run.", "type": "integer", "minimum": 0},
+            "problems": {"type": "integer", "minimum": 0},
+            "information": {"type": "integer", "minimum": 0}
+          }
+        },
+        "parsers": {"description": "A check result per selected parser that loaded, sorted by path.", "type": "array", "items": {"$ref": "#/$defs/check_result"}},
+        "problems": {
+          "description": "What makes the library broken: load problems and parsers the checks couldn't run on, sorted by path.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "message"],
+            "properties": {"path": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}}
+          }
+        },
+        "information": {
+          "description": "Notes that aren't failures, sorted by parser then kind. stamp: the parser was last stamped by another gottp version, or never.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "parser", "message"],
+            "properties": {
+              "kind": {"enum": ["stamp"]},
+              "parser": {"type": "string", "minLength": 1},
+              "message": {"type": "string", "minLength": 1},
+              "stamp": {"description": "The gottp version that last stamped the parser; absent when none did.", "type": "string", "minLength": 1},
+              "gottp_version": {"description": "The gottp version running the tests.", "type": "string", "minLength": 1}
+            }
+          }
+        }
       }
     }
   }

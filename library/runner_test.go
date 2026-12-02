@@ -1,0 +1,363 @@
+package library_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+
+	"github.com/roc-ops/gottp/internal/jsonschema"
+	"github.com/roc-ops/gottp/library"
+	"github.com/roc-ops/gottp/parser"
+)
+
+// The runner's fixtures: a small library of invented parsers over
+// documentation-range addresses.
+
+const runnerTemplate = "<group name=\"interface*\">\n{{ name | re(\"Gi\\\\S+\") }} {{ ip | IP }} {{ status | WORD }}\n</group>\n"
+
+const (
+	runnerSample   = "Gi0/0 192.0.2.1 up\nGi0/1 198.51.100.2 down\n"
+	runnerApproved = `[{"interface":[{"ip":"192.0.2.1","name":"Gi0/0","status":"up"},{"ip":"198.51.100.2","name":"Gi0/1","status":"down"}]}]`
+	runnerStale    = `[{"interface":[{"ip":"192.0.2.1","name":"Gi0/0","status":"down"},{"ip":"198.51.100.2","name":"Gi0/1","status":"down"}]}]`
+)
+
+type runnerParser struct {
+	dir                          string
+	platform, version, cmd, stem string
+	stamp                        string            // provenance.gottp_version; "" for none
+	samples                      map[string]string // name → approved output; "" for unapproved
+}
+
+func addRunnerParser(f fstest.MapFS, p runnerParser) {
+	m := "format_version: 1\nplatform: " + p.platform + "\nsoftware_version: " + q(p.version) +
+		"\ncommand: " + p.cmd + "\ncommand_stem: " + p.stem + "\nprovenance:\n  generator: human\n"
+	if p.stamp != "" {
+		m += "  gottp_version: " + p.stamp + "\n"
+	}
+	if len(p.samples) > 0 {
+		m += "samples:\n"
+	}
+	for _, name := range sortedKeys(p.samples) {
+		m += "  " + name + ":\n    software_version: " + q(p.version) + "\n    version_source: asserted\n"
+		f[p.dir+"/samples/"+name+".txt"] = &fstest.MapFile{Data: []byte(runnerSample)}
+		if out := p.samples[name]; out != "" {
+			f[p.dir+"/expected/"+name+".json"] = &fstest.MapFile{Data: []byte(out + "\n")}
+		}
+	}
+	f[p.dir+"/manifest.yaml"] = &fstest.MapFile{Data: []byte(m)}
+	f[p.dir+"/template.ttp"] = &fstest.MapFile{Data: []byte(runnerTemplate)}
+}
+
+func sortedKeys(m map[string]string) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+const (
+	pInterfaces = "example-os/1-2-3-a/show-interfaces-brief"
+	pIPInt      = "example-os/1-2-3-a/show-ip-interface"
+	pOther      = "example-os/2-0/show-interfaces-brief"
+	pArp        = "other-os/9-0/show-arp"
+)
+
+// runnerLibrary has four parsers on two platforms: three pass, and the
+// caller breaks or changes them as a test needs.
+func runnerLibrary() fstest.MapFS {
+	f := fstest.MapFS{
+		"library.yaml":             {Data: []byte(libraryYAML)},
+		"example-os/platform.yaml": {Data: []byte("platform: Example OS\n")},
+		"other-os/platform.yaml":   {Data: []byte("platform: Other-OS\n")},
+	}
+	addRunnerParser(f, runnerParser{pInterfaces, "Example OS", "1.2(3)A", "show interfaces brief", "show-interfaces-brief", "v0.4.0", map[string]string{"edge-1": runnerApproved, "edge-2": runnerApproved}})
+	addRunnerParser(f, runnerParser{pIPInt, "Example OS", "1.2(3)A", "show ip interface", "show-ip-interface", "v0.4.0", map[string]string{"core-1": runnerApproved}})
+	addRunnerParser(f, runnerParser{pOther, "Example OS", "2.0", "show interfaces brief", "show-interfaces-brief", "v0.4.0", map[string]string{"edge-1": runnerApproved}})
+	addRunnerParser(f, runnerParser{pArp, "Other-OS", "9.0", "show arp", "show-arp", "v0.4.0", map[string]string{"edge-1": runnerApproved}})
+	return f
+}
+
+var testSchemaOnce struct {
+	sync.Once
+	s   *jsonschema.Schema
+	err error
+}
+
+// runTests runs the runner and validates its result's JSON against the
+// published result schema, as every result the tests get must.
+func runTests(t *testing.T, f fstest.MapFS, opts *library.TestOptions) *library.TestResult {
+	t.Helper()
+	res, err := library.Test(f, opts)
+	if err != nil {
+		t.Fatalf("Test: %v", err)
+	}
+	checkTestResultJSON(t, res)
+	return res
+}
+
+func checkTestResultJSON(t *testing.T, res *library.TestResult) {
+	t.Helper()
+	testSchemaOnce.Do(func() { testSchemaOnce.s, testSchemaOnce.err = jsonschema.Compile(parser.ResultSchema()) })
+	if testSchemaOnce.err != nil {
+		t.Fatal(testSchemaOnce.err)
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := testSchemaOnce.s.Validate(doc); err != nil {
+		t.Fatalf("test result doesn't fit the published result schema: %v\n%s", err, b)
+	}
+	// Each check result and failure report inside it is a result document
+	// of its own, and must fit the schema on its own too.
+	for _, c := range res.Parsers {
+		cb, _ := json.Marshal(c)
+		var cdoc any
+		json.Unmarshal(cb, &cdoc)
+		if err := testSchemaOnce.s.Validate(cdoc); err != nil {
+			t.Fatalf("check result %s doesn't fit the schema: %v", c.Parser.Path, err)
+		}
+	}
+}
+
+func checkFor(t *testing.T, res *library.TestResult, path string) *parser.CheckResult {
+	t.Helper()
+	for i := range res.Parsers {
+		if res.Parsers[i].Parser.Path == path {
+			return &res.Parsers[i]
+		}
+	}
+	t.Fatalf("no check result for %s", path)
+	return nil
+}
+
+func paths(res *library.TestResult) []string {
+	var out []string
+	for _, c := range res.Parsers {
+		out = append(out, c.Parser.Path)
+	}
+	return out
+}
+
+func TestRunnerPass(t *testing.T) {
+	f := runnerLibrary()
+	res := runTests(t, f, nil)
+	if !res.Passed || res.Kind != library.KindTest || res.FormatVersion != parser.ResultFormatVersion {
+		t.Fatalf("want a passing test result, got %+v", res)
+	}
+	digest, _ := library.Digest(f)
+	if res.LibraryID != "5f0c6a8e-2b1d-4c3e-9a7f-1e2d3c4b5a69" || res.LibraryDigest != digest {
+		t.Errorf("library id/digest = %q %q, want the library's and %q", res.LibraryID, res.LibraryDigest, digest)
+	}
+	if want := []string{pInterfaces, pIPInt, pOther, pArp}; !reflect.DeepEqual(paths(res), want) {
+		t.Errorf("parsers = %v, want %v (sorted)", paths(res), want)
+	}
+	want := library.TestSummary{Parsers: 4, ParsersPassed: 4, Samples: 5, SamplesPassed: 5}
+	if res.Summary != want {
+		t.Errorf("summary = %+v, want %+v", res.Summary, want)
+	}
+	for _, c := range res.Parsers {
+		if c.LibraryID != res.LibraryID || c.LibraryDigest != digest {
+			t.Errorf("%s: check result should carry the library id and digest, got %q %q", c.Parser.Path, c.LibraryID, c.LibraryDigest)
+		}
+	}
+	if len(res.Problems) != 0 || len(res.Information) != 0 {
+		t.Errorf("problems %v, information %v: want none", res.Problems, res.Information)
+	}
+}
+
+func TestRunnerFail(t *testing.T) {
+	f := runnerLibrary()
+	f[pIPInt+"/expected/core-1.json"] = &fstest.MapFile{Data: []byte(runnerStale)}
+	res := runTests(t, f, nil)
+	if res.Passed {
+		t.Fatal("a changed output must fail the run")
+	}
+	c := checkFor(t, res, pIPInt)
+	if c.Passed || c.Samples[0].Status != parser.StatusFail {
+		t.Fatalf("want %s failing, got %+v", pIPInt, c)
+	}
+	f0 := c.Samples[0].Compare.Failures[0]
+	if f0.Rule != parser.RuleOutputMismatch || f0.Differences[0].Path != "/0/interface/0/status" {
+		t.Errorf("want an output-mismatch at /0/interface/0/status, got %+v", f0)
+	}
+	if len(c.Reports) != 1 || c.Reports[0].LibraryID != res.LibraryID || c.Reports[0].LibraryDigest != res.LibraryDigest {
+		t.Errorf("the failure report should name the library it came from, got %+v", c.Reports)
+	}
+	want := library.TestSummary{Parsers: 4, ParsersPassed: 3, ParsersFailed: 1, Samples: 5, SamplesPassed: 4, SamplesFailed: 1}
+	if res.Summary != want {
+		t.Errorf("summary = %+v, want %+v", res.Summary, want)
+	}
+	// The other parsers are unaffected.
+	if !checkFor(t, res, pArp).Passed {
+		t.Error("a failing parser must not fail another")
+	}
+}
+
+func TestRunnerUnapproved(t *testing.T) {
+	f := runnerLibrary()
+	delete(f, pInterfaces+"/expected/edge-2.json")
+	res := runTests(t, f, nil)
+	if res.Passed {
+		t.Fatal("an unapproved sample counts as a failure")
+	}
+	c := checkFor(t, res, pInterfaces)
+	if c.Samples[1].Sample != "edge-2" || c.Samples[1].Status != parser.StatusUnapproved {
+		t.Fatalf("want edge-2 unapproved, got %+v", c.Samples)
+	}
+	// Shown apart from failures: counted on its own, not as a failed
+	// sample, and with no failure report.
+	want := library.TestSummary{Parsers: 4, ParsersPassed: 3, ParsersFailed: 1, Samples: 5, SamplesPassed: 4, SamplesUnapproved: 1}
+	if res.Summary != want {
+		t.Errorf("summary = %+v, want %+v", res.Summary, want)
+	}
+	if len(c.Reports) != 0 {
+		t.Errorf("an unapproved sample with no failure has no failure report, got %d", len(c.Reports))
+	}
+}
+
+func TestRunnerStampIsInformation(t *testing.T) {
+	f := runnerLibrary()
+	replaceIn(f, pArp+"/manifest.yaml", "gottp_version: v0.4.0", "gottp_version: v0.3.0")
+	replaceIn(f, pOther+"/manifest.yaml", "  gottp_version: v0.4.0\n", "")
+	res := runTests(t, f, &library.TestOptions{GottpVersion: "v0.4.0"})
+	if !res.Passed {
+		t.Fatalf("a stamp from another gottp version is information, not a failure: %+v", res)
+	}
+	if res.GottpVersion != "v0.4.0" {
+		t.Errorf("gottp_version = %q", res.GottpVersion)
+	}
+	want := []library.Information{
+		{Kind: library.InfoStamp, Parser: pOther, Message: res.Information[0].Message, GottpVersion: "v0.4.0"},
+		{Kind: library.InfoStamp, Parser: pArp, Message: res.Information[1].Message, Stamp: "v0.3.0", GottpVersion: "v0.4.0"},
+	}
+	if !reflect.DeepEqual(res.Information, want) {
+		t.Fatalf("information = %+v\nwant %+v", res.Information, want)
+	}
+	if !strings.Contains(res.Information[1].Message, "v0.3.0") || !strings.Contains(res.Information[0].Message, "not stamped") {
+		t.Errorf("messages should say what the stamp is: %+v", res.Information)
+	}
+	if res.Summary.Information != 2 {
+		t.Errorf("summary.information = %d, want 2", res.Summary.Information)
+	}
+	// Without a gottp version to compare with, stamps aren't compared.
+	if res := runTests(t, f, nil); len(res.Information) != 0 {
+		t.Errorf("no GottpVersion: want no information, got %+v", res.Information)
+	}
+}
+
+func TestRunnerPathSelection(t *testing.T) {
+	f := runnerLibrary()
+	cases := map[string]struct {
+		paths []string
+		want  []string
+	}{
+		"platform":             {[]string{"other-os"}, []string{pArp}},
+		"software version":     {[]string{"example-os/1-2-3-a"}, []string{pInterfaces, pIPInt}},
+		"parser":               {[]string{pOther}, []string{pOther}},
+		"several, overlapping": {[]string{pArp, "example-os/1-2-3-a", pIPInt}, []string{pInterfaces, pIPInt, pArp}},
+		"whole library":        {nil, []string{pInterfaces, pIPInt, pOther, pArp}},
+	}
+	for name, tc := range cases {
+		res := runTests(t, f, &library.TestOptions{Paths: tc.paths})
+		if !reflect.DeepEqual(paths(res), tc.want) {
+			t.Errorf("%s: parsers = %v, want %v", name, paths(res), tc.want)
+		}
+		if len(tc.paths) > 0 && len(res.Paths) != len(tc.paths) {
+			t.Errorf("%s: result paths = %v", name, res.Paths)
+		}
+	}
+	// A path that isn't in the library, or isn't a library path, is a
+	// broken invocation.
+	for _, bad := range []string{"no-such-os", "example-os/9-9", pIPInt + "x", pIPInt + "/samples/core-1", "../x", "/abs", "", "Example OS", "example-os//1-2-3-a"} {
+		_, err := library.Test(f, &library.TestOptions{Paths: []string{bad}})
+		var pe *library.PathError
+		if !errors.As(err, &pe) {
+			t.Errorf("%q: want a *library.PathError, got %v", bad, err)
+		}
+	}
+}
+
+// A broken parser beside good ones: the run reports the problem, and the
+// good parsers are still checked.
+func TestRunnerBrokenParserBesideGoodOnes(t *testing.T) {
+	f := runnerLibrary()
+	f[pIPInt+"/stray.bin"] = &fstest.MapFile{Data: []byte("x")}
+	replaceIn(f, pArp+"/manifest.yaml", "command: show arp", "comand: show arp")
+	res := runTests(t, f, nil)
+	if res.Passed {
+		t.Fatal("a broken library doesn't pass")
+	}
+	if len(res.Problems) != 2 || res.Problems[0].Path != pIPInt+"/stray.bin" || !strings.HasPrefix(res.Problems[1].Path, pArp) {
+		t.Fatalf("problems = %+v", res.Problems)
+	}
+	if want := []string{pInterfaces, pOther}; !reflect.DeepEqual(paths(res), want) {
+		t.Errorf("checked %v, want the good parsers %v", paths(res), want)
+	}
+	for _, c := range res.Parsers {
+		if !c.Passed {
+			t.Errorf("%s should still pass", c.Parser.Path)
+		}
+	}
+	if res.Summary.Problems != 2 || res.Summary.Parsers != 2 {
+		t.Errorf("summary = %+v", res.Summary)
+	}
+	// Selecting a folder that holds only the broken parser is not an
+	// invocation error: the folder is there, and the problem is reported.
+	res = runTests(t, f, &library.TestOptions{Paths: []string{pIPInt}})
+	if len(res.Parsers) != 0 || len(res.Problems) == 0 {
+		t.Errorf("selecting the broken parser: %+v", res)
+	}
+}
+
+// A broken library.yaml leaves no library id, but every parser is still
+// checked.
+func TestRunnerBrokenLibraryFile(t *testing.T) {
+	f := runnerLibrary()
+	f["library.yaml"] = &fstest.MapFile{Data: []byte("format_version: 1\nname: x\n")}
+	res := runTests(t, f, nil)
+	if res.LibraryID != "" || len(res.Problems) != 1 || res.Problems[0].Path != "library.yaml" || len(res.Parsers) != 4 {
+		t.Fatalf("got id %q, problems %+v, %d parsers", res.LibraryID, res.Problems, len(res.Parsers))
+	}
+	if res.LibraryDigest == "" {
+		t.Error("the digest covers the files as they are, broken or not")
+	}
+}
+
+// Results come out in one fixed, sorted order whatever the parallelism.
+func TestRunnerOrderIsStableUnderParallelism(t *testing.T) {
+	f := runnerLibrary()
+	// More parsers than workers, some failing, so scheduling varies.
+	for i := 0; i < 12; i++ {
+		stem := "show-x" + string(rune('a'+i))
+		addRunnerParser(f, runnerParser{"other-os/9-0/" + stem, "Other-OS", "9.0", "show x" + string(rune('a'+i)), stem, "v0.4.0", map[string]string{"edge-1": runnerApproved, "edge-2": ""}})
+	}
+	f[pIPInt+"/expected/core-1.json"] = &fstest.MapFile{Data: []byte(runnerStale)}
+	var first []byte
+	for i, par := range []int{1, 8, 3, 16, 8, 8, 2, 0} {
+		res := runTests(t, f, &library.TestOptions{Parallelism: par, GottpVersion: "v0.5.0"})
+		b, err := json.Marshal(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = b
+			continue
+		}
+		if !bytes.Equal(b, first) {
+			t.Fatalf("parallelism %d gave a different result from parallelism 1", par)
+		}
+	}
+}
