@@ -360,7 +360,11 @@ Every failure, of any gate or the compare, is one `parser.Failure`: `rule`, `mes
 | `GottpVersion` | The version of the gottp running the tests. A parser whose stamp (`provenance.gottp_version`, the gottp version that last vouched for it) differs, or that has none, is reported as information. Empty compares no stamps. |
 | `Parallelism` | How many parsers are checked at once; 0 means `GOMAXPROCS`. It never changes the result. |
 
-A broken library doesn't stop the run. The load problems (for the whole library, whatever the selection) go in `problems`, and every parser that loads is still checked. A folder holding only a broken parser can be selected: it checks nothing, and its problem is reported.
+A broken library doesn't stop the run. The load problems (for the whole library, whatever the selection) go in `problems`, and every parser that loads is still checked. That includes parsers under a missing or broken `platform.yaml`: each is loaded and checked against its folders, and checked like any other; only whether its manifest's `platform` matches can't be told until `platform.yaml` is fixed. A parser that doesn't load is a problem at its own path, never dropped silently. A folder holding only a broken parser can be selected: it checks nothing, and its problem is reported.
+
+Paths that match no parser that loads check nothing, so `selection_empty` is true and the run fails. A whole-library run is never an empty selection: a library with no parsers passes.
+
+The library is read once, into memory, and `library_digest` is the digest of exactly the bytes the checks read.
 
 The result, `kind: test`:
 
@@ -368,7 +372,7 @@ The result, `kind: test`:
 {
   "kind": "test", "format_version": 1,
   "library_id": "0b9f6a1c-3d2e-4f50-8a7b-6c5d4e3f2a10", "library_digest": "sha256:...",
-  "gottp_version": "v0.5.0", "paths": [], "passed": false,
+  "gottp_version": "v0.5.0", "paths": [], "selection_empty": false, "passed": false,
   "summary": {"parsers": 2, "parsers_passed": 1, "parsers_failed": 1, "samples": 3, "samples_passed": 2,
               "samples_failed": 0, "samples_unapproved": 1, "problems": 0, "information": 1},
   "parsers": [{"kind": "check", "format_version": 1, "library_id": "...", "library_digest": "...", "...": "..."}],
@@ -379,7 +383,7 @@ The result, `kind: test`:
 ```
 
 - `parsers` holds a check result per selected parser that loaded, sorted by path. `problems` are sorted by path, and `information` by parser. Parsers run in parallel, but the result is the same for the same library.
-- `passed` is true when the library has no problem and every checked parser passed: no sample failed and none is unapproved.
+- `passed` is true when the library has no problem, every checked parser passed (no sample failed and none is unapproved), and the selection isn't empty.
 - An unapproved sample is counted in `samples_unapproved`, apart from `samples_failed`, and fails the run. Its parser counts as failed.
 - A stamp from a different gottp version, or no stamp, is information and never fails the run. Re-running after a gottp upgrade or a template edit is a normal run.
 - The runner checks each parser on its own and never builds schema bundles.
@@ -403,7 +407,7 @@ cd cmd/gottp && go build -o gottp .
 | `gottp init [--name <name>] [--description <text>] [--dry-run] [<dir>]` | Writes `library.yaml` with a fresh `id` into `<dir>` (default: the current folder). Refuses a folder holding anything but dotfiles, and a folder inside another library. The name defaults to the folder's name. |
 | `gottp info [--library <dir>]` | Prints the name, `id`, `format_version`, digest and parser counts per platform and software version. |
 | `gottp parse [--library <dir>] [--expect-empty] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id (a leading `./` and a trailing `/` are dropped); the sample file can be anywhere, and its name without the extension is the sample name (the whole name for a file such as `.txt`). `--expect-empty` says the sample legitimately has nothing to record. With `--format json` it prints a `parse` result. A broken library is exit 2, even when the named parser loads. |
-| `gottp test [--library <dir>] [<path>...]` | Runs the test runner over the whole library, or over the platform, software version and parser folders named (library-relative; a leading `./` and a trailing `/` are dropped). The text output lists each parser as `ok` or `FAIL` with its failures. A compare failure shows a unified diff of the pretty-printed approved output and output (sorted keys, numbers as written). Unapproved samples and information (stamps) are listed apart, followed by a summary. The stamps are compared with this gottp's version, but not for a development build. Library problems go to stderr. With `--format json` it prints the `test` result. Exit 0 when everything passed, 1 when a check failed or a sample is unapproved, and 2 when the library or the invocation is broken (every loadable parser is still checked and shown first). It never writes. |
+| `gottp test [--library <dir>] [<path>...]` | Runs the test runner over the whole library, or over the platform, software version and parser folders named (library-relative; a leading `./` and a trailing `/` are dropped). The text output lists each parser as `ok` or `FAIL` with its failures. A compare failure shows a unified diff of the pretty-printed approved output and output (sorted keys, numbers as written). Unapproved samples and information (stamps) are listed apart, followed by a summary. The stamps are compared with this gottp's version, but not for a development build. Library problems go to stderr. With `--format json` it prints the `test` result. Exit 0 when everything passed, 1 when a check failed, a sample is unapproved or the paths matched no parser, and 2 when the library or the invocation is broken (every loadable parser is still checked and shown first). It never writes. |
 | `gottp version` | Prints the gottp version. |
 
 Shared rules:
