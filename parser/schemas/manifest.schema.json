@@ -16,7 +16,11 @@
       "type": "string",
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
     },
-    "provenance": {"$ref": "#/$defs/provenance"},
+    "provenance": {
+      "$ref": "#/$defs/provenance",
+      "if": {"properties": {"generator": {"enum": ["heuristic", "model", "hybrid"]}}, "required": ["generator"]},
+      "then": {"required": ["allowlist_version"]}
+    },
     "samples": {
       "description": "One entry per samples/<name>.txt, keyed by name.",
       "type": "object",
@@ -57,6 +61,7 @@
         "created": {"$ref": "#/$defs/timestamp"},
         "accepted": {"$ref": "#/$defs/timestamp"},
         "human_edited": {"type": "boolean"},
+        "allowlist_version": {"description": "The template allowlist version the template was accepted under; gate 1 re-checks it against that version. Required for a generated template (heuristic, model or hybrid).", "enum": [1, 2]},
         "reference_doc": {
           "type": "object",
           "additionalProperties": false,

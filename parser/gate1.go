@@ -1,0 +1,620 @@
+package parser
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/roc-ops/gottp"
+	"github.com/roc-ops/gottp/internal/call"
+	"github.com/roc-ops/gottp/internal/compiled"
+	"github.com/roc-ops/gottp/internal/compiler"
+	ttpparser "github.com/roc-ops/gottp/internal/parser"
+	"github.com/roc-ops/gottp/internal/smhook"
+)
+
+// Gate 1 rule ids (Failure.Rule).
+const (
+	// RuleCompile: the template doesn't compile with
+	// CompileOptions.Sandbox, or compiles with a warning.
+	RuleCompile = "compile"
+	// RuleParse: parsing a sample failed.
+	RuleParse = "parse"
+	// RuleUnmatchedLine: a non-blank sample line that nothing matched and
+	// no void group ignored.
+	RuleUnmatchedLine = "unmatched-line"
+	// RuleIgnoreOutsideVoid: an ignore variable outside a void group; only
+	// void groups may ignore lines.
+	RuleIgnoreOutsideVoid = "ignore-outside-void"
+	// RuleIgnorePattern: a void group line that carries no variable, or
+	// whose variables are not indicators or ignore() of literal text or a
+	// separator regex (a pattern name such as WORD is neither).
+	RuleIgnorePattern = "ignore-pattern"
+	// RuleCatchAll: a template line whose captures are all catch-alls
+	// (each one's regex fully matches a run of words and spaces, with or
+	// without punctuation, or the empty string: ROW, PHRASE, ORPHRASE,
+	// _line_ or a re() like them), with no anchor word: a literal word of
+	// two or more letters, set apart from every variable by whitespace
+	// and not between two captures.
+	RuleCatchAll = "catch-all"
+	// RuleUncapturedDigits: a digit-bearing token of a matched data line
+	// that is not inside a captured variable.
+	RuleUncapturedDigits = "uncaptured-digits"
+	// RuleOutsideGroup: a template line outside any group, which gottp and
+	// Python TTP drop.
+	RuleOutsideGroup = "outside-group"
+	// RuleDoubleMatch: a sample line matched by more than one group, void
+	// or data, such as the fake header record (a data row that also
+	// matches a header a void group ignores). A match exclude drops
+	// doesn't count.
+	RuleDoubleMatch = "double-match"
+	// RuleDroppedMatch: a sample line a data group matched whose captured
+	// values never reach the output, such as a repeated line TTP keeps
+	// only once per record.
+	RuleDroppedMatch = "dropped-match"
+	// RuleAllowlist: a template feature outside the template allowlist. A
+	// failure for a generated template, a warning for a human-made or
+	// human-edited one.
+	RuleAllowlist = "allowlist"
+)
+
+// Gate1Result is the outcome of gate 1 over every sample of a parser.
+type Gate1Result struct {
+	// Passed is true when there are no failures. Warnings don't fail.
+	Passed bool `json:"passed"`
+	// AllowlistVersion is the template allowlist version checked against.
+	AllowlistVersion int `json:"allowlist_version"`
+	// Failures and Warnings are sorted: template failures (no sample)
+	// first by template line, then sample failures by sample, line and
+	// rule.
+	Failures []Failure `json:"failures"`
+	Warnings []Failure `json:"warnings"`
+}
+
+// Failure is one broken gate rule.
+type Failure struct {
+	// Rule is the rule id (RuleCompile, RuleUnmatchedLine, ...).
+	Rule string `json:"rule"`
+	// Message says what is wrong.
+	Message string `json:"message"`
+	// Sample is the sample's name, for a failure seen in a sample.
+	Sample string `json:"sample,omitempty"`
+	// Lines are the 1-based sample line numbers.
+	Lines []int `json:"lines,omitempty"`
+	// TemplateLine is the 1-based line of template.ttp the failure is
+	// about, and TemplateText its text; both empty when no template line
+	// applies (an unmatched sample line) or it can't be found.
+	TemplateLine int    `json:"template_line,omitempty"`
+	TemplateText string `json:"template_text,omitempty"`
+}
+
+// sampleInput is the input name gate 1 parses each sample as.
+const sampleInput = "Default_Input"
+
+// Gate1 runs gate 1 over every sample of p, with the template allowlist
+// version p's provenance records (the latest for a human-made parser that
+// records none). An allowlist breach is a failure for a generated template
+// and a warning for a human-made or human-edited one. Gate 1 never writes.
+//
+// It returns an error only when it cannot run: the allowlist version is
+// missing for a generated template or unknown to this gottp.
+func (p *Parser) Gate1() (*Gate1Result, error) {
+	prov := p.Manifest.Provenance
+	version := LatestAllowlistVersion()
+	switch {
+	case prov.AllowlistVersion != nil:
+		version = *prov.AllowlistVersion
+	case prov.Generated():
+		// Load's decoder already rejects a generated template without an
+		// allowlist version; this guards a Parser built by hand.
+		return nil, fmt.Errorf("provenance.allowlist_version is missing: a generated template (generator %s) is checked against the allowlist version it was accepted under", prov.Generator)
+	}
+	allow, err := TemplateAllowlist(version)
+	if err != nil {
+		return nil, err
+	}
+	g := &gate1{p: p, allow: allow, strict: prov.StrictAllowlist()}
+	g.run()
+	res := &Gate1Result{AllowlistVersion: version, Failures: g.failures, Warnings: g.warnings}
+	if res.Failures == nil {
+		res.Failures = []Failure{}
+	}
+	if res.Warnings == nil {
+		res.Warnings = []Failure{}
+	}
+	sortFailures(res.Failures)
+	sortFailures(res.Warnings)
+	res.Passed = len(res.Failures) == 0
+	return res, nil
+}
+
+type gate1 struct {
+	p        *Parser
+	allow    *Allowlist
+	strict   bool
+	info     *templateInfo
+	failures []Failure
+	warnings []Failure
+	// ignored lists the text of every sample line only void groups
+	// matched, for the exclude exception.
+	ignored []string
+}
+
+func (g *gate1) fail(f Failure) { g.failures = append(g.failures, f) }
+
+// breach records an allowlist breach at template line l (nil for none).
+func (g *gate1) breach(l *tmplLine, line int, text, format string, args ...any) {
+	if l != nil {
+		line, text = l.number, l.text
+	}
+	f := Failure{Rule: RuleAllowlist, Message: fmt.Sprintf(format, args...) + fmt.Sprintf(" (template allowlist version %d)", g.allow.Version), TemplateLine: line, TemplateText: text}
+	if g.strict {
+		g.failures = append(g.failures, f)
+	} else {
+		g.warnings = append(g.warnings, f)
+	}
+}
+
+func (g *gate1) templateLine(n int) string {
+	if n < 1 || n > len(g.info.lines) {
+		return ""
+	}
+	return strings.TrimSpace(g.info.lines[n-1])
+}
+
+func (g *gate1) run() {
+	text := string(g.p.Template)
+	// Rule 1: the template compiles with Sandbox.
+	ct, err := gottp.CompileTemplateWithOptions(text, &gottp.CompileOptions{Sandbox: true})
+	if err != nil {
+		g.fail(Failure{Rule: RuleCompile, Message: err.Error()})
+		return
+	}
+	cc := smhook.Compiled(ct)
+	if cc == nil {
+		g.fail(Failure{Rule: RuleCompile, Message: "gate 1 can't read the compiled template"})
+		return
+	}
+	g.info = analyzeTemplate(text, cc)
+	for _, w := range ct.GetWarnings() {
+		if ttpparser.IsTextOutsideGroupWarning(w) {
+			continue // rule 7 reports every such line
+		}
+		g.fail(Failure{Rule: RuleCompile, Message: "compile warning: " + w})
+	}
+
+	g.templateRules()
+	g.allowlistStatic()
+	for _, s := range g.p.Samples {
+		g.sample(ct, s)
+	}
+	g.excludeCondition()
+}
+
+// eachLine calls fn for every template line of every group, in template
+// order.
+func (g *gate1) eachLine(fn func(l *tmplLine)) {
+	g.eachGroup(func(gr *tmplGroup) {
+		for _, l := range gr.lines {
+			fn(l)
+		}
+	})
+}
+
+func (g *gate1) eachGroup(fn func(gr *tmplGroup)) {
+	var walk func(gs []*tmplGroup)
+	walk = func(gs []*tmplGroup) {
+		for _, gr := range gs {
+			fn(gr)
+			walk(gr.children)
+		}
+	}
+	walk(g.info.groups)
+}
+
+// templateRules checks the rules read from the template alone: 3, 4, 5
+// and 7.
+func (g *gate1) templateRules() {
+	for _, n := range g.info.outside {
+		g.fail(Failure{Rule: RuleOutsideGroup, Message: "template line outside any <group>: gottp and Python TTP drop it", TemplateLine: n, TemplateText: g.info.line(n)})
+	}
+	g.eachLine(func(l *tmplLine) {
+		at := func(rule, format string, args ...any) {
+			g.fail(Failure{Rule: rule, Message: fmt.Sprintf(format, args...), TemplateLine: l.number, TemplateText: l.text})
+		}
+		if l.group.void {
+			// Rule 4: a void line carries a variable, and ignores only
+			// literal text or separators.
+			if len(l.vars) == 0 {
+				at(RuleIgnorePattern, "void group line has no variable, so it never matches: end it with {{ _start_ }}")
+				return
+			}
+			for _, v := range l.vars {
+				if msg := ignorePatternProblem(v); msg != "" {
+					at(RuleIgnorePattern, "%s", msg)
+				}
+			}
+			return
+		}
+		var capturing []string
+		allCatchAll := true
+		for _, v := range l.vars {
+			// Rule 3: only void groups ignore.
+			if v.isIgnore() {
+				at(RuleIgnoreOutsideVoid, "{{ %s }} ignores text outside a void group; put ignored lines in a <group void=\"\">", v.text)
+			}
+			if v.captures() || v.has("_line_") {
+				capturing = append(capturing, "{{ "+v.text+" }}")
+				allCatchAll = allCatchAll && l.catchAll(v)
+			}
+		}
+		// Rule 5: a line of catch-all captures needs an anchor word.
+		if len(capturing) > 0 && allCatchAll && !l.hasAnchorWord() {
+			at(RuleCatchAll, "%s captures arbitrary text (a run of words, spaces and punctuation, or nothing) and no literal word anchors the line: capture with a typed pattern (DIGIT, IP, a re() of the value's shape) or keep a literal word of two or more letters on the line, set apart from every variable by spaces and not between two catch-alls", strings.Join(capturing, " and "))
+		}
+	})
+}
+
+// ignorePatternProblem says what is wrong with v on a void group line, or
+// returns "".
+func ignorePatternProblem(v *tmplVar) string {
+	switch {
+	case v.name == "_start_" || v.name == "_end_" || v.name == "_exact_":
+		return ""
+	case v.isIgnore():
+		if v.nameCall == nil || len(v.nameCall.Strs) != 1 {
+			return fmt.Sprintf("{{ %s }} ignores any word: give ignore() literal text or a separator regex such as \"-+\"", v.text)
+		}
+		arg := v.nameCall.Strs[0]
+		if isPatternName(arg) {
+			return fmt.Sprintf("{{ %s }}: %q is a pattern name, which gottp and Python TTP read as that pattern: a wildcard; write the text literally", v.text, arg)
+		}
+		if !literalRegex(arg) && !separatorRegex(arg) {
+			return fmt.Sprintf("{{ %s }}: %q is neither literal text nor a separator regex", v.text, arg)
+		}
+		return ""
+	default:
+		return fmt.Sprintf("{{ %s }} matches any text on a void group line: write the text literally and end the line with {{ _start_ }}", v.text)
+	}
+}
+
+// allowlistStatic checks the template's structure against the allowlist.
+// The exclude exception's sample condition is checked after the samples
+// (excludeCondition).
+func (g *gate1) allowlistStatic() {
+	ct := g.info.compiled
+	tag := func(name string, present bool) {
+		if present && !g.allow.allowsTag(name) {
+			n := g.info.find(0, func(s string) bool {
+				return strings.Contains(strings.ToLower(s), "<"+name)
+			}) + 1
+			g.breach(nil, n, g.templateLine(n), "tag <%s> is not on the template allowlist", name)
+		}
+	}
+	tag("vars", len(ct.Vars) > 0 || len(ct.VarsWithName) > 0)
+	tag("lookup", len(ct.Lookups) > 0)
+	tag("input", len(ct.Inputs) > 0)
+	tag("output", len(ct.Outputs) > 0)
+	tag("macro", len(ct.Macros) > 0)
+	tag("doc", ct.Doc != "")
+	x := g.info.xml
+	if x.err != nil {
+		g.breach(nil, 0, "", "the template's tags can't be read as XML, so they can't be checked: %v", x.err)
+	}
+	nested := false
+	for i, tag := range x.templates {
+		if (tag.nested || i > 0) && !nested {
+			nested = true
+			g.breach(nil, tag.line, g.templateLine(tag.line), "a <template> inside a <template> is not on the template allowlist: use one optional <template> wrapper")
+		}
+		for _, a := range tag.attrs {
+			if !containsString(g.allow.TemplateAttributes, a) {
+				g.breach(nil, tag.line, g.templateLine(tag.line), "<template> attribute %s= is not on the template allowlist", a)
+			}
+		}
+	}
+	if len(ct.Templates) > 0 && !nested {
+		g.breach(nil, 0, "", "a <template> inside a <template> is not on the template allowlist: use one optional <template> wrapper")
+	}
+
+	g.eachGroup(func(gr *tmplGroup) {
+		line, text := gr.tagLine, g.templateLine(gr.tagLine)
+		names := gr.cg.AttrOrder
+		if names == nil {
+			names = sortedKeys(gr.cg.Attributes)
+		}
+		for _, name := range names {
+			value := gr.cg.Attributes[name]
+			allowed, ok := g.allow.GroupAttributes[name]
+			switch {
+			case !ok:
+				g.breach(nil, line, text, "group attribute %s= is not on the template allowlist", name)
+			case len(allowed) > 0 && !containsString(allowed, value):
+				g.breach(nil, line, text, "group attribute %s=%q is not on the template allowlist (allowed: %s)", name, value, quoteAll(allowed))
+			}
+		}
+		if gr.depth > g.allow.MaxGroupDepth {
+			g.breach(nil, line, text, "group nesting depth %d is over the template allowlist's %d levels", gr.depth, g.allow.MaxGroupDepth)
+		}
+	})
+
+	g.eachLine(func(l *tmplLine) {
+		for _, v := range l.vars {
+			fns := []string{}
+			args := []*callArgs{}
+			if v.nameCall != nil || indicatorNames[v.name] || v.isIgnore() {
+				fns = append(fns, v.name)
+				args = append(args, &callArgs{v.nameCall})
+			}
+			for _, c := range v.calls {
+				fns = append(fns, c.Name)
+				args = append(args, &callArgs{c})
+			}
+			for i, fn := range fns {
+				if !g.allow.allowsFunction(fn) {
+					g.breach(l, 0, "", "{{ %s }}: %s is not on the template allowlist", v.text, fn)
+					continue
+				}
+				switch g.allow.Conditions[fn] {
+				case conditionLiteralArgument:
+					if !args[i].oneQuotedString() {
+						g.breach(l, 0, "", "{{ %s }}: %s needs one quoted string argument written inline", v.text, fn)
+					}
+				case conditionIgnoredHeaderText:
+					switch {
+					case l.group.void:
+						g.breach(l, 0, "", "{{ %s }}: %s is allowed only on a data-group variable, not in a void group", v.text, fn)
+					case !args[i].oneQuotedString() || !literalText(args[i].c.Strs[0]):
+						g.breach(l, 0, "", "{{ %s }}: %s needs one literal text argument, with no regex or wildcard", v.text, fn)
+					}
+				}
+			}
+		}
+	})
+}
+
+// callArgs is one function call of a variable (nil c for a bare
+// indicator or {{ ignore }}).
+type callArgs struct{ c *call.Call }
+
+// oneQuotedString reports whether the call has exactly one argument, a
+// quoted string.
+func (a *callArgs) oneQuotedString() bool {
+	c := a.c
+	if c == nil || len(c.Args) != 1 || len(c.Kwargs) != 0 || len(c.BareWords) != 0 {
+		return false
+	}
+	if _, ok := c.Args[0].(string); !ok {
+		return false
+	}
+	// Written inline in quotes: TTP reads a bare word re(NAME) as the
+	// string "NAME", a <vars> name.
+	_, arg, _ := strings.Cut(c.Text, "(")
+	arg = strings.TrimSpace(arg)
+	return strings.HasPrefix(arg, `"`) || strings.HasPrefix(arg, `'`)
+}
+
+var tokenRe = regexp.MustCompile(`\S+`)
+
+// sample checks the rules seen in one sample's source map: 2, 6, 8 and
+// the double match.
+func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
+	sm, err := smhook.Parse(ct, map[string]string{sampleInput: string(s.Text)})
+	if err != nil {
+		g.fail(Failure{Rule: RuleParse, Message: err.Error(), Sample: s.Name})
+		return
+	}
+	var lines []*compiled.LineMapping
+	if in := sm.Inputs[sampleInput]; in != nil {
+		lines = in.Lines
+	}
+	// unused holds, by line, the matches no record took (TTP drops them):
+	// they don't make a line matched, but their groups matched it.
+	unused := map[int][]compiled.UnusedMatch{}
+	for _, u := range sm.Unused[sampleInput] {
+		unused[u.Line] = append(unused[u.Line], u)
+	}
+	text := strings.Split(string(s.Text), "\n")
+	for i, raw := range text {
+		line := strings.TrimSuffix(raw, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue // whitespace-only lines are exempt
+		}
+		n := i + 1
+		var lm *compiled.LineMapping
+		if i < len(lines) {
+			lm = lines[i]
+		}
+		if lm == nil || !lm.Matched || len(lm.Matches) == 0 {
+			g.fail(Failure{Rule: RuleUnmatchedLine, Message: "no template line matches this sample line and no void group ignores it", Sample: s.Name, Lines: []int{n}})
+			continue
+		}
+		// A match is void or data by the compiled group that made it,
+		// never by its name.
+		var data []*compiled.MatchMapping
+		var dataLines []*tmplLine
+		var dropped [][]string
+		var voidLines []*tmplLine
+		groups := map[*compiler.CompiledGroup]bool{}
+		for _, m := range lm.Matches {
+			var d *compiled.MatchDetail
+			if sm.Detail != nil {
+				d = sm.Detail[m]
+			}
+			if d == nil {
+				d = &compiled.MatchDetail{}
+			}
+			groups[d.Group] = true
+			tl := g.info.lineOf(d.Group, m.PatternIndex)
+			if tl != nil && tl.group.void {
+				voidLines = append(voidLines, tl)
+				continue
+			}
+			data = append(data, m)
+			dataLines = append(dataLines, tl)
+			dropped = append(dropped, d.Dropped)
+		}
+		var others []*tmplLine
+		for _, u := range unused[i] {
+			if !groups[u.Group] {
+				groups[u.Group] = true
+				others = append(others, g.info.lineOf(u.Group, u.PatternIndex))
+			}
+		}
+		at := func(tl *tmplLine, rule, msg string) {
+			f := Failure{Rule: rule, Message: msg, Sample: s.Name, Lines: []int{n}}
+			if tl != nil {
+				f.TemplateLine, f.TemplateText = tl.number, tl.text
+			}
+			g.fail(f)
+		}
+		if len(groups) > 1 {
+			g.doubleMatch(at, voidLines, dataLines, others)
+		}
+		if len(data) == 0 {
+			g.ignored = append(g.ignored, line)
+			continue
+		}
+		// Rule 8: every captured value reaches the output.
+		for k, drop := range dropped {
+			if len(drop) > 0 {
+				at(dataLines[k], RuleDroppedMatch, fmt.Sprintf("the %s %s captured on this line never %s the output: the record already had %s from an earlier line (TTP keeps the first), or the record was dropped; start a new record on this line or capture it in a group of its own", plural(len(drop), "value of", "values of"), quoteAll(drop), plural(len(drop), "reaches", "reach"), plural(len(drop), "it", "them")))
+			}
+		}
+		// Rule 6: every digit inside a digit-bearing token is captured.
+		for _, loc := range tokenRe.FindAllStringIndex(line, -1) {
+			tok := line[loc[0]:loc[1]]
+			if !strings.ContainsAny(tok, "0123456789") {
+				continue
+			}
+			for p := loc[0]; p < loc[1]; p++ {
+				if line[p] < '0' || line[p] > '9' || captured(data, p) {
+					continue
+				}
+				// Report the template line whose match holds the token.
+				tl := dataLines[0]
+				for k, m := range data {
+					if m.StartCol <= loc[0] && loc[1] <= m.EndCol && dataLines[k] != nil {
+						tl = dataLines[k]
+						break
+					}
+				}
+				at(tl, RuleUncapturedDigits, fmt.Sprintf("digit-bearing token %q is not inside a captured variable", tok))
+				break
+			}
+		}
+	}
+}
+
+// doubleMatch reports a sample line more than one group matched, at the
+// template line that also matched it: the first data line beside a void
+// group (the fake header record), else the last in the template. others
+// are the lines of matches TTP dropped.
+func (g *gate1) doubleMatch(at func(*tmplLine, string, string), voidLines, dataLines, others []*tmplLine) {
+	if len(voidLines) > 0 && len(dataLines) > 0 {
+		at(dataLines[0], RuleDoubleMatch, "a void group and a data group both match this line: the data group makes a record of an ignored line (exclude its text on the data row, or use a pattern it can't match)")
+		return
+	}
+	var tl *tmplLine
+	for _, l := range append(append(append([]*tmplLine{}, voidLines...), dataLines...), others...) {
+		if l != nil && (tl == nil || l.number > tl.number) {
+			tl = l
+		}
+	}
+	at(tl, RuleDoubleMatch, "more than one group matches this line: each sample line must be matched by one group only (give the rows patterns that can't match each other's lines)")
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// captured reports whether column col is inside a variable of a match.
+func captured(matches []*compiled.MatchMapping, col int) bool {
+	for _, m := range matches {
+		for _, r := range m.Variables {
+			if r.StartCol <= col && col < r.EndCol {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// excludeCondition checks the exclude exception: its text must be in a
+// line a void group ignores, in at least one sample.
+func (g *gate1) excludeCondition() {
+	g.eachLine(func(l *tmplLine) {
+		if l.group.void {
+			return
+		}
+		for _, v := range l.vars {
+			for _, c := range v.calls {
+				if g.allow.Conditions[c.Name] != conditionIgnoredHeaderText {
+					continue
+				}
+				a := &callArgs{c}
+				if !a.oneQuotedString() || !literalText(c.Strs[0]) {
+					continue // already a breach
+				}
+				found := false
+				for _, ig := range g.ignored {
+					if strings.Contains(ig, c.Strs[0]) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					g.breach(l, 0, "", "{{ %s }}: %s(%q) is allowed only to drop a header a void group ignores, and no ignored line of any sample holds %q", v.text, c.Name, c.Strs[0], c.Strs[0])
+				}
+			}
+		}
+	})
+}
+
+func sortFailures(fs []Failure) {
+	sort.SliceStable(fs, func(i, j int) bool {
+		a, b := fs[i], fs[j]
+		if a.Sample != b.Sample {
+			return a.Sample < b.Sample
+		}
+		al, bl := firstLine(a), firstLine(b)
+		if al != bl {
+			return al < bl
+		}
+		if a.TemplateLine != b.TemplateLine {
+			return a.TemplateLine < b.TemplateLine
+		}
+		if a.Rule != b.Rule {
+			return a.Rule < b.Rule
+		}
+		return a.Message < b.Message
+	})
+}
+
+func firstLine(f Failure) int {
+	if len(f.Lines) == 0 {
+		return 0
+	}
+	return f.Lines[0]
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func quoteAll(list []string) string {
+	q := make([]string, len(list))
+	for i, s := range list {
+		q[i] = fmt.Sprintf("%q", s)
+	}
+	return strings.Join(q, ", ")
+}

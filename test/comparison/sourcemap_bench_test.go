@@ -126,3 +126,36 @@ func nestedBenchInput(n int) string {
 	}
 	return sb.String()
 }
+
+// sourceMapRecordsTemplate starts a record on each "interface" line and
+// takes one address line per record.
+const sourceMapRecordsTemplate = `<group name="intf">
+interface {{ name }}
+ ip address {{ ip | IP }} {{ mask | IP }}
+</group>`
+
+// sourceMapRecordsInput is n records of sourceMapRecordsTemplate; with
+// repeat set each record has a second address line, a non-start line the
+// record already has values for, so TTP keeps only the first.
+func sourceMapRecordsInput(n int, repeat bool) string {
+	var sb strings.Builder
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&sb, "interface Gi0/%d\n ip address 192.0.2.%d 255.255.255.0\n", i, i%250)
+		if repeat {
+			fmt.Fprintf(&sb, " ip address 198.51.100.%d 255.255.255.0\n", i%250)
+		}
+	}
+	return sb.String()
+}
+
+// BenchmarkSourceMapRecords2000 parses 2000 records with source maps on,
+// each record one start line and one address line.
+func BenchmarkSourceMapRecords2000(b *testing.B) {
+	benchSourceMap(b, sourceMapRecordsTemplate, sourceMapRecordsInput(2000, false))
+}
+
+// BenchmarkSourceMapRecords2000Repeated is BenchmarkSourceMapRecords2000
+// with a repeated address line in every record, whose values TTP drops.
+func BenchmarkSourceMapRecords2000Repeated(b *testing.B) {
+	benchSourceMap(b, sourceMapRecordsTemplate, sourceMapRecordsInput(2000, true))
+}

@@ -43,6 +43,35 @@ type smObserver struct {
 	// are relative to it. It is keyed by the top group and by each of its
 	// descendant groups.
 	own map[string]map[*compiler.CompiledGroup]map[string]interface{}
+	// detail records each match's group and dropped variables
+	// (SourceMap.Detail; ParseOptions.SourceMapDetail), and dropped holds
+	// the names of the values each match's record already had (assembler
+	// addValues); both are off for an ordinary source map.
+	detail  bool
+	dropped map[*smMatch][]string
+	// unused are, with detail, the matches no record took (addUnused).
+	unused []smUnused
+}
+
+// smUnused is a match no record took (SourceMap.Unused).
+type smUnused struct {
+	input      string
+	line       int
+	group      *compiler.CompiledGroup
+	patternIdx int
+}
+
+// addUnused records m, a match of group's pattern that no record took,
+// for a source map with detail.
+func (o *smObserver) addUnused(group *compiler.CompiledGroup, m *patternMatch) {
+	if m.patternIdx >= len(group.Patterns) || m.result == nil {
+		// A default start matched no text, and a match a function
+		// invalidated (exclude, ...) kept only to end a record didn't
+		// match either.
+		return
+	}
+	line, _ := o.position(m.spanStart)
+	o.unused = append(o.unused, smUnused{input: o.input, line: line, group: group, patternIdx: m.patternIdx})
 }
 
 func newSMObserver() *smObserver {
@@ -228,17 +257,19 @@ func (o *smObserver) position(abs int) (line, col int) {
 }
 
 // recordTree creates the smRecord of one record of group and an smMatch for
-// every match it consumed (used holds the indices into allMatches). A
-// default start, which matched no text, has no smMatch.
-func (o *smObserver) recordTree(group *compiler.CompiledGroup, allMatches []patternMatch, used []int) *smRecord {
+// every match it consumed (used holds the indices into allMatches, dropped
+// the names of the values the record dropped, by index). A default start,
+// which matched no text, has no smMatch.
+func (o *smObserver) recordTree(group *compiler.CompiledGroup, allMatches []patternMatch, used []int, dropped map[int][]string) *smRecord {
 	rec := o.newRecord(group)
-	o.addMatches(rec, group, allMatches, used)
+	o.addMatches(rec, group, allMatches, used, dropped)
 	return rec
 }
 
 // addMatches adds an smMatch to rec for each match of group at the indices
-// used of allMatches.
-func (o *smObserver) addMatches(rec *smRecord, group *compiler.CompiledGroup, allMatches []patternMatch, used []int) {
+// used of allMatches; dropped holds, by index, the names of the values the
+// record dropped (nil for none).
+func (o *smObserver) addMatches(rec *smRecord, group *compiler.CompiledGroup, allMatches []patternMatch, used []int, dropped map[int][]string) {
 	for _, mi := range used {
 		m := &allMatches[mi]
 		if m.patternIdx >= len(group.Patterns) {
@@ -254,6 +285,12 @@ func (o *smObserver) addMatches(rec *smRecord, group *compiler.CompiledGroup, al
 			patternIdx: m.patternIdx,
 			values:     m.result,
 			rec:        rec,
+		}
+		if d := dropped[mi]; d != nil && o.detail {
+			if o.dropped == nil {
+				o.dropped = make(map[*smMatch][]string)
+			}
+			o.dropped[sm] = d
 		}
 		act := group.Profile().Pattern(m.patternIdx).Action
 		sm.vars = o.varRanges(group.Patterns[m.patternIdx], m.sm, line, act == compiler.ActionAdd || act == compiler.ActionJoin)
@@ -350,6 +387,15 @@ func indexMaps(v interface{}, path string, out map[uintptr]string) {
 // with a group-specific output was stored in that group's own map (own),
 // and its path is relative to it.
 func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string) map[string]interface{}) {
+	for _, u := range o.unused {
+		if in := sourceMap.Inputs[u.input]; in == nil || u.line < 0 || u.line >= len(in.Lines) {
+			continue
+		}
+		if sourceMap.Unused == nil {
+			sourceMap.Unused = make(map[string][]UnusedMatch)
+		}
+		sourceMap.Unused[u.input] = append(sourceMap.Unused[u.input], UnusedMatch{Line: u.line, Group: u.group, PatternIndex: u.patternIdx})
+	}
 	resultsFor := func(rec *smRecord) map[string]interface{} {
 		if m, ok := o.own[rec.input][rec.group]; ok {
 			return m
@@ -431,15 +477,42 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 		}
 		lm := in.Lines[m.line]
 		lm.Matched = true
-		lm.Matches = append(lm.Matches, &MatchMapping{
+		mm := &MatchMapping{
 			StartCol:     m.startCol,
 			EndCol:       m.endCol,
 			GroupName:    m.group.Name,
 			PatternIndex: m.patternIdx,
 			Variables:    m.vars,
 			ResultPath:   pathOf(m.rec),
-		})
+		}
+		lm.Matches = append(lm.Matches, mm)
+		if o.detail {
+			if sourceMap.Detail == nil {
+				sourceMap.Detail = make(map[*MatchMapping]*MatchDetail)
+			}
+			sourceMap.Detail[mm] = &MatchDetail{Group: m.group, Dropped: droppedVars(m, o.dropped[m], root)}
+		}
 	}
+}
+
+// droppedVars returns the names of m's captured variables whose values
+// never reached the results, sorted: the values its record already had,
+// or all of them when the record was dropped. nil when none.
+func droppedVars(m *smMatch, dropped []string, root func(*smRecord) *smRecord) []string {
+	var out []string
+	if r := root(m.rec); r == nil || r.dropped {
+		for name := range m.vars {
+			out = append(out, name)
+		}
+	} else {
+		for _, name := range dropped {
+			if _, ok := m.vars[name]; ok {
+				out = append(out, name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // aliasMacroRenames gives fields a group macro renamed the source span of the

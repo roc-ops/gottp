@@ -17,5 +17,8 @@
 // ignored. Any other file is a loud error, as is a manifest field gottp doesn't
 // know.
 //
+// Parser.Gate1 runs gate 1 and the template allowlist (TemplateAllowlist)
+// over every sample; see docs/PARSER_LIBRARY.md.
+//
 // The package reads through io/fs.FS and never writes.
 package parser

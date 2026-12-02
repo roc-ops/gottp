@@ -19,6 +19,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/sandbox"
+	"github.com/roc-ops/gottp/internal/smhook"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -703,6 +704,30 @@ type MatchMapping struct {
 	TemplateIndex int `json:",omitempty"`
 }
 
+func init() {
+	smhook.Compiled = func(ct any) *compiler.CompiledTemplate {
+		if c, ok := ct.(*CompiledTemplate); ok && c != nil {
+			return c.compiled
+		}
+		return nil
+	}
+	smhook.Parse = func(ct any, inputs map[string]string) (*compiled.SourceMap, error) {
+		c, ok := ct.(*CompiledTemplate)
+		if !ok || c == nil {
+			return nil, fmt.Errorf("smhook.Parse: %T is not a *gottp.CompiledTemplate", ct)
+		}
+		targets, children := c.targets()
+		var sm *compiled.SourceMap
+		if _, err := parseTargetsDetail(targets, children, Inputs(inputs), nil, nil, true, &sm); err != nil {
+			return nil, err
+		}
+		if sm == nil {
+			sm = &compiled.SourceMap{Inputs: map[string]*compiled.InputSourceMap{}}
+		}
+		return sm, nil
+	}
+}
+
 // VarRange represents the character range for a variable within a match
 type VarRange struct {
 	StartCol int // start column (0-indexed)
@@ -901,6 +926,13 @@ func (ct *CompiledTemplate) ParseWithValidation(inputs Inputs, vars Vars, option
 // parsed before any template's outputs run, as in Python TTP, so a
 // deepdiff template_before can name any child (DeferredTemplates).
 func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool) (res *ParseResult, err error) {
+	return parseTargetsDetail(targets, children, inputs, vars, options, validate, nil)
+}
+
+// parseTargetsDetail is parseTargets. With detail set it also turns source
+// maps on with ParseOptions.SourceMapDetail and stores the internal source
+// map in *detail, for gottp's parser package (internal/smhook).
+func parseTargetsDetail(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool, detail **compiled.SourceMap) (res *ParseResult, err error) {
 	inputMap := make(map[string]string, len(inputs))
 	for k, v := range inputs {
 		inputMap[k] = v
@@ -919,6 +951,10 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		return nil, err
 	}
 	defer opts.Shared.Release()
+	if detail != nil {
+		opts.EnableSourceMap = true
+		opts.SourceMapDetail = true
+	}
 	if opts.KeyOrder == nil {
 		// Recorded where the template shows it: its outputs and macros,
 		// and functions whose results depend on it (NeedsKeyOrder).
@@ -975,6 +1011,9 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		datas, _, err := deferred.RunOutputs()
 		if err != nil {
 			return nil, err
+		}
+		if detail != nil {
+			*detail = sm
 		}
 		return &ParseResult{
 			Data:              shapeResults(structure, false, targets, datas, opts.KeyOrder),
@@ -1060,6 +1099,9 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 	}
 	result.Data = shapeResults(structure, true, targets, datas, opts.KeyOrder)
 	result.SourceMap = convertSourceMap(merged)
+	if detail != nil {
+		*detail = merged
+	}
 	return result, nil
 }
 

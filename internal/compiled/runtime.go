@@ -702,6 +702,11 @@ type ParseOptions struct {
 	// after them), made by the first; the caller releases it. A parse
 	// without one makes its own.
 	Shared *ParseShared
+	// SourceMapDetail, with EnableSourceMap, also records each match's
+	// compiled group and dropped variables (SourceMap.Detail) and the matches no record took
+	// (SourceMap.Unused), for gottp's
+	// parser package (internal/smhook).
+	SourceMapDetail bool
 }
 
 // Parse executes the compiled template with given inputs and variables.
@@ -1183,15 +1188,27 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 		}
 		return err
 	}
+	// With source map detail, used marks the matches a record took, so
+	// the others are recorded as unused (SourceMap.Unused).
+	var used []bool
+	if obs != nil && obs.detail {
+		used = make([]bool, len(allMatches))
+	}
 	asm := newAssembler(newAsmGroup(group), obs != nil, func(rec asmRecord) error {
 		r.matchCollector.Clear()
 		var smr *smRecord
 		if obs != nil {
-			smr = obs.recordTree(group, allMatches, rec.used)
+			smr = obs.recordTree(group, allMatches, rec.used, rec.dropped)
+			for _, i := range rec.used {
+				if used != nil {
+					used[i] = true
+				}
+			}
 		}
 		return process(rec.result, smr, rec.order)
 	})
 	asm.allOrder = r.keyOrder != nil
+	asm.trackDropped = obs != nil && obs.detail
 	for i, m := range allMatches {
 		if err := asm.add(asmMatch{idx: i, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result, order: m.order}); err != nil {
 			return nil, nil, err
@@ -1199,6 +1216,11 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 	}
 	if err := asm.finish(len(inputData)); err != nil {
 		return nil, nil, err
+	}
+	for i, u := range used {
+		if !u {
+			obs.addUnused(group, &allMatches[i])
+		}
 	}
 	return r.finishFlat(group, pl, fs, fr, startFound, process)
 }

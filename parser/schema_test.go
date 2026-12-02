@@ -1,6 +1,8 @@
 package parser_test
 
 import (
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,6 +17,7 @@ command: show bgp summary
 command_stem: show-bgp-summary
 provenance:
   generator: hybrid
+  allowlist_version: 2
   model_id: example-model
   model_version: "2026-11"
   generator_version: prompt-7
@@ -53,9 +56,10 @@ func TestManifestSchemaAgreesWithDecoder(t *testing.T) {
 	}
 	minimal := strings.Split(goodManifest, "samples:")[0]
 	good := map[string]string{
-		"good":    goodManifest,
-		"full":    fullManifest,
-		"minimal": minimal,
+		"good":                       goodManifest,
+		"full":                       fullManifest,
+		"minimal":                    minimal,
+		"previous without allowlist": fullManifest, // previous.generator model has none: only the current revision needs it
 	}
 	r := func(doc, old, new string) string {
 		if !strings.Contains(doc, old) {
@@ -63,6 +67,7 @@ func TestManifestSchemaAgreesWithDecoder(t *testing.T) {
 		}
 		return strings.Replace(doc, old, new, 1)
 	}
+	good["human with allowlist"] = r(goodManifest, "  human_edited: true\n", "  human_edited: true\n  allowlist_version: 1\n")
 	bad := map[string]string{
 		"unknown top field":          goodManifest + "comand: x\n",
 		"unknown provenance field":   r(goodManifest, "  human_edited: true\n", "  human_edited: true\n  modle_id: x\n"),
@@ -102,6 +107,11 @@ func TestManifestSchemaAgreesWithDecoder(t *testing.T) {
 		"bad sensitive kind":         r(goodManifest, "interfaces.description: description", "interfaces.description: secretish"),
 		"sensitive path with space":  r(goodManifest, "interfaces.description: description", "'interfaces description': description"),
 		"samples is a list":          minimal + "samples:\n  - edge-1\n",
+		"generated, no allowlist":    r(fullManifest, "  allowlist_version: 2\n", ""),
+		"unknown allowlist version":  r(fullManifest, "allowlist_version: 2", "allowlist_version: 99"),
+		"allowlist version zero":     r(fullManifest, "allowlist_version: 2", "allowlist_version: 0"),
+		"allowlist version string":   r(fullManifest, "allowlist_version: 2", "allowlist_version: '2'"),
+		"bad previous allowlist":     r(fullManifest, "    generator: model\n", "    generator: model\n    allowlist_version: 7\n"),
 	}
 	for name, doc := range good {
 		if _, err := parser.ParseManifest([]byte(doc)); err != nil {
@@ -118,6 +128,28 @@ func TestManifestSchemaAgreesWithDecoder(t *testing.T) {
 		if err := validateYAML(schema, doc); err == nil {
 			t.Errorf("bad %q: schema accepts", name)
 		}
+	}
+}
+
+// The schema's allowlist_version enum lists exactly the embedded
+// allowlist versions.
+func TestManifestSchemaAllowlistVersions(t *testing.T) {
+	var doc struct {
+		Defs struct {
+			Provenance struct {
+				Properties struct {
+					AllowlistVersion struct {
+						Enum []int `json:"enum"`
+					} `json:"allowlist_version"`
+				} `json:"properties"`
+			} `json:"provenance"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(parser.ManifestSchema(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := doc.Defs.Provenance.Properties.AllowlistVersion.Enum, parser.AllowlistVersions(); !reflect.DeepEqual(got, want) {
+		t.Errorf("schema allowlist_version enum = %v, want %v", got, want)
 	}
 }
 
