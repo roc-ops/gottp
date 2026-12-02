@@ -75,6 +75,14 @@ _Avoid_: version sample, version file
 Output from a newer sample that fails a self-validating parser built from earlier samples of the same command and software version.
 _Avoid_: regression (for device output changes)
 
+**Regression**:
+A sample whose output was already approved and now fails, after a template edit or a gottp upgrade; the device output did not change.
+_Avoid_: drift (for template or engine changes)
+
+**Test case**:
+One sample together with its approved output; a self-validating parser is checked by running each of its test cases.
+_Avoid_: fixture, golden file
+
 **Failure report**:
 The structured record a self-validating parser emits when it fails: enough input, template, schema and failing rule to reproduce the failure.
 
