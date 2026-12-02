@@ -172,6 +172,8 @@ The published JSON Schemas (draft 2020-12) let a text editor check the files as 
 - [`library/schemas/platform.schema.json`](../library/schemas/platform.schema.json)
 - [`parser/schemas/manifest.schema.json`](../parser/schemas/manifest.schema.json)
 
+The engine's result format has its own schema, [`parser/schemas/result.schema.json`](../parser/schemas/result.schema.json) (see [Result format](#result-format)).
+
 They follow the strict decoders, which are what gottp uses at run time; gottp doesn't evaluate the schemas itself. The folder and cross-file rules above are checked only by the loader.
 
 Known gaps, where a schema accepts something the decoder rejects:
@@ -245,6 +247,83 @@ Prefer a data row the header can't match (a typed pattern such as `IP` or `DIGIT
 
 Every allowed feature except `yang` gives the same output in gottp and Python TTP. `test/comparison/allowlist_parity_test.go` holds a case for each feature of every allowlist version and fails when a feature has none.
 
+## Gate 2
+
+`(*parser.Parser).Gate2()` parses every sample with the template (compiled with `Sandbox`) and validates the output against the parser's own `schema.yang`, through the template's `yang=` bindings. It returns a `*parser.Gate2Result`, or `parser.ErrNoSchema` for a parser without a schema. A YANG warning is a failure, the same as a YANG error: gate 2 has no warnings list.
+
+| Rule | Fails when |
+|---|---|
+| `schema-module` | `schema.yang` doesn't load on its own: a syntax error, an unknown type, an import (a standalone schema imports nothing), or anything but exactly one `module` statement. Gate 2 then validates no sample. |
+| `schema-binding` | No group binds to the schema's module with `yang="<module>:<path>"`, or a `yang=` names another module. |
+| `yang-error` | The output breaks the schema: a missing mandatory leaf, a value outside its type, a path that names no node. |
+| `yang-warning` | YANG validation warns about the output: a field the schema doesn't define, a list entry without its key. |
+
+A `yang-error` or `yang-warning` failure carries gottp's validation error (`parser.ValidationError`: severity, message, module, group, YANG path, field, and the sample line and column) and the template line of the bound group. No type from gottp's internal YANG packages appears in the API.
+
+`parser.CheckYANGModule(name, content, loaded)` is the YANG module check the editor's YANG modules dialog runs (it was the editor's internal `yangcheck`). It resolves a module against the other loaded ones and returns a `*parser.ValidationError` saying whether the module has a syntax error, imports a module that isn't loaded, or has another problem.
+
+## Compare
+
+`parser.Compare(expected, actual)` compares a sample's output with its approved output, both JSON, and lists each difference with a JSON Pointer (RFC 6901: `""` is the whole output, and `~` and `/` in a key are written `~0` and `~1`), its kind, and the expected and actual values:
+
+```json
+{"path": "/0/interface/1/ip", "kind": "changed", "expected": "198.51.100.3", "actual": "198.51.100.2"}
+```
+
+`kind` is `changed`, `missing` (only the approved output has the value; no `actual`) or `extra` (only the output has it; no `expected`). Differences come in walk order: object keys sorted, array elements by index. The compare is exact. Key order and whitespace don't matter, but every value does: `1` and `1.0` differ, as do `"1"` and `1`. An approved output that isn't one JSON value, or has a repeated object key, can't be compared and fails loudly.
+
+## Check
+
+`(*parser.Parser).Check()` runs every test case of a parser: for each sample, gate 1, gate 2 when the parser has a schema, and the exact compare with its approved output. It reads only and never writes. A sample's status is:
+
+- `fail`: a check failed, or a parser-level failure fails every sample;
+- `unapproved`: the gates passed but the sample has no approved output. It counts as a failure, shown apart from real ones;
+- `pass`.
+
+The check passes only when there is at least one sample and every sample passes. Besides gate 1's and gate 2's rules, the check has these:
+
+| Rule | Fails when |
+|---|---|
+| `no-samples` | The parser has no samples, so nothing shows it works. |
+| `schema-missing` | The template binds a group with `yang=`, but the parser has no `schema.yang`. |
+| `output-mismatch` | The output differs from the approved output; the failure's `differences` list how. |
+| `approved-output` | The approved output isn't one JSON value, or has a repeated object key. |
+
+Parser-level failures (gate 1 template failures, gate 2 `schema-module` and `schema-binding`, `schema-missing`, `no-samples`) are listed once, in the check result's `failures`, and fail every sample.
+
+### Failure reports
+
+Every failing sample gets a failure report: enough to reproduce the failure without the parser folder. It holds the parser's identity, the sample's name and text, the template, the schema, the template allowlist version, the approved output and the output, and every failing rule (the parser-level failures first, then the sample's gate 1, gate 2 and compare failures). Running the report's template, schema and input again gives the same failures. A parser with no samples and a parser-level failure gets one report with no sample. An unapproved sample with no failure gets none.
+
+The report carries the sample's text in full, so it holds real device data. Reports are written only by front ends, and writing one to a file is a way out of the machine that the sample guard will check (a later slice).
+
+## Result format
+
+`parser.CheckResult`, `parser.ParseResult` and `parser.FailureReport` are the engine's one published result format. Their JSON is the only format for `--format json`, and later for MCP and the WebAssembly bridge. Each document has `kind` (`check`, `parse` or `failure-report`) and `format_version` (`parser.ResultFormatVersion`, now 1). The JSON Schema, versioned with gottp, is [`parser/schemas/result.schema.json`](../parser/schemas/result.schema.json) (`parser.ResultSchema()`). Its `$defs` also describe `parser.Gate1Result`, `parser.Gate2Result` and a difference.
+
+Every failure, of any gate or the compare, is one `parser.Failure`: `rule`, `message`, and when they apply `sample`, `lines`, `template_line`, `template_text`, `validation` (gate 2) and `differences` (`output-mismatch`). Gate 1's failures keep their JSON field names; `validation` and `differences` are new optional fields.
+
+```json
+{
+  "kind": "check", "format_version": 1,
+  "parser": {"path": "example-os/1-2-3-a/show-interfaces-brief", "platform": "Example OS",
+             "software_version": "1.2(3)A", "command": "show interfaces brief", "command_stem": "show-interfaces-brief"},
+  "passed": false, "allowlist_version": 2, "failures": [], "warnings": [],
+  "samples": [
+    {"sample": "edge-1", "status": "fail",
+     "gate1": {"passed": true, "failures": []},
+     "gate2": {"passed": true, "failures": []},
+     "compare": {"passed": false, "failures": [{"rule": "output-mismatch", "message": "...", "sample": "edge-1",
+       "differences": [{"path": "/0/interface/0/status", "kind": "changed", "expected": "down", "actual": "up"}]}]}},
+    {"sample": "edge-2", "status": "unapproved", "unapproved": true,
+     "gate1": {"passed": true, "failures": []}, "gate2": {"passed": true, "failures": []}}
+  ],
+  "reports": [{"kind": "failure-report", "format_version": 1, "sample": "edge-1", "input": "...", "template": "...", "...": "..."}]
+}
+```
+
+`gate2` is left out when the parser has no schema, or when its schema or template failed (see `failures`). `compare` is left out when the sample is unapproved or the parse failed.
+
 ## Library digest
 
 The library digest is the library's only version identity, written `sha256:<hex>`. It is computed on demand and never stored.
@@ -263,6 +342,7 @@ cd cmd/gottp && go build -o gottp .
 |---|---|
 | `gottp init [--name <name>] [--description <text>] [--dry-run] [<dir>]` | Writes `library.yaml` with a fresh `id` into `<dir>` (default: the current folder). Refuses a folder holding anything but dotfiles, and a folder inside another library. The name defaults to the folder's name. |
 | `gottp info [--library <dir>]` | Prints the name, `id`, `format_version`, digest and parser counts per platform and software version. |
+| `gottp parse [--library <dir>] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id; the sample file can be anywhere. With `--format json` it prints a `parse` result. A broken library is exit 2, even when the named parser loads. |
 | `gottp version` | Prints the gottp version. |
 
 Shared rules:

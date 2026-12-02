@@ -72,7 +72,8 @@ type Gate1Result struct {
 	Warnings []Failure `json:"warnings"`
 }
 
-// Failure is one broken gate rule.
+// Failure is one broken rule of gate 1, gate 2 or the compare. Every
+// result type and failure report uses it.
 type Failure struct {
 	// Rule is the rule id (RuleCompile, RuleUnmatchedLine, ...).
 	Rule string `json:"rule"`
@@ -87,6 +88,11 @@ type Failure struct {
 	// applies (an unmatched sample line) or it can't be found.
 	TemplateLine int    `json:"template_line,omitempty"`
 	TemplateText string `json:"template_text,omitempty"`
+	// Validation is the YANG validation error behind a gate 2 failure.
+	Validation *ValidationError `json:"validation,omitempty"`
+	// Differences lists, for an output-mismatch failure, every difference
+	// between the output and the approved output.
+	Differences []Difference `json:"differences,omitempty"`
 }
 
 // sampleInput is the input name gate 1 parses each sample as.
