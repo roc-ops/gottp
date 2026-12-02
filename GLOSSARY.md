@@ -104,6 +104,10 @@ _Avoid_: vendor (a vendor has several platforms), OS (on its own)
 The YANG modules generated from a parser library's schemas for one platform: one module per software version, holding a submodule for each command, plus the templates rewritten to point into it. It is always regenerated from the library, never edited or stored in it.
 _Avoid_: YANG model, schema (for the whole bundle)
 
+**Working copy**:
+The editor's own stored copy of a parser library opened from a zip, kept in the browser until it is exported again.
+_Avoid_: draft, cache, local copy
+
 **Engine**:
 gottp's Go code that parses, checks, guards and exports; the editor, the command line and the MCP server are front ends that call it and make no pass or fail decision of their own.
 _Avoid_: core, backend
