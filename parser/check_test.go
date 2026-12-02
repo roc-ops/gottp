@@ -462,3 +462,34 @@ func TestParseOutputIsPythonJSON(t *testing.T) {
 		t.Errorf("want <a&b> written as it is, got %s", html.Output)
 	}
 }
+
+// SetLibrary names the library a result was run over, in the result and in
+// every failure report it holds.
+func TestSetLibrary(t *testing.T) {
+	const id, digest = "5f0c6a8e-2b1d-4c3e-9a7f-1e2d3c4b5a69", "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	res := check(t, fixture{template: ifTemplate, schema: ifSchema,
+		samples:  map[string]string{"edge-1": ifSample, "edge-2": ifSample},
+		expected: map[string]string{"edge-1": strings.Replace(ifOutput, `"up"`, `"down"`, 1), "edge-2": ifOutput + " x"}})
+	if len(res.Reports) != 2 || res.LibraryID != "" || res.Reports[0].LibraryDigest != "" {
+		t.Fatalf("a standalone check has no library: %+v", res)
+	}
+	res.SetLibrary(id, digest)
+	checkResultJSON(t, "", res)
+	if res.LibraryID != id || res.LibraryDigest != digest {
+		t.Errorf("check result: want library %s %s, got %q %q", id, digest, res.LibraryID, res.LibraryDigest)
+	}
+	for _, r := range res.Reports {
+		if r.LibraryID != id || r.LibraryDigest != digest {
+			t.Errorf("want library %s %s, got %q %q", id, digest, r.LibraryID, r.LibraryDigest)
+		}
+		checkResultJSON(t, "failure_report", r)
+	}
+
+	p := fixture{template: ifTemplate, schema: ifSchema, samples: map[string]string{"edge-1": ifSample}}.load(t)
+	pr := parse(t, p, "bad", "stray\n", nil)
+	pr.SetLibrary(id, digest)
+	checkResultJSON(t, "", pr)
+	if pr.LibraryID != id || pr.Report == nil || pr.Report.LibraryDigest != digest {
+		t.Errorf("parse result: %+v", pr)
+	}
+}

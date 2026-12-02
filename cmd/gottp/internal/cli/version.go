@@ -11,6 +11,9 @@ import (
 // otherwise it comes from the build info.
 var Version = ""
 
+// develVersion is the version of a build with no version of its own.
+const develVersion = "(devel)"
+
 // gottpVersion returns the version of this gottp build.
 func gottpVersion() string {
 	if Version != "" {
@@ -19,7 +22,7 @@ func gottpVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
 		return bi.Main.Version
 	}
-	return "(devel)"
+	return develVersion
 }
 
 func runVersion(_ context.Context, e *env, args []string) error {

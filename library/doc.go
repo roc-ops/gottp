@@ -12,6 +12,9 @@
 // version, two names that collide after cleanup, a duplicate command stem, or
 // an unexpected file. Dotfiles and *.md files are allowed anywhere.
 //
+// Test is the test runner: it checks every test case of the library, or of
+// the folders selected, and returns the results in a fixed, sorted order.
+//
 // The package reads through io/fs.FS and never writes. Init returns the files
 // a new library needs for the caller to write.
 package library

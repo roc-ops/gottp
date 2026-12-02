@@ -321,7 +321,9 @@ The report carries the sample's text in full, so it holds real device data. Repo
 
 ## Result format
 
-`parser.CheckResult`, `parser.ParseResult` and `parser.FailureReport` are the engine's one published result format. Their JSON is the only format for `--format json`, and later for MCP and the WebAssembly bridge. Each document has `kind` (`check`, `parse` or `failure-report`) and `format_version` (`parser.ResultFormatVersion`, now 1). The JSON Schema, versioned with gottp, is [`parser/schemas/result.schema.json`](../parser/schemas/result.schema.json) (`parser.ResultSchema()`). Its `$defs` also describe `parser.Gate1Result`, `parser.Gate2Result` and a difference.
+`parser.CheckResult`, `parser.ParseResult`, `parser.FailureReport` and `library.TestResult` (see [The test runner](#the-test-runner)) are the engine's one published result format. Their JSON is the only format for `--format json`, and later for MCP and the WebAssembly bridge. Each document has `kind` (`check`, `parse`, `failure-report` or `test`) and `format_version` (`parser.ResultFormatVersion`, now 1).
+
+A result run over a library carries the library's `library_id` (the `id` in `library.yaml`) and `library_digest`, so it says which library state was tested. A check result and every failure report in it carry both, as does a `gottp parse` result and its report (`SetLibrary`). A result of a standalone parser has neither. Both fields are optional, so the format version stays 1. The JSON Schema, versioned with gottp, is [`parser/schemas/result.schema.json`](../parser/schemas/result.schema.json) (`parser.ResultSchema()`). Its `$defs` also describe `parser.Gate1Result`, `parser.Gate2Result` and a difference.
 
 Every failure, of any gate or the compare, is one `parser.Failure`: `rule`, `message`, and when they apply `sample`, `lines`, `template_line`, `template_text`, `validation` (gate 2) and `differences` (`output-mismatch`). Gate 1's failures keep their JSON field names; `validation` and `differences` are new optional fields.
 
@@ -375,6 +377,46 @@ A leaf is `mandatory true` when it is in every record of its group across every 
 
 **Fails loudly** (`*parser.InferError`) on what it can't describe: a template that doesn't compile, a parser with no samples, a sample whose parse fails, a data group with no `name`, or one whose name isn't a plain identifier (a path such as `a.b`, a dynamic `{{ name }}`, `**`), a data group inside a `void` group, a data group that captures no variable and has no child group (its list would be empty, which YANG forbids: make it `void`), a group that converts values with the group function `to_int` (as `to_int=`, or in `functions=` or `chain=`: use `to_int` on the variables), `set(None)` (null) or `set(<template variable>)`, `set()` together with another function, a variable that is `to_int` on one line and something else on another, a module or container name that isn't a YANG identifier (it starts with a digit), and output it can't trace to a group or variable (a key a macro added). Writing the same input twice gives the same bytes, and inferring again from the inferred files changes nothing.
 
+## The test runner
+
+`library.Test(fsys, opts)` runs every test case of a library: for each selected parser, `(*parser.Parser).Check()` (gate 1, gate 2 when the parser has a schema, and the exact compare of each sample's output with its approved output). It reads only, through `io/fs.FS`, and never writes. Approving output and stamping a parser are separate steps a person takes.
+
+`library.TestOptions`:
+
+| Field | Meaning |
+|---|---|
+| `Paths` | What to test, each a library-relative folder: a platform, `<platform>/<software_version>`, or a parser `<platform>/<software_version>/<command_stem>`. Empty tests the whole library. A path that isn't a cleaned library path, names a sample, or isn't a folder of the library is a `*library.PathError`, and nothing runs. |
+| `GottpVersion` | The version of the gottp running the tests. A parser whose stamp (`provenance.gottp_version`, the gottp version that last vouched for it) differs, or that has none, is reported as information. Empty compares no stamps. |
+| `Parallelism` | How many parsers are checked at once; 0 means `GOMAXPROCS`. It never changes the result. |
+
+A broken library doesn't stop the run. The load problems (for the whole library, whatever the selection) go in `problems`, and every parser that loads is still checked. That includes parsers under a missing or broken `platform.yaml`: each is loaded and checked against its folders, and checked like any other; only whether its manifest's `platform` matches can't be told until `platform.yaml` is fixed. A parser that doesn't load is a problem at its own path, never dropped silently. A folder holding only a broken parser can be selected: it checks nothing, and its problem is reported.
+
+Paths that match no parser that loads check nothing, so `selection_empty` is true and the run fails. A whole-library run is never an empty selection: a library with no parsers passes.
+
+The library is read once, into memory, and `library_digest` is the digest of exactly the bytes the checks read.
+
+The result, `kind: test`:
+
+```json
+{
+  "kind": "test", "format_version": 1,
+  "library_id": "0b9f6a1c-3d2e-4f50-8a7b-6c5d4e3f2a10", "library_digest": "sha256:...",
+  "gottp_version": "v0.5.0", "paths": [], "selection_empty": false, "passed": false,
+  "summary": {"parsers": 2, "parsers_passed": 1, "parsers_failed": 1, "samples": 3, "samples_passed": 2,
+              "samples_failed": 0, "samples_unapproved": 1, "problems": 0, "information": 1},
+  "parsers": [{"kind": "check", "format_version": 1, "library_id": "...", "library_digest": "...", "...": "..."}],
+  "problems": [],
+  "information": [{"kind": "stamp", "parser": "example-os/1-2-3-a/show-arp", "stamp": "v0.4.0", "gottp_version": "v0.5.0",
+                   "message": "last stamped by gottp v0.4.0; this is gottp v0.5.0"}]
+}
+```
+
+- `parsers` holds a check result per selected parser that loaded, sorted by path. `problems` are sorted by path, and `information` by parser. Parsers run in parallel, but the result is the same for the same library.
+- `passed` is true when the library has no problem, every checked parser passed (no sample failed and none is unapproved), and the selection isn't empty.
+- An unapproved sample is counted in `samples_unapproved`, apart from `samples_failed`, and fails the run. Its parser counts as failed.
+- A stamp from a different gottp version, or no stamp, is information and never fails the run. Re-running after a gottp upgrade or a template edit is a normal run.
+- The runner checks each parser on its own and never builds schema bundles.
+
 ## Library digest
 
 The library digest is the library's only version identity, written `sha256:<hex>`. It is computed on demand and never stored.
@@ -395,6 +437,7 @@ cd cmd/gottp && go build -o gottp .
 | `gottp info [--library <dir>]` | Prints the name, `id`, `format_version`, digest and parser counts per platform and software version. |
 | `gottp parse [--library <dir>] [--expect-empty] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id (a leading `./` and a trailing `/` are dropped); the sample file can be anywhere, and its name without the extension is the sample name (the whole name for a file such as `.txt`). `--expect-empty` says the sample legitimately has nothing to record. With `--format json` it prints a `parse` result. A broken library is exit 2, even when the named parser loads. |
 | `gottp schema infer [--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <parser>` | Runs the schema inferrer on a parser and writes `schema.yang` and the template with its `yang=` binding, each atomically (a temporary file, then a rename). It refuses when the parser already has a `schema.yang`, even with `--dry-run`, unless `--replace` is given. A file whose bytes don't change is left alone and reported as unchanged. `--revision` defaults to today (UTC). `--dry-run` prints each file it would write, with its contents, and writes nothing; with `--format json` it prints the module, namespace and files with their contents. A schema the inferrer can't infer, or that fails gate 2, is exit 1 with the failures on stderr, and nothing is written. |
+| `gottp test [--library <dir>] [<path>...]` | Runs the test runner over the whole library, or over the platform, software version and parser folders named (library-relative; a leading `./` and a trailing `/` are dropped). The text output lists each parser as `ok` or `FAIL` with its failures. A compare failure shows a unified diff of the pretty-printed approved output and output (sorted keys, numbers as written). Unapproved samples and information (stamps) are listed apart, followed by a summary. The stamps are compared with this gottp's version, but not for a development build. Library problems go to stderr. With `--format json` it prints the `test` result. Exit 0 when everything passed, 1 when a check failed, a sample is unapproved or the paths matched no parser, and 2 when the library or the invocation is broken (every loadable parser is still checked and shown first). It never writes. |
 | `gottp version` | Prints the gottp version. |
 
 Shared rules:

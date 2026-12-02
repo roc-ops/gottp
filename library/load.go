@@ -18,6 +18,12 @@ type Library struct {
 	Platforms []*Platform
 	// Parsers are sorted by folder, across all platforms.
 	Parsers []*parser.Parser
+
+	// unplaced are the parsers that loaded cleanly under a platform folder
+	// whose platform.yaml is missing or broken. They aren't in Parsers,
+	// since their platform can't be confirmed, but the test runner still
+	// checks them.
+	unplaced []*parser.Parser
 }
 
 // Platform is one platform folder.
@@ -161,8 +167,9 @@ func (l *libLoader) loadPlatform(dir string) {
 }
 
 // loadVersion loads the parsers of one software version folder. plat is nil
-// when the platform itself is broken: its parsers are still checked, but
-// none is returned.
+// when the platform itself is broken: its parsers are still loaded and
+// checked against their folders, and those that load go in unplaced, not
+// Parsers (whether their manifest's platform is right can't be told).
 func (l *libLoader) loadVersion(plat *Platform, v, vdir string) {
 	parsers, _ := l.dirs(vdir, nil, "a software version folder (expected parser folders)")
 	if len(parsers) == 0 && parser.CleanName(v) != v {
@@ -202,6 +209,8 @@ func (l *libLoader) loadVersion(plat *Platform, v, vdir string) {
 		}
 		if plat != nil {
 			l.lib.Parsers = append(l.lib.Parsers, p)
+		} else {
+			l.lib.unplaced = append(l.lib.unplaced, p)
 		}
 	}
 }
