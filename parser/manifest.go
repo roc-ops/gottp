@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,6 +80,11 @@ type Provenance struct {
 	Accepted     string        `yaml:"accepted,omitempty"`
 	HumanEdited  bool          `yaml:"human_edited,omitempty"`
 	ReferenceDoc *ReferenceDoc `yaml:"reference_doc,omitempty"`
+	// AllowlistVersion is the template allowlist version the template was
+	// accepted under; gate 1 re-checks it against that version. Required
+	// for a generated template (heuristic, model or hybrid); a human-made
+	// one without it is checked against the latest version.
+	AllowlistVersion *int `yaml:"allowlist_version,omitempty"`
 	// Previous is the earlier revision's provenance, kept when a parser is
 	// replaced.
 	Previous *Provenance `yaml:"previous,omitempty"`
@@ -146,6 +152,9 @@ func (m *Manifest) validate() error {
 	if err := m.Provenance.validate("provenance"); err != nil {
 		return err
 	}
+	if m.Provenance.Generated() && m.Provenance.AllowlistVersion == nil {
+		return fmt.Errorf("provenance.allowlist_version is missing: a generated template (generator %s) records the template allowlist version it was accepted under", m.Provenance.Generator)
+	}
 	for _, name := range sortedKeys(m.Samples) {
 		if err := m.Samples[name].validate(name); err != nil {
 			return err
@@ -186,11 +195,23 @@ func (p *Provenance) validate(at string) error {
 			return fmt.Errorf("%s.reference_doc.hash %q must be sha256:<64 lowercase hex>", at, d.Hash)
 		}
 	}
+	if v := p.AllowlistVersion; v != nil && !slices.Contains(AllowlistVersions(), *v) {
+		return fmt.Errorf("%s.allowlist_version %d is not a template allowlist version this gottp knows (%v)", at, *v, AllowlistVersions())
+	}
 	if p.Previous != nil {
 		return p.Previous.validate(at + ".previous")
 	}
 	return nil
 }
+
+// Generated reports whether the template was generated (heuristic, model
+// or hybrid) rather than written by a person.
+func (p *Provenance) Generated() bool { return p.Generator != GeneratorHuman }
+
+// StrictAllowlist reports whether leaving the template allowlist fails gate
+// 1 (a generated template nobody edited) rather than being a warning (a
+// human-made or human-edited template).
+func (p *Provenance) StrictAllowlist() bool { return p.Generated() && !p.HumanEdited }
 
 func (s SampleMeta) validate(name string) error {
 	at := "samples." + name

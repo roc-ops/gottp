@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "description": "Version 1 plus the header exception from roc-ops/gottp#432 (2026-12-02): exclude(\"<literal>\") on a data-group variable whose text is in a line a void group ignores in at least one sample.",
+  "tags": ["template", "group"],
+  "template_attributes": [],
+  "group_attributes": {
+    "name": [],
+    "void": [""],
+    "method": ["table"],
+    "yang": []
+  },
+  "max_group_depth": 3,
+  "functions": [
+    "_start_", "_end_", "_exact_", "_line_",
+    "DIGIT", "WORD", "PHRASE", "ORPHRASE", "ROW", "IP", "IPV6", "PREFIX", "PREFIXV6", "MAC", "re",
+    "ignore",
+    "joinmatches", "to_list",
+    "to_int", "to_float",
+    "exclude"
+  ],
+  "conditions": {
+    "re": "literal-argument",
+    "ignore": "void-group-only",
+    "_line_": "void-group-only",
+    "exclude": "ignored-header-text"
+  }
+}

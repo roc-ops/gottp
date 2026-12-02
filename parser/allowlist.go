@@ -1,0 +1,164 @@
+package parser
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"maps"
+	"slices"
+	"sort"
+	"sync"
+)
+
+// Allowlist is one version of the template allowlist: the template features
+// a generated template may use. Anything not named here is outside it. gottp
+// owns the allowlist as versioned data (parser/allowlists/v<N>.json); a
+// parser's provenance records the version it was accepted under, and gate 1
+// re-checks it against that version, so a later version never quietly
+// changes the verdict on an older parser.
+//
+// Safety does not come from the allowlist: gate 1 always compiles with
+// CompileOptions.Sandbox. The allowlist keeps generated templates to a small
+// subset that a model can learn, a person can review and Python TTP runs the
+// same way (every feature but the yang group attribute).
+type Allowlist struct {
+	Version int `json:"version"`
+	// Description says where this version came from.
+	Description string `json:"description"`
+	// Tags are the allowed tags.
+	Tags []string `json:"tags"`
+	// TemplateAttributes are the allowed attributes of a <template> tag.
+	TemplateAttributes []string `json:"template_attributes"`
+	// GroupAttributes maps each allowed group attribute to its allowed
+	// values; an empty list allows any value.
+	GroupAttributes map[string][]string `json:"group_attributes"`
+	// MaxGroupDepth caps group nesting: a top-level group is depth 1.
+	MaxGroupDepth int `json:"max_group_depth"`
+	// Functions are the allowed match variable functions and indicators.
+	Functions []string `json:"functions"`
+	// Conditions maps a function to the condition its use must meet:
+	//
+	//	literal-argument     one quoted string argument, written inline
+	//	void-group-only      only inside a void group (enforced by gate 1's
+	//	                     own rules, so not repeated as a breach)
+	//	ignored-header-text  a literal argument on a data-group variable,
+	//	                     whose text is in a line a void group of the
+	//	                     same template ignores in at least one sample
+	Conditions map[string]string `json:"conditions"`
+}
+
+// Allowlist conditions (Allowlist.Conditions).
+const (
+	conditionLiteralArgument   = "literal-argument"
+	conditionVoidGroupOnly     = "void-group-only"
+	conditionIgnoredHeaderText = "ignored-header-text"
+)
+
+//go:embed allowlists/*.json
+var allowlistFiles embed.FS
+
+var (
+	allowlistsOnce sync.Once
+	allowlists     map[int]*Allowlist
+	allowlistsErr  error
+)
+
+func loadAllowlists() (map[int]*Allowlist, error) {
+	allowlistsOnce.Do(func() {
+		allowlists = map[int]*Allowlist{}
+		names, err := fs.Glob(allowlistFiles, "allowlists/*.json")
+		if err != nil {
+			allowlistsErr = err
+			return
+		}
+		for _, name := range names {
+			data, err := allowlistFiles.ReadFile(name)
+			if err != nil {
+				allowlistsErr = err
+				return
+			}
+			var a Allowlist
+			dec := json.NewDecoder(bytes.NewReader(data))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&a); err != nil {
+				allowlistsErr = fmt.Errorf("%s: %w", name, err)
+				return
+			}
+			if want := fmt.Sprintf("allowlists/v%d.json", a.Version); name != want {
+				allowlistsErr = fmt.Errorf("%s: version %d belongs in %s", name, a.Version, want)
+				return
+			}
+			for fn, cond := range a.Conditions {
+				switch cond {
+				case conditionLiteralArgument, conditionVoidGroupOnly, conditionIgnoredHeaderText:
+				default:
+					allowlistsErr = fmt.Errorf("%s: unknown condition %q for %s", name, cond, fn)
+					return
+				}
+				if !slices.Contains(a.Functions, fn) {
+					allowlistsErr = fmt.Errorf("%s: condition for %s, which is not an allowed function", name, fn)
+					return
+				}
+			}
+			allowlists[a.Version] = &a
+		}
+		for v := 1; v <= len(allowlists); v++ {
+			if allowlists[v] == nil {
+				allowlistsErr = fmt.Errorf("allowlist versions must run 1..%d with no gap: version %d is missing", len(allowlists), v)
+				return
+			}
+		}
+	})
+	return allowlists, allowlistsErr
+}
+
+func mustAllowlists() map[int]*Allowlist {
+	a, err := loadAllowlists()
+	if err != nil {
+		panic("parser: embedded template allowlists: " + err.Error())
+	}
+	return a
+}
+
+// AllowlistVersions returns every template allowlist version this gottp
+// knows, in order.
+func AllowlistVersions() []int {
+	a := mustAllowlists()
+	out := make([]int, 0, len(a))
+	for v := range a {
+		out = append(out, v)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// LatestAllowlistVersion returns the newest template allowlist version, the
+// one a newly generated template is accepted under.
+func LatestAllowlistVersion() int {
+	v := AllowlistVersions()
+	return v[len(v)-1]
+}
+
+// TemplateAllowlist returns a copy of the template allowlist of the given
+// version, or an error when this gottp doesn't know that version.
+func TemplateAllowlist(version int) (*Allowlist, error) {
+	a := mustAllowlists()[version]
+	if a == nil {
+		return nil, fmt.Errorf("template allowlist version %d is unknown to this gottp (it knows %v)", version, AllowlistVersions())
+	}
+	c := *a
+	c.Tags = slices.Clone(a.Tags)
+	c.TemplateAttributes = slices.Clone(a.TemplateAttributes)
+	c.Functions = slices.Clone(a.Functions)
+	c.Conditions = maps.Clone(a.Conditions)
+	c.GroupAttributes = make(map[string][]string, len(a.GroupAttributes))
+	for k, v := range a.GroupAttributes {
+		c.GroupAttributes[k] = slices.Clone(v)
+	}
+	return &c, nil
+}
+
+func (a *Allowlist) allowsFunction(name string) bool { return slices.Contains(a.Functions, name) }
+func (a *Allowlist) allowsTag(name string) bool      { return slices.Contains(a.Tags, name) }
