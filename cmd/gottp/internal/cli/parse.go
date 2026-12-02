@@ -71,7 +71,7 @@ func runParse(_ context.Context, e *env, args []string) error {
 	}
 	res.SetLibrary(lib.Config.ID, digest)
 	if e.format == "json" {
-		if err := e.json(res); err != nil {
+		if err := e.guardedJSON(root, res, lib.Config.ID, digest); err != nil {
 			return err
 		}
 	} else {

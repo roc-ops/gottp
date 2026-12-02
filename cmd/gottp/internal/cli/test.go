@@ -21,6 +21,7 @@ const diffContext = 3
 func runTest(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
+	reportsFlag := fl.String("reports", "", "write the failure reports to this file (a JSON array), through the sample guard; exit 3 and write nothing when it blocks")
 	pos, err := e.parse(fl, args, -1)
 	if err != nil {
 		return err
@@ -28,6 +29,12 @@ func runTest(_ context.Context, e *env, args []string) error {
 	root, err := e.findLibrary(*libFlag)
 	if err != nil {
 		return err
+	}
+	reportsPath := ""
+	if *reportsFlag != "" {
+		if reportsPath, err = checkReportsPath(root, e.abs(*reportsFlag)); err != nil {
+			return err
+		}
 	}
 	paths, typed := selectionPaths(pos)
 	opts := &library.TestOptions{Paths: paths}
@@ -45,11 +52,16 @@ func runTest(_ context.Context, e *env, args []string) error {
 		return broken("library %s: %v", root, err)
 	}
 	if e.format == "json" {
-		if err := e.json(res); err != nil {
+		if err := e.guardedJSON(root, res, res.LibraryID, res.LibraryDigest); err != nil {
 			return err
 		}
 	} else {
 		e.printTest(res)
+	}
+	if reportsPath != "" {
+		if err := e.exportReports(root, reportsPath, res); err != nil {
+			return err
+		}
 	}
 	if len(res.Problems) > 0 {
 		problems := make([]*parser.Problem, len(res.Problems))
