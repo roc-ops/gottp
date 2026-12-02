@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gottp:schema:library:1",
+  "title": "gottp parser library (library.yaml)",
+  "description": "The root file of a parser library. Format version 1. A library has no version field: its version identity is its library digest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version", "id", "name"],
+  "properties": {
+    "format_version": {"description": "The library folder format version; not the library's version.", "const": 1},
+    "id": {
+      "description": "Random UUID written when the library is created.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "name": {"type": "string", "minLength": 1},
+    "description": {"type": "string"},
+    "schema": {"$ref": "#/$defs/schemaDefaults"}
+  },
+  "$defs": {
+    "schemaDefaults": {
+      "description": "Library-wide defaults a platform may override.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["namespace_base"],
+      "properties": {
+        "namespace_base": {
+          "description": "Base of schema namespaces. Default urn:gottp:parser.",
+          "type": "string",
+          "pattern": "^\\S+$"
+        }
+      }
+    }
+  }
+}

@@ -36,8 +36,9 @@ build/
 *.gottp
 
 
-# Binaries
-gottp
+# Binaries (the gottp command built at the root or in cmd/gottp)
+/gottp
+/cmd/gottp/gottp
 
 # Sphinx documentation build output
 docs/_build/
