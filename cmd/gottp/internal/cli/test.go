@@ -1,0 +1,223 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/roc-ops/gottp/cmd/gottp/internal/udiff"
+	"github.com/roc-ops/gottp/library"
+	"github.com/roc-ops/gottp/parser"
+)
+
+// diffContext is the number of unchanged lines around each change in a
+// compare failure's diff, as diff -u shows.
+const diffContext = 3
+
+func runTest(_ context.Context, e *env, args []string) error {
+	fl := e.flags()
+	libFlag := libraryFlag(fl)
+	pos, err := e.parse(fl, args, -1)
+	if err != nil {
+		return err
+	}
+	root, err := e.findLibrary(*libFlag)
+	if err != nil {
+		return err
+	}
+	var paths []string
+	typed := map[string]string{} // library path → the argument as typed
+	for _, p := range pos {
+		// Shell completion writes "./" before and "/" after a folder.
+		lp := strings.TrimPrefix(strings.TrimRight(p, "/"), "./")
+		if _, ok := typed[lp]; !ok {
+			typed[lp] = p
+		}
+		paths = append(paths, lp)
+	}
+	opts := &library.TestOptions{Paths: paths}
+	// A development build has no version a parser could be stamped with,
+	// so stamps are compared only for a released gottp.
+	if v := gottpVersion(); v != develVersion {
+		opts.GottpVersion = v
+	}
+	res, err := library.Test(os.DirFS(root), opts)
+	var pe *library.PathError
+	if errors.As(err, &pe) {
+		return broken("%q: %s (want %s)", typed[pe.Path], pe.Reason, library.PathHint)
+	}
+	if err != nil {
+		return broken("library %s: %v", root, err)
+	}
+	if e.format == "json" {
+		if err := e.json(res); err != nil {
+			return err
+		}
+	} else {
+		e.printTest(res)
+	}
+	if len(res.Problems) > 0 {
+		problems := make([]*parser.Problem, len(res.Problems))
+		for i := range res.Problems {
+			problems[i] = &res.Problems[i]
+		}
+		return loadError(root, &parser.LoadError{Problems: problems})
+	}
+	if !res.Passed {
+		return &exitError{code: ExitCheckFailed}
+	}
+	return nil
+}
+
+// printTest writes a test result as text: each parser's verdict with its
+// failures, a unified diff of the pretty-printed JSON for each compare
+// failure, then the unapproved samples and the information apart, and a
+// summary.
+func (e *env) printTest(res *library.TestResult) {
+	w := e.inv.Stdout
+	fmt.Fprintf(w, "library %s %s\n", orNone(res.LibraryID), orNone(res.LibraryDigest))
+	var unapproved []string
+	for i := range res.Parsers {
+		c := &res.Parsers[i]
+		for _, s := range c.Samples {
+			if s.Status == parser.StatusUnapproved {
+				unapproved = append(unapproved, c.Parser.Path+"/samples/"+s.Sample)
+			}
+		}
+		failed := len(c.Failures) > 0
+		for _, s := range c.Samples {
+			failed = failed || s.Status == parser.StatusFail
+		}
+		switch {
+		case failed:
+			fmt.Fprintf(w, "FAIL %s\n", c.Parser.Path)
+			e.printCheckFailures(c)
+		case c.Passed:
+			fmt.Fprintf(w, "ok   %s (%d %s)\n", c.Parser.Path, len(c.Samples), plural(len(c.Samples), "sample", "samples"))
+		default:
+			fmt.Fprintf(w, "--   %s (unapproved samples, below)\n", c.Parser.Path)
+		}
+		for _, f := range c.Warnings {
+			fmt.Fprintf(w, "  WARN %s\n", describeFailure(f))
+		}
+	}
+	if len(unapproved) > 0 {
+		fmt.Fprintf(w, "\nUnapproved (no approved output yet; each counts as a failure):\n")
+		for _, u := range unapproved {
+			fmt.Fprintf(w, "  %s\n", u)
+		}
+	}
+	if len(res.Information) > 0 {
+		fmt.Fprintf(w, "\nInformation (not failures):\n")
+		for _, in := range res.Information {
+			fmt.Fprintf(w, "  %s: %s\n", in.Parser, in.Message)
+		}
+	}
+	if res.SelectionEmpty {
+		fmt.Fprintf(w, "\nNo parser matched %s: nothing was checked, so the run fails.\n", strings.Join(res.Paths, ", "))
+	}
+	s := res.Summary
+	fmt.Fprintf(w, "\n%d %s: %d passed, %d failed. %d %s: %d passed, %d failed, %d unapproved.",
+		s.Parsers, plural(s.Parsers, "parser", "parsers"), s.ParsersPassed, s.ParsersFailed,
+		s.Samples, plural(s.Samples, "sample", "samples"), s.SamplesPassed, s.SamplesFailed, s.SamplesUnapproved)
+	if s.Problems > 0 {
+		fmt.Fprintf(w, " The library is broken: %d %s (on stderr).", s.Problems, plural(s.Problems, "problem", "problems"))
+	}
+	fmt.Fprintln(w)
+}
+
+// printCheckFailures lists a failing parser's failures, each sample's
+// under it, with a diff for each compare failure.
+func (e *env) printCheckFailures(c *parser.CheckResult) {
+	w := e.inv.Stdout
+	for _, f := range c.Failures {
+		fmt.Fprintf(w, "  FAIL %s\n", describeFailure(f))
+	}
+	reports := map[string]*parser.FailureReport{}
+	for i := range c.Reports {
+		reports[c.Reports[i].Sample] = &c.Reports[i]
+	}
+	for _, s := range c.Samples {
+		if s.Status != parser.StatusFail {
+			continue
+		}
+		var fs []parser.Failure
+		fs = append(fs, s.Gate1.Failures...)
+		if s.Gate2 != nil {
+			fs = append(fs, s.Gate2.Failures...)
+		}
+		if s.Compare != nil {
+			fs = append(fs, s.Compare.Failures...)
+		}
+		if len(fs) == 0 {
+			fmt.Fprintf(w, "  FAIL %s: fails with the parser-level failures above\n", s.Sample)
+		}
+		for _, f := range fs {
+			fmt.Fprintf(w, "  FAIL %s\n", describeFailure(f))
+			if f.Rule == parser.RuleOutputMismatch {
+				if rep := reports[s.Sample]; rep != nil {
+					e.printDiff(c.Parser.Path, s.Sample, rep)
+				}
+			}
+		}
+	}
+}
+
+// printDiff writes the unified diff of the pretty-printed approved output
+// and output, indented under its failure.
+func (e *env) printDiff(parserPath, sample string, rep *parser.FailureReport) {
+	want, err1 := pretty(rep.ApprovedOutput)
+	got, err2 := pretty(rep.Output)
+	if err1 != nil || err2 != nil {
+		return
+	}
+	d, minimal := udiff.Unified(parserPath+"/expected/"+sample+".json", parserPath+"/samples/"+sample+".txt (output)", want, got, diffContext)
+	if !minimal {
+		fmt.Fprintf(e.inv.Stdout, "    (the outputs differ too much for a shortest diff; some changed regions are shown whole)\n")
+	}
+	for _, l := range strings.SplitAfter(d, "\n") {
+		if l != "" {
+			fmt.Fprintf(e.inv.Stdout, "    %s", l)
+		}
+	}
+}
+
+// pretty writes JSON indented with sorted keys, keeping each number as
+// written (1 and 1.0 stay apart, as the compare keeps them).
+func pretty(raw json.RawMessage) (string, error) {
+	if raw == nil {
+		return "", errors.New("no JSON")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return "", err
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(unknown)"
+	}
+	return s
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}

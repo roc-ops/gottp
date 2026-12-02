@@ -88,7 +88,12 @@ type CheckResult struct {
 	// Kind is KindCheck.
 	Kind string `json:"kind"`
 	// FormatVersion is ResultFormatVersion.
-	FormatVersion int       `json:"format_version"`
+	FormatVersion int `json:"format_version"`
+	// LibraryID and LibraryDigest name the library and its state when the
+	// result comes from a run over a library (SetLibrary); absent for a
+	// standalone parser.
+	LibraryID     string    `json:"library_id,omitempty"`
+	LibraryDigest string    `json:"library_digest,omitempty"`
 	Parser        ParserRef `json:"parser"`
 	// Passed is true when every sample passed: none failed and none is
 	// unapproved, and there is at least one.
@@ -115,8 +120,13 @@ type CheckResult struct {
 // file, and its output. It never compares.
 type ParseResult struct {
 	// Kind is KindParse.
-	Kind             string       `json:"kind"`
-	FormatVersion    int          `json:"format_version"`
+	Kind          string `json:"kind"`
+	FormatVersion int    `json:"format_version"`
+	// LibraryID and LibraryDigest name the library and its state when the
+	// result comes from a run over a library (SetLibrary); absent for a
+	// standalone parser.
+	LibraryID        string       `json:"library_id,omitempty"`
+	LibraryDigest    string       `json:"library_digest,omitempty"`
 	Parser           ParserRef    `json:"parser"`
 	Passed           bool         `json:"passed"`
 	AllowlistVersion int          `json:"allowlist_version"`
@@ -135,8 +145,13 @@ type ParseResult struct {
 // failing rule.
 type FailureReport struct {
 	// Kind is KindFailureReport.
-	Kind          string    `json:"kind"`
-	FormatVersion int       `json:"format_version"`
+	Kind          string `json:"kind"`
+	FormatVersion int    `json:"format_version"`
+	// LibraryID and LibraryDigest name the library and its state when the
+	// result comes from a run over a library (SetLibrary); absent for a
+	// standalone parser.
+	LibraryID     string    `json:"library_id,omitempty"`
+	LibraryDigest string    `json:"library_digest,omitempty"`
 	Parser        ParserRef `json:"parser"`
 	// Sample is the sample's name and Input its text; both empty when
 	// the report is about the parser alone.
@@ -174,6 +189,25 @@ type FailureReport struct {
 	// Failures lists every failing rule: the parser-level failures, then
 	// the sample's gate 1, gate 2 and compare failures.
 	Failures []Failure `json:"failures"`
+}
+
+// SetLibrary records the library a check ran over, in the result and in
+// each of its failure reports, so every one says which library state was
+// tested: its id and its library digest.
+func (r *CheckResult) SetLibrary(id, digest string) {
+	r.LibraryID, r.LibraryDigest = id, digest
+	for i := range r.Reports {
+		r.Reports[i].LibraryID, r.Reports[i].LibraryDigest = id, digest
+	}
+}
+
+// SetLibrary records the library a parse ran over, in the result and in
+// its failure report.
+func (r *ParseResult) SetLibrary(id, digest string) {
+	r.LibraryID, r.LibraryDigest = id, digest
+	if r.Report != nil {
+		r.Report.LibraryID, r.Report.LibraryDigest = id, digest
+	}
 }
 
 // ContextSample is a sample a failure report carries for its

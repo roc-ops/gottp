@@ -136,6 +136,13 @@ func TestParseJSONIsTheResultFormat(t *testing.T) {
 		if doc["kind"] != parser.KindParse || doc["sample"].(map[string]any)["sample"] != strings.TrimSuffix(file, ".txt") {
 			t.Errorf("%s: unexpected result %s", file, r.stdout)
 		}
+		// Run over a library, the result and its failure report name it.
+		if doc["library_id"] != libraryID(t, root) || doc["library_digest"] != digestOf(t, root) {
+			t.Errorf("%s: want the library's id and digest, got %v %v", file, doc["library_id"], doc["library_digest"])
+		}
+		if rep, ok := doc["report"].(map[string]any); ok && rep["library_digest"] != doc["library_digest"] {
+			t.Errorf("%s: the failure report should name the library too", file)
+		}
 	}
 }
 
