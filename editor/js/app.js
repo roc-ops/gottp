@@ -44,6 +44,9 @@ class GottpEditor {
             this.loadWorkspaceFromStorage(); // Load options before setting up listeners
             this.setupEventListeners();
             this.setupKeyboardShortcuts();
+            // Library mode: with no library open it does nothing, and the
+            // editor is the scratch pad.
+            this.library = new LibraryMode(this);
             // Apply colors after everything is set up
             this.updateSourceMapColors();
             wasmBridge.init().then(() => this.updateShortTagHighlights(), () => {});
@@ -168,7 +171,8 @@ class GottpEditor {
             'file-menu-btn',
             'config-menu-btn',
             'actions-menu-btn',
-            'workspace-menu-btn'
+            'workspace-menu-btn',
+            'library-menu-btn'
         ];
         
         menuButtons.forEach(btnId => {
@@ -217,6 +221,9 @@ class GottpEditor {
         const value = inputEditor.getValue();
         this.state.inputs['Default_Input'] = value;
         this.saveStateToStorage();
+        if (this.library) {
+            this.library.onEditorChange('input');
+        }
         
         if (this.state.autoProcess) {
             this.debounceProcess();
@@ -236,6 +243,9 @@ class GottpEditor {
             monaco.editor.setModelMarkers(model, 'yang-validation', []);
         }
         this.saveStateToStorage();
+        if (this.library) {
+            this.library.onEditorChange('template');
+        }
         
         if (this.state.autoProcess) {
             this.debounceProcess();
@@ -381,8 +391,14 @@ class GottpEditor {
             this.displayOutput(parseResult.data);
             this.updateOutputStats(compileTime, executionTime);
             
-            // Display validation errors if any
-            this.displayValidationErrors(parseResult.validationResults);
+            // Display validation errors if any. With a library open, the
+            // verdict (YANG warnings included) is the engine's, shown by
+            // library mode, so the scratch pad's own YANG markers stay off.
+            if (this.library && this.library.isOpen()) {
+                this.displayValidationErrors(null);
+            } else {
+                this.displayValidationErrors(parseResult.validationResults);
+            }
             
             // Visualize source map if available
             if (parseResult.sourceMap) {
@@ -1266,6 +1282,11 @@ class GottpEditor {
             sourceMapsEnabled: this.state.sourceMapsEnabled,
             sourceMapColors: this.state.sourceMapColors
         }));
+        // With a library open, the panes hold the library's files: the
+        // scratch pad's saved state is left as it was until it comes back.
+        if (this.library && this.library.isOpen()) {
+            return;
+        }
         const state = {
             template: this.state.template,
             inputs: this.state.inputs,

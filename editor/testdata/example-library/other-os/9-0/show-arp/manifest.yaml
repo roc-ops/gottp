@@ -1,0 +1,11 @@
+format_version: 1
+platform: Other-OS
+software_version: "9.0"
+command: show arp
+command_stem: show-arp
+provenance:
+  generator: human
+samples:
+  dist-1:
+    software_version: "9.0"
+    version_source: asserted

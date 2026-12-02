@@ -1,0 +1,14 @@
+format_version: 1
+platform: Example OS
+software_version: 1.2(3)A
+command: show interfaces brief
+command_stem: show-interfaces-brief
+provenance:
+  generator: human
+samples:
+  edge-1:
+    software_version: 1.2(3)A
+    version_source: asserted
+  edge-2:
+    software_version: 1.2(3)A
+    version_source: asserted

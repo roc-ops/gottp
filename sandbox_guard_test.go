@@ -29,6 +29,7 @@ var hostAccessGuards = map[string]string{
 	"internal/functions/input/functions.go": "the test input function: compiler.CheckSandbox and Runtime.getInputFunc refuse it (compiler.SideEffectFunction)",
 	"excel/excel.go":                        "format=\"excel\" with update reads the workbook only after Runtime.runOutput's policy check (compiler.CheckSandbox refuses it), and SaveXLSX runs only from returners.File, which checks its policy first",
 	"editor/wasm/main.go":                   "the browser editor's syscall/js bridge only sets the global gottp object the page calls; it calls no JavaScript a template names",
+	"editor/wasm/engine.go":                 "the browser editor's parser library calls only copy the files the page passes in and return the engine's JSON; they call no JavaScript a template names",
 }
 
 // hostAccess reports whether the selector pkg.name, in a file that imports

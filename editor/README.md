@@ -204,11 +204,19 @@ editor/
 │   ├── wasm-bridge.js      # WASM loading and function wrappers
 │   ├── examples.js         # Sample templates and data
 │   ├── result-path.js      # Source-map ResultPath helpers (escaped keys, indexed lookups, child templates)
+│   ├── library-store.js    # Parser library stores: folder, working copy, change sets
+│   ├── library-mode.js     # The editor with a parser library open
 │   └── monaco-config.js    # Monaco Editor configuration
 ├── test/
-│   └── result-path.test.js # Tests for result-path.js
+│   ├── result-path.test.js   # Tests for result-path.js
+│   ├── library-store.test.js # Tests for library-store.js
+│   └── fakes.js              # File System Access and IndexedDB fakes
+├── testdata/
+│   └── example-library/    # An invented parser library for tests and manual checks
 ├── wasm/
 │   ├── main.go             # WASM entry point and JS bindings
+│   ├── engine.go           # The parser library engine calls' JS bindings
+│   ├── bridge/             # The engine calls themselves (host-testable)
 │   └── go.mod              # Go module for WASM
 ├── Makefile                # Build script
 ├── README.md               # This file
@@ -262,12 +270,26 @@ For more detailed TTP documentation, visit the [GoTTP User Guide](../docs/USER_G
 
 ### Running the JS Tests
 
-The source-map navigation helpers in `js/result-path.js` have Node tests
-(Node 18 or later, no dependencies). From the repository root:
+The source-map navigation helpers in `js/result-path.js` and the parser
+library stores in `js/library-store.js` have Node tests (Node 18 or later, no
+dependencies). From the repository root:
 
 ```bash
 node --test editor/test/*.test.js
 ```
+
+The WebAssembly bridge's engine calls (`wasm/bridge`) are plain Go and test on
+the host:
+
+```bash
+cd editor/wasm && go test ./bridge/
+```
+
+### Parser libraries
+
+The **Library** menu opens a parser library folder or imports a library zip;
+see [docs/PARSER_LIBRARY.md](../docs/PARSER_LIBRARY.md#the-editor). To try it,
+open `testdata/example-library` (Chromium) or zip it and import the zip.
 
 ### Adding New Examples
 
