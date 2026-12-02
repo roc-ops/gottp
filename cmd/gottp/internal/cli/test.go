@@ -36,16 +36,7 @@ func runTest(_ context.Context, e *env, args []string) error {
 			return err
 		}
 	}
-	var paths []string
-	typed := map[string]string{} // library path → the argument as typed
-	for _, p := range pos {
-		// Shell completion writes "./" before and "/" after a folder.
-		lp := strings.TrimPrefix(strings.TrimRight(p, "/"), "./")
-		if _, ok := typed[lp]; !ok {
-			typed[lp] = p
-		}
-		paths = append(paths, lp)
-	}
+	paths, typed := selectionPaths(pos)
 	opts := &library.TestOptions{Paths: paths}
 	// A development build has no version a parser could be stamped with,
 	// so stamps are compared only for a released gottp.
@@ -83,6 +74,21 @@ func runTest(_ context.Context, e *env, args []string) error {
 		return &exitError{code: ExitCheckFailed}
 	}
 	return nil
+}
+
+// selectionPaths turns selection arguments into library paths, with a map
+// from each back to the argument as typed. Shell completion writes "./"
+// before and "/" after a folder; both are dropped.
+func selectionPaths(args []string) (paths []string, typed map[string]string) {
+	typed = map[string]string{}
+	for _, p := range args {
+		lp := strings.TrimPrefix(strings.TrimRight(p, "/"), "./")
+		if _, ok := typed[lp]; !ok {
+			typed[lp] = p
+		}
+		paths = append(paths, lp)
+	}
+	return paths, typed
 }
 
 // printTest writes a test result as text: each parser's verdict with its

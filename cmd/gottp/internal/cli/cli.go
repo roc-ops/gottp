@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Exit codes, shared by every command.
@@ -38,6 +39,8 @@ type Invocation struct {
 	// Dir is the working folder: relative paths and the --library walk-up
 	// start here.
 	Dir string
+	// Now gives the time approve stamps as accepted; nil means time.Now.
+	Now func() time.Time
 }
 
 type command struct {
@@ -46,11 +49,13 @@ type command struct {
 }
 
 var commands = []command{
+	{"approve", "[--library <dir>] [--yes] [--dry-run] <parser>[/samples/<name>]", "run the gates, show the diff against the approved output, and on confirmation write the approved output and stamp the parser (a person step)", runApprove},
 	{"init", "[--name <name>] [--description <text>] [--dry-run] [<dir>]", "create a new, empty parser library", runInit},
 	{"info", "[--library <dir>]", "show a library's name, id, format version, digest and parser counts", runInfo},
 	{"guard", "[--library <dir>] [--staged] [<path>...] | accept <file> --value <v> --kind <k> --reason <text> [--by <name>]", "run the sample guard over the library (or the staged files); 'accept' records a safe finding in guard.yaml", runGuard},
 	{"parse", "[--library <dir>] [--expect-empty] <parser> <sample-file>", "run gate 1 and gate 2 on a sample file and print the output; no compare, writes nothing", runParse},
 	{"schema", "infer [flags] <parser>", "infer a parser's schema.yang and write its template's yang= binding", runSchema},
+	{"stamp", "[--library <dir>] [--dry-run] [<path>...]", "re-stamp the gottp version on the selected parsers, only if every test passes unchanged (a person step)", runStamp},
 	{"test", "[--library <dir>] [--reports <file>] [<path>...]", "check every test case of the library, or of the platform, software version and parser folders named; writes nothing but --reports", runTest},
 	{"version", "", "show the gottp version", runVersion},
 }

@@ -28,8 +28,9 @@
 // FailureReport are the engine's published result format (ResultSchema).
 // Parser.InferSchema is the schema inferrer: it derives schema.yang and the
 // template's yang= bindings from the template and every sample's output, and
-// returns them as files. See
-// docs/PARSER_LIBRARY.md.
+// returns them as files. Parser.Approve, a person step never offered over
+// MCP, returns the approved outputs and the stamped manifest (StampManifest)
+// to write, as an ApproveResult. See docs/PARSER_LIBRARY.md.
 //
 // The package reads through io/fs.FS and never writes.
 package parser
