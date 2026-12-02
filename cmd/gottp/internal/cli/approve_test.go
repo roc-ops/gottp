@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -21,10 +23,17 @@ var approveNow = time.Date(2026, 12, 2, 9, 30, 0, 0, time.UTC)
 // runIn runs the CLI in-process with stdin and a fixed clock.
 func runIn(t *testing.T, dir, stdin string, args ...string) result {
 	t.Helper()
+	return runWith(t, context.Background(), dir, strings.NewReader(stdin), args...)
+}
+
+// runWith runs the CLI in-process with a context, a stdin reader and a
+// fixed clock.
+func runWith(t *testing.T, ctx context.Context, dir string, stdin io.Reader, args ...string) result {
+	t.Helper()
 	var out, errb bytes.Buffer
-	code := cli.Run(context.Background(), cli.Invocation{
+	code := cli.Run(ctx, cli.Invocation{
 		Args:   args,
-		Stdin:  strings.NewReader(stdin),
+		Stdin:  stdin,
 		Stdout: &out,
 		Stderr: &errb,
 		Dir:    dir,
@@ -84,8 +93,9 @@ func TestApproveAsksBeforeWriting(t *testing.T) {
 		if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
 			t.Errorf("answer %q: approve wrote without a yes:\nbefore %v\nafter  %v", answer, before, after)
 		}
-		if !strings.Contains(r.stdout, "Type yes to approve") || !strings.Contains(r.stderr, "nothing was written") {
-			t.Errorf("answer %q: want the question and a refusal: %+v", answer, r)
+		// The question goes to stderr; stdout holds only the diff.
+		if !strings.Contains(r.stderr, "Type yes to approve") || strings.Contains(r.stdout, "Type yes") || !strings.Contains(r.stderr, "nothing was written") {
+			t.Errorf("answer %q: want the question and a refusal on stderr: %+v", answer, r)
 		}
 		// The diff is shown before the question.
 		if !strings.Contains(r.stdout, "new       "+tArp+"/expected/edge-1.json") || !strings.Contains(r.stdout, "+++ "+tArp+"/expected/edge-1.json") {
@@ -116,8 +126,8 @@ func TestApproveYesWritesDeterministicOutput(t *testing.T) {
 		if r.code != 0 {
 			t.Fatalf("want exit 0, got %+v", r)
 		}
-		if strings.Contains(r.stdout, "Type yes") {
-			t.Errorf("--yes must not ask:\n%s", r.stdout)
+		if strings.Contains(r.stdout+r.stderr, "Type yes") {
+			t.Errorf("--yes must not ask: %+v", r)
 		}
 		approved := readFile(t, filepath.Join(root, tArp, "expected", "edge-1.json"))
 		manifest := readFile(t, filepath.Join(root, tArp, "manifest.yaml"))
@@ -167,8 +177,8 @@ func TestApproveDryRunListsFiles(t *testing.T) {
 			t.Errorf("--dry-run must list %s:\n%s", f, r.stdout)
 		}
 	}
-	if strings.Contains(r.stdout, "Type yes") {
-		t.Errorf("--dry-run must not ask:\n%s", r.stdout)
+	if strings.Contains(r.stdout+r.stderr, "Type yes") {
+		t.Errorf("--dry-run must not ask: %+v", r)
 	}
 
 	r = runIn(t, root, "", "approve", "--dry-run", "--format", "json", tArp)
@@ -238,8 +248,14 @@ func TestApproveRefusesOnFailingGates(t *testing.T) {
 func TestApproveInvocationErrors(t *testing.T) {
 	root := unapprovedLibrary(t)
 	before := treeSnapshot(t, root)
-	if r := runIn(t, root, "yes\n", "approve", "--yes", tArp); r.code != 2 || !strings.Contains(r.stderr, "development build") {
-		t.Errorf("a development build can't stamp: %+v", r)
+	for _, args := range [][]string{{"approve", "--yes", tArp}, {"stamp"}} {
+		r := runIn(t, root, "yes\n", args...)
+		// The hint is the -ldflags build that works; go install can't
+		// while cmd/gottp's go.mod has a replace.
+		hint := `go build -C cmd/gottp -ldflags "-X github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version=<version>" -o gottp .`
+		if r.code != 2 || !strings.Contains(r.stderr, "development build") || !strings.Contains(r.stderr, hint) || strings.Contains(r.stderr, "go install") || !strings.Contains(r.stderr, "CONTRIBUTING.md") {
+			t.Errorf("%v: a development build can't stamp, and says how to build one that can: %+v", args, r)
+		}
 	}
 	released(t, "v0.5.0")
 	for _, args := range [][]string{
@@ -339,5 +355,171 @@ func TestApproveAndStampArePersonSteps(t *testing.T) {
 		if !library.IsPersonStep(name) {
 			t.Errorf("%s must be a person step", name)
 		}
+	}
+}
+
+// A development build may still --dry-run: it shows the diff with (devel)
+// as the stamp, says so, and writes nothing.
+func TestApproveAndStampDryRunInADevelopmentBuild(t *testing.T) {
+	root := unapprovedLibrary(t)
+	before := treeSnapshot(t, root)
+	r := runIn(t, root, "", "approve", "--dry-run", tArp)
+	if r.code != 0 || !strings.Contains(r.stdout, "+  gottp_version: (devel)") || !strings.Contains(r.stdout, "would write ") || !strings.Contains(r.stderr, "development build") {
+		t.Errorf("approve --dry-run: %+v", r)
+	}
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatalf("approve --dry-run wrote:\nbefore %v\nafter  %v", before, after)
+	}
+	writeTree(t, root, map[string]string{tArp + "/expected/edge-1.json": testApproved + "\n"})
+	before = treeSnapshot(t, root)
+	if r := runIn(t, root, "", "stamp", "--dry-run"); r.code != 0 || !strings.Contains(r.stdout, "would stamp "+tArp+" (gottp (devel))") {
+		t.Errorf("stamp --dry-run: %+v", r)
+	}
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatalf("--dry-run wrote:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// Ctrl-C at the question is no approval: exit 1, nothing written, whether
+// it came before the question or while it waits.
+func TestApproveInterruptedAtTheQuestion(t *testing.T) {
+	released(t, "v0.5.0")
+	root := unapprovedLibrary(t)
+	before := treeSnapshot(t, root)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if r := runWith(t, ctx, root, strings.NewReader("yes\n"), "approve", tArp); r.code != 1 || !strings.Contains(r.stderr, "not approved (interrupted): nothing was written") {
+		t.Errorf("cancelled before the question: want exit 1, got %+v", r)
+	}
+
+	// stdin never answers; the cancel comes while the question waits.
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	ctx, cancel = context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	if r := runWith(t, ctx, root, pr, "approve", tArp); r.code != 1 || !strings.Contains(r.stderr, "interrupted") {
+		t.Errorf("cancelled while waiting: want exit 1, got %+v", r)
+	}
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatalf("an interrupted approve wrote:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// editingReader stands for a person editing a file while the question
+// waits: the first Read changes the file, then answers.
+type editingReader struct {
+	edit   func()
+	answer io.Reader
+}
+
+func (r *editingReader) Read(p []byte) (int, error) {
+	if r.edit != nil {
+		r.edit()
+		r.edit = nil
+	}
+	return r.answer.Read(p)
+}
+
+// A file changed between the diff and the yes isn't overwritten: approve
+// refuses, writes nothing and says to run it again.
+func TestApproveRefusesWhenFilesChangeWhileItAsks(t *testing.T) {
+	released(t, "v0.5.0")
+	root := unapprovedLibrary(t)
+	sample := filepath.Join(root, tArp, "samples", "edge-1.txt")
+	edited := testSample + "Gi0/2 203.0.113.3 up\n"
+	stdin := &editingReader{edit: func() {
+		if err := os.WriteFile(sample, []byte(edited), 0o644); err != nil {
+			t.Error(err)
+		}
+	}, answer: strings.NewReader("yes\n")}
+	before := treeSnapshot(t, root)
+	r := runWith(t, context.Background(), root, stdin, "approve", tArp)
+	if r.code != 1 || !strings.Contains(r.stderr, "changed since approve read them, so nothing was written: run gottp approve again") {
+		t.Errorf("want a refusal, got %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(root, tArp, "expected", "edge-1.json")); !os.IsNotExist(err) {
+		t.Errorf("approve wrote the approved output after the sample changed: %v", err)
+	}
+	if got := readFile(t, filepath.Join(root, tArp, "manifest.yaml")); !strings.Contains(got, "gottp_version: v0.4.0") || strings.Contains(got, "accepted:") {
+		t.Errorf("approve rewrote the manifest after the sample changed:\n%s", got)
+	}
+	if after := treeSnapshot(t, root); len(after) != len(before) {
+		t.Errorf("approve added or removed files:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// readOnly makes dir read-only for the rest of the test.
+func readOnly(t *testing.T, dir string) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user can't write")
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+}
+
+// When a file can't be written, approve and stamp say what was and wasn't
+// written; every file is written before any is renamed into place, so a
+// folder that refuses one file leaves every file as it was.
+func TestApproveAndStampReportPartialWrites(t *testing.T) {
+	released(t, "v0.5.0")
+	root := unapprovedLibrary(t)
+	readOnly(t, filepath.Join(root, tArp))
+	before := treeSnapshot(t, root)
+	r := runIn(t, root, "", "approve", "--yes", tArp)
+	if r.code != 2 || !strings.Contains(r.stderr, "nothing was written (not written: "+tArp+"/expected/edge-1.json, "+tArp+"/manifest.yaml)") {
+		t.Errorf("approve into a read-only folder: %+v", r)
+	}
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatalf("approve wrote part of an approval:\nbefore %v\nafter  %v", before, after)
+	}
+
+	released(t, "v0.6.0")
+	root = testLibrary(t)
+	readOnly(t, filepath.Join(root, tInterfaces))
+	before = treeSnapshot(t, root)
+	r = runIn(t, root, "", "stamp")
+	if r.code != 2 || !strings.Contains(r.stderr, "stamped: none; not stamped: "+tArp+", "+tInterfaces+", "+tOther) {
+		t.Errorf("stamp into a read-only folder: %+v", r)
+	}
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatalf("stamp stamped some parsers and not others:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// Approving one sample keeps the parser's stamp when another sample fails
+// its test, and says why; gottp test still shows the old stamp.
+func TestApproveOneSampleKeepsTheStampWhenAnotherFails(t *testing.T) {
+	released(t, "v0.5.0")
+	root := testLibrary(t)
+	writeTree(t, root, map[string]string{tInterfaces + "/expected/edge-2.json": strings.Replace(testApproved, `"up"`, `"down"`, 1)})
+	r := runIn(t, root, "", "approve", "--yes", tInterfaces+"/samples/edge-1")
+	if r.code != 0 {
+		t.Fatalf("want exit 0, got %+v", r)
+	}
+	if !strings.Contains(r.stdout, "The stamp is kept: the parser stays stamped by gottp v0.4.0, because not every other sample passes its test: edge-2 fails.") || !strings.Contains(r.stdout, "the stamp was kept") {
+		t.Errorf("want the reason the stamp is kept:\n%s", r.stdout)
+	}
+	m, err := parser.ParseManifest([]byte(readFile(t, filepath.Join(root, tInterfaces, "manifest.yaml"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Provenance.GottpVersion != "v0.4.0" || m.Provenance.Accepted != "2026-12-02T09:30:00Z" {
+		t.Errorf("provenance = %+v, want gottp_version v0.4.0 kept and accepted set", m.Provenance)
+	}
+	if got := readFile(t, filepath.Join(root, tInterfaces, "expected", "edge-1.json")); got != pythonApproved {
+		t.Errorf("edge-1's approved output:\n%s", got)
+	}
+	test := runIn(t, root, "", "test", tInterfaces)
+	if !strings.Contains(test.stdout, "last stamped by gottp v0.4.0; this is gottp v0.5.0") {
+		t.Errorf("gottp test must still show the stamp note:\n%s", test.stdout)
+	}
+
+	r = runIn(t, root, "", "approve", "--format", "json", "--yes", tInterfaces+"/samples/edge-1")
+	if r.code != 0 || !strings.Contains(r.stdout, `"stamp_kept": "the parser stays stamped by gottp v0.4.0`) {
+		t.Errorf("json: %+v", r)
 	}
 }

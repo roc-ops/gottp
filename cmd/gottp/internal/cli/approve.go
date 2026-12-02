@@ -19,13 +19,21 @@ import (
 // person runs them from the terminal, or a script a person wrote with
 // --yes. Never offer them over MCP.
 
+// develBuildHint is how to build a gottp that has a version: from the
+// repository root, setting Version with -ldflags. (go install …@<version>
+// doesn't work while cmd/gottp's go.mod has a replace; see
+// CONTRIBUTING.md.)
+const develBuildHint = `go build -C cmd/gottp -ldflags "-X github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version=<version>" -o gottp .`
+
 // stampVersion returns the gottp version to stamp a parser with. A
 // development build has none, so it can't stamp: the stamp would say
-// nothing about which engine vouched for the parser.
-func stampVersion() (string, error) {
+// nothing about which engine vouched for the parser. With dryRun nothing
+// is written, so a development build may go on, showing (devel) as the
+// stamp.
+func stampVersion(dryRun bool) (string, error) {
 	v := gottpVersion()
-	if v == develVersion {
-		return "", broken("this is a development build of gottp, with no version to stamp parsers with; build a released gottp (go install github.com/roc-ops/gottp/cmd/gottp@<version>) or set the version with -ldflags \"-X github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version=<version>\"")
+	if v == develVersion && !dryRun {
+		return "", broken("this is a development build of gottp, with no version to stamp parsers with (--dry-run still works). Build one with a version, from the repository root:\n  %s\n(see CONTRIBUTING.md)", develBuildHint)
 	}
 	return v, nil
 }
@@ -37,7 +45,7 @@ func (e *env) now() time.Time {
 	return time.Now()
 }
 
-func runApprove(_ context.Context, e *env, args []string) error {
+func runApprove(ctx context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
 	yes := fl.Bool("yes", false, "approve without asking (for a script a person runs deliberately)")
@@ -57,7 +65,7 @@ func runApprove(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return broken("%v", err)
 	}
-	version, err := stampVersion()
+	version, err := stampVersion(*dryRun)
 	if err != nil {
 		return err
 	}
@@ -80,7 +88,7 @@ func runApprove(_ context.Context, e *env, args []string) error {
 
 	if e.format == "json" {
 		if res.Passed && !*dryRun {
-			if err := replaceFiles(root, res.Files, false); err != nil {
+			if err := writeApproval(root, res); err != nil {
 				return err
 			}
 		}
@@ -98,39 +106,93 @@ func runApprove(_ context.Context, e *env, args []string) error {
 		return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("%s fails its gates, so nothing was approved", id)}
 	}
 	e.printChanges(res.Changes)
+	if res.StampKept != "" {
+		e.printf("The stamp is kept: %s.\n", res.StampKept)
+	}
 	if len(res.Files) == 0 {
-		e.printf("Nothing to approve: the approved outputs and the stamp (gottp %s) are already current.\n", version)
+		if res.StampKept != "" {
+			e.printf("Nothing to approve: the approved output is already current.\n")
+		} else {
+			e.printf("Nothing to approve: the approved outputs and the stamp (gottp %s) are already current.\n", version)
+		}
 		return nil
 	}
 	if *dryRun {
+		if version == develVersion {
+			fmt.Fprintf(e.inv.Stderr, "gottp approve: this is a development build, so the stamp shown is %s; a real approval needs a gottp with a version\n", develVersion)
+		}
 		for _, f := range res.Files {
 			e.printf("would write %s\n", filepath.Join(root, filepath.FromSlash(f.Path)))
 		}
 		return nil
 	}
-	if !*yes && !e.confirm(fmt.Sprintf("Approve %s and write %d %s? Type yes to approve: ", id, len(res.Files), plural(len(res.Files), "file", "files"))) {
-		return &exitError{code: ExitCheckFailed, msg: "not approved: nothing was written"}
+	if !*yes {
+		ok, err := e.confirm(ctx, fmt.Sprintf("Approve %s and write %d %s? Type yes to approve: ", id, len(res.Files), plural(len(res.Files), "file", "files")))
+		if err != nil {
+			return &exitError{code: ExitCheckFailed, msg: "not approved (interrupted): nothing was written"}
+		}
+		if !ok {
+			return &exitError{code: ExitCheckFailed, msg: "not approved: nothing was written"}
+		}
 	}
-	if err := replaceFiles(root, res.Files, false); err != nil {
+	if err := writeApproval(root, res); err != nil {
 		return err
 	}
 	for _, f := range res.Files {
 		e.printf("wrote %s\n", filepath.Join(root, filepath.FromSlash(f.Path)))
 	}
-	e.printf("approved %s (gottp %s, %s)\n", id, res.GottpVersion, res.Accepted)
+	if res.StampKept != "" {
+		e.printf("approved %s (%s); the stamp was kept\n", id, res.Accepted)
+	} else {
+		e.printf("approved %s (gottp %s, %s)\n", id, res.GottpVersion, res.Accepted)
+	}
 	return nil
 }
 
-// confirm asks a question on stdout and reads the answer from stdin: only
-// "yes" (in any case) agrees; anything else, or no answer, doesn't.
-func (e *env) confirm(question string) bool {
-	e.printf("%s", question)
-	line, err := bufio.NewReader(e.inv.Stdin).ReadString('\n')
-	if err != nil && line == "" {
-		e.printf("\n")
-		return false
+// writeApproval writes an approval's files, but only if the library still
+// holds exactly what was approved: a file changed since (say, while the
+// question waited for an answer) would otherwise be overwritten with an
+// approval of something the person never saw.
+func writeApproval(root string, res *parser.ApproveResult) error {
+	digest, err := library.Digest(os.DirFS(root))
+	if err != nil || digest != res.LibraryDigest {
+		return &exitError{code: ExitCheckFailed, msg: "the library's files changed since approve read them, so nothing was written: run gottp approve again to see the new diff"}
 	}
-	return strings.EqualFold(strings.TrimSpace(line), "yes")
+	return replaceFiles(root, res.Files, false)
+}
+
+// confirm asks a question on stderr, so stdout keeps only the diff, and
+// reads the answer from stdin: only "yes" (in any case) agrees; anything
+// else, or no answer, doesn't. When ctx is cancelled (Ctrl-C) before an
+// answer comes, it returns ctx's error: that's no approval either.
+func (e *env) confirm(ctx context.Context, question string) (bool, error) {
+	fmt.Fprint(e.inv.Stderr, question)
+	if err := ctx.Err(); err != nil {
+		fmt.Fprintln(e.inv.Stderr)
+		return false, err
+	}
+	type answer struct {
+		line string
+		err  error
+	}
+	// The read can't be interrupted; on cancel it's left behind, and the
+	// command exits.
+	got := make(chan answer, 1)
+	go func() {
+		line, err := bufio.NewReader(e.inv.Stdin).ReadString('\n')
+		got <- answer{line, err}
+	}()
+	select {
+	case <-ctx.Done():
+		fmt.Fprintln(e.inv.Stderr)
+		return false, ctx.Err()
+	case a := <-got:
+		if a.err != nil && a.line == "" {
+			fmt.Fprintln(e.inv.Stderr)
+			return false, nil
+		}
+		return strings.EqualFold(strings.TrimSpace(a.line), "yes"), nil
+	}
 }
 
 // printChanges shows each file's diff against the file there now: a
@@ -193,7 +255,7 @@ func runStamp(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	version, err := stampVersion()
+	version, err := stampVersion(*dryRun)
 	if err != nil {
 		return err
 	}
@@ -212,6 +274,17 @@ func runStamp(_ context.Context, e *env, args []string) error {
 	}
 	if !res.Refused && !*dryRun {
 		if err := replaceFiles(root, res.Files, false); err != nil {
+			var we *writeError
+			if errors.As(err, &we) {
+				parsers := func(paths []string) string {
+					dirs := make([]string, len(paths))
+					for i, p := range paths {
+						dirs[i] = strings.TrimSuffix(p, "/"+parser.ManifestFile)
+					}
+					return listOrNone(dirs)
+				}
+				return broken("writing the stamped manifests failed: %v; stamped: %s; not stamped: %s", we.err, parsers(we.written), parsers(we.notWritten))
+			}
 			return err
 		}
 	}
