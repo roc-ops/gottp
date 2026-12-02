@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "description": "Version 1 plus the header exception from roc-ops/gottp#432 (2026-12-02): exclude(\"<literal>\") on a data-group variable whose text is in a line a void group ignores in at least one sample.",
+  "description": "Version 1 plus the header exception from roc-ops/gottp#432 (2026-12-02): exclude(\"<literal>\") on a data-group variable whose text is in a line a void group ignores in at least one sample; and without _line_, removed by roc-ops/gottp#42 (2026-12-02) because gate 1's ignore-line rule forbids it everywhere.",
   "tags": ["template", "group"],
   "template_attributes": [],
   "group_attributes": {
@@ -11,7 +11,7 @@
   },
   "max_group_depth": 3,
   "functions": [
-    "_start_", "_end_", "_exact_", "_line_",
+    "_start_", "_end_", "_exact_",
     "DIGIT", "WORD", "PHRASE", "ORPHRASE", "ROW", "IP", "IPV6", "PREFIX", "PREFIXV6", "MAC", "re",
     "ignore",
     "joinmatches", "to_list",
@@ -21,7 +21,6 @@
   "conditions": {
     "re": "literal-argument",
     "ignore": "void-group-only",
-    "_line_": "void-group-only",
     "exclude": "ignored-header-text"
   }
 }

@@ -8,6 +8,8 @@ import (
 
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/internal/call"
+	ttpparser "github.com/roc-ops/gottp/internal/parser"
+	"github.com/roc-ops/gottp/internal/smhook"
 )
 
 // Gate 1 rule ids (Failure.Rule).
@@ -25,11 +27,12 @@ const (
 	RuleIgnoreOutsideVoid = "ignore-outside-void"
 	// RuleIgnorePattern: a void group line that carries no variable, or
 	// whose variables are not indicators or ignore() of literal text or a
-	// separator regex.
+	// separator regex (a pattern name such as WORD is neither).
 	RuleIgnorePattern = "ignore-pattern"
-	// RuleCatchAll: _line_ outside a void group, or a template line whose
-	// only capturing variable is ROW, PHRASE, ORPHRASE or a re() of
-	// arbitrary text.
+	// RuleCatchAll: a template line whose captures are all catch-alls
+	// (each one's regex fully matches a run of words, spaces and
+	// punctuation, or the empty string: ROW, PHRASE, ORPHRASE, _line_ or a
+	// re() like them), with no literal word of two or more letters.
 	RuleCatchAll = "catch-all"
 	// RuleUncapturedDigits: a digit-bearing token of a matched data line
 	// that is not inside a captured variable.
@@ -40,6 +43,10 @@ const (
 	// RuleVoidAndData: a sample line matched by both a void group and a
 	// data group (the fake header record).
 	RuleVoidAndData = "void-and-data"
+	// RuleDroppedMatch: a sample line a data group matched whose captured
+	// values never reach the output, such as a repeated line TTP keeps
+	// only once per record.
+	RuleDroppedMatch = "dropped-match"
 	// RuleAllowlist: a template feature outside the template allowlist. A
 	// failure for a generated template, a warning for a human-made or
 	// human-edited one.
@@ -93,6 +100,8 @@ func (p *Parser) Gate1() (*Gate1Result, error) {
 	case prov.AllowlistVersion != nil:
 		version = *prov.AllowlistVersion
 	case prov.Generated():
+		// Load's decoder already rejects a generated template without an
+		// allowlist version; this guards a Parser built by hand.
 		return nil, fmt.Errorf("provenance.allowlist_version is missing: a generated template (generator %s) is checked against the allowlist version it was accepted under", prov.Generator)
 	}
 	allow, err := TemplateAllowlist(version)
@@ -156,15 +165,15 @@ func (g *gate1) run() {
 		g.fail(Failure{Rule: RuleCompile, Message: err.Error()})
 		return
 	}
-	info, err := analyzeTemplate(text)
-	if err != nil {
-		g.fail(Failure{Rule: RuleCompile, Message: err.Error()})
+	cc := smhook.Compiled(ct)
+	if cc == nil {
+		g.fail(Failure{Rule: RuleCompile, Message: "gate 1 can't read the compiled template"})
 		return
 	}
-	g.info = info
+	g.info = analyzeTemplate(text, cc)
 	for _, w := range ct.GetWarnings() {
-		if outsideWarning(w) {
-			continue // rule 7 reports it
+		if ttpparser.IsTextOutsideGroupWarning(w) {
+			continue // rule 7 reports every such line
 		}
 		g.fail(Failure{Rule: RuleCompile, Message: "compile warning: " + w})
 	}
@@ -175,15 +184,6 @@ func (g *gate1) run() {
 		g.sample(ct, s)
 	}
 	g.excludeCondition()
-}
-
-func outsideWarning(w string) bool {
-	for _, prefix := range outsideWarningPrefixes {
-		if strings.HasPrefix(w, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // eachLine calls fn for every template line of every group, in template
@@ -210,8 +210,8 @@ func (g *gate1) eachGroup(fn func(gr *tmplGroup)) {
 // templateRules checks the rules read from the template alone: 3, 4, 5
 // and 7.
 func (g *gate1) templateRules() {
-	if g.info.outsideText != "" {
-		g.fail(Failure{Rule: RuleOutsideGroup, Message: "template line outside any <group>: gottp and Python TTP drop it", TemplateLine: g.info.outside, TemplateText: g.info.outsideText})
+	for _, n := range g.info.outside {
+		g.fail(Failure{Rule: RuleOutsideGroup, Message: "template line outside any <group>: gottp and Python TTP drop it", TemplateLine: n, TemplateText: g.info.line(n)})
 	}
 	g.eachLine(func(l *tmplLine) {
 		at := func(rule, format string, args ...any) {
@@ -231,25 +231,21 @@ func (g *gate1) templateRules() {
 			}
 			return
 		}
-		var capturing []*tmplVar
-		lineCatchAll := false
+		var capturing []string
+		allCatchAll := true
 		for _, v := range l.vars {
 			// Rule 3: only void groups ignore.
 			if v.isIgnore() {
 				at(RuleIgnoreOutsideVoid, "{{ %s }} ignores text outside a void group; put ignored lines in a <group void=\"\">", v.text)
 			}
-			// Rule 5: _line_ only in void groups.
-			if v.has("_line_") {
-				at(RuleCatchAll, "{{ %s }}: _line_ captures any line; it is allowed only in a void group", v.text)
-				lineCatchAll = true
-			}
-			if v.captures() {
-				capturing = append(capturing, v)
+			if v.captures() || v.has("_line_") {
+				capturing = append(capturing, "{{ "+v.text+" }}")
+				allCatchAll = allCatchAll && l.catchAll(v)
 			}
 		}
-		// Rule 5: no lone catch-all capture.
-		if !lineCatchAll && len(capturing) == 1 && capturing[0].catchAll() {
-			at(RuleCatchAll, "{{ %s }} is the line's only capturing variable and captures arbitrary text", capturing[0].text)
+		// Rule 5: a line of catch-all captures needs a literal word.
+		if len(capturing) > 0 && allCatchAll && !hasLiteralWord(l.text) {
+			at(RuleCatchAll, "%s captures arbitrary text (a run of words, spaces and punctuation, or nothing) and no literal word anchors the line: capture with a typed pattern (DIGIT, IP, a re() of the value's shape) or keep a literal word on the line", strings.Join(capturing, " and "))
 		}
 	})
 }
@@ -264,7 +260,11 @@ func ignorePatternProblem(v *tmplVar) string {
 		if v.nameCall == nil || len(v.nameCall.Strs) != 1 {
 			return fmt.Sprintf("{{ %s }} ignores any word: give ignore() literal text or a separator regex such as \"-+\"", v.text)
 		}
-		if arg := v.nameCall.Strs[0]; !literalRegex(arg) && !separatorRegex(arg) {
+		arg := v.nameCall.Strs[0]
+		if isPatternName(arg) {
+			return fmt.Sprintf("{{ %s }}: %q is a pattern name, which gottp and Python TTP read as that pattern: a wildcard; write the text literally", v.text, arg)
+		}
+		if !literalRegex(arg) && !separatorRegex(arg) {
 			return fmt.Sprintf("{{ %s }}: %q is neither literal text nor a separator regex", v.text, arg)
 		}
 		return ""
@@ -292,24 +292,24 @@ func (g *gate1) allowlistStatic() {
 	tag("output", len(ct.Outputs) > 0)
 	tag("macro", len(ct.Macros) > 0)
 	tag("doc", ct.Doc != "")
-	if len(ct.Templates) > 0 {
-		n := 0
-		if i := g.info.find(0, func(s string) bool { return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "<template") }); i >= 0 {
-			if j := g.info.find(i+1, func(s string) bool { return strings.Contains(strings.ToLower(s), "<template") }); j >= 0 {
-				n = j + 1
-			}
-		}
-		g.breach(nil, n, g.templateLine(n), "a <template> inside a <template> is not on the template allowlist: use one optional <template> wrapper")
+	x := g.info.xml
+	if x.err != nil {
+		g.breach(nil, 0, "", "the template's tags can't be read as XML, so they can't be checked: %v", x.err)
 	}
-	// The <template> wrapper's attributes.
-	if i := g.info.find(0, func(s string) bool { return strings.TrimSpace(s) != "" }); i >= 0 {
-		if m := templateTagRe.FindStringSubmatch(g.info.lines[i]); m != nil {
-			for _, a := range attrRe.FindAllStringSubmatch(m[1], -1) {
-				if !containsString(g.allow.TemplateAttributes, a[1]) {
-					g.breach(nil, i+1, g.templateLine(i+1), "<template> attribute %s= is not on the template allowlist", a[1])
-				}
+	nested := false
+	for i, tag := range x.templates {
+		if (tag.nested || i > 0) && !nested {
+			nested = true
+			g.breach(nil, tag.line, g.templateLine(tag.line), "a <template> inside a <template> is not on the template allowlist: use one optional <template> wrapper")
+		}
+		for _, a := range tag.attrs {
+			if !containsString(g.allow.TemplateAttributes, a) {
+				g.breach(nil, tag.line, g.templateLine(tag.line), "<template> attribute %s= is not on the template allowlist", a)
 			}
 		}
+	}
+	if len(ct.Templates) > 0 && !nested {
+		g.breach(nil, 0, "", "a <template> inside a <template> is not on the template allowlist: use one optional <template> wrapper")
 	}
 
 	g.eachGroup(func(gr *tmplGroup) {
@@ -389,11 +389,7 @@ func (a *callArgs) oneQuotedString() bool {
 	return strings.HasPrefix(arg, `"`) || strings.HasPrefix(arg, `'`)
 }
 
-var (
-	templateTagRe = regexp.MustCompile(`(?i)^\s*<template\b([^>]*)>`)
-	attrRe        = regexp.MustCompile(`([A-Za-z_][\w.-]*)\s*=`)
-	tokenRe       = regexp.MustCompile(`\S+`)
-)
+var tokenRe = regexp.MustCompile(`\S+`)
 
 // sample checks the rules seen in one sample's source map: 2, 6 and the
 // void/data double match.
@@ -422,31 +418,42 @@ func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
 			g.fail(Failure{Rule: RuleUnmatchedLine, Message: "no template line matches this sample line and no void group ignores it", Sample: s.Name, Lines: []int{n}})
 			continue
 		}
-		var void, data []*gottp.MatchMapping
+		// A match is void or data by the compiled group that made it,
+		// never by its name.
+		var data []*gottp.MatchMapping
 		var dataLines []*tmplLine
+		var dropped [][]string
+		void := false
 		for _, m := range lm.Matches {
-			tl := g.info.resolve(m, line)
+			cg, drop := smhook.Match(m)
+			tl := g.info.lineOf(cg, m.PatternIndex)
 			if tl != nil && tl.group.void {
-				void = append(void, m)
+				void = true
 				continue
 			}
 			data = append(data, m)
 			dataLines = append(dataLines, tl)
+			dropped = append(dropped, drop)
 		}
 		if len(data) == 0 {
 			g.ignored = append(g.ignored, line)
 			continue
 		}
-		first := dataLines[0]
-		at := func(rule, msg string) {
+		at := func(tl *tmplLine, rule, msg string) {
 			f := Failure{Rule: rule, Message: msg, Sample: s.Name, Lines: []int{n}}
-			if first != nil {
-				f.TemplateLine, f.TemplateText = first.number, first.text
+			if tl != nil {
+				f.TemplateLine, f.TemplateText = tl.number, tl.text
 			}
 			g.fail(f)
 		}
-		if len(void) > 0 {
-			at(RuleVoidAndData, "a void group and a data group both match this line: the data group makes a record of an ignored line (exclude its text on the data row, or use a pattern it can't match)")
+		if void {
+			at(dataLines[0], RuleVoidAndData, "a void group and a data group both match this line: the data group makes a record of an ignored line (exclude its text on the data row, or use a pattern it can't match)")
+		}
+		// Rule 8: every captured value reaches the output.
+		for k, drop := range dropped {
+			if len(drop) > 0 {
+				at(dataLines[k], RuleDroppedMatch, fmt.Sprintf("the %s %s captured on this line never %s the output: the record already had %s from an earlier line (TTP keeps the first), or the record was dropped; start a new record on this line or capture it in a group of its own", plural(len(drop), "value of", "values of"), quoteAll(drop), plural(len(drop), "reaches", "reach"), plural(len(drop), "it", "them")))
+			}
 		}
 		// Rule 6: every digit inside a digit-bearing token is captured.
 		for _, loc := range tokenRe.FindAllStringIndex(line, -1) {
@@ -459,17 +466,25 @@ func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
 					continue
 				}
 				// Report the template line whose match holds the token.
+				tl := dataLines[0]
 				for k, m := range data {
 					if m.StartCol <= loc[0] && loc[1] <= m.EndCol && dataLines[k] != nil {
-						first = dataLines[k]
+						tl = dataLines[k]
 						break
 					}
 				}
-				at(RuleUncapturedDigits, fmt.Sprintf("digit-bearing token %q is not inside a captured variable", tok))
+				at(tl, RuleUncapturedDigits, fmt.Sprintf("digit-bearing token %q is not inside a captured variable", tok))
 				break
 			}
 		}
 	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // captured reports whether column col is inside a variable of a match.
@@ -513,29 +528,6 @@ func (g *gate1) excludeCondition() {
 			}
 		}
 	})
-}
-
-// resolve returns the template line a source map match came from: the
-// group of that name with that pattern, picking by the pattern's regex
-// when several groups share the name. nil when none fits.
-func (t *templateInfo) resolve(m *gottp.MatchMapping, line string) *tmplLine {
-	var fit []*tmplLine
-	for _, gr := range t.byName[m.GroupName] {
-		if m.PatternIndex >= 0 && m.PatternIndex < len(gr.lines) && gr.lines[m.PatternIndex] != nil {
-			fit = append(fit, gr.lines[m.PatternIndex])
-		}
-	}
-	if len(fit) > 1 {
-		for _, l := range fit {
-			if l.cp.Regex != nil && l.cp.Regex.MatchString(line) {
-				return l
-			}
-		}
-	}
-	if len(fit) > 0 {
-		return fit[0]
-	}
-	return nil
 }
 
 func sortFailures(fs []Failure) {

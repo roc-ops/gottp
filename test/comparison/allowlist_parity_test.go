@@ -293,3 +293,15 @@ func TestAllowlistParity(t *testing.T) {
 		})
 	}
 }
+
+// Gate 1's dropped-match rule fails a template whose matched line never
+// reaches the output: TTP keeps a record's first value of each name, so the
+// second ip address line under one interface is dropped. Python TTP must
+// drop it too, or the rule would flag a gottp-only loss.
+func TestGate1DroppedMatchParity(t *testing.T) {
+	requirePythonTTP(t)
+	RunComparison(t, "gate1_dropped_match", `<group name="intf">
+interface {{ name }}
+ ip address {{ ip | IP }} {{ mask | IP }}
+</group>`, "interface Gi0/0\n ip address 192.0.2.1 255.255.255.0\n ip address 192.0.2.9 255.255.255.0\ninterface Gi0/1\n ip address 198.51.100.1 255.255.255.0\n", nil, nil)
+}

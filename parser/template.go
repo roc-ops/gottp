@@ -1,30 +1,41 @@
 package parser
 
 import (
+	"encoding/xml"
+	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/compiler"
+	ttpparser "github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
+	"github.com/roc-ops/gottp/internal/pyre"
 )
 
 // templateInfo is the structure of a template that gate 1 and the template
 // allowlist check: its groups and their lines, each tied to its line in the
-// template text. It comes from gottp's own compiler, so a group's lines are
-// exactly the patterns a source map's PatternIndex counts.
+// template text. It is read from the compiled template gate 1 parses with,
+// so a group's lines are exactly the patterns a source map's PatternIndex
+// counts, and a source map match's group (internal/smhook) is one of them.
 type templateInfo struct {
 	compiled *compiler.CompiledTemplate
 	lines    []string // the template text's lines
 	groups   []*tmplGroup
-	// byName lists every group (at any depth) by its name, the source
-	// map's GroupName.
-	byName map[string][]*tmplGroup
-	// outside is the first template line outside any group (0 if none),
-	// and outsideText its text.
-	outside     int
+	// byGroup maps each compiled group (at any depth) to its tmplGroup.
+	byGroup map[*compiler.CompiledGroup]*tmplGroup
+	// outside lists the 1-based template lines outside any group: lines
+	// gottp and Python TTP drop. A template with no tags at all is one
+	// implicit group, and all its lines are outside.
+	outside []int
+	// outsideText is the text of the line outside any group that gottp
+	// warned about, when its line can't be found (outside is then [0]).
 	outsideText string
+	// xml is the template read as XML: its <template> tags' attributes and
+	// the lines outside any group.
+	xml *templateXML
 }
 
 type tmplGroup struct {
@@ -66,15 +77,13 @@ var indicatorNames = map[string]bool{
 
 var varRe = regexp.MustCompile(`\{\{([\S\s]+?)\}\}`)
 
-func analyzeTemplate(text string) (*templateInfo, error) {
-	ct, err := compiler.CompileTextWithOptions(text, compiler.Options{Sandbox: true})
-	if err != nil {
-		return nil, err
-	}
+// analyzeTemplate reads the structure of text, compiled as ct.
+func analyzeTemplate(text string, ct *compiler.CompiledTemplate) *templateInfo {
 	info := &templateInfo{
 		compiled: ct,
 		lines:    strings.Split(text, "\n"),
-		byName:   map[string][]*tmplGroup{},
+		byGroup:  map[*compiler.CompiledGroup]*tmplGroup{},
+		xml:      readTemplateXML(text),
 	}
 	cursor := 0
 	var build func(cg *compiler.CompiledGroup, parent *tmplGroup) *tmplGroup
@@ -108,45 +117,157 @@ func analyzeTemplate(text string) (*templateInfo, error) {
 			g.children = append(g.children, build(child, g))
 		}
 		place(true)
-		info.byName[cg.Name] = append(info.byName[cg.Name], g)
+		info.byGroup[cg] = g
 		return g
 	}
 	for _, cg := range ct.Groups {
 		info.groups = append(info.groups, build(cg, nil))
 	}
 
-	// Lines outside any group: gottp warns about the first (Python TTP
-	// drops them); a template with no tags at all is one implicit group.
+	// Lines outside any group. gottp warns about the first one only
+	// (ttpparser.IsTextOutsideGroupWarning); the XML read finds them all.
+	// A template with no tags at all is one implicit group in TTP.
+	warned := ""
 	for _, w := range ct.Warnings {
-		for _, prefix := range outsideWarningPrefixes {
-			if rest, ok := strings.CutPrefix(w, prefix); ok {
-				if q, err := strconv.Unquote(strings.TrimSpace(rest)); err == nil && info.outside == 0 {
-					info.outsideText = q
-					if i := info.find(0, func(s string) bool { return strings.TrimSpace(s) == q }); i >= 0 {
-						info.outside = i + 1
-					}
+		if ttpparser.IsTextOutsideGroupWarning(w) && warned == "" {
+			_, rest, _ := strings.Cut(w, ": ")
+			warned = rest
+			if q, err := strconv.Unquote(strings.TrimSpace(rest)); err == nil {
+				warned = q
+			}
+		}
+	}
+	switch {
+	case !groupTagRe.MatchString(text):
+		for i, l := range info.lines {
+			if strings.TrimSpace(l) != "" {
+				info.outside = append(info.outside, i+1)
+			}
+		}
+	case info.xml.err == nil:
+		info.outside = info.xml.outside
+	}
+	if warned != "" && len(info.outside) == 0 {
+		// The XML read found none (or failed): report the line gottp
+		// warned about.
+		n := 0
+		if i := info.find(0, func(s string) bool { return strings.TrimSpace(s) == warned }); i >= 0 {
+			n = i + 1
+		}
+		info.outside = []int{n}
+		if n == 0 {
+			info.outsideText = warned
+		}
+	}
+	return info
+}
+
+// line returns template line n's text, trimmed ("" for none).
+func (t *templateInfo) line(n int) string {
+	if n < 1 || n > len(t.lines) {
+		return t.outsideText
+	}
+	return strings.TrimSpace(t.lines[n-1])
+}
+
+// lineOf returns the template line of pattern idx of the compiled group cg,
+// or nil when cg is not one of the template's groups.
+func (t *templateInfo) lineOf(cg *compiler.CompiledGroup, idx int) *tmplLine {
+	g := t.byGroup[cg]
+	if g == nil || idx < 0 || idx >= len(g.lines) {
+		return nil
+	}
+	return g.lines[idx]
+}
+
+// templateXML is a template read as XML (readTemplateXML).
+type templateXML struct {
+	// templates are the <template> tags, in order, each with its 1-based
+	// line and attribute names; nested ones have nested set.
+	templates []xmlTemplateTag
+	// outside lists the 1-based lines holding text outside any <group>,
+	// <macro>, <doc> or other tag's body.
+	outside []int
+	// err is set when the template isn't XML gate 1 can read.
+	err error
+}
+
+type xmlTemplateTag struct {
+	line   int
+	attrs  []string
+	nested bool
+}
+
+// readTemplateXML reads a template's tags as XML, as Python TTP's parser
+// does, skipping comments. A bare "<" that can't start a tag ("for
+// <{{ vr }}>") is read as text, and a missing end tag is supplied.
+func readTemplateXML(text string) *templateXML {
+	out := &templateXML{}
+	escaped := bareLessThanRe.ReplaceAllString(text, "&lt;$1")
+	d := xml.NewDecoder(strings.NewReader("<_root_>" + escaped + "</_root_>"))
+	d.Strict = false
+	d.Entity = xml.HTMLEntity
+	var stack []string
+	seen := map[int]bool{}
+	for {
+		// Tokens are contiguous, so a token starts where the last ended.
+		line, _ := d.InputPos()
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			out.err = err
+			return out
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			name := strings.ToLower(t.Name.Local)
+			if name == "template" {
+				nested := false
+				for _, s := range stack {
+					nested = nested || s == "template"
+				}
+				tag := xmlTemplateTag{line: line, nested: nested}
+				for _, a := range t.Attr {
+					tag.attrs = append(tag.attrs, a.Name.Local)
+				}
+				out.templates = append(out.templates, tag)
+			}
+			stack = append(stack, name)
+		case xml.EndElement:
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		case xml.CharData:
+			outside := true
+			for _, s := range stack {
+				if s != "_root_" && s != "template" {
+					outside = false
+				}
+			}
+			if !outside {
+				continue
+			}
+			for i, p := range strings.Split(string(t), "\n") {
+				if strings.TrimSpace(p) == "" {
+					continue
+				}
+				n := line + i
+				if !seen[n] {
+					seen[n] = true
+					out.outside = append(out.outside, n)
 				}
 			}
 		}
 	}
-	if info.outsideText == "" && !groupTagRe.MatchString(text) {
-		for i, l := range info.lines {
-			if strings.TrimSpace(l) != "" {
-				info.outside, info.outsideText = i+1, strings.TrimSpace(l)
-				break
-			}
-		}
-	}
-	return info, nil
+	sort.Ints(out.outside)
+	return out
 }
 
-// The compile warnings about template text outside any group
-// (internal/parser TopTextIgnoredWarning and its nested-template variant),
-// up to the quoted line.
-var outsideWarningPrefixes = []string{
-	"top-level text outside any <group> is ignored because the template has XML tags (as in Python TTP): ",
-	"text outside any <group> in a nested <template> is ignored (as in Python TTP): ",
-}
+// bareLessThanRe finds a "<" that can't start a tag, a comment or an end
+// tag.
+var bareLessThanRe = regexp.MustCompile(`<([^A-Za-z_/!?]|$)`)
 
 var groupTagRe = regexp.MustCompile(`(?i)<group(\s|>|/)`)
 
@@ -220,102 +341,80 @@ func (v *tmplVar) has(fn string) bool {
 	return false
 }
 
-// catchAll reports whether v's pattern is a catch-all: ROW, PHRASE,
-// ORPHRASE, _line_, or a re() of arbitrary text.
-func (v *tmplVar) catchAll() bool {
-	for _, c := range v.calls {
-		switch c.Name {
-		case "ROW", "PHRASE", "ORPHRASE", "_line_":
-			return true
-		case "re":
-			if len(c.Strs) > 0 {
-				switch arg := c.Strs[0]; arg {
-				case "ROW", "PHRASE", "ORPHRASE", "_line_":
-					return true
-				default:
-					if arbitraryTextRegex(arg) {
-						return true
-					}
-				}
-			}
-		}
-	}
-	return false
-}
+// catchAllProbes are runs of words, spaces and punctuation: a capture
+// whose regex fully matches one of them captures arbitrary text.
+var catchAllProbes = []string{"foo bar-baz x/y, z", "foo bar-baz x/y"}
 
-// arbitraryTextRegex reports whether a regex can match arbitrary text: it
-// has an unescaped "." or a negated class "[^...]" under an unbounded or
-// repeating quantifier, or a class such as [\s\S].
-func arbitraryTextRegex(re string) bool {
-	if strings.Contains(re, `\s\S`) || strings.Contains(re, `\S\s`) || strings.Contains(re, `\w\W`) || strings.Contains(re, `\W\w`) || strings.Contains(re, `\d\D`) || strings.Contains(re, `\D\d`) {
+// catchAll reports whether v, a capturing variable of line l, is a
+// catch-all capture: its compiled regex fully matches a catch-all probe or
+// the empty string. _line_ always is. It tests the regex gottp compiled
+// for the variable, not its syntax.
+func (l *tmplLine) catchAll(v *tmplVar) bool {
+	if v.has("_line_") {
 		return true
 	}
-	for i := 0; i < len(re); i++ {
-		switch re[i] {
-		case '\\':
-			i++
-		case '.':
-			if quantified(re, i+1) {
-				return true
-			}
-		case '[':
-			end := classEnd(re, i)
-			if end < 0 {
-				return false
-			}
-			if i+1 < len(re) && re[i+1] == '^' && quantified(re, end+1) {
-				return true
-			}
-			i = end
-		}
-	}
-	return false
-}
-
-// classEnd returns the index of the "]" closing the class opened at re[i].
-func classEnd(re string, i int) int {
-	j := i + 1
-	if j < len(re) && re[j] == '^' {
-		j++
-	}
-	if j < len(re) && re[j] == ']' {
-		j++
-	}
-	for ; j < len(re); j++ {
-		switch re[j] {
-		case '\\':
-			j++
-		case ']':
-			return j
-		}
-	}
-	return -1
-}
-
-// quantified reports whether re has a repeating quantifier at i.
-func quantified(re string, i int) bool {
-	if i >= len(re) {
+	mv := l.cp.Variables[v.name]
+	if mv == nil {
 		return false
 	}
-	switch re[i] {
-	case '*', '+':
+	return catchAllRegex(mv.Pattern)
+}
+
+// catchAllRegex reports whether the Python regex re fully matches the empty
+// string or a catch-all probe.
+func catchAllRegex(re string) bool {
+	r, err := pyre.Cached(`\A(?:` + re + `)\Z`)
+	if err != nil {
+		return false // the template compiled, so gottp reads it some other way
+	}
+	if r.MatchString("") {
 		return true
-	case '{':
-		end := strings.IndexByte(re[i:], '}')
-		if end < 0 {
-			return false
-		}
-		body := re[i+1 : i+end]
-		lo, hi, comma := strings.Cut(body, ",")
-		if !comma {
-			n, err := strconv.Atoi(lo)
-			return err == nil && n > 1
-		}
-		if hi == "" {
+	}
+	for _, p := range catchAllProbes {
+		if r.MatchString(p) {
 			return true
 		}
-		n, err := strconv.Atoi(hi)
-		return err == nil && n > 1
+	}
+	return false
+}
+
+// hasLiteralWord reports whether a template line holds, outside its
+// variables, a word of two or more letters with no digit ("description",
+// "Total:", "IP-Address"; not "Gi0/0"), which anchors a line of catch-all
+// captures.
+func hasLiteralWord(line string) bool {
+	for _, tok := range strings.Fields(varRe.ReplaceAllString(line, " ")) {
+		if strings.ContainsAny(tok, "0123456789") {
+			continue
+		}
+		run := 0
+		for _, c := range tok {
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+				run++
+				if run >= 2 {
+					return true
+				}
+			} else {
+				run = 0
+			}
+		}
+	}
+	return false
+}
+
+// patternEngine is gottp's pattern registry (WORD, DIGIT, _line_, ...).
+var patternEngine = pattern.NewEngine()
+
+// isPatternName reports whether s names one of gottp's patterns, which
+// gottp and Python TTP read as that pattern rather than as text.
+func isPatternName(s string) bool {
+	if _, ok := patternEngine.GetBuiltinPattern(s); ok {
+		return true
+	}
+	for _, n := range patternEngine.PatternNames() {
+		if n == s {
+			return true
+		}
 	}
 	return false
 }

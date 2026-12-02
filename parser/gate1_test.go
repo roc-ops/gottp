@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -151,6 +152,23 @@ func TestGate1RuleCompile(t *testing.T) {
 	wantFail(t, gate1(t, humanMade, sandboxed, samples), parser.RuleCompile)
 }
 
+// Rule parse: parsing a sample fails. Only a human-made template can get
+// there (a macro is outside the allowlist), and the failure names the
+// sample.
+func TestGate1RuleParse(t *testing.T) {
+	samples := map[string]string{"s": "Gi0/0 up\n"}
+	macro := func(body string) string {
+		return "<macro>\ndef m(data):\n    " + body + "\n</macro>\n<group name=\"a\" macro=\"m\">\n{{ name }} {{ status }}\n</group>\n"
+	}
+	res := gate1(t, humanMade, macro("return data"), samples)
+	wantPass(t, res)
+
+	fs := wantFail(t, gate1(t, humanMade, macro(`fail("boom")`), samples), parser.RuleParse)
+	if fs[0].Sample != "s" || !strings.Contains(fs[0].Message, "boom") {
+		t.Errorf("want a parse failure on sample s naming the error, got:\n%s", describe(fs))
+	}
+}
+
 // Rule 2: zero unmatched non-blank lines; whitespace-only lines are exempt.
 func TestGate1RuleUnmatchedLine(t *testing.T) {
 	tmpl := "<group name=\"a\">\n{{ name }} {{ status }}\n</group>\n"
@@ -211,6 +229,12 @@ func TestGate1RuleIgnorePattern(t *testing.T) {
 		"word class regex": `Port {{ ignore("\\S+") }}`,
 		"capture in void":  "{{ word }} Status",
 		"_line_ in void":   "{{ x | _line_ }}",
+		// A pattern name is read as the named pattern by gottp and
+		// Python TTP alike: a wildcard.
+		"ignore DIGIT":    `Port {{ ignore("DIGIT") }} {{ _start_ }}`,
+		"ignore WORD":     `{{ ignore("WORD") }} Status`,
+		"ignore ORPHRASE": `{{ ignore("ORPHRASE") }}`,
+		"ignore _line_":   `{{ ignore("_line_") }}`,
 	} {
 		t.Run("fail "+name, func(t *testing.T) {
 			fs := wantFail(t, gate1(t, generatedV2, void(line), map[string]string{"s": sample}), parser.RuleIgnorePattern)
@@ -221,23 +245,46 @@ func TestGate1RuleIgnorePattern(t *testing.T) {
 	}
 }
 
-// Rule 5: no catch-all capture.
+// Rule 5: no catch-all capture. A capture is a catch-all when its regex
+// matches a run of words, spaces and punctuation, or the empty string; a
+// line fails when all its captures are catch-alls and no literal word of
+// two or more letters anchors it.
 func TestGate1RuleCatchAll(t *testing.T) {
 	sample := "Gi0/0 up uplink to core\n"
-	wantPass(t, gate1(t, generatedV2, "<group name=\"a\">\n{{ name }} {{ status }} {{ description | ORPHRASE }}\n</group>\n", map[string]string{"s": sample}))
-	wantPass(t, gate1(t, generatedV2, "<group name=\"a\">\n{{ name | re(\"Gi\\d+/\\d+\") }} {{ status }} {{ description | PHRASE }}\n</group>\n", map[string]string{"s": sample}))
+	for name, line := range map[string]string{
+		"phrase beside a word":   "{{ name }} {{ status }} {{ description | ORPHRASE }}",
+		"phrase beside a regex":  `{{ name | re("Gi\\d+/\\d+") }} {{ status }} {{ description | PHRASE }}`,
+		"anchored by a word":     "description {{ d | ORPHRASE }}",
+		"anchored ROW":           "Total: {{ rest | ROW }}",
+		"typed regex":            `{{ name | re("[A-Za-z]+\\d+/\\d+") }} {{ rest | ORPHRASE }}`,
+		"word default not catch": "{{ name }}",
+	} {
+		t.Run("pass "+name, func(t *testing.T) {
+			res := gate1(t, generatedV2, "<group name=\"a\">\n"+line+"\n</group>\n", map[string]string{"s": sample})
+			for _, f := range res.Failures {
+				if f.Rule == parser.RuleCatchAll {
+					t.Errorf("unexpected catch-all failure:\n%s", describe(res.Failures))
+				}
+			}
+		})
+	}
 
 	for name, line := range map[string]string{
-		"_line_":          "{{ line | _line_ }}",
-		"lone ROW":        "{{ row | ROW }}",
-		"lone PHRASE":     "{{ text | PHRASE }}",
-		"lone ORPHRASE":   "Gi0/0 {{ rest | ORPHRASE }}",
-		"lone .* regex":   `{{ text | re(".*") }}`,
-		"lone .+ regex":   `{{ text | re(".+") }}`,
-		"lone [^] regex":  `{{ text | re("[^\\n]+") }}`,
-		"named ROW in re": `{{ text | re("ROW") }}`,
+		"_line_":                  "{{ line | _line_ }}",
+		"lone ROW":                "{{ row | ROW }}",
+		"lone PHRASE":             "{{ text | PHRASE }}",
+		"no word, only Gi0/0":     "Gi0/0 {{ rest | ORPHRASE }}",
+		"two ORPHRASEs":           "{{ a | ORPHRASE }} {{ b | ORPHRASE }}",
+		"ROW and empty regex":     `{{ a | ROW }}{{ b | re("\\s*") }}`,
+		"word class with spaces":  `{{ a | re("[\\w /-]+") }}`,
+		"repeated words":          `{{ a | re("(\\S+\\s?)+") }}`,
+		"lone .* regex":           `{{ text | re(".*") }}`,
+		"lone .+ regex":           `{{ text | re(".+") }}`,
+		"lone [^] regex":          `{{ text | re("[^\\n]+") }}`,
+		"named ROW in re":         `{{ text | re("ROW") }}`,
+		"punctuation only around": `: {{ text | ORPHRASE }} ;`,
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run("fail "+name, func(t *testing.T) {
 			fs := wantFail(t, gate1(t, generatedV2, "<group name=\"a\">\n"+line+"\n</group>\n", map[string]string{"s": sample}), parser.RuleCatchAll)
 			if fs[0].TemplateLine != 2 || fs[0].TemplateText != line {
 				t.Errorf("template line = %d %q, want 2 %q", fs[0].TemplateLine, fs[0].TemplateText, line)
@@ -249,15 +296,28 @@ func TestGate1RuleCatchAll(t *testing.T) {
 // Rule 6: every digit-bearing token on a data line is captured.
 func TestGate1RuleUncapturedDigits(t *testing.T) {
 	sample := "slot 1/0 up\nport 2 down\n"
-	wantPass(t, gate1(t, generatedV2, "<group name=\"a\">\nslot {{ slot }} {{ status }}\nport {{ port }} {{ status }}\n</group>\n", map[string]string{"s": sample}))
+	wantPass(t, gate1(t, generatedV2, "<group name=\"a\">\nslot {{ slot }} {{ status }}\n</group>\n<group name=\"b\">\nport {{ port }} {{ status }}\n</group>\n", map[string]string{"s": sample}))
 
-	res := gate1(t, generatedV2, "<group name=\"a\">\nslot 1/0 {{ status }}\nport {{ port }} {{ status }}\n</group>\n", map[string]string{"s": sample})
+	res := gate1(t, generatedV2, "<group name=\"a\">\nslot 1/0 {{ status }}\n</group>\n<group name=\"b\">\nport {{ port }} {{ status }}\n</group>\n", map[string]string{"s": sample})
 	fs := wantFail(t, res, parser.RuleUncapturedDigits)
 	if len(fs) != 1 || !reflect.DeepEqual(fs[0].Lines, []int{1}) || fs[0].TemplateLine != 2 || fs[0].TemplateText != "slot 1/0 {{ status }}" {
 		t.Errorf("want one failure on sample line 1 from template line 2, got:\n%s", describe(fs))
 	}
 	if !strings.Contains(fs[0].Message, `"1/0"`) {
 		t.Errorf("message %q doesn't name the token", fs[0].Message)
+	}
+
+	// Each uncaptured token on a line is a failure of its own, from the
+	// template line that matched it.
+	two := gate1(t, generatedV2, "<group name=\"a\">\nslot 1/0 port 2 {{ status }}\n{{ name }} {{ status }}\n</group>\n", map[string]string{"s": "slot 1/0 port 2 up\nGi0/0 up\n"})
+	fs = wantFail(t, two, parser.RuleUncapturedDigits)
+	if len(fs) != 2 {
+		t.Fatalf("want two failures, got:\n%s", describe(fs))
+	}
+	for _, f := range fs {
+		if !reflect.DeepEqual(f.Lines, []int{1}) || f.TemplateLine != 2 {
+			t.Errorf("want sample line 1 from template line 2, got:\n%s", describe(fs))
+		}
 	}
 
 	// A token only partly captured fails too.
@@ -273,6 +333,19 @@ func TestGate1RuleOutsideGroup(t *testing.T) {
 	fs := wantFail(t, gate1(t, generatedV2, "<group name=\"a\">\n{{ name }} {{ status }}\n</group>\nTotal: {{ total }}\n", map[string]string{"s": sample}), parser.RuleOutsideGroup)
 	if fs[0].TemplateLine != 4 || fs[0].TemplateText != "Total: {{ total }}" {
 		t.Errorf("template line = %d %q, want 4 %q", fs[0].TemplateLine, fs[0].TemplateText, "Total: {{ total }}")
+	}
+	// Every line outside a group is reported, not just the first.
+	res := gate1(t, generatedV2, "Header {{ h }}\n<group name=\"a\">\n{{ name }} {{ status }}\n</group>\nTotal: {{ total }}\nEnd {{ e }}\n", map[string]string{"s": sample})
+	fs = wantFail(t, res, parser.RuleOutsideGroup)
+	var lines []int
+	for _, f := range fs {
+		lines = append(lines, f.TemplateLine)
+	}
+	if !reflect.DeepEqual(lines, []int{1, 5, 6}) {
+		t.Errorf("outside-group template lines = %v, want [1 5 6]:\n%s", lines, describe(fs))
+	}
+	if got := rules(res.Failures); slices.Contains(got, parser.RuleCompile) {
+		t.Errorf("the outside-group warning is also a compile failure:\n%s", describe(res.Failures))
 	}
 	// A template with no tags at all is one implicit group in TTP: its
 	// lines are still outside any <group>.
@@ -292,6 +365,39 @@ func TestGate1RuleVoidAndData(t *testing.T) {
 	// Named void groups count as void too.
 	named := strings.Replace(tableNoExclude, `<group void="">`, `<group name="header" void="">`, 1)
 	wantFail(t, gate1(t, generatedV2, named, map[string]string{"edge-1": tableSample}), parser.RuleVoidAndData)
+
+	// Void and data are told apart by the group that matched, never by
+	// its name: an unnamed data group beside an unnamed void group, and
+	// a data group with a void group's name, still make the fake header
+	// record.
+	unnamed := strings.Replace(tableNoExclude, `<group name="interfaces*">`, `<group>`, 1)
+	fs = wantFail(t, gate1(t, generatedV2, unnamed, map[string]string{"edge-1": tableSample}), parser.RuleVoidAndData)
+	if !reflect.DeepEqual(fs[0].Lines, []int{1}) || fs[0].TemplateLine != 5 {
+		t.Errorf("unnamed data group: want sample line 1 and template line 5, got:\n%s", describe(fs))
+	}
+	sameName := strings.Replace(strings.Replace(tableNoExclude, `<group void="">`, `<group name="x" void="">`, 1), `<group name="interfaces*">`, `<group name="x">`, 1)
+	fs = wantFail(t, gate1(t, generatedV2, sameName, map[string]string{"edge-1": tableSample}), parser.RuleVoidAndData)
+	if !reflect.DeepEqual(fs[0].Lines, []int{1}) || fs[0].TemplateLine != 5 {
+		t.Errorf("same-name groups: want sample line 1 and template line 5, got:\n%s", describe(fs))
+	}
+}
+
+// Rule 8: a matched line whose captured values never reach the output
+// fails, as an unmatched line does. TTP keeps the first value of a
+// repeated line that isn't a start line, so the second ip address line is
+// dropped (Python TTP 0.10.1 drops it too; see test/comparison).
+func TestGate1RuleDroppedMatch(t *testing.T) {
+	tmpl := "<group name=\"intf\">\ninterface {{ name }}\n ip address {{ ip | IP }} {{ mask | IP }}\n</group>\n"
+	wantPass(t, gate1(t, generatedV2, tmpl, map[string]string{"s": "interface Gi0/0\n ip address 192.0.2.1 255.255.255.0\ninterface Gi0/1\n ip address 198.51.100.1 255.255.255.0\n"}))
+
+	res := gate1(t, generatedV2, tmpl, map[string]string{"s": "interface Gi0/0\n ip address 192.0.2.1 255.255.255.0\n ip address 192.0.2.9 255.255.255.0\ninterface Gi0/1\n ip address 198.51.100.1 255.255.255.0\n"})
+	fs := wantFail(t, res, parser.RuleDroppedMatch)
+	if len(fs) != 1 || !reflect.DeepEqual(fs[0].Lines, []int{3}) || fs[0].Sample != "s" || fs[0].TemplateLine != 3 {
+		t.Errorf("want sample s line 3 from template line 3, got:\n%s", describe(fs))
+	}
+	if !strings.Contains(fs[0].Message, "ip") || !strings.Contains(fs[0].Message, "mask") {
+		t.Errorf("message %q doesn't name the dropped variables", fs[0].Message)
+	}
 }
 
 // The header exception: exclude("<literal>") on a data-group variable is
@@ -321,6 +427,20 @@ func TestGate1ExcludeHeaderException(t *testing.T) {
 	t.Run("fails the allowlist with a regex argument", func(t *testing.T) {
 		tmpl := strings.Replace(tableExclude, `exclude("Interface")`, `exclude("Interf.*")`, 1)
 		wantFail(t, gate1(t, generatedV2, tmpl, map[string]string{"edge-1": tableSample}), parser.RuleAllowlist)
+	})
+	t.Run("classifies lines by the group that matched", func(t *testing.T) {
+		// A void group and a data group share the name x: the header is
+		// still ignored (so the exclude qualifies), and the data lines are
+		// still data (so an exclude of their text doesn't).
+		sameName := func(tmpl string) string {
+			return strings.Replace(strings.Replace(tmpl, `<group void="">`, `<group name="x" void="">`, 1), `<group name="interfaces*">`, `<group name="x">`, 1)
+		}
+		wantPass(t, gate1(t, generatedV2, sameName(tableExclude), map[string]string{"edge-1": tableSample}))
+		dataText := sameName(strings.Replace(tableTyped, "{{ interface }}", `{{ interface | exclude("Gigabit") }}`, 1))
+		fs := wantFail(t, gate1(t, generatedV2, dataText, map[string]string{"edge-1": tableSample}), parser.RuleAllowlist)
+		if !strings.Contains(fs[0].Message, "exclude") {
+			t.Errorf("want an exclude breach, got:\n%s", describe(fs))
+		}
 	})
 	t.Run("fails the allowlist in a void group", func(t *testing.T) {
 		tmpl := tableTyped + "<group void=\"\">\n{{ ignore(\"-+\") | exclude(\"Interface\") }}\n</group>\n"
@@ -387,14 +507,15 @@ func TestGate1AllowlistBreaches(t *testing.T) {
 	row := "{{ name }} {{ status }} {{ mtu | to_int }}"
 	group := func(attrs, body string) string { return "<group name=\"a\"" + attrs + ">\n" + body + "\n</group>\n" }
 	allowed := map[string]string{
-		"wrapper":      "<template>\n" + group("", row) + "</template>\n",
-		"table method": group(` method="table"`, row),
-		"yang binding": group(` yang="example:a"`, row),
-		"to_float":     group("", "{{ name }} {{ status }} {{ mtu | to_float }}"),
-		"patterns":     group("", "{{ name | WORD }} {{ status | re(\"up\") }} {{ mtu | DIGIT | to_int }}"),
-		"joinmatches":  group("", "{{ name | joinmatches(\",\") }} {{ status | to_list }} {{ mtu | DIGIT }}"),
-		"indicators":   group("", "{{ name | _start_ }} {{ status | _exact_ }} {{ mtu }}"),
-		"three levels": "<group name=\"a\">\n<group name=\"b\">\n<group name=\"c\">\n" + row + "\n</group>\n</group>\n</group>\n",
+		"wrapper":                 "<template>\n" + group("", row) + "</template>\n",
+		"commented-out attribute": "<template>\n<!-- <template results=\"per_template\"> -->\n" + group("", row) + "</template>\n",
+		"table method":            group(` method="table"`, row),
+		"yang binding":            group(` yang="example:a"`, row),
+		"to_float":                group("", "{{ name }} {{ status }} {{ mtu | to_float }}"),
+		"patterns":                group("", "{{ name | WORD }} {{ status | re(\"up\") }} {{ mtu | DIGIT | to_int }}"),
+		"joinmatches":             group("", "{{ name | joinmatches(\",\") }} {{ status | to_list }} {{ mtu | DIGIT }}"),
+		"indicators":              group("", "{{ name | _start_ }} {{ status | _exact_ }} {{ mtu }}"),
+		"three levels":            "<group name=\"a\">\n<group name=\"b\">\n<group name=\"c\">\n" + row + "\n</group>\n</group>\n</group>\n",
 	}
 	for name, tmpl := range allowed {
 		t.Run("allowed "+name, func(t *testing.T) {
@@ -402,26 +523,29 @@ func TestGate1AllowlistBreaches(t *testing.T) {
 		})
 	}
 	breaches := map[string]struct{ tmpl, mention string }{
-		"vars tag":         {"<vars>\nx = 1\n</vars>\n" + group("", row), "<vars>"},
-		"lookup tag":       {"<lookup name=\"l\" load=\"python\">\nx = 1\n</lookup>\n" + group("", row), "<lookup>"},
-		"macro tag":        {"<macro>\ndef m(data):\n    return data\n</macro>\n" + group("", row), "<macro>"},
-		"output tag":       {group("", row) + "<output format=\"json\"/>\n", "<output>"},
-		"input tag":        {"<input load=\"text\">\nGi0/0 up 10\n</input>\n" + group("", row), "<input>"},
-		"doc tag":          {"<doc>\nnotes\n</doc>\n" + group("", row), "<doc>"},
-		"template attr":    {"<template results=\"per_template\">\n" + group("", row) + "</template>\n", "results"},
-		"child templates":  {"<template>\n<template name=\"t1\">\n" + group("", row) + "</template>\n</template>\n", "<template>"},
-		"group macro attr": {group(` macro="m"`, row), "macro"},
-		"group del attr":   {group(` del="mtu"`, row), "del"},
-		"other method":     {group(` method="other"`, row), "method"},
-		"void false":       {group(` void="false"`, row), "void"},
-		"void true":        {group(` void="true"`, row), "void"}, // Python TTP raises TypeError on it
-		"four levels":      {"<group name=\"a\">\n<group name=\"b\">\n<group name=\"c\">\n<group name=\"d\">\n" + row + "\n</group>\n</group>\n</group>\n</group>\n", "nest"},
-		"replace":          {group("", "{{ name | replace(\"Gi\", \"G\") }} {{ status }} {{ mtu | to_int }}"), "replace"},
-		"set":              {group("", "{{ name }} {{ status }} {{ mtu | to_int }} {{ x | set(\"y\") }}"), "set"},
-		"contains":         {group("", "{{ name | contains(\"Gi\") }} {{ status }} {{ mtu | to_int }}"), "contains"},
-		"equal":            {group("", "{{ name }} {{ status | equal(\"up\") }} {{ mtu | to_int }}"), "equal"},
-		"headers":          {group("", "Name   Status  Mtu  {{ _headers_ }}"), "_headers_"},
-		"re non-literal":   {group("", "{{ name | re(NAME) }} {{ status }} {{ mtu | to_int }}"), "re"},
+		"vars tag":                       {"<vars>\nx = 1\n</vars>\n" + group("", row), "<vars>"},
+		"lookup tag":                     {"<lookup name=\"l\" load=\"python\">\nx = 1\n</lookup>\n" + group("", row), "<lookup>"},
+		"macro tag":                      {"<macro>\ndef m(data):\n    return data\n</macro>\n" + group("", row), "<macro>"},
+		"output tag":                     {group("", row) + "<output format=\"json\"/>\n", "<output>"},
+		"input tag":                      {"<input load=\"text\">\nGi0/0 up 10\n</input>\n" + group("", row), "<input>"},
+		"doc tag":                        {"<doc>\nnotes\n</doc>\n" + group("", row), "<doc>"},
+		"template attr":                  {"<template results=\"per_template\">\n" + group("", row) + "</template>\n", "results"},
+		"template attr on a second line": {"<template\n results=\"per_template\">\n" + group("", row) + "</template>\n", "results"},
+		"template attr after a comment":  {"<!-- a parser -->\n<template results=\"per_template\">\n" + group("", row) + "</template>\n", "results"},
+		"child templates":                {"<template>\n<template name=\"t1\">\n" + group("", row) + "</template>\n</template>\n", "<template>"},
+		"group macro attr":               {group(` macro="m"`, row), "macro"},
+		"group del attr":                 {group(` del="mtu"`, row), "del"},
+		"other method":                   {group(` method="other"`, row), "method"},
+		"void false":                     {group(` void="false"`, row), "void"},
+		"void true":                      {group(` void="true"`, row), "void"}, // Python TTP raises TypeError on it
+		"four levels":                    {"<group name=\"a\">\n<group name=\"b\">\n<group name=\"c\">\n<group name=\"d\">\n" + row + "\n</group>\n</group>\n</group>\n</group>\n", "nest"},
+		"replace":                        {group("", "{{ name | replace(\"Gi\", \"G\") }} {{ status }} {{ mtu | to_int }}"), "replace"},
+		"set":                            {group("", "{{ name }} {{ status }} {{ mtu | to_int }} {{ x | set(\"y\") }}"), "set"},
+		"contains":                       {group("", "{{ name | contains(\"Gi\") }} {{ status }} {{ mtu | to_int }}"), "contains"},
+		"equal":                          {group("", "{{ name }} {{ status | equal(\"up\") }} {{ mtu | to_int }}"), "equal"},
+		"headers":                        {group("", "Name   Status  Mtu  {{ _headers_ }}"), "_headers_"},
+		"_line_ (version 2)":             {group("", row) + "<group void=\"\">\n{{ x | _line_ }}\n</group>\n", "_line_"},
+		"re non-literal":                 {group("", "{{ name | re(NAME) }} {{ status }} {{ mtu | to_int }}"), "re"},
 	}
 	for name, c := range breaches {
 		t.Run("breach "+name, func(t *testing.T) {
@@ -496,6 +620,14 @@ func TestAllowlistVersions(t *testing.T) {
 	}
 	if has(v1, "exclude") || !has(v2, "exclude") {
 		t.Errorf("exclude: in v1 %v, in v2 %v; want only in v2", has(v1, "exclude"), has(v2, "exclude"))
+	}
+	// _line_ was removed in version 2 (roc-ops/gottp#42): gate 1's ignore
+	// line rule forbade it everywhere anyway.
+	if !has(v1, "_line_") || has(v2, "_line_") {
+		t.Errorf("_line_: in v1 %v, in v2 %v; want only in v1", has(v1, "_line_"), has(v2, "_line_"))
+	}
+	if _, ok := v2.Conditions["_line_"]; ok {
+		t.Error("v2 still has a condition for _line_")
 	}
 	if _, err := parser.TemplateAllowlist(99); err == nil {
 		t.Error("TemplateAllowlist(99) succeeds")
