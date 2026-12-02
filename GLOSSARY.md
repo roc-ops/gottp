@@ -75,6 +75,18 @@ _Avoid_: version sample, version file
 Output from a newer sample that fails a self-validating parser built from earlier samples of the same command and software version.
 _Avoid_: regression (for device output changes)
 
+**Regression**:
+A sample whose output was already approved and now fails, after a template edit or a gottp upgrade; the device output did not change.
+_Avoid_: drift (for template or engine changes)
+
+**Test case**:
+One sample together with its approved output; a self-validating parser is checked by running each of its test cases.
+_Avoid_: fixture, golden file
+
+**Approval**:
+A person accepting a parser's current output for a sample as its approved output; never done by an LLM.
+_Avoid_: accept (used for findings), bless
+
 **Failure report**:
 The structured record a self-validating parser emits when it fails: enough input, template, schema and failing rule to reproduce the failure.
 
@@ -89,8 +101,34 @@ The device operating-system family a self-validating parser is keyed to, such as
 _Avoid_: vendor (a vendor has several platforms), OS (on its own)
 
 **Schema bundle**:
-The YANG modules generated from a parser library for one platform: a main module and the submodules for its commands.
+The YANG modules generated from a parser library's schemas for one platform: one module per software version, holding a submodule for each command, plus the templates rewritten to point into it. It is always regenerated from the library, never edited or stored in it.
 _Avoid_: YANG model, schema (for the whole bundle)
+
+**Working copy**:
+The editor's own stored copy of a parser library opened from a zip, kept in the browser until it is exported again.
+_Avoid_: draft, cache, local copy
+
+**Engine**:
+gottp's Go code that parses, checks, guards and exports; the editor, the command line and the MCP server are front ends that call it and make no pass or fail decision of their own.
+_Avoid_: core, backend
+
+### Privacy
+
+**Sample guard**:
+The check that runs whenever parser data leaves the machine and blocks it while it holds unaccepted findings.
+_Avoid_: scrubber, PII filter
+
+**Finding**:
+A value the sample guard flags as possibly identifying a real network, such as an address, hostname, serial or secret.
+_Avoid_: hit, leak
+
+**Accepted finding**:
+A finding a person has declared safe to publish, so the sample guard no longer blocks on it.
+_Avoid_: whitelisted value, exception
+
+**Anonymizer**:
+The step that replaces findings in samples and approved outputs with consistent, same-shaped fake values, and proves the parser still produces the same output.
+_Avoid_: scrubber, redactor
 
 ### Generation
 
