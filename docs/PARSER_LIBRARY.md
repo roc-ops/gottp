@@ -112,7 +112,7 @@ Identity:
 | `platform` | yes | Must equal the `platform` of the platform's `platform.yaml` exactly. |
 | `software_version` | yes | The software version, or `unknown`. |
 | `command` | yes | The full command, with no alias expansion. |
-| `command_stem` | yes | The filename form of the command: lowercase letters and digits joined by single dashes. The parser folder is named after it. |
+| `command_stem` | yes | The cleaned form of `command` (the cleanup rule below); the parser folder is named after it. |
 
 `provenance` (required, with `generator`):
 
@@ -155,7 +155,7 @@ The loader also fails on:
 - a manifest whose `platform` differs from its `platform.yaml`;
 - a parser in the wrong software version folder;
 - two different software versions in one folder that clean to the same name (a collision after cleanup);
-- two parsers under one software version whose commands clean to the same stem (a duplicate command stem);
+- a `command_stem` that isn't the cleaned form of `command` (so two parsers for one command can never sit under one software version);
 - an unexpected file or folder;
 - a missing `library.yaml`, `platform.yaml`, `manifest.yaml` or `template.ttp`;
 - a sample without a manifest entry, or an entry without its sample; an approved output without its sample; version evidence that is missing or that no sample names;

@@ -156,7 +156,6 @@ func (l *libLoader) loadVersion(plat *Platform, v, vdir string) {
 		l.fail(vdir, "folder name %q is not a cleaned name (should be %q); software version folders are named by the cleanup rule", v, parser.CleanName(v))
 	}
 	var firstVersion, firstVersionAt string
-	stems := map[string]string{} // cleaned command -> manifest path
 	for _, stem := range parsers {
 		pdir := join(vdir, stem)
 		p, err := parser.Load(l.fsys, pdir)
@@ -181,8 +180,6 @@ func (l *libLoader) loadVersion(plat *Platform, v, vdir string) {
 			l.fail(at, "folder name %q should be %q, the manifest's command_stem", stem, m.CommandStem)
 		case firstVersionAt != "" && m.SoftwareVersion != firstVersion:
 			l.fail(at, "collision after cleanup: software_version %q and %q (in %s) both clean to %q", m.SoftwareVersion, firstVersion, firstVersionAt, v)
-		case stems[parser.CleanName(m.Command)] != "":
-			l.fail(at, "duplicate command stem %q: command %q cleans to the same stem as the command in %s", parser.CleanName(m.Command), m.Command, stems[parser.CleanName(m.Command)])
 		}
 		if len(l.problems) > before {
 			continue
@@ -190,7 +187,6 @@ func (l *libLoader) loadVersion(plat *Platform, v, vdir string) {
 		if firstVersionAt == "" {
 			firstVersion, firstVersionAt = m.SoftwareVersion, at
 		}
-		stems[parser.CleanName(m.Command)] = at
 		if plat != nil {
 			l.lib.Parsers = append(l.lib.Parsers, p)
 		}

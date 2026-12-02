@@ -12,7 +12,7 @@ const fullManifest = `format_version: 1
 platform: Example OS
 software_version: 1.2(3)A
 command: show bgp summary
-command_stem: show-bgp-sum
+command_stem: show-bgp-summary
 provenance:
   generator: hybrid
   model_id: example-model

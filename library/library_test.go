@@ -96,9 +96,9 @@ func TestLoadBadLibraries(t *testing.T) {
 		{"software version collision after cleanup", func(f fstest.MapFS) {
 			replaceIn(f, "example-os/1-2-3-a/show-version/manifest.yaml", "software_version: 1.2(3)A", "software_version: 1.2.3.A")
 		}, "example-os/1-2-3-a/show-version/manifest.yaml", `collision`},
-		{"duplicate command stem", func(f fstest.MapFS) {
+		{"command_stem not the cleaned command", func(f fstest.MapFS) {
 			addParser(f, parserSpec{"example-os/1-2-3-a/sh-int-br", "Example OS", "1.2(3)A", "Show Interfaces  Brief", "sh-int-br", "", ""})
-		}, ifBrief + "/manifest.yaml", `duplicate command stem "show-interfaces-brief"`},
+		}, "example-os/1-2-3-a/sh-int-br/manifest.yaml", `command_stem "sh-int-br" should be "show-interfaces-brief"`},
 		{"unexpected file at root", func(f fstest.MapFS) { f["stray.txt"] = &fstest.MapFile{Data: []byte("x")} }, "stray.txt", "unexpected file"},
 		{"unexpected file in platform", func(f fstest.MapFS) { f["example-os/guard.yaml"] = &fstest.MapFile{Data: []byte("x")} }, "example-os/guard.yaml", "unexpected file"},
 		{"unexpected file in version", func(f fstest.MapFS) { f["example-os/1-2-3-a/notes.yaml"] = &fstest.MapFile{Data: []byte("x")} }, "example-os/1-2-3-a/notes.yaml", "unexpected file"},

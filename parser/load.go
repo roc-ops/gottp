@@ -169,6 +169,9 @@ func (l *loader) load() *Parser {
 		return nil
 	}
 
+	if want := CleanName(m.Command); m.CommandStem != want {
+		l.fail(mPath, "command_stem %q should be %q, the cleaned form of command %q", m.CommandStem, want, m.Command)
+	}
 	p := &Parser{Dir: l.dir, Manifest: *m}
 	referenced := map[string]bool{}
 	for _, name := range sortedKeys(m.Samples) {

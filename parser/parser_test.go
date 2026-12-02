@@ -139,6 +139,9 @@ func TestLoadBadParsers(t *testing.T) {
 		{"bad generator", func(f fstest.MapFS) {
 			setManifest(f, strings.Replace(goodManifest, "generator: human", "generator: robot", 1))
 		}, "manifest.yaml", "generator"},
+		{"command_stem not the cleaned command", func(f fstest.MapFS) {
+			setManifest(f, strings.Replace(goodManifest, "command_stem: show-interfaces-brief", "command_stem: show-int-brief", 1))
+		}, "manifest.yaml", `command_stem "show-int-brief" should be "show-interfaces-brief"`},
 		{"command_stem not clean", func(f fstest.MapFS) {
 			setManifest(f, strings.Replace(goodManifest, "command_stem: show-interfaces-brief", "command_stem: Show_Int", 1))
 		}, "manifest.yaml", "command_stem"},
