@@ -1,0 +1,295 @@
+package comparison
+
+import (
+	"sort"
+	"strconv"
+	"testing"
+
+	"github.com/roc-ops/gottp/parser"
+)
+
+// allowlistParityCase is one template allowlist feature in use, compared
+// between gottp and Python TTP.
+type allowlistParityCase struct {
+	template, data string
+}
+
+// allowlistParity holds a case for every feature of every template
+// allowlist version, keyed as allowlistFeatures names them. Every feature
+// but the yang group attribute (a gottp extension) must give Python TTP's
+// output.
+var allowlistParity = map[string]allowlistParityCase{
+	"tag:template": {
+		template: `<template>
+<group name="interfaces">
+interface {{ name }}
+</group>
+</template>`,
+		data: "interface Gi0/1\ninterface Gi0/2\n",
+	},
+	"tag:group": {
+		template: `<group name="vlans">
+vlan {{ vlan_id | DIGIT }}
+ name {{ name }}
+</group>`,
+		data: "vlan 10\n name users\nvlan 20\n name voice\n",
+	},
+	"attr:name": {
+		template: `<group name="system.hostname">
+hostname {{ hostname }}
+</group>`,
+		data: "hostname edge-1.example.net\n",
+	},
+	"attr:void=": {
+		template: `<group void="">
+Port      Status {{ _start_ }}
+</group>
+<group name="ports*">
+{{ port }} {{ status | re("[a-z]+") }}
+</group>`,
+		data: "Port      Status\nGi0/1     up\nGi0/2     down\n",
+	},
+	"attr:method=table": {
+		template: `<group name="routes*" method="table">
+S    {{ prefix | PREFIX }} via {{ next_hop | IP }}
+C    {{ prefix | PREFIX }} is directly connected, {{ interface }}
+</group>`,
+		data: "S    198.51.100.0/24 via 192.0.2.254\nC    192.0.2.0/24 is directly connected, Gi0/0\n",
+	},
+	"depth:3": {
+		template: `<group name="vrfs">
+vrf {{ vrf }}
+ <group name="afs">
+ address-family {{ afi }} {{ safi }}
+  <group name="neighbors">
+  neighbor {{ peer | IP }} activate
+  </group>
+ </group>
+</group>`,
+		data: "vrf blue\n address-family ipv4 unicast\n  neighbor 192.0.2.1 activate\n  neighbor 192.0.2.2 activate\nvrf red\n address-family ipv4 unicast\n  neighbor 198.51.100.1 activate\n",
+	},
+	"fn:_start_": {
+		template: `<group name="peers">
+------------------------- {{ _start_ }}
+Device ID: {{ peer }}
+  IP address: {{ ip | IP }}
+</group>`,
+		data: "-------------------------\nDevice ID: core-1.example.net\n  IP address: 192.0.2.10\n-------------------------\nDevice ID: core-2.example.net\n  IP address: 192.0.2.11\n",
+	},
+	"fn:_end_": {
+		template: `<group name="interfaces">
+interface {{ name }}
+ mtu {{ mtu | to_int }}
+!{{ _end_ }}
+</group>`,
+		data: "interface Gi0/1\n mtu 9000\n!\n mtu 1500\ninterface Gi0/2\n mtu 1500\n!\n",
+	},
+	"fn:_exact_": {
+		template: `<group name="vrfs">
+vrf {{ vrf }}
+ <group name="ipv4">
+ address-family ipv4 unicast {{ _start_ }}{{ _exact_ }}
+  maximum prefix {{ limit | to_int }} {{ warning | to_int }}
+ !{{ _end_ }}
+ </group>
+</group>`,
+		data: "vrf blue\n address-family ipv4 unicast\n  maximum prefix 1000 80\n !\n address-family ipv6 unicast\n  maximum prefix 300 80\n !\n",
+	},
+	"fn:_line_": {
+		template: `<group name="interfaces">
+interface {{ name }}
+ description {{ description | ORPHRASE }}
+</group>
+<group void="">
+{{ any | _line_ }}
+</group>`,
+		data: "interface Gi0/1\n description uplink to core-1\nsome other line\n",
+	},
+	"fn:DIGIT": {
+		template: `<group name="vlans">
+vlan {{ vlan | DIGIT }} {{ name }}
+</group>`,
+		data: "vlan 10 users\nvlan x20 voice\nvlan 30 printers\n",
+	},
+	"fn:WORD": {
+		template: `<group name="users">
+username {{ user | WORD }} privilege {{ level | DIGIT }}
+</group>`,
+		data: "username alice privilege 15\nusername bob privilege 1\n",
+	},
+	"fn:PHRASE": {
+		template: `<group name="interfaces">
+{{ name }} is {{ state | PHRASE }}, line protocol is {{ protocol }}
+</group>`,
+		data: "Gi0/1 is administratively down, line protocol is down\nGi0/2 is up, line protocol is up\n",
+	},
+	"fn:ORPHRASE": {
+		template: `<group name="interfaces">
+interface {{ name }}
+ description {{ description | ORPHRASE }}
+</group>`,
+		data: "interface Gi0/1\n description uplink\ninterface Gi0/2\n description link to edge-2 port 7\n",
+	},
+	"fn:ROW": {
+		template: `<group name="vlans">
+{{ vlan | DIGIT }} {{ rest | ROW }}
+</group>`,
+		data: "10   users   active   Gi0/1, Gi0/2\n20   voice   active   Gi0/3\n",
+	},
+	"fn:IP": {
+		template: `<group name="arp">
+Internet  {{ ip | IP }}  {{ age }}  {{ mac }}  ARPA  {{ interface }}
+</group>`,
+		data: "Internet  192.0.2.1  5  0000.5e00.5301  ARPA  Gi0/1\nInternet  999.0.2.2  5  0000.5e00.5302  ARPA  Gi0/2\n",
+	},
+	"fn:IPV6": {
+		template: `<group name="neighbors">
+{{ ip | IPV6 }} {{ age | DIGIT }} {{ interface }}
+</group>`,
+		data: "2001:db8::1 0 Gi0/1\n2001:db8:0:1::2 12 Gi0/2\n",
+	},
+	"fn:PREFIX": {
+		template: `<group name="routes">
+route {{ prefix | PREFIX }} {{ next_hop | IP }}
+</group>`,
+		data: "route 198.51.100.0/24 192.0.2.1\nroute 203.0.113.0/25 192.0.2.2\n",
+	},
+	"fn:PREFIXV6": {
+		template: `<group name="routes">
+route {{ prefix | PREFIXV6 }} {{ next_hop | IPV6 }}
+</group>`,
+		data: "route 2001:db8:1::/48 2001:db8::1\nroute 2001:db8:2::/64 2001:db8::2\n",
+	},
+	"fn:MAC": {
+		template: `<group name="macs">
+{{ vlan | DIGIT }} {{ mac | MAC }} {{ type }} {{ port }}
+</group>`,
+		data: "10 0000.5e00.5301 DYNAMIC Gi0/1\n20 00:00:5e:00:53:02 STATIC Gi0/2\n",
+	},
+	"fn:re": {
+		template: `<group name="interfaces">
+{{ name | re("Gi\\d+/\\d+") }} {{ status }}
+</group>`,
+		data: "Gi0/1 up\nTe0/1 down\nGi0/2 down\n",
+	},
+	"fn:ignore": {
+		template: `<group void="">
+Port   Status {{ _start_ }}
+{{ ignore("-+") }} {{ ignore("-+") }}
+</group>
+<group name="ports*">
+{{ port }} {{ status | re("[a-z]+") }}
+</group>`,
+		data: "Port   Status\n------ ------\nGi0/1  up\nGi0/2  down\n",
+	},
+	"fn:joinmatches": {
+		template: `<group name="interfaces">
+interface {{ name }}
+ ip helper-address {{ helpers | IP | joinmatches(",") }}
+</group>`,
+		data: "interface Vlan10\n ip helper-address 192.0.2.5\n ip helper-address 192.0.2.6\ninterface Vlan20\n ip helper-address 198.51.100.5\n",
+	},
+	"fn:to_list": {
+		template: `<group name="interfaces">
+interface {{ name | to_list }}
+ vrf {{ vrf }}
+</group>`,
+		data: "interface Gi0/1\n vrf blue\n",
+	},
+	"fn:to_int": {
+		template: `<group name="interfaces">
+interface {{ name }}
+ mtu {{ mtu | to_int }}
+</group>`,
+		data: "interface Gi0/1\n mtu 9000\ninterface Gi0/2\n mtu jumbo\n",
+	},
+	"fn:to_float": {
+		template: `<group name="cpu">
+CPU utilization for five seconds: {{ five_sec | to_float }}%
+</group>`,
+		data: "CPU utilization for five seconds: 12.5%\n",
+	},
+	"fn:exclude": {
+		template: `<group void="">
+Interface              IP-Address      OK? Method Status    Protocol {{ _start_ }}
+</group>
+<group name="interfaces*">
+{{ interface | exclude("Interface") }} {{ ip }} {{ ok }} {{ method }} {{ status }} {{ protocol }}
+</group>`,
+		data: "Interface              IP-Address      OK? Method Status    Protocol\nGigabitEthernet0/0     192.0.2.1       YES manual up        up\nInterfaceVlan10        203.0.113.1     YES NVRAM  up        up\n",
+	},
+}
+
+// allowlistFeatures returns every feature of every template allowlist
+// version, keyed tag:<name>, attr:<name>[=<value>], depth:<max> and
+// fn:<name>, leaving out the yang group attribute (a gottp extension that
+// Python TTP doesn't have).
+func allowlistFeatures(t *testing.T) []string {
+	set := map[string]bool{}
+	for _, v := range parser.AllowlistVersions() {
+		a, err := parser.TemplateAllowlist(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tag := range a.Tags {
+			set["tag:"+tag] = true
+		}
+		for _, attr := range a.TemplateAttributes {
+			set["template-attr:"+attr] = true
+		}
+		for name, values := range a.GroupAttributes {
+			if name == "yang" {
+				continue
+			}
+			if len(values) == 0 {
+				set["attr:"+name] = true
+			}
+			for _, value := range values {
+				set["attr:"+name+"="+value] = true
+			}
+		}
+		set["depth:"+strconv.Itoa(a.MaxGroupDepth)] = true
+		for _, fn := range a.Functions {
+			set["fn:"+fn] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Every allowlist feature has a parity case, and every case is a feature:
+// adding a feature to the allowlist without a case here fails. Runs without
+// Python.
+func TestAllowlistParityCoversEveryFeature(t *testing.T) {
+	features := allowlistFeatures(t)
+	want := map[string]bool{}
+	for _, f := range features {
+		want[f] = true
+		if _, ok := allowlistParity[f]; !ok {
+			t.Errorf("allowlist feature %s has no Python TTP parity case", f)
+		}
+	}
+	for k := range allowlistParity {
+		if !want[k] {
+			t.Errorf("parity case %s is not a feature of any template allowlist version", k)
+		}
+	}
+}
+
+// Every allowed feature but yang gives Python TTP's output.
+func TestAllowlistParity(t *testing.T) {
+	requirePythonTTP(t)
+	for _, f := range allowlistFeatures(t) {
+		c, ok := allowlistParity[f]
+		if !ok {
+			continue // TestAllowlistParityCoversEveryFeature reports it
+		}
+		t.Run(f, func(t *testing.T) {
+			RunComparison(t, "allowlist_"+f, c.template, c.data, nil, nil)
+		})
+	}
+}
