@@ -143,7 +143,7 @@ Implications (my inference):
   - **(b)** Prefix-preserving keyed mapping. Keeps structure, but the output looks real.
 
   A guard that later re-scans anonymized samples needs (a), or a recorded allowlist of mapped values, to avoid re-flagging its own output.
-- **MAC:** the 256-address doc block only fits small samples. A width-preserving alternative is to keep the separator format and case, and set the first octet's locally-administered bit (a `x2/x6/xA/xE` first nibble pair) with keyed-random remaining bytes. Locally-administered addresses are never vendor-assigned. That's an IEEE fact, also described in RFC 9542 §2. Optionally keep the OUI when the vendor matters for parsing.
+- **MAC:** the 256-address doc block only fits small samples. A width-preserving alternative is to keep the separator format and case, and set the Local bit in the first octet (its second hex digit becomes 2, 6, A or E) with keyed-random remaining bytes. Locally-administered addresses are never vendor-assigned. See RFC 9542 §2.1.1–2.1.2. Optionally keep the OUI when the vendor matters for parsing.
 - **ASN:** 16 values per class. Netconan's block-preserving hash, or a digit-count-preserving keyed mapping, is more practical.
 
 ## 4. Other tools seen (low trust, prior art only)
