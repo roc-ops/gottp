@@ -281,3 +281,24 @@ func TestGate2EmptyOutput(t *testing.T) {
 		}
 	})
 }
+
+// TestGate2BindingLineAfterANestedGroup: the whitespace before a nested
+// <group> tag compiles to an empty pattern; it must not throw off the
+// template line of the groups after it.
+func TestGate2BindingLineAfterANestedGroup(t *testing.T) {
+	tmpl := `<group name="interface*" yang="example-os-1-2-3-a-show-interfaces-brief:interfaces/interface">
+{{ name | re("Gi\\S+") }} {{ ip | IP }} {{ status | WORD }}
+ <group name="sub">
+ sub {{ s }}
+ </group>
+</group>
+<group name="summary">
+Total {{ total }}
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: ifSchema, samples: map[string]string{"edge-1": ifSample}})
+	fs := wantGate2Fail(t, res, parser.RuleSchemaBinding)
+	if fs[0].TemplateLine != 7 || fs[0].TemplateText != `<group name="summary">` {
+		t.Fatalf("want template line 7, got %d %q", fs[0].TemplateLine, fs[0].TemplateText)
+	}
+}

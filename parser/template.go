@@ -112,6 +112,14 @@ func analyzeTemplate(text string, ct *compiler.CompiledTemplate) *templateInfo {
 				l := &tmplLine{group: g, text: src, src: src, cp: cp, vars: lexVars(cp.Original)}
 				// The compiled pattern has the line's XML entities
 				// decoded ("&amp;" is "&"); the template text doesn't.
+				// The whitespace before a nested <group> tag compiles to
+				// an empty pattern, which is on no line of its own:
+				// searching for it would match the next blank line and
+				// skip every group tag before it.
+				if src == "" {
+					g.lines[i] = l
+					continue
+				}
 				if j := info.find(cursor, func(s string) bool { return strings.TrimSpace(html.UnescapeString(s)) == src }); j >= 0 {
 					l.number = j + 1
 					l.text = strings.TrimSpace(info.lines[j])
