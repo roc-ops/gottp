@@ -65,6 +65,11 @@ func runParse(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return broken("%s: %v", id, err)
 	}
+	digest, err := library.Digest(os.DirFS(root))
+	if err != nil {
+		return broken("library %s: %v", root, err)
+	}
+	res.SetLibrary(lib.Config.ID, digest)
 	if e.format == "json" {
 		if err := e.json(res); err != nil {
 			return err

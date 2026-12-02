@@ -342,3 +342,7 @@ func TestVersion(t *testing.T) {
 		t.Fatalf("version json: %q (%v)", r.stdout, err)
 	}
 }
+
+func removeFile(root, rel string) error {
+	return os.Remove(filepath.Join(root, filepath.FromSlash(rel)))
+}

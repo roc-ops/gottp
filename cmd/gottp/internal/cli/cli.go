@@ -49,6 +49,7 @@ var commands = []command{
 	{"init", "[--name <name>] [--description <text>] [--dry-run] [<dir>]", "create a new, empty parser library", runInit},
 	{"info", "[--library <dir>]", "show a library's name, id, format version, digest and parser counts", runInfo},
 	{"parse", "[--library <dir>] [--expect-empty] <parser> <sample-file>", "run gate 1 and gate 2 on a sample file and print the output; no compare, writes nothing", runParse},
+	{"test", "[--library <dir>] [<path>...]", "check every test case of the library, or of the platform, software version and parser folders named; writes nothing", runTest},
 	{"version", "", "show the gottp version", runVersion},
 }
 
@@ -143,7 +144,7 @@ func (e *env) flags() *flag.FlagSet {
 
 // parse parses flags that may come before, between or after positional
 // arguments, and checks the shared ones. It returns the positional
-// arguments.
+// arguments; maxPositional < 0 allows any number.
 func (e *env) parse(fs *flag.FlagSet, args []string, maxPositional int) ([]string, error) {
 	var pos []string
 	for {
@@ -163,7 +164,7 @@ func (e *env) parse(fs *flag.FlagSet, args []string, maxPositional int) ([]strin
 	if e.format != "text" && e.format != "json" {
 		return nil, broken("--format must be text or json, not %q", e.format)
 	}
-	if len(pos) > maxPositional {
+	if maxPositional >= 0 && len(pos) > maxPositional {
 		return nil, broken("too many arguments: %s (usage: gottp %s %s)", strings.Join(pos, " "), e.cmd.name, e.cmd.args)
 	}
 	return pos, nil
