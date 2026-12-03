@@ -143,6 +143,8 @@
             this.scratch = null; // the scratch pad, put aside
             this.verdictTimer = null;
             this.verdictSeq = 0;
+            this.shownVerdict = null; // {path, kind, text}: the verdict on show, which a schema bind re-notes
+            this.schemaNoteEl = null; // its note in the Library panel, if any
             this.busy = false;
             this.keys = null; // the anonymizer key store (KeyStore), opened on first use
             this.guardSeq = 0;
@@ -482,6 +484,7 @@
             this.pendingWayOut = null;
             this.app.setLibraryProblems([], [], null);
             this.app.setLibraryCompare(null, null);
+            this.shownVerdict = null;
             this.app.setLibraryVerdict(null);
             // The last parse was of the library's sample.
             this.app.clearParseProblems();
@@ -950,11 +953,10 @@
                 }
                 const c = res.result;
                 box.replaceChildren(this.renderFailures(c.failures, c.warnings, verdictOf(c), hasSchema));
-                this.prependSchemaNote(box, entry);
                 this.ui.diff.replaceChildren(el('div', { class: 'lib-muted', text: 'No sample: nothing to compare.' }));
                 this.setMarkers(c.failures, c.warnings);
                 this.app.setLibraryCompare(null, null);
-                this.app.setLibraryVerdict({ kind: verdictKind(verdictOf(c)), text: this.verdictHead(verdictOf(c), hasSchema), note: this.schemaNote(entry) });
+                this.showVerdict(entry, verdictKind(verdictOf(c)), this.verdictHead(verdictOf(c), hasSchema));
                 return;
             }
             const s = entry.samples.find(x => x.name === this.sample);
@@ -970,12 +972,11 @@
             const r = res.result;
             const failures = r.failures.concat(r.sample.gate1.failures, r.sample.gate2 ? r.sample.gate2.failures : []);
             box.replaceChildren(this.renderFailures(failures, r.warnings, r.passed ? 'pass' : 'fail', hasSchema, r));
-            this.prependSchemaNote(box, entry);
-            this.app.setLibraryVerdict({ kind: r.passed ? 'pass' : 'fail', text: this.verdictHead(r.passed ? 'pass' : 'fail', hasSchema, r), note: this.schemaNote(entry) });
             const problem = this.sampleProblem(entry, this.sample);
             if (problem !== null) {
                 box.prepend(el('div', { class: 'lib-warn-item', text: `Read-only: ${problem}. The engine parses the file's own bytes; edit it outside the editor.` }));
             }
+            this.showVerdict(entry, r.passed ? 'pass' : 'fail', this.verdictHead(r.passed ? 'pass' : 'fail', hasSchema, r));
             // The compare is the engine's too: the saved state's check
             // result. It goes in the Output pane's Diff tab.
             const check = this.checks.get(entry.parser.path);
@@ -1016,18 +1017,43 @@
             return root.EditorGenerate.boundSchemaNote(bound, entry.schema ? this.fileText(entry.schema) : null);
         }
 
-        prependSchemaNote(box, entry) {
-            const note = this.schemaNote(entry);
-            if (note) {
-                box.prepend(el('div', { class: 'lib-warn-item lib-schema-note', text: note.text }));
-            }
+        /**
+         * showVerdict shows the open parser's verdict, with its schema note,
+         * in the Library panel and the status bar, and keeps it so that a
+         * schema bind can re-note it without running it again.
+         */
+        showVerdict(entry, kind, text) {
+            this.shownVerdict = { path: entry.parser.path, kind, text };
+            this.app.setLibraryVerdict({ kind, text, note: this.placeSchemaNote(entry) });
         }
 
-        /** schemaBindingChanged: the Generate panel bound or unbound a schema; the verdict says what it checks. */
-        schemaBindingChanged() {
-            if (this.isOpen() && this.current) {
-                this.runVerdict();
+        /** placeSchemaNote puts the schema note (or none) at the top of the Library panel's verdict, and returns it. */
+        placeSchemaNote(entry) {
+            if (this.schemaNoteEl) {
+                this.schemaNoteEl.remove();
+                this.schemaNoteEl = null;
             }
+            const note = this.schemaNote(entry);
+            if (note) {
+                this.schemaNoteEl = el('div', { class: 'lib-warn-item lib-schema-note', text: note.text });
+                this.ui.verdict.prepend(this.schemaNoteEl);
+            }
+            return note;
+        }
+
+        /**
+         * schemaBindingChanged: the Generate panel bound or unbound a
+         * schema. The verdict doesn't change (it is the saved parser's), so
+         * only its note and the Problems row are redone, never the engine
+         * run: a parser switch with a schema bound runs the verdict once.
+         */
+        schemaBindingChanged() {
+            const entry = this.current;
+            const v = this.shownVerdict;
+            if (!this.isOpen() || !entry || !v || v.path !== entry.parser.path) {
+                return;
+            }
+            this.app.setLibraryVerdict({ kind: v.kind, text: v.text, note: this.placeSchemaNote(entry) });
         }
 
         renderEngineError(box, res) {
@@ -1043,6 +1069,8 @@
             this.clearMarkers();
             this.app.setLibraryProblems([{ rule: 'engine', message: res.error }, ...(res.problems || []).map(p => ({ rule: p.path, message: p.message }))], [], this.sample);
             this.app.setLibraryCompare(null, null);
+            this.shownVerdict = null; // no note on an engine error
+            this.schemaNoteEl = null;
             this.app.setLibraryVerdict({ kind: 'fail', text: `Engine error: ${res.error}` });
         }
 

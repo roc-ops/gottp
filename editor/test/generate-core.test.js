@@ -201,6 +201,32 @@ test('tag-like and brace-bearing literal text is captured or ignored, never writ
     assert.doesNotMatch(voids, /<(?!\/?group)/, voids);
 }));
 
+test('a tag-like word holding a quote or a backslash on a void line is ignored literally; "|" is the limit (#496)', withEngine(async (t, bridge) => {
+    // '"' is quoted with "'", "'" with '"', and "\\" is escaped.
+    const cases = [
+        ['Desc "<b>" here', /^Desc \{\{ ignore\('"\\\\&lt;b\\\\&gt;"'\) \}\} here \{\{ _start_ \}\}$/m],
+        ['Note \'<i>\' here', /^Note \{\{ ignore\("'\\\\&lt;i\\\\&gt;'"\) \}\} here \{\{ _start_ \}\}$/m],
+        ['Path a\\<p> here', /^Path \{\{ ignore\("a\\\\\\\\\\\\&lt;p\\\\&gt;"\) \}\} here \{\{ _start_ \}\}$/m],
+    ];
+    for (const [line, want] of cases) {
+        const samples = [`${line}\nName: alpha 5\n`];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+        assert.ok(r.gate1.passed, `${line}:\n${tpl}\n${JSON.stringify(r.gate1.failures, null, 1)}`);
+        assert.deepEqual(r.samples[0].output, [{ info: { name: 'alpha 5' } }], tpl);
+        assert.match(tpl, want, tpl);
+    }
+    // The limit: "|" splits ignore()'s functions, and a word holding both
+    // quote characters can't be quoted, so such a void line is left out
+    // and gate 1 reports it unmatched.
+    for (const line of ['Pipe a|<b> here', 'Both "<b>\' here']) {
+        const samples = [`${line}\nName: alpha 5\n`];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+        assert.deepEqual(r.gate1.failures.map(f => f.rule), ['unmatched-line'], `${line}:\n${tpl}`);
+    }
+}));
+
 // ------------------------------------------------------- candidate checks
 
 const TABLE = ['Port  Vlan  State\nGi1   10    up\nGi2   20    down\n', 'Port  Vlan  State\nGi7   30    up\n'];

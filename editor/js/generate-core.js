@@ -400,18 +400,33 @@
     // and Python TTP both read back as the text.
     const xmlText = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-    // Words that can't be literal template text even escaped (#493):
-    // "{{" and "}}", which TTP reads as a variable's bounds and which can't
-    // be escaped, and tag-like text ("<group>", "</b>", "<input>"): gottp
-    // warns at compile time about a tag it reads as text (Python TTP would
-    // read it as a child group), and it can't tell an escaped one from a
-    // bare one. Such a word is captured on a data line and ignored with a
-    // literal ignore("<regex>") on a void line (gate 1's ignore-pattern
-    // rule allows a literal regex).
+    // Words that aren't written as literal template text (#493): "{{" and
+    // "}}", which TTP reads as a variable's bounds and which can't be
+    // escaped, and tag-like text ("<group>", "</b>", "<input>"). Escaped,
+    // a lone tag compiles: gottp's unknownTagWarning (#305) fires only when
+    // an unknown tag forms an element in a group's text (a self-closing tag,
+    // or a start tag with its end tag later in the same group), and it
+    // can't tell an escaped tag from a bare one. Rather than track which
+    // tags pair up across a group, every tag-like word is kept out of
+    // literal text for now; #499 is the engine follow-up that would let the
+    // heuristic write them as escaped literals. Such a word is captured on
+    // a data line and ignored with a literal ignore("<regex>") on a void
+    // line (gate 1's ignore-pattern rule allows a literal regex).
     const UNSAFE = /\{\{|\}\}|<\/?[A-Za-z_]/;
+    // ignoreLiteral is {{ ignore("<tok as a literal regex>") }}, or null
+    // when tok can't be written in one: "|" splits the variable's
+    // functions, and a word holding both quote characters can't be quoted.
+    // A word with '"' is quoted with "'". gottp and Python TTP 0.10.1 both
+    // match these literally.
     function ignoreLiteral(tok) {
-        if (/["'|\\]/.test(tok)) return null; // can't be written in ignore("...")
-        return `{{ ignore("${xmlText(tok.replace(/[.*+?^${}()[\]<>]/g, '\\\\$&'))}") }}`;
+        if (tok.includes('|')) return null;
+        const q = tok.includes('"') ? "'" : '"';
+        if (tok.includes(q)) return null;
+        // Each metacharacter is escaped with a backslash, and every
+        // backslash in the regex is written twice in the argument, as
+        // sepRegex's are.
+        const re = tok.replace(/[.*+?^${}()[\]<>\\]/g, '\\$&').replace(/\\/g, '\\\\');
+        return `{{ ignore(${q}${xmlText(re)}${q}) }}`;
     }
 
     function simRegex(tl) {
