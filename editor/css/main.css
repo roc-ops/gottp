@@ -847,6 +847,7 @@ body {
 .lib-dot.lib-pass { background-color: var(--success-color); }
 .lib-dot.lib-fail { background-color: var(--error-color); }
 .lib-dot.lib-unapproved { background-color: var(--warning-color); }
+.lib-dot.lib-model-unapproved { box-sizing: border-box; background-color: transparent; border: 2px solid var(--warning-color); }
 
 .lib-unsaved {
     color: var(--warning-color);
@@ -916,3 +917,30 @@ body {
 
 .lib-del { color: var(--error-color); }
 .lib-add { color: var(--success-color); }
+
+/* Person steps: approve, the guard's block dialog, passive guard marks */
+.library-approve-button { padding: 2px 8px; font-size: 12px; }
+.library-guard-line { font-size: 12px; margin: 4px 0 8px; }
+.lib-block-findings { max-height: 360px; overflow: auto; margin: 8px 0; }
+.lib-block-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 8px;
+    align-items: center;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border-color);
+    word-break: break-word;
+}
+.lib-accept-fields { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.lib-accept-fields[hidden] { display: none; }
+.lib-input {
+    flex: 1 1 200px;
+    min-width: 0;
+    padding: 4px 6px;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+}
+.lib-field { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
+.lib-preview { color: var(--warning-color); }

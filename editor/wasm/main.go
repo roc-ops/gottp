@@ -760,6 +760,18 @@ func main() {
 		"engineCheck":     js.FuncOf(engineCheck),
 		"engineParse":     js.FuncOf(engineParse),
 		"engineImportZip": js.FuncOf(engineImportZip),
+		// The person steps, the guard and the ways out (package bridge).
+		"engineApprove":       js.FuncOf(engineApprove),
+		"engineGuard":         js.FuncOf(engineGuard),
+		"engineGuardAccept":   js.FuncOf(engineGuardAccept),
+		"engineAnonymize":     js.FuncOf(engineAnonymize),
+		"engineZipExport":     js.FuncOf(engineZipExport),
+		"engineExportReports": js.FuncOf(engineExportReports),
+		"engineSaveGenerated": js.FuncOf(engineSaveGenerated),
+		"engineInit":          js.FuncOf(engineInit),
+		"engineNewKey":        js.FuncOf(engineNewKey),
+		"engineReadKey":       js.FuncOf(engineReadKey),
+		"engineKeyFile":       js.FuncOf(engineKeyFile),
 	}))
 
 	// Keep the program running

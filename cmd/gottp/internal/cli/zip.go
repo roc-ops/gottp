@@ -22,7 +22,7 @@ import (
 
 // zipCommands are the subcommands of gottp zip.
 var zipCommands = []command{
-	{"zip export", "[--library <dir>] [--out <file.zip | dir>] [--anonymize [--by <name>]] [--dry-run]", "build a deterministic zip of the whole library through the sample guard, print its digest and write it (a person step)", runZipExport},
+	{"zip export", "[--library <dir>] [--out <file.zip | dir>] [--anonymize [--by <name>] [--reuse-key]] [--dry-run]", "build a deterministic zip of the whole library through the sample guard, print its digest and write it (a person step)", runZipExport},
 	{"zip import", "<file.zip> --into <dir> [--dry-run]", "load a library zip through the library loader and write it into a new, empty folder, or nothing at all (a person step)", runZipImport},
 }
 
@@ -58,6 +58,7 @@ func runZipExport(ctx context.Context, e *env, args []string) error {
 	libFlag := libraryFlag(fl)
 	out := fl.String("out", "", "the zip file to write, or an existing folder to write it into (default: <library name>-<first 12 hex of the digest>.zip in the current folder, or next to the library when the current folder is inside it). Never overwrites, and never inside the library")
 	anonymize := fl.Bool("anonymize", false, "when the sample guard blocks, export a self-checked anonymized copy instead (with the library's key from 'gottp anonymize key'); the library itself is unchanged")
+	reuse := fl.Bool(ReuseKeyFlag, false, "with --anonymize, use the key of this library's id although it was made for another library folder (a moved library, or a fresh clone), and record this folder as its library")
 	by := fl.String("by", "", "with --anonymize, who anonymizes, recorded with the fakes in the copy's guard.yaml (default: git config user.name)")
 	dryRun := fl.Bool("dry-run", false, "build the zip and run every check, print the digest and where it would go, and write nothing")
 	if _, err := e.parse(fl, args, 0); err != nil {
@@ -70,6 +71,9 @@ func runZipExport(ctx context.Context, e *env, args []string) error {
 	if *by != "" && !*anonymize {
 		return broken("--by only applies with --anonymize")
 	}
+	if *reuse && !*anonymize {
+		return broken("--%s only applies with --anonymize", ReuseKeyFlag)
+	}
 
 	opts := &library.ZipOptions{}
 	var cfg, id, at string
@@ -80,7 +84,7 @@ func runZipExport(ctx context.Context, e *env, args []string) error {
 		if cfg, err = configRoot(); err != nil {
 			return err
 		}
-		if opts.Key, err = readKey(cfg, id); err != nil {
+		if opts.Key, err = libraryKey(cfg, id, root, *reuse, *dryRun); err != nil {
 			return err
 		}
 		if *by == "" {

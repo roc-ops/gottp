@@ -26,6 +26,8 @@ import (
 // in the user config folder (os.UserConfigDir):
 //
 //	<config>/gottp/keys/<library id>                    the key (0600)
+//	<config>/gottp/keys/<library id>.library            the library root the key was
+//	                                                     made, imported or last confirmed for
 //	<config>/gottp/originals/<library id>/<run>/         one anonymization (0700):
 //	    mapping.json                                     the reverse mapping
 //	    files/<library-relative path>                    each original file (--in-place)
@@ -135,6 +137,100 @@ func readKey(cfg, id string) ([]byte, error) {
 	return key, nil
 }
 
+// keyLibraryPath is where the key store records the library a key was
+// made, imported or last confirmed for: the library root's absolute path
+// (symbolic links resolved) and a newline.
+func keyLibraryPath(cfg, id string) string { return filepath.Join(cfg, "keys", id+".library") }
+
+// canonicalRoot is root as the key store records it.
+func canonicalRoot(root string) string {
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		return r
+	}
+	return filepath.Clean(root)
+}
+
+// recordKeyLibrary records root as the library the key of id is for,
+// replacing any earlier record (atomically, 0600).
+func recordKeyLibrary(cfg, id, root string) error {
+	if err := privateDir(cfg, filepath.Join(cfg, "keys")); err != nil {
+		return err
+	}
+	return replacePrivate(keyLibraryPath(cfg, id), []byte(canonicalRoot(root)+"\n"))
+}
+
+// replacePrivate atomically writes a 0600 file, replacing it if it exists:
+// through a temporary file in its folder, synced, then renamed into place.
+func replacePrivate(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".gottp-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		tmp.Close()
+		os.Remove(tmp.Name())
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// ReuseKeyFlag is the flag that lets a command anonymize a library with a
+// key made for another library with the same id.
+const ReuseKeyFlag = "reuse-key"
+
+// libraryKey reads the key of the library at root (by its id) for
+// anonymizing it. The id is only what library.yaml says, and a zip or a
+// copy can claim any id: when the key was made, imported or last
+// confirmed for another library root, or has no record of one, it
+// refuses, unless reuse (--reuse-key) says this is the same library; then
+// it records root as the key's library (unless dryRun, which writes
+// nothing).
+func libraryKey(cfg, id, root string, reuse, dryRun bool) ([]byte, error) {
+	key, err := readKey(cfg, id)
+	if err != nil {
+		return nil, err
+	}
+	here := canonicalRoot(root)
+	var was string
+	data, err := os.ReadFile(keyLibraryPath(cfg, id))
+	switch {
+	case err == nil:
+		was = strings.TrimSpace(string(data))
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, broken("%v", err)
+	}
+	if was == here {
+		return key, nil
+	}
+	if !reuse {
+		made := "has no record of the library it was made for (it was made before gottp kept one)"
+		if was != "" {
+			made = fmt.Sprintf("was made, imported or last confirmed for the library at %s", was)
+		}
+		return nil, broken("the anonymizer key for library id %s %s, not this one at %s. A library's id is only what its library.yaml says, and a zip or a copy can carry any id: anonymizing a library someone else made with your key would show them the fakes your key gives values they chose, so they could recognise those values in what you publish. If this is the same library (moved, or a fresh clone), pass --%s; gottp then records this folder as the key's library", id, made, here, ReuseKeyFlag)
+	}
+	if !dryRun {
+		if err := recordKeyLibrary(cfg, id, root); err != nil {
+			return nil, err
+		}
+	}
+	return key, nil
+}
+
 // writeKey stores a key for the library; it never overwrites one.
 func writeKey(cfg, id string, key []byte) (string, error) {
 	data, err := guard.EncodeKey(key)
@@ -160,6 +256,7 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 	discard := fl.Bool("discard-originals", false, "drop the originals and the reverse mapping instead of keeping them in the user config folder")
 	by := fl.String("by", "", "who anonymizes, recorded with the fakes in guard.yaml (default: git config user.name)")
 	dryRun := fl.Bool("dry-run", false, "run every check and show what would be written, and write nothing")
+	reuse := fl.Bool(ReuseKeyFlag, false, "use the key of this library's id although it was made for another library folder (a moved library, or a fresh clone), and record this folder as its library")
 	pos, err := e.parse(fl, args, -1)
 	if err != nil {
 		return err
@@ -179,7 +276,7 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	key, err := readKey(cfg, id)
+	key, err := libraryKey(cfg, id, root, *reuse, *dryRun)
 	if err != nil {
 		return err
 	}
@@ -549,6 +646,9 @@ func runAnonymizeKey(_ context.Context, e *env, args []string) error {
 		if _, err := writeKey(cfg, id, key); err != nil {
 			return err
 		}
+		if err := recordKeyLibrary(cfg, id, root); err != nil {
+			return err
+		}
 		fmt.Fprintf(e.inv.Stderr, "gottp anonymize key: warning: created a new anonymizer key for library %s. Fakes made with it won't match any made with another key; if this library was anonymized before, import that key instead. Export it (gottp anonymize key export <file>) to keep a copy.\n", id)
 		if e.format != "json" {
 			e.printf("created the anonymizer key for library %s at %s\n", id, kp)
@@ -592,12 +692,20 @@ func runAnonymizeKey(_ context.Context, e *env, args []string) error {
 			if !bytes.Equal(have, key) {
 				return broken("library %s already has a different anonymizer key (%s); gottp never replaces one", id, kp)
 			}
+			// Importing the key for this library is a person saying it
+			// is this library's.
+			if err := recordKeyLibrary(cfg, id, root); err != nil {
+				return err
+			}
 			if e.format != "json" {
 				e.printf("library %s already has this anonymizer key\n", id)
 			}
 			return report("import", src)
 		}
 		if _, err := writeKey(cfg, id, key); err != nil {
+			return err
+		}
+		if err := recordKeyLibrary(cfg, id, root); err != nil {
 			return err
 		}
 		if e.format != "json" {

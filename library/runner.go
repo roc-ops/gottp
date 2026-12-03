@@ -65,8 +65,8 @@ type TestResult struct {
 	// never an empty selection, even over a library with no parsers.
 	SelectionEmpty bool `json:"selection_empty"`
 	// Passed is true when the library has no problem, every checked parser
-	// passed (no sample failed and none is unapproved), and the selection
-	// isn't empty.
+	// passed (no sample failed and none is unapproved, and no parser is
+	// model-made and unapproved), and the selection isn't empty.
 	Passed  bool        `json:"passed"`
 	Summary TestSummary `json:"summary"`
 	// Parsers are the check results, sorted by parser path. Each carries
@@ -84,11 +84,14 @@ type TestResult struct {
 }
 
 // TestSummary counts a test run. An unapproved sample counts as neither
-// passed nor failed: it is counted on its own, and fails the run.
+// passed nor failed: it is counted on its own, and fails the run. So does
+// a model-made parser no person has approved (ModelMadeUnapproved): it is
+// counted in ParsersUnapproved, and its samples in SamplesUnapproved.
 type TestSummary struct {
 	Parsers           int `json:"parsers"`
 	ParsersPassed     int `json:"parsers_passed"`
 	ParsersFailed     int `json:"parsers_failed"`
+	ParsersUnapproved int `json:"parsers_unapproved"`
 	Samples           int `json:"samples"`
 	SamplesPassed     int `json:"samples_passed"`
 	SamplesFailed     int `json:"samples_failed"`
@@ -188,6 +191,9 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 			res.Problems = append(res.Problems, parser.Problem{Path: p.Dir, Message: "the checks can't run: " + c.err.Error()})
 			continue
 		}
+		if ModelMadeUnapproved(p.Manifest) {
+			markUnapproved(c.res)
+		}
 		c.res.SetLibrary(res.LibraryID, res.LibraryDigest)
 		res.Parsers = append(res.Parsers, *c.res)
 		if opts.GottpVersion != "" {
@@ -219,9 +225,12 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 func (res *TestResult) summarise() {
 	s := TestSummary{Parsers: len(res.Parsers), Problems: len(res.Problems), Information: len(res.Information)}
 	for _, c := range res.Parsers {
-		if c.Passed {
+		switch {
+		case c.Unapproved:
+			s.ParsersUnapproved++
+		case c.Passed:
 			s.ParsersPassed++
-		} else {
+		default:
 			s.ParsersFailed++
 		}
 		for _, sr := range c.Samples {
@@ -238,7 +247,31 @@ func (res *TestResult) summarise() {
 	}
 	res.Summary = s
 	res.SelectionEmpty = len(res.Paths) > 0 && s.Parsers == 0
-	res.Passed = s.Problems == 0 && s.ParsersFailed == 0 && !res.SelectionEmpty
+	res.Passed = s.Problems == 0 && s.ParsersFailed == 0 && s.ParsersUnapproved == 0 && !res.SelectionEmpty
+}
+
+// ModelMadeUnapproved reports whether a parser's current template was made
+// by a model (provenance.generator model or hybrid, and not edited by a
+// person since: human_edited isn't true) and no person has approved it
+// (provenance.accepted is empty: gottp approve sets it, and saving a
+// generated parser clears it). Such a parser is reported as unapproved,
+// never as passing or failing, until a person approves it.
+func ModelMadeUnapproved(m parser.Manifest) bool {
+	pv := m.Provenance
+	return (pv.Generator == parser.GeneratorModel || pv.Generator == parser.GeneratorHybrid) && !pv.HumanEdited && pv.Accepted == ""
+}
+
+// markUnapproved turns a model-made, unapproved parser's check result into
+// an unapproved one: no pass or fail for the parser or its samples, and no
+// failure report. The gates' details stay, as evidence for the person who
+// approves it.
+func markUnapproved(c *parser.CheckResult) {
+	c.Unapproved = true
+	c.Passed = false
+	c.Reports = []parser.FailureReport{}
+	for i := range c.Samples {
+		c.Samples[i].Status = parser.StatusUnapproved
+	}
 }
 
 type checked struct {

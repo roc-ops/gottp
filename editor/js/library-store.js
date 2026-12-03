@@ -37,6 +37,11 @@
  *   ensureWritable()           optional → Promise: asks for write access
  *                                before a save; throws StoreError when it
  *                                isn't granted
+ *   origin()                   → Promise<{kind, name, copy?, zip?}>: which
+ *                                library this is, for the anonymizer key
+ *                                store: a folder by name, or one working
+ *                                copy (copy: its own random id, made anew
+ *                                on every import; zip: imported from a zip)
  *
  * checkExpected() is the conflict check for a store that has no atomic
  * compare-and-write: it re-reads and hashes the files just before the write.
@@ -139,7 +144,9 @@
      * normalizeChangeSet checks a change set and returns it with its files
      * sorted by path and their data as bytes. A change set has a reason
      * (what the save was: "edit template", "approved sample edge-1") and at
-     * least one file; every path is a library path, at most once.
+     * least one file; every path is a library path, at most once. Its
+     * optional reads list files the change was made from without writing
+     * them; a save checks them as it checks the files it writes.
      */
     function normalizeChangeSet(changeSet) {
         if (!changeSet || typeof changeSet.reason !== 'string' || changeSet.reason.trim() === '') {
@@ -162,7 +169,19 @@
             out.push({ path: f.path, data: f.data === null ? null : toBytes(f.data) });
         }
         out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-        return { reason: changeSet.reason.trim(), files: out };
+        // reads are files the change was made from but doesn't write (an
+        // approval's template and samples): the save is refused when one of
+        // them changed since it was read, too.
+        const reads = [];
+        for (const p of Array.isArray(changeSet.reads) ? changeSet.reads : []) {
+            if (!isLibraryPath(p)) {
+                throw new StoreError(`not a library file: ${JSON.stringify(p)}`);
+            }
+            if (!seen.has(p) && !reads.includes(p)) {
+                reads.push(p);
+            }
+        }
+        return { reason: changeSet.reason.trim(), files: out, reads: sortPaths(reads) };
     }
 
     /**
@@ -351,6 +370,11 @@
             return this.log.map(r => ({ ...r, paths: r.paths.slice(), deleted: r.deleted.slice() }));
         }
 
+        /** origin is this folder, as the anonymizer key store records it (by name). */
+        async origin() {
+            return { kind: 'folder', name: this.dir.name };
+        }
+
         async status() {
             return { kind: this.kind, label: this.label, title: 'Folder mode: saves go straight to disk' };
         }
@@ -384,6 +408,17 @@
      * the change sets saved, the hashes at the last export) is kept apart in
      * "meta", so it is never part of the library.
      */
+    /** newCopyID is a fresh random id for a working copy. */
+    function newCopyID() {
+        const c = typeof crypto !== 'undefined' ? crypto : (typeof globalThis !== 'undefined' ? globalThis.crypto : undefined);
+        if (c && typeof c.randomUUID === 'function') {
+            return c.randomUUID();
+        }
+        const b = new Uint8Array(16);
+        c.getRandomValues(b);
+        return [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+    }
+
     class WorkingCopyStore {
         /**
          * @param {IDBFactory} idb indexedDB
@@ -444,6 +479,10 @@
             }
             tx.objectStore(META).put({
                 source: source.name || '',
+                // Which working copy this is, for the anonymizer key store:
+                // a new id on every import, and whether it came from a zip.
+                copy: newCopyID(),
+                zip: source.zip === true,
                 importedAt: this.now(),
                 exportedAt: null,
                 changeSets: [],
@@ -599,6 +638,12 @@
             return thenPaths.some(p => now[p] !== then[p]);
         }
 
+        /** origin is this working copy, as the anonymizer key store records it. */
+        async origin() {
+            const state = await this.state();
+            return { kind: 'working-copy', name: (state && state.source) || '', copy: (state && state.copy) || '', zip: !!(state && state.zip) };
+        }
+
         async status() {
             const state = await this.state();
             const changed = await this.changedSinceExport();
@@ -669,10 +714,10 @@
         }
 
         /**
-         * save writes one named change set: {reason, files: [{path, data}]}
-         * (data null deletes the file). The store refuses it with a
-         * ConflictError, writing nothing, when any file it touches changed
-         * since it was read; a StoreError refuses anything but library
+         * save writes one named change set: {reason, files: [{path, data}],
+         * reads?: [path]} (data null deletes the file). The store refuses it
+         * with a ConflictError, writing nothing, when any file it touches or
+         * reads changed since it was read; a StoreError refuses anything but library
          * files. A PartialWriteError says which files were written: the
          * session records those as saved, so the next save of them isn't
          * taken for a conflict. Returns the change set's record.
@@ -680,7 +725,7 @@
         async save(changeSet) {
             const cs = normalizeChangeSet(changeSet);
             try {
-                await this.store.writeChangeSet(cs, this.expected(cs.files.map(f => f.path)));
+                await this.store.writeChangeSet(cs, this.expected(cs.files.map(f => f.path).concat(cs.reads)));
             } catch (err) {
                 if (err instanceof PartialWriteError) {
                     await this.recordSaved(cs.files.filter(f => err.written.includes(f.path)));

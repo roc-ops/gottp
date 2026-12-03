@@ -578,6 +578,106 @@ class GottpWasmBridge {
     }
 
     /**
+     * engineStep calls a person step, guard or way out of the editor. The
+     * response is the engine's; files are the files the step writes (path →
+     * Uint8Array, for the editor to write through its store), data a file to
+     * hand the person (a zip, failure reports), and secrets an
+     * anonymization's originals and reverse mapping ({originals, mapping}),
+     * which go only to the browser's key store.
+     * @returns {Promise<{result, error, problems, files, data, secrets}>}
+     */
+    async engineStep(name, files, options = {}) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        const out = this.gottp[name](files, JSON.stringify(options));
+        return this.stepOut(out);
+    }
+
+    stepOut(out) {
+        const resp = JSON.parse(out.response);
+        let secrets = null;
+        if (out.secrets) {
+            secrets = { originals: out.secrets.originals || {}, mapping: JSON.parse(out.secrets.mapping || '[]') };
+        }
+        return {
+            result: resp.result === undefined ? null : resp.result,
+            error: resp.error || '',
+            problems: resp.problems || [],
+            files: out.files || null,
+            data: out.data || null,
+            secrets,
+        };
+    }
+
+    /** engineApprove: library.Approve ({id, accepted, dry_run}). */
+    engineApprove(files, options) {
+        return this.engineStep('engineApprove', files, options);
+    }
+
+    /** engineGuard: the sample guard (guard.Scan) over the files ({paths}). */
+    engineGuard(files, options = {}) {
+        return this.engineCall('engineGuard', files, JSON.stringify(options));
+    }
+
+    /** engineGuardAccept: guard.Accept ({file, value, kind, reason, by, at, scope}). */
+    engineGuardAccept(files, options) {
+        return this.engineStep('engineGuardAccept', files, options);
+    }
+
+    /** engineAnonymize: guard.Anonymize ({paths, key, by, at}). */
+    engineAnonymize(files, options) {
+        return this.engineStep('engineAnonymize', files, options);
+    }
+
+    /** engineZipExport: library.ExportZip ({key?, by, at}); data is the zip. */
+    engineZipExport(files, options = {}) {
+        return this.engineStep('engineZipExport', files, options);
+    }
+
+    /** engineExportReports: failure reports through the guard ({paths, key?, by, at}). */
+    engineExportReports(files, options = {}) {
+        return this.engineStep('engineExportReports', files, options);
+    }
+
+    /** engineSaveGenerated: library.SaveGenerated (the Generate panel's save). */
+    engineSaveGenerated(files, options) {
+        return this.engineStep('engineSaveGenerated', files, options);
+    }
+
+    /** engineInit: a new library's files (library.Init, fresh id). */
+    async engineInit(options) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut(this.gottp.engineInit(JSON.stringify(options)));
+    }
+
+    /** engineNewKey: a fresh anonymizer key, as hex. */
+    async engineNewKey() {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut({ response: this.gottp.engineNewKey() });
+    }
+
+    /** engineReadKey: a key file's key, as hex, or why it isn't one. */
+    async engineReadKey(bytes) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut({ response: this.gottp.engineReadKey(bytes) });
+    }
+
+    /** engineKeyFile: a key's file contents, as gottp anonymize key export writes them. */
+    async engineKeyFile(hexKey) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut(this.gottp.engineKeyFile(hexKey));
+    }
+
+    /**
      * Convert JS value to JavaScript object
      */
     jsValueToObject(jsValue) {
