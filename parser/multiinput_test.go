@@ -3,6 +3,7 @@ package parser_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"reflect"
@@ -374,26 +375,137 @@ func checkResultFits(t *testing.T, v any) []byte {
 	return data
 }
 
-// Approve still refuses a multi-input parser (slice 3 of #477), and
-// writes nothing; Parse wants a set of captures (ParseInputs).
-func TestApproveMultiInputUnsupported(t *testing.T) {
+// Approve runs over a multi-input parser's sample sets: one approved
+// output per set, the diff against the current one, and the stamped
+// manifest. Parse wants a set of captures (ParseInputs).
+func TestApproveMultiInput(t *testing.T) {
 	p := loadMultiInput(t)
 	if _, err := p.Parse("x", []byte("Gi0/0 192.0.2.1 up\n"), nil); !errors.Is(err, parser.ErrMultiInputParse) {
 		t.Errorf("Parse: err = %v", err)
 	}
-	ar, err := p.Approve(&parser.ApproveOptions{GottpVersion: "v0.0.0-test", Accepted: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)})
+	at := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	ar, err := p.Approve(&parser.ApproveOptions{GottpVersion: "v0.0.0-test", Accepted: at})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ar.Passed || len(ar.Files) != 0 || len(ar.Changes) != 0 || ar.Failures[0].Rule != parser.RuleMultiInputUnsupported || len(ar.Samples) != 2 {
-		t.Errorf("approve = %+v", ar)
+	if !ar.Passed || len(ar.Failures) != 0 || len(ar.Samples) != 2 || len(ar.Reports) != 0 {
+		t.Fatalf("approve = %+v", ar)
 	}
-	ar, err = p.Approve(&parser.ApproveOptions{Sample: "edge-2", GottpVersion: "v0.0.0-test", Accepted: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)})
+	// edge-1's hand-written approved output is reformatted (changed, with
+	// no difference); edge-2 is new; then the manifest.
+	var got []string
+	for _, c := range ar.Changes {
+		got = append(got, c.Path+" "+c.Status)
+		if c.Status == parser.ChangeChanged && c.Sample != "" && len(c.Differences) != 0 {
+			t.Errorf("%s: differences %+v", c.Path, c.Differences)
+		}
+	}
+	want := []string{"expected/edge-1.json changed", "expected/edge-2.json new", "manifest.yaml changed"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("changes = %v, want %v", got, want)
+	}
+	edge2 := "[\n    {},\n    {\n        \"ver\": {\n            \"version\": \"1.2(3)A\"\n        }\n    }\n]\n"
+	if ar.Changes[1].Data != edge2 {
+		t.Errorf("edge-2.json = %q", ar.Changes[1].Data)
+	}
+	checkResultFits(t, ar)
+
+	// Write the files: the parser now checks clean.
+	f := multiInputParser(t)
+	for _, file := range ar.Files {
+		f[file.Path] = &fstest.MapFile{Data: file.Data}
+	}
+	q, err := parser.Load(f, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ar.Passed || len(ar.Files) != 0 || len(ar.Samples) != 1 || ar.Samples[0].Sample != "edge-2" {
+	if q.Manifest.Provenance.GottpVersion != "v0.0.0-test" || q.Manifest.Provenance.Accepted != "2026-12-03T10:00:00Z" {
+		t.Errorf("provenance = %+v", q.Manifest.Provenance)
+	}
+	cr, err := q.Check()
+	if err != nil || !cr.Passed {
+		t.Fatalf("check after approve = %+v, %v", cr, err)
+	}
+	// Approving again changes nothing.
+	ar, err = q.Approve(&parser.ApproveOptions{GottpVersion: "v0.0.0-test", Accepted: at})
+	if err != nil || !ar.Passed || len(ar.Files) != 0 {
+		t.Errorf("approve again = %+v, %v", ar, err)
+	}
+}
+
+// Approving one sample set of a multi-input parser judges only that set,
+// and keeps the old stamp while another set has no approved output.
+func TestApproveOneMultiInputSample(t *testing.T) {
+	p := loadMultiInput(t)
+	ar, err := p.Approve(&parser.ApproveOptions{Sample: "edge-2", GottpVersion: "v0.0.0-test", Accepted: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ar.Passed || len(ar.Samples) != 1 || ar.Samples[0].Sample != "edge-2" || len(ar.Files) != 2 || ar.StampKept != "" {
 		t.Errorf("approve edge-2 = %+v", ar)
+	}
+	// With edge-1's capture broken, approving edge-2 keeps the old stamp.
+	f := multiInputParser(t)
+	f["samples/edge-1/version.txt"] = &fstest.MapFile{Data: []byte("Example OS Software, Version 1.2(3)A\nsomething else\n")}
+	q, err := parser.Load(f, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ar, err = q.Approve(&parser.ApproveOptions{Sample: "edge-2", GottpVersion: "v0.0.0-test", Accepted: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)})
+	if err != nil || !ar.Passed || !strings.Contains(ar.StampKept, "edge-1 fails") {
+		t.Errorf("approve edge-2 beside a failing edge-1 = %+v, %v", ar, err)
+	}
+	// Approving the failing set itself fails, with its capture named and
+	// no file.
+	ar, err = q.Approve(&parser.ApproveOptions{Sample: "edge-1", GottpVersion: "v0.0.0-test", Accepted: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)})
+	if err != nil || ar.Passed || len(ar.Files) != 0 || len(ar.Reports) != 1 || ar.Reports[0].Inputs["version"] == "" {
+		t.Fatalf("approve failing edge-1 = %+v, %v", ar, err)
+	}
+	if f := ar.Samples[0].Gate1.Failures; len(f) == 0 || f[0].Input != "version" {
+		t.Errorf("failures = %+v", f)
+	}
+}
+
+// CaptureInputs parses a set of captures once and labels each value with
+// its input.
+func TestCaptureInputs(t *testing.T) {
+	p := loadMultiInput(t)
+	caps, err := p.CaptureInputs(map[string][]byte{
+		"interfaces": []byte("Gi0/0 192.0.2.1 up\r\n"),
+		"version":    []byte("Example OS Software, Version 1.2(3)A\nlab-rtr-alpha uptime is 3 days\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range caps {
+		got = append(got, fmt.Sprintf("%s:%d:%d %s=%s", c.Input, c.Line, c.Column, c.Variable, c.Value))
+	}
+	want := []string{
+		"interfaces:1:1 interfaces.name=Gi0/0",
+		"interfaces:1:7 interfaces.ip=192.0.2.1",
+		"interfaces:1:17 interfaces.status=up",
+		"version:1:30 ver.version=1.2(3)A",
+		"version:2:1 ver.dev=lab-rtr-alpha",
+		"version:2:25 ver.uptime=3 days",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("captures =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for name, set := range map[string]map[string][]byte{
+		"missing": {"interfaces": nil},
+		"extra":   {"interfaces": nil, "version": nil, "arp": nil},
+	} {
+		if _, err := p.CaptureInputs(set); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	single, err := parser.Load(os.DirFS(multiInputLibrary+"/example-os/1-2-3-a/show-version"), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := single.CaptureInputs(map[string][]byte{"a": nil}); !errors.Is(err, parser.ErrNotMultiInput) {
+		t.Errorf("single-command parser: err = %v", err)
 	}
 }
 
@@ -407,10 +519,6 @@ func TestEngineStepsRefuseMultiInput(t *testing.T) {
 			_, err := p.InferSchema(parser.InferOptions{NamespaceBase: "urn:example:parsers"})
 			return err
 		},
-		"AddSample": func() error {
-			_, err := p.AddSample(&parser.AddSampleRequest{Name: "edge-3", Text: []byte("x\n"), SoftwareVersion: "unknown", VersionSource: parser.VersionUnknown})
-			return err
-		},
 	}
 	for name, step := range steps {
 		if err := step(); !errors.Is(err, parser.ErrMultiInputUnsupported) {
@@ -422,5 +530,121 @@ func TestEngineStepsRefuseMultiInput(t *testing.T) {
 	}
 	if _, err := p.Gate2(); !errors.Is(err, parser.ErrNoSchema) {
 		t.Errorf("Gate2: err = %v", err)
+	}
+}
+
+// AddSample adds a multi-input parser's sample set: one capture per
+// declared input, byte for byte (CRLF and a BOM kept), with the manifest
+// entry last in the files' order and loading back as the same set.
+func TestAddSampleMultiInput(t *testing.T) {
+	p := loadMultiInput(t)
+	intf := []byte("\xef\xbb\xbfGi0/2 203.0.113.5 up\r\nGi0/3 203.0.113.6 down\r\n")
+	ver := []byte("Example OS Software, Version 1.2(3)A\r\nlab-rtr-beta uptime is 1 day\r\n")
+	files, err := p.AddSample(&parser.AddSampleRequest{
+		Name: "edge-3", Inputs: map[string][]byte{"interfaces": intf, "version": ver},
+		SoftwareVersion: "1.2(3)A", VersionSource: parser.VersionFromInput, VersionInput: "version",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	want := []string{"manifest.yaml", "samples/edge-3/interfaces.txt", "samples/edge-3/version.txt"}
+	if !reflect.DeepEqual(paths, want) {
+		t.Fatalf("files = %v", paths)
+	}
+	if string(files[1].Data) != string(intf) || string(files[2].Data) != string(ver) {
+		t.Errorf("captures not byte for byte: %q %q", files[1].Data, files[2].Data)
+	}
+	if !strings.Contains(string(files[0].Data), "  edge-3:\n    software_version: 1.2(3)A\n    version_source: input\n    version_input: version\n") {
+		t.Errorf("manifest:\n%s", files[0].Data)
+	}
+	f := multiInputParser(t)
+	for _, file := range files {
+		f[file.Path] = &fstest.MapFile{Data: file.Data}
+	}
+	q, err := parser.Load(f, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := q.Samples[2]
+	if s.Name != "edge-3" || len(s.Inputs) != 2 || string(s.Inputs[0].Text) != string(intf) || s.Expected != nil {
+		t.Errorf("sample = %+v", s)
+	}
+
+	// An empty capture listed as expect-empty, and an asserted version.
+	files, err = p.AddSample(&parser.AddSampleRequest{
+		Name: "edge-4", Inputs: map[string][]byte{"interfaces": {}, "version": []byte("Example OS Software, Version 9.9\n")},
+		SoftwareVersion: "9.9", VersionSource: parser.VersionAsserted, ExpectEmptyInputs: []string{"interfaces"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(files[0].Data), "  edge-4:\n    software_version: \"9.9\"\n    version_source: asserted\n    expect_empty:\n      - interfaces\n") || len(files[1].Data) != 0 {
+		t.Errorf("manifest:\n%s", files[0].Data)
+	}
+}
+
+// AddSample refuses a bad multi-input sample set, as it refuses a bad
+// single sample, capture by capture.
+func TestAddSampleMultiInputRefusals(t *testing.T) {
+	p := loadMultiInput(t)
+	good := func() *parser.AddSampleRequest {
+		return &parser.AddSampleRequest{
+			Name:            "edge-3",
+			Inputs:          map[string][]byte{"interfaces": []byte("Gi0/2 203.0.113.5 up\n"), "version": []byte("Example OS Software, Version 1.2(3)A\n")},
+			SoftwareVersion: "1.2(3)A", VersionSource: parser.VersionFromInput, VersionInput: "version",
+		}
+	}
+	if _, err := p.AddSample(good()); err != nil {
+		t.Fatalf("good: %v", err)
+	}
+	cases := map[string]struct {
+		change func(r *parser.AddSampleRequest)
+		want   string
+	}{
+		"missing capture":       {func(r *parser.AddSampleRequest) { delete(r.Inputs, "interfaces") }, "capture of interfaces is missing"},
+		"undeclared capture":    {func(r *parser.AddSampleRequest) { r.Inputs["arp"] = []byte("x\n") }, `"arp" is not one of the parser's inputs`},
+		"one text":              {func(r *parser.AddSampleRequest) { r.Text = []byte("x\n") }, "not one text"},
+		"expect_empty true":     {func(r *parser.AddSampleRequest) { r.ExpectEmpty = true }, "rather than expect_empty true"},
+		"empty capture":         {func(r *parser.AddSampleRequest) { r.Inputs["interfaces"] = []byte(" \r\n") }, "capture of input interfaces is empty"},
+		"NUL":                   {func(r *parser.AddSampleRequest) { r.Inputs["interfaces"] = []byte("a\x00b\n") }, "capture of input interfaces holds a NUL"},
+		"not UTF-8":             {func(r *parser.AddSampleRequest) { r.Inputs["version"] = []byte("\xff\n") }, "capture of input version is not valid UTF-8"},
+		"unknown expect-empty":  {func(r *parser.AddSampleRequest) { r.ExpectEmptyInputs = []string{"arp"} }, `expect-empty "arp"`},
+		"expect-empty twice":    {func(r *parser.AddSampleRequest) { r.ExpectEmptyInputs = []string{"interfaces", "interfaces"} }, "twice"},
+		"no version input":      {func(r *parser.AddSampleRequest) { r.VersionInput = "" }, "needs the version input"},
+		"unknown version input": {func(r *parser.AddSampleRequest) { r.VersionInput = "arp" }, `version input "arp" is not one`},
+		"empty version input": {func(r *parser.AddSampleRequest) {
+			r.Inputs["version"] = []byte{}
+			r.ExpectEmptyInputs = []string{"version"}
+		}, "can't show the version"},
+		"other version":           {func(r *parser.AddSampleRequest) { r.SoftwareVersion = "2.0" }, "confirmed by input version but the parser is for"},
+		"evidence with input":     {func(r *parser.AddSampleRequest) { r.Evidence = []byte("v\n") }, "capture of the version input is the evidence"},
+		"version input, asserted": {func(r *parser.AddSampleRequest) { r.VersionSource = parser.VersionAsserted }, "version_input version is given but version_source is asserted"},
+		"name clash":              {func(r *parser.AddSampleRequest) { r.Name = "edge-1" }, "already has a sample edge-1"},
+		"bad name":                {func(r *parser.AddSampleRequest) { r.Name = "Edge" }, "sample name"},
+	}
+	for name, c := range cases {
+		r := good()
+		c.change(r)
+		if files, err := p.AddSample(r); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: files %d, err = %v, want %q", name, len(files), err, c.want)
+		}
+	}
+	// A single-command parser refuses the set's fields.
+	single, err := parser.Load(os.DirFS(multiInputLibrary+"/example-os/1-2-3-a/show-version"), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]*parser.AddSampleRequest{
+		"inputs":        {Name: "x", Inputs: map[string][]byte{"a": nil}, SoftwareVersion: "unknown", VersionSource: parser.VersionUnknown},
+		"version input": {Name: "x", Text: []byte("a\n"), VersionInput: "a", SoftwareVersion: "1.2(3)A", VersionSource: parser.VersionFromInput},
+		"source input":  {Name: "x", Text: []byte("a\n"), SoftwareVersion: "1.2(3)A", VersionSource: parser.VersionFromInput},
+	} {
+		if _, err := single.AddSample(r); err == nil {
+			t.Errorf("single-command %s: no error", name)
+		}
 	}
 }

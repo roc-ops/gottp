@@ -19,8 +19,7 @@ const FormatVersion = 1
 
 // MultiInputFormatVersion is the parser folder format of a multi-input
 // parser: one that reads several commands' captures from one device
-// (Manifest.Inputs). This gottp loads, checks and parses it, but can't
-// approve it yet (RuleMultiInputUnsupported).
+// (Manifest.Inputs).
 const MultiInputFormatVersion = 2
 
 // MinInputs is the fewest inputs a multi-input parser declares.

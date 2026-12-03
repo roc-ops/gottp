@@ -111,27 +111,193 @@ func TestTestChecksMultiInput(t *testing.T) {
 	}
 }
 
-// Stamp refuses a multi-input parser, which can't be approved yet, even
-// when its test passes.
-func TestStampRefusesMultiInput(t *testing.T) {
+// Approve then stamp a multi-input parser on the fixture library: one
+// approved output per sample set, a test run that passes on the written
+// files, and a stamp that changes only gottp_version.
+func TestApproveAndStampMultiInput(t *testing.T) {
 	f := multiInputFS(t)
-	// Approve edge-2 by hand, so the test passes.
-	f[multiInputParser+"/expected/edge-2.json"] = &fstest.MapFile{Data: []byte(`[{}, {"ver": {"version": "1.2(3)A"}}]`)}
-	test, err := library.Test(f, &library.TestOptions{Paths: []string{multiInputParser}})
+	res, err := library.Approve(f, mustID(t, multiInputParser), library.ApproveOptions{GottpVersion: "v9.9.8", Accepted: stampAt})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !test.Passed {
-		t.Fatalf("test = %+v", test.Parsers)
+	fitsResultSchema(t, res)
+	want := []string{multiInputParser + "/expected/edge-1.json", multiInputParser + "/expected/edge-2.json", multiInputParser + "/manifest.yaml"}
+	if !res.Passed || !reflect.DeepEqual(filePaths(res.Files), want) || res.CaptureWarnings != nil {
+		t.Fatalf("approve = %+v, files %v", res, filePaths(res.Files))
 	}
-	res, err := library.Stamp(f, &library.StampOptions{GottpVersion: "v9.9.9", Paths: []string{multiInputParser}})
-	if !errors.Is(err, parser.ErrMultiInputUnsupported) || res != nil {
-		t.Errorf("stamp = %+v, %v", res, err)
+	applyFiles(f, res.Files)
+	test, err := library.Test(f, &library.TestOptions{Paths: []string{multiInputParser}, GottpVersion: "v9.9.8"})
+	if err != nil || !test.Passed {
+		t.Fatalf("test after approve = %+v, %v", test, err)
 	}
-	// The single-command parser alone still stamps.
-	res, err = library.Stamp(f, &library.StampOptions{GottpVersion: "v9.9.9", Paths: []string{singleParser}})
-	if err != nil || res.Refused || len(res.Files) != 1 {
-		t.Errorf("stamp single = %+v, %v", res, err)
+
+	before := string(f[multiInputParser+"/manifest.yaml"].Data)
+	st, err := library.Stamp(f, &library.StampOptions{GottpVersion: "v9.9.9", Paths: []string{multiInputParser}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fitsResultSchema(t, st)
+	if st.Refused || len(st.Files) != 1 || st.Files[0].Path != multiInputParser+"/manifest.yaml" {
+		t.Fatalf("stamp = %+v", st)
+	}
+	after := string(st.Files[0].Data)
+	if strings.Replace(before, "gottp_version: v9.9.8", "gottp_version: v9.9.9", 1) != after {
+		t.Errorf("stamp changed more than gottp_version:\n%s\n---\n%s", before, after)
+	}
+	applyFiles(f, st.Files)
+	if st, err = library.Stamp(f, &library.StampOptions{GottpVersion: "v9.9.9"}); err != nil || st.Refused || len(st.Files) != 1 || !reflect.DeepEqual(st.Current, []string{multiInputParser}) {
+		t.Errorf("stamp whole library = %+v, %v", st, err)
+	}
+}
+
+// Stamp refuses a multi-input parser whose test doesn't pass (here, edge-2
+// is unapproved), as any other.
+func TestStampRefusesFailingMultiInput(t *testing.T) {
+	f := multiInputFS(t)
+	st, err := library.Stamp(f, &library.StampOptions{GottpVersion: "v9.9.9", Paths: []string{multiInputParser}})
+	if err != nil || !st.Refused || len(st.Files) != 0 {
+		t.Errorf("stamp = %+v, %v", st, err)
+	}
+}
+
+// A generated multi-input parser's approval warns about captured values
+// the guard would miss in any capture of the set; the warning names the
+// variable, never the value.
+func TestApproveMultiInputCaptureWarnings(t *testing.T) {
+	f := multiInputFS(t)
+	m := multiInputParser + "/manifest.yaml"
+	f[m] = &fstest.MapFile{Data: []byte(strings.Replace(string(f[m].Data), "  generator: human\n", "  generator: model\n  allowlist_version: 3\n", 1))}
+	f[multiInputParser+"/samples/edge-1/version.txt"] = &fstest.MapFile{Data: []byte("Example OS Software, Version 1.2(3)A\nlab-rtr7 uptime is 3 days\n")}
+	res, err := library.Approve(f, mustID(t, multiInputParser+"/samples/edge-1"), library.ApproveOptions{GottpVersion: "v9.9.8", Accepted: stampAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Passed || !reflect.DeepEqual(res.CaptureWarnings, []parser.CaptureWarning{{Variable: "ver.dev", Kind: "hostname"}}) {
+		t.Errorf("approve = %+v, warnings %+v", res, res.CaptureWarnings)
+	}
+}
+
+// AddSample adds a sample set to a multi-input parser in the library: the
+// captures and the manifest, which loads with the new set.
+func TestAddSampleMultiInputInALibrary(t *testing.T) {
+	f := multiInputFS(t)
+	res, err := library.AddSample(f, mustID(t, multiInputParser), &parser.AddSampleRequest{
+		Name:            "edge-3",
+		Inputs:          map[string][]byte{"interfaces": []byte("Gi0/2 203.0.113.5 up\r\n"), "version": []byte("Example OS Software, Version 1.2(3)A\r\n")},
+		SoftwareVersion: "1.2(3)A", VersionSource: parser.VersionFromInput, VersionInput: "version",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{multiInputParser + "/manifest.yaml", multiInputParser + "/samples/edge-3/interfaces.txt", multiInputParser + "/samples/edge-3/version.txt"}
+	if !reflect.DeepEqual(res.Paths, want) || res.Sample != "edge-3" {
+		t.Fatalf("add = %+v", res)
+	}
+	applyFiles(f, res.Files)
+	lib, err := library.Load(f)
+	if err != nil || len(lib.Parsers[0].Samples) != 3 {
+		t.Fatalf("load: %v", err)
+	}
+	// A capture file that exists already (a stray one) is refused.
+	f = multiInputFS(t)
+	f[multiInputParser+"/samples/edge-3/interfaces.txt"] = &fstest.MapFile{Data: []byte("x\n")}
+	if _, err := library.AddSample(f, mustID(t, multiInputParser), &parser.AddSampleRequest{
+		Name: "edge-3", Inputs: map[string][]byte{"interfaces": []byte("x\n"), "version": []byte("x\n")},
+		SoftwareVersion: "unknown", VersionSource: parser.VersionUnknown,
+	}); err == nil {
+		t.Error("a stray sample folder: no error")
+	}
+}
+
+// NewParser makes a multi-input parser: format_version 2, name, inputs,
+// the template and an optional first sample set.
+func TestNewParserMultiInput(t *testing.T) {
+	f := multiInputFS(t)
+	tmpl := "<group name=\"arp*\" input=\"arp\">\n{{ ip }} {{ mac }}\n</group>\n<group name=\"ver\" input=\"version\">\nExample OS Software, Version {{ version }}\n</group>\n"
+	req := func() *library.NewParserRequest {
+		return &library.NewParserRequest{
+			Platform: "Example OS", SoftwareVersion: "1.2(3)A", Name: "arp with version",
+			Inputs:   map[string]string{"arp": "show arp", "version": "show version"},
+			Template: tmpl, Created: stampAt,
+		}
+	}
+	res, err := library.NewParser(f, req())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := "example-os/1-2-3-a/arp-with-version"
+	if res.Parser != dir || !reflect.DeepEqual(res.Paths, []string{dir + "/manifest.yaml", dir + "/template.ttp"}) {
+		t.Fatalf("new = %+v", res)
+	}
+	wantManifest := "format_version: 2\nplatform: Example OS\nsoftware_version: 1.2(3)A\nname: arp with version\ncommand_stem: arp-with-version\ninputs:\n  arp: show arp\n  version: show version\nprovenance:\n  generator: human\n  created: 2026-12-02T09:30:00Z\n"
+	if got := string(res.Files[0].Data); got != wantManifest {
+		t.Errorf("manifest =\n%s\nwant\n%s", got, wantManifest)
+	}
+
+	// With a first sample set.
+	r := req()
+	r.Sample = &parser.AddSampleRequest{
+		Name:            "lab-1",
+		Inputs:          map[string][]byte{"arp": {}, "version": []byte("Example OS Software, Version 1.2(3)A\n")},
+		SoftwareVersion: "1.2(3)A", VersionSource: parser.VersionFromInput, VersionInput: "version", ExpectEmptyInputs: []string{"arp"},
+	}
+	res, err = library.NewParser(f, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{dir + "/manifest.yaml", dir + "/samples/lab-1/arp.txt", dir + "/samples/lab-1/version.txt", dir + "/template.ttp"}
+	if !reflect.DeepEqual(res.Paths, want) || res.Sample != "lab-1" {
+		t.Fatalf("new with a sample = %+v", res)
+	}
+	applyFiles(f, res.Files)
+	test, err := library.Test(f, &library.TestOptions{Paths: []string{dir}})
+	if err != nil || test.Summary.SamplesUnapproved != 1 || test.Summary.SamplesFailed != 0 {
+		t.Errorf("test the new parser = %+v, %v", test.Summary, err)
+	}
+
+	// Refusals.
+	cases := map[string]struct {
+		change func(r *library.NewParserRequest)
+		want   string
+	}{
+		"command and name":     {func(r *library.NewParserRequest) { r.Command = "show arp" }, "not both"},
+		"no name":              {func(r *library.NewParserRequest) { r.Name = "" }, "needs a name"},
+		"one input":            {func(r *library.NewParserRequest) { r.Inputs = map[string]string{"arp": "show arp"} }, "at least 2 inputs"},
+		"name is a command":    {func(r *library.NewParserRequest) { r.Name = "Show  ARP" }, "the cleaned form of its own input arp's command"},
+		"same command twice":   {func(r *library.NewParserRequest) { r.Inputs["version"] = "show  ARP" }, "same command once cleaned"},
+		"bad input name":       {func(r *library.NewParserRequest) { r.Inputs["Ver"] = "show ver" }, `input name "Ver"`},
+		"control in a command": {func(r *library.NewParserRequest) { r.Inputs["arp"] = "show\tarp" }, "control character"},
+		"name has no letter":   {func(r *library.NewParserRequest) { r.Name = "--" }, "name \"--\" has no letter"},
+		"exists":               {func(r *library.NewParserRequest) { r.Name = "Interfaces With Version" }, "exists already"},
+		"routing": {func(r *library.NewParserRequest) {
+			r.Inputs = map[string]string{"arp": "show arp", "ver": "show version"}
+		}, ""},
+		"bad sample": {func(r *library.NewParserRequest) {
+			r.Sample = &parser.AddSampleRequest{Name: "lab-1", Inputs: map[string][]byte{"arp": []byte("x\n")}, SoftwareVersion: "unknown", VersionSource: parser.VersionUnknown}
+		}, "capture of version is missing"},
+	}
+	for name, c := range cases {
+		r := req()
+		c.change(r)
+		_, err := library.NewParser(multiInputFS(t), r)
+		if c.want == "" {
+			// A template that routes to an undeclared input still makes
+			// a parser: gate 1's input-routing reports it in the check.
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, c.want)
+		}
+	}
+	// A single-command parser takes no first sample.
+	if _, err := library.NewParser(multiInputFS(t), &library.NewParserRequest{
+		Platform: "Example OS", SoftwareVersion: "1.2(3)A", Command: "show arp", Template: tmpl, Created: stampAt,
+		Sample: &parser.AddSampleRequest{Name: "x"},
+	}); err == nil {
+		t.Error("single-command parser with a sample: no error")
 	}
 }
 

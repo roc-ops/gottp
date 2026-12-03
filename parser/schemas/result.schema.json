@@ -53,14 +53,13 @@
       "required": ["rule", "message"],
       "properties": {
         "rule": {
-          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Gate 1, multi-input routing: input-routing. Gate 2, multi-input parsers: input-group-name, input-output-shape. Check: no-samples, schema-missing, output-mismatch, approved-output. Approve: multi-input-unsupported (a multi-input parser, which this gottp checks but can't approve yet).",
+          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Gate 1, multi-input routing: input-routing. Gate 2, multi-input parsers: input-group-name, input-output-shape. Check: no-samples, schema-missing, output-mismatch, approved-output.",
           "enum": [
             "compile", "parse", "unmatched-line", "ignore-outside-void", "ignore-pattern", "catch-all",
             "uncaptured-digits", "outside-group", "double-match", "dropped-match", "allowlist", "input-routing",
             "schema-module", "schema-binding", "yang-error", "yang-warning", "empty-output", "expect-empty", "input-group-name", "input-output-shape",
             "non-finite-number",
-            "no-samples", "schema-missing", "output-mismatch", "approved-output",
-            "multi-input-unsupported"
+            "no-samples", "schema-missing", "output-mismatch", "approved-output"
           ]
         },
         "message": {"type": "string", "minLength": 1},
