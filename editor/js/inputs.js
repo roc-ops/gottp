@@ -201,7 +201,483 @@
         return order;
     }
 
+    // ---- The tabs (browser only) ------------------------------------------
+
+    /**
+     * InputTabs draws the Input pane's tabs and switches the input editor
+     * between them.
+     *
+     * Scratch pad: one tab per input, each with its own Monaco model (its
+     * view state is kept across switches), plus "+" and a ⋯ menu per tab
+     * (rename, duplicate, load from file, delete).
+     *
+     * Library mode (showSamples): the tabs are the open parser's samples,
+     * shown in one shared model (the library's code sets its text); the
+     * scratch models are left as they were until showScratch. "+" shows in
+     * sample mode only when onAddSample is set (Part 5b's "Add sample"), and
+     * samples have no ⋯ menu.
+     *
+     * opts: {container, editor, onChange(inputs), onSwitch(name),
+     * notify(msg, type), template(): string, confirm(msg): boolean,
+     * beforeSwitch()}. onChange gets the whole map after a tab action.
+     */
+    class InputTabs {
+        constructor(opts) {
+            this.container = opts.container;
+            this.editor = opts.editor;
+            this.onChange = opts.onChange || (() => {});
+            this.onSwitch = opts.onSwitch || (() => {});
+            this.beforeSwitch = opts.beforeSwitch || (() => {});
+            this.notify = opts.notify || (() => {});
+            this.template = opts.template || (() => '');
+            this.confirm = opts.confirm || (msg => window.confirm(msg));
+            this.prompt = opts.prompt || ((msg, v) => window.prompt(msg, v));
+            this.models = new Map(); // name -> {model, view}
+            this.active = null;
+            this.counts = {};
+            this.sampleMode = false;
+            this.samples = [];
+            this.selectedSample = null;
+            this.onSelectSample = null;
+            this.libraryModel = null;
+            // The hook Part 5b sets to add a sample from "+" in library mode.
+            this.onAddSample = null;
+            this.menu = null;
+            this.fileInput = null;
+            this.closeMenuOnClick = (e) => {
+                if (this.menu && !this.menu.contains(e.target)) {
+                    this.closeMenu();
+                }
+            };
+            this.closeMenuOnKey = (e) => {
+                if (e.key === 'Escape') {
+                    this.closeMenu();
+                }
+            };
+            this.setInputs({ [DEFAULT_INPUT]: '' });
+        }
+
+        names() {
+            return Array.from(this.models.keys());
+        }
+
+        /** setInputs replaces every scratch input (and leaves sample mode). */
+        setInputs(inputs, active) {
+            const map = normalizeSavedInputs(inputs);
+            const old = this.models;
+            this.models = new Map();
+            for (const [name, text] of Object.entries(map)) {
+                this.models.set(name, { model: monaco.editor.createModel(text, 'plaintext'), view: null });
+            }
+            this.counts = {};
+            this.sampleMode = false;
+            this.active = Object.prototype.hasOwnProperty.call(map, active) ? active : Object.keys(map)[0];
+            this.editor.setModel(this.models.get(this.active).model);
+            for (const m of old.values()) {
+                m.model.dispose();
+            }
+            this.render();
+        }
+
+        /** The selected tab's name: the input's, or in library mode the sample's. */
+        activeName() {
+            return this.sampleMode ? this.selectedSample : this.active;
+        }
+
+        /** The key of state.inputs the editor's text goes in. */
+        activeKey() {
+            return this.sampleMode ? DEFAULT_INPUT : this.active;
+        }
+
+        isSampleMode() {
+            return this.sampleMode;
+        }
+
+        /** select shows the named tab: an input, or in library mode a sample. */
+        select(name) {
+            if (this.sampleMode) {
+                if (name !== this.selectedSample && this.onSelectSample && this.samples.some(s => s.name === name)) {
+                    this.onSelectSample(name);
+                }
+                return;
+            }
+            if (name === this.active || !this.models.has(name)) {
+                return;
+            }
+            this.beforeSwitch();
+            const cur = this.models.get(this.active);
+            if (cur) {
+                cur.view = this.editor.saveViewState();
+            }
+            this.active = name;
+            const next = this.models.get(name);
+            this.editor.setModel(next.model);
+            if (next.view) {
+                this.editor.restoreViewState(next.view);
+            }
+            this.render();
+            this.onSwitch(name);
+        }
+
+        /** The scratch inputs' texts, in tab order. */
+        values() {
+            const out = {};
+            for (const [name, m] of this.models) {
+                out[name] = m.model.getValue();
+            }
+            return out;
+        }
+
+        /** The scratch input's model (for decorations), or null. */
+        modelOf(name) {
+            if (this.sampleMode) {
+                return name === DEFAULT_INPUT ? this.libraryModel : null;
+            }
+            const m = this.models.get(name);
+            return m ? m.model : null;
+        }
+
+        /** setCounts shows each tab's unmatched-line count (0 hides it). */
+        setCounts(counts) {
+            this.counts = counts || {};
+            this.render();
+        }
+
+        /**
+         * showSamples makes the tabs the open parser's samples. samples are
+         * {name, mark}; selected is the shown sample; onSelect(name) is
+         * library mode's selectSample.
+         */
+        showSamples(samples, selected, onSelect) {
+            if (!this.sampleMode) {
+                this.closeMenu();
+                const cur = this.models.get(this.active);
+                if (cur) {
+                    cur.view = this.editor.saveViewState();
+                }
+                if (!this.libraryModel || this.libraryModel.isDisposed()) {
+                    this.libraryModel = monaco.editor.createModel('', 'plaintext');
+                }
+                this.beforeSwitch();
+                this.editor.setModel(this.libraryModel);
+                this.sampleMode = true;
+                this.counts = {};
+            }
+            this.samples = Array.isArray(samples) ? samples.slice() : [];
+            this.selectedSample = selected;
+            this.onSelectSample = onSelect || null;
+            this.render();
+        }
+
+        markSelected(name) {
+            this.selectedSample = name;
+            this.render();
+        }
+
+        /**
+         * showScratch leaves sample mode: the scratch models come back with
+         * their text and tab. With inputs that differ from them (or none
+         * kept), the tabs are rebuilt from inputs.
+         */
+        showScratch(inputs) {
+            const wasSamples = this.sampleMode;
+            this.sampleMode = false;
+            this.samples = [];
+            this.selectedSample = null;
+            this.onSelectSample = null;
+            this.counts = {};
+            if (inputs && !sameInputs(this.values(), normalizeSavedInputs(inputs))) {
+                this.setInputs(inputs, this.active);
+                return;
+            }
+            if (wasSamples) {
+                const cur = this.models.get(this.active);
+                this.editor.setModel(cur.model);
+                if (cur.view) {
+                    this.editor.restoreViewState(cur.view);
+                }
+            }
+            this.render();
+        }
+
+        // ---- Tab actions --------------------------------------------------
+
+        changed() {
+            this.render();
+            this.onChange(this.values());
+        }
+
+        /** rebuild applies a new map to the models, keeping the ones whose name stays. */
+        rebuild(map, active, renamed) {
+            const old = this.models;
+            const keep = new Set();
+            this.models = new Map();
+            for (const [name, text] of Object.entries(map)) {
+                const from = renamed && renamed[1] === name ? renamed[0] : name;
+                const m = old.get(from);
+                if (m && !keep.has(from)) {
+                    keep.add(from);
+                    this.models.set(name, m);
+                } else {
+                    this.models.set(name, { model: monaco.editor.createModel(text, 'plaintext'), view: null });
+                }
+            }
+            const prev = this.active;
+            this.active = this.models.has(active) ? active : Object.keys(map)[0];
+            if (renamed) {
+                const n = this.counts[renamed[0]];
+                delete this.counts[renamed[0]];
+                if (n) {
+                    this.counts[renamed[1]] = n;
+                }
+            }
+            const switching = old.get(prev) !== this.models.get(this.active);
+            if (switching) {
+                this.beforeSwitch();
+                const cur = old.get(prev);
+                if (cur) {
+                    cur.view = this.editor.saveViewState();
+                }
+                this.editor.setModel(this.models.get(this.active).model);
+            }
+            for (const [name, m] of old) {
+                if (!keep.has(name)) {
+                    m.model.dispose();
+                }
+            }
+            if (switching) {
+                this.onSwitch(this.active);
+            }
+        }
+
+        add() {
+            if (this.sampleMode) {
+                if (typeof this.onAddSample === 'function') {
+                    this.onAddSample();
+                }
+                return;
+            }
+            const name = nextInputName(this.names());
+            this.rebuild(Object.assign(this.values(), { [name]: '' }), name);
+            this.changed();
+            this.select(name);
+        }
+
+        rename(name) {
+            const to = this.prompt(`Rename input "${name}" to:`, name);
+            if (to === null || to === undefined || to === name) {
+                return;
+            }
+            const err = validateInputName(to, this.names(), name);
+            if (err) {
+                this.notify(err, 'error');
+                return;
+            }
+            this.rebuild(renameInput(this.values(), name, to), this.active === name ? to : this.active, [name, to]);
+            this.changed();
+            if (templateMentionsInput(this.template(), name)) {
+                this.notify(`The template still routes input="${name}"; update it to ${to}`, 'warning');
+            }
+        }
+
+        duplicate(name) {
+            const d = duplicateInput(this.values(), name);
+            this.rebuild(d.inputs, this.active);
+            this.changed();
+            this.select(d.name);
+        }
+
+        loadFromFile(name) {
+            if (!this.fileInput) {
+                this.fileInput = document.createElement('input');
+                this.fileInput.type = 'file';
+                this.fileInput.hidden = true;
+                document.body.append(this.fileInput);
+            }
+            const input = this.fileInput;
+            input.value = '';
+            input.onchange = () => {
+                const file = input.files && input.files[0];
+                if (!file) {
+                    return;
+                }
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const m = this.models.get(name);
+                    if (!m || this.sampleMode) {
+                        return;
+                    }
+                    const text = String(reader.result);
+                    // An edit, so undo works and onDidChangeModelContent
+                    // runs for the shown input.
+                    m.model.pushEditOperations([], [{ range: m.model.getFullModelRange(), text }], () => null);
+                    if (name !== this.active) {
+                        this.changed();
+                    }
+                    this.notify(`Loaded ${file.name} into ${name}`, 'success');
+                };
+                reader.onerror = () => this.notify(`Couldn't read ${file.name}`, 'error');
+                reader.readAsText(file);
+            };
+            input.click();
+        }
+
+        remove(name) {
+            if (this.models.size <= 1) {
+                this.notify('The last input can\'t be deleted', 'warning');
+                return;
+            }
+            const m = this.models.get(name);
+            if (m && m.model.getValue() !== '' && !this.confirm(`Delete input "${name}" and its text?`)) {
+                return;
+            }
+            const names = this.names();
+            const i = names.indexOf(name);
+            const active = this.active === name ? names[i + 1 < names.length ? i + 1 : i - 1] : this.active;
+            delete this.counts[name];
+            this.rebuild(deleteInput(this.values(), name), active);
+            this.changed();
+        }
+
+        // ---- Drawing ------------------------------------------------------
+
+        render() {
+            const c = this.container;
+            if (!c) {
+                return;
+            }
+            const tabs = [];
+            if (this.sampleMode) {
+                for (const s of this.samples) {
+                    tabs.push(this.tab(s.name, `${s.mark ? s.mark + ' ' : ''}${s.name}`, s.name === this.selectedSample, false));
+                }
+            } else {
+                for (const name of this.models.keys()) {
+                    tabs.push(this.tab(name, name, name === this.active, true));
+                }
+            }
+            if (!this.sampleMode || typeof this.onAddSample === 'function') {
+                const plus = document.createElement('button');
+                plus.type = 'button';
+                plus.className = 'input-tab-add';
+                plus.textContent = '+';
+                plus.title = this.sampleMode ? 'Add sample' : 'New input';
+                plus.setAttribute('aria-label', plus.title);
+                plus.addEventListener('click', () => this.add());
+                tabs.push(plus);
+            }
+            c.replaceChildren(...tabs);
+            c.classList.toggle('sample-tabs', this.sampleMode);
+            const sel = c.querySelector('.input-tab.active');
+            if (sel && typeof sel.scrollIntoView === 'function') {
+                sel.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
+        }
+
+        tab(name, label, active, withMenu) {
+            const wrap = document.createElement('div');
+            wrap.className = 'input-tab' + (active ? ' active' : '');
+            wrap.dataset.name = name;
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'input-tab-label';
+            b.setAttribute('role', 'tab');
+            b.setAttribute('aria-selected', active ? 'true' : 'false');
+            b.title = this.sampleMode ? `Sample ${name}` : `Input ${name}`;
+            const text = document.createElement('span');
+            text.textContent = label;
+            b.append(text);
+            const n = this.counts[name];
+            if (n > 0) {
+                const count = document.createElement('span');
+                count.className = 'tab-count';
+                count.textContent = String(n);
+                count.title = `${n} unmatched line${n === 1 ? '' : 's'}`;
+                b.append(count);
+            }
+            b.addEventListener('click', () => this.select(name));
+            wrap.append(b);
+            if (withMenu) {
+                const menu = document.createElement('button');
+                menu.type = 'button';
+                menu.className = 'tab-menu';
+                menu.textContent = '⋯';
+                menu.title = `Actions for ${name}`;
+                menu.setAttribute('aria-label', `Input actions for ${name}`);
+                menu.setAttribute('aria-haspopup', 'menu');
+                menu.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this.openMenu(name, menu);
+                });
+                wrap.append(menu);
+            }
+            return wrap;
+        }
+
+        openMenu(name, anchor) {
+            const wasOpen = this.menu && this.menu.dataset.name === name;
+            this.closeMenu();
+            if (wasOpen) {
+                return;
+            }
+            const m = document.createElement('div');
+            m.className = 'input-tab-menu';
+            m.setAttribute('role', 'menu');
+            m.dataset.name = name;
+            const item = (text, fn, disabled, title) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.setAttribute('role', 'menuitem');
+                b.textContent = text;
+                b.disabled = !!disabled;
+                if (title) {
+                    b.title = title;
+                }
+                b.addEventListener('click', () => {
+                    this.closeMenu();
+                    fn();
+                });
+                m.append(b);
+            };
+            const last = this.models.size <= 1;
+            item('Rename…', () => this.rename(name));
+            item('Duplicate', () => this.duplicate(name));
+            item('Load from file…', () => this.loadFromFile(name));
+            item('Delete', () => this.remove(name), last, last ? 'The last input can\'t be deleted' : '');
+            document.body.append(m);
+            const r = anchor.getBoundingClientRect();
+            const w = m.offsetWidth;
+            m.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - w - 4))}px`;
+            m.style.top = `${r.bottom + 2}px`;
+            this.menu = m;
+            const first = m.querySelector('button:not([disabled])');
+            if (first) {
+                first.focus();
+            }
+            setTimeout(() => {
+                document.addEventListener('mousedown', this.closeMenuOnClick, true);
+                document.addEventListener('keydown', this.closeMenuOnKey, true);
+            }, 0);
+        }
+
+        closeMenu() {
+            if (this.menu) {
+                this.menu.remove();
+                this.menu = null;
+            }
+            document.removeEventListener('mousedown', this.closeMenuOnClick, true);
+            document.removeEventListener('keydown', this.closeMenuOnKey, true);
+        }
+    }
+
+    function sameInputs(a, b) {
+        const ka = Object.keys(a);
+        const kb = Object.keys(b);
+        return ka.length === kb.length && ka.every((k, i) => k === kb[i] && a[k] === b[k]);
+    }
+
     const api = {
+        InputTabs,
         DEFAULT_INPUT,
         validateInputName,
         nextInputName,

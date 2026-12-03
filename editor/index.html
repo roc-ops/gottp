@@ -302,7 +302,9 @@
             <div class="pane-container" data-pane="input">
                 <div class="pane-header">
                     <button class="pane-collapse" data-collapse="input" title="Collapse" aria-label="Collapse Input pane">‹</button>
-                    <span class="pane-title">Input Data</span>
+                    <!-- One tab per named input (js/inputs.js); in library
+                         mode, the open parser's samples. -->
+                    <div id="input-tabs" class="input-tabs" role="tablist" aria-label="Inputs"></div>
                     <select id="library-sample-select" class="format-select library-sample-select" title="Samples of the open parser" hidden></select>
                     <label class="word-wrap-toggle">
                         <input type="checkbox" id="input-word-wrap" checked>
