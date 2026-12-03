@@ -99,9 +99,16 @@ test('Add sample request: how the version is known, as gottp sample add asks', (
     assert.deepEqual(req({ version: '9.0', how: 'asserted' }).options, {
         parser: P, name: 'lab-3', text: SAMPLE, expect_empty: false, software_version: '9.0', version_source: 'asserted',
     });
-    assert.deepEqual(req({ version: ' 9.0 ', how: 'evidence', evidence: 'Other-OS 9.0\n' }).options, {
+    assert.deepEqual(req({ version: '9.0', how: 'evidence', evidence: 'Other-OS 9.0\n' }).options, {
         parser: P, name: 'lab-3', text: SAMPLE, expect_empty: false, software_version: '9.0', version_source: 'evidence', evidence: 'Other-OS 9.0\n',
     });
+    // Nothing is trimmed: the engine gets what was typed, as the gottp
+    // command gets its flags, and decides.
+    assert.equal(req({ version: ' 9.0 ', how: 'asserted' }).options.software_version, ' 9.0 ');
+    assert.match(req({ name: ' lab-3', how: 'unknown' }).error, /must start with/);
+    // The loaded file's name goes along, for the engine's check of it.
+    assert.equal(req({ how: 'unknown', sourceName: '10.20.30.40.txt' }).options.source_name, '10.20.30.40.txt');
+    assert.equal('source_name' in req({ how: 'unknown', sourceName: '' }).options, false);
     for (const unknown of [{ version: '', how: 'unknown' }, { version: 'unknown', how: 'unknown' }, { version: '', how: '' }]) {
         const o = req(unknown).options;
         assert.equal(o.software_version, 'unknown');
@@ -118,17 +125,27 @@ test('Add sample request: how the version is known, as gottp sample add asks', (
     assert.match(req({ name: '../x', how: 'unknown' }).error, /must start with/);
     assert.match(req({ name: 'dist-1', how: 'unknown' }).error, /already has a sample/);
     assert.match(req({ text: ' \n', how: 'unknown' }).error, /The sample is empty/);
+    assert.match(req({ text: '\u00a0\u3000\t', how: 'unknown' }).error, /The sample is empty/);
+    // A byte order mark isn't white space to the engine (Go's
+    // unicode.IsSpace), so a BOM-only sample goes to it, unlike JS trim().
+    assert.equal(req({ text: '\ufeff', how: 'unknown' }).options.text, '\ufeff');
+    assert.equal(steps.isBlank('\ufeff\n'), false);
+    assert.equal(steps.isBlank(' \r\n\u0085'), true);
     assert.equal(req({ text: '', how: 'unknown', expectEmpty: true }).options.expect_empty, true);
     assert.match(req({ text: 'a\u0000b', how: 'unknown' }).error, /NUL/);
     assert.match(steps.addSampleRequest('', base, []).error, /Open a parser/);
 });
 
 test('New parser request: identity and template required; the first sample optional', () => {
-    const form = { platform: ' Other-OS ', version: '9.1', command: 'show clock', template: '<group>\n{{ x }}\n</group>\n', sample: { name: '', text: '', how: '' } };
+    const form = { platform: 'Other-OS', version: '9.1', command: 'show clock', template: '<group>\n{{ x }}\n</group>\n', sample: { name: '', text: '', how: '' } };
     assert.deepEqual(steps.newParserRequest(form).options, { platform: 'Other-OS', software_version: '9.1', command: 'show clock', template: form.template });
     for (const [k, msg] of [['platform', /platform/], ['version', /software version/], ['command', /command/], ['template', /template/]]) {
-        assert.match(steps.newParserRequest(Object.assign({}, form, { [k]: ' ' })).error, msg);
+        assert.match(steps.newParserRequest(Object.assign({}, form, { [k]: '' })).error, msg);
     }
+    assert.match(steps.newParserRequest(Object.assign({}, form, { template: ' \n' })).error, /template/);
+    // Nothing is trimmed: the engine decides on white space, as for gottp
+    // parser new's flags.
+    assert.deepEqual(steps.newParserRequest(Object.assign({}, form, { platform: ' Other-OS ', command: ' ' })).options, { platform: ' Other-OS ', software_version: '9.1', command: ' ', template: form.template });
     const withSample = steps.newParserRequest(Object.assign({}, form, { sample: { name: 'lab-1', text: SAMPLE, version: '9.1', how: 'asserted' } }));
     assert.deepEqual(withSample.options.sample, { name: 'lab-1', text: SAMPLE, expect_empty: false, software_version: '9.1', version_source: 'asserted' });
     assert.match(steps.newParserRequest(Object.assign({}, form, { sample: { name: 'Lab', text: SAMPLE, how: 'unknown' } })).error, /^First sample: /);
@@ -242,18 +259,86 @@ test('Add sample: a model-made parser no person approved stays unapproved', asyn
     assert.equal(p.passed, false);
 });
 
-test('Add sample: an engine answer writing outside the parser folder is refused, writing nothing', async () => {
-    const wc = await workingCopy(new FakeIndexedDB());
+test('Add sample: an engine answer writing outside the parser folder, or any other file in it, is refused, writing nothing', async () => {
+    const wc = await workingCopy(new FakeIndexedDB(), libraryMap({ [`${P}/samples/lab-3.txt`]: 'old\n', [`${P}/evidence/lab-3-version.txt`]: 'old\n' }));
     const ctx = await context(wc, null);
-    for (const bad of [`${P}/expected/lab-3.json`, `${P}/guard.yaml`, 'other-os/9-0/show-version/manifest.yaml', 'library.yaml']) {
+    // Outside the folder; approved output or guard.yaml; another file in
+    // the folder (an existing one, or a new one); another sample's name.
+    for (const bad of [`${P}/expected/lab-3.json`, `${P}/guard.yaml`, 'other-os/9-0/show-version/manifest.yaml', 'library.yaml',
+        `${P}/template.ttp`, `${P}/samples/dist-1.txt`, `${P}/notes.txt`, `${P}/samples/lab-4.txt`]) {
         ctx.engine = {
             engineAddSample: async () => ({ result: { parser: P, sample: 'lab-3', guard: { findings: [] } }, error: '', problems: [], files: { [`${P}/samples/lab-3.txt`]: enc('x\n'), [bad]: enc('{}') } }),
         };
         const r = await steps.addSample(ctx, { parser: P, name: 'lab-3' });
-        assert.equal(r.status, 'error');
+        assert.equal(r.status, 'error', bad);
         assert.match(r.error, /refusing to write/);
     }
+    // The sample's own paths, when they exist already (only the manifest
+    // may be replaced).
+    for (const existing of [`${P}/samples/lab-3.txt`, `${P}/evidence/lab-3-version.txt`]) {
+        ctx.engine = {
+            engineAddSample: async () => ({ result: { parser: P, sample: 'lab-3', guard: { findings: [] } }, error: '', problems: [], files: { [`${P}/manifest.yaml`]: enc('m'), [existing]: enc('x\n') } }),
+        };
+        const r = await steps.addSample(ctx, { parser: P, name: 'lab-3' });
+        assert.equal(r.status, 'error', existing);
+        assert.match(r.error, new RegExp(`refusing to write ${existing}`));
+    }
+    // A sample other than the one asked for.
+    ctx.engine = {
+        engineAddSample: async () => ({ result: { parser: P, sample: 'lab-4', guard: { findings: [] } }, error: '', problems: [], files: { [`${P}/manifest.yaml`]: enc('m'), [`${P}/samples/lab-4.txt`]: enc('x\n') } }),
+    };
+    assert.equal((await steps.addSample(ctx, { parser: P, name: 'lab-3' })).status, 'error');
     assert.deepEqual(await wc.history(), []);
+});
+
+test('Add sample and New parser: a file named like an address or a dotted host name is refused, though its cleaned name isn\'t', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const dir = new FakeDirectoryHandle('lib');
+    for (const [p, s] of Object.entries(LIBRARY)) {
+        await dir.put(p, s);
+    }
+    dir.writes.length = 0;
+    const ctx = await context(new ls.FolderStore(dir), bridge);
+    for (const [file, kind] of [['10.20.30.40.txt', 'ipv4'], ['core-rtr1.corp-lab.zz.txt', 'hostname']]) {
+        // The form suggests the cleaned name and sends the file's own.
+        const { el, nodes } = fakeEl();
+        const view = dialogs.addSampleView(el, { parser: P, loadText: async (f) => ({ text: f.text }), suggestName: steps.suggestSampleName });
+        const input = byId(nodes, 'lib-add-sample-file');
+        input.files = [{ name: file, text: SAMPLE }];
+        await input.listeners.change();
+        const form = view.read();
+        assert.equal(form.name, steps.suggestSampleName(file));
+        assert.equal(form.sourceName, file);
+        const req = steps.addSampleRequest(P, Object.assign(form, { how: 'unknown' }), ['dist-1']);
+        assert.equal(req.error, undefined);
+        const r = await steps.addSample(ctx, req.options);
+        assert.equal(r.status, 'error', file);
+        assert.match(r.error, new RegExp(`^the sample file's name looks like an? ${kind} .*names must not identify a device or a network; type another name$`));
+        assert.equal(r.error.includes(file.replace(/\.txt$/, '')), false, 'shows the name unmasked');
+        // Typing over the loaded text keeps the file's name, so the check
+        // still runs; a name the person typed instead is theirs.
+        const text = byId(nodes, 'lib-add-sample-text');
+        text.value = 'typed 192.0.2.1\n';
+        text.listeners.input();
+        assert.equal(view.read().sourceName, file);
+        // New parser's first sample: the same.
+        const np = steps.newParserRequest({
+            platform: 'Other-OS', version: '9.1', command: 'show ip arp',
+            template: '<group name="arp*">\n{{ ip }} {{ mac }} {{ interface }}\n</group>\n',
+            sample: Object.assign({}, form, { how: 'unknown' }),
+        });
+        assert.equal(np.options.sample.source_name, file);
+        const r2 = await steps.newParser(ctx, np.options);
+        assert.equal(r2.status, 'error', file);
+        assert.match(r2.error, /^the sample file's name looks like/);
+    }
+    const typed = await steps.addSample(ctx, steps.addSampleRequest(P, { name: 'lab-5', text: SAMPLE, how: 'unknown', sourceName: '10.20.30.40.txt' }, ['dist-1']).options);
+    assert.equal(typed.status, 'added', JSON.stringify(typed));
+    assert.deepEqual(dir.writes.sort(), [`${P}/manifest.yaml`, `${P}/samples/lab-5.txt`]);
 });
 
 test('New parser: writes only new files (and platform.yaml for a new platform), generator human, with an optional first sample', async (t) => {
@@ -440,8 +525,11 @@ test('New parser form: reads the identity, template and first sample; the sample
     const { el, nodes } = fakeEl();
     const view = dialogs.newParserView(el, { platforms: ['Other-OS', 'Example OS'] });
     assert.deepEqual(nodes.filter(n => n.tag === 'option' && n.attrs.value && !['asserted', 'evidence', 'unknown'].includes(n.attrs.value)).map(n => n.attrs.value), ['Other-OS', 'Example OS']);
-    byId(nodes, 'lib-new-parser-platform').value = ' Other-OS ';
+    byId(nodes, 'lib-new-parser-platform').value = 'Other-OS';
     const version = byId(nodes, 'lib-new-parser-version');
+    // The first sample starts with no version, so "how known" is unknown.
+    const how = byId(nodes, 'lib-new-parser-sample-how');
+    assert.equal(how.value, 'unknown');
     version.value = '9.1';
     version.listeners.change();
     byId(nodes, 'lib-new-parser-command').value = 'show clock';
@@ -450,5 +538,27 @@ test('New parser form: reads the identity, template and first sample; the sample
     assert.equal(form.platform, 'Other-OS');
     assert.equal(form.sample.name, '');
     assert.equal(byId(nodes, 'lib-new-parser-sample-version').value, '9.1');
+    // The filled-in version shows, and "how known" is the person's choice
+    // again, so the version isn't dropped.
+    assert.equal(how.value, '');
+    assert.equal(nodes.find(n => n.children.includes(byId(nodes, 'lib-new-parser-sample-version'))).hidden, false);
+    assert.equal(form.sample.version, '9.1');
+    assert.match(steps.newParserRequest(Object.assign({}, form, { sample: Object.assign({}, form.sample, { name: 'lab-1', text: SAMPLE }) })).error, /First sample: Say how software version 9\.1 is known/);
     assert.deepEqual(steps.newParserRequest(form).options, { platform: 'Other-OS', software_version: '9.1', command: 'show clock', template: '<group>\n{{ x }}\n</group>\n' });
+});
+
+test('New parser form: a loaded template is kept byte for byte; typing replaces it', async () => {
+    const { el, nodes } = fakeEl();
+    const view = dialogs.newParserView(el, { loadText: async (f) => ({ text: f.text }) });
+    const TMPL = '<group name="x">\r\n{{ x }}\r\n</group>\r\n';
+    const file = byId(nodes, 'lib-new-parser-template-file');
+    const template = byId(nodes, 'lib-new-parser-template');
+    file.files = [{ name: 'x.ttp', text: TMPL }];
+    await file.listeners.change();
+    // A real text area would give the CRLF back as LF.
+    template.value = TMPL.replace(/\r\n/g, '\n');
+    assert.equal(view.read().template, TMPL);
+    template.value = 'typed\n';
+    template.listeners.input();
+    assert.equal(view.read().template, 'typed\n');
 });

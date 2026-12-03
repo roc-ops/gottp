@@ -48,7 +48,7 @@ test('the deploy stamps the URLs with the commit', () => {
     const yml = fs.readFileSync(path.join(EDITOR, '..', '.github/workflows/pages.yml'), 'utf8');
     const step = yml.slice(yml.indexOf("Stamp the editor's URLs with the commit"));
     assert.match(step, /sed -i "s\/\?v=dev\\"\/\?v=\$\{stamp\}\\"\/g" index\.html/);
-    assert.ok(yml.indexOf('Stamp the editor') < yml.indexOf('upload-pages-artifact'), 'stamped after the upload');
+    assert.ok(yml.indexOf('Stamp the editor') < yml.indexOf('upload-pages-artifact'), 'stamped before the upload');
     // What the step does, on this index.html: every stamp replaced.
     const stamped = html.replace(/\?v=dev"/g, '?v=0123456789ab"');
     assert.equal(/\?v=dev"/.test(stamped), false);

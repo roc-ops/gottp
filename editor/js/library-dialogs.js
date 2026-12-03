@@ -293,10 +293,13 @@
      * an evidence file, or unknown), the evidence file, and expect empty.
      * opts: {idPrefix, version (the parser's, to start from), loadText(file,
      * what) → Promise<{text} | {error}>, suggestName(fileName) → string,
-     * notify(msg)}. Returns {node, read, startVersion}: read() gives the form, {name,
-     * text, version, how, evidence, expectEmpty, fileName}; it decides
-     * nothing (LibrarySteps.sampleOptions checks it, and the engine
-     * decides).
+     * notify(msg)}. Returns {node, read, startVersion}: read() gives the
+     * form, {name, text, version, how, evidence, expectEmpty, fileName,
+     * sourceName}, untrimmed; it decides nothing (LibrarySteps.sampleOptions
+     * checks it, and the engine decides). sourceName is the name of the
+     * file last loaded, kept when its text is replaced by typing, so the
+     * engine can check the file's own name whenever the sample's name is
+     * that name cleaned.
      *
      * A loaded file's text is kept as read, byte for byte (a text area
      * would turn its CRLF line ends into LF); typing in the text area
@@ -328,6 +331,7 @@
         let loaded = null; // {text, fileName}: the file as read
         let evidenceText = null;
         let suggested = '';
+        let sourceName = ''; // the name of the sample file last loaded
         how.addEventListener('change', () => {
             evidenceBox.hidden = how.value !== 'evidence';
             versionBox.hidden = how.value === 'unknown';
@@ -357,6 +361,7 @@
                 return;
             }
             loaded = r;
+            sourceName = r.fileName;
             text.value = r.text;
             fileNote.textContent = ` ${r.fileName}, kept byte for byte (typing here replaces it)`;
             if (typeof opts.suggestName === 'function' && (name.value === '' || name.value === suggested)) {
@@ -378,18 +383,29 @@
             evidenceBox,
             el('label', { class: 'lib-field' }, expectEmpty, el('span', { text: ' expect empty (the command legitimately prints nothing)' })));
         const read = () => ({
-            name: name.value.trim(),
+            name: name.value,
             text: loaded ? loaded.text : text.value,
-            version: how.value === 'unknown' ? '' : version.value.trim(),
+            version: how.value === 'unknown' ? '' : version.value,
             how: how.value,
             evidence: how.value === 'evidence' ? evidenceText : null,
             expectEmpty: !!expectEmpty.checked,
             fileName: loaded ? loaded.fileName : '',
+            sourceName,
         });
-        /** startVersion fills in the version, when none is typed yet. */
+        /**
+         * startVersion fills in the version, when none is typed yet. A
+         * known version has no "how known" yet (the person chooses, as
+         * for Add sample), so "unknown" is reset to "choose…" and the
+         * version shows, rather than the filled-in version being dropped.
+         */
         const startVersion = (v) => {
             if (version.value === '' && v && v !== 'unknown') {
                 version.value = v;
+                if (how.value === 'unknown') {
+                    how.value = '';
+                    versionBox.hidden = false;
+                    evidenceBox.hidden = true;
+                }
             }
         };
         return { node, read, startVersion };
@@ -424,6 +440,13 @@
         const command = el('input', { type: 'text', class: 'lib-input', id: 'lib-new-parser-command', placeholder: 'the full command, such as show ip arp (no alias)', autocomplete: 'off', spellcheck: 'false' });
         const template = el('textarea', { class: 'lib-input lib-textarea', id: 'lib-new-parser-template', rows: '8', spellcheck: 'false', placeholder: 'the template (template.ttp)', text: opts.template || '' });
         const templateFile = el('input', { type: 'file', id: 'lib-new-parser-template-file', accept: '.ttp,.txt,text/plain' });
+        // A loaded template is kept byte for byte, as gottp parser new
+        // writes its --template file (the text area would turn CRLF into
+        // LF); typing replaces it.
+        let loadedTemplate = null;
+        template.addEventListener('input', () => {
+            loadedTemplate = null;
+        });
         templateFile.addEventListener('change', async () => {
             const f = templateFile.files && templateFile.files[0];
             if (!f || typeof opts.loadText !== 'function') {
@@ -437,11 +460,12 @@
                 }
                 return;
             }
+            loadedTemplate = r.text;
             template.value = r.text;
         });
         const sample = sampleFields(el, Object.assign({}, opts, { idPrefix: 'lib-new-parser-sample', version: '' }));
         // The first sample's version starts as the parser's.
-        version.addEventListener('change', () => sample.startVersion(version.value.trim()));
+        version.addEventListener('change', () => sample.startVersion(version.value));
         const node = el('div', { class: 'lib-new-parser' },
             el('p', { text: 'Create a new, human-made parser (provenance generator human). Its folders are named from the platform, software version and command; the engine refuses a parser that exists already, under any spelling.' }),
             el('label', { class: 'lib-field' }, el('span', { text: 'Platform: ' }), platform),
@@ -454,10 +478,10 @@
                 el('summary', { text: 'First sample (optional)' }),
                 sample.node));
         const read = () => ({
-            platform: platform.value.trim(),
-            version: version.value.trim(),
-            command: command.value.trim(),
-            template: template.value,
+            platform: platform.value,
+            version: version.value,
+            command: command.value,
+            template: loadedTemplate !== null ? loadedTemplate : template.value,
             sample: sample.read(),
         });
         return { node, read };

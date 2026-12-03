@@ -585,6 +585,16 @@
     }
 
     /**
+     * isBlank is whether text is only white space as the engine counts it
+     * (Go's unicode.IsSpace, which bytes.TrimSpace uses): unlike JS trim(),
+     * a byte order mark is not white space, so a sample holding only a BOM
+     * is not empty to the engine either.
+     */
+    function isBlank(text) {
+        return /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/.test(text);
+    }
+
+    /**
      * decodeText reads a file's bytes as the text the engine gets, exactly:
      * UTF-8, a byte order mark kept, and no NUL. {text} or {error}.
      */
@@ -603,28 +613,37 @@
 
     /**
      * sampleOptions builds the engine's options for one new sample from the
-     * Add sample form ({name, text, version, how, evidence, expectEmpty};
-     * how is 'evidence', 'asserted' or 'unknown'), as gottp sample add
-     * builds them from its flags: no version is unknown, a version says how
-     * it is known, and evidence goes only with 'evidence'. {options} or
-     * {error}; existing are the parser's sample names.
+     * Add sample form ({name, text, version, how, evidence, expectEmpty,
+     * sourceName}; how is 'evidence', 'asserted' or 'unknown'; sourceName
+     * is the name of the file the sample was last loaded from), as gottp
+     * sample add builds them from its flags: no version is unknown, a
+     * version says how it is known, and evidence goes only with 'evidence'.
+     * Nothing is trimmed: what the person typed goes to the engine as
+     * typed, as the gottp command's flags do. The file's name goes too
+     * (source_name): when the sample's name is that file's name cleaned,
+     * the engine checks the file's own name with the sample guard first, as
+     * gottp sample add does. {options} or {error}; existing are the
+     * parser's sample names.
      */
     function sampleOptions(form, existing) {
-        const name = (form.name || '').trim();
+        const name = form.name || '';
         const bad = checkSampleName(name, existing);
         if (bad) {
             return { error: bad };
         }
         const text = form.text === undefined || form.text === null ? '' : String(form.text);
-        if (!form.expectEmpty && text.trim() === '') {
+        if (!form.expectEmpty && isBlank(text)) {
             return { error: 'The sample is empty: paste or load its text, or tick "expect empty" when the command legitimately prints nothing.' };
         }
         if (text.includes('\u0000')) {
             return { error: 'The sample holds a NUL byte.' };
         }
-        const version = (form.version || '').trim();
+        const version = form.version || '';
         const hasEvidence = form.evidence !== undefined && form.evidence !== null;
         const o = { name, text, expect_empty: !!form.expectEmpty };
+        if (form.sourceName) {
+            o.source_name = String(form.sourceName);
+        }
         if (version === '' || version === 'unknown') {
             if (hasEvidence || form.how === 'asserted' || form.how === 'evidence') {
                 return { error: 'Evidence and "asserted" say how a software version is known: give the version too, or choose unknown.' };
@@ -668,13 +687,14 @@
      * form ({platform, version, command, template, sample?}: sample is the
      * optional first sample's form, used when it has a name or text).
      * {options} or {error}. The engine decides the rest (folder names,
-     * clashes, the platform's spelling, the template compiling).
+     * clashes, the platform's spelling, the template compiling). Nothing
+     * is trimmed, as for gottp parser new's flags.
      */
     function newParserRequest(form) {
         const o = {
-            platform: (form.platform || '').trim(),
-            software_version: (form.version || '').trim(),
-            command: (form.command || '').trim(),
+            platform: form.platform || '',
+            software_version: form.version || '',
+            command: form.command || '',
             template: form.template || '',
         };
         for (const [k, what] of [['platform', 'the platform'], ['software_version', 'the software version (or unknown)'], ['command', 'the command']]) {
@@ -682,11 +702,11 @@
                 return { error: `A new parser needs ${what}.` };
             }
         }
-        if (o.template.trim() === '') {
+        if (isBlank(o.template)) {
             return { error: 'A new parser needs a template.' };
         }
         const s = form.sample;
-        if (s && ((s.name || '').trim() !== '' || (s.text || '') !== '' || s.expectEmpty)) {
+        if (s && ((s.name || '') !== '' || (s.text || '') !== '' || s.expectEmpty)) {
             const r = sampleOptions(s, []);
             if (r.error) {
                 return { error: `First sample: ${r.error}` };
@@ -711,7 +731,9 @@
      * request (the name rule, a clash, the guard on the name, how the
      * version is known) and returns the new sample, its version evidence
      * and the manifest with the new, unapproved entry, all inside the
-     * parser's folder; they are written as one change set, made from the
+     * parser's folder. The editor writes only the sample, its evidence and
+     * the manifest (no other path, and no file but the manifest that
+     * exists already); they are written as one change set, made from the
      * parser's files as read (refused when any changed since). The result
      * carries the sample guard's findings in the new files. Adding a
      * sample approves nothing and changes no provenance. Statuses: error,
@@ -724,9 +746,12 @@
         }
         const r = res.result;
         const out = written(res.files);
-        const bad = outsideWrites(out.map(f => f.path), r.parser);
-        if (bad.length > 0 || r.parser !== options.parser) {
-            return { status: 'error', error: `refusing to write ${bad.join(', ') || r.parser}: adding a sample writes only inside ${options.parser}`, problems: [] };
+        const dir = options.parser;
+        const may = [`${dir}/manifest.yaml`, `${dir}/samples/${options.name}.txt`, `${dir}/evidence/${options.name}-version.txt`];
+        const paths = out.map(f => f.path);
+        const bad = outsideWrites(paths, dir).concat(paths.filter(p => !may.includes(p) || (p !== may[0] && ctx.files.has(p))));
+        if (bad.length > 0 || r.parser !== dir || r.sample !== options.name) {
+            return { status: 'error', error: `refusing to write ${[...new Set(bad)].join(', ') || r.parser}: adding a sample writes only its sample, its version evidence and the manifest, inside ${dir}`, problems: [] };
         }
         const record = await ctx.session.save({ reason: `add sample ${r.sample} to ${r.parser}`, files: out, reads: filesUnder(ctx, r.parser) });
         return { status: 'added', result: r, files: out, record };
@@ -784,6 +809,7 @@
         saveGenerated,
         parserDirOf,
         cleanName,
+        isBlank,
         checkSampleName,
         suggestSampleName,
         decodeText,

@@ -292,3 +292,49 @@ func TestNewParserRefusals(t *testing.T) {
 		t.Error("took a bad path")
 	}
 }
+
+// A sample named from its file's name (the editor's suggestion, as gottp
+// sample add names one with no --name) is refused when the file's own name
+// looks like an address or a dotted host name, though the cleaned name
+// alone wouldn't be; the refusal is the gottp command's, masked. A name the
+// person typed in place of the suggestion is theirs, as --name is.
+func TestAddSampleChecksTheFilesOwnName(t *testing.T) {
+	for _, tc := range []struct{ file, clean, kind string }{
+		{"10.20.30.40.txt", "10-20-30-40", "ipv4"},
+		{`C:\samples\10.20.30.40.txt`, "10-20-30-40", "ipv4"},
+		{"core-rtr1.corp-lab.zz.txt", "core-rtr1-corp-lab-zz", "hostname"},
+		{"dir/core-rtr1.corp-lab.zz.txt", "core-rtr1-corp-lab-zz", "hostname"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			// The cleaned name alone passes the guard.
+			_, resp := bridge.AddSample(files(t), bridge.AddSampleOptions{Parser: pArpPass, Name: tc.clean, Text: newSampleText})
+			if e := decode(t, resp).Error; e != "" {
+				t.Fatalf("the cleaned name alone: %s", e)
+			}
+			opts := bridge.AddSampleOptions{Parser: pArpPass, Name: tc.clean, Text: newSampleText, SourceName: tc.file}
+			w, resp := bridge.AddSample(files(t), opts)
+			got := decode(t, resp)
+			if w != nil || got.Result != nil || !strings.HasPrefix(got.Error, "the sample file's name looks like") || !strings.Contains(got.Error, "names must not identify a device or a network; type another name") {
+				t.Fatalf("got %d files, %+v", len(w), got)
+			}
+			if !strings.Contains(got.Error, tc.kind) || strings.Contains(got.Error, "10.20.30.40") || strings.Contains(got.Error, "corp-lab.zz") {
+				t.Errorf("not the masked preview of a %s: %s", tc.kind, got.Error)
+			}
+			// The same for New parser's first sample.
+			np := bridge.NewParserOptions{Platform: "Other-OS", SoftwareVersion: "9.1", Command: "show ip arp", Template: "<group name=\"arp\">\n{{ ip }} {{ mac }} {{ interface }}\n</group>\n", Created: testAt, Sample: &opts}
+			w, resp = bridge.NewParser(files(t), np)
+			if got := decode(t, resp); w != nil || !strings.HasPrefix(got.Error, "the sample file's name looks like") {
+				t.Errorf("New parser's first sample: %d files, %+v", len(w), got)
+			}
+			// A name the person typed instead is checked as itself.
+			opts.Name = "lab-3"
+			if _, resp := bridge.AddSample(files(t), opts); decode(t, resp).Error != "" {
+				t.Errorf("a typed name: %s", decode(t, resp).Error)
+			}
+		})
+	}
+	// An ordinary file name passes.
+	if _, resp := bridge.AddSample(files(t), bridge.AddSampleOptions{Parser: pArpPass, Name: "lab-3", Text: newSampleText, SourceName: "Lab 3.txt"}); decode(t, resp).Error != "" {
+		t.Errorf("Lab 3.txt: %s", decode(t, resp).Error)
+	}
+}

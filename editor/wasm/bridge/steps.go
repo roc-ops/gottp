@@ -651,6 +651,13 @@ type AddSampleOptions struct {
 	Evidence *string `json:"evidence"`
 	// ExpectEmpty marks a sample whose command legitimately prints nothing.
 	ExpectEmpty bool `json:"expect_empty"`
+	// SourceName is the name of the file the sample was loaded from, as
+	// the person's system gave it (empty for a pasted sample). When Name
+	// is that file's name cleaned (the name the editor suggests, as gottp
+	// sample add names a sample with no --name), the file's own name is
+	// checked by the sample guard first, before cleanup turns an address
+	// or a dotted host name into something the guard no longer sees.
+	SourceName string `json:"source_name"`
 }
 
 // AddSampleResult is what `gottp sample add --format json` prints, after
@@ -670,10 +677,15 @@ type AddSampleResult struct {
 // builds it from its flags: an empty version is unknown, a known one says
 // how it is known, and evidence goes only with version_source evidence.
 func sampleRequest(opts AddSampleOptions) (*parser.AddSampleRequest, error) {
+	if base := sourceBase(opts.SourceName); base != "" && parser.CleanName(base) == opts.Name {
+		if err := checkName("the sample file's name", base, "type another name"); err != nil {
+			return nil, err
+		}
+	}
 	if err := parser.CheckNewSampleName(opts.Name); err != nil {
 		return nil, err
 	}
-	if err := checkName("the sample name", opts.Name); err != nil {
+	if err := checkName("the sample name", opts.Name, "type another name"); err != nil {
 		return nil, err
 	}
 	req := &parser.AddSampleRequest{Name: opts.Name, Text: []byte(opts.Text), SoftwareVersion: opts.SoftwareVersion, ExpectEmpty: opts.ExpectEmpty}
@@ -701,6 +713,21 @@ func sampleRequest(opts AddSampleOptions) (*parser.AddSampleRequest, error) {
 		return nil, fmt.Errorf("say how software version %q is known: evidence (with the version evidence) or asserted (a person says so)", opts.SoftwareVersion)
 	}
 	return req, nil
+}
+
+// sourceBase is a loaded file's name without its folders and its
+// extension, as gottp sample add takes a sample's name from its file
+// (filepath.Base, then filepath.Ext trimmed unless it is the whole name).
+// The editor's file names may come from any system, so both '/' and '\\'
+// end a folder.
+func sourceBase(name string) string {
+	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
+		name = name[i+1:]
+	}
+	if i := strings.LastIndexByte(name, '.'); i > 0 {
+		name = name[:i]
+	}
+	return name
 }
 
 // AddSample runs library.AddSample, what `gottp sample add` writes: the new
@@ -783,7 +810,7 @@ func NewParser(files Files, opts NewParserOptions) (Written, *Response) {
 		if strings.TrimSpace(f[1]) == "" {
 			return nil, &Response{Error: f[0] + " is required"}
 		}
-		if err := checkName(f[0], f[1]); err != nil {
+		if err := checkName(f[0], f[1], "folders are named after it"); err != nil {
 			return nil, &Response{Error: err.Error()}
 		}
 	}
@@ -879,23 +906,24 @@ func guardNew(fsys fs.FS, files []parser.File) (*guard.Result, error) {
 // folder, and names are shown unmasked in paths and messages. A name
 // holding '/' or '\\' is split there and each element scanned, so a
 // separator never hides a flagged value. The error shows only the guard's
-// masked preview.
-func checkName(what, name string) error {
+// masked preview; hint says what to do instead, as the gottp command's
+// does.
+func checkName(what, name, hint string) error {
 	for _, el := range strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if el == "." || el == ".." {
 			continue
 		}
 		p := "n/" + el + ".txt"
 		if !fs.ValidPath(p) {
-			return fmt.Errorf("%s can't be checked by the sample guard", what)
+			return fmt.Errorf("%s can't be checked by the sample guard; %s", what, hint)
 		}
 		g, err := guard.Scan(fstest.MapFS{p: {Data: []byte{}}}, &guard.Options{Paths: []string{p}})
 		if err != nil {
-			return fmt.Errorf("%s can't be checked by the sample guard (%v)", what, err)
+			return fmt.Errorf("%s can't be checked by the sample guard (%v); %s", what, err, hint)
 		}
 		if len(g.Findings) > 0 {
 			f := g.Findings[0]
-			return fmt.Errorf("%s looks like %s %s (%q): names must not identify a device or a network", what, article(f.Kind), f.Kind, f.Preview)
+			return fmt.Errorf("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)
 		}
 	}
 	return nil
