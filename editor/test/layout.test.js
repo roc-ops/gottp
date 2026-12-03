@@ -44,7 +44,7 @@ test('gridColumns: minmax for expanded, strip for collapsed, dividers between', 
 test('canCollapse refuses to collapse the last expanded pane', () => {
     const l = L.normalizeLayout({ panes: { input: { collapsed: true }, template: { collapsed: true } } });
     assert.equal(L.canCollapse(l, 'output', ['input', 'template', 'output']), false);
-    assert.equal(L.canCollapse(l, 'output', ['input', 'template', 'output', 'parser']), true);
+    assert.equal(L.canCollapse(l, 'input', ['input', 'template', 'output']), true);
 });
 test('gridColumns scales expanded weights that sum below 1 so the panes fill the area', () => {
     // CSS grid divides free space by max(sum of fr, 1): weights summing
@@ -53,4 +53,17 @@ test('gridColumns scales expanded weights that sum below 1 so the panes fill the
         'minmax(160px, 1fr) 6px 28px');
     assert.equal(L.gridColumns([{ size: 0.01, collapsed: false }, { size: 0.03, collapsed: false }]),
         'minmax(160px, 0.5fr) 6px minmax(160px, 1.5fr)');
+});
+test('normalizeLayout: panel must be a known id; old parser pane dropped', () => {
+    assert.equal(L.normalizeLayout({ panel: 'context' }).panel, 'context');
+    assert.equal(L.normalizeLayout({ panel: 'nope' }).panel, null);
+    assert.equal(L.normalizeLayout({ panel: 42 }).panel, null);
+    assert.equal(L.normalizeLayout({ panelWidth: 'wide' }).panelWidth, 300);
+    assert.equal(L.normalizeLayout({ panelWidth: Infinity }).panelWidth, 300);
+    assert.equal(L.normalizeLayout({ panelWidth: 420 }).panelWidth, 420);
+    assert.equal(L.normalizeLayout({ panes: { parser: { size: 2 } } }).panes.parser, undefined);
+    assert.deepEqual(L.PANE_IDS, ['input', 'template', 'output']);
+    assert.deepEqual(L.PANEL_IDS, ['library', 'generate', 'context', 'settings']);
+    assert.equal(L.defaultLayout().panel, null);
+    assert.equal(L.defaultLayout().panelWidth, 300);
 });

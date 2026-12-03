@@ -15,20 +15,34 @@
     const MIN_PANE_PX = 160;
     const DIVIDER_PX = 6;
     const STRIP_PX = 28;
-    const PANE_IDS = ['input', 'template', 'parser', 'output'];
+    const PANE_IDS = ['input', 'template', 'output'];
+    // The side panels the rail opens, one at a time (js/shell.js).
+    const PANEL_IDS = ['library', 'generate', 'context', 'settings'];
+    const DEFAULT_PANEL_PX = 300;
 
     function defaultLayout() {
         const panes = {};
         for (const id of PANE_IDS) {
-            panes[id] = { size: id === 'parser' ? 0.8 : 1, collapsed: false };
+            panes[id] = { size: 1, collapsed: false };
         }
-        return { v: 1, panes };
+        return { v: 1, panes, panel: null, panelWidth: DEFAULT_PANEL_PX };
     }
 
-    /** The defaults, overlaid with each known pane's valid stored values. Never throws. */
+    /**
+     * The defaults, overlaid with each known pane's valid stored values and
+     * the open panel and its width. Panes no longer in PANE_IDS (the old
+     * library "parser" pane) are dropped. Never throws.
+     */
     function normalizeLayout(raw) {
         const layout = defaultLayout();
-        const panes = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw.panes : null;
+        const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+        if (obj && PANEL_IDS.includes(obj.panel)) {
+            layout.panel = obj.panel;
+        }
+        if (obj && typeof obj.panelWidth === 'number' && Number.isFinite(obj.panelWidth) && obj.panelWidth > 0) {
+            layout.panelWidth = obj.panelWidth; // clamped to the viewport when applied
+        }
+        const panes = obj ? obj.panes : null;
         if (!panes || typeof panes !== 'object' || Array.isArray(panes)) {
             return layout;
         }
@@ -361,6 +375,8 @@
         DIVIDER_PX,
         STRIP_PX,
         PANE_IDS,
+        PANEL_IDS,
+        DEFAULT_PANEL_PX,
         defaultLayout,
         normalizeLayout,
         loadLayout,
