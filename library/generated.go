@@ -7,8 +7,11 @@ import (
 	"io/fs"
 	"path"
 	"reflect"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/parser"
@@ -32,7 +35,8 @@ type GeneratedParser struct {
 	// Schema is schema.yang, or nil: then an existing parser's schema
 	// stays as it is, and a new parser has none.
 	Schema *string
-	// Provenance names the model.
+	// Provenance names the generator, the model (if any), the template
+	// allowlist version and the reference doc (name and hash only).
 	Provenance GeneratedProvenance
 	// Samples are the samples the generation used, saved unapproved.
 	Samples []GeneratedSample
@@ -40,11 +44,82 @@ type GeneratedParser struct {
 	Created string
 }
 
-// GeneratedProvenance is the model provenance of a generated parser.
+// GeneratedProvenance is the provenance of a generated parser, as the
+// generator that made it gives it.
 type GeneratedProvenance struct {
+	// Generator is heuristic, model or hybrid; empty is model. A heuristic
+	// template names no model; a model or hybrid one names its model_id.
+	Generator        string `json:"generator,omitempty"`
 	ModelID          string `json:"model_id,omitempty"`
 	ModelVersion     string `json:"model_version,omitempty"`
 	GeneratorVersion string `json:"generator_version,omitempty"`
+	// AllowlistVersion is the template allowlist version the template was
+	// checked under; nil is the latest. A version this gottp doesn't know
+	// is refused.
+	AllowlistVersion *int `json:"allowlist_version,omitempty"`
+	// ReferenceDoc names the vendor documentation the template was
+	// generated from, by name and hash only, never its text; nil is none.
+	ReferenceDoc *GeneratedReferenceDoc `json:"reference_doc,omitempty"`
+}
+
+// GeneratedReferenceDoc is the reference doc of a generated parser: its
+// name and the sha256 hash of its text ("sha256:<64 lowercase hex>").
+type GeneratedReferenceDoc struct {
+	Name string `json:"name"`
+	Hash string `json:"hash"`
+}
+
+// maxReferenceDocName bounds a reference doc's name.
+const maxReferenceDocName = 200
+
+var referenceDocHashRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// provenance checks g and returns the manifest provenance it records.
+func (g GeneratedProvenance) provenance(created string) (parser.Provenance, error) {
+	gen := g.Generator
+	if gen == "" {
+		gen = parser.GeneratorModel
+	}
+	switch gen {
+	case parser.GeneratorHeuristic:
+		if g.ModelID != "" || g.ModelVersion != "" {
+			return parser.Provenance{}, errors.New("a heuristic template names no model: model_id and model_version are for generator model or hybrid")
+		}
+	case parser.GeneratorModel, parser.GeneratorHybrid:
+		if strings.TrimSpace(g.ModelID) == "" {
+			return parser.Provenance{}, fmt.Errorf("generator %s needs the model_id of the model that made the template", gen)
+		}
+	default:
+		return parser.Provenance{}, fmt.Errorf("generator %q is not heuristic, model or hybrid: a generated save records the generator that made the template", gen)
+	}
+	allow := parser.LatestAllowlistVersion()
+	if g.AllowlistVersion != nil {
+		if !slices.Contains(parser.AllowlistVersions(), *g.AllowlistVersion) {
+			return parser.Provenance{}, fmt.Errorf("allowlist_version %d is not a template allowlist version this gottp knows (%v)", *g.AllowlistVersion, parser.AllowlistVersions())
+		}
+		allow = *g.AllowlistVersion
+	}
+	prov := parser.Provenance{
+		Generator:        gen,
+		ModelID:          g.ModelID,
+		ModelVersion:     g.ModelVersion,
+		GeneratorVersion: g.GeneratorVersion,
+		Created:          created,
+		AllowlistVersion: &allow,
+	}
+	if d := g.ReferenceDoc; d != nil {
+		name := strings.TrimSpace(d.Name)
+		switch {
+		case name == "":
+			return parser.Provenance{}, errors.New("reference_doc.name is missing")
+		case len(name) > maxReferenceDocName || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }):
+			return parser.Provenance{}, fmt.Errorf("reference_doc.name must be one line of printable text of at most %d bytes", maxReferenceDocName)
+		case !referenceDocHashRe.MatchString(d.Hash):
+			return parser.Provenance{}, fmt.Errorf("reference_doc.hash %q must be sha256:<64 lowercase hex>", d.Hash)
+		}
+		prov.ReferenceDoc = &parser.ReferenceDoc{Name: name, Hash: d.Hash}
+	}
+	return prov, nil
 }
 
 // GeneratedSample is one sample a generation used.
@@ -99,8 +174,10 @@ type PreviousProvenance struct {
 // used, each with a manifest entry, and never an approved output or a
 // guard.yaml: the samples stay unapproved until a person approves them.
 //
-// The manifest records the model: generator model, the model's ids, the
-// latest template allowlist, Created, and no stamp or acceptance. When a
+// The manifest records the generator as given (heuristic, model or hybrid;
+// empty is model), the model's ids, the template allowlist version given
+// (or the latest), the reference doc's name and hash, Created, and no stamp
+// or acceptance. When a
 // parser is at the derived folder already it is replaced: its provenance is
 // kept as provenance.previous (and returned as Previous), its manifest is
 // edited in place (comments, key order, sample entries and sensitive tags
@@ -112,7 +189,10 @@ type PreviousProvenance struct {
 // holds no manifest.yaml, a parser that doesn't load or is for another
 // identity, a sample name that isn't a sample name or is given twice, and a
 // sample the parser has already with other text (its approved output would
-// no longer be of it). The parser as saved must load.
+// no longer be of it), and provenance that isn't a generator's: an unknown
+// generator (human included), a heuristic one naming a model, a model or
+// hybrid one with no model_id, an unknown allowlist version, or a reference
+// doc without a name or a sha256 hash. The parser as saved must load.
 func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 	if req == nil {
 		return nil, errors.New("no parser to save")
@@ -122,6 +202,10 @@ func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 	}
 	if req.Created == "" {
 		return nil, errors.New("created is missing: when was the template made?")
+	}
+	prov, err := req.Provenance.provenance(req.Created)
+	if err != nil {
+		return nil, err
 	}
 	cfgData, err := fs.ReadFile(fsys, LibraryFile)
 	if err != nil {
@@ -193,15 +277,6 @@ func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 		files = append(files, parser.File{Path: sp, Data: append([]byte(nil), s.Text...)})
 	}
 
-	allow := parser.LatestAllowlistVersion()
-	prov := parser.Provenance{
-		Generator:        parser.GeneratorModel,
-		ModelID:          req.Provenance.ModelID,
-		ModelVersion:     req.Provenance.ModelVersion,
-		GeneratorVersion: req.Provenance.GeneratorVersion,
-		Created:          req.Created,
-		AllowlistVersion: &allow,
-	}
 	want := parser.Manifest{
 		FormatVersion:   parser.FormatVersion,
 		Platform:        req.Platform,

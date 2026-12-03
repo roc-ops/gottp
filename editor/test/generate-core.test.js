@@ -518,19 +518,39 @@ test('the provenance goes through the engine\'s generated save', withEngine(asyn
     assert.match(manifest, new RegExp(`generator_version: ${gc.GENERATOR_VERSION}`));
     assert.match(manifest, new RegExp(`allowlist_version: ${check.allowlistVersion}`));
 
-    // Known gap (library.SaveGenerated today): it takes only model_id,
-    // model_version and generator_version, and always records generator
-    // "model" and the latest allowlist; a heuristic candidate's generator and
-    // a reference_doc are not recorded. This pins today's behaviour so a
-    // change to it shows up here.
-    const heur = gc.buildProvenance({ generator: 'heuristic', allowlistVersion: check.allowlistVersion, referenceDoc: { name: 'guide.txt', hash: await gc.referenceDocHash('guide') } });
+    assert.match(manifest, /generator: model\n/);
+
+    // The save records the true provenance: a heuristic candidate's
+    // generator (no model), the allowlist version it was checked under, and
+    // the reference doc's name and hash, never its text.
+    const docHash = await gc.referenceDocHash('guide text, never saved');
+    const heur = gc.buildProvenance({ generator: 'heuristic', allowlistVersion: check.allowlistVersion, referenceDoc: { name: 'guide.txt', hash: docHash } });
     const res2 = await bridge.engineSaveGenerated(files, {
         platform: 'Example OS', software_version: 'unknown', command: 'show ports', template, schema: null, provenance: heur,
         samples: samples.map(s => ({ name: s.name, text: s.text, expect_empty: false })), created: '2026-12-03T10:00:00Z',
     });
+    assert.equal(res2.error, '', JSON.stringify(res2.problems));
     const m2 = new TextDecoder().decode(res2.files[`${res2.result.path}/manifest.yaml`]);
-    assert.match(m2, /generator: model\n/);
-    assert.doesNotMatch(m2, /reference_doc/);
+    assert.match(m2, /generator: heuristic\n/);
+    assert.doesNotMatch(m2, /model_id/);
+    assert.match(m2, new RegExp(`reference_doc:\\n\\s+name: guide.txt\\n\\s+hash: ${docHash}`));
+    assert.doesNotMatch(m2, /never saved/);
+
+    // A hybrid with an older allowlist; unknown generators and versions are refused.
+    const hyb = await bridge.engineSaveGenerated(files, {
+        platform: 'Example OS', software_version: 'unknown', command: 'show ports', template, schema: null,
+        provenance: gc.buildProvenance({ generator: 'hybrid', modelId: 'm', allowlistVersion: 1 }),
+        samples: [], created: '2026-12-03T10:00:00Z',
+    });
+    assert.equal(hyb.error, '');
+    assert.match(new TextDecoder().decode(hyb.files[`${hyb.result.path}/manifest.yaml`]), /generator: hybrid\n[\s\S]*allowlist_version: 1\n/);
+    for (const bad of [{ generator: 'human' }, { generator: 'model', model_id: 'm', allowlist_version: 99 }, { generator: 'hybrid' }]) {
+        const r = await bridge.engineSaveGenerated(files, {
+            platform: 'Example OS', software_version: 'unknown', command: 'show ports', template, schema: null, provenance: bad,
+            samples: [], created: '2026-12-03T10:00:00Z',
+        });
+        assert.notEqual(r.error, '', JSON.stringify(bad));
+    }
 }));
 
 test('normalizeSamples names samples validly and distinctly', () => {

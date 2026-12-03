@@ -196,6 +196,25 @@ func TestSaveGeneratedRefusals(t *testing.T) {
 		}, "manifest.yaml"},
 		{"no created", func(_ fstest.MapFS, r *library.GeneratedParser) { r.Created = "" }, "created"},
 		{"not a library", func(f fstest.MapFS, _ *library.GeneratedParser) { delete(f, "library.yaml") }, "library.yaml"},
+		{"human generator", func(_ fstest.MapFS, r *library.GeneratedParser) { r.Provenance.Generator = "human" }, "not heuristic, model or hybrid"},
+		{"unknown generator", func(_ fstest.MapFS, r *library.GeneratedParser) { r.Provenance.Generator = "oracle" }, "not heuristic, model or hybrid"},
+		{"heuristic with a model", func(_ fstest.MapFS, r *library.GeneratedParser) { r.Provenance.Generator = "heuristic" }, "names no model"},
+		{"hybrid without a model", func(_ fstest.MapFS, r *library.GeneratedParser) {
+			r.Provenance = library.GeneratedProvenance{Generator: "hybrid"}
+		}, "needs the model_id"},
+		{"unknown allowlist version", func(_ fstest.MapFS, r *library.GeneratedParser) {
+			v := 999
+			r.Provenance.AllowlistVersion = &v
+		}, "allowlist_version 999"},
+		{"reference doc without a name", func(_ fstest.MapFS, r *library.GeneratedParser) {
+			r.Provenance.ReferenceDoc = &library.GeneratedReferenceDoc{Name: " ", Hash: "sha256:" + strings.Repeat("a", 64)}
+		}, "reference_doc.name"},
+		{"reference doc name on two lines", func(_ fstest.MapFS, r *library.GeneratedParser) {
+			r.Provenance.ReferenceDoc = &library.GeneratedReferenceDoc{Name: "guide\nmore", Hash: "sha256:" + strings.Repeat("a", 64)}
+		}, "one line"},
+		{"reference doc with a bad hash", func(_ fstest.MapFS, r *library.GeneratedParser) {
+			r.Provenance.ReferenceDoc = &library.GeneratedReferenceDoc{Name: "guide.txt", Hash: "md5:abc"}
+		}, "reference_doc.hash"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -230,5 +249,55 @@ func TestSaveGeneratedUnknownVersion(t *testing.T) {
 	}
 	if s := p.Manifest.Samples["lab-1"]; s.VersionSource != parser.VersionUnknown {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// TestSaveGeneratedRecordsTrueProvenance: the generator, allowlist version
+// and reference doc given are what the manifest records.
+func TestSaveGeneratedRecordsTrueProvenance(t *testing.T) {
+	hash := "sha256:" + strings.Repeat("0123456789abcdef", 4)
+	first := parser.AllowlistVersions()[0]
+	cases := []struct {
+		name  string
+		prov  library.GeneratedProvenance
+		gen   string
+		allow int
+		doc   *parser.ReferenceDoc
+	}{
+		{"heuristic", library.GeneratedProvenance{Generator: "heuristic", GeneratorVersion: "generate-core/1"}, parser.GeneratorHeuristic, parser.LatestAllowlistVersion(), nil},
+		{"model, default", library.GeneratedProvenance{ModelID: "m", ModelVersion: "1"}, parser.GeneratorModel, parser.LatestAllowlistVersion(), nil},
+		{"hybrid with a doc and an older allowlist", library.GeneratedProvenance{Generator: "hybrid", ModelID: "m", AllowlistVersion: &first,
+			ReferenceDoc: &library.GeneratedReferenceDoc{Name: " cli-guide.txt ", Hash: hash}}, parser.GeneratorHybrid, first, &parser.ReferenceDoc{Name: "cli-guide.txt", Hash: hash}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			lib := goodLibrary()
+			req := generatedRequest()
+			req.Provenance = c.prov
+			res, err := library.SaveGenerated(lib, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := parser.Load(overlayOf(lib, res.Files), res.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pv := p.Manifest.Provenance
+			if pv.Generator != c.gen || pv.AllowlistVersion == nil || *pv.AllowlistVersion != c.allow || pv.Accepted != "" || pv.HumanEdited {
+				t.Fatalf("provenance %+v", pv)
+			}
+			if (pv.ReferenceDoc == nil) != (c.doc == nil) || (c.doc != nil && *pv.ReferenceDoc != *c.doc) {
+				t.Fatalf("reference doc %+v, want %+v", pv.ReferenceDoc, c.doc)
+			}
+			if c.gen == parser.GeneratorHeuristic && (pv.ModelID != "" || pv.ModelVersion != "") {
+				t.Fatalf("a heuristic template names a model: %+v", pv)
+			}
+			// Only the doc's name and hash: nothing else of it is written.
+			for _, f := range res.Files {
+				if strings.HasSuffix(f.Path, "manifest.yaml") && c.doc != nil && strings.Count(string(f.Data), "reference_doc:") != 1 {
+					t.Fatalf("manifest:\n%s", f.Data)
+				}
+			}
+		})
 	}
 }

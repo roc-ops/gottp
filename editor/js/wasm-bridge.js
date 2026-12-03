@@ -582,6 +582,15 @@ class GottpWasmBridge {
     }
 
     /**
+     * engineInferSchema: the schema inferrer ((*parser.Parser).InferSchema)
+     * on one parser: {passed, module, namespace, schema, template, message,
+     * failures}. It writes nothing.
+     */
+    engineInferSchema(files, parserDir, options = {}) {
+        return this.engineCall('engineInferSchema', files, parserDir, JSON.stringify(options));
+    }
+
+    /**
      * engineImportZip reads a library zip through the engine's library
      * loader. files is null when nothing was imported.
      * @returns {Promise<{result, error, problems, files: Object|null}>}
