@@ -149,6 +149,18 @@
             return this.session !== null;
         }
 
+        /** What the top bar's breadcrumb shows: library, platform, version, command and sample. */
+        breadcrumbInfo() {
+            const p = this.current && this.current.parser;
+            return {
+                library: (this.loaded && this.loaded.name) || null,
+                platform: (p && p.platform) || null,
+                version: (p && p.software_version) || null,
+                command: (p && p.command) || null,
+                sample: this.sample === undefined ? null : this.sample,
+            };
+        }
+
         /** show shows or hides a toolbar element and its menu item. */
         show(elem, on) {
             elem.hidden = !on;
@@ -188,6 +200,7 @@
                 approveSample: $('library-approve-sample-btn'),
                 approveParser: $('library-approve-parser-btn'),
                 guardLine: $('library-guard-line'),
+                diff: $('library-diff'),
             };
             if (!('showDirectoryPicker' in window)) {
                 this.ui.openFolder.classList.add('disabled');
@@ -458,6 +471,7 @@
                 inputEditor.updateOptions({ readOnly: false });
             }
             this.restoreScratch();
+            this.app.shell && this.app.shell.libraryChanged();
         }
 
         putScratchAside() {
@@ -575,6 +589,7 @@
             this.ui.summary.textContent = sum
                 ? `${sum.parsers_passed}/${sum.parsers} parsers pass · ${sum.samples_unapproved} unapproved`
                 : '';
+            this.app.shell && this.app.shell.libraryChanged();
         }
 
         renderTree() {
@@ -645,6 +660,7 @@
             if (testError) {
                 items.push({ path: '.', message: testError });
             }
+            this.app.shell && this.app.shell.setRailBadge('library', items.length);
             if (items.length === 0) {
                 box.hidden = true;
                 return;
@@ -676,7 +692,9 @@
             this.ui.sampleSelect.hidden = true;
             this.ui.verdict.replaceChildren(el('div', { class: 'lib-muted', text: 'This library has no parsers yet.' }));
             this.ui.approved.textContent = '';
+            this.ui.diff.replaceChildren();
             this.updateTreeMarks();
+            this.app.shell && this.app.shell.libraryChanged();
         }
 
         // ---- Parsers and samples ----------------------------------------
@@ -800,6 +818,7 @@
             const keep = entry.samples.find(s => s.name === this.sample);
             this.selectSample(keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null));
             this.updateTreeMarks();
+            this.app.shell && this.app.shell.libraryChanged();
         }
 
         selectSample(name) {
@@ -828,6 +847,7 @@
             if (this.app.state.template.trim().length >= 3) {
                 this.app.process();
             }
+            this.app.shell && this.app.shell.libraryChanged();
         }
 
         showApproved() {
@@ -895,6 +915,7 @@
             }
             const seq = ++this.verdictSeq;
             const box = this.ui.verdict;
+            this.ui.diff.replaceChildren();
             const hasSchema = !!entry.schema;
             if (this.sample === null) {
                 this.guardSeq++;
@@ -911,6 +932,7 @@
                 }
                 const c = res.result;
                 box.replaceChildren(this.renderFailures(c.failures, c.warnings, verdictOf(c), hasSchema));
+                this.ui.diff.replaceChildren(el('div', { class: 'lib-muted', text: 'No sample: nothing to compare.' }));
                 this.setMarkers(c.failures, c.warnings);
                 return;
             }
@@ -931,15 +953,18 @@
             if (problem !== null) {
                 box.prepend(el('div', { class: 'lib-warn-item', text: `Read-only: ${problem}. The engine parses the file's own bytes; edit it outside the editor.` }));
             }
-            // The compare is the engine's too: the saved state's check result.
+            // The compare is the engine's too: the saved state's check
+            // result. It goes in the Output pane's Diff tab.
             const check = this.checks.get(entry.parser.path);
             const sr = check && check.samples.find(x => x.sample === this.sample);
+            const diff = this.ui.diff;
+            diff.replaceChildren();
             if (sr && sr.compare && !this.isUnsaved(entry.parser.path)) {
-                box.append(this.renderCompare(sr));
+                diff.append(this.renderCompare(sr));
             } else if (sr && sr.status === 'unapproved') {
-                box.append(el('div', { class: 'lib-muted', text: 'Unapproved: no approved output to compare with yet.' }));
+                diff.append(el('div', { class: 'lib-muted', text: 'Unapproved: no approved output to compare with yet.' }));
             } else if (this.isUnsaved(entry.parser.path)) {
-                box.append(el('div', { class: 'lib-muted', text: 'Unsaved changes: the compare with the approved output runs on Save.' }));
+                diff.append(el('div', { class: 'lib-muted', text: 'Unsaved changes: the compare with the approved output runs on Save.' }));
             }
             this.setMarkers(failures, r.warnings);
             this.runGuardMarks();
@@ -947,6 +972,7 @@
 
         renderEngineError(box, res) {
             box.replaceChildren(el('div', { class: 'lib-verdict lib-fail', text: res.error }));
+            this.ui.diff.replaceChildren();
             if (res.problems.length) {
                 const ul = el('ul');
                 for (const p of res.problems) {

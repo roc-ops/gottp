@@ -43,9 +43,13 @@ class GottpEditor {
         this.waitForMonaco().then(() => {
             // Resizable, collapsible panes; sizes are remembered.
             this.layout = new EditorLayout.PaneLayout(document.getElementById('pane-area'));
+            // Top bar, rail and side panels, command palette (js/shell.js).
+            this.shell = new EditorShell.Shell(this);
+            this.outputTabs = new EditorShell.OutputTabs();
             this.loadWorkspaceFromStorage(); // Load options before setting up listeners
             this.setupEventListeners();
             this.setupKeyboardShortcuts();
+            this.shell.restorePanel();
             // Library mode: with no library open it does nothing, and the
             // editor is the scratch pad.
             this.library = new LibraryMode(this);
@@ -136,45 +140,43 @@ class GottpEditor {
             });
         });
         
-        // Action menu items
-        document.getElementById('process-btn').addEventListener('click', () => this.process());
-        document.getElementById('clear-all-btn').addEventListener('click', () => this.clearAll());
-        document.getElementById('load-example-btn').addEventListener('click', () => this.showExampleModal());
+        // File menu: the menu's links run the app's actions.
+        const fileItem = (id, fn) => document.getElementById(id).addEventListener('click', (e) => {
+            e.preventDefault();
+            this.shell.closeMenus();
+            fn();
+        });
+        fileItem('clear-all-btn', () => this.clearAll());
+        fileItem('load-example-btn', () => this.showExampleModal());
         
-        // Config menu items
-        document.getElementById('inputs-btn').addEventListener('click', () => this.showInputsModal());
-        document.getElementById('variables-btn').addEventListener('click', () => this.showVariablesModal());
-        document.getElementById('lookups-btn').addEventListener('click', () => this.showLookupsModal());
-        document.getElementById('yang-modules-btn').addEventListener('click', () => this.showYANGModulesModal());
-        
+        // Context panel: variables
+        document.getElementById('save-variables-btn').addEventListener('click', () => this.saveVariables());
+        document.getElementById('clear-variables-btn').addEventListener('click', () => {
+            document.getElementById('variables-editor').value = '';
+            this.state.variables = null;
+            this.saveStateToStorage();
+            this.showNotification('Variables cleared', 'success');
+        });
+
         // YANG module handlers
         this.setupYANGModuleHandlers();
 
         // Lookup table handlers
         this.setupLookupHandlers();
         
-        // File menu items
-        document.getElementById('export-btn').addEventListener('click', () => this.exportConfig());
-        document.getElementById('import-btn').addEventListener('click', () => this.importConfig());
+        fileItem('export-btn', () => this.exportConfig());
+        fileItem('import-btn', () => this.importConfig());
+        fileItem('save-workspace-btn', () => this.saveWorkspace());
+        fileItem('load-workspace-btn', () => this.loadWorkspace());
+        fileItem('manage-workspaces-btn', () => this.showWorkspaceManageModal());
         
-        // Workspace menu items
-        document.getElementById('save-workspace-btn').addEventListener('click', () => this.saveWorkspace());
-        document.getElementById('load-workspace-btn').addEventListener('click', () => this.loadWorkspace());
-        document.getElementById('manage-workspaces-btn').addEventListener('click', () => this.showWorkspaceManageModal());
-        
-        // Options menu
-        document.getElementById('options-menu-btn').addEventListener('click', () => this.showOptionsModal());
         this.setupOptionsHandlers();
     }
     
     setupMenuDropdowns() {
         // Add click handlers for menu buttons to toggle dropdowns
         const menuButtons = [
-            'file-menu-btn',
-            'config-menu-btn',
-            'actions-menu-btn',
-            'workspace-menu-btn',
-            'library-menu-btn'
+            'file-menu-btn'
         ];
         
         menuButtons.forEach(btnId => {
@@ -186,7 +188,7 @@ class GottpEditor {
                     const dropdown = menuItem?.querySelector('.dropdown-menu');
                     
                     // Close all other dropdowns
-                    document.querySelectorAll('.dropdown-menu').forEach(menu => {
+                    document.querySelectorAll('.menu-item > .dropdown-menu').forEach(menu => {
                         if (menu !== dropdown) {
                             menu.style.display = 'none';
                         }
@@ -204,7 +206,7 @@ class GottpEditor {
         // Close dropdowns when clicking outside
         document.addEventListener('click', (e) => {
             if (!e.target.closest('.menu-item')) {
-                document.querySelectorAll('.dropdown-menu').forEach(menu => {
+                document.querySelectorAll('.menu-item > .dropdown-menu').forEach(menu => {
                     menu.style.display = 'none';
                 });
             }
@@ -670,6 +672,7 @@ class GottpEditor {
             }
             clearTemplateErrors();
             this.saveStateToStorage();
+            this.refreshContextPanel();
             this.showNotification('All cleared', 'success');
         }
     }
@@ -748,29 +751,30 @@ class GottpEditor {
         this.showNotification('Multiple inputs feature coming soon', 'info');
     }
     
-    // Variables Management
-    showVariablesModal() {
-        const modal = document.getElementById('variables-modal');
-        const editor = document.getElementById('variables-editor');
-        
-        if (this.state.variables) {
-            editor.value = JSON.stringify(this.state.variables, null, 2);
-        } else {
-            editor.value = '';
+    // The rail opened a side panel: bring its contents up to date.
+    onPanelOpen(id) {
+        if (id === 'context') {
+            this.refreshContextPanel();
+        } else if (id === 'settings') {
+            const sourceMapsCheckbox = document.getElementById('source-maps-enabled');
+            if (sourceMapsCheckbox) {
+                sourceMapsCheckbox.checked = this.state.sourceMapsEnabled;
+            }
         }
-        
-        document.getElementById('save-variables-btn').onclick = () => {
-            this.saveVariables();
-        };
-        
-        document.getElementById('clear-variables-btn').onclick = () => {
-            editor.value = '';
-            this.state.variables = null;
-            this.saveStateToStorage();
-            this.showNotification('Variables cleared', 'success');
-        };
-        
-        this.showModal('variables-modal');
+    }
+
+    // The Context panel shows the current variables, lookup tables and
+    // YANG modules.
+    refreshContextPanel() {
+        const editor = document.getElementById('variables-editor');
+        editor.value = this.state.variables ? JSON.stringify(this.state.variables, null, 2) : '';
+        this.updateLookupsList();
+        this.updateYANGModulesList();
+    }
+
+    // Variables Management: the Context panel's Variables section.
+    showVariablesModal() {
+        this.shell.openSection('context', 'context-variables');
     }
     
     saveVariables() {
@@ -780,7 +784,6 @@ class GottpEditor {
         if (!value) {
             this.state.variables = null;
             this.saveStateToStorage();
-            this.closeModal('variables-modal');
             this.showNotification('Variables cleared', 'success');
             return;
         }
@@ -789,7 +792,6 @@ class GottpEditor {
             // Try to parse as JSON first
             this.state.variables = JSON.parse(value);
             this.saveStateToStorage();
-            this.closeModal('variables-modal');
             this.showNotification('Variables saved', 'success');
             
             if (this.state.autoProcess) {
@@ -802,8 +804,7 @@ class GottpEditor {
     
     // Lookups Management
     showLookupsModal() {
-        this.updateLookupsList();
-        this.showModal('lookups-modal');
+        this.shell.openSection('context', 'context-lookups');
     }
 
     setupLookupHandlers() {
@@ -1068,6 +1069,7 @@ class GottpEditor {
                     }
                     
                     this.saveStateToStorage();
+                    this.refreshContextPanel();
                     this.showNotification('Configuration imported', 'success');
                     
                     if (this.state.autoProcess) {
@@ -1141,6 +1143,7 @@ class GottpEditor {
         this.state.compiledTemplate = null;
         
         this.saveStateToStorage();
+        this.refreshContextPanel();
         this.showNotification(`Workspace "${name}" loaded`, 'success');
         
         if (this.state.autoProcess) {
@@ -1266,6 +1269,7 @@ class GottpEditor {
         }
         
         this.saveStateToStorage();
+        this.refreshContextPanel();
         this.showNotification(`Workspace "${name}" loaded`, 'success');
         
         if (this.state.autoProcess) {
@@ -1618,13 +1622,13 @@ class GottpEditor {
     
     showYANGModulesModal() {
         this.setYANGLoadStatus(null);
-        this.updateYANGModulesList();
-        this.showModal('yang-modules-modal');
+        this.shell.openSection('context', 'context-yang');
     }
     
     updateYANGModulesList() {
         const list = document.getElementById('yang-modules-list');
-        const modules = Object.keys(this.state.yangModules);
+        // Clear all drops yangModules from the state (until Part 4 of #479).
+        const modules = Object.keys(this.state.yangModules || {});
         
         // Built with DOM APIs: a module's name can come from a library's
         // schema.yang, so it is only ever text.
@@ -2046,13 +2050,9 @@ class GottpEditor {
         applyGlyphColor('unmatched-gutter', colors.unmatchedGutter.color, colors.unmatchedGutter.opacity);
     }
     
+    // Options: the Settings panel (onPanelOpen syncs its controls).
     showOptionsModal() {
-        this.showModal('options-modal');
-        // Update controls to reflect current state
-        const sourceMapsCheckbox = document.getElementById('source-maps-enabled');
-        if (sourceMapsCheckbox) {
-            sourceMapsCheckbox.checked = this.state.sourceMapsEnabled;
-        }
+        this.shell.openPanel('settings');
     }
     
     // Visualize source map
@@ -2092,6 +2092,9 @@ class GottpEditor {
     
     // Keyboard Shortcuts
     setupKeyboardShortcuts() {
+        // Ctrl/Cmd+K (the command palette) and Esc for the palette and the
+        // menus, in the capture phase so they work with focus in Monaco.
+        window.addEventListener('keydown', (e) => this.shell.onKeyDown(e), true);
         document.addEventListener('keydown', (e) => {
             const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
             const ctrlKey = isMac ? e.metaKey : e.ctrlKey;
@@ -2100,12 +2103,6 @@ class GottpEditor {
             if (ctrlKey && e.key === 'Enter') {
                 e.preventDefault();
                 this.process();
-            }
-            
-            // Ctrl/Cmd + K: Clear all
-            if (ctrlKey && e.key === 'k') {
-                e.preventDefault();
-                this.clearAll();
             }
             
             // Ctrl/Cmd + L: Load example

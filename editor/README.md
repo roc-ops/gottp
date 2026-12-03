@@ -74,11 +74,11 @@ A powerful browser-based TTP (Template Text Parser) template editor that runs en
 1. **Load the Application**: Open the website and wait for the Go WebAssembly runtime to initialize
 2. **Input Data**: Paste your raw text data in the left panel
 3. **Create Template**: Write or paste your TTP template in the middle panel
-4. **Configure Variables** (optional): Click "Config" → "Variables" to define global variables
-5. **Process**: Click "Process" or enable auto-processing
+4. **Configure Variables** (optional): Open the 🧩 Context panel from the rail on the left and use its Variables section
+5. **Process**: Click "▶ Process" in the top bar or tick "Auto"
 6. **View Results**: See parsed results in the right panel
-7. **Change Format**: Select output format (JSON, YAML, Table, CSV) from the dropdown
-8. **Export**: Click "File" → "Export" to download results or save complete configuration
+7. **Change Format**: Select output format (JSON, YAML, Table, CSV) in the Output pane's header
+8. **Export**: Click "File" → "Export…" to save the complete configuration, or ⬇ in the Output header to download the result
 
 ### Example Templates
 
@@ -90,8 +90,9 @@ The application includes several built-in examples:
 * **Network Device Inventory**: Extract device information
 * **BGP Neighbors**: Parse BGP neighbor information
 * **Simple Key-Value Pairs**: Parse simple configuration pairs
+* **Cable Modem Status**: Parse a column-aligned status table
 
-Click "Actions" → "Load Example" to try these templates.
+Click "File" → "Load example ▸" (or press Ctrl/Cmd+L) to try these templates.
 
 ## Advanced Features
 
@@ -99,7 +100,7 @@ Click "Actions" → "Load Example" to try these templates.
 
 Define reusable variables that can be used in your templates:
 
-1. Click "Config" → "Variables"
+1. Open the 🧩 Context panel → "Variables"
 2. Enter variables in JSON format
 3. Use variables in templates with `{{ variable_name }}`
 
@@ -116,7 +117,7 @@ Define reusable variables that can be used in your templates:
 
 The editor includes a powerful source map visualization feature for debugging templates:
 
-* **Enable Source Maps**: Click "Options" → Enable "Source Maps" checkbox
+* **Enable Source Maps**: Open the ⚙ Settings panel → Enable "Source Maps" checkbox
 * **Visual Indicators**: 
   - Green markers in the gutter indicate matched lines
   - Red markers indicate unmatched lines
@@ -126,14 +127,14 @@ The editor includes a powerful source map visualization feature for debugging te
   - Click on a match in the input editor to highlight the corresponding result in the output
   - Click on a property in the output editor to highlight the corresponding input line
   - Hover over matches to see tooltips with group names and result paths
-* **Customizable Colors**: Adjust highlight colors and opacities in "Options" → "Debug" section
+* **Customizable Colors**: Adjust highlight colors and opacities in the ⚙ Settings panel
 * **Performance**: Source maps are optional and disabled by default for better performance
 
 ### Export/Import
 
 Save and share complete configurations:
 
-* **Export**: Click "File" → "Export" to download `gottp-config.json` file
+* **Export**: Click "File" → "Export…" to download `gottp-config.json` file
   * Exports all editor state including:
     - Template
     - Input data
@@ -143,11 +144,11 @@ Save and share complete configurations:
     - Debug settings (source maps enabled/disabled)
     - Source map color customizations
     - Word wrap settings for all editors
-* **Import**: Click "File" → "Import" to load configuration from `gottp-config.json` file
+* **Import**: Click "File" → "Import…" to load configuration from `gottp-config.json` file
   * Restores all exported settings automatically
-* **Workspace**: Use "Workspace" → "Save"/"Load" for local workspace management
+* **Workspace**: Use "File" → "Save workspace…"/"Load workspace…" for local workspace management
   * Workspaces include all the same settings as exports
-* **Manage Workspaces**: Click "Workspace" → "Manage" to organize saved workspaces
+* **Manage Workspaces**: Click "File" → "Manage workspaces…" to organize saved workspaces
 
 **Note**: The exported `gottp-config.json` file can be directly attached to GitHub issues for bug reports, making it easy to reproduce issues with all editor settings preserved.
 
@@ -155,12 +156,20 @@ Save and share complete configurations:
 
 The application features a modern, organized interface:
 
-* **Main Actions**: Process, Download, Output Format selector
-* **Actions Dropdown**: Clear All, Load Example
-* **Config Dropdown**: Inputs, Variables, Lookups, YANG Modules
-* **File Dropdown**: Export, Import
-* **Workspace Dropdown**: Save, Load, Manage workspaces
-* **Options Dropdown**: Source maps toggle, highlight color customization
+* **Top bar**: **File ▾** (Save / Load / Manage workspaces, Load example ▸,
+  Import… / Export…, Clear all), a breadcrumb ("Scratch pad", or library ›
+  platform version › command › sample), **⌘K** for the command palette, and
+  **▶ Process** and **Auto** (Save parser too, while a library parser is open)
+* **Rail and side panels**: the icons on the left open one panel at a time:
+  📚 **Library**, 🧩 **Context** (Variables, Lookup tables and YANG modules,
+  one collapsible section each) and ⚙ **Settings** (source maps and their
+  colours). Click the open icon again to close it. Drag the panel's edge to
+  resize it (double-click resets it). At 1200 px wide or less the panel
+  floats over the panes and closes when you click into a pane.
+* **Command palette** (Ctrl/Cmd+K): type to search every command (menu
+  items, panels, output formats, layout); ↑/↓ and Enter run one, Esc closes.
+* **Output header**: Result (and, in library mode, Approved and Diff) tabs,
+  the format selector, ⬇ Download and word wrap
 * **Editor Headers**: Word wrap toggle checkboxes for each editor (Input, Template, Output)
 * **Auto-completion**: Context-aware suggestions for TTP functions
 * **Syntax Highlighting**: Custom highlighting for TTP templates
@@ -168,8 +177,8 @@ The application features a modern, organized interface:
 
 ### Layout
 
-The Input, Template and Output panes (and the Parser pane while a parser
-library is open) sit side by side with a divider between each pair:
+The Input, Template and Output panes sit side by side with a divider between
+each pair:
 
 * **Resize**: drag a divider, or focus it and press ←/→. No pane gets
   narrower than 160 px.
@@ -177,8 +186,10 @@ library is open) sit side by side with a divider between each pair:
 * **Collapse**: the ‹ button in a pane's header collapses it to a thin strip
   with its name; click the strip to bring it back at its old size. The last
   open pane can't collapse.
-* **Remembered**: sizes and collapsed panes are saved in `localStorage` under
-  `gottp-layout`. A missing or broken entry opens the default layout.
+* **Remembered**: sizes, collapsed panes, the open side panel and its width
+  are saved in `localStorage` under `gottp-layout`. A missing or broken entry
+  opens the default layout. "Reset layout" in the command palette restores
+  the default sizes.
 
 ### Word Wrap Control
 
@@ -192,8 +203,9 @@ Each editor (Input, Template, Output) has a word wrap checkbox in its header:
 
 * `Ctrl/Cmd + Enter`: Process template
 * `Ctrl/Cmd + L`: Load example
-* `Ctrl/Cmd + K`: Clear all inputs
-* `Escape`: Close modals and dropdowns
+* `Ctrl/Cmd + K`: Command palette (Clear all is in File and the palette, still behind its confirmation)
+* `Ctrl/Cmd + S`: Save the open parser (library mode)
+* `Escape`: Close modals, the palette and dropdowns
 
 ## Technical Details
 
@@ -219,12 +231,14 @@ editor/
 │   ├── examples.js         # Sample templates and data
 │   ├── result-path.js      # Source-map ResultPath helpers (escaped keys, indexed lookups, child templates)
 │   ├── layout.js           # Resizable, collapsible panes and their remembered sizes
+│   ├── shell.js            # Top bar, command palette, rail and side panels, Output tabs
 │   ├── library-store.js    # Parser library stores: folder, working copy, change sets
 │   ├── library-mode.js     # The editor with a parser library open
 │   └── monaco-config.js    # Monaco Editor configuration
 ├── test/
 │   ├── result-path.test.js   # Tests for result-path.js
 │   ├── layout.test.js        # Tests for layout.js
+│   ├── shell.test.js         # Tests for shell.js
 │   ├── library-store.test.js # Tests for library-store.js
 │   └── fakes.js              # File System Access and IndexedDB fakes
 ├── testdata/
@@ -287,7 +301,8 @@ For more detailed TTP documentation, visit the [GoTTP User Guide](../docs/USER_G
 ### Running the JS Tests
 
 The source-map navigation helpers in `js/result-path.js`, the pane layout
-maths in `js/layout.js` and the parser library stores in
+maths in `js/layout.js`, the shell helpers in `js/shell.js` (panel width,
+breadcrumb, palette filter) and the parser library stores in
 `js/library-store.js` have Node tests (Node 18 or later, no
 dependencies). From the repository root:
 
@@ -304,10 +319,14 @@ cd editor/wasm && go test ./bridge/
 
 ### Parser libraries
 
-The **Library** menu creates a new library, opens a parser library folder or
-imports a library zip, and, with a library open, exports a zip or failure
-reports through the sample guard and manages the library's anonymizer key; the
-parser pane approves a sample or a parser. See
+The 📚 **Library** panel creates a new library, opens a parser library folder
+or imports a library zip, and, with a library open, exports a zip or failure
+reports through the sample guard and manages the library's anonymizer key. It
+also holds the library tree and, under it, the open parser's verdict and
+sample guard line; it opens by itself when a library opens and no other panel
+is open. The Output pane's **Approved** and **Diff** tabs hold the open
+sample's approved output and the engine's compare with it (which runs on
+Save), with **Approve sample** and **Approve parser** in their header. See
 [docs/PARSER_LIBRARY.md](../docs/PARSER_LIBRARY.md#the-editor). To try it,
 open `testdata/example-library` (Chromium) or zip it and import the zip. Its
 MAC addresses are findings, so exporting it shows the guard's block dialog.
@@ -324,6 +343,8 @@ To add new examples, edit `js/examples.js` and add entries to the `TTP_EXAMPLES`
     template: 'TTP template...'
 }
 ```
+
+`data` and `template` are usually JS template literals (backticks). JS drops the backslash from an escape it doesn't know, so `\s+` reaches the engine as `s+`; write plain spaces instead (TTP matches one or more spaces for each). Every non-blank input line must be matched: capture lines that carry data, and ignore banners, column headers and separators with a `void` group (`Header words {{ _start_ }}`), the same rule the parser library's gate 1 applies to generated templates. `TestEditorExamples` in `test/comparison` runs every example through GoTTP and Python TTP and fails if a template has a backslash, captures nothing, leaves an input line unmatched, or differs from Python TTP.
 
 ### Customizing Styles
 

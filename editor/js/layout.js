@@ -15,20 +15,34 @@
     const MIN_PANE_PX = 160;
     const DIVIDER_PX = 6;
     const STRIP_PX = 28;
-    const PANE_IDS = ['input', 'template', 'parser', 'output'];
+    const PANE_IDS = ['input', 'template', 'output'];
+    // The side panels the rail opens, one at a time (js/shell.js).
+    const PANEL_IDS = ['library', 'generate', 'context', 'settings'];
+    const DEFAULT_PANEL_PX = 300;
 
     function defaultLayout() {
         const panes = {};
         for (const id of PANE_IDS) {
-            panes[id] = { size: id === 'parser' ? 0.8 : 1, collapsed: false };
+            panes[id] = { size: 1, collapsed: false };
         }
-        return { v: 1, panes };
+        return { v: 1, panes, panel: null, panelWidth: DEFAULT_PANEL_PX };
     }
 
-    /** The defaults, overlaid with each known pane's valid stored values. Never throws. */
+    /**
+     * The defaults, overlaid with each known pane's valid stored values and
+     * the open panel and its width. Panes no longer in PANE_IDS (the old
+     * library "parser" pane) are dropped. Never throws.
+     */
     function normalizeLayout(raw) {
         const layout = defaultLayout();
-        const panes = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw.panes : null;
+        const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+        if (obj && PANEL_IDS.includes(obj.panel)) {
+            layout.panel = obj.panel;
+        }
+        if (obj && typeof obj.panelWidth === 'number' && Number.isFinite(obj.panelWidth) && obj.panelWidth > 0) {
+            layout.panelWidth = obj.panelWidth; // clamped to the viewport when applied
+        }
+        const panes = obj ? obj.panes : null;
         if (!panes || typeof panes !== 'object' || Array.isArray(panes)) {
             return layout;
         }
@@ -97,8 +111,8 @@
     /**
      * grid-template-columns for the visible panes, with a divider track
      * between each pair. CSS grid shares free space by max(sum of fr, 1), so
-     * expanded weights that sum below 1 (the parser pane alone at 0.8, or a
-     * hand-edited layout) are scaled to a mean of 1 to fill the area.
+     * expanded weights that sum below 1 (a hand-edited layout) are scaled to
+     * a mean of 1 to fill the area.
      */
     function gridColumns(panes) {
         const open = panes.filter(p => !p.collapsed);
@@ -139,7 +153,7 @@
             this.layout = loadLayout(this.storage);
             this.drag = null;
 
-            // Library mode shows and hides the parser pane.
+            // Re-render if a pane is shown or hidden.
             this.observer = new MutationObserver(() => this.render());
             for (const pane of this.panes()) {
                 this.observer.observe(pane, { attributes: true, attributeFilter: ['hidden'] });
@@ -162,7 +176,7 @@
 
         render() {
             // Re-rendering replaces the dividers, so a drag in progress (the
-            // parser pane shown or hidden mid-drag) would lose its pointer
+            // pane shown or hidden mid-drag) would lose its pointer
             // capture without an end event: end it here.
             if (this.drag) {
                 this.drag = null;
@@ -173,9 +187,8 @@
                 d.remove();
             }
             const visible = this.visiblePanes();
-            // A stored layout can have every visible pane collapsed (all
-            // collapsed by hand, or the only expanded pane was the parser
-            // pane that library mode has hidden): keep the last one open.
+            // A stored layout can have every visible pane collapsed (a
+            // hand-edited or older layout): keep the last one open.
             if (visible.length && visible.every(el => this.layout.panes[el.dataset.pane].collapsed)) {
                 this.layout.panes[visible[visible.length - 1].dataset.pane].collapsed = false;
             }
@@ -220,8 +233,8 @@
 
         // Every expanded visible pane's size becomes its on-screen width
         // divided by the mean expanded width, so the weights match what is on
-        // screen and stay on the same scale as the defaults (the parser pane,
-        // while hidden, keeps its 0.8). Returns the px widths and that scale.
+        // screen and stay on the same scale as the defaults (a hidden pane
+        // keeps its weight). Returns the px widths and that scale.
         measure(visible) {
             const widths = visible.map(el => el.getBoundingClientRect().width);
             const expanded = visible.map(el => !this.layout.panes[el.dataset.pane].collapsed);
@@ -361,6 +374,8 @@
         DIVIDER_PX,
         STRIP_PX,
         PANE_IDS,
+        PANEL_IDS,
+        DEFAULT_PANEL_PX,
         defaultLayout,
         normalizeLayout,
         loadLayout,
