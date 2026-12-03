@@ -323,8 +323,8 @@
                 return;
             }
             p.collapsed = false;
-            const btn = this.area.querySelector(`[data-collapse="${id}"]`);
-            if (btn) {
+            // With a pane open again, a refused collapse's hint no longer holds.
+            for (const btn of this.area.querySelectorAll('[data-collapse]')) {
                 btn.title = 'Collapse';
             }
             this.render();

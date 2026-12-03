@@ -118,6 +118,7 @@
             <!-- Input Pane -->
             <div class="pane-container" data-pane="input">
                 <div class="pane-header">
+                    <button class="pane-collapse" data-collapse="input" title="Collapse" aria-label="Collapse Input pane">‹</button>
                     <span class="pane-title">Input Data</span>
                     <select id="library-sample-select" class="format-select library-sample-select" title="Samples of the open parser" hidden></select>
                     <label class="word-wrap-toggle">
@@ -125,18 +126,21 @@
                         <span>Word Wrap</span>
                     </label>
                 </div>
+                <button class="pane-strip" data-expand="input" title="Expand Input"><span>Input</span></button>
                 <div id="input-editor" class="editor-container"></div>
             </div>
 
             <!-- Template Pane -->
             <div class="pane-container" data-pane="template">
                 <div class="pane-header">
+                    <button class="pane-collapse" data-collapse="template" title="Collapse" aria-label="Collapse Template pane">‹</button>
                     <span class="pane-title">Template</span>
                     <label class="word-wrap-toggle">
                         <input type="checkbox" id="template-word-wrap" checked>
                         <span>Word Wrap</span>
                     </label>
                 </div>
+                <button class="pane-strip" data-expand="template" title="Expand Template"><span>Template</span></button>
                 <div id="template-editor" class="editor-container"></div>
             </div>
 
@@ -144,12 +148,14 @@
                  output, beside the result; only while a library is open -->
             <div class="pane-container library-approved-pane" id="library-approved-pane" data-pane="parser" hidden>
                 <div class="pane-header">
+                    <button class="pane-collapse" data-collapse="parser" title="Collapse" aria-label="Collapse Parser pane">‹</button>
                     <span class="pane-title" id="library-parser-title">Parser</span>
                     <div class="pane-controls">
                         <button class="action-button library-approve-button" id="library-approve-sample-btn" title="Approve the open sample's output: shows the diff, then asks">Approve sample</button>
                         <button class="action-button library-approve-button" id="library-approve-parser-btn" title="Approve every sample of the parser: shows the diff, then asks">Approve parser</button>
                     </div>
                 </div>
+                <button class="pane-strip" data-expand="parser" title="Expand Parser"><span>Parser</span></button>
                 <div class="library-approved-body">
                     <div id="library-verdict" class="library-verdict"></div>
                     <div id="library-guard-line" class="library-guard-line lib-muted"></div>
@@ -161,6 +167,7 @@
             <!-- Output Pane -->
             <div class="pane-container" data-pane="output">
                 <div class="pane-header">
+                    <button class="pane-collapse" data-collapse="output" title="Collapse" aria-label="Collapse Output pane">‹</button>
                     <span class="pane-title">Output</span>
                     <label class="word-wrap-toggle">
                         <input type="checkbox" id="output-word-wrap" checked>
@@ -168,6 +175,7 @@
                     </label>
                     <span id="output-stats" class="pane-stats"></span>
                 </div>
+                <button class="pane-strip" data-expand="output" title="Expand Output"><span>Output</span></button>
                 <div id="output-display" class="output-container">
                     <div style="padding: 12px; color: var(--text-secondary);">Results will appear here after processing...</div>
                 </div>

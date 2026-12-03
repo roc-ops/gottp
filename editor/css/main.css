@@ -306,6 +306,58 @@ body {
     outline: none;
 }
 
+/* Collapse button in each pane header, and the strip a collapsed pane
+   becomes: a thin column with the pane's name, which expands it again. */
+.pane-collapse {
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 15px;
+    line-height: 1;
+    padding: 0 6px 0 0;
+}
+
+.pane-collapse:hover {
+    color: var(--text-primary);
+}
+
+.pane-header .pane-title {
+    margin-right: auto;
+}
+
+.pane-strip {
+    display: none;
+}
+
+.pane-container.collapsed > * {
+    display: none;
+}
+
+.pane-container.collapsed > .pane-strip {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    flex: 1;
+    width: 100%;
+    padding: 8px 0;
+    border: none;
+    background-color: var(--bg-secondary);
+    color: var(--text-secondary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.pane-container.collapsed > .pane-strip:hover {
+    color: var(--text-primary);
+}
+
+.pane-strip span {
+    writing-mode: vertical-rl;
+}
+
 body.resizing {
     cursor: col-resize;
     user-select: none;
