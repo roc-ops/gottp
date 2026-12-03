@@ -1,3 +1,5 @@
+<img src="editor/favicon.svg" alt="GoTTP icon" width="72" height="72" align="right">
+
 # Go TTP - Template Text Parser for Go
 
 A Go implementation of the Template Text Parser (TTP) library, providing semi-structured text parsing using templates with enhanced features.
