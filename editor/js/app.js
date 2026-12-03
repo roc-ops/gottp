@@ -14,7 +14,7 @@ class GottpEditor {
             templateCacheKey: null, // Cache key for faster template lookup
             lastResult: null,
             lastSourceMap: null, // Source map for visualization
-            sourceMapDecorations: [], // Monaco decoration IDs for source map (input)
+            sourceMapDecorations: {}, // {[input]: {model, ids}}: the source map's decorations on each input's model
             outputSourceMapDecorations: [], // Monaco decoration IDs for source map (output)
             autoProcess: false, // Disabled by default to avoid issues with incomplete templates
             outputFormat: 'json',
@@ -41,6 +41,7 @@ class GottpEditor {
             validationResults: null,
             sourceMap: null,
             inputs: null, // the inputs the source map is of (a copy, at parse time)
+            inputOrder: null, // their order in the output (EditorInputs.engineInputOrder)
             compileError: null,
             macroMarkers: [],
             library: null,
@@ -63,6 +64,16 @@ class GottpEditor {
             // Top bar, rail and side panels, command palette (js/shell.js).
             this.shell = new EditorShell.Shell(this);
             this.outputTabs = new EditorShell.OutputTabs();
+            // The Input pane's tabs: one per named input (js/inputs.js).
+            this.inputTabs = new EditorInputs.InputTabs({
+                container: document.getElementById('input-tabs'),
+                editor: inputEditor,
+                onChange: (inputs) => this.onInputsChanged(inputs),
+                onSwitch: (name) => this.onInputSwitch(name),
+                beforeSwitch: () => this.clearInputNavigation(),
+                notify: (msg, type) => this.showNotification(msg, type),
+                template: () => this.state.template,
+            });
             this.loadWorkspaceFromStorage(); // Load options before setting up listeners
             this.setupEventListeners();
             this.setupKeyboardShortcuts();
@@ -244,7 +255,7 @@ class GottpEditor {
     
     onInputChange() {
         const value = inputEditor.getValue();
-        this.state.inputs['Default_Input'] = value;
+        this.state.inputs[this.inputTabs.activeKey()] = value;
         this.saveStateToStorage();
         if (this.library) {
             this.library.onEditorChange('input');
@@ -255,6 +266,95 @@ class GottpEditor {
         }
     }
     
+    /**
+     * setInputs replaces the scratch pad's inputs (a workspace, an import,
+     * an example, Clear all). With a library open the tabs are its samples,
+     * so, as before the tabs, the shown sample gets Default_Input's text.
+     */
+    setInputs(inputs, active) {
+        const map = EditorInputs.normalizeSavedInputs(inputs);
+        if (this.inputTabs.isSampleMode()) {
+            inputEditor.setValue(map[EditorInputs.DEFAULT_INPUT] || '');
+            this.state.inputs = map;
+            this.updateStatusBar();
+            return;
+        }
+        // The old models go, and their decorations with them.
+        this.clearInputNavigation();
+        this.clearInputDecorations();
+        this.inputTabs.setInputs(map, active);
+        this.state.inputs = this.inputTabs.values();
+        this.updateStatusBar();
+    }
+
+    /** A tab action (add, rename, duplicate, load, delete) changed the inputs. */
+    onInputsChanged(inputs) {
+        // The decorations stay on their models (a renamed input keeps its
+        // model) until the next parse clears them.
+        this.state.inputs = inputs;
+        this.saveStateToStorage();
+        this.updateStatusBar();
+        if (this.state.autoProcess) {
+            this.debounceProcess();
+        }
+    }
+
+    /** Another input tab is shown: the source-map navigation follows it. */
+    onInputSwitch(name) {
+        this.saveStateToStorage();
+        this.buildInputNavigation();
+    }
+
+    /**
+     * buildInputNavigation builds the source map's navigation data for the
+     * shown input (monaco-config.js).
+     */
+    buildInputNavigation() {
+        if (typeof buildSourceMapNavigationData !== 'function') {
+            return;
+        }
+        const sm = this.state.sourceMapsEnabled ? this.state.lastSourceMap : null;
+        const name = this.inputTabs.activeKey();
+        buildSourceMapNavigationData(sm || null, name, this.inputOrdinal(name));
+    }
+
+    /**
+     * The input's item in the output's outer array: its place in the order
+     * the engine parsed the inputs in (EditorInputs.engineInputOrder), or
+     * null with one input.
+     */
+    inputOrdinal(name) {
+        const order = this.problemSources.inputOrder || [];
+        const i = order.indexOf(name);
+        return order.length > 1 && i >= 0 ? i : null;
+    }
+
+    /** clearInputDecorations drops the source map's decorations from every input model. */
+    clearInputDecorations() {
+        const recs = this.state.sourceMapDecorations;
+        if (recs && typeof recs === 'object') {
+            for (const r of Object.values(recs)) {
+                if (r && r.model && !r.model.isDisposed() && typeof clearSourceMapDecorations === 'function') {
+                    clearSourceMapDecorations(r.ids, r.model);
+                }
+            }
+        }
+        this.state.sourceMapDecorations = {};
+    }
+
+    /** clearInputNavigation drops the hover and click highlights in the input editor. */
+    clearInputNavigation() {
+        if (typeof inputEditor === 'undefined' || !inputEditor || typeof window === 'undefined') {
+            return;
+        }
+        for (const list of [window.currentInputClickDecorations, window.currentInputHoverDecorations]) {
+            if (Array.isArray(list) && list.length > 0) {
+                inputEditor.deltaDecorations(list, []);
+                list.length = 0;
+            }
+        }
+    }
+
     onTemplateChange() {
         const value = templateEditor.getValue();
         this.state.template = value;
@@ -383,46 +483,9 @@ class GottpEditor {
             this.problemSources.sourceMap = parseResult.sourceMap || null;
             // The source map is of these inputs: edits made since don't move its lines.
             this.problemSources.inputs = JSON.parse(inputsJSON);
+            // The output has one outer item per input, in this order.
+            this.problemSources.inputOrder = EditorInputs.engineInputOrder(this.state.compiledTemplate, Object.keys(this.problemSources.inputs));
             
-            // Debug: log source map structure and inspect for nested groups
-            if (parseResult.sourceMap) {
-                const inputSourceMap = parseResult.sourceMap.Inputs && parseResult.sourceMap.Inputs['Default_Input'];
-                if (inputSourceMap && inputSourceMap.Lines) {
-                    // Check all lines for any group names that might be nested
-                    const allGroupNamesInSourceMap = new Set();
-                    inputSourceMap.Lines.forEach((lineMapping, lineIndex) => {
-                        if (lineMapping.Matches && lineMapping.Matches.length > 0) {
-                            lineMapping.Matches.forEach((match) => {
-                                if (match.GroupName) {
-                                    allGroupNamesInSourceMap.add(match.GroupName);
-                                }
-                            });
-                        }
-                    });
-                    console.log('[DEBUG] Source map received:', {
-                        hasInputs: !!parseResult.sourceMap.Inputs,
-                        inputNames: parseResult.sourceMap.Inputs ? Object.keys(parseResult.sourceMap.Inputs) : [],
-                        defaultInput: {
-                            hasLines: !!inputSourceMap.Lines,
-                            numLines: inputSourceMap.Lines ? inputSourceMap.Lines.length : 0,
-                            allGroupNames: Array.from(allGroupNamesInSourceMap)
-                        }
-                    });
-                    
-                    // Also check a few sample lines to see what's there
-                    console.log('[DEBUG] Sample lines from source map:');
-                    for (let i = 0; i < Math.min(20, inputSourceMap.Lines.length); i++) {
-                        const lineMapping = inputSourceMap.Lines[i];
-                        if (lineMapping.Matches && lineMapping.Matches.length > 0) {
-                            console.log(`  Line ${i}:`, lineMapping.Matches.map(m => ({
-                                group: m.GroupName,
-                                resultPath: m.ResultPath || '',
-                                patternIndex: m.PatternIndex
-                            })));
-                        }
-                    }
-                }
-            }
             this.displayOutput(parseResult.data);
             this.updateOutputStats(compileTime, executionTime);
             
@@ -439,13 +502,10 @@ class GottpEditor {
             if (parseResult.sourceMap) {
                 this.visualizeSourceMap(parseResult.sourceMap);
             } else {
-                // Clear decorations if no source map
-                if (this.state.sourceMapDecorations && this.state.sourceMapDecorations.length > 0) {
-                    if (typeof clearSourceMapDecorations === 'function') {
-                        clearSourceMapDecorations(this.state.sourceMapDecorations);
-                    }
-                    this.state.sourceMapDecorations = [];
-                }
+                // No source map: no decorations, navigation or tab counts.
+                this.clearInputDecorations();
+                this.buildInputNavigation();
+                this.inputTabs.setCounts({});
             }
             
             this.showNotification('Template processed successfully', 'success');
@@ -456,13 +516,9 @@ class GottpEditor {
             this.displayError(error.message);
             this.updateOutputStats(null, null);
             
-            // Clear source map decorations on error
-            if (this.state.sourceMapDecorations && this.state.sourceMapDecorations.length > 0) {
-                if (typeof clearSourceMapDecorations === 'function') {
-                    clearSourceMapDecorations(this.state.sourceMapDecorations);
-                }
-                this.state.sourceMapDecorations = [];
-            }
+            // Clear source map decorations and tab counts on error
+            this.clearInputDecorations();
+            this.inputTabs.setCounts({});
             
             // Try to parse error for line numbers
             const errorMatch = error.message.match(/line (\d+)/i);
@@ -478,6 +534,7 @@ class GottpEditor {
             this.problemSources.validationResults = null;
             this.problemSources.sourceMap = null;
             this.problemSources.inputs = null;
+            this.problemSources.inputOrder = null;
             this.renderProblems();
         }
     }
@@ -671,7 +728,6 @@ class GottpEditor {
     
     clearAll() {
         if (confirm('Clear all inputs, template, and output?')) {
-            inputEditor.setValue('');
             templateEditor.setValue('');
             
             // Clear output editor
@@ -686,6 +742,7 @@ class GottpEditor {
                 document.getElementById('output-display').innerHTML = '';
             }
             
+            this.clearInputDecorations();
             this.state = {
                 template: '',
                 inputs: { 'Default_Input': '' },
@@ -695,20 +752,23 @@ class GottpEditor {
                 templateCacheKey: null,
                 lastResult: null,
                 lastSourceMap: null,
-                sourceMapDecorations: [],
+                sourceMapDecorations: {},
                 outputSourceMapDecorations: [],
                 autoProcess: this.state.autoProcess,
                 outputFormat: this.state.outputFormat,
-                // Options, not content: Clear all keeps them.
+                // Options and the YANG modules, not content: Clear all
+                // keeps them (Process needs yangModules to be a map).
+                yangModules: this.state.yangModules || {},
                 sourceMapsEnabled: this.state.sourceMapsEnabled,
                 sourceMapColors: this.state.sourceMapColors
             };
+            // One empty Default_Input tab.
+            this.setInputs({ [EditorInputs.DEFAULT_INPUT]: '' });
             this.clearParseProblems();
             this.renderProblems();
             
-            // Clear source map decorations
-            if (typeof clearSourceMapDecorations === 'function' && this.state.sourceMapDecorations) {
-                clearSourceMapDecorations(this.state.sourceMapDecorations);
+            if (typeof buildSourceMapNavigationData === 'function') {
+                buildSourceMapNavigationData(null);
             }
             
             // Clear output source map decorations (reuse outputEditor from above)
@@ -776,9 +836,10 @@ class GottpEditor {
         const example = getExample(exampleKey);
         if (!example) return;
         
-        inputEditor.setValue(example.data);
+        // An example with several inputs has one tab each. With a library
+        // open the shown sample gets the example's data, as before the tabs.
+        this.setInputs(example.inputs && !this.inputTabs.isSampleMode() ? example.inputs : { [EditorInputs.DEFAULT_INPUT]: example.data });
         templateEditor.setValue(example.template);
-        this.state.inputs['Default_Input'] = example.data;
         this.state.template = example.template;
         this.state.compiledTemplate = null;
         
@@ -787,13 +848,6 @@ class GottpEditor {
         }
         
         this.showNotification(`Loaded example: ${example.name}`, 'success');
-    }
-    
-    // Inputs Management
-    showInputsModal() {
-        // For now, we'll use a simple single input
-        // Advanced multi-input support can be added later
-        this.showNotification('Multiple inputs feature coming soon', 'info');
     }
     
     // The rail opened a side panel: bring its contents up to date.
@@ -1054,10 +1108,7 @@ class GottpEditor {
                     }
                     
                     if (config.inputs) {
-                        this.state.inputs = config.inputs;
-                        if (config.inputs['Default_Input']) {
-                            inputEditor.setValue(config.inputs['Default_Input']);
-                        }
+                        this.setInputs(config.inputs);
                     }
                     
                     if (config.variables) {
@@ -1179,10 +1230,9 @@ class GottpEditor {
         
         const workspace = workspaces[name];
         templateEditor.setValue(workspace.template || '');
-        inputEditor.setValue(workspace.inputs?.['Default_Input'] || '');
+        this.setInputs(workspace.inputs);
         
         this.state.template = workspace.template || '';
-        this.state.inputs = workspace.inputs || { 'Default_Input': '' };
         this.state.variables = workspace.variables || null;
         this.state.lookups = workspace.lookups || {};
         this.state.compiledTemplate = null;
@@ -1260,10 +1310,9 @@ class GottpEditor {
         
         const workspace = workspaces[name];
         templateEditor.setValue(workspace.template || '');
-        inputEditor.setValue(workspace.inputs?.['Default_Input'] || '');
+        this.setInputs(workspace.inputs);
         
         this.state.template = workspace.template || '';
-        this.state.inputs = workspace.inputs || { 'Default_Input': '' };
         this.state.variables = workspace.variables || null;
         this.state.lookups = workspace.lookups || {};
         this.state.yangModules = workspace.yangModules || {};
@@ -1354,6 +1403,7 @@ class GottpEditor {
         const state = {
             template: this.state.template,
             inputs: this.state.inputs,
+            activeInput: this.inputTabs ? this.inputTabs.activeName() : null,
             variables: this.state.variables,
             lookups: this.state.lookups,
             autoProcess: this.state.autoProcess,
@@ -1397,9 +1447,8 @@ class GottpEditor {
                 templateEditor.setValue(state.template);
                 this.state.template = state.template;
             }
-            if (state.inputs && state.inputs['Default_Input']) {
-                inputEditor.setValue(state.inputs['Default_Input']);
-                this.state.inputs = state.inputs;
+            if (state.inputs && typeof state.inputs === 'object') {
+                this.setInputs(state.inputs, state.activeInput);
             }
             if (state.variables) {
                 this.state.variables = state.variables;
@@ -1889,12 +1938,8 @@ class GottpEditor {
                 
                 // If disabled, clear existing decorations and navigation data
                 if (!e.target.checked) {
-                    if (this.state.sourceMapDecorations && this.state.sourceMapDecorations.length > 0) {
-                        if (typeof clearSourceMapDecorations === 'function') {
-                            clearSourceMapDecorations(this.state.sourceMapDecorations);
-                        }
-                        this.state.sourceMapDecorations = [];
-                    }
+                    this.clearInputDecorations();
+                    this.inputTabs.setCounts({});
                     // Clear output decorations
                     if (this.state.outputSourceMapDecorations && this.state.outputSourceMapDecorations.length > 0) {
                         const outputEditor = getOutputEditor();
@@ -1925,7 +1970,7 @@ class GottpEditor {
                     }
                     // Clear navigation data to disable click handlers
                     if (typeof buildSourceMapNavigationData === 'function') {
-                        buildSourceMapNavigationData(null, 'Default_Input');
+                        buildSourceMapNavigationData(null, this.inputTabs.activeKey());
                     }
                 } else if (e.target.checked && this.state.lastSourceMap) {
                     // If enabled and we have a source map, visualize it
@@ -2094,39 +2139,30 @@ class GottpEditor {
         this.shell.openPanel('settings');
     }
     
-    // Visualize source map
+    /**
+     * visualizeSourceMap decorates every input's model with what matched,
+     * builds the navigation data for the shown input, and puts each tab's
+     * count of unmatched lines on it.
+     */
     visualizeSourceMap(sourceMap) {
-        if (!sourceMap || !sourceMap.Inputs) {
-            return;
-        }
-        
-        // Clear previous decorations
-        if (this.state.sourceMapDecorations && this.state.sourceMapDecorations.length > 0) {
-            if (typeof clearSourceMapDecorations === 'function') {
-                clearSourceMapDecorations(this.state.sourceMapDecorations);
+        this.clearInputDecorations();
+        if (sourceMap && sourceMap.Inputs && typeof applySourceMapDecorations === 'function') {
+            for (const name of Object.keys(sourceMap.Inputs)) {
+                const model = this.inputTabs.modelOf(name);
+                if (model) {
+                    this.state.sourceMapDecorations[name] = { model, ids: applySourceMapDecorations(sourceMap, name, model) };
+                }
             }
-            this.state.sourceMapDecorations = [];
         }
-        
-        // Get input editor
-        const inputName = 'Default_Input';
-        const inputSourceMap = sourceMap.Inputs[inputName];
-        if (!inputSourceMap || !inputSourceMap.Lines) {
-            return;
+        this.buildInputNavigation();
+        const counts = {};
+        if (!this.inputTabs.isSampleMode()) {
+            const un = EditorProblems.unmatchedLines(sourceMap, this.problemSources.inputs || {});
+            for (const [name, lines] of Object.entries(un)) {
+                counts[name] = lines.length;
+            }
         }
-        
-        // Build navigation data structure
-        if (typeof buildSourceMapNavigationData === 'function') {
-            buildSourceMapNavigationData(sourceMap, inputName);
-        }
-        
-        // Apply Monaco decorations for visualization
-        if (typeof applySourceMapDecorations === 'function') {
-            const decorationIds = applySourceMapDecorations(sourceMap, inputName);
-            this.state.sourceMapDecorations = decorationIds;
-        } else {
-            console.warn('Source map decorations function not available');
-        }
+        this.inputTabs.setCounts(counts);
     }
     
     // ---- Problems ------------------------------------------------------
@@ -2232,7 +2268,7 @@ class GottpEditor {
         const format = this.state.outputFormat;
         const text = this.outputText();
         if (p.kind === 'yang' || p.kind === 'diff') {
-            const ctx = { sourceMap: this.problemSources.sourceMap, inputNames: Object.keys(this.problemSources.inputs || {}) };
+            const ctx = { sourceMap: this.problemSources.sourceMap, inputNames: Object.keys(this.problemSources.inputs || {}), inputOrder: this.problemSources.inputOrder };
             const range = text === null ? null : (p.kind === 'diff' ? P.diffRange(p, text, format) : P.outputRange(p, text, format, ctx));
             if (range) {
                 this.revealOutput(range);
@@ -2263,7 +2299,7 @@ class GottpEditor {
      * brings them back.
      */
     clearParseProblems() {
-        Object.assign(this.problemSources, { validationResults: null, sourceMap: null, inputs: null, compileError: null, macroMarkers: [] });
+        Object.assign(this.problemSources, { validationResults: null, sourceMap: null, inputs: null, inputOrder: null, compileError: null, macroMarkers: [] });
         this.renderProblems();
     }
 
@@ -2357,11 +2393,14 @@ class GottpEditor {
     }
 
     /**
-     * revealInput goes to a line and column of an input. With one input
-     * pane (Part 4 adds the tabs), the name is the input the line is in.
+     * revealInput goes to a line and column of an input, selecting its tab
+     * first. In library mode the one shown sample is the input.
      */
     revealInput(input, line, column = 1) {
         this.expandPane('input');
+        if (this.inputTabs && !this.inputTabs.isSampleMode() && input && input !== this.inputTabs.activeName()) {
+            this.inputTabs.select(input);
+        }
         this.revealIn(typeof inputEditor !== 'undefined' ? inputEditor : null, line, column, column);
     }
 
@@ -2397,7 +2436,7 @@ class GottpEditor {
         const decorations = [];
         if (text !== null && (format === 'json' || format === 'yaml')) {
             const libraryOpen = !!(this.library && this.library.isOpen());
-            const ctx = { sourceMap: this.problemSources.sourceMap, inputNames: Object.keys(this.problemSources.inputs || {}) };
+            const ctx = { sourceMap: this.problemSources.sourceMap, inputNames: Object.keys(this.problemSources.inputs || {}), inputOrder: this.problemSources.inputOrder };
             const linkable = typeof monaco.editor.registerCommand === 'function';
             for (const p of this.problems) {
                 let range = null;
@@ -2422,7 +2461,7 @@ class GottpEditor {
                     const c = p.column || 1;
                     const label = `Show input ${escapeMarkdown(p.input)} line ${p.line}, column ${c}`;
                     const value = linkable
-                        ? `[${label}](command:gottp.revealInput?${encodeURIComponent(JSON.stringify([p.input, p.line, c]))})`
+                        ? `[${label}](command:gottp.revealInput?${encodeURIComponent(JSON.stringify([p.input, p.line, c])).replace(/\(/g, '%28').replace(/\)/g, '%29')})`
                         : label;
                     decorations.push({ range: r, options: { hoverMessage: { value, isTrusted: true } } });
                 }

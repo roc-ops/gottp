@@ -1083,7 +1083,6 @@ body.resizing .monaco-editor {
 .library-sidebar[hidden],
 .pane-container[hidden],
 .library-problems[hidden],
-.library-sample-select[hidden],
 .library-mode-badge[hidden],
 .library-save-button[hidden],
 .menu-item[hidden] {
@@ -1288,11 +1287,6 @@ body:not(.library-open) .library-empty {
 .lib-unsaved {
     color: var(--warning-color);
     font-size: 10px;
-}
-
-.library-sample-select {
-    margin-left: 8px;
-    max-width: 180px;
 }
 
 /* Output tabs: Result, and in library mode Approved and Diff. */
@@ -1595,3 +1589,130 @@ body:not(.library-open) .library-empty {
 .status-pass { color: var(--success-color); }
 .status-fail { color: var(--error-color); }
 .status-unapproved { color: var(--warning-color); }
+
+/* Input tabs: one per named input, or in library mode the parser's
+   samples (js/inputs.js). The strip scrolls; the page never does. */
+.input-tabs {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-right: 8px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+
+.input-tab {
+    display: flex;
+    align-items: center;
+    flex: none;
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+    background: var(--bg-tertiary);
+}
+
+.input-tab.active {
+    background: var(--bg-active);
+    border-color: var(--accent-color);
+}
+
+.input-tab-label,
+.tab-menu,
+.input-tab-add {
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.input-tab-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 6px;
+    font-weight: 600;
+    max-width: 220px;
+}
+
+.input-tab-label > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.input-tab:not(.active) .input-tab-label {
+    color: var(--text-secondary);
+    font-weight: normal;
+}
+
+.tab-count {
+    background: var(--error-color);
+    color: #1e1e1e;
+    border-radius: 8px;
+    padding: 0 5px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 15px;
+}
+
+.tab-menu {
+    padding: 2px 5px 2px 2px;
+    color: var(--text-secondary);
+}
+
+.tab-menu:hover,
+.input-tab-add:hover,
+.input-tab-label:hover {
+    color: var(--text-primary);
+}
+
+.input-tab-add {
+    flex: none;
+    padding: 0 8px;
+    font-size: 15px;
+    border: 1px dashed var(--border-color);
+    border-radius: 3px;
+}
+
+.input-tab-label:focus-visible,
+.tab-menu:focus-visible,
+.input-tab-add:focus-visible {
+    outline: 1px solid var(--accent-color);
+    outline-offset: -1px;
+}
+
+.input-tab-menu {
+    position: fixed;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    min-width: 150px;
+    padding: 4px 0;
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+}
+
+.input-tab-menu button {
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    text-align: left;
+    padding: 6px 14px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.input-tab-menu button:hover:not([disabled]),
+.input-tab-menu button:focus-visible {
+    background: var(--bg-hover);
+    outline: none;
+}
+
+.input-tab-menu button[disabled] {
+    color: var(--text-muted);
+    cursor: default;
+}

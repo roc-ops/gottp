@@ -689,7 +689,7 @@
      * @param {object} p - a Problem
      * @param {string} text - the formatted output
      * @param {'json'|'yaml'|'table'|'csv'} format
-     * @param {{sourceMap?: object|null, inputNames?: string[]}} ctx
+     * @param {{sourceMap?: object|null, inputNames?: string[], inputOrder?: string[]}} ctx
      * @returns {{line: number, startColumn: number, endColumn: number, exact: boolean}|null}
      */
     function outputRange(p, text, format, ctx) {
@@ -699,8 +699,11 @@
         const c = ctx || {};
         const body = String(text || '');
         const lines = body.split('\n');
-        // The engine parses the inputs sorted by name, one outer item each.
-        const inputNames = Array.isArray(c.inputNames) ? c.inputNames.slice().sort() : [];
+        // One outer item per input, in the order the engine parses them:
+        // ctx.inputOrder (EditorInputs.engineInputOrder) when given, else
+        // sorted by name (the engine's order when no group has input=).
+        const inputNames = Array.isArray(c.inputOrder) ? c.inputOrder.slice()
+            : Array.isArray(c.inputNames) ? c.inputNames.slice().sort() : [];
         const r = p.input && p.line ? resultPathAtInput(c.sourceMap, p.input, p.line, p.column, p.field) : null;
         // Which item of the outermost array holds the value: the match's
         // child template, or, with no child templates, the input's place

@@ -187,7 +187,6 @@
                 summary: $('library-summary'),
                 tree: $('library-tree'),
                 problems: $('library-problems'),
-                sampleSelect: $('library-sample-select'),
                 approvedPane: $('library-approved-pane'),
                 verdict: $('library-verdict'),
                 approved: $('library-approved'),
@@ -257,7 +256,6 @@
             });
             this.ui.approveSample.addEventListener('click', () => this.approveCurrent(false));
             this.ui.approveParser.addEventListener('click', () => this.approveCurrent(true));
-            this.ui.sampleSelect.addEventListener('change', () => this.selectSample(this.ui.sampleSelect.value));
 
             document.addEventListener('keydown', e => {
                 const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
@@ -468,7 +466,6 @@
             document.body.classList.remove('library-open');
             this.ui.sidebar.hidden = true;
             this.ui.approvedPane.hidden = true;
-            this.ui.sampleSelect.hidden = true;
             this.show(this.ui.badge, false);
             this.show(this.ui.save, false);
             this.clearMarkers();
@@ -484,6 +481,10 @@
                 inputEditor.updateOptions({ readOnly: false });
             }
             this.restoreScratch();
+            // With no scratch pad put aside, the tabs still leave the samples.
+            if (this.app.inputTabs.isSampleMode()) {
+                this.app.inputTabs.showScratch();
+            }
             this.app.shell && this.app.shell.libraryChanged();
         }
 
@@ -494,7 +495,6 @@
             const s = this.app.state;
             this.scratch = {
                 template: s.template,
-                input: s.inputs['Default_Input'] || '',
                 inputs: { ...s.inputs },
                 yangModules: { ...s.yangModules },
             };
@@ -509,7 +509,8 @@
             this.applying = true;
             try {
                 templateEditor.setValue(sc.template);
-                inputEditor.setValue(sc.input);
+                // The scratch pad's input tabs come back, text and tab.
+                this.app.inputTabs.showScratch(sc.inputs);
             } finally {
                 this.applying = false;
             }
@@ -702,7 +703,7 @@
         showEmptyParser() {
             this.current = null;
             this.ui.parserTitle.textContent = 'No parser';
-            this.ui.sampleSelect.hidden = true;
+            this.app.inputTabs.showSamples([], null, () => {});
             this.ui.verdict.replaceChildren(el('div', { class: 'lib-muted', text: 'This library has no parsers yet.' }));
             this.ui.approved.textContent = '';
             this.ui.diff.replaceChildren();
@@ -807,16 +808,15 @@
             this.app.state.yangModules = yang;
             this.app.updateYANGModulesList();
 
-            // The input picker lists the samples.
-            const sel = this.ui.sampleSelect;
-            sel.replaceChildren();
-            for (const s of entry.samples) {
-                const check = this.checks.get(path);
+            // The Input pane's tabs are the samples, marked as the check
+            // left them.
+            const keep = entry.samples.find(s => s.name === this.sample);
+            const check = this.checks.get(path);
+            this.app.inputTabs.showSamples(entry.samples.map(s => {
                 const sr = check && check.samples.find(x => x.sample === s.name);
-                const mark = sr ? (sr.status === 'pass' ? '✓' : sr.status === 'unapproved' ? '○' : '✗') : ' ';
-                sel.append(el('option', { value: s.name, text: `${mark} ${s.name}` }));
-            }
-            sel.hidden = entry.samples.length === 0;
+                const mark = sr ? (sr.status === 'pass' ? '✓' : sr.status === 'unapproved' ? '○' : '✗') : '';
+                return { name: s.name, mark };
+            }), keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null), name => this.selectSample(name));
 
             this.applying = true;
             try {
@@ -828,7 +828,6 @@
             this.app.state.compiledTemplate = null;
             this.app.state.templateCacheKey = null;
 
-            const keep = entry.samples.find(s => s.name === this.sample);
             this.selectSample(keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null));
             this.updateTreeMarks();
             this.app.shell && this.app.shell.libraryChanged();
@@ -837,9 +836,7 @@
         selectSample(name) {
             const entry = this.current;
             this.sample = name;
-            if (name !== null) {
-                this.ui.sampleSelect.value = name;
-            }
+            this.app.inputTabs.markSelected(name);
             const text = name === null ? '' : this.sampleText(entry, name);
             // A sample that a text area can't hold byte for byte is shown,
             // and parsed from its own bytes, but not edited.

@@ -494,6 +494,7 @@
         commands() {
             const app = this.app;
             const $ = id => document.getElementById(id);
+            const scratchInputs = () => !!app.inputTabs && !app.inputTabs.isSampleMode();
             const setFormat = f => () => {
                 const sel = $('output-format');
                 sel.value = f;
@@ -519,7 +520,12 @@
                 { id: 'pane.toggle.input', title: 'Toggle Input pane', run: () => app.layout.toggle('input') },
                 { id: 'pane.toggle.template', title: 'Toggle Template pane', run: () => app.layout.toggle('template') },
                 { id: 'pane.toggle.output', title: 'Toggle Output pane', run: () => app.layout.toggle('output') },
-                { id: 'inputs.manage', title: 'Inputs', run: () => app.showInputsModal() },
+                // Input tabs: the scratch pad's, not library mode's samples.
+                { id: 'inputs.new', title: 'New input', run: () => app.inputTabs.add(), when: scratchInputs },
+                { id: 'inputs.rename', title: 'Rename input…', run: () => app.inputTabs.rename(app.inputTabs.activeName()), when: scratchInputs },
+                { id: 'inputs.duplicate', title: 'Duplicate input', run: () => app.inputTabs.duplicate(app.inputTabs.activeName()), when: scratchInputs },
+                { id: 'inputs.load', title: 'Load input from file…', run: () => app.inputTabs.loadFromFile(app.inputTabs.activeName()), when: scratchInputs },
+                { id: 'inputs.delete', title: 'Delete input', run: () => app.inputTabs.remove(app.inputTabs.activeName()), when: () => scratchInputs() && app.inputTabs.names().length > 1 },
                 { id: 'panel.library', title: 'Show Library panel', run: () => this.openPanel('library') },
                 { id: 'panel.context', title: 'Show Context panel', run: () => this.openPanel('context') },
                 { id: 'panel.settings', title: 'Show Settings panel', run: () => app.showOptionsModal() },
