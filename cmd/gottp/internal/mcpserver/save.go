@@ -291,12 +291,14 @@ type saveResult struct {
 	// Changed are the files written (or that would have been), sorted.
 	Changed []string `json:"changed"`
 	// Check is the parser's check as saved (or as it would have been).
-	// It is left out (see Withheld) unless the server anonymizes: a
-	// template saved over MCP is model-made and unapproved.
+	// It is left out (see Withheld) whenever the saved parser needs a
+	// person's approval, which a template saved over MCP always does (a
+	// writing server never anonymizes).
 	Check   *parser.CheckResult `json:"check,omitempty"`
 	Created bool                `json:"created"`
 	// Failures are the check's parser-level failures (of the template and
-	// schema), and Samples each sample's status.
+	// schema), and Samples each sample's status: unapproved when Check is
+	// withheld, with no pass or fail.
 	Failures      []parser.Failure `json:"failures"`
 	FormatVersion int              `json:"format_version"`
 	Kind          string           `json:"kind"`
@@ -321,7 +323,15 @@ type saveSample struct {
 }
 
 // withheldCheck is saveResult.Withheld.
-const withheldCheck = "The check's failure reports and sample failures are not returned: the saved template is model-made and no person has approved it, so nothing built from the parser's samples is returned over MCP until a person approves it (gottp approve), unless the server runs with --anonymize. The parser-level failures and each sample's status are returned."
+const withheldCheck = "The check's failure reports and sample results are not returned, and each sample is reported unapproved: the saved template is model-made and no person has approved it, so nothing built from the parser's samples is returned over MCP until a person approves it (gottp approve). The parser-level failures are returned."
+
+// SaveWithheldMessage is all save_parser says when it refuses, before any
+// gate runs, to save over a parser whose samples MCP withholds.
+const SaveWithheldMessage = "save_parser refused, nothing was written: this parser's samples are not returned over MCP (the sample guard blocks them, or its current template is model-made and no person has approved it), so it can't be saved over: being saved or refused would tell what they hold. A person can review the parser and approve it (gottp approve) or accept safe values (gottp guard accept). A new parser can be saved."
+
+// SaveGateMessage is all save_parser says when it refuses because a gate
+// fails on a sample: no sample, count, status or reason.
+const SaveGateMessage = "save_parser refused, nothing was written: a gate fails on a sample. A person can run gottp check to see which."
 
 func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	lim := limitsOf(ctx)
@@ -357,6 +367,12 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	if _, ok := raw[path.Join(dir, parser.ManifestFile)]; ok {
 		if old, err = parser.Load(raw, dir); err != nil {
 			return nil, failf(raw, "the parser at %s doesn't load, so it can't be replaced: %v", dir, err)
+		}
+		// Before anything is judged against its samples: a save over a
+		// parser whose samples MCP withholds would tell, by being saved
+		// or refused, what they hold.
+		if s.withholdsSamples(ctx, dir) {
+			return nil, failf(nil, "%s", SaveWithheldMessage)
 		}
 		if identityOf(old.Manifest) != id {
 			return nil, failf(raw, "the parser at %s is for %q %q %q, not this one", dir, old.Manifest.Platform, old.Manifest.SoftwareVersion, old.Manifest.Command)
@@ -395,11 +411,19 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	sort.Strings(out.Changed)
 	sort.Strings(out.Unchanged)
 
-	// The gates, on the library as it would be.
+	// The gates, on the library as it would be. A gate failing on a
+	// sample is reported in one fixed message: which sample, how many
+	// failures and why would say what the samples hold.
 	after := overlay(raw, files)
-	reasons, err := gateReasons(after, dir, lim)
-	if err != nil {
+	reasons, sampleFails, err := gateReasons(after, dir, lim)
+	if lim.Exceeded() {
+		return nil, failf(nil, "%s", s.limitMessage())
+	}
+	if err != nil && !sampleFails {
 		return nil, failf(after, "%v", err)
+	}
+	if sampleFails {
+		return nil, failf(nil, "%s", SaveGateMessage)
 	}
 	out.Reasons = reasons
 
@@ -415,14 +439,20 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 		if c, err := p.Check(); err == nil {
 			c.SetLibrary(v.id, "")
 			out.Failures = c.Failures
-			for _, sr := range c.Samples {
-				out.Samples = append(out.Samples, saveSample{Sample: sr.Sample, Status: sr.Status})
-			}
 			// The parser-level failures are the draft's.
 			r.llm = append(r.llm, "/failures")
 			if s.needsApproval(p) != "" {
+				// No pass or fail: a sample's status would say
+				// whether the draft's output equals its approved
+				// output.
 				out.Withheld = withheldCheck
+				for _, sr := range c.Samples {
+					out.Samples = append(out.Samples, saveSample{Sample: sr.Sample, Status: parser.StatusUnapproved})
+				}
 			} else {
+				for _, sr := range c.Samples {
+					out.Samples = append(out.Samples, saveSample{Sample: sr.Sample, Status: sr.Status})
+				}
 				out.Check = c
 				r.llm = append(r.llm, draftCheckPointers("/check", c, in.Schema != nil)...)
 				if old != nil {
@@ -463,33 +493,34 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 }
 
 // gateReasons says why the parser at dir in fsys may not be saved: gate 1
-// or gate 2 fails on any of its samples, or (with no samples) its template
-// doesn't compile or its schema doesn't validate, or the library would no
-// longer load. A compare mismatch or an unapproved sample doesn't stop it.
-func gateReasons(fsys fs.FS, dir string, lim *parser.Limits) ([]string, error) {
-	var reasons []string
+// or gate 2 fails on any of its samples (sampleFails, with no reason
+// given), or (with no samples) its template doesn't compile or its schema
+// doesn't validate, or the library would no longer load. A compare
+// mismatch or an unapproved sample doesn't stop it.
+func gateReasons(fsys fs.FS, dir string, lim *parser.Limits) (reasons []string, sampleFails bool, err error) {
 	p, err := parser.Load(fsys, dir)
 	if err != nil {
-		return []string{fmt.Sprintf("the parser doesn't load: %v", err)}, nil
+		return []string{fmt.Sprintf("the parser doesn't load: %v", err)}, false, nil
 	}
 	p.Limits = lim
 	c, err := p.Check()
 	if err != nil {
-		return nil, err
+		return nil, len(p.Samples) > 0, err
+	}
+	for _, sr := range c.Samples {
+		if !sr.Gate1.Passed || (sr.Gate2 != nil && !sr.Gate2.Passed) {
+			return nil, true, nil
+		}
+	}
+	if len(p.Samples) > 0 && len(c.Failures) > 0 {
+		// A parser-level failure fails every sample.
+		return nil, true, nil
 	}
 	for _, f := range c.Failures {
 		if f.Rule == parser.RuleNoSamples && len(p.Samples) == 0 {
 			continue
 		}
 		reasons = append(reasons, fmt.Sprintf("%s: %s", f.Rule, f.Message))
-	}
-	for _, sr := range c.Samples {
-		if !sr.Gate1.Passed {
-			reasons = append(reasons, fmt.Sprintf("sample %s fails gate 1 (%d failure(s))", sr.Sample, len(sr.Gate1.Failures)))
-		}
-		if sr.Gate2 != nil && !sr.Gate2.Passed {
-			reasons = append(reasons, fmt.Sprintf("sample %s fails gate 2 (%d failure(s))", sr.Sample, len(sr.Gate2.Failures)))
-		}
 	}
 	if _, err := library.Load(fsys); err != nil {
 		var le *parser.LoadError
@@ -501,7 +532,18 @@ func gateReasons(fsys fs.FS, dir string, lim *parser.Limits) ([]string, error) {
 			reasons = append(reasons, "the library would not load: "+err.Error())
 		}
 	}
-	return reasons, nil
+	return reasons, false, nil
+}
+
+// withholdsSamples reports whether MCP withholds the samples of the stored
+// parser at dir: read_parser would return them only blocked, by the
+// approval rule or by the sample guard through the stored parser.
+func (s *server) withholdsSamples(ctx context.Context, dir string) bool {
+	r, err := s.readParser(ctx, readInput{Parser: dir})
+	if err != nil {
+		return true
+	}
+	return s.wouldBlock(r, limitsOf(ctx))
 }
 
 // safeTargets refuses to write through a symlink or outside the library, or

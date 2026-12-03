@@ -30,6 +30,9 @@ type MCPConfig struct {
 // NewMCPServer returns the MCP server gottp mcp runs, without running it:
 // its tools write (save_parser) through the command line's atomic writer.
 func NewMCPServer(cfg MCPConfig) (*mcp.Server, error) {
+	if cfg.AllowWrite && cfg.Anonymize {
+		return nil, broken("%s", mcpserver.WriteAnonymizeMessage)
+	}
 	opts := mcpserver.Options{Root: cfg.Library, AllowWrite: cfg.AllowWrite, Now: cfg.Now, ParseTimeout: cfg.ParseTimeout}
 	if v := gottpVersion(); v != develVersion {
 		opts.Version = v
@@ -64,8 +67,8 @@ func NewMCPServer(cfg MCPConfig) (*mcp.Server, error) {
 func runMCP(ctx context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
-	allowWrite := fl.Bool("allow-write", false, "offer save_parser, which writes a parser's template, schema and manifest fields (never samples, approved outputs or guard.yaml)")
-	anonymize := fl.Bool("anonymize", false, "build every response from a self-checked anonymized copy of the library, made in memory with the library's anonymizer key (which must exist)")
+	allowWrite := fl.Bool("allow-write", false, "offer save_parser, which writes a parser's template, schema and manifest fields (never samples, approved outputs or guard.yaml); not with --anonymize")
+	anonymize := fl.Bool("anonymize", false, "build every response from a self-checked anonymized copy of the library, made in memory with the library's anonymizer key (which must exist); not with --allow-write")
 	if _, err := e.parse(fl, args, 0); err != nil {
 		return err
 	}

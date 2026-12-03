@@ -82,14 +82,14 @@ func (s *server) needsApproval(p *parser.Parser) string {
 }
 
 func (s *server) register() {
-	addTool(s, ToolListParsers, "List the library's parsers as a platform → software version → command tree, each with its test status (pass, fail or unapproved), plus the library id and digest.", s.listParsers)
+	addTool(s, ToolListParsers, "List the library's parsers as a platform → software version → command tree, each with its test status (pass, fail or unapproved; a parser whose current template a model made and no person has approved is unapproved, with no pass or fail), plus the library id and digest.", s.listParsers)
 	addTool(s, ToolReadParser, "Read one parser: its manifest, template, schema, and each sample with its text, version evidence and approved output.", s.readParser)
 	addTool(s, ToolParse, "Run gate 1 and gate 2 on one sample and return the output (never compares). The template is the stored one, or a draft you pass; the sample is one of the parser's samples, or text you pass.", s.parse)
 	addTool(s, ToolCheck, "Check a stored parser, or a draft template (and schema) against a stored parser's samples: gate 1, gate 2 and the compare with each approved output. A failing parser is a successful result holding failure reports.", s.check)
 	addTool(s, ToolInferSchema, "Infer a parser's schema.yang (and the template's yang= binding) from its template, stored or draft, and the output of every sample. Returns the text; writes nothing.", s.inferSchema)
-	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named.", s.runTests)
+	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named. A parser whose current template a model made and no person has approved is reported unapproved only: no sample results, failures or reports.", s.runTests)
 	if s.opts.AllowWrite {
-		addTool(s, ToolSaveParser, "Save a parser's template, schema and manifest fields (platform, software version, command, model provenance, sensitive tags), creating its folder if needed. Refused unless gate 1 and gate 2 pass on every sample the parser has (a new parser with no samples only has to compile and validate). Never writes samples, approved outputs or guard.yaml. Returns the changed files.", s.saveParser)
+		addTool(s, ToolSaveParser, "Save a parser's template, schema and manifest fields (platform, software version, command, model provenance, sensitive tags), creating its folder if needed. Refused, before any gate runs, over an existing parser whose samples are not returned over MCP (the sample guard blocks them, or its template is model-made and unapproved). Refused unless gate 1 and gate 2 pass on every sample the parser has (a new parser with no samples only has to compile and validate); such a refusal says only that a gate fails on a sample. May only add sensitive tags. Never writes samples, approved outputs or guard.yaml. Returns the changed files.", s.saveParser)
 	}
 }
 
@@ -169,7 +169,11 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 	}
 	for _, c := range tr.Parsers {
 		status := parser.StatusPass
-		if !c.Passed {
+		if unapprovedModel(v.fsys, c.Parser.Path) {
+			// No pass or fail: it would say whether the model's output
+			// equals the approved outputs.
+			status = parser.StatusUnapproved
+		} else if !c.Passed {
 			status = parser.StatusUnapproved
 			if len(c.Failures) > 0 {
 				status = parser.StatusFail
@@ -407,6 +411,10 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 			for k := 0; k < parserLevel && k < reportFailures; k++ {
 				r.llm = append(r.llm, "/report/failures/"+strconv.Itoa(k))
 			}
+			r.llm = append(r.llm, sampleTemplateText("/sample", &res.Sample)...)
+			for k := parserLevel; k < reportFailures; k++ {
+				r.llm = append(r.llm, "/report/failures/"+strconv.Itoa(k)+"/template_text")
+			}
 		}
 	}
 	return r, nil
@@ -458,18 +466,47 @@ func (s *server) check(ctx context.Context, in checkInput) (*reply, error) {
 }
 
 // draftCheckPointers are the parts of a check result of a draft template
-// that come from the draft: the parser-level failures and warnings, and each
-// report's template (and schema) and its copy of the parser-level failures.
+// that come from the draft: the parser-level failures and warnings, each
+// report's template (and schema) and its copy of the parser-level failures,
+// and the template_text of every sample-level failure (see
+// sampleTemplateText).
 func draftCheckPointers(at string, res *parser.CheckResult, draftSchema bool) []string {
 	ptrs := []string{at + "/failures", at + "/warnings"}
+	for i := range res.Samples {
+		ptrs = append(ptrs, sampleTemplateText(at+"/samples/"+strconv.Itoa(i), &res.Samples[i])...)
+	}
 	for i, rep := range res.Reports {
 		base := at + "/reports/" + strconv.Itoa(i)
 		ptrs = append(ptrs, base+"/template")
 		if draftSchema {
 			ptrs = append(ptrs, base+"/schema")
 		}
-		for k := 0; k < len(res.Failures) && k < len(rep.Failures); k++ {
-			ptrs = append(ptrs, base+"/failures/"+strconv.Itoa(k))
+		for k := range rep.Failures {
+			if k < len(res.Failures) {
+				ptrs = append(ptrs, base+"/failures/"+strconv.Itoa(k))
+			} else {
+				ptrs = append(ptrs, base+"/failures/"+strconv.Itoa(k)+"/template_text")
+			}
+		}
+	}
+	return ptrs
+}
+
+// sampleTemplateText are the template_text pointers of a sample's failures
+// (at is the sample result's pointer). In a result of a draft template, a
+// failure's template_text is a line of the draft: the LLM's own. Only that
+// field: the message, lines and differences come from the sample.
+func sampleTemplateText(at string, sr *parser.SampleResult) []string {
+	var ptrs []string
+	for _, st := range []struct {
+		name string
+		res  *parser.StepResult
+	}{{"gate1", &sr.Gate1}, {"gate2", sr.Gate2}, {"compare", sr.Compare}} {
+		if st.res == nil {
+			continue
+		}
+		for k := range st.res.Failures {
+			ptrs = append(ptrs, at+"/"+st.name+"/failures/"+strconv.Itoa(k)+"/template_text")
 		}
 	}
 	return ptrs
@@ -563,36 +600,48 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
-	// A failing parser's report is built from its samples: not for a
-	// model-made, unapproved template.
-	for _, c := range res.Parsers {
-		if !carriesSamples(&c) {
-			continue
-		}
-		if p, err := parser.Load(v.fsys, c.Parser.Path); err == nil {
-			if dir := s.needsApproval(p); dir != "" {
-				return &reply{needsApproval: dir}, nil
-			}
+	// A model-made, unapproved parser is reported unapproved only: its
+	// reports are built from its samples, and pass or fail would say
+	// whether the model's output equals the approved outputs.
+	for i, c := range res.Parsers {
+		if unapprovedModel(v.fsys, c.Parser.Path) {
+			res.Parsers[i] = unapprovedOnly(c, &res.Summary)
+			// An unapproved parser fails the run.
+			res.Passed = false
 		}
 	}
 	return &reply{payload: res, fsys: v.fsys}, nil
 }
 
-// carriesSamples reports whether a check result holds anything built from
-// the parser's samples beyond their statuses: a failure report, or a
-// sample's failures (whose messages may quote it).
-func carriesSamples(c *parser.CheckResult) bool {
-	if len(c.Reports) > 0 {
-		return true
+// unapprovedModel reports whether the parser at dir loads and its current
+// template is model-made and unapproved (modelMadeUnapproved). Its status
+// is unapproved, with no pass or fail, with or without --anonymize.
+func unapprovedModel(fsys fs.FS, dir string) bool {
+	p, err := parser.Load(fsys, dir)
+	return err == nil && modelMadeUnapproved(p.Manifest)
+}
+
+// unapprovedOnly is the check result of a model-made, unapproved parser as
+// run_tests returns it: its identity and nothing else, no sample results,
+// failures or reports. The summary counts it as the runner counts a parser
+// that didn't pass (parsers_failed), and each of its samples as unapproved.
+func unapprovedOnly(c parser.CheckResult, sum *library.TestSummary) parser.CheckResult {
+	if c.Passed {
+		sum.ParsersPassed--
+		sum.ParsersFailed++
 	}
 	for _, sr := range c.Samples {
-		for _, st := range []*parser.StepResult{&sr.Gate1, sr.Gate2, sr.Compare} {
-			if st != nil && len(st.Failures) > 0 {
-				return true
-			}
+		switch sr.Status {
+		case parser.StatusPass:
+			sum.SamplesPassed--
+		case parser.StatusFail:
+			sum.SamplesFailed--
+		default:
+			continue
 		}
+		sum.SamplesUnapproved++
 	}
-	return false
+	return parser.CheckResult{Kind: c.Kind, FormatVersion: c.FormatVersion, LibraryID: c.LibraryID, LibraryDigest: c.LibraryDigest, Parser: c.Parser, AllowlistVersion: c.AllowlistVersion, Failures: []parser.Failure{}, Warnings: []parser.Failure{}, Samples: []parser.SampleResult{}, Reports: []parser.FailureReport{}}
 }
 
 // --- shared ---

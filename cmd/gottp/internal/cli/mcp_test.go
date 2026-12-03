@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
+	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
 )
@@ -350,7 +351,10 @@ func TestMCPAnonymize(t *testing.T) {
 		{"read_parser", map[string]any{"parser": aDir}},
 		{"parse", map[string]any{"parser": aDir, "sample": "edge-1"}},
 		{"check", map[string]any{"parser": aDir}},
-		{"check", map[string]any{"parser": aDir, "template": "interface {{ name }} host {{ hostname }} ip {{ ip }} mac 02:00:00:00:00:01\n"}},
+		// A draft with no digits in its literals: TTP turns a literal's
+		// digits into \d+, so a literal MAC would match a fake one made of
+		// decimal digits only (see TestMCPDraftTemplateTextIsTheLLMs).
+		{"check", map[string]any{"parser": aDir, "template": "interface {{ name }} host {{ hostname }} ip {{ ip }} mac {{ mac }}\n"}},
 		{"infer_schema", map[string]any{"parser": aDir}},
 		{"run_tests", nil},
 	} {
@@ -482,8 +486,8 @@ func TestMCPSaveParserReplacesOnlyAllowedFiles(t *testing.T) {
 		t.Fatalf("the sample entries changed: %+v", p.Manifest.Samples)
 	}
 	// The mismatch's report is for a person to see: the template is
-	// model-made and unapproved now.
-	if r := call(t, cs, "run_tests", nil); !r.isError || !strings.Contains(r.text, "a person must approve") {
+	// model-made and unapproved now, so the run says only that.
+	if r := call(t, cs, "run_tests", nil); r.isError || strings.Contains(r.text, `"status": "fail"`) || strings.Contains(r.text, "192.0.2.1") {
 		t.Fatalf("run_tests after save: %+v", r)
 	}
 }
@@ -497,7 +501,7 @@ func TestMCPSaveParserRefusals(t *testing.T) {
 		args map[string]any
 		msg  string
 	}{
-		{"gate 1 fails on a sample", map[string]any{"platform": "Example OS", "software_version": "1.2(3)A", "command": "show interfaces brief", "template": unmatchedTmpl}, "fails gate 1"},
+		{"gate 1 fails on a sample", map[string]any{"platform": "Example OS", "software_version": "1.2(3)A", "command": "show interfaces brief", "template": unmatchedTmpl}, mcpserver.SaveGateMessage},
 		{"a new parser that doesn't compile", map[string]any{"platform": "Example OS", "software_version": "2.0", "command": "show clock", "template": "<group name=\"a\">\n{{ x }\n"}, "refused"},
 		{"a schema that doesn't validate", map[string]any{"platform": "Example OS", "software_version": "2.0", "command": "show clock", "template": clockTmpl, "schema": "module broken {"}, "refused"},
 		{"no such platform", map[string]any{"platform": "Other OS", "software_version": "1", "command": "show clock", "template": clockTmpl}, "no platform folder"},

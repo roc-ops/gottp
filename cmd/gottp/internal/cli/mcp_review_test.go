@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
+	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 	"github.com/roc-ops/gottp/parser"
 )
 
@@ -106,20 +107,22 @@ func TestMCPExcludeIsNoOracle(t *testing.T) {
 // save_parser may only add sensitive tags: none, removing a tag or
 // changing its kind are a person's.
 func TestMCPSensitiveTagsAreAddOnly(t *testing.T) {
-	root := hostsLibrary(t, "  generator: human\n")
-	p := filepath.Join(root, filepath.FromSlash(hostsDir), "manifest.yaml")
+	// A parser whose samples MCP serves (save_parser refuses any other),
+	// with a tag on a variable its samples have no value for.
+	root := approvedLibrary(t)
+	p := filepath.Join(root, filepath.FromSlash(mcpParser), "manifest.yaml")
 	b, _ := os.ReadFile(p)
-	writeTree(t, root, map[string]string{hostsDir + "/manifest.yaml": string(b) + "sensitive:\n  name: hostname\n"})
+	writeTree(t, root, map[string]string{mcpParser + "/manifest.yaml": string(b) + "sensitive:\n  serial: serial\n"})
 	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
 	before := treeSnapshot(t, root)
 	save := func(sensitive map[string]any) toolResult {
-		return call(t, cs, "save_parser", map[string]any{"platform": "Example OS", "software_version": "1.2(3)A", "command": "show hosts", "template": hostsTmpl, "sensitive": sensitive})
+		return call(t, cs, "save_parser", map[string]any{"platform": "Example OS", "software_version": "1.2(3)A", "command": "show interfaces brief", "template": goodTmpl, "sensitive": sensitive})
 	}
 	for why, tags := range map[string]map[string]any{
-		"none":           {"name": "hostname", "hostname": "none"},
-		"removing a tag": {"hostname": "hostname"},
+		"none":           {"serial": "serial", "status": "none"},
+		"removing a tag": {"status": "hostname"},
 		"no tags":        {},
-		"another kind":   {"name": "secret"},
+		"another kind":   {"serial": "secret"},
 	} {
 		if r := save(tags); !r.isError || !strings.Contains(r.text, "sensitive") {
 			t.Errorf("%s: not refused: %+v", why, r)
@@ -129,14 +132,14 @@ func TestMCPSensitiveTagsAreAddOnly(t *testing.T) {
 		t.Fatal("a refused save wrote")
 	}
 	// Adding a tag, keeping the existing one, is the LLM's to do.
-	if r := save(map[string]any{"name": "hostname", "x": "hostname"}); r.isError {
+	if r := save(map[string]any{"serial": "serial", "x": "hostname"}); r.isError {
 		t.Fatalf("adding a tag: %s", r.text)
 	}
-	got, err := parser.Load(os.DirFS(root), hostsDir)
+	got, err := parser.Load(os.DirFS(root), mcpParser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]string{"name": "hostname", "x": "hostname"}; !reflect.DeepEqual(got.Manifest.Sensitive, want) {
+	if want := map[string]string{"serial": "serial", "x": "hostname"}; !reflect.DeepEqual(got.Manifest.Sensitive, want) {
 		t.Fatalf("sensitive: %v, want %v", got.Manifest.Sensitive, want)
 	}
 }
@@ -145,12 +148,10 @@ func TestMCPSensitiveTagsAreAddOnly(t *testing.T) {
 // approved since, never has its samples or reports built from them
 // returned, unless the server anonymizes.
 func TestMCPModelMadeTemplateNeedsAPerson(t *testing.T) {
-	root := hostsLibrary(t, "")
+	// The template a model wrote, with the host names in x.
+	root := hostsLibrary(t, "  generator: model\n  allowlist_version: 2\n  model_id: example-model\n")
+	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": hostsRenamed})
 	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
-	r := call(t, cs, "save_parser", map[string]any{"platform": "Example OS", "software_version": "1.2(3)A", "command": "show hosts", "template": hostsRenamed, "model_id": "example-model"})
-	if r.isError || r.data["saved"] != true || holdsHostName(r.text) {
-		t.Fatalf("save_parser: %+v", r)
-	}
 	for _, c := range []struct {
 		name string
 		args map[string]any
@@ -181,7 +182,7 @@ func TestMCPModelMadeTemplateNeedsAPerson(t *testing.T) {
 	if r := call(t, cs, "save_parser", map[string]any{"platform": "Example OS", "software_version": "1.2(3)A", "command": "show interfaces brief", "template": renamedTmpl}); r.isError {
 		t.Fatalf("save_parser: %s", r.text)
 	}
-	if r := call(t, cs, "run_tests", nil); !r.isError || !strings.Contains(r.text, "a person must approve") || strings.Contains(r.text, "192.0.2.1") {
+	if r := call(t, cs, "run_tests", nil); r.isError || strings.Contains(r.text, "192.0.2.1") || strings.Contains(r.text, `"reports": [{`) {
 		t.Fatalf("run_tests with a report of a model-made template: %+v", r)
 	}
 
@@ -212,7 +213,7 @@ func TestMCPModelMadeTemplateNeedsAPerson(t *testing.T) {
 	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
 		t.Fatalf("key new: %+v", r)
 	}
-	r = call(t, connect(t, cli.MCPConfig{Library: root, Anonymize: true}), "read_parser", map[string]any{"parser": hostsDir})
+	r := call(t, connect(t, cli.MCPConfig{Library: root, Anonymize: true}), "read_parser", map[string]any{"parser": hostsDir})
 	if r.isError || holdsHostName(r.text) || !strings.Contains(r.text, "interface Gi0/0 host ") {
 		t.Fatalf("read_parser --anonymize: %+v", r)
 	}
@@ -221,23 +222,19 @@ func TestMCPModelMadeTemplateNeedsAPerson(t *testing.T) {
 // save_parser guards its whole reply before it writes: a reply the guard
 // would block refuses the save, and nothing is written.
 func TestMCPSaveGuardsBeforeWriting(t *testing.T) {
-	isolateConfig(t)
-	root := anonLibrary(t)
-	// A note in the parser folder holding an address: the anonymizer
-	// rewrites samples only, so the guard finds it in the folder the
-	// reply's check comes from.
-	writeTree(t, root, map[string]string{aDir + "/NOTES.md": "lab router at 10.0.3.77\n"})
-	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
-		t.Fatalf("key new: %+v", r)
-	}
-	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true, Anonymize: true})
+	root := approvedLibrary(t)
+	// A note in the parser folder holding an address: the guard finds it
+	// in the folder read_parser returns, so the parser's samples are
+	// withheld and the save is refused before any gate runs.
+	writeTree(t, root, map[string]string{mcpParser + "/NOTES.md": "lab router at 10.0.3.77\n"})
+	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
 	before := treeSnapshot(t, root)
-	// The gates pass, so without the guard the manifest would be written.
+	// The gates pass, so without the guard the files would be written.
 	r := call(t, cs, "save_parser", map[string]any{
-		"platform": "Example OS", "software_version": "1.2(3)A", "command": "show interfaces",
-		"template": aTmpl,
+		"platform": "Example OS", "software_version": "1.2(3)A", "command": "show interfaces brief",
+		"template": goodTmpl,
 	})
-	if !r.isError || !strings.Contains(r.text, "sample guard blocked") {
+	if !r.isError || r.text != mcpserver.SaveWithheldMessage || strings.Contains(r.text, "10.0.3.77") {
 		t.Fatalf("save_parser: %+v", r)
 	}
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
@@ -288,19 +285,19 @@ func TestMCPLimits(t *testing.T) {
 
 // save_parser edits the manifest in place: comments and key order stay.
 func TestMCPSaveKeepsManifestLayout(t *testing.T) {
-	root := hostsLibrary(t, "")
-	manifest := "# The hosts table.\nformat_version: 1\nplatform: Example OS # as platform.yaml says\nsoftware_version: 1.2(3)A\ncommand: show hosts\ncommand_stem: show-hosts\nsamples:\n  # from the lab\n  edge-1:\n    software_version: 1.2(3)A\n    version_source: asserted\nprovenance:\n  generator: human\n"
-	writeTree(t, root, map[string]string{hostsDir + "/manifest.yaml": manifest})
-	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true, Anonymize: false})
-	if r := call(t, cs, "save_parser", map[string]any{"platform": "Example OS", "software_version": "1.2(3)A", "command": "show hosts", "template": hostsTmpl, "sensitive": map[string]any{"name": "hostname"}}); r.isError {
+	root := approvedLibrary(t)
+	manifest := "# The interfaces table.\nformat_version: 1\nplatform: Example OS # as platform.yaml says\nsoftware_version: 1.2(3)A\ncommand: show interfaces brief\ncommand_stem: show-interfaces-brief\nsamples:\n  # from the lab\n  edge-1:\n    software_version: 1.2(3)A\n    version_source: asserted\nprovenance:\n  generator: human\n"
+	writeTree(t, root, map[string]string{mcpParser + "/manifest.yaml": manifest})
+	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
+	if r := call(t, cs, "save_parser", map[string]any{"platform": "Example OS", "software_version": "1.2(3)A", "command": "show interfaces brief", "template": goodTmpl, "sensitive": map[string]any{"name": "hostname"}}); r.isError {
 		t.Fatalf("save_parser: %s", r.text)
 	}
-	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(hostsDir), "manifest.yaml"))
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(mcpParser), "manifest.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := string(b)
-	for _, want := range []string{"# The hosts table.\nformat_version: 1\nplatform: Example OS # as platform.yaml says\n", "samples:\n  # from the lab\n  edge-1:\n", "\nprovenance:\n  generator: model\n", "    generator: human\n", "sensitive:\n  name: hostname\n"} {
+	for _, want := range []string{"# The interfaces table.\nformat_version: 1\nplatform: Example OS # as platform.yaml says\n", "samples:\n  # from the lab\n  edge-1:\n", "\nprovenance:\n  generator: model\n", "    generator: human\n", "sensitive:\n  name: hostname\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the manifest lost %q:\n%s", want, got)
 		}

@@ -66,6 +66,11 @@ const (
 	DefaultParseTimeout = 10 * time.Second
 )
 
+// WriteAnonymizeMessage is why a server won't start with both --allow-write
+// and --anonymize: save_parser judges and writes the real library, while
+// every response of an --anonymize server is built from its anonymized copy.
+const WriteAnonymizeMessage = "--allow-write and --anonymize can't be used together: save_parser writes the real library, while an --anonymize server shows only an anonymized copy. Start the server with one of them"
+
 // InternalErrorMessage is all a call that panicked returns.
 const InternalErrorMessage = "internal error"
 
@@ -123,6 +128,9 @@ func New(opts Options) (*mcp.Server, error) {
 func newServer(opts Options) (*server, error) {
 	if opts.AllowWrite && opts.Write == nil {
 		return nil, errors.New("mcpserver: AllowWrite needs a Write function")
+	}
+	if opts.AllowWrite && opts.AnonymizeKey != nil {
+		return nil, errors.New(WriteAnonymizeMessage)
 	}
 	if opts.AnonymizeKey != nil && len(opts.AnonymizeKey) != guard.KeySize {
 		return nil, fmt.Errorf("mcpserver: the anonymizer key must be %d bytes", guard.KeySize)
