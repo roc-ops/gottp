@@ -11,7 +11,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/signal"
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
 )
@@ -22,7 +21,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "gottp:", err)
 		os.Exit(cli.ExitBroken)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := cli.SignalContext(context.Background())
 	code := cli.Run(ctx, cli.Invocation{
 		Args:   os.Args[1:],
 		Stdin:  os.Stdin,

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -40,6 +41,19 @@ func NewMCPServer(cfg MCPConfig) (*mcp.Server, error) {
 	if cfg.AllowWrite {
 		opts.Write = func(root string, files []parser.File) error {
 			return replaceFiles(root, files, false)
+		}
+		opts.Lock = func(root string) (func(), error) {
+			l, err := lockLibrary(root, "mcp save_parser")
+			var held *lockHeldError
+			if errors.As(err, &held) {
+				return nil, &mcpserver.LockHeldError{Err: err}
+			}
+			if err != nil {
+				return nil, err
+			}
+			// A lock it can't remove is reported, with the way to
+			// clear it, by the next writer.
+			return func() { l.release() }, nil
 		}
 	}
 	if cfg.Anonymize {

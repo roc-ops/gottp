@@ -333,6 +333,24 @@ const SaveWithheldMessage = "save_parser refused, nothing was written: this pars
 // fails on a sample: no sample, count, status or reason.
 const SaveGateMessage = "save_parser refused, nothing was written: a gate fails on a sample. A person can run gottp check to see which."
 
+// SaveLockedMessage is all save_parser says when another writer holds the
+// library's write lock: who holds it is for the person (the gottp command
+// says, naming the lock file).
+const SaveLockedMessage = "save_parser refused, nothing was written: another gottp command is writing the library (it holds the library's write lock, .gottp.lock). Try again when it has finished. If none is running, the lock is stale: a person can run gottp info on the library to see who held it and how to clear it."
+
+// SaveLockFailedMessage is all save_parser says when it can't take the
+// library's write lock for any other reason than another writer holding it
+// (a folder it can't write to, for one).
+const SaveLockFailedMessage = "save_parser refused, nothing was written: it can't take the library's write lock (.gottp.lock at the library's top). A person can run a gottp command that writes the library to see why."
+
+// LockHeldError is the error Options.Lock returns when another writer
+// holds the library's write lock; any other error is a lock it couldn't
+// take.
+type LockHeldError struct{ Err error }
+
+func (e *LockHeldError) Error() string { return e.Err.Error() }
+func (e *LockHeldError) Unwrap() error { return e.Err }
+
 func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	lim := limitsOf(ctx)
 	if err := checkSize("template", &in.Template); err != nil {
@@ -340,6 +358,19 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	}
 	if err := checkSize("schema", in.Schema); err != nil {
 		return nil, err
+	}
+	if s.opts.Lock != nil {
+		// Before the library is read: the checks below and the write are
+		// one step for every other writer.
+		release, err := s.opts.Lock(s.opts.Root)
+		var held *LockHeldError
+		if errors.As(err, &held) {
+			return nil, failf(nil, "%s", SaveLockedMessage)
+		}
+		if err != nil {
+			return nil, failf(nil, "%s", SaveLockFailedMessage)
+		}
+		defer release()
 	}
 	id := identity{Platform: in.Platform, SoftwareVersion: in.SoftwareVersion, Command: in.Command}
 	dir, err := id.dir()

@@ -77,6 +77,13 @@ func runSchemaInfer(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The write lock, before the library is read: held until the last
+	// file is in place, and released on every return.
+	unlock, err := e.lockFor(root, *dryRun)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	lib, err := library.Load(os.DirFS(root))
 	if err != nil {
 		return loadError(root, err)

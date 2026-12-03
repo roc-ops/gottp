@@ -397,3 +397,203 @@ func documentationDomain(d string) bool {
 func documentationASN(n uint64) bool {
 	return (n >= 64496 && n <= 64511) || (n >= 65536 && n <= 65551)
 }
+
+// dashedHits finds, in one file or folder name, the dashed forms of an
+// address and a host name that the names cleanup rule (parser.CleanName)
+// makes of their dotted forms, which the rest of the pattern layer looks
+// for: 10.1.2.3 becomes 10-1-2-3 and rtr1.corp-lab.zz becomes
+// rtr1-corp-lab-zz. It reads each run of letters, digits and dashes in the
+// name as dash-separated labels, and reports:
+//
+//   - four labels in a row that are each 1 to 3 digits, 0 to 255, as an
+//     IPv4 address, unless a label of 1 to 4 digits is right before them
+//     (a longer run of numbers, such as a version, isn't an address) or
+//     right after them, where a label of 0 to 32 (a prefix length) or four
+//     more such labels (a mask) after them still make one an address. A
+//     label of 5 digits or more next to them (a date, a serial) is a
+//     separate token. The addresses the guard never flags are left out, and
+//     so are those whose first number is 0 (no host address starts with 0;
+//     an interface path such as 0-0-0-10 does) and those that read as a
+//     Junos interface (ge-1-0-0-0 is ge-1/0/0.0): right after an interface
+//     type, the first number at most 15, and the run ending there. With
+//     skipAddr (a parser's software version folder, named from its
+//     manifest) none is reported.
+//   - three labels or more in a row (a window of the run) that look like a
+//     dotted host name with its dots replaced, as a host name: no label of
+//     the window is a command's verb (show, display), and either its last
+//     label is a top-level domain no command or sample name ends in (com,
+//     org, edu, gov, mil, arpa, intranet, localdomain), or its first label
+//     is letters then digits (rtr1, sw01) and its last label is a common
+//     domain suffix (com, net, local, internal, ...) or, with four labels or
+//     more, a country code (ccTLDs, less common short words, and zz:
+//     rtr1-corp-lab-zz). The longest window from the leftmost start is
+//     reported, as it stands. A window that is a documentation domain with
+//     its dots replaced (rtr1-example-com) is left out.
+//
+// See docs/PARSER_LIBRARY.md for how the rule was measured.
+func dashedHits(name string, skipAddr bool) []hit {
+	var out []hit
+	for _, m := range dashRunRe.FindAllStringIndex(name, -1) {
+		run := name[m[0]:m[1]]
+		labels := strings.Split(run, "-")
+		// The byte offset of each label in name.
+		offs := make([]int, len(labels))
+		o := m[0]
+		for i, l := range labels {
+			offs[i] = o
+			o += len(l) + 1
+		}
+		join := func(i, j int) string { return name[offs[i] : offs[j-1]+len(labels[j-1])] }
+		for i := 0; !skipAddr && i+4 <= len(labels); i++ {
+			if !dashedAddress(labels, i) {
+				continue
+			}
+			v := join(i, i+4)
+			a, ok := parseIPv4(strings.ReplaceAll(v, "-", "."))
+			if !ok || neverFlaggedIPv4(a) {
+				continue
+			}
+			out = append(out, hit{col: offs[i], value: v, kind: KindIPv4})
+			i += 3
+		}
+		for i := 0; i+3 <= len(labels); i++ {
+			for j := len(labels); j >= i+3; j-- {
+				if !dashedHost(labels[i:j]) {
+					continue
+				}
+				v := join(i, j)
+				if documentationDomain(strings.ReplaceAll(v, "-", ".")) {
+					continue
+				}
+				out = append(out, hit{col: offs[i], value: v, kind: KindHostname})
+				i = j - 1
+				break
+			}
+		}
+	}
+	return out
+}
+
+// dashedAddress reports whether labels[i:i+4] are a dashed IPv4 address in
+// their run (see dashedHits); the caller checks the address itself.
+func dashedAddress(labels []string, i int) bool {
+	if !octets(labels[i : i+4]) {
+		return false
+	}
+	if labels[i][0] == '0' && strings.Trim(labels[i], "0") == "" {
+		return false
+	}
+	if i > 0 && allDigits(labels[i-1]) && len(labels[i-1]) < 5 {
+		return false
+	}
+	end := i+4 == len(labels)
+	if !end && allDigits(labels[i+4]) && len(labels[i+4]) < 5 {
+		n, _ := strconv.Atoi(labels[i+4])
+		mask := i+8 <= len(labels) && octets(labels[i+4:i+8])
+		if n > 32 && !mask {
+			return false
+		}
+	}
+	if i > 0 && junosIfTypes[strings.ToLower(labels[i-1])] && end {
+		if n, _ := strconv.Atoi(labels[i]); n <= 15 {
+			return false
+		}
+	}
+	return true
+}
+
+// dashRunRe is a run of labels joined by single dashes.
+var dashRunRe = regexp.MustCompile(`[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+`)
+
+// hostLabelRe is a device-style first label: letters, then a digit, then
+// anything (rtr1, sw01, cmts01a).
+var hostLabelRe = regexp.MustCompile(`^[A-Za-z]+[0-9][A-Za-z0-9]*$`)
+
+// dashedHost reports whether labels (three or more, a window of a run)
+// look like a dotted host name with its dots replaced by dashes (see
+// dashedHits).
+func dashedHost(labels []string) bool {
+	if len(labels) < 3 {
+		return false
+	}
+	for _, l := range labels {
+		if commandVerbs[strings.ToLower(l)] {
+			return false
+		}
+	}
+	last := strings.ToLower(labels[len(labels)-1])
+	if tldOnly[last] {
+		return true
+	}
+	if !hostLabelRe.MatchString(labels[0]) {
+		return false
+	}
+	return domainSuffixes[last] || (len(labels) >= 4 && countryCode(last))
+}
+
+// countryCode reports whether s (lower case) is a two-letter country-code
+// top-level domain that isn't also a common short word in a command or
+// sample name (ok, up, be, ge, in, is, ...), or zz, the test fixtures'.
+func countryCode(s string) bool {
+	if s == "zz" {
+		return true
+	}
+	if len(s) != 2 || shortWords[s] {
+		return false
+	}
+	return strings.Contains(ccTLDs, " "+s+" ")
+}
+
+// ccTLDs are the two-letter country-code top-level domains.
+const ccTLDs = " ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw by bz ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg er es et eu fi fj fk fm fo fr ga gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc md me mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw sa sb sc sd se sg sh si sk sl sm sn so sr ss st sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug uk us uy uz va vc ve vg vi vn vu wf ws ye yt za zm zw "
+
+// shortWords are country codes that are also common words or abbreviations
+// in command and sample names: interface types (ae, be, et, ge, gr, so,
+// ...), protocols and units, and English words.
+var shortWords = map[string]bool{
+	"ac": true, "ae": true, "am": true, "as": true, "at": true, "be": true, "bd": true, "br": true, "by": true,
+	"ca": true, "cc": true, "ch": true, "cr": true, "do": true, "ec": true, "es": true, "et": true, "ge": true,
+	"gr": true, "id": true, "in": true, "io": true, "is": true, "it": true, "lb": true, "lc": true, "ls": true,
+	"lt": true, "ma": true, "mc": true, "md": true, "me": true, "mm": true, "mp": true, "ms": true, "mt": true,
+	"my": true, "no": true, "pa": true, "pe": true, "pm": true, "pr": true, "ps": true, "pt": true, "re": true,
+	"rs": true, "sa": true, "sc": true, "se": true, "sh": true, "si": true, "sm": true, "so": true, "st": true,
+	"sv": true, "tc": true, "td": true, "tm": true, "to": true, "tr": true, "tt": true, "tv": true, "us": true,
+	"vc": true, "ve": true, "vi": true, "vn": true,
+}
+
+func allDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if !isDigit(s[i]) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// octets reports whether each label is 1 to 3 digits, 0 to 255.
+func octets(labels []string) bool {
+	for _, l := range labels {
+		if len(l) > 3 || !allDigits(l) {
+			return false
+		}
+		if n, _ := strconv.Atoi(l); n > 255 {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	// tldOnly are last labels that mark a dashed host name on their own.
+	tldOnly = map[string]bool{"com": true, "org": true, "edu": true, "gov": true, "mil": true, "arpa": true, "intranet": true, "localdomain": true}
+	// domainSuffixes are last labels that mark one after a device-style
+	// first label.
+	domainSuffixes = map[string]bool{"com": true, "net": true, "org": true, "edu": true, "gov": true, "mil": true, "int": true, "arpa": true, "local": true, "lan": true, "corp": true, "home": true, "internal": true, "intranet": true, "localdomain": true}
+	// commandVerbs are labels that make a run a command, not a host name
+	// (v2-show-ip-int-br).
+	commandVerbs = map[string]bool{"show": true, "sh": true, "display": true, "disp": true, "get": true}
+	// junosIfTypes are Junos interface types written type-fpc/pic/port.unit.
+	// Types that are also common words or roles (pe, at, so) are left out:
+	// pe-10-1-2-3 is more likely a provider edge's address.
+	junosIfTypes = map[string]bool{"ge": true, "xe": true, "et": true, "fe": true, "lt": true, "gr": true, "mt": true, "vt": true, "pd": true, "ms": true, "sp": true, "rlsq": true}
+)

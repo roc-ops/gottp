@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 
@@ -21,6 +22,11 @@ func runInfo(_ context.Context, e *env, args []string) error {
 	info, err := library.ReadInfo(os.DirFS(root))
 	if err != nil {
 		return loadError(root, err)
+	}
+	// The write lock is the command's bookkeeping, not the library's: it
+	// is shown on stderr, so the output stays the library's.
+	if msg := lockStatus(root); msg != "" {
+		fmt.Fprintf(e.inv.Stderr, "gottp info: %s\n", msg)
 	}
 	if e.format == "json" {
 		return e.json(info)
