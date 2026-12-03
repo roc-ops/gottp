@@ -64,7 +64,7 @@ hostname {{ hostname | WORD }}
 fqdn {{ fqdn | WORD }}
 serial {{ serial | WORD }}
 asn {{ asn | DIGIT }}
-password {{ password }}
+password {{ password | WORD }}
 </group>
 <group name="interfaces*">
 interface {{ name | re("Gi\\S+") }} description {{ description | ORPHRASE }}

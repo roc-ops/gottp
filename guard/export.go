@@ -486,7 +486,19 @@ func (s *scanner) outsideCtx(doc any, ptr string, filesOf func(string) []string)
 		if pm, ok := m["parser"].(map[string]any); ok {
 			if dir, ok := pm["path"].(string); ok && fs.ValidPath(path.Clean(dir)) && s.parserDirs[path.Clean(dir)] {
 				dir = path.Clean(dir)
-				return leafCtx{scoped: true, scopes: filesOf(dir), parserDir: dir}
+				c := leafCtx{scoped: true, scopes: filesOf(dir), parserDir: dir}
+				// The parser's "template" and "schema" beside it (a
+				// read_parser reply) are its template and YANG text, read
+				// as such, as a failure report's are (#501, #511).
+				if i == len(chain)-2 {
+					switch ptr[strings.LastIndexByte(ptr, '/')+1:] {
+					case "template":
+						c.mode = modeTemplate
+					case "schema":
+						c.mode = modeYANG
+					}
+				}
+				return c
 			}
 		}
 		if p, ok := m["path"].(string); ok && fs.ValidPath(p) {
