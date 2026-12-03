@@ -728,8 +728,10 @@ func byValue(v string) bool {
 // rewrite replaces in text the values at the given places, and every
 // by-value original (byValue) wherever it stands on its own: at each place
 // the longest wins. It returns the new text, the originals replaced, and
-// the by-value originals still standing on their own outside the replaced
-// spans (a real value left behind).
+// the by-value originals still in the text outside the replaced spans (a
+// real value left behind): in any case, and glued to other letters or
+// digits or not ("CORE-RTR1", "core-rtr1x"), since either is still the
+// real value to anyone who reads it.
 func (r *anonRun) rewrite(text string, at []occ) (string, map[string]bool, []string) {
 	var occs []occ
 	for _, o := range at {
@@ -788,13 +790,36 @@ func (r *anonRun) rewrite(text string, at []occ) (string, map[string]bool, []str
 		}
 		for _, k := range keptSpans {
 			seg := out[k[0]:k[1]]
-			if i := strings.Index(seg, o); i >= 0 && bounded(out, k[0]+i, k[0]+i+len(o)) {
+			if containsFold(seg, o) {
 				left = append(left, o)
 				break
 			}
 		}
 	}
 	return out, used, left
+}
+
+// containsFold reports whether s holds sub in any case (Unicode simple case
+// folding).
+func containsFold(s, sub string) bool {
+	n := utf8.RuneCountInString(sub)
+	for i := 0; i < len(s); {
+		j, k := i, 0
+		for k < n && j < len(s) {
+			_, w := utf8.DecodeRuneInString(s[j:])
+			j += w
+			k++
+		}
+		if k < n {
+			return false
+		}
+		if strings.EqualFold(s[i:j], sub) {
+			return true
+		}
+		_, w := utf8.DecodeRuneInString(s[i:])
+		i += w
+	}
+	return false
 }
 
 // bounded reports whether text[s:e] stands on its own: a letter or digit
