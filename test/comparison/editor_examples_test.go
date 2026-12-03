@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/roc-ops/gottp"
 )
 
 // editorExample is one built-in example of the browser editor
@@ -102,8 +104,13 @@ func jsTemplateLiteral(body, field string) (string, error) {
 }
 
 // TestEditorExamples keeps the browser editor's built-in examples honest:
-// each one parses in gottp without error, captures something, and matches
-// Python TTP exactly.
+// each one parses in gottp without error, captures something, leaves no
+// unmatched line, and matches Python TTP exactly.
+//
+// An unmatched line is a non-blank input line no group matched, data or
+// void: the lines the editor marks red. Lines without data (banners,
+// headers, separators) are ignored with a void group, as the parser
+// library's gate 1 requires of generated templates.
 func TestEditorExamples(t *testing.T) {
 	for _, ex := range loadEditorExamples(t) {
 		t.Run(ex.Key, func(t *testing.T) {
@@ -122,9 +129,44 @@ func TestEditorExamples(t *testing.T) {
 			if isEmptyResult(goResult) {
 				t.Fatal("gottp result is empty")
 			}
+			for _, n := range unmatchedLines(t, ex) {
+				t.Errorf("input line %d is not matched by any group (add a void group if it carries no data): %q",
+					n+1, strings.Split(ex.Data, "\n")[n])
+			}
 			RunComparison(t, "editor_example_"+ex.Key, ex.Template, ex.Data, nil, nil)
 		})
 	}
+}
+
+// unmatchedLines returns the 0-based numbers of the non-blank lines of
+// ex.Data that the source map shows no group matched.
+func unmatchedLines(t *testing.T, ex editorExample) []int {
+	t.Helper()
+	compiled, err := gottp.CompileTemplate(ex.Template)
+	if err != nil {
+		t.Fatalf("gottp compile: %v", err)
+	}
+	res, err := compiled.ParseWithValidation(gottp.Inputs{"Default_Input": ex.Data}, nil,
+		&gottp.ParseOptions{EnableSourceMap: true})
+	if err != nil {
+		t.Fatalf("gottp parse with source map: %v", err)
+	}
+	if res.SourceMap == nil || res.SourceMap.Inputs["Default_Input"] == nil {
+		t.Fatal("no source map for Default_Input")
+	}
+	matched := map[int]bool{}
+	for _, lm := range res.SourceMap.Inputs["Default_Input"].Lines {
+		if lm.Matched {
+			matched[lm.LineNumber] = true
+		}
+	}
+	var out []int
+	for i, line := range strings.Split(ex.Data, "\n") {
+		if strings.TrimSpace(line) != "" && !matched[i] {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // isEmptyResult reports whether r holds no captured value.

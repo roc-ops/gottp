@@ -5,13 +5,13 @@
 const TTP_EXAMPLES = {
     cisco_interfaces: {
         name: 'Cisco Interface Configuration',
-        description: 'Parse Cisco interface configurations with IPv4 and IPv6 addresses and descriptions (the "!" separator lines carry no data)',
+        description: 'Parse Cisco interface configurations with IP addresses and descriptions; a void group ignores the "!" separator lines',
         data: `interface Loopback0
  ip address 192.0.2.1/32
  description Router-id-loopback
 !
 interface Vlan778
- ipv6 address 2001:db8:0:778::1/64
+ ip address 198.51.100.129/28
  description CPE_Access_Vlan
 !
 interface GigabitEthernet0/0/0
@@ -24,15 +24,18 @@ interface GigabitEthernet0/0/1
 !`,
         template: `<group name="interfaces">
 interface {{ interface }}
- ip address {{ ip }}/{{ mask | to_int }}
- ipv6 address {{ ipv6 }}/{{ ipv6_mask | to_int }}
+ ip address {{ ip | IP }}/{{ mask | to_int }}
  description {{ description | ORPHRASE }}
+</group>
+
+<group void="">
+!{{ _start_ }}
 </group>`
     },
 
     routing_table: {
         name: 'Routing Table',
-        description: 'Parse a routing table: the gateway of last resort, the subnetted summaries and every route (the "Codes" legend is skipped); _start_ begins a new route on either kind of route line',
+        description: 'Parse a routing table: the gateway of last resort, the subnetted summaries and every route _start_ begins a new route on either kind of route line, and a void group ignores the "Codes" legend',
         data: `Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
        D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
        N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
@@ -55,7 +58,19 @@ L        198.51.100.1/32 is directly connected, Vlan100
       203.0.113.0/24 is variably subnetted, 2 subnets, 2 masks
 C        203.0.113.0/30 is directly connected, GigabitEthernet0/1
 L        203.0.113.2/32 is directly connected, GigabitEthernet0/1`,
-        template: `<group name="gateway_of_last_resort">
+        template: `<group void="">
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP {{ _start_ }}
+       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area {{ _start_ }}
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2 {{ _start_ }}
+       E1 - OSPF external type 1, E2 - OSPF external type 2 {{ _start_ }}
+       i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2 {{ _start_ }}
+       ia - IS-IS inter area, * - candidate default, U - per-user static route {{ _start_ }}
+       o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP {{ _start_ }}
+       a - application route {{ _start_ }}
+       + - replicated route, % - next hop override {{ _start_ }}
+</group>
+
+<group name="gateway_of_last_resort">
 Gateway of last resort is {{ next_hop }} to network {{ network }}
 </group>
 
@@ -106,7 +121,7 @@ Interfaces: {{ gigabit_ethernet | to_int }} GigabitEthernet, {{ ten_gigabit_ethe
 
     bgp_neighbors: {
         name: 'BGP Neighbors',
-        description: 'Parse BGP neighbor details, capabilities, queues and message statistics; a child group with a dynamic path keys each statistic by its name (section headings carry no data)',
+        description: 'Parse BGP neighbor details, capabilities, queues and message statistics; a child group with a dynamic path keys each statistic by its name, and a void group ignores the section headings',
         data: `BGP neighbor is 192.0.2.2, remote AS 64501, external link
   BGP version 4, remote router ID 192.0.2.2
   BGP state = Established, up for 2d 5h
@@ -136,6 +151,12 @@ BGP neighbor is {{ neighbor_ip }}, remote AS {{ remote_as | to_int }}, {{ link_t
   <group name="message_statistics.{{ message }}">
     {{ message | ORPHRASE }}: {{ sent | DIGIT | to_int }} {{ received | DIGIT | to_int }}
   </group>
+</group>
+
+<group void="">
+  Neighbor capabilities: {{ _start_ }}
+  Message statistics: {{ _start_ }}
+                         Sent       Rcvd {{ _start_ }}
 </group>`
     },
 
@@ -155,10 +176,8 @@ version: 7.3.2`,
 
     cable_modem: {
         name: 'Cable Modem Status',
-        description: 'Parse a cable modem status table (variable whitespace between columns; the * in the group path makes it a list); the command prompt and column headers carry no data',
-        data: `cmts-01#show cable modem
-
-MAC Address    IP Address      US             DS           MAC         Prim RxPwr  Timing Num  BPI RPHY MAC
+        description: 'Parse a cable modem status table (variable whitespace between columns; the * in the group path makes it a list); a void group ignores the column headers',
+        data: `MAC Address    IP Address      US             DS           MAC         Prim RxPwr  Timing Num  BPI RPHY MAC
 
                                Intf           Intf         Status      Sid  (dBmv) Offset CPEs Enb Node Dom
 
@@ -169,6 +188,11 @@ MAC Address    IP Address      US             DS           MAC         Prim RxPw
 0000.5e00.5303 198.51.100.232  60:0/1.3/0*    60:0/0/21*   online      5224 20.0   1678   1    no  60   60`,
         template: `<group name="show.cable.modem*">
 {{ mac_address }} {{ ip_address }} {{ us_intf }} {{ ds_intf }} {{ status }} {{ prim_sid | to_int }} {{ rx_power_dbmv | to_float }} {{ timing_offset | to_int }} {{ num_cpes | to_int }} {{ bpi_enabled }} {{ rphy_node | to_int }} {{ mac_domain | to_int }}
+</group>
+
+<group void="">
+MAC Address    IP Address      US             DS           MAC         Prim RxPwr  Timing Num  BPI RPHY MAC {{ _start_ }}
+                               Intf           Intf         Status      Sid  (dBmv) Offset CPEs Enb Node Dom {{ _start_ }}
 </group>`
     }
 };

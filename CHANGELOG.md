@@ -6,7 +6,7 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ### Fixed
 
-- Browser editor: the built-in examples work again. Their templates used `\s+`, which the JS template literal turned into `s+`, so five of seven captured nothing; they now capture every line that carries data, type numbers, use documentation addresses, and give Python TTP 0.10.1's results. `TestEditorExamples` checks them against Python TTP.
+- Browser editor: the built-in examples work again. Their templates used `\s+`, which the JS template literal turned into `s+`, so five of seven captured nothing; they now capture every line that carries data, ignore the rest with `void` groups (each passes the parser library's gate 1), type numbers, use documentation addresses, and give Python TTP 0.10.1's results. `TestEditorExamples` checks them against Python TTP and fails on an unmatched input line.
 
 ## [v0.3.0] - 2026-11-30
 
