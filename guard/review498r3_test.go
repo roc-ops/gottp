@@ -26,9 +26,7 @@ func TestFakeOneToOneAcrossRuns(t *testing.T) {
 	values = append(values, "A", "Z", "AB", "Q7", "a-b", "x.y")
 	for i := 0; i < 16; i++ {
 		key := sha256.Sum256([]byte("one-to-one-" + strconv.Itoa(i)))
-		// (A secret is left out: an all-hex secret stays hex, so "d" and
-		// "h" may share a fake; see the PR's notes.)
-		for _, kind := range []string{guard.KindHostname, guard.KindUsername, guard.KindDescription, guard.KindASN} {
+		for _, kind := range []string{guard.KindHostname, guard.KindUsername, guard.KindDescription, guard.KindSecret, guard.KindASN} {
 			vs := values
 			if kind == guard.KindASN {
 				vs = nil
