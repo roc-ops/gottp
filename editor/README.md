@@ -72,7 +72,7 @@ A powerful browser-based TTP (Template Text Parser) template editor that runs en
 ### Usage
 
 1. **Load the Application**: Open the website and wait for the Go WebAssembly runtime to initialize
-2. **Input Data**: Paste your raw text data in the left panel
+2. **Input Data**: Paste your raw text data in the left panel (add more named inputs with **+** on its tabs)
 3. **Create Template**: Write or paste your TTP template in the middle panel
 4. **Configure Variables** (optional): Open the 🧩 Context panel from the rail on the left and use its Variables section
 5. **Process**: Click "▶ Process" in the top bar or tick "Auto"
@@ -194,6 +194,34 @@ each pair:
   opens the default layout. "Reset layout" in the command palette restores
   the default sizes.
 
+### Inputs
+
+The Input pane has one tab per named input, plus **+** for a new one
+(`input_2`, `input_3`, …). Each tab's **⋯** menu renames, duplicates, loads
+a file into, or deletes the input; the last input can't be deleted, and
+deleting one with text asks first. The command palette has the same
+actions. The first input is `Default_Input`, so old workspaces open as they
+were.
+
+* **Names** must be unique (case-sensitive) and non-empty, with no leading
+  or trailing spaces and no `,` `"` `<` or `>` (gottp splits `input="…"` on
+  commas). Renaming an input that the template's `input="…"` names warns
+  you; it doesn't change the template.
+* **Routing**: a top-level group with `input="name"` (or a comma list)
+  parses only those inputs; a group without one parses every input. All
+  inputs go in one parse, and Output shows the combined result: one item
+  per input, in the engine's order (the `input=` names in group order,
+  then the rest sorted by name).
+* **Source maps** are per input: every tab gets its matched and unmatched
+  marks, and a red count of its unmatched lines. Hovering or clicking an
+  output value shows the tab of the input it came from; Problems rows and
+  marker links open the input's tab.
+* **Saved**: workspaces, Export/Import and the page's saved state keep
+  every input (`inputs` is a `{name: text}` map, as before).
+* **Library mode**: the tabs are the open parser's samples, marked ✓, ○ or
+  ✗ as the check left them; each sample is tested on its own. There is no
+  **+** or ⋯ there. Parsers that read several commands are #477.
+
 ### Problems
 
 The Output pane's **Problems** tab lists YANG errors and warnings, template
@@ -249,6 +277,7 @@ editor/
 │   ├── examples.js         # Sample templates and data
 │   ├── result-path.js      # Source-map ResultPath helpers (escaped keys, indexed lookups, child templates)
 │   ├── problems.js         # Problems: collecting them, and locating them in the output
+│   ├── inputs.js           # Named inputs: the Input pane's tabs, naming and the engine's input order
 │   ├── layout.js           # Resizable, collapsible panes and their remembered sizes
 │   ├── shell.js            # Top bar, command palette, rail and side panels, Output tabs
 │   ├── library-store.js    # Parser library stores: folder, working copy, change sets
@@ -259,6 +288,7 @@ editor/
 │   ├── layout.test.js        # Tests for layout.js
 │   ├── shell.test.js         # Tests for shell.js
 │   ├── problems.test.js      # Tests for problems.js
+│   ├── inputs.test.js        # Tests for inputs.js (and routing on the real engine)
 │   ├── library-store.test.js # Tests for library-store.js
 │   └── fakes.js              # File System Access and IndexedDB fakes
 ├── testdata/
@@ -323,7 +353,8 @@ For more detailed TTP documentation, visit the [GoTTP User Guide](../docs/USER_G
 The source-map navigation helpers in `js/result-path.js`, the pane layout
 maths in `js/layout.js`, the shell helpers in `js/shell.js` (panel width,
 breadcrumb, palette filter), problem collection and the output locators in
-`js/problems.js` and the parser library stores in
+`js/problems.js`, the input naming and order helpers in `js/inputs.js` and
+the parser library stores in
 `js/library-store.js` have Node tests (Node 18 or later, no
 dependencies). From the repository root:
 

@@ -1083,7 +1083,6 @@ body.resizing .monaco-editor {
 .library-sidebar[hidden],
 .pane-container[hidden],
 .library-problems[hidden],
-.library-sample-select[hidden],
 .library-mode-badge[hidden],
 .library-save-button[hidden],
 .menu-item[hidden] {
@@ -1288,11 +1287,6 @@ body:not(.library-open) .library-empty {
 .lib-unsaved {
     color: var(--warning-color);
     font-size: 10px;
-}
-
-.library-sample-select {
-    margin-left: 8px;
-    max-width: 180px;
 }
 
 /* Output tabs: Result, and in library mode Approved and Diff. */
