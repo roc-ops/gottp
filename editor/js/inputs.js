@@ -263,6 +263,7 @@
 
         /** setInputs replaces every scratch input (and leaves sample mode). */
         setInputs(inputs, active) {
+            this.closeMenu();
             const map = normalizeSavedInputs(inputs);
             const old = this.models;
             this.models = new Map();
@@ -654,10 +655,10 @@
             if (first) {
                 first.focus();
             }
-            setTimeout(() => {
-                document.addEventListener('mousedown', this.closeMenuOnClick, true);
-                document.addEventListener('keydown', this.closeMenuOnKey, true);
-            }, 0);
+            // The click that opened the menu is past its mousedown, so
+            // these can listen at once.
+            document.addEventListener('mousedown', this.closeMenuOnClick, true);
+            document.addEventListener('keydown', this.closeMenuOnKey, true);
         }
 
         closeMenu() {

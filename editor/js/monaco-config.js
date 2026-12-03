@@ -309,8 +309,9 @@ async function initMonacoEditor() {
             // Use global variables for navigation decorations (declared at module level)
             
             outputEditor.onMouseMove((e) => {
-                // Only handle if source maps are enabled and we have navigation data
-                if (!sourceMapNavigationData.sourceMap || !sourceMapNavigationData.resultPathToMatches || Object.keys(sourceMapNavigationData.resultPathToMatches).length === 0) {
+                // Only handle if source maps are enabled. The shown input
+                // may have no matches when the hovered value is another's.
+                if (!sourceMapNavigationData.sourceMap) {
                     return;
                 }
                 
@@ -336,6 +337,11 @@ async function initMonacoEditor() {
                         if (!model) return;
                         
                         const position = e.target.position;
+                        // The value may be another input's: show its tab.
+                        followOutputToInput(position);
+                        if (!hasNavigationData()) {
+                            return;
+                        }
                         
                         // Try to find this word as a result path
                         const resultPath = findResultPathAtPosition(model, position);
@@ -386,8 +392,8 @@ async function initMonacoEditor() {
             
             // Add click handler for result-to-input navigation
             outputEditor.onMouseDown((e) => {
-                // Only handle if source maps are enabled and we have navigation data
-                if (!sourceMapNavigationData.sourceMap || !sourceMapNavigationData.resultPathToMatches || Object.keys(sourceMapNavigationData.resultPathToMatches).length === 0) {
+                // Only handle if source maps are enabled
+                if (!sourceMapNavigationData.sourceMap) {
                     return;
                 }
                 
@@ -396,6 +402,11 @@ async function initMonacoEditor() {
                     if (!model) return;
                     
                     const position = e.target.position;
+                    // The value may be another input's: show its tab.
+                    followOutputToInput(position);
+                    if (!hasNavigationData()) {
+                        return;
+                    }
                     const resultPath = findResultPathAtPosition(model, position);
                     
                     if (resultPath) {
@@ -440,7 +451,7 @@ async function initMonacoEditor() {
                     const position = e.target.position;
                     
                     // Find which match this position corresponds to
-                    const inputSourceMap = sourceMapNavigationData.sourceMap?.Inputs?.['Default_Input'];
+                    const inputSourceMap = sourceMapNavigationData.sourceMap?.Inputs?.[sourceMapNavigationData.inputName];
                     if (!inputSourceMap || !inputSourceMap.Lines) {
                         return;
                     }
@@ -471,7 +482,10 @@ async function initMonacoEditor() {
                                     // The child template whose results hold
                                     // the match, for a template with child
                                     // templates (#301).
-                                    const tpl = templateIndexOf(match, sourceMapNavigationData.templateNames);
+                                    // With several inputs and no child
+                                    // templates, the output has one item
+                                    // per input: this input's.
+                                    const tpl = templateIndexOf(match, sourceMapNavigationData.templateNames) ?? inputItemInOutput();
                                     {
                                         // Find the match order for this specific match
                                         // We need to find the match that corresponds to this exact input position
@@ -573,7 +587,11 @@ let sourceMapNavigationData = {
     lineToMatchOrder: null, // Map from line index to match order for array indexing
     // For a template with child <template>s, the children's names in result
     // order (CompiledTemplate.TemplateNames); null otherwise.
-    templateNames: null
+    templateNames: null,
+    // The input the data is of (the shown input tab), and its item in the
+    // output's outer array when several inputs were parsed (else null).
+    inputName: 'Default_Input',
+    inputOrdinal: null
 };
 
 // Global state for navigation decorations (exposed to window for cleanup)
@@ -593,8 +611,10 @@ if (typeof window !== 'undefined') {
  * @param {Object} sourceMap - Source map data
  * @param {string} inputName - Input name
  */
-function buildSourceMapNavigationData(sourceMap, inputName = 'Default_Input') {
+function buildSourceMapNavigationData(sourceMap, inputName = 'Default_Input', inputOrdinal = null) {
     sourceMapNavigationData.sourceMap = sourceMap;
+    sourceMapNavigationData.inputName = inputName;
+    sourceMapNavigationData.inputOrdinal = Number.isInteger(inputOrdinal) ? inputOrdinal : null;
     sourceMapNavigationData.resultPathToMatches = {};
     sourceMapNavigationData.matchToResultPath = {};
     sourceMapNavigationData.groupNameToResultPath = {};
@@ -771,7 +791,7 @@ function navigateInputToResult(lineNumber, column) {
         return;
     }
     
-    const inputName = 'Default_Input';
+    const inputName = sourceMapNavigationData.inputName;
     const inputSourceMap = sourceMapNavigationData.sourceMap.Inputs[inputName];
     if (!inputSourceMap || !inputSourceMap.Lines) {
         return;
@@ -803,8 +823,55 @@ function navigateInputToResult(lineNumber, column) {
     }
     
     if (targetMatch) {
-        navigateToResultPath(matchResultPath(targetMatch), null, templateIndexOf(targetMatch, sourceMapNavigationData.templateNames));
+        navigateToResultPath(matchResultPath(targetMatch), null, templateIndexOf(targetMatch, sourceMapNavigationData.templateNames) ?? inputItemInOutput());
     }
+}
+
+/**
+ * The shown input's item in the output's outer array, when several inputs
+ * were parsed and the output (JSON) has one item per input; else null.
+ */
+function inputItemInOutput() {
+    const i = sourceMapNavigationData.inputOrdinal;
+    if (i === null || sourceMapNavigationData.templateNames) {
+        return null;
+    }
+    const order = typeof app !== 'undefined' && app && app.problemSources ? app.problemSources.inputOrder : null;
+    const model = getOutputEditor()?.getModel();
+    if (!Array.isArray(order) || !model) {
+        return null;
+    }
+    return scanJSONIndex(model.getValue()).itemStarts.length === order.length ? i : null;
+}
+
+/**
+ * followOutputToInput shows the input tab whose result holds an output
+ * position (several inputs, no child templates: one output item per input
+ * in the engine's order). It returns true when the tab changed.
+ */
+function followOutputToInput(position) {
+    if (typeof app === 'undefined' || !app || !app.inputTabs || app.inputTabs.isSampleMode()) {
+        return false;
+    }
+    const order = app.problemSources ? app.problemSources.inputOrder : null;
+    const sm = sourceMapNavigationData.sourceMap;
+    const model = getOutputEditor()?.getModel();
+    if (!Array.isArray(order) || order.length < 2 || !sm || !model) {
+        return false;
+    }
+    const text = model.getValue();
+    const item = outputTemplateIndexAt(text, position.lineNumber);
+    const name = EditorInputs.inputAtOutputItem(order, item, scanJSONIndex(text).itemStarts.length, Array.isArray(sm.TemplateNames));
+    if (!name || name === app.inputTabs.activeName() || !app.inputTabs.names().includes(name)) {
+        return false;
+    }
+    app.inputTabs.select(name);
+    return true;
+}
+
+/** Whether there is navigation data to go from output to input. */
+function hasNavigationData() {
+    return !!(sourceMapNavigationData.sourceMap && sourceMapNavigationData.resultPathToMatches && Object.keys(sourceMapNavigationData.resultPathToMatches).length > 0);
 }
 
 /**
@@ -1721,7 +1788,7 @@ function navigateResultToInput(resultPath, outputPosition = null) {
     let highlightRange;
     if (variableName) {
         // Find the variable in the source map match
-        const inputSourceMap = sourceMapNavigationData.sourceMap?.Inputs?.['Default_Input'];
+        const inputSourceMap = sourceMapNavigationData.sourceMap?.Inputs?.[sourceMapNavigationData.inputName];
         if (inputSourceMap && inputSourceMap.Lines) {
             const lineMapping = inputSourceMap.Lines[targetLine - 1];
             if (lineMapping && lineMapping.Matches) {
@@ -1770,9 +1837,10 @@ function navigateResultToInput(resultPath, outputPosition = null) {
  * Apply source map decorations to input editor
  * @param {Object} sourceMap - Source map data
  * @param {string} inputName - Input name (default: 'Default_Input')
+ * @param {Object} [targetModel] - the input's Monaco model (default: the input editor's)
  * @returns {string[]} Decoration IDs for later removal
  */
-function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
+function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targetModel = null) {
     if (!inputEditor || !sourceMap || !sourceMap.Inputs) {
         return [];
     }
@@ -1782,7 +1850,10 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
         return [];
     }
     
-    const model = inputEditor.getModel();
+    const model = targetModel || inputEditor.getModel();
+    if (!model || model.isDisposed()) {
+        return [];
+    }
     const decorations = [];
     
     const maxLineCount = model.getLineCount();
@@ -1853,7 +1924,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
                     if (endCol > startCol && startCol >= 0) {
                         // Match decoration with click handler
                         const resultPath = match.ResultPath || match.GroupName || '';
-                        const clickHandler = resultPath ? () => navigateToResultPath(resultPath, null, templateIndexOf(match, sourceMapNavigationData.templateNames)) : null;
+                        const clickHandler = resultPath ? () => navigateToResultPath(resultPath, null, templateIndexOf(match, sourceMapNavigationData.templateNames) ?? inputItemInOutput()) : null;
                         
                         decorations.push({
                             range: new monaco.Range(lineNumber, startCol + 1, lineNumber, endCol + 1),
@@ -1918,7 +1989,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
     });
     
     // Apply decorations using deltaDecorations
-    const decorationIds = inputEditor.deltaDecorations([], validDecorations);
+    const decorationIds = model.deltaDecorations([], validDecorations);
     return decorationIds;
 }
 
@@ -2312,13 +2383,16 @@ function applySourceMapOutputDecorations(sourceMap, resultData) {
 /**
  * Clear source map decorations from input editor
  * @param {string[]} decorationIds - Decoration IDs to remove
+ * @param {Object} [model] - the model they are on (default: the input editor's)
  */
-function clearSourceMapDecorations(decorationIds) {
+function clearSourceMapDecorations(decorationIds, model = null) {
     if (!inputEditor || !decorationIds || decorationIds.length === 0) {
         return;
     }
-    
-    inputEditor.deltaDecorations(decorationIds, []);
+    const m = model || inputEditor.getModel();
+    if (m && !m.isDisposed()) {
+        m.deltaDecorations(decorationIds, []);
+    }
 }
 
 /**
