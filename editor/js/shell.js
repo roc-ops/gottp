@@ -48,6 +48,38 @@
         return [text(info.library) || '(unnamed library)', pv, text(info.command), text(info.sample)].filter(Boolean);
     }
 
+    /** The version of the stored editor options (gottp-editor-options). */
+    const OPTIONS_VERSION = 2;
+
+    /**
+     * The editor options stored in gottp-editor-options. Source maps are
+     * on unless the stored options say otherwise at OPTIONS_VERSION:
+     * before it, every state save wrote false, so an older value isn't a
+     * choice the person made. sourceMapColors is passed through when it is
+     * an object. Bad JSON gives the defaults.
+     * @param {string|null} raw
+     * @returns {{sourceMapsEnabled: boolean, sourceMapColors?: object}}
+     */
+    function readEditorOptions(raw) {
+        const out = { sourceMapsEnabled: true };
+        let o = null;
+        try {
+            o = raw ? JSON.parse(raw) : null;
+        } catch (e) {
+            o = null;
+        }
+        if (!o || typeof o !== 'object' || Array.isArray(o)) {
+            return out;
+        }
+        if (o.v === OPTIONS_VERSION && typeof o.sourceMapsEnabled === 'boolean') {
+            out.sourceMapsEnabled = o.sourceMapsEnabled;
+        }
+        if (o.sourceMapColors && typeof o.sourceMapColors === 'object' && !Array.isArray(o.sourceMapColors)) {
+            out.sourceMapColors = o.sourceMapColors;
+        }
+        return out;
+    }
+
     /**
      * The commands whose title holds every whitespace-separated word of the
      * query (case-insensitive). Titles that start with the whole query come
@@ -631,6 +663,8 @@
         clampPanelWidth,
         breadcrumbOf,
         filterCommands,
+        OPTIONS_VERSION,
+        readEditorOptions,
         CommandPalette: typeof document !== 'undefined' ? CommandPalette : undefined,
         Shell: typeof document !== 'undefined' ? Shell : undefined,
         OutputTabs: typeof document !== 'undefined' ? OutputTabs : undefined,

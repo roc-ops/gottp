@@ -38,3 +38,13 @@ test('filterCommands ranks prefix matches first and needs every word', () => {
     assert.deepEqual(S.filterCommands(cmds, 'parser save').map(c => c.id), ['c']);
     assert.deepEqual(S.filterCommands([{ id: 'x', title: 'Reset layout' }, { id: 'y', title: 'Layout reset' }], 'layout').map(c => c.id), ['y', 'x']);
 });
+test('readEditorOptions: source maps default on; old stored false is ignored once', () => {
+    assert.equal(S.readEditorOptions(null).sourceMapsEnabled, true);
+    assert.equal(S.readEditorOptions('{bad').sourceMapsEnabled, true);
+    assert.equal(S.readEditorOptions('{"sourceMapsEnabled":false}').sourceMapsEnabled, true);
+    assert.equal(S.readEditorOptions('{"v":2,"sourceMapsEnabled":false}').sourceMapsEnabled, false);
+    assert.deepEqual(S.readEditorOptions('{"v":2,"sourceMapsEnabled":true,"sourceMapColors":{"a":1}}').sourceMapColors, { a: 1 });
+    assert.equal(S.readEditorOptions('null').sourceMapsEnabled, true);
+    assert.equal(S.readEditorOptions('{"v":2,"sourceMapColors":[1]}').sourceMapColors, undefined);
+    assert.equal(S.OPTIONS_VERSION, 2);
+});

@@ -18,7 +18,7 @@ class GottpEditor {
             outputSourceMapDecorations: [], // Monaco decoration IDs for source map (output)
             autoProcess: false, // Disabled by default to avoid issues with incomplete templates
             outputFormat: 'json',
-            sourceMapsEnabled: false, // Default to off
+            sourceMapsEnabled: true, // On by default (EditorShell.readEditorOptions)
             sourceMapColors: {
                 // Input highlights
                 matchedGutter: { color: '#89d185', opacity: 90 },
@@ -1292,10 +1292,15 @@ class GottpEditor {
     // Storage
     saveStateToStorage() {
         // Also save options state separately
-        localStorage.setItem('gottp-editor-options', JSON.stringify({
-            sourceMapsEnabled: this.state.sourceMapsEnabled,
-            sourceMapColors: this.state.sourceMapColors
-        }));
+        try {
+            localStorage.setItem('gottp-editor-options', JSON.stringify({
+                v: EditorShell.OPTIONS_VERSION,
+                sourceMapsEnabled: this.state.sourceMapsEnabled,
+                sourceMapColors: this.state.sourceMapColors
+            }));
+        } catch (e) {
+            // storage unavailable: the options last for this page only
+        }
         // With a library open, the panes hold the library's files: the
         // scratch pad's saved state is left as it was until it comes back.
         if (this.library && this.library.isOpen()) {
@@ -1309,29 +1314,36 @@ class GottpEditor {
             autoProcess: this.state.autoProcess,
             outputFormat: this.state.outputFormat
         };
-        localStorage.setItem('gottp_state', JSON.stringify(state));
+        try {
+            localStorage.setItem('gottp_state', JSON.stringify(state));
+        } catch (e) {
+            // storage unavailable or full: the state lasts for this page only
+        }
     }
     
     loadWorkspaceFromStorage() {
-        // Load options state first
-        const optionsJson = localStorage.getItem('gottp-editor-options');
-        if (optionsJson) {
-            try {
-                const options = JSON.parse(optionsJson);
-                if (options.sourceMapsEnabled !== undefined) {
-                    this.state.sourceMapsEnabled = options.sourceMapsEnabled;
-                }
-                if (options.sourceMapColors) {
-                    this.state.sourceMapColors = { ...this.state.sourceMapColors, ...options.sourceMapColors };
-                }
-                // Apply colors immediately
-                this.updateSourceMapColors();
-            } catch (e) {
-                console.error('Failed to load options:', e);
-            }
+        // Load options state first. Source maps are on unless a save made
+        // after they became the default turned them off.
+        let optionsJson = null;
+        try {
+            optionsJson = localStorage.getItem('gottp-editor-options');
+        } catch (e) {
+            optionsJson = null;
         }
+        const options = EditorShell.readEditorOptions(optionsJson);
+        this.state.sourceMapsEnabled = options.sourceMapsEnabled;
+        if (options.sourceMapColors) {
+            this.state.sourceMapColors = { ...this.state.sourceMapColors, ...options.sourceMapColors };
+        }
+        // Apply colors immediately
+        this.updateSourceMapColors();
         
-        const stored = localStorage.getItem('gottp_state');
+        let stored = null;
+        try {
+            stored = localStorage.getItem('gottp_state');
+        } catch (e) {
+            stored = null;
+        }
         if (!stored) return;
         
         try {
