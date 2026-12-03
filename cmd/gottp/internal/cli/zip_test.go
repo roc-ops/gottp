@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
+	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/library"
 )
 
@@ -65,7 +66,7 @@ func TestZipExportDefaultName(t *testing.T) {
 		t.Errorf("zip export changed the library:\n%v\n%v", before, after)
 	}
 	data, _ := os.ReadFile(zips[0])
-	back, err := library.ReadZip(data)
+	back, err := library.ReadZip(data, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +176,7 @@ func TestZipExportAnonymize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	back, err := library.ReadZip(data)
+	back, err := library.ReadZip(data, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,5 +399,175 @@ func TestZipInvocationErrorsExit2(t *testing.T) {
 		if !library.IsPersonStep(s) {
 			t.Errorf("%s must be a person step", s)
 		}
+	}
+}
+
+// caseInsensitive reports whether the file system holding dir finds a
+// folder by another case of its name.
+func caseInsensitive(t *testing.T, dir string) bool {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(filepath.Dir(dir), strings.ToUpper(filepath.Base(dir))))
+	return err == nil
+}
+
+// The zip never goes inside the library, however the path reaches it: in
+// another case on a case-insensitive file system, or through a symlink.
+// "Inside" compares file identity, not names.
+func TestZipExportRefusesTheLibraryByIdentity(t *testing.T) {
+	root := newLibrary(t)
+	parent := filepath.Dir(root)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	outs := map[string]string{
+		"a symlink to the library":          link,
+		"a file through the symlink":        filepath.Join(link, "x.zip"),
+		"a file in a folder of the symlink": filepath.Join(link, "example-os", "x.zip"),
+	}
+	if caseInsensitive(t, root) {
+		upper := filepath.Join(parent, strings.ToUpper(filepath.Base(root)))
+		outs["the library in upper case"] = filepath.Join(upper, "x.zip")
+		outs["a folder of the library in upper case"] = filepath.Join(upper, "example-os")
+	} else {
+		t.Log("case-sensitive file system: the upper-case cases are skipped")
+	}
+	for name, out := range outs {
+		before := treeSnapshot(t, parent)
+		r := run(t, t.TempDir(), "zip", "export", "--library", root, "--out", out)
+		if r.code != 2 || !strings.Contains(r.stderr, "inside the library") {
+			t.Errorf("%s (--out %s): want exit 2 refusing, got %+v", name, out, r)
+		}
+		if after := treeSnapshot(t, parent); !reflect.DeepEqual(before, after) {
+			t.Errorf("%s: a refused export wrote something", name)
+		}
+	}
+}
+
+// With no --out, a working folder inside the library by identity (another
+// case of its name, or a symlink into it) falls back to the folder next to
+// the library: nothing is written inside it.
+func TestZipExportDefaultNameFallsBackByIdentity(t *testing.T) {
+	root := newLibrary(t)
+	parent := filepath.Dir(root)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Join(root, "example-os"), link); err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]string{"a symlink into the library": link}
+	if caseInsensitive(t, root) {
+		dirs["the library in upper case"] = filepath.Join(parent, strings.ToUpper(filepath.Base(root)), "example-os")
+	} else {
+		t.Log("case-sensitive file system: the upper-case case is skipped")
+	}
+	for name, dir := range dirs {
+		before := treeSnapshot(t, root)
+		r := run(t, dir, "zip", "export", "--library", root)
+		if r.code != 0 {
+			t.Fatalf("%s: %+v", name, r)
+		}
+		if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+			t.Errorf("%s: the export wrote inside the library", name)
+		}
+		zips := zipsIn(t, parent)
+		if len(zips) != 1 {
+			t.Fatalf("%s: want the zip next to the library, got %v", name, zips)
+		}
+		os.Remove(zips[0])
+	}
+}
+
+// JSON output is guarded before the zip is written: a block exits 3 and
+// writes nothing, not even the reverse mapping of an anonymized copy.
+func TestZipExportJSONBlockWritesNothing(t *testing.T) {
+	cfg := isolateConfig(t)
+	root := anonLibrary(t)
+	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
+		t.Fatalf("key new: %+v", r)
+	}
+	undo := cli.SetCheckOutput(func(fs.FS, string, []byte) (*guard.Result, error) {
+		res := &guard.Result{}
+		return res, &guard.Blocked{Result: res}
+	})
+	defer undo()
+	parent, cfgBefore := filepath.Dir(root), treeSnapshot(t, cfg)
+	before := treeSnapshot(t, parent)
+	// The anonymized copy passes the sample guard; only its JSON output
+	// is blocked.
+	if r := run(t, root, "zip", "export", "--format", "json", "--anonymize", "--by", "Test Person"); r.code != 3 || !strings.Contains(r.stderr, "nothing was written") {
+		t.Errorf("--anonymize: want exit 3, got %+v", r)
+	}
+	// A clean library: the guard passes it, only its JSON output is
+	// blocked.
+	clean := newLibrary(t)
+	cleanParent := filepath.Dir(clean)
+	cleanBefore := treeSnapshot(t, cleanParent)
+	if r := run(t, clean, "zip", "export", "--format", "json"); r.code != 3 || !strings.Contains(r.stderr, "nothing was written") {
+		t.Errorf("clean library: want exit 3, got %+v", r)
+	}
+	if after := treeSnapshot(t, cleanParent); !reflect.DeepEqual(cleanBefore, after) {
+		t.Error("a blocked JSON output wrote the zip")
+	}
+	if after := treeSnapshot(t, parent); !reflect.DeepEqual(before, after) {
+		t.Error("a blocked JSON output wrote something")
+	}
+	if after := treeSnapshot(t, cfg); !reflect.DeepEqual(cfgBefore, after) {
+		t.Error("a blocked JSON output stored the reverse mapping")
+	}
+}
+
+// --into through a symlink into a library is inside it: refused, nothing
+// written. gottp init refuses the same way.
+func TestNewLibraryThroughASymlinkIntoALibrary(t *testing.T) {
+	zipFile := exportedZip(t, newLibrary(t))
+	root := newLibrary(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Join(root, "example-os"), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "example-os", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, into := range []string{filepath.Join(link, "new"), filepath.Join(link, "empty")} {
+		before := treeSnapshot(t, root)
+		if r := run(t, t.TempDir(), "zip", "import", zipFile, "--into", into); r.code != 2 || !strings.Contains(r.stderr, "inside the library") {
+			t.Errorf("zip import --into %s: %+v", into, r)
+		}
+		if r := run(t, t.TempDir(), "init", into); r.code != 2 || !strings.Contains(r.stderr, "inside the library") {
+			t.Errorf("init %s: %+v", into, r)
+		}
+		if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+			t.Errorf("%s: a refused import or init wrote into the library", into)
+		}
+	}
+}
+
+// A failed final rename never removes --into: an existing empty folder
+// stays, and parent folders the import made are removed again.
+func TestZipImportFailedRenameKeepsTheTarget(t *testing.T) {
+	zipFile := exportedZip(t, newLibrary(t))
+	undo := cli.SetImportHooks(nil, func(string, string) error { return errors.New("rename failed") })
+	defer undo()
+	parent := t.TempDir()
+	into := filepath.Join(parent, "empty")
+	if err := os.Mkdir(into, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, t.TempDir(), "zip", "import", zipFile, "--into", into)
+	if r.code != 2 || !strings.Contains(r.stderr, "nothing was imported") {
+		t.Errorf("want exit 2, got %+v", r)
+	}
+	if fi, err := os.Lstat(into); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o750 {
+		t.Errorf("--into must survive a failed import: %v %v", fi, err)
+	}
+	if got := listTree(t, parent); !reflect.DeepEqual(got, []string{".", "empty"}) {
+		t.Errorf("left %v", got)
+	}
+	nested := filepath.Join(parent, "a", "b", "lib")
+	if r := run(t, t.TempDir(), "zip", "import", zipFile, "--into", nested); r.code != 2 {
+		t.Errorf("nested: want exit 2, got %+v", r)
+	}
+	if got := listTree(t, parent); !reflect.DeepEqual(got, []string{".", "empty"}) {
+		t.Errorf("the parent folders an import made must go again: left %v", got)
 	}
 }

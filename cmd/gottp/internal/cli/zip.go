@@ -110,6 +110,17 @@ func runZipExport(ctx context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Machine output is guarded before anything is written: a blocked JSON
+	// output writes no zip.
+	var printJSON func() error
+	if e.format == "json" {
+		if printJSON, err = e.checkedJSON(os.DirFS(root), res, res.LibraryID, res.LibraryDigest); err != nil {
+			if isGuardBlock(err) {
+				fmt.Fprintf(e.inv.Stderr, "gottp %s: nothing was written.\n", e.cmd.name)
+			}
+			return err
+		}
+	}
 	var stored string
 	if !*dryRun {
 		if res.Anonymized {
@@ -121,8 +132,8 @@ func runZipExport(ctx context.Context, e *env, args []string) error {
 			return err
 		}
 	}
-	if e.format == "json" {
-		return e.guardedJSON(root, res, res.LibraryID, res.LibraryDigest)
+	if printJSON != nil {
+		return printJSON()
 	}
 	if res.Anonymized {
 		e.printAnonymize(res.Anonymize, root, *dryRun)
@@ -185,13 +196,36 @@ func (e *env) zipBlocked(root string, res *library.ZipResult, blocked *guard.Res
 // zipTarget is where the zip goes: --out (a file, or an existing folder to
 // put the default name in), else the default name in the working folder,
 // or next to the library when the working folder is inside it. It is never
-// inside the library, and never an existing file.
+// inside the library, and never an existing file. "Inside" compares file
+// identity, as export bundle does (resolveExisting, ancestorIs), not names:
+// a path reaching the library through a symlink, in another case on a
+// case-insensitive file system, or in another Unicode normalization is
+// still inside.
 func zipTarget(e *env, root, out, name string) (string, error) {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", broken("library %s: %v", root, err)
+	}
+	rootInfo, err := os.Stat(realRoot)
+	if err != nil {
+		return "", broken("library %s: %v", root, err)
+	}
+	insideLibrary := func(p string) (bool, error) {
+		real, err := resolveExisting(p)
+		if err != nil {
+			return false, broken("%s: %v", p, err)
+		}
+		return ancestorIs(real, rootInfo), nil
+	}
 	var target string
 	switch {
 	case out == "":
 		dir := e.inv.Dir
-		if inside(root, dir) {
+		in, err := insideLibrary(dir)
+		if err != nil {
+			return "", err
+		}
+		if in {
 			dir = filepath.Dir(root)
 		}
 		target = filepath.Join(dir, name)
@@ -201,8 +235,10 @@ func zipTarget(e *env, root, out, name string) (string, error) {
 			target = filepath.Join(target, name)
 		}
 	}
-	if inside(root, target) {
-		return "", broken("refusing to write the zip to %s: it is inside the library (the next export would hold it); write it outside", target)
+	if in, err := insideLibrary(target); err != nil {
+		return "", err
+	} else if in {
+		return "", broken("refusing to write the zip to %s: it is inside the library at %s (the next export would hold it); write it outside", target, root)
 	}
 	if _, err := os.Lstat(target); err == nil {
 		return "", broken("refusing to overwrite %s", target)
@@ -210,12 +246,6 @@ func zipTarget(e *env, root, out, name string) (string, error) {
 		return "", err
 	}
 	return target, nil
-}
-
-// inside reports whether p is root or inside it.
-func inside(root, p string) bool {
-	rel, err := filepath.Rel(root, p)
-	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
 func runZipImport(_ context.Context, e *env, args []string) error {
@@ -233,8 +263,8 @@ func runZipImport(_ context.Context, e *env, args []string) error {
 		return broken("--into is required: the new, empty folder to import the library into")
 	}
 	src, target := e.abs(pos[0]), e.abs(*into)
-	if outer, ok := walkUp(filepath.Dir(target)); ok {
-		return broken("%s is inside the library at %s; a library can't hold another", target, outer)
+	if err := checkNotInLibrary(target); err != nil {
+		return err
 	}
 	if err := checkImportTarget(target); err != nil {
 		return err
@@ -243,7 +273,7 @@ func runZipImport(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return broken("%v", err)
 	}
-	imp, err := library.ImportZip(data)
+	imp, err := library.ImportZip(data, &library.ZipReadOptions{MaxBytes: library.MaxZipBytes, MaxEntries: library.MaxZipEntries})
 	if err != nil {
 		var le *parser.LoadError
 		if errors.As(err, &le) {
@@ -256,18 +286,12 @@ func runZipImport(_ context.Context, e *env, args []string) error {
 	// zip's own library (its guard.yaml holds the acceptances).
 	var printJSON func() error
 	if e.format == "json" {
-		snap := filesFS(imp.Files)
-		data, err := encodeJSON(imp)
-		if err != nil {
-			return err
-		}
-		if _, err := guard.CheckOutput(snap, "stdout", data); err != nil {
-			if _, ok := guard.IsBlocked(err); ok {
+		if printJSON, err = e.checkedJSON(filesFS(imp.Files), imp, imp.LibraryID, imp.LibraryDigest); err != nil {
+			if isGuardBlock(err) {
 				fmt.Fprintf(e.inv.Stderr, "gottp %s: nothing was imported.\n", e.cmd.name)
 			}
-			return e.guardedJSONFS(snap, imp, imp.LibraryID, imp.LibraryDigest)
+			return err
 		}
-		printJSON = func() error { _, err := e.inv.Stdout.Write(data); return err }
 	}
 	if !*dryRun {
 		if err := importInto(target, imp.Files); err != nil {
@@ -332,12 +356,36 @@ func checkImportTarget(dir string) error {
 	return nil
 }
 
+// checkNotInLibrary refuses a new library folder at dir when dir, resolved
+// through symlinks, is inside another library: a library can't hold
+// another.
+func checkNotInLibrary(dir string) error {
+	real, err := resolveExisting(dir)
+	if err != nil {
+		return broken("%s: %v", dir, err)
+	}
+	if outer, ok := walkUp(filepath.Dir(real)); ok {
+		return broken("%s is inside the library at %s; a library can't hold another", dir, outer)
+	}
+	return nil
+}
+
 // importInto writes the files into a new temporary folder next to target,
 // then renames it into place: target holds the whole library or nothing,
-// and on any error no file is left behind.
+// and on any error no file is left behind, not even the parent folders it
+// made. The rename replaces an empty target folder (replaceEmptyDir), and
+// a failure leaves that folder as it was.
 func importInto(target string, files []library.File) (err error) {
 	parent := filepath.Dir(target)
-	if err := os.MkdirAll(parent, 0o755); err != nil {
+	made, err := mkdirAllNew(parent)
+	defer func() {
+		if err != nil {
+			for i := len(made) - 1; i >= 0; i-- {
+				os.Remove(made[i]) // only ever empty: removes nothing else
+			}
+		}
+	}()
+	if err != nil {
 		return err
 	}
 	tmp, err := os.MkdirTemp(parent, ".gottp-import-*")
@@ -356,15 +404,67 @@ func importInto(target string, files []library.File) (err error) {
 		return fmt.Errorf("%w; nothing was imported", err)
 	}
 	if err := renameDir(tmp, target); err != nil {
-		// An empty target folder: replace it.
-		if rmErr := os.Remove(target); rmErr != nil {
-			return fmt.Errorf("%w; nothing was imported", err)
-		}
-		if err := renameDir(tmp, target); err != nil {
+		if err := replaceEmptyDir(tmp, target, err); err != nil {
 			return fmt.Errorf("%w; nothing was imported", err)
 		}
 	}
 	return nil
+}
+
+// replaceEmptyDir renames tmp over target after a first rename failed with
+// renameErr, which some file systems (macOS) do rather than replace an
+// empty folder. Only a target that Lstat shows is a folder, and that is
+// still empty, is removed; if the second rename fails too, the empty
+// folder is made again, so --into is never lost.
+func replaceEmptyDir(tmp, target string, renameErr error) error {
+	fi, err := os.Lstat(target)
+	if err != nil || !fi.IsDir() {
+		return renameErr
+	}
+	if ents, err := os.ReadDir(target); err != nil || len(ents) > 0 {
+		return renameErr
+	}
+	if err := os.Remove(target); err != nil {
+		return renameErr
+	}
+	if err := renameDir(tmp, target); err != nil {
+		if mkErr := os.Mkdir(target, fi.Mode().Perm()); mkErr != nil {
+			return fmt.Errorf("%w; and %s, which was an empty folder, couldn't be made again: %v", err, target, mkErr)
+		}
+		return err
+	}
+	return nil
+}
+
+// mkdirAllNew is os.MkdirAll, returning the folders it made, outermost
+// first, so a failure can remove them again.
+func mkdirAllNew(dir string) ([]string, error) {
+	var missing []string
+	for p := filepath.Clean(dir); ; p = filepath.Dir(p) {
+		if _, err := os.Lstat(p); err == nil {
+			break
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		missing = append(missing, p)
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
+	for i, j := 0, len(missing)-1; i < j; i, j = i+1, j-1 {
+		missing[i], missing[j] = missing[j], missing[i]
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		// Remove whatever was made before the failure.
+		var made []string
+		for _, p := range missing {
+			if _, err := os.Lstat(p); err == nil {
+				made = append(made, p)
+			}
+		}
+		return made, err
+	}
+	return missing, nil
 }
 
 // importWrite and renameDir are writeFiles and os.Rename; tests replace

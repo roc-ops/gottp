@@ -47,7 +47,7 @@ func TestExportZipIsDeterministicAndKeepsTheDigest(t *testing.T) {
 	if a.Digest != folder || a.LibraryDigest != folder || a.Anonymized {
 		t.Errorf("digests %s / %s, want the folder's %s", a.Digest, a.LibraryDigest, folder)
 	}
-	back, err := library.ReadZip(a.Zip)
+	back, err := library.ReadZip(a.Zip, nil)
 	if err != nil {
 		t.Fatalf("ReadZip of an export: %v", err)
 	}
@@ -70,8 +70,8 @@ func TestExportZipIsDeterministicAndKeepsTheDigest(t *testing.T) {
 	}
 
 	// The format is fixed: sorted file entries only, each with the same
-	// time, mode and compression and no extra fields; dotfiles left out;
-	// guard.yaml in.
+	// time and mode, stored uncompressed, and no extra fields; dotfiles
+	// left out; guard.yaml in.
 	zr, err := zip.NewReader(bytes.NewReader(a.Zip), int64(len(a.Zip)))
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestExportZipIsDeterministicAndKeepsTheDigest(t *testing.T) {
 	var names []string
 	for _, f := range zr.File {
 		names = append(names, f.Name)
-		if f.Method != zip.Deflate || f.Mode() != 0o644 || len(f.Extra) != 0 || f.Comment != "" ||
+		if f.Method != zip.Store || f.CompressedSize64 != f.UncompressedSize64 || f.Mode() != 0o644 || len(f.Extra) != 0 || f.Comment != "" ||
 			f.ModifiedDate != 1<<5|1 || f.ModifiedTime != 0 || f.Modified.Format(time.DateTime) != "1980-01-01 00:00:00" {
 			t.Errorf("%s: method %d mode %v extra %x modified %v", f.Name, f.Method, f.Mode(), f.Extra, f.Modified)
 		}
@@ -139,7 +139,7 @@ func contains(list []string, s string) bool {
 func TestImportZipRoundTrip(t *testing.T) {
 	lib := zipLibrary()
 	res := exportZip(t, lib, nil)
-	imp, err := library.ImportZip(res.Zip)
+	imp, err := library.ImportZip(res.Zip, nil)
 	if err != nil {
 		t.Fatalf("ImportZip: %v", err)
 	}
@@ -260,7 +260,7 @@ func TestExportZipAnonymizesOnABlockWithAKey(t *testing.T) {
 	if digest(t, f) != before || a.LibraryDigest != before {
 		t.Error("the library changed")
 	}
-	back, err := library.ReadZip(a.Zip)
+	back, err := library.ReadZip(a.Zip, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,14 +392,24 @@ func TestReadZipRefuses(t *testing.T) {
 		"not UTF-8":         {libZip(t, zipEntry{name: "a\xff.txt", data: "x"}), "UTF-8"},
 		"duplicate":         {libZip(t, zipEntry{name: "library.yaml", data: "y"}), "more than one entry"},
 		"duplicate folder":  {libZip(t, zipEntry{name: "a/"}, zipEntry{name: "a/"}), "more than one entry"},
-		"case duplicate":    {libZip(t, zipEntry{name: "a/Notes.md", data: "x"}, zipEntry{name: "a/notes.md", data: "y"}), "only in case"},
-		"case folder":       {libZip(t, zipEntry{name: "Example-OS/a.md", data: "x"}, zipEntry{name: "example-os/b.md", data: "y"}), "only in case"},
-		"case of root file": {libZip(t, zipEntry{name: "LIBRARY.YAML", data: "x"}), "only in case"},
-		"file and folder":   {libZip(t, zipEntry{name: "a", data: "x"}, zipEntry{name: "a/b.txt", data: "y"}), "both a file and a folder"},
-		"folder then file":  {libZip(t, zipEntry{name: "a/"}, zipEntry{name: "a", data: "y"}), "both a file and a folder"},
+		"case duplicate":    {libZip(t, zipEntry{name: "a/Notes.md", data: "x"}, zipEntry{name: "a/notes.md", data: "y"}), "case folding"},
+		"case folder":       {libZip(t, zipEntry{name: "Example-OS/a.md", data: "x"}, zipEntry{name: "example-os/b.md", data: "y"}), "case folding"},
+		"case of root file": {libZip(t, zipEntry{name: "LIBRARY.YAML", data: "x"}), "case folding"},
+		// Unicode-equivalent names: one file on a normalizing or
+		// case-insensitive file system.
+		"NFC and NFD":      {libZip(t, zipEntry{name: "a/caf\u00e9.md", data: "x"}, zipEntry{name: "a/cafe\u0301.md", data: "y"}), "normalization (NFC) and case folding"},
+		"NFD folder":       {libZip(t, zipEntry{name: "caf\u00e9/a.md", data: "x"}, zipEntry{name: "cafe\u0301/b.md", data: "y"}), "case folding"},
+		"long s":           {libZip(t, zipEntry{name: "a/\u017fample.md", data: "x"}, zipEntry{name: "a/sample.md", data: "y"}), "case folding"},
+		"sharp s":          {libZip(t, zipEntry{name: "a/stra\u00dfe.md", data: "x"}, zipEntry{name: "a/strasse.md", data: "y"}), "case folding"},
+		"capital sharp s":  {libZip(t, zipEntry{name: "a/STRA\u1e9eE.md", data: "x"}, zipEntry{name: "a/strasse.md", data: "y"}), "case folding"},
+		"file and folder":  {libZip(t, zipEntry{name: "a", data: "x"}, zipEntry{name: "a/b.txt", data: "y"}), "both a file and a folder"},
+		"folder then file": {libZip(t, zipEntry{name: "a/"}, zipEntry{name: "a", data: "y"}), "both a file and a folder"},
 		"symlink": {libZip(t, zipEntry{name: "link", data: "/etc/passwd", header: func(h *zip.FileHeader) {
 			h.SetMode(fs.ModeSymlink | 0o777)
 		}}), "not a regular file"},
+		"symlink folder": {libZip(t, zipEntry{name: "link/", header: func(h *zip.FileHeader) {
+			h.SetMode(fs.ModeSymlink | 0o777)
+		}}), "not a regular file or folder"},
 		"device": {libZip(t, zipEntry{name: "dev", header: func(h *zip.FileHeader) {
 			h.SetMode(fs.ModeDevice | 0o644)
 		}}), "not a regular file"},
@@ -414,7 +424,7 @@ func TestReadZipRefuses(t *testing.T) {
 		"dot library":     {buildZip(t, zipEntry{name: ".hidden/library.yaml", data: libraryYAML}), "no library.yaml"},
 	}
 	for name, c := range cases {
-		fsys, err := library.ReadZip(c.data)
+		fsys, err := library.ReadZip(c.data, nil)
 		var ze *library.ZipError
 		if fsys != nil || !errors.As(err, &ze) || !strings.Contains(err.Error(), c.msg) {
 			t.Errorf("%s: want a *ZipError saying %q, got %v (%T)", name, c.msg, err, err)
@@ -429,10 +439,10 @@ func TestReadZipLimits(t *testing.T) {
 	for i := 0; i < library.MaxZipEntries; i++ {
 		many = append(many, zipEntry{name: fmt.Sprintf("d/%05d.md", i)})
 	}
-	if _, err := library.ReadZip(libZip(t, many...)); err == nil || !strings.Contains(err.Error(), "entries") {
+	if _, err := library.ReadZip(libZip(t, many...), nil); err == nil || !strings.Contains(err.Error(), "entries") {
 		t.Errorf("%d entries: want a refusal, got %v", library.MaxZipEntries+1, err)
 	}
-	if _, err := library.ReadZip(libZip(t, many[1:]...)); err != nil {
+	if _, err := library.ReadZip(libZip(t, many[1:]...), nil); err != nil {
 		t.Errorf("%d entries must be read: %v", library.MaxZipEntries, err)
 	}
 
@@ -448,7 +458,7 @@ func TestReadZipLimits(t *testing.T) {
 	}
 	zw.Close()
 	bomb := b.Bytes()
-	if _, err := library.ReadZip(bomb); err == nil || !strings.Contains(err.Error(), "MiB") {
+	if _, err := library.ReadZip(bomb, nil); err == nil || !strings.Contains(err.Error(), "MiB") {
 		t.Errorf("a zip bomb: want a refusal, got %v", err)
 	}
 	// A header that understates the size is no way around the limit.
@@ -459,8 +469,29 @@ func TestReadZipLimits(t *testing.T) {
 			setSizes(t, lying, f, 1)
 		}
 	}
-	if _, err := library.ReadZip(lying); err == nil {
+	if _, err := library.ReadZip(lying, nil); err == nil {
 		t.Error("a zip bomb with a lying header must be refused")
+	}
+}
+
+// The limits are an option: the editor reads with smaller ones than the
+// command line's defaults.
+func TestReadZipLimitOptions(t *testing.T) {
+	data := libZip(t, zipEntry{name: "a.md", data: strings.Repeat("x", 200)}, zipEntry{name: "b.md", data: "y"})
+	if _, err := library.ReadZip(data, nil); err != nil {
+		t.Fatalf("default limits: %v", err)
+	}
+	if _, err := library.ReadZip(data, &library.ZipReadOptions{MaxEntries: 2}); err == nil || !strings.Contains(err.Error(), "more than 2 entries") {
+		t.Errorf("MaxEntries 2: want a refusal, got %v", err)
+	}
+	if _, err := library.ReadZip(data, &library.ZipReadOptions{MaxBytes: 100}); err == nil || !strings.Contains(err.Error(), "more than 100 bytes") {
+		t.Errorf("MaxBytes 100: want a refusal, got %v", err)
+	}
+	if _, err := library.ImportZip(data, &library.ZipReadOptions{MaxEntries: 2}); err == nil || !strings.Contains(err.Error(), "entries") {
+		t.Errorf("ImportZip takes the limits too: %v", err)
+	}
+	if _, err := library.ReadZip(data, &library.ZipReadOptions{MaxEntries: 3, MaxBytes: 1 << 20}); err != nil {
+		t.Errorf("within the limits: %v", err)
 	}
 }
 
@@ -493,7 +524,7 @@ func TestReadZipSkipsDotEntries(t *testing.T) {
 		zipEntry{name: "example-os/.DS_Store", data: "x"},
 		zipEntry{name: "example-os/platform.yaml", data: "platform: Example OS\n"},
 	)
-	fsys, err := library.ReadZip(data)
+	fsys, err := library.ReadZip(data, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,12 +546,12 @@ func TestImportZipRefusesABrokenLibrary(t *testing.T) {
 		entries = append(entries, zipEntry{name: p, data: string(mf.Data)})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
-	imp, err := library.ImportZip(buildZip(t, entries...))
+	imp, err := library.ImportZip(buildZip(t, entries...), nil)
 	var le *parser.LoadError
 	if imp != nil || !errors.As(err, &le) || len(le.Problems) != 1 || le.Problems[0].Path != "example-os/stray.txt" {
 		t.Fatalf("want the loader's problem and nothing imported, got %+v %v", imp, err)
 	}
-	imp, err = library.ImportZip([]byte("not a zip"))
+	imp, err = library.ImportZip([]byte("not a zip"), nil)
 	var ze *library.ZipError
 	if imp != nil || !errors.As(err, &ze) {
 		t.Fatalf("want a *ZipError, got %+v %v", imp, err)

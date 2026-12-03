@@ -8,13 +8,14 @@ import (
 )
 
 // MaxZipSize is the most a zip import unpacks, in bytes, over all its
-// files: the engine's limit (library.MaxZipBytes).
-const MaxZipSize = library.MaxZipBytes
+// files: 64 MiB, a quarter of the command line's limit, since the editor
+// holds the whole library in the browser's memory.
+const MaxZipSize = 64 << 20
 
 // MaxZipEntries is the most entries (files, folders and the dot entries
-// left out) a zip import reads: the engine's limit
-// (library.MaxZipEntries).
-const MaxZipEntries = library.MaxZipEntries
+// left out) a zip import reads: half the command line's limit, and ample
+// for a text library.
+const MaxZipEntries = 10000
 
 // KindZipImport is the kind of a ZipImportResult.
 const KindZipImport = "zip-import"
@@ -38,7 +39,7 @@ type ZipImportResult struct {
 // the loader and the library digest leave them out; anything unusual is
 // refused loudly (see library.ReadZip).
 func ImportZip(data []byte) (Files, *Response) {
-	imp, err := library.ImportZip(data)
+	imp, err := library.ImportZip(data, &library.ZipReadOptions{MaxBytes: MaxZipSize, MaxEntries: MaxZipEntries})
 	if err != nil {
 		var le *parser.LoadError
 		if errors.As(err, &le) {

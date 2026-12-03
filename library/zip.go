@@ -3,7 +3,6 @@ package library
 import (
 	"archive/zip"
 	"bytes"
-	"compress/flate"
 	"fmt"
 	"io"
 	"io/fs"
@@ -11,6 +10,9 @@ import (
 	"strings"
 	"testing/fstest"
 	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/parser"
@@ -22,10 +24,11 @@ const (
 	KindZipImport = "zip-import"
 )
 
-// Limits on a zip ReadZip reads, against zip bombs. A parser library is
-// text, so both are generous: far beyond any real library, and small enough
-// that a zip can't make gottp (or the editor, in the browser) unpack
-// without bound.
+// The default limits on a zip ReadZip reads, against zip bombs, used when
+// ZipReadOptions leaves them zero. A parser library is text, so both are
+// generous: far beyond any real library, and small enough that a zip can't
+// make gottp unpack without bound. The editor, in the browser, passes
+// smaller limits.
 const (
 	// MaxZipBytes is the most a zip may unpack to, in bytes, over all its
 	// files: 256 MiB.
@@ -35,9 +38,32 @@ const (
 	MaxZipEntries = 20000
 )
 
+// ZipReadOptions are the options of ReadZip and ImportZip: the limits on
+// what a zip may unpack to. A nil *ZipReadOptions, or a zero field, takes
+// the default (MaxZipBytes, MaxZipEntries).
+type ZipReadOptions struct {
+	// MaxBytes is the most the zip's files may unpack to, in bytes, over
+	// all of them.
+	MaxBytes int64
+	// MaxEntries is the most entries the zip may hold, counting files,
+	// folders and the dot entries left out.
+	MaxEntries int
+}
+
+func (o *ZipReadOptions) limits() (maxBytes int64, maxEntries int) {
+	maxBytes, maxEntries = MaxZipBytes, MaxZipEntries
+	if o != nil && o.MaxBytes > 0 {
+		maxBytes = o.MaxBytes
+	}
+	if o != nil && o.MaxEntries > 0 {
+		maxEntries = o.MaxEntries
+	}
+	return maxBytes, maxEntries
+}
+
 // The zip format ExportZip writes, fixed so the same files always give the
 // same bytes: no folder entries, and every file entry with the same
-// timestamp, mode and compression.
+// timestamp and mode, stored uncompressed.
 const (
 	// zipDate and zipTime are the MS-DOS date and time of every entry:
 	// 1980-01-01 00:00:00, the earliest a zip can hold. No extended
@@ -46,8 +72,6 @@ const (
 	zipTime = 0
 	// zipMode is every entry's mode, written as Unix permissions.
 	zipMode = 0o644
-	// zipLevel is the deflate compression level.
-	zipLevel = flate.BestCompression
 )
 
 // ZipOptions are ExportZip's options.
@@ -109,9 +133,10 @@ type ZipResult struct {
 // zip's root, every file of the library's file set (FileSet: guard.yaml
 // included, dotfiles and dot folders left out) and nothing added. The zip
 // is deterministic: entries sorted by path, no folder entries, and every
-// entry with the same fixed timestamp (1980-01-01 00:00:00), mode (0644) and
-// compression (deflate, best compression). The same files always give the
-// same bytes, and the digest of the zip's files (ReadZip, then Digest)
+// entry with the same fixed timestamp (1980-01-01 00:00:00) and mode (0644),
+// stored uncompressed (zip.Store), so the bytes depend only on the files and
+// never on the compressor of the Go version that built gottp or the editor.
+// The same files always give the same bytes, and the digest of the zip's files (ReadZip, then Digest)
 // equals the library digest.
 //
 // The sample guard runs over every file first (guard.Scan), with the
@@ -189,6 +214,18 @@ func ExportZip(fsys fs.FS, opts *ZipOptions) (*ZipResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Refuse to write a zip ReadZip would refuse.
+	names := newZipNames()
+	for _, p := range files {
+		for d := parentPath(p); d != ""; d = parentPath(d) {
+			if err := names.add(d, true); err != nil {
+				return nil, err
+			}
+		}
+		if err := names.add(p, false); err != nil {
+			return nil, err
+		}
+	}
 	data, err := writeZip(out, files)
 	if err != nil {
 		return nil, err
@@ -212,15 +249,12 @@ func ExportZip(fsys fs.FS, opts *ZipOptions) (*ZipResult, error) {
 func writeZip(fsys fs.FS, files []string) ([]byte, error) {
 	var b bytes.Buffer
 	zw := zip.NewWriter(&b)
-	zw.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
-		return flate.NewWriter(w, zipLevel)
-	})
 	for _, p := range files {
 		data, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return nil, fmt.Errorf("%s: cannot read: %w", p, err)
 		}
-		h := &zip.FileHeader{Name: p, Method: zip.Deflate, ModifiedDate: zipDate, ModifiedTime: zipTime}
+		h := &zip.FileHeader{Name: p, Method: zip.Store, ModifiedDate: zipDate, ModifiedTime: zipTime}
 		h.SetMode(zipMode)
 		w, err := zw.CreateHeader(h)
 		if err != nil {
@@ -266,71 +300,104 @@ func zipErr(entry, format string, args ...any) error {
 //   - an entry name that isn't a clean library-relative path: absolute, with
 //     a "." or ".." segment or an empty one, a backslash, a NUL, or not
 //     UTF-8;
-//   - two entries of one name, or of names that differ only in case (they
-//     would be one file on a case-insensitive file system), or a name that
-//     is both a file and a folder;
-//   - a symlink or other entry that is neither a regular file nor a folder;
+//   - two entries of one name, or of names equal under Unicode NFC
+//     normalization and case folding ("café" composed and decomposed, "ſ"
+//     and "s", "ß" and "ss": they would be one file on a case-insensitive or
+//     normalizing file system), or a name that is both a file and a folder;
+//   - a symlink or other entry that is neither a regular file nor a folder,
+//     including a folder entry ("name/") whose mode says symlink;
 //   - an encrypted entry, or one compressed other than stored or deflated;
 //   - no library.yaml at the zip's root (a zip of the folder holding the
 //     library, rather than of the library, is told so);
-//   - more than MaxZipEntries entries, or files that unpack to more than
-//     MaxZipBytes, whatever their headers say.
+//   - more than the options' MaxEntries entries, or files that unpack to
+//     more than their MaxBytes, whatever their headers say.
 //
 // It doesn't load the library: ImportZip does both.
-func ReadZip(data []byte) (fs.FS, error) {
+func ReadZip(data []byte, opts *ZipReadOptions) (fs.FS, error) {
+	m, err := readZip(data, opts)
+	if err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// zipNames tracks the paths of a zip, folders included, and refuses
+// duplicates, a path that is both a file and a folder, and two spellings
+// of one name under NFC and case folding.
+type zipNames struct {
+	kind     map[string]bool   // path → is a folder
+	spelling map[string]string // folded path → its spelling
+	fold     cases.Caser
+}
+
+func newZipNames() *zipNames {
+	return &zipNames{kind: map[string]bool{}, spelling: map[string]string{}, fold: cases.Fold()}
+}
+
+// key is p under NFC normalization and full Unicode case folding,
+// normalized again (folding can undo NFC).
+func (n *zipNames) key(p string) string {
+	return norm.NFC.String(n.fold.String(norm.NFC.String(p)))
+}
+
+func (n *zipNames) add(p string, dir bool) error {
+	if was, ok := n.kind[p]; ok {
+		if was != dir {
+			return zipErr(p, "both a file and a folder")
+		}
+		if !dir {
+			return zipErr(p, "more than one entry")
+		}
+	}
+	n.kind[p] = dir
+	k := n.key(p)
+	if s, ok := n.spelling[k]; ok && s != p {
+		return zipErr(p, "the same name as %q under Unicode normalization (NFC) and case folding (one file on a case-insensitive or normalizing file system)", s)
+	}
+	n.spelling[k] = p
+	return nil
+}
+
+func readZip(data []byte, opts *ZipReadOptions) (fstest.MapFS, error) {
+	maxBytes, maxEntries := opts.limits()
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, zipErr("", "not a zip file: %v", err)
 	}
-	if len(zr.File) > MaxZipEntries {
-		return nil, zipErr("", "more than %d entries (a library zip holds a parser library's text files)", MaxZipEntries)
+	if len(zr.File) > maxEntries {
+		return nil, zipErr("", "more than %d entries (a library zip holds a parser library's text files)", maxEntries)
+	}
+	tooBig := func() error {
+		return zipErr("", "its files unpack to more than %s", sizeText(maxBytes))
 	}
 	var declared uint64
 	for _, f := range zr.File {
 		declared += f.UncompressedSize64
 	}
-	if declared > MaxZipBytes {
-		return nil, zipErr("", "its files unpack to more than %d MiB", MaxZipBytes>>20)
+	if declared > uint64(maxBytes) {
+		return nil, tooBig()
 	}
 
-	names := map[string]bool{}      // every entry name, as written
-	kind := map[string]bool{}       // clean path → is a folder
-	spelling := map[string]string{} // lower-cased path → its spelling
+	entries := map[string]bool{}    // every entry name, as written
+	names := newZipNames()          // clean paths, folders included
 	files := map[string]*zip.File{} // clean path → entry
-	addPath := func(p string, dir bool) error {
-		if was, ok := kind[p]; ok {
-			if was != dir {
-				return zipErr(p, "both a file and a folder")
-			}
-			if !dir {
-				return zipErr(p, "more than one entry")
-			}
-		}
-		kind[p] = dir
-		low := strings.ToLower(p)
-		if s, ok := spelling[low]; ok && s != p {
-			return zipErr(p, "differs from %q only in case (one file on a case-insensitive file system)", s)
-		}
-		spelling[low] = p
-		return nil
-	}
 	for _, f := range zr.File {
 		name := f.Name
 		if err := checkZipName(name); err != nil {
 			return nil, err
 		}
-		if names[name] {
+		if entries[name] {
 			return nil, zipErr(name, "more than one entry")
 		}
-		names[name] = true
+		entries[name] = true
 		mode := f.Mode()
 		dir := strings.HasSuffix(name, "/") || mode.IsDir()
 		clean := strings.TrimSuffix(name, "/")
 		switch {
 		case f.Flags&0x1 != 0:
 			return nil, zipErr(clean, "encrypted (a library zip is never encrypted)")
-		case !dir && mode&fs.ModeType != 0:
-			return nil, zipErr(clean, "not a regular file (symlinks and special files are not allowed)")
+		case mode&fs.ModeType&^fs.ModeDir != 0:
+			return nil, zipErr(clean, "not a regular file or folder (symlinks and special files are not allowed)")
 		case !dir && f.Method != zip.Store && f.Method != zip.Deflate:
 			return nil, zipErr(clean, "compressed with method %d (only stored and deflated entries are read)", f.Method)
 		}
@@ -338,11 +405,11 @@ func ReadZip(data []byte) (fs.FS, error) {
 			continue
 		}
 		for d := parentPath(clean); d != ""; d = parentPath(d) {
-			if err := addPath(d, true); err != nil {
+			if err := names.add(d, true); err != nil {
 				return nil, err
 			}
 		}
-		if err := addPath(clean, dir); err != nil {
+		if err := names.add(clean, dir); err != nil {
 			return nil, err
 		}
 		if !dir {
@@ -375,18 +442,18 @@ func ReadZip(data []byte) (fs.FS, error) {
 		if err != nil {
 			return nil, zipErr(p, "%v", err)
 		}
-		b, err := io.ReadAll(io.LimitReader(rc, MaxZipBytes-total+1))
+		b, err := io.ReadAll(io.LimitReader(rc, maxBytes-total+1))
 		rc.Close()
 		if err != nil {
 			return nil, zipErr(p, "%v", err)
 		}
 		total += int64(len(b))
-		if total > MaxZipBytes {
-			return nil, zipErr("", "its files unpack to more than %d MiB", MaxZipBytes>>20)
+		if total > maxBytes {
+			return nil, tooBig()
 		}
 		out[p] = &fstest.MapFile{Data: b, Mode: 0o644}
 	}
-	for p, dir := range kind {
+	for p, dir := range names.kind {
 		if dir {
 			if _, ok := out[p]; !ok {
 				out[p] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
@@ -394,6 +461,14 @@ func ReadZip(data []byte) (fs.FS, error) {
 		}
 	}
 	return out, nil
+}
+
+// sizeText is n bytes in whole MiB when it is a whole number of them.
+func sizeText(n int64) string {
+	if n >= 1<<20 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MiB", n>>20)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 func checkZipName(name string) error {
@@ -464,9 +539,10 @@ type ZipImportResult struct {
 // zip reads and the library loads with no problem: on any error it returns
 // none, so a bad zip never leaves a half-imported library. The error is a
 // *ZipError for a zip ReadZip refuses and a *parser.LoadError for a library
-// that doesn't load. It never writes.
-func ImportZip(data []byte) (*ZipImportResult, error) {
-	fsys, err := ReadZip(data)
+// that doesn't load. opts are ReadZip's limits. It never writes, and the
+// files it returns share the unpacked bytes rather than copying them.
+func ImportZip(data []byte, opts *ZipReadOptions) (*ZipImportResult, error) {
+	fsys, err := readZip(data, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -487,12 +563,13 @@ func ImportZip(data []byte) (*ZipImportResult, error) {
 		LibraryID: lib.Config.ID, LibraryName: lib.Config.Name, LibraryDigest: digest,
 		Paths: paths, Library: lib,
 	}
+	res.Files = make([]File, 0, len(paths))
 	for _, p := range paths {
-		b, err := fs.ReadFile(fsys, p)
-		if err != nil {
-			return nil, err
+		f, ok := fsys[p]
+		if !ok || !f.Mode.IsRegular() {
+			return nil, fmt.Errorf("%s: not a file of the zip", p)
 		}
-		res.Files = append(res.Files, File{Path: p, Data: b})
+		res.Files = append(res.Files, File{Path: p, Data: f.Data})
 	}
 	return res, nil
 }
