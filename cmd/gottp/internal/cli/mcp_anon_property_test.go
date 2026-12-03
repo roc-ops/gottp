@@ -1,0 +1,410 @@
+package cli_test
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"math/rand"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
+	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
+	"github.com/roc-ops/gottp/guard"
+	"github.com/roc-ops/gottp/parser"
+)
+
+// The property test of #490: under --anonymize no MCP tool returns a value
+// the guard can find in a sample, wherever else in the library a copy of
+// it is planted. Each seed makes a library whose sample holds one value of
+// every kind (IPv4, IPv6, MAC, host name, a fully-qualified name and its
+// bare first label, a prompt's device name, a description's host word,
+// email, serial, secret, AS number), and plants copies of random ones in
+// every kind of file the server reads: version evidence, approved
+// outputs, a template's <doc>, a schema's description, the manifest, a
+// notes file, a sample's file name, another parser's template, a parser
+// that doesn't load (its load error), platform.yaml (a library problem)
+// and a generated, unapproved parser's sample. Every tool is then called
+// through the SDK's in-memory transport, and no reply may hold any of the
+// values, in any case.
+//
+// TestMCPAnonymizeProperty runs a fixed set of seeds (more with
+// GOTTP_ANON_SEEDS=<n>); FuzzMCPAnonymizeProperty runs random ones with
+// go test -fuzz=FuzzMCPAnonymizeProperty ./internal/cli/.
+
+const (
+	propDir    = "example-os/1-2-3-a/show-device"
+	propOther  = "example-os/1-2-3-a/show-other"
+	propBroken = "example-os/1-2-3-a/show-broken"
+	propModel  = "example-os/1-2-3-a/show-model"
+)
+
+// propTmpl reads every line of a propSample into a field the guard knows
+// (but the prompt, which no template field names a host).
+const propTmpl = `<group name="device">
+{{ prompt | re("[A-Za-z0-9-]+") }}#show device
+hostname {{ hostname | WORD }}
+fqdn {{ fqdn | WORD }}
+serial {{ serial | WORD }}
+asn {{ asn | DIGIT }}
+password {{ password }}
+</group>
+<group name="interfaces*">
+interface {{ name | re("Gi\\S+") }} description {{ description | ORPHRASE }}
+</group>
+<group name="neighbors*">
+neighbor {{ ip | IP }} {{ ip6 | IPV6 }} {{ mac | MAC }} {{ email | WORD }}
+</group>
+`
+
+// propValues are the planted values of one seed, by name.
+type propValues map[string]string
+
+// word is n random lower-case letters, from an alphabet no fixed reply
+// text is likely to spell.
+func word(r *rand.Rand, n int) string {
+	const letters = "bcdfghjkmnpqrstvwxz"
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = letters[r.Intn(len(letters))]
+	}
+	return string(b)
+}
+
+// hostName is a random host-shaped name: letters, a digit, "-", letters,
+// a digit ("qxvr4-tkp2").
+func hostName(r *rand.Rand) string {
+	return word(r, 3+r.Intn(3)) + strconv.Itoa(1+r.Intn(9)) + "-" + word(r, 3) + strconv.Itoa(1+r.Intn(9))
+}
+
+func genValues(r *rand.Rand) propValues {
+	org := word(r, 5) + "-corp"
+	fqdnLabel := hostName(r)
+	var ip6 [16]byte
+	ip6[0] = 0xfd
+	for i := 1; i < 16; i++ {
+		ip6[i] = byte(r.Intn(256))
+	}
+	secret := word(r, 4) + strconv.Itoa(1000+r.Intn(9000)) + word(r, 4)
+	return propValues{
+		"ipv4":        fmt.Sprintf("10.%d.%d.%d", 1+r.Intn(254), 1+r.Intn(254), 1+r.Intn(254)),
+		"ipv6":        netip.AddrFrom16(ip6).String(),
+		"mac":         fmt.Sprintf("52:54:%02x:%02x:%02x:%02x", r.Intn(256), r.Intn(256), r.Intn(256), r.Intn(256)),
+		"hostname":    hostName(r),
+		"fqdn":        fqdnLabel + "." + org + ".net",
+		"fqdn-label":  fqdnLabel,
+		"prompt":      hostName(r),
+		"description": hostName(r),
+		"email":       word(r, 5) + "@" + org + ".net",
+		"serial":      "FOC" + strconv.Itoa(1000+r.Intn(9000)) + strings.ToUpper(word(r, 3)),
+		"secret":      secret,
+		"asn":         strconv.Itoa(64512 + r.Intn(1000)),
+	}
+}
+
+// propSample is the sample text holding one value of each kind.
+func propSample(v propValues) string {
+	return v["prompt"] + "#show device\n" +
+		"hostname " + v["hostname"] + "\n" +
+		"fqdn " + v["fqdn"] + "\n" +
+		"serial " + v["serial"] + "\n" +
+		"asn " + v["asn"] + "\n" +
+		"password " + v["secret"] + "\n" +
+		"interface Gi0/0 description uplink to " + v["description"] + "\n" +
+		"neighbor " + v["ipv4"] + " " + v["ipv6"] + " " + v["mac"] + " " + v["email"] + "\n"
+}
+
+// caseOf returns v as it is, in upper case or in title case.
+func caseOf(r *rand.Rand, v string) string {
+	switch r.Intn(3) {
+	case 1:
+		return strings.ToUpper(v)
+	case 2:
+		return strings.ToUpper(v[:1]) + v[1:]
+	}
+	return v
+}
+
+// propLibrary writes the library of one seed to a new folder and returns
+// its root, the values, and what was planted where (for a failure
+// message).
+// clean is true when nothing was planted where the device parser can't
+// be served (its template, schema, manifest, notes or a sample's name):
+// then it must be served.
+func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []string, clean bool) {
+	t.Helper()
+	r := rand.New(rand.NewSource(seed))
+	v = genValues(r)
+	clean = true
+	names := make([]string, 0, len(v))
+	for k := range v {
+		names = append(names, k)
+	}
+	// Map order is random: sort, so a seed always plants the same.
+	sortStrings(names)
+	pick := func() (string, string) {
+		k := names[r.Intn(len(names))]
+		return k, v[k]
+	}
+	plant := func(target string) string {
+		var parts []string
+		for n := 1 + r.Intn(3); n > 0; n-- {
+			k, val := pick()
+			if k != "ipv6" && k != "mac" && k != "ipv4" && k != "asn" {
+				val = caseOf(r, val)
+			}
+			parts = append(parts, val)
+			where = append(where, target+": "+k)
+		}
+		return strings.Join(parts, " and ")
+	}
+
+	root = filepath.Join(t.TempDir(), "lib")
+	if res := run(t, filepath.Dir(root), "init", "--name", "example-parsers", "lib"); res.code != 0 {
+		t.Fatalf("init: %+v", res)
+	}
+	sample := propSample(v)
+	sampleName := "edge-1"
+	if r.Intn(4) == 0 {
+		// The sample named after a host name.
+		sampleName = v["hostname"]
+		where = append(where, "sample name: hostname")
+		clean = false
+	}
+	evidence := "1.2(3)A " + plant("evidence") + " uptime\n"
+
+	// The approved output, as the template reads the sample.
+	tmpl := propTmpl
+	if r.Intn(4) == 0 {
+		tmpl = "<doc>\nCaptured on " + plant("template doc") + ".\n</doc>\n" + tmpl
+		clean = false
+	}
+	fsys := fstest.MapFS{
+		propDir + "/manifest.yaml":                   {Data: []byte(propManifest(sampleName, ""))},
+		propDir + "/template.ttp":                    {Data: []byte(tmpl)},
+		propDir + "/samples/" + sampleName + ".txt":  {Data: []byte(sample)},
+		propDir + "/evidence/" + sampleName + ".txt": {Data: []byte(evidence)},
+	}
+	p, err := parser.Load(fsys, propDir)
+	if err != nil {
+		t.Fatalf("seed %d: the parser doesn't load: %v", seed, err)
+	}
+	pr, err := p.Parse(sampleName, []byte(sample), nil)
+	if err != nil || !pr.Passed {
+		t.Fatalf("seed %d: the sample doesn't pass: %v %+v", seed, err, pr)
+	}
+	expected := string(pr.Output)
+
+	files := map[string]string{
+		"example-os/platform.yaml":                    "platform: Example OS\n",
+		propDir + "/manifest.yaml":                    propManifest(sampleName, ""),
+		propDir + "/template.ttp":                     tmpl,
+		propDir + "/samples/" + sampleName + ".txt":   sample,
+		propDir + "/evidence/" + sampleName + ".txt":  evidence,
+		propDir + "/expected/" + sampleName + ".json": expected + "\n",
+		propOther + "/manifest.yaml":                  otherManifestStamped(),
+		propOther + "/template.ttp":                   hostsTmpl,
+		propOther + "/samples/other-1.txt":            "interface Gi0/7 host lab-sw7\n",
+		propOther + "/expected/other-1.json":          `[{"hosts": [{"hostname": "lab-sw7", "name": "Gi0/7"}]}]` + "\n",
+		propModel + "/manifest.yaml":                  strings.Replace(propManifestFor("show model", "show-model", "model-1", ""), "  generator: human\n  gottp_version: v0.4.0\n", modelProvenance, 1),
+		propModel + "/template.ttp":                   propTmpl,
+		propModel + "/samples/model-1.txt":            sample,
+		propModel + "/notes.md":                       "model notes\n",
+		propDir + "/notes.md":                         "Notes: none.\n",
+		propBroken + "/template.ttp":                  hostsTmpl,
+		propBroken + "/samples/broken-1.txt":          "interface Gi0/9 host lab-sw9\n",
+		propBroken + "/manifest.yaml":                 propManifestFor("show broken", "show-broken", "broken-1", "    "+strings.ToLower(word(r, 4))+"-"+plantKey(r, v, &where)+": x\n"),
+	}
+	if r.Intn(4) == 0 {
+		files[propDir+"/manifest.yaml"] = propManifest(sampleName, "# reviewed on "+plant("manifest comment")+"\n")
+		clean = false
+	}
+	if r.Intn(4) == 0 {
+		files[propDir+"/notes.md"] = "Notes: " + plant("notes") + "\n"
+		clean = false
+	}
+	if r.Intn(4) == 0 {
+		files[propOther+"/template.ttp"] = "<doc>\nSee also " + plant("other template") + ".\n</doc>\n" + hostsTmpl
+	}
+	if r.Intn(4) == 0 {
+		files["example-os/platform.yaml"] = "platform: Example OS\nnote: " + plant("platform.yaml") + "\n"
+	}
+	if r.Intn(4) == 0 {
+		// A schema with a description quoting values: the stored parser
+		// is judged with it (gate 2), and read_parser returns it.
+		clean = false
+		files[propDir+"/schema.yang"] = "module example-os-1-2-3-a-show-device {\n  yang-version 1.1;\n  namespace \"urn:example:show-device\";\n  prefix d;\n  description \"from " + plant("schema") + "\";\n}\n"
+	}
+	writeTree(t, root, files)
+	return root, v, where, clean
+}
+
+// plantKey returns a host-shaped value of v for a YAML key (a load error
+// quotes it), recording it in where.
+func plantKey(r *rand.Rand, v propValues, where *[]string) string {
+	k := []string{"hostname", "fqdn-label", "prompt", "description"}[r.Intn(4)]
+	*where = append(*where, "broken manifest key: "+k)
+	return v[k]
+}
+
+func propManifest(sample, extra string) string {
+	return propManifestFor("show device", "show-device", sample, "") + extra
+}
+
+// propManifestFor is a stamped, person-made manifest with one sample,
+// whose version evidence is evidence/<sample>.txt when it is the device
+// parser's; extra is more YAML under the sample's entry.
+func propManifestFor(command, stem, sample, extra string) string {
+	m := "format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: " + command + "\ncommand_stem: " + stem +
+		"\nprovenance:\n  generator: human\n  gottp_version: v0.4.0\nsamples:\n  " + sample + ":\n    software_version: 1.2(3)A\n"
+	if stem == "show-device" {
+		m += "    version_source: evidence\n    version_evidence: evidence/" + sample + ".txt\n"
+	} else {
+		m += "    version_source: asserted\n"
+	}
+	return m + extra
+}
+
+func otherManifestStamped() string {
+	return propManifestFor("show other", "show-other", "other-1", "")
+}
+
+// replyNoise matches what a reply carries that no value is in: keyed
+// digests and the library id.
+var replyNoise = regexp.MustCompile(`hmac-sha256:[0-9a-f]+|5f0c6a8e-[0-9a-f-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// propCalls are the calls made on every seed's library.
+func propCalls(sampleName string) []toolCall {
+	sampleID := propDir + "/samples/" + sampleName
+	draft := "<group name=\"lines*\">\n{{ line | ORPHRASE }}\n</group>\n"
+	var calls []toolCall
+	for _, dir := range []string{propDir, propOther, propBroken, propModel} {
+		calls = append(calls,
+			toolCall{"read_parser", map[string]any{"parser": dir}},
+			toolCall{"check", map[string]any{"parser": dir}},
+			toolCall{"infer_schema", map[string]any{"parser": dir}},
+			toolCall{"run_tests", map[string]any{"paths": []string{dir}}},
+		)
+	}
+	return append(calls,
+		toolCall{"list_parsers", nil},
+		toolCall{"run_tests", nil},
+		toolCall{"read_parser", map[string]any{"parser": sampleID}},
+		toolCall{"parse", map[string]any{"parser": propDir, "sample": sampleName}},
+		toolCall{"parse", map[string]any{"parser": propDir, "sample": sampleName, "template": draft}},
+		toolCall{"check", map[string]any{"parser": propDir, "template": draft}},
+		toolCall{"parse", map[string]any{"parser": propOther, "sample": "other-1"}},
+		toolCall{"parse", map[string]any{"parser": propDir, "text": "hostname lab-rtr9\n"}},
+	)
+}
+
+// checkSeed builds one seed's library, makes every call under
+// --anonymize with a key made from the seed, and fails on a reply holding
+// a planted value in any case. It returns whether the device parser was
+// served.
+//
+// When nothing unanonymizable was planted in the device parser, read_parser
+// must serve it, or give the fixed self-check failure: a key maps a value
+// to itself now and then (about one in a thousand per value), and the
+// anonymizer then refuses, failing the whole copy closed.
+func checkSeed(t *testing.T, seed int64) bool {
+	t.Helper()
+	isolateConfig(t)
+	root, v, where, clean := propLibrary(t, seed)
+	sampleName := "edge-1"
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(propDir), "samples", v["hostname"]+".txt")); err == nil {
+		sampleName = v["hostname"]
+	}
+	sum := sha256.Sum256([]byte("gottp-anon-property:" + strconv.FormatInt(seed, 10)))
+	enc, err := guard.EncodeKey(sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, enc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := run(t, root, "anonymize", "key", "import", keyFile); res.code != 0 {
+		t.Fatalf("key import: %+v", res)
+	}
+	served := false
+	cs := connect(t, cli.MCPConfig{Library: root, Anonymize: true})
+	for i, c := range propCalls(sampleName) {
+		res := call(t, cs, c.tool, c.args)
+		if i == 0 && os.Getenv("GOTTP_ANON_DEBUG") != "" {
+			t.Logf("SEED %d clean=%v served=%v withheld=%v sample=%v", seed, clean, !res.isError, strings.Contains(res.text, `"withheld"`), strings.Contains(res.text, "#show device"))
+		}
+		if i == 0 {
+			served = !res.isError && strings.Contains(res.text, `"template"`)
+		}
+		if i == 0 && clean && !served && !strings.Contains(res.text, mcpserver.SelfCheckMessage) {
+			t.Errorf("seed %d: nothing unanonymizable was planted in %s (planted: %s), but read_parser doesn't serve it:\n%s", seed, propDir, strings.Join(where, "; "), res.text)
+		}
+		if os.Getenv("GOTTP_ANON_DEBUG") != "" {
+			_, first, _ := strings.Cut(res.text, "\n")
+			first, _, _ = strings.Cut(first, "\n{")
+			if len(first) > 160 {
+				first = first[:160]
+			}
+			t.Logf("%s %v error=%v %s", c.tool, c.args, res.isError, strings.ReplaceAll(first, "\n", " | "))
+		}
+		text := strings.ToLower(replyNoise.ReplaceAllString(res.text, ""))
+		for _, k := range sortedKeys(v) {
+			if strings.Contains(text, strings.ToLower(v[k])) {
+				t.Errorf("seed %d: %s %v holds the %s value %q (planted: %s):\n%s", seed, c.tool, c.args, k, v[k], strings.Join(where, "; "), res.text)
+			}
+		}
+	}
+	return served
+}
+
+func sortedKeys(m propValues) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sortStrings(out)
+	return out
+}
+
+func sortStrings(s []string) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j] < s[j-1]; j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}
+
+func TestMCPAnonymizeProperty(t *testing.T) {
+	n := 12
+	if s := os.Getenv("GOTTP_ANON_SEEDS"); s != "" {
+		if v, err := strconv.Atoi(s); err == nil && v > 0 {
+			n = v
+		}
+	}
+	served := 0
+	for seed := int64(1); seed <= int64(n); seed++ {
+		t.Run(strconv.FormatInt(seed, 10), func(t *testing.T) {
+			if checkSeed(t, seed) {
+				served++
+			}
+		})
+	}
+	// The seeds must reach the served path too, or the test proves
+	// nothing about anonymized replies.
+	if served < 2 {
+		t.Errorf("the device parser was served on %d of %d seeds, want 2 at least", served, n)
+	}
+}
+
+func FuzzMCPAnonymizeProperty(f *testing.F) {
+	for seed := int64(1); seed <= 4; seed++ {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, seed int64) { checkSeed(t, seed) })
+}

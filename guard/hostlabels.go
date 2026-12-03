@@ -23,6 +23,8 @@ var genericLabels = map[string]bool{
 	"test": true, "prod": true, "stage": true, "staging": true, "dev": true, "lab": true, "home": true,
 	"office": true, "remote": true, "backup": true, "primary": true, "secondary": true, "master": true, "slave": true,
 	"example": true, "invalid": true, "unknown": true, "none": true, "default": true,
+	"docs": true, "static": true, "assets": true, "files": true, "download": true, "update": true, "support": true,
+	"help": true, "wiki": true, "git": true, "repo": true, "status": true, "monitor": true, "monitoring": true,
 }
 
 // allowlistWords are the tags and functions of every template allowlist
@@ -134,7 +136,8 @@ func HostLabels(kind, value string) []string {
 // A command follows the prompt (group 6: a common command word, so
 // "Note> see below" isn't one), or the prompt ends the line; PromptHosts
 // takes a prompt that ends the line only when its name holds a digit,
-// since "<interfaces>" and "Total>" end lines too.
+// since "Total>" ends lines too, and never a bare "<name>" or "[name]"
+// (XML and INI lines: "<ipv4>", "[sw-1.conf]") but Huawei's "[~name]".
 var promptRe = regexp.MustCompile(`^(?:` +
 	`(?:RP/[0-9]+/[A-Za-z0-9]+/CPU[0-9]+:)?([A-Za-z][A-Za-z0-9_.-]*)(?:\([A-Za-z0-9_./:-]*\))?[#>]` +
 	`|[A-Za-z][A-Za-z0-9_.-]*@([A-Za-z][A-Za-z0-9_.-]*)(?:\([A-Za-z0-9_./:-]*\))?[#>%]` +
@@ -194,6 +197,11 @@ func PromptHosts(text string) []string {
 			}
 			g = strings.TrimRight(g, ".-_")
 			if m[6] == "" && !strings.ContainsAny(g, "0123456789") {
+				continue
+			}
+			// "<name>" and "[name]" end lines of XML and INI files too:
+			// alone on a line, only Huawei's "[~name]" is a prompt.
+			if m[6] == "" && (m[4] != "" || (m[5] != "" && !strings.HasPrefix(line, "[~") && !strings.HasPrefix(line, "[*"))) {
 				continue
 			}
 			add(g)
