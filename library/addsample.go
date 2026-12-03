@@ -105,7 +105,7 @@ func AddSample(fsys fs.FS, id ID, req *parser.AddSampleRequest) (*AddSampleResul
 		res.Paths = append(res.Paths, f.Path)
 	}
 	if _, err := Load(guard.OverlayFS(snap, files)); err != nil {
-		return nil, fmt.Errorf("the library with the new sample doesn't load: %w", err)
+		return nil, fmt.Errorf("the library with the new sample doesn't load: %v", err)
 	}
 	res.Files = files
 	return res, nil
@@ -165,6 +165,11 @@ func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
 	}
 	if req.Created.IsZero() {
 		return nil, errors.New("created is missing: when was the parser made?")
+	}
+	for _, f := range [3][2]string{{"platform", req.Platform}, {"software_version", req.SoftwareVersion}, {"command", req.Command}} {
+		if err := parser.NoControl(f[0], f[1]); err != nil {
+			return nil, err
+		}
 	}
 	id, err := IDFor(req.Platform, req.SoftwareVersion, req.Command)
 	if err != nil {
@@ -243,7 +248,7 @@ func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
 
 	after, err := Load(guard.OverlayFS(snap, files))
 	if err != nil {
-		return nil, fmt.Errorf("the library with the new parser doesn't load: %w", err)
+		return nil, fmt.Errorf("the library with the new parser doesn't load: %v", err)
 	}
 	found := false
 	for _, p := range after.Parsers {

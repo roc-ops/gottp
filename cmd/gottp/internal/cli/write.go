@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -151,10 +154,6 @@ func replaceFiles(root string, files []library.File, dryRun bool) error {
 // renameFile is os.Rename; tests replace it to make a rename fail.
 var renameFile = os.Rename
 
-// linkFile is os.Link, which createFiles puts new files in place with;
-// tests replace it to make one fail.
-var linkFile = os.Link
-
 // writeError is replaceFiles' error: what failed, and which files (by
 // their paths under root) were written and which weren't.
 type writeError struct {
@@ -213,55 +212,71 @@ func writeTemp(path string, data []byte) (name string, err error) {
 
 // createFiles writes the files of a step that adds to a parser folder (or
 // makes one): created are new files, which must not exist and are never
-// overwritten, and replaced are files that exist (a manifest). Every path
-// must be inside within (a library-relative folder; "" for anywhere in the
-// library), and no folder on the way may be a symlink, so nothing lands
-// outside the library.
+// overwritten, and replaced are files that exist (a manifest), each of
+// which must still hold its bytes in before (when given) right up to the
+// moment it is replaced. Every path must be inside within (a
+// library-relative folder; "" for anywhere in the library), and no folder
+// on the way may be a symlink. Every operation goes through an os.Root at
+// root, so nothing lands outside the library even if a folder is swapped
+// for a symlink while it writes.
 //
 // Every file is first written to a temporary file in its folder and
 // synced. Then the new files are linked into place (a hard link fails if
 // the file exists), then the replaced ones renamed over theirs, a
 // manifest.yaml last in each group, so a manifest never names a file that
 // isn't there yet. If anything fails, the new files and the folders made
-// for them are removed again and the error (a *writeError) says what was
-// written.
-func createFiles(root, within string, created, replaced []library.File) error {
+// for them are removed again and the error says nothing was written.
+func createFiles(rootDir, within string, created, replaced []library.File, before map[string][]byte) error {
 	all := append(append([]library.File{}, manifestLast(created)...), manifestLast(replaced)...)
 	isNew := len(created)
-	targets := make([]string, len(all))
-	for i, f := range all {
+	for _, f := range all {
 		if !filepath.IsLocal(filepath.FromSlash(f.Path)) || path.Clean(f.Path) != f.Path || (within != "" && !strings.HasPrefix(f.Path, within+"/")) {
-			return fmt.Errorf("refusing to write %q: not a path inside %s", f.Path, path.Join(root, within))
+			return fmt.Errorf("refusing to write %q: not a path inside %s", f.Path, path.Join(rootDir, within))
 		}
+	}
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for i, f := range all {
 		if err := noSymlinkOnTheWay(root, f.Path); err != nil {
 			return err
 		}
-		targets[i] = filepath.Join(root, filepath.FromSlash(f.Path))
-		fi, err := os.Lstat(targets[i])
+		target := filepath.Join(rootDir, filepath.FromSlash(f.Path))
+		fi, err := root.Lstat(f.Path)
 		switch {
 		case i < isNew && err == nil:
-			return broken("refusing to overwrite %s", targets[i])
+			return broken("refusing to overwrite %s", target)
 		case i >= isNew && err == nil && !fi.Mode().IsRegular():
-			return broken("refusing to replace %s: not a regular file", targets[i])
+			return broken("refusing to replace %s: not a regular file", target)
 		case i >= isNew && errors.Is(err, fs.ErrNotExist):
-			return broken("%s is gone", targets[i])
+			return broken("%s is gone", target)
 		case err != nil && !errors.Is(err, fs.ErrNotExist):
 			return err
 		}
 	}
 	// The folders to make, outermost first, so a failure can remove them.
 	var made []string
-	for _, t := range targets {
+	undo := func(linked []string) {
+		for _, f := range linked {
+			root.Remove(f)
+		}
+		for i := len(made) - 1; i >= 0; i-- {
+			root.Remove(made[i])
+		}
+	}
+	for _, f := range all {
 		var missing []string
-		for d := filepath.Dir(t); d != root && len(d) > len(root); d = filepath.Dir(d) {
-			if _, err := os.Lstat(d); err == nil {
+		for d := path.Dir(f.Path); d != "."; d = path.Dir(d) {
+			if _, err := root.Lstat(d); err == nil {
 				break
 			}
 			missing = append(missing, d)
 		}
 		for i := len(missing) - 1; i >= 0; i-- {
-			if err := os.Mkdir(missing[i], 0o755); err != nil {
-				removeAll(nil, made)
+			if err := root.Mkdir(missing[i], 0o755); err != nil {
+				undo(nil)
 				return err
 			}
 			made = append(made, missing[i])
@@ -271,38 +286,38 @@ func createFiles(root, within string, created, replaced []library.File) error {
 	removeTemps := func() {
 		for i, t := range temps {
 			if t != "" {
-				os.Remove(t)
+				root.Remove(t)
 				temps[i] = ""
 			}
 		}
 	}
 	defer removeTemps()
-	paths := func(from, to int) []string {
-		var out []string
-		for _, f := range all[from:to] {
-			out = append(out, f.Path)
+	nothing := func(err error) error {
+		var paths []string
+		for _, f := range all {
+			paths = append(paths, f.Path)
 		}
-		return out
+		return &writeError{err: err, notWritten: paths}
 	}
-	for i := range all {
-		t, err := writeTemp(targets[i], all[i].Data)
+	for i, f := range all {
+		t, err := rootWriteTemp(root, path.Dir(f.Path), f.Data)
 		if err != nil {
 			removeTemps()
-			removeAll(nil, made)
-			return &writeError{err: err, notWritten: paths(0, len(all))}
+			undo(nil)
+			return nothing(err)
 		}
 		temps[i] = t
 	}
 	var linked []string
-	for i := range all {
+	for i, f := range all {
 		var err error
 		if i < isNew {
-			err = linkFile(temps[i], targets[i])
+			err = rootLink(root, temps[i], f.Path)
 			if err != nil && !errors.Is(err, fs.ErrExist) {
 				// Where hard links aren't supported, check, then
 				// rename, as writeNew does.
-				if _, statErr := os.Lstat(targets[i]); errors.Is(statErr, fs.ErrNotExist) {
-					if err = renameFile(temps[i], targets[i]); err == nil {
+				if _, statErr := root.Lstat(f.Path); errors.Is(statErr, fs.ErrNotExist) {
+					if err = rootRename(root, temps[i], f.Path); err == nil {
 						temps[i] = ""
 					}
 				} else {
@@ -310,23 +325,75 @@ func createFiles(root, within string, created, replaced []library.File) error {
 				}
 			}
 			if err == nil {
-				linked = append(linked, targets[i])
+				linked = append(linked, f.Path)
 			} else if errors.Is(err, fs.ErrExist) {
-				err = broken("refusing to overwrite %s", targets[i])
+				err = broken("refusing to overwrite %s", filepath.Join(rootDir, filepath.FromSlash(f.Path)))
 			}
 		} else {
-			err = renameFile(temps[i], targets[i])
+			if want, ok := before[f.Path]; ok {
+				if cur, rerr := root.ReadFile(f.Path); rerr != nil || !bytes.Equal(cur, want) {
+					removeTemps()
+					undo(linked)
+					return broken("%s changed while gottp wrote, so nothing was written: run it again", filepath.Join(rootDir, filepath.FromSlash(f.Path)))
+				}
+			}
+			if err = rootRename(root, temps[i], f.Path); err == nil {
+				temps[i] = ""
+			}
 		}
 		if err != nil {
-			// Nothing replaced yet: the new files are removed, so
-			// nothing was written. (A rename is the last group, and
-			// there is only ever one replaced file, the manifest.)
+			// Nothing replaced yet: the replaced files come last, and
+			// there is only ever one, the manifest.
 			removeTemps()
-			removeAll(linked, made)
-			return &writeError{err: err, notWritten: paths(0, len(all))}
+			undo(linked)
+			return nothing(err)
 		}
 	}
 	return nil
+}
+
+// rootLink and rootRename are the link and rename createFiles uses; tests
+// replace them to make one fail.
+var (
+	rootLink   = func(r *os.Root, oldname, newname string) error { return r.Link(oldname, newname) }
+	rootRename = func(r *os.Root, oldname, newname string) error { return r.Rename(oldname, newname) }
+)
+
+// rootWriteTemp writes data to a new temporary file (a dotfile, which the
+// loader ignores) in dir under root, synced and closed, and returns its
+// root-relative name.
+func rootWriteTemp(root *os.Root, dir string, data []byte) (name string, err error) {
+	var f *os.File
+	for tries := 0; ; tries++ {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", err
+		}
+		name = path.Join(dir, ".gottp-"+hex.EncodeToString(b[:])+".tmp")
+		f, err = root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrExist) || tries > 10 {
+			return "", err
+		}
+	}
+	defer func() {
+		if err != nil {
+			f.Close()
+			root.Remove(name)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		return "", err
+	}
+	if err := f.Sync(); err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	return name, nil
 }
 
 // manifestLast returns files with any manifest.yaml moved to the end.
@@ -342,25 +409,13 @@ func manifestLast(files []library.File) []library.File {
 	return append(out, last...)
 }
 
-// removeAll removes files, then the folders made for them, innermost
-// first (a folder that isn't empty stays).
-func removeAll(files, dirs []string) {
-	for _, f := range files {
-		os.Remove(f)
-	}
-	for i := len(dirs) - 1; i >= 0; i-- {
-		os.Remove(dirs[i])
-	}
-}
-
-// noSymlinkOnTheWay refuses a library-relative path when a folder on the
-// way to it, below root, is a symlink or not a folder.
-func noSymlinkOnTheWay(root, rel string) error {
-	dir := root
+// noSymlinkOnTheWay refuses a root-relative path when a folder on the way
+// to it is a symlink or not a folder.
+func noSymlinkOnTheWay(root *os.Root, rel string) error {
 	parts := strings.Split(rel, "/")
-	for _, p := range parts[:len(parts)-1] {
-		dir = filepath.Join(dir, p)
-		fi, err := os.Lstat(dir)
+	for i := 1; i < len(parts); i++ {
+		dir := strings.Join(parts[:i], "/")
+		fi, err := root.Lstat(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}

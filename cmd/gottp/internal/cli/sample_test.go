@@ -374,3 +374,105 @@ func TestParserNewRollsBackAFailedWrite(t *testing.T) {
 		t.Errorf("a failed write left files or folders:\n%v\n%v", before, after)
 	}
 }
+
+// A name the sample guard flags (an address, a dotted host name) is
+// refused before anything is written or printed: names are shown
+// unmasked in paths and messages, so they must not identify a device.
+func TestSampleAddRefusesANameTheGuardFlags(t *testing.T) {
+	root := newLibrary(t)
+	f := sampleFile(t, "edge-2.txt", "Gi0/2 203.0.113.9 up\n")
+	cases := map[string][]string{
+		"10.20.30.40":           {sIfaces, f, "--name", "10.20.30.40"},
+		"core-rtr1.corp-lab.zz": {sIfaces, sampleFile(t, "core-rtr1.corp-lab.zz.txt", "Gi0/2 203.0.113.9 up\n")},
+	}
+	for raw, args := range cases {
+		t.Run(raw, func(t *testing.T) {
+			before := treeSnapshot(t, root)
+			for _, format := range []string{"text", "json"} {
+				r := run(t, root, append([]string{"sample", "add", "--format", format}, args...)...)
+				if r.code != 2 || !strings.Contains(r.stderr, "--name") {
+					t.Errorf("want exit 2 asking for --name: %+v", r)
+				}
+				if strings.Contains(r.stdout+r.stderr, raw) || strings.Contains(r.stdout+r.stderr, parser.CleanName(raw)) {
+					t.Errorf("the name was shown unmasked: %+v", r)
+				}
+			}
+			if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+				t.Errorf("a refusal wrote")
+			}
+		})
+	}
+}
+
+// The guard covers the changed manifest too: a version is new text in it.
+func TestSampleAddGuardsTheManifest(t *testing.T) {
+	root := newLibrary(t)
+	f := sampleFile(t, "edge-2.txt", "Gi0/2 203.0.113.9 up\n")
+	r := run(t, root, "sample", "add", sIfaces, f, "--version", "10.66.77.88", "--asserted")
+	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK "+sIfaces+"/manifest.yaml") || strings.Contains(r.stdout, "10.66.77.88") {
+		t.Errorf("want the manifest's finding, masked: %+v", r)
+	}
+}
+
+// Another writer changing the manifest while sample add writes: the sample
+// add is refused and rolled back, and the other writer's manifest stays.
+func TestSampleAddRefusesAManifestChangedWhileWriting(t *testing.T) {
+	root := newLibrary(t)
+	f := sampleFile(t, "edge-2.txt", "Gi0/2 203.0.113.9 up\n")
+	mpath := filepath.Join(root, sIfaces, "manifest.yaml")
+	other, err := os.ReadFile(mpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other = append(other, []byte("# another writer\n")...)
+	defer cli.SetLinkFile(func(oldpath, newpath string) error {
+		if err := os.WriteFile(mpath, other, 0o644); err != nil {
+			return err
+		}
+		return os.Link(oldpath, newpath)
+	})()
+	r := run(t, root, "sample", "add", sIfaces, f)
+	if r.code != 2 || !strings.Contains(r.stderr, "changed") {
+		t.Errorf("want a refusal: %+v", r)
+	}
+	if got, _ := os.ReadFile(mpath); string(got) != string(other) {
+		t.Errorf("the other writer's manifest was overwritten:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, sIfaces, "samples", "edge-2.txt")); err == nil {
+		t.Errorf("the new sample was left behind")
+	}
+}
+
+// parser new shows the guard's findings in the new files, masked.
+func TestParserNewShowsGuardFindings(t *testing.T) {
+	root := newLibrary(t)
+	tf := sampleFile(t, "t.ttp", "<group name=\"peers*\">\npeer 10.99.88.77 {{ state }}\n</group>\n")
+	r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "1.2(3)A", "--command", "show peers", "--template", tf)
+	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK example-os/1-2-3-a/show-peers/template.ttp") || strings.Contains(r.stdout, "10.99.88.77") {
+		t.Errorf("want the template's finding, masked: %+v", r)
+	}
+	r = run(t, root, "parser", "new", "--format", "json", "--dry-run", "--platform", "Example OS", "--version", "1.2(3)A", "--command", "show peers 2", "--template", tf)
+	var out struct {
+		Guard struct {
+			Findings []any `json:"findings"`
+		} `json:"guard"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil || len(out.Guard.Findings) == 0 || strings.Contains(r.stdout, "10.99.88.77") {
+		t.Errorf("json should carry the masked guard result: %v %+v", err, r)
+	}
+}
+
+// An identity the guard flags would name folders after a device or an
+// address: refused, without showing it.
+func TestParserNewRefusesAnIdentityTheGuardFlags(t *testing.T) {
+	root := newLibrary(t)
+	tf := sampleFile(t, "t.ttp", sTemplate)
+	before := treeSnapshot(t, root)
+	r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "1.2(3)A", "--command", "show ip 10.44.55.66", "--template", tf)
+	if r.code != 2 || strings.Contains(r.stdout+r.stderr, "10.44.55.66") || strings.Contains(r.stdout+r.stderr, "10-44-55-66") {
+		t.Errorf("want exit 2, masked: %+v", r)
+	}
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Errorf("a refusal wrote")
+	}
+}

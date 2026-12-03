@@ -19,7 +19,7 @@ func TestCreateFilesRefusesASymlinkOnTheWay(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "p", "samples")); err != nil {
 		t.Skip("no symlinks here:", err)
 	}
-	err := createFiles(root, "p", []library.File{{Path: "p/samples/x.txt", Data: []byte("x\n")}}, nil)
+	err := createFiles(root, "p", []library.File{{Path: "p/samples/x.txt", Data: []byte("x\n")}}, nil, nil)
 	if err == nil {
 		t.Fatal("want a refusal")
 	}
@@ -31,7 +31,7 @@ func TestCreateFilesRefusesASymlinkOnTheWay(t *testing.T) {
 func TestCreateFilesRefusesPathsOutside(t *testing.T) {
 	root := t.TempDir()
 	for _, p := range []string{"../x.txt", "q/x.txt", "p/../q/x.txt", "/p/x.txt", "p/./x.txt"} {
-		if err := createFiles(root, "p", []library.File{{Path: p, Data: []byte("x\n")}}, nil); err == nil {
+		if err := createFiles(root, "p", []library.File{{Path: p, Data: []byte("x\n")}}, nil, nil); err == nil {
 			t.Errorf("%s: want a refusal", p)
 		}
 	}

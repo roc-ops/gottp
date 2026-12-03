@@ -2,17 +2,20 @@ package cli
 
 import (
 	"io/fs"
+	"os"
+	"path/filepath"
 
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/library"
 )
 
-// SetRenameFile replaces the rename replaceFiles uses, for a test that makes
-// one fail, and returns a function restoring it.
+// SetRenameFile replaces the rename replaceFiles and createFiles use, for
+// a test that makes one fail, and returns a function restoring it.
 func SetRenameFile(f func(oldpath, newpath string) error) func() {
-	old := renameFile
+	old, oldRoot := renameFile, rootRename
 	renameFile = f
-	return func() { renameFile = old }
+	rootRename = func(r *os.Root, o, n string) error { return f(filepath.Join(r.Name(), o), filepath.Join(r.Name(), n)) }
+	return func() { renameFile, rootRename = old, oldRoot }
 }
 
 // SetImportHooks replaces the file writes and the final rename of zip
@@ -44,7 +47,7 @@ func WriteFiles(root string, files []library.File) error { return writeFiles(roo
 // with, for a test that makes one fail, and returns a function restoring
 // it.
 func SetLinkFile(f func(oldpath, newpath string) error) func() {
-	old := linkFile
-	linkFile = f
-	return func() { linkFile = old }
+	old := rootLink
+	rootLink = func(r *os.Root, o, n string) error { return f(filepath.Join(r.Name(), o), filepath.Join(r.Name(), n)) }
+	return func() { rootLink = old }
 }

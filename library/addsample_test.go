@@ -203,6 +203,9 @@ func TestNewParserRefusals(t *testing.T) {
 			r.Template = "<vars include=\"vars.yaml\"/>\n<group>\n{{ a }}\n</group>\n"
 		}, "compile"},
 		{"no created", func(r *library.NewParserRequest) { r.Created = time.Time{} }, "created"},
+		{"newline in command", func(r *library.NewParserRequest) { r.Command = "show ip route\nplatform: x" }, "control character"},
+		{"control in platform", func(r *library.NewParserRequest) { r.Platform = "Example\x7fOS" }, "control character"},
+		{"newline in version", func(r *library.NewParserRequest) { r.SoftwareVersion = "1.2\n" }, "control character"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

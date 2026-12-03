@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
@@ -85,6 +86,9 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 	if !req.ExpectEmpty && len(bytes.TrimSpace(req.Text)) == 0 {
 		return nil, errors.New("the sample is empty: give its text, or mark it expect_empty when the command legitimately prints nothing")
 	}
+	if err := NoControl("software_version", req.SoftwareVersion); err != nil {
+		return nil, err
+	}
 	meta := SampleMeta{SoftwareVersion: req.SoftwareVersion, VersionSource: req.VersionSource, ExpectEmpty: req.ExpectEmpty}
 	switch req.VersionSource {
 	case VersionFromEvidence:
@@ -148,6 +152,19 @@ func checkNewSampleName(name string) error {
 	}
 	if path.Base(name) != name {
 		return fmt.Errorf("sample name %q is not a file name", name)
+	}
+	return nil
+}
+
+// NoControl refuses a value for a new manifest field that holds a control
+// character (a newline, tab, DEL or C1 control): such a value would be
+// written quoted and escaped, and is never a platform, software version or
+// command anyone means.
+func NoControl(field, v string) error {
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%s %q holds a control character", field, v)
+		}
 	}
 	return nil
 }

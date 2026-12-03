@@ -219,6 +219,8 @@ func TestAddSampleRefusals(t *testing.T) {
 		{"asserted unknown", nil, func(r *parser.AddSampleRequest) { r.SoftwareVersion = "unknown" }, "unknown"},
 		{"bad source", nil, func(r *parser.AddSampleRequest) { r.VersionSource = "guess" }, "version_source"},
 		{"no version", nil, func(r *parser.AddSampleRequest) { r.SoftwareVersion = "" }, "software_version"},
+		{"newline in version", nil, func(r *parser.AddSampleRequest) { r.SoftwareVersion = "9.0\nprovenance: x" }, "control character"},
+		{"tab in version", nil, func(r *parser.AddSampleRequest) { r.SoftwareVersion = "9.0\t" }, "control character"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

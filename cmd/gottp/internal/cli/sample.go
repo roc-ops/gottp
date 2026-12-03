@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"testing/fstest"
 
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/library"
@@ -121,22 +122,30 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	default:
 		return broken("say how --version %q is known: --evidence <file> (confirmed) or --asserted (a person says so)", *version)
 	}
+	if req.Name == "" {
+		base := filepath.Base(pos[1])
+		if ext := filepath.Ext(base); ext != base {
+			base = strings.TrimSuffix(base, ext)
+		}
+		// The file's own name, before cleanup turns an address or a
+		// dotted host name into something the guard no longer sees.
+		if err := guardName("the sample file's name", base, "pass --name <name>"); err != nil {
+			return err
+		}
+		req.Name = parser.CleanName(base)
+		if req.Name == "" {
+			return broken("the sample file's name has no letter or digit; pass --name <name>")
+		}
+	}
+	if err := guardName("the sample name", req.Name, "pass another --name <name>"); err != nil {
+		return err
+	}
 	if req.Text, err = e.readInput("sample", pos[1]); err != nil {
 		return err
 	}
 	if *evidence != "" {
 		if req.Evidence, err = e.readInput("version evidence", *evidence); err != nil {
 			return err
-		}
-	}
-	if req.Name == "" {
-		base := filepath.Base(pos[1])
-		if ext := filepath.Ext(base); ext != base {
-			base = strings.TrimSuffix(base, ext)
-		}
-		req.Name = parser.CleanName(base)
-		if req.Name == "" {
-			return broken("%s gives no sample name (no letter or digit); pass --name <name>", pos[1])
 		}
 	}
 	root, err := e.findLibrary(*libFlag)
@@ -155,33 +164,36 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	}
 
 	var created, replaced []library.File
-	var scan []string
+	before := map[string][]byte{}
 	for _, f := range res.Files {
 		if path.Base(f.Path) == parser.ManifestFile {
 			replaced = append(replaced, f)
 		} else {
 			created = append(created, f)
-			scan = append(scan, f.Path)
 		}
 	}
 	if !*dryRun {
 		if err := checkUnchanged(root, res.LibraryDigest, "sample add"); err != nil {
 			return err
 		}
-		if err := createFiles(root, res.Parser, created, replaced); err != nil {
+		// The manifest as the engine read it: if another writer replaces
+		// it before ours goes in, nothing is written.
+		for _, f := range replaced {
+			if before[f.Path], err = os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path))); err != nil {
+				return err
+			}
+		}
+		if err := checkUnchanged(root, res.LibraryDigest, "sample add"); err != nil {
+			return err
+		}
+		if err := createFiles(root, res.Parser, created, replaced, before); err != nil {
 			return err
 		}
 	}
-	// The guard over the new files: as written, or as they would be.
-	var fsys fs.FS = os.DirFS(root)
-	if *dryRun {
-		fsys = guard.OverlayFS(fsys, res.Files)
-	}
-	g, err := guard.Scan(fsys, &guard.Options{Paths: scan})
+	g, err := guardWritten(root, res.Files, *dryRun)
 	if err != nil {
-		return broken("the sample was %s, but the sample guard couldn't run: %v", map[bool]string{true: "checked", false: "written"}[*dryRun], err)
+		return err
 	}
-	g.SetLibrary(libraryIdentity(fsys))
 
 	if e.format == "json" {
 		return e.json(struct {
@@ -208,18 +220,70 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	} else {
 		e.printf("added sample %s to %s, unapproved: approve it with gottp approve %s/samples/%s\n", res.Sample, res.Parser, res.Parser, res.Sample)
 	}
+	e.printWrittenGuard(g)
+	return nil
+}
+
+// guardWritten runs the sample guard over the files a step wrote, or would
+// write with dryRun, and nothing else.
+func guardWritten(root string, files []library.File, dryRun bool) (*guard.Result, error) {
+	var fsys fs.FS = os.DirFS(root)
+	if dryRun {
+		fsys = guard.OverlayFS(fsys, files)
+	}
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	g, err := guard.Scan(fsys, &guard.Options{Paths: paths})
+	if err != nil {
+		if dryRun {
+			return nil, broken("the sample guard couldn't run: %v", err)
+		}
+		return nil, broken("the files were written, but the sample guard couldn't run: %v", err)
+	}
+	g.SetLibrary(libraryIdentity(fsys))
+	return g, nil
+}
+
+// printWrittenGuard lists the guard's findings in the files a step wrote,
+// masked, and what to do about them.
+func (e *env) printWrittenGuard(g *guard.Result) {
 	printFindings(e.inv.Stdout, g)
 	n := len(g.Findings)
 	switch {
 	case n > 0:
-		e.printf("\nThe sample guard finds %d %s in the new files (%d accepted): anonymize them (gottp anonymize) or accept each safe one (gottp guard accept <file> --value <value> --kind <kind> --reason <why>) before the sample leaves this machine.\n",
+		e.printf("\nThe sample guard finds %d %s in these files (%d accepted): anonymize them (gottp anonymize) or accept each safe one (gottp guard accept <file> --value <value> --kind <kind> --reason <why>) before they leave this machine.\n",
 			n, plural(n, "value", "values"), g.Accepted)
 	case len(g.Problems) > 0:
-		e.printf("\nThe sample guard couldn't check the new files: %d %s.\n", len(g.Problems), plural(len(g.Problems), "problem", "problems"))
+		e.printf("\nThe sample guard couldn't check these files: %d %s.\n", len(g.Problems), plural(len(g.Problems), "problem", "problems"))
 	default:
-		e.printf("The sample guard passes the new files: no finding (%d accepted).\n", g.Accepted)
+		e.printf("The sample guard passes these files: no finding (%d accepted).\n", g.Accepted)
 	}
-	return nil
+}
+
+// guardName refuses a name the sample guard's pattern layer flags as a
+// file name (an address, a MAC, an email, a dotted host name): it would
+// name a file or folder, and names are shown unmasked in paths and
+// messages. The error shows only the guard's masked preview.
+func guardName(what, name, hint string) error {
+	p := "n/" + name + ".txt"
+	if !fs.ValidPath(p) {
+		return nil
+	}
+	g, err := guard.Scan(fstest.MapFS{p: {Data: []byte{}}}, &guard.Options{Paths: []string{p}})
+	if err != nil || len(g.Findings) == 0 {
+		return nil
+	}
+	f := g.Findings[0]
+	return broken("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)
+}
+
+func article(kind string) string {
+	if strings.ContainsRune("aeiou", rune(kind[0])) {
+		return "an"
+	}
+	return "a"
 }
 
 func runParserNew(_ context.Context, e *env, args []string) error {
@@ -236,6 +300,11 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	for _, f := range []struct{ flag, v string }{{"--platform", *platform}, {"--version", *version}, {"--command", *cmd}, {"--template", *tmpl}} {
 		if f.v == "" {
 			return broken("%s is required (usage: gottp %s %s)", f.flag, e.cmd.name, e.cmd.args)
+		}
+	}
+	for _, f := range []struct{ what, v string }{{"--platform", *platform}, {"--version", *version}, {"--command", *cmd}} {
+		if err := guardName(f.what, f.v, "folders are named after it"); err != nil {
+			return err
 		}
 	}
 	text, err := e.readInput("template", *tmpl)
@@ -260,21 +329,26 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 		if err := checkUnchanged(root, res.LibraryDigest, "parser new"); err != nil {
 			return err
 		}
-		if err := createFiles(root, "", res.Files, nil); err != nil {
+		if err := createFiles(root, "", res.Files, nil, nil); err != nil {
 			return err
 		}
 	}
+	g, err := guardWritten(root, res.Files, *dryRun)
+	if err != nil {
+		return err
+	}
 	if e.format == "json" {
 		return e.json(struct {
-			DryRun        bool     `json:"dry_run"`
-			Files         []string `json:"files"`
-			FormatVersion int      `json:"format_version"`
-			Kind          string   `json:"kind"`
-			LibraryDigest string   `json:"library_digest"`
-			LibraryID     string   `json:"library_id"`
-			NewPlatform   bool     `json:"new_platform"`
-			Parser        string   `json:"parser"`
-		}{*dryRun, res.Paths, res.FormatVersion, res.Kind, res.LibraryDigest, res.LibraryID, res.NewPlatform, res.Parser})
+			DryRun        bool          `json:"dry_run"`
+			Files         []string      `json:"files"`
+			FormatVersion int           `json:"format_version"`
+			Guard         *guard.Result `json:"guard"`
+			Kind          string        `json:"kind"`
+			LibraryDigest string        `json:"library_digest"`
+			LibraryID     string        `json:"library_id"`
+			NewPlatform   bool          `json:"new_platform"`
+			Parser        string        `json:"parser"`
+		}{*dryRun, res.Paths, res.FormatVersion, g, res.Kind, res.LibraryDigest, res.LibraryID, res.NewPlatform, res.Parser})
 	}
 	verb := "wrote"
 	if *dryRun {
@@ -286,6 +360,7 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	if !*dryRun {
 		e.printf("created parser %s; add samples with gottp sample add %s <file>\n", res.Parser, res.Parser)
 	}
+	e.printWrittenGuard(g)
 	return nil
 }
 
