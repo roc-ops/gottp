@@ -40,6 +40,7 @@ class GottpEditor {
         this.problemSources = {
             validationResults: null,
             sourceMap: null,
+            inputs: null, // the inputs the source map is of (a copy, at parse time)
             compileError: null,
             macroMarkers: [],
             library: null,
@@ -380,6 +381,8 @@ class GottpEditor {
             // (library mode's Problems rows), as for the template markers.
             this.problemSources.validationResults = (this.library && this.library.isOpen()) ? null : (parseResult.validationResults || null);
             this.problemSources.sourceMap = parseResult.sourceMap || null;
+            // The source map is of these inputs: edits made since don't move its lines.
+            this.problemSources.inputs = JSON.parse(inputsJSON);
             
             // Debug: log source map structure and inspect for nested groups
             if (parseResult.sourceMap) {
@@ -474,6 +477,7 @@ class GottpEditor {
             this.problemSources.compileError = error.message;
             this.problemSources.validationResults = null;
             this.problemSources.sourceMap = null;
+            this.problemSources.inputs = null;
             this.renderProblems();
         }
     }
@@ -699,7 +703,7 @@ class GottpEditor {
                 sourceMapsEnabled: this.state.sourceMapsEnabled,
                 sourceMapColors: this.state.sourceMapColors
             };
-            Object.assign(this.problemSources, { validationResults: null, sourceMap: null, compileError: null, macroMarkers: [] });
+            this.clearParseProblems();
             this.renderProblems();
             
             // Clear source map decorations
@@ -2134,8 +2138,7 @@ class GottpEditor {
      */
     renderProblems() {
         const P = EditorProblems;
-        const src = Object.assign({}, this.problemSources, { inputs: this.state.inputs });
-        this.problems = P.collectProblems(src);
+        this.problems = P.collectProblems(this.problemSources);
         const counts = P.problemCounts(this.problems);
         const $ = id => document.getElementById(id);
         const badge = $('problems-badge');
@@ -2229,7 +2232,7 @@ class GottpEditor {
         const format = this.state.outputFormat;
         const text = this.outputText();
         if (p.kind === 'yang' || p.kind === 'diff') {
-            const ctx = { sourceMap: this.problemSources.sourceMap, inputNames: Object.keys(this.state.inputs || {}) };
+            const ctx = { sourceMap: this.problemSources.sourceMap, inputNames: Object.keys(this.problemSources.inputs || {}) };
             const range = text === null ? null : (p.kind === 'diff' ? P.diffRange(p, text, format) : P.outputRange(p, text, format, ctx));
             if (range) {
                 this.revealOutput(range);
@@ -2252,6 +2255,16 @@ class GottpEditor {
             return;
         }
         this.revealTemplateLine(p.templateLine || 1);
+    }
+
+    /**
+     * clearParseProblems drops the last parse's problems (when the panes
+     * change under it: Clear all, a library closing); the next Process
+     * brings them back.
+     */
+    clearParseProblems() {
+        Object.assign(this.problemSources, { validationResults: null, sourceMap: null, inputs: null, compileError: null, macroMarkers: [] });
+        this.renderProblems();
     }
 
     /** Library mode's failures and warnings for the open parser (or none). */
@@ -2384,7 +2397,7 @@ class GottpEditor {
         const decorations = [];
         if (text !== null && (format === 'json' || format === 'yaml')) {
             const libraryOpen = !!(this.library && this.library.isOpen());
-            const ctx = { sourceMap: this.problemSources.sourceMap, inputNames: Object.keys(this.state.inputs || {}) };
+            const ctx = { sourceMap: this.problemSources.sourceMap, inputNames: Object.keys(this.problemSources.inputs || {}) };
             const linkable = typeof monaco.editor.registerCommand === 'function';
             for (const p of this.problems) {
                 let range = null;

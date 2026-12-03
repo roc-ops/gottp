@@ -74,8 +74,18 @@
         if (o.v === OPTIONS_VERSION && typeof o.sourceMapsEnabled === 'boolean') {
             out.sourceMapsEnabled = o.sourceMapsEnabled;
         }
+        // Only well-formed colours: the editor reads .color and .opacity.
         if (o.sourceMapColors && typeof o.sourceMapColors === 'object' && !Array.isArray(o.sourceMapColors)) {
-            out.sourceMapColors = o.sourceMapColors;
+            const colors = {};
+            for (const [k, v] of Object.entries(o.sourceMapColors)) {
+                if (v && typeof v === 'object' && typeof v.color === 'string' && /^#[0-9a-f]{6}$/i.test(v.color)
+                    && typeof v.opacity === 'number' && Number.isFinite(v.opacity)) {
+                    colors[k] = { color: v.color, opacity: v.opacity };
+                }
+            }
+            if (Object.keys(colors).length > 0) {
+                out.sourceMapColors = colors;
+            }
         }
         return out;
     }

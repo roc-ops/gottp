@@ -699,7 +699,8 @@
         const c = ctx || {};
         const body = String(text || '');
         const lines = body.split('\n');
-        const inputNames = Array.isArray(c.inputNames) ? c.inputNames : [];
+        // The engine parses the inputs sorted by name, one outer item each.
+        const inputNames = Array.isArray(c.inputNames) ? c.inputNames.slice().sort() : [];
         const r = p.input && p.line ? resultPathAtInput(c.sourceMap, p.input, p.line, p.column, p.field) : null;
         // Which item of the outermost array holds the value: the match's
         // child template, or, with no child templates, the input's place

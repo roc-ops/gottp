@@ -478,6 +478,8 @@
             this.app.setLibraryProblems([], [], null);
             this.app.setLibraryCompare(null, null);
             this.app.setLibraryVerdict(null);
+            // The last parse was of the library's sample.
+            this.app.clearParseProblems();
             if (typeof inputEditor !== 'undefined' && inputEditor) {
                 inputEditor.updateOptions({ readOnly: false });
             }

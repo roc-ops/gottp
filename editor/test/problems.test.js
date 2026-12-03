@@ -254,3 +254,14 @@ test('real engine: the example library\'s stale approval marks the differing val
         assert.ok(marked.some(m => m.includes('Gi0/1')), `${format}: ${JSON.stringify(marked)} of ${JSON.stringify(ps.map(p => p.pointer))}`);
     }
 });
+
+test('outputRange: input order is the engine\'s (sorted by name), not the order given', () => {
+    const sm2 = { Inputs: {
+        zeta: { Lines: [{ LineNumber: 0, Matched: true, Matches: [{ StartCol: 0, EndCol: 9, GroupName: 'interface*', ResultPath: 'interface[0]', Variables: { status: { StartCol: 0, EndCol: 9 } } }] }] },
+        alpha: { Lines: [{ LineNumber: 0, Matched: true, Matches: [{ StartCol: 0, EndCol: 8, GroupName: 'interface*', ResultPath: 'interface[0]', Variables: { status: { StartCol: 0, EndCol: 8 } } }] }] },
+    } };
+    // The engine's output: alpha's item first, then zeta's.
+    const two = JSON.stringify([{ interface: [{ status: 'sideways' }] }, { interface: [{ status: 'upsidedown' }] }], null, 2);
+    const r = P.outputRange({ ...prob, input: 'alpha', line: 1, column: 1 }, two, 'json', { sourceMap: sm2, inputNames: ['zeta', 'alpha'] });
+    assert.equal(at(two, r), '"sideways"');
+});
