@@ -195,7 +195,7 @@ func TestMCPListAndReadParser(t *testing.T) {
 	root := approvedLibrary(t)
 	cs := connect(t, cli.MCPConfig{Library: root})
 	r := call(t, cs, "list_parsers", nil)
-	if r.isError || r.data["kind"] != "parsers" || r.data["library_id"] != libraryID(t, root) || r.data["library_digest"] != digestOf(t, root) {
+	if r.isError || r.data["kind"] != "parsers" || r.data["library_id"] != libraryID(t, root) || !strings.HasPrefix(r.data["library_digest"].(string), mcpserver.KeyedDigestPrefix) {
 		t.Fatalf("list_parsers: %+v", r)
 	}
 	if !strings.Contains(r.text, `"path": "`+mcpParser+`"`) || !strings.Contains(r.text, `"status": "pass"`) {

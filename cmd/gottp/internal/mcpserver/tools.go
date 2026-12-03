@@ -626,6 +626,12 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 			res.Parsers[i] = unapprovedOnly(c)
 		}
 	}
+	// The runner's digest is the real one, of the view it ran on: every
+	// reply carries the server's keyed digest of the library instead.
+	res.LibraryDigest = v.digest
+	for i := range res.Parsers {
+		res.Parsers[i].SetLibrary(res.Parsers[i].LibraryID, v.digest)
+	}
 	return &reply{payload: res, fsys: v.fsys}, nil
 }
 

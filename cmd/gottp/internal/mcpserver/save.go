@@ -477,7 +477,7 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	// the guard would block is refused.
 	out.Saved = true
 	if d, err := library.Digest(after); err == nil {
-		out.LibraryDigest = d
+		out.LibraryDigest = s.keyedDigest(d)
 	}
 	if s.wouldBlock(r, lim) {
 		out.Saved, out.LibraryDigest = false, ""

@@ -17,6 +17,10 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -132,6 +136,33 @@ const AnonymizedNotice = "ANONYMIZED: this result was built from a self-checked 
 type server struct {
 	opts Options
 	mcp  *mcp.Server
+	// digestKey keys every library digest a reply carries (keyedDigest):
+	// DigestKeySize random bytes, made when the server starts and never
+	// returned or stored.
+	digestKey []byte
+}
+
+// DigestKeySize is the size of the random key a server keys library
+// digests with.
+const DigestKeySize = 32
+
+// KeyedDigestPrefix starts every library digest an MCP reply carries.
+const KeyedDigestPrefix = "hmac-sha256:"
+
+// keyedDigest is the library digest d as every reply carries it: the
+// HMAC-SHA-256 of d under the server's digestKey, "hmac-sha256:<hex>". The
+// real digest is a plain SHA-256 of every file of the library, raw samples
+// included, so with the files a reply shows (an anonymized copy's, say) a
+// client could rebuild the library and test guesses of what the samples
+// hold against it. The keyed digest still changes whenever the library
+// does, but nothing outside the server can compute it. "" stays "".
+func (s *server) keyedDigest(d string) string {
+	if d == "" {
+		return ""
+	}
+	m := hmac.New(sha256.New, s.digestKey)
+	m.Write([]byte(d))
+	return KeyedDigestPrefix + hex.EncodeToString(m.Sum(nil))
 }
 
 // New returns a server for the library at opts.Root. It reads the library
@@ -170,7 +201,11 @@ func newServer(opts Options) (*server, error) {
 	if _, err := library.ParseConfig(data); err != nil {
 		return nil, fmt.Errorf("%s: %w", path.Join(opts.Root, library.LibraryFile), err)
 	}
-	s := &server{opts: opts}
+	key := make([]byte, DigestKeySize)
+	if _, err := rand.Read(key); err != nil {
+		return nil, fmt.Errorf("mcpserver: can't make the digest key: %w", err)
+	}
+	s := &server{opts: opts, digestKey: key}
 	instr := "Tools over one gottp parser library. Parsers are named by library-relative ids, <platform>/<software_version>/<command_stem>, as list_parsers shows them. A failing parser is a successful result whose JSON holds the failure report; isError means the call itself failed or the sample guard blocked the response. Approving output, stamping, accepting guard findings, anonymizing and exporting are a person's steps and are not offered here. Text, template and schema inputs are limited to 1 MiB each, and each parse to " + opts.ParseTimeout.String() + "."
 	if opts.AnonymizeKey != nil {
 		instr += " " + AnonymizedNotice
@@ -451,8 +486,9 @@ type view struct {
 	fsys fs.FS
 	// raw is the library read into memory, as it is on disk.
 	raw fstest.MapFS
-	// id and digest are the library's id and digest (of the files on
-	// disk).
+	// id and digest are the library's id and its digest (of the files on
+	// disk) keyed by the server (keyedDigest): no reply carries the real
+	// digest.
 	id, digest string
 	// anonymized is true when fsys is an anonymized copy; withheld lists
 	// the samples left out of it because the anonymizer can't prove them
@@ -492,7 +528,7 @@ func (s *server) viewOf(raw fstest.MapFS, lim *parser.Limits) (*view, error) {
 		}
 	}
 	if d, err := library.Digest(raw); err == nil {
-		v.digest = d
+		v.digest = s.keyedDigest(d)
 	}
 	if s.opts.AnonymizeKey == nil {
 		return v, nil
