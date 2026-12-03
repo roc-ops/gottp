@@ -288,6 +288,9 @@ func (r *engineRun) uncovered() []Failure {
 type binding struct {
 	group, value string
 	line         int
+	// input is the input= of the group's top-level group: the input whose
+	// capture the group reads (empty for a single-command parser).
+	input string
 }
 
 // bindings lists the template's yang= attributes, in template order.
@@ -297,7 +300,12 @@ func (r *engineRun) bindings() []binding {
 	walk = func(gs []*tmplGroup) {
 		for _, g := range gs {
 			if v, ok := g.cg.Attributes["yang"]; ok {
-				out = append(out, binding{group: groupLabel(g.cg), value: v, line: g.tagLine})
+				top := g
+				for top.parent != nil {
+					top = top.parent
+				}
+				input, _ := inputAttr(top.cg)
+				out = append(out, binding{group: groupLabel(g.cg), value: v, line: g.tagLine, input: input})
 			}
 			walk(g.children)
 		}
@@ -521,8 +529,15 @@ func (r *engineRun) validationFailures(sample string, results map[string]*yang.V
 				if e.Line > 0 {
 					f.Lines = []int{e.Line}
 				}
-				if line := r.groupLine(ve.Group); line > 0 {
-					f.TemplateLine, f.TemplateText = line, r.templateLine(line)
+				if b := r.groupBinding(ve.Group); b != nil {
+					if b.line > 0 {
+						f.TemplateLine, f.TemplateText = b.line, r.templateLine(b.line)
+					}
+					// A multi-input parser's sample line is a line of
+					// the bound group's input's capture.
+					if r.p.Manifest.MultiInput() {
+						f.Input = b.input
+					}
 				}
 				out = append(out, f)
 			}
@@ -533,14 +548,14 @@ func (r *engineRun) validationFailures(sample string, results map[string]*yang.V
 	return out
 }
 
-// groupLine returns the <group> tag line of the yang= group named name
-// (a validation result's group), or 0.
-func (r *engineRun) groupLine(name string) int {
+// groupBinding returns the binding of the yang= group named name (a
+// validation result's group), or nil.
+func (r *engineRun) groupBinding(name string) *binding {
 	name, _, _ = strings.Cut(name, "[")
 	for _, b := range r.bindings() {
 		if b.group == fmt.Sprintf("%q", name) || b.group == fmt.Sprintf("%q", name+"*") {
-			return b.line
+			return &b
 		}
 	}
-	return 0
+	return nil
 }

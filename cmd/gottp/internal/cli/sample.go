@@ -110,7 +110,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	case !multi && *versionInput != "":
 		return broken("--version-input names a capture of a multi-input parser's sample set: give the set with --input input=file")
 	case !multi && len(emptyInputs) > 0:
-		return broken("--expect-empty-input marks a capture of a multi-input parser's sample set: give the set with --input input=file, or use --expect-empty for a single sample")
+		return broken("--expect-empty-input marks a capture in a multi-input parser's sample set, which is given as --name <set> --input <input>=<file>... in place of a sample file (a single-command parser's sample is marked with --expect-empty instead)")
 	case multi && *expectEmpty:
 		return broken("a multi-input parser's sample set is marked expect-empty by input: use --expect-empty-input <input>")
 	case multi && *name == "":

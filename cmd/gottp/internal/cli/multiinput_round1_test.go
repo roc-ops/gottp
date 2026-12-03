@@ -56,7 +56,7 @@ func TestApproveMultiInputWithholdsOutputs(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
 		t.Fatalf("%v:\n%s", err, r.stdout)
 	}
-	if doc.GuardNote != cli.MultiInputApproveNote || !doc.Passed || len(doc.Changes) != 3 {
+	if doc.GuardNote != cli.MultiInputApproveNote(true) || !doc.Passed || len(doc.Changes) != 3 {
 		t.Fatalf("json = %+v", doc)
 	}
 	for _, c := range doc.Changes {
@@ -74,7 +74,7 @@ func TestApproveMultiInputWithholdsOutputs(t *testing.T) {
 	}
 
 	r = runIn(t, root, "", "approve", "--dry-run", miParser)
-	if r.code != 0 || !strings.Contains(r.stdout, "changed   "+miParser+"/expected/edge-1.json") || !strings.Contains(r.stdout, "Note: "+cli.MultiInputApproveNote) {
+	if r.code != 0 || !strings.Contains(r.stdout, "changed   "+miParser+"/expected/edge-1.json") || !strings.Contains(r.stdout, "Note: "+cli.MultiInputApproveNote(true)) {
 		t.Fatalf("approve --dry-run: %+v", r)
 	}
 	leaks("approve --dry-run", r.stdout+r.stderr)
@@ -85,6 +85,14 @@ func TestApproveMultiInputWithholdsOutputs(t *testing.T) {
 		t.Fatalf("approve --yes --format json: %+v", r)
 	}
 	leaks("approve --yes --format json", r.stdout+r.stderr)
+	doc.GuardNote = ""
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || doc.GuardNote != cli.MultiInputApproveNote(false) {
+		t.Errorf("approve --yes --format json: want the writing note: %s", r.stdout)
+	}
+	// The note says what each mode does with the files.
+	if dry, wet := cli.MultiInputApproveNote(true), cli.MultiInputApproveNote(false); !strings.Contains(dry, "--dry-run writes nothing") || strings.Contains(dry, "still written") || !strings.Contains(wet, "approving writes the files") {
+		t.Errorf("notes:\n%s\n%s", dry, wet)
+	}
 	got, err := os.ReadFile(filepath.Join(root, miParser, "expected", "edge-1.json"))
 	if err != nil || !strings.Contains(string(got), "lab-rtr-gamma") {
 		t.Errorf("edge-1.json = %q, %v", got, err)
@@ -99,10 +107,67 @@ func TestApproveMultiInputWithholdsOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = runIn(t, root, "yes\n", "approve", miParser)
-	if r.code != 0 || !strings.Contains(r.stdout, "approved "+miParser) {
+	if r.code != 0 || !strings.Contains(r.stdout, "approved "+miParser) || !strings.Contains(r.stdout, "Note: "+cli.MultiInputApproveNote(false)) {
 		t.Fatalf("approve: %+v", r)
 	}
 	leaks("approve", r.stdout+r.stderr)
+
+	// A failing approval: a capture value the schema refuses. The
+	// failure's message quotes it, so text shows only where each failure
+	// is, then the note.
+	miYANG(t, root)
+	intf := filepath.Join(root, miParser, "samples", "edge-1", "interfaces.txt")
+	if err := os.WriteFile(intf, []byte("Gi0/0 192.0.2.1 zz-secret-status-9\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hosts = append(hosts, "zz-secret-status-9")
+	for _, args := range [][]string{{"approve", "--dry-run", miParser}, {"approve", "--yes", miParser}} {
+		r = runIn(t, root, "", args...)
+		if r.code != cli.ExitCheckFailed || !strings.Contains(r.stdout, "FAIL yang-error (set edge-1, input interfaces line 1, template line 1)\n") || !strings.Contains(r.stdout, "Note: "+cli.MultiInputFailureNote) {
+			t.Errorf("%v: want the failure's location and the note: %+v", args, r)
+		}
+		if strings.Contains(r.stdout, "invalid value") {
+			t.Errorf("%v prints a failure message: %s", args, r.stdout)
+		}
+		leaks(strings.Join(args, " "), r.stdout+r.stderr)
+	}
+}
+
+// miYANG binds the multi-input parser's groups to a schema whose status
+// leaf is an enumeration of up and down.
+func miYANG(t *testing.T, root string) {
+	t.Helper()
+	writeTree(t, filepath.Join(root, miParser), map[string]string{
+		"schema.yang": `module example-os-1-2-3-a-interfaces-with-version {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:example-os:1-2-3-a:interfaces-with-version";
+  prefix iwv;
+  container interfaces {
+    config false;
+    list interface {
+      key name;
+      leaf name { type string; }
+      leaf ip { type string; }
+      leaf status { type enumeration { enum up; enum down; } }
+    }
+  }
+  container ver {
+    config false;
+    leaf version { type string; }
+    leaf dev { type string; }
+    leaf uptime { type string; }
+  }
+}
+`,
+		"template.ttp": `<group name="interface*" input="interfaces" yang="example-os-1-2-3-a-interfaces-with-version:interfaces/interface">
+{{ name }} {{ ip }} {{ status }}
+</group>
+<group name="ver" input="version" yang="example-os-1-2-3-a-interfaces-with-version:ver">
+Example OS Software, Version {{ version }}
+{{ dev }} uptime is {{ uptime | ORPHRASE }}
+</group>
+`,
+	})
 }
 
 // A single-command parser's approve output is as before: the data and the

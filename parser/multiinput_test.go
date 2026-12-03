@@ -611,11 +611,11 @@ func TestAddSampleMultiInputRefusals(t *testing.T) {
 		change func(r *parser.AddSampleRequest)
 		want   string
 	}{
-		"missing capture":       {func(r *parser.AddSampleRequest) { delete(r.Inputs, "interfaces") }, "capture of interfaces is missing"},
+		"missing capture":       {func(r *parser.AddSampleRequest) { delete(r.Inputs, "interfaces") }, "capture of interfaces is missing: a sample set has every declared input (interfaces, version); a command that printed nothing is an empty capture listed in the set's expect_empty (--expect-empty-input <input> on the command line)"},
 		"undeclared capture":    {func(r *parser.AddSampleRequest) { r.Inputs["arp"] = []byte("x\n") }, `"arp" is not one of the parser's inputs`},
 		"one text":              {func(r *parser.AddSampleRequest) { r.Text = []byte("x\n") }, "not one text"},
 		"expect_empty true":     {func(r *parser.AddSampleRequest) { r.ExpectEmpty = true }, "rather than expect_empty true"},
-		"empty capture":         {func(r *parser.AddSampleRequest) { r.Inputs["interfaces"] = []byte(" \r\n") }, "capture of input interfaces is empty"},
+		"empty capture":         {func(r *parser.AddSampleRequest) { r.Inputs["interfaces"] = []byte(" \r\n") }, "capture of input interfaces is empty: give its text, or list interfaces in the set's expect_empty (--expect-empty-input interfaces on the command line)"},
 		"NUL":                   {func(r *parser.AddSampleRequest) { r.Inputs["interfaces"] = []byte("a\x00b\n") }, "capture of input interfaces holds a NUL"},
 		"not UTF-8":             {func(r *parser.AddSampleRequest) { r.Inputs["version"] = []byte("\xff\n") }, "capture of input version is not valid UTF-8"},
 		"unknown expect-empty":  {func(r *parser.AddSampleRequest) { r.ExpectEmptyInputs = []string{"arp"} }, `expect-empty "arp"`},

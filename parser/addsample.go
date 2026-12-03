@@ -232,7 +232,7 @@ func (p *Parser) sampleSet(req *AddSampleRequest) ([]File, ExpectEmpty, error) {
 		}
 	}
 	if len(missing) > 0 {
-		return nil, ExpectEmpty{}, fmt.Errorf("the capture of %s is missing: a sample set has every declared input (%s); a command that printed nothing is an empty capture marked expect-empty", strings.Join(missing, ", "), strings.Join(names, ", "))
+		return nil, ExpectEmpty{}, fmt.Errorf("the capture of %s is missing: a sample set has every declared input (%s); a command that printed nothing is an empty capture listed in the set's expect_empty (--expect-empty-input <input> on the command line)", strings.Join(missing, ", "), strings.Join(names, ", "))
 	}
 	empty := map[string]bool{}
 	for _, in := range req.ExpectEmptyInputs {
@@ -251,7 +251,7 @@ func (p *Parser) sampleSet(req *AddSampleRequest) ([]File, ExpectEmpty, error) {
 			return nil, ExpectEmpty{}, err
 		}
 		if !empty[in] && len(bytes.TrimSpace(text)) == 0 {
-			return nil, ExpectEmpty{}, fmt.Errorf("the capture of input %s is empty: give its text, or mark it expect-empty when the command legitimately prints nothing", in)
+			return nil, ExpectEmpty{}, fmt.Errorf("the capture of input %s is empty: give its text, or list %s in the set's expect_empty (--expect-empty-input %s on the command line) when the command legitimately prints nothing", in, in, in)
 		}
 		files = append(files, File{Path: SamplesDir + "/" + req.Name + "/" + in + ".txt", Data: append([]byte{}, text...)})
 	}

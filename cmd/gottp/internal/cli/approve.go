@@ -107,7 +107,7 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		// variable yet, so they are withheld.
 		var out any = res
 		if multiInput(res) {
-			out = withheldApproval(res)
+			out = withheldApproval(res, *dryRun)
 		}
 		if err := e.guardedJSON(root, out, res.LibraryID, res.LibraryDigest); err != nil {
 			if written {
@@ -126,7 +126,7 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("%s fails its gates, so nothing was approved", id)}
 	}
 	if multiInput(res) {
-		e.printWithheldChanges(res.Changes)
+		e.printWithheldChanges(res.Changes, *dryRun)
 	} else {
 		e.printChanges(res.Changes)
 	}
@@ -224,8 +224,21 @@ func (e *env) confirm(ctx context.Context, question string) (bool, error) {
 // outputs and their diffs, for a multi-input parser: its outputs come from
 // captures, and the sample guard can't check a set of captures by variable
 // yet (#477 slice 4), so a value from a capture would leave unchecked.
-// Approve still writes the files.
-const MultiInputApproveNote = "a multi-input parser's approved outputs are withheld from approve's output (only each file's path, status and line counts are shown) until the sample guard checks sample sets (slice 4 of #477); the files are still written. To see an output on this machine, run gottp parse <parser> --input <input>=<file>... or open the file."
+// The files themselves are written in full: dryRun words the note for
+// --dry-run, which writes nothing.
+func MultiInputApproveNote(dryRun bool) string {
+	files := "approving writes the files in full"
+	if dryRun {
+		files = "--dry-run writes nothing; approving without it writes the files in full"
+	}
+	return "a multi-input parser's approved outputs are withheld from approve's output (only each file's path, status and line counts are shown) until the sample guard checks sample sets (slice 4 of #477); " + files + ". To see an output on this machine, run gottp parse <parser> --input <input>=<file>... or open the file."
+}
+
+// MultiInputFailureNote is what approve and test print in text, after a
+// multi-input parser's failures and warnings, in place of their messages
+// and output diffs: a message or a diff can quote a capture's values,
+// which the sample guard can't check by variable yet (#477 slice 4).
+const MultiInputFailureNote = "a multi-input parser's failure messages and output diffs are withheld from the text output (only each failure's rule, sample set, input and line, and each diff's line counts, are shown) until the sample guard checks sample sets (slice 4 of #477). To see them on this machine, run gottp parse <parser> --input <input>=<file>..."
 
 // multiInput reports whether res is an approval of a multi-input parser.
 func multiInput(res *parser.ApproveResult) bool {
@@ -257,7 +270,13 @@ func lineCounts(c parser.Change) (added, removed int) {
 	if c.Status == parser.ChangeUnchanged {
 		return 0, 0
 	}
-	d, _ := udiff.Unified("a", "b", c.Previous, c.Data, 0)
+	return diffCounts(c.Previous, c.Data)
+}
+
+// diffCounts returns how many lines a unified diff from a to b adds and
+// removes.
+func diffCounts(a, b string) (added, removed int) {
+	d, _ := udiff.Unified("a", "b", a, b, 0)
 	for i, l := range strings.Split(d, "\n") {
 		switch {
 		case i < 2 && (strings.HasPrefix(l, "--- ") || strings.HasPrefix(l, "+++ ")):
@@ -273,18 +292,18 @@ func lineCounts(c parser.Change) (added, removed int) {
 // withheldApproval is approve's JSON result for a multi-input parser: the
 // result with each change's data, previous text and differences left out,
 // and GuardNote saying why. Approve writes the files as for any parser.
-func withheldApproval(res *parser.ApproveResult) any {
+func withheldApproval(res *parser.ApproveResult, dryRun bool) any {
 	return struct {
 		*parser.ApproveResult
 		Changes   []withheldChange `json:"changes"`
 		GuardNote string           `json:"guard_note"`
-	}{res, withheldChanges(res.Changes), MultiInputApproveNote}
+	}{res, withheldChanges(res.Changes), MultiInputApproveNote(dryRun)}
 }
 
 // printWithheldChanges is printChanges for a multi-input parser: each
 // file's status, path and line counts, with no diff, then
 // MultiInputApproveNote.
-func (e *env) printWithheldChanges(changes []parser.Change) {
+func (e *env) printWithheldChanges(changes []parser.Change, dryRun bool) {
 	for _, c := range withheldChanges(changes) {
 		switch c.Status {
 		case parser.ChangeUnchanged:
@@ -296,7 +315,7 @@ func (e *env) printWithheldChanges(changes []parser.Change) {
 		}
 	}
 	if len(changes) > 0 {
-		e.printf("Note: %s\n", MultiInputApproveNote)
+		e.printf("Note: %s\n", MultiInputApproveNote(dryRun))
 	}
 }
 
@@ -347,10 +366,16 @@ func (e *env) printCaptureWarnings(res *parser.ApproveResult) {
 	}
 }
 
-// printApproveFailures lists the failures that stop an approval.
+// printApproveFailures lists the failures that stop an approval. A
+// multi-input parser's show only where each is, then
+// MultiInputFailureNote.
 func (e *env) printApproveFailures(res *parser.ApproveResult) {
+	describe := describeFailure
+	if multiInput(res) {
+		describe = describeWithheld
+	}
 	for _, f := range res.Failures {
-		e.printf("FAIL %s\n", describeFailure(f))
+		e.printf("FAIL %s\n", describe(f))
 	}
 	for _, s := range res.Samples {
 		var fs []parser.Failure
@@ -359,11 +384,14 @@ func (e *env) printApproveFailures(res *parser.ApproveResult) {
 			fs = append(fs, s.Gate2.Failures...)
 		}
 		for _, f := range fs {
-			e.printf("FAIL %s\n", describeFailure(f))
+			e.printf("FAIL %s\n", describe(f))
 		}
 	}
 	for _, f := range res.Warnings {
-		e.printf("WARN %s\n", describeFailure(f))
+		e.printf("WARN %s\n", describe(f))
+	}
+	if multiInput(res) {
+		e.printf("Note: %s\n", MultiInputFailureNote)
 	}
 }
 
