@@ -19,8 +19,8 @@ import (
 // fakes by. Each anonymized sample records it. A later version may make
 // other fakes from the same key; it never re-anonymizes a sample.
 //
-// Version 2 re-rolls a fake that would be its value (Anonymizer.fake),
-// and finds more copies: a fully-qualified name's bare label, a prompt's
+// Version 2 makes a small AS number class's fakes a derangement (no AS
+// number maps to itself, Anonymizer.walkPerm), and finds more copies: a fully-qualified name's bare label, a prompt's
 // device name, an AS number after "AS" or a BGP keyword. A sample
 // anonymized under version 1 may now be withheld for a copy version 1
 // left behind; a person fixes it by hand, or removes its anonymized mark
@@ -63,9 +63,6 @@ const AnonymizerRulesVersion = 2
 type Anonymizer struct {
 	key  []byte
 	memo map[string]uint64
-	// rerolls are the Anonymizers of the keys derived from key for a fake
-	// that would be its value (reroll).
-	rerolls []*Anonymizer
 	// fixed caches the fixed points of a walked permutation (walkPerm),
 	// by label and size.
 	fixed map[string][]uint64
@@ -134,24 +131,11 @@ func (a *Anonymizer) walkPerm(lbl string, x, m uint64, skip func(uint64) bool) u
 	return y
 }
 
-// maxRerolls is how many derived keys fake tries for a fake that would be
-// its value.
-const maxRerolls = 16
-
-// reroll returns the Anonymizer of the i-th key derived from a's key
-// (i from 1), made once.
-func (a *Anonymizer) reroll(i int) *Anonymizer {
-	for len(a.rerolls) < i {
-		m := hmac.New(sha256.New, a.key)
-		m.Write([]byte(label("reroll", strconv.Itoa(len(a.rerolls)+1))))
-		a.rerolls = append(a.rerolls, &Anonymizer{key: m.Sum(nil), memo: map[string]uint64{}})
-	}
-	return a.rerolls[i-1]
-}
-
 // sameAsValue reports whether a fake would leave its value in place: the
 // same, or for a value the anonymizer replaces wherever it stands
-// (byValue), the same in another case.
+// (byValue), the same in another case. Anonymize refuses such a value
+// (CheckUnchanged) rather than make it another fake: any other fake is
+// some other value's, under the same key, in another run.
 func sameAsValue(f, v string) bool {
 	return f == v || (byValue(v) && strings.EqualFold(f, v))
 }
@@ -234,23 +218,11 @@ func (a *Anonymizer) permute(lbl string, x, n uint64) uint64 {
 
 // fake returns the fake for a value of a kind, and false when the value is
 // left as it is: one its kind never flags, a reserved AS number, or one with
-// no letter or digit. When the key makes the fake the value itself
-// (sameAsValue: a one-digit AS number, a short word), the fake is made
-// again with keys derived from the key, in order (reroll), until it
-// differs: the same value and key always give the same fake. (A fake
-// still equal to its value with true is a failure the caller reports.)
+// no letter or digit. Every rule is one-to-one under a key, in any run. A
+// fake equal to its value with true (sameAsValue: a short word, rarely) is
+// a failure the caller reports; an AS number in a small class never maps
+// to itself (walkPerm).
 func (a *Anonymizer) fake(kind, v string) (string, bool) {
-	f, ok := a.fakeOnce(kind, v)
-	for i := 1; ok && i <= maxRerolls && sameAsValue(f, v); i++ {
-		if g, gok := a.reroll(i).fakeOnce(kind, v); gok && !sameAsValue(g, v) {
-			return g, true
-		}
-	}
-	return f, ok
-}
-
-// fakeOnce is fake with a's own key only.
-func (a *Anonymizer) fakeOnce(kind, v string) (string, bool) {
 	switch kind {
 	case KindIPv4:
 		if ipv4Whole.MatchString(v) {

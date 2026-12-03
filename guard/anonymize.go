@@ -772,7 +772,7 @@ func (r *anonRun) collect() bool {
 			// reserved AS number): the re-scan says whether it blocks.
 			continue
 		}
-		if f == v || (byValue(v) && strings.EqualFold(f, v)) {
+		if sameAsValue(f, v) {
 			msg := fmt.Sprintf("the %s fake of %q would be the value itself", kind, PreviewKind(kind, v))
 			r.fail(AnonymizeReportEntry{Path: r.where[v], Check: CheckUnchanged, Message: fmt.Sprintf("the %s fake of %q would be the value itself", kind, v)}, msg+"; accept it in guard.yaml if it is safe, or replace it by hand")
 			continue
@@ -1713,23 +1713,43 @@ func asnCounted(v string) bool {
 }
 
 // asnContextRe is what comes right before an AS number standing in text:
-// "AS" ("AS65001", "AS 65001") or a BGP keyword ("remote-as", "local-as",
-// "peer-as", "router bgp", "autonomous-system", "asn", and the field names
-// of an approved output: "remote_as", "peer_asn"), then at most a few
-// spaces, quotes, ":" or "=".
-var asnContextRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:` +
-	`as|asn|as[-_ ]?number|(?:remote|local|peer|neighbor|neighbour|bgp|origin)[-_]asn?|router[ \t]{1,3}bgp|autonomous[-_ ]system` +
-	`)[ \t"':=]{0,4}$`)
+//
+//   - a BGP keyword: "remote-as", "local-as", "peer-as", "neighbor-as",
+//     "router bgp", "autonomous-system", "asn", "as-number", the same
+//     glued or in camelCase (NX-OS "localas", "neighboras"; "peerAs",
+//     "remoteAs") and the field names of an approved output ("remote_as",
+//     "peer_asn"); then any run of spaces and line breaks, quotes, ":",
+//     "=", ">", "[", "{" and the word "data", up to asnSepMax characters, so
+//     an XML element ("<peer-as>65001"), a padded column ("remote-as
+//     65001") and Junos JSON ("peer-as" : [{"data" : "65001"}]) count;
+//   - "AS" ("AS65001", "AS 65001", "AS-65001"), then at most a few spaces,
+//     quotes, ":" or "=" on the same line: "as" is also an English word;
+//   - "bgp" at the start of a line (Huawei VRP's "bgp 65001").
+var asnContextRe = regexp.MustCompile(`(?i)(?:` +
+	`(?:^|[^A-Za-z0-9])(?:asn|as[-_ ]?number|(?:remote|local|peer|neighbor|neighbour|bgp|origin)[-_]?asn?|router[ \t]{1,3}bgp|autonomous[-_ ]system)` +
+	`(?:[\s"':=>\[{]|data){0,` + strconv.Itoa(asnSepMax) + `}` +
+	`|(?:^|[^A-Za-z0-9])as-?[ \t"':=]{0,4}` +
+	`|(?:\A|\n)[ \t]*bgp[ \t]+` +
+	`)$`)
+
+// asnSepMax is how many separator characters asnContextRe takes between a
+// BGP keyword and its AS number.
+const asnSepMax = 64
 
 // asnContext reports whether the text before an AS number's place is "AS"
 // or a BGP keyword (asnContextRe).
 func asnContext(before string) bool {
-	lo := max(0, len(before)-40)
+	lo := max(0, len(before)-(asnSepMax+40))
 	// Start the window at a word's start.
 	for lo > 0 && lo < len(before) && isAlnum(before[lo-1]) {
 		lo++
 	}
-	return asnContextRe.MatchString(before[lo:])
+	w := before[lo:]
+	if lo > 0 {
+		// Not the text's start, so not a line's start either.
+		w = "\x00" + w
+	}
+	return asnContextRe.MatchString(w)
 }
 
 // holdsNumber reports whether text holds the digits n as an AS number of

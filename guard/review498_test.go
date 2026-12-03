@@ -107,7 +107,8 @@ func TestASNCopiesNeedContext(t *testing.T) {
 		{"Date: 2026-12-03", "2026", false},
 		{"Copyright (c) 2026 Example", "2026", false},
 		{"has 65001 routes", "65001", false},
-		{"bgp 65001", "65001", false},
+		{"bgp 65001", "65001", true},
+		{"display bgp 65001", "65001", false},
 	} {
 		if got := guard.HoldsCopy(c.text, guard.KindASN, c.value); got != c.want {
 			t.Errorf("HoldsCopy(%q, asn, %q) = %v, want %v", c.text, c.value, got, c.want)
@@ -187,8 +188,8 @@ func TestPromptValues(t *testing.T) {
 	}
 }
 
-// A key that makes a value's fake the value itself re-rolls the fake,
-// deterministically, so a value always changes.
+// A one-digit AS number never fakes to itself, under any key: its class
+// is small, so its permutation has no fixed point (deterministically).
 func TestFakeNeverItself(t *testing.T) {
 	values := map[string][]string{guard.KindASN: {"1", "2", "3", "4", "5", "6", "7", "8", "9"}}
 	for i := 0; i < 64; i++ {

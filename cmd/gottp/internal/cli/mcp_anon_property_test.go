@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,7 +32,10 @@ import (
 // template's <doc>, a schema's description, the manifest, a guard.yaml, a
 // notes file, a sample's file name, another parser's template, a parser
 // that doesn't load (its load error), platform.yaml (a library problem)
-// and the unapproved parser's sample. An AS number is planted after "AS"
+// and the unapproved parser's sample. Every fourth seed's host name is one
+// whose fake under the seed's key is itself, which the anonymizer must
+// refuse; every seed's evidence holds an XML element line
+// ("<command>show device</command>"), which is no prompt. An AS number is planted after "AS"
 // or a BGP keyword, as the guard finds it. A prompt is sometimes shaped
 // like an interface with a leading zero ("mgmt042"), which is a host
 // name. Every tool is then called through the SDK's in-memory transport,
@@ -210,6 +214,14 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 	if res := run(t, filepath.Dir(root), "init", "--name", "example-parsers", "lib"); res.code != 0 {
 		t.Fatalf("init: %+v", res)
 	}
+	if h, ok := selfFakeHost(rand.New(rand.NewSource(seed)), propKey(seed)); ok && seed%4 == 0 {
+		// A host name whose fake under the seed's key is itself: the
+		// anonymizer refuses it (fail closed), so the device parser is
+		// withheld, and its value must not reach a reply either way.
+		v["hostname"] = h
+		where = append(where, "self-fake hostname")
+		clean = false
+	}
 	sample := propSample(v)
 	sampleName := "edge-1"
 	if maybe() {
@@ -219,8 +231,11 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 		clean = false
 	}
 	// The evidence always holds the unapproved parser's prompt, which only
-	// its sample's prompt gives.
-	evidence := "1.2(3)A " + plant("evidence") + " via " + caseOf(r, v["model-prompt"]) + " uptime\n"
+	// its sample's prompt gives, and an XML element line, which is no
+	// prompt ("command" would be a host name the manifest's "command:"
+	// holds, and the parser would not be served).
+	evidence := "1.2(3)A " + plant("evidence") + " via " + caseOf(r, v["model-prompt"]) + " uptime\n" +
+		"<command>show device</command>\n"
 	where = append(where, "evidence: model-prompt")
 
 	// The approved output, as the template reads the sample.
@@ -304,6 +319,49 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 	return root, v, where, clean
 }
 
+// propKey is the anonymizer key of a seed.
+func propKey(seed int64) []byte {
+	sum := sha256.Sum256([]byte("gottp-anon-property:" + strconv.FormatInt(seed, 10)))
+	return sum[:]
+}
+
+// selfFakeHost returns a host-shaped name (hostName's shape, starting
+// with a lower-case letter, an upper-case one or a digit) whose fake under
+// key is itself, and false when there is none. The text rule is
+// prefix-preserving, so it is built a character at a time: each one a
+// character its prefix's permutation leaves in place, backtracking when
+// there is none.
+func selfFakeHost(r *rand.Rand, key []byte) (string, bool) {
+	a, err := guard.NewAnonymizer(key)
+	if err != nil {
+		return "", false
+	}
+	const lower, upper, digits = "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789"
+	for _, first := range []string{lower, upper, digits} {
+		shape := []string{first, lower, lower, digits, "-", lower, lower, lower, digits}
+		var build func(prefix string, i int) (string, bool)
+		build = func(prefix string, i int) (string, bool) {
+			if i == len(shape) {
+				return prefix, true
+			}
+			for _, j := range r.Perm(len(shape[i])) {
+				p := prefix + shape[i][j:j+1]
+				if f, _ := a.Fake(guard.KindHostname, p); f != p {
+					continue
+				}
+				if out, ok := build(p, i+1); ok {
+					return out, true
+				}
+			}
+			return "", false
+		}
+		if out, ok := build("", 0); ok {
+			return out, true
+		}
+	}
+	return "", false
+}
+
 // plantKey returns a host-shaped value of v for a YAML key (a load error
 // quotes it), recording it in where.
 func plantKey(r *rand.Rand, v propValues, where *[]string) string {
@@ -369,8 +427,9 @@ func propCalls(sampleName string) []toolCall {
 // served.
 //
 // When nothing unanonymizable was planted in the device parser, read_parser
-// must serve it with its sample, not withheld (a key that maps a value to
-// itself re-rolls its fake, so the anonymizer doesn't refuse for it).
+// must serve it with its sample, not withheld. A host name whose fake is
+// itself (planted on every fourth seed) is refused, so the parser is
+// withheld then.
 func checkSeed(t *testing.T, seed int64) bool {
 	t.Helper()
 	isolateConfig(t)
@@ -379,8 +438,7 @@ func checkSeed(t *testing.T, seed int64) bool {
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(propDir), "samples", v["hostname"]+".txt")); err == nil {
 		sampleName = v["hostname"]
 	}
-	sum := sha256.Sum256([]byte("gottp-anon-property:" + strconv.FormatInt(seed, 10)))
-	enc, err := guard.EncodeKey(sum[:])
+	enc, err := guard.EncodeKey(propKey(seed))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,6 +458,11 @@ func checkSeed(t *testing.T, seed int64) bool {
 		}
 		if i == 0 && os.Getenv("GOTTP_ANON_DEBUG") != "" {
 			t.Logf("SEED %d clean=%v served=%v withheld=%v planted=%s", seed, clean, served, strings.Contains(res.text, `"withheld"`), strings.Join(where, "; "))
+		}
+		if i == 0 && served && slices.Contains(where, "self-fake hostname") {
+			// A re-rolled fake is some other value's fake under the same
+			// key, so two parsers anonymized apart could share it.
+			t.Errorf("seed %d: the device parser's host name %q fakes to itself, but read_parser serves it under another fake:\n%s", seed, v["hostname"], res.text)
 		}
 		if i == 0 && clean && (!served || strings.Contains(res.text, `"withheld"`) || !strings.Contains(res.text, " uptime")) {
 			t.Errorf("seed %d: nothing unanonymizable was planted in %s (planted: %s), but read_parser doesn't serve it whole:\n%s", seed, propDir, strings.Join(where, "; "), res.text)
@@ -446,8 +509,11 @@ func TestMCPAnonymizeProperty(t *testing.T) {
 			n = v
 		}
 	}
-	served := 0
+	served, selfFake := 0, 0
 	for seed := int64(1); seed <= int64(n); seed++ {
+		if _, ok := selfFakeHost(rand.New(rand.NewSource(seed)), propKey(seed)); ok && seed%4 == 0 {
+			selfFake++
+		}
 		t.Run(strconv.FormatInt(seed, 10), func(t *testing.T) {
 			if checkSeed(t, seed) {
 				served++
@@ -458,6 +524,9 @@ func TestMCPAnonymizeProperty(t *testing.T) {
 	// nothing about anonymized replies.
 	if served < max(2, n/3) {
 		t.Errorf("the device parser was served on %d of %d seeds, want %d at least", served, n, max(2, n/3))
+	}
+	if selfFake == 0 && n >= 12 {
+		t.Errorf("no seed plants a host name whose fake is itself (does the anonymizer re-roll such a fake?)")
 	}
 }
 

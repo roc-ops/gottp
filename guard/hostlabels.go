@@ -1,6 +1,7 @@
 package guard
 
 import (
+	_ "embed"
 	"regexp"
 	"strings"
 	"sync"
@@ -42,6 +43,50 @@ func genericLabel(l string) bool {
 	stem := strings.TrimRight(l, "0123456789")
 	stem = strings.TrimRight(stem, "-_")
 	return stem != l && stem != "" && genericLabels[stem]
+}
+
+//go:embed words/common.txt
+var commonWordsText string
+
+// commonWords are common English words and networking terms, lower case
+// (guard/words/common.txt, about two thousand): the first label of a URL's
+// or a public service's host (software., downloads., ocsp., registry.,
+// github.), not a device's name.
+var commonWords = sync.OnceValue(func() map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(commonWordsText, "\n") {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		for _, w := range strings.Fields(line) {
+			out[w] = true
+		}
+	}
+	return out
+})
+
+// commonWord reports whether a label of letters only is a common word
+// (commonWords), also as a plural ("updates", "downloads", "registries").
+// A label holding a digit, "-" or "_" ("core-rtr1", "sw2") never is.
+func commonWord(l string) bool {
+	l = strings.ToLower(l)
+	for i := 0; i < len(l); i++ {
+		if l[i] < 'a' || l[i] > 'z' {
+			return false
+		}
+	}
+	w := commonWords()
+	switch {
+	case w[l]:
+		return true
+	case strings.HasSuffix(l, "ies") && w[strings.TrimSuffix(l, "ies")+"y"]:
+		return true
+	case strings.HasSuffix(l, "es") && w[strings.TrimSuffix(l, "es")]:
+		return true
+	case strings.HasSuffix(l, "s") && w[strings.TrimSuffix(l, "s")]:
+		return true
+	}
+	return false
 }
 
 // allowlistWords are the tags and functions of every template allowlist
@@ -94,7 +139,9 @@ func hostLabel(l string) bool {
 // when it is too short or all digits to count as a copy (four characters
 // at least, as the anonymizer's by-value rule), its first label is
 // generic (genericLabels: "www", "mail", "router", "time", "pool", also
-// with a number: "time1"; or a word of the template allowlist), it is an
+// with a number: "time1"; a common English or networking word of letters
+// only, "software", "downloads", "ocsp", "github": commonWords; or a word
+// of the template allowlist), it is an
 // interface name (InterfaceShaped) or a documentation name ("example").
 // A name under a documentation domain (time.example.net) gives none.
 //
@@ -130,7 +177,7 @@ func HostLabels(kind, value string) []string {
 		return nil
 	}
 	lower := strings.ToLower(first)
-	if genericLabel(lower) || allowlistWords()[lower] || InterfaceShaped(first) || documentationDomain(lower) || documentationDomain(value) {
+	if genericLabel(lower) || commonWord(lower) || allowlistWords()[lower] || InterfaceShaped(first) || documentationDomain(lower) || documentationDomain(value) {
 		return nil
 	}
 	var out []string
@@ -169,6 +216,12 @@ var promptRe = regexp.MustCompile(`^(?:` +
 	`|<([A-Za-z][A-Za-z0-9_.-]*)>` +
 	`|\[[~*]?([A-Za-z][A-Za-z0-9_.-]*)\]` +
 	`)(?:\s*$|\s*(` + promptCommands + `)\b)`)
+
+// promptConfigRe is a Cisco-style prompt in a configuration mode
+// ("core-rtr1(config)#", "core-rtr1(config-if)#"), the device name in
+// group 1. It is a prompt whatever follows it: a configuration command
+// ("interface Gi0/1", "description uplink") is no promptCommands word.
+var promptConfigRe = regexp.MustCompile(`^(?:RP/[0-9]+/[A-Za-z0-9]+/CPU[0-9]+:)?([A-Za-z][A-Za-z0-9_.-]*)\(config[A-Za-z0-9_./:-]*\)#`)
 
 // promptCommands are the command words a prompt is taken before.
 const promptCommands = `show|sh|sho|display|dis|disp|more|terminal|term|ping|traceroute|run|admin|monitor|request|file|dir|` +
@@ -237,7 +290,12 @@ func PromptHosts(text string) []string {
 		line = strings.TrimRight(line, "\r")
 		m := promptRe.FindStringSubmatch(line)
 		if m == nil {
-			continue
+			c := promptConfigRe.FindStringSubmatch(line)
+			if c == nil {
+				continue
+			}
+			// As a prompt before a command (group 6).
+			m = []string{c[0], c[1], "", "", "", "", "config"}
 		}
 		for _, g := range m[1:6] {
 			if g == "" {
