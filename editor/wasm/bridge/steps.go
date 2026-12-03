@@ -209,6 +209,25 @@ type Secrets struct {
 	Mapping   []guard.Replacement
 }
 
+// marshalMapping encodes a reverse mapping (Marshal; a test replaces it).
+var marshalMapping = func(m []guard.Replacement) ([]byte, error) { return Marshal(m) }
+
+// MappingJSON is the reverse mapping as JSON, for the editor's key store.
+// It fails loudly: a mapping that can't be encoded is an error, never an
+// empty one, since the editor would then keep a run with no way back to
+// the real values.
+func (s *Secrets) MappingJSON() (string, error) {
+	m := s.Mapping
+	if m == nil {
+		m = []guard.Replacement{}
+	}
+	b, err := marshalMapping(m)
+	if err != nil {
+		return "", fmt.Errorf("the anonymization's reverse mapping can't be encoded, so nothing is returned or written: %w", err)
+	}
+	return string(b), nil
+}
+
 // Anonymize runs guard.Anonymize, what `gottp anonymize --in-place
 // --format json` prints: the anonymized files (self-checked) come back to
 // write, and the originals and the reverse mapping apart. A refusal

@@ -138,16 +138,17 @@ func jsU8(b []byte) js.Value {
 }
 
 // jsSecrets is an anonymization's originals and reverse mapping, or null.
-// They hold real values: the editor keeps them in its key store only.
-func jsSecrets(s *bridge.Secrets) any {
+// They hold real values: the editor keeps them in its key store only. A
+// mapping that can't be encoded is an error (never an empty mapping).
+func jsSecrets(s *bridge.Secrets) (any, error) {
 	if s == nil {
-		return js.Null()
+		return js.Null(), nil
 	}
-	m, err := bridge.Marshal(s.Mapping)
+	m, err := s.MappingJSON()
 	if err != nil {
-		m = []byte("[]")
+		return nil, err
 	}
-	return map[string]any{"originals": jsWritten(s.Originals), "mapping": string(m)}
+	return map[string]any{"originals": jsWritten(s.Originals), "mapping": m}, nil
 }
 
 // options decodes the JSON options string at args[i] into v; a missing or
@@ -179,7 +180,13 @@ func stepCall(args []js.Value, opts any, call func(bridge.Files) (bridge.Written
 		return fail(err)
 	}
 	w, data, sec, resp := call(f)
-	out := map[string]any{"response": resp.JSON(), "files": js.Null(), "data": js.Null(), "secrets": jsSecrets(sec)}
+	secrets, err := jsSecrets(sec)
+	if err != nil {
+		// Nothing goes back: no file to write, no data to hand out, and
+		// no secret, so the step writes nothing.
+		return fail(err)
+	}
+	out := map[string]any{"response": resp.JSON(), "files": js.Null(), "data": js.Null(), "secrets": secrets}
 	if w != nil {
 		out["files"] = jsWritten(w)
 	}
