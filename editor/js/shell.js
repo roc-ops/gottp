@@ -121,6 +121,11 @@
                 return;
             }
             this.root.hidden = true;
+            // Never leave focus in the hidden input: its key handler would
+            // keep taking Esc and Enter.
+            if (this.root.contains(document.activeElement)) {
+                document.activeElement.blur();
+            }
             const back = this.returnFocus;
             this.returnFocus = null;
             if (restoreFocus && back && typeof back.focus === 'function' && document.contains(back)) {
@@ -192,7 +197,9 @@
                 e.preventDefault();
                 this.select(this.selected - 1);
             } else if (e.key === 'Enter') {
+                // Ctrl/Cmd+Enter too: it runs the command, not Process as well.
                 e.preventDefault();
+                e.stopPropagation();
                 this.run(this.selected);
             } else if (e.key === 'Escape') {
                 e.preventDefault();
@@ -480,7 +487,14 @@
             return list.concat(this.libraryCommands(), this.extraCommands);
         }
 
+        /**
+         * Opens the palette, except over an open dialog: a dialog (a library
+         * step above all) must finish or be closed before another command.
+         */
         openPalette() {
+            if (document.querySelector('.modal.active')) {
+                return;
+            }
             this.closeMenus();
             this.palette.open();
         }
