@@ -1,0 +1,8 @@
+Hostname        : lab-sw-01
+Model           : EX-2400
+Serial Number   : LAB0001X
+Uptime          : 12 days, 4 hours
+CPU Load        : 7 %
+Memory Used     : 512 MB
+Memory Free     : 1536 MB
+Temperature     : 41 C

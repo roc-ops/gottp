@@ -1,0 +1,12 @@
+interface Loopback0
+ description router id
+ ip address 192.0.2.255 255.255.255.255
+!
+interface GigabitEthernet0/0
+ description uplink to lab-core-02
+ ip address 198.51.100.1 255.255.255.252
+ mtu 9000
+!
+interface GigabitEthernet0/1
+ shutdown
+!

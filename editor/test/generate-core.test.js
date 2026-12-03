@@ -1,0 +1,484 @@
+// Tests for editor/js/generate-core.js and editor/js/generate-webllm.js: the
+// heuristic generator, candidate checks over the real engine (the committed
+// gottp.wasm, loaded by ./engine.js), ranking, the model-facing text, the
+// ModelRunner (through fakes; no model is downloaded) and provenance. Run
+// from the repo root:
+//   node --test editor/test/*.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const gc = require('../js/generate-core.js');
+const { WEBLLM_VERSION, WEBLLM_URL, createWebLLMRunner } = require('../js/generate-webllm.js');
+const { engine } = require('./engine.js');
+
+const enc = s => new TextEncoder().encode(s);
+const FIXTURES = path.join(__dirname, '..', 'testdata', 'generate');
+
+/** fixtures: each folder under testdata/generate, with its samples. */
+function fixtures() {
+    return fs.readdirSync(FIXTURES).sort().filter(d => fs.statSync(path.join(FIXTURES, d)).isDirectory()).map(d => ({
+        name: d,
+        samples: fs.readdirSync(path.join(FIXTURES, d)).filter(f => f.endsWith('.txt')).sort()
+            .map(f => ({ name: f.slice(0, -4), text: fs.readFileSync(path.join(FIXTURES, d, f), 'utf8') })),
+    }));
+}
+
+/** withEngine runs fn with the real engine, or skips the test with the reason. */
+function withEngine(fn) {
+    return async t => {
+        const { bridge, skip } = await engine();
+        if (!bridge) {
+            t.skip(skip);
+            return;
+        }
+        await fn(t, bridge);
+    };
+}
+
+const PRIVATE_IP = /\b(?:10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+)\b/;
+const DOC_IP = /^(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d+$/;
+
+// -------------------------------------------------------------- fixtures
+
+test('fixtures use only documentation IPs and locally administered MACs', () => {
+    for (const fx of fixtures()) {
+        for (const s of fx.samples) {
+            const ips = s.text.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) || [];
+            ips.filter(ip => !/^(?:255\.|0\.0\.0\.0$)/.test(ip)).forEach(ip => assert.match(ip, DOC_IP, `${fx.name}/${s.name}: ${ip}`));
+            const macs = s.text.match(/\b[0-9a-f]{2}(?::[0-9a-f]{2}){5}\b|\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/gi) || [];
+            macs.forEach(mac => {
+                const first = parseInt(mac.replace(/[:.]/g, '').slice(0, 2), 16);
+                assert.equal(first & 0x02, 0x02, `${fx.name}/${s.name}: ${mac} is not locally administered`);
+            });
+        }
+    }
+});
+
+// ------------------------------------------------------------- heuristic
+
+test('heuristicTemplate keeps to the generated-template rules', () => {
+    for (const fx of fixtures()) {
+        const t = gc.heuristicTemplate(fx.samples);
+        const tags = t.match(/<\/?([a-z]+)/g).map(x => x.replace(/[</]/g, ''));
+        assert.deepEqual([...new Set(tags)], ['group'], `${fx.name}: tags other than <group>`);
+        assert.doesNotMatch(t, /_line_|\|\s*(?:ROW|PHRASE)\b|_headers_/, fx.name);
+        assert.doesNotMatch(t, /\| *(?:replace|resub|sformat|set|strip|contains|equal|macro|record|lookup)\b/, fx.name);
+        // Every line sits inside a group.
+        let depth = 0;
+        t.split('\n').filter(Boolean).forEach(l => {
+            if (/^<group/.test(l)) depth++;
+            else if (l === '</group>') depth--;
+            else assert.ok(depth > 0, `${fx.name}: line outside a group: ${l}`);
+        });
+        // Void group lines are literal words with {{ _start_ }}, or separators.
+        const voids = t.match(/<group void="">\n([\s\S]*?)\n<\/group>/);
+        if (voids) {
+            voids[1].split('\n').forEach(l => {
+                const vars = l.match(/\{\{[^}]*\}\}/g) || [];
+                assert.ok(vars.length > 0, `${fx.name}: void line with no variable: ${l}`);
+                vars.forEach(v => assert.match(v, /^\{\{ (?:_start_|ignore\("[-=_~#:/\\*+.]+"\)) \}\}$/, `${fx.name}: ${v}`));
+            });
+        }
+        // An ORPHRASE never stands alone on a line.
+        t.split('\n').filter(l => /ORPHRASE/.test(l)).forEach(l => {
+            assert.ok((l.match(/\{\{/g) || []).length > 1 || /(^|\s)[A-Za-z]{2,}[:=]?\s+\{\{/.test(l), `${fx.name}: lone ORPHRASE: ${l}`);
+        });
+    }
+});
+
+test('heuristicTemplate considers every sample, not just the first', () => {
+    const one = 'Hostname : lab-sw-01\nUptime : 3 days\n';
+    const two = 'Hostname : lab-sw-02\nUptime : 9 days\nFan speed : 4200 rpm\n';
+    const t = gc.heuristicTemplate([one, two]);
+    // Seen once, a label's value can't be told from fixed words: all of it is captured.
+    assert.match(t, /Fan speed : \{\{ fan_speed \| ORPHRASE \}\}/);
+    assert.match(t, /Uptime : \{\{ uptime \| DIGIT \| to_int \}\} days/);
+    // Values that differ between samples are captured; the same text everywhere stays literal.
+    assert.equal(gc.heuristicTemplate([{ name: 'a', text: one }]), gc.heuristicTemplate(one));
+});
+
+test('heuristicTemplate captures every digit-bearing token and needs no <template> wrapper', () => {
+    const t = gc.heuristicTemplate('Copyright (c) 2019-2026 Example Networks\nslot 1/0 is up\n');
+    assert.doesNotMatch(t, /<template/);
+    assert.match(t, /Copyright \(c\) \{\{ copyright \| re\("\\\\S\*\\\\d\\\\S\*"\) \}\} Example Networks/);
+    assert.match(t, /slot \{\{ slot \| re\(/);
+});
+
+test('heuristicTemplate adds exclude("<header word>") only when a data row would match the header', () => {
+    // Every column is plain words, so the row pattern also matches the header.
+    const words = 'Name      State     Role\nalpha     active    primary\nbravo     standby   backup\n';
+    const t = gc.heuristicTemplate([words, 'Name      State     Role\ncharlie   active    primary\n']);
+    assert.match(t, /\{\{ name \| exclude\("Name"\) \}\} \{\{ state \}\} \{\{ role \}\}/);
+    // A typed column keeps the header out: no exclude.
+    const typed = gc.heuristicTemplate('Port  Vlan  State\nGi1   10    up\nGi2   20    down\n');
+    assert.doesNotMatch(typed, /exclude/);
+});
+
+test('heuristicTemplate on nothing gives an empty template', () => {
+    assert.equal(gc.heuristicTemplate([]), '');
+    assert.equal(gc.heuristicTemplate('\n\n'), '');
+});
+
+test('the heuristic passes gate 1 on most fixtures', withEngine(async (t, bridge) => {
+    const all = fixtures();
+    let passed = 0;
+    for (const fx of all) {
+        const tpl = gc.heuristicTemplate(fx.samples);
+        const r = await gc.checkCandidate(bridge, { samples: fx.samples }, tpl, { generator: 'heuristic' });
+        assert.equal(r.error, '', fx.name);
+        if (r.gate1.passed) passed++;
+        t.diagnostic(`${fx.name}: gate 1 ${r.gate1.passed ? 'pass' : 'FAIL'}, unmatched ${r.unmatched}, digit tokens ${r.capturedDigitTokens}, groups ${r.groups}` +
+            (r.gate1.passed ? '' : `: ${r.gate1.failures.map(f => f.rule).join(', ')}`));
+    }
+    t.diagnostic(`heuristic gate 1 pass rate: ${passed}/${all.length}`);
+    assert.ok(all.length >= 6, 'at least six fixtures');
+    assert.ok(passed / all.length >= 0.8, `pass rate ${passed}/${all.length}`);
+}));
+
+test('the exclude the heuristic adds passes gate 1 (the header is ignored, not a record)', withEngine(async (t, bridge) => {
+    const samples = ['Name      State     Role\nalpha     active    primary\nbravo     standby   backup\n', 'Name      State     Role\ncharlie   active    primary\n'];
+    const r = await gc.checkCandidate(bridge, { samples }, gc.heuristicTemplate(samples), { generator: 'heuristic' });
+    assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures));
+    assert.deepEqual(r.samples[0].output, [{ names: [{ name: 'alpha', role: 'primary', state: 'active' }, { name: 'bravo', role: 'backup', state: 'standby' }] }]);
+}));
+
+// ------------------------------------------------------- candidate checks
+
+const TABLE = ['Port  Vlan  State\nGi1   10    up\nGi2   20    down\n', 'Port  Vlan  State\nGi7   30    up\n'];
+
+test('checkCandidate reports gate 1 failures and unmatched lines per sample', withEngine(async (t, bridge) => {
+    // No void group: each sample's header is unmatched.
+    const tpl = '<group name="ports*">\n{{ port | re("\\\\S*\\\\d\\\\S*") }} {{ vlan | DIGIT | to_int }} {{ state }}\n</group>\n';
+    const r = await gc.checkCandidate(bridge, { samples: TABLE }, tpl, { generator: 'model' });
+    assert.equal(r.error, '');
+    assert.equal(r.gate1.passed, false);
+    assert.equal(r.gate2, null);
+    assert.deepEqual(r.samples.map(s => [s.sample, s.unmatched, s.unmatchedLines, s.gate1Passed]), [['sample-1', 1, [1], false], ['sample-2', 1, [1], false]]);
+    assert.equal(r.unmatched, 2);
+    assert.deepEqual(r.gate1.failures.map(f => f.rule), ['unmatched-line', 'unmatched-line']);
+    assert.equal(r.capturedDigitTokens, 6);
+    assert.deepEqual(r.samples[1].output, [{ ports: [{ port: 'Gi7', state: 'up', vlan: 30 }] }]);
+    assert.equal(r.groups, 1);
+    assert.equal(r.allowlistVersion, await gc.latestAllowlistVersion(bridge));
+
+    // With the header ignored it passes.
+    const ok = await gc.checkCandidate(bridge, { samples: TABLE }, '<group void="">\nPort Vlan State {{ _start_ }}\n</group>\n' + tpl);
+    assert.ok(ok.gate1.passed, JSON.stringify(ok.gate1.failures));
+    assert.equal(ok.unmatched, 0);
+    assert.deepEqual(ok.samples.map(s => s.gate1Passed), [true, true]);
+}));
+
+test('checkCandidate checks a candidate as generated: leaving the allowlist and catch-alls fail', withEngine(async (t, bridge) => {
+    const tpl = '<group void="">\nPort Vlan State {{ _start_ }}\n</group>\n<group name="ports*">\n{{ port | replace("Gi", "G") }} {{ vlan | DIGIT }} {{ state }}\n</group>\n';
+    const r = await gc.checkCandidate(bridge, { samples: TABLE }, tpl, { generator: 'heuristic' });
+    assert.equal(r.gate1.passed, false);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'allowlist'), JSON.stringify(r.gate1.failures));
+    assert.deepEqual(r.samples.map(s => s.gate1Passed), [false, false], 'a template failure fails every sample');
+
+    const all = await gc.checkCandidate(bridge, { samples: TABLE }, '<group name="lines*">\n{{ line | ROW }}\n</group>\n');
+    assert.ok(all.gate1.failures.some(f => f.rule === 'catch-all'), JSON.stringify(all.gate1.failures));
+
+    const broken = await gc.checkCandidate(bridge, { samples: TABLE }, '<group name="x">\n{{ a | nosuchfunction }}\n');
+    assert.equal(broken.gate1.passed, false);
+    assert.ok(broken.gate1.failures.length > 0);
+}));
+
+test('checkCandidate runs gate 2 when a schema is given', withEngine(async (t, bridge) => {
+    const schema = 'module gen-ports {\n  yang-version 1.1;\n  namespace "urn:example:gen-ports";\n  prefix gp;\n' +
+        '  container ports {\n    config false;\n    list port {\n      leaf port { type string; mandatory true; }\n      leaf vlan { type uint16; mandatory true; }\n      leaf state { type string; }\n    }\n  }\n}\n';
+    const head = '<group void="">\nPort Vlan State {{ _start_ }}\n</group>\n';
+    const good = head + '<group name="ports*" yang="gen-ports:ports/port">\n{{ port | re("\\\\S*\\\\d\\\\S*") }} {{ vlan | DIGIT | to_int }} {{ state }}\n</group>\n';
+    const r = await gc.checkCandidate(bridge, { samples: TABLE, schema }, good);
+    assert.equal(r.error, '');
+    assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures));
+    assert.ok(r.gate2 && r.gate2.passed, JSON.stringify(r.gate2));
+    assert.deepEqual(r.samples.map(s => s.gate2Passed), [true, true]);
+
+    // A renamed capture breaks the schema's mandatory leaf.
+    const bad = good.replace('{{ port |', '{{ name |');
+    const b = await gc.checkCandidate(bridge, { samples: TABLE, schema }, bad);
+    assert.ok(b.gate1.passed);
+    assert.equal(b.gate2.passed, false);
+    assert.ok(b.gate2.failures.some(f => f.rule === 'yang-error'), JSON.stringify(b.gate2.failures));
+}));
+
+test('checkCandidate takes a parser of an open library: its samples, schema and identity', withEngine(async (t, bridge) => {
+    const D = 'example-os/1-2-3-a/show-interfaces-brief';
+    const files = {
+        'library.yaml': enc('format_version: 1\nid: 0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b\nname: example-parsers\n'),
+        'example-os/platform.yaml': enc('platform: Example OS\n'),
+        [`${D}/manifest.yaml`]: enc('format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show interfaces brief\ncommand_stem: show-interfaces-brief\nprovenance:\n  generator: human\nsamples:\n  edge-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n  edge-2:\n    software_version: unknown\n    version_source: unknown\n    expect_empty: true\n'),
+        [`${D}/template.ttp`]: enc('<group name="interfaces*">\n{{ name | re("Gi\\\\S+") }} {{ ip | IP }} {{ status | WORD }}\n</group>\n'),
+        [`${D}/samples/edge-1.txt`]: enc('Gi0/0 192.0.2.1 up\nGi0/1 198.51.100.2 down\n'),
+        [`${D}/samples/edge-2.txt`]: enc(''),
+    };
+    // A human-made parser's allowlist breach is a warning, but a candidate is checked as generated.
+    const tpl = '<group name="interfaces*">\n{{ name | re("\\\\S*\\\\d\\\\S*") }} {{ ip | IP }} {{ status | replace("up", "UP") }}\n</group>\n';
+    const r = await gc.checkCandidate(bridge, { files, parserDir: D }, tpl, { generator: 'hybrid' });
+    assert.equal(r.error, '');
+    assert.deepEqual(r.samples.map(s => s.sample), ['edge-1', 'edge-2']);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'allowlist'), JSON.stringify(r.gate1.failures));
+    const fine = await gc.checkCandidate(bridge, { files, parserDir: D }, tpl.replace(' | replace("up", "UP")', ''), { generator: 'hybrid' });
+    assert.ok(fine.gate1.passed, JSON.stringify(fine.gate1.failures));
+    assert.deepEqual(fine.samples[0].output, [{ interfaces: [{ ip: '192.0.2.1', name: 'Gi0/0', status: 'up' }, { ip: '198.51.100.2', name: 'Gi0/1', status: 'down' }] }]);
+    assert.equal(fine.unmatched, 0);
+}));
+
+test('checkCandidate with no samples says so', withEngine(async (t, bridge) => {
+    const r = await gc.checkCandidate(bridge, { samples: [] }, '<group name="a">\na {{ b }}\n</group>\n');
+    assert.match(r.error, /no samples/);
+    assert.equal(r.gate1.passed, false);
+}));
+
+test('the few-shot examples pass gate 1 on their own inputs', withEngine(async (t, bridge) => {
+    for (const ex of gc.FEWSHOT) {
+        const r = await gc.checkCandidate(bridge, { samples: [ex.input] }, ex.template, { generator: 'model' });
+        assert.ok(r.gate1.passed, `${ex.template}\n${JSON.stringify(r.gate1.failures, null, 1)}`);
+    }
+}));
+
+// --------------------------------------------------------------- ranking
+
+test('rankCandidates: gate 1 first, then fewer unmatched, more digits, fewer groups; ties keep input order', () => {
+    const c = (id, passed, unmatched, digits, groups, extra = {}) => Object.assign({ id, gate1: { passed }, unmatched, capturedDigitTokens: digits, groups }, extra);
+    const ranked = gc.rankCandidates([
+        c('heuristic', false, 0, 50, 1),
+        c('model', true, 0, 10, 3),
+        c('hybrid', true, 0, 10, 2),
+        c('model-2', true, 0, 12, 4),
+        c('broken', false, 0, 0, 0, { error: 'engine failed' }),
+        c('model-3', false, 3, 99, 1),
+    ]);
+    assert.deepEqual(ranked.map(r => r.id), ['model-2', 'hybrid', 'model', 'heuristic', 'model-3', 'broken']);
+    const tie = gc.rankCandidates([c('heuristic', true, 0, 5, 2), c('model', true, 0, 5, 2), c('hybrid', true, 0, 5, 2)]);
+    assert.deepEqual(tie.map(r => r.id), ['heuristic', 'model', 'hybrid']);
+    const lessUnmatched = gc.rankCandidates([c('a', false, 4, 50, 1), c('b', false, 1, 0, 9)]);
+    assert.deepEqual(lessUnmatched.map(r => r.id), ['b', 'a']);
+});
+
+test('countGroups and digitTokens', () => {
+    assert.equal(gc.countGroups('<group void="">\nx {{ _start_ }}\n</group>\n<group name="a*">\n<group>\n</group>\n</group>'), 3);
+    assert.equal(gc.digitTokens([{ a: 'Gi0/1', b: 3, c: 'up', d: ['uplink 2 core', { e: null }] }]), 3);
+});
+
+// ------------------------------------------------------- model-facing text
+
+test('buildMessages: rules, compliant few-shot examples with documentation IPs, then every shown sample', () => {
+    const msgs = gc.buildMessages([{ name: 'a', text: 'Hostname : lab-sw-01\n' }, { name: 'b', text: 'Hostname : lab-sw-02\n' }], { command: 'show system' });
+    assert.equal(msgs[0].role, 'system');
+    assert.match(msgs[0].content, /void=""/);
+    assert.equal(msgs.length, 1 + 2 * gc.FEWSHOT.length + 1);
+    const last = msgs[msgs.length - 1].content;
+    assert.match(last, /^CLI command: show system\n/);
+    assert.match(last, /Output 1:[\s\S]*lab-sw-01[\s\S]*Output 2:[\s\S]*lab-sw-02/);
+    const all = msgs.map(m => m.content).join('\n');
+    assert.doesNotMatch(all, PRIVATE_IP);
+    (all.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) || []).filter(ip => !/^255\./.test(ip)).forEach(ip => assert.match(ip, DOC_IP));
+    gc.FEWSHOT.forEach(ex => {
+        assert.doesNotMatch(ex.template, /_line_|\| *ROW|exclude|<vars|<macro/);
+    });
+});
+
+test('buildMessages cuts long samples and adds a draft, a reference doc and a refine round', () => {
+    const long = Array.from({ length: 100 }, (_, i) => `line ${i}`).join('\n');
+    const msgs = gc.buildMessages(long, {
+        maxLines: 5, fewShot: false, referenceDoc: 'x'.repeat(50), maxDocChars: 10, draft: '<group name="d">\nd {{ d }}\n</group>',
+        previous: { template: '<group name="p">\np {{ p }}\n</group>', feedback: '- bad' },
+    });
+    assert.equal(msgs.length, 2);
+    const u = msgs[1].content;
+    assert.match(u, /line 4\n\.\.\. \(95 more lines\)/);
+    assert.doesNotMatch(u, /line 5\n/);
+    assert.match(u, /xxxxxxxxxx\n\.\.\./);
+    assert.match(u, /Start from this draft template[\s\S]*d \{\{ d \}\}/);
+    assert.match(u, /Your previous template was:[\s\S]*Problems with it:\n- bad/);
+    const many = gc.buildMessages(['a 1', 'b 2', 'c 3', 'd 4'], { fewShot: false, maxSamples: 2 });
+    assert.match(many[1].content, /these 2 outputs/);
+    assert.doesNotMatch(many[1].content, /c 3/);
+});
+
+test('buildFeedback quotes the failing lines and the person\'s note', () => {
+    const failures = [
+        { rule: 'unmatched-line', message: 'no template line matches this sample line', sample: 'edge-1', lines: [1] },
+        { rule: 'uncaptured-digits', message: 'digit-bearing token "1/0" is not inside a captured variable', sample: 'edge-1', lines: [2], template_line: 3, template_text: 'slot 1/0 {{ status }}' },
+    ];
+    const fb = gc.buildFeedback(failures, '  name the first column port  ', { samples: [{ name: 'edge-1', text: 'Port State\nslot 1/0 up\n' }] });
+    assert.match(fb, /^- No template line matches this line.*\n {4}edge-1 line 1: Port State/);
+    assert.match(fb, /template line 3: slot 1\/0 \{\{ status \}\}\n {4}edge-1 line 2: slot 1\/0 up/);
+    assert.match(fb, /- The user says: name the first column port$/);
+    assert.equal(gc.buildFeedback([], ''), '');
+    const many = gc.buildFeedback(Array.from({ length: 20 }, () => failures[0]), '', { maxItems: 3 });
+    assert.match(many, /and 17 more failures/);
+});
+
+test('extractTemplate takes the template out of a model reply', () => {
+    const g = '<group name="a">\na {{ b }}\n</group>';
+    assert.equal(gc.extractTemplate('Here:\n```ttp\n' + g + '\n```\nDone.'), g + '\n');
+    assert.equal(gc.extractTemplate('<think>try ```x``` first</think>\n```\n' + g + '\n```'), g + '\n');
+    assert.equal(gc.extractTemplate('```json\n{}\n```\n```xml\n' + g + '\n```'), g + '\n');
+    assert.equal(gc.extractTemplate('```ttp\n' + g + '\n'), g + '\n', 'unterminated fence');
+    assert.equal(gc.extractTemplate(g), g + '\n', 'no fence');
+});
+
+// ----------------------------------------------------------- model runner
+
+/** fakeRunner is a ModelRunner that answers from a list of replies. */
+function fakeRunner(replies) {
+    const calls = [];
+    return {
+        modelId: 'fake-model', modelVersion: 'fake-1', calls,
+        loaded: false,
+        async load(progress) {
+            if (progress) progress({ progress: 1, text: 'ready' });
+            this.loaded = true;
+        },
+        async generate(messages, { signal } = {}) {
+            calls.push(messages);
+            if (signal && signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+            return replies.shift();
+        },
+        async unload() {
+            this.loaded = false;
+        },
+    };
+}
+
+test('modelCandidate prompts a runner and extracts its template', async () => {
+    const runner = fakeRunner(['```ttp\n<group name="a">\na {{ b }}\n</group>\n```']);
+    assert.ok(gc.isModelRunner(runner));
+    assert.equal(gc.isModelRunner({ load() {} }), false);
+    await runner.load();
+    const out = await gc.modelCandidate(runner, ['a 1'], { command: 'show a' });
+    assert.equal(out.template, '<group name="a">\na {{ b }}\n</group>\n');
+    assert.equal(runner.calls.length, 1);
+    assert.match(runner.calls[0][runner.calls[0].length - 1].content, /CLI command: show a/);
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(gc.modelCandidate(runner, ['a 1'], { signal: ac.signal }), { name: 'AbortError' });
+    await assert.rejects(gc.modelCandidate({}, ['a 1']), TypeError);
+});
+
+/** fakeWebLLM is a stand-in for the @mlc-ai/web-llm module. */
+function fakeWebLLM(opts = {}) {
+    const log = [];
+    const mod = {
+        log,
+        async CreateMLCEngine(modelId, config) {
+            log.push(['create', modelId, Object.keys(config).sort()]);
+            config.initProgressCallback({ progress: 0.5, text: 'Fetching param cache[1/2]' });
+            config.initProgressCallback({ progress: 1, text: 'Finished' });
+            let pending = null;
+            return {
+                chat: {
+                    completions: {
+                        create(req) {
+                            log.push(['create-completion', req.messages.length, req.temperature, req.max_tokens]);
+                            if (opts.hang) {
+                                return new Promise((resolve, reject) => { pending = reject; });
+                            }
+                            return Promise.resolve({ choices: [{ message: { content: 'reply to ' + req.messages[req.messages.length - 1].content } }] });
+                        },
+                    },
+                },
+                interruptGenerate() {
+                    log.push(['interrupt']);
+                    if (pending) pending(new Error('interrupted'));
+                },
+                async unload() {
+                    log.push(['unload']);
+                },
+            };
+        },
+    };
+    return mod;
+}
+
+test('the WebLLM runner imports WebLLM lazily, pinned, and drives it as a ModelRunner', async () => {
+    assert.match(WEBLLM_VERSION, /^\d+\.\d+\.\d+$/);
+    assert.equal(WEBLLM_URL, `https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@${WEBLLM_VERSION}/+esm`);
+    const web = fakeWebLLM();
+    let imports = 0;
+    const runner = createWebLLMRunner('Example-Coder-3B-q4f16_1-MLC', { importer: async () => { imports++; return web; }, maxTokens: 256 });
+    assert.ok(gc.isModelRunner(runner));
+    assert.equal(imports, 0, 'nothing is imported until load()');
+    await assert.rejects(runner.generate([{ role: 'user', content: 'x' }]), /not loaded/);
+    const progress = [];
+    await Promise.all([runner.load(p => progress.push(p)), runner.load()]);
+    assert.equal(imports, 1);
+    assert.deepEqual(progress, [{ progress: 0.5, text: 'Fetching param cache[1/2]' }, { progress: 1, text: 'Finished' }]);
+    assert.deepEqual(web.log[0], ['create', 'Example-Coder-3B-q4f16_1-MLC', ['initProgressCallback']]);
+    const reply = await runner.generate([{ role: 'system', content: 's' }, { role: 'user', content: 'u' }]);
+    assert.equal(reply, 'reply to u');
+    assert.deepEqual(web.log[1], ['create-completion', 2, 0.2, 256]);
+    await runner.unload();
+    assert.deepEqual(web.log[2], ['unload']);
+    await assert.rejects(runner.generate([{ role: 'user', content: 'x' }]), /not loaded/);
+    assert.equal(gc.buildProvenance({ generator: 'model', runner }).model_id, 'Example-Coder-3B-q4f16_1-MLC');
+    assert.equal(runner.modelVersion, `web-llm@${WEBLLM_VERSION}`);
+});
+
+test('the WebLLM runner interrupts generation when its signal aborts', async () => {
+    const web = fakeWebLLM({ hang: true });
+    const runner = createWebLLMRunner('m', { importer: async () => web });
+    await runner.load();
+    const ac = new AbortController();
+    const p = runner.generate([{ role: 'user', content: 'x' }], { signal: ac.signal });
+    ac.abort();
+    await assert.rejects(p, { name: 'AbortError' });
+    assert.ok(web.log.some(e => e[0] === 'interrupt'));
+    const pre = new AbortController();
+    pre.abort();
+    await assert.rejects(runner.generate([{ role: 'user', content: 'x' }], { signal: pre.signal }), { name: 'AbortError' });
+    // A failed import can be retried.
+    let n = 0;
+    const flaky = createWebLLMRunner('m', { importer: async () => { if (n++ === 0) throw new Error('offline'); return fakeWebLLM(); } });
+    await assert.rejects(flaky.load(), /offline/);
+    await flaky.load();
+});
+
+// ------------------------------------------------------------- provenance
+
+test('buildProvenance gives the fields manifest.yaml records', async () => {
+    const hash = await gc.referenceDocHash('abc');
+    assert.equal(hash, 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    assert.deepEqual(gc.buildProvenance({ generator: 'hybrid', modelId: 'm', modelVersion: 'v1', allowlistVersion: 2, referenceDoc: { name: 'cli-guide.pdf', hash } }), {
+        generator: 'hybrid', model_id: 'm', model_version: 'v1', generator_version: gc.GENERATOR_VERSION, allowlist_version: 2,
+        reference_doc: { name: 'cli-guide.pdf', hash },
+    });
+    assert.deepEqual(gc.buildProvenance({ generator: 'heuristic', modelId: 'ignored', allowlistVersion: 2 }), { generator: 'heuristic', generator_version: gc.GENERATOR_VERSION, allowlist_version: 2 });
+    assert.throws(() => gc.buildProvenance({ generator: 'human' }), /heuristic, model or hybrid/);
+    assert.throws(() => gc.buildProvenance({ referenceDoc: { name: 'x', hash: 'md5:1' } }), /sha256/);
+});
+
+test('the provenance goes through the engine\'s generated save', withEngine(async (t, bridge) => {
+    const files = {
+        'library.yaml': enc('format_version: 1\nid: 0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b\nname: example-parsers\n'),
+        'example-os/platform.yaml': enc('platform: Example OS\n'),
+    };
+    const samples = gc.normalizeSamples(TABLE);
+    const template = gc.heuristicTemplate(samples);
+    const check = await gc.checkCandidate(bridge, { samples }, template, { generator: 'heuristic' });
+    assert.ok(check.gate1.passed, JSON.stringify(check.gate1.failures));
+    const provenance = gc.buildProvenance({ generator: 'model', modelId: 'example-model', modelVersion: 'v1', allowlistVersion: check.allowlistVersion });
+    const res = await bridge.engineSaveGenerated(files, {
+        platform: 'Example OS', software_version: 'unknown', command: 'show ports', template, schema: null, provenance,
+        samples: samples.map(s => ({ name: s.name, text: s.text, expect_empty: false })), created: '2026-12-03T10:00:00Z',
+    });
+    assert.equal(res.error, '', JSON.stringify(res.problems));
+    const manifest = new TextDecoder().decode(res.files[`${res.result.path}/manifest.yaml`]);
+    assert.match(manifest, /model_id: example-model/);
+    assert.match(manifest, /model_version: v1/);
+    assert.match(manifest, new RegExp(`generator_version: ${gc.GENERATOR_VERSION}`));
+    assert.match(manifest, new RegExp(`allowlist_version: ${check.allowlistVersion}`));
+}));
+
+test('normalizeSamples names samples validly and distinctly', () => {
+    assert.deepEqual(gc.normalizeSamples(['a', { name: 'Edge 1', text: 'b' }, { name: 'edge-1', text: 'c' }, { name: '!!', text: 'd', expect_empty: true }]), [
+        { name: 'sample-1', text: 'a', expect_empty: false },
+        { name: 'edge-1', text: 'b', expect_empty: false },
+        { name: 'sample-3', text: 'c', expect_empty: false },
+        { name: 'sample-4', text: 'd', expect_empty: true },
+    ]);
+});

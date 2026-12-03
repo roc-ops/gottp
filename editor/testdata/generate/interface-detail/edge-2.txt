@@ -1,0 +1,6 @@
+GigabitEthernet0/1 is administratively down, line protocol is down
+  Hardware is Example NIC, address is 0200.5e00.0a02 (bia 0200.5e00.0a02)
+  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec,
+     reliability 255/255, txload 1/255, rxload 1/255
+  5 minute input rate 0 bits/sec, 0 packets/sec
+     0 packets input, 0 bytes, 0 no buffer

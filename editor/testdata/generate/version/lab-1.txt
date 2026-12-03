@@ -1,0 +1,7 @@
+Example Network OS Software, Version 4.2.1, Release build
+Copyright (c) 2019-2026 Example Networks
+lab-rtr-01 uptime is 5 weeks, 2 days, 3 hours
+System image file is "flash:exos-4.2.1.bin"
+Processor board ID LAB1234X
+2 Gigabit Ethernet interfaces
+1024K bytes of flash memory
