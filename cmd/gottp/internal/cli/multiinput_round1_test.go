@@ -13,123 +13,86 @@ import (
 	"github.com/roc-ops/gottp/parser"
 )
 
-// approve withholds a multi-input parser's approved outputs from its JSON
-// and its text output: they come from captures, which the guard can't
-// check by variable yet, so a capture's host name would otherwise leave
-// with exit 0. Approve still writes the files and exits as before.
-func TestApproveMultiInputWithholdsOutputs(t *testing.T) {
+// approve shows a multi-input parser's approved outputs as it shows a
+// single-command parser's: in JSON, through the sample guard (which now
+// checks the sets by variable), and in text as a diff. A failing approval
+// prints each failure in full, naming the set and the capture's input.
+func TestApproveMultiInputShowsOutputs(t *testing.T) {
 	released(t, "v0.5.0")
 	root := multiInputLibrary(t)
 	// A new host name in edge-1's version capture: its approved output
-	// changes, so a diff would show both the old and the new one.
+	// changes, so the diff shows both the old and the new one.
 	ver := filepath.Join(root, miParser, "samples", "edge-1", "version.txt")
 	if err := os.WriteFile(ver, []byte("Example OS Software, Version 1.2(3)A\nlab-rtr-gamma uptime is 3 days\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	hosts := []string{"lab-rtr-alpha", "lab-rtr-gamma"}
-	leaks := func(name, out string) {
-		t.Helper()
-		for _, h := range hosts {
-			if strings.Contains(out, h) {
-				t.Errorf("%s prints the capture's host name %s:\n%s", name, h, out)
-			}
-		}
-	}
 
 	r := runIn(t, root, "", "approve", "--dry-run", "--format", "json", miParser)
-	if r.code != 0 {
+	if r.code != 0 || strings.Contains(r.stdout, "guard_note") || strings.Contains(r.stdout, "lines_added") {
 		t.Fatalf("approve --dry-run --format json: %+v", r)
 	}
-	leaks("approve --format json", r.stdout+r.stderr)
 	var raw any
 	if err := json.Unmarshal([]byte(r.stdout), &raw); err != nil {
 		t.Fatal(err)
 	}
 	if err := testResultSchema(t).Validate(raw); err != nil {
-		t.Errorf("the withheld approve result doesn't fit the published schema: %v", err)
+		t.Errorf("the approve result doesn't fit the published schema: %v", err)
 	}
 	var doc struct {
-		GuardNote string           `json:"guard_note"`
-		Passed    bool             `json:"passed"`
-		Changes   []map[string]any `json:"changes"`
+		Passed  bool             `json:"passed"`
+		Changes []map[string]any `json:"changes"`
 	}
 	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
 		t.Fatalf("%v:\n%s", err, r.stdout)
 	}
-	if doc.GuardNote != cli.MultiInputApproveNote(true) || !doc.Passed || len(doc.Changes) != 3 {
+	if !doc.Passed || len(doc.Changes) != 3 {
 		t.Fatalf("json = %+v", doc)
 	}
-	for _, c := range doc.Changes {
-		for _, k := range []string{"data", "previous", "differences"} {
-			if _, ok := c[k]; ok {
-				t.Errorf("change %v keeps %s", c["path"], k)
-			}
-		}
-		if c["path"] == nil || c["status"] == nil || c["lines_added"] == nil || c["lines_removed"] == nil {
-			t.Errorf("change %v: want path, status and counts", c)
-		}
-	}
-	if c := doc.Changes[0]; c["path"] != miParser+"/expected/edge-1.json" || c["status"] != parser.ChangeChanged || c["lines_added"].(float64) < 1 || c["lines_removed"].(float64) < 1 {
+	if c := doc.Changes[0]; c["path"] != miParser+"/expected/edge-1.json" || c["status"] != parser.ChangeChanged ||
+		!strings.Contains(c["data"].(string), "lab-rtr-gamma") || !strings.Contains(c["previous"].(string), "lab-rtr-alpha") || c["differences"] == nil {
 		t.Errorf("edge-1's change = %v", c)
 	}
 
 	r = runIn(t, root, "", "approve", "--dry-run", miParser)
-	if r.code != 0 || !strings.Contains(r.stdout, "changed   "+miParser+"/expected/edge-1.json") || !strings.Contains(r.stdout, "Note: "+cli.MultiInputApproveNote(true)) {
+	if r.code != 0 || !strings.Contains(r.stdout, "changed   "+miParser+"/expected/edge-1.json") || !strings.Contains(r.stdout, `-            "dev": "lab-rtr-alpha",`) ||
+		!strings.Contains(r.stdout, `+            "dev": "lab-rtr-gamma",`) || strings.Contains(r.stdout, "Note:") {
 		t.Fatalf("approve --dry-run: %+v", r)
 	}
-	leaks("approve --dry-run", r.stdout+r.stderr)
 
-	// Approve writes the files as before, and exits 0.
-	r = runIn(t, root, "", "approve", "--yes", "--format", "json", miParser)
-	if r.code != 0 {
-		t.Fatalf("approve --yes --format json: %+v", r)
-	}
-	leaks("approve --yes --format json", r.stdout+r.stderr)
-	doc.GuardNote = ""
-	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || doc.GuardNote != cli.MultiInputApproveNote(false) {
-		t.Errorf("approve --yes --format json: want the writing note: %s", r.stdout)
-	}
-	// The note says what each mode does with the files.
-	if dry, wet := cli.MultiInputApproveNote(true), cli.MultiInputApproveNote(false); !strings.Contains(dry, "--dry-run writes nothing") || strings.Contains(dry, "still written") || !strings.Contains(wet, "approving writes the files") {
-		t.Errorf("notes:\n%s\n%s", dry, wet)
+	// Approve writes the files, and exits 0.
+	r = runIn(t, root, "yes\n", "approve", miParser)
+	if r.code != 0 || !strings.Contains(r.stdout, "approved "+miParser) || strings.Contains(r.stdout, "Note:") {
+		t.Fatalf("approve: %+v", r)
 	}
 	got, err := os.ReadFile(filepath.Join(root, miParser, "expected", "edge-1.json"))
 	if err != nil || !strings.Contains(string(got), "lab-rtr-gamma") {
 		t.Errorf("edge-1.json = %q, %v", got, err)
 	}
-	p := loadParser(t, root, miParser)
-	if p.Samples[1].Expected == nil {
-		t.Errorf("edge-2 wasn't approved")
-	}
 
-	// Text, with the question answered.
-	if err := os.WriteFile(ver, []byte("Example OS Software, Version 1.2(3)A\nlab-rtr-alpha uptime is 3 days\n"), 0o644); err != nil {
+	// The JSON gets the guard's check as a single-command parser's does:
+	// a private address in a capture blocks it (exit 3), after writing
+	// with --yes.
+	intf := filepath.Join(root, miParser, "samples", "edge-1", "interfaces.txt")
+	if err := os.WriteFile(intf, []byte("Gi0/0 10.20.30.40 up\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	r = runIn(t, root, "yes\n", "approve", miParser)
-	if r.code != 0 || !strings.Contains(r.stdout, "approved "+miParser) || !strings.Contains(r.stdout, "Note: "+cli.MultiInputApproveNote(false)) {
-		t.Fatalf("approve: %+v", r)
+	r = runIn(t, root, "", "approve", "--dry-run", "--format", "json", miParser)
+	if r.code != 3 || strings.Contains(r.stdout, "10.20.30.40") || !strings.Contains(r.stdout, `"kind": "guard"`) {
+		t.Fatalf("approve --format json with a private address: %+v", r)
 	}
-	leaks("approve", r.stdout+r.stderr)
 
-	// A failing approval: a capture value the schema refuses. The
-	// failure's message quotes it, so text shows only where each failure
-	// is, then the note.
+	// A failing approval: a capture value the schema refuses. Text
+	// shows each failure in full.
 	miYANG(t, root)
-	intf := filepath.Join(root, miParser, "samples", "edge-1", "interfaces.txt")
 	if err := os.WriteFile(intf, []byte("Gi0/0 192.0.2.1 zz-secret-status-9\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	hosts = append(hosts, "zz-secret-status-9")
 	for _, args := range [][]string{{"approve", "--dry-run", miParser}, {"approve", "--yes", miParser}} {
 		r = runIn(t, root, "", args...)
-		if r.code != cli.ExitCheckFailed || !strings.Contains(r.stdout, "FAIL yang-error (set edge-1, input interfaces line 1, template line 1)\n") || !strings.Contains(r.stdout, "Note: "+cli.MultiInputFailureNote) {
-			t.Errorf("%v: want the failure's location and the note: %+v", args, r)
+		if r.code != cli.ExitCheckFailed || !strings.Contains(r.stdout, "FAIL yang-error (set edge-1, input interfaces line 1, template line 1): ") ||
+			!strings.Contains(r.stdout, "zz-secret-status-9") || strings.Contains(r.stdout, "Note:") {
+			t.Errorf("%v: want the failure in full: %+v", args, r)
 		}
-		if strings.Contains(r.stdout, "invalid value") {
-			t.Errorf("%v prints a failure message: %s", args, r.stdout)
-		}
-		leaks(strings.Join(args, " "), r.stdout+r.stderr)
 	}
 }
 
@@ -181,52 +144,38 @@ func TestApproveSingleCommandKeepsOutputs(t *testing.T) {
 	}
 }
 
-// The note sample add prints for a multi-input parser stands in for the
-// guard's multi-input problem only: a real finding in a capture, and any
-// other problem, are shown, and the JSON keeps them.
-func TestSampleAddMultiInputNoteHidesNothingElse(t *testing.T) {
+// sample add prints the guard's findings and problems for a multi-input
+// parser's new files as for a single sample's, in text and JSON.
+func TestSampleAddMultiInputGuardFindings(t *testing.T) {
 	root := multiInputLibrary(t)
 	ver := sampleFile(t, "v.txt", "Example OS Software, Version 1.2(3)A\n")
 
 	// (a) A non-documentation address in a capture.
 	intf := sampleFile(t, "i.txt", "Gi0/2 10.20.30.40 up\n")
 	r := run(t, root, "sample", "add", "--dry-run", miParser, "--name", "edge-5", "--input", "interfaces="+intf, "--input", "version="+ver)
-	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK "+miParser+"/samples/edge-5/interfaces.txt:1:") || !strings.Contains(r.stdout, "Note: "+cli.MultiInputGuardNote) {
-		t.Errorf("text: want the finding and the note: %+v", r)
+	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK "+miParser+"/samples/edge-5/interfaces.txt:1:") || !strings.Contains(r.stdout, "anonymize them (gottp anonymize)") || strings.Contains(r.stdout, "Note:") {
+		t.Errorf("text: want the finding: %+v", r)
 	}
 	r = run(t, root, "sample", "add", "--dry-run", "--format", "json", miParser, "--name", "edge-5", "--input", "interfaces="+intf, "--input", "version="+ver)
 	var doc struct {
-		GuardNote string       `json:"guard_note"`
-		Guard     guard.Result `json:"guard"`
+		Guard guard.Result `json:"guard"`
 	}
 	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
 		t.Fatalf("%v: %+v", err, r)
 	}
-	if doc.GuardNote != cli.MultiInputGuardNote || doc.Guard.Passed || len(doc.Guard.Findings) != 1 || doc.Guard.Findings[0].Kind != guard.KindIPv4 {
-		t.Errorf("json: want the finding kept, passed false: %+v", doc)
+	if strings.Contains(r.stdout, "guard_note") || doc.Guard.Passed || len(doc.Guard.Findings) != 1 || doc.Guard.Findings[0].Kind != guard.KindIPv4 || len(doc.Guard.Problems) != 0 {
+		t.Errorf("json: want the finding, passed false: %+v", doc)
 	}
 
-	// (b) A problem other than the multi-input one: a guard.yaml in the
-	// parser's folder that doesn't read.
+	// (b) A problem: a guard.yaml in the parser's folder that doesn't
+	// read.
 	if err := os.WriteFile(filepath.Join(root, miParser, guard.FileName), []byte("accepted: [nope\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	intf = sampleFile(t, "i.txt", "Gi0/2 192.0.2.5 up\n")
 	r = run(t, root, "sample", "add", "--dry-run", miParser, "--name", "edge-6", "--input", "interfaces="+intf, "--input", "version="+ver)
-	if r.code != 0 || !strings.Contains(r.stdout, "PROBLEM "+miParser+"/"+guard.FileName+": yaml:") || !strings.Contains(r.stdout, "Note: "+cli.MultiInputGuardNote) {
-		t.Errorf("text: want the other problem and the note: %+v", r)
-	}
-	r = run(t, root, "sample", "add", "--dry-run", "--format", "json", miParser, "--name", "edge-6", "--input", "interfaces="+intf, "--input", "version="+ver)
-	doc.Guard = guard.Result{}
-	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
-		t.Fatalf("%v: %+v", err, r)
-	}
-	other := false
-	for _, p := range doc.Guard.Problems {
-		other = other || p.Path == miParser+"/"+guard.FileName
-	}
-	if doc.Guard.Passed || !other {
-		t.Errorf("json: want the other problem kept: %+v", doc.Guard)
+	if r.code != 0 || !strings.Contains(r.stdout, "PROBLEM "+miParser+"/"+guard.FileName+": yaml:") {
+		t.Errorf("text: want the problem: %+v", r)
 	}
 }
 

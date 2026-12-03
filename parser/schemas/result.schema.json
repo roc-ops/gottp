@@ -391,7 +391,7 @@
       }
     },
     "change": {
-      "description": "parser.Change: one file approve or stamp writes, against the file there now. gottp approve withholds a multi-input parser's (the result then has guard_note): such a change has lines_added and lines_removed in place of data, previous and differences.",
+      "description": "parser.Change: one file approve or stamp writes, against the file there now. The withheld form (lines_added and lines_removed in place of data, previous and differences, with guard_note on the result) is no longer written: gottp approve withheld a multi-input parser's changes only until the sample guard checked sample sets (#477 slice 4). It stays valid so older results still validate.",
       "type": "object",
       "additionalProperties": false,
       "required": ["path", "status"],
@@ -408,8 +408,8 @@
         "differences": {"description": "For a changed approved output, the differences from the current approved output to the new one; empty when only formatting changed or the current one isn't JSON.", "type": "array", "items": {"$ref": "#/$defs/difference"}},
         "previous": {"description": "The file's current text.", "type": "string"},
         "data": {"description": "The file's new text.", "type": "string"},
-        "lines_added": {"description": "A withheld change (gottp approve on a multi-input parser): how many lines the file's diff adds.", "type": "integer", "minimum": 0},
-        "lines_removed": {"description": "A withheld change: how many lines the file's diff removes.", "type": "integer", "minimum": 0}
+        "lines_added": {"description": "A withheld change (no longer written; see change): how many lines the file's diff adds.", "type": "integer", "minimum": 0},
+        "lines_removed": {"description": "A withheld change (no longer written; see change): how many lines the file's diff removes.", "type": "integer", "minimum": 0}
       }
     },
     "approve_result": {
@@ -435,7 +435,7 @@
         "samples": {"description": "The gates' results on the samples being approved; never a compare.", "type": "array", "items": {"$ref": "#/$defs/sample_result"}},
         "reports": {"type": "array", "items": {"$ref": "#/$defs/failure_report"}},
         "changes": {"description": "When the gates passed: each sample's approved output, then the stamped manifest when anything is written.", "type": "array", "items": {"$ref": "#/$defs/change"}},
-        "guard_note": {"description": "gottp approve on a multi-input parser: why each change's texts are withheld (until the sample guard checks sample sets); its changes have line counts in place of data, previous and differences.", "type": "string", "minLength": 1},
+        "guard_note": {"description": "No longer written (see change): gottp approve on a multi-input parser said here why each change's texts were withheld, until the sample guard checked sample sets (#477 slice 4). It stays valid so older results still validate.", "type": "string", "minLength": 1},
         "capture_warnings": {
           "description": "When the gates passed on a model-made template (provenance generator heuristic, model or hybrid): each captured variable whose values look like ones the sample guard flags but that has neither a name the guard's field layer recognises nor a sensitive: tag. Never a value; never blocks.",
           "type": "array",

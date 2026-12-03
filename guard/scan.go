@@ -146,9 +146,11 @@ type Options struct {
 //
 // The pattern layer scans every file: IPv4 and IPv6
 // addresses, MACs in three notations, emails and secret lines. The field
-// layer parses each parser's samples (parser.Parser.Captures) and reads its
-// approved outputs, and flags the values of sensitive variables (the default
-// names, DefaultSensitive, and the manifest's sensitive tags). Dotfiles and
+// layer parses each parser's samples (parser.Parser.Captures; a
+// multi-input parser's set of captures as one parse, CaptureInputs, each
+// finding in its capture's file) and reads its approved outputs, and flags
+// the values of sensitive variables (the default names, DefaultSensitive,
+// and the manifest's sensitive tags). Dotfiles and
 // dot folders get the pattern layer too; only .git and a library's write lock
 // (parser.LockFile, at the top) are skipped. In file and folder names the
 // pattern layer also flags the dashed forms of addresses and host names
@@ -403,8 +405,7 @@ func promptValues(fsys fs.FS, opts *Options) ([]promptValue, error) {
 			}
 			return nil
 		}
-		dir := path.Base(path.Dir(p))
-		if !d.Type().IsRegular() || !selected(p) || (dir != parser.SamplesDir && dir != parser.EvidenceDir) {
+		if !d.Type().IsRegular() || !selected(p) || !sampleOrEvidenceFile(p) {
 			return nil
 		}
 		data, err := fs.ReadFile(fsys, p)
@@ -417,6 +418,14 @@ func promptValues(fsys fs.FS, opts *Options) ([]promptValue, error) {
 		return nil
 	})
 	return out, err
+}
+
+// sampleOrEvidenceFile reports whether p is a sample text or version
+// evidence file by where it is: in a samples or evidence folder, or a
+// multi-input parser's capture (samples/<set>/<input>.txt).
+func sampleOrEvidenceFile(p string) bool {
+	dir := path.Base(path.Dir(p))
+	return dir == parser.SamplesDir || dir == parser.EvidenceDir || path.Base(path.Dir(path.Dir(p))) == parser.SamplesDir
 }
 
 // walk lists the regular files of the scanned file system (all but .git
@@ -936,7 +945,9 @@ func yangKeyLines(text string, mode textMode) map[int]bool {
 }
 
 // fieldParser runs the field layer over the selected samples and approved
-// outputs of the parser in dir.
+// outputs of the parser in dir. A multi-input parser's sample set is
+// parsed whole when any of its captures is selected, and a finding is
+// reported in a selected capture only.
 func (s *scanner) fieldParser(dir string, files []string) {
 	p, err := parser.Load(s.fsys, dir)
 	if p != nil {
@@ -958,22 +969,43 @@ func (s *scanner) fieldParser(dir string, files []string) {
 	for _, f := range files {
 		want[f] = true
 	}
-	if p.Manifest.MultiInput() {
-		s.fieldMultiInput(p, want)
-		return
-	}
 	tags := p.Manifest.Sensitive
 	dyn := dynamicKeysOf(string(p.Template))
-	for _, smp := range p.Samples {
-		if want[smp.Path] {
-			caps, err := p.Captures(smp.Text)
+	for i := range p.Samples {
+		smp := &p.Samples[i]
+		// A multi-input parser's sample is a set of captures, parsed
+		// together (each capture under its input's name), as the check
+		// parses it: a finding is in its capture's file, at its line.
+		fileOf := map[string]string{"": smp.Path}
+		selected := false
+		for _, in := range smp.Inputs {
+			fileOf[in.Input] = in.Path
+		}
+		for _, f := range smp.Files() {
+			selected = selected || want[f]
+		}
+		if selected {
+			caps, err := sampleCaptures(p, smp)
 			if err != nil {
 				// The engine's error isn't quoted: it can quote the
 				// sample (a macro's fail message, for one).
-				s.problem(smp.Path, "the template couldn't read %s, so the guard can't check it by variable", smp.Path)
+				for _, f := range smp.Files() {
+					if !want[f] {
+						continue
+					}
+					if smp.Inputs != nil {
+						s.problem(f, "the template couldn't read sample set %s, so the guard can't check its captures by variable", smp.Path)
+					} else {
+						s.problem(f, "the template couldn't read %s, so the guard can't check it by variable", f)
+					}
+				}
 			} else {
 				for _, c := range caps {
-					s.fieldValue(Finding{File: smp.Path, Line: c.Line, Column: c.Column, Layer: LayerField, Variable: c.Variable, value: c.Value}, c.Variable, c.Name, tags)
+					file := fileOf[c.Input]
+					if !want[file] {
+						continue
+					}
+					s.fieldValue(Finding{File: file, Line: c.Line, Column: c.Column, Layer: LayerField, Variable: c.Variable, value: c.Value}, c.Variable, c.Name, tags)
 				}
 			}
 		}
@@ -983,32 +1015,6 @@ func (s *scanner) fieldParser(dir string, files []string) {
 				continue // the pattern layer reported it
 			}
 			s.fieldJSON(smp.ExpectedPath, smp.Expected, leaves, 0, tags, dyn, nil)
-		}
-	}
-}
-
-// MultiInputMessage is the guard's problem on each selected capture and
-// approved output of a multi-input parser (format_version 2). The field
-// layer can't parse a set of captures yet, so it can't check them by
-// variable, and the problem blocks: nothing of the parser's samples
-// leaves (export, MCP, anonymize) until it can.
-const MultiInputMessage = "this is a multi-input parser's sample (format_version 2): the guard can't check a set of captures by variable yet, so it blocks; the pattern layer still scanned the file"
-
-// MultiInputReportMessage is the guard's problem on a failure report of a
-// multi-input parser (one carrying a sample set: inputs, or context
-// samples with inputs). The field layer can't parse a set of captures
-// yet, so it can't check the report by variable, and the problem blocks:
-// no such report leaves (reports export, --format json, MCP) until it can.
-const MultiInputReportMessage = "a multi-input parser's failure report (it carries a set of captures): the guard can't check a set of captures by variable yet, so it blocks; the pattern layer still scanned it"
-
-// fieldMultiInput reports each selected capture and approved output of the
-// multi-input parser p as a problem (MultiInputMessage).
-func (s *scanner) fieldMultiInput(p *parser.Parser, want map[string]bool) {
-	for _, smp := range p.Samples {
-		for _, f := range append(smp.Files(), smp.ExpectedPath) {
-			if f != "" && want[f] {
-				s.problem(f, "%s", MultiInputMessage)
-			}
 		}
 	}
 }

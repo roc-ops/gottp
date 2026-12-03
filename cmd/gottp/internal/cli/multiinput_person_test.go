@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/parser"
 )
@@ -49,7 +48,7 @@ func TestApproveAndStampMultiInputCLI(t *testing.T) {
 // sample add takes a multi-input parser's set: one capture per declared
 // input, written byte for byte (CRLF and a BOM kept), named by --name,
 // with the version from a capture and an expect-empty input; the guard's
-// blocking problems are replaced by the note, and it exits 0.
+// checks the set by variable, and it exits 0.
 func TestSampleAddMultiInput(t *testing.T) {
 	root := multiInputLibrary(t)
 	intf := "\xef\xbb\xbfGi0/2 203.0.113.5 up\r\nGi0/3 203.0.113.6 down\r\n"
@@ -66,8 +65,10 @@ func TestSampleAddMultiInput(t *testing.T) {
 			t.Errorf("stdout doesn't list %s:\n%s", f, r.stdout)
 		}
 	}
-	if !strings.Contains(r.stdout, "Note: "+cli.MultiInputGuardNote) || strings.Contains(r.stdout, guard.MultiInputMessage) || strings.Contains(r.stdout, "PROBLEM") {
-		t.Errorf("want the note in place of the guard's problems:\n%s", r.stdout)
+	// The guard checks the set by variable, as it checks a single
+	// sample, and passes it: no note, no problem.
+	if !strings.Contains(r.stdout, "The sample guard passes these files") || strings.Contains(r.stdout, "Note:") || strings.Contains(r.stdout, "PROBLEM") {
+		t.Errorf("want the guard's verdict on the set:\n%s", r.stdout)
 	}
 	for f, want := range map[string]string{"interfaces.txt": intf, "version.txt": ver} {
 		got, err := os.ReadFile(filepath.Join(root, miParser, "samples", "edge-3", f))
@@ -91,15 +92,14 @@ func TestSampleAddMultiInput(t *testing.T) {
 		t.Fatalf("sample add edge-4: %+v", r)
 	}
 	var doc struct {
-		GuardNote string       `json:"guard_note"`
-		Guard     guard.Result `json:"guard"`
-		Files     []string     `json:"files"`
-		Sample    string       `json:"sample"`
+		Guard  guard.Result `json:"guard"`
+		Files  []string     `json:"files"`
+		Sample string       `json:"sample"`
 	}
 	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.GuardNote != cli.MultiInputGuardNote || doc.Sample != "edge-4" || len(doc.Files) != 3 || doc.Guard.Passed {
+	if strings.Contains(r.stdout, "guard_note") || doc.Sample != "edge-4" || len(doc.Files) != 3 || !doc.Guard.Passed {
 		t.Errorf("json = %+v", doc)
 	}
 	p = loadParser(t, root, miParser)
@@ -153,7 +153,7 @@ func TestSampleAddMultiInputRefusals(t *testing.T) {
 
 // parser new makes a multi-input parser from --name, --input
 // input="command" and a template, with an optional first sample set, and
-// prints the note in place of the guard's problems.
+// prints the guard's verdict on the new files.
 func TestParserNewMultiInput(t *testing.T) {
 	root := multiInputLibrary(t)
 	tmpl := sampleFile(t, "t.ttp", miTemplate)
@@ -165,7 +165,7 @@ func TestParserNewMultiInput(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("parser new: %+v", r)
 	}
-	if !strings.Contains(r.stdout, "created parser "+dir+" with sample set lab-1") || !strings.Contains(r.stdout, "Note: "+cli.MultiInputGuardNote) || strings.Contains(r.stdout, "PROBLEM") {
+	if !strings.Contains(r.stdout, "created parser "+dir+" with sample set lab-1") || !strings.Contains(r.stdout, "The sample guard passes these files") || strings.Contains(r.stdout, "Note:") || strings.Contains(r.stdout, "PROBLEM") {
 		t.Errorf("stdout:\n%s", r.stdout)
 	}
 	p := loadParser(t, root, dir)
@@ -181,7 +181,7 @@ func TestParserNewMultiInput(t *testing.T) {
 	// Without a sample set, as JSON.
 	r = run(t, root, "parser", "new", "--platform", "Example OS", "--version", "1.2(3)A", "--name", "arp with version 2",
 		"--input", "arp=show arp", "--input", "version=show version", "--template", tmpl, "--format", "json")
-	if r.code != 0 || !strings.Contains(r.stdout, `"guard_note": "`) || strings.Contains(r.stdout, `"sample"`) {
+	if r.code != 0 || strings.Contains(r.stdout, `"guard_note"`) || !strings.Contains(r.stdout, `"passed": true`) || strings.Contains(r.stdout, `"sample"`) {
 		t.Errorf("parser new --format json: %+v", r)
 	}
 }

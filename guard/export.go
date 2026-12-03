@@ -46,7 +46,10 @@ func plural(n int, one, many string) string {
 // newline; the same reports give the same bytes. The guard scans it with the
 // pattern layer, and with the field layer each report's input (through its
 // template, as are its context samples; a template that can't parse them is
-// a problem that blocks) and its approved output and output. A
+// a problem that blocks) and its approved output and output. A multi-input
+// parser's report carries a set of captures (inputs): the set is parsed as
+// one, each capture under its input's name, and a value is found in its
+// capture's string, scoped to that capture's file. A
 // finding in a report is accepted by an acceptance of the library, of the
 // report's parser, or of a file of that parser the report carries the text of
 // (the sample, its approved output, the template, the schema, a context
@@ -352,43 +355,79 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 			}
 		}
 		s.fieldJSON(name, data, sub, skip, tags, dyn, ctxOf)
-		if multiInputReport(r) {
-			// Loud: a set of captures can't be checked by variable yet.
-			s.problem(name, "report %d (%s): %s", i, r.Parser.Path, MultiInputReportMessage)
-			continue
+		// Each text the report carries through the template: its sample
+		// and its context samples, each a single text (input) or a
+		// multi-input parser's set of captures (inputs), parsed together
+		// as the check parses a set.
+		type text struct {
+			ptr    string
+			inputs map[string]string
 		}
-		texts := []string{prefix + "input"}
-		for j := range r.ContextSamples {
-			texts = append(texts, prefix+"context_samples/"+strconv.Itoa(j)+"/input")
+		texts := []text{{ptr: prefix + "input"}}
+		if r.Inputs != nil {
+			texts[0] = text{ptr: prefix + "inputs", inputs: r.Inputs}
 		}
-		var p *parser.Parser
-		for _, ptr := range texts {
-			var leaf *jsonLeaf
+		for j, cs := range r.ContextSamples {
+			at := prefix + "context_samples/" + strconv.Itoa(j)
+			if cs.Inputs != nil {
+				texts = append(texts, text{ptr: at + "/inputs", inputs: cs.Inputs})
+			} else {
+				texts = append(texts, text{ptr: at + "/input"})
+			}
+		}
+		leafAt := func(ptr string) *jsonLeaf {
 			for j := range leaves {
 				if leaves[j].pointer == ptr && !leaves[j].isKey {
-					leaf = &leaves[j]
+					return &leaves[j]
 				}
 			}
-			if leaf == nil || leaf.value == "" {
+			return nil
+		}
+		var single *parser.Parser
+		for _, t := range texts {
+			if t.inputs == nil {
+				leaf := leafAt(t.ptr)
+				if leaf == nil || leaf.value == "" {
+					continue
+				}
+				if single == nil {
+					single = &parser.Parser{Template: []byte(r.Template), Manifest: parser.Manifest{Sensitive: tags}, Limits: s.limits}
+				}
+				caps, err := single.Captures([]byte(leaf.value))
+				if err != nil {
+					// Loud: what the guard can't check by variable blocks.
+					// The engine's error isn't quoted: it can quote the
+					// input (a macro's fail message, for one).
+					s.problem(name, "report %d (%s): the template couldn't read %s, so the guard can't check it by variable", i, r.Parser.Path, t.ptr)
+					continue
+				}
+				s.reportCaptures(name, pos, *leaf, ctxOf, caps, tags)
 				continue
 			}
-			if p == nil {
-				p = &parser.Parser{Template: []byte(r.Template), Manifest: parser.Manifest{Sensitive: tags}, Limits: s.limits}
+			// A set: one parse, each capture under its input's name. The
+			// set's inputs are the parser's, so the parse's own inputs
+			// are exactly the set's.
+			set := make(map[string][]byte, len(t.inputs))
+			decl := make(map[string]string, len(t.inputs))
+			for n, v := range t.inputs {
+				set[n], decl[n] = []byte(v), n
 			}
-			caps, err := p.Captures([]byte(leaf.value))
+			multi := &parser.Parser{Template: []byte(r.Template), Manifest: parser.Manifest{FormatVersion: parser.MultiInputFormatVersion, Inputs: decl, Sensitive: tags}, Limits: s.limits}
+			caps, err := multi.CaptureInputs(set)
 			if err != nil {
-				// Loud: what the guard can't check by variable blocks.
-				// The engine's error isn't quoted: it can quote the
-				// input (a macro's fail message, for one).
-				s.problem(name, "report %d (%s): the template couldn't read %s, so the guard can't check it by variable", i, r.Parser.Path, ptr)
+				s.problem(name, "report %d (%s): the template couldn't read the set of captures at %s, so the guard can't check it by variable", i, r.Parser.Path, t.ptr)
 				continue
 			}
-			line, col := pos.at(leaf.offset)
-			c := ctxOf(*leaf)
-			for _, cp := range caps {
-				f := Finding{File: name, Line: line, Column: col, Pointer: leaf.pointer, Layer: LayerField, Variable: cp.Variable, value: cp.Value}
-				f.scopes, f.parserDir = c.scopes, c.parserDir
-				s.fieldValue(f, cp.Variable, cp.Name, tags)
+			byInput := map[string][]parser.Capture{}
+			for _, c := range caps {
+				byInput[c.Input] = append(byInput[c.Input], c)
+			}
+			for _, n := range slices.Sorted(maps.Keys(byInput)) {
+				leaf := leafAt(t.ptr + "/" + escapePointer(n))
+				if leaf == nil {
+					continue
+				}
+				s.reportCaptures(name, pos, *leaf, ctxOf, byInput[n], tags)
 			}
 		}
 	}
@@ -482,16 +521,15 @@ func IsBlocked(err error) (*Result, bool) {
 	return nil, false
 }
 
-// multiInputReport reports whether r is a multi-input parser's failure
-// report: it names the parser by name, or carries a set of captures.
-func multiInputReport(r parser.FailureReport) bool {
-	if r.Parser.Name != "" || r.Inputs != nil || len(r.ExpectEmptyInputs) > 0 {
-		return true
+// reportCaptures adds the field layer's findings for caps, the values a
+// report's text (the JSON string leaf) captured: each at the string's
+// start, scoped as the string is.
+func (s *scanner) reportCaptures(name string, pos positions, leaf jsonLeaf, ctxOf func(jsonLeaf) leafCtx, caps []parser.Capture, tags map[string]string) {
+	line, col := pos.at(leaf.offset)
+	c := ctxOf(leaf)
+	for _, cp := range caps {
+		f := Finding{File: name, Line: line, Column: col, Pointer: leaf.pointer, Layer: LayerField, Variable: cp.Variable, value: cp.Value}
+		f.scopes, f.parserDir = c.scopes, c.parserDir
+		s.fieldValue(f, cp.Variable, cp.Name, tags)
 	}
-	for _, cs := range r.ContextSamples {
-		if cs.Inputs != nil {
-			return true
-		}
-	}
-	return false
 }
