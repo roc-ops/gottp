@@ -65,9 +65,11 @@ func checkSize(what string, v *string) error {
 // needsApproval returns p's folder when responses may not carry its
 // samples or what is built from them: its template is model-made and
 // unapproved (library.ModelMadeUnapproved; save_parser always drops
-// provenance.accepted), and the server doesn't anonymize.
+// provenance.accepted). An --anonymize server withholds them too: the
+// anonymizer finds values through the template's variable names, which
+// the model chose, so a model-made template can hide a value from it.
 func (s *server) needsApproval(p *parser.Parser) string {
-	if s.opts.AnonymizeKey == nil && library.ModelMadeUnapproved(p.Manifest) {
+	if library.ModelMadeUnapproved(p.Manifest) {
 		return p.Dir
 	}
 	return ""
@@ -128,7 +130,10 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 	if err != nil {
 		return nil, err
 	}
-	tr, err := library.Test(v.fsys, &library.TestOptions{Limits: v.lim})
+	// A model-made, unapproved parser is reported from its manifest
+	// alone: running its template would tell, by the run's time or a
+	// limit's error, what its samples hold.
+	tr, err := library.Test(v.fsys, &library.TestOptions{Limits: v.lim, SkipUnapproved: true})
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
@@ -255,6 +260,22 @@ func (s *server) readParser(ctx context.Context, in readInput) (*reply, error) {
 	if err != nil {
 		return nil, err
 	}
+	if id.Sample != "" {
+		// On a parser whose samples MCP withholds, every sample id gets
+		// the parser's own (blocked) reply, whether or not the sample
+		// exists: the reply never tells which names do.
+		whole := id
+		whole.Sample = ""
+		r, err := s.readParserIn(v, whole)
+		if err != nil || s.wouldBlock(r, v.lim) {
+			return r, err
+		}
+	}
+	return s.readParserIn(v, id)
+}
+
+// readParserIn is read_parser on view v.
+func (s *server) readParserIn(v *view, id library.ID) (*reply, error) {
 	p, err := loadParser(v, id)
 	if err != nil {
 		return nil, err
@@ -591,7 +612,8 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 	for i, p := range in.Paths {
 		paths[i] = strings.TrimPrefix(strings.TrimRight(p, "/"), "./")
 	}
-	res, err := library.Test(v.fsys, &library.TestOptions{Paths: paths, GottpVersion: s.opts.Version, Limits: v.lim})
+	// SkipUnapproved: see list_parsers.
+	res, err := library.Test(v.fsys, &library.TestOptions{Paths: paths, GottpVersion: s.opts.Version, Limits: v.lim, SkipUnapproved: true})
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
@@ -669,7 +691,8 @@ type draft struct {
 // the parser's samples.
 //
 // A draft or a sample name on a parser whose samples MCP withholds
-// (withholdsSamples) is refused with WithheldMessage before anything parses
+// (withholdsSamples, judged on the same read of the library as the call
+// uses) is refused with WithheldMessage before anything parses
 // the samples: the draft's reply, or how long it took, would tell what they
 // hold, and so would whether a sample name exists.
 func (s *server) draftFor(ctx context.Context, idArg string, template, schema *string, needSample bool) (*draft, error) {
@@ -708,7 +731,7 @@ func (s *server) draftFor(ctx context.Context, idArg string, template, schema *s
 	if err != nil {
 		return nil, err
 	}
-	if (template != nil || needSample) && s.withholdsSamples(ctx, p.Dir) {
+	if (template != nil || needSample) && s.withholdsSamples(v, p.Dir) {
 		return nil, withheld(p.Dir)
 	}
 	d := &draft{p: p, fsys: v.fsys, stored: p, storedFS: v.fsys, id: v.id, digest: v.digest, inLibrary: true, approval: s.needsApproval(p)}

@@ -146,7 +146,7 @@ func TestMCPSensitiveTagsAreAddOnly(t *testing.T) {
 
 // A parser whose current template a model made, and no person has
 // approved since, never has its samples or reports built from them
-// returned, unless the server anonymizes.
+// returned, whether or not the server anonymizes.
 func TestMCPModelMadeTemplateNeedsAPerson(t *testing.T) {
 	// The template a model wrote, with the host names in x.
 	root := hostsLibrary(t, "  generator: model\n  allowlist_version: 2\n  model_id: example-model\n")
@@ -209,14 +209,15 @@ func TestMCPModelMadeTemplateNeedsAPerson(t *testing.T) {
 		}
 	}
 
-	// With --anonymize the anonymized copy is served.
+	// With --anonymize it is withheld too (see
+	// TestMCPAnonymizeWithholdsModelMade).
 	isolateConfig(t)
 	root = hostsLibrary(t, "  generator: model\n  allowlist_version: 2\n")
 	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
 		t.Fatalf("key new: %+v", r)
 	}
 	r := call(t, connect(t, cli.MCPConfig{Library: root, Anonymize: true}), "read_parser", map[string]any{"parser": hostsDir})
-	if r.isError || holdsHostName(r.text) || !strings.Contains(r.text, "interface Gi0/0 host ") {
+	if !r.isError || holdsHostName(r.text) || !strings.Contains(r.text, "a person must approve") {
 		t.Fatalf("read_parser --anonymize: %+v", r)
 	}
 }

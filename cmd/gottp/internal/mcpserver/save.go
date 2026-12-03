@@ -363,6 +363,12 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	if pc.Platform != in.Platform {
 		return nil, failf(raw, "platform %q doesn't match %s, which says %q", in.Platform, path.Join(platDir, library.PlatformFile), pc.Platform)
 	}
+	// One read of the library: the withheld check, the gates and the
+	// reply all see the same bytes.
+	v, err := s.viewOf(raw, lim)
+	if err != nil {
+		return nil, err
+	}
 	var old *parser.Parser
 	if _, ok := raw[path.Join(dir, parser.ManifestFile)]; ok {
 		if old, err = parser.Load(raw, dir); err != nil {
@@ -371,7 +377,8 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 		// Before anything is judged against its samples: a save over a
 		// parser whose samples MCP withholds would tell, by being saved
 		// or refused, what they hold.
-		if s.withholdsSamples(ctx, dir) {
+		// Judged on raw, the read the gates run on.
+		if s.withholdsSamples(v, dir) {
 			return nil, failf(nil, "%s", SaveWithheldMessage)
 		}
 		if identityOf(old.Manifest) != id {
@@ -428,11 +435,7 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	out.Reasons = reasons
 
 	// What the LLM sees is the parser's check on its view of the library
-	// as it would be: the anonymized copy with --anonymize.
-	v, err := s.readView(lim)
-	if err != nil {
-		return nil, err
-	}
+	// as it would be.
 	shown := overlay(v.fsys, files)
 	r := &reply{payload: out, fsys: shown, stored: v.fsys}
 	if p, err := v.load(shown, dir); err == nil {
@@ -537,13 +540,18 @@ func gateReasons(fsys fs.FS, dir string, lim *parser.Limits) (reasons []string, 
 
 // withholdsSamples reports whether MCP withholds the samples of the stored
 // parser at dir: read_parser would return them only blocked, by the
-// approval rule or by the sample guard through the stored parser.
-func (s *server) withholdsSamples(ctx context.Context, dir string) bool {
-	r, err := s.readParser(ctx, readInput{Parser: dir})
+// approval rule or by the sample guard through the stored parser. It is
+// judged on v, the same read of the library as the data it protects.
+func (s *server) withholdsSamples(v *view, dir string) bool {
+	id, err := parseID(dir)
 	if err != nil {
 		return true
 	}
-	return s.wouldBlock(r, limitsOf(ctx))
+	r, err := s.readParserIn(v, id)
+	if err != nil {
+		return true
+	}
+	return s.wouldBlock(r, v.lim)
 }
 
 // safeTargets refuses to write through a symlink or outside the library, or

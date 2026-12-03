@@ -37,6 +37,16 @@ type TestOptions struct {
 	// Limits, when not nil, bound every parse the checks run (see
 	// parser.Limits). A parse past a limit fails its sample.
 	Limits *parser.Limits
+	// SkipUnapproved reports a model-made parser no person has approved
+	// (ModelMadeUnapproved) from its manifest alone, without running its
+	// template: unapproved, with each of its samples unapproved and no
+	// gate details, so the status and the counts are those of a run
+	// without it. A front end that serves the result to the model that
+	// made the template sets it: neither the run's time nor a limit's
+	// error can then say anything of the samples. The default runs every
+	// parser's checks, keeping the gates' details for the person who
+	// approves it.
+	SkipUnapproved bool
 }
 
 // TestResult is the outcome of a test run over a library: a check result
@@ -184,7 +194,25 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 		}
 	}
 	sort.Slice(todo, func(i, j int) bool { return todo[i].Dir < todo[j].Dir })
-	checks := checkAll(todo, opts.Parallelism)
+	var run []*parser.Parser
+	skipped := map[*parser.Parser]checked{}
+	for _, p := range todo {
+		if opts.SkipUnapproved && ModelMadeUnapproved(p.Manifest) {
+			skipped[p] = unapprovedFromManifest(p)
+		} else {
+			run = append(run, p)
+		}
+	}
+	ranChecks := checkAll(run, opts.Parallelism)
+	checks := make([]checked, 0, len(todo))
+	for _, p := range todo {
+		if c, ok := skipped[p]; ok {
+			checks = append(checks, c)
+		} else {
+			checks = append(checks, ranChecks[0])
+			ranChecks = ranChecks[1:]
+		}
+	}
 	for i, p := range todo {
 		c := checks[i]
 		if c.err != nil {
@@ -259,6 +287,31 @@ func (res *TestResult) summarise() {
 func ModelMadeUnapproved(m parser.Manifest) bool {
 	pv := m.Provenance
 	return (pv.Generator == parser.GeneratorModel || pv.Generator == parser.GeneratorHybrid) && !pv.HumanEdited && pv.Accepted == ""
+}
+
+// unapprovedFromManifest is the check result of a model-made, unapproved
+// parser built from its manifest alone (TestOptions.SkipUnapproved): its
+// template never runs. An allowlist version this gottp doesn't know is the
+// error Check would give.
+func unapprovedFromManifest(p *parser.Parser) checked {
+	version := parser.LatestAllowlistVersion()
+	if v := p.Manifest.Provenance.AllowlistVersion; v != nil {
+		version = *v
+	}
+	if _, err := parser.TemplateAllowlist(version); err != nil {
+		return checked{err: err}
+	}
+	c := &parser.CheckResult{
+		Kind: parser.KindCheck, FormatVersion: parser.ResultFormatVersion,
+		Parser:           parser.ParserRef{Path: p.Dir, Platform: p.Manifest.Platform, SoftwareVersion: p.Manifest.SoftwareVersion, Command: p.Manifest.Command, CommandStem: p.Manifest.CommandStem},
+		AllowlistVersion: version, Failures: []parser.Failure{}, Warnings: []parser.Failure{},
+		Samples: []parser.SampleResult{}, Reports: []parser.FailureReport{},
+	}
+	for _, s := range p.Samples {
+		c.Samples = append(c.Samples, parser.SampleResult{Sample: s.Name, Unapproved: s.ExpectedPath == "", Gate1: parser.StepResult{Failures: []parser.Failure{}}})
+	}
+	markUnapproved(c)
+	return checked{res: c}
 }
 
 // markUnapproved turns a model-made, unapproved parser's check result into

@@ -78,7 +78,7 @@ const InternalErrorMessage = "internal error"
 // samples, version evidence or approved outputs of a parser whose current
 // template a model made and no person has approved yet (or failure reports
 // built from them).
-const ApprovalMessage = "Not returned: a person must approve this parser first. Its current template was made by a model and no person has approved it since, so samples, version evidence, approved outputs and failure reports built from them are not returned over MCP: the sample guard checks them through the template's own variable names, which the model chose. A person can review it and approve it (gottp approve), or start the server with --anonymize."
+const ApprovalMessage = "Not returned: a person must approve this parser first. Its current template was made by a model and no person has approved it since, so samples, version evidence, approved outputs and failure reports built from them are not returned over MCP: the sample guard checks them through the template's own variable names, which the model chose. --anonymize doesn't serve it either: the anonymizer finds values through the same variable names. A person can review it and approve it (gottp approve)."
 
 // WithheldMessage is all check, parse and infer_schema return, before
 // anything reads the samples, when called with a draft template (or parse
@@ -479,6 +479,12 @@ func (s *server) readView(lim *parser.Limits) (*view, error) {
 	if err != nil {
 		return nil, failf(nil, "can't read the library: %v", err)
 	}
+	return s.viewOf(raw, lim)
+}
+
+// viewOf is the view of raw, a read of the library: raw itself, or with
+// --anonymize its anonymized copy.
+func (s *server) viewOf(raw fstest.MapFS, lim *parser.Limits) (*view, error) {
 	v := &view{fsys: raw, raw: raw, lim: lim}
 	if f, ok := raw[library.LibraryFile]; ok {
 		if c, err := library.ParseConfig(f.Data); err == nil {
@@ -509,6 +515,12 @@ func (s *server) anonymizeView(v *view) error {
 		pr, err := parser.Load(v.raw, path.Dir(p))
 		if err != nil {
 			continue // the anonymizer's selection reports it
+		}
+		if library.ModelMadeUnapproved(pr.Manifest) {
+			// Never served (needsApproval), so never anonymized: the
+			// anonymizer runs the template, and its time or a limit's
+			// error would tell what the samples hold.
+			continue
 		}
 		for _, sm := range pr.Samples {
 			if !sm.Meta.Anonymized {
