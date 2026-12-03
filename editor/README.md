@@ -90,6 +90,7 @@ The application includes several built-in examples:
 * **Network Device Inventory**: Extract device information
 * **BGP Neighbors**: Parse BGP neighbor information
 * **Simple Key-Value Pairs**: Parse simple configuration pairs
+* **Cable Modem Status**: Parse a column-aligned status table
 
 Click "Actions" → "Load Example" to try these templates.
 
@@ -281,6 +282,8 @@ To add new examples, edit `js/examples.js` and add entries to the `TTP_EXAMPLES`
     template: 'TTP template...'
 }
 ```
+
+`data` and `template` are usually JS template literals (backticks). JS drops the backslash from an escape it doesn't know, so `\s+` reaches the engine as `s+`; write plain spaces instead (TTP matches one or more spaces for each). `TestEditorExamples` in `test/comparison` runs every example through GoTTP and Python TTP and fails if a template has a backslash, captures nothing, or differs from Python TTP.
 
 ### Customizing Styles
 
