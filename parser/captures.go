@@ -37,6 +37,9 @@ type Capture struct {
 // indicators (_start_, ignore and the like) are not captures. It returns an
 // error when the template doesn't compile or the parse fails.
 func (p *Parser) Captures(text []byte) ([]Capture, error) {
+	if p.Manifest.MultiInput() {
+		return nil, ErrMultiInputUnsupported
+	}
 	ct, err := gottp.CompileTemplateWithOptions(string(p.Template), &gottp.CompileOptions{Sandbox: true})
 	if err != nil {
 		return nil, err

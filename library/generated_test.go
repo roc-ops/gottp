@@ -74,10 +74,10 @@ func TestSaveGeneratedNewParser(t *testing.T) {
 		pv.GottpVersion != "" || pv.Accepted != "" || pv.HumanEdited || pv.Previous != nil {
 		t.Fatalf("provenance %+v", pv)
 	}
-	if s := m.Samples["lab-1"]; s.SoftwareVersion != "1.2(3)A" || s.VersionSource != parser.VersionAsserted || s.ExpectEmpty {
+	if s := m.Samples["lab-1"]; s.SoftwareVersion != "1.2(3)A" || s.VersionSource != parser.VersionAsserted || s.ExpectEmpty.All {
 		t.Fatalf("lab-1 %+v", s)
 	}
-	if s := m.Samples["empty"]; !s.ExpectEmpty {
+	if s := m.Samples["empty"]; !s.ExpectEmpty.All {
 		t.Fatalf("empty %+v", s)
 	}
 	for _, s := range p.Samples {

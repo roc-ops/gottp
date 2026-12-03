@@ -32,14 +32,18 @@
       "description": "The parser a result is about.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "platform", "software_version", "command", "command_stem"],
+      "required": ["path", "platform", "software_version", "command_stem"],
       "properties": {
         "path": {"description": "The parser folder: a library-relative path id, or \".\" for a standalone parser.", "type": "string", "minLength": 1},
         "platform": {"type": "string"},
         "software_version": {"type": "string"},
-        "command": {"type": "string"},
+        "name": {"description": "A multi-input parser's name; absent for a single-command parser.", "type": "string"},
+        "command": {"description": "A single-command parser's command; absent for a multi-input parser.", "type": "string"},
         "command_stem": {"type": "string"}
-      }
+      },
+      "if": {"required": ["name"]},
+      "then": {"not": {"required": ["command"]}},
+      "else": {"required": ["command"]}
     },
     "failure": {
       "description": "One broken rule of gate 1, gate 2 or the compare.",
@@ -48,13 +52,14 @@
       "required": ["rule", "message"],
       "properties": {
         "rule": {
-          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Check: no-samples, schema-missing, output-mismatch, approved-output.",
+          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Check: no-samples, schema-missing, output-mismatch, approved-output, multi-input-unsupported (a multi-input parser, which this gottp loads but can't check yet).",
           "enum": [
             "compile", "parse", "unmatched-line", "ignore-outside-void", "ignore-pattern", "catch-all",
             "uncaptured-digits", "outside-group", "double-match", "dropped-match", "allowlist",
             "schema-module", "schema-binding", "yang-error", "yang-warning", "empty-output", "expect-empty",
             "non-finite-number",
-            "no-samples", "schema-missing", "output-mismatch", "approved-output"
+            "no-samples", "schema-missing", "output-mismatch", "approved-output",
+            "multi-input-unsupported"
           ]
         },
         "message": {"type": "string", "minLength": 1},

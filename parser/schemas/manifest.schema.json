@@ -2,19 +2,42 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gottp:schema:parser-manifest:1",
   "title": "gottp self-validating parser manifest (manifest.yaml)",
-  "description": "Identity, provenance, per-sample entries and sensitive tags of one self-validating parser. Format version 1.",
+  "description": "Identity, provenance, per-sample entries and sensitive tags of one self-validating parser. Format version 1 is a single-command parser (command, samples/<name>.txt); format version 2 is a multi-input parser (name and inputs, samples/<name>/<input>.txt). Not expressed here, and checked by gottp: name must not clean to the cleaned form of one of its own input commands; no two inputs share a command; version_input and expect_empty name declared inputs.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["format_version", "platform", "software_version", "command", "command_stem", "provenance"],
+  "required": ["format_version", "platform", "software_version", "command_stem", "provenance"],
+  "allOf": [
+    {
+      "if": {"properties": {"format_version": {"const": 2}}, "required": ["format_version"]},
+      "then": {
+        "required": ["name", "inputs"],
+        "not": {"required": ["command"]},
+        "properties": {"samples": {"additionalProperties": {"$ref": "#/$defs/multiInputSample"}}}
+      },
+      "else": {
+        "required": ["command"],
+        "allOf": [{"not": {"required": ["name"]}}, {"not": {"required": ["inputs"]}}],
+        "properties": {"samples": {"additionalProperties": {"$ref": "#/$defs/singleSample"}}}
+      }
+    }
+  ],
   "properties": {
-    "format_version": {"description": "The parser folder format version.", "const": 1},
+    "format_version": {"description": "The parser folder format version: 1 for a single-command parser, 2 for a multi-input parser.", "enum": [1, 2]},
     "platform": {"$ref": "#/$defs/name", "description": "Must equal the library platform's platform.yaml platform exactly."},
     "software_version": {"$ref": "#/$defs/name", "description": "The software version; \"unknown\" is an ordinary value."},
-    "command": {"$ref": "#/$defs/name", "description": "The full command, with no alias expansion."},
+    "name": {"$ref": "#/$defs/name", "description": "A multi-input parser's name, chosen by a person (format version 2 only)."},
+    "command": {"$ref": "#/$defs/name", "description": "A single-command parser's full command, with no alias expansion (format version 1 only)."},
     "command_stem": {
-      "description": "The filename form of the command: lowercase letters and digits joined by single dashes. The parser folder is named after it.",
+      "description": "The filename form of the command (or of a multi-input parser's name): lowercase letters and digits joined by single dashes. The parser folder is named after it.",
       "type": "string",
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "inputs": {
+      "description": "A multi-input parser's inputs (format version 2 only): input name to the full command its capture comes from. At least two; an input name follows the sample name rule.",
+      "type": "object",
+      "minProperties": 2,
+      "propertyNames": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
+      "additionalProperties": {"$ref": "#/$defs/name"}
     },
     "provenance": {
       "$ref": "#/$defs/provenance",
@@ -22,7 +45,7 @@
       "then": {"required": ["allowlist_version"]}
     },
     "samples": {
-      "description": "One entry per samples/<name>.txt, keyed by name.",
+      "description": "One entry per sample, keyed by name: samples/<name>.txt, or for a multi-input parser the folder samples/<name>/ holding one <input>.txt per input.",
       "type": "object",
       "propertyNames": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
       "additionalProperties": {"$ref": "#/$defs/sample"}
@@ -80,13 +103,19 @@
       "required": ["software_version", "version_source"],
       "properties": {
         "software_version": {"$ref": "#/$defs/name"},
-        "version_source": {"description": "How the software version is known.", "enum": ["evidence", "asserted", "unknown"]},
+        "version_source": {"description": "How the software version is known; input (a multi-input parser's sample only) means one of the sample's own captures, named by version_input.", "enum": ["evidence", "asserted", "unknown", "input"]},
         "version_evidence": {"type": "string", "pattern": "^evidence/[a-z0-9][a-z0-9._-]*\\.txt$"},
+        "version_input": {"description": "The input whose capture in this sample is its version evidence (version_source input).", "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
         "anonymized": {"type": "boolean"},
         "anonymizer_rules_version": {"type": "integer", "minimum": 1},
-        "expect_empty": {"description": "The sample's command legitimately prints nothing to record: gate 2 wants output with no record, and fails one with records.", "type": "boolean"}
+        "expect_empty": {"description": "The sample legitimately has nothing to record: gate 2 wants output with no record, and fails one with records. true for a single-command parser's sample; a list of input names for a multi-input parser's sample.", "type": ["boolean", "array"]}
       },
       "allOf": [
+        {
+          "if": {"properties": {"version_source": {"const": "input"}}, "required": ["version_source"]},
+          "then": {"required": ["version_input"]},
+          "else": {"not": {"required": ["version_input"]}}
+        },
         {
           "if": {"properties": {"version_source": {"const": "evidence"}}, "required": ["version_source"]},
           "then": {"required": ["version_evidence"]},
@@ -101,6 +130,20 @@
           "then": {"required": ["anonymizer_rules_version"]},
           "else": {"not": {"required": ["anonymizer_rules_version"]}}
         }
+      ]
+    },
+    "singleSample": {
+      "description": "A single-command parser's sample (format version 1): expect_empty is a boolean, and the version can't come from an input.",
+      "allOf": [
+        {"$ref": "#/$defs/sample"},
+        {"properties": {"version_source": {"not": {"const": "input"}}, "expect_empty": {"type": "boolean"}}}
+      ]
+    },
+    "multiInputSample": {
+      "description": "A multi-input parser's sample (format version 2): expect_empty lists input names.",
+      "allOf": [
+        {"$ref": "#/$defs/sample"},
+        {"properties": {"expect_empty": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"}}}}
       ]
     }
   }

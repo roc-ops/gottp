@@ -127,15 +127,9 @@ func parserEntry(p *parser.Parser) ParserEntry {
 		Generator:   m.Provenance.Generator,
 		HumanEdited: m.Provenance.HumanEdited,
 		Manifest:    join(p.Dir, parser.ManifestFile),
-		Parser: parser.ParserRef{
-			Path:            p.Dir,
-			Platform:        m.Platform,
-			SoftwareVersion: m.SoftwareVersion,
-			Command:         m.Command,
-			CommandStem:     m.CommandStem,
-		},
-		Samples:  []SampleEntry{},
-		Template: join(p.Dir, parser.TemplateFile),
+		Parser:      p.Ref(),
+		Samples:     []SampleEntry{},
+		Template:    join(p.Dir, parser.TemplateFile),
 	}
 	if p.Schema != nil {
 		e.Schema = join(p.Dir, parser.SchemaFile)
@@ -145,7 +139,7 @@ func parserEntry(p *parser.Parser) ParserEntry {
 	}
 	for _, s := range p.Samples {
 		e.Samples = append(e.Samples, SampleEntry{
-			ExpectEmpty:     s.Meta.ExpectEmpty,
+			ExpectEmpty:     s.Meta.ExpectEmpty.All,
 			Expected:        s.ExpectedPath,
 			Name:            s.Name,
 			Path:            s.Path,

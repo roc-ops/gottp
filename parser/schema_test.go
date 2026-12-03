@@ -75,7 +75,7 @@ func TestManifestSchemaAgreesWithDecoder(t *testing.T) {
 		"unknown provenance field":   r(goodManifest, "  human_edited: true\n", "  human_edited: true\n  modle_id: x\n"),
 		"unknown sample field":       r(goodManifest, "    version_source: unknown\n", "    version_source: unknown\n    note: x\n"),
 		"number for string":          r(goodManifest, "software_version: 1.2(3)A\ncommand", "software_version: 15.2\ncommand"),
-		"format_version 2":           r(goodManifest, "format_version: 1", "format_version: 2"),
+		"format_version 3":           r(goodManifest, "format_version: 1", "format_version: 3"),
 		"format_version string":      r(goodManifest, "format_version: 1", "format_version: '1'"),
 		"missing format_version":     r(goodManifest, "format_version: 1\n", ""),
 		"missing platform":           r(goodManifest, "platform: Example OS\n", ""),

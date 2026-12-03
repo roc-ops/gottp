@@ -810,6 +810,10 @@ func (s *scanner) fieldParser(dir string, files []string) {
 	for _, f := range files {
 		want[f] = true
 	}
+	if p.Manifest.MultiInput() {
+		s.fieldMultiInput(p, want)
+		return
+	}
 	tags := p.Manifest.Sensitive
 	dyn := dynamicKeysOf(string(p.Template))
 	for _, smp := range p.Samples {
@@ -831,6 +835,25 @@ func (s *scanner) fieldParser(dir string, files []string) {
 				continue // the pattern layer reported it
 			}
 			s.fieldJSON(smp.ExpectedPath, smp.Expected, leaves, 0, tags, dyn, nil)
+		}
+	}
+}
+
+// MultiInputMessage is the guard's problem on each selected capture and
+// approved output of a multi-input parser (format_version 2). The field
+// layer can't parse a set of captures yet, so it can't check them by
+// variable, and the problem blocks: nothing of the parser's samples
+// leaves (export, MCP, anonymize) until it can.
+const MultiInputMessage = "this is a multi-input parser's sample (format_version 2): the guard can't check a set of captures by variable yet, so it blocks; the pattern layer still scanned the file"
+
+// fieldMultiInput reports each selected capture and approved output of the
+// multi-input parser p as a problem (MultiInputMessage).
+func (s *scanner) fieldMultiInput(p *parser.Parser, want map[string]bool) {
+	for _, smp := range p.Samples {
+		for _, f := range append(smp.Files(), smp.ExpectedPath) {
+			if f != "" && want[f] {
+				s.problem(f, "%s", MultiInputMessage)
+			}
 		}
 	}
 }

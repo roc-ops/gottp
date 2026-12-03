@@ -56,3 +56,30 @@ func TestFromYAMLKeepsTimestampsAsStrings(t *testing.T) {
 		t.Fatalf("got %#v", v)
 	}
 }
+
+func TestValidateCounts(t *testing.T) {
+	s, err := Compile([]byte(`{
+	  "type": "object",
+	  "properties": {
+	    "m": {"type": "object", "minProperties": 2},
+	    "l": {"type": "array", "minItems": 1, "uniqueItems": true}
+	  }
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := []string{"m: {a: 1, b: 2}", "l: [x]", "l: [x, y]"}
+	bad := []string{"m: {a: 1}", "m: {}", "l: []", "l: [x, x]"}
+	for _, doc := range ok {
+		v, _ := FromYAML([]byte(doc))
+		if err := s.Validate(v); err != nil {
+			t.Errorf("%q rejected: %v", doc, err)
+		}
+	}
+	for _, doc := range bad {
+		v, _ := FromYAML([]byte(doc))
+		if err := s.Validate(v); err == nil {
+			t.Errorf("%q accepted", doc)
+		}
+	}
+}

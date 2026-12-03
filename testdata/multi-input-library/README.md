@@ -1,0 +1,12 @@
+# multi-input-parsers
+
+An invented parser library for tests of multi-input parsers
+(`format_version: 2`). Every address is from a documentation range and every
+host name is made up.
+
+- `example-os/1-2-3-a/interfaces-with-version` is a multi-input parser: its
+  inputs `interfaces` and `version` are `show interfaces brief` and
+  `show version`, and each sample is a folder with one capture per input.
+  `edge-1` takes its software version from its `version` capture; `edge-2`'s
+  `interfaces` capture is empty and listed under `expect_empty`.
+- `example-os/1-2-3-a/show-version` is a single-command parser that passes.

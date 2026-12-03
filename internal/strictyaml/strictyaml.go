@@ -51,6 +51,16 @@ func Decode(data []byte, out any) error {
 	return root.Decode(out)
 }
 
+// NodeChecker is a type whose YAML value may take more than one form (a
+// boolean or a list, say). Decode calls CheckYAML in place of its own type
+// checks on the type's node, and the type decodes itself (as a
+// yaml.Unmarshaler). CheckYAML is called on the zero value.
+type NodeChecker interface {
+	CheckYAML(n *yaml.Node) error
+}
+
+var nodeCheckerType = reflect.TypeOf((*NodeChecker)(nil)).Elem()
+
 func check(n *yaml.Node, t reflect.Type, path string) error {
 	where := func() string {
 		if path == "" {
@@ -66,6 +76,12 @@ func check(n *yaml.Node, t reflect.Type, path string) error {
 	}
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
+	}
+	if reflect.PointerTo(t).Implements(nodeCheckerType) {
+		if err := reflect.New(t).Interface().(NodeChecker).CheckYAML(n); err != nil {
+			return fmt.Errorf("%s: %w", where(), err)
+		}
+		return nil
 	}
 	switch t.Kind() {
 	case reflect.Struct:

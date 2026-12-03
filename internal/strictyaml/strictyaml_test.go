@@ -1,8 +1,12 @@
 package strictyaml
 
 import (
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 type inner struct {
@@ -57,6 +61,51 @@ func TestDecode(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error %q doesn't say %q", name, err, want)
+		}
+	}
+}
+
+// twoForms is a value written as a boolean or a list of strings.
+type twoForms struct {
+	Bool bool
+	List []string
+}
+
+func (twoForms) CheckYAML(n *yaml.Node) error {
+	if n.Kind == yaml.SequenceNode || (n.Kind == yaml.ScalarNode && n.Tag == "!!bool") {
+		return nil
+	}
+	return errors.New("want true or a list")
+}
+
+func (f *twoForms) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.SequenceNode {
+		return n.Decode(&f.List)
+	}
+	return n.Decode(&f.Bool)
+}
+
+// A NodeChecker type checks its own node, in place of the decoder's type
+// checks; anchors, aliases and nulls are still refused.
+func TestDecodeNodeChecker(t *testing.T) {
+	type doc struct {
+		V twoForms `yaml:"v"`
+	}
+	for in, want := range map[string]twoForms{
+		"v: true\n":   {Bool: true},
+		"v: [a, b]\n": {List: []string{"a", "b"}},
+	} {
+		var d doc
+		if err := Decode([]byte(in), &d); err != nil {
+			t.Errorf("%q: %v", in, err)
+		} else if !reflect.DeepEqual(d.V, want) {
+			t.Errorf("%q: got %+v", in, d.V)
+		}
+	}
+	for _, in := range []string{"v: 'yes'\n", "v: {a: 1}\n", "v: null\n", "v: &x true\n"} {
+		var d doc
+		if err := Decode([]byte(in), &d); err == nil {
+			t.Errorf("%q accepted", in)
 		}
 	}
 }

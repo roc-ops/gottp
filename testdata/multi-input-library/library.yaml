@@ -1,0 +1,4 @@
+format_version: 1
+id: 7c2e9a4b-1d3f-4e6a-8b5c-9d0e1f2a3b4c
+name: multi-input-parsers
+description: Invented parsers for multi-input parser tests.
