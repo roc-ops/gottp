@@ -663,6 +663,10 @@ func (s *server) anonymizeView(v *view) error {
 	// parser but a model-made, unapproved one, which is never served. One
 	// that doesn't load is in it: its load error quotes its manifest.
 	var checked, broken []string
+	// unapproved are the device names in the prompts of the samples of
+	// parsers that are never served (guard.PromptHosts, which runs no
+	// template): a copy of one in a served file is replaced, or checked.
+	var unapproved []guard.FoundValue
 	for _, p := range sortedKeys(v.raw) {
 		if path.Base(p) != parser.ManifestFile {
 			continue
@@ -677,7 +681,15 @@ func (s *server) anonymizeView(v *view) error {
 		if library.ModelMadeUnapproved(pr.Manifest) {
 			// Never served (needsApproval), so never anonymized: the
 			// anonymizer runs the template, and its time or a limit's
-			// error would tell what the samples hold.
+			// error would tell what the samples hold. Their prompts are
+			// read as text only.
+			for _, sm := range pr.Samples {
+				for _, text := range [][]byte{sm.Text, sm.VersionEvidence} {
+					for _, w := range guard.PromptHosts(string(text)) {
+						unapproved = append(unapproved, guard.FoundValue{Kind: guard.KindHostname, Value: w})
+					}
+				}
+			}
 			continue
 		}
 		checked = append(checked, pr.Dir)
@@ -703,11 +715,12 @@ func (s *server) anonymizeView(v *view) error {
 	if err != nil {
 		return err
 	}
+	values = addValues(values, unapproved)
 	at := s.opts.Now().UTC().Format(time.RFC3339)
 	var left []string
 	var anon []parser.File
 	for len(todo) > 0 {
-		res, err := guard.Anonymize(v.raw, &guard.AnonymizeOptions{Key: s.opts.AnonymizeKey, Paths: todo, ValuesFrom: left, By: "gottp mcp --anonymize", At: at, Limits: v.lim})
+		res, err := guard.Anonymize(v.raw, &guard.AnonymizeOptions{Key: s.opts.AnonymizeKey, Paths: todo, ValuesFrom: left, Values: unapproved, By: "gottp mcp --anonymize", At: at, Limits: v.lim})
 		if v.lim.Exceeded() {
 			return failf(nil, "%s", s.limitMessage())
 		}
@@ -911,6 +924,23 @@ func (s *server) rawValues(v *view, served map[string][]string, dirs []string) (
 		return nil, selfCheckFailed(paths, dirs, nil)
 	}
 	return values, nil
+}
+
+// addValues returns values with each of more whose value isn't among
+// them yet, sorted by value.
+func addValues(values, more []guard.FoundValue) []guard.FoundValue {
+	have := map[string]bool{}
+	for _, v := range values {
+		have[v.Value] = true
+	}
+	for _, v := range more {
+		if !have[v.Value] {
+			have[v.Value] = true
+			values = append(values, v)
+		}
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].Value < values[j].Value })
+	return values
 }
 
 // heldCopies returns the samples, not yet in left, whose text, version

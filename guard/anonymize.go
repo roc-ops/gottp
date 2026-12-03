@@ -88,6 +88,12 @@ type AnonymizeOptions struct {
 	// here, so a value of it standing in another sample's files is still
 	// replaced. A sample selected by Paths too is anonymized.
 	ValuesFrom []string
+	// Values are more values to replace, found by the caller in files the
+	// anonymizer doesn't read: the device names in the prompts
+	// (PromptHosts) of samples of a parser whose template must not run,
+	// say. Each is replaced as a value of its kind found in the selected
+	// samples is, unless an acceptance covers it.
+	Values []FoundValue
 }
 
 // AnonymizeResult is the outcome of Anonymize. When the anonymization is
@@ -684,6 +690,52 @@ func (r *anonRun) collect() bool {
 			r.where[w] = r.where[v]
 		}
 	}
+	// The device names in the prompts of the samples' text and version
+	// evidence (PromptHosts: "core-rtr1" of "core-rtr1#show version") are
+	// host name values, though no template captures them, unless a
+	// guard.yaml accepts them for the file; so are the caller's values.
+	idx, err := acceptanceIndex(r.fsys)
+	if err != nil {
+		r.fail(AnonymizeReportEntry{Path: ".", Check: CheckScan, Message: "can't read the guard.yaml files"}, "can't read the guard.yaml files")
+		return false
+	}
+	for _, ss := range append(append([]selSample(nil), r.samples...), r.sources...) {
+		for _, f := range []struct {
+			path string
+			data []byte
+		}{{ss.s.Path, ss.s.Text}, {ss.s.VersionEvidencePath, ss.s.VersionEvidence}} {
+			if f.path == "" {
+				continue
+			}
+			for _, w := range PromptHosts(string(f.data)) {
+				if _, ok := open[w]; ok || accepted[w] || idx.valueAccepted(w, f.path) {
+					continue
+				}
+				open[w] = KindHostname
+				r.where[w] = f.path
+			}
+		}
+	}
+	for _, v := range r.opts.Values {
+		if _, ok := open[v.Value]; ok || accepted[v.Value] || v.Value == "" {
+			continue
+		}
+		open[v.Value] = v.Kind
+		r.where[v.Value] = "."
+	}
+	// The first label (and the other label prefixes, HostLabels) of a
+	// fully-qualified host name ("core-rtr1" of
+	// core-rtr1.corp-example.net) is a host name value of its own too: a
+	// bare copy elsewhere names the same device.
+	for _, v := range sortedStrings(open) {
+		for _, w := range HostLabels(open[v], v) {
+			if _, ok := open[w]; ok || accepted[w] {
+				continue
+			}
+			open[w] = KindHostname
+			r.where[w] = r.where[v]
+		}
+	}
 	kept := 0
 	for v := range accepted {
 		if _, ok := open[v]; !ok {
@@ -957,7 +1009,10 @@ func leftIn(out string, from, to int, v string, glued bool) bool {
 // value of any kind shaped like a host name (GlueChecked), one glued to
 // other letters or digits too ("CORE-RTR1", "core-rtr1x"). A value
 // shorter than four characters, or all digits, is never counted (it is too
-// likely to stand for something else).
+// likely to stand for something else), except an AS number of four
+// digits or more (asnCounted): a copy of it is the same number standing
+// on its own among digits ("AS65001", "remote-as 65001"; not "165001",
+// "10.65001.1" or "1:65001").
 func HoldsCopy(text, kind, value string) bool {
 	return HoldsAnyCopy(text, []FoundValue{{Kind: kind, Value: value}})
 }
@@ -967,6 +1022,12 @@ func HoldsCopy(text, kind, value string) bool {
 func HoldsAnyCopy(text string, values []FoundValue) bool {
 	ft := newFoldText(text)
 	for _, v := range values {
+		if v.Kind == KindASN && asnCounted(v.Value) {
+			if holdsNumber(text, v.Value) {
+				return true
+			}
+			continue
+		}
 		if !byValue(v.Value) {
 			continue
 		}
@@ -1616,4 +1677,44 @@ func dedupe(list []string) []string {
 		}
 	}
 	return out
+}
+
+// asnCounted reports whether an AS number value counts as a copy wherever
+// it stands (HoldsCopy, the final check): plain digits, four or more. A
+// shorter one ("7", "100") stands for too many other numbers, and an
+// asdot one ("1.10") for a version.
+func asnCounted(v string) bool {
+	if len(v) < 4 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if !isDigit(v[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// holdsNumber reports whether text holds the digits n as a number of its
+// own: not glued to another digit, and not one part of a dotted or
+// colon-separated number ("10.65001.1", "1:65001", an address or a time).
+func holdsNumber(text, n string) bool {
+	for from := 0; ; {
+		i := strings.Index(text[from:], n)
+		if i < 0 {
+			return false
+		}
+		s, e := from+i, from+i+len(n)
+		from = s + 1
+		if s > 0 && isDigit(text[s-1]) || e < len(text) && isDigit(text[e]) {
+			continue
+		}
+		if s >= 2 && (text[s-1] == '.' || text[s-1] == ':') && isHex(text[s-2]) {
+			continue
+		}
+		if e+1 < len(text) && (text[e] == '.' || text[e] == ':') && isHex(text[e+1]) {
+			continue
+		}
+		return true
+	}
 }
