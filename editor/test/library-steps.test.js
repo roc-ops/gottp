@@ -578,3 +578,46 @@ test('way out: anonymizing on the way out, once chosen, stays chosen for the nex
     // In place doesn't start anonymizing on the way out.
     assert.deepEqual(steps.wayOutOptions({}, plan({ anonymize: [{}], mode: 'in-place' })), {});
 });
+
+test('Sample guard… with no export: the scan findings go to the dialog, and its plan to applyBlockChoices unchanged', async (t) => {
+    const { bridge, skip } = await engine();
+    if (!bridge) {
+        t.skip(skip);
+        return;
+    }
+    const ctx = await context(await workingCopy(new FakeIndexedDB()), bridge, null);
+    let seen = null;
+    const applied = [];
+    const r = await steps.guardChoices(ctx, {
+        choose: (guard) => {
+            seen = guard;
+            return { by: BY, mode: 'in-place', accepts: [], anonymize: [guard.findings[0]] };
+        },
+        apply: async (plan) => {
+            applied.push(plan);
+            return true;
+        },
+    });
+    assert.equal(r.status, 'applied');
+    assert.ok(seen.findings.length > 0);
+    assert.ok(seen.findings.every(f => f.file.startsWith(`${P}/`)), JSON.stringify(seen.findings));
+    assert.equal(applied.length, 1);
+    assert.equal(applied[0].mode, 'in-place');
+    assert.deepEqual(applied[0].anonymize, [seen.findings[0]]);
+    assert.equal(r.wayOut, null);
+
+    // Only the paths asked for are scanned.
+    const only = await steps.guardChoices(ctx, { paths: [`${P}/samples/dist-1.txt`], choose: (g) => {
+        assert.ok(g.findings.every(f => f.file === `${P}/samples/dist-1.txt`), JSON.stringify(g.findings));
+        return null;
+    }, apply: async () => assert.fail('a cancelled dialog applied') });
+    assert.equal(only.status, 'cancelled');
+
+    // Anonymizing on the way out is kept for the next export.
+    const out = await steps.guardChoices(ctx, { choose: (g) => ({ by: BY, mode: 'export', accepts: [], anonymize: [g.findings[0]] }), apply: async () => true });
+    assert.deepEqual(out.wayOut, { anonymize: true, by: BY });
+
+    // Nothing to choose: the dialog doesn't open.
+    const clean = await steps.guardChoices(ctx, { paths: [`${ARP}/samples/edge-1.txt`], choose: () => assert.fail('opened with no finding'), apply: async () => assert.fail('applied') });
+    assert.equal(clean.status, 'passed');
+});
