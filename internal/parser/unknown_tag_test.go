@@ -193,3 +193,32 @@ ofdma minislot-cfg {{ id | DIGIT }}
 		}
 	}
 }
+
+// Tag-like text written with entities or in CDATA is literal text, as in
+// Python TTP, so it gets no unknown-tag warning; a real unknown tag beside
+// it still does (#499). An escaped end tag doesn't close a real start tag:
+// the two half-escaped cases below leave a lone real tag, which gottp
+// doesn't warn about (as for `Desc: <b> {{ x }}`), while Python TTP fails
+// to load them (ParseError: mismatched tag). See KNOWN_DIFFERENCES #305.
+func TestEscapedTagTextNoWarning(t *testing.T) {
+	for _, c := range []struct{ tmpl, want string }{
+		{"<group name=\"r\">\nDesc: &lt;b&gt;bold&lt;/b&gt; {{ x }}\n</group>", ""},
+		{"<group name=\"r\">\nMembers: &lt;group&gt; {{ n }} ports\n</group>", ""},
+		{"<group name=\"r\">\nDesc: &#60;br/&#62; {{ x }}\n</group>", ""},
+		{"<group name=\"r\">\nDesc: &#x3C;b>x&#x3c;/b> {{ x }}\n</group>", ""},
+		{"<group name=\"r\">\nDesc: <![CDATA[<b>x</b>]]> {{ x }}\n</group>", ""},
+		{"<group name=\"r\">\nDesc: <b>x&lt;/b&gt; {{ x }}\n</group>", ""},
+		{"<group name=\"r\">\nDesc: &lt;b&gt;x</b> {{ x }}\n</group>", ""},
+		{"<group name=\"r\">\nDesc: &lt;b&gt;bold&lt;/b&gt; {{ x }}\n<td>{{ v }}</td>\n</group>", `group "r": tag <td> is read as text, not as a tag: "<td>{{ v }}</td>"`},
+		{"<group name=\"r\">\n&lt;i&gt;{{ x }}&lt;/i&gt; <b>{{ y }}</b>\n</group>", `group "r": tag <b> is read as text, not as a tag: "<i>{{ x }}</i> <b>{{ y }}</b>"`},
+	} {
+		tmpl, err := ParseTemplate(c.tmpl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(tmpl.Warnings, "\n")
+		if c.want == "" && got != "" || !strings.Contains(got, c.want) {
+			t.Errorf("%q: warnings %q, want %q", c.tmpl, got, c.want)
+		}
+	}
+}

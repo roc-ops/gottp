@@ -9,7 +9,7 @@
  *   digit-bearing token on a data line captured; exclude("<literal>") only
  *   to drop a fake header record; sample text never written where it reads
  *   as template syntax: "&", "<" and ">" as entities, and a word holding
- *   "{{", "}}" or a tag captured, or ignore()d on a void line).
+ *   "{{" or "}}" captured, or ignore()d on a void line).
  * - checkCandidate(engine, source, template, opts): gate 1 (and gate 2 when
  *   a schema is given) from the engine itself (engineCheck and engineParse
  *   of js/wasm-bridge.js), never a re-implementation of the gates.
@@ -28,8 +28,9 @@
 
     /** The version of this generator (heuristic and prompt), for provenance. */
     // 2: sample text that reads as template syntax is never literal (#493).
-    // 3: stacked table headers and statement names from their segment (#508).
-    const GENERATOR_VERSION = 'generate-core/3';
+    // 3: tag-like text is escaped literal text (#499).
+    // 4: stacked table headers and statement names from their segment (#508).
+    const GENERATOR_VERSION = 'generate-core/4';
 
     // ------------------------------------------------------------ samples
 
@@ -520,19 +521,15 @@
     // and Python TTP both read back as the text.
     const xmlText = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-    // Words that aren't written as literal template text (#493): "{{" and
-    // "}}", which TTP reads as a variable's bounds and which can't be
-    // escaped, and tag-like text ("<group>", "</b>", "<input>"). Escaped,
-    // a lone tag compiles: gottp's unknownTagWarning (#305) fires only when
-    // an unknown tag forms an element in a group's text (a self-closing tag,
-    // or a start tag with its end tag later in the same group), and it
-    // can't tell an escaped tag from a bare one. Rather than track which
-    // tags pair up across a group, every tag-like word is kept out of
-    // literal text for now; #499 is the engine follow-up that would let the
-    // heuristic write them as escaped literals. Such a word is captured on
-    // a data line and ignored with a literal ignore("<regex>") on a void
-    // line (gate 1's ignore-pattern rule allows a literal regex).
-    const UNSAFE = /\{\{|\}\}|<\/?[A-Za-z_]/;
+    // Words that aren't written as literal template text (#493): those
+    // holding "{{" or "}}", which TTP reads as a variable's bounds and which
+    // can't be escaped. Such a word is captured on a data line and ignored
+    // with a literal ignore("<regex>") on a void line (gate 1's
+    // ignore-pattern rule allows a literal regex). Tag-like text ("<group>",
+    // "</b>", "<br/>") is written as escaped literal text (xmlText): gottp
+    // and Python TTP read &lt;b&gt; as text, not as a tag, and gottp's
+    // unknown-tag warning skips it (#499).
+    const UNSAFE = /\{\{|\}\}/;
     // ignoreLiteral is {{ ignore("<tok as a literal regex>") }}, or null
     // when tok can't be written in one: "|" splits the variable's
     // functions, and a word holding both quote characters can't be quoted.
