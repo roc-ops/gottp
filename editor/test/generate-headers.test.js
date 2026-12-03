@@ -212,3 +212,182 @@ test('label value lines and banners above a table are not swallowed as a stacked
     // Stacked text lines with no table rows after them are no table.
     assert.doesNotMatch(gc.heuristicTemplate('MAC Address    IP Address\n               Intf\n'), /mac_address/);
 });
+
+// ---------------------------------------------------------------- round 1
+// Regressions the ntc-templates corpus scan found in the first version.
+
+/** gate1 checks text with the real engine and returns the check. */
+async function gate1(bridge, samples, tpl) {
+    return gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+}
+const failures = r => JSON.stringify(r.gate1.failures, null, 1);
+
+test('rows under a stacked header that do not line up stay one table (#508 round 1)', withEngine(async (t, bridge) => {
+    // The first row lines up with the header; the rows after it don't, but
+    // every row has the same shape. Cutting them into a second table made
+    // both tables match every row (double-match).
+    const text = ['Port Rx    Tx', 'Name Pkts  Pkts', 'Gi1  100   2000', 'Gi22  3 4', 'Gi3 50000   6', ''].join('\n');
+    const tpl = gc.heuristicTemplate(text);
+    assert.equal(dataLines(tpl).length, 1, tpl);
+    assert.doesNotMatch(tpl, /name="rows/, tpl);
+    const r = await gate1(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    assert.equal(r.samples[0].output[0][tableName(tpl)].length, 3, tpl);
+    // Single-spaced throughout: the bottom header line doesn't line up with
+    // the first row, so it is no stacked header; one table still.
+    const single = ['Port Rx Tx', 'Name Pkts Pkts', 'Gi1 100 2000', 'Gi22 3 4', 'Gi3 50000 6', ''].join('\n');
+    const ts = gc.heuristicTemplate(single);
+    assert.equal(dataLines(ts).length, 1, ts);
+    const rs = await gate1(bridge, [single], ts);
+    assert.ok(rs.gate1.passed, `${ts}\n${failures(rs)}`);
+    // Rows of another shape in the middle don't cut the table either, when
+    // rows of the first shape follow them.
+    const mixed = ['Port   Rx      Tx', 'Name   Pkts    Pkts', 'Gi1    100     2000', 'Gi2    -       -', 'Gi3    50000   6', ''].join('\n');
+    const t2 = gc.heuristicTemplate(mixed);
+    assert.equal(dataLines(t2).length, 1, t2);
+    const r2 = await gate1(bridge, [mixed], t2);
+    assert.ok(r2.gate1.passed, `${t2}\n${failures(r2)}`);
+}));
+
+test('a summary line under a stacked header is not a row, and does not loosen the first column (#508 round 1)', withEngine(async (t, bridge) => {
+    const text = [
+        'Port   Rx      Tx',
+        'Name   Pkts    Pkts',
+        'Gi1    100     200',
+        'Gi2    300     400',
+        'Total  400     600',
+        '',
+    ].join('\n');
+    const tpl = gc.heuristicTemplate(text);
+    const row = dataLines(tpl).find(l => /port_name/.test(l));
+    assert.ok(row, tpl);
+    // The port column keeps the type of its values (a digit in each).
+    assert.match(row, /\{\{ port_name \| re\("\\\\S\*\\\\d\\\\S\*"\) \}\}/, tpl);
+    const r = await gate1(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    assert.equal(r.samples[0].output[0][tableName(tpl)].length, 2, tpl);
+}));
+
+// ntc-templates excerpts (public test data).
+const ALIAS = [
+    ' Chas/',
+    ' Slot/     Admin     Link        WTR      WTS       Alias',
+    ' Port      Status   Status      (sec)    (msec)',
+    '--------+----------+---------+----------+----------+-----------------------',
+    ' 1/1/1     enable     up      0          0          "This is an example"',
+    ' 2/1/10    enable     down    0          0          "This_is_an_example"',
+    ' 2/1/11    enable     down    0          0          "This"',
+    '',
+].join('\n');
+const STP_ROOT = [
+    '                                        Root  Hello Max Fwd',
+    'Vlan                   Root ID          Cost  Time  Age Dly  Root Port',
+    '---------------- -------------------- ------- ----- --- ---  ----------------',
+    'VLAN0001             1 1211.a111.1111       0    2   20  10  This bridge is root',
+    'VLAN0002            10 1211.a111.1112       3    2   20  10    port-channel10',
+    'VLAN0003          1111 1211.a111.1113       1    2   20  10     port-channel1',
+    '',
+].join('\n');
+const RSVP = [
+    '                          Active  Subscr- Static      Available   Reserved    Highwater',
+    'Interface          State  resv    iption  BW          BW          BW          mark',
+    'ae0.0                  Up      10    95%  400Gbps     380Gbps     200kbps     251kbps',
+    'ae2.0                  Up      86    95%  200Gbps     189.999Gbps 1.49104Mbps 6.91527Mbps',
+    'ae4.0                  Up       0    95%  100Gbps     95Gbps      0bps        0bps',
+    '',
+].join('\n');
+
+test('a column with no header word over it is not merged into its neighbour (#508 round 1)', withEngine(async (t, bridge) => {
+    for (const [name, text, want] of [
+        // "WTR (sec)" sits right of its values: it names that column, not "Link".
+        ['alias', ALIAS, ['slot_port', 'admin_status', 'link_status', 'wtr_sec', 'wts_msec', 'alias']],
+        // The bridge priority has no header word: a column of its own.
+        ['stp', STP_ROOT, null],
+        // "Active resv" sits right of its values.
+        ['rsvp', RSVP, null],
+    ]) {
+        const tpl = gc.heuristicTemplate(text);
+        const row = dataLines(tpl)[0];
+        if (want) assert.deepEqual(vars(row), want, `${name}:\n${tpl}`);
+        const r = await gate1(bridge, [text], tpl);
+        assert.ok(r.gate1.passed, `${name}:\n${tpl}\n${failures(r)}`);
+        assert.equal(r.unmatched, 0, `${name}:\n${tpl}`);
+    }
+    // A line above an indented stacked header doesn't make it a section's body.
+    const lead = ['RSVP interface: 3 active', RSVP].join('\n');
+    const tl = gc.heuristicTemplate(lead);
+    assert.ok(vars(dataLines(tl).find(l => /\{\{ interface \|/.test(l)) || '').includes('active_resv'), tl);
+    const rl = await gate1(bridge, [lead], tl);
+    assert.ok(rl.gate1.passed, `lead:\n${tl}\n${failures(rl)}`);
+    // The rsvp column under "Active resv" is named from it, and "State" keeps its own.
+    const rsvp = vars(dataLines(gc.heuristicTemplate(RSVP))[0]);
+    assert.ok(rsvp.includes('active_resv') && rsvp.includes('state'), rsvp.join(' '));
+    // stp: the priority column falls back to col<i>; "Vlan" keeps the VLAN names.
+    const stp = vars(dataLines(gc.heuristicTemplate(STP_ROOT))[0]);
+    assert.equal(stp[0], 'vlan', stp.join(' '));
+    assert.equal(stp[1], 'col2', stp.join(' '));
+}));
+
+test('a data column with no header word to the right of named ones is col<i>, not merged (#508 round 1)', () => {
+    const text = [
+        'Port   Rx      Tx',
+        'Name   Pkts    Pkts',
+        'Gi1    100     200     up',
+        'Gi2    300     400     down',
+        '',
+    ].join('\n');
+    const tpl = gc.heuristicTemplate(text);
+    assert.deepEqual(vars(dataLines(tpl)[0]), ['port_name', 'rx_pkts', 'tx_pkts', 'col4'], tpl);
+    // One space between two words in a row: one cell, merged as before.
+    const one = [
+        'Port   Rx      Description',
+        'Name   Pkts    Text',
+        'Gi1    100     uplink-a core',
+        'Gi2    300     uplink-b edge',
+        '',
+    ].join('\n');
+    const t2 = gc.heuristicTemplate(one);
+    assert.deepEqual(vars(dataLines(t2)[0]), ['port_name', 'rx_pkts', 'description_text'], t2);
+});
+
+test('value lines above a table are not a stacked header (#508 round 1)', () => {
+    // A label and a value that differs between samples.
+    const mode = v => [`Mode   ${v}`, 'Port   Rx     Tx', 'Gi1    100    200', 'Gi2    300    400', ''].join('\n');
+    const m = gc.heuristicTemplate([mode('auto'), mode('fixed')]);
+    assert.doesNotMatch(m, /mode_port|auto_rx/, m);
+    // label: value lines with no digit over rows that have one (eltex show system).
+    const eltex = [
+        'Main Power Supply Status [AC]:            OK',
+        'Redundant Power Supply Status [DC]:       OK',
+        'Fan 1 Status:                             OK',
+        'Fan 2 Status:                             OK',
+        '',
+    ].join('\n');
+    const e = gc.heuristicTemplate(eltex);
+    assert.doesNotMatch(e, /main_redundant|power_supply_power/, e);
+    // Dot-leader lines whose value differs between samples (cisco_wlc_ssh cleanair config).
+    const leader = v => [
+        `        Bluetooth Link........................... ${v}`,
+        `        Microwave Oven........................... ${v}`,
+        `        802.11 FH................................ ${v}`,
+        `        Bluetooth Discovery...................... ${v}`,
+        '',
+    ].join('\n');
+    const c = gc.heuristicTemplate([leader('Enabled'), leader('Disabled')]);
+    assert.doesNotMatch(c, /bluetooth_microwave|link_oven/, c);
+    // A ";;;" comment line under a header (mikrotik_routeros ip address print).
+    const comment = [
+        '#   ADDRESS            NETWORK         INTERFACE',
+        ';;; INET Uplink',
+        '0   192.0.2.26/30      192.0.2.24      vlan11',
+        '1   192.0.2.30/30      192.0.2.28      vlan12',
+        '',
+    ].join('\n');
+    const k = gc.heuristicTemplate(comment);
+    assert.doesNotMatch(k, /address_inet|network_uplink/, k);
+    // The bottom header line lines up with the first row, as a one-line
+    // header must: here it doesn't, so the line above it isn't stacked on it.
+    const loose = ['Mode   Speed', 'Some other text', 'Gi1    1000    up', 'Gi2    100     down', ''].join('\n');
+    const l = gc.heuristicTemplate(loose);
+    assert.doesNotMatch(l, /mode_some|speed_other/, l);
+});

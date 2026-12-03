@@ -247,9 +247,10 @@
                     continue;
                 }
             }
-            // A section: a line followed by more deeply indented lines.
+            // A section: a line followed by more deeply indented lines (not
+            // by an indented stacked header: its lines are a table's).
             const n = i + 1 < lines.length ? lines[i + 1] : null;
-            if (depth < 3 && n && n.kind !== 'blank' && n.kind !== 'sep' && n.indent.length > L.indent.length && L.tokens.length >= 1 &&
+            if (depth < 3 && n && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 &&
                 (L.kind === 'data' || (L.tokens.length >= 2 && !/\d/.test(n.tokens[0].text)))) {
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
@@ -353,43 +354,83 @@
      * top line is lines[i] (#508): lines with no digit that aren't label:
      * value lines (separator lines may come between and under them), then
      * table rows with a digit. The bottom header line has two or more words
-     * (as a one-line header). Every line above it must sit over the rows'
-     * columns (stackLineFits), so a banner or a label value line above a
-     * table stays a line of its own. Returns {lines, headers, span}, lines
-     * being the header and separator lines in order, or null.
+     * and lines up with the first row, as a one-line header must (aligned).
+     * Every line above it must sit over the rows' columns (stackLineFits),
+     * so a banner or a label value line above a table stays a line of its
+     * own. No header line holds a ":", a ";" or a ".." run (a label: value,
+     * comment or dot leader line), and no line above the bottom one reads
+     * differently where it occurs again (bodies: a value, which promoteText
+     * makes data). Returns {lines, headers, span}, lines being the header and
+     * separator lines in order, or null.
      */
-    function findStack(lines, i) {
+    function findStack(lines, i, bodies) {
         if (lines[i].kind !== 'text') return null;
         let j = i;
         while (j < lines.length && j - i < MAX_STACK && (lines[j].kind === 'text' || lines[j].kind === 'sep')) j++;
         const headers = lines.slice(i, j).filter(l => l.kind === 'text');
-        if (headers.length < 2 || headers[headers.length - 1].tokens.length < 2) return null;
+        const bottom = headers[headers.length - 1];
+        if (headers.length < 2 || bottom.tokens.length < 2) return null;
         if (!lines[j] || !lines[j].hasDigit) return null;
+        if (headers.some(h => /[:;]|\.\./.test(h.body))) return null;
+        if (bodies && headers.slice(0, -1).some(h => varies(h, bodies))) return null;
         const rows = stackRows(lines, j);
-        if (rows.length === 0) return null;
+        if (rows.length === 0 || !aligned(bottom, rows[0])) return null;
         const { cols } = rowColumns(rows);
         const rowIndent = rows[0].indent.length;
         if (!headers.slice(0, -1).every(h => stackLineFits(h, cols, rowIndent))) return null;
         return { lines: lines.slice(i, j), headers, span: j - i };
     }
 
+    // textKey is the key promoteText compares a text line's occurrences by.
+    const textKey = L => `${L.indent}|${L.tokens[0].text}`;
+
+    /** varies: L's lead word is an anchor and what follows it differs between its occurrences (promoteText makes it data). */
+    function varies(L, bodies) {
+        return L.tokens.length >= 2 && isAnchor(L.tokens[0].text) && (bodies.get(textKey(L)) || new Set()).size > 1;
+    }
+
+    /** textBodies is, per textKey, the bodies of every text line with it in every sample. */
+    function textBodies(all) {
+        const bodies = new Map();
+        all.forEach(lines => lines.forEach(L => {
+            if (L.kind !== 'text') return;
+            if (!bodies.has(textKey(L))) bodies.set(textKey(L), new Set());
+            bodies.get(textKey(L)).add(L.body);
+        }));
+        return bodies;
+    }
+
     /**
      * stackRows is the table rows under a stacked header: tableRows, up to
-     * the first row whose words don't line up with the first row's (at
-     * least half of them, and two or more, starting or ending where one of
-     * its words does), so a summary line under the table ("online cm 3 ;
-     * offline cm 0") stays a line of its own.
+     * the first row that ends the table by its structure: it holds a word
+     * ending in ";", it has fewer than half the first row's words, or it
+     * starts with a plain word where the first row starts with a value
+     * ("Total 400 600"). So a summary line under the table ("online cm 3 ;
+     * offline cm 0") stays a line of its own. A row with the same token
+     * types as a row already taken is always a row, and the table never
+     * ends where the lines left would repeat a shape (the table's, or one
+     * among themselves): those lines would be a second table matching the
+     * same rows.
      */
     function stackRows(lines, j) {
         const rows = tableRows(lines, j);
-        const starts = new Set(rows.length ? rows[0].tokens.map(t => t.start) : []);
-        const ends = new Set(rows.length ? rows[0].tokens.map(t => t.end) : []);
-        const fits = R => {
-            const n = R.tokens.filter(t => starts.has(t.start) || ends.has(t.end)).length;
-            return n >= 2 && n * 2 >= R.tokens.length;
-        };
+        if (rows.length === 0) return rows;
+        const first = rows[0];
+        const sig = r => r.tokens.map(t => tokType(t.text)).join(',');
+        const sigs = new Set([sig(first)]);
+        const ends = r => r.tokens.some(t => /;$/.test(t.text)) ||
+            r.tokens.length * 2 < first.tokens.length ||
+            (/\d/.test(first.tokens[0].text) && /^[A-Za-z][A-Za-z_-]*:?$/.test(r.tokens[0].text));
         let k = 1;
-        while (k < rows.length && fits(rows[k])) k++;
+        for (; k < rows.length; k++) {
+            const r = rows[k];
+            if (sigs.has(sig(r))) continue;
+            if (ends(r)) {
+                const rest = rows.slice(k).map(sig);
+                if (!rest.some((x, n) => sigs.has(x) || rest.indexOf(x) !== n)) break;
+            }
+            sigs.add(sig(r));
+        }
         return rows.slice(0, k);
     }
 
@@ -409,75 +450,125 @@
         return placed >= 2 && hits.filter(n => n > 1).length <= 1;
     }
 
+    // Header cells: words separated by one space belong together.
+    function headerCells(line) {
+        const cells = [];
+        const re = /\S+(?: \S+)*/g;
+        let m;
+        while ((m = re.exec(line.raw))) {
+            cells.push({ text: m[0], start: m.index, end: m.index + m[0].length, words: tokensOf(line.raw).filter(t => t.start >= m.index && t.end <= m.index + m[0].length) });
+        }
+        return cells;
+    }
+
+    /** nearest is the column of among nearest to span, as {c, d}. */
+    function nearest(span, among) {
+        return among.reduce((best, c) => {
+            const d = gap(span, c);
+            return !best || d < best.d ? { c, d } : best;
+        }, null);
+    }
+
+    /**
+     * stackColumns names a table's columns from a stacked header (see
+     * tableColumns) and merges a column with no words into its left
+     * neighbour where a row's cell spans both. Returns the columns, each
+     * with its words in header line order.
+     */
+    function stackColumns(headers, rows, spans, byPosition) {
+        const cols = spans.map(c => Object.assign({ words: [] }, c));
+        const take = (c, text, line) => c.words.push({ text, line });
+        // Words over columns first; then the words over none.
+        const orphans = [];
+        headers.forEach((h, line) => headerCells(h).forEach(cell => {
+            const over = cols.filter(c => overlap(cell, c) > 0);
+            if (over.length === 1) take(over[0], cell.words.map(w => w.text).join(' '), line);
+            else if (over.length === 0) orphans.push({ span: cell, text: cell.words.map(w => w.text).join(' '), line });
+            else {
+                cell.words.forEach(w => {
+                    const o = over.filter(c => overlap(w, c) > 0);
+                    if (o.length) take(o.reduce((a, b) => (overlap(w, b) > overlap(w, a) ? b : a)), w.text, line);
+                    else orphans.push({ span: w, text: w.text, line });
+                });
+            }
+        }));
+        // A column is free for a header line's orphan words when no word of
+        // that line is over it (before any orphan is placed: the orphans of
+        // several lines can name one column, "WTR" over "(sec)").
+        const used = headers.map((h, line) => new Set(cols.filter(c => c.words.some(w => w.line === line))));
+        orphans.forEach(o => {
+            const left = cols.filter(c => c.end <= o.span.start).pop();
+            const right = cols.find(c => c.start >= o.span.end);
+            const free = [left, right].filter(c => c && !used[o.line].has(c));
+            const near = free.length ? nearest(o.span, free) : null;
+            const close = nearest(o.span, cols);
+            const c = near ? near.c : close && close.d <= 1 ? close.c : null;
+            if (c) take(c, o.text, o.line);
+        });
+        cols.forEach(c => c.words.sort((a, b) => a.line - b.line));
+        if (byPosition) return cols.map(c => Object.assign(c, { words: c.words.map(w => w.text) }));
+        // A column still with no words joins its left neighbour only when a
+        // row's cell runs across them with a single space.
+        const merged = [];
+        cols.forEach(c => {
+            const prev = merged[merged.length - 1];
+            const oneSpace = prev && rows.some(r => {
+                const inPrev = r.tokens.filter(t => t.start >= prev.start && t.start < prev.end);
+                const inC = r.tokens.filter(t => t.start >= c.start && t.start < c.end);
+                return inPrev.length && inC.length && inC[0].start - inPrev[inPrev.length - 1].end === 1;
+            });
+            if (c.words.length === 0 && oneSpace) prev.end = c.end;
+            else merged.push(c);
+        });
+        return merged.map(c => Object.assign(c, { words: c.words.map(w => w.text) }));
+    }
+
     /**
      * tableColumns splits a table's rows into columns where every row has a
      * space, names them from the header, and returns the columns and each
-     * row's cells ({name: text}). A column with no header word over it is
-     * part of the column to its left (a cell value with spaces).
+     * row's cells ({name: text}).
      *
      * header is one header line, or a stacked header's lines top to bottom
      * (#508). A column's name is the words over it on every header line, top
-     * to bottom ("RxPwr" over "(dBmv)" is rxpwr_dbmv). On a stacked header,
-     * a word that overlaps several columns belongs to the one it overlaps
-     * most, and a word over no column belongs to the nearest one when it is
-     * at most one space away, else to none (a header column with no data
-     * under it gives no variable).
+     * to bottom ("RxPwr" over "(dBmv)" is rxpwr_dbmv).
+     *
+     * One header line: a column with no header word over it is part of the
+     * column to its left (a cell value with spaces).
+     *
+     * Stacked header (stackColumns): a word that overlaps several columns
+     * belongs to the one it overlaps most. A word over no column belongs to
+     * the nearer of the columns either side of it that no word of its own
+     * line is over, at any distance ("WTR" right of its values); else to
+     * the nearest column when it is at most one space away; else to none (a
+     * header column with no data under it gives no variable). A column
+     * still with no words is part of the column to its left only when some
+     * row has a single space between them; else it is a column of its own,
+     * col<i>.
      */
     function tableColumns(header, rows) {
         const spans = rowColumns(rows);
         const byPosition = spans.byPosition;
         let cols = spans.cols;
         const headers = !header ? [] : Array.isArray(header) ? header : [header];
-        const stacked = headers.length > 1;
-        if (headers.length) {
-            // Header cells: words separated by one space belong together.
-            const cellsOf = line => {
-                const cells = [];
-                const re = /\S+(?: \S+)*/g;
-                let m;
-                while ((m = re.exec(line.raw))) {
-                    cells.push({ text: m[0], start: m.index, end: m.index + m[0].length, words: tokensOf(line.raw).filter(t => t.start >= m.index && t.end <= m.index + m[0].length) });
-                }
-                return cells;
-            };
-            const lineCells = headers.map(cellsOf);
-            const allCells = [].concat(...lineCells);
+        if (headers.length > 1) {
+            cols = stackColumns(headers, rows, cols, byPosition);
+        } else if (headers.length) {
+            const cells = headerCells(headers[0]);
             const merged = [];
             cols.forEach(c => {
-                if (!byPosition && merged.length && !allCells.some(h => overlap(h, c) > 0)) {
+                if (!byPosition && merged.length && !cells.some(h => overlap(h, c) > 0)) {
                     merged[merged.length - 1].end = c.end;
                 } else {
                     merged.push(Object.assign({ words: [] }, c));
                 }
             });
             cols = merged;
-            const nearest = (span, among) => among.reduce((best, c) => {
-                const d = gap(span, c);
-                return !best || d < best.d ? { c, d } : best;
-            }, null);
-            // owner is the column a header word or cell belongs to, or null.
-            const owner = (span, among) => {
-                if (stacked) {
-                    const o = among.filter(c => overlap(span, c) > 0);
-                    if (o.length) return o.reduce((a, b) => (overlap(span, b) > overlap(span, a) ? b : a));
-                    const near = nearest(span, cols);
-                    return near.d <= 1 ? near.c : null;
-                }
-                const o = among.filter(c => overlap(span, c) > 0);
-                return o[0] || nearest(span, among).c;
-            };
-            lineCells.forEach(cells => cells.forEach(h => {
+            cells.forEach(h => {
                 const over = cols.filter(c => overlap(h, c) > 0);
-                if (over.length <= 1) {
-                    const c = stacked ? owner(h, over) : over[0] || nearest(h, cols).c;
-                    if (c) c.words.push(...h.words.map(w => w.text));
-                } else {
-                    h.words.forEach(w => {
-                        const c = owner(w, over);
-                        if (c) c.words.push(w.text);
-                    });
-                }
-            }));
+                const c = over.length <= 1 ? over[0] || nearest(h, cols).c : null;
+                if (c) c.words.push(...h.words.map(w => w.text));
+                else h.words.forEach(w => (cols.find(col => overlap(w, col) > 0) || nearest(w, over).c).words.push(w.text));
+            });
         }
         const used = new Set();
         cols.forEach((c, i) => {
@@ -735,10 +826,12 @@
         const headers = new Set();
         // Stacked headers first, before any line is promoted: their lines
         // stay text (void lines), and structure() reads them from the top
-        // line's stack.
+        // line's stack. A line promoteText would make data (its body
+        // varies) is no stacked header line.
+        const textAll = textBodies(all);
         all.forEach(lines => {
             for (let i = 0; i < lines.length; i++) {
-                const st = findStack(lines, i);
+                const st = findStack(lines, i, textAll);
                 if (!st) continue;
                 lines[i].stack = st;
                 st.headers.forEach(h => headers.add(h));
