@@ -154,6 +154,7 @@
      * @param {{validationResults?: object, sourceMap?: object, inputs?: object, compileError?: string|null,
      *   macroMarkers?: Array<{line: number, message: string}>,
      *   library?: {failures: object[], warnings: object[], input: string|null}|null,
+     *   generate?: Array<{gate, rule, message, input, line, templateLine}>|null,
      *   compare?: object|null, guard?: {findings: object[], input: string|null}|null}} src
      */
     function collectProblems(src) {
@@ -196,6 +197,15 @@
                     }));
                 }
             }
+        }
+        for (const r of s.generate || []) {
+            all.push(problem({
+                severity: 'error', kind: 'generate', message: `Generate: gate ${r.gate} ${r.rule}: ${r.message}`,
+                input: r.line > 0 ? r.input || undefined : undefined,
+                line: r.line > 0 ? r.line : undefined,
+                templateLine: r.templateLine || undefined,
+                row: r,
+            }));
         }
         all.push(...diffProblems(s.compare));
         all.push(...guardProblems(s.guard));

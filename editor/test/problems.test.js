@@ -265,3 +265,17 @@ test('outputRange: input order is the engine\'s (sorted by name), not the order 
     const r = P.outputRange({ ...prob, input: 'alpha', line: 1, column: 1 }, two, 'json', { sourceMap: sm2, inputNames: ['zeta', 'alpha'] });
     assert.equal(at(two, r), '"sideways"');
 });
+
+test('collectProblems lists the Generate panel\'s failures as errors at their sample line', () => {
+    const rows = [
+        { gate: 1, rule: 'unmatched-line', message: 'no match', sample: 'edge-1', input: 'Edge 1', line: 3, templateLine: 0 },
+        { gate: 1, rule: 'outside-group', message: 'outside', sample: '', input: '', line: 0, templateLine: 2 },
+    ];
+    const got = P.collectProblems({ generate: rows });
+    assert.equal(got.length, 2);
+    assert.deepEqual(got.map(p => [p.severity, p.kind, p.input, p.line, p.templateLine]), [['error', 'generate', 'Edge 1', 3, undefined], ['error', 'generate', undefined, undefined, 2]]);
+    assert.match(got[0].message, /^Generate: gate 1 unmatched-line: no match$/);
+    assert.equal(got[0].row, rows[0]);
+    assert.equal(P.problemLocation(got[0]), 'Edge 1 3');
+    assert.equal(P.problemLocation(got[1]), 'template line 2');
+});

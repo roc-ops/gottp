@@ -45,6 +45,7 @@ class GottpEditor {
             compileError: null,
             macroMarkers: [],
             library: null,
+            generate: null, // the Generate panel's failures (js/generate-panel.js failureRows)
             compare: null,
             compareNote: null,
             guard: null,
@@ -81,6 +82,8 @@ class GottpEditor {
             // Library mode: with no library open it does nothing, and the
             // editor is the scratch pad.
             this.library = new LibraryMode(this);
+            // The Generate panel (✨): templates from the inputs or samples.
+            this.generate = new EditorGenerate.GeneratePanel(this);
             // The Problems tab and the status bar start empty.
             this.renderProblems();
             // Apply colors after everything is set up
@@ -294,6 +297,9 @@ class GottpEditor {
         this.state.inputs = inputs;
         this.saveStateToStorage();
         this.updateStatusBar();
+        if (this.generate) {
+            this.generate.onInputsEdited();
+        }
         if (this.state.autoProcess) {
             this.debounceProcess();
         }
@@ -852,7 +858,9 @@ class GottpEditor {
     
     // The rail opened a side panel: bring its contents up to date.
     onPanelOpen(id) {
-        if (id === 'context') {
+        if (id === 'generate' && this.generate) {
+            this.generate.render();
+        } else if (id === 'context') {
             this.refreshContextPanel();
         } else if (id === 'settings') {
             const sourceMapsCheckbox = document.getElementById('source-maps-enabled');
@@ -2286,6 +2294,10 @@ class GottpEditor {
             this.revealTemplateLine(line || 1);
             return;
         }
+        if (p.kind === 'generate' && p.row && this.generate) {
+            this.generate.goTo(p.row);
+            return;
+        }
         if ((p.kind === 'unmatched' || p.kind === 'guard' || p.kind === 'library') && p.input && p.line) {
             this.revealInput(p.input, p.line, p.column || 1);
             return;
@@ -2318,6 +2330,12 @@ class GottpEditor {
     setLibraryCompare(compare, note) {
         this.problemSources.compare = compare || null;
         this.problemSources.compareNote = note || null;
+        this.renderProblems();
+    }
+
+    /** The Generate panel's failures for the template it loaded (rows of EditorGenerate.failureRows), or null. */
+    setGenerateProblems(rows) {
+        this.problemSources.generate = rows && rows.length ? rows : null;
         this.renderProblems();
     }
 
