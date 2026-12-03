@@ -22,7 +22,7 @@ func TestApproveAndStampMultiInputCLI(t *testing.T) {
 	released(t, "v0.5.0")
 	root := multiInputLibrary(t)
 	r := runIn(t, root, "", "approve", "--dry-run", miParser)
-	if r.code != 0 || !strings.Contains(r.stdout, "+++ "+miParser+"/expected/edge-2.json") || strings.Contains(r.stdout+r.stderr, "multi-input-unsupported") {
+	if r.code != 0 || !strings.Contains(r.stdout, "new       "+miParser+"/expected/edge-2.json") || strings.Contains(r.stdout+r.stderr, "multi-input-unsupported") {
 		t.Fatalf("approve --dry-run: %+v", r)
 	}
 	r = runIn(t, root, "yes\n", "approve", miParser)
@@ -84,8 +84,8 @@ func TestSampleAddMultiInput(t *testing.T) {
 	// An empty capture marked expect-empty (the flag given twice in its
 	// two spellings), asserted, as JSON with the note.
 	r = run(t, root, "sample", "add", miParser, "--name", "edge-4", "--format", "json",
-		"--input", "interfaces="+sampleFile(t, "i.txt", ""), "--expect-empty", "interfaces",
-		"--input", "version="+sampleFile(t, "v.txt", "Example OS Software, Version 1.2(3)A\n"), "--expect-empty=version",
+		"--input", "interfaces="+sampleFile(t, "i.txt", ""), "--expect-empty-input", "interfaces",
+		"--input", "version="+sampleFile(t, "v.txt", "Example OS Software, Version 1.2(3)A\n"), "--expect-empty-input=version",
 		"--version", "2.0", "--asserted")
 	if r.code != 0 {
 		t.Fatalf("sample add edge-4: %+v", r)
@@ -129,9 +129,9 @@ func TestSampleAddMultiInputRefusals(t *testing.T) {
 		"empty capture":               {[]string{miParser, "--name", "x", "--input", "interfaces=" + empty, "--input", "version=" + ver}, "capture of input interfaces is empty"},
 		"NUL":                         {[]string{miParser, "--name", "x", "--input", "interfaces=" + nul, "--input", "version=" + ver}, "holds a NUL"},
 		"missing file":                {[]string{miParser, "--name", "x", "--input", "interfaces=/nonexistent/x", "--input", "version=" + ver}, "capture of input interfaces"},
-		"expect-empty bare":           {append([]string{miParser, "--name", "x", "--expect-empty"}, ok...), "--expect-empty <input>"},
+		"expect-empty bare":           {append([]string{miParser, "--name", "x", "--expect-empty"}, ok...), "--expect-empty-input <input>"},
 		"version-input, v1":           {[]string{miSingle, intf, "--version-input", "version"}, "--version-input names a capture"},
-		"expect-empty <input>, v1":    {[]string{miSingle, intf, "--expect-empty=version"}, "--expect-empty <input> marks"},
+		"expect-empty-input, v1":      {[]string{miSingle, intf, "--expect-empty-input=version"}, "--expect-empty-input marks"},
 		"version-input and --version": {append([]string{miParser, "--name", "x", "--version-input", "version", "--version", "1.2(3)A"}, ok...), "give it alone"},
 		"version-input undeclared":    {append([]string{miParser, "--name", "x", "--version-input", "arp"}, ok...), `version input "arp"`},
 		"name the guard flags":        {append([]string{miParser, "--name", "rtr1.example-campus.zz"}, ok...), "looks like"},

@@ -379,7 +379,13 @@ func checkResultFits(t *testing.T, v any) []byte {
 // output per set, the diff against the current one, and the stamped
 // manifest. Parse wants a set of captures (ParseInputs).
 func TestApproveMultiInput(t *testing.T) {
-	p := loadMultiInput(t)
+	// edge-1's approved output in a hand-written layout, not approve's.
+	src := multiInputParser(t)
+	src["expected/edge-1.json"] = &fstest.MapFile{Data: []byte("[\n  {\"interfaces\": [\n    {\"ip\": \"192.0.2.1\", \"name\": \"Gi0/0\", \"status\": \"up\"},\n    {\"ip\": \"198.51.100.7\", \"name\": \"Gi0/1\", \"status\": \"down\"}\n  ]},\n  {\"ver\": {\"dev\": \"lab-rtr-alpha\", \"uptime\": \"3 days\", \"version\": \"1.2(3)A\"}}\n]\n")}
+	p, err := parser.Load(src, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := p.Parse("x", []byte("Gi0/0 192.0.2.1 up\n"), nil); !errors.Is(err, parser.ErrMultiInputParse) {
 		t.Errorf("Parse: err = %v", err)
 	}

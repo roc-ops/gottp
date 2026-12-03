@@ -24,10 +24,10 @@ import (
 // gottp parser.
 var (
 	sampleCommands = []command{
-		{"sample add", "[--library <dir>] <parser> <file> [--name <name>] [--version <v> (--evidence <file> | --asserted)] [--expect-empty] [--dry-run] | [--library <dir>] <parser> --name <name> --input <input>=<file>... [--version-input <input> | --version <v> (--evidence <file> | --asserted)] [--expect-empty <input>]... [--dry-run]", "add a sample (or a multi-input parser's sample set) to a parser, unapproved, and show what the sample guard finds in it (a person step)", runSampleAdd},
+		{"sample add", "[--library <dir>] <parser> <file> [--name <name>] [--version <v> (--evidence <file> | --asserted)] [--expect-empty] [--dry-run] | [--library <dir>] <parser> --name <name> --input <input>=<file>... [--version-input <input> | --version <v> (--evidence <file> | --asserted)] [--expect-empty-input <input>]... [--dry-run]", "add a sample (or a multi-input parser's sample set) to a parser, unapproved, and show what the sample guard finds in it (a person step)", runSampleAdd},
 	}
 	parserCommands = []command{
-		{"parser new", "[--library <dir>] --platform <name> --version <v> (--command <cmd> | --name <name> --input <input>=<command>...) --template <file> [--sample <name> --sample-input <input>=<file>... [--version-input <input> | --evidence <file> | --asserted] [--expect-empty <input>]...] [--dry-run]", "create a new, human-made parser from a template: a single-command parser, or a multi-input parser with an optional first sample set (a person step)", runParserNew},
+		{"parser new", "[--library <dir>] --platform <name> --version <v> (--command <cmd> | --name <name> --input <input>=<command>...) --template <file> [--sample <name> --sample-input <input>=<file>... [--version-input <input> | --evidence <file> | --asserted] [--expect-empty-input <input>]...] [--dry-run]", "create a new, human-made parser from a template: a single-command parser, or a multi-input parser with an optional first sample set (a person step)", runParserNew},
 	}
 )
 
@@ -91,17 +91,17 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	version := fl.String("version", "", "the sample's software version (default: unknown); needs --evidence or --asserted")
 	evidence := fl.String("evidence", "", "a file holding version evidence (such as show version output) that confirms --version; stored as evidence/<name>-version.txt")
 	asserted := fl.Bool("asserted", false, "--version is what a person says, unconfirmed by evidence")
-	var expectEmpty expectEmptyFlag
-	fl.Var(&expectEmpty, "expect-empty", "the command legitimately prints nothing to record; for a multi-input parser's set, `--expect-empty <input>` marks that input's capture, and may be given more than once")
-	var inputs stringList
+	expectEmpty := fl.Bool("expect-empty", false, "the command legitimately prints nothing to record (a single-command parser's sample)")
+	var inputs, emptyInputs stringList
+	fl.Var(&emptyInputs, "expect-empty-input", "a multi-input parser's `input` whose capture in the set legitimately has nothing to record; may be given more than once")
 	fl.Var(&inputs, "input", "a multi-input parser's capture, as `input=file`: give one for each declared input, in place of the sample file")
 	versionInput := fl.String("version-input", "", "a multi-input parser's `input` whose capture in the set shows the sample's software version (version_source input): the version is the parser's")
 	dryRun := fl.Bool("dry-run", false, "check, show the files and the guard's findings, and write nothing")
-	multi := hasFlag(args, "input")
-	pos, err := e.parse(fl, joinFlagValue(args, "expect-empty", multi), 2)
+	pos, err := e.parse(fl, args, 2)
 	if err != nil {
 		return err
 	}
+	multi := len(inputs) > 0
 	switch {
 	case multi && len(pos) != 1:
 		return broken("want a parser, and its sample set as --input input=file, with no sample file (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
@@ -109,10 +109,10 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 		return broken("want a parser and a sample file, or a multi-input parser's sample set as --input input=file (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
 	case !multi && *versionInput != "":
 		return broken("--version-input names a capture of a multi-input parser's sample set: give the set with --input input=file")
-	case !multi && len(expectEmpty.inputs) > 0:
-		return broken("--expect-empty <input> marks a capture of a multi-input parser's sample set: give the set with --input input=file, or use --expect-empty alone")
-	case multi && expectEmpty.bare:
-		return broken("a multi-input parser's sample set is marked expect-empty by input: --expect-empty <input>")
+	case !multi && len(emptyInputs) > 0:
+		return broken("--expect-empty-input marks a capture of a multi-input parser's sample set: give the set with --input input=file, or use --expect-empty for a single sample")
+	case multi && *expectEmpty:
+		return broken("a multi-input parser's sample set is marked expect-empty by input: use --expect-empty-input <input>")
 	case multi && *name == "":
 		return broken("--name is required for a sample set: there is no one file to take it from")
 	}
@@ -123,7 +123,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	if id.Sample != "" {
 		return broken("%s names a sample; give the parser, %s, and name the sample with --name", id, id.ParserDir())
 	}
-	req := &parser.AddSampleRequest{Name: *name, SoftwareVersion: *version, ExpectEmpty: expectEmpty.bare, ExpectEmptyInputs: expectEmpty.inputs}
+	req := &parser.AddSampleRequest{Name: *name, SoftwareVersion: *version, ExpectEmpty: *expectEmpty, ExpectEmptyInputs: emptyInputs}
 	switch {
 	case *versionInput != "" && (*version != "" || *evidence != "" || *asserted):
 		return broken("--version-input takes the version from the set's own capture: give it alone, without --version, --evidence or --asserted")
@@ -301,68 +301,6 @@ func (e *env) printMultiInputGuard(g *guard.Result) {
 	e.printf("Note: %s\n", MultiInputGuardNote)
 }
 
-// expectEmptyFlag is sample add's --expect-empty: alone, a single sample
-// legitimately has nothing to record; with an input (--expect-empty
-// <input>, which joinFlagValue joins, or --expect-empty=<input>), a
-// multi-input parser's capture does. It may be given more than once.
-type expectEmptyFlag struct {
-	bare   bool
-	inputs []string
-}
-
-func (f *expectEmptyFlag) String() string   { return "" }
-func (f *expectEmptyFlag) IsBoolFlag() bool { return true }
-func (f *expectEmptyFlag) Set(v string) error {
-	switch v {
-	case "true":
-		f.bare = true
-	case "false", "":
-		return fmt.Errorf("want --expect-empty alone, or --expect-empty <input>")
-	default:
-		f.inputs = append(f.inputs, v)
-	}
-	return nil
-}
-
-// hasFlag reports whether args give the flag name (as -name, --name,
-// -name=v or --name=v), before a "--" that ends the flags.
-func hasFlag(args []string, name string) bool {
-	for _, a := range args {
-		if a == "--" {
-			return false
-		}
-		f := strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-")
-		if len(f) < len(a) && (f == name || strings.HasPrefix(f, name+"=")) {
-			return true
-		}
-	}
-	return false
-}
-
-// joinFlagValue, when on, joins the boolean-looking flag name and the
-// argument after it (--name x becomes --name=x) wherever that argument
-// isn't itself a flag, so a flag that is a boolean for one kind of parser
-// can take a value for the other.
-func joinFlagValue(args []string, name string, on bool) []string {
-	if !on {
-		return args
-	}
-	var out []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			return append(out, args[i:]...)
-		}
-		if (a == "-"+name || a == "--"+name) && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-			out = append(out, a+"="+args[i+1])
-			i++
-			continue
-		}
-		out = append(out, a)
-	}
-	return out
-}
-
 // readSet reads a multi-input parser's sample set, given as input=file
 // flags, byte for byte. An input given twice is refused.
 func (e *env) readSet(inputs []string) (map[string][]byte, error) {
@@ -423,13 +361,45 @@ func (e *env) printWrittenGuard(g *guard.Result) {
 }
 
 // guardName refuses a name the sample guard's pattern layer flags as a
-// file name (an address, a MAC, an email, a dotted host name): it would
-// name a file or folder, and names are shown unmasked in paths and
-// messages. A name holding '/' or '\\' is split there, and each element
-// (other than an empty one, "." and "..") is scanned, so a separator never
-// hides a flagged value. A scan that can't run refuses too. The error shows
-// only the guard's masked preview.
+// file name (an address, a MAC, an email, a dotted host name), as it is or
+// in its cleaned form (parser.CleanName), which is what names a folder or
+// file: "rtr1 corp lab zz" and "10 1 2 3" become a dashed host name and
+// address only once cleaned. It would name a file or folder, and names
+// are shown unmasked in paths and messages. A name holding '/' or '\\' is
+// split there, and each element (other than an empty one, "." and "..")
+// is scanned, so a separator never hides a flagged value. A scan that
+// can't run refuses too. The error shows only the guard's masked preview.
 func guardName(what, name, hint string) error {
+	return guardNameAs(what, name, hint, false)
+}
+
+// guardVersionName is guardName for a software version, which names a
+// parser's version folder: the cleaned form keeps the guard's exemption
+// for that folder (#487), where the address rule is skipped (a four-part
+// version such as 9.12.4.37 makes 9-12-4-37). The version as given is
+// checked as any name.
+func guardVersionName(what, name, hint string) error {
+	return guardNameAs(what, name, hint, true)
+}
+
+func guardNameAs(what, name, hint string, versionFolder bool) error {
+	if err := scanName(what, name, hint, ""); err != nil {
+		return err
+	}
+	clean := parser.CleanName(name)
+	if clean == "" || clean == name {
+		return nil
+	}
+	skip := ""
+	if versionFolder {
+		skip = guard.KindIPv4
+	}
+	return scanName(what, clean, hint, skip)
+}
+
+// scanName is guardName on one form of a name, leaving out findings of
+// the kind skip.
+func scanName(what, name, hint, skip string) error {
 	for _, el := range strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if el == "." || el == ".." {
 			continue
@@ -442,11 +412,12 @@ func guardName(what, name, hint string) error {
 		if err != nil {
 			return broken("%s can't be checked by the sample guard (%v); %s", what, err, hint)
 		}
-		if len(g.Findings) == 0 {
-			continue
+		for _, f := range g.Findings {
+			if f.Kind == skip {
+				continue
+			}
+			return broken("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)
 		}
-		f := g.Findings[0]
-		return broken("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)
 	}
 	return nil
 }
@@ -473,7 +444,8 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	versionInput := fl.String("version-input", "", "the first sample set's `input` whose capture shows its software version (version_source input); the version is --version")
 	evidence := fl.String("evidence", "", "a file holding version evidence that confirms --version for the first sample set; stored as evidence/<sample>-version.txt")
 	asserted := fl.Bool("asserted", false, "the first sample set's version is --version, as a person says, unconfirmed")
-	fl.Var(&emptyInputs, "expect-empty", "an `input` whose capture in the first sample set legitimately has nothing to record; may be given more than once")
+	fl.Var(&emptyInputs, "expect-empty-input", "an `input` whose capture in the first sample set legitimately has nothing to record; may be given more than once")
+	expectEmpty := fl.Bool("expect-empty", false, "not for parser new: a single-command parser's samples are added with gottp sample add, and a first sample set's captures are marked with --expect-empty-input <input>")
 	dryRun := fl.Bool("dry-run", false, "check, show the files, and write nothing")
 	if _, err := e.parse(fl, args, 0); err != nil {
 		return err
@@ -494,6 +466,10 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	switch {
 	case multi && *cmd != "":
 		return broken("give --command (a single-command parser) or --name and --input (a multi-input parser), not both")
+	case *expectEmpty && multi:
+		return broken("a multi-input parser's sample set is marked expect-empty by input: use --expect-empty-input <input>")
+	case *expectEmpty:
+		return broken("--expect-empty marks a single-command parser's sample: add it with gottp sample add <parser> <file> --expect-empty")
 	case multi && len(inputs) < parser.MinInputs:
 		return broken("a multi-input parser declares at least %d inputs: --input <input>=\"<command>\" for each", parser.MinInputs)
 	case !multi && sampleFlags:
@@ -506,7 +482,11 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 		title[2] = struct{ what, v string }{"--name", *name}
 	}
 	for _, f := range title {
-		if err := guardName(f.what, f.v, "folders are named after it"); err != nil {
+		check := guardName
+		if f.what == "--version" {
+			check = guardVersionName
+		}
+		if err := check(f.what, f.v, "folders are named after it"); err != nil {
 			return err
 		}
 	}

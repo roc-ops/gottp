@@ -121,7 +121,8 @@ func TestApproveAndStampMultiInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	fitsResultSchema(t, res)
-	want := []string{multiInputParser + "/expected/edge-1.json", multiInputParser + "/expected/edge-2.json", multiInputParser + "/manifest.yaml"}
+	// edge-1's approved output is already in approve's layout.
+	want := []string{multiInputParser + "/expected/edge-2.json", multiInputParser + "/manifest.yaml"}
 	if !res.Passed || !reflect.DeepEqual(filePaths(res.Files), want) || res.CaptureWarnings != nil {
 		t.Fatalf("approve = %+v, files %v", res, filePaths(res.Files))
 	}
