@@ -211,7 +211,7 @@ func TestPersonSteps(t *testing.T) {
 	if library.IsPersonStep("test") || library.PersonSteps()[0] == "test" {
 		t.Errorf("PersonSteps must return a copy")
 	}
-	for _, op := range []string{"approve", "stamp", "init", "guard accept", "anonymize", "export bundle", "zip export", "zip import"} {
+	for _, op := range []string{"approve", "stamp", "init", "guard accept", "anonymize", "export bundle", "zip export", "zip import", "sample add", "parser new"} {
 		if !library.IsPersonStep(op) {
 			t.Errorf("%s is a person step", op)
 		}
