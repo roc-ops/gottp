@@ -286,7 +286,184 @@
         return failuresView(el, 'The anonymizer refused, so nothing was written or exported. Its self-check must prove every anonymized sample still parses to its approved output, and a sample failing now can\'t be proved.', result.failures);
     }
 
-    const api = { verdictOf, approveView, approveFailuresView, blockView, anonymizeRefusedView, failuresView, canAnonymize, anonymizePath, where, guardDialogOptions, sameFinding };
+    /**
+     * sampleFields are the fields of one new sample (Add sample, and New
+     * parser's optional first sample): name, the text (pasted, or loaded
+     * from a file), the software version, how it is known (asserted, from
+     * an evidence file, or unknown), the evidence file, and expect empty.
+     * opts: {idPrefix, version (the parser's, to start from), loadText(file,
+     * what) → Promise<{text} | {error}>, suggestName(fileName) → string,
+     * notify(msg)}. Returns {node, read, startVersion}: read() gives the form, {name,
+     * text, version, how, evidence, expectEmpty, fileName}; it decides
+     * nothing (LibrarySteps.sampleOptions checks it, and the engine
+     * decides).
+     *
+     * A loaded file's text is kept as read, byte for byte (a text area
+     * would turn its CRLF line ends into LF); typing in the text area
+     * replaces it with what is typed.
+     */
+    function sampleFields(el, opts = {}) {
+        const id = opts.idPrefix || 'lib-sample';
+        const name = el('input', { type: 'text', class: 'lib-input', id: `${id}-name`, placeholder: 'a name such as lab-1 (lowercase letters, digits, . _ -); never a host name', autocomplete: 'off', spellcheck: 'false' });
+        const text = el('textarea', { class: 'lib-input lib-textarea', id: `${id}-text`, rows: '8', placeholder: 'paste the command\'s output here, or load a file', spellcheck: 'false' });
+        const file = el('input', { type: 'file', id: `${id}-file`, accept: '.txt,.log,text/plain' });
+        const fileNote = el('span', { class: 'lib-muted', text: '' });
+        const version = el('input', { type: 'text', class: 'lib-input', id: `${id}-version`, value: opts.version && opts.version !== 'unknown' ? opts.version : '', placeholder: 'software version, such as 9.0', autocomplete: 'off', spellcheck: 'false' });
+        // No default for a known version: saying how it is known is the
+        // person's choice, as gottp sample add asks for --evidence or
+        // --asserted.
+        const how = el('select', { class: 'format-select', id: `${id}-how`, 'aria-label': 'How the version is known' },
+            el('option', { value: '', text: 'choose…' }),
+            el('option', { value: 'asserted', text: 'asserted (a person says so)' }),
+            el('option', { value: 'evidence', text: 'from an evidence file (confirmed)' }),
+            el('option', { value: 'unknown', text: 'unknown (no version)' }));
+        if (!opts.version || opts.version === 'unknown') {
+            how.value = 'unknown';
+        }
+        const evidence = el('input', { type: 'file', id: `${id}-evidence`, accept: '.txt,.log,text/plain' });
+        const evidenceNote = el('span', { class: 'lib-muted', text: '' });
+        const evidenceBox = el('label', { class: 'lib-field', hidden: how.value !== 'evidence' }, el('span', { text: 'Version evidence (such as show version output): ' }), evidence, evidenceNote);
+        const versionBox = el('label', { class: 'lib-field', hidden: how.value === 'unknown' }, el('span', { text: 'Software version: ' }), version);
+        const expectEmpty = el('input', { type: 'checkbox', id: `${id}-expect-empty` });
+        let loaded = null; // {text, fileName}: the file as read
+        let evidenceText = null;
+        let suggested = '';
+        how.addEventListener('change', () => {
+            evidenceBox.hidden = how.value !== 'evidence';
+            versionBox.hidden = how.value === 'unknown';
+        });
+        text.addEventListener('input', () => {
+            loaded = null;
+            fileNote.textContent = '';
+        });
+        const load = async (input, what) => {
+            const f = input.files && input.files[0];
+            if (!f || typeof opts.loadText !== 'function') {
+                return null;
+            }
+            const r = await opts.loadText(f, what);
+            if (r.error) {
+                input.value = '';
+                if (opts.notify) {
+                    opts.notify(r.error);
+                }
+                return null;
+            }
+            return { text: r.text, fileName: f.name };
+        };
+        file.addEventListener('change', async () => {
+            const r = await load(file, 'the sample file');
+            if (!r) {
+                return;
+            }
+            loaded = r;
+            text.value = r.text;
+            fileNote.textContent = ` ${r.fileName}, kept byte for byte (typing here replaces it)`;
+            if (typeof opts.suggestName === 'function' && (name.value === '' || name.value === suggested)) {
+                suggested = opts.suggestName(r.fileName);
+                name.value = suggested;
+            }
+        });
+        evidence.addEventListener('change', async () => {
+            const r = await load(evidence, 'the version evidence');
+            evidenceText = r ? r.text : null;
+            evidenceNote.textContent = r ? ` ${r.fileName}` : '';
+        });
+        const node = el('div', { class: 'lib-sample-fields' },
+            el('label', { class: 'lib-field' }, el('span', { text: 'Name: ' }), name),
+            el('div', { class: 'lib-field' }, el('span', { text: 'Sample: ' }), file, fileNote),
+            text,
+            el('label', { class: 'lib-field' }, el('span', { text: 'How the version is known: ' }), how),
+            versionBox,
+            evidenceBox,
+            el('label', { class: 'lib-field' }, expectEmpty, el('span', { text: ' expect empty (the command legitimately prints nothing)' })));
+        const read = () => ({
+            name: name.value.trim(),
+            text: loaded ? loaded.text : text.value,
+            version: how.value === 'unknown' ? '' : version.value.trim(),
+            how: how.value,
+            evidence: how.value === 'evidence' ? evidenceText : null,
+            expectEmpty: !!expectEmpty.checked,
+            fileName: loaded ? loaded.fileName : '',
+        });
+        /** startVersion fills in the version, when none is typed yet. */
+        const startVersion = (v) => {
+            if (version.value === '' && v && v !== 'unknown') {
+                version.value = v;
+            }
+        };
+        return { node, read, startVersion };
+    }
+
+    /**
+     * addSampleView is the Add sample dialog for the parser at
+     * opts.parser: sampleFields, and what adding does (the sample is
+     * unapproved; the guard marks what it finds). Returns {node, read}.
+     */
+    function addSampleView(el, opts = {}) {
+        const fields = sampleFields(el, Object.assign({ idPrefix: 'lib-add-sample' }, opts));
+        const node = el('div', { class: 'lib-add-sample' },
+            el('p', { text: `Add a sample to ${opts.parser || 'the parser'}. It is saved to the library with its manifest entry, unapproved: approving its output is a separate step. The sample guard then marks any address, MAC or host name it finds, to accept or anonymize before the library leaves this machine.` }),
+            fields.node);
+        return { node, read: fields.read };
+    }
+
+    /**
+     * newParserView is the New parser dialog: platform, software version,
+     * command and template (a human-made parser), and an optional first
+     * sample (sampleFields). opts: {platforms (the library's platform
+     * names, as their platform.yaml spell them), template (to start from),
+     * loadText, suggestName, notify}. Returns {node, read}: read() gives
+     * {platform, version, command, template, sample}.
+     */
+    function newParserView(el, opts = {}) {
+        const listId = 'lib-new-parser-platforms';
+        const platform = el('input', { type: 'text', class: 'lib-input', id: 'lib-new-parser-platform', list: listId, placeholder: 'platform, exactly as its platform.yaml says (a new one gets a platform.yaml)', autocomplete: 'off', spellcheck: 'false' });
+        const datalist = el('datalist', { id: listId }, ...(opts.platforms || []).map(p => el('option', { value: p })));
+        const version = el('input', { type: 'text', class: 'lib-input', id: 'lib-new-parser-version', placeholder: 'software version, or unknown', autocomplete: 'off', spellcheck: 'false' });
+        const command = el('input', { type: 'text', class: 'lib-input', id: 'lib-new-parser-command', placeholder: 'the full command, such as show ip arp (no alias)', autocomplete: 'off', spellcheck: 'false' });
+        const template = el('textarea', { class: 'lib-input lib-textarea', id: 'lib-new-parser-template', rows: '8', spellcheck: 'false', placeholder: 'the template (template.ttp)', text: opts.template || '' });
+        const templateFile = el('input', { type: 'file', id: 'lib-new-parser-template-file', accept: '.ttp,.txt,text/plain' });
+        templateFile.addEventListener('change', async () => {
+            const f = templateFile.files && templateFile.files[0];
+            if (!f || typeof opts.loadText !== 'function') {
+                return;
+            }
+            const r = await opts.loadText(f, 'the template file');
+            if (r.error) {
+                templateFile.value = '';
+                if (opts.notify) {
+                    opts.notify(r.error);
+                }
+                return;
+            }
+            template.value = r.text;
+        });
+        const sample = sampleFields(el, Object.assign({}, opts, { idPrefix: 'lib-new-parser-sample', version: '' }));
+        // The first sample's version starts as the parser's.
+        version.addEventListener('change', () => sample.startVersion(version.value.trim()));
+        const node = el('div', { class: 'lib-new-parser' },
+            el('p', { text: 'Create a new, human-made parser (provenance generator human). Its folders are named from the platform, software version and command; the engine refuses a parser that exists already, under any spelling.' }),
+            el('label', { class: 'lib-field' }, el('span', { text: 'Platform: ' }), platform),
+            datalist,
+            el('label', { class: 'lib-field' }, el('span', { text: 'Software version: ' }), version),
+            el('label', { class: 'lib-field' }, el('span', { text: 'Command: ' }), command),
+            el('div', { class: 'lib-field' }, el('span', { text: 'Template: ' }), templateFile),
+            template,
+            el('details', { class: 'lib-first-sample' },
+                el('summary', { text: 'First sample (optional)' }),
+                sample.node));
+        const read = () => ({
+            platform: platform.value.trim(),
+            version: version.value.trim(),
+            command: command.value.trim(),
+            template: template.value,
+            sample: sample.read(),
+        });
+        return { node, read };
+    }
+
+    const api = { verdictOf, approveView, approveFailuresView, blockView, anonymizeRefusedView, failuresView, canAnonymize, anonymizePath, where, guardDialogOptions, sameFinding, sampleFields, addSampleView, newParserView };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {

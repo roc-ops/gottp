@@ -1433,6 +1433,19 @@ body:not(.library-open) .library-empty {
 }
 .lib-field { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .lib-preview { color: var(--warning-color); }
+/* Add sample and New parser forms (library-dialogs.js sampleFields, newParserView) */
+.lib-field[hidden] { display: none; }
+.lib-textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    font-family: var(--font-mono, monospace);
+    font-size: 12px;
+    resize: vertical;
+}
+.lib-first-sample { margin: 8px 0; }
+.lib-first-sample > summary { cursor: pointer; }
+.lib-form-error:empty { display: none; }
 
 /* Problems tab (js/problems.js, app.js renderProblems) */
 .badge {

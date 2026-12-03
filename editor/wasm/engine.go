@@ -260,6 +260,24 @@ func engineSaveGenerated(_ js.Value, args []js.Value) any {
 	})
 }
 
+// engineAddSample(files, optionsJSON) → bridge.AddSample.
+func engineAddSample(_ js.Value, args []js.Value) any {
+	var o bridge.AddSampleOptions
+	return stepCall(args, &o, func(f bridge.Files) (bridge.Written, []byte, *bridge.Secrets, *bridge.Response) {
+		w, r := bridge.AddSample(f, o)
+		return w, nil, nil, r
+	})
+}
+
+// engineNewParser(files, optionsJSON) → bridge.NewParser.
+func engineNewParser(_ js.Value, args []js.Value) any {
+	var o bridge.NewParserOptions
+	return stepCall(args, &o, func(f bridge.Files) (bridge.Written, []byte, *bridge.Secrets, *bridge.Response) {
+		w, r := bridge.NewParser(f, o)
+		return w, nil, nil, r
+	})
+}
+
 // engineInit(optionsJSON) → bridge.Init: {response, files}.
 func engineInit(_ js.Value, args []js.Value) any {
 	var o bridge.InitOptions

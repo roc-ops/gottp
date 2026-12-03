@@ -147,6 +147,10 @@
             this.keys = null; // the anonymizer key store (KeyStore), opened on first use
             this.guardSeq = 0;
             this.setupDOM();
+            // "+" on the sample tabs adds a sample to the open parser.
+            if (this.app.inputTabs) {
+                this.app.inputTabs.onAddSample = () => this.addSampleDialog();
+            }
             this.restoreWorkingCopy();
         }
 
@@ -197,6 +201,8 @@
                 close: $('library-close-btn'),
                 discard: $('library-discard-btn'),
                 newLibrary: $('library-new-btn'),
+                newParser: $('library-new-parser-btn'),
+                addSample: $('library-add-sample-btn'),
                 exportZip: $('library-export-zip-btn'),
                 exportReports: $('library-export-reports-btn'),
                 keyButton: $('library-key-btn'),
@@ -244,6 +250,8 @@
                 fn();
             });
             menu(this.ui.newLibrary, () => this.newLibrary());
+            menu(this.ui.newParser, () => this.newParserDialog());
+            menu(this.ui.addSample, () => this.addSampleDialog());
             menu(this.ui.exportZip, () => this.exportZip());
             menu(this.ui.exportReports, () => this.exportReports());
             menu(this.ui.keyButton, () => this.keyDialog());
@@ -290,7 +298,7 @@
         async updateMenu() {
             const open = this.isOpen();
             this.ui.close.style.display = open ? '' : 'none';
-            for (const item of [this.ui.exportZip, this.ui.exportReports, this.ui.guardButton, this.ui.keyButton]) {
+            for (const item of [this.ui.newParser, this.ui.addSample, this.ui.exportZip, this.ui.exportReports, this.ui.guardButton, this.ui.keyButton]) {
                 item.style.display = open ? '' : 'none';
             }
             let hasWC = false;
@@ -1859,6 +1867,144 @@
                 this.stepFailed('Creating the library', err);
             }
             this.updateMenu();
+        }
+
+        /** loadText reads a file the person chose as the exact text the engine gets ({text} or {error}). */
+        async loadText(file, what) {
+            try {
+                return root.LibrarySteps.decodeText(new Uint8Array(await file.arrayBuffer()), `${what} ${file.name}`);
+            } catch (err) {
+                return { error: `Couldn't read ${file.name}: ${err.message}` };
+            }
+        }
+
+        /**
+         * stepForm shows a person step's form until the step is done or
+         * cancelled: Apply checks the form (check(): why it can't be sent,
+         * or ''), then runs the step (run(): the step's result); an engine
+         * refusal is shown in the form, as the engine says it, and the form
+         * stays open with what the person entered. Resolves to the step's
+         * result, or null when cancelled.
+         */
+        async stepForm(title, view, applyText, check, run) {
+            const errorBox = el('div', { class: 'lib-form-error', role: 'alert' });
+            const body = el('div', {}, view.node, errorBox);
+            for (;;) {
+                const ok = await this.stepDialog(title, body, [
+                    { text: applyText, value: true, primary: true, check },
+                    { text: 'Cancel', value: null },
+                ]);
+                if (!ok) {
+                    return null;
+                }
+                const r = await run();
+                if (r.status !== 'error') {
+                    return r;
+                }
+                const parts = [el('p', { class: 'lib-fail-text', text: `Nothing was written: ${r.error}` })];
+                if ((r.problems || []).length) {
+                    parts.push(el('ul', {}, ...r.problems.map(p => el('li', {}, el('code', { text: p.path }), el('span', { text: `: ${p.message}` })))));
+                }
+                errorBox.replaceChildren(...parts);
+            }
+        }
+
+        /** guardNote says what the sample guard found in a step's new files. */
+        guardNote(g) {
+            const n = g && g.findings ? g.findings.length : 0;
+            if (n === 0) {
+                return '';
+            }
+            return ` The sample guard finds ${n} value${n === 1 ? '' : 's'} in the new files: accept or anonymize ${n === 1 ? 'it' : 'them'} (Problems) before the library leaves this machine.`;
+        }
+
+        /**
+         * addSampleDialog is Add sample ("+" on the sample tabs, or Library →
+         * Add sample…): the form, then LibrarySteps.addSample through the
+         * engine, written to the library as one change set. The new sample
+         * opens, unapproved, with the guard's marks.
+         */
+        async addSampleDialog() {
+            if (!this.isOpen() || this.busy) {
+                return;
+            }
+            const entry = this.current;
+            if (!entry) {
+                this.notify('Open a parser to add a sample to (or create one: Library → New parser…).', 'warning');
+                return;
+            }
+            const Steps = root.LibrarySteps;
+            const dir = entry.parser.path;
+            const existing = entry.samples.map(s => s.name);
+            const view = Dialogs.addSampleView(el, {
+                parser: dir,
+                version: entry.parser.software_version,
+                loadText: (f, what) => this.loadText(f, what),
+                suggestName: Steps.suggestSampleName,
+                notify: (m) => this.notify(m, 'warning'),
+            });
+            this.busy = true;
+            try {
+                const r = await this.stepForm(`Add sample to ${dir}`, view, 'Add sample',
+                    () => Steps.addSampleRequest(dir, view.read(), existing).error || '',
+                    async () => {
+                        if (typeof this.store.ensureWritable === 'function') {
+                            await this.store.ensureWritable();
+                        }
+                        return Steps.addSample(await this.stepContext(), Steps.addSampleRequest(dir, view.read(), existing).options);
+                    });
+                if (!r) {
+                    return;
+                }
+                this.sample = r.result.sample;
+                this.notify(`Added sample ${r.result.sample} to ${dir}, unapproved: approve it once its output is right.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
+                await this.afterWrite(r.files, dir);
+            } catch (err) {
+                this.stepFailed('Adding the sample', err);
+            } finally {
+                this.busy = false;
+            }
+        }
+
+        /**
+         * newParserDialog is New parser (Library → New parser…, or the
+         * palette): the form, then LibrarySteps.newParser through the
+         * engine, written as one change set of new files. The new parser
+         * opens.
+         */
+        async newParserDialog() {
+            if (!this.isOpen() || this.busy) {
+                return;
+            }
+            const Steps = root.LibrarySteps;
+            const view = Dialogs.newParserView(el, {
+                platforms: this.loaded ? this.loaded.platforms.map(p => p.platform) : [],
+                loadText: (f, what) => this.loadText(f, what),
+                suggestName: Steps.suggestSampleName,
+                notify: (m) => this.notify(m, 'warning'),
+            });
+            this.busy = true;
+            try {
+                const r = await this.stepForm('New parser', view, 'Create parser',
+                    () => Steps.newParserRequest(view.read()).error || '',
+                    async () => {
+                        if (typeof this.store.ensureWritable === 'function') {
+                            await this.store.ensureWritable();
+                        }
+                        return Steps.newParser(await this.stepContext(), Steps.newParserRequest(view.read()).options);
+                    });
+                if (!r) {
+                    return;
+                }
+                this.sample = r.result.sample || null;
+                const sample = r.result.sample ? ` with sample ${r.result.sample} (unapproved)` : '; add samples with + on the sample tabs';
+                this.notify(`Created parser ${r.result.parser}${sample}.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
+                await this.afterWrite(r.files, r.result.parser);
+            } catch (err) {
+                this.stepFailed('Creating the parser', err);
+            } finally {
+                this.busy = false;
+            }
         }
 
         /**
