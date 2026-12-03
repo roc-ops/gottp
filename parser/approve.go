@@ -89,11 +89,28 @@ type ApproveResult struct {
 	// (sorted by sample), then the manifest: what each file holds now and
 	// what Approve would write.
 	Changes []Change `json:"changes"`
+	// CaptureWarnings warn, for a model-made template (provenance
+	// generator heuristic, model or hybrid), about each captured variable
+	// whose values look like ones the sample guard flags (a host name, an
+	// address, a MAC, ...) but that has neither a name the guard's field
+	// layer recognises nor a sensitive: tag: the guard and the anonymizer
+	// would miss its values. Each names the variable and the kind, never a
+	// value. They never block. Set by library.Approve (guard.CaptureWarnings)
+	// when the gates passed; absent otherwise.
+	CaptureWarnings []CaptureWarning `json:"capture_warnings,omitempty"`
 	// Files are the files to write: every change that isn't
 	// ChangeUnchanged, approved outputs first, then the manifest. Empty
 	// when the gates failed, or when the approved outputs and the stamp's
 	// gottp version are already current.
 	Files []File `json:"-"`
+}
+
+// CaptureWarning is one of ApproveResult.CaptureWarnings: a captured
+// variable, by its path, and the kind of value it captures. It carries no
+// value.
+type CaptureWarning struct {
+	Variable string `json:"variable"`
+	Kind     string `json:"kind"`
 }
 
 // Change is one file Approve or stamp would write, against the file in the

@@ -95,6 +95,30 @@ test('approve dialog shows hostile paths and outputs as text', () => {
     assert.match(text, /development build/);
 });
 
+test('approve dialog shows capture warnings above the diff, by variable and kind', () => {
+    const { el, nodes } = fakeEl();
+    const lineDiff = (a, b) => [['+ ', b]];
+    const result = {
+        kind: 'approve', parser: { path: 'example-os/1-2-3-a/show-hosts' }, gottp_version: 'v0.5.0', accepted: '2026-12-03T10:00:00Z',
+        changes: [{ path: 'example-os/1-2-3-a/show-hosts/expected/lab-1.json', status: 'new', data: '[]\n' }],
+        capture_warnings: [{ variable: `hosts.${EVIL}`, kind: 'hostname' }, { variable: 'hosts.y', kind: 'ipv4' }],
+    };
+    const wrap = dialogs.approveView(el, result, lineDiff);
+    noHTML(nodes);
+    const deep = n => [n.textContent, ...n.children.map(deep)].join(' ');
+    const texts = wrap.children.map(deep);
+    const warn = texts.findIndex(t => t.includes(`hosts.${EVIL}`) && t.includes('hostname'));
+    const ipv4 = texts.findIndex(t => t.includes('hosts.y') && t.includes('ipv4'));
+    const diff = texts.findIndex(t => t.includes('expected/lab-1.json: new'));
+    assert.ok(warn >= 0 && ipv4 >= 0, texts.join('\n'));
+    assert.ok(diff > warn && diff > ipv4, 'the warnings come before the diff');
+    assert.match(allText(nodes), /approve anyway/);
+    // No warnings: none shown.
+    const { el: el2, nodes: nodes2 } = fakeEl();
+    dialogs.approveView(el2, { ...result, capture_warnings: undefined }, lineDiff);
+    assert.doesNotMatch(allText(nodes2), /sensitive: tag/);
+});
+
 test('approve failures show hostile messages as text', () => {
     const { el, nodes } = fakeEl();
     dialogs.approveFailuresView(el, {

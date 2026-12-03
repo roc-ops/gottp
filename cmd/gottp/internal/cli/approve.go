@@ -113,6 +113,7 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("%s fails its gates, so nothing was approved", id)}
 	}
 	e.printChanges(res.Changes)
+	e.printCaptureWarnings(res)
 	if res.StampKept != "" {
 		e.printf("The stamp is kept: %s.\n", res.StampKept)
 	}
@@ -231,6 +232,21 @@ func (e *env) printChanges(changes []parser.Change) {
 				e.printf("    %s", l)
 			}
 		}
+	}
+}
+
+// printCaptureWarnings prints on stderr approve's warnings about a
+// model-made template's captured values that the guard would miss
+// (parser.ApproveResult.CaptureWarnings): by variable and kind, never a
+// value. They don't block.
+func (e *env) printCaptureWarnings(res *parser.ApproveResult) {
+	for _, w := range res.CaptureWarnings {
+		name := w.Variable[strings.LastIndex(w.Variable, ".")+1:]
+		article := "a"
+		if strings.ContainsRune("aeiou", rune(w.Kind[0])) {
+			article = "an"
+		}
+		fmt.Fprintf(e.inv.Stderr, "gottp approve: warning: variable %s captures values that look like %s %s, but a model made this template and the variable has neither a name the sample guard knows nor a sensitive: tag, so the guard and the anonymizer won't find its values. Add a tag to manifest.yaml (sensitive: {%s: %s}), or approve anyway.\n", w.Variable, article, w.Kind, name, w.Kind)
 	}
 }
 

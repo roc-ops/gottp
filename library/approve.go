@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/parser"
 )
 
@@ -49,7 +50,9 @@ type ApproveOptions struct {
 // that id names in the library at the root of fsys: the gates, then, if
 // they pass, the diff against the current approved output and the files
 // to write (approved outputs and the stamped manifest), library-relative.
-// It reads only and never writes.
+// It reads only and never writes. For a model-made template it warns
+// about captured values the guard would miss (guard.CaptureWarnings), in
+// the result's CaptureWarnings; a warning never blocks.
 //
 // The library must load cleanly: a broken library returns its
 // *parser.LoadError and nothing is approved. An id naming no parser
@@ -76,6 +79,13 @@ func Approve(fsys fs.FS, id ID, opts ApproveOptions) (*parser.ApproveResult, err
 	res, err := p.Approve(&parser.ApproveOptions{Sample: id.Sample, GottpVersion: opts.GottpVersion, Accepted: opts.Accepted})
 	if err != nil {
 		return nil, err
+	}
+	if res.Passed {
+		// A model-made template's variable names decide what the guard
+		// and the anonymizer find: warn about values they would miss.
+		if res.CaptureWarnings, err = guard.CaptureWarnings(p, id.Sample); err != nil {
+			return nil, err
+		}
 	}
 	res.SetLibrary(lib.Config.ID, digest)
 	return res, nil
