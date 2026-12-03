@@ -30,6 +30,22 @@ func runInit(_ context.Context, e *env, args []string) error {
 	if err := checkEmpty(dir); err != nil {
 		return err
 	}
+	if !*dryRun {
+		// The new library's write lock, so two inits of one folder (or
+		// a writer finding the library half made) can't interleave; then
+		// the folder is checked again under it.
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		unlock, err := e.lockFor(dir, false)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if err := checkEmpty(dir); err != nil {
+			return err
+		}
+	}
 	if *name == "" {
 		*name = filepath.Base(dir)
 	}

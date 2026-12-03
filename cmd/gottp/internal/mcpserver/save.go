@@ -333,6 +333,11 @@ const SaveWithheldMessage = "save_parser refused, nothing was written: this pars
 // fails on a sample: no sample, count, status or reason.
 const SaveGateMessage = "save_parser refused, nothing was written: a gate fails on a sample. A person can run gottp check to see which."
 
+// SaveLockedMessage is all save_parser says when another writer holds the
+// library's write lock: who holds it is for the person (the gottp command
+// says, naming the lock file).
+const SaveLockedMessage = "save_parser refused, nothing was written: another gottp command is writing the library (it holds the library's write lock, .gottp.lock). Try again when it has finished. If none is running, the lock is stale: a person can run gottp info on the library to see who held it and how to clear it."
+
 func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	lim := limitsOf(ctx)
 	if err := checkSize("template", &in.Template); err != nil {
@@ -340,6 +345,15 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	}
 	if err := checkSize("schema", in.Schema); err != nil {
 		return nil, err
+	}
+	if s.opts.Lock != nil {
+		// Before the library is read: the checks below and the write are
+		// one step for every other writer.
+		release, err := s.opts.Lock(s.opts.Root)
+		if err != nil {
+			return nil, failf(nil, "%s", SaveLockedMessage)
+		}
+		defer release()
 	}
 	id := identity{Platform: in.Platform, SoftwareVersion: in.SoftwareVersion, Command: in.Command}
 	dir, err := id.dir()

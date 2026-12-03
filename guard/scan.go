@@ -149,7 +149,11 @@ type Options struct {
 // layer parses each parser's samples (parser.Parser.Captures) and reads its
 // approved outputs, and flags the values of sensitive variables (the default
 // names, DefaultSensitive, and the manifest's sensitive tags). Dotfiles and
-// dot folders get the pattern layer too; only .git is skipped. A file that
+// dot folders get the pattern layer too; only .git and a library's write lock
+// (parser.LockFile, at the top) are skipped. In file and folder names the
+// pattern layer also flags the dashed forms of addresses and host names
+// (10-1-2-3, rtr1-corp-lab-zz), except in a parser's platform, software
+// version and command folders, which are named from its manifest. A file that
 // isn't UTF-8 text (or UTF-16 with a byte order mark, which is decoded), or
 // holds a NUL byte, is a problem. In guard.yaml the pattern layer scans
 // everything but the accepted values, and no acceptance covers what it finds
@@ -301,7 +305,8 @@ func ScanValues(fsys fs.FS, opts *Options) (*Result, []FoundValue, error) {
 	return res, out, nil
 }
 
-// walk lists the regular files of the scanned file system (all but .git),
+// walk lists the regular files of the scanned file system (all but .git
+// and a library's write lock, parser.LockFile),
 // sorted, and records its parser folders. A selected file that isn't a
 // regular file is a problem.
 func (s *scanner) walk(selected func(string) bool) ([]string, error) {
@@ -318,6 +323,12 @@ func (s *scanner) walk(selected func(string) bool) ([]string, error) {
 			return fs.SkipDir
 		}
 		if d.IsDir() {
+			return nil
+		}
+		// The write lock of a library at the top of fsys is the gottp
+		// command's own, short-lived bookkeeping (which process holds it),
+		// never part of the library.
+		if p == parser.LockFile {
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -349,6 +360,9 @@ type scanner struct {
 	// entries.
 	accepts  map[string][]Acceptance
 	findings []Finding
+	// manifestFolders are the parser folders and the folders above them
+	// (manifestFolder), made on first use.
+	manifestFolders map[string]bool
 	// pathsSeen are the paths whose segments patternPath scanned.
 	pathsSeen map[string]bool
 	// limits bound the field layer's parses (Options.Limits).
@@ -599,10 +613,32 @@ func (s *scanner) patternPath(file string) {
 				hits = append(hits, hit{value: m, kind: KindHostname})
 			}
 		}
+		// The dashed forms, but not in a parser's platform, software
+		// version and command folders: their names are made from the
+		// manifest's fields, which the guard scans in their own form
+		// (a four-part version such as 9.12.4.37 would otherwise flag
+		// its folder, 9-12-4-37, too).
+		if !s.manifestFolder(p) {
+			hits = append(hits, dashedHits(name)...)
+		}
 		for _, h := range hits {
 			s.add(Finding{File: p, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value, inPath: true})
 		}
 	}
+}
+
+// manifestFolder reports whether p is a parser folder or a folder above
+// one (its platform and software version folders in a library).
+func (s *scanner) manifestFolder(p string) bool {
+	if s.manifestFolders == nil {
+		s.manifestFolders = map[string]bool{}
+		for d := range s.parserDirs {
+			for ; d != "." && d != "" && !s.manifestFolders[d]; d = path.Dir(d) {
+				s.manifestFolders[d] = true
+			}
+		}
+	}
+	return s.manifestFolders[p]
 }
 
 // hostnameRe is a dotted name in a file or folder name: two labels or more,

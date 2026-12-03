@@ -41,6 +41,15 @@ func NewMCPServer(cfg MCPConfig) (*mcp.Server, error) {
 		opts.Write = func(root string, files []parser.File) error {
 			return replaceFiles(root, files, false)
 		}
+		opts.Lock = func(root string) (func(), error) {
+			l, err := lockLibrary(root, "mcp save_parser")
+			if err != nil {
+				return nil, err
+			}
+			// A lock it can't remove is reported, with the way to
+			// clear it, by the next writer.
+			return func() { l.release() }, nil
+		}
 	}
 	if cfg.Anonymize {
 		id, err := libraryIDOf(cfg.Library)
