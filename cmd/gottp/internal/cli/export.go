@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -51,7 +52,7 @@ func (e *env) exportUsage(w io.Writer) {
 func runExportBundle(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
-	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). A previous bundle there is what removed commands are found against, and is replaced")
+	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). Point it at the previous bundles: the revision rules (a module's revision moves to the export date when a command is added or removed or its namespace changes, and never goes back) compare against the bundle there, which is replaced. Only the files its bundle.yaml lists are removed; any other file there is refused")
 	base := fl.String("namespace-base", "", "the schema namespace base (default: each platform's, from platform.yaml or library.yaml)")
 	dryRun := fl.Bool("dry-run", false, "build and prove the bundles, list the files, and write nothing")
 	pos, err := e.parse(fl, args, -1)
@@ -68,11 +69,14 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 	if version == develVersion && !*dryRun {
 		return broken("this is a development build of gottp, with no version to record in bundle.yaml (--dry-run still works). Build one with a version, from the repository root:\n  %s\n(see CONTRIBUTING.md)", develBuildHint)
 	}
+	platforms, err := platformNames(pos)
+	if err != nil {
+		return err
+	}
 	root, err := e.findLibrary(*libFlag)
 	if err != nil {
 		return err
 	}
-	platforms, _ := selectionPaths(pos)
 	outDir, err := checkOutside(root, e.abs(*out), platforms)
 	if err != nil {
 		return err
@@ -81,7 +85,7 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 	// A previous bundle of each platform is read, and later replaced.
 	previous := map[string][]string{} // platform -> its files, bundle-relative
 	for _, p := range platforms {
-		files, err := previousBundleFiles(filepath.Join(outDir, filepath.FromSlash(p)))
+		files, err := previousBundleFiles(outDir, p)
 		if err != nil {
 			return err
 		}
@@ -152,7 +156,7 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 			}
 		}
 		for _, p := range platforms {
-			removeEmptyDirs(filepath.Join(outDir, filepath.FromSlash(p)))
+			removeEmptyDirs(filepath.Join(outDir, filepath.FromSlash(p)), previous[p])
 		}
 	}
 
@@ -205,11 +209,39 @@ func (e *env) printBundleFailures(res *library.BundleResult) {
 	}
 }
 
-// checkOutside resolves out (and the library root), through symlinks, and
-// refuses an output folder that is the library or inside it, or a
-// platform's bundle folder that holds the library. It returns out.
+// platformNames checks the platform arguments before anything is read: each
+// must name a platform folder at the top of the library (a cleaned
+// platform name, such as example-os), so no bundle folder lies outside
+// --out. A trailing slash or a leading ./ is allowed; a platform named
+// twice is exported once.
+func platformNames(args []string) ([]string, error) {
+	paths, typed := selectionPaths(args)
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range paths {
+		if p == "" || !fs.ValidPath(p) || p != parser.CleanName(p) {
+			return nil, broken("%q is not a platform folder name: name a platform folder at the top of the library, such as example-os (the cleaned platform name: lower case letters, digits and dashes)", typed[p])
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// checkOutside refuses an output folder that is the library or inside it,
+// or a platform's bundle folder that is the library or holds it. It
+// compares file identity (os.SameFile), not names, so a path naming the
+// library through a symlink, in another case on a case-insensitive
+// filesystem, or in another Unicode normalization is still caught. It
+// returns out.
 func checkOutside(root, out string, platforms []string) (string, error) {
 	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", broken("library %s: %v", root, err)
+	}
+	rootInfo, err := os.Stat(realRoot)
 	if err != nil {
 		return "", broken("library %s: %v", root, err)
 	}
@@ -217,21 +249,35 @@ func checkOutside(root, out string, platforms []string) (string, error) {
 	if err != nil {
 		return "", broken("--out %s: %v", out, err)
 	}
-	if within(realRoot, realOut) {
+	if ancestorIs(realOut, rootInfo) {
 		return "", broken("--out %s is inside the library at %s; a schema bundle is always written outside the library", out, root)
 	}
 	for _, p := range platforms {
-		if within(filepath.Join(realOut, filepath.FromSlash(p)), realRoot) {
+		fi, err := os.Stat(filepath.Join(realOut, filepath.FromSlash(p)))
+		if err != nil {
+			continue // a folder that doesn't exist holds no library
+		}
+		if ancestorIs(realRoot, fi) {
 			return "", broken("--out %s: the bundle folder for %s would hold the library at %s", out, p, root)
 		}
 	}
 	return out, nil
 }
 
-// within reports whether p is dir or inside it.
-func within(dir, p string) bool {
-	rel, err := filepath.Rel(dir, p)
-	return err == nil && (rel == "." || filepath.IsLocal(rel))
+// ancestorIs reports whether p, or a folder it is in, is the file target,
+// comparing each existing one by identity, from the deepest up to the
+// filesystem root.
+func ancestorIs(p string, target fs.FileInfo) bool {
+	for p = filepath.Clean(p); ; {
+		if fi, err := os.Stat(p); err == nil && os.SameFile(fi, target) {
+			return true
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return false
+		}
+		p = parent
+	}
 }
 
 // resolveExisting resolves the symlinks of the longest existing prefix of
@@ -259,11 +305,14 @@ func resolveExisting(p string) (string, error) {
 	}
 }
 
-// previousBundleFiles lists the files of a platform's previous bundle in
-// dir, bundle-relative. A missing or empty folder has none. A folder holding
-// anything but a bundle's files (bundle.yaml among them) is refused: the
-// export replaces a bundle and never touches other files.
-func previousBundleFiles(dir string) ([]string, error) {
+// previousBundleFiles lists the files of platform's previous bundle in
+// outDir, bundle-relative: the files its bundle.yaml lists, which are the
+// only files replacing it may remove. A missing or empty folder has none.
+// Any other file in the folder (or a folder with files but no bundle.yaml)
+// is refused before anything is written: the export replaces a bundle and
+// never touches other files.
+func previousBundleFiles(outDir, platform string) ([]string, error) {
+	dir := filepath.Join(outDir, filepath.FromSlash(platform))
 	fi, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -274,7 +323,14 @@ func previousBundleFiles(dir string) ([]string, error) {
 	if !fi.IsDir() {
 		return nil, broken("%s is not a folder; refusing to write a bundle there", dir)
 	}
-	var files []string
+	listed, err := library.PreviousBundleFiles(os.DirFS(outDir), platform)
+	if err != nil {
+		return nil, broken("%v; refusing to replace it", err)
+	}
+	known := map[string]bool{}
+	for _, f := range listed {
+		known[f] = true
+	}
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -284,42 +340,36 @@ func previousBundleFiles(dir string) ([]string, error) {
 		}
 		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
-		if !d.Type().IsRegular() || !library.IsBundleFile(rel) {
-			return broken("%s holds %s, which isn't a file of a schema bundle; refusing to write a bundle there (use an empty folder, or one holding only a previous bundle)", dir, rel)
+		switch {
+		case listed == nil:
+			return broken("%s holds %s but no %s, so it isn't a previous bundle; refusing to write a bundle there (use an empty folder, or one holding only a previous bundle)", dir, rel, library.BundleFile)
+		case !d.Type().IsRegular() || !known[rel]:
+			return broken("%s holds %s, which the previous bundle's bundle.yaml doesn't list, so it isn't a file of that bundle; refusing to write a bundle there, and nothing was written or removed (move it elsewhere first)", dir, rel)
 		}
-		files = append(files, rel)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if len(files) > 0 && !contains(files, library.BundleFile) {
-		return nil, broken("%s holds files but no %s, so it isn't a previous bundle; refusing to write a bundle there", dir, library.BundleFile)
-	}
-	return files, nil
+	return listed, nil
 }
 
-func contains(s []string, v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
+// removeEmptyDirs removes the folders under dir (not dir itself) that the
+// previous bundle's files were in, when they are now empty, deepest first.
+// A folder the previous bundle had no file in is never removed.
+func removeEmptyDirs(dir string, previous []string) {
+	set := map[string]bool{}
+	for _, f := range previous {
+		for d := path.Dir(f); d != "."; d = path.Dir(d) {
+			set[d] = true
 		}
 	}
-	return false
-}
-
-// removeEmptyDirs removes the empty folders under dir (not dir itself),
-// deepest first.
-func removeEmptyDirs(dir string) {
-	var dirs []string
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() && p != dir {
-			dirs = append(dirs, p)
-		}
-		return nil
-	})
+	dirs := make([]string, 0, len(set))
+	for d := range set {
+		dirs = append(dirs, d)
+	}
 	sort.Sort(sort.Reverse(sort.StringSlice(dirs)))
 	for _, d := range dirs {
-		_ = os.Remove(d) // fails, as wanted, when the folder isn't empty
+		_ = os.Remove(filepath.Join(dir, filepath.FromSlash(d))) // fails, as wanted, when the folder isn't empty
 	}
 }

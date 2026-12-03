@@ -169,7 +169,7 @@ func TestExportBundleRefusesAFolderThatIsNotABundle(t *testing.T) {
 	writeTree(t, out, map[string]string{"example-os/notes.txt": "mine\n"})
 	before := treeSnapshot(t, out)
 	r := runExport(t, root, "--out", out, "example-os")
-	if r.code != 2 || !strings.Contains(r.stderr, "isn't a file of a schema bundle") {
+	if r.code != 2 || !strings.Contains(r.stderr, "isn't a previous bundle") {
 		t.Fatalf("want exit 2, got %+v", r)
 	}
 	if after := treeSnapshot(t, out); !reflect.DeepEqual(before, after) {
