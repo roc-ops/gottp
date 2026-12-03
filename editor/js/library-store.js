@@ -139,7 +139,9 @@
      * normalizeChangeSet checks a change set and returns it with its files
      * sorted by path and their data as bytes. A change set has a reason
      * (what the save was: "edit template", "approved sample edge-1") and at
-     * least one file; every path is a library path, at most once.
+     * least one file; every path is a library path, at most once. Its
+     * optional reads list files the change was made from without writing
+     * them; a save checks them as it checks the files it writes.
      */
     function normalizeChangeSet(changeSet) {
         if (!changeSet || typeof changeSet.reason !== 'string' || changeSet.reason.trim() === '') {
@@ -162,7 +164,19 @@
             out.push({ path: f.path, data: f.data === null ? null : toBytes(f.data) });
         }
         out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-        return { reason: changeSet.reason.trim(), files: out };
+        // reads are files the change was made from but doesn't write (an
+        // approval's template and samples): the save is refused when one of
+        // them changed since it was read, too.
+        const reads = [];
+        for (const p of Array.isArray(changeSet.reads) ? changeSet.reads : []) {
+            if (!isLibraryPath(p)) {
+                throw new StoreError(`not a library file: ${JSON.stringify(p)}`);
+            }
+            if (!seen.has(p) && !reads.includes(p)) {
+                reads.push(p);
+            }
+        }
+        return { reason: changeSet.reason.trim(), files: out, reads: sortPaths(reads) };
     }
 
     /**
@@ -669,10 +683,10 @@
         }
 
         /**
-         * save writes one named change set: {reason, files: [{path, data}]}
-         * (data null deletes the file). The store refuses it with a
-         * ConflictError, writing nothing, when any file it touches changed
-         * since it was read; a StoreError refuses anything but library
+         * save writes one named change set: {reason, files: [{path, data}],
+         * reads?: [path]} (data null deletes the file). The store refuses it
+         * with a ConflictError, writing nothing, when any file it touches or
+         * reads changed since it was read; a StoreError refuses anything but library
          * files. A PartialWriteError says which files were written: the
          * session records those as saved, so the next save of them isn't
          * taken for a conflict. Returns the change set's record.
@@ -680,7 +694,7 @@
         async save(changeSet) {
             const cs = normalizeChangeSet(changeSet);
             try {
-                await this.store.writeChangeSet(cs, this.expected(cs.files.map(f => f.path)));
+                await this.store.writeChangeSet(cs, this.expected(cs.files.map(f => f.path).concat(cs.reads)));
             } catch (err) {
                 if (err instanceof PartialWriteError) {
                     await this.recordSaved(cs.files.filter(f => err.written.includes(f.path)));

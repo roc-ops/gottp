@@ -1,0 +1,380 @@
+// Tests for editor/js/key-store.js and editor/js/library-steps.js: the
+// browser key store, and the person steps and ways out over the real engine
+// (the committed gottp.wasm, loaded by ./engine.js) and fakes of IndexedDB
+// and the File System Access API. Run from the repo root:
+//   node --test editor/test/*.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const ls = require('../js/library-store.js');
+const { KeyStore, MissingKeyError } = require('../js/key-store.js');
+const steps = require('../js/library-steps.js');
+const { FakeDirectoryHandle, FakeIndexedDB } = require('./fakes.js');
+const { engine } = require('./engine.js');
+
+const enc = s => new TextEncoder().encode(s);
+const dec = b => new TextDecoder().decode(b);
+
+const ID = '0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b';
+const P = 'other-os/9-0/show-arp';
+const ARP = 'example-os/1-2-3-a/show-interfaces-brief';
+const KEY = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+const BY = 'Test Person';
+const AT = '2026-12-03T10:00:00Z';
+const MAC1 = '02:00:5e:10:00:01';
+
+// An invented library: documentation-range addresses, and locally
+// administered MACs (which the guard flags, so the export is blocked).
+const LIBRARY = {
+    'library.yaml': `format_version: 1\nid: ${ID}\nname: example-parsers\n`,
+    'other-os/platform.yaml': 'platform: Other-OS\n',
+    [`${P}/manifest.yaml`]: 'format_version: 1\nplatform: Other-OS\nsoftware_version: "9.0"\ncommand: show arp\ncommand_stem: show-arp\nprovenance:\n  generator: human\nsamples:\n  dist-1:\n    software_version: "9.0"\n    version_source: asserted\n',
+    [`${P}/template.ttp`]: '<group name="arp*">\n{{ ip | IP }} {{ mac | MAC }} {{ interface | re("Gi\\\\S+") }}\n</group>\n',
+    [`${P}/samples/dist-1.txt`]: `192.0.2.10 ${MAC1} Gi0/0\n198.51.100.20 02:00:5e:10:00:02 Gi0/1\n`,
+    [`${P}/expected/dist-1.json`]: `[{"arp": [{"interface": "Gi0/0", "ip": "192.0.2.10", "mac": "${MAC1}"}, {"interface": "Gi0/1", "ip": "198.51.100.20", "mac": "02:00:5e:10:00:02"}]}]\n`,
+    'example-os/platform.yaml': 'platform: Example OS\n',
+    [`${ARP}/manifest.yaml`]: 'format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show interfaces brief\ncommand_stem: show-interfaces-brief\nprovenance:\n  generator: human\nsamples:\n  edge-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n',
+    [`${ARP}/template.ttp`]: '<group name="interfaces*">\n{{ name }} {{ ip | IP }} {{ status }}\n</group>\n',
+    [`${ARP}/samples/edge-1.txt`]: 'Gi0/0 192.0.2.1 up\n',
+};
+
+function libraryMap(extra = {}) {
+    return new Map(Object.entries(Object.assign({}, LIBRARY, extra)).map(([p, s]) => [p, enc(s)]));
+}
+
+async function workingCopy(idb, files = libraryMap()) {
+    const wc = await ls.WorkingCopyStore.open(idb, { dbName: 'wc-test' });
+    await wc.replaceAll(files, { name: 'example.zip' });
+    return wc;
+}
+
+/** context opens a session over store, as the editor's library mode does. */
+async function context(store, eng, keys) {
+    const session = new ls.LibrarySession(store);
+    const files = await session.open();
+    return { session, engine: eng, keys, files, libraryId: ID };
+}
+
+async function refreshed(ctx) {
+    ctx.files = await ctx.session.readAll();
+    return ctx;
+}
+
+function bytesHold(bytes, text) {
+    return Buffer.from(bytes).includes(Buffer.from(text));
+}
+
+// ---- The key store ------------------------------------------------------
+
+test('key store: a missing key fails loudly', async () => {
+    const keys = await KeyStore.open(new FakeIndexedDB());
+    assert.equal(await keys.getKey(ID), null);
+    await assert.rejects(keys.requireKey(ID), err => err instanceof MissingKeyError && /no anonymizer key/.test(err.message));
+});
+
+test('key store: keeps a key, never replaces a different one', async () => {
+    const keys = await KeyStore.open(new FakeIndexedDB());
+    await keys.setKey(ID, KEY);
+    assert.equal(await keys.requireKey(ID), KEY);
+    await keys.setKey(ID, KEY); // the same key again is fine
+    await assert.rejects(keys.setKey(ID, 'f'.repeat(64)), /different anonymizer key/);
+    assert.equal(await keys.requireKey(ID), KEY);
+    await assert.rejects(keys.setKey(ID, 'not a key'), /not an anonymizer key/);
+    await assert.rejects(keys.getKey(''), /no id/);
+});
+
+test('key store: keys and originals live in their own database, never in the working copy', async () => {
+    const idb = new FakeIndexedDB();
+    const wc = await workingCopy(idb);
+    const keys = await KeyStore.open(idb);
+    await keys.setKey(ID, KEY);
+    await keys.addRun(ID, { at: AT, what: 'test', mapping: [{ kind: 'mac', original: MAC1, fake: '02:aa:bb:cc:dd:ee' }], originals: { [`${P}/samples/dist-1.txt`]: enc(LIBRARY[`${P}/samples/dist-1.txt`]) } });
+    // The working copy's database holds only library files and its state.
+    assert.deepEqual(idb.keys('wc-test', 'files'), Object.keys(LIBRARY).sort());
+    assert.deepEqual(idb.keys('wc-test', 'meta'), ['state']);
+    for (const p of await wc.listFiles()) {
+        assert.equal(bytesHold(await wc.readFile(p), KEY), false, `${p} holds the key`);
+    }
+    assert.deepEqual(idb.keys('gottp-anonymizer-keys', 'keys'), [ID]);
+    const runs = await keys.runs(ID);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].mapping[0].original, MAC1);
+    assert.equal(dec(runs[0].originals[`${P}/samples/dist-1.txt`]), LIBRARY[`${P}/samples/dist-1.txt`]);
+});
+
+// ---- The steps over the real engine --------------------------------------
+
+test('zip export: blocked, anonymized on the way out, the key and mapping stay out of the zip and the working copy', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const idb = new FakeIndexedDB();
+    const wc = await workingCopy(idb);
+    const keys = await KeyStore.open(idb);
+    const ctx = await context(wc, bridge, keys);
+
+    const blocked = await steps.exportZip(ctx);
+    assert.equal(blocked.status, 'blocked');
+    assert.ok(blocked.result.guard.findings.length > 0);
+    for (const f of blocked.result.guard.findings) {
+        assert.equal(f.preview.includes(MAC1), false, 'a preview holds the value');
+    }
+
+    // Anonymizing needs the key: a missing key fails loudly.
+    await assert.rejects(steps.exportZip(ctx, { anonymize: true, by: BY, at: AT }), MissingKeyError);
+
+    await keys.setKey(ID, KEY);
+    const out = await steps.exportZip(ctx, { anonymize: true, by: BY, at: AT });
+    assert.equal(out.status, 'exported', JSON.stringify(out));
+    assert.equal(out.result.anonymized, true);
+    assert.equal(bytesHold(out.data, KEY), false, 'the zip holds the key');
+    assert.equal(bytesHold(out.data, MAC1), false, 'the zip holds a real value');
+
+    // The zip reads back through the engine, with the digest it names.
+    const imp = await bridge.engineImportZip(out.data);
+    assert.equal(imp.error, '');
+    assert.equal(imp.result.digest, out.result.digest);
+    for (const [p, b] of Object.entries(imp.files)) {
+        assert.equal(bytesHold(b, KEY), false, `${p} holds the key`);
+        assert.equal(bytesHold(b, MAC1), false, `${p} holds a real value`);
+    }
+
+    // The mapping went to the key store; the working copy is as it was
+    // (an anonymized copy left), and not marked exported.
+    const runs = await keys.runs(ID);
+    assert.equal(runs.length, 1);
+    assert.ok(runs[0].mapping.some(m => m.original === MAC1));
+    for (const p of await wc.listFiles()) {
+        assert.equal(bytesHold(await wc.readFile(p), KEY), false);
+    }
+    assert.equal(dec(await wc.readFile(`${P}/samples/dist-1.txt`)), LIBRARY[`${P}/samples/dist-1.txt`]);
+    assert.deepEqual(idb.keys('wc-test', 'files'), Object.keys(LIBRARY).sort());
+});
+
+test('guard accept: each finding accepted, the export passes verbatim and marks the working copy exported', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const idb = new FakeIndexedDB();
+    const wc = await workingCopy(idb);
+    const ctx = await context(wc, bridge, await KeyStore.open(idb));
+    for (const value of [MAC1, '02:00:5e:10:00:02']) {
+        const sc = await steps.scan(ctx);
+        const f = sc.result.findings.find(x => x.kind === 'mac');
+        const r = await steps.accept(ctx, f, { value, reason: 'Invented for tests.', by: BY, at: AT, scope: 'library' });
+        assert.equal(r.status, 'accepted', JSON.stringify(r));
+        assert.deepEqual(r.files.map(x => x.path), ['guard.yaml']);
+        await refreshed(ctx);
+    }
+    assert.equal((await steps.scan(ctx)).status, 'passed');
+    const hist = await wc.history();
+    assert.match(hist[hist.length - 1].reason, /^guard accept mac in /);
+    await wc.replaceAll(ctx.files, { name: 'x.zip' }); // as if imported
+    await ctx.session.save({ reason: 'edit', files: [{ path: 'README.md', data: enc('# x\n') }] });
+    await refreshed(ctx);
+    assert.equal(await wc.changedSinceExport(), true);
+    const out = await steps.exportZip(ctx);
+    assert.equal(out.status, 'exported');
+    assert.equal(out.result.anonymized, false);
+    assert.equal(await wc.changedSinceExport(), false);
+    assert.match(out.fileName, /^example-parsers-[0-9a-f]{12}\.zip$/);
+});
+
+test('approve: the diff is shown first; cancelling or a development build writes nothing', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const dir = new FakeDirectoryHandle('lib');
+    for (const [p, s] of Object.entries(LIBRARY)) {
+        await dir.put(p, s);
+    }
+    dir.writes.length = 0;
+    const ctx = await context(new ls.FolderStore(dir), bridge, null);
+    let shown = null;
+    const cancelled = await steps.approve(ctx, `${ARP}/samples/edge-1`, { accepted: AT, confirm: async (r) => { shown = r; return false; } });
+    assert.equal(cancelled.status, 'cancelled');
+    assert.equal(shown.kind, 'approve');
+    assert.ok(shown.changes.some(c => c.path === `${ARP}/expected/edge-1.json` && c.status === 'new'));
+    assert.deepEqual(dir.writes, []);
+
+    // The committed gottp.wasm is a development build: it shows the diff,
+    // and refuses to approve, as the gottp command does.
+    const devel = await steps.approve(ctx, `${ARP}/samples/edge-1`, { accepted: AT, confirm: async () => true });
+    assert.equal(devel.status, 'error');
+    assert.match(devel.error, /development build/);
+    assert.deepEqual(dir.writes, []);
+});
+
+test('approve: with a versioned engine, writes the files the diff showed as one change set, refusing if the parser changed', async (t) => {
+    // A fake engine stands in for a release build: the bridge tests check
+    // that the real one returns the engine's files.
+    const idb = new FakeIndexedDB();
+    const wc = await workingCopy(idb);
+    const ctx = await context(wc, null, null);
+    const approved = `[{"interfaces": []}]\n`;
+    const result = { kind: 'approve', passed: true, changes: [{ path: `${ARP}/expected/edge-1.json`, status: 'new', data: approved }, { path: `${ARP}/manifest.yaml`, status: 'changed', data: 'm' }] };
+    const calls = [];
+    ctx.engine = {
+        engineApprove: async (_files, o) => {
+            calls.push(o);
+            return o.dry_run
+                ? { result, error: '', problems: [], files: null }
+                : { result, error: '', problems: [], files: { [`${ARP}/expected/edge-1.json`]: enc(approved), [`${ARP}/manifest.yaml`]: enc('m') } };
+        },
+    };
+    const r = await steps.approve(ctx, `${ARP}/samples/edge-1`, { accepted: AT, confirm: async () => true });
+    assert.equal(r.status, 'approved');
+    assert.deepEqual(calls.map(c => [c.dry_run, c.accepted]), [[true, AT], [false, AT]]);
+    assert.equal(dec(await wc.readFile(`${ARP}/expected/edge-1.json`)), approved);
+    const hist = await wc.history();
+    assert.equal(hist[hist.length - 1].reason, `approve sample edge-1 of ${ARP}`);
+
+    // The template changed since it was read: the approval is refused.
+    const ctx2 = await context(wc, ctx.engine, null);
+    const other = new ls.LibrarySession(wc);
+    await other.open();
+    await other.save({ reason: 'edit elsewhere', files: [{ path: `${ARP}/template.ttp`, data: enc('changed\n') }] });
+    await assert.rejects(steps.approve(ctx2, ARP, { accepted: AT, confirm: async () => true }), ls.ConflictError);
+});
+
+test('anonymize in place: the originals and mapping go to the key store, the library gets the fakes', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const idb = new FakeIndexedDB();
+    const wc = await workingCopy(idb);
+    const keys = await KeyStore.open(idb);
+    const ctx = await context(wc, bridge, keys);
+    await assert.rejects(steps.anonymizeInPlace(ctx, [P], { by: BY, at: AT }), MissingKeyError);
+    await keys.setKey(ID, KEY);
+    const r = await steps.anonymizeInPlace(ctx, [P], { by: BY, at: AT });
+    assert.equal(r.status, 'anonymized', JSON.stringify(r));
+    await refreshed(ctx);
+    assert.equal(bytesHold(ctx.files.get(`${P}/samples/dist-1.txt`), MAC1), false);
+    for (const [p, b] of ctx.files) {
+        assert.equal(bytesHold(b, KEY), false, `${p} holds the key`);
+    }
+    const runs = await keys.runs(ID);
+    assert.equal(runs.length, 1);
+    assert.equal(dec(runs[0].originals[`${P}/samples/dist-1.txt`]), LIBRARY[`${P}/samples/dist-1.txt`]);
+    assert.equal((await steps.scan(ctx, [P])).status, 'passed');
+    // Never twice: the engine refuses a named, already-anonymized parser.
+    const again = await steps.anonymizeInPlace(ctx, [P], { by: BY, at: AT });
+    assert.equal(again.status, 'refused');
+});
+
+test('keys: new, export and import go through the engine, as gottp anonymize key does', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const keys = await KeyStore.open(new FakeIndexedDB());
+    const ctx = { engine: bridge, keys, libraryId: ID };
+    await assert.rejects(steps.exportKey(ctx), MissingKeyError);
+    const k = await steps.newKey(ctx);
+    assert.match(k, /^[0-9a-f]{64}$/);
+    await assert.rejects(steps.newKey(ctx), /never replaced/);
+    const file = await steps.exportKey(ctx);
+    assert.equal(dec(file), `${k}\n`);
+
+    const other = { engine: bridge, keys: await KeyStore.open(new FakeIndexedDB()), libraryId: ID };
+    assert.equal(await steps.importKey(other, file), k);
+    await assert.rejects(steps.importKey(other, enc('not a key\n')), /not an anonymizer key/);
+    await assert.rejects(steps.importKey(other, enc(`${'f'.repeat(64)}\n`)), /different anonymizer key/);
+});
+
+test('new library: the engine writes library.yaml with a fresh id', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const a = await steps.newLibraryFiles(bridge, { name: 'lab parsers' });
+    const b = await steps.newLibraryFiles(bridge, { name: 'lab parsers' });
+    assert.equal(a.status, 'ok');
+    assert.deepEqual([...a.files.keys()], ['library.yaml']);
+    assert.match(dec(a.files.get('library.yaml')), /^format_version: 1\nid: [0-9a-f-]{36}\nname: lab parsers\n/);
+    assert.notEqual(a.result.id, b.result.id);
+    assert.equal((await steps.newLibraryFiles(bridge, { name: '' })).status, 'error');
+});
+
+// ---- The Generate panel's save -------------------------------------------
+
+function generated(extra = {}) {
+    return Object.assign({
+        platform: 'Other-OS',
+        software_version: '9.0',
+        command: 'show ip arp',
+        template: '<group name="arp">\n{{ ip }} {{ mac }}\n</group>\n',
+        schema: null,
+        provenance: { model_id: 'example-model', model_version: '1', generator_version: 'prompt-1' },
+        samples: [{ name: 'lab-1', text: '192.0.2.1 02:00:00:aa:bb:cc\n' }],
+        created: AT,
+    }, extra);
+}
+
+test('Generate save: writes template, manifest and samples at the derived path, never expected/', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const dir = new FakeDirectoryHandle('lib');
+    for (const [p, s] of Object.entries(LIBRARY)) {
+        await dir.put(p, s);
+    }
+    dir.writes.length = 0;
+    const ctx = await context(new ls.FolderStore(dir), bridge, null);
+    let shownPath = null;
+    const r = await steps.saveGenerated(ctx, generated(), { showPath: p => { shownPath = p; }, confirmReplace: async () => { throw new Error('asked to replace a new parser'); } });
+    assert.equal(r.status, 'saved', JSON.stringify(r));
+    assert.equal(shownPath, 'other-os/9-0/show-ip-arp');
+    assert.deepEqual(dir.writes.sort(), ['manifest.yaml', 'samples/lab-1.txt', 'template.ttp'].map(f => `other-os/9-0/show-ip-arp/${f}`));
+    assert.equal(dir.writes.some(p => p.includes('/expected/')), false);
+    const manifest = (await dir.get('other-os/9-0/show-ip-arp/manifest.yaml'));
+    assert.match(manifest, /generator: model/);
+    assert.match(manifest, /model_id: example-model/);
+    assert.doesNotMatch(manifest, /gottp_version|accepted/);
+
+    // Replacing asks first: no, and nothing is written.
+    dir.writes.length = 0;
+    await refreshed(ctx);
+    let asked = null;
+    const no = await steps.saveGenerated(ctx, generated({ command: 'show arp', samples: [{ name: 'lab-2', text: '192.0.2.7 02:00:00:aa:bb:dd Gi0/7\n' }] }), { confirmReplace: async (res) => { asked = res; return false; } });
+    assert.equal(no.status, 'cancelled');
+    assert.equal(asked.replaces, true);
+    assert.equal(asked.previous.generator, 'human');
+    assert.deepEqual(dir.writes, []);
+
+    // Yes: the earlier provenance is recorded, and still no expected/.
+    const yes = await steps.saveGenerated(ctx, generated({ command: 'show arp', samples: [{ name: 'lab-2', text: '192.0.2.7 02:00:00:aa:bb:dd Gi0/7\n' }] }), { confirmReplace: async () => true });
+    assert.equal(yes.status, 'saved');
+    assert.deepEqual(dir.writes.sort(), [`${P}/manifest.yaml`, `${P}/samples/lab-2.txt`, `${P}/template.ttp`]);
+    const m2 = (await dir.get(`${P}/manifest.yaml`));
+    assert.match(m2, /previous:\n\s+generator: human/);
+    assert.equal((await dir.get(`${P}/expected/dist-1.json`)), LIBRARY[`${P}/expected/dist-1.json`]);
+});
+
+test('Generate save: refuses an engine answer holding expected/ or guard.yaml, writing nothing', async () => {
+    const idb = new FakeIndexedDB();
+    const wc = await workingCopy(idb);
+    const ctx = await context(wc, null, null);
+    for (const bad of [`${P}/expected/lab-1.json`, `${P}/guard.yaml`, 'other-os/9-0/elsewhere/template.ttp']) {
+        ctx.engine = {
+            engineSaveGenerated: async () => ({ result: { path: P, replaces: false }, error: '', problems: [], files: { [`${P}/template.ttp`]: enc('t'), [bad]: enc('{}') } }),
+        };
+        const r = await steps.saveGenerated(ctx, generated(), {});
+        assert.equal(r.status, 'error');
+        assert.match(r.error, /refusing to write/);
+    }
+    assert.deepEqual(await wc.history(), []);
+});
