@@ -1,0 +1,1238 @@
+/**
+ * Library mode: the editor with a parser library open.
+ *
+ * One library is open at a time, from a folder (File System Access API) or
+ * from a zip kept as a working copy in IndexedDB. It is read and saved only
+ * through LibraryStore's store interface and LibrarySession. Every pass or
+ * fail mark, digest and verdict shown here is the engine's, through the
+ * WebAssembly bridge (wasmBridge.engine*): this file only displays them.
+ *
+ * With no library open, nothing here runs and the editor is the scratch pad
+ * it always was: the scratch pad's template, input and YANG modules are put
+ * aside while a library is open and put back when it closes.
+ */
+(function (root) {
+    'use strict';
+
+    const { FolderStore, WorkingCopyStore, LibrarySession, ConflictError, PartialWriteError, badgeOf } = root.LibraryStore;
+
+    const OPEN_KEY = 'gottp-library-open'; // 'zip' while the working copy is open
+    const enc = s => new TextEncoder().encode(s);
+    const dec = b => new TextDecoder().decode(b);
+
+    /**
+     * rawTextProblem says why bytes can't be edited as text without changing
+     * them (a text area holds a string, and saving encodes it as UTF-8 with
+     * no BOM), or null when they can.
+     */
+    function rawTextProblem(bytes) {
+        if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+            return 'it starts with a UTF-8 byte order mark';
+        }
+        try {
+            new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        } catch (err) {
+            return "it isn't valid UTF-8";
+        }
+        return null;
+    }
+
+    function el(tag, attrs = {}, ...children) {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+            if (k === 'class') {
+                e.className = v;
+            } else if (k === 'text') {
+                e.textContent = v;
+            } else if (k.startsWith('on')) {
+                e.addEventListener(k.slice(2), v);
+            } else if (v !== undefined && v !== null && v !== false) {
+                e.setAttribute(k, v === true ? '' : v);
+            }
+        }
+        for (const c of children) {
+            if (c !== null && c !== undefined) {
+                e.append(c);
+            }
+        }
+        return e;
+    }
+
+    function shortDigest(d) {
+        return d ? d.replace(/^sha256:/, '').slice(0, 12) : '';
+    }
+
+    function filesObject(map) {
+        const o = {};
+        for (const [p, b] of map) {
+            o[p] = b;
+        }
+        return o;
+    }
+
+    /** verdictOf reads a check result as `gottp test` prints it. */
+    function verdictOf(check) {
+        if (!check) {
+            return 'unknown';
+        }
+        const failed = check.failures.length > 0 || check.samples.some(s => s.status === 'fail');
+        if (failed) {
+            return 'fail';
+        }
+        return check.passed ? 'pass' : 'unapproved';
+    }
+
+    const VERDICT_TEXT = {
+        pass: 'passes',
+        fail: 'fails',
+        unapproved: 'has unapproved samples',
+        unknown: 'not checked',
+    };
+
+    /** A minimal line diff (LCS) for the conflict dialog. */
+    function lineDiff(a, b) {
+        const x = a.split('\n');
+        const y = b.split('\n');
+        if (x.length * y.length > 4e6) {
+            return null;
+        }
+        const n = x.length;
+        const m = y.length;
+        const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+        for (let i = n - 1; i >= 0; i--) {
+            for (let j = m - 1; j >= 0; j--) {
+                L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+            }
+        }
+        const out = [];
+        let i = 0;
+        let j = 0;
+        while (i < n && j < m) {
+            if (x[i] === y[j]) {
+                out.push(['  ', x[i]]);
+                i++;
+                j++;
+            } else if (L[i + 1][j] >= L[i][j + 1]) {
+                out.push(['- ', x[i++]]);
+            } else {
+                out.push(['+ ', y[j++]]);
+            }
+        }
+        while (i < n) {
+            out.push(['- ', x[i++]]);
+        }
+        while (j < m) {
+            out.push(['+ ', y[j++]]);
+        }
+        return out;
+    }
+
+    class LibraryMode {
+        constructor(app) {
+            this.app = app;
+            this.session = null;
+            this.store = null;
+            this.files = null; // Map<path, Uint8Array>: the library as read or saved
+            this.loaded = null; // the engine's load result
+            this.problems = [];
+            this.test = null; // the engine's test result
+            this.checks = new Map(); // parser path → check result
+            this.current = null; // the open parser's entry
+            this.sample = null; // the open sample's name
+            this.drafts = new Map(); // parser path → {template?, samples: {name: text}}
+            this.applying = false; // true while the editor's panes are set from the library
+            this.scratch = null; // the scratch pad, put aside
+            this.verdictTimer = null;
+            this.verdictSeq = 0;
+            this.busy = false;
+            this.setupDOM();
+            this.restoreWorkingCopy();
+        }
+
+        isOpen() {
+            return this.session !== null;
+        }
+
+        /** show shows or hides a toolbar element and its menu item. */
+        show(elem, on) {
+            elem.hidden = !on;
+            if (elem.parentElement && elem.parentElement.classList.contains('menu-item')) {
+                elem.parentElement.hidden = !on;
+            }
+        }
+
+        // ---- DOM --------------------------------------------------------
+
+        setupDOM() {
+            const $ = id => document.getElementById(id);
+            this.ui = {
+                badge: $('library-mode-badge'),
+                save: $('library-save-button'),
+                sidebar: $('library-sidebar'),
+                name: $('library-name'),
+                digest: $('library-digest'),
+                summary: $('library-summary'),
+                tree: $('library-tree'),
+                problems: $('library-problems'),
+                sampleSelect: $('library-sample-select'),
+                approvedPane: $('library-approved-pane'),
+                verdict: $('library-verdict'),
+                approved: $('library-approved'),
+                parserTitle: $('library-parser-title'),
+                zipInput: $('library-zip-input'),
+                openFolder: $('library-open-folder-btn'),
+                openWorkingCopy: $('library-open-working-copy-btn'),
+                close: $('library-close-btn'),
+                discard: $('library-discard-btn'),
+            };
+            if (!('showDirectoryPicker' in window)) {
+                this.ui.openFolder.classList.add('disabled');
+                this.ui.openFolder.title = 'Opening a folder needs the File System Access API (Chromium browsers). Import a zip instead.';
+            }
+            this.ui.openFolder.addEventListener('click', e => {
+                e.preventDefault();
+                this.openFolder();
+            });
+            $('library-import-zip-btn').addEventListener('click', e => {
+                e.preventDefault();
+                this.ui.zipInput.value = '';
+                this.ui.zipInput.click();
+            });
+            this.ui.zipInput.addEventListener('change', () => {
+                const f = this.ui.zipInput.files && this.ui.zipInput.files[0];
+                if (f) {
+                    this.importZip(f);
+                }
+            });
+            this.ui.openWorkingCopy.addEventListener('click', e => {
+                e.preventDefault();
+                this.openWorkingCopy();
+            });
+            this.ui.close.addEventListener('click', e => {
+                e.preventDefault();
+                this.close();
+            });
+            this.ui.discard.addEventListener('click', e => {
+                e.preventDefault();
+                this.discardWorkingCopy();
+            });
+            this.ui.save.addEventListener('click', () => this.saveCurrent());
+            this.ui.sampleSelect.addEventListener('change', () => this.selectSample(this.ui.sampleSelect.value));
+
+            document.addEventListener('keydown', e => {
+                const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+                const mod = isMac ? e.metaKey : e.ctrlKey;
+                if (mod && (e.key === 's' || e.key === 'S') && this.isOpen()) {
+                    e.preventDefault();
+                    this.saveCurrent();
+                }
+            });
+            window.addEventListener('beforeunload', e => {
+                if (this.isOpen() && this.unsavedParsers().length > 0) {
+                    e.preventDefault();
+                    e.returnValue = '';
+                }
+            });
+            window.addEventListener('focus', () => this.rescan());
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                    this.rescan();
+                }
+            });
+            this.updateMenu();
+        }
+
+        async workingCopyStore() {
+            if (!this.wcStore) {
+                this.wcStore = await WorkingCopyStore.open(indexedDB);
+            }
+            return this.wcStore;
+        }
+
+        async updateMenu() {
+            const open = this.isOpen();
+            this.ui.close.style.display = open ? '' : 'none';
+            let hasWC = false;
+            try {
+                hasWC = await (await this.workingCopyStore()).hasLibrary();
+            } catch (err) {
+                hasWC = false;
+            }
+            const wcOpen = open && this.store !== null && this.store === this.wcStore;
+            this.ui.openWorkingCopy.style.display = hasWC && !wcOpen ? '' : 'none';
+            this.ui.discard.style.display = hasWC ? '' : 'none';
+        }
+
+        notify(message, type = 'info') {
+            this.app.showNotification(message, type);
+        }
+
+        // ---- Opening and closing ----------------------------------------
+
+        confirmDropUnsaved(action) {
+            const unsaved = this.unsavedParsers();
+            if (unsaved.length === 0) {
+                return true;
+            }
+            return window.confirm(`${unsaved.length} parser${unsaved.length > 1 ? 's have' : ' has'} unsaved changes (${unsaved.join(', ')}). ${action} anyway and lose them?`);
+        }
+
+        async openFolder() {
+            if (!('showDirectoryPicker' in window)) {
+                this.notify('Opening a folder needs the File System Access API (Chromium browsers). Import a zip instead.', 'warning');
+                return;
+            }
+            if (!this.confirmDropUnsaved('Open another library')) {
+                return;
+            }
+            let dir;
+            try {
+                dir = await window.showDirectoryPicker({ id: 'gottp-library', mode: 'readwrite' });
+            } catch (err) {
+                return; // cancelled
+            }
+            try {
+                const store = new FolderStore(dir);
+                if ((await store.readFile('library.yaml')) === null) {
+                    this.notify(`${dir.name} holds no library.yaml at its root: choose a parser library's root folder`, 'error');
+                    return;
+                }
+                await this.openStore(store);
+            } catch (err) {
+                this.notify(`Couldn't open ${dir.name}: ${err.message}`, 'error');
+            }
+        }
+
+        /**
+         * importZip imports a library zip into the working copy. The working
+         * copy is replaced only once the engine has read the whole zip, in
+         * one transaction; the open library is left only after that, so a
+         * failed import leaves everything as it was and says why.
+         */
+        async importZip(file) {
+            if (!this.confirmDropUnsaved('Import a zip')) {
+                return;
+            }
+            let wc;
+            try {
+                wc = await this.workingCopyStore();
+                if (await wc.hasLibrary()) {
+                    const changed = await wc.changedSinceExport();
+                    const note = changed ? ' It has changes since it was last exported.' : '';
+                    if (!window.confirm(`Importing ${file.name} replaces the working copy kept in this browser.${note} Replace it?`)) {
+                        return;
+                    }
+                }
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                const res = await wasmBridge.engineImportZip(bytes);
+                if (res.error || !res.files) {
+                    this.showProblemsDialog(`Couldn't import ${file.name}: nothing was imported`, res.error, res.problems);
+                    return;
+                }
+                await wc.replaceAll(new Map(Object.entries(res.files)), { name: file.name });
+                this.importedDigest = res.result.digest;
+            } catch (err) {
+                this.showProblemsDialog(`Couldn't import ${file.name}: nothing was imported, and the working copy is as it was`, err.message, []);
+                return;
+            }
+            if (this.isOpen()) {
+                this.leave();
+            }
+            try {
+                if (await this.openStore(wc)) {
+                    this.notify(`Imported ${file.name} (${shortDigest(this.importedDigest)}) into the working copy`, 'success');
+                }
+            } catch (err) {
+                this.notify(`Imported ${file.name} into the working copy, but couldn't open it: ${err.message}. Try Library → Open working copy.`, 'error');
+            }
+            this.updateMenu();
+        }
+
+        async openWorkingCopy() {
+            if (!this.confirmDropUnsaved('Open the working copy')) {
+                return;
+            }
+            const wc = await this.workingCopyStore();
+            if (!(await wc.hasLibrary())) {
+                this.notify('No working copy is kept in this browser', 'warning');
+                return;
+            }
+            await this.openStore(wc);
+        }
+
+        async restoreWorkingCopy() {
+            let flag = null;
+            try {
+                flag = localStorage.getItem(OPEN_KEY);
+            } catch (err) {
+                flag = null;
+            }
+            if (flag !== 'zip') {
+                return;
+            }
+            try {
+                const wc = await this.workingCopyStore();
+                if (await wc.hasLibrary()) {
+                    await wasmBridge.init();
+                    await this.openStore(wc);
+                    return;
+                }
+            } catch (err) {
+                console.error('Reopening the working copy failed:', err);
+            }
+            localStorage.removeItem(OPEN_KEY);
+        }
+
+        async discardWorkingCopy() {
+            const wc = await this.workingCopyStore();
+            const changed = await wc.changedSinceExport();
+            const note = changed ? ' It has changes since it was last exported, which will be lost.' : '';
+            if (!window.confirm(`Discard the working copy kept in this browser?${note}`)) {
+                return;
+            }
+            if (this.isOpen() && this.store === wc) {
+                this.leave();
+            }
+            await wc.clear();
+            this.notify('Working copy discarded', 'info');
+            this.updateMenu();
+        }
+
+        close() {
+            if (!this.isOpen() || !this.confirmDropUnsaved('Close the library')) {
+                return;
+            }
+            this.leave();
+            this.updateMenu();
+        }
+
+        /** leave closes the open library and puts the scratch pad back. */
+        leave() {
+            this.session = null;
+            this.store = null;
+            this.files = null;
+            this.loaded = null;
+            this.test = null;
+            this.checks = new Map();
+            this.current = null;
+            this.sample = null;
+            this.drafts = new Map();
+            try {
+                localStorage.removeItem(OPEN_KEY);
+            } catch (err) {
+                // storage unavailable: nothing to forget
+            }
+            document.body.classList.remove('library-open');
+            this.ui.sidebar.hidden = true;
+            this.ui.approvedPane.hidden = true;
+            this.ui.sampleSelect.hidden = true;
+            this.show(this.ui.badge, false);
+            this.show(this.ui.save, false);
+            this.clearMarkers();
+            if (typeof inputEditor !== 'undefined' && inputEditor) {
+                inputEditor.updateOptions({ readOnly: false });
+            }
+            this.restoreScratch();
+        }
+
+        putScratchAside() {
+            if (this.scratch) {
+                return;
+            }
+            const s = this.app.state;
+            this.scratch = {
+                template: s.template,
+                input: s.inputs['Default_Input'] || '',
+                inputs: { ...s.inputs },
+                yangModules: { ...s.yangModules },
+            };
+        }
+
+        restoreScratch() {
+            if (!this.scratch) {
+                return;
+            }
+            const sc = this.scratch;
+            this.scratch = null;
+            this.applying = true;
+            try {
+                templateEditor.setValue(sc.template);
+                inputEditor.setValue(sc.input);
+            } finally {
+                this.applying = false;
+            }
+            this.app.state.template = sc.template;
+            this.app.state.inputs = sc.inputs;
+            this.app.state.yangModules = sc.yangModules;
+            this.app.state.compiledTemplate = null;
+            this.app.state.templateCacheKey = null;
+            this.app.updateYANGModulesList();
+            this.app.saveStateToStorage();
+        }
+
+        async openStore(store) {
+            if (this.isOpen()) {
+                this.leave();
+            }
+            this.putScratchAside();
+            this.store = store;
+            this.session = new LibrarySession(store);
+            try {
+                this.files = await this.session.open();
+            } catch (err) {
+                this.session = null;
+                this.store = null;
+                this.restoreScratch();
+                this.notify(`Couldn't read the library: ${err.message}`, 'error');
+                return false;
+            }
+            try {
+                localStorage.setItem(OPEN_KEY, store === this.wcStore ? 'zip' : '');
+            } catch (err) {
+                // storage unavailable: the working copy won't reopen on reload
+            }
+            document.body.classList.add('library-open');
+            this.ui.sidebar.hidden = false;
+            this.ui.approvedPane.hidden = false;
+            this.show(this.ui.badge, true);
+            this.show(this.ui.save, true);
+            await this.refresh();
+            const first = this.loaded && this.loaded.parsers[0];
+            if (first) {
+                this.selectParser(first.parser.path);
+            } else {
+                this.showEmptyParser();
+            }
+            this.updateMenu();
+            return true;
+        }
+
+        /** refresh asks the engine for the tree, the digest and the test results. */
+        async refresh() {
+            const files = filesObject(this.files);
+            const load = await wasmBridge.engineLoad(files);
+            if (load.error) {
+                this.loaded = null;
+                this.problems = load.problems.length ? load.problems : [{ path: '.', message: load.error }];
+            } else {
+                this.loaded = load.result;
+                this.problems = load.problems;
+            }
+            const test = await wasmBridge.engineTest(files, {});
+            this.test = test.error ? null : test.result;
+            this.checks = new Map();
+            if (this.test) {
+                for (const c of this.test.parsers) {
+                    this.checks.set(c.parser.path, c);
+                }
+            }
+            if (this.current && this.loaded) {
+                this.current = this.loaded.parsers.find(p => p.parser.path === this.current.parser.path) || null;
+            }
+            await this.renderHeader();
+            this.renderTree();
+            this.renderProblems(test.error);
+        }
+
+        // ---- Rendering --------------------------------------------------
+
+        async renderHeader() {
+            const st = await this.store.status();
+            const badge = badgeOf(st);
+            this.ui.badge.textContent = badge.text;
+            this.ui.badge.dataset.kind = st.kind;
+            this.ui.badge.title = badge.title;
+            const l = this.loaded;
+            this.ui.name.textContent = l ? (l.name || '(unnamed library)') : '(library does not load)';
+            this.ui.digest.textContent = l && l.digest ? shortDigest(l.digest) : '';
+            this.ui.digest.title = l && l.digest ? `Library digest ${l.digest}` : '';
+            const sum = this.test && this.test.summary;
+            this.ui.summary.textContent = sum
+                ? `${sum.parsers_passed}/${sum.parsers} parsers pass · ${sum.samples_unapproved} unapproved`
+                : '';
+        }
+
+        renderTree() {
+            const tree = this.ui.tree;
+            tree.replaceChildren();
+            if (!this.loaded) {
+                return;
+            }
+            const byVersion = new Map();
+            for (const p of this.loaded.parsers) {
+                const v = p.parser.path.split('/').slice(0, 2).join('/');
+                if (!byVersion.has(v)) {
+                    byVersion.set(v, []);
+                }
+                byVersion.get(v).push(p);
+            }
+            for (const pl of this.loaded.platforms) {
+                const plNode = el('li', { class: 'lib-node lib-platform' },
+                    el('div', { class: 'lib-label', text: pl.display_name || pl.platform, title: pl.path }));
+                const versions = el('ul');
+                for (const vPath of pl.software_versions) {
+                    const parsers = byVersion.get(vPath) || [];
+                    const vName = parsers.length ? parsers[0].parser.software_version : vPath.split('/')[1];
+                    const vNode = el('li', { class: 'lib-node lib-version' },
+                        el('div', { class: 'lib-label', text: vName, title: vPath }));
+                    const cmds = el('ul');
+                    for (const p of parsers) {
+                        cmds.append(this.parserNode(p));
+                    }
+                    vNode.append(cmds);
+                    versions.append(vNode);
+                }
+                plNode.append(versions);
+                tree.append(plNode);
+            }
+        }
+
+        parserNode(p) {
+            const path = p.parser.path;
+            const verdict = verdictOf(this.checks.get(path));
+            const unsaved = this.isUnsaved(path);
+            const li = el('li', {
+                class: `lib-node lib-parser${this.current && this.current.parser.path === path ? ' active' : ''}`,
+                'data-path': path,
+            },
+            el('button', {
+                class: 'lib-label lib-parser-button',
+                title: `${path}: ${VERDICT_TEXT[verdict]}${unsaved ? ' (unsaved changes)' : ''}`,
+                onclick: () => this.selectParser(path),
+            },
+            el('span', { class: `lib-dot lib-${verdict}`, 'aria-label': VERDICT_TEXT[verdict] }),
+            el('span', { class: 'lib-command', text: p.parser.command }),
+            unsaved ? el('span', { class: 'lib-unsaved', text: '●', 'aria-label': 'unsaved changes' }) : null));
+            return li;
+        }
+
+        renderProblems(testError) {
+            const box = this.ui.problems;
+            box.replaceChildren();
+            const items = this.problems.slice();
+            if (this.test) {
+                for (const p of this.test.problems) {
+                    if (!items.some(q => q.path === p.path && q.message === p.message)) {
+                        items.push(p);
+                    }
+                }
+            }
+            if (testError) {
+                items.push({ path: '.', message: testError });
+            }
+            if (items.length === 0) {
+                box.hidden = true;
+                return;
+            }
+            box.hidden = false;
+            box.append(el('div', { class: 'lib-problems-title', text: `The library is broken (${items.length} problem${items.length > 1 ? 's' : ''})` }));
+            const ul = el('ul');
+            for (const p of items) {
+                ul.append(el('li', {}, el('code', { text: p.path }), document.createTextNode(`: ${p.message}`)));
+            }
+            box.append(ul);
+        }
+
+        updateTreeMarks() {
+            for (const li of this.ui.tree.querySelectorAll('.lib-parser')) {
+                const path = li.dataset.path;
+                const p = this.loaded && this.loaded.parsers.find(q => q.parser.path === path);
+                if (p) {
+                    li.replaceWith(this.parserNode(p));
+                }
+            }
+            this.ui.save.classList.toggle('unsaved', !!this.current && this.isUnsaved(this.current.parser.path));
+            this.ui.save.disabled = !this.current || !this.isUnsaved(this.current.parser.path);
+        }
+
+        showEmptyParser() {
+            this.current = null;
+            this.ui.parserTitle.textContent = 'No parser';
+            this.ui.sampleSelect.hidden = true;
+            this.ui.verdict.replaceChildren(el('div', { class: 'lib-muted', text: 'This library has no parsers yet.' }));
+            this.ui.approved.textContent = '';
+            this.updateTreeMarks();
+        }
+
+        // ---- Parsers and samples ----------------------------------------
+
+        fileText(path) {
+            const b = path && this.files.get(path);
+            return b ? dec(b) : null;
+        }
+
+        draftOf(path) {
+            if (!this.drafts.has(path)) {
+                this.drafts.set(path, { template: null, samples: {} });
+            }
+            return this.drafts.get(path);
+        }
+
+        templateText(entry) {
+            const d = this.drafts.get(entry.parser.path);
+            return d && d.template !== null ? d.template : this.fileText(entry.template) || '';
+        }
+
+        sampleText(entry, name) {
+            const d = this.drafts.get(entry.parser.path);
+            if (d && Object.prototype.hasOwnProperty.call(d.samples, name)) {
+                return d.samples[name];
+            }
+            const s = entry.samples.find(x => x.name === name);
+            return s ? this.fileText(s.path) || '' : '';
+        }
+
+        /**
+         * sampleBytes is what the engine parses for a sample: the edited
+         * text when the person edited it, and otherwise the file's own
+         * bytes, untouched (no decoding round trip).
+         */
+        sampleBytes(entry, name) {
+            const d = this.drafts.get(entry.parser.path);
+            if (d && Object.prototype.hasOwnProperty.call(d.samples, name)) {
+                return enc(d.samples[name]);
+            }
+            const s = entry.samples.find(x => x.name === name);
+            return (s && this.files.get(s.path)) || new Uint8Array(0);
+        }
+
+        /** sampleProblem says why the open sample can't be edited as text, or null. */
+        sampleProblem(entry, name) {
+            const s = entry && name !== null ? entry.samples.find(x => x.name === name) : null;
+            const b = s && this.files.get(s.path);
+            return b ? rawTextProblem(b) : null;
+        }
+
+        /** changedFiles lists a parser's edited files that differ from the library. */
+        changedFiles(path) {
+            const entry = this.loaded && this.loaded.parsers.find(p => p.parser.path === path);
+            const d = this.drafts.get(path);
+            if (!entry || !d) {
+                return [];
+            }
+            const out = [];
+            if (d.template !== null && d.template !== (this.fileText(entry.template) || '')) {
+                out.push({ path: entry.template, data: enc(d.template) });
+            }
+            for (const s of entry.samples) {
+                if (Object.prototype.hasOwnProperty.call(d.samples, s.name) && d.samples[s.name] !== (this.fileText(s.path) || '')) {
+                    out.push({ path: s.path, data: enc(d.samples[s.name]) });
+                }
+            }
+            return out;
+        }
+
+        isUnsaved(path) {
+            return this.changedFiles(path).length > 0;
+        }
+
+        unsavedParsers() {
+            return [...this.drafts.keys()].filter(p => this.isUnsaved(p));
+        }
+
+        selectParser(path) {
+            const entry = this.loaded && this.loaded.parsers.find(p => p.parser.path === path);
+            if (!entry) {
+                return;
+            }
+            this.current = entry;
+            this.ui.parserTitle.textContent = path;
+            this.ui.parserTitle.title = `${entry.parser.platform} · ${entry.parser.software_version} · ${entry.parser.command}`;
+
+            // The schema goes in the YANG modules dialog, as the only module.
+            const yang = {};
+            const schema = this.fileText(entry.schema);
+            if (schema !== null) {
+                // The engine's reading of the module name (comments are
+                // comments to its YANG parser); a schema it can't read gets
+                // the command stem, and gate 2 says what's wrong.
+                yang[entry.schema_module || this.app.extractYANGModuleName(schema, entry.parser.command_stem)] = schema;
+            }
+            this.app.state.yangModules = yang;
+            this.app.updateYANGModulesList();
+
+            // The input picker lists the samples.
+            const sel = this.ui.sampleSelect;
+            sel.replaceChildren();
+            for (const s of entry.samples) {
+                const check = this.checks.get(path);
+                const sr = check && check.samples.find(x => x.sample === s.name);
+                const mark = sr ? (sr.status === 'pass' ? '✓' : sr.status === 'unapproved' ? '○' : '✗') : ' ';
+                sel.append(el('option', { value: s.name, text: `${mark} ${s.name}` }));
+            }
+            sel.hidden = entry.samples.length === 0;
+
+            this.applying = true;
+            try {
+                templateEditor.setValue(this.templateText(entry));
+            } finally {
+                this.applying = false;
+            }
+            this.app.state.template = this.templateText(entry);
+            this.app.state.compiledTemplate = null;
+            this.app.state.templateCacheKey = null;
+
+            const keep = entry.samples.find(s => s.name === this.sample);
+            this.selectSample(keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null));
+            this.updateTreeMarks();
+        }
+
+        selectSample(name) {
+            const entry = this.current;
+            this.sample = name;
+            if (name !== null) {
+                this.ui.sampleSelect.value = name;
+            }
+            const text = name === null ? '' : this.sampleText(entry, name);
+            // A sample that a text area can't hold byte for byte is shown,
+            // and parsed from its own bytes, but not edited.
+            const problem = this.sampleProblem(entry, name);
+            this.applying = true;
+            try {
+                inputEditor.setValue(text);
+                inputEditor.updateOptions({ readOnly: problem !== null });
+            } finally {
+                this.applying = false;
+            }
+            if (problem !== null) {
+                this.notify(`Sample ${name} is shown read-only: ${problem}, so editing it here would change its bytes`, 'warning');
+            }
+            this.app.state.inputs = { Default_Input: text };
+            this.showApproved();
+            this.runVerdict();
+            if (this.app.state.template.trim().length >= 3) {
+                this.app.process();
+            }
+        }
+
+        showApproved() {
+            const entry = this.current;
+            const s = entry && entry.samples.find(x => x.name === this.sample);
+            if (!s) {
+                this.ui.approved.textContent = '';
+                return;
+            }
+            if (!s.expected) {
+                this.ui.approved.textContent = `Unapproved: ${s.path} has no approved output yet.`;
+                this.ui.approved.classList.add('lib-muted');
+                return;
+            }
+            this.ui.approved.classList.remove('lib-muted');
+            const text = this.fileText(s.expected) || '';
+            try {
+                this.ui.approved.textContent = JSON.stringify(JSON.parse(text), null, 2);
+            } catch (err) {
+                this.ui.approved.textContent = text;
+            }
+        }
+
+        // ---- Editing ----------------------------------------------------
+
+        /** onEditorChange records an edit of the open parser's template or sample. */
+        onEditorChange(which) {
+            if (!this.isOpen() || this.applying || !this.current) {
+                return;
+            }
+            const d = this.draftOf(this.current.parser.path);
+            if (which === 'template') {
+                d.template = templateEditor.getValue();
+            } else if (this.sample !== null && this.sampleProblem(this.current, this.sample) === null) {
+                d.samples[this.sample] = inputEditor.getValue();
+            }
+            this.updateTreeMarks();
+            clearTimeout(this.verdictTimer);
+            this.verdictTimer = setTimeout(() => this.runVerdict(), 400);
+        }
+
+        /**
+         * parserFiles is the open parser's files with the person's edits:
+         * what the engine checks, whether saved or not.
+         */
+        parserFiles(entry) {
+            const prefix = entry.parser.path + '/';
+            const out = {};
+            for (const [p, b] of this.files) {
+                if (p.startsWith(prefix)) {
+                    out[p] = b;
+                }
+            }
+            for (const f of this.changedFiles(entry.parser.path)) {
+                out[f.path] = f.data;
+            }
+            return out;
+        }
+
+        /** runVerdict asks the engine for gate 1 and gate 2 on the open sample. */
+        async runVerdict() {
+            const entry = this.current;
+            if (!entry) {
+                return;
+            }
+            const seq = ++this.verdictSeq;
+            const box = this.ui.verdict;
+            const hasSchema = !!entry.schema;
+            if (this.sample === null) {
+                // No sample: the engine's check of the parser as edited
+                // (gate 1, the schema, and "no samples").
+                const res = await wasmBridge.engineCheck(this.parserFiles(entry), entry.parser.path);
+                if (seq !== this.verdictSeq) {
+                    return;
+                }
+                if (res.error) {
+                    this.renderEngineError(box, res);
+                    return;
+                }
+                const c = res.result;
+                box.replaceChildren(this.renderFailures(c.failures, c.warnings, verdictOf(c), hasSchema));
+                this.setMarkers(c.failures, c.warnings);
+                return;
+            }
+            const s = entry.samples.find(x => x.name === this.sample);
+            const bytes = this.sampleBytes(entry, this.sample);
+            const res = await wasmBridge.engineParse(this.parserFiles(entry), entry.parser.path, this.sample, bytes, s ? s.expect_empty : false);
+            if (seq !== this.verdictSeq) {
+                return; // a newer edit asked again
+            }
+            if (res.error) {
+                this.renderEngineError(box, res);
+                return;
+            }
+            const r = res.result;
+            const failures = r.failures.concat(r.sample.gate1.failures, r.sample.gate2 ? r.sample.gate2.failures : []);
+            box.replaceChildren(this.renderFailures(failures, r.warnings, r.passed ? 'pass' : 'fail', hasSchema, r));
+            const problem = this.sampleProblem(entry, this.sample);
+            if (problem !== null) {
+                box.prepend(el('div', { class: 'lib-warn-item', text: `Read-only: ${problem}. The engine parses the file's own bytes; edit it outside the editor.` }));
+            }
+            // The compare is the engine's too: the saved state's check result.
+            const check = this.checks.get(entry.parser.path);
+            const sr = check && check.samples.find(x => x.sample === this.sample);
+            if (sr && sr.compare && !this.isUnsaved(entry.parser.path)) {
+                box.append(this.renderCompare(sr));
+            } else if (sr && sr.status === 'unapproved') {
+                box.append(el('div', { class: 'lib-muted', text: 'Unapproved: no approved output to compare with yet.' }));
+            } else if (this.isUnsaved(entry.parser.path)) {
+                box.append(el('div', { class: 'lib-muted', text: 'Unsaved changes: the compare with the approved output runs on Save.' }));
+            }
+            this.setMarkers(failures, r.warnings);
+        }
+
+        renderEngineError(box, res) {
+            box.replaceChildren(el('div', { class: 'lib-verdict lib-fail', text: res.error }));
+            if (res.problems.length) {
+                const ul = el('ul');
+                for (const p of res.problems) {
+                    ul.append(el('li', {}, el('code', { text: p.path }), document.createTextNode(`: ${p.message}`)));
+                }
+                box.append(ul);
+            }
+            this.clearMarkers();
+        }
+
+        renderFailures(failures, warnings, verdict, hasSchema, parse) {
+            const wrap = el('div');
+            // Gate 2 applies only to a parser with schema.yang.
+            const passes = hasSchema ? 'Gate 1 and gate 2 pass' : 'Gate 1 passes (no schema.yang, so no gate 2)';
+            const head = verdict === 'pass' ? passes : verdict === 'unapproved' ? 'Unapproved samples' : 'Fails';
+            wrap.append(el('div', { class: `lib-verdict lib-${verdict}`, text: parse ? `${head} on ${parse.sample.sample}` : head }));
+            const ul = el('ul', { class: 'lib-failures' });
+            for (const f of failures) {
+                ul.append(this.failureItem(f, 'FAIL'));
+            }
+            for (const f of warnings || []) {
+                ul.append(this.failureItem(f, 'WARN'));
+            }
+            if (ul.childElementCount) {
+                wrap.append(ul);
+            }
+            return wrap;
+        }
+
+        failureItem(f, level) {
+            const where = [];
+            if (f.lines && f.lines.length) {
+                where.push(`sample line ${f.lines.join(', ')}`);
+            }
+            if (f.template_line) {
+                where.push(`template line ${f.template_line}`);
+            }
+            return el('li', { class: `lib-${level === 'FAIL' ? 'fail' : 'warn'}-item` },
+                el('code', { text: f.rule }),
+                document.createTextNode(` ${where.length ? `(${where.join('; ')}) ` : ''}${f.message}`));
+        }
+
+        renderCompare(sr) {
+            const wrap = el('div', { class: 'lib-compare' });
+            const passed = sr.compare.passed;
+            wrap.append(el('div', { class: `lib-verdict lib-${passed ? 'pass' : 'fail'}`, text: passed ? 'Matches the approved output' : 'Differs from the approved output' }));
+            for (const f of sr.compare.failures) {
+                const ul = el('ul', { class: 'lib-failures' });
+                ul.append(this.failureItem(f, 'FAIL'));
+                for (const d of f.differences || []) {
+                    ul.append(el('li', { class: 'lib-diff' },
+                        el('code', { text: d.path || '/' }),
+                        document.createTextNode(` ${d.kind}: approved ${d.expected === undefined ? '—' : JSON.stringify(d.expected)}, output ${d.actual === undefined ? '—' : JSON.stringify(d.actual)}`)));
+                }
+                wrap.append(ul);
+            }
+            return wrap;
+        }
+
+        setMarkers(failures, warnings) {
+            const tm = templateEditor.getModel();
+            const im = inputEditor.getModel();
+            const tMarks = [];
+            const iMarks = [];
+            const add = (f, sev) => {
+                if (f.template_line && f.template_line <= tm.getLineCount()) {
+                    tMarks.push({ severity: sev, startLineNumber: f.template_line, endLineNumber: f.template_line, startColumn: 1, endColumn: tm.getLineMaxColumn(f.template_line), message: `${f.rule}: ${f.message}` });
+                }
+                if (f.validation && f.validation.line && f.validation.line <= im.getLineCount()) {
+                    const l = f.validation.line;
+                    iMarks.push({ severity: sev, startLineNumber: l, endLineNumber: l, startColumn: 1, endColumn: im.getLineMaxColumn(l), message: `${f.rule}: ${f.message}` });
+                }
+                for (const l of f.lines || []) {
+                    if (l <= im.getLineCount()) {
+                        iMarks.push({ severity: sev, startLineNumber: l, endLineNumber: l, startColumn: 1, endColumn: im.getLineMaxColumn(l), message: `${f.rule}: ${f.message}` });
+                    }
+                }
+            };
+            for (const f of failures) {
+                add(f, monaco.MarkerSeverity.Error);
+            }
+            for (const f of warnings || []) {
+                add(f, monaco.MarkerSeverity.Warning);
+            }
+            monaco.editor.setModelMarkers(tm, 'gottp-engine', tMarks);
+            monaco.editor.setModelMarkers(im, 'gottp-engine', iMarks);
+        }
+
+        clearMarkers() {
+            if (typeof monaco === 'undefined' || !templateEditor || !inputEditor) {
+                return;
+            }
+            monaco.editor.setModelMarkers(templateEditor.getModel(), 'gottp-engine', []);
+            monaco.editor.setModelMarkers(inputEditor.getModel(), 'gottp-engine', []);
+        }
+
+        // ---- Saving -----------------------------------------------------
+
+        async saveCurrent() {
+            if (!this.isOpen() || !this.current || this.busy) {
+                return;
+            }
+            const path = this.current.parser.path;
+            const files = this.changedFiles(path);
+            if (files.length === 0) {
+                this.notify('Nothing to save', 'info');
+                return;
+            }
+            const names = files.map(f => f.path.slice(path.length + 1)).join(', ');
+            const changeSet = { reason: `edit ${path}: ${names}`, files };
+            this.busy = true;
+            try {
+                try {
+                    if (typeof this.store.ensureWritable === 'function') {
+                        await this.store.ensureWritable();
+                    }
+                    await this.session.save(changeSet);
+                } catch (err) {
+                    if (err instanceof ConflictError) {
+                        this.showConflictDialog(err.paths, files);
+                    } else if (err instanceof PartialWriteError) {
+                        await this.partlySaved(path, files, err);
+                    } else {
+                        this.notify(`Save failed, nothing was saved: ${err.message}`, 'error');
+                    }
+                    return;
+                }
+                for (const f of files) {
+                    this.files.set(f.path, f.data);
+                }
+                this.drafts.delete(path);
+                this.notify(`Saved ${path} (${names})`, 'success');
+                await this.refreshAfterSave(path);
+            } finally {
+                this.busy = false;
+            }
+        }
+
+        /**
+         * refreshAfterSave re-runs the engine after a save. The save itself
+         * is done: a failure here is reported as a refresh failure.
+         */
+        async refreshAfterSave(path) {
+            try {
+                await this.refresh();
+                this.selectParserKeepingSample(path);
+            } catch (err) {
+                this.notify(`Saved, but couldn't refresh the tree and checks: ${err.message}. Focus the tab again to retry.`, 'warning');
+            }
+        }
+
+        /**
+         * partlySaved handles a save that wrote some files and not others:
+         * the written files are the library's now (their edits are saved),
+         * the others keep their unsaved edits, and the person is shown both
+         * lists.
+         */
+        async partlySaved(path, files, err) {
+            for (const f of files) {
+                if (err.written.includes(f.path)) {
+                    this.files.set(f.path, f.data);
+                }
+            }
+            const body = document.getElementById('library-conflict-body');
+            const list = (paths) => el('ul', {}, ...paths.map(p => el('li', {}, el('code', { text: p.path || p }), p.message ? document.createTextNode(`: ${p.message}`) : null)));
+            body.replaceChildren(
+                el('p', { class: 'lib-fail-text', text: `The save of ${path} was only partly done.` }),
+                el('p', { text: err.written.length ? 'Saved:' : 'Nothing was saved.' }),
+                err.written.length ? list(err.written) : null,
+                el('p', { text: 'Not saved (your edits of these are kept, so you can save again):' }),
+                list(err.failed),
+                el('div', { class: 'modal-actions' }, el('button', {
+                    class: 'button-primary',
+                    text: 'Close',
+                    onclick: () => this.app.closeModal('library-conflict-modal'),
+                })));
+            this.app.showModal('library-conflict-modal');
+            await this.refreshAfterSave(path);
+        }
+
+        selectParserKeepingSample(path) {
+            const sample = this.sample;
+            this.sample = sample;
+            this.selectParser(path);
+        }
+
+        showConflictDialog(paths, mine) {
+            const modal = document.getElementById('library-conflict-modal');
+            const body = document.getElementById('library-conflict-body');
+            body.replaceChildren(
+                el('p', { text: 'These files changed on disk since the editor read them (another program, such as the gottp command or git, wrote them). Nothing was saved.' }),
+                el('ul', {}, ...paths.map(p => el('li', {}, el('code', { text: p })))));
+            const diffBox = el('div', { class: 'lib-conflict-diff' });
+            const actions = el('div', { class: 'modal-actions' },
+                el('button', {
+                    class: 'button-primary',
+                    text: 'Show diff',
+                    onclick: async () => {
+                        diffBox.replaceChildren();
+                        for (const p of paths) {
+                            const disk = await this.store.readFile(p);
+                            const m = mine.find(f => f.path === p);
+                            const ours = m ? dec(m.data) : '';
+                            const theirs = disk === null ? '' : dec(disk);
+                            diffBox.append(el('div', { class: 'lib-diff-title', text: `${p}: - on disk, + your edit` }));
+                            const lines = lineDiff(theirs, ours);
+                            const pre = el('pre', { class: 'lib-diff-pre' });
+                            if (lines === null) {
+                                pre.textContent = '(too large to diff here)';
+                            } else {
+                                for (const [tag, line] of lines) {
+                                    pre.append(el('span', { class: tag === '- ' ? 'lib-del' : tag === '+ ' ? 'lib-add' : '', text: tag + line + '\n' }));
+                                }
+                            }
+                            diffBox.append(pre);
+                        }
+                    },
+                }),
+                el('button', {
+                    class: 'button-secondary',
+                    text: 'Reload from disk (drop my edits of these files)',
+                    onclick: async () => {
+                        this.app.closeModal('library-conflict-modal');
+                        await this.reloadDropping(paths);
+                    },
+                }),
+                el('button', {
+                    class: 'button-secondary',
+                    text: 'Keep editing',
+                    onclick: () => this.app.closeModal('library-conflict-modal'),
+                }));
+            body.append(actions, diffBox);
+            this.app.showModal('library-conflict-modal');
+        }
+
+        /** reloadDropping re-reads the library, dropping the edits of paths. */
+        async reloadDropping(paths) {
+            for (const [ppath, d] of this.drafts) {
+                const entry = this.loaded.parsers.find(p => p.parser.path === ppath);
+                if (!entry) {
+                    continue;
+                }
+                if (paths.includes(entry.template)) {
+                    d.template = null;
+                }
+                for (const s of entry.samples) {
+                    if (paths.includes(s.path)) {
+                        delete d.samples[s.name];
+                    }
+                }
+            }
+            await this.reload();
+        }
+
+        /**
+         * reload re-reads the library from its store. Files the person has
+         * unsaved edits of keep the hash they were read with, so saving them
+         * over a change made since is still refused.
+         */
+        async reload() {
+            const keep = [];
+            for (const p of this.unsavedParsers()) {
+                for (const f of this.changedFiles(p)) {
+                    keep.push(f.path);
+                }
+            }
+            this.files = await this.session.reload(keep);
+            await this.refresh();
+            if (this.current) {
+                this.selectParserKeepingSample(this.current.parser.path);
+            } else if (this.loaded && this.loaded.parsers[0]) {
+                this.selectParser(this.loaded.parsers[0].parser.path);
+            }
+        }
+
+        /** rescan runs on tab focus: it refreshes the tree when the library changed. */
+        async rescan() {
+            if (!this.isOpen() || this.busy || this.rescanning) {
+                return;
+            }
+            this.rescanning = true;
+            try {
+                const ch = await this.session.rescan();
+                const all = ch.changed.concat(ch.added, ch.removed);
+                if (all.length === 0) {
+                    await this.renderHeader();
+                    return;
+                }
+                await this.reload();
+                const shown = all.slice(0, 5).join(', ') + (all.length > 5 ? `, and ${all.length - 5} more` : '');
+                this.notify(`The library changed since it was read: ${shown}. The tree and checks are refreshed.`, 'info');
+            } catch (err) {
+                this.notify(`Couldn't re-read the library: ${err.message}`, 'error');
+            } finally {
+                this.rescanning = false;
+            }
+        }
+
+        showProblemsDialog(title, error, problems) {
+            const body = document.getElementById('library-conflict-body');
+            const items = (problems || []).map(p => el('li', {}, el('code', { text: p.path }), document.createTextNode(`: ${p.message}`)));
+            body.replaceChildren(
+                el('p', { class: 'lib-fail-text', text: title }),
+                el('p', { text: error }),
+                items.length ? el('ul', {}, ...items) : '',
+                el('div', { class: 'modal-actions' }, el('button', {
+                    class: 'button-primary',
+                    text: 'Close',
+                    onclick: () => this.app.closeModal('library-conflict-modal'),
+                })));
+            this.app.showModal('library-conflict-modal');
+        }
+    }
+
+    root.LibraryMode = LibraryMode;
+    root.libraryLineDiff = lineDiff;
+})(window);

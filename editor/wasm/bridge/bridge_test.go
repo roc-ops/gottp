@@ -1,0 +1,450 @@
+package bridge_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/roc-ops/gottp/editor/wasm/bridge"
+	"github.com/roc-ops/gottp/library"
+	"github.com/roc-ops/gottp/parser"
+)
+
+// fixtureDir is the invented library the editor's manual check uses too.
+const fixtureDir = "../../testdata/example-library"
+
+const (
+	pInterfaces = "example-os/1-2-3-a/show-interfaces-brief"
+	pArpStale   = "example-os/1-2-3-a/show-arp"
+	pArpPass    = "other-os/9-0/show-arp"
+)
+
+// engineFS is the fixture read straight from disk: what the gottp command
+// gives the engine.
+func engineFS() fs.FS { return os.DirFS(fixtureDir) }
+
+// files reads the fixture as JavaScript passes it: every file, keyed by
+// library-relative path.
+func files(t *testing.T) bridge.Files {
+	t.Helper()
+	out := bridge.Files{}
+	err := fs.WalkDir(engineFS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(engineFS(), p)
+		out[p] = b
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// only keeps the files under dir/.
+func only(f bridge.Files, dir string) bridge.Files {
+	out := bridge.Files{}
+	for p, b := range f {
+		if strings.HasPrefix(p, dir+"/") {
+			out[p] = b
+		}
+	}
+	return out
+}
+
+// engineJSON is the engine's own JSON for v, as the gottp command writes it
+// with --format json (compact here; the command indents).
+func engineJSON(t *testing.T, v any) string {
+	t.Helper()
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// decode reads a response as JavaScript does, from its JSON.
+func decode(t *testing.T, r *bridge.Response) bridge.Response {
+	t.Helper()
+	var out bridge.Response
+	if err := json.Unmarshal([]byte(r.JSON()), &out); err != nil {
+		t.Fatalf("response isn't JSON: %v\n%s", err, r.JSON())
+	}
+	return out
+}
+
+func wantResult(t *testing.T, r *bridge.Response, want string) {
+	t.Helper()
+	got := decode(t, r)
+	if got.Error != "" {
+		t.Fatalf("error: %s (problems %v)", got.Error, got.Problems)
+	}
+	if string(got.Result) != want {
+		t.Errorf("bridge JSON differs from the engine's:\n got %s\nwant %s", got.Result, want)
+	}
+}
+
+func TestTestEqualsEngine(t *testing.T) {
+	for _, paths := range [][]string{nil, {pArpStale}, {"other-os"}} {
+		res, err := library.Test(engineFS(), &library.TestOptions{Paths: paths, GottpVersion: "v9.9.9"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantResult(t, bridge.Test(files(t), bridge.TestOptions{Paths: paths, GottpVersion: "v9.9.9"}), engineJSON(t, res))
+	}
+}
+
+func TestTestBadPath(t *testing.T) {
+	_, err := library.Test(engineFS(), &library.TestOptions{Paths: []string{"nowhere"}})
+	got := decode(t, bridge.Test(files(t), bridge.TestOptions{Paths: []string{"nowhere"}}))
+	if err == nil || got.Error != err.Error() || got.Result != nil {
+		t.Errorf("got %+v, want the engine's error %v", got, err)
+	}
+}
+
+func TestCheckEqualsEngine(t *testing.T) {
+	for _, dir := range []string{pInterfaces, pArpStale, pArpPass} {
+		p, err := parser.Load(engineFS(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := p.Check()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Single-parser calls pass only that parser's files.
+		wantResult(t, bridge.Check(only(files(t), dir), dir), engineJSON(t, res))
+	}
+}
+
+func TestParseEqualsEngine(t *testing.T) {
+	text := []byte("Gi0/0 192.0.2.1 up\nGi0/3 198.51.100.7 down\n")
+	p, err := parser.Load(engineFS(), pInterfaces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expectEmpty := range []bool{false, true} {
+		res, err := p.Parse("draft", text, &parser.ParseOptions{ExpectEmpty: expectEmpty})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantResult(t, bridge.Parse(only(files(t), pInterfaces), pInterfaces, "draft", text, expectEmpty), engineJSON(t, res))
+	}
+}
+
+// The editor runs the engine on a template the person hasn't saved yet: the
+// files it passes hold the edited template, and the verdict is the engine's.
+func TestParseEditedTemplate(t *testing.T) {
+	f := only(files(t), pInterfaces)
+	f[pInterfaces+"/template.ttp"] = []byte(strings.Replace(string(f[pInterfaces+"/template.ttp"]), "{{ status | WORD }}", "{{ state | WORD }}", 1))
+	got := decode(t, bridge.Parse(f, pInterfaces, "edge-1", f[pInterfaces+"/samples/edge-1.txt"], false))
+	var res parser.ParseResult
+	if err := json.Unmarshal(got.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Passed || res.Sample.Gate2 == nil || res.Sample.Gate2.Passed {
+		t.Errorf("a capture the schema doesn't know must fail gate 2: %s", got.Result)
+	}
+}
+
+func TestParserLoadProblems(t *testing.T) {
+	f := only(files(t), pArpPass)
+	f[pArpPass+"/notes.txt"] = []byte("stray\n")
+	_, err := parser.Load(f.FS(), pArpPass)
+	got := decode(t, bridge.Check(f, pArpPass))
+	if err == nil || got.Error != err.Error() || len(got.Problems) != 1 || got.Problems[0].Path != pArpPass+"/notes.txt" {
+		t.Errorf("got %+v, want the engine's load error %v", got, err)
+	}
+}
+
+func TestLoad(t *testing.T) {
+	got := decode(t, bridge.Load(files(t)))
+	if got.Error != "" || len(got.Problems) != 0 {
+		t.Fatalf("got %+v", got)
+	}
+	var res bridge.LoadResult
+	if err := json.Unmarshal(got.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.Load(engineFS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := library.Digest(engineFS())
+	if res.Kind != bridge.KindLoad || res.ID != lib.Config.ID || res.Name != lib.Config.Name || res.Digest != d || res.FormatVersion != 1 {
+		t.Errorf("identity: %+v", res)
+	}
+	var paths []string
+	for _, p := range res.Parsers {
+		paths = append(paths, p.Parser.Path)
+	}
+	var want []string
+	for _, p := range lib.Parsers {
+		want = append(want, p.Dir)
+	}
+	if !reflect.DeepEqual(paths, want) {
+		t.Errorf("parsers %v, want %v", paths, want)
+	}
+	if len(res.Platforms) != 2 || res.Platforms[0].Path != "example-os" || res.Platforms[0].DisplayName != "Example OS (invented)" ||
+		!reflect.DeepEqual(res.Platforms[1].SoftwareVersions, []string{"other-os/9-0", "other-os/unknown"}) {
+		t.Errorf("platforms: %+v", res.Platforms)
+	}
+	var ifp bridge.ParserEntry
+	for _, p := range res.Parsers {
+		if p.Parser.Path == pInterfaces {
+			ifp = p
+		}
+	}
+	wantIf := bridge.ParserEntry{
+		Generator: "human",
+		Manifest:  pInterfaces + "/manifest.yaml",
+		Parser:    parser.ParserRef{Path: pInterfaces, Platform: "Example OS", SoftwareVersion: "1.2(3)A", Command: "show interfaces brief", CommandStem: "show-interfaces-brief"},
+		Samples: []bridge.SampleEntry{
+			{Expected: pInterfaces + "/expected/edge-1.json", Name: "edge-1", Path: pInterfaces + "/samples/edge-1.txt", SoftwareVersion: "1.2(3)A", VersionSource: "asserted"},
+			{Name: "edge-2", Path: pInterfaces + "/samples/edge-2.txt", SoftwareVersion: "1.2(3)A", VersionSource: "asserted"},
+		},
+		Schema:       pInterfaces + "/schema.yang",
+		SchemaModule: "example-os-1-2-3-a-show-interfaces-brief",
+		Template:     pInterfaces + "/template.ttp",
+	}
+	if !reflect.DeepEqual(ifp, wantIf) {
+		t.Errorf("parser entry:\n got %+v\nwant %+v", ifp, wantIf)
+	}
+	// Every path the result names is one of the files passed in.
+	f := files(t)
+	for _, p := range res.Parsers {
+		for _, fp := range []string{p.Manifest, p.Template, p.Schema} {
+			if _, ok := f[fp]; fp != "" && !ok {
+				t.Errorf("%s isn't a file", fp)
+			}
+		}
+	}
+}
+
+// A broken library still shows the parsers that loaded, with every problem
+// the engine's loader lists.
+func TestLoadBroken(t *testing.T) {
+	f := files(t)
+	f[pArpPass+"/stray.txt"] = []byte("x\n")
+	f["example-os/platform.yaml"] = []byte("platform: Example OS\ncolour: blue\n")
+	_, err := library.Load(f.FS())
+	le, ok := err.(*parser.LoadError)
+	if !ok {
+		t.Fatalf("the engine should fail to load: %v", err)
+	}
+	got := decode(t, bridge.Load(f))
+	if got.Error != "" || len(got.Problems) != len(le.Problems) {
+		t.Fatalf("got %+v, want the engine's %d problems", got, len(le.Problems))
+	}
+	for i, p := range le.Problems {
+		if got.Problems[i] != *p {
+			t.Errorf("problem %d: %+v, want %+v", i, got.Problems[i], *p)
+		}
+	}
+	var res bridge.LoadResult
+	if err := json.Unmarshal(got.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range res.Parsers {
+		if p.Parser.Path == pArpPass {
+			t.Errorf("%s doesn't load and mustn't be listed", pArpPass)
+		}
+	}
+	if len(res.Parsers) == 0 || res.Digest == "" {
+		t.Errorf("the parsers that load and the digest are still given: %+v", res)
+	}
+}
+
+func zipOf(t *testing.T, entries map[string]string, extra func(*zip.Writer)) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	names := make([]string, 0, len(entries))
+	for n := range entries {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		w, err := zw.Create(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte(entries[n]))
+	}
+	if extra != nil {
+		extra(zw)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func fixtureEntries(t *testing.T) map[string]string {
+	m := map[string]string{}
+	for p, b := range files(t) {
+		m[p] = string(b)
+	}
+	return m
+}
+
+func TestImportZip(t *testing.T) {
+	entries := fixtureEntries(t)
+	entries[".git/HEAD"] = "ref: refs/heads/main\n"
+	entries["example-os/.DS_Store"] = "x"
+	got, resp := bridge.ImportZip(zipOf(t, entries, func(zw *zip.Writer) {
+		zw.Create("example-os/") // a folder entry
+	}))
+	r := decode(t, resp)
+	if r.Error != "" {
+		t.Fatalf("import: %+v", r)
+	}
+	if !reflect.DeepEqual(got, files(t)) {
+		t.Errorf("imported files differ from the fixture (dot entries must be left out)")
+	}
+	var res bridge.ZipImportResult
+	if err := json.Unmarshal(r.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := library.Digest(engineFS())
+	if res.Digest != d || res.Name != "example-parsers" || res.Kind != bridge.KindZipImport || len(res.Files) != len(got) {
+		t.Errorf("result %+v; want the folder's digest %s", res, d)
+	}
+}
+
+// Import goes through the library loader and imports nothing on any error.
+func TestImportZipRefuses(t *testing.T) {
+	broken := fixtureEntries(t)
+	broken[pArpPass+"/stray.txt"] = "x\n"
+	noLib := fixtureEntries(t)
+	delete(noLib, "library.yaml")
+	nested := map[string]string{}
+	for p, s := range fixtureEntries(t) {
+		nested["example-parsers/"+p] = s
+	}
+	cases := map[string][]byte{
+		"not a zip":       []byte("PK? no"),
+		"broken library":  zipOf(t, broken, nil),
+		"no library.yaml": zipOf(t, noLib, nil),
+		"wrapped folder":  zipOf(t, nested, nil),
+		"parent path":     zipOf(t, map[string]string{"library.yaml": "x", "../evil.txt": "x"}, nil),
+		"absolute path":   zipOf(t, map[string]string{"/library.yaml": "x"}, nil),
+		"backslash":       zipOf(t, map[string]string{"library.yaml": "x", `a\b.txt`: "x"}, nil),
+		"duplicate entry": zipOf(t, map[string]string{"library.yaml": "x"}, func(zw *zip.Writer) { w, _ := zw.Create("library.yaml"); w.Write([]byte("y")) }),
+		"file and folder": zipOf(t, map[string]string{"library.yaml": "x", "a": "x", "a/b.txt": "y"}, nil),
+		"symlink": zipOf(t, map[string]string{"library.yaml": "x"}, func(zw *zip.Writer) {
+			h := &zip.FileHeader{Name: "link"}
+			h.SetMode(fs.ModeSymlink | 0o777)
+			w, _ := zw.CreateHeader(h)
+			w.Write([]byte("/etc/passwd"))
+		}),
+	}
+	for name, data := range cases {
+		got, resp := bridge.ImportZip(data)
+		r := decode(t, resp)
+		if got != nil || r.Error == "" || r.Result != nil {
+			t.Errorf("%s: want a refusal and no files, got %d files, %+v", name, len(got), r)
+		}
+	}
+	_, resp := bridge.ImportZip(zipOf(t, broken, nil))
+	if r := decode(t, resp); len(r.Problems) != 1 || r.Problems[0].Path != pArpPass+"/stray.txt" {
+		t.Errorf("a broken library lists the loader's problems: %+v", r)
+	}
+}
+
+// xssPayload is a comment that a regex reading of schema.yang took for the
+// module statement: its "module name" is an HTML attribute injection.
+const xssPayload = "/*\nmodule a\"onmouseover=\"document.title='XSS-FIRED'\"\n*/\n"
+
+// The module name the editor shows comes from the engine's YANG parser,
+// which reads comments as comments.
+func TestLoadSchemaModuleIgnoresComments(t *testing.T) {
+	f := files(t)
+	f[pInterfaces+"/schema.yang"] = append([]byte(xssPayload), f[pInterfaces+"/schema.yang"]...)
+	got := decode(t, bridge.Load(f))
+	var res bridge.LoadResult
+	if err := json.Unmarshal(got.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range res.Parsers {
+		if p.Parser.Path == pInterfaces && p.SchemaModule != "example-os-1-2-3-a-show-interfaces-brief" {
+			t.Errorf("schema module %q, want the module the YANG parser reads", p.SchemaModule)
+		}
+	}
+	// A schema that holds no module gives no name (gate 2 says why).
+	f[pInterfaces+"/schema.yang"] = []byte(xssPayload)
+	var res2 bridge.LoadResult
+	if err := json.Unmarshal(decode(t, bridge.Load(f)).Result, &res2); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range res2.Parsers {
+		if p.Parser.Path == pInterfaces && p.SchemaModule != "" {
+			t.Errorf("schema module %q for a schema with no module", p.SchemaModule)
+		}
+	}
+}
+
+// Every call refuses file keys that aren't library-relative paths, with an
+// error and no crash.
+func TestBadFileKeys(t *testing.T) {
+	for _, key := range []string{"/abs.txt", "./x.txt", "example-os/../y.txt", "../evil.txt", "a//b.txt", `a\b.txt`, "a\x00b.txt", "\xff.txt", ".", ""} {
+		f := files(t)
+		f[key] = []byte("x\n")
+		pf := only(files(t), pInterfaces)
+		pf[key] = []byte("x\n")
+		calls := map[string]*bridge.Response{
+			"Load":  bridge.Load(f),
+			"Test":  bridge.Test(f, bridge.TestOptions{}),
+			"Check": bridge.Check(pf, pInterfaces),
+			"Parse": bridge.Parse(pf, pInterfaces, "draft", []byte("x\n"), false),
+		}
+		for name, resp := range calls {
+			if r := decode(t, resp); r.Error == "" || r.Result != nil {
+				t.Errorf("%s with key %q: want an error and no result, got %+v", name, key, r)
+			}
+		}
+	}
+}
+
+func TestImportZipLimits(t *testing.T) {
+	many := map[string]string{"library.yaml": "x"}
+	for i := 0; i < bridge.MaxZipEntries; i++ {
+		many[fmt.Sprintf("d/%05d.txt", i)] = ""
+	}
+	big := zipOf(t, map[string]string{"library.yaml": "x"}, func(zw *zip.Writer) {
+		w, _ := zw.Create("big.txt")
+		chunk := make([]byte, 1<<20)
+		for i := 0; i <= bridge.MaxZipSize>>20; i++ {
+			w.Write(chunk)
+		}
+	})
+	cases := map[string][]byte{
+		"too many entries": zipOf(t, many, nil),
+		"too large":        big,
+		"not UTF-8":        zipOf(t, map[string]string{"library.yaml": "x", "a\xff.txt": "x"}, nil),
+		"NUL":              zipOf(t, map[string]string{"library.yaml": "x", "a\x00.txt": "x"}, nil),
+	}
+	for name, data := range cases {
+		got, resp := bridge.ImportZip(data)
+		if r := decode(t, resp); got != nil || r.Error == "" || r.Result != nil {
+			t.Errorf("%s: want a refusal and no files, got %d files, %+v", name, len(got), r)
+		}
+	}
+	// Exactly MaxZipEntries entries is within the limit: the zip is
+	// refused only because it isn't a library.
+	delete(many, "d/00000.txt")
+	_, resp := bridge.ImportZip(zipOf(t, many, nil))
+	if r := decode(t, resp); strings.Contains(r.Error, "entries") {
+		t.Errorf("%d entries must be allowed: %s", bridge.MaxZipEntries, r.Error)
+	}
+}

@@ -525,6 +525,33 @@ body {
     gap: 8px;
 }
 
+/* Lists with a Remove button per row (YANG modules, lookup tables),
+   built by SafeDOM.renderRemovableList. */
+.removable-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.removable-item-detail {
+    color: var(--text-secondary);
+    font-size: 12px;
+    margin-top: 4px;
+}
+
+.removable-item-remove {
+    padding: 4px 12px;
+    font-size: 12px;
+}
+
+.removable-empty {
+    color: var(--text-secondary);
+    text-align: center;
+    padding: 20px;
+}
+
 .btn-small {
     padding: 4px 8px;
     font-size: 12px;
@@ -664,3 +691,228 @@ body {
 .monaco-editor .ttp-short-tag {
     color: #569cd6 !important;
 }
+
+/* Parser library mode: shown only while a library is open, so the scratch
+   pad looks exactly as before. */
+.library-sidebar[hidden],
+.pane-container[hidden],
+.library-problems[hidden],
+.library-sample-select[hidden],
+.library-mode-badge[hidden],
+.library-save-button[hidden],
+.menu-item[hidden] {
+    display: none !important;
+}
+
+.library-mode-badge {
+    font-size: 12px;
+    padding: 3px 8px;
+    border-radius: 3px;
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+    background-color: var(--bg-tertiary);
+    white-space: nowrap;
+}
+
+.library-mode-badge[data-kind="folder"] {
+    border-color: var(--accent-color);
+}
+
+.library-mode-badge[data-kind="zip"] {
+    border-color: var(--warning-color);
+}
+
+.library-save-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.library-save-button.unsaved::after {
+    content: " ●";
+}
+
+.dropdown-menu a.disabled {
+    color: var(--text-muted);
+}
+
+.library-sidebar {
+    width: 260px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border-color);
+    background-color: var(--bg-secondary);
+    overflow: hidden;
+    font-size: 13px;
+}
+
+.library-header {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.library-name {
+    font-weight: 600;
+}
+
+.library-digest {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.library-summary {
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-top: 2px;
+}
+
+.library-problems {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color);
+    color: var(--error-color);
+    font-size: 12px;
+    max-height: 30%;
+    overflow-y: auto;
+}
+
+.library-problems ul,
+.library-tree,
+.library-tree ul {
+    list-style: none;
+}
+
+.library-problems li {
+    margin-top: 4px;
+    word-break: break-word;
+}
+
+.library-tree {
+    overflow-y: auto;
+    flex: 1;
+    padding: 6px 0;
+}
+
+.library-tree ul {
+    padding-left: 12px;
+}
+
+.lib-label {
+    padding: 3px 12px;
+    color: var(--text-secondary);
+}
+
+.lib-platform > .lib-label {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.lib-parser-button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    background: none;
+    border: none;
+    text-align: left;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 13px;
+    font-family: inherit;
+}
+
+.lib-parser-button:hover {
+    background-color: var(--bg-hover);
+}
+
+.lib-parser.active > .lib-parser-button {
+    background-color: var(--bg-active);
+}
+
+.lib-command {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.lib-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background-color: var(--text-muted);
+}
+
+.lib-dot.lib-pass { background-color: var(--success-color); }
+.lib-dot.lib-fail { background-color: var(--error-color); }
+.lib-dot.lib-unapproved { background-color: var(--warning-color); }
+
+.lib-unsaved {
+    color: var(--warning-color);
+    font-size: 10px;
+}
+
+.library-sample-select {
+    margin-left: 8px;
+    max-width: 180px;
+}
+
+.library-approved-body {
+    flex: 1;
+    overflow: auto;
+    padding: 8px 12px;
+    font-size: 12px;
+}
+
+.library-approved-title {
+    font-weight: 600;
+    margin: 12px 0 4px;
+}
+
+.library-approved {
+    font-family: var(--font-mono);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.lib-verdict {
+    font-weight: 600;
+    margin: 4px 0;
+}
+
+.lib-verdict.lib-pass { color: var(--success-color); }
+.lib-verdict.lib-fail { color: var(--error-color); }
+.lib-verdict.lib-unapproved { color: var(--warning-color); }
+
+.lib-failures {
+    list-style: none;
+    margin: 4px 0;
+}
+
+.lib-failures li {
+    margin: 3px 0;
+    word-break: break-word;
+}
+
+.lib-fail-item code { color: var(--error-color); }
+.lib-warn-item code { color: var(--warning-color); }
+.lib-diff { padding-left: 12px; }
+
+.lib-muted { color: var(--text-secondary); }
+.lib-fail-text { color: var(--error-color); font-weight: 600; }
+
+.lib-conflict-diff { margin-top: 12px; }
+.lib-diff-title { font-weight: 600; margin: 8px 0 4px; }
+
+.lib-diff-pre {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    max-height: 300px;
+    overflow: auto;
+    background-color: var(--bg-primary);
+    padding: 8px;
+}
+
+.lib-del { color: var(--error-color); }
+.lib-add { color: var(--success-color); }

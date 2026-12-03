@@ -1,0 +1,15 @@
+module example-os-1-2-3-a-show-interfaces-brief {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:example-os:1-2-3-a:show-interfaces-brief";
+  prefix sib;
+  revision 2026-12-01;
+  container interfaces {
+    config false;
+    list interface {
+      key name;
+      leaf name { type string; }
+      leaf ip { type string; mandatory true; }
+      leaf status { type enumeration { enum up; enum down; } }
+    }
+  }
+}

@@ -135,6 +135,13 @@ func parseOthers(loaded map[string]string, skip string) *yang.Modules {
 	return ms
 }
 
+// SchemaModule returns the name of the one module a schema.yang holds, as
+// gate 2 reads it (comments and all, through the YANG parser), or an error
+// when it doesn't parse or holds other than exactly one module. It is the
+// name gate 2 validates against, not the one SchemaModuleName derives from
+// a manifest.
+func SchemaModule(content []byte) (string, error) { return schemaModuleName(content) }
+
 // schemaModuleName returns the name of the one module schema.yang holds.
 func schemaModuleName(content []byte) (string, error) {
 	ms := yang.NewModules()

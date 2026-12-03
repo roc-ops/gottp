@@ -518,6 +518,66 @@ class GottpWasmBridge {
     }
 
     /**
+     * Parser library calls into the engine (Go package editor/wasm/bridge).
+     * They keep no state between calls: each takes the files it needs as an
+     * object of library-relative path → Uint8Array. The result is the
+     * engine's own result, in its published format: the editor only shows
+     * it and makes no pass or fail decision of its own.
+     * @returns {Promise<{result: any, error: string, problems: Array}>}
+     */
+    async engineCall(name, ...args) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        const out = JSON.parse(this.gottp[name](...args));
+        return {
+            result: out.result === undefined ? null : out.result,
+            error: out.error || '',
+            problems: out.problems || [],
+        };
+    }
+
+    /** engineLoad: the library's identity, digest and parser tree. */
+    engineLoad(files) {
+        return this.engineCall('engineLoad', files);
+    }
+
+    /** engineTest: the test runner over the library (library.Test). */
+    engineTest(files, options = {}) {
+        return this.engineCall('engineTest', files, JSON.stringify(options));
+    }
+
+    /** engineCheck: every test case of one parser ((*parser.Parser).Check). */
+    engineCheck(files, parserDir) {
+        return this.engineCall('engineCheck', files, parserDir);
+    }
+
+    /** engineParse: gate 1 and gate 2 on one sample text ((*parser.Parser).Parse). */
+    engineParse(files, parserDir, sampleName, sampleText, expectEmpty = false) {
+        const text = sampleText instanceof Uint8Array ? sampleText : new TextEncoder().encode(sampleText);
+        return this.engineCall('engineParse', files, parserDir, sampleName, text, !!expectEmpty);
+    }
+
+    /**
+     * engineImportZip reads a library zip through the engine's library
+     * loader. files is null when nothing was imported.
+     * @returns {Promise<{result, error, problems, files: Object|null}>}
+     */
+    async engineImportZip(bytes) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        const out = this.gottp.engineImportZip(bytes);
+        const resp = JSON.parse(out.response);
+        return {
+            result: resp.result === undefined ? null : resp.result,
+            error: resp.error || '',
+            problems: resp.problems || [],
+            files: out.files || null,
+        };
+    }
+
+    /**
      * Convert JS value to JavaScript object
      */
     jsValueToObject(jsValue) {

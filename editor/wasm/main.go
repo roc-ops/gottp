@@ -754,6 +754,12 @@ func main() {
 		"formatTable":                js.FuncOf(formatTable),
 		"formatCSV":                  js.FuncOf(formatCSV),
 		"shortTagSpans":              js.FuncOf(shortTagSpans),
+		// The engine's stateless parser library calls (package bridge).
+		"engineLoad":      js.FuncOf(engineLoad),
+		"engineTest":      js.FuncOf(engineTest),
+		"engineCheck":     js.FuncOf(engineCheck),
+		"engineParse":     js.FuncOf(engineParse),
+		"engineImportZip": js.FuncOf(engineImportZip),
 	}))
 
 	// Keep the program running
