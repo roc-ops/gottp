@@ -950,10 +950,11 @@
                 }
                 const c = res.result;
                 box.replaceChildren(this.renderFailures(c.failures, c.warnings, verdictOf(c), hasSchema));
+                this.prependSchemaNote(box, entry);
                 this.ui.diff.replaceChildren(el('div', { class: 'lib-muted', text: 'No sample: nothing to compare.' }));
                 this.setMarkers(c.failures, c.warnings);
                 this.app.setLibraryCompare(null, null);
-                this.app.setLibraryVerdict({ kind: verdictKind(verdictOf(c)), text: this.verdictHead(verdictOf(c), hasSchema) });
+                this.app.setLibraryVerdict({ kind: verdictKind(verdictOf(c)), text: this.verdictHead(verdictOf(c), hasSchema), note: this.schemaNote(entry) });
                 return;
             }
             const s = entry.samples.find(x => x.name === this.sample);
@@ -969,7 +970,8 @@
             const r = res.result;
             const failures = r.failures.concat(r.sample.gate1.failures, r.sample.gate2 ? r.sample.gate2.failures : []);
             box.replaceChildren(this.renderFailures(failures, r.warnings, r.passed ? 'pass' : 'fail', hasSchema, r));
-            this.app.setLibraryVerdict({ kind: r.passed ? 'pass' : 'fail', text: this.verdictHead(r.passed ? 'pass' : 'fail', hasSchema, r) });
+            this.prependSchemaNote(box, entry);
+            this.app.setLibraryVerdict({ kind: r.passed ? 'pass' : 'fail', text: this.verdictHead(r.passed ? 'pass' : 'fail', hasSchema, r), note: this.schemaNote(entry) });
             const problem = this.sampleProblem(entry, this.sample);
             if (problem !== null) {
                 box.prepend(el('div', { class: 'lib-warn-item', text: `Read-only: ${problem}. The engine parses the file's own bytes; edit it outside the editor.` }));
@@ -996,6 +998,36 @@
             }
             this.setMarkers(failures, r.warnings);
             this.runGuardMarks();
+        }
+
+        /**
+         * schemaNote says, while the Generate panel has a schema bound for
+         * this parser that isn't its saved schema.yang, that the verdict
+         * checks the saved one (#494): {short, text}, or null. The verdict
+         * itself is unchanged: it is the saved parser's, which approvals
+         * are for.
+         */
+        schemaNote(entry) {
+            const gen = this.app.generate;
+            const bound = gen && typeof gen.boundSchemaFor === 'function' ? gen.boundSchemaFor(entry.parser.path) : null;
+            if (!bound || !root.EditorGenerate) {
+                return null;
+            }
+            return root.EditorGenerate.boundSchemaNote(bound, entry.schema ? this.fileText(entry.schema) : null);
+        }
+
+        prependSchemaNote(box, entry) {
+            const note = this.schemaNote(entry);
+            if (note) {
+                box.prepend(el('div', { class: 'lib-warn-item lib-schema-note', text: note.text }));
+            }
+        }
+
+        /** schemaBindingChanged: the Generate panel bound or unbound a schema; the verdict says what it checks. */
+        schemaBindingChanged() {
+            if (this.isOpen() && this.current) {
+                this.runVerdict();
+            }
         }
 
         renderEngineError(box, res) {

@@ -55,6 +55,12 @@ test('resultPathAtInput picks the match at the column and appends the field', ()
     assert.equal(P.resultPathAtInput(sm, 'Other', 1, 1, 'status'), null);
     assert.equal(P.resultPathAtInput(null, 'Default_Input', 1, 1, 'status'), null);
 });
+test('collectProblems: the library schema note is an info row with no location (#494)', () => {
+    const ps = P.collectProblems({ library: { failures: [{ rule: 'schema-binding', message: 'x' }], warnings: [], input: 'core-1' }, libraryNote: 'The verdict checks the saved schema.' });
+    assert.deepEqual(ps.map(p => [p.severity, p.kind]), [['error', 'library'], ['info', 'library-note']]);
+    assert.deepEqual(ps[1], { severity: 'info', kind: 'library-note', message: 'The verdict checks the saved schema.' });
+    assert.equal(P.collectProblems({ libraryNote: null }).length, 0);
+});
 test('problemCounts', () => {
     assert.deepEqual(P.problemCounts([{ severity: 'error' }, { severity: 'info' }, { severity: 'info' }]), { errors: 1, warnings: 0, infos: 2 });
 });
