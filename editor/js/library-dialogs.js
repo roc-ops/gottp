@@ -17,8 +17,36 @@
 (function (root) {
     'use strict';
 
-    /** where is a finding's place: file, line, column and JSON Pointer. */
+    /**
+     * verdictOf reads a check result as `gottp test` prints it: pass, fail,
+     * unapproved (a sample has no approved output), model-unapproved (the
+     * test run found the template model-made and not yet approved by a
+     * person: neither pass nor fail), or unknown (no result).
+     */
+    function verdictOf(check) {
+        if (!check) {
+            return 'unknown';
+        }
+        if (check.unapproved) {
+            return 'model-unapproved';
+        }
+        const failed = check.failures.length > 0 || check.samples.some(s => s.status === 'fail');
+        if (failed) {
+            return 'fail';
+        }
+        return check.passed ? 'pass' : 'unapproved';
+    }
+
+    /**
+     * where is a finding's place: file, line, column and JSON Pointer. A
+     * finding of a failure-report export (mapped by LibrarySteps to the
+     * library file its value comes from) shows that file, then where it is
+     * in the reports file.
+     */
     function where(f) {
+        if (f.report) {
+            return `${f.file} (in ${f.report.file}:${f.report.line}:${f.report.column}${f.report.pointer ? ` ${f.report.pointer}` : ''})`;
+        }
         if (!f.line) {
             return `${f.file} (name)`;
         }
@@ -93,7 +121,7 @@
 
     /** canAnonymize says whether the anonymizer rewrites a finding's file. */
     function canAnonymize(f) {
-        return f.line > 0 && /\/(samples\/[^/]+\.txt|expected\/[^/]+\.json|evidence\/[^/]+\.txt)$/.test(f.file);
+        return !f.report && f.line > 0 && /\/(samples\/[^/]+\.txt|expected\/[^/]+\.json|evidence\/[^/]+\.txt)$/.test(f.file);
     }
 
     /**
@@ -118,15 +146,18 @@
      * layer, masked preview) with its choice, Leave (it keeps blocking),
      * Accept (the person types the value, a reason and a scope) or
      * Anonymize; the person's name; and how to anonymize (on the way out,
-     * or in place). It returns {node, read}: read() gives the choices as
-     * {by, mode, accepts: [{finding, value, reason, scope}], anonymize:
-     * [finding]}, or {error} when something needed is missing.
+     * or in place). With opts.anonymize false (the failure-report export),
+     * it offers Accept only: no Anonymize and no way to anonymize. It
+     * returns {node, read}: read() gives the choices as {by, mode, accepts:
+     * [{finding, value, reason, scope}], anonymize: [finding]}, or {error}
+     * when something needed is missing.
      */
     function blockView(el, guardResult, opts = {}) {
         const findings = guardResult.findings || [];
+        const offerAnonymize = opts.anonymize !== false;
         const rows = [];
         const wrap = el('div', { class: 'lib-block' });
-        wrap.append(el('p', { text: `The sample guard blocks ${opts.what || 'the export'}: ${findings.length} finding${findings.length === 1 ? '' : 's'} no guard.yaml accepts (${guardResult.accepted || 0} accepted). Nothing was exported. For each finding, accept it as safe to publish, anonymize it, or leave it; or cancel.` }));
+        wrap.append(el('p', { text: `The sample guard blocks ${opts.what || 'the export'}: ${findings.length} finding${findings.length === 1 ? '' : 's'} no guard.yaml accepts (${guardResult.accepted || 0} accepted). Nothing was exported. For each finding, ${offerAnonymize ? 'accept it as safe to publish, anonymize it, or leave it' : 'accept it as safe to publish (in the library file it comes from) or leave it'}; or cancel.` }));
         for (const p of guardResult.problems || []) {
             wrap.append(el('p', { class: 'lib-fail-text' }, el('code', { text: p.path }), el('span', { text: `: ${p.message}` })));
         }
@@ -135,7 +166,7 @@
             const choice = el('select', { class: 'format-select', 'aria-label': `What to do with finding ${i + 1}` },
                 el('option', { value: 'leave', text: 'Leave (blocks)' }),
                 el('option', { value: 'accept', text: 'Accept…' }),
-                canAnonymize(f) ? el('option', { value: 'anonymize', text: 'Anonymize' }) : null);
+                offerAnonymize && canAnonymize(f) ? el('option', { value: 'anonymize', text: 'Anonymize' }) : null);
             const value = el('input', { type: 'text', class: 'lib-input', placeholder: `the exact ${f.kind} value (shown masked as ${f.preview})`, autocomplete: 'off', spellcheck: 'false' });
             const reason = el('input', { type: 'text', class: 'lib-input', placeholder: 'why it is safe to publish' });
             const scope = el('select', { class: 'format-select' },
@@ -155,15 +186,18 @@
         });
         wrap.append(table);
         const by = el('input', { type: 'text', class: 'lib-input', value: opts.by || '', placeholder: 'your name (recorded in guard.yaml, which is published with the library)' });
-        wrap.append(el('label', { class: 'lib-field' }, el('span', { text: 'Who accepts or anonymizes: ' }), by));
-        const way = el('input', { type: 'radio', name: 'lib-anon-mode', value: 'export', checked: true });
-        const inPlace = el('input', { type: 'radio', name: 'lib-anon-mode', value: 'in-place' });
-        wrap.append(el('div', { class: 'lib-field' },
-            el('span', { text: 'Anonymize: ' }),
-            el('label', {}, way, el('span', { text: ' on the way out (the export holds a self-checked anonymized copy; the library is unchanged)' })),
-            el('label', {}, inPlace, el('span', { text: ' in place (the samples are rewritten, self-checked; the originals stay in this browser)' }))));
+        wrap.append(el('label', { class: 'lib-field' }, el('span', { text: offerAnonymize ? 'Who accepts or anonymizes: ' : 'Who accepts: ' }), by));
+        let inPlace = null;
+        if (offerAnonymize) {
+            const way = el('input', { type: 'radio', name: 'lib-anon-mode', value: 'export', checked: true });
+            inPlace = el('input', { type: 'radio', name: 'lib-anon-mode', value: 'in-place' });
+            wrap.append(el('div', { class: 'lib-field' },
+                el('span', { text: 'Anonymize: ' }),
+                el('label', {}, way, el('span', { text: ' on the way out (the export holds a self-checked anonymized copy; the library is unchanged)' })),
+                el('label', {}, inPlace, el('span', { text: ' in place (the samples are rewritten, self-checked; the originals stay in this browser)' }))));
+        }
         const read = () => {
-            const out = { by: by.value.trim(), mode: inPlace.checked ? 'in-place' : 'export', accepts: [], anonymize: [] };
+            const out = { by: by.value.trim(), mode: inPlace && inPlace.checked ? 'in-place' : 'export', accepts: [], anonymize: [] };
             for (const r of rows) {
                 if (r.choice.value === 'accept') {
                     if (r.value.value === '' || r.reason.value.trim() === '') {
@@ -178,7 +212,7 @@
                 return { error: 'Who are you? Accepting and anonymizing record a person\'s name.' };
             }
             if (out.accepts.length === 0 && out.anonymize.length === 0) {
-                return { error: 'Choose Accept or Anonymize for at least one finding, or Cancel.' };
+                return { error: offerAnonymize ? 'Choose Accept or Anonymize for at least one finding, or Cancel.' : 'Choose Accept for at least one finding, or Cancel.' };
             }
             return out;
         };
@@ -190,7 +224,7 @@
         return failuresView(el, 'The anonymizer refused, so nothing was written or exported. Its self-check must prove every anonymized sample still parses to its approved output, and a sample failing now can\'t be proved.', result.failures);
     }
 
-    const api = { approveView, approveFailuresView, blockView, anonymizeRefusedView, failuresView, canAnonymize, anonymizePath, where };
+    const api = { verdictOf, approveView, approveFailuresView, blockView, anonymizeRefusedView, failuresView, canAnonymize, anonymizePath, where };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {

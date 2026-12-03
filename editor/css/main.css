@@ -847,6 +847,7 @@ body {
 .lib-dot.lib-pass { background-color: var(--success-color); }
 .lib-dot.lib-fail { background-color: var(--error-color); }
 .lib-dot.lib-unapproved { background-color: var(--warning-color); }
+.lib-dot.lib-model-unapproved { box-sizing: border-box; background-color: transparent; border: 2px solid var(--warning-color); }
 
 .lib-unsaved {
     color: var(--warning-color);

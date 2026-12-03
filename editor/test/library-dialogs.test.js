@@ -173,3 +173,13 @@ test('the library editor scripts build no HTML from strings', () => {
         assert.doesNotMatch(src, /on[a-z]+="/, `${f} has an inline handler`);
     }
 });
+
+test('verdictOf: a model-made parser no person approved is unapproved, never pass or fail', () => {
+    const check = (extra) => Object.assign({ passed: false, failures: [], samples: [] }, extra);
+    assert.equal(dialogs.verdictOf(null), 'unknown');
+    assert.equal(dialogs.verdictOf(check({ passed: true, samples: [{ status: 'pass' }] })), 'pass');
+    assert.equal(dialogs.verdictOf(check({ samples: [{ status: 'fail' }] })), 'fail');
+    assert.equal(dialogs.verdictOf(check({ samples: [{ status: 'unapproved' }] })), 'unapproved');
+    // The test run marks it unapproved, whatever its gates said.
+    assert.equal(dialogs.verdictOf(check({ unapproved: true, failures: [{ rule: 'x' }], samples: [{ status: 'unapproved' }] })), 'model-unapproved');
+});

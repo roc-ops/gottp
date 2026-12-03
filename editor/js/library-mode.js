@@ -72,22 +72,14 @@
         return o;
     }
 
-    /** verdictOf reads a check result as `gottp test` prints it. */
-    function verdictOf(check) {
-        if (!check) {
-            return 'unknown';
-        }
-        const failed = check.failures.length > 0 || check.samples.some(s => s.status === 'fail');
-        if (failed) {
-            return 'fail';
-        }
-        return check.passed ? 'pass' : 'unapproved';
-    }
+    /** verdictOf reads a check result as `gottp test` prints it (LibraryDialogs.verdictOf). */
+    const verdictOf = root.LibraryDialogs.verdictOf;
 
     const VERDICT_TEXT = {
         pass: 'passes',
         fail: 'fails',
         unapproved: 'has unapproved samples',
+        'model-unapproved': 'unapproved: a model made its template and no person has approved it (neither pass nor fail until approved)',
         unknown: 'not checked',
     };
 
@@ -1529,7 +1521,11 @@
                         await this.stepDialog('Anonymize refused', Dialogs.anonymizeRefusedView(el, r.result.anonymize), [{ text: 'Close', value: false, primary: true }]);
                         return;
                     }
-                    const view = Dialogs.blockView(el, r.result.guard, { what: r.result.anonymized === false && opts.anonymize ? `${what}, even anonymized (the anonymizer rewrites only samples, version evidence and approved outputs)` : what, by: this.personName() });
+                    // The failure-report export offers Accept only: a report
+                    // exists only for a failing sample, which the anonymizer
+                    // refuses (it can't prove the copy), so Anonymize would
+                    // be a dead end there.
+                    const view = Dialogs.blockView(el, r.result.guard, { what: r.result.anonymized === false && opts.anonymize ? `${what}, even anonymized (the anonymizer rewrites only samples, version evidence and approved outputs)` : what, by: this.personName(), anonymize: kind === 'zip' });
                     const choice = await this.stepDialog('The sample guard blocks the export', view.node, [
                         { text: 'Apply and export again', value: 'apply', primary: true, check: () => view.read().error || '' },
                         { text: 'Cancel', value: null },

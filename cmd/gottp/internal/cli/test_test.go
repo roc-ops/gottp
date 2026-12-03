@@ -364,3 +364,47 @@ func TestTestPathErrorMessages(t *testing.T) {
 		}
 	}
 }
+
+// A parser whose template a model made and no person has approved is
+// unapproved, never ok or FAIL, even when a sample fails.
+func TestTestModelMadeUnapprovedParser(t *testing.T) {
+	root := testLibrary(t)
+	m := filepath.Join(root, tArp, "manifest.yaml")
+	data := readFile(t, m)
+	data = strings.Replace(data, "  generator: human\n  gottp_version: v0.4.0\n", "  generator: model\n  model_id: example-model\n  allowlist_version: 2\n", 1)
+	writeTree(t, root, map[string]string{
+		tArp + "/manifest.yaml":        data,
+		tArp + "/expected/edge-1.json": "[]\n",
+	})
+	r := runTest(t, root)
+	if r.code != 1 {
+		t.Fatalf("an unapproved parser fails the run: want exit 1, got %+v", r)
+	}
+	if strings.Contains(r.stdout, "FAIL ") || strings.Contains(r.stdout, "ok   "+tArp) {
+		t.Errorf("a model-made, unapproved parser is neither ok nor FAIL:\n%s", r.stdout)
+	}
+	if !strings.Contains(r.stdout, "--   "+tArp+" (unapproved:") {
+		t.Errorf("want the parser shown as unapproved:\n%s", r.stdout)
+	}
+	if strings.Contains(r.stdout, tArp+"/samples/edge-1") {
+		t.Errorf("its samples aren't listed as samples with no approved output:\n%s", r.stdout)
+	}
+	if !strings.Contains(r.stdout, "3 parsers: 2 passed, 0 failed, 1 unapproved.") {
+		t.Errorf("the summary counts the unapproved parser:\n%s", r.stdout)
+	}
+	j := run(t, root, "test", "--format", "json")
+	var doc struct {
+		Parsers []struct {
+			Parser     struct{ Path string }
+			Unapproved bool
+		}
+	}
+	if err := json.Unmarshal([]byte(j.stdout), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, j.stdout)
+	}
+	for _, p := range doc.Parsers {
+		if (p.Parser.Path == tArp) != p.Unapproved {
+			t.Errorf("%s: unapproved %v", p.Parser.Path, p.Unapproved)
+		}
+	}
+}

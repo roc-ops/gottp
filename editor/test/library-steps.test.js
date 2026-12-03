@@ -378,3 +378,73 @@ test('Generate save: refuses an engine answer holding expected/ or guard.yaml, w
     }
     assert.deepEqual(await wc.history(), []);
 });
+
+// ---- Failure-report export: the block dialog's Accept --------------------
+
+test('failure-report export: blocked, each finding accepted in its library file from the dialog, then exported', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const dialogs = require('../js/library-dialogs.js');
+    // A stale approved output, so show-arp fails and has a failure report
+    // carrying its MACs.
+    const stale = LIBRARY[`${P}/expected/dist-1.json`].replace('"Gi0/1"', '"Gi0/9"');
+    const idb = new FakeIndexedDB();
+    const wc = await workingCopy(idb, libraryMap({ [`${P}/expected/dist-1.json`]: stale }));
+    const ctx = await context(wc, bridge, await KeyStore.open(idb));
+    // Each round, as a person would: the dialog's first finding, accepted
+    // (a file acceptance covers the value in that file's part of the
+    // report only).
+    const rounds = [{ value: MAC1, scope: 'file' }, { value: '02:00:5e:10:00:02', scope: 'parser' }, { value: MAC1, scope: 'parser' }];
+    for (const round of rounds) {
+        const r = await steps.exportReports(ctx);
+        assert.equal(r.status, 'blocked', JSON.stringify(r.result));
+        const findings = r.result.guard.findings;
+        assert.ok(findings.length > 0);
+        for (const f of findings) {
+            assert.ok(f.file.startsWith(`${P}/`), `finding mapped to ${f.file}`);
+            assert.ok(ctx.files.has(f.file), `${f.file} isn't a library file`);
+            assert.equal(f.report.file, 'failure-reports.json');
+        }
+        // The dialog offers Accept and Leave only.
+        const nodes = [];
+        const el = (tag, attrs = {}, ...children) => {
+            const n = { tag, attrs, value: attrs.value || '', checked: !!attrs.checked, children: children.filter(c => c !== null && c !== undefined), append(...cs) { this.children.push(...cs.filter(c => c !== null && c !== undefined)); }, addEventListener() {} };
+            if (tag === 'select' && n.children.length > 0) {
+                n.value = n.children[0].value;
+            }
+            nodes.push(n);
+            return n;
+        };
+        const view = dialogs.blockView(el, r.result.guard, { what: 'the failure-report export', by: BY, anonymize: false });
+        const choices = nodes.filter(n => n.tag === 'select' && n.children.some(o => o.value === 'leave'));
+        for (const c of choices) {
+            assert.deepEqual(c.children.map(o => o.value), ['leave', 'accept']);
+        }
+        assert.equal(nodes.some(n => n.attrs.name === 'lib-anon-mode'), false, 'a way to anonymize is offered');
+        choices[0].value = 'accept';
+        const inputs = nodes.filter(n => n.tag === 'input' && n.attrs.type === 'text');
+        inputs[0].value = round.value;
+        inputs[1].value = 'Invented for tests.';
+        const scope = nodes.filter(n => n.tag === 'select' && n.children.some(o => o.value === 'file'))[0];
+        scope.value = round.scope;
+        const plan = view.read();
+        assert.equal(plan.error, undefined, plan.error);
+        assert.deepEqual(plan.anonymize, []);
+        for (const a of plan.accepts) {
+            const acc = await steps.accept(ctx, a.finding, { value: a.value, reason: a.reason, scope: a.scope, by: plan.by, at: AT });
+            assert.equal(acc.status, 'accepted', JSON.stringify(acc));
+            assert.deepEqual(acc.files.map(x => x.path), [`${P}/guard.yaml`]);
+            if (a.scope === 'file') {
+                assert.match(dec(acc.files[0].data), new RegExp(`scope: ${a.finding.file.slice(P.length + 1)}`));
+            }
+        }
+        await refreshed(ctx);
+    }
+    const out = await steps.exportReports(ctx);
+    assert.equal(out.status, 'exported', JSON.stringify(out.result));
+    assert.equal(out.fileName, 'failure-reports.json');
+    assert.ok(out.result.reports > 0);
+});

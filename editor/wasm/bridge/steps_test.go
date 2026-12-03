@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -526,3 +527,96 @@ func TestStepsCheckFiles(t *testing.T) {
 		}
 	}
 }
+
+// reportsFile is the failure-report file the bridge scans for the
+// selection: the bytes guard.ExportFailureReports writes.
+func reportsFile(t *testing.T, f bridge.Files, path string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	reports := reportsOf(t, mapFS(f), path)
+	if reports == nil {
+		reports = []parser.FailureReport{}
+	}
+	if err := enc.Encode(reports); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// The review's case: a blocked failure-report export lists findings in
+// the virtual failure-reports.json, which guard accept can't name. Each
+// finding comes back with the library file it is from (the report's
+// sample, approved output, template, …), and accepting it there, at file,
+// parser or library scope, lets the export pass.
+func TestReportExportFindingsMapToTheirFiles(t *testing.T) {
+	for _, scope := range []string{"file", "parser", "library"} {
+		t.Run(scope, func(t *testing.T) {
+			f := files(t)
+			done := map[string]bool{}
+			for i := 0; ; i++ {
+				if i > 20 {
+					t.Fatal("findings left after 20 accepts")
+				}
+				data, _, resp := bridge.ExportReports(f, bridge.ReportExportOptions{Paths: []string{pArpStale}})
+				var out bridge.ReportExportResult
+				if err := json.Unmarshal(decode(t, resp).Result, &out); err != nil {
+					t.Fatal(err)
+				}
+				if out.Passed {
+					if i == 0 || data == nil {
+						t.Fatalf("want a block first, then a file: %+v", out)
+					}
+					break
+				}
+				if len(out.Sources) != len(out.Guard.Findings) {
+					t.Fatalf("%d sources for %d findings", len(out.Sources), len(out.Guard.Findings))
+				}
+				fd := out.Guard.Findings[0]
+				src := out.Sources[0]
+				if fd.File != bridge.ReportsFile || !strings.HasPrefix(src, pArpStale+"/") {
+					t.Fatalf("finding %+v maps to %q", fd, src)
+				}
+				if _, ok := f[src]; !ok {
+					t.Fatalf("source %q of %s isn't a library file", src, fd.Pointer)
+				}
+				switch {
+				case strings.Contains(fd.Pointer, "/approved_output"):
+					if !strings.Contains(src, "/expected/") {
+						t.Errorf("%s maps to %s, want the approved output", fd.Pointer, src)
+					}
+				case strings.HasSuffix(fd.Pointer, "/input"):
+					if !strings.Contains(src, "/samples/") {
+						t.Errorf("%s maps to %s, want the sample", fd.Pointer, src)
+					}
+				}
+				// The finding's line in the reports file: a JSON string
+				// that may hold several MACs. Accept the first not yet
+				// accepted where it maps to.
+				line := strings.Split(string(reportsFile(t, f, pArpStale)), "\n")[fd.Line-1]
+				v := ""
+				for _, m := range macRe.FindAllString(line[fd.Column-1:], -1) {
+					if !done[scope+" "+src+" "+m] {
+						v = m
+						break
+					}
+				}
+				if fd.Kind != "mac" || v == "" {
+					t.Fatalf("no value for %+v on %q", fd, line)
+				}
+				done[scope+" "+src+" "+v] = true
+				w, resp := bridge.GuardAccept(f, bridge.AcceptOptions{File: src, Value: v, Kind: fd.Kind, Reason: "Invented for tests.", By: testBy, At: testAt, Scope: scope})
+				if e := decode(t, resp).Error; e != "" {
+					t.Fatalf("accept %s at %s: %s", fd.Pointer, src, e)
+				}
+				for _, x := range w {
+					f[x.Path] = x.Data
+				}
+			}
+		})
+	}
+}
+
+var macRe = regexp.MustCompile(`[0-9a-f]{2}(?::[0-9a-f]{2}){5}`)

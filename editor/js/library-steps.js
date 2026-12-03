@@ -201,10 +201,31 @@
     }
 
     /**
+     * reportFindings maps a blocked failure-report export's findings to the
+     * library files their values come from (the engine's result.sources,
+     * through each finding's JSON Pointer): a finding in the exported file
+     * can't be accepted there, as that file isn't in the library. Each
+     * mapped finding names its source as file, and where it is in the
+     * reports file as report: {file, line, column, pointer}.
+     */
+    function reportFindings(guardResult, sources) {
+        const findings = (guardResult.findings || []).map((f, i) => {
+            const src = sources && sources[i];
+            if (!src || src === f.file) {
+                return f;
+            }
+            return Object.assign({}, f, { file: src, report: { file: f.file, line: f.line, column: f.column, pointer: f.pointer || '' } });
+        });
+        return Object.assign({}, guardResult, { findings });
+    }
+
+    /**
      * exportReports exports the failure reports of a test run through the
      * sample guard, as `gottp test --reports` does. With anonymize, a block
-     * is answered with the reports of a self-checked anonymized copy.
-     * Statuses: blocked, exported (data: the reports file).
+     * is answered with the reports of a self-checked anonymized copy. A
+     * block's findings are mapped to the library files they come from
+     * (reportFindings), so each can be accepted there. Statuses: blocked,
+     * exported (data: the reports file).
      */
     async function exportReports(ctx, opts = {}) {
         const o = { paths: opts.paths || [] };
@@ -219,6 +240,9 @@
         }
         const r = res.result;
         if (!r.passed) {
+            if (r.guard) {
+                r.guard = reportFindings(r.guard, r.sources);
+            }
             return { status: 'blocked', result: r };
         }
         if (r.anonymized && res.secrets) {
@@ -335,6 +359,7 @@
         anonymizeInPlace,
         exportZip,
         exportReports,
+        reportFindings,
         newKey,
         importKey,
         exportKey,

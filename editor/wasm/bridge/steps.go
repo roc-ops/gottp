@@ -13,7 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -328,6 +330,14 @@ type ReportExportResult struct {
 	// Guard is the guard's result over the reports: the block, or (when
 	// it passed) nil.
 	Guard *guard.Result `json:"guard,omitempty"`
+	// Sources names, for each of Guard's findings in order, the library
+	// file its value comes from, found through the finding's JSON Pointer
+	// into the reports: the report's sample for its input or output, its
+	// approved output, template or schema, or a context sample. A finding
+	// in failure-reports.json can't be accepted there (the file isn't in
+	// the library); accepting it in its source file, that file's parser or
+	// the library lifts it, as the guard accepts a report's findings.
+	Sources []string `json:"sources,omitempty"`
 	// Anonymize is the anonymization of the copy, when a key was given and
 	// the guard blocked.
 	Anonymize *guard.AnonymizeResult `json:"anonymize,omitempty"`
@@ -347,16 +357,16 @@ func ExportReports(files Files, opts ReportExportOptions) ([]byte, *Secrets, *Re
 	fsys := files.FS()
 	id, digest := identity(fsys)
 	out := &ReportExportResult{Kind: KindReportExport, FormatVersion: parser.ResultFormatVersion, LibraryID: id, LibraryDigest: digest}
-	data, n, blocked, err := reportsOf(fsys, opts.Paths)
+	data, reports, blocked, err := reportsOf(fsys, opts.Paths)
 	if err != nil {
 		return nil, nil, failure(err)
 	}
 	if blocked == nil {
-		out.Passed, out.Reports, out.FileName = true, n, ReportsFile
+		out.Passed, out.Reports, out.FileName = true, len(reports), ReportsFile
 		return data, nil, result(out)
 	}
 	blocked.SetLibrary(id, digest)
-	out.Guard = blocked
+	out.Guard, out.Sources = blocked, sources(blocked, reports)
 	if opts.Key == "" {
 		return nil, nil, result(out)
 	}
@@ -381,26 +391,26 @@ func ExportReports(files Files, opts ReportExportOptions) ([]byte, *Secrets, *Re
 		return nil, nil, result(out)
 	}
 	copyFS := guard.OverlayFS(fsys, an.Files)
-	data, n, blocked, err = reportsOf(copyFS, opts.Paths)
+	data, reports, blocked, err = reportsOf(copyFS, opts.Paths)
 	if err != nil {
 		return nil, nil, failure(err)
 	}
 	if blocked != nil {
 		blocked.SetLibrary(identity(copyFS))
-		out.Guard = blocked
+		out.Guard, out.Sources = blocked, sources(blocked, reports)
 		return nil, nil, result(out)
 	}
-	out.Guard = nil
-	out.Passed, out.Anonymized, out.Reports, out.FileName = true, true, n, ReportsFile
+	out.Guard, out.Sources = nil, nil
+	out.Passed, out.Anonymized, out.Reports, out.FileName = true, true, len(reports), ReportsFile
 	return data, &Secrets{Mapping: an.Mapping}, result(out)
 }
 
 // reportsOf runs the tests and exports their failure reports through the
-// guard: the file's bytes, or the guard's block.
-func reportsOf(fsys fs.FS, paths []string) ([]byte, int, *guard.Result, error) {
+// guard: the file's bytes, or the guard's block; and the reports.
+func reportsOf(fsys fs.FS, paths []string) ([]byte, []parser.FailureReport, *guard.Result, error) {
 	res, err := library.Test(fsys, &library.TestOptions{Paths: paths})
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, nil, nil, err
 	}
 	var reports []parser.FailureReport
 	for i := range res.Parsers {
@@ -408,12 +418,63 @@ func reportsOf(fsys fs.FS, paths []string) ([]byte, int, *guard.Result, error) {
 	}
 	f, _, err := guard.ExportFailureReports(fsys, ReportsFile, reports)
 	if blocked, ok := guard.IsBlocked(err); ok {
-		return nil, 0, blocked, nil
+		return nil, reports, blocked, nil
 	}
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, nil, nil, err
 	}
-	return f.Data, len(reports), nil, nil
+	return f.Data, reports, nil, nil
+}
+
+// sources maps each finding of a blocked report export to the library file
+// its value comes from, through its JSON Pointer (/<report>/<field>/…):
+// input and output to the report's sample, approved_output to its approved
+// output, template and schema to the parser's, a context sample's input to
+// that sample, and anything else (a failure's message) to the report's
+// sample, or its template when it has none. A finding outside every
+// report (none, as the file is just the reports) maps to the file itself.
+func sources(res *guard.Result, reports []parser.FailureReport) []string {
+	out := make([]string, len(res.Findings))
+	for i, f := range res.Findings {
+		out[i] = f.File
+		parts := strings.Split(strings.TrimPrefix(f.Pointer, "/"), "/")
+		n, err := strconv.Atoi(parts[0])
+		if f.File != ReportsFile || err != nil || n < 0 || n >= len(reports) {
+			continue
+		}
+		r := reports[n]
+		dir := path.Clean(r.Parser.Path)
+		sample := path.Join(dir, "samples", r.Sample+".txt")
+		if r.Sample == "" {
+			sample = path.Join(dir, parser.TemplateFile)
+		}
+		field := ""
+		if len(parts) > 1 {
+			field = parts[1]
+		}
+		switch field {
+		case "approved_output":
+			if r.Sample != "" {
+				out[i] = path.Join(dir, "expected", r.Sample+".json")
+			} else {
+				out[i] = sample
+			}
+		case "template":
+			out[i] = path.Join(dir, parser.TemplateFile)
+		case "schema":
+			out[i] = path.Join(dir, parser.SchemaFile)
+		case "context_samples":
+			out[i] = sample
+			if len(parts) > 2 {
+				if k, err := strconv.Atoi(parts[2]); err == nil && k >= 0 && k < len(r.ContextSamples) {
+					out[i] = path.Join(dir, "samples", r.ContextSamples[k].Name+".txt")
+				}
+			}
+		default:
+			out[i] = sample
+		}
+	}
+	return out
 }
 
 // ---- Keys --------------------------------------------------------------------

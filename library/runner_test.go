@@ -483,3 +483,67 @@ func TestRunnerPathErrorMessage(t *testing.T) {
 		}
 	}
 }
+
+// A parser whose template a model made and no person has approved is
+// unapproved: never pass or fail, whatever its samples do.
+func TestRunnerModelMadeUnapproved(t *testing.T) {
+	for _, tc := range []struct {
+		name, provenance string
+		stale            bool
+	}{
+		{"model, passing samples", "  generator: model\n  model_id: example-model\n  allowlist_version: 2\n", false},
+		{"hybrid, failing sample", "  generator: hybrid\n  model_id: example-model\n  allowlist_version: 2\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := runnerLibrary()
+			replaceIn(f, pArp+"/manifest.yaml", "  generator: human\n  gottp_version: v0.4.0\n", tc.provenance)
+			if tc.stale {
+				f[pArp+"/expected/edge-1.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
+			}
+			res := runTests(t, f, nil)
+			c := checkFor(t, res, pArp)
+			if !c.Unapproved || c.Passed {
+				t.Fatalf("want %s unapproved and not passed, got %+v", pArp, c)
+			}
+			for _, s := range c.Samples {
+				if s.Status != parser.StatusUnapproved {
+					t.Errorf("sample %s: status %q, want unapproved (no pass or fail)", s.Sample, s.Status)
+				}
+			}
+			if len(c.Reports) != 0 {
+				t.Errorf("an unapproved parser has no failure report, got %d", len(c.Reports))
+			}
+			want := library.TestSummary{Parsers: 4, ParsersPassed: 3, ParsersUnapproved: 1, Samples: 5, SamplesPassed: 4, SamplesUnapproved: 1}
+			if res.Summary != want {
+				t.Errorf("summary = %+v, want %+v", res.Summary, want)
+			}
+			if res.Passed {
+				t.Error("an unapproved parser fails the run, as an unapproved sample does")
+			}
+		})
+	}
+}
+
+func TestModelMadeUnapproved(t *testing.T) {
+	for _, tc := range []struct {
+		pv   parser.Provenance
+		want bool
+	}{
+		{parser.Provenance{Generator: parser.GeneratorModel}, true},
+		{parser.Provenance{Generator: parser.GeneratorHybrid}, true},
+		{parser.Provenance{Generator: parser.GeneratorModel, HumanEdited: true}, false},
+		{parser.Provenance{Generator: parser.GeneratorModel, Accepted: "2026-12-03T10:00:00Z"}, false},
+		{parser.Provenance{Generator: parser.GeneratorHuman}, false},
+		{parser.Provenance{Generator: parser.GeneratorHeuristic}, false},
+	} {
+		if got := library.ModelMadeUnapproved(parser.Manifest{Provenance: tc.pv}); got != tc.want {
+			t.Errorf("%+v: got %v, want %v", tc.pv, got, tc.want)
+		}
+	}
+	// A person's approval makes it approved.
+	f := runnerLibrary()
+	replaceIn(f, pArp+"/manifest.yaml", "  generator: human\n", "  generator: model\n  model_id: example-model\n  allowlist_version: 2\n  accepted: \"2026-12-03T10:00:00Z\"\n")
+	if c := checkFor(t, runTests(t, f, nil), pArp); c.Unapproved || !c.Passed {
+		t.Errorf("an approved model-made parser passes, got %+v", c)
+	}
+}
