@@ -99,3 +99,86 @@ test('collectProblems: guard findings become info rows with Accept and Anonymize
     assert.equal(ps[1].line, undefined);
     assert.deepEqual(P.problemCounts(ps), { errors: 0, warnings: 0, infos: 2 });
 });
+
+// ---- Task 3.2: locating a problem's value in the output ------------------
+
+const one = JSON.stringify([{ interface: [{ ip: '192.0.2.1', name: 'Gi0/1', status: 'up' }, { ip: '192.0.2.2', name: 'Gi0/2', status: 'testing' }] }], null, 2);
+const at = (text, r) => text.split('\n')[r.line - 1].slice(r.startColumn - 1, r.endColumn - 1);
+const prob = { severity: 'error', kind: 'yang', group: 'interface*', field: 'status', input: 'Default_Input', line: 2, column: 17 };
+test('outputRange marks the invalid value in JSON', () => {
+    const r = P.outputRange(prob, one, 'json', { sourceMap: sm, inputNames: ['Default_Input'] });
+    assert.equal(at(one, r), '"testing"'); assert.equal(r.exact, true);
+});
+test('outputRange: inputOrdinal picks the right input when two share a path', () => {
+    const sm2 = structuredClone(sm); sm2.Inputs.other = { Lines: [{ LineNumber: 0, Matched: true, Matches: [{ StartCol: 0, EndCol: 26, GroupName: 'interface*', ResultPath: 'interface[0]', Variables: { status: { StartCol: 18, EndCol: 26 } } }] }] };
+    const two = JSON.stringify([{ interface: [{ status: 'up' }, { status: 'testing' }] }, { interface: [{ status: 'sideways' }] }], null, 2);
+    const r = P.outputRange({ ...prob, input: 'other', line: 1, column: 19 }, two, 'json', { sourceMap: sm2, inputNames: ['Default_Input', 'other'] });
+    assert.equal(at(two, r), '"sideways"');
+});
+test('outputRange falls back to the group line, then line 1', () => {
+    const noLoc = { ...prob, input: undefined, line: undefined, column: undefined };
+    const r = P.outputRange(noLoc, one, 'json', { sourceMap: null, inputNames: ['Default_Input'] });
+    assert.equal(r.exact, false); assert.match(one.split('\n')[r.line - 1], /"interface"/);
+    const r2 = P.outputRange({ ...noLoc, group: 'missing*' }, one, 'json', { sourceMap: null, inputNames: [] });
+    assert.deepEqual([r2.line, r2.exact], [1, false]);
+    const stale = P.outputRange({ ...prob, line: 99 }, one, 'json', { sourceMap: sm, inputNames: ['Default_Input'] });
+    assert.equal(stale.exact, false);
+    assert.doesNotThrow(() => P.outputRange({ kind: 'yang' }, '', 'json', {}));
+});
+test('outputRange: no markers for table and csv', () => {
+    assert.equal(P.outputRange(prob, 'a,b', 'csv', { sourceMap: sm, inputNames: [] }), null);
+    assert.equal(P.outputRange(prob, '', 'table', { sourceMap: sm, inputNames: [] }), null);
+});
+test('locateYAMLPath and outputRange in YAML', () => {
+    const y = '- interface:\n  - ip: 192.0.2.1\n    name: Gi0/1\n    status: up\n  - ip: 192.0.2.2\n    name: Gi0/2\n    status: testing\n';
+    assert.equal(P.locateYAMLPath(y, 'interface[1].status').line, 7);
+    assert.equal(P.locateYAMLPath(y, 'interface[2].status'), null);
+    assert.equal(P.locateYAMLPath(y, 'nope'), null);
+    assert.equal(at(y, P.outputRange(prob, y, 'yaml', { sourceMap: sm, inputNames: ['Default_Input'] })), 'testing');
+});
+test('locateYAMLPath does not take a key from the next item', () => {
+    const y = '- interface:\n  - ip: 192.0.2.1\n  - ip: 192.0.2.2\n    status: up\n';
+    assert.equal(P.locateYAMLPath(y, 'interface[0].status'), null);
+    assert.equal(P.locateYAMLPath(y, 'interface[1].status').line, 4);
+});
+
+// The "/"-pointer locator (JSON Pointer, RFC 6901) for differences.
+const nested = JSON.stringify([{ 'a/b': { 'c~d': 1, 'e.f': [[10, 20], [30, { g: 'x' }]] }, list: [{ k: 'v' }, { k: 'w' }] }], null, 2);
+// nestedYAML is the engine's formatYAML of the same data (checked against
+// gottp.wasm: a sequence under a key is at the key's indent).
+const nestedYAML = '- a/b:\n    c~d: 1\n    e.f:\n    - - 10\n      - 20\n    - - 30\n      - g: x\n  list:\n  - k: v\n  - k: w\n';
+// The same with sequences indented under their key, as other YAML writers do.
+const indentedYAML = '- a/b:\n    c~d: 1\n    e.f:\n      - - 10\n        - 20\n      - - 30\n        - g: x\n  list:\n    - k: v\n    - k: w\n';
+test('pointerRange in JSON: keys with "/", "~" and ".", nested arrays, root, missing', () => {
+    assert.equal(at(nested, P.pointerRange(nested, 'json', '/0/a~1b/c~0d')), '1');
+    assert.equal(at(nested, P.pointerRange(nested, 'json', '/0/a~1b/e.f/1/0')), '30');
+    assert.equal(at(nested, P.pointerRange(nested, 'json', '/0/a~1b/e.f/1/1/g')), '"x"');
+    assert.equal(at(nested, P.pointerRange(nested, 'json', '/0/list/1/k')), '"w"');
+    assert.equal(P.pointerRange(nested, 'json', '').line, 1);
+    assert.equal(P.pointerRange(nested, 'json', '/0/list/2'), null);
+    assert.equal(P.pointerRange(nested, 'json', '/0/nope'), null);
+    assert.equal(P.pointerRange(nested, 'json', '/0/list/k'), null);
+    assert.equal(P.pointerRange(nested, 'csv', '/0'), null);
+    // A container value marks its key and opening bracket.
+    assert.equal(at(nested, P.pointerRange(nested, 'json', '/0/list')), '"list": [');
+});
+test('pointerRange in YAML: the same pointers', () => {
+    assert.equal(at(nestedYAML, P.pointerRange(nestedYAML, 'yaml', '/0/a~1b/c~0d')), '1');
+    assert.equal(at(nestedYAML, P.pointerRange(nestedYAML, 'yaml', '/0/a~1b/e.f/1/0')), '30');
+    assert.equal(at(nestedYAML, P.pointerRange(nestedYAML, 'yaml', '/0/a~1b/e.f/1/1/g')), 'x');
+    assert.equal(at(nestedYAML, P.pointerRange(nestedYAML, 'yaml', '/0/list/1/k')), 'w');
+    assert.equal(P.pointerRange(nestedYAML, 'yaml', '').line, 1);
+    assert.equal(P.pointerRange(nestedYAML, 'yaml', '/0/list/2'), null);
+    assert.equal(P.pointerRange(nestedYAML, 'yaml', '/1'), null);
+    assert.equal(at(indentedYAML, P.pointerRange(indentedYAML, 'yaml', '/0/a~1b/e.f/1/1/g')), 'x');
+    assert.equal(at(indentedYAML, P.pointerRange(indentedYAML, 'yaml', '/0/list/1/k')), 'w');
+});
+test('diffRange: a missing value marks its parent, an extra value itself', () => {
+    const t = JSON.stringify([{ arp: [{ interface: 'Gi0/1' }] }], null, 2);
+    const missing = P.diffRange({ kind: 'diff', pointer: '/0/arp/1', diffKind: 'missing' }, t, 'json');
+    assert.equal(at(t, missing), '"arp": [');
+    const changed = P.diffRange({ kind: 'diff', pointer: '/0/arp/0/interface', diffKind: 'changed' }, t, 'json');
+    assert.equal(at(t, changed), '"Gi0/1"');
+    assert.equal(P.diffRange({ kind: 'diff', pointer: '/0/zzz', diffKind: 'extra' }, t, 'json'), null);
+    assert.equal(P.diffRange({ kind: 'diff', pointer: '/0/arp/0', diffKind: 'changed' }, t, 'table'), null);
+});

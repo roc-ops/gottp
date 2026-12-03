@@ -255,7 +255,501 @@
         return templateText.slice(0, m.index).split('\n').length;
     }
 
+    // ---- Locating a value in the output --------------------------------
+
+    /** A range on one line: 1-based columns, endColumn just past the end. */
+    function lineRange(line, startColumn, endColumn, exact) {
+        return { line, startColumn, endColumn: Math.max(endColumn, startColumn + 1), exact };
+    }
+
+    /** The whole of a line's text, without its indent or a trailing ",". */
+    function wholeLine(lines, line, exact) {
+        const t = lines[line - 1] || '';
+        const start = t.length - t.trimStart().length;
+        const body = t.trimEnd().replace(/,$/, '');
+        return lineRange(line, start + 1, body.length + 1, exact);
+    }
+
+    /**
+     * The range of a JSON key's value on its line (a scanJSONIndex key
+     * entry): from just after ": " to the end of the value, without a
+     * trailing ",". A container value ("{" or "[") marks its key and the
+     * bracket.
+     */
+    function jsonValueRange(lines, entry) {
+        const t = lines[entry.line - 1] || '';
+        if (entry.kind !== 'key') {
+            return wholeLine(lines, entry.line, true);
+        }
+        const after = t.slice(entry.endCol - 1);
+        const m = /^\s*:\s*/.exec(after);
+        if (!m) {
+            return wholeLine(lines, entry.line, true);
+        }
+        const start = entry.endCol + m[0].length;
+        const value = t.slice(start - 1).trimEnd().replace(/,$/, '');
+        if (value === '{' || value === '[') {
+            return lineRange(entry.line, entry.col, start + 1, true);
+        }
+        return lineRange(entry.line, start, start + value.length, true);
+    }
+
+    // The last text scanJSONPointers scanned, and its map.
+    let pointerCache = { text: null, map: null };
+
+    /** decodeJSONString reads a JSON string token, or returns its body when it isn't valid. */
+    function decodeJSONString(token) {
+        try {
+            return JSON.parse(token);
+        } catch (e) {
+            return token.slice(1, -1);
+        }
+    }
+
+    /**
+     * Every value of JSON text by its JSON Pointer (RFC 6901): where its
+     * marker goes. A scalar is marked from its first to its last
+     * character; a container, from its key (when it has one) to its
+     * opening bracket. Lines and columns are 1-based.
+     * @param {string} text
+     * @returns {Map<string, {line: number, startColumn: number, endColumn: number}>}
+     */
+    function scanJSONPointers(text) {
+        if (pointerCache.text === text) {
+            return pointerCache.map;
+        }
+        const map = new Map();
+        const stack = [];
+        let line = 1;
+        let col = 1;
+        let lastKey = null; // {line, col} of the key whose value comes next
+        const pointerOfValue = () => {
+            const top = stack[stack.length - 1];
+            if (!top) {
+                return '';
+            }
+            const token = top.type === 'obj' ? String(top.key) : String(top.idx);
+            return top.pointer + '/' + token.replace(/~/g, '~0').replace(/\//g, '~1');
+        };
+        for (let i = 0; i < text.length; i++) {
+            const c = text[i];
+            if (c === '\n') {
+                line++;
+                col = 1;
+                continue;
+            }
+            const top = stack[stack.length - 1];
+            if (c === ' ' || c === '\t' || c === '\r' || c === ':') {
+                col++;
+                continue;
+            }
+            if (c === ',') {
+                if (top && top.type === 'obj') {
+                    top.expectKey = true;
+                } else if (top) {
+                    top.idx++;
+                }
+                col++;
+                continue;
+            }
+            if (c === '}' || c === ']') {
+                stack.pop();
+                col++;
+                continue;
+            }
+            if (c === '"' && top && top.type === 'obj' && top.expectKey) {
+                let j = i + 1;
+                while (j < text.length && text[j] !== '"') {
+                    j += text[j] === '\\' ? 2 : 1;
+                }
+                top.key = decodeJSONString(text.slice(i, j + 1));
+                top.expectKey = false;
+                lastKey = { line, col };
+                col += j + 1 - i;
+                i = j;
+                continue;
+            }
+            // A value starts here.
+            const pointer = pointerOfValue();
+            const key = top && top.type === 'obj' && lastKey && lastKey.line === line ? lastKey : null;
+            lastKey = null;
+            if (c === '{' || c === '[') {
+                if (!map.has(pointer)) {
+                    map.set(pointer, { line, startColumn: key ? key.col : col, endColumn: col + 1 });
+                }
+                stack.push(c === '{' ? { type: 'obj', pointer, expectKey: true, key: null } : { type: 'arr', pointer, idx: 0 });
+                col++;
+                continue;
+            }
+            let j = i;
+            if (c === '"') {
+                j = i + 1;
+                while (j < text.length && text[j] !== '"') {
+                    j += text[j] === '\\' ? 2 : 1;
+                }
+                j++;
+            } else {
+                while (j < text.length && !/[,\]}\s]/.test(text[j])) {
+                    j++;
+                }
+            }
+            if (!map.has(pointer)) {
+                map.set(pointer, { line, startColumn: col, endColumn: col + (j - i) });
+            }
+            col += j - i;
+            i = j - 1;
+        }
+        pointerCache = { text, map };
+        return map;
+    }
+
+    /** The reference tokens of a JSON Pointer, unescaped. "" (the whole document) gives []. */
+    function pointerTokens(pointer) {
+        if (!pointer) {
+            return [];
+        }
+        return String(pointer).replace(/^\//, '').split('/').map(t => t.replace(/~1/g, '/').replace(/~0/g, '~'));
+    }
+
+    /** The parent of a JSON Pointer ("" for a top-level value and for the root). */
+    function parentPointer(pointer) {
+        const i = String(pointer || '').lastIndexOf('/');
+        return i <= 0 ? '' : pointer.slice(0, i);
+    }
+
+    // ---- YAML ------------------------------------------------------------
+    //
+    // The output's YAML is block style (the engine's formatYAML): mappings
+    // of "key: value" and sequences of "- item", a sequence under a key at
+    // the key's indent or deeper. A node is found by where it starts:
+    // {line, col} (both 0-based here), and the key that leads to it.
+
+    function firstCol(t) {
+        return t.length - t.trimStart().length;
+    }
+
+    function isDash(t, c) {
+        return t[c] === '-' && (c + 1 === t.length || t[c + 1] === ' ');
+    }
+
+    /** What starts at col of line t: 'seq', 'map', 'empty' or 'scalar'. */
+    function yamlNodeKind(t, c) {
+        const rest = t.slice(c);
+        if (rest.trim() === '') {
+            return 'empty';
+        }
+        if (isDash(t, c)) {
+            return 'seq';
+        }
+        const k = RP.yamlKeyOfLine(rest);
+        if (k && firstCol(rest) === 0) {
+            return 'map';
+        }
+        return 'scalar';
+    }
+
+    /** The next line after i that isn't blank, or -1. */
+    function nextContent(lines, i) {
+        for (let j = i + 1; j < lines.length; j++) {
+            if (lines[j].trim() !== '') {
+                return j;
+            }
+        }
+        return -1;
+    }
+
+    /** Where the content after a "- " at (line, col) starts. */
+    function itemContent(lines, line, col) {
+        const t = lines[line];
+        const rest = t.slice(col + 1);
+        if (rest.trim() !== '') {
+            return { line, col: col + 1 + firstCol(rest) };
+        }
+        const n = nextContent(lines, line);
+        return n >= 0 && firstCol(lines[n]) > col ? { line: n, col: firstCol(lines[n]) } : { line, col: t.length };
+    }
+
+    /** The items of the sequence at node: where each "- " is. */
+    function yamlItems(lines, node) {
+        const items = [{ line: node.line, col: node.col }];
+        for (let j = node.line + 1; j < lines.length; j++) {
+            const t = lines[j];
+            if (t.trim() === '') {
+                continue;
+            }
+            const fc = firstCol(t);
+            if (fc < node.col || (fc === node.col && !isDash(t, fc))) {
+                break;
+            }
+            if (fc === node.col) {
+                items.push({ line: j, col: fc });
+            }
+        }
+        return items;
+    }
+
+    /**
+     * The value of key in the mapping at node: where the value starts and
+     * the key's place, or null. A key line ends the mapping when it's to
+     * the left of it; a "- " at the mapping's own indent is a key's
+     * sequence, not the end.
+     */
+    function yamlMapValue(lines, node, key) {
+        for (let j = node.line; j < lines.length; j++) {
+            const t = lines[j];
+            if (t.trim() === '') {
+                continue;
+            }
+            const fc = j === node.line ? node.col : firstCol(t);
+            if (j > node.line && (fc < node.col)) {
+                return null;
+            }
+            if (fc !== node.col || isDash(t, fc)) {
+                continue;
+            }
+            const k = RP.yamlKeyOfLine(t.slice(fc));
+            if (!k || k.key !== key) {
+                continue;
+            }
+            const end = fc + k.end;
+            const keyAt = { line: j, col: fc, end };
+            const rest = t.slice(end);
+            if (rest.trim() !== '') {
+                return { line: j, col: end + firstCol(rest), key: keyAt };
+            }
+            const n = nextContent(lines, j);
+            if (n >= 0) {
+                const nfc = firstCol(lines[n]);
+                if (nfc > fc || (nfc === fc && isDash(lines[n], nfc))) {
+                    return { line: n, col: nfc, key: keyAt };
+                }
+            }
+            return { line: j, col: t.length, key: keyAt, empty: true };
+        }
+        return null;
+    }
+
+    /** One step down from node: a key of a mapping, or an index of a sequence. */
+    function yamlStep(lines, node, step) {
+        const t = lines[node.line];
+        const kind = node.empty ? 'empty' : yamlNodeKind(t, node.col);
+        if (kind === 'seq' && step.index !== undefined) {
+            const item = yamlItems(lines, node)[step.index];
+            return item ? Object.assign(itemContent(lines, item.line, item.col), { dash: item }) : null;
+        }
+        if (kind === 'map' && step.key !== undefined) {
+            return yamlMapValue(lines, node, step.key);
+        }
+        return null;
+    }
+
+    /** The marker range of a YAML node found by yamlStep. */
+    function yamlRange(lines, node) {
+        const t = lines[node.line] || '';
+        const kind = node.empty ? 'empty' : yamlNodeKind(t, node.col);
+        if (kind === 'scalar') {
+            return lineRange(node.line + 1, node.col + 1, t.trimEnd().length + 1, true);
+        }
+        if (node.key) {
+            return lineRange(node.key.line + 1, node.key.col + 1, node.key.end + 1, true);
+        }
+        if (node.dash) {
+            const d = lines[node.dash.line];
+            return lineRange(node.dash.line + 1, node.dash.col + 1, d.trimEnd().length + 1, true);
+        }
+        return wholeLine(lines, node.line + 1, true);
+    }
+
+    /** The YAML document's root node, or null when the text is blank. */
+    function yamlRoot(lines) {
+        const n = nextContent(lines, -1);
+        return n < 0 ? null : { line: n, col: firstCol(lines[n]) };
+    }
+
+    /** Walk steps from node; null when one isn't there. */
+    function yamlWalk(lines, node, steps) {
+        let at = node;
+        for (const step of steps) {
+            at = at && yamlStep(lines, at, step);
+            if (!at) {
+                return null;
+            }
+        }
+        return at;
+    }
+
+    /** A ResultPath as steps: each key, then each of its indices. */
+    function resultPathSteps(path) {
+        const steps = [];
+        for (const seg of RP.parseResultPath(path)) {
+            steps.push({ key: seg.key });
+            for (const i of seg.indices) {
+                steps.push({ index: i });
+            }
+        }
+        return steps;
+    }
+
+    /** The items of the outermost YAML sequence (one per input), or null when the root isn't one. */
+    function yamlOuterItems(lines) {
+        const root = yamlRoot(lines);
+        if (!root || yamlNodeKind(lines[root.line], root.col) !== 'seq') {
+            return null;
+        }
+        return yamlItems(lines, root).map(item => Object.assign(itemContent(lines, item.line, item.col), { dash: item }));
+    }
+
+    /**
+     * Where a ResultPath's value is in YAML output, as a marker range
+     * ({line, col, endCol}, 1-based), or null. As in JSON, the outermost
+     * sequence (the inputs' results) is entered without adding to the
+     * path: with tpl, only its tpl-th item is searched, else the first
+     * item that has the path.
+     * @param {string} text
+     * @param {string} path
+     * @param {number|null} [tpl]
+     */
+    function locateYAMLPath(text, path, tpl = null) {
+        const r = yamlPathRange(text, path, tpl);
+        return r ? { line: r.line, col: r.startColumn, endCol: r.endColumn } : null;
+    }
+
+    function yamlPathRange(text, path, tpl) {
+        const lines = String(text || '').split('\n');
+        const steps = resultPathSteps(path);
+        const outer = yamlOuterItems(lines);
+        const starts = outer ? (tpl !== null && tpl !== undefined ? [outer[tpl]].filter(Boolean) : outer) : [yamlRoot(lines)].filter(Boolean);
+        for (const start of starts) {
+            if (steps.length === 0) {
+                return yamlRange(lines, start);
+            }
+            const hit = yamlWalk(lines, start, steps);
+            if (hit) {
+                return yamlRange(lines, hit);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Where the value at a JSON Pointer is in the formatted output (JSON or
+     * YAML), as a marker range, or null when it isn't there. "" is the
+     * whole output: its first line. Table and CSV give null.
+     * @param {string} text
+     * @param {'json'|'yaml'|'table'|'csv'} format
+     * @param {string} pointer
+     */
+    function pointerRange(text, format, pointer) {
+        const lines = String(text || '').split('\n');
+        if (format === 'json') {
+            if (!pointer) {
+                return wholeLine(lines, 1, true);
+            }
+            const hit = scanJSONPointers(String(text || '')).get(pointer);
+            return hit ? lineRange(hit.line, hit.startColumn, hit.endColumn, true) : null;
+        }
+        if (format === 'yaml') {
+            const root = yamlRoot(lines);
+            if (!root) {
+                return null;
+            }
+            if (!pointer) {
+                return wholeLine(lines, root.line + 1, true);
+            }
+            let at = root;
+            for (const token of pointerTokens(pointer)) {
+                const kind = at.empty ? 'empty' : yamlNodeKind(lines[at.line], at.col);
+                const step = kind === 'seq' && /^\d+$/.test(token) ? { index: parseInt(token, 10) } : { key: token };
+                at = yamlStep(lines, at, step);
+                if (!at) {
+                    return null;
+                }
+            }
+            return yamlRange(lines, at);
+        }
+        return null;
+    }
+
+    /**
+     * Where a difference from the approved output goes in the output: its
+     * value, or for a missing value (only in the approved output) its
+     * parent object or array. null when it isn't there or the format has
+     * no markers.
+     */
+    function diffRange(p, text, format) {
+        const pointer = p.diffKind === 'missing' ? parentPointer(p.pointer) : p.pointer;
+        return pointerRange(text, format, pointer || '');
+    }
+
+    /**
+     * Where a problem's value is in the formatted output, for its marker:
+     * through its input location, the source map and the ResultPath of the
+     * value captured there (exact), else the first output line of its
+     * group, else line 1 (not exact). Table and CSV give null.
+     * @param {object} p - a Problem
+     * @param {string} text - the formatted output
+     * @param {'json'|'yaml'|'table'|'csv'} format
+     * @param {{sourceMap?: object|null, inputNames?: string[]}} ctx
+     * @returns {{line: number, startColumn: number, endColumn: number, exact: boolean}|null}
+     */
+    function outputRange(p, text, format, ctx) {
+        if (format !== 'json' && format !== 'yaml') {
+            return null;
+        }
+        const c = ctx || {};
+        const body = String(text || '');
+        const lines = body.split('\n');
+        const inputNames = Array.isArray(c.inputNames) ? c.inputNames : [];
+        const r = p.input && p.line ? resultPathAtInput(c.sourceMap, p.input, p.line, p.column, p.field) : null;
+        // Which item of the outermost array holds the value: the match's
+        // child template, or, with no child templates, the input's place
+        // among the inputs (one item per input, in parse order).
+        let tpl = r ? r.tpl : null;
+        if (tpl === null && p.input && !(c.sourceMap && Array.isArray(c.sourceMap.TemplateNames))) {
+            const items = format === 'json' ? RP.scanJSONIndex(body).itemStarts.length : (yamlOuterItems(lines) || []).length;
+            const i = inputNames.indexOf(p.input);
+            if (items === inputNames.length && i >= 0) {
+                tpl = i;
+            }
+        }
+        if (r) {
+            if (format === 'json') {
+                const hit = RP.locateResultPath(body, r.path, null, tpl);
+                if (hit && hit.kind !== 'root') {
+                    return jsonValueRange(lines, hit);
+                }
+            } else {
+                const hit = yamlPathRange(body, r.path, tpl);
+                if (hit) {
+                    return hit;
+                }
+            }
+        }
+        if (p.group) {
+            const group = RP.normalizeResultPath(p.group);
+            if (format === 'json') {
+                const hit = group && (RP.locateResultPath(body, group, null, tpl) || RP.locateResultPath(body, group));
+                if (hit) {
+                    return wholeLine(lines, hit.line, false);
+                }
+            } else if (group) {
+                const hit = yamlPathRange(body, group, tpl) || yamlPathRange(body, group, null);
+                if (hit) {
+                    return wholeLine(lines, hit.line, false);
+                }
+            }
+        }
+        return wholeLine(lines, 1, false);
+    }
+
     const api = {
+        outputRange,
+        locateYAMLPath,
+        pointerRange,
+        diffRange,
+        parentPointer,
+        pointerTokens,
+        scanJSONPointers,
         collectProblems,
         unmatchedLines,
         problemCounts,
