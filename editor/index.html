@@ -351,7 +351,6 @@
                         <input type="checkbox" id="output-word-wrap" checked>
                         <span>Word Wrap</span>
                     </label>
-                    <span id="output-stats" class="pane-stats"></span>
                 </div>
                 <button class="pane-strip" data-expand="output" title="Expand Output"><span>Output</span></button>
                 <div id="output-display" class="output-container" role="tabpanel" aria-labelledby="output-tab-result">
@@ -373,6 +372,15 @@
             </div>
             </div>
         </div>
+
+        <!-- Status bar: the library verdict, problems, inputs and timing
+             (app.js updateStatusBar) -->
+        <footer class="status-bar" id="status-bar">
+            <button id="status-verdict" class="status-item status-button" title="The open parser's verdict: show the problems" hidden></button>
+            <button id="status-problems" class="status-item status-button" title="Show the problems">No problems</button>
+            <span id="status-inputs" class="status-item">1 input</span>
+            <span id="status-timing" class="status-item"></span>
+        </footer>
     </div>
 
     <!-- Modals -->

@@ -69,6 +69,8 @@ class GottpEditor {
             // Library mode: with no library open it does nothing, and the
             // editor is the scratch pad.
             this.library = new LibraryMode(this);
+            // The Problems tab and the status bar start empty.
+            this.renderProblems();
             // Apply colors after everything is set up
             this.updateSourceMapColors();
             wasmBridge.init().then(() => this.updateShortTagHighlights(), () => {});
@@ -104,6 +106,8 @@ class GottpEditor {
         // Menu buttons
         document.getElementById('process-button').addEventListener('click', () => this.process());
         document.getElementById('download-button').addEventListener('click', () => this.download());
+        document.getElementById('status-problems').addEventListener('click', () => this.showProblems());
+        document.getElementById('status-verdict').addEventListener('click', () => this.showProblems());
         document.getElementById('auto-process').addEventListener('change', (e) => {
             this.state.autoProcess = e.target.checked;
         });
@@ -475,7 +479,7 @@ class GottpEditor {
     }
     
     updateOutputStats(compileTime, executionTime) {
-        const statsElement = document.getElementById('output-stats');
+        const statsElement = document.getElementById('status-timing');
         if (!statsElement) return;
         
         if (compileTime === null && executionTime === null) {
@@ -2279,6 +2283,35 @@ class GottpEditor {
         this.libraryVerdict = v || null;
         if (typeof this.updateStatusBar === 'function') {
             this.updateStatusBar();
+        }
+    }
+
+    /**
+     * updateStatusBar shows the library verdict, the problem count
+     * (errors and warnings: red with an error, amber with warnings only),
+     * and the number of inputs. Timing is updateOutputStats'.
+     */
+    updateStatusBar() {
+        const $ = id => document.getElementById(id);
+        const verdict = $('status-verdict');
+        if (verdict) {
+            const v = this.libraryVerdict;
+            verdict.hidden = !v;
+            verdict.className = 'status-item status-button' + (v ? ` status-${v.kind}` : '');
+            verdict.textContent = v ? `● ${v.text}` : '';
+            verdict.title = v ? `${v.text}: show the problems` : '';
+        }
+        const counts = EditorProblems.problemCounts(this.problems);
+        const n = counts.errors + counts.warnings;
+        const problems = $('status-problems');
+        if (problems) {
+            problems.className = 'status-item status-button' + (counts.errors ? ' status-error' : counts.warnings ? ' status-warning' : '');
+            problems.textContent = n === 0 ? 'No problems' : `● ${n} problem${n === 1 ? '' : 's'}`;
+        }
+        const inputs = $('status-inputs');
+        if (inputs) {
+            const k = Object.keys(this.state.inputs || {}).length;
+            inputs.textContent = `${k} input${k === 1 ? '' : 's'}`;
         }
     }
 

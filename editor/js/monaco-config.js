@@ -287,7 +287,10 @@ async function initMonacoEditor() {
                 formatOnPaste: false,
                 formatOnType: false,
                 cursorStyle: 'line',
-                mouseStyle: 'text'
+                mouseStyle: 'text',
+                // Output is read-only, and Monaco draws no markers in a
+                // read-only editor unless asked: the Problems markers.
+                renderValidationDecorations: 'on'
             });
 
             // The Output markers' hover link to the input line (app.js
