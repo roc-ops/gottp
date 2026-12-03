@@ -12,6 +12,11 @@ import "strings"
 type placeholder struct {
 	start, end int
 	args       []tmplArg
+	// pipes are the body's top-level "|"; parens its functions' "(…)" and
+	// quotes its quoted strings outside them, [start, end) with the
+	// brackets or quotes.
+	pipes          []int
+	parens, quotes [][2]int
 }
 
 // tmplArg is one argument of a placeholder's function: the function's name
@@ -32,43 +37,87 @@ func placeholders(line string) []placeholder {
 			i++
 			continue
 		}
-		end, args, ok := placeholderEnd(line, i+2)
-		if !ok {
+		p := placeholder{start: i}
+		if !placeholderEnd(line, i+2, &p) {
 			break
 		}
-		out = append(out, placeholder{start: i, end: end, args: args})
-		i = end
+		out = append(out, p)
+		i = p.end
 	}
 	return out
 }
 
-// placeholderEnd reads a placeholder's body from i and returns the index
-// after its closing "}}" and the literal arguments of its functions.
-func placeholderEnd(line string, i int) (int, []tmplArg, bool) {
-	var args []tmplArg
+// placeholderEnd reads a placeholder's body from i into p: the index after
+// its closing "}}", the literal arguments of its functions, and its pipes,
+// parentheses and quoted strings.
+func placeholderEnd(line string, i int, p *placeholder) bool {
 	for i < len(line) {
 		switch c := line[i]; {
 		case c == '}' && i+1 < len(line) && line[i+1] == '}':
-			return i + 2, args, true
+			p.end = i + 2
+			return true
 		case c == '"' || c == '\'':
 			e, ok := quoteEnd(line, i)
 			if !ok {
-				return 0, nil, false
+				return false
 			}
+			p.quotes = append(p.quotes, [2]int{i, e})
 			i = e
 		case c == '(':
 			fn := funcName(line, i)
 			e, as, ok := argsEnd(line, i+1, fn)
 			if !ok {
-				return 0, nil, false
+				return false
 			}
-			args = append(args, as...)
+			p.args = append(p.args, as...)
+			p.parens = append(p.parens, [2]int{i, e})
 			i = e
+		case c == '|':
+			p.pipes = append(p.pipes, i)
+			i++
 		default:
 			i++
 		}
 	}
-	return 0, nil, false
+	return false
+}
+
+// segments are the views of a placeholder's text outside its functions'
+// parentheses: each "|"-separated part of its body, with the parentheses
+// and quoted strings blanked, and each quoted string's text. skip is the
+// variable's name, [start, end) in the line: a hit inside it is not one.
+func (p placeholder) segments(line string) (views [][2]int, blanked []string, skip [2]int) {
+	bodyEnd := p.end - 2
+	bounds := append(append([]int{p.start + 1}, p.pipes...), bodyEnd)
+	for k := 0; k+1 < len(bounds); k++ {
+		s, e := bounds[k]+1, bounds[k+1]
+		b := []byte(line[s:e])
+		for _, r := range append(append([][2]int{}, p.parens...), p.quotes...) {
+			for j := max(r[0], s); j < min(r[1], e); j++ {
+				b[j-s] = ' '
+			}
+		}
+		if k == 0 {
+			j := 0
+			for j < len(b) && b[j] == ' ' {
+				j++
+			}
+			n := j
+			for n < len(b) && b[n] != ' ' {
+				n++
+			}
+			skip = [2]int{s + j, s + n}
+		}
+		views = append(views, [2]int{s, e})
+		blanked = append(blanked, string(b))
+	}
+	for _, q := range p.quotes {
+		if q[1]-q[0] > 2 {
+			views = append(views, [2]int{q[0] + 1, q[1] - 1})
+			blanked = append(blanked, line[q[0]+1:q[1]-1])
+		}
+	}
+	return views, blanked, skip
 }
 
 // quoteEnd returns the index after the quote that closes the one at i; a
@@ -186,7 +235,11 @@ const placeholderMask = "{{}}"
 //   - each literal argument of a placeholder's functions on its own (a
 //     set("password x") or re("secret x") is person-written text); in a
 //     re(...) argument, a value that is only regex syntax (re("password
-//     \\S+")) is the pattern, not a secret.
+//     \\S+")) is the pattern, not a secret;
+//   - each "|"-separated part of a placeholder, with its functions'
+//     parentheses blanked, and each quoted string in it outside them
+//     ({{ x | password hunter2 }}, a macro's "{{ enable secret x }}"),
+//     but not the variable's name.
 //
 // Columns are mapped back to the line; a value found by more than one
 // reading is one hit.
@@ -199,6 +252,7 @@ func templateSecretHits(line string) []hit {
 		text   string
 		origin []int
 		re     bool // a re(...) argument
+		skip   [2]int
 	}
 	// masked builds the line with each placeholder masked, but sub's
 	// placeholder replaced by line[s:e].
@@ -242,6 +296,14 @@ func templateSecretHits(line string) []hit {
 			}
 			views = append(views, view{text: line[a.start:a.end], origin: origin, re: a.fn == "re"})
 		}
+		spans, texts, skip := p.segments(line)
+		for j, sp := range spans {
+			origin := make([]int, sp[1]-sp[0])
+			for n := range origin {
+				origin[n] = sp[0] + n
+			}
+			views = append(views, view{text: texts[j], origin: origin, skip: skip})
+		}
 	}
 	type key struct {
 		col         int
@@ -251,10 +313,15 @@ func templateSecretHits(line string) []hit {
 	var out []hit
 	for _, v := range views {
 		for _, h := range scanSecrets(v.text, true) {
-			if v.re && regexSyntax(h.value) {
+			// The rule may have stripped brackets off the value ("[^"
+			// gives "^"), so the whole word it sits in is judged.
+			if v.re && regexSyntax(wordAt(v.text, h.col, len(h.value))) {
 				continue
 			}
 			h.col = v.origin[h.col]
+			if h.col < v.skip[1] && h.col+len(h.value) > v.skip[0] {
+				continue
+			}
 			k := key{h.col, h.value, h.rule}
 			if !seen[k] {
 				seen[k] = true
@@ -265,23 +332,82 @@ func templateSecretHits(line string) []hit {
 	return out
 }
 
-// regexSyntax says a value is only regex syntax: with its escapes (\S, or
-// \\S in a template's quoted string) and metacharacters taken out, no
-// letter or digit is left. A literal word written in a pattern ("hunter2")
-// still counts as a value.
+// wordAt is the space-delimited word of text holding [col, col+n).
+func wordAt(text string, col, n int) string {
+	s, e := col, col+n
+	for s > 0 && text[s-1] != ' ' {
+		s--
+	}
+	for e < len(text) && text[e] != ' ' {
+		e++
+	}
+	return text[s:e]
+}
+
+// regexSyntax says a value is only regex syntax: made entirely of class
+// escapes (\S \s \d \D \w \W \b \B, with any run of backslashes, as a
+// template's quoted string doubles them), character classes ([^ ], [^\s]),
+// ".", quantifiers (+ * ? {n,m}) and anchors (^ $), and holding at least
+// one of them other than an anchor. A literal word ("hunter2") or other
+// punctuation ("!@#%^&*") in a pattern still counts as a value.
 func regexSyntax(v string) bool {
-	for i := 0; i < len(v); i++ {
-		if v[i] == '\\' {
-			// A run of backslashes escapes the byte after it.
-			for i+1 < len(v) && v[i+1] == '\\' {
+	construct := false
+	for i := 0; i < len(v); {
+		switch c := v[i]; c {
+		case '\\':
+			for i < len(v) && v[i] == '\\' {
 				i++
 			}
+			if i == len(v) || !strings.ContainsRune("sSdDwWbB", rune(v[i])) {
+				return false
+			}
+			construct = true
 			i++
-			continue
-		}
-		if isAlnum(v[i]) {
+		case '.', '+', '*', '?':
+			construct = true
+			i++
+		case '^', '$':
+			i++
+		case '[':
+			// A class of spaces, "^" and class escapes; may be cut off
+			// where the rule's value ends.
+			i++
+			for i < len(v) && v[i] != ']' {
+				switch {
+				case v[i] == '^' || v[i] == ' ':
+					i++
+				case v[i] == '\\':
+					for i < len(v) && v[i] == '\\' {
+						i++
+					}
+					if i == len(v) || !strings.ContainsRune("sSdDwW", rune(v[i])) {
+						return false
+					}
+					i++
+				default:
+					return false
+				}
+			}
+			if i < len(v) {
+				i++
+			}
+			construct = true
+		case '{':
+			// {n}, {n,}, {n,m}; may be cut off at the value's end.
+			i++
+			for i < len(v) && (isDigit(v[i]) || v[i] == ',') {
+				i++
+			}
+			if i < len(v) {
+				if v[i] != '}' {
+					return false
+				}
+				i++
+			}
+			construct = true
+		default:
 			return false
 		}
 	}
-	return true
+	return construct
 }

@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"path"
 	"sort"
-	"strings"
 
 	"github.com/roc-ops/gottp/parser"
 )
@@ -113,13 +112,7 @@ func CheckFiles(fsys fs.FS, files []Outgoing) (*Result, error) {
 // outgoingLines runs the pattern layer over an outgoing file's text line by
 // line, read in c's mode.
 func (s *scanner) outgoingLines(name, text string, c leafCtx) {
-	exempt := yangKeyLines(text, c.mode)
-	for i, line := range strings.Split(text, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		hs := lineHits(line, c.mode == modeTemplate)
-		if exempt[i] {
-			hs = patternHits(line)
-		}
+	for i, hs := range modeLineHits(text, c.mode) {
 		for _, h := range hs {
 			s.add(Finding{File: name, Line: i + 1, Column: h.col + 1, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value})
 		}

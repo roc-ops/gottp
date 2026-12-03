@@ -37,6 +37,14 @@ func TestTemplatePlaceholderNeverASecret(t *testing.T) {
 		"password {{ password | set(password) }}",
 		`password {{ password | default("") }}`,
 		`password {{ password | re("password \\S+") }}`,
+		`password {{ password | re('password [^ ]+') }}`,
+		`password {{ password | re("password .+") }}`,
+		`password {{ password | re("password \\d{1,5}") }}`,
+		`password {{ password | re("password \\w+?$") }}`,
+		`password {{ password | re("password ^\\S*") }}`,
+		"{{ password }}",
+		"{{password}}",
+		"{{ secret_key | WORD }}",
 		"enable secret {{ secret | WORD }}",
 		"enable secret 5 {{ secret | WORD }}",
 		"username {{ user | WORD }} password {{ pw | WORD }}",
@@ -82,6 +90,20 @@ func TestTemplateLiteralSecretStillFound(t *testing.T) {
 		{`{{ x | set("password hunter2Secret") | WORD }}`, []string{"hunter2Secret"}},
 		// The guard's own rules too.
 		{"password {{ x }} {{ y | default(\"$1$abcdefgh$ijklmnopqrstuv\") }}", []string{"$1$abcdefgh$ijklmnopqrstuv"}},
+		// Text in a placeholder outside any function's parentheses is
+		// person-written text too (review of #507).
+		{`{{ x | password hunter2Secret }}`, []string{"hunter2Secret"}},
+		{`{{x|password hunter2Secret}}`, []string{"hunter2Secret"}},
+		{`{{ x | enable secret 7 0822455D0A16 }}`, []string{"0822455D0A16"}},
+		{`{{ x | ORPHRASE | enable secret hunter2Secret }}`, []string{"hunter2Secret"}},
+		{`{{ x | "enable secret hunter2Secret" }}`, []string{"hunter2Secret"}},
+		// In a <macro>, "{{" can be a Python string's text.
+		{`s = "{{ enable secret hunter2Secret }}"`, []string{"hunter2Secret"}},
+		{`{{ x | re("password hunter2Secret") | password s3cr3tP4ss }}`, []string{"hunter2Secret", "s3cr3tP4ss"}},
+		// A re(...) value that only looks like regex syntax is still a
+		// secret when it holds anything else.
+		{`{{ x | re("password !@#%^&*") }}`, []string{"!@#%^&*"}},
+		{`{{ x | re("password \\S+!") }}`, []string{`\\S+!`}},
 	} {
 		got := secretValues(t, c.line, true)
 		if strings.Join(got, "\x00") != strings.Join(c.want, "\x00") {

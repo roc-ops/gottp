@@ -53,8 +53,40 @@ func TestCheckOutputParserTemplateMode(t *testing.T) {
 	if _, blocked := guard.IsBlocked(err); !blocked || res.Passed {
 		t.Fatalf("a reply's template literal default passed: %v", err)
 	}
+	res, err = guard.CheckOutputWithOptions(fs, "response", doc("template", "{{ x | password hunter2Secret }}\n"), nil)
+	if _, blocked := guard.IsBlocked(err); !blocked || res.Passed {
+		t.Fatalf("a reply's template text outside a function's parentheses passed: %v", err)
+	}
 	res, err = guard.CheckOutputWithOptions(fs, "response", doc("notes", line), nil)
 	if _, blocked := guard.IsBlocked(err); !blocked || res.Passed {
 		t.Fatalf("plain text beside a parser read as a template: %v", err)
+	}
+}
+
+// #511: a printed document that names a parser (a read_parser reply) reads
+// its "schema" as YANG: a list's key and a secret-named leaf are syntax, a
+// literal default is still a secret.
+func TestCheckOutputParserSchemaMode(t *testing.T) {
+	fs := lib("", "<group name=\"auth\">\npassword {{ password | WORD }}\n</group>\n", "nothing\n", "", nil)
+	doc := func(schema string) []byte {
+		b, err := json.Marshal(map[string]any{"parser": map[string]any{"path": pdir}, "schema": schema})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	const yang = "module m {\n  list user {\n    key name;\n    leaf name { type string; }\n    leaf secret { type string; }\n  }\n}\n"
+	res, err := guard.CheckOutputWithOptions(fs, "response", doc(yang), nil)
+	if err != nil || !res.Passed {
+		t.Fatalf("a reply's schema flagged: %v %v", err, summary(res))
+	}
+	res, err = guard.CheckOutputWithOptions(fs, "response", doc("leaf secret { type string; default \"hunter2Secret\"; }\n"), nil)
+	if _, blocked := guard.IsBlocked(err); !blocked || res.Passed {
+		t.Fatalf("a reply's schema literal default passed: %v", err)
+	}
+	// The same text is a schema only beside a parser.
+	b, _ := json.Marshal(map[string]any{"schema": yang})
+	if _, err := guard.CheckOutputWithOptions(fs, "response", b, nil); err == nil {
+		t.Fatal("a schema beside no parser read as YANG")
 	}
 }

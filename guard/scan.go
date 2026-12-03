@@ -840,14 +840,7 @@ func (s *scanner) patternLines(name string, data []byte, unacceptable bool) {
 	if unacceptable {
 		mode = modePlain
 	}
-	text := string(data)
-	exempt := yangKeyLines(text, mode)
-	for i, line := range strings.Split(text, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		hs := lineHits(line, mode == modeTemplate)
-		if exempt[i] {
-			hs = patternHits(line)
-		}
+	for i, hs := range modeLineHits(string(data), mode) {
 		for _, h := range hs {
 			s.add(Finding{File: name, Line: i + 1, Column: h.col + 1, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value, unacceptable: unacceptable})
 		}
@@ -862,75 +855,24 @@ func lineHits(line string, templateVars bool) []hit {
 
 // textHits runs the pattern layer over a (multi-line) text in a mode.
 func textHits(text string, mode textMode) []hit {
-	exempt := yangKeyLines(text, mode)
 	var out []hit
-	for i, line := range strings.Split(text, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if exempt[i] {
-			out = append(out, patternHits(line)...)
-			continue
-		}
-		out = append(out, lineHits(line, mode == modeTemplate)...)
+	for _, hs := range modeLineHits(text, mode) {
+		out = append(out, hs...)
 	}
 	return out
 }
 
-// yangKeyRe is a YANG list's key statement (key name; or key "a b";),
-// which Netconan's key rules read as a secret line.
-var yangKeyRe = regexp.MustCompile(`^\s*key\s+(?:"[A-Za-z_][A-Za-z0-9_.-]*(?:\s+[A-Za-z_][A-Za-z0-9_.-]*)*"|'[A-Za-z_][A-Za-z0-9_.-]*(?:\s+[A-Za-z_][A-Za-z0-9_.-]*)*'|[A-Za-z_][A-Za-z0-9_.-]*)\s*;\s*$`)
-
-// yangKeyLines returns, in a YANG schema (modeYANG), the lines that are a
-// list's key statement: a line that starts outside any string or comment
-// and matches yangKeyRe. Inside a multi-line description string, "key
-// hunter2;" is text like any other.
-func yangKeyLines(text string, mode textMode) map[int]bool {
-	if mode != modeYANG {
-		return nil
+// modeLineHits runs the pattern layer over a text in a mode, giving each
+// line's hits: a YANG schema is read by its statements (yangHits), other
+// texts line by line.
+func modeLineHits(text string, mode textMode) [][]hit {
+	if mode == modeYANG {
+		return yangHits(text)
 	}
-	out := map[int]bool{}
-	const (
-		code = iota
-		dquote
-		squote
-		block
-	)
-	state := code
-	for i, line := range strings.Split(text, "\n") {
-		if state == code && yangKeyRe.MatchString(strings.TrimSuffix(line, "\r")) {
-			out[i] = true
-		}
-		for j := 0; j < len(line); j++ {
-			c := line[j]
-			switch state {
-			case code:
-				switch {
-				case c == '"':
-					state = dquote
-				case c == '\'':
-					state = squote
-				case c == '/' && j+1 < len(line) && line[j+1] == '/':
-					j = len(line)
-				case c == '/' && j+1 < len(line) && line[j+1] == '*':
-					state = block
-					j++
-				}
-			case dquote:
-				if c == '\\' {
-					j++
-				} else if c == '"' {
-					state = code
-				}
-			case squote:
-				if c == '\'' {
-					state = code
-				}
-			case block:
-				if c == '*' && j+1 < len(line) && line[j+1] == '/' {
-					state = code
-					j++
-				}
-			}
-		}
+	lines := strings.Split(text, "\n")
+	out := make([][]hit, len(lines))
+	for i, line := range lines {
+		out[i] = lineHits(strings.TrimSuffix(line, "\r"), mode == modeTemplate)
 	}
 	return out
 }
