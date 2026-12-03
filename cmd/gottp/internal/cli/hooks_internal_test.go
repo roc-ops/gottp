@@ -2,17 +2,20 @@ package cli
 
 import (
 	"io/fs"
+	"os"
+	"path/filepath"
 
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/library"
 )
 
-// SetRenameFile replaces the rename replaceFiles uses, for a test that makes
-// one fail, and returns a function restoring it.
+// SetRenameFile replaces the rename replaceFiles and createFiles use, for
+// a test that makes one fail, and returns a function restoring it.
 func SetRenameFile(f func(oldpath, newpath string) error) func() {
-	old := renameFile
+	old, oldRoot := renameFile, rootRename
 	renameFile = f
-	return func() { renameFile = old }
+	rootRename = func(r *os.Root, o, n string) error { return f(filepath.Join(r.Name(), o), filepath.Join(r.Name(), n)) }
+	return func() { renameFile, rootRename = old, oldRoot }
 }
 
 // SetImportHooks replaces the file writes and the final rename of zip
@@ -39,3 +42,21 @@ func SetCheckOutput(f func(fsys fs.FS, name string, data []byte) (*guard.Result,
 
 // WriteFiles is writeFiles, for a test's write hook.
 func WriteFiles(root string, files []library.File) error { return writeFiles(root, files, false) }
+
+// SetLinkFile replaces the hard link createFiles puts new files in place
+// with, for a test that makes one fail, and returns a function restoring
+// it.
+func SetLinkFile(f func(oldpath, newpath string) error) func() {
+	old := rootLink
+	rootLink = func(r *os.Root, o, n string) error { return f(filepath.Join(r.Name(), o), filepath.Join(r.Name(), n)) }
+	return func() { rootLink = old }
+}
+
+// SetBeforeWrite sets a function sample add and parser new run between the
+// engine's read and the write, for a test that changes the library there,
+// and returns a function restoring it.
+func SetBeforeWrite(f func()) func() {
+	old := beforeWrite
+	beforeWrite = f
+	return func() { beforeWrite = old }
+}

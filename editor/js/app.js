@@ -18,7 +18,7 @@ class GottpEditor {
             outputSourceMapDecorations: [], // Monaco decoration IDs for source map (output)
             autoProcess: false, // Disabled by default to avoid issues with incomplete templates
             outputFormat: 'json',
-            sourceMapsEnabled: false, // Default to off
+            sourceMapsEnabled: true, // On by default (EditorShell.readEditorOptions)
             sourceMapColors: {
                 // Input highlights
                 matchedGutter: { color: '#89d185', opacity: 90 },
@@ -34,6 +34,23 @@ class GottpEditor {
         
         this.processDebounceTimer = null;
         this.processDebounceDelay = 500;
+
+        // What the Problems tab lists comes from these (renderProblems).
+        // library, compare and guard are library mode's, through its hooks.
+        this.problemSources = {
+            validationResults: null,
+            sourceMap: null,
+            inputs: null, // the inputs the source map is of (a copy, at parse time)
+            compileError: null,
+            macroMarkers: [],
+            library: null,
+            compare: null,
+            compareNote: null,
+            guard: null,
+        };
+        this.problems = [];
+        this.libraryVerdict = null;
+        this.problemDecorations = [];
         
         this.init();
     }
@@ -53,6 +70,8 @@ class GottpEditor {
             // Library mode: with no library open it does nothing, and the
             // editor is the scratch pad.
             this.library = new LibraryMode(this);
+            // The Problems tab and the status bar start empty.
+            this.renderProblems();
             // Apply colors after everything is set up
             this.updateSourceMapColors();
             wasmBridge.init().then(() => this.updateShortTagHighlights(), () => {});
@@ -88,6 +107,8 @@ class GottpEditor {
         // Menu buttons
         document.getElementById('process-button').addEventListener('click', () => this.process());
         document.getElementById('download-button').addEventListener('click', () => this.download());
+        document.getElementById('status-problems').addEventListener('click', () => this.showProblems());
+        document.getElementById('status-verdict').addEventListener('click', () => this.showProblems());
         document.getElementById('auto-process').addEventListener('change', (e) => {
             this.state.autoProcess = e.target.checked;
         });
@@ -281,6 +302,7 @@ class GottpEditor {
         
         // Clear stats initially
         this.updateOutputStats(null, null);
+        this.problemSources.compileError = null;
         
         try {
             let compileTime = null;
@@ -304,10 +326,12 @@ class GottpEditor {
                         this.showNotification(`Compilation warnings:\n${warningsText}`, 'warning');
                         
                         // Set Monaco editor markers for macro warnings
-                        this.setMacroWarnings(compileResult.warnings);
+                        const markers = this.setMacroWarnings(compileResult.warnings);
+                        this.problemSources.macroMarkers = markers.map(m => ({ line: m.startLineNumber, message: m.message }));
                     } else {
                         // Clear macro warning markers if no warnings
                         this.clearMacroWarnings();
+                        this.problemSources.macroMarkers = [];
                     }
                 } catch (compileError) {
                     // Clear compiled template on error so we retry next time
@@ -315,6 +339,7 @@ class GottpEditor {
                     this.state.templateCacheKey = null;
                     // Clear macro warnings on error
                     this.clearMacroWarnings();
+                    this.problemSources.macroMarkers = [];
                     throw compileError;
                 }
             }
@@ -352,6 +377,12 @@ class GottpEditor {
             
             this.state.lastResult = parseResult.data;
             this.state.lastSourceMap = parseResult.sourceMap;
+            // With a library open, the engine's verdict is the YANG check
+            // (library mode's Problems rows), as for the template markers.
+            this.problemSources.validationResults = (this.library && this.library.isOpen()) ? null : (parseResult.validationResults || null);
+            this.problemSources.sourceMap = parseResult.sourceMap || null;
+            // The source map is of these inputs: edits made since don't move its lines.
+            this.problemSources.inputs = JSON.parse(inputsJSON);
             
             // Debug: log source map structure and inspect for nested groups
             if (parseResult.sourceMap) {
@@ -418,6 +449,7 @@ class GottpEditor {
             }
             
             this.showNotification('Template processed successfully', 'success');
+            this.renderProblems();
             
         } catch (error) {
             this.showNotification(`Processing failed: ${error.message}`, 'error');
@@ -442,11 +474,16 @@ class GottpEditor {
                     message: error.message
                 }]);
             }
+            this.problemSources.compileError = error.message;
+            this.problemSources.validationResults = null;
+            this.problemSources.sourceMap = null;
+            this.problemSources.inputs = null;
+            this.renderProblems();
         }
     }
     
     updateOutputStats(compileTime, executionTime) {
-        const statsElement = document.getElementById('output-stats');
+        const statsElement = document.getElementById('status-timing');
         if (!statsElement) return;
         
         if (compileTime === null && executionTime === null) {
@@ -511,6 +548,7 @@ class GottpEditor {
                     }
                     tableWrapper.replaceChildren(this.formatTableAsDOM(table));
                     tableWrapper.style.display = 'block';
+                    this.renderOutputMarkers();
                     return; // Exit early for table format
                 case 'csv':
                     formatted = await wasmBridge.formatCSV(resultJSON);
@@ -555,6 +593,8 @@ class GottpEditor {
                         const outputDecorations = applySourceMapOutputDecorations(this.state.lastSourceMap, result);
                         this.state.outputSourceMapDecorations = outputDecorations;
                     }
+                    // Problems' markers on the output values (JSON and YAML).
+                    this.renderOutputMarkers();
                 }, 100);
             }
         } catch (error) {
@@ -658,8 +698,13 @@ class GottpEditor {
                 sourceMapDecorations: [],
                 outputSourceMapDecorations: [],
                 autoProcess: this.state.autoProcess,
-                outputFormat: this.state.outputFormat
+                outputFormat: this.state.outputFormat,
+                // Options, not content: Clear all keeps them.
+                sourceMapsEnabled: this.state.sourceMapsEnabled,
+                sourceMapColors: this.state.sourceMapColors
             };
+            this.clearParseProblems();
+            this.renderProblems();
             
             // Clear source map decorations
             if (typeof clearSourceMapDecorations === 'function' && this.state.sourceMapDecorations) {
@@ -1292,10 +1337,15 @@ class GottpEditor {
     // Storage
     saveStateToStorage() {
         // Also save options state separately
-        localStorage.setItem('gottp-editor-options', JSON.stringify({
-            sourceMapsEnabled: this.state.sourceMapsEnabled,
-            sourceMapColors: this.state.sourceMapColors
-        }));
+        try {
+            localStorage.setItem('gottp-editor-options', JSON.stringify({
+                v: EditorShell.OPTIONS_VERSION,
+                sourceMapsEnabled: this.state.sourceMapsEnabled,
+                sourceMapColors: this.state.sourceMapColors
+            }));
+        } catch (e) {
+            // storage unavailable: the options last for this page only
+        }
         // With a library open, the panes hold the library's files: the
         // scratch pad's saved state is left as it was until it comes back.
         if (this.library && this.library.isOpen()) {
@@ -1309,29 +1359,36 @@ class GottpEditor {
             autoProcess: this.state.autoProcess,
             outputFormat: this.state.outputFormat
         };
-        localStorage.setItem('gottp_state', JSON.stringify(state));
+        try {
+            localStorage.setItem('gottp_state', JSON.stringify(state));
+        } catch (e) {
+            // storage unavailable or full: the state lasts for this page only
+        }
     }
     
     loadWorkspaceFromStorage() {
-        // Load options state first
-        const optionsJson = localStorage.getItem('gottp-editor-options');
-        if (optionsJson) {
-            try {
-                const options = JSON.parse(optionsJson);
-                if (options.sourceMapsEnabled !== undefined) {
-                    this.state.sourceMapsEnabled = options.sourceMapsEnabled;
-                }
-                if (options.sourceMapColors) {
-                    this.state.sourceMapColors = { ...this.state.sourceMapColors, ...options.sourceMapColors };
-                }
-                // Apply colors immediately
-                this.updateSourceMapColors();
-            } catch (e) {
-                console.error('Failed to load options:', e);
-            }
+        // Load options state first. Source maps are on unless a save made
+        // after they became the default turned them off.
+        let optionsJson = null;
+        try {
+            optionsJson = localStorage.getItem('gottp-editor-options');
+        } catch (e) {
+            optionsJson = null;
         }
+        const options = EditorShell.readEditorOptions(optionsJson);
+        this.state.sourceMapsEnabled = options.sourceMapsEnabled;
+        if (options.sourceMapColors) {
+            this.state.sourceMapColors = { ...this.state.sourceMapColors, ...options.sourceMapColors };
+        }
+        // Apply colors immediately
+        this.updateSourceMapColors();
         
-        const stored = localStorage.getItem('gottp_state');
+        let stored = null;
+        try {
+            stored = localStorage.getItem('gottp_state');
+        } catch (e) {
+            stored = null;
+        }
         if (!stored) return;
         
         try {
@@ -1683,33 +1740,10 @@ class GottpEditor {
             return;
         }
         
-        // Count total errors and warnings
-        let totalErrors = 0;
-        let totalWarnings = 0;
-        for (const result of Object.values(validationResults)) {
-            if (result && result.Errors) {
-                totalErrors += result.Errors.length;
-            }
-            if (result && result.Warnings) {
-                totalWarnings += result.Warnings.length;
-            }
-        }
-        
-        // Set markers in editor
+        // Set markers in editor (the template's group lines). The Problems
+        // badge and the status bar count them; there is no toast.
         if (typeof setYANGValidationErrors === 'function') {
             setYANGValidationErrors(validationResults);
-        }
-        
-        // Show notification
-        if (totalErrors > 0 || totalWarnings > 0) {
-            const messages = [];
-            if (totalErrors > 0) {
-                messages.push(`${totalErrors} validation error${totalErrors > 1 ? 's' : ''}`);
-            }
-            if (totalWarnings > 0) {
-                messages.push(`${totalWarnings} warning${totalWarnings > 1 ? 's' : ''}`);
-            }
-            this.showNotification(`YANG Validation: ${messages.join(', ')}`, totalErrors > 0 ? 'error' : 'warning');
         }
     }
     
@@ -1719,7 +1753,7 @@ class GottpEditor {
      */
     setMacroWarnings(warnings) {
         if (!templateEditor || !warnings || warnings.length === 0) {
-            return;
+            return [];
         }
         
         const model = templateEditor.getModel();
@@ -1794,6 +1828,7 @@ class GottpEditor {
         }
         
         monaco.editor.setModelMarkers(model, 'macro-warnings', markers);
+        return markers;
     }
     
     /**
@@ -1842,6 +1877,10 @@ class GottpEditor {
             sourceMapsCheckbox.checked = this.state.sourceMapsEnabled;
             sourceMapsCheckbox.addEventListener('change', (e) => {
                 this.state.sourceMapsEnabled = e.target.checked;
+                const hint = document.getElementById('problems-hint');
+                if (hint) {
+                    hint.hidden = e.target.checked;
+                }
                 const colorControls = document.getElementById('source-map-color-controls');
                 if (colorControls) {
                     colorControls.style.display = e.target.checked ? 'block' : 'none';
@@ -2090,6 +2129,309 @@ class GottpEditor {
         }
     }
     
+    // ---- Problems ------------------------------------------------------
+
+    /**
+     * renderProblems lists every problem (EditorProblems.collectProblems)
+     * in the Problems tab, with the tab's badge (errors and warnings, red
+     * with any error), and updates the status bar and the Output markers.
+     */
+    renderProblems() {
+        const P = EditorProblems;
+        this.problems = P.collectProblems(this.problemSources);
+        const counts = P.problemCounts(this.problems);
+        const $ = id => document.getElementById(id);
+        const badge = $('problems-badge');
+        if (badge) {
+            const n = counts.errors + counts.warnings;
+            badge.hidden = n === 0;
+            badge.textContent = String(n);
+            badge.classList.toggle('badge-error', counts.errors > 0);
+        }
+        const hint = $('problems-hint');
+        if (hint) {
+            hint.hidden = !!this.state.sourceMapsEnabled;
+        }
+        const note = $('problems-note');
+        if (note) {
+            note.hidden = !this.problemSources.compareNote;
+            note.textContent = this.problemSources.compareNote || '';
+        }
+        const unmatched = this.problems.filter(p => p.kind === 'unmatched').length;
+        const um = $('problems-unmatched');
+        if (um) {
+            um.hidden = unmatched === 0;
+            um.textContent = `${unmatched} unmatched line${unmatched === 1 ? '' : 's'}`;
+        }
+        const empty = $('problems-empty');
+        if (empty) {
+            empty.hidden = this.problems.length > 0;
+        }
+        const list = $('problems-list');
+        if (list) {
+            list.replaceChildren(...this.problems.map(p => this.problemRow(p)));
+        }
+        if (typeof this.updateStatusBar === 'function') {
+            this.updateStatusBar();
+        }
+        this.renderOutputMarkers();
+    }
+
+    /** problemRow is one row of the Problems tab: text only, never HTML. */
+    problemRow(p) {
+        const li = document.createElement('li');
+        li.className = 'problem-item';
+        const row = document.createElement('button');
+        row.className = 'problem-row';
+        row.dataset.severity = p.severity;
+        row.title = 'Go to it';
+        const icon = document.createElement('span');
+        icon.className = 'problem-icon';
+        icon.setAttribute('aria-label', p.severity);
+        icon.textContent = '●';
+        const msg = document.createElement('span');
+        msg.className = 'problem-message';
+        msg.textContent = (p.kind === 'yang' && p.field ? `${p.field} — ` : '') + p.message;
+        const loc = document.createElement('span');
+        loc.className = 'problem-location';
+        loc.textContent = EditorProblems.problemLocation(p);
+        row.append(icon, msg, loc);
+        row.addEventListener('click', () => this.jumpToProblem(p));
+        li.append(row);
+        if (Array.isArray(p.actions) && p.actions.length && this.library) {
+            const actions = document.createElement('span');
+            actions.className = 'problem-actions';
+            for (const a of p.actions) {
+                const b = document.createElement('button');
+                b.className = 'button-secondary';
+                b.textContent = a === 'accept' ? 'Accept…' : 'Anonymize…';
+                b.title = a === 'accept'
+                    ? 'Accept this value as safe to publish (recorded in guard.yaml)'
+                    : 'Anonymize this sample in place, with this value preset';
+                b.addEventListener('click', () => this.library.guardAction(a, p.finding));
+                actions.append(b);
+            }
+            li.append(actions);
+        }
+        return li;
+    }
+
+    /** The formatted output's text, or null when Output doesn't show it in Monaco. */
+    outputText() {
+        const ed = typeof getOutputEditor === 'function' ? getOutputEditor() : null;
+        if (!ed || this.problemSources.compileError || this.state.lastResult === null || this.state.lastResult === undefined) {
+            return null;
+        }
+        const model = ed.getModel();
+        return model ? model.getValue() : null;
+    }
+
+    /** jumpToProblem goes to a problem's first available place. */
+    jumpToProblem(p) {
+        const P = EditorProblems;
+        const format = this.state.outputFormat;
+        const text = this.outputText();
+        if (p.kind === 'yang' || p.kind === 'diff') {
+            const ctx = { sourceMap: this.problemSources.sourceMap, inputNames: Object.keys(this.problemSources.inputs || {}) };
+            const range = text === null ? null : (p.kind === 'diff' ? P.diffRange(p, text, format) : P.outputRange(p, text, format, ctx));
+            if (range) {
+                this.revealOutput(range);
+                return;
+            }
+            if (p.kind === 'diff') {
+                this.showNotification('The output has no value at that place in this format: try JSON or YAML.', 'info');
+                return;
+            }
+            if (p.input && p.line) {
+                this.revealInput(p.input, p.line, p.column || 1);
+                return;
+            }
+            const line = P.templateGroupLine(this.state.template, p.group);
+            this.revealTemplateLine(line || 1);
+            return;
+        }
+        if ((p.kind === 'unmatched' || p.kind === 'guard' || p.kind === 'library') && p.input && p.line) {
+            this.revealInput(p.input, p.line, p.column || 1);
+            return;
+        }
+        this.revealTemplateLine(p.templateLine || 1);
+    }
+
+    /**
+     * clearParseProblems drops the last parse's problems (when the panes
+     * change under it: Clear all, a library closing); the next Process
+     * brings them back.
+     */
+    clearParseProblems() {
+        Object.assign(this.problemSources, { validationResults: null, sourceMap: null, inputs: null, compileError: null, macroMarkers: [] });
+        this.renderProblems();
+    }
+
+    /** Library mode's failures and warnings for the open parser (or none). */
+    setLibraryProblems(failures, warnings, input) {
+        const none = (!failures || failures.length === 0) && (!warnings || warnings.length === 0);
+        this.problemSources.library = none ? null : { failures: failures || [], warnings: warnings || [], input: input || null };
+        this.renderProblems();
+    }
+
+    /**
+     * Library mode's compare with the approved output, while it is current
+     * (null otherwise), and the note Problems shows instead (for example
+     * "the compare runs on Save").
+     */
+    setLibraryCompare(compare, note) {
+        this.problemSources.compare = compare || null;
+        this.problemSources.compareNote = note || null;
+        this.renderProblems();
+    }
+
+    /** The sample guard's findings in the open sample. */
+    setGuardProblems(findings, input) {
+        this.problemSources.guard = findings && findings.length ? { findings, input: input || null } : null;
+        this.renderProblems();
+    }
+
+    /** The open parser's verdict for the status bar: {kind, text}, or null. */
+    setLibraryVerdict(v) {
+        this.libraryVerdict = v || null;
+        if (typeof this.updateStatusBar === 'function') {
+            this.updateStatusBar();
+        }
+    }
+
+    /**
+     * updateStatusBar shows the library verdict, the problem count
+     * (errors and warnings: red with an error, amber with warnings only),
+     * and the number of inputs. Timing is updateOutputStats'.
+     */
+    updateStatusBar() {
+        const $ = id => document.getElementById(id);
+        const verdict = $('status-verdict');
+        if (verdict) {
+            const v = this.libraryVerdict;
+            verdict.hidden = !v;
+            verdict.className = 'status-item status-button' + (v ? ` status-${v.kind}` : '');
+            verdict.textContent = v ? `● ${v.text}` : '';
+            verdict.title = v ? `${v.text}: show the problems` : '';
+        }
+        const counts = EditorProblems.problemCounts(this.problems);
+        const n = counts.errors + counts.warnings;
+        const problems = $('status-problems');
+        if (problems) {
+            problems.className = 'status-item status-button' + (counts.errors ? ' status-error' : counts.warnings ? ' status-warning' : '');
+            problems.textContent = n === 0 ? 'No problems' : `● ${n} problem${n === 1 ? '' : 's'}`;
+        }
+        const inputs = $('status-inputs');
+        if (inputs) {
+            const k = Object.keys(this.state.inputs || {}).length;
+            inputs.textContent = `${k} input${k === 1 ? '' : 's'}`;
+        }
+    }
+
+    /** showProblems selects the Problems tab, expanding Output if it is collapsed. */
+    showProblems() {
+        this.expandPane('output');
+        this.outputTabs.select('problems');
+    }
+
+    expandPane(id) {
+        if (this.layout && this.layout.layout && this.layout.layout.panes[id] && this.layout.layout.panes[id].collapsed) {
+            this.layout.expand(id);
+        }
+    }
+
+    /** revealIn moves an editor's cursor to a range and shows it. */
+    revealIn(editor, line, startColumn, endColumn) {
+        if (!editor) {
+            return;
+        }
+        const model = editor.getModel();
+        const l = Math.max(1, Math.min(line || 1, model.getLineCount()));
+        const max = model.getLineMaxColumn(l);
+        const sc = Math.max(1, Math.min(startColumn || 1, max));
+        const ec = Math.max(sc, Math.min(endColumn || sc, max));
+        const range = { startLineNumber: l, startColumn: sc, endLineNumber: l, endColumn: ec };
+        editor.revealRangeInCenter(range);
+        editor.setSelection(range);
+        editor.focus();
+    }
+
+    /**
+     * revealInput goes to a line and column of an input. With one input
+     * pane (Part 4 adds the tabs), the name is the input the line is in.
+     */
+    revealInput(input, line, column = 1) {
+        this.expandPane('input');
+        this.revealIn(typeof inputEditor !== 'undefined' ? inputEditor : null, line, column, column);
+    }
+
+    revealTemplateLine(line) {
+        this.expandPane('template');
+        this.revealIn(typeof templateEditor !== 'undefined' ? templateEditor : null, line, 1, 1);
+    }
+
+    /** revealOutput selects a range of the Result tab's output. */
+    revealOutput(range) {
+        this.expandPane('output');
+        this.outputTabs.select('result');
+        this.revealIn(typeof getOutputEditor === 'function' ? getOutputEditor() : null, range.line, range.startColumn, range.endColumn);
+    }
+
+    /**
+     * renderOutputMarkers puts a wavy marker on the output value of each
+     * YANG problem and each difference from the approved output, in JSON
+     * and YAML. A YANG marker's hover links to the input line. Table and
+     * CSV have none, and with a library open there are no YANG markers
+     * (its verdict is the engine's), only the differences.
+     */
+    renderOutputMarkers() {
+        const ed = typeof getOutputEditor === 'function' ? getOutputEditor() : null;
+        if (!ed || typeof monaco === 'undefined') {
+            return;
+        }
+        const model = ed.getModel();
+        const P = EditorProblems;
+        const format = this.state.outputFormat;
+        const text = this.outputText();
+        const markers = [];
+        const decorations = [];
+        if (text !== null && (format === 'json' || format === 'yaml')) {
+            const libraryOpen = !!(this.library && this.library.isOpen());
+            const ctx = { sourceMap: this.problemSources.sourceMap, inputNames: Object.keys(this.problemSources.inputs || {}) };
+            const linkable = typeof monaco.editor.registerCommand === 'function';
+            for (const p of this.problems) {
+                let range = null;
+                let message = '';
+                if (p.kind === 'yang' && !libraryOpen) {
+                    range = P.outputRange(p, text, format, ctx);
+                    message = `${p.field ? p.field + ': ' : ''}${p.message}`;
+                } else if (p.kind === 'diff') {
+                    range = P.diffRange(p, text, format);
+                    message = p.detail || p.message;
+                }
+                if (!range) {
+                    continue;
+                }
+                const r = { startLineNumber: range.line, startColumn: range.startColumn, endLineNumber: range.line, endColumn: range.endColumn };
+                markers.push(Object.assign({
+                    severity: p.severity === 'error' ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
+                    message,
+                    source: p.kind === 'diff' ? 'approved output' : 'YANG',
+                }, r));
+                if (p.kind === 'yang' && p.input && p.line) {
+                    const c = p.column || 1;
+                    const label = `Show input ${escapeMarkdown(p.input)} line ${p.line}, column ${c}`;
+                    const value = linkable
+                        ? `[${label}](command:gottp.revealInput?${encodeURIComponent(JSON.stringify([p.input, p.line, c]))})`
+                        : label;
+                    decorations.push({ range: r, options: { hoverMessage: { value, isTrusted: true } } });
+                }
+            }
+        }
+        monaco.editor.setModelMarkers(model, 'gottp-problems', markers);
+        this.problemDecorations = ed.deltaDecorations(this.problemDecorations || [], decorations);
+    }
+
     // Keyboard Shortcuts
     setupKeyboardShortcuts() {
         // Ctrl/Cmd+K (the command palette) and Esc for the palette and the

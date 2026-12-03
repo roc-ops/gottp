@@ -14,7 +14,7 @@ import (
 // personSteps is the list PersonSteps returns a copy of.
 var personSteps = []string{
 	"anonymize", "approve", "export bundle", "guard accept", "init",
-	"stamp", "zip export", "zip import",
+	"parser new", "sample add", "stamp", "zip export", "zip import",
 }
 
 // PersonSteps returns the names of the engine operations only a person may

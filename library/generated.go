@@ -131,13 +131,12 @@ func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", LibraryFile, err)
 	}
-	parts := []string{parser.CleanName(req.Platform), parser.CleanName(req.SoftwareVersion), parser.CleanName(req.Command)}
-	for i, what := range []string{"platform", "software_version", "command"} {
-		if parts[i] == "" {
-			return nil, fmt.Errorf("%s %q has no letter or digit, so it names no folder", what, []string{req.Platform, req.SoftwareVersion, req.Command}[i])
-		}
+	id, err := IDFor(req.Platform, req.SoftwareVersion, req.Command)
+	if err != nil {
+		return nil, err
 	}
-	dir := path.Join(parts...)
+	parts := []string{id.Platform, id.SoftwareVersion, id.CommandStem}
+	dir := id.ParserDir()
 
 	// The platform must exist: platform.yaml is a person's.
 	pfPath := path.Join(parts[0], PlatformFile)

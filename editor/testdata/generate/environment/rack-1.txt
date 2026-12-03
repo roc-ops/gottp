@@ -1,0 +1,12 @@
+==================================================
+   Environmental Status - Example Chassis
+==================================================
+
+Sensor        Location        Reading   Threshold
+------------  --------------  --------  ---------
+temp-1        inlet           24        45
+temp-2        outlet          31        60
+fan-1         rear            4200      8000
+fan-2         rear            4150      8000
+
+Total sensors: 4

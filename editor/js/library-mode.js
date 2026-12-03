@@ -83,6 +83,11 @@
         unknown: 'not checked',
     };
 
+    /** verdictKind is a verdict's colour in the status bar: pass, fail or unapproved. */
+    function verdictKind(verdict) {
+        return verdict === 'pass' || verdict === 'fail' ? verdict : 'unapproved';
+    }
+
     /** A minimal line diff (LCS) for the conflict dialog. */
     function lineDiff(a, b) {
         const x = a.split('\n');
@@ -196,6 +201,7 @@
                 exportZip: $('library-export-zip-btn'),
                 exportReports: $('library-export-reports-btn'),
                 keyButton: $('library-key-btn'),
+                guardButton: $('library-guard-btn'),
                 keyInput: $('library-key-input'),
                 approveSample: $('library-approve-sample-btn'),
                 approveParser: $('library-approve-parser-btn'),
@@ -242,6 +248,7 @@
             menu(this.ui.exportZip, () => this.exportZip());
             menu(this.ui.exportReports, () => this.exportReports());
             menu(this.ui.keyButton, () => this.keyDialog());
+            menu(this.ui.guardButton, () => this.guardAction('all', null));
             this.ui.keyInput.addEventListener('change', () => {
                 const f = this.ui.keyInput.files && this.ui.keyInput.files[0];
                 if (f) {
@@ -285,7 +292,7 @@
         async updateMenu() {
             const open = this.isOpen();
             this.ui.close.style.display = open ? '' : 'none';
-            for (const item of [this.ui.exportZip, this.ui.exportReports, this.ui.keyButton]) {
+            for (const item of [this.ui.exportZip, this.ui.exportReports, this.ui.guardButton, this.ui.keyButton]) {
                 item.style.display = open ? '' : 'none';
             }
             let hasWC = false;
@@ -467,6 +474,12 @@
             this.clearMarkers();
             this.guardSeq++;
             this.setGuardMarks([], null);
+            this.pendingWayOut = null;
+            this.app.setLibraryProblems([], [], null);
+            this.app.setLibraryCompare(null, null);
+            this.app.setLibraryVerdict(null);
+            // The last parse was of the library's sample.
+            this.app.clearParseProblems();
             if (typeof inputEditor !== 'undefined' && inputEditor) {
                 inputEditor.updateOptions({ readOnly: false });
             }
@@ -934,6 +947,8 @@
                 box.replaceChildren(this.renderFailures(c.failures, c.warnings, verdictOf(c), hasSchema));
                 this.ui.diff.replaceChildren(el('div', { class: 'lib-muted', text: 'No sample: nothing to compare.' }));
                 this.setMarkers(c.failures, c.warnings);
+                this.app.setLibraryCompare(null, null);
+                this.app.setLibraryVerdict({ kind: verdictKind(verdictOf(c)), text: this.verdictHead(verdictOf(c), hasSchema) });
                 return;
             }
             const s = entry.samples.find(x => x.name === this.sample);
@@ -949,6 +964,7 @@
             const r = res.result;
             const failures = r.failures.concat(r.sample.gate1.failures, r.sample.gate2 ? r.sample.gate2.failures : []);
             box.replaceChildren(this.renderFailures(failures, r.warnings, r.passed ? 'pass' : 'fail', hasSchema, r));
+            this.app.setLibraryVerdict({ kind: r.passed ? 'pass' : 'fail', text: this.verdictHead(r.passed ? 'pass' : 'fail', hasSchema, r) });
             const problem = this.sampleProblem(entry, this.sample);
             if (problem !== null) {
                 box.prepend(el('div', { class: 'lib-warn-item', text: `Read-only: ${problem}. The engine parses the file's own bytes; edit it outside the editor.` }));
@@ -959,12 +975,19 @@
             const sr = check && check.samples.find(x => x.sample === this.sample);
             const diff = this.ui.diff;
             diff.replaceChildren();
+            // Problems and Output's markers show its differences only
+            // while it is current, as the Diff tab does.
             if (sr && sr.compare && !this.isUnsaved(entry.parser.path)) {
                 diff.append(this.renderCompare(sr));
+                this.app.setLibraryCompare(sr.compare, null);
             } else if (sr && sr.status === 'unapproved') {
                 diff.append(el('div', { class: 'lib-muted', text: 'Unapproved: no approved output to compare with yet.' }));
+                this.app.setLibraryCompare(null, null);
             } else if (this.isUnsaved(entry.parser.path)) {
                 diff.append(el('div', { class: 'lib-muted', text: 'Unsaved changes: the compare with the approved output runs on Save.' }));
+                this.app.setLibraryCompare(null, 'Unsaved changes: the compare with the approved output runs on Save.');
+            } else {
+                this.app.setLibraryCompare(null, null);
             }
             this.setMarkers(failures, r.warnings);
             this.runGuardMarks();
@@ -981,14 +1004,22 @@
                 box.append(ul);
             }
             this.clearMarkers();
+            this.app.setLibraryProblems([{ rule: 'engine', message: res.error }, ...(res.problems || []).map(p => ({ rule: p.path, message: p.message }))], [], this.sample);
+            this.app.setLibraryCompare(null, null);
+            this.app.setLibraryVerdict({ kind: 'fail', text: `Engine error: ${res.error}` });
+        }
+
+        /** verdictHead is the verdict's headline, in the Library panel and the status bar. */
+        verdictHead(verdict, hasSchema, parse) {
+            // Gate 2 applies only to a parser with schema.yang.
+            const passes = hasSchema ? 'Gate 1 and gate 2 pass' : 'Gate 1 passes (no schema.yang, so no gate 2)';
+            const head = verdict === 'pass' ? passes : verdict === 'unapproved' ? 'Unapproved samples' : 'Fails';
+            return parse ? `${head} on ${parse.sample.sample}` : head;
         }
 
         renderFailures(failures, warnings, verdict, hasSchema, parse) {
             const wrap = el('div');
-            // Gate 2 applies only to a parser with schema.yang.
-            const passes = hasSchema ? 'Gate 1 and gate 2 pass' : 'Gate 1 passes (no schema.yang, so no gate 2)';
-            const head = verdict === 'pass' ? passes : verdict === 'unapproved' ? 'Unapproved samples' : 'Fails';
-            wrap.append(el('div', { class: `lib-verdict lib-${verdict}`, text: parse ? `${head} on ${parse.sample.sample}` : head }));
+            wrap.append(el('div', { class: `lib-verdict lib-${verdict}`, text: this.verdictHead(verdict, hasSchema, parse) }));
             const ul = el('ul', { class: 'lib-failures' });
             for (const f of failures) {
                 ul.append(this.failureItem(f, 'FAIL'));
@@ -1059,9 +1090,11 @@
             }
             monaco.editor.setModelMarkers(tm, 'gottp-engine', tMarks);
             monaco.editor.setModelMarkers(im, 'gottp-engine', iMarks);
+            this.app.setLibraryProblems(failures, warnings || [], this.sample);
         }
 
         clearMarkers() {
+            this.app.setLibraryProblems([], [], null);
             if (typeof monaco === 'undefined' || !templateEditor || !inputEditor) {
                 return;
             }
@@ -1489,6 +1522,8 @@
                 }
                 monaco.editor.setModelMarkers(im, 'gottp-guard', marks);
             }
+            // The findings are Problems rows too, with Accept and Anonymize.
+            this.app.setGuardProblems(findings, this.sample);
             const line = this.ui.guardLine;
             if (!line) {
                 return;
@@ -1514,7 +1549,9 @@
             if (!this.isOpen() || this.busy || !this.confirmUnsavedExport('The zip')) {
                 return;
             }
-            await this.wayOut('zip', opts);
+            // Anonymizing on the way out, chosen in "Sample guard…", is
+            // this export's starting choice (as a block dialog's would be).
+            await this.wayOut('zip', Object.assign({}, this.pendingWayOut || {}, opts));
         }
 
         async exportReports(opts = {}) {
@@ -1544,6 +1581,7 @@
                     }
                     if (r.status === 'exported') {
                         if (kind === 'zip') {
+                            this.pendingWayOut = null;
                             this.download(r.data, r.fileName, 'application/zip');
                             this.notify(`Exported ${r.fileName}${r.result.anonymized ? ' (an anonymized copy; the reverse mapping is kept in this browser)' : ''}: digest ${r.result.digest}`, 'success');
                         } else {
@@ -1618,6 +1656,68 @@
             }
             await this.refreshAfterSave(this.current && this.current.parser.path);
             return true;
+        }
+
+        /**
+         * guardAction opens the guard's block dialog without an export: for
+         * a Problems row's finding ('accept' or 'anonymize') or for every
+         * finding in the library ('all', "Sample guard…"). The choices go
+         * through applyBlockChoices, as the export's do. Accepting and
+         * anonymizing write the saved library, so unsaved edits must be
+         * saved or discarded first.
+         */
+        async guardAction(action, finding) {
+            if (!this.isOpen() || this.busy) {
+                return;
+            }
+            const unsaved = this.unsavedParsers();
+            if (unsaved.length > 0) {
+                this.notify(`Save or discard the unsaved changes first (${unsaved.join(', ')}): accepting and anonymizing work on the library as saved.`, 'warning');
+                return;
+            }
+            this.busy = true;
+            try {
+                let stale = false;
+                const r = await root.LibrarySteps.guardChoices(await this.stepContext(), {
+                    choose: async (guard) => {
+                        const g = Dialogs.guardDialogOptions(action, finding, guard.findings, { by: this.personName() });
+                        if (!g || g.findings.length === 0) {
+                            stale = true;
+                            return null;
+                        }
+                        const view = Dialogs.blockView(el, Object.assign({}, guard, { findings: g.findings }), g.opts);
+                        const title = action === 'accept' ? 'Accept a sample guard finding' : action === 'anonymize' ? 'Anonymize a sample' : 'Sample guard';
+                        const choice = await this.stepDialog(title, view.node, [
+                            { text: 'Apply', value: 'apply', primary: true, check: () => view.read().error || '' },
+                            { text: 'Cancel', value: null },
+                        ]);
+                        if (choice !== 'apply') {
+                            return null;
+                        }
+                        const plan = view.read();
+                        this.rememberName(plan.by);
+                        return plan;
+                    },
+                    apply: (plan) => this.applyBlockChoices(plan),
+                });
+                if (r.status === 'error') {
+                    this.showProblemsDialog('Couldn\'t run the sample guard', r.error, r.problems);
+                } else if (r.status === 'passed' || stale) {
+                    this.notify(action === 'all' ? 'Sample guard: no finding in the library.' : 'That finding is no longer in the saved library (accepted or anonymized already?).', 'info');
+                    this.runGuardMarks();
+                } else if (r.status === 'applied') {
+                    if (r.wayOut) {
+                        this.pendingWayOut = r.wayOut;
+                        this.notify('The next Export zip… anonymizes on the way out; the library is unchanged.', 'info');
+                    } else if (r.plan.accepts.length > 0) {
+                        this.notify(`Accepted ${r.plan.accepts.length} finding${r.plan.accepts.length === 1 ? '' : 's'} in guard.yaml`, 'success');
+                    }
+                }
+            } catch (err) {
+                this.stepFailed('Sample guard', err);
+            } finally {
+                this.busy = false;
+            }
         }
 
         /** keyDialog shows the library's anonymizer key state, with new, export and import. */
