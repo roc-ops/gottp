@@ -40,7 +40,6 @@ func overlayOf(f fstest.MapFS, files []parser.File) fstest.MapFS {
 	return out
 }
 
-
 func TestSaveGeneratedNewParser(t *testing.T) {
 	lib := goodLibrary()
 	res, err := library.SaveGenerated(lib, generatedRequest())
