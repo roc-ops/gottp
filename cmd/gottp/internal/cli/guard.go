@@ -90,6 +90,26 @@ func libraryIdentity(fsys fs.FS) (string, string) {
 // printGuard writes a guard result as text: each finding with its file,
 // line, column, kind and masked preview, each problem, and a verdict.
 func (e *env) printGuard(w io.Writer, res *guard.Result, staged bool) {
+	printFindings(w, res)
+	what := "the library"
+	if staged {
+		what = "the staged files"
+	}
+	switch {
+	case len(res.Findings) > 0:
+		fmt.Fprintf(w, "\nThe sample guard blocks %s: %d %s (%d accepted), %d %s scanned.\n", what,
+			len(res.Findings), plural(len(res.Findings), "finding", "findings"), res.Accepted, res.Files, plural(res.Files, "file", "files"))
+		fmt.Fprintf(w, "Anonymize the values, or accept each safe one: gottp guard accept <file> --value <value> --kind <kind> --reason <why>\n")
+	case len(res.Problems) > 0:
+		fmt.Fprintf(w, "\nThe sample guard couldn't check %s: %d %s.\n", what, len(res.Problems), plural(len(res.Problems), "problem", "problems"))
+	default:
+		fmt.Fprintf(w, "The sample guard passes %s: no finding (%d accepted), %d %s scanned.\n", what, res.Accepted, res.Files, plural(res.Files, "file", "files"))
+	}
+}
+
+// printFindings writes each finding of a guard result, with its file,
+// line, column, kind and masked preview, and each problem.
+func printFindings(w io.Writer, res *guard.Result) {
 	for _, f := range res.Findings {
 		where := fmt.Sprintf("%s:%d:%d", f.File, f.Line, f.Column)
 		if f.Line == 0 {
@@ -109,20 +129,6 @@ func (e *env) printGuard(w io.Writer, res *guard.Result, staged bool) {
 	}
 	for _, p := range res.Problems {
 		fmt.Fprintf(w, "PROBLEM %s: %s\n", p.Path, p.Message)
-	}
-	what := "the library"
-	if staged {
-		what = "the staged files"
-	}
-	switch {
-	case len(res.Findings) > 0:
-		fmt.Fprintf(w, "\nThe sample guard blocks %s: %d %s (%d accepted), %d %s scanned.\n", what,
-			len(res.Findings), plural(len(res.Findings), "finding", "findings"), res.Accepted, res.Files, plural(res.Files, "file", "files"))
-		fmt.Fprintf(w, "Anonymize the values, or accept each safe one: gottp guard accept <file> --value <value> --kind <kind> --reason <why>\n")
-	case len(res.Problems) > 0:
-		fmt.Fprintf(w, "\nThe sample guard couldn't check %s: %d %s.\n", what, len(res.Problems), plural(len(res.Problems), "problem", "problems"))
-	default:
-		fmt.Fprintf(w, "The sample guard passes %s: no finding (%d accepted), %d %s scanned.\n", what, res.Accepted, res.Files, plural(res.Files, "file", "files"))
 	}
 }
 
