@@ -140,7 +140,8 @@ func TestTemplatePlaceholderOddForms(t *testing.T) {
 	}{
 		{`password {{ x | re("}}") }}`, nil},
 		{`password {{ x | default("a}}b") }}`, []string{"a}}b"}},
-		{`password {{ x | default("it's") | set('a"b') }}`, []string{"it's"}},
+		// set(...) is a value the variable takes, like default(...).
+		{`password {{ x | default("it's") | set('a"b') }}`, []string{`a"b`, "it's"}},
 		{"password {{}}", nil},
 		{"password {{", nil},
 		{"password {{ x | default(\"unclosed", nil},

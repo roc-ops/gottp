@@ -1,6 +1,9 @@
 package guard
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // A template's placeholders ({{ name | WORD | default("x") }}) are template
 // syntax, not values: the secret rules must not read a placeholder's name,
@@ -86,30 +89,35 @@ func placeholderEnd(line string, i int, p *placeholder) bool {
 // parentheses: each "|"-separated part of its body, with the parentheses
 // and quoted strings blanked, and each quoted string's text. skip is the
 // variable's name, [start, end) in the line: a hit inside it is not one.
+// The body is blanked once, so the views cost the body's length.
 func (p placeholder) segments(line string) (views [][2]int, blanked []string, skip [2]int) {
-	bodyEnd := p.end - 2
-	bounds := append(append([]int{p.start + 1}, p.pipes...), bodyEnd)
-	for k := 0; k+1 < len(bounds); k++ {
-		s, e := bounds[k]+1, bounds[k+1]
-		b := []byte(line[s:e])
-		for _, r := range append(append([][2]int{}, p.parens...), p.quotes...) {
-			for j := max(r[0], s); j < min(r[1], e); j++ {
-				b[j-s] = ' '
+	bodyStart, bodyEnd := p.start+2, p.end-2
+	b := []byte(line[bodyStart:bodyEnd])
+	for _, rs := range [][][2]int{p.parens, p.quotes} {
+		for _, r := range rs {
+			for j := max(r[0], bodyStart); j < min(r[1], bodyEnd); j++ {
+				b[j-bodyStart] = ' '
 			}
 		}
+	}
+	body := string(b)
+	bounds := append(append([]int{bodyStart - 1}, p.pipes...), bodyEnd)
+	for k := 0; k+1 < len(bounds); k++ {
+		s, e := bounds[k]+1, bounds[k+1]
+		part := body[s-bodyStart : e-bodyStart]
 		if k == 0 {
 			j := 0
-			for j < len(b) && b[j] == ' ' {
+			for j < len(part) && part[j] == ' ' {
 				j++
 			}
 			n := j
-			for n < len(b) && b[n] != ' ' {
+			for n < len(part) && part[n] != ' ' {
 				n++
 			}
 			skip = [2]int{s + j, s + n}
 		}
 		views = append(views, [2]int{s, e})
-		blanked = append(blanked, string(b))
+		blanked = append(blanked, part)
 	}
 	for _, q := range p.quotes {
 		if q[1]-q[0] > 2 {
@@ -226,12 +234,32 @@ func isIdent(s string) bool {
 // nothing of it, and it holds "{{").
 const placeholderMask = "{{}}"
 
+// valueWindow is how much of the line on each side of a placeholder the
+// view of its second and later values holds.
+const valueWindow = 256
+
+// values are a placeholder's default(...) and set(...) literals: each is
+// a value the variable takes. A set(...) of the variable's own name
+// ({{ password | set(password) }}) names it, not a value.
+func (p placeholder) values(line string) []tmplArg {
+	body := strings.TrimLeft(line[p.start+2:p.end-2], " \t")
+	name := body[:len(body)-len(strings.TrimLeft(body, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-."))]
+	var out []tmplArg
+	for _, a := range p.args {
+		if a.fn == "default" || (a.fn == "set" && line[a.start:a.end] != name) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // templateSecretHits finds the secrets in one template line. The rules read
 //
 //   - the line with each placeholder masked to one word;
-//   - for each default(...) literal, the line with that placeholder
-//     replaced by the literal, as the value the variable takes when the
-//     device text has none;
+//   - the line with each placeholder replaced by its first default(...) or
+//     set(...) literal, as the value the variable takes (one view for all
+//     placeholders), and, for a placeholder's later literals, the line
+//     around it (valueWindow bytes each side) with it replaced by each;
 //   - each literal argument of a placeholder's functions on its own (a
 //     set("password x") or re("secret x") is person-written text); in a
 //     re(...) argument, a value that is only regex syntax (re("password
@@ -241,8 +269,10 @@ const placeholderMask = "{{}}"
 //     ({{ x | password hunter2 }}, a macro's "{{ enable secret x }}"),
 //     but not the variable's name.
 //
-// Columns are mapped back to the line; a value found by more than one
-// reading is one hit.
+// Each view's length is bounded by the line's, or by a placeholder's
+// body plus the windows, so a line costs near-linear time however many
+// placeholders and literals it holds. Columns are mapped back to the
+// line; a value found by more than one reading is one hit.
 func templateSecretHits(line string) []hit {
 	phs := placeholders(line)
 	if len(phs) == 0 {
@@ -254,19 +284,26 @@ func templateSecretHits(line string) []hit {
 		re     bool // a re(...) argument
 		skip   [2]int
 	}
-	// masked builds the line with each placeholder masked, but sub's
-	// placeholder replaced by line[s:e].
-	masked := func(sub, s, e int) view {
+	vals := make([][]tmplArg, len(phs))
+	for k, p := range phs {
+		vals[k] = p.values(line)
+	}
+	// masked builds line[lo:hi] with each placeholder in it masked, or
+	// replaced by the literal sub gives for it. A placeholder lo or hi cuts
+	// is masked whole.
+	masked := func(lo, hi int, sub func(k int) (tmplArg, bool)) view {
 		var b strings.Builder
 		var origin []int
-		at := 0
-		for k, p := range phs {
+		at := lo
+		first := sort.Search(len(phs), func(k int) bool { return phs[k].end > lo })
+		for k := first; k < len(phs) && phs[k].start < hi; k++ {
+			p := phs[k]
 			for j := at; j < p.start; j++ {
 				b.WriteByte(line[j])
 				origin = append(origin, j)
 			}
-			if k == sub {
-				for j := s; j < e; j++ {
+			if a, ok := sub(k); ok {
+				for j := a.start; j < a.end; j++ {
 					b.WriteByte(line[j])
 					origin = append(origin, j)
 				}
@@ -276,20 +313,30 @@ func templateSecretHits(line string) []hit {
 					origin = append(origin, min(p.start+j, p.end-1))
 				}
 			}
-			at = p.end
+			at = max(at, p.end)
 		}
-		for j := at; j < len(line); j++ {
+		for j := at; j < hi; j++ {
 			b.WriteByte(line[j])
 			origin = append(origin, j)
 		}
 		return view{text: b.String(), origin: origin}
 	}
-	views := []view{masked(-1, 0, 0)}
+	none := func(int) (tmplArg, bool) { return tmplArg{}, false }
+	views := []view{masked(0, len(line), none)}
+	views = append(views, masked(0, len(line), func(k int) (tmplArg, bool) {
+		if len(vals[k]) == 0 {
+			return tmplArg{}, false
+		}
+		return vals[k][0], true
+	}))
 	for k, p := range phs {
-		for _, a := range p.args {
-			if a.fn == "default" {
-				views = append(views, masked(k, a.start, a.end))
+		if len(vals[k]) > 1 {
+			lo, hi := windowAround(line, phs, k)
+			for _, a := range vals[k][1:] {
+				views = append(views, masked(lo, hi, func(j int) (tmplArg, bool) { return a, j == k }))
 			}
+		}
+		for _, a := range p.args {
 			origin := make([]int, a.end-a.start)
 			for j := range origin {
 				origin[j] = a.start + j
@@ -330,6 +377,28 @@ func templateSecretHits(line string) []hit {
 		}
 	}
 	return out
+}
+
+// windowAround is the part of the line [lo, hi) within valueWindow bytes
+// of placeholder k, widened to whole placeholders and cut at spaces, so
+// no word is cut off.
+func windowAround(line string, phs []placeholder, k int) (lo, hi int) {
+	lo, hi = max(0, phs[k].start-valueWindow), min(len(line), phs[k].end+valueWindow)
+	if j := sort.Search(k, func(j int) bool { return phs[j].end > lo }); j < k && phs[j].start < lo {
+		lo = phs[j].start
+	} else if lo > 0 {
+		for lo < phs[k].start && line[lo-1] != ' ' {
+			lo++
+		}
+	}
+	if j := sort.Search(len(phs), func(j int) bool { return phs[j].end > hi }); j < len(phs) && phs[j].start < hi {
+		hi = phs[j].end
+	} else if hi < len(line) {
+		for hi > phs[k].end && line[hi] != ' ' {
+			hi--
+		}
+	}
+	return lo, hi
 }
 
 // wordAt is the space-delimited word of text holding [col, col+n).

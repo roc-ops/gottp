@@ -40,7 +40,7 @@ func TestYANGStatementsNotSecrets(t *testing.T) {
       key "name vrf";
       key name; // the list's key
       unique "name secret";
-      description "Users, " + "with a key " + 'each';
+      description "Users, " + "with a name " + 'each';
       leaf name { type string; }
       leaf password { type string; }
       leaf secret {
