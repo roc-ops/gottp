@@ -836,8 +836,9 @@ class GottpEditor {
         const example = getExample(exampleKey);
         if (!example) return;
         
-        // An example with several inputs has one tab each.
-        this.setInputs(example.inputs || { [EditorInputs.DEFAULT_INPUT]: example.data });
+        // An example with several inputs has one tab each. With a library
+        // open the shown sample gets the example's data, as before the tabs.
+        this.setInputs(example.inputs && !this.inputTabs.isSampleMode() ? example.inputs : { [EditorInputs.DEFAULT_INPUT]: example.data });
         templateEditor.setValue(example.template);
         this.state.template = example.template;
         this.state.compiledTemplate = null;

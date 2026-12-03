@@ -171,3 +171,23 @@ test('real engine: the Multiple inputs example gives device and both arp records
     assert.equal(res.data[0].device.hostname, 'edge-1.example.net');
     assert.deepEqual(res.data[1].arp.map(r => r.ip), ['198.51.100.7', '198.51.100.8']);
 });
+
+// ---- Final review fixes ----------------------------------------------------
+
+test('validateInputName refuses __proto__, which a plain object can\'t hold as a key', () => {
+    assert.equal(I.validateInputName('__proto__', ['Default_Input']), 'Name can\'t be __proto__');
+    assert.notEqual(I.validateInputName('proto', ['Default_Input']), 'Name can\'t be __proto__');
+});
+
+test('onOutputValue: only a key or value under the pointer, not brackets or blanks', () => {
+    const line = '    "ip": "198.51.100.8",';
+    assert.equal(I.onOutputValue(line, line.indexOf('198') + 1), true);
+    assert.equal(I.onOutputValue(line, line.indexOf('"ip"') + 2), true);
+    assert.equal(I.onOutputValue(line, 1), false); // indent
+    assert.equal(I.onOutputValue(line, line.indexOf(':') + 1), false);
+    assert.equal(I.onOutputValue(line, line.length + 1), false); // past the end
+    assert.equal(I.onOutputValue('  },', 3), false);
+    assert.equal(I.onOutputValue('  [', 3), false);
+    assert.equal(I.onOutputValue('', 1), false);
+    assert.equal(I.onOutputValue('      "age": 4,', 14), true);
+});

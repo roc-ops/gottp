@@ -337,8 +337,11 @@ async function initMonacoEditor() {
                         if (!model) return;
                         
                         const position = e.target.position;
-                        // The value may be another input's: show its tab.
-                        followOutputToInput(position);
+                        // A value (not a bracket or blank) may be another
+                        // input's: show its tab.
+                        if (EditorInputs.onOutputValue(model.getLineContent(position.lineNumber), position.column)) {
+                            followOutputToInput(position);
+                        }
                         if (!hasNavigationData()) {
                             return;
                         }

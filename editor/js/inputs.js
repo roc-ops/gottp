@@ -31,6 +31,10 @@
         if (/[,"<>]/.test(n)) {
             return 'Name can\'t contain , " < or >';
         }
+        // A plain object (the inputs map) can't hold it as its own key.
+        if (n === '__proto__') {
+            return 'Name can\'t be __proto__';
+        }
         if (n !== current && (existing || []).includes(n)) {
             return `An input named ${n} already exists`;
         }
@@ -136,6 +140,16 @@
             return null;
         }
         return inputNames[itemIndex];
+    }
+
+    /**
+     * Whether the output line has a key or value (not a bracket, comma,
+     * colon or blank) at the 1-based column: hovering there follows the
+     * value to its input's tab.
+     */
+    function onOutputValue(lineText, column) {
+        const ch = String(lineText || '').charAt(column - 1);
+        return ch !== '' && !/[\s[\]{},:]/.test(ch);
     }
 
     /** Compares two names as Go's sort.Strings does: by code point (UTF-8 bytes). */
@@ -688,6 +702,7 @@
         normalizeSavedInputs,
         templateMentionsInput,
         inputAtOutputItem,
+        onOutputValue,
         compareNames,
         engineInputOrder,
     };
