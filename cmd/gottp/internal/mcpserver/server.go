@@ -663,10 +663,11 @@ func (s *server) anonymizeView(v *view) error {
 	// parser but a model-made, unapproved one, which is never served. One
 	// that doesn't load is in it: its load error quotes its manifest.
 	var checked, broken []string
-	// unapproved are the device names in the prompts of the samples of
-	// parsers that are never served (guard.PromptHosts, which runs no
-	// template): a copy of one in a served file is replaced, or checked.
-	var unapproved []guard.FoundValue
+	// unapprovedFiles are the sample texts and version evidence of the
+	// parsers that are never served. The device names in their prompts
+	// (guard.PromptValues, which runs no template) are values: a copy of
+	// one in a served file is replaced, or checked.
+	var unapprovedFiles []string
 	for _, p := range sortedKeys(v.raw) {
 		if path.Base(p) != parser.ManifestFile {
 			continue
@@ -684,9 +685,9 @@ func (s *server) anonymizeView(v *view) error {
 			// error would tell what the samples hold. Their prompts are
 			// read as text only.
 			for _, sm := range pr.Samples {
-				for _, text := range [][]byte{sm.Text, sm.VersionEvidence} {
-					for _, w := range guard.PromptHosts(string(text)) {
-						unapproved = append(unapproved, guard.FoundValue{Kind: guard.KindHostname, Value: w})
+				for _, f := range []string{sm.Path, sm.VersionEvidencePath} {
+					if f != "" {
+						unapprovedFiles = append(unapprovedFiles, f)
 					}
 				}
 			}
@@ -714,6 +715,10 @@ func (s *server) anonymizeView(v *view) error {
 	values, err := s.rawValues(v, served, dirs)
 	if err != nil {
 		return err
+	}
+	unapproved, err := guard.PromptValues(v.raw, unapprovedFiles)
+	if err != nil {
+		return failf(v.raw, "--anonymize: can't read the library: %v", err)
 	}
 	values = addValues(values, unapproved)
 	at := s.opts.Now().UTC().Format(time.RFC3339)
@@ -927,8 +932,10 @@ func (s *server) rawValues(v *view, served map[string][]string, dirs []string) (
 }
 
 // addValues returns values with each of more whose value isn't among
-// them yet, sorted by value.
-func addValues(values, more []guard.FoundValue) []guard.FoundValue {
+// them yet, sorted by value. (A value of more a guard.yaml accepts for
+// the file it was found in is never in it: guard.PromptValues leaves it
+// out.)
+func addValues(values []guard.FoundValue, more []guard.PlacedValue) []guard.FoundValue {
 	have := map[string]bool{}
 	for _, v := range values {
 		have[v.Value] = true
@@ -936,7 +943,7 @@ func addValues(values, more []guard.FoundValue) []guard.FoundValue {
 	for _, v := range more {
 		if !have[v.Value] {
 			have[v.Value] = true
-			values = append(values, v)
+			values = append(values, guard.FoundValue{Kind: v.Kind, Value: v.Value})
 		}
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].Value < values[j].Value })

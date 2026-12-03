@@ -339,6 +339,36 @@ type promptValue struct {
 	Value, file string
 }
 
+// PromptValues returns the device names in the prompts (PromptHosts) of
+// files of fsys, a sample's text or version evidence each, as host name
+// values with the file each is in, in order: the values of the samples of
+// a parser whose template must not run (a generated, unapproved one), for
+// AnonymizeOptions.Values and the final check. A name a guard.yaml of
+// fsys accepts with a scope covering its file is left out, as ScanValues
+// leaves it out. It reads the files as text and runs no template.
+func PromptValues(fsys fs.FS, files []string) ([]PlacedValue, error) {
+	idx, err := acceptanceIndex(fsys)
+	if err != nil {
+		return nil, err
+	}
+	var out []PlacedValue
+	seen := map[string]bool{}
+	for _, f := range files {
+		data, err := fs.ReadFile(fsys, f)
+		if err != nil {
+			return nil, err
+		}
+		for _, w := range PromptHosts(string(data)) {
+			if seen[w+"\x00"+f] || idx.valueAccepted(w, f) {
+				continue
+			}
+			seen[w+"\x00"+f] = true
+			out = append(out, PlacedValue{Kind: KindHostname, Value: w, File: f})
+		}
+	}
+	return out, nil
+}
+
 // promptValues returns the device names in the prompts of the samples and
 // version evidence of fsys's parsers that opts selects (as Scan selects
 // files), with their files, in order.

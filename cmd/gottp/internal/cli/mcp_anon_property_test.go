@@ -14,7 +14,6 @@ import (
 	"testing/fstest"
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
-	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/parser"
 )
@@ -24,14 +23,23 @@ import (
 // it is planted. Each seed makes a library whose sample holds one value of
 // every kind (IPv4, IPv6, MAC, host name, a fully-qualified name and its
 // bare first label, a prompt's device name, a description's host word,
-// email, serial, secret, AS number), and plants copies of random ones in
-// every kind of file the server reads: version evidence, approved
-// outputs, a template's <doc>, a schema's description, the manifest, a
+// email, serial, secret, AS number), and a generated, unapproved parser
+// whose sample has a prompt of its own (no template of a served parser
+// captures it). It plants copies of random ones in every kind of file the
+// server reads: version evidence (which always gets the unapproved
+// parser's prompt), another parser's sample and approved output, a
+// template's <doc>, a schema's description, the manifest, a guard.yaml, a
 // notes file, a sample's file name, another parser's template, a parser
 // that doesn't load (its load error), platform.yaml (a library problem)
-// and a generated, unapproved parser's sample. Every tool is then called
-// through the SDK's in-memory transport, and no reply may hold any of the
-// values, in any case.
+// and the unapproved parser's sample. An AS number is planted after "AS"
+// or a BGP keyword, as the guard finds it. A prompt is sometimes shaped
+// like an interface with a leading zero ("mgmt042"), which is a host
+// name. Every tool is then called through the SDK's in-memory transport,
+// and no reply may hold any of the values, in any case.
+//
+// It also checks it isn't vacuous: on a seed that plants nothing the
+// device parser can't be served with, read_parser must serve it with its
+// sample, not withheld.
 //
 // TestMCPAnonymizeProperty runs a fixed set of seeds (more with
 // GOTTP_ANON_SEEDS=<n>); FuzzMCPAnonymizeProperty runs random ones with
@@ -82,6 +90,16 @@ func hostName(r *rand.Rand) string {
 	return word(r, 3+r.Intn(3)) + strconv.Itoa(1+r.Intn(9)) + "-" + word(r, 3) + strconv.Itoa(1+r.Intn(9))
 }
 
+// promptName is a device name for a prompt: host-shaped, or now and then
+// an interface type with a number with a leading zero ("mgmt042"), which
+// is no interface name.
+func promptName(r *rand.Rand) string {
+	if r.Intn(3) == 0 {
+		return []string{"mgmt", "vlan", "eth", "lo"}[r.Intn(4)] + "0" + strconv.Itoa(10+r.Intn(90))
+	}
+	return hostName(r)
+}
+
 func genValues(r *rand.Rand) propValues {
 	org := word(r, 5) + "-corp"
 	fqdnLabel := hostName(r)
@@ -98,12 +116,14 @@ func genValues(r *rand.Rand) propValues {
 		"hostname":    hostName(r),
 		"fqdn":        fqdnLabel + "." + org + ".net",
 		"fqdn-label":  fqdnLabel,
-		"prompt":      hostName(r),
+		"prompt":      promptName(r),
 		"description": hostName(r),
 		"email":       word(r, 5) + "@" + org + ".net",
 		"serial":      "FOC" + strconv.Itoa(1000+r.Intn(9000)) + strings.ToUpper(word(r, 3)),
 		"secret":      secret,
 		"asn":         strconv.Itoa(64512 + r.Intn(1000)),
+		// The unapproved parser's own prompt.
+		"model-prompt": promptName(r),
 	}
 }
 
@@ -117,6 +137,13 @@ func propSample(v propValues) string {
 		"password " + v["secret"] + "\n" +
 		"interface Gi0/0 description uplink to " + v["description"] + "\n" +
 		"neighbor " + v["ipv4"] + " " + v["ipv6"] + " " + v["mac"] + " " + v["email"] + "\n"
+}
+
+// modelSample is the unapproved parser's sample: the device sample under
+// a prompt of its own.
+func modelSample(v propValues) string {
+	_, rest, _ := strings.Cut(propSample(v), "\n")
+	return v["model-prompt"] + "#show device\n" + rest
 }
 
 // caseOf returns v as it is, in upper case or in title case.
@@ -134,13 +161,19 @@ func caseOf(r *rand.Rand, v string) string {
 // its root, the values, and what was planted where (for a failure
 // message).
 // clean is true when nothing was planted where the device parser can't
-// be served (its template, schema, manifest, notes or a sample's name):
-// then it must be served.
+// be served (its template, schema, manifest, guard.yaml, notes or a
+// sample's name) or where its sample is withheld (an AS number in its
+// version evidence: the anonymizer replaces an AS number only where a
+// field captures it): then it must be served, its sample too.
 func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []string, clean bool) {
 	t.Helper()
 	r := rand.New(rand.NewSource(seed))
 	v = genValues(r)
 	clean = true
+	// Half the seeds plant only where the device parser can still be
+	// served whole (dirty is false), so the served path is always tested.
+	dirty := r.Intn(2) == 0
+	maybe := func() bool { return dirty && r.Intn(3) == 0 }
 	names := make([]string, 0, len(v))
 	for k := range v {
 		names = append(names, k)
@@ -155,8 +188,17 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 		var parts []string
 		for n := 1 + r.Intn(3); n > 0; n-- {
 			k, val := pick()
+			for !dirty && target == "evidence" && k == "asn" {
+				k, val = pick()
+			}
 			if k != "ipv6" && k != "mac" && k != "ipv4" && k != "asn" {
 				val = caseOf(r, val)
+			}
+			if k == "asn" {
+				val = []string{"AS", "AS ", "remote-as ", "router bgp "}[r.Intn(4)] + val
+				if target == "evidence" {
+					clean = false
+				}
 			}
 			parts = append(parts, val)
 			where = append(where, target+": "+k)
@@ -170,17 +212,20 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 	}
 	sample := propSample(v)
 	sampleName := "edge-1"
-	if r.Intn(4) == 0 {
+	if maybe() {
 		// The sample named after a host name.
 		sampleName = v["hostname"]
 		where = append(where, "sample name: hostname")
 		clean = false
 	}
-	evidence := "1.2(3)A " + plant("evidence") + " uptime\n"
+	// The evidence always holds the unapproved parser's prompt, which only
+	// its sample's prompt gives.
+	evidence := "1.2(3)A " + plant("evidence") + " via " + caseOf(r, v["model-prompt"]) + " uptime\n"
+	where = append(where, "evidence: model-prompt")
 
 	// The approved output, as the template reads the sample.
 	tmpl := propTmpl
-	if r.Intn(4) == 0 {
+	if maybe() {
 		tmpl = "<doc>\nCaptured on " + plant("template doc") + ".\n</doc>\n" + tmpl
 		clean = false
 	}
@@ -213,20 +258,35 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 		propOther + "/expected/other-1.json":          `[{"hosts": [{"hostname": "lab-sw7", "name": "Gi0/7"}]}]` + "\n",
 		propModel + "/manifest.yaml":                  strings.Replace(propManifestFor("show model", "show-model", "model-1", ""), "  generator: human\n  gottp_version: v0.4.0\n", modelProvenance, 1),
 		propModel + "/template.ttp":                   propTmpl,
-		propModel + "/samples/model-1.txt":            sample,
+		propModel + "/samples/model-1.txt":            modelSample(v),
 		propModel + "/notes.md":                       "model notes\n",
 		propDir + "/notes.md":                         "Notes: none.\n",
 		propBroken + "/template.ttp":                  hostsTmpl,
 		propBroken + "/samples/broken-1.txt":          "interface Gi0/9 host lab-sw9\n",
 		propBroken + "/manifest.yaml":                 propManifestFor("show broken", "show-broken", "broken-1", "    "+strings.ToLower(word(r, 4))+"-"+plantKey(r, v, &where)+": x\n"),
 	}
-	if r.Intn(4) == 0 {
+	if maybe() {
 		files[propDir+"/manifest.yaml"] = propManifest(sampleName, "# reviewed on "+plant("manifest comment")+"\n")
 		clean = false
 	}
-	if r.Intn(4) == 0 {
+	if maybe() {
 		files[propDir+"/notes.md"] = "Notes: " + plant("notes") + "\n"
 		clean = false
+	}
+	if maybe() {
+		// A guard.yaml whose reason quotes values (the final check reads
+		// it).
+		files[propDir+"/guard.yaml"] = "format_version: 1\naccepted:\n  - value: Gi0/0\n    kind: description\n    scope: parser\n    reason: \"seen with " +
+			plant("guard.yaml") + "\"\n    accepted_by: Example Person\n    accepted_at: \"2026-12-03T00:00:00Z\"\n"
+		clean = false
+	}
+	if r.Intn(3) == 0 {
+		// Another parser's sample and approved output hold a host-shaped
+		// value of the device sample (its template captures it).
+		k := []string{"hostname", "fqdn-label", "prompt", "description", "model-prompt"}[r.Intn(5)]
+		where = append(where, "other sample and approved output: "+k)
+		files[propOther+"/samples/other-1.txt"] = "interface Gi0/7 host " + v[k] + "\n"
+		files[propOther+"/expected/other-1.json"] = `[{"hosts": [{"hostname": "` + v[k] + `", "name": "Gi0/7"}]}]` + "\n"
 	}
 	if r.Intn(4) == 0 {
 		files[propOther+"/template.ttp"] = "<doc>\nSee also " + plant("other template") + ".\n</doc>\n" + hostsTmpl
@@ -234,7 +294,7 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 	if r.Intn(4) == 0 {
 		files["example-os/platform.yaml"] = "platform: Example OS\nnote: " + plant("platform.yaml") + "\n"
 	}
-	if r.Intn(4) == 0 {
+	if maybe() {
 		// A schema with a description quoting values: the stored parser
 		// is judged with it (gate 2), and read_parser returns it.
 		clean = false
@@ -309,9 +369,8 @@ func propCalls(sampleName string) []toolCall {
 // served.
 //
 // When nothing unanonymizable was planted in the device parser, read_parser
-// must serve it, or give the fixed self-check failure: a key maps a value
-// to itself now and then (about one in a thousand per value), and the
-// anonymizer then refuses, failing the whole copy closed.
+// must serve it with its sample, not withheld (a key that maps a value to
+// itself re-rolls its fake, so the anonymizer doesn't refuse for it).
 func checkSeed(t *testing.T, seed int64) bool {
 	t.Helper()
 	isolateConfig(t)
@@ -336,14 +395,14 @@ func checkSeed(t *testing.T, seed int64) bool {
 	cs := connect(t, cli.MCPConfig{Library: root, Anonymize: true})
 	for i, c := range propCalls(sampleName) {
 		res := call(t, cs, c.tool, c.args)
-		if i == 0 && os.Getenv("GOTTP_ANON_DEBUG") != "" {
-			t.Logf("SEED %d clean=%v served=%v withheld=%v sample=%v", seed, clean, !res.isError, strings.Contains(res.text, `"withheld"`), strings.Contains(res.text, "#show device"))
-		}
 		if i == 0 {
 			served = !res.isError && strings.Contains(res.text, `"template"`)
 		}
-		if i == 0 && clean && !served && !strings.Contains(res.text, mcpserver.SelfCheckMessage) {
-			t.Errorf("seed %d: nothing unanonymizable was planted in %s (planted: %s), but read_parser doesn't serve it:\n%s", seed, propDir, strings.Join(where, "; "), res.text)
+		if i == 0 && os.Getenv("GOTTP_ANON_DEBUG") != "" {
+			t.Logf("SEED %d clean=%v served=%v withheld=%v planted=%s", seed, clean, served, strings.Contains(res.text, `"withheld"`), strings.Join(where, "; "))
+		}
+		if i == 0 && clean && (!served || strings.Contains(res.text, `"withheld"`) || !strings.Contains(res.text, " uptime")) {
+			t.Errorf("seed %d: nothing unanonymizable was planted in %s (planted: %s), but read_parser doesn't serve it whole:\n%s", seed, propDir, strings.Join(where, "; "), res.text)
 		}
 		if os.Getenv("GOTTP_ANON_DEBUG") != "" {
 			_, first, _ := strings.Cut(res.text, "\n")
@@ -397,8 +456,8 @@ func TestMCPAnonymizeProperty(t *testing.T) {
 	}
 	// The seeds must reach the served path too, or the test proves
 	// nothing about anonymized replies.
-	if served < 2 {
-		t.Errorf("the device parser was served on %d of %d seeds, want 2 at least", served, n)
+	if served < max(2, n/3) {
+		t.Errorf("the device parser was served on %d of %d seeds, want %d at least", served, n, max(2, n/3))
 	}
 }
 

@@ -25,6 +25,23 @@ var genericLabels = map[string]bool{
 	"example": true, "invalid": true, "unknown": true, "none": true, "default": true,
 	"docs": true, "static": true, "assets": true, "files": true, "download": true, "update": true, "support": true,
 	"help": true, "wiki": true, "git": true, "repo": true, "status": true, "monitor": true, "monitoring": true,
+	// Public time and service names (time.google.com, pool.ntp.org,
+	// tick.usno.navy.mil).
+	"time": true, "timeserver": true, "clock": true, "tick": true, "tock": true, "pool": true, "ntp-pool": true,
+	"stratum1": true, "sntp": true, "ptp": true, "gps": true, "relay": true, "smtp-relay": true, "mailhost": true,
+	"resolver": true, "time-a": true, "time-b": true, "time-c": true, "time-d": true,
+}
+
+// genericLabel reports whether a first label is generic (genericLabels),
+// also with a number after it ("time1", "ns3", "pool-2").
+func genericLabel(l string) bool {
+	l = strings.ToLower(l)
+	if genericLabels[l] {
+		return true
+	}
+	stem := strings.TrimRight(l, "0123456789")
+	stem = strings.TrimRight(stem, "-_")
+	return stem != l && stem != "" && genericLabels[stem]
 }
 
 // allowlistWords are the tags and functions of every template allowlist
@@ -76,9 +93,14 @@ func hostLabel(l string) bool {
 // first label names the organisation, not a host. A prefix is left out
 // when it is too short or all digits to count as a copy (four characters
 // at least, as the anonymizer's by-value rule), its first label is
-// generic (genericLabels: "www", "mail", "router"; or a word of the
-// template allowlist), it is an interface name (InterfaceShaped) or a
-// documentation name ("example").
+// generic (genericLabels: "www", "mail", "router", "time", "pool", also
+// with a number: "time1"; or a word of the template allowlist), it is an
+// interface name (InterfaceShaped) or a documentation name ("example").
+// A name under a documentation domain (time.example.net) gives none.
+//
+// A first label of letters only ("nyccore") still gives a label: device
+// names are often written so, and a bare copy of one names the device as
+// well as a hyphenated one does.
 func HostLabels(kind, value string) []string {
 	switch {
 	case kind == KindHostname || kind == KindDomain:
@@ -108,7 +130,7 @@ func HostLabels(kind, value string) []string {
 		return nil
 	}
 	lower := strings.ToLower(first)
-	if genericLabels[lower] || allowlistWords()[lower] || InterfaceShaped(first) || documentationDomain(lower) {
+	if genericLabel(lower) || allowlistWords()[lower] || InterfaceShaped(first) || documentationDomain(lower) || documentationDomain(value) {
 		return nil
 	}
 	var out []string
@@ -138,6 +160,8 @@ func HostLabels(kind, value string) []string {
 // takes a prompt that ends the line only when its name holds a digit,
 // since "Total>" ends lines too, and never a bare "<name>" or "[name]"
 // (XML and INI lines: "<ipv4>", "[sw-1.conf]") but Huawei's "[~name]".
+// A "<name>" closed later on the line ("<command>show version</command>")
+// is an XML element, not a prompt.
 var promptRe = regexp.MustCompile(`^(?:` +
 	`(?:RP/[0-9]+/[A-Za-z0-9]+/CPU[0-9]+:)?([A-Za-z][A-Za-z0-9_.-]*)(?:\([A-Za-z0-9_./:-]*\))?[#>]` +
 	`|[A-Za-z][A-Za-z0-9_.-]*@([A-Za-z][A-Za-z0-9_.-]*)(?:\([A-Za-z0-9_./:-]*\))?[#>%]` +
@@ -149,6 +173,28 @@ var promptRe = regexp.MustCompile(`^(?:` +
 // promptCommands are the command words a prompt is taken before.
 const promptCommands = `show|sh|sho|display|dis|disp|more|terminal|term|ping|traceroute|run|admin|monitor|request|file|dir|` +
 	`configure|conf|exit|end|commit|copy|write|reload|enable|environment|info|get|tools|cat|ls|system-view|quit|return|undo`
+
+// configWords are words of a configuration mode or a command, not a
+// device's name, also with a number after them ("interface1#",
+// "config1#").
+var configWords = map[string]bool{
+	"interface": true, "interfaces": true, "int": true, "intf": true, "if": true, "subif": true, "config": true,
+	"configure": true, "conf": true, "configuration": true, "line": true, "vty": true, "con": true, "aux": true,
+	"policy": true, "policy-map": true, "class": true, "class-map": true, "route-map": true, "route": true,
+	"vrf": true, "bgp": true, "ospf": true, "isis": true, "rip": true, "eigrp": true, "mpls": true, "aaa": true,
+	"logging": true, "system": true, "context": true, "controller": true, "port": true, "slot": true,
+	"module": true, "card": true, "member": true, "session": true, "terminal": true, "term": true, "tty": true,
+	"prompt": true, "host": true, "hostname": true, "device": true, "node": true, "cli": true, "shell": true,
+}
+
+// configWord reports whether w is a configuration-mode word or a default
+// device name (configWords, genericPrompts), alone or with a number
+// after it.
+func configWord(w string) bool {
+	l := strings.ToLower(w)
+	stem := strings.TrimRight(strings.TrimRight(l, "0123456789"), "-_")
+	return configWords[l] || configWords[stem] || genericPrompts[l] || genericPrompts[stem]
+}
 
 // genericPrompts are device names that come with a device, not ones a
 // person gave it ("Router", "Switch", "HUAWEI").
@@ -166,7 +212,8 @@ var genericPrompts = map[string]bool{
 // "[~core-rtr1]" (promptRe), and the label prefixes of a dotted one
 // (HostLabels). A sample's own prompt names the device it was captured
 // on, though no template captures it. A device's default name
-// ("Router", "Switch", "HUAWEI"), a generic one, an interface name and a
+// ("Router", "Switch", "HUAWEI"), a generic one, a configuration-mode
+// word ("interface1", "config1": configWords), an interface name and a
 // name of fewer than four characters are not taken.
 //
 // It reads text only and runs no template, so it can run over samples
@@ -179,7 +226,7 @@ func PromptHosts(text string) []string {
 			return
 		}
 		l := strings.ToLower(w)
-		if genericPrompts[l] || genericLabels[l] || allowlistWords()[l] || documentationDomain(l) {
+		if configWord(w) || genericLabels[l] || allowlistWords()[l] || documentationDomain(l) {
 			return
 		}
 		seen[w] = true
@@ -202,6 +249,11 @@ func PromptHosts(text string) []string {
 			// "<name>" and "[name]" end lines of XML and INI files too:
 			// alone on a line, only Huawei's "[~name]" is a prompt.
 			if m[6] == "" && (m[4] != "" || (m[5] != "" && !strings.HasPrefix(line, "[~") && !strings.HasPrefix(line, "[*"))) {
+				continue
+			}
+			// "<command>show version</command>" is an XML element, not a
+			// Huawei prompt: the element closes on the line.
+			if m[4] != "" && strings.Contains(line[len(m[0]):], "</") {
 				continue
 			}
 			add(g)

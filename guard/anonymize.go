@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/netip"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -90,11 +91,17 @@ type AnonymizeOptions struct {
 	ValuesFrom []string
 	// Values are more values to replace, found by the caller in files the
 	// anonymizer doesn't read: the device names in the prompts
-	// (PromptHosts) of samples of a parser whose template must not run,
+	// (PromptValues) of samples of a parser whose template must not run,
 	// say. Each is replaced as a value of its kind found in the selected
-	// samples is, unless it is a value found there already or one a
-	// guard.yaml accepts every finding of.
-	Values []FoundValue
+	// samples is, unless it is a value found there already, one a
+	// guard.yaml accepts every finding of, or one a guard.yaml accepts
+	// for the file it was found in (its File).
+	Values []PlacedValue
+}
+
+// PlacedValue is a value and the file it was found in.
+type PlacedValue struct {
+	Kind, Value, File string
 }
 
 // AnonymizeResult is the outcome of Anonymize. When the anonymization is
@@ -718,7 +725,7 @@ func (r *anonRun) collect() bool {
 		}
 	}
 	for _, v := range r.opts.Values {
-		if _, ok := open[v.Value]; ok || accepted[v.Value] || v.Value == "" {
+		if _, ok := open[v.Value]; ok || accepted[v.Value] || v.Value == "" || idx.valueAccepted(v.Value, v.File) {
 			continue
 		}
 		open[v.Value] = v.Kind
@@ -1012,8 +1019,9 @@ func leftIn(out string, from, to int, v string, glued bool) bool {
 // shorter than four characters, or all digits, is never counted (it is too
 // likely to stand for something else), except an AS number of four
 // digits or more (asnCounted): a copy of it is the same number standing
-// on its own among digits ("AS65001", "remote-as 65001"; not "165001",
-// "10.65001.1" or "1:65001").
+// on its own among digits, right after "AS" or a BGP keyword ("AS65001",
+// "remote-as 65001", "router bgp 65001"; not "165001", "10.65001.1",
+// "1:65001", "mtu 9000" or a counter).
 func HoldsCopy(text, kind, value string) bool {
 	return HoldsAnyCopy(text, []FoundValue{{Kind: kind, Value: value}})
 }
@@ -1696,9 +1704,32 @@ func asnCounted(v string) bool {
 	return true
 }
 
-// holdsNumber reports whether text holds the digits n as a number of its
-// own: not glued to another digit, and not one part of a dotted or
-// colon-separated number ("10.65001.1", "1:65001", an address or a time).
+// asnContextRe is what comes right before an AS number standing in text:
+// "AS" ("AS65001", "AS 65001") or a BGP keyword ("remote-as", "local-as",
+// "peer-as", "router bgp", "autonomous-system", "asn", and the field names
+// of an approved output: "remote_as", "peer_asn"), then at most a few
+// spaces, quotes, ":" or "=".
+var asnContextRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:` +
+	`as|asn|as[-_ ]?number|(?:remote|local|peer|neighbor|neighbour|bgp|origin)[-_]asn?|router[ \t]{1,3}bgp|autonomous[-_ ]system` +
+	`)[ \t"':=]{0,4}$`)
+
+// asnContext reports whether the text before an AS number's place is "AS"
+// or a BGP keyword (asnContextRe).
+func asnContext(before string) bool {
+	lo := max(0, len(before)-40)
+	// Start the window at a word's start.
+	for lo > 0 && lo < len(before) && isAlnum(before[lo-1]) {
+		lo++
+	}
+	return asnContextRe.MatchString(before[lo:])
+}
+
+// holdsNumber reports whether text holds the digits n as an AS number of
+// its own: not glued to another digit, not one part of a dotted or
+// colon-separated number ("10.65001.1", "1:65001", an address or a time),
+// and right after "AS" or a BGP keyword (asnContext: "AS65001",
+// "remote-as 65001", "router bgp 65001"), so a counter, an MTU or a year
+// that happens to be the same number isn't a copy of it.
 func holdsNumber(text, n string) bool {
 	for from := 0; ; {
 		i := strings.Index(text[from:], n)
@@ -1714,6 +1745,9 @@ func holdsNumber(text, n string) bool {
 			continue
 		}
 		if e+1 < len(text) && (text[e] == '.' || text[e] == ':') && isHex(text[e+1]) {
+			continue
+		}
+		if !asnContext(text[:s]) {
 			continue
 		}
 		return true

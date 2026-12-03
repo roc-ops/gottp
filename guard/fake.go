@@ -18,7 +18,14 @@ import (
 // AnonymizerRulesVersion is the version of the rules the anonymizer makes
 // fakes by. Each anonymized sample records it. A later version may make
 // other fakes from the same key; it never re-anonymizes a sample.
-const AnonymizerRulesVersion = 1
+//
+// Version 2 re-rolls a fake that would be its value (Anonymizer.fake),
+// and finds more copies: a fully-qualified name's bare label, a prompt's
+// device name, an AS number after "AS" or a BGP keyword. A sample
+// anonymized under version 1 may now be withheld for a copy version 1
+// left behind; a person fixes it by hand, or removes its anonymized mark
+// and anonymizes it again.
+const AnonymizerRulesVersion = 2
 
 // Anonymizer makes fake values from one library's key: every fake is
 // derived from the value by a keyed HMAC-SHA-256, so the same value always
@@ -56,6 +63,97 @@ const AnonymizerRulesVersion = 1
 type Anonymizer struct {
 	key  []byte
 	memo map[string]uint64
+	// rerolls are the Anonymizers of the keys derived from key for a fake
+	// that would be its value (reroll).
+	rerolls []*Anonymizer
+	// fixed caches the fixed points of a walked permutation (walkPerm),
+	// by label and size.
+	fixed map[string][]uint64
+}
+
+// derangeMax is the largest set walkPerm lists the fixed points of: an AS
+// number's digit class within its block is often this small (the
+// 16-bit private block has 1023 five-digit numbers), so a fixed point is
+// likely enough to handle without breaking the one-to-one mapping.
+const derangeMax = 1 << 14
+
+// walkPerm returns x's image under the keyed permutation of [0, m) for
+// lbl (permute), cycle walking past every y with skip(y) (x itself is
+// never skipped), and with no fixed point when m is at most derangeMax:
+// the fixed points are moved among themselves, each to the next one;
+// a single fixed point f is swapped with the smallest other point y0
+// (f to y0's image, y0 to f). So the map stays one-to-one and no value
+// maps to itself. skip must depend on lbl and m only.
+func (a *Anonymizer) walkPerm(lbl string, x, m uint64, skip func(uint64) bool) uint64 {
+	walk := func(x uint64) uint64 {
+		y := a.permute(lbl, x, m)
+		for skip(y) {
+			y = a.permute(lbl, y, m)
+		}
+		return y
+	}
+	y := walk(x)
+	if m > derangeMax {
+		return y
+	}
+	key := lbl + "#" + strconv.FormatUint(m, 10)
+	fix, ok := a.fixed[key]
+	if !ok {
+		for z := uint64(0); z < m; z++ {
+			if !skip(z) && walk(z) == z {
+				fix = append(fix, z)
+			}
+		}
+		if a.fixed == nil {
+			a.fixed = map[string][]uint64{}
+		}
+		a.fixed[key] = fix
+	}
+	switch {
+	case len(fix) == 0:
+		return y
+	case len(fix) >= 2:
+		i := sort.Search(len(fix), func(i int) bool { return fix[i] >= x })
+		if i < len(fix) && fix[i] == x {
+			return fix[(i+1)%len(fix)]
+		}
+		return y
+	}
+	f := fix[0]
+	y0 := uint64(0)
+	for ; y0 < m && (y0 == f || skip(y0)); y0++ {
+	}
+	switch {
+	case y0 >= m:
+		return y
+	case x == f:
+		return walk(y0)
+	case x == y0:
+		return f
+	}
+	return y
+}
+
+// maxRerolls is how many derived keys fake tries for a fake that would be
+// its value.
+const maxRerolls = 16
+
+// reroll returns the Anonymizer of the i-th key derived from a's key
+// (i from 1), made once.
+func (a *Anonymizer) reroll(i int) *Anonymizer {
+	for len(a.rerolls) < i {
+		m := hmac.New(sha256.New, a.key)
+		m.Write([]byte(label("reroll", strconv.Itoa(len(a.rerolls)+1))))
+		a.rerolls = append(a.rerolls, &Anonymizer{key: m.Sum(nil), memo: map[string]uint64{}})
+	}
+	return a.rerolls[i-1]
+}
+
+// sameAsValue reports whether a fake would leave its value in place: the
+// same, or for a value the anonymizer replaces wherever it stands
+// (byValue), the same in another case.
+func sameAsValue(f, v string) bool {
+	return f == v || (byValue(v) && strings.EqualFold(f, v))
 }
 
 // NewAnonymizer returns an Anonymizer for a key of KeySize bytes.
@@ -136,9 +234,23 @@ func (a *Anonymizer) permute(lbl string, x, n uint64) uint64 {
 
 // fake returns the fake for a value of a kind, and false when the value is
 // left as it is: one its kind never flags, a reserved AS number, or one with
-// no letter or digit. (A fake equal to its value with true is a failure the
-// caller reports.)
+// no letter or digit. When the key makes the fake the value itself
+// (sameAsValue: a one-digit AS number, a short word), the fake is made
+// again with keys derived from the key, in order (reroll), until it
+// differs: the same value and key always give the same fake. (A fake
+// still equal to its value with true is a failure the caller reports.)
 func (a *Anonymizer) fake(kind, v string) (string, bool) {
+	f, ok := a.fakeOnce(kind, v)
+	for i := 1; ok && i <= maxRerolls && sameAsValue(f, v); i++ {
+		if g, gok := a.reroll(i).fakeOnce(kind, v); gok && !sameAsValue(g, v) {
+			return g, true
+		}
+	}
+	return f, ok
+}
+
+// fakeOnce is fake with a's own key only.
+func (a *Anonymizer) fakeOnce(kind, v string) (string, bool) {
 	switch kind {
 	case KindIPv4:
 		if ipv4Whole.MatchString(v) {
@@ -447,7 +559,8 @@ func reservedASN(n uint64) bool {
 }
 
 // asn maps an AS number within its block and digit count; asdot stays
-// asdot, each part keeping its digit count.
+// asdot, each part keeping its digit count. In a small class no number
+// maps to itself (walkPerm).
 func (a *Anonymizer) asn(v string, n uint64) (string, bool) {
 	if reservedASN(n) {
 		return v, false
@@ -483,21 +596,15 @@ func (a *Anonymizer) asn(v string, n uint64) (string, bool) {
 		width := l1 - l0 + 1
 		m := (h1 - h0 + 1) * width
 		lbl := label("asdot", strconv.Itoa(len(hiS)), strconv.Itoa(len(loS)), strconv.Itoa(blk))
-		y := a.permute(lbl, (hn-h0)*width+(ln-l0), m)
 		as := func(y uint64) uint64 { return (h0+y/width)<<16 | (l0 + y%width) }
-		for reservedASN(as(y)) || blockOf(as(y)) != blk {
-			y = a.permute(lbl, y, m)
-		}
+		y := a.walkPerm(lbl, (hn-h0)*width+(ln-l0), m, func(y uint64) bool { return reservedASN(as(y)) || blockOf(as(y)) != blk })
 		f := as(y)
 		return strconv.FormatUint(f>>16, 10) + "." + strconv.FormatUint(f&0xffff, 10), true
 	}
 	lo, hi := digitRange(v, asBlocks[blk][0], asBlocks[blk][1])
 	lbl := label("asn", strconv.FormatUint(lo, 10), strconv.FormatUint(hi, 10))
 	m := hi - lo + 1
-	y := a.permute(lbl, n-lo, m)
-	for reservedASN(lo + y) {
-		y = a.permute(lbl, y, m)
-	}
+	y := a.walkPerm(lbl, n-lo, m, func(y uint64) bool { return reservedASN(lo + y) })
 	return strconv.FormatUint(lo+y, 10), true
 }
 

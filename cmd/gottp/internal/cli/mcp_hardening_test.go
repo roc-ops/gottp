@@ -193,5 +193,29 @@ func TestMCPAnonymizePromptHosts(t *testing.T) {
 		if r := rs[0]; r.isError || strings.Contains(r.text, `"withheld"`) || !strings.Contains(r.text, " uptime") {
 			t.Fatalf("edge-1 and its evidence aren't served:\n%s", r.text)
 		}
+	}) // A prompt only an unapproved parser's sample holds is a final-check
+	// value too: a served parser's template quoting it is left out.
+	t.Run("unapproved parser, template doc", func(t *testing.T) {
+		isolateConfig(t)
+		root := hostsLibrary(t, "")
+		writeTree(t, root, map[string]string{
+			hostsDir + "/template.ttp":        "<doc>\nCaptured on qz-rtr7.\n</doc>\n" + hostsTmpl,
+			otherDir + "/manifest.yaml":       strings.Replace(otherManifest("  other-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n"), "  generator: human\n", modelProvenance, 1),
+			otherDir + "/template.ttp":        promptTmpl,
+			otherDir + "/samples/other-1.txt": "qz-rtr7#show hosts\ninterface Gi0/0 host lab-sw5\n",
+		})
+		rs := anonymizedCalls(t, root,
+			toolCall{"read_parser", map[string]any{"parser": hostsDir}},
+			toolCall{"list_parsers", nil},
+			toolCall{"run_tests", nil},
+			toolCall{"check", map[string]any{"parser": hostsDir}},
+		)
+		for i, r := range rs {
+			if strings.Contains(strings.ToLower(r.text), "qz-rtr7") {
+				t.Errorf("reply %d holds qz-rtr7:\n%s", i, r.text)
+			}
+		}
+		leftOut(t, "read_parser", rs[0], hostsDir)
+		served(t, "list_parsers", rs[1])
 	})
 }
