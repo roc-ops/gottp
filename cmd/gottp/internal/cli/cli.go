@@ -58,6 +58,7 @@ var commands = []command{
 	{"init", "[--name <name>] [--description <text>] [--dry-run] [<dir>]", "create a new, empty parser library", runInit},
 	{"info", "[--library <dir>]", "show a library's name, id, format version, digest and parser counts", runInfo},
 	{"guard", "[--library <dir>] [--staged] [<path>...] | accept <file> --value <v> --kind <k> --reason <text> [--by <name>]", "run the sample guard over the library (or the staged files); 'accept' records a safe finding in guard.yaml", runGuard},
+	{"mcp", "[--library <dir>] [--allow-write] [--anonymize]", "serve the library to an external LLM over MCP on stdio: list, read, parse, check, infer schemas and run tests; save_parser only with --allow-write", runMCP},
 	{"parse", "[--library <dir>] [--expect-empty] <parser> <sample-file>", "run gate 1 and gate 2 on a sample file and print the output; no compare, writes nothing", runParse},
 	{"schema", "infer [flags] <parser>", "infer a parser's schema.yang and write its template's yang= binding", runSchema},
 	{"stamp", "[--library <dir>] [--dry-run] [<path>...]", "re-stamp the gottp version on the selected parsers, only if every test passes unchanged (a person step)", runStamp},
