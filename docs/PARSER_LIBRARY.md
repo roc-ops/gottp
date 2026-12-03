@@ -420,7 +420,7 @@ The result, `kind: test`:
 
 ## Approve and stamp (person steps)
 
-Approving output and stamping a parser are **person steps**: a person takes them, from the command line or the editor, and no front end that serves an LLM or another automated caller (the MCP server first of all) may offer them. `library.PersonSteps()` returns (a copy of) every person step (`approve`, `stamp`, `init`, `guard accept`, `anonymize`, `export bundle`, `zip export`, `zip import`), and `library.IsPersonStep` checks one. The engine returns the files these steps write and never writes them itself.
+Approving output and stamping a parser are **person steps**: a person takes them, from the command line or the editor, and no front end that serves an LLM or another automated caller (the MCP server first of all) may offer them. `library.PersonSteps()` returns (a copy of) every person step (`approve`, `stamp`, `init`, `guard accept`, `anonymize`, `export bundle`, `zip export`, `zip import`, `sample add`, `parser new`), and `library.IsPersonStep` checks one. The engine returns the files these steps write and never writes them itself.
 
 ### Approve
 
@@ -443,6 +443,47 @@ The result is an `approve` document in the result format (`parser.ApproveResult`
 ### Manifest edits
 
 Approve and stamp edit `manifest.yaml` with `parser.StampManifest`. It sets only `gottp_version` (and, for approve, `accepted`). Keys keep their order, comments are kept, and a field the manifest doesn't have yet goes in its place in `provenance`'s field order (`generator`, `model_id`, `model_version`, `generator_version`, `gottp_version`, `created`, `accepted`, ...). The file is written again with two-space indentation, so other layout may be normalised: other indentation, blank lines (dropped), flow style, CRLF line endings (written as LF), a byte order mark (dropped) and document markers (`---`, `...`, dropped). A two-space-indented manifest with none of these keeps every other line as it was. A replaced value keeps its quoting style; a new value YAML would read as another type is quoted. The result must load with the strict decoder as the same manifest with the new stamp, or the edit fails loudly.
+
+## Adding a sample
+
+Adding a sample and creating a parser are person steps too: `gottp sample add` and `gottp parser new` (see [The `gottp` command](#the-gottp-command)). As with the other steps, the engine returns the files and writes nothing.
+
+`library.AddSample(fsys, id, req)` (or `(*parser.Parser).AddSample` for a loaded parser) returns three things:
+
+- `samples/<name>.txt`, with the text byte for byte;
+- `evidence/<name>-version.txt`, when version evidence is given;
+- the manifest with one more `samples` entry.
+
+`parser.AddSampleEntry` edits the manifest the way `StampManifest` does: the other keys keep their order and comments, and the new entry goes in sorted place. The evidence file is always named after the sample, never after the file it came from, so a device's host name in that file's name never reaches the library. A sample's name must not be a host name either: the sample guard scans file names.
+
+It refuses each of these:
+
+- a name that breaks the sample-name rule, ends in `.txt` or is longer than 200 bytes;
+- a name that clashes with a sample entry, a sample, an approved output or an evidence file;
+- text or evidence that isn't UTF-8 or holds NUL;
+- empty or whitespace-only text, unless the sample is `expect_empty`;
+- `version_source: evidence` without evidence text, or with a software version other than the parser's;
+- evidence given with `asserted` or `unknown`;
+- `unknown` with a version other than `unknown`;
+- `asserted` with the version `unknown`.
+
+The library must load cleanly, before the sample is added and with it.
+
+An added sample is unapproved: it has no approved output until a person approves it. Nothing in `provenance` changes, so a model-made parser no person approved stays unapproved (`library.ModelMadeUnapproved`).
+
+`library.NewParser(fsys, req)` returns a new parser:
+
+- `manifest.yaml`, with `provenance.generator: human`, `created` and no stamp, acceptance or samples;
+- `template.ttp`;
+- `platform.yaml`, holding just `platform`, when no platform folder exists for it.
+
+The folders come from the identity by the cleanup rule (`library.IDFor`). It refuses each of these:
+
+- a parser that exists, under any spelling of the command that cleans to its folder;
+- a platform written differently from its `platform.yaml` (`example os` for `Example OS`);
+- a template that is empty, isn't UTF-8, holds NUL or doesn't compile with `Sandbox`.
+
+The library must load cleanly with the new parser too, which also refuses a software version that collides with another after cleanup.
 
 ## The sample guard
 
@@ -774,6 +815,8 @@ cd cmd/gottp && go build -o gottp .
 | `gottp init [--name <name>] [--description <text>] [--dry-run] [<dir>]` | Writes `library.yaml` with a fresh `id` into `<dir>` (default: the current folder). Refuses a folder holding anything but dotfiles, and a folder inside another library. The name defaults to the folder's name. |
 | `gottp info [--library <dir>]` | Prints the name, `id`, `format_version`, digest and parser counts per platform and software version. |
 | `gottp parse [--library <dir>] [--expect-empty] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id (a leading `./` and a trailing `/` are dropped); the sample file can be anywhere, and its name without the extension is the sample name (the whole name for a file such as `.txt`). `--expect-empty` says the sample legitimately has nothing to record. With `--format json` it prints a `parse` result; when the result carries a failure report, the sample guard checks it first, and on a block prints the `guard` result in its place and exits 3. A broken library is exit 2, even when the named parser loads. |
+| `gottp parser new [--library <dir>] --platform <name> --version <v> --command <cmd> --template <file> [--dry-run]` | A person step. Creates a new, human-made parser from a template (see [Adding a sample](#adding-a-sample)): `manifest.yaml` and `template.ttp`, plus `platform.yaml` for a new platform. It refuses (exit 2, writing nothing) an existing parser, a platform written differently from its `platform.yaml`, a template that doesn't compile with `Sandbox`, and a library that doesn't load. Each file is written to a temporary file, then linked into place, never over an existing file and never through a symlinked folder, with the manifest last. If a write fails, the files and folders it made are removed. `--dry-run` lists the files and writes nothing. With `--format json` it prints the `parser-new` result. |
+| `gottp sample add [--library <dir>] <parser> <file> [--name <name>] [--version <v> (--evidence <file> \| --asserted)] [--expect-empty] [--dry-run]` | A person step. Adds the file as an unapproved sample of the parser (see [Adding a sample](#adding-a-sample)). The name defaults to the file's name without its extension, cleaned. Without `--version` the sample's version is `unknown`. `--version` needs `--evidence <file>` (stored as `evidence/<name>-version.txt`) or `--asserted`. It writes as `parser new` does, the manifest last, and refuses (exit 2, writing nothing) when the library's files changed while it ran. Then it runs the sample guard over the new files and lists the findings, masked, with how to anonymize or accept them. It still exits 0, since a raw sample may be kept locally. `--dry-run` shows the files and the findings and writes nothing. With `--format json` it prints the `sample-add` result with the `guard` result in it. |
 | `gottp schema infer [--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <parser>` | Runs the schema inferrer on a parser and writes `schema.yang` and the template with its `yang=` binding, each atomically (a temporary file, then a rename). It refuses when the parser already has a `schema.yang`, even with `--dry-run`, unless `--replace` is given. A file whose bytes don't change is left alone and reported as unchanged. `--revision` defaults to today (UTC). `--dry-run` prints each file it would write, with its contents, and writes nothing; with `--format json` it prints the module, namespace and files with their contents. A schema the inferrer can't infer, or that fails gate 2, is exit 1 with the failures on stderr, and nothing is written. |
 | `gottp stamp [--library <dir>] [--dry-run] [<path>...]` | A person step. Re-stamps the gottp version on the parsers of the whole library, or of the folders named (selected as `gottp test` selects them), only if every selected test passes unchanged. Otherwise it prints the test run, refuses and writes nothing, with `gottp test`'s exit codes: 1 for a failure, an unapproved sample or paths that match no parser, 2 for a broken library or invocation. Only `provenance.gottp_version` changes. `--dry-run` lists the parsers it would stamp. With `--format json` it prints the `stamp` result, through the sample guard (its test run carries failure reports): on a block it prints the `guard` result in its place and exits 3. If a manifest can't be written, the error lists the parsers stamped and not stamped. A development build refuses (exit 2), except with `--dry-run`. |
 | `gottp test [--library <dir>] [<path>...]` | Runs the test runner over the whole library, or over the platform, software version and parser folders named (library-relative; a leading `./` and a trailing `/` are dropped). The text output lists each parser as `ok` or `FAIL` with its failures. A compare failure shows a unified diff of the pretty-printed approved output and output (sorted keys, numbers as written). Unapproved samples and information (stamps) are listed apart, followed by a summary. The stamps are compared with this gottp's version, but not for a development build. Library problems go to stderr. With `--format json` it prints the `test` result, through the sample guard (all of it: its failure reports carry samples, and a problem may quote a file), so on a block it prints the `guard` result in its place (masked findings) and exits 3. The text view is local display and is not guarded. Exit 0 when everything passed, 1 when a check failed, a sample is unapproved or the paths matched no parser, and 2 when the library or the invocation is broken (every loadable parser is still checked and shown first). It never writes, but for `--reports` (below). |
@@ -792,7 +835,7 @@ Shared rules:
 - Parsers and samples are named by library-relative path ids: `<platform>/<software_version>/<command_stem>[/samples/<name>]` (`library.ParseID`).
 - `--format text|json` picks the output format.
 - Exit codes: `0` ok, `1` a check failed, `2` the library or the invocation is broken, `3` the sample guard blocked.
-- Writes never overwrite an existing file, except where a command says so (`schema infer` rewrites the template and, with `--replace`, the schema; `approve` replaces approved outputs and the manifest; `stamp` replaces manifests; `anonymize --in-place` replaces samples, version evidence, approved outputs, manifests and `guard.yaml`). Each file is written to a temporary file and then linked into place, or renamed over the file it replaces, so it appears whole or not at all. A command that writes several files is atomic per file, not as a set. `zip import` is atomic as a set: it renames a whole new folder into place. `--dry-run` prints the files a command would write and writes nothing.
+- Writes never overwrite an existing file, except where a command says so (`schema infer` rewrites the template and, with `--replace`, the schema; `approve` replaces approved outputs and the manifest; `sample add` replaces the manifest; `stamp` replaces manifests; `anonymize --in-place` replaces samples, version evidence, approved outputs, manifests and `guard.yaml`). Each file is written to a temporary file and then linked into place, or renamed over the file it replaces, so it appears whole or not at all. A command that writes several files is atomic per file, not as a set. `zip import` is atomic as a set: it renames a whole new folder into place. `--dry-run` prints the files a command would write and writes nothing.
 
 ## The editor
 
