@@ -92,7 +92,8 @@ type AnonymizeOptions struct {
 	// anonymizer doesn't read: the device names in the prompts
 	// (PromptHosts) of samples of a parser whose template must not run,
 	// say. Each is replaced as a value of its kind found in the selected
-	// samples is, unless an acceptance covers it.
+	// samples is, unless it is a value found there already or one a
+	// guard.yaml accepts every finding of.
 	Values []FoundValue
 }
 
