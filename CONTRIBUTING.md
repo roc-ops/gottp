@@ -85,7 +85,7 @@ cd editor/wasm && go test -race ./bridge/... && GOOS=js GOARCH=wasm go vet ./...
 node --test editor/test/*.test.js   # from the repo root
 ```
 
-`editor/gottp.wasm` and `editor/wasm_exec.js` are build products, not committed (#425): CI and the Pages deploy build them. Locally, `make -C editor build` builds both (the wasm with a pinned toolchain, `-trimpath` and `-ldflags="-s -w"`, reproducible); after changing the engine or the bridge, rebuild the wasm with `make -C editor wasm`. Without them, the editor page says how to build them.
+`editor/gottp.wasm` and `editor/wasm_exec.js` are build products, not committed (#425): CI and the Pages deploy build them. Locally, `make -C editor build` builds both (the wasm with a pinned toolchain, `-trimpath` and `-ldflags="-s -w"`, reproducible); after changing the engine or the bridge, or pulling changes to them, rebuild the wasm with `make -C editor wasm`: a local `gottp.wasm` is not rebuilt for you and the Node tests would run against the old one. Without them, the editor page says how to build them.
 
 Some Node tests (`editor/test/library-steps.test.js` and others through `editor/test/engine.js`) load `editor/gottp.wasm` and run the real engine, with `wasm_exec.js` from the Go toolchain the Makefile pins (`go env GOROOT` under that `GOTOOLCHAIN`). Without the wasm or without Go they are skipped and say why (with `CI` set, a missing wasm fails them instead). Rebuild the wasm before running them after an engine or bridge change.
 
