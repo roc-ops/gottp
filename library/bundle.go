@@ -55,8 +55,8 @@ type BundleOptions struct {
 	// bundle.yaml. Required.
 	GottpVersion string
 	// Now is the export time. Its date (UTC) is a module's revision when a
-	// command was removed since the previous bundle; it is the only use of
-	// a clock. Required.
+	// command was added or removed since the previous bundle, or the
+	// module's namespace changed; it is the only use of a clock. Required.
 	Now time.Time
 	// Previous is the folder the bundles go to, or nil. A previous bundle
 	// of a platform there (<platform>/bundle.yaml) is what removed commands
@@ -112,8 +112,9 @@ type BundleModule struct {
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
 	// Revision is the latest of its submodules' revisions, or the export
-	// date when a command was removed since the previous bundle, and never
-	// earlier than the previous bundle's revision of the module.
+	// date when a command was added or removed since the previous bundle's
+	// module or its namespace changed, and never earlier than the previous
+	// bundle's revision of the module.
 	Revision string `json:"revision"`
 	// Removed are the submodules the previous bundle's module had and this
 	// one hasn't, sorted.
@@ -395,7 +396,13 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		namespace := base + ":" + parser.CleanName(first.Manifest.Platform) + ":" + parser.CleanName(first.Manifest.SoftwareVersion)
 		mb := &moduleBuild{mod: BundleModule{Name: module, Namespace: namespace, Removed: []string{}, Submodules: []BundleSubmodule{}}}
 		claim(module, v)
-		topNames := map[string]string{}
+		type namedAt struct{ file, loc string }
+		topNames := map[string]namedAt{} // module-wide names -> where
+		type subNames struct {
+			file  string
+			names []definedName
+		}
+		var allNames []subNames
 		for _, p := range ps {
 			at := path.Join(p.Dir, parser.ManifestFile)
 			name := module + "-" + p.Manifest.CommandStem
@@ -409,12 +416,14 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 				continue
 			}
 			sub.text = tamperSubmodule(sub.text)
-			for _, n := range sub.topNames {
-				if other, ok := topNames[n]; ok {
-					problem(schemaPath, "collision after renaming: %s is also defined by %s", n, other)
+			for _, n := range sub.names {
+				if n.top {
+					if _, ok := topNames[n.name]; !ok {
+						topNames[n.name] = namedAt{schemaPath, n.loc}
+					}
 				}
-				topNames[n] = schemaPath
 			}
+			allNames = append(allNames, subNames{schemaPath, sub.names})
 			tmpl, err := rebindTemplate(p.Template, sub.standalone, module)
 			if err != nil {
 				problem(path.Join(p.Dir, parser.TemplateFile), "%v", err)
@@ -423,6 +432,17 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			mb.subs = append(mb.subs, sub)
 			mb.parsers = append(mb.parsers, p)
 			mb.tmpls = append(mb.tmpls, tmpl)
+		}
+		// A renamed typedef, grouping or identity, at any depth, may not
+		// share a name of its kind with a module-wide one of another
+		// schema (RFC 7950 6.2.1: a nested definition can't shadow one at a
+		// higher scope).
+		for _, sn := range allNames {
+			for _, n := range sn.names {
+				if other, ok := topNames[n.name]; ok && other.file != sn.file {
+					problem(sn.file, "%s: collision after renaming: %s is also defined by %s %s", n.loc, n.name, other.file, other.loc)
+				}
+			}
 		}
 		builds = append(builds, mb)
 	}
@@ -448,7 +468,8 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	for _, mb := range builds {
 		module := mb.mod.Name
 		// Revisions: the latest submodule's; the export date when a
-		// command was removed; never before the previous bundle's.
+		// command was added or removed since the previous bundle's module,
+		// or its namespace changed; never before the previous bundle's.
 		rev := ""
 		current := map[string]bool{}
 		for _, s := range mb.subs {
@@ -459,13 +480,20 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			mb.mod.Submodules = append(mb.mod.Submodules, BundleSubmodule{Name: s.name, Revision: s.revision})
 		}
 		if pm, ok := prevModules[module]; ok {
+			had := map[string]bool{}
 			for _, ps := range pm.Submodules {
+				had[ps.Name] = true
 				if !current[ps.Name] {
 					mb.mod.Removed = append(mb.mod.Removed, ps.Name)
 				}
 			}
 			sort.Strings(mb.mod.Removed)
-			if len(mb.mod.Removed) > 0 && exportDate > rev {
+			added := false
+			for n := range current {
+				added = added || !had[n]
+			}
+			changed := len(mb.mod.Removed) > 0 || added || pm.Namespace != mb.mod.Namespace
+			if changed && exportDate > rev {
 				rev = exportDate
 			}
 			if pm.Revision > rev {
@@ -692,6 +720,48 @@ func previousBundle(prev fs.FS, plat *Platform, libraryID string) (*bundleManife
 		return nil, fmt.Errorf("previous bundle %s is of platform %q, not %q", p, bm.Platform, plat.Config.Platform)
 	}
 	return bm, nil
+}
+
+// PreviousBundleFiles lists the files of the previous bundle of the
+// platform folder platformDir in prev (the output folder), relative to its
+// bundle folder and sorted: the files its bundle.yaml lists (each included
+// parser's template, yang/<module>.yang and yang/<submodule>.yang of each
+// module) and bundle.yaml and yang-library.json. These, and no other file,
+// are what replacing the bundle may remove. It returns nil when there is
+// no bundle.yaml, and an error when bundle.yaml can't be read or lists a
+// path that isn't a bundle file.
+func PreviousBundleFiles(prev fs.FS, platformDir string) ([]string, error) {
+	p := path.Join(platformDir, BundleFile)
+	data, err := fs.ReadFile(prev, p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("previous bundle %s: %w", p, err)
+	}
+	bm, err := parseBundleManifest(data)
+	if err != nil {
+		return nil, fmt.Errorf("previous bundle %s: %w", p, err)
+	}
+	set := map[string]bool{BundleFile: true, YANGLibraryFile: true}
+	for _, inc := range bm.Included {
+		set[inc.Template] = true
+	}
+	for _, m := range bm.Modules {
+		set[path.Join(BundleYANGDir, m.Name+".yang")] = true
+		for _, s := range m.Submodules {
+			set[path.Join(BundleYANGDir, s.Name+".yang")] = true
+		}
+	}
+	files := make([]string, 0, len(set))
+	for f := range set {
+		if !IsBundleFile(f) {
+			return nil, fmt.Errorf("previous bundle %s lists %q, which isn't a file of a schema bundle", p, f)
+		}
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	return files, nil
 }
 
 // bundleFileRe matches the paths a bundle folder holds, relative to it.

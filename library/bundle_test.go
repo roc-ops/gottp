@@ -657,7 +657,8 @@ func TestExportBundleRewritesReferences(t *testing.T) {
 	const schema = "example-os/2-0/show-arp/schema.yang"
 	f := bundleLibrary(t)
 	// A grouping used through the schema's own prefix, an identity with a
-	// base, an identityref and a leafref through the own prefix.
+	// base and a leafref through the own prefix. (An identityref of the
+	// schema's own identity fails: TestExportBundleOwnIdentityrefFails.)
 	replaceIn(f, schema, "\n  container show-arp {\n    config false;\n", `
   identity kind;
 
@@ -668,11 +669,6 @@ func TestExportBundleRewritesReferences(t *testing.T) {
   grouping extra {
     leaf note {
       type string;
-    }
-    leaf kind {
-      type identityref {
-        base kind;
-      }
     }
     leaf iface {
       type leafref {
@@ -691,7 +687,7 @@ func TestExportBundleRewritesReferences(t *testing.T) {
 	sub := fileMap(res.Files)["example-os/yang/example-os-2-0-show-arp.yang"]
 	for _, s := range []string{
 		"identity show-arp-kind;", "identity show-arp-dynamic {\n    base show-arp-kind;",
-		"grouping show-arp-extra {", "base show-arp-kind;", "uses show-arp-extra;",
+		"grouping show-arp-extra {", "uses show-arp-extra;",
 		"path /example-os-2-0:show-arp/example-os-2-0:entries/example-os-2-0:interface;",
 	} {
 		if !strings.Contains(sub, s) {

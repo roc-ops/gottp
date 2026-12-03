@@ -78,9 +78,9 @@ type submodule struct {
 	// imports are the schema's import statements, carried into the
 	// submodule and merged into the module.
 	imports []*ystmt
-	// topNames are the renamed top-level typedef, grouping and identity
-	// names ("typedef x"), for the module-wide collision check.
-	topNames []string
+	// names are the renamed typedef, grouping and identity names at any
+	// depth, for the module-wide collision check.
+	names []definedName
 	// standalone is the standalone module's name, which the template's
 	// yang= bindings name.
 	standalone string
@@ -96,8 +96,20 @@ type transformer struct {
 	ownRe     *regexp.Regexp
 	idents    map[string]bool // identity names the schema defines
 	problems  []parser.Problem
-	topNames  []string
+	names     []definedName
+	depth     int
 	hasIdents bool
+}
+
+// definedName is a renamed typedef, grouping or identity of a schema.
+type definedName struct {
+	// name is the kind and the new name: "typedef show-arp-x".
+	name string
+	// loc is where it is defined: "line N:C".
+	loc string
+	// top is true for a definition at the top of the schema, which is
+	// module-wide in the bundle; a nested one is scoped to its parent.
+	top bool
 }
 
 func (t *transformer) fail(s *ystmt, format string, args ...any) {
@@ -181,7 +193,6 @@ func toSubmodule(file string, schema []byte, stem, module, name string) (*submod
 			meta = append(meta, s)
 		case "typedef", "grouping", "identity":
 			t.body(s)
-			t.topNames = append(t.topNames, s.kw+" "+s.arg)
 			body = append(body, s)
 		case "container":
 			if s.arg != stem {
@@ -198,7 +209,6 @@ func toSubmodule(file string, schema []byte, stem, module, name string) (*submod
 			case dataNodes[s.kw]:
 				t.fail(s, "top-level %s %q: the bundle reuses the schema's one top-level container %q, and a schema may have no other top-level data node; move it inside the container", s.kw, s.arg, stem)
 			case strings.Contains(s.kw, ":"):
-				t.extension(s)
 				t.body(s)
 				body = append(body, s)
 			default:
@@ -222,7 +232,7 @@ func toSubmodule(file string, schema []byte, stem, module, name string) (*submod
 	// The most recent revision first, as RFC 7950 7.1.9 has it.
 	sort.SliceStable(revisions, func(i, j int) bool { return revisions[i].arg > revisions[j].arg })
 	sub.revision = revisions[0].arg
-	sub.topNames = t.topNames
+	sub.names = t.names
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "submodule %s {\n", name)
@@ -272,14 +282,39 @@ func (t *transformer) ref(s *ystmt, builtinOK bool) {
 	}
 }
 
-// path rewrites the schema's own prefix in a schema node path or XPath
+// path rewrites the schema's own prefix in s's schema node path or XPath
 // expression to the bundle module's: the data nodes keep their names and
-// now live in the bundle module.
-func (t *transformer) path(s string) string {
+// now live in the bundle module. String literals ('...' or "...") are kept
+// as they are; one holding the own prefix is a problem, since whether it
+// names a node or is plain text can't be told.
+func (t *transformer) path(s *ystmt) string {
 	if t.ownRe == nil {
-		return s
+		return s.arg
 	}
-	return t.ownRe.ReplaceAllString(s, "${1}"+t.module+":")
+	rewrite := func(x string) string { return t.ownRe.ReplaceAllString(x, "${1}"+t.module+":") }
+	var b strings.Builder
+	arg := s.arg
+	for arg != "" {
+		i := strings.IndexAny(arg, `'"`)
+		if i < 0 {
+			b.WriteString(rewrite(arg))
+			break
+		}
+		b.WriteString(rewrite(arg[:i]))
+		j := strings.IndexByte(arg[i+1:], arg[i])
+		if j < 0 {
+			t.fail(s, "%s %q: a string literal is not closed, so the transform can't rewrite the expression", s.kw, s.arg)
+			return s.arg
+		}
+		lit := arg[i : i+j+2]
+		if t.ownRe.MatchString(lit) {
+			t.fail(s, "%s %q: the schema's own prefix %q inside a string literal (%s); the transform rewrites the prefix to the bundle module's outside literals only, so it can't carry this. Write the literal without the prefix", s.kw, s.arg, t.own, lit)
+			return s.arg
+		}
+		b.WriteString(lit)
+		arg = arg[i+j+2:]
+	}
+	return b.String()
 }
 
 // body rewrites s and everything below it.
@@ -290,8 +325,19 @@ func (t *transformer) body(s *ystmt) {
 			t.fail(s, "%s %q is not a YANG identifier", s.kw, s.arg)
 		} else {
 			s.arg = t.stem + "-" + s.arg
+			t.names = append(t.names, definedName{name: s.kw + " " + s.arg, loc: s.loc, top: t.depth == 0})
 		}
 	case "type":
+		if s.arg == "identityref" {
+			for _, c := range s.subs {
+				if c.kw != "base" {
+					continue
+				}
+				if pfx, _, has := strings.Cut(c.arg, ":"); !has || pfx == t.own {
+					t.fail(s, "type identityref with base %s: an identityref of the schema's own identity can't be carried, because the bundle renames the identity (to %s-...) and the identity names in the parser's data would no longer match it. Use an identity of an imported module, or a string or enumeration", c.arg, t.stem)
+				}
+			}
+		}
 		t.ref(s, true)
 	case "uses", "base":
 		t.ref(s, false)
@@ -299,9 +345,9 @@ func (t *transformer) body(s *ystmt) {
 		if t.hasIdents && derivedRe.MatchString(s.arg) {
 			t.fail(s, "%s %q names an identity in an XPath expression, which the transform can't rewrite to the identity's new name", s.kw, s.arg)
 		}
-		s.arg = t.path(s.arg)
+		s.arg = t.path(s)
 	case "path", "augment", "refine", "unique", "key":
-		s.arg = t.path(s.arg)
+		s.arg = t.path(s)
 	case "default":
 		v := s.arg
 		if pfx, local, ok := strings.Cut(v, ":"); ok && pfx == t.own {
@@ -323,9 +369,11 @@ func (t *transformer) body(s *ystmt) {
 			t.extension(s)
 		}
 	}
+	t.depth++
 	for _, c := range s.subs {
 		t.body(c)
 	}
+	t.depth--
 }
 
 // unquotedRe is an argument written without quotes.
