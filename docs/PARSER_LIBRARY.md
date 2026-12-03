@@ -557,6 +557,93 @@ An acceptance unblocks a finding of its value and kind only within its scope: a 
 
 `gottp test`, `gottp parse`, `gottp approve` and `gottp stamp` print their `--format json` results through it: on a block the guard's result (masked) is printed in their place and they exit 3. The command line can't print a value that can hold a failure report any other way: its JSON printer checks every value's type and refuses one that can.
 
+## Schema bundle export
+
+A **schema bundle** turns one platform's schemas into YANG modules a consumer loads, one module per software version (ADR 0002). `library.ExportBundle(fsys, opts)` builds one bundle per platform named in `opts.Platforms` (platform folders, at least one) from a library that loads cleanly. It is a person step: no MCP server offers it. It reads the library once and returns the files; it never writes, and the bundle is never written into the library.
+
+**What goes in.** Every parser of the platform, except:
+
+| Skipped (listed in `bundle.yaml` and the result, not failed) | Reason |
+|---|---|
+| a parser with no `schema.yang` | `the parser has no schema.yang` |
+| a parser whose `software_version` is `unknown` | `the parser's software version is unknown` |
+
+A software version with nothing left makes no module. A platform with nothing left still gets its `bundle.yaml` and `yang-library.json`.
+
+**Names.** Each part is cleaned by the folder-name rule, so they are the folder names:
+
+| | Name |
+|---|---|
+| module | `<platform>-<software_version>`, one per software version |
+| submodule | `<module>-<command_stem>`, one per command |
+| namespace | `<base>:<platform>:<software_version>` |
+| prefix | the module name |
+| file | `yang/<name>.yang` |
+
+The base is `opts.NamespaceBase` (`--namespace-base`), else the platform's from `platform.yaml`, else `library.yaml`'s, else `urn:gottp:parser`. Two parsers giving one name (software version `1` with command `a show`, and `1.a` with `show`, both give `example-os-1-a-show`), and a name that isn't a YANG identifier, fail the export loudly, naming both manifests.
+
+**The transform.** A submodule is its parser's standalone schema with:
+
+- the `container <command_stem>` the schema inferrer writes **reused as it is**, so a data path is the same in the standalone schema and in the bundle; it is not wrapped in a second container;
+- `belongs-to <module> { prefix <module>; }` in place of `namespace` and `prefix`;
+- every typedef, grouping and identity name prefixed with `<command_stem>-` (`ipv4-address` becomes `show-arp-ipv4-address`), and every reference to one (`type`, `uses`, `base`) rewritten to match; references through the schema's own prefix lose it, and its own prefix in a path or XPath (`path`, `must`, `when`, `augment`, `refine`, `key`, `unique`) becomes the module's;
+- imports carried over, and merged into the module (one per imported module; two revision-dates or a prefix shared by two modules fail);
+- its revisions, most recent first, and its organization, contact, description and reference.
+
+Everything else is kept unchanged in meaning. The submodule is written from the statements gottp's YANG parser reads, two spaces per level, so comments and layout are not kept, and an argument is written plain, single-quoted (its text exactly) or, when it holds a `'`, double-quoted with escapes.
+
+Each of these fails the export loudly, with the schema file and line (`example-os/2-0/show-arp/schema.yang: line 20:3: top-level leaf "extra": ...`):
+
+- a top-level data node other than the one `container <command_stem>` (another container, a leaf, a list, a `uses`), or no such container;
+- `feature`, `extension`, `augment`, `deviation`, `rpc`, `notification` or `include` at the top level, and any statement the transform doesn't know there;
+- `yang-version` other than `1.1` (a bundle is YANG 1.1, and a submodule must match its module), or none;
+- no `revision` statement;
+- an `if-feature` of the schema's own, and a prefix naming no import;
+- an identity named in an XPath expression (`derived-from`) or as a `default`, which the transform can't rename;
+- two submodules of one module defining the same name after the prefix (`show` with `ipv4-address`, `show-ipv4` with `address`);
+- a template whose `yang=` bindings can't be rewritten.
+
+**Revisions.** A submodule keeps its schema's revision (the latest one). A module's revision is the latest of its submodules', and each `include` names its `revision-date`. When `opts.Previous` (the `--out` folder) holds a previous bundle of the platform (`<platform>/bundle.yaml`), a command that bundle's module had and this one hasn't bumps the module's revision to the export date (`opts.Now`, UTC; the only use of a clock), and is listed in the module's `removed`. A module's revision is never earlier than the previous bundle's revision of it, so re-exporting after a bump keeps the bump. A previous bundle of another library (`library_id`) or platform is refused.
+
+**Output**, per platform, under `<platform>/`:
+
+```
+<platform>/
+  bundle.yaml
+  yang-library.json
+  yang/<module>.yang
+  yang/<module>-<command_stem>.yang
+  templates/<platform>/<software_version>/<command_stem>.ttp
+```
+
+- Each template is the parser's `template.ttp` with only the module of each `yang=` rewritten: `yang="example-os-1-2-3-a-show-arp:show-arp/entries"` becomes `yang="example-os-1-2-3-a:show-arp/entries"` (`parser.RebindTemplate`). Every other byte is kept.
+- `yang-library.json` is RFC 8525's `ietf-yang-library:yang-library`: one module set named after the platform with each module, its namespace, revision and submodules (and imported modules as `import-only-module`), a schema, the operational datastore, and a `content-id` that is the SHA-256 of the YANG files.
+- `bundle.yaml` (`format_version: 1`) records the gottp version, the library's `library_id` and `library_digest`, the base namespace, the platform, the modules with their revisions and submodules, and the parsers included (with module, submodule and template) and skipped (with the reason). Keys are sorted. It holds no export time, so the same library gives the same bytes on any day.
+
+**The proof.** Before returning any file, the export re-runs every included sample with its rewritten template against the bundle: `(*parser.Parser).CheckBundle` runs the parser's check with gate 2 validating against the bundle module (made of the module and all its submodules) in place of the standalone schema. Gate 2 and the exact compare with the approved output must pass (gate 1 runs too, as in any check), so an unapproved sample fails the proof. If any parser fails, the result's `proof` holds its check result with failure reports (carrying the rewritten template and the submodule), and there is no file. There is no way around the proof.
+
+**The guard.** Then the sample guard's pattern layer scans every file and its path (`guard.CheckFiles`): a template as a template, a YANG file as a schema, `yang-library.json` string by string. A finding in a template or submodule is accepted by an acceptance of the library, of the parser it came from, or of its source file (`template.ttp`, `schema.yang`); one in a module, `yang-library.json` or `bundle.yaml` only by a library acceptance. On a block the result carries the guard's result, there is no file, and the error is a `*guard.Blocked`.
+
+**Determinism.** The same library and options give byte-identical files. Maps are written in sorted order, and the export date matters only when a command was removed.
+
+The result, `kind: bundle`, is part of the result format (`library.BundleResult`):
+
+```json
+{
+  "kind": "bundle", "format_version": 1, "library_id": "...", "library_digest": "sha256:...",
+  "gottp_version": "v0.5.0", "passed": true,
+  "platforms": [{"dir": "example-os", "platform": "Example OS", "namespace_base": "urn:example:os",
+    "modules": [{"name": "example-os-1-2-3-a", "namespace": "urn:example:os:example-os:1-2-3-a", "revision": "2026-11-15",
+                 "removed": [], "submodules": [{"name": "example-os-1-2-3-a-show-arp", "revision": "2026-11-15"}]}],
+    "included": [{"module": "example-os-1-2-3-a", "parser": "example-os/1-2-3-a/show-arp",
+                  "submodule": "example-os-1-2-3-a-show-arp", "template": "templates/example-os/1-2-3-a/show-arp.ttp"}],
+    "skipped": [{"parser": "example-os/unknown/show-arp", "reason": "the parser's software version is unknown"}]}],
+  "problems": [], "proof": [{"kind": "check", "...": "..."}], "guard": {"kind": "guard", "...": "..."}
+}
+```
+
+`problems` lists what kept a bundle from being built (each with its file and line); `proof` the check of each included parser against its bundle, sorted by parser.
+
 ## Library digest
 
 The library digest is the library's only version identity, written `sha256:<hex>`. It is computed on demand and never stored.
@@ -574,6 +661,7 @@ cd cmd/gottp && go build -o gottp .
 | Command | Does |
 |---|---|
 | `gottp approve [--library <dir>] [--yes] [--dry-run] <parser>[/samples/<name>]` | A person step. Approves a parser's samples, or one sample: runs the gates and, if they pass, shows the diff of each approved output against the current one (a unified diff, from `/dev/null` for a new one) and of the manifest, then asks `Type yes to approve` on stderr (stdout holds only the diff) and reads the answer from stdin. Only `yes` (in any case) writes. Any other answer, none, or Ctrl-C writes nothing and exits 1. If the library's files change while it asks, it refuses (exit 1) and writes nothing: run it again to see the new diff. Approving one sample keeps the old stamp when another sample fails its test, and says why. `--yes` approves without asking, for a script a person runs deliberately. `--dry-run` shows the diff and the files it would write, and writes nothing. Every file is first written to a temporary file and synced; then all are renamed into place, the manifest last. If a write fails, the error lists the files written and not written. Failing gates print the failures and exit 1 with nothing written. With `--format json` (which needs `--yes` or `--dry-run`) it prints the `approve` result, through the sample guard (it carries failure reports and the approved outputs): on a block it prints the `guard` result in its place and exits 3, after writing when `--yes` approved. A development build has no version to stamp, so it refuses (exit 2), except with `--dry-run`; the error shows how to build one with a version (see CONTRIBUTING.md). |
+| `gottp export bundle [--library <dir>] --out <dir> [--namespace-base <base>] [--dry-run] <platform>...` | A person step. Builds, proves and guards the schema bundle of each platform folder named (see [Schema bundle export](#schema-bundle-export)) and writes it to `<out>/<platform>/`. `--out` is required, and is refused (exit 2) when it is the library or inside it, symlinks resolved, or when a bundle folder would hold the library. A bundle folder that exists must hold only a previous bundle's files, with its `bundle.yaml` (else exit 2): that bundle is what removed commands are found against, and it is replaced; files the new bundle no longer has are removed. Each file is written to a temporary file first, then renamed into place, `bundle.yaml` last. A problem or a failed proof prints why and exits 1, a guard block lists the masked findings and exits 3; both write nothing. `--dry-run` lists the files and writes nothing. With `--format json` it prints the `bundle` result through the sample guard (it can carry failure reports). A development build refuses (exit 2), except with `--dry-run`: `bundle.yaml` records the gottp version. |
 | `gottp init [--name <name>] [--description <text>] [--dry-run] [<dir>]` | Writes `library.yaml` with a fresh `id` into `<dir>` (default: the current folder). Refuses a folder holding anything but dotfiles, and a folder inside another library. The name defaults to the folder's name. |
 | `gottp info [--library <dir>]` | Prints the name, `id`, `format_version`, digest and parser counts per platform and software version. |
 | `gottp parse [--library <dir>] [--expect-empty] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id (a leading `./` and a trailing `/` are dropped); the sample file can be anywhere, and its name without the extension is the sample name (the whole name for a file such as `.txt`). `--expect-empty` says the sample legitimately has nothing to record. With `--format json` it prints a `parse` result; when the result carries a failure report, the sample guard checks it first, and on a block prints the `guard` result in its place and exits 3. A broken library is exit 2, even when the named parser loads. |
