@@ -494,6 +494,9 @@ func TestRunnerModelMadeUnapproved(t *testing.T) {
 	}{
 		{"model, passing samples", "  generator: model\n  model_id: example-model\n  allowlist_version: 2\n", false},
 		{"hybrid, failing sample", "  generator: hybrid\n  model_id: example-model\n  allowlist_version: 2\n", true},
+		// Every generated template needs a person's approval: the approved
+		// outputs from the earlier template never make a heuristic one pass.
+		{"heuristic, passing samples", "  generator: heuristic\n  generator_version: generate-core/1\n  allowlist_version: 2\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := runnerLibrary()
@@ -535,7 +538,11 @@ func TestModelMadeUnapproved(t *testing.T) {
 		{parser.Provenance{Generator: parser.GeneratorModel, HumanEdited: true}, false},
 		{parser.Provenance{Generator: parser.GeneratorModel, Accepted: "2026-12-03T10:00:00Z"}, false},
 		{parser.Provenance{Generator: parser.GeneratorHuman}, false},
-		{parser.Provenance{Generator: parser.GeneratorHeuristic}, false},
+		{parser.Provenance{Generator: parser.GeneratorHeuristic}, true},
+		{parser.Provenance{Generator: parser.GeneratorHeuristic, HumanEdited: true}, false},
+		{parser.Provenance{Generator: parser.GeneratorHeuristic, Accepted: "2026-12-03T10:00:00Z"}, false},
+		// An empty generator counts as generated, the safest reading.
+		{parser.Provenance{}, true},
 	} {
 		if got := library.ModelMadeUnapproved(parser.Manifest{Provenance: tc.pv}); got != tc.want {
 			t.Errorf("%+v: got %v, want %v", tc.pv, got, tc.want)

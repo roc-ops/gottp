@@ -196,6 +196,25 @@ func TestSaveGeneratedRefusals(t *testing.T) {
 		}, "manifest.yaml"},
 		{"no created", func(_ fstest.MapFS, r *library.GeneratedParser) { r.Created = "" }, "created"},
 		{"not a library", func(f fstest.MapFS, _ *library.GeneratedParser) { delete(f, "library.yaml") }, "library.yaml"},
+		{"human generator", func(_ fstest.MapFS, r *library.GeneratedParser) { r.Provenance.Generator = "human" }, "not heuristic, model or hybrid"},
+		{"unknown generator", func(_ fstest.MapFS, r *library.GeneratedParser) { r.Provenance.Generator = "oracle" }, "not heuristic, model or hybrid"},
+		{"heuristic with a model", func(_ fstest.MapFS, r *library.GeneratedParser) { r.Provenance.Generator = "heuristic" }, "names no model"},
+		{"hybrid without a model", func(_ fstest.MapFS, r *library.GeneratedParser) {
+			r.Provenance = library.GeneratedProvenance{Generator: "hybrid"}
+		}, "needs the model_id"},
+		{"unknown allowlist version", func(_ fstest.MapFS, r *library.GeneratedParser) {
+			v := 999
+			r.Provenance.AllowlistVersion = &v
+		}, "allowlist_version 999"},
+		{"reference doc without a name", func(_ fstest.MapFS, r *library.GeneratedParser) {
+			r.Provenance.ReferenceDoc = &library.GeneratedReferenceDoc{Name: " ", Hash: "sha256:" + strings.Repeat("a", 64)}
+		}, "reference_doc.name"},
+		{"reference doc name on two lines", func(_ fstest.MapFS, r *library.GeneratedParser) {
+			r.Provenance.ReferenceDoc = &library.GeneratedReferenceDoc{Name: "guide\nmore", Hash: "sha256:" + strings.Repeat("a", 64)}
+		}, "one line"},
+		{"reference doc with a bad hash", func(_ fstest.MapFS, r *library.GeneratedParser) {
+			r.Provenance.ReferenceDoc = &library.GeneratedReferenceDoc{Name: "guide.txt", Hash: "md5:abc"}
+		}, "reference_doc.hash"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -230,5 +249,101 @@ func TestSaveGeneratedUnknownVersion(t *testing.T) {
 	}
 	if s := p.Manifest.Samples["lab-1"]; s.VersionSource != parser.VersionUnknown {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// TestSaveGeneratedRecordsTrueProvenance: the generator, allowlist version
+// and reference doc given are what the manifest records.
+func TestSaveGeneratedRecordsTrueProvenance(t *testing.T) {
+	hash := "sha256:" + strings.Repeat("0123456789abcdef", 4)
+	first := parser.AllowlistVersions()[0]
+	cases := []struct {
+		name  string
+		prov  library.GeneratedProvenance
+		gen   string
+		allow int
+		doc   *parser.ReferenceDoc
+	}{
+		{"heuristic", library.GeneratedProvenance{Generator: "heuristic", GeneratorVersion: "generate-core/1"}, parser.GeneratorHeuristic, parser.LatestAllowlistVersion(), nil},
+		{"model, default", library.GeneratedProvenance{ModelID: "m", ModelVersion: "1"}, parser.GeneratorModel, parser.LatestAllowlistVersion(), nil},
+		{"hybrid with a doc and an older allowlist", library.GeneratedProvenance{Generator: "hybrid", ModelID: "m", AllowlistVersion: &first,
+			ReferenceDoc: &library.GeneratedReferenceDoc{Name: " cli-guide.txt ", Hash: hash}}, parser.GeneratorHybrid, first, &parser.ReferenceDoc{Name: "cli-guide.txt", Hash: hash}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			lib := goodLibrary()
+			req := generatedRequest()
+			req.Provenance = c.prov
+			res, err := library.SaveGenerated(lib, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := parser.Load(overlayOf(lib, res.Files), res.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pv := p.Manifest.Provenance
+			if pv.Generator != c.gen || pv.AllowlistVersion == nil || *pv.AllowlistVersion != c.allow || pv.Accepted != "" || pv.HumanEdited {
+				t.Fatalf("provenance %+v", pv)
+			}
+			if (pv.ReferenceDoc == nil) != (c.doc == nil) || (c.doc != nil && *pv.ReferenceDoc != *c.doc) {
+				t.Fatalf("reference doc %+v, want %+v", pv.ReferenceDoc, c.doc)
+			}
+			if c.gen == parser.GeneratorHeuristic && (pv.ModelID != "" || pv.ModelVersion != "") {
+				t.Fatalf("a heuristic template names a model: %+v", pv)
+			}
+			// Only the doc's name and hash: nothing else of it is written.
+			for _, f := range res.Files {
+				if strings.HasSuffix(f.Path, "manifest.yaml") && c.doc != nil && strings.Count(string(f.Data), "reference_doc:") != 1 {
+					t.Fatalf("manifest:\n%s", f.Data)
+				}
+			}
+		})
+	}
+}
+
+// A heuristic save over a parser whose samples pass against their approved
+// outputs is unapproved, like a model's: the approved outputs were a
+// person's verdict on the earlier template, not this one.
+func TestSaveGeneratedHeuristicIsUnapproved(t *testing.T) {
+	lib := runnerLibrary()
+	if c := checkFor(t, runTests(t, lib, nil), pInterfaces); !c.Passed {
+		t.Fatalf("fixture: want %s passing before the save, got %+v", pInterfaces, c)
+	}
+	req := &library.GeneratedParser{
+		Platform: "Example OS", SoftwareVersion: "1.2(3)A", Command: "show interfaces brief",
+		Template:   string(lib[pInterfaces+"/template.ttp"].Data),
+		Provenance: library.GeneratedProvenance{Generator: parser.GeneratorHeuristic, GeneratorVersion: "generate-core/1"},
+		Samples: []library.GeneratedSample{
+			{Name: "edge-1", Text: lib[pInterfaces+"/samples/edge-1.txt"].Data},
+			{Name: "edge-2", Text: lib[pInterfaces+"/samples/edge-2.txt"].Data},
+		},
+		Created: generatedAt,
+	}
+	res, err := library.SaveGenerated(lib, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := overlayOf(lib, res.Files)
+	c := checkFor(t, runTests(t, after, nil), pInterfaces)
+	if !c.Unapproved || c.Passed {
+		t.Fatalf("want a heuristic save unapproved and not passed, got %+v", c)
+	}
+	for _, s := range c.Samples {
+		if s.Status != parser.StatusUnapproved {
+			t.Errorf("sample %s: status %q, want unapproved", s.Sample, s.Status)
+		}
+	}
+	if c := checkFor(t, runTests(t, after, &library.TestOptions{SkipUnapproved: true}), pInterfaces); !c.Unapproved {
+		t.Fatalf("SkipUnapproved: want unapproved, got %+v", c)
+	}
+	// A person's approval makes it pass.
+	ar, err := library.Approve(after, mustID(t, pInterfaces), library.ApproveOptions{GottpVersion: "v0.5.0", Accepted: stampAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyFiles(after, ar.Files)
+	if c := checkFor(t, runTests(t, after, nil), pInterfaces); c.Unapproved || !c.Passed {
+		t.Fatalf("an approved heuristic parser passes, got %+v", c)
 	}
 }

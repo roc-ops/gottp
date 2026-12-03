@@ -323,11 +323,11 @@ type saveSample struct {
 }
 
 // withheldCheck is saveResult.Withheld.
-const withheldCheck = "The check's failure reports and sample results are not returned, and each sample is reported unapproved: the saved template is model-made and no person has approved it, so nothing built from the parser's samples is returned over MCP until a person approves it (gottp approve). The parser-level failures are returned."
+const withheldCheck = "The check's failure reports and sample results are not returned, and each sample is reported unapproved: the saved template was generated and no person has approved it, so nothing built from the parser's samples is returned over MCP until a person approves it (gottp approve). The parser-level failures are returned."
 
 // SaveWithheldMessage is all save_parser says when it refuses, before any
 // gate runs, to save over a parser whose samples MCP withholds.
-const SaveWithheldMessage = "save_parser refused, nothing was written: this parser's samples are not returned over MCP (the sample guard blocks them, or its current template is model-made and no person has approved it), so it can't be saved over: being saved or refused would tell what they hold. A person can review the parser and approve it (gottp approve) or accept safe values (gottp guard accept). A new parser can be saved."
+const SaveWithheldMessage = "save_parser refused, nothing was written: this parser's samples are not returned over MCP (the sample guard blocks them, or its current template was generated, by a model or the heuristic generator, and no person has approved it), so it can't be saved over: being saved or refused would tell what they hold. A person can review the parser and approve it (gottp approve) or accept safe values (gottp guard accept). A new parser can be saved."
 
 // SaveGateMessage is all save_parser says when it refuses because a gate
 // fails on a sample: no sample, count, status or reason.

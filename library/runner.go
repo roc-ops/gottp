@@ -278,15 +278,18 @@ func (res *TestResult) summarise() {
 	res.Passed = s.Problems == 0 && s.ParsersFailed == 0 && s.ParsersUnapproved == 0 && !res.SelectionEmpty
 }
 
-// ModelMadeUnapproved reports whether a parser's current template was made
-// by a model (provenance.generator model or hybrid, and not edited by a
-// person since: human_edited isn't true) and no person has approved it
-// (provenance.accepted is empty: gottp approve sets it, and saving a
-// generated parser clears it). Such a parser is reported as unapproved,
-// never as passing or failing, until a person approves it.
+// ModelMadeUnapproved reports whether a parser's current template was
+// generated (provenance.generator heuristic, model or hybrid: anything but
+// human, and not edited by a person since: human_edited isn't true) and no
+// person has approved it (provenance.accepted is empty: gottp approve sets
+// it, and saving a generated parser clears it). Such a parser is reported
+// as unapproved, never as passing or failing, until a person approves it.
+// A heuristic template counts the same as a model's: every generated save
+// needs a person's approval, so approved outputs from an earlier template
+// never make it pass.
 func ModelMadeUnapproved(m parser.Manifest) bool {
 	pv := m.Provenance
-	return (pv.Generator == parser.GeneratorModel || pv.Generator == parser.GeneratorHybrid) && !pv.HumanEdited && pv.Accepted == ""
+	return pv.Generated() && !pv.HumanEdited && pv.Accepted == ""
 }
 
 // unapprovedFromManifest is the check result of a model-made, unapproved

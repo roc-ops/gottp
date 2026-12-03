@@ -755,11 +755,12 @@ func main() {
 		"formatCSV":                  js.FuncOf(formatCSV),
 		"shortTagSpans":              js.FuncOf(shortTagSpans),
 		// The engine's stateless parser library calls (package bridge).
-		"engineLoad":      js.FuncOf(engineLoad),
-		"engineTest":      js.FuncOf(engineTest),
-		"engineCheck":     js.FuncOf(engineCheck),
-		"engineParse":     js.FuncOf(engineParse),
-		"engineImportZip": js.FuncOf(engineImportZip),
+		"engineLoad":        js.FuncOf(engineLoad),
+		"engineTest":        js.FuncOf(engineTest),
+		"engineCheck":       js.FuncOf(engineCheck),
+		"engineParse":       js.FuncOf(engineParse),
+		"engineInferSchema": js.FuncOf(engineInferSchema),
+		"engineImportZip":   js.FuncOf(engineImportZip),
 		// The person steps, the guard and the ways out (package bridge).
 		"engineApprove":       js.FuncOf(engineApprove),
 		"engineGuard":         js.FuncOf(engineGuard),

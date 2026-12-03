@@ -198,3 +198,58 @@ func Parse(files Files, dir, name string, text []byte, expectEmpty bool) *Respon
 	}
 	return result(res)
 }
+
+// InferOptions are InferSchema's options.
+type InferOptions struct {
+	// Revision is the schema's revision date, YYYY-MM-DD; empty writes none.
+	Revision string `json:"revision"`
+}
+
+// InferResult is InferSchema's result: the schema the schema inferrer
+// derived and proved (gate 2 on every sample) and the template with its
+// yang= bindings, or passed false with the inferrer's message and gate 2
+// failures. It writes nothing.
+type InferResult struct {
+	Passed    bool             `json:"passed"`
+	Module    string           `json:"module,omitempty"`
+	Namespace string           `json:"namespace,omitempty"`
+	Schema    string           `json:"schema,omitempty"`
+	Template  string           `json:"template,omitempty"`
+	Message   string           `json:"message,omitempty"`
+	Failures  []parser.Failure `json:"failures"`
+}
+
+// InferSchema runs the schema inferrer ((*parser.Parser).InferSchema) on
+// the parser folder dir, with the namespace base of its platform.yaml or
+// library.yaml when files hold them (else library.DefaultNamespaceBase).
+func InferSchema(files Files, dir string, opts InferOptions) *Response {
+	p, resp := loadParser(files, dir)
+	if resp != nil {
+		return resp
+	}
+	base := library.DefaultNamespaceBase
+	if b, ok := files[library.LibraryFile]; ok {
+		if cfg, err := library.ParseConfig(b); err == nil {
+			base = cfg.NamespaceBase()
+			plat := strings.SplitN(strings.TrimPrefix(dir, "./"), "/", 2)[0]
+			if pb, ok := files[plat+"/"+library.PlatformFile]; ok {
+				if pc, err := library.ParsePlatformConfig(pb); err == nil && pc.Platform == p.Manifest.Platform {
+					base = (&library.Platform{Config: *pc}).NamespaceBase(*cfg)
+				}
+			}
+		}
+	}
+	res, err := p.InferSchema(parser.InferOptions{NamespaceBase: base, Revision: opts.Revision})
+	if err != nil {
+		var ie *parser.InferError
+		if errors.As(err, &ie) {
+			failures := ie.Failures
+			if failures == nil {
+				failures = []parser.Failure{}
+			}
+			return result(InferResult{Message: ie.Message, Failures: failures})
+		}
+		return failure(err)
+	}
+	return result(InferResult{Passed: true, Module: res.Module, Namespace: res.Namespace, Schema: string(res.Schema), Template: string(res.Template), Failures: []parser.Failure{}})
+}

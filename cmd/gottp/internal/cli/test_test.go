@@ -408,3 +408,17 @@ func TestTestModelMadeUnapprovedParser(t *testing.T) {
 		}
 	}
 }
+
+// A heuristic template no person has approved is unapproved too, even when
+// every sample still matches the approved outputs of the earlier template:
+// every generated save needs a person's approval.
+func TestTestHeuristicUnapprovedParser(t *testing.T) {
+	root := testLibrary(t)
+	m := filepath.Join(root, tArp, "manifest.yaml")
+	data := strings.Replace(readFile(t, m), "  generator: human\n  gottp_version: v0.4.0\n", "  generator: heuristic\n  generator_version: generate-core/1\n  allowlist_version: 2\n", 1)
+	writeTree(t, root, map[string]string{tArp + "/manifest.yaml": data})
+	r := runTest(t, root)
+	if r.code != 1 || strings.Contains(r.stdout, "ok   "+tArp) || !strings.Contains(r.stdout, "--   "+tArp+" (unapproved: its template was generated") {
+		t.Fatalf("want the heuristic parser unapproved and the run failing, got %+v", r)
+	}
+}

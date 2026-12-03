@@ -1,0 +1,1052 @@
+/**
+ * The Generate panel (✨ on the rail): proposes a TTP template for the
+ * scratch pad's inputs or the open parser's samples, checks every candidate
+ * through the engine, loads the best into Template, lists its gate 1
+ * failures, refines it with the model, binds an inferred schema (gate 2),
+ * and in library mode saves it as a generated, unapproved parser.
+ *
+ * - The heuristic (GenerateCore.heuristicTemplate) always runs.
+ * - The model (Qwen2.5-Coder-3B through WebLLM, js/generate-webllm.js) is
+ *   opt-in: nothing downloads until the person clicks Download. Once loaded
+ *   it adds a model candidate, and a hybrid candidate (the model refining
+ *   the heuristic's draft with its gate 1 failures) only when the
+ *   heuristic's draft fails gate 1.
+ * - Every verdict is the engine's (GenerateCore.checkCandidate); nothing
+ *   here re-implements a gate.
+ * - Nothing leaves the browser: the model runs locally, and the only
+ *   network fetch is the model download the person asks for.
+ *
+ * The pure pipeline at the top (generateCandidates, refineCandidate,
+ * fitPrompt, cutReferenceDoc, saveState, ...) takes the engine and the
+ * ModelRunner as arguments and is tested by
+ * editor/test/generate-panel.test.js with a fake runner and the real
+ * engine. The GeneratePanel DOM class is checked in a browser.
+ *
+ * Loaded as a plain script in the editor (window.EditorGenerate) and as a
+ * CommonJS module by the tests.
+ */
+(function (root) {
+    'use strict';
+
+    const node = typeof module !== 'undefined' && module.exports;
+    const GC = node ? require('./generate-core.js') : root.GenerateCore;
+
+    /**
+     * The one model offered (#46 measured it). contextTokens is WebLLM's
+     * context window for its prebuilt build: web-llm 0.2.89's model record
+     * for this id sets overrides.context_window_size to 4096 (checked in
+     * the package's prebuiltAppConfig). replyTokens is the reply budget
+     * (the runner's maxTokens).
+     */
+    const MODEL = {
+        id: 'Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC',
+        label: 'Qwen2.5-Coder-3B',
+        sizeText: 'about 1.75 GB',
+        bytes: 1.75e9,
+        contextTokens: 4096,
+        replyTokens: 1024,
+    };
+
+    /** Characters per token, a deliberately low guess (CLI output and code tokenize densely). */
+    const CHARS_PER_TOKEN = 3;
+    /** Tokens kept free for the chat template's own tokens and the guess's error. */
+    const PROMPT_MARGIN_TOKENS = 160;
+
+    /** estimateTokens guesses a text's token count, rounding up. */
+    function estimateTokens(text) {
+        return Math.ceil(String(text || '').length / CHARS_PER_TOKEN);
+    }
+
+    /** messagesTokens guesses a chat's token count (each message's text plus its framing). */
+    function messagesTokens(messages) {
+        return (messages || []).reduce((n, m) => n + estimateTokens(m.content) + 8, 0);
+    }
+
+    /**
+     * cutReferenceDoc cuts a reference doc to at most maxChars characters,
+     * at a line end when one is in the last fifth, and says whether it cut.
+     * @returns {{text: string, cut: boolean}}
+     */
+    function cutReferenceDoc(doc, maxChars) {
+        const text = String(doc || '');
+        const max = Math.max(0, Math.floor(maxChars));
+        if (text.length <= max) {
+            return { text, cut: false };
+        }
+        let out = text.slice(0, max);
+        const nl = out.lastIndexOf('\n');
+        if (nl >= max * 0.8) {
+            out = out.slice(0, nl);
+        }
+        return { text: out.replace(/\s+$/, ''), cut: true };
+    }
+
+    // The prompt shapes tried, largest first, until the samples and
+    // instructions fit the context window with the reply.
+    const SHAPES = [
+        { maxSamples: 3, maxLines: 40 },
+        { maxSamples: 2, maxLines: 40 },
+        { maxSamples: 1, maxLines: 40 },
+        { maxSamples: 1, maxLines: 25 },
+        { maxSamples: 1, maxLines: 15 },
+    ];
+
+    /**
+     * fitPrompt builds a model prompt (GenerateCore.buildMessages) that fits
+     * the model's context window: the instructions and samples first (as
+     * many samples and lines as fit), then the reference doc cut to the
+     * tokens left, never a flat character count. opts: {command,
+     * referenceDoc (text), draft, previous, contextTokens, replyTokens}.
+     * @returns {{messages, doc: {given, used, cut, chars}, maxSamples, maxLines, tokens}}
+     */
+    function fitPrompt(samples, opts = {}) {
+        const contextTokens = opts.contextTokens || MODEL.contextTokens;
+        const reply = opts.replyTokens || MODEL.replyTokens;
+        const budget = contextTokens - reply - PROMPT_MARGIN_TOKENS;
+        const base = { command: opts.command, draft: opts.draft, previous: opts.previous };
+        let shape = SHAPES[SHAPES.length - 1];
+        let messages = null;
+        for (const s of SHAPES) {
+            messages = GC.buildMessages(samples, Object.assign({}, base, s));
+            shape = s;
+            if (messagesTokens(messages) <= budget) {
+                break;
+            }
+        }
+        const doc = { given: !!(opts.referenceDoc && String(opts.referenceDoc).trim()), used: false, cut: false, chars: 0 };
+        if (doc.given) {
+            // What the doc's own framing costs: the heading and its fence.
+            const framing = estimateTokens('Vendor documentation for this command (excerpt):\n```\n\n```\n') + 4;
+            const left = budget - messagesTokens(messages) - framing;
+            const maxChars = left * CHARS_PER_TOKEN;
+            if (maxChars >= 200) {
+                const c = cutReferenceDoc(opts.referenceDoc, maxChars);
+                const text = c.cut ? c.text + '\n... (cut to fit the model\'s context window)' : c.text;
+                messages = GC.buildMessages(samples, Object.assign({}, base, shape, { referenceDoc: text, maxDocChars: Infinity }));
+                Object.assign(doc, { used: true, cut: c.cut, chars: c.text.length });
+            }
+        }
+        return { messages, doc, maxSamples: shape.maxSamples, maxLines: shape.maxLines, tokens: messagesTokens(messages) };
+    }
+
+    /** failedCandidate is a candidate the model couldn't produce, ranked last. */
+    function failedCandidate(generator, err) {
+        return {
+            template: '', generator, error: String((err && err.message) || err), gate1: { passed: false, failures: [] }, gate2: null,
+            failures: [], warnings: [], samples: [], unmatched: 0, capturedDigitTokens: 0, groups: 0,
+        };
+    }
+
+    function isAbort(err) {
+        return !!err && err.name === 'AbortError';
+    }
+
+    let nextId = 1;
+
+    /** withMeta adds the panel's fields to a checked candidate: id, label, the prompt's doc use. */
+    function withMeta(c, meta) {
+        return Object.assign(c, { id: nextId++, label: meta.label || c.generator, docUsed: !!meta.docUsed, docCut: !!meta.docCut, round: meta.round || 0 });
+    }
+
+    /**
+     * modelRun asks the runner for a template from a prompt that fits, and
+     * checks it. A runner failure (other than an abort, which rejects) gives
+     * a failed candidate.
+     */
+    async function modelRun(engine, source, runner, samples, generator, opts) {
+        const fit = fitPrompt(samples, opts);
+        let template;
+        try {
+            const reply = await runner.generate(fit.messages, { signal: opts.signal });
+            template = GC.extractTemplate(reply);
+        } catch (err) {
+            if (isAbort(err)) {
+                throw err;
+            }
+            return withMeta(failedCandidate(generator, err), { label: opts.label });
+        }
+        const c = await GC.checkCandidate(engine, source, template, { generator });
+        return withMeta(c, { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round });
+    }
+
+    /**
+     * generateCandidates is one Generate: the heuristic's candidate always;
+     * with a loaded model, the model's own candidate, and a hybrid (the
+     * model refining the heuristic's draft, with its gate 1 failures as
+     * feedback) only when the heuristic's draft fails gate 1. Each is
+     * checked by the engine, then ranked (GenerateCore.rankCandidates).
+     *
+     * @param {object} a {engine, source (checkCandidate's), samples
+     *   ([{name, text}], for the prompt and feedback), runner (a loaded
+     *   ModelRunner, or null), command, referenceDoc, signal, onStep(text)}
+     * @returns {Promise<{candidates: Array, heuristic: object, best: object}>}
+     *   candidates best first. An abort (signal) rejects with an AbortError.
+     */
+    async function generateCandidates(a) {
+        const step = a.onStep || (() => {});
+        step('Checking the heuristic draft…');
+        const heuristicTemplate = GC.heuristicTemplate(a.samples);
+        const heuristic = withMeta(await GC.checkCandidate(a.engine, a.source, heuristicTemplate, { generator: 'heuristic' }), { label: 'heuristic' });
+        const out = [heuristic];
+        if (a.runner) {
+            const common = { command: a.command, referenceDoc: a.referenceDoc, signal: a.signal, contextTokens: a.contextTokens, replyTokens: a.replyTokens };
+            step('The model is writing a template…');
+            out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'model', Object.assign({ label: 'model' }, common)));
+            if (!heuristic.error && !heuristic.gate1.passed) {
+                step('The model is refining the heuristic draft…');
+                const feedback = GC.buildFeedback(heuristic.gate1.failures, '', { samples: a.samples });
+                out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'hybrid',
+                    Object.assign({ label: 'hybrid', previous: { template: heuristicTemplate, feedback } }, common)));
+            }
+        }
+        const candidates = GC.rankCandidates(out);
+        return { candidates, heuristic, best: candidates[0] };
+    }
+
+    /**
+     * refineCandidate asks the model to correct a template: the current
+     * template, its gate 1 failures and the person's note as feedback. A
+     * refined heuristic draft is a hybrid; a model or hybrid one keeps its
+     * generator.
+     * @param {object} a {engine, source, samples, runner, template, generator,
+     *   failures (gate 1), note, command, referenceDoc, signal, round}
+     */
+    async function refineCandidate(a) {
+        if (!a.runner) {
+            throw new Error('refining needs the model: download it first');
+        }
+        const generator = a.generator === 'heuristic' ? 'hybrid' : (a.generator || 'model');
+        const feedback = GC.buildFeedback(a.failures || [], a.note || '', { samples: a.samples });
+        return modelRun(a.engine, a.source, a.runner, a.samples, generator, {
+            label: `${generator} (refined)`, previous: { template: a.template, feedback: feedback || '- The user asks for a better template.' },
+            command: a.command, referenceDoc: a.referenceDoc, signal: a.signal, round: a.round,
+            contextTokens: a.contextTokens, replyTokens: a.replyTokens,
+        });
+    }
+
+    /**
+     * saveState says whether Save can run, and why not: library mode only,
+     * a parser open, the check is of the exact text in Template, the engine
+     * checked it, gate 1 passed, and gate 2 passed when a schema is bound.
+     * s: {libraryOpen, parserOpen, busy, check, template (Template's text),
+     * schemaBound, sampleEdits (the parser's samples have unsaved edits)}.
+     * @returns {{enabled: boolean, reason: string}}
+     */
+    function saveState(s) {
+        const no = reason => ({ enabled: false, reason });
+        if (!s.libraryOpen) return no('Save needs a parser library: in the scratch pad, copy the template instead.');
+        if (!s.parserOpen) return no('Open a parser, or create one with New parser…');
+        if (s.busy) return no('Wait for the current run to finish.');
+        const c = s.check;
+        if (!c) return no('Generate a template first.');
+        if (c.template !== s.template) return no('Checking the template as it is now…');
+        if (c.error) return no(`The engine couldn't check the template: ${c.error}`);
+        if (!c.gate1 || !c.gate1.passed) return no(`Gate 1 fails (${(c.gate1 && c.gate1.failures.length) || 0} failure${c.gate1 && c.gate1.failures.length === 1 ? '' : 's'}): fix them first.`);
+        if (s.schemaBound && !(c.gate2 && c.gate2.passed)) return no('The bound schema fails gate 2: fix it or unbind it.');
+        if (c.gate2 && !c.gate2.passed) return no('Gate 2 fails on the parser\'s schema: infer and bind a schema, or fix the template.');
+        if (s.sampleEdits) return no('The parser\'s samples have unsaved edits: save or undo them first.');
+        return { enabled: true, reason: '' };
+    }
+
+    /**
+     * replaceWarning says what loading a generated template into Template
+     * would replace without saving it, or '' when nothing would be lost:
+     * edits since the panel last loaded a template (or, before that, any
+     * text that differs from the saved template), and a human-made parser's
+     * template. s: {current (Template's text), baseline (what the panel last
+     * loaded, or the saved template, or ''), humanMade}.
+     */
+    function replaceWarning(s) {
+        const cur = String(s.current || '');
+        const parts = [];
+        if (cur.trim() !== '' && cur !== String(s.baseline || '')) {
+            parts.push('Template has edits that are not saved or generated: they will be replaced.');
+        }
+        if (s.humanMade && cur.trim() !== '') {
+            parts.push('The open parser\'s template is human-made: Template will show the generated one instead (the saved file only changes when you Save, which asks again).');
+        }
+        return parts.join('\n');
+    }
+
+    /**
+     * failureRows lists a check's gate 1 (and gate 2) failures for the panel
+     * and Problems: one row per failure, at its first sample line, with the
+     * input tab that shows that sample (inputOf maps sample → tab name).
+     */
+    function failureRows(check, inputOf) {
+        if (!check) return [];
+        const map = inputOf || {};
+        const rows = [];
+        const add = (f, gate) => {
+            const line = f.lines && f.lines.length ? f.lines[0] : (f.validation && f.validation.line) || 0;
+            rows.push({
+                gate, rule: f.rule, message: f.message, sample: f.sample || '',
+                input: f.sample ? (map[f.sample] || f.sample) : '',
+                line: line > 0 ? line : 0, lines: f.lines || [], templateLine: f.template_line || 0,
+            });
+        };
+        ((check.gate1 && check.gate1.failures) || []).forEach(f => add(f, 1));
+        ((check.gate2 && check.gate2.failures) || []).forEach(f => add(f, 2));
+        return rows;
+    }
+
+    /**
+     * scratchSamples turns the scratch pad's inputs ({name: text}, in tab
+     * order) into samples for the generator: blank inputs left out, names
+     * made sample names (GenerateCore.normalizeSamples), and the map back
+     * to each input's tab.
+     * @returns {{samples: Array<{name, text, expect_empty}>, inputOf: {[sample]: string}}}
+     */
+    function scratchSamples(inputs) {
+        const entries = Object.entries(inputs || {}).filter(([, t]) => String(t || '').trim() !== '');
+        const samples = GC.normalizeSamples(entries.map(([name, text]) => ({ name, text })));
+        const inputOf = {};
+        samples.forEach((s, i) => { inputOf[s.name] = entries[i][0]; });
+        return { samples, inputOf };
+    }
+
+    /**
+     * provenanceFor is the provenance a save records for a candidate: its
+     * generator, the model (not for a heuristic one), the allowlist version
+     * it was checked under, and the reference doc's name and hash only when
+     * the doc was in its prompt.
+     */
+    function provenanceFor(check, opts = {}) {
+        return GC.buildProvenance({
+            generator: check.generator,
+            runner: check.generator === 'heuristic' ? undefined : opts.runner,
+            modelId: check.generator === 'heuristic' ? undefined : opts.modelId,
+            modelVersion: check.generator === 'heuristic' ? undefined : opts.modelVersion,
+            allowlistVersion: check.allowlistVersion,
+            referenceDoc: check.docUsed && opts.referenceDoc ? opts.referenceDoc : undefined,
+        });
+    }
+
+    /** statusText is a candidate's one-line status: gate 1 (and 2) and unmatched lines. */
+    function statusText(c) {
+        if (c.error) return `not checked: ${c.error}`;
+        const g1 = c.gate1.passed ? 'gate 1 ✓' : `gate 1 ✗ ${c.gate1.failures.length}`;
+        const g2 = c.gate2 ? (c.gate2.passed ? ' · gate 2 ✓' : ` · gate 2 ✗ ${c.gate2.failures.length}`) : '';
+        return `${g1}${g2} · ${c.unmatched} unmatched`;
+    }
+
+    // ------------------------------------------------------------------ DOM
+
+    function el(tag, attrs = {}, ...children) {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+            if (k === 'class') e.className = v;
+            else if (k === 'text') e.textContent = v;
+            else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+            else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v);
+        }
+        for (const c of children) {
+            if (c !== null && c !== undefined && c !== false) e.append(c);
+        }
+        return e;
+    }
+
+    function formatBytes(n) {
+        return n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.round(n / 1e6)} MB`;
+    }
+
+    class GeneratePanel {
+        /**
+         * @param {GottpEditor} app
+         * @param {object} [opts] {engine (default wasmBridge), runnerFactory
+         *   (modelId → ModelRunner; default GenerateWebLLM's), confirm}
+         */
+        constructor(app, opts = {}) {
+            this.app = app;
+            // wasm-bridge.js's wasmBridge is a top-level const: not a window property.
+            this.engine = opts.engine || (typeof wasmBridge !== 'undefined' ? wasmBridge : null);
+            this.runnerFactory = opts.runnerFactory || (id => root.GenerateWebLLM.createWebLLMRunner(id, { maxTokens: MODEL.replyTokens }));
+            this.confirm = opts.confirm || (msg => window.confirm(msg));
+            this.body = document.querySelector('#panel-generate .panel-body');
+            this.runner = null; // a loaded ModelRunner
+            this.modelState = 'none'; // none | loading | ready | failed
+            this.modelProgress = null;
+            this.candidates = [];
+            // {candidate, check, generator, inputOf, key}: the candidate this
+            // panel generated and loaded into Template, for the parser (or
+            // scratch pad) named by key. Only such a template can be saved
+            // as generated; nothing else ever becomes one.
+            this.current = null;
+            // {template, gate2} after Infer schema with no generated
+            // candidate: gate 2's verdict on the open template, feedback only.
+            this.schemaCheck = null;
+            this.baseline = null; // the text the panel last put in Template
+            this.schema = null; // {module, schema} bound by Infer schema
+            this.busy = false;
+            this.status = '';
+            this.abort = null;
+            this.checkSeq = 0;
+            this.recheckTimer = null;
+            this.contextKey = this.contextKeyNow();
+            this.applying = false;
+            this.refineRound = 0;
+            this.build();
+            if (typeof templateEditor !== 'undefined' && templateEditor) {
+                templateEditor.onDidChangeModelContent(() => this.onTemplateEdited());
+            }
+            const btn = document.querySelector('.rail-button[data-panel="generate"]');
+            if (btn) btn.hidden = false;
+            this.render();
+        }
+
+        // ---- What the panel generates from --------------------------------
+
+        libraryOpen() {
+            return !!(this.app.library && this.app.library.isOpen());
+        }
+
+        /** The open parser's entry, or null. */
+        entry() {
+            return this.libraryOpen() ? this.app.library.current : null;
+        }
+
+        /**
+         * source is what a run generates from and checks against:
+         * {samples, inputOf, check (checkCandidate's source), command, key}
+         * or {error}.
+         */
+        source() {
+            if (this.libraryOpen()) {
+                const lib = this.app.library;
+                const entry = lib.current;
+                if (!entry) return { error: 'Open a parser in the Library panel, or create one with New parser….' };
+                if (entry.samples.length === 0) return { error: `${entry.parser.path} has no samples: add one with + on the sample tabs.` };
+                const files = lib.parserFiles(entry);
+                const platformDir = entry.parser.path.split('/')[0];
+                ['library.yaml', `${platformDir}/platform.yaml`].forEach(p => {
+                    if (lib.files.has(p)) files[p] = lib.files.get(p);
+                });
+                const samples = entry.samples.map(s => ({ name: s.name, text: lib.sampleText(entry, s.name), expect_empty: !!s.expect_empty }));
+                const inputOf = {};
+                samples.forEach(s => { inputOf[s.name] = s.name; });
+                const check = { files, parserDir: entry.parser.path };
+                if (this.schema) check.schema = this.schema.schema;
+                return { samples, inputOf, check, command: entry.parser.command, key: `lib:${entry.parser.path}` };
+            }
+            const inputs = this.app.inputTabs ? this.app.inputTabs.values() : (this.app.state.inputs || {});
+            const { samples, inputOf } = scratchSamples(inputs);
+            if (samples.length === 0) return { error: 'Type or paste CLI output into an input first.' };
+            const check = { samples };
+            if (this.schema) check.schema = this.schema.schema;
+            return { samples, inputOf, check, command: '', key: 'scratch' };
+        }
+
+        templateText() {
+            return typeof templateEditor !== 'undefined' && templateEditor ? templateEditor.getValue() : (this.app.state.template || '');
+        }
+
+        /** The saved template of the open parser ('' in the scratch pad). */
+        savedTemplate() {
+            const e = this.entry();
+            return e ? (this.app.library.fileText(e.template) || '') : '';
+        }
+
+        humanMade() {
+            const e = this.entry();
+            return !!e && (e.generator === 'human' || !!e.human_edited) && this.savedTemplate().trim() !== '';
+        }
+
+        /**
+         * generatedShown: Template's candidate is one this panel generated
+         * (or refined) in this session for what is open now. After a switch
+         * of parser, or before any Generate, it is false, whatever text is
+         * in Template: pasted text never becomes a generated template.
+         */
+        generatedShown() {
+            return !!this.current && this.current.key === this.contextKeyNow();
+        }
+
+        referenceDoc() {
+            const text = this.ui.docText.value;
+            if (!text.trim()) return null;
+            return { name: this.ui.docName.value.trim() || 'pasted reference doc', text };
+        }
+
+        /**
+         * contextChanged: the library opened or closed, or another parser is
+         * open. Candidates are for the samples they were made from, so they go.
+         */
+        contextKeyNow() {
+            return this.libraryOpen() ? `lib:${this.entry() ? this.entry().parser.path : ''}` : 'scratch';
+        }
+
+        contextChanged() {
+            const key = this.contextKeyNow();
+            if (key !== this.contextKey) {
+                this.contextKey = key;
+                this.checkSeq++;
+                clearTimeout(this.recheckTimer);
+                this.candidates = [];
+                this.current = null;
+                this.baseline = null;
+                this.schema = null;
+                this.schemaCheck = null;
+                this.setProblems(null);
+            }
+            this.render();
+        }
+
+        // ---- Actions ------------------------------------------------------
+
+        /** generate runs the heuristic, and with the model loaded the model candidates. */
+        async generate() {
+            if (this.busy) return;
+            const src = this.source();
+            if (src.error) {
+                this.app.showNotification(src.error, 'warning');
+                return;
+            }
+            const warn = replaceWarning({ current: this.templateText(), baseline: this.baseline !== null ? this.baseline : this.savedTemplate(), humanMade: this.humanMade() && this.baseline === null });
+            if (warn && !this.confirm(`${warn}\n\nGenerate anyway?`)) return;
+            const doc = this.referenceDoc();
+            await this.run(async signal => {
+                const res = await generateCandidates({
+                    engine: this.engine, source: src.check, samples: src.samples, runner: this.modelState === 'ready' ? this.runner : null,
+                    command: src.command, referenceDoc: doc && doc.text, signal, onStep: t => this.setStatus(t),
+                });
+                this.candidates = res.candidates;
+                this.refineRound = 0;
+                this.load(res.best, src);
+                const passed = res.best.gate1.passed;
+                this.app.showNotification(passed ? `Loaded the ${res.best.label} candidate: gate 1 passes.` : `Loaded the best candidate (${res.best.label}): gate 1 fails, see its failures.`, passed ? 'success' : 'warning');
+            });
+        }
+
+        /** refine asks the model to fix the template in Template: its failures and the note. */
+        async refine() {
+            if (this.busy || !this.runner || this.modelState !== 'ready') return;
+            const src = this.source();
+            if (src.error) {
+                this.app.showNotification(src.error, 'warning');
+                return;
+            }
+            const template = this.templateText();
+            const check = this.current && this.current.check && this.current.check.template === template ? this.current.check : null;
+            const generator = this.current ? this.current.generator : 'model';
+            const doc = this.referenceDoc();
+            const note = this.ui.note.value;
+            await this.run(async signal => {
+                this.setStatus('The model is refining the template…');
+                const failures = check ? check.gate1.failures : (await GC.checkCandidate(this.engine, src.check, template, { generator })).gate1.failures;
+                const c = await refineCandidate({
+                    engine: this.engine, source: src.check, samples: src.samples, runner: this.runner, template, generator, failures, note,
+                    command: src.command, referenceDoc: doc && doc.text, signal, round: ++this.refineRound,
+                });
+                this.candidates = GC.rankCandidates(this.candidates.concat([c]));
+                if (c.error) {
+                    this.app.showNotification(`The model's reply couldn't be used: ${c.error}`, 'error');
+                    return;
+                }
+                this.load(c, src);
+                this.ui.note.value = '';
+                this.app.showNotification(c.gate1.passed ? 'Refined: gate 1 passes.' : `Refined: gate 1 still fails (${c.gate1.failures.length}).`, c.gate1.passed ? 'success' : 'warning');
+            });
+        }
+
+        /** loadCandidate puts another candidate into Template, asking first when that drops edits. */
+        loadCandidate(c) {
+            if (this.busy || !c || c.error) return;
+            const warn = replaceWarning({ current: this.templateText(), baseline: this.baseline !== null ? this.baseline : this.savedTemplate(), humanMade: this.humanMade() && this.baseline === null });
+            if (warn && !this.confirm(`${warn}\n\nLoad the ${c.label} candidate?`)) return;
+            const src = this.source();
+            if (src.error) return;
+            this.load(c, src);
+        }
+
+        /** load shows a checked candidate in Template (no question asked). */
+        load(c, src) {
+            this.current = { candidate: c, check: c, generator: c.generator, inputOf: src.inputOf, key: src.key };
+            this.schemaCheck = null;
+            this.baseline = c.template;
+            this.setTemplate(c.template);
+            this.showCheck();
+        }
+
+        setTemplate(text) {
+            if (this.templateText() === text) return;
+            this.applying = true;
+            try {
+                templateEditor.setValue(text);
+            } finally {
+                this.applying = false;
+            }
+            this.app.expandPane && this.app.expandPane('template');
+        }
+
+        /** onInputsEdited: the scratch pad's inputs changed; the shown check is re-run. */
+        onInputsEdited() {
+            if (this.libraryOpen()) return;
+            if (this.current) {
+                clearTimeout(this.recheckTimer);
+                this.recheckTimer = setTimeout(() => this.recheck(), 500);
+            }
+            if (this.app.shell && this.app.shell.openId() === 'generate') this.render();
+        }
+
+        /** onTemplateEdited re-checks a hand-edited template, so Save follows the engine. */
+        onTemplateEdited() {
+            if (!this.current || this.applying) {
+                if (this.current) this.render();
+                return;
+            }
+            clearTimeout(this.recheckTimer);
+            this.render();
+            this.recheckTimer = setTimeout(() => this.recheck(), 500);
+        }
+
+        async recheck() {
+            if (!this.current) return;
+            const src = this.source();
+            if (src.error) {
+                this.render();
+                return;
+            }
+            const seq = ++this.checkSeq;
+            const template = this.templateText();
+            const c = await GC.checkCandidate(this.engine, src.check, template, { generator: this.current.generator });
+            if (seq !== this.checkSeq || !this.current) return;
+            c.docUsed = this.current.candidate.docUsed;
+            c.label = this.current.candidate.label;
+            this.current.check = c;
+            this.current.inputOf = src.inputOf;
+            this.showCheck();
+        }
+
+        /** inferSchema binds the schema the engine's inferrer derives from the template and samples (gate 2). */
+        async inferSchema() {
+            if (this.busy) return;
+            const src = this.source();
+            if (src.error) {
+                this.app.showNotification(src.error, 'warning');
+                return;
+            }
+            const template = this.templateText();
+            if (!template.trim()) {
+                this.app.showNotification('Generate a template first: the schema is inferred from it.', 'warning');
+                return;
+            }
+            await this.run(async () => {
+                this.setStatus('Inferring a schema…');
+                const resolved = await GC.resolveSource(this.engine, Object.assign({}, src.check, { schema: null }));
+                const files = GC.scratchFiles(resolved, template, { generator: 'human' });
+                const dir = resolved.dir || GC.SCRATCH.dir;
+                const res = await this.engine.engineInferSchema(files, dir, {});
+                if (res.error || !res.result) {
+                    this.app.showNotification(`The schema inferrer failed: ${res.error || 'no result'}`, 'error');
+                    return;
+                }
+                const r = res.result;
+                if (!r.passed) {
+                    const why = (r.failures || []).slice(0, 3).map(f => `${f.rule}: ${f.message}`).join('; ');
+                    this.app.showNotification(`No schema: ${r.message}${why ? ` (${why})` : ''}`, 'error');
+                    return;
+                }
+                this.schema = { module: r.module, schema: r.schema };
+                this.app.state.yangModules = Object.assign({}, this.app.state.yangModules || {}, { [r.module]: r.schema });
+                if (typeof this.app.updateYANGModulesList === 'function') this.app.updateYANGModulesList();
+                if (!this.generatedShown()) {
+                    // No candidate this panel generated is in Template: bind
+                    // the schema only. Gate 2 runs on the open template as
+                    // feedback; the template stays what it is (library
+                    // mode's Save parser saves it), never a generated one.
+                    this.current = null;
+                    this.setTemplate(r.template);
+                    const c = await GC.checkCandidate(this.engine, Object.assign({}, src.check, { schema: r.schema }), r.template, { generator: 'model' });
+                    this.schemaCheck = { template: r.template, gate2: c.error ? null : c.gate2, error: c.error };
+                    const ok = !c.error && c.gate2 && c.gate2.passed;
+                    if (!ok && this.ui) this.ui.schemaSection.open = true;
+                    this.render();
+                    this.app.showNotification(`Bound schema ${r.module}: gate 2 ${c.error ? `not checked (${c.error})` : ok ? 'passes' : 'fails'} on the open template. Generate a template to save one from this panel.`, ok ? 'success' : 'warning');
+                    return;
+                }
+                this.baseline = r.template;
+                this.setTemplate(r.template);
+                const c = await GC.checkCandidate(this.engine, Object.assign({}, src.check, { schema: r.schema }), r.template, { generator: this.current.generator });
+                c.docUsed = this.current.candidate.docUsed;
+                c.label = this.current.candidate.label;
+                this.current.check = c;
+                this.showCheck();
+                this.app.showNotification(`Bound schema ${r.module}: gate 2 ${c.gate2 && c.gate2.passed ? 'passes' : 'fails'}.`, c.gate2 && c.gate2.passed ? 'success' : 'warning');
+            });
+        }
+
+        unbindSchema() {
+            if (!this.schema || this.busy) return;
+            const mod = this.schema.module;
+            this.schema = null;
+            this.schemaCheck = null;
+            if (this.app.state.yangModules && this.app.state.yangModules[mod] !== undefined) {
+                delete this.app.state.yangModules[mod];
+                if (typeof this.app.updateYANGModulesList === 'function') this.app.updateYANGModulesList();
+            }
+            this.recheck();
+            this.render();
+        }
+
+        /** save writes the template as a generated, unapproved parser (library mode). */
+        async save() {
+            const entry = this.entry();
+            const st = this.saveState();
+            if (!st.enabled || !entry) {
+                if (st.reason) this.app.showNotification(st.reason, 'warning');
+                return;
+            }
+            if (!this.generatedShown() || !this.current.check) return;
+            const check = this.current.check;
+            const template = this.templateText();
+            const gen = check.generator;
+            if (template !== this.baseline &&
+                !this.confirm(`Template has edits since the ${this.current.candidate.label} candidate was loaded. Save it as a ${gen}-generated parser anyway? It stays unapproved until a person approves it, and gate 1 judges it as generated (the template allowlist applies).`)) {
+                return;
+            }
+            const doc = this.referenceDoc();
+            const provenance = provenanceFor(check, {
+                runner: this.runner || undefined,
+                referenceDoc: doc && check.docUsed ? { name: doc.name, hash: await GC.referenceDocHash(doc.text) } : undefined,
+            });
+            const lib = this.app.library;
+            await this.run(async () => {
+                this.setStatus('Saving…');
+                const r = await lib.saveGenerated({
+                    platform: entry.parser.platform, software_version: entry.parser.software_version, command: entry.parser.command,
+                    template, schema: this.schema ? this.schema.schema : null, provenance,
+                    samples: entry.samples.map(s => ({ name: s.name, text: lib.sampleText(entry, s.name), expect_empty: !!s.expect_empty })),
+                });
+                if (r.status === 'saved') {
+                    this.baseline = template;
+                    this.app.showNotification(`Saved ${r.result.path} as a ${gen}-generated parser, unapproved: a person approves it with Approve parser.`, 'success');
+                } else if (r.status === 'unchanged') {
+                    this.app.showNotification('Nothing to save: the parser already holds this template.', 'info');
+                } else if (r.status === 'cancelled') {
+                    this.app.showNotification('Not saved.', 'info');
+                } else {
+                    lib.showProblemsDialog('Saving the generated parser failed', r.error || 'unknown error', r.problems || []);
+                }
+            });
+        }
+
+        async copyTemplate() {
+            const text = this.templateText();
+            try {
+                await navigator.clipboard.writeText(text);
+                this.app.showNotification('Template copied.', 'success');
+            } catch (err) {
+                this.app.showNotification(`Couldn't copy: ${err.message || err}`, 'error');
+            }
+        }
+
+        /**
+         * downloadModel loads the model on the person's click only: it asks
+         * the browser to keep the files (navigator.storage.persist()), checks
+         * the space, then downloads (or opens from this origin's cache).
+         */
+        async downloadModel() {
+            if (this.modelState === 'loading' || this.modelState === 'ready') return;
+            if (typeof navigator === 'undefined' || !navigator.gpu) {
+                this.app.showNotification('This browser has no WebGPU, which the model needs (use a recent Chrome or Edge).', 'error');
+                return;
+            }
+            try {
+                if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
+            } catch (err) {
+                // Best effort: without it the browser may evict the files later.
+            }
+            try {
+                if (navigator.storage && navigator.storage.estimate) {
+                    const e = await navigator.storage.estimate();
+                    const free = (e.quota || 0) - (e.usage || 0);
+                    if (e.quota && free < MODEL.bytes * 1.1 &&
+                        !this.confirm(`The browser offers about ${formatBytes(free)} of storage here, and the model needs ${MODEL.sizeText}. Download anyway?`)) {
+                        return;
+                    }
+                }
+            } catch (err) {
+                // No estimate: go on.
+            }
+            await this.useRunner(this.runnerFactory(MODEL.id));
+        }
+
+        /**
+         * useRunner loads a ModelRunner (the WebLLM one, or a custom model
+         * behind the same interface) and makes it the panel's model.
+         */
+        async useRunner(runner) {
+            if (!GC.isModelRunner(runner)) throw new TypeError('not a ModelRunner');
+            this.modelState = 'loading';
+            this.modelProgress = { progress: 0, text: 'Starting…' };
+            this.render();
+            try {
+                await runner.load(p => {
+                    this.modelProgress = p;
+                    this.renderModel();
+                });
+                this.runner = runner;
+                this.modelState = 'ready';
+                this.app.showNotification(`${runner.modelId} is ready: Generate adds model candidates.`, 'success');
+            } catch (err) {
+                this.modelState = 'failed';
+                this.modelProgress = { progress: 0, text: String(err.message || err) };
+                this.app.showNotification(`The model didn't load: ${err.message || err}`, 'error');
+            }
+            this.render();
+        }
+
+        cancel() {
+            if (this.abort) this.abort.abort();
+        }
+
+        /** run runs one action with the panel busy, a Cancel for the model, and errors shown. */
+        async run(fn) {
+            this.busy = true;
+            this.abort = new AbortController();
+            this.render();
+            try {
+                await fn(this.abort.signal);
+            } catch (err) {
+                if (isAbort(err)) {
+                    this.app.showNotification('Cancelled.', 'info');
+                } else {
+                    console.error(err);
+                    this.app.showNotification(`Generate failed: ${err.message || err}`, 'error');
+                }
+            } finally {
+                this.busy = false;
+                this.abort = null;
+                this.status = '';
+                this.render();
+            }
+        }
+
+        setStatus(text) {
+            this.status = text;
+            if (this.ui) this.ui.status.textContent = text;
+        }
+
+        // ---- Failures and Problems ----------------------------------------
+
+        showCheck() {
+            const check = this.current && this.current.check;
+            // A gate 2 failure is fixed in the Schema section: show it.
+            if (check && check.gate2 && !check.gate2.passed && this.ui) this.ui.schemaSection.open = true;
+            this.setProblems(check ? failureRows(check, this.current.inputOf) : null);
+            this.render();
+        }
+
+        setProblems(rows) {
+            if (typeof this.app.setGenerateProblems === 'function') this.app.setGenerateProblems(rows && rows.length ? rows : null);
+            if (this.app.shell) this.app.shell.setRailBadge('generate', rows ? rows.length : 0);
+        }
+
+        /** goTo shows a failure's sample line: its input tab (or sample), then the line. */
+        goTo(row) {
+            if (row.line > 0 && row.input) {
+                if (this.libraryOpen()) {
+                    const lib = this.app.library;
+                    if (lib.sample !== row.sample && lib.current && lib.current.samples.some(s => s.name === row.sample)) {
+                        lib.selectSample(row.sample);
+                    }
+                    this.app.revealInput(null, row.line, 1);
+                } else {
+                    this.app.revealInput(row.input, row.line, 1);
+                }
+                return;
+            }
+            if (row.templateLine > 0) this.app.revealTemplateLine(row.templateLine);
+        }
+
+        saveState() {
+            const entry = this.entry();
+            const lib = this.app.library;
+            return saveState({
+                libraryOpen: this.libraryOpen(), parserOpen: !!entry, busy: this.busy,
+                check: this.generatedShown() ? this.current.check : null, template: this.templateText(), schemaBound: !!this.schema,
+                sampleEdits: !!entry && lib.changedFiles(entry.parser.path).some(f => f.path !== entry.template),
+            });
+        }
+
+        // ---- Rendering ----------------------------------------------------
+
+        build() {
+            const ui = {};
+            ui.source = el('p', { class: 'gen-source' });
+            ui.unverified = el('p', { class: 'gen-warning', hidden: true, text: 'One sample: generalization unverified. Add another sample to check that the template generalizes.' });
+            ui.newParser = el('button', { class: 'button-secondary', text: 'New parser…', title: 'Create a parser with Library → New parser, then generate for its samples', onclick: () => this.app.library.newParserDialog() });
+            ui.modelLine = el('p', { class: 'gen-model-line' });
+            ui.modelButton = el('button', { class: 'button-secondary', text: `Download model (${MODEL.sizeText})`, title: `${MODEL.label} runs in this browser (WebGPU). It downloads only when you click, once, and is cached for this site.`, onclick: () => this.downloadModel() });
+            ui.progress = el('progress', { class: 'gen-progress', max: '1', value: '0', hidden: true });
+            ui.docName = el('input', { type: 'text', class: 'gen-input', placeholder: 'Name (e.g. cli-reference-17.3.txt)', 'aria-label': 'Reference doc name' });
+            ui.docText = el('textarea', { class: 'gen-textarea', rows: '5', placeholder: 'Paste the vendor documentation for this command (optional). The model reads it, cut to fit its context window; only its name and hash are recorded.', 'aria-label': 'Reference doc text' });
+            ui.docInfo = el('p', { class: 'lib-muted gen-small' });
+            ui.docText.addEventListener('input', () => this.renderDocInfo());
+            ui.generate = el('button', { class: 'button-primary', text: '✨ Generate', onclick: () => this.generate() });
+            ui.cancel = el('button', { class: 'button-secondary', text: 'Cancel', hidden: true, onclick: () => this.cancel() });
+            ui.status = el('span', { class: 'lib-muted gen-small', role: 'status', 'aria-live': 'polite' });
+            ui.candidates = el('ul', { class: 'gen-candidates' });
+            ui.verdict = el('p', { class: 'gen-verdict' });
+            ui.failures = el('ul', { class: 'gen-failures' });
+            ui.note = el('textarea', { class: 'gen-textarea', rows: '2', placeholder: 'A note for the model (optional), e.g. "speed is a number"', 'aria-label': 'Note for the model' });
+            ui.refine = el('button', { class: 'button-secondary', text: 'Refine with feedback', title: 'Send the current failures and your note to the model', onclick: () => this.refine() });
+            ui.schemaLine = el('p', { class: 'lib-muted gen-small' });
+            ui.schemaSection = null;
+            ui.infer = el('button', { class: 'button-secondary', text: 'Infer schema', title: 'Infer a YANG schema from the template and samples, bind it, and run gate 2', onclick: () => this.inferSchema() });
+            ui.unbind = el('button', { class: 'button-secondary', text: 'Unbind', onclick: () => this.unbindSchema() });
+            ui.save = el('button', { class: 'button-primary', text: 'Save parser (unapproved)', onclick: () => this.save() });
+            ui.copy = el('button', { class: 'button-secondary', text: 'Copy template', onclick: () => this.copyTemplate() });
+            ui.saveWhy = el('p', { class: 'lib-muted gen-small' });
+            const section = (title, open, ...kids) => el('details', { class: 'panel-section', open: open || undefined }, el('summary', { text: title }), el('div', { class: 'panel-section-body' }, ...kids));
+            this.body.replaceChildren(
+                el('div', { class: 'gen-block' }, ui.source, ui.unverified, ui.newParser),
+                section('Model', false, ui.modelLine, ui.progress, el('div', { class: 'gen-row' }, ui.modelButton)),
+                section('Reference doc', false, ui.docName, ui.docText, ui.docInfo),
+                el('div', { class: 'gen-block gen-row' }, ui.generate, ui.cancel, ui.status),
+                section('Candidates', true, ui.candidates),
+                section('Failures', true, ui.verdict, ui.failures, ui.note, el('div', { class: 'gen-row' }, ui.refine)),
+                ui.schemaSection = section('Schema (optional)', false, ui.schemaLine, el('div', { class: 'gen-row' }, ui.infer, ui.unbind)),
+                el('div', { class: 'gen-block' }, el('div', { class: 'gen-row' }, ui.save, ui.copy), ui.saveWhy),
+            );
+            this.ui = ui;
+        }
+
+        renderModel() {
+            const ui = this.ui;
+            const s = this.modelState;
+            ui.modelButton.hidden = s === 'ready' || s === 'loading';
+            ui.modelButton.textContent = s === 'failed' ? `Retry download (${MODEL.sizeText})` : `Download model (${MODEL.sizeText})`;
+            ui.progress.hidden = s !== 'loading';
+            if (s === 'loading' && this.modelProgress) ui.progress.value = String(this.modelProgress.progress || 0);
+            ui.modelLine.textContent = s === 'ready' ? `${this.runner.modelId} is loaded: Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1.`
+                : s === 'loading' ? `Loading ${MODEL.label}: ${(this.modelProgress && this.modelProgress.text) || ''}`
+                    : s === 'failed' ? `The model didn't load: ${(this.modelProgress && this.modelProgress.text) || ''}`
+                        : `Optional: ${MODEL.label} runs in this browser. Nothing downloads until you click; it is cached for this site. Without it, the heuristic still runs.`;
+        }
+
+        renderDocInfo() {
+            const doc = this.ui.docText.value;
+            if (!doc.trim()) {
+                this.ui.docInfo.textContent = '';
+                return;
+            }
+            const src = this.source();
+            if (src.error) {
+                this.ui.docInfo.textContent = `${doc.length} characters.`;
+                return;
+            }
+            const fit = fitPrompt(src.samples, { command: src.command, referenceDoc: doc });
+            this.ui.docInfo.textContent = !fit.doc.used ? `${doc.length} characters: no room left in the model's context window after the samples and instructions, so it is left out.`
+                : fit.doc.cut ? `${doc.length} characters: the first ${fit.doc.chars} fit the model's context window with the samples and instructions.`
+                    : `${doc.length} characters: all of it fits the model's context window.`;
+        }
+
+        render() {
+            if (!this.ui) return;
+            const ui = this.ui;
+            const lib = this.libraryOpen();
+            const entry = this.entry();
+            const src = this.source();
+            ui.source.textContent = src.error ? src.error
+                : lib ? `From parser ${entry.parser.path}: ${src.samples.length} sample${src.samples.length === 1 ? '' : 's'}.`
+                    : `From the scratch pad: ${src.samples.length} input${src.samples.length === 1 ? '' : 's'} with text.`;
+            ui.unverified.hidden = !!src.error || src.samples.length !== 1;
+            ui.newParser.hidden = !lib;
+            this.renderModel();
+            ui.generate.disabled = this.busy || !!src.error;
+            ui.cancel.hidden = !this.busy;
+            ui.status.textContent = this.busy ? this.status : '';
+
+            // Candidates: each one's status, the one shown marked, any other loadable.
+            const shown = this.current && this.current.candidate;
+            ui.candidates.replaceChildren(...this.candidates.map(c => {
+                const on = shown === c;
+                return el('li', { class: `gen-candidate${on ? ' active' : ''}${c.gate1.passed ? ' pass' : ' fail'}` },
+                    el('span', { class: 'gen-candidate-name', text: c.label }),
+                    el('span', { class: 'gen-candidate-status', text: statusText(c) }),
+                    on ? el('span', { class: 'lib-muted gen-small', text: 'in Template' })
+                        : el('button', { class: 'button-secondary gen-load', text: 'Load', disabled: this.busy || !!c.error || undefined, onclick: () => this.loadCandidate(c) }));
+            }));
+            if (this.candidates.length === 0) ui.candidates.append(el('li', { class: 'lib-muted gen-small', text: 'No candidates yet.' }));
+
+            // The template in Template: its verdict and failures.
+            const check = this.current && this.current.check;
+            const fresh = check && check.template === this.templateText();
+            const rows = fresh ? failureRows(check, this.current.inputOf) : [];
+            ui.verdict.className = 'gen-verdict';
+            if (!this.current) {
+                ui.verdict.textContent = '';
+            } else if (!fresh) {
+                ui.verdict.textContent = 'Checking the edited template…';
+            } else if (check.error) {
+                ui.verdict.textContent = `Not checked: ${check.error}`;
+                ui.verdict.classList.add('fail');
+            } else {
+                const g2 = check.gate2 ? (check.gate2.passed ? ', gate 2 passes' : `, gate 2 fails (${check.gate2.failures.length})`) : '';
+                ui.verdict.textContent = (check.gate1.passed ? 'Gate 1 passes' : `Gate 1 fails (${check.gate1.failures.length})`) + g2 + `: ${check.unmatched} unmatched line${check.unmatched === 1 ? '' : 's'}.` +
+                    (check.template !== this.baseline ? ' (edited by hand)' : '');
+                ui.verdict.classList.add(check.gate1.passed && (!check.gate2 || check.gate2.passed) ? 'pass' : 'fail');
+            }
+            ui.failures.replaceChildren(...rows.map(r => el('li', {},
+                el('button', {
+                    class: 'gen-failure', title: r.line ? `Show ${r.input} line ${r.line}` : r.templateLine ? `Show template line ${r.templateLine}` : '',
+                    onclick: () => this.goTo(r),
+                }, el('span', { class: 'gen-failure-rule', text: `${r.gate === 2 ? 'gate 2 ' : ''}${r.rule}` }), el('span', { text: ` ${r.message}` }),
+                el('span', { class: 'lib-muted', text: r.line ? ` — ${r.input} ${r.line}` : r.templateLine ? ` — template line ${r.templateLine}` : '' })))));
+            const canRefine = this.modelState === 'ready';
+            ui.refine.disabled = this.busy || !canRefine || !this.current;
+            ui.refine.title = canRefine ? 'Send the current failures and your note to the model' : 'Refining needs the model: download it under Model. Or edit the template by hand.';
+            ui.note.disabled = !canRefine;
+
+            // Schema.
+            const fileSchema = entry && entry.schema;
+            const sc = this.schemaCheck;
+            const scText = !sc ? ''
+                : sc.template !== this.templateText() ? ' Template has changed since gate 2 ran on it.'
+                    : sc.error ? ` Gate 2 didn't run: ${sc.error}.`
+                        : sc.gate2 && sc.gate2.passed ? ' Gate 2 passes on the open template.'
+                            : ` Gate 2 fails on the open template (${(sc.gate2 && sc.gate2.failures.length) || 0}).`;
+            ui.schemaLine.textContent = this.schema && !this.generatedShown() ? `Bound: ${this.schema.module}, for gate 2 feedback only.${scText} Save here needs a template this panel generated; library mode's Save parser saves the open template as it is.`
+                : this.schema ? `Bound: ${this.schema.module} (gate 2 runs on every sample).`
+                : fileSchema ? `The parser has a schema.yang: gate 2 runs against it. Infer schema replaces it on Save.`
+                    : 'No schema: only gate 1 runs. Infer schema derives one from the template and samples and binds it (gate 2).';
+            ui.infer.disabled = this.busy || !!src.error;
+            ui.unbind.hidden = !this.schema;
+            ui.unbind.disabled = this.busy;
+
+            // Save (library) or copy (scratch pad).
+            const st = this.saveState();
+            ui.save.hidden = !lib;
+            ui.save.disabled = !st.enabled;
+            ui.save.title = st.enabled ? 'Write the template as a generated, unapproved parser; a person then approves it' : st.reason;
+            ui.copy.disabled = !this.templateText().trim();
+            ui.saveWhy.textContent = lib ? (st.enabled ? 'Saves a generated parser, unapproved until a person approves it.' : st.reason)
+                : 'The scratch pad has no save: copy the template.';
+            this.renderDocInfo();
+        }
+    }
+
+    const api = {
+        MODEL,
+        CHARS_PER_TOKEN,
+        estimateTokens,
+        messagesTokens,
+        cutReferenceDoc,
+        fitPrompt,
+        generateCandidates,
+        refineCandidate,
+        saveState,
+        replaceWarning,
+        failureRows,
+        scratchSamples,
+        provenanceFor,
+        statusText,
+        GeneratePanel: typeof document !== 'undefined' ? GeneratePanel : undefined,
+    };
+    if (node) {
+        module.exports = api;
+    } else {
+        root.EditorGenerate = api;
+    }
+})(typeof window !== 'undefined' ? window : this);

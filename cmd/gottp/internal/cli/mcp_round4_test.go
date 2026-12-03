@@ -17,6 +17,15 @@ import (
 // host name.
 const modelProvenance = "  generator: model\n  allowlist_version: 2\n  model_id: example-model\n"
 
+// heuristicProvenance is a template gottp's heuristic generator made and no
+// person has approved: withheld exactly like a model's (every generated
+// save needs a person's approval).
+const heuristicProvenance = "  generator: heuristic\n  allowlist_version: 2\n  generator_version: generate-core/1\n"
+
+// generatedProvenances are the generated, unapproved provenances each
+// withholding test runs over.
+var generatedProvenances = map[string]string{"model": modelProvenance, "heuristic": heuristicProvenance}
+
 // xTmpl is the fixture's template with the host name in x, matched by re.
 func xTmpl(re string) string {
 	return "<group name=\"hosts*\">\ninterface {{ name | re(\"Gi\\\\S+\") }} host {{ x | re(\"" + re + "\") }}\n</group>\n"
@@ -79,8 +88,14 @@ func leaksIn(r toolResult) bool {
 // variable names, so x hid them from it, and read_parser and parse
 // returned them raw.
 func TestMCPAnonymizeWithholdsModelMade(t *testing.T) {
+	for gen, prov := range generatedProvenances {
+		t.Run(gen, func(t *testing.T) { testAnonymizeWithholds(t, prov) })
+	}
+}
+
+func testAnonymizeWithholds(t *testing.T, prov string) {
 	isolateConfig(t)
-	root := labLibrary(t, modelProvenance)
+	root := labLibrary(t, prov)
 	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
 		t.Fatalf("key new: %+v", r)
 	}
@@ -134,8 +149,14 @@ func TestMCPAnonymizeWithholdsModelMade(t *testing.T) {
 // on a host name starting with c can't tell, by the time the call takes
 // or a limit's error, whether one does.
 func TestMCPUnapprovedListAndTestsRunNoTemplate(t *testing.T) {
+	for gen, prov := range generatedProvenances {
+		t.Run(gen, func(t *testing.T) { testUnapprovedListAndTests(t, prov) })
+	}
+}
+
+func testUnapprovedListAndTests(t *testing.T, prov string) {
 	isolateConfig(t)
-	root := labLibrary(t, modelProvenance)
+	root := labLibrary(t, prov)
 	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
 		t.Fatalf("key new: %+v", r)
 	}
@@ -181,6 +202,7 @@ func TestMCPSampleIDOnWithheldParser(t *testing.T) {
 	for name, prov := range map[string]string{
 		"person-made, guard-blocked": "  generator: human\n",
 		"model-made, unapproved":     modelProvenance,
+		"heuristic, unapproved":      heuristicProvenance,
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := labLibrary(t, prov)

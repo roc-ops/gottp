@@ -456,3 +456,50 @@ func TestImportZipLimits(t *testing.T) {
 		t.Errorf("%d entries must be allowed: %s", bridge.MaxZipEntries, r.Error)
 	}
 }
+
+func TestInferSchemaEqualsEngine(t *testing.T) {
+	lib, err := library.Load(engineFS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := parser.Load(engineFS(), pArpPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := p.InferSchema(parser.InferOptions{NamespaceBase: lib.NamespaceBase(p), Revision: "2026-12-03"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := decode(t, bridge.InferSchema(files(t), pArpPass, bridge.InferOptions{Revision: "2026-12-03"}))
+	if r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	var got bridge.InferResult
+	if err := json.Unmarshal(r.Result, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Passed || got.Module != want.Module || got.Namespace != want.Namespace || got.Schema != string(want.Schema) || got.Template != string(want.Template) {
+		t.Fatalf("got %+v\nwant module %s namespace %s", got, want.Module, want.Namespace)
+	}
+	if !strings.Contains(got.Template, "yang=") {
+		t.Fatalf("no yang= binding:\n%s", got.Template)
+	}
+	// What the inferrer can't describe comes back as passed false, with its message.
+	f := files(t)
+	f[pArpPass+"/template.ttp"] = []byte("<group>\n{{ ip | IP }} {{ mac | MAC }} {{ interface }}\n</group>\n")
+	r = decode(t, bridge.InferSchema(f, pArpPass, bridge.InferOptions{}))
+	if r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	got = bridge.InferResult{}
+	if err := json.Unmarshal(r.Result, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Passed || got.Message == "" || got.Schema != "" {
+		t.Fatalf("got %+v", got)
+	}
+	// A parser that doesn't load is the load error.
+	if r := decode(t, bridge.InferSchema(f, "nowhere/x/y", bridge.InferOptions{})); r.Error == "" {
+		t.Fatal("no error for a missing parser")
+	}
+}

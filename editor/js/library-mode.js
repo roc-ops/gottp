@@ -79,7 +79,7 @@
         pass: 'passes',
         fail: 'fails',
         unapproved: 'has unapproved samples',
-        'model-unapproved': 'unapproved: a model made its template and no person has approved it (neither pass nor fail until approved)',
+        'model-unapproved': 'unapproved: its template was generated (by a model or the heuristic generator) and no person has approved it (neither pass nor fail until approved)',
         unknown: 'not checked',
     };
 
@@ -2008,12 +2008,12 @@
         }
 
         /**
-         * saveGenerated is the save the Generate panel calls (the panel
-         * itself belongs to the LLM generation work): it shows the derived
+         * saveGenerated is the save the Generate panel (js/generate-panel.js)
+         * calls: it shows the derived
          * path, asks before replacing a parser, and writes the template,
          * schema, manifest and samples used, never approved output. req is
          * {platform, software_version, command, template, schema,
-         * provenance: {model_id, model_version, generator_version}, samples:
+         * provenance: {generator, model_id, model_version, generator_version, allowlist_version, reference_doc}, samples:
          * [{name, text, expect_empty}]}. Resolves to the step's result.
          */
         async saveGenerated(req) {

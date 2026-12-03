@@ -97,6 +97,21 @@ func engineParse(_ js.Value, args []js.Value) any {
 	return filesCall(args, func(f bridge.Files) *bridge.Response { return bridge.Parse(f, dir, name, text, expectEmpty) })
 }
 
+// engineInferSchema(files, parserDir, optionsJSON?) → bridge.InferSchema.
+func engineInferSchema(_ js.Value, args []js.Value) any {
+	if len(args) < 2 {
+		return argError(fmt.Errorf("missing argument: parser folder"))
+	}
+	dir := args[1].String()
+	var opts bridge.InferOptions
+	if len(args) >= 3 && args[2].Type() == js.TypeString && args[2].String() != "" {
+		if err := json.Unmarshal([]byte(args[2].String()), &opts); err != nil {
+			return argError(fmt.Errorf("options: %w", err))
+		}
+	}
+	return filesCall(args, func(f bridge.Files) *bridge.Response { return bridge.InferSchema(f, dir, opts) })
+}
+
 // engineImportZip(zip Uint8Array) → {response: JSON string, files: object of
 // path → Uint8Array, or null when nothing was imported}.
 func engineImportZip(_ js.Value, args []js.Value) any {

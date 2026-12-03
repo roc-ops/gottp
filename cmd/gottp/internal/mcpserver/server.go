@@ -82,18 +82,19 @@ const InternalErrorMessage = "internal error"
 
 // ApprovalMessage starts the block of a response that would carry the
 // samples, version evidence or approved outputs of a parser whose current
-// template a model made and no person has approved yet (or failure reports
+// template was generated (heuristic, model or hybrid) and no person has
+// approved yet (or failure reports
 // built from them).
-const ApprovalMessage = "Not returned: a person must approve this parser first. Its current template was made by a model and no person has approved it since, so samples, version evidence, approved outputs and failure reports built from them are not returned over MCP: the sample guard checks them through the template's own variable names, which the model chose. --anonymize doesn't serve it either: the anonymizer finds values through the same variable names. A person can review it and approve it (gottp approve)."
+const ApprovalMessage = "Not returned: a person must approve this parser first. Its current template was generated (by a model or by gottp's heuristic generator) and no person has approved it since, so samples, version evidence, approved outputs and failure reports built from them are not returned over MCP: the sample guard checks them through the template's own variable names, which the generator chose. --anonymize doesn't serve it either: the anonymizer finds values through the same variable names. A person can review it and approve it (gottp approve)."
 
 // WithheldMessage is all check, parse and infer_schema return, before
 // anything reads the samples, when called with a draft template (or parse
 // with a sample name) on a parser whose samples MCP withholds: the sample
-// guard blocks them, or its current template is model-made and no person
-// has approved it. Running the LLM's draft over them, or naming one, would
+// guard blocks them, or its current template was generated and no person
+// has approved it (library.ModelMadeUnapproved). Running the LLM's draft over them, or naming one, would
 // tell what they hold by the reply or by how long it took. The reply ends
 // with " (parser <path>)".
-const WithheldMessage = "Not run: this parser's samples are not returned over MCP (the sample guard blocks them, or its current template is model-made and no person has approved it), so a draft template is not run against them and none of them is parsed by name: the reply, or how long it took, would tell what they hold. A person can review the parser and approve it (gottp approve) or accept safe values (gottp guard accept). A draft template with sample text you supply and no parser id can still be parsed."
+const WithheldMessage = "Not run: this parser's samples are not returned over MCP (the sample guard blocks them, or its current template was generated, by a model or the heuristic generator, and no person has approved it), so a draft template is not run against them and none of them is parsed by name: the reply, or how long it took, would tell what they hold. A person can review the parser and approve it (gottp approve) or accept safe values (gottp guard accept). A draft template with sample text you supply and no parser id can still be parsed."
 
 // GuardBlockMessage starts the whole of a response the sample guard
 // blocks; the paths of the files involved follow it, then GuardBlockAdvice

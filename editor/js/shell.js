@@ -376,7 +376,7 @@
         panelSection(id) {
             const sec = document.getElementById(`panel-${id}`);
             const btn = this.railButtons.find(b => b.dataset.panel === id);
-            // A hidden rail button (Generate, for now) has no panel to open.
+            // A hidden rail button has no panel to open.
             return sec && btn && !btn.hidden ? sec : null;
         }
 
@@ -527,6 +527,7 @@
                 { id: 'inputs.load', title: 'Load input from file…', run: () => app.inputTabs.loadFromFile(app.inputTabs.activeName()), when: scratchInputs },
                 { id: 'inputs.delete', title: 'Delete input', run: () => app.inputTabs.remove(app.inputTabs.activeName()), when: () => scratchInputs() && app.inputTabs.names().length > 1 },
                 { id: 'panel.library', title: 'Show Library panel', run: () => this.openPanel('library') },
+                { id: 'panel.generate', title: 'Show Generate panel', run: () => this.openPanel('generate'), when: () => !!app.generate },
                 { id: 'panel.context', title: 'Show Context panel', run: () => this.openPanel('context') },
                 { id: 'panel.settings', title: 'Show Settings panel', run: () => app.showOptionsModal() },
                 { id: 'panel.close', title: 'Close side panel', run: () => this.openPanel(null), when: () => !!this.openId() },
@@ -534,7 +535,7 @@
                 { id: 'context.lookups', title: 'Lookup tables', run: () => app.showLookupsModal() },
                 { id: 'context.yang', title: 'YANG modules', run: () => app.showYANGModulesModal() },
             ];
-            return list.concat(this.libraryCommands(), this.extraCommands);
+            return list.concat(this.libraryCommands(), this.generateCommands(), this.extraCommands);
         }
 
         /**
@@ -616,6 +617,9 @@
          */
         libraryChanged() {
             this.updateBreadcrumb();
+            if (this.app.generate) {
+                this.app.generate.contextChanged();
+            }
             const open = !!(this.app.library && this.app.library.isOpen());
             if (open && !this.libraryWasOpen && !this.openId()) {
                 this.openPanel('library');
@@ -624,6 +628,36 @@
                 this.setRailBadge('library', 0);
             }
             this.libraryWasOpen = open;
+        }
+
+        /**
+         * Palette commands for the Generate panel's actions, while each can
+         * run (the panel's own buttons decide: a disabled one is left out).
+         */
+        generateCommands() {
+            const g = this.app.generate;
+            if (!g || !g.ui) {
+                return [];
+            }
+            const action = (id, title, btn, run) => ({
+                id: `generate.${id}`,
+                title: `Generate: ${title}`,
+                when: () => !btn.hidden && !btn.disabled,
+                run: () => {
+                    this.openPanel('generate');
+                    run();
+                },
+            });
+            return [
+                action('run', 'Generate a template', g.ui.generate, () => g.generate()),
+                action('downloadModel', 'Download the model', g.ui.modelButton, () => g.downloadModel()),
+                action('refine', 'Refine with feedback', g.ui.refine, () => g.ui.note.focus()),
+                action('inferSchema', 'Infer and bind a schema', g.ui.infer, () => g.inferSchema()),
+                action('unbindSchema', 'Unbind the schema', g.ui.unbind, () => g.unbindSchema()),
+                action('save', 'Save the generated parser (unapproved)', g.ui.save, () => g.save()),
+                action('copy', 'Copy the template', g.ui.copy, () => g.copyTemplate()),
+                action('cancel', 'Cancel', g.ui.cancel, () => g.cancel()),
+            ];
         }
 
         /** Palette commands for the Library panel's actions, while each is shown. */

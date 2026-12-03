@@ -1341,9 +1341,8 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
      * A heuristic candidate has no model fields. Empty fields are left out.
      *
      * The editor's save (LibrarySteps.saveGenerated → library.SaveGenerated)
-     * takes only model_id, model_version and generator_version today: it
-     * records generator "model" and the latest allowlist whatever this says,
-     * and drops reference_doc. The rest is for when it takes them.
+     * records all of it, after checking it: the generator, the model's ids,
+     * the allowlist version and the reference doc's name and hash.
      */
     function buildProvenance(opts = {}) {
         const generator = opts.generator || 'model';
@@ -1382,6 +1381,9 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         heuristicTemplate,
         checkCandidate,
         latestAllowlistVersion,
+        resolveSource,
+        scratchFiles,
+        SCRATCH,
         rankCandidates,
         countGroups,
         digitTokens,
