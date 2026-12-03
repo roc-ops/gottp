@@ -612,3 +612,28 @@ func TestGate2PerInputShape(t *testing.T) {
 		t.Fatalf("gate 2:\n%s", describe(res.Failures))
 	}
 }
+
+// A YANG failure on a multi-input parser's sample names the input whose
+// capture holds its line: the bound group's input.
+func TestGate2YANGErrorNamesInput(t *testing.T) {
+	f := withSchema(t)
+	schema := strings.Replace(miSchema, "leaf status { type string; }", "leaf status { type enumeration { enum up; enum down; } }", 1)
+	schema = strings.Replace(schema, "leaf dev { type string; }", "leaf dev { type int32; }", 1)
+	f["schema.yang"].Data = []byte(schema)
+	f["samples/edge-1/interfaces.txt"].Data = []byte("Gi0/0 192.0.2.1 up\nGi0/1 198.51.100.7 testing\n")
+	res := gate2Of(t, f)
+	type at struct {
+		input string
+		line  int
+	}
+	var got []at
+	for _, g := range res.Failures {
+		if g.Rule != parser.RuleYANGError || g.Sample != "edge-1" || len(g.Lines) != 1 {
+			t.Fatalf("gate 2:\n%s", describe(res.Failures))
+		}
+		got = append(got, at{g.Input, g.Lines[0]})
+	}
+	if want := []at{{"interfaces", 2}, {"version", 2}, {"version", 2}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("failures at %v, want %v:\n%s", got, want, describe(res.Failures))
+	}
+}

@@ -24,10 +24,10 @@ import (
 // gottp parser.
 var (
 	sampleCommands = []command{
-		{"sample add", "[--library <dir>] <parser> <file> [--name <name>] [--version <v> (--evidence <file> | --asserted)] [--expect-empty] [--dry-run]", "add a sample to a parser, unapproved, and show what the sample guard finds in it (a person step)", runSampleAdd},
+		{"sample add", "[--library <dir>] <parser> <file> [--name <name>] [--version <v> (--evidence <file> | --asserted)] [--expect-empty] [--dry-run] | [--library <dir>] <parser> --name <name> --input <input>=<file>... [--version-input <input> | --version <v> (--evidence <file> | --asserted)] [--expect-empty-input <input>]... [--dry-run]", "add a sample (or a multi-input parser's sample set) to a parser, unapproved, and show what the sample guard finds in it (a person step)", runSampleAdd},
 	}
 	parserCommands = []command{
-		{"parser new", "[--library <dir>] --platform <name> --version <v> --command <cmd> --template <file> [--dry-run]", "create a new, human-made parser from a template (a person step)", runParserNew},
+		{"parser new", "[--library <dir>] --platform <name> --version <v> (--command <cmd> | --name <name> --input <input>=<command>...) --template <file> [--sample <name> --sample-input <input>=<file>... [--version-input <input> | --evidence <file> | --asserted] [--expect-empty-input <input>]...] [--dry-run]", "create a new, human-made parser from a template: a single-command parser, or a multi-input parser with an optional first sample set (a person step)", runParserNew},
 	}
 )
 
@@ -87,18 +87,34 @@ func (e *env) readInput(what, name string) ([]byte, error) {
 func runSampleAdd(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
-	name := fl.String("name", "", "the sample's name (default: the file's name without its extension, cleaned); never a device's host name")
+	name := fl.String("name", "", "the sample's name (default: the file's name without its extension, cleaned; required for a sample set); never a device's host name")
 	version := fl.String("version", "", "the sample's software version (default: unknown); needs --evidence or --asserted")
 	evidence := fl.String("evidence", "", "a file holding version evidence (such as show version output) that confirms --version; stored as evidence/<name>-version.txt")
 	asserted := fl.Bool("asserted", false, "--version is what a person says, unconfirmed by evidence")
-	expectEmpty := fl.Bool("expect-empty", false, "the command legitimately prints nothing to record")
+	expectEmpty := fl.Bool("expect-empty", false, "the command legitimately prints nothing to record (a single-command parser's sample)")
+	var inputs, emptyInputs stringList
+	fl.Var(&emptyInputs, "expect-empty-input", "a multi-input parser's `input` whose capture in the set legitimately has nothing to record; may be given more than once")
+	fl.Var(&inputs, "input", "a multi-input parser's capture, as `input=file`: give one for each declared input, in place of the sample file")
+	versionInput := fl.String("version-input", "", "a multi-input parser's `input` whose capture in the set shows the sample's software version (version_source input): the version is the parser's")
 	dryRun := fl.Bool("dry-run", false, "check, show the files and the guard's findings, and write nothing")
 	pos, err := e.parse(fl, args, 2)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 2 {
-		return broken("want a parser and a sample file (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
+	multi := len(inputs) > 0
+	switch {
+	case multi && len(pos) != 1:
+		return broken("want a parser, and its sample set as --input input=file, with no sample file (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
+	case !multi && len(pos) != 2:
+		return broken("want a parser and a sample file, or a multi-input parser's sample set as --input input=file (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
+	case !multi && *versionInput != "":
+		return broken("--version-input names a capture of a multi-input parser's sample set: give the set with --input input=file")
+	case !multi && len(emptyInputs) > 0:
+		return broken("--expect-empty-input marks a capture in a multi-input parser's sample set, which is given as --name <set> --input <input>=<file>... in place of a sample file (a single-command parser's sample is marked with --expect-empty instead)")
+	case multi && *expectEmpty:
+		return broken("a multi-input parser's sample set is marked expect-empty by input: use --expect-empty-input <input>")
+	case multi && *name == "":
+		return broken("--name is required for a sample set: there is no one file to take it from")
 	}
 	id, err := library.ParseID(strings.TrimPrefix(strings.TrimRight(pos[0], "/"), "./"))
 	if err != nil {
@@ -107,8 +123,12 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	if id.Sample != "" {
 		return broken("%s names a sample; give the parser, %s, and name the sample with --name", id, id.ParserDir())
 	}
-	req := &parser.AddSampleRequest{Name: *name, SoftwareVersion: *version, ExpectEmpty: *expectEmpty}
+	req := &parser.AddSampleRequest{Name: *name, SoftwareVersion: *version, ExpectEmpty: *expectEmpty, ExpectEmptyInputs: emptyInputs}
 	switch {
+	case *versionInput != "" && (*version != "" || *evidence != "" || *asserted):
+		return broken("--version-input takes the version from the set's own capture: give it alone, without --version, --evidence or --asserted")
+	case *versionInput != "":
+		req.VersionSource, req.VersionInput = parser.VersionFromInput, *versionInput
 	case *evidence != "" && *asserted:
 		return broken("give --evidence or --asserted, not both")
 	case *version == "" && (*evidence != "" || *asserted):
@@ -120,7 +140,11 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	case *asserted:
 		req.VersionSource = parser.VersionAsserted
 	default:
-		return broken("say how --version %q is known: --evidence <file> (confirmed) or --asserted (a person says so)", *version)
+		hint := ""
+		if multi {
+			hint = ", or --version-input <input> (the set's own capture)"
+		}
+		return broken("say how --version %q is known: --evidence <file> (confirmed) or --asserted (a person says so)%s", *version, hint)
 	}
 	if req.Name == "" {
 		base := filepath.Base(pos[1])
@@ -144,7 +168,11 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	if err := guardName("the sample name", req.Name, "pass another --name <name>"); err != nil {
 		return err
 	}
-	if req.Text, err = e.readInput("sample", pos[1]); err != nil {
+	if multi {
+		if req.Inputs, err = e.readSet(inputs); err != nil {
+			return err
+		}
+	} else if req.Text, err = e.readInput("sample", pos[1]); err != nil {
 		return err
 	}
 	if *evidence != "" {
@@ -173,6 +201,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	case err != nil:
 		return broken("%s: %v", id, err)
 	}
+	multiParser := len(req.Inputs) > 0
 
 	var created, replaced []library.File
 	before := map[string][]byte{}
@@ -206,6 +235,10 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	note := ""
+	if multiParser {
+		note = MultiInputGuardNote
+	}
 
 	if e.format == "json" {
 		return e.json(struct {
@@ -213,12 +246,13 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 			Files         []string      `json:"files"`
 			FormatVersion int           `json:"format_version"`
 			Guard         *guard.Result `json:"guard"`
+			GuardNote     string        `json:"guard_note,omitempty"`
 			Kind          string        `json:"kind"`
 			LibraryDigest string        `json:"library_digest"` // before the write; Guard's is after it
 			LibraryID     string        `json:"library_id"`
 			Parser        string        `json:"parser"`
 			Sample        string        `json:"sample"`
-		}{*dryRun, res.Paths, res.FormatVersion, g, res.Kind, res.LibraryDigest, res.LibraryID, res.Parser, res.Sample})
+		}{*dryRun, res.Paths, res.FormatVersion, g, note, res.Kind, res.LibraryDigest, res.LibraryID, res.Parser, res.Sample})
 	}
 	verb := "wrote"
 	if *dryRun {
@@ -232,8 +266,60 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	} else {
 		e.printf("added sample %s to %s, unapproved: approve it with gottp approve %s/samples/%s\n", res.Sample, res.Parser, res.Parser, res.Sample)
 	}
-	e.printWrittenGuard(g)
+	if multiParser {
+		e.printMultiInputGuard(g)
+	} else {
+		e.printWrittenGuard(g)
+	}
 	return nil
+}
+
+// MultiInputGuardNote is what sample add and parser new print, in place of
+// the guard's blocking problems, for a multi-input parser's new files: the
+// guard can't check a set of captures by variable yet (#477 slice 4).
+const MultiInputGuardNote = "multi-input samples are checked by the guard from slice 4 of #477; until then the guard blocks them, so exports and MCP stay blocked. The pattern layer still scanned each file."
+
+// printMultiInputGuard lists what the guard found in a multi-input
+// parser's new files, then MultiInputGuardNote in place of the problems
+// the guard gives every capture and approved output of such a parser
+// (guard.MultiInputMessage). Any other finding or problem is listed.
+func (e *env) printMultiInputGuard(g *guard.Result) {
+	rest := *g
+	rest.Problems = nil
+	for _, p := range g.Problems {
+		if p.Message != guard.MultiInputMessage {
+			rest.Problems = append(rest.Problems, p)
+		}
+	}
+	printFindings(e.inv.Stdout, &rest)
+	if n := len(rest.Findings); n > 0 {
+		e.printf("\nThe sample guard's pattern layer finds %d %s in these files (%d accepted): anonymize them (gottp anonymize, once it takes multi-input parsers) or accept each safe one (gottp guard accept <file> --value <value> --kind <kind> --reason <why>) before they leave this machine.\n",
+			n, plural(n, "value", "values"), g.Accepted)
+	} else if len(rest.Problems) > 0 {
+		e.printf("\nThe sample guard couldn't check these files: %d %s.\n", len(rest.Problems), plural(len(rest.Problems), "problem", "problems"))
+	}
+	e.printf("Note: %s\n", MultiInputGuardNote)
+}
+
+// readSet reads a multi-input parser's sample set, given as input=file
+// flags, byte for byte. An input given twice is refused.
+func (e *env) readSet(inputs []string) (map[string][]byte, error) {
+	set := map[string][]byte{}
+	for _, in := range inputs {
+		name, file, ok := strings.Cut(in, "=")
+		if !ok || name == "" || file == "" {
+			return nil, broken("--input %q: want input=file", in)
+		}
+		if _, dup := set[name]; dup {
+			return nil, broken("--input %s is given twice", name)
+		}
+		data, err := e.readInput("the capture of input "+name, file)
+		if err != nil {
+			return nil, err
+		}
+		set[name] = data
+	}
+	return set, nil
 }
 
 // guardWritten runs the sample guard over the files a step wrote, or would
@@ -275,13 +361,45 @@ func (e *env) printWrittenGuard(g *guard.Result) {
 }
 
 // guardName refuses a name the sample guard's pattern layer flags as a
-// file name (an address, a MAC, an email, a dotted host name): it would
-// name a file or folder, and names are shown unmasked in paths and
-// messages. A name holding '/' or '\\' is split there, and each element
-// (other than an empty one, "." and "..") is scanned, so a separator never
-// hides a flagged value. A scan that can't run refuses too. The error shows
-// only the guard's masked preview.
+// file name (an address, a MAC, an email, a dotted host name), as it is or
+// in its cleaned form (parser.CleanName), which is what names a folder or
+// file: "rtr1 corp lab zz" and "10 1 2 3" become a dashed host name and
+// address only once cleaned. It would name a file or folder, and names
+// are shown unmasked in paths and messages. A name holding '/' or '\\' is
+// split there, and each element (other than an empty one, "." and "..")
+// is scanned, so a separator never hides a flagged value. A scan that
+// can't run refuses too. The error shows only the guard's masked preview.
 func guardName(what, name, hint string) error {
+	return guardNameAs(what, name, hint, false)
+}
+
+// guardVersionName is guardName for a software version, which names a
+// parser's version folder: the cleaned form keeps the guard's exemption
+// for that folder (#487), where the address rule is skipped (a four-part
+// version such as 9.12.4.37 makes 9-12-4-37). The version as given is
+// checked as any name.
+func guardVersionName(what, name, hint string) error {
+	return guardNameAs(what, name, hint, true)
+}
+
+func guardNameAs(what, name, hint string, versionFolder bool) error {
+	if err := scanName(what, name, hint, ""); err != nil {
+		return err
+	}
+	clean := parser.CleanName(name)
+	if clean == "" || clean == name {
+		return nil
+	}
+	skip := ""
+	if versionFolder {
+		skip = guard.KindIPv4
+	}
+	return scanName(what, clean, hint, skip)
+}
+
+// scanName is guardName on one form of a name, leaving out findings of
+// the kind skip.
+func scanName(what, name, hint, skip string) error {
 	for _, el := range strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if el == "." || el == ".." {
 			continue
@@ -294,11 +412,12 @@ func guardName(what, name, hint string) error {
 		if err != nil {
 			return broken("%s can't be checked by the sample guard (%v); %s", what, err, hint)
 		}
-		if len(g.Findings) == 0 {
-			continue
+		for _, f := range g.Findings {
+			if f.Kind == skip {
+				continue
+			}
+			return broken("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)
 		}
-		f := g.Findings[0]
-		return broken("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)
 	}
 	return nil
 }
@@ -315,25 +434,112 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	libFlag := libraryFlag(fl)
 	platform := fl.String("platform", "", "the platform, exactly as its platform.yaml says it (a new platform gets a platform.yaml)")
 	version := fl.String("version", "", "the software version, or unknown")
-	cmd := fl.String("command", "", "the full command, with no alias expansion")
+	cmd := fl.String("command", "", "the full command, with no alias expansion (a single-command parser)")
+	name := fl.String("name", "", "a multi-input parser's name, which says what it joins (such as \"interfaces with version\"); its folder is the cleaned name")
+	var inputs, sampleInputs, emptyInputs stringList
+	fl.Var(&inputs, "input", "a multi-input parser's input, as `input=\"command\"` (the full command its capture comes from); give at least two")
 	tmpl := fl.String("template", "", "the template file, written as template.ttp")
+	sample := fl.String("sample", "", "a multi-input parser's first sample set's name (optional); never a device's host name")
+	fl.Var(&sampleInputs, "sample-input", "a capture of the first sample set, as `input=file`: one for each declared input")
+	versionInput := fl.String("version-input", "", "the first sample set's `input` whose capture shows its software version (version_source input); the version is --version")
+	evidence := fl.String("evidence", "", "a file holding version evidence that confirms --version for the first sample set; stored as evidence/<sample>-version.txt")
+	asserted := fl.Bool("asserted", false, "the first sample set's version is --version, as a person says, unconfirmed")
+	fl.Var(&emptyInputs, "expect-empty-input", "an `input` whose capture in the first sample set legitimately has nothing to record; may be given more than once")
+	expectEmpty := fl.Bool("expect-empty", false, "not for parser new: a single-command parser's samples are added with gottp sample add, and a first sample set's captures are marked with --expect-empty-input <input>")
 	dryRun := fl.Bool("dry-run", false, "check, show the files, and write nothing")
 	if _, err := e.parse(fl, args, 0); err != nil {
 		return err
 	}
-	for _, f := range []struct{ flag, v string }{{"--platform", *platform}, {"--version", *version}, {"--command", *cmd}, {"--template", *tmpl}} {
+	multi := *name != "" || len(inputs) > 0
+	required := []struct{ flag, v string }{{"--platform", *platform}, {"--version", *version}, {"--template", *tmpl}}
+	if multi {
+		required = append(required, struct{ flag, v string }{"--name", *name})
+	} else {
+		required = append(required, struct{ flag, v string }{"--command", *cmd})
+	}
+	for _, f := range required {
 		if f.v == "" {
 			return broken("%s is required (usage: gottp %s %s)", f.flag, e.cmd.name, e.cmd.args)
 		}
 	}
-	for _, f := range []struct{ what, v string }{{"--platform", *platform}, {"--version", *version}, {"--command", *cmd}} {
-		if err := guardName(f.what, f.v, "folders are named after it"); err != nil {
+	sampleFlags := *sample != "" || len(sampleInputs) > 0 || *versionInput != "" || *evidence != "" || *asserted || len(emptyInputs) > 0
+	switch {
+	case multi && *cmd != "":
+		return broken("give --command (a single-command parser) or --name and --input (a multi-input parser), not both")
+	case *expectEmpty && multi:
+		return broken("a multi-input parser's sample set is marked expect-empty by input: use --expect-empty-input <input>")
+	case *expectEmpty:
+		return broken("--expect-empty marks a single-command parser's sample: add it with gottp sample add <parser> <file> --expect-empty")
+	case multi && len(inputs) < parser.MinInputs:
+		return broken("a multi-input parser declares at least %d inputs: --input <input>=\"<command>\" for each", parser.MinInputs)
+	case !multi && sampleFlags:
+		return broken("a first sample set is for a multi-input parser: add a single-command parser's samples with gottp sample add")
+	case sampleFlags && (*sample == "" || len(sampleInputs) == 0):
+		return broken("a first sample set needs --sample <name> and its captures as --sample-input <input>=<file>")
+	}
+	title := []struct{ what, v string }{{"--platform", *platform}, {"--version", *version}, {"--command", *cmd}}
+	if multi {
+		title[2] = struct{ what, v string }{"--name", *name}
+	}
+	for _, f := range title {
+		check := guardName
+		if f.what == "--version" {
+			check = guardVersionName
+		}
+		if err := check(f.what, f.v, "folders are named after it"); err != nil {
 			return err
+		}
+	}
+	req := &library.NewParserRequest{Platform: *platform, SoftwareVersion: *version, Command: *cmd, Name: *name, Created: e.now()}
+	if multi {
+		req.Inputs = map[string]string{}
+		for _, in := range inputs {
+			n, c, ok := strings.Cut(in, "=")
+			if !ok || n == "" || c == "" {
+				return broken("--input %q: want input=\"command\"", in)
+			}
+			if _, dup := req.Inputs[n]; dup {
+				return broken("--input %s is given twice", n)
+			}
+			// An input name names every capture file of the parser.
+			if err := guardName("--input "+n, n, "choose another input name"); err != nil {
+				return err
+			}
+			req.Inputs[n] = c
 		}
 	}
 	text, err := e.readInput("template", *tmpl)
 	if err != nil {
 		return err
+	}
+	req.Template = string(text)
+	if *sample != "" {
+		sreq := &parser.AddSampleRequest{Name: *sample, ExpectEmptyInputs: emptyInputs}
+		switch {
+		case *versionInput != "" && (*evidence != "" || *asserted), *evidence != "" && *asserted:
+			return broken("say how the first sample set's version is known once: --version-input <input>, --evidence <file> or --asserted")
+		case *versionInput != "":
+			sreq.SoftwareVersion, sreq.VersionSource, sreq.VersionInput = *version, parser.VersionFromInput, *versionInput
+		case *evidence != "":
+			sreq.SoftwareVersion, sreq.VersionSource = *version, parser.VersionFromEvidence
+			if sreq.Evidence, err = e.readInput("version evidence", *evidence); err != nil {
+				return err
+			}
+		case *asserted:
+			sreq.SoftwareVersion, sreq.VersionSource = *version, parser.VersionAsserted
+		default:
+			sreq.SoftwareVersion, sreq.VersionSource = parser.UnknownSoftwareVersion, parser.VersionUnknown
+		}
+		if err := parser.CheckNewSampleName(sreq.Name); err != nil {
+			return broken("--sample: %v", err)
+		}
+		if err := guardName("the sample name", sreq.Name, "pass another --sample <name>"); err != nil {
+			return err
+		}
+		if sreq.Inputs, err = e.readSet(sampleInputs); err != nil {
+			return err
+		}
+		req.Sample = sreq
 	}
 	root, err := e.findLibrary(*libFlag)
 	if err != nil {
@@ -346,9 +552,7 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 		return err
 	}
 	defer unlock()
-	res, err := library.NewParser(os.DirFS(root), &library.NewParserRequest{
-		Platform: *platform, SoftwareVersion: *version, Command: *cmd, Template: string(text), Created: e.now(),
-	})
+	res, err := library.NewParser(os.DirFS(root), req)
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):
@@ -369,18 +573,24 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	note := ""
+	if multi {
+		note = MultiInputGuardNote
+	}
 	if e.format == "json" {
 		return e.json(struct {
 			DryRun        bool          `json:"dry_run"`
 			Files         []string      `json:"files"`
 			FormatVersion int           `json:"format_version"`
 			Guard         *guard.Result `json:"guard"`
+			GuardNote     string        `json:"guard_note,omitempty"`
 			Kind          string        `json:"kind"`
 			LibraryDigest string        `json:"library_digest"` // before the write; Guard's is after it
 			LibraryID     string        `json:"library_id"`
 			NewPlatform   bool          `json:"new_platform"`
 			Parser        string        `json:"parser"`
-		}{*dryRun, res.Paths, res.FormatVersion, g, res.Kind, res.LibraryDigest, res.LibraryID, res.NewPlatform, res.Parser})
+			Sample        string        `json:"sample,omitempty"`
+		}{*dryRun, res.Paths, res.FormatVersion, g, note, res.Kind, res.LibraryDigest, res.LibraryID, res.NewPlatform, res.Parser, res.Sample})
 	}
 	verb := "wrote"
 	if *dryRun {
@@ -389,10 +599,20 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	for _, p := range res.Paths {
 		e.printf("%s %s\n", verb, filepath.Join(root, filepath.FromSlash(p)))
 	}
-	if !*dryRun {
+	switch {
+	case *dryRun:
+	case res.Sample != "":
+		e.printf("created parser %s with sample set %s, unapproved: approve it with gottp approve %s/samples/%s\n", res.Parser, res.Sample, res.Parser, res.Sample)
+	case multi:
+		e.printf("created parser %s; add sample sets with gottp sample add %s --name <name> --input <input>=<file>...\n", res.Parser, res.Parser)
+	default:
 		e.printf("created parser %s; add samples with gottp sample add %s <file>\n", res.Parser, res.Parser)
 	}
-	e.printWrittenGuard(g)
+	if multi {
+		e.printMultiInputGuard(g)
+	} else {
+		e.printWrittenGuard(g)
+	}
 	return nil
 }
 
