@@ -23,6 +23,13 @@
 // the guard; CheckOutput guards the exact bytes of a command's JSON output.
 // A finding never carries its value, only a masked Preview.
 //
-// The package reads through io/fs.FS and never writes: Accept returns the new
-// guard.yaml for its caller to write. See docs/PARSER_LIBRARY.md.
+// The anonymizer (Anonymize, Anonymizer) replaces findings in samples,
+// version evidence and approved outputs with consistent, same-shaped fakes
+// made from a library's key by a keyed HMAC-SHA-256, self-checks the result
+// (the parse and a guard re-scan), and returns the files with the originals
+// and the reverse mapping apart. The key is an input and the mapping an
+// output: the package stores neither.
+//
+// The package reads through io/fs.FS and never writes: Accept and Anonymize
+// return files for their caller to write. See docs/PARSER_LIBRARY.md.
 package guard
