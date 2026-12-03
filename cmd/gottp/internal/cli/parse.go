@@ -26,7 +26,7 @@ func runParse(_ context.Context, e *env, args []string) error {
 	var inputs, emptyInputs stringList
 	fl.Var(&inputs, "input", "a multi-input parser's capture, as `name=file`: give one for each declared input, in place of the sample file")
 	fl.Var(&emptyInputs, "expect-empty-input", "a multi-input parser's `input` whose capture legitimately has nothing to record (as a manifest's expect_empty list marks it); may be given more than once")
-	setName := fl.String("name", "input", "the sample set's name, with --input")
+	setName := fl.String("name", "set", "the sample set's name, with --input")
 	pos, err := e.parse(fl, args, 2)
 	if err != nil {
 		return err
@@ -167,7 +167,9 @@ func describeFailure(f parser.Failure) string {
 	if f.Sample != "" {
 		s := f.Sample
 		if f.Input != "" {
-			s += " " + f.Input
+			// A multi-input parser's sample set and its capture, told
+			// apart: "set lab, input version line 2".
+			s = "set " + f.Sample + ", input " + f.Input
 		}
 		if len(f.Lines) > 0 {
 			s += fmt.Sprintf(" line %d", f.Lines[0])

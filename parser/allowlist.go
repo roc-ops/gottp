@@ -41,7 +41,8 @@ type Allowlist struct {
 	//	               parser's top-level group, and nowhere else
 	//	               (enforced by gate 1's input-routing rule, which
 	//	               fails every template, so not repeated as a
-	//	               breach)
+	//	               breach; on a single-command parser the
+	//	               attribute is a breach, as in earlier versions)
 	GroupAttributeConditions map[string]string `json:"group_attribute_conditions,omitempty"`
 	// MaxGroupDepth caps group nesting: a top-level group is depth 1.
 	MaxGroupDepth int `json:"max_group_depth"`

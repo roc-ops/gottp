@@ -13,4 +13,7 @@ and every host name is made up.
 | `routing-unread-input` | declaring `clock`, which no group reads |
 | `routing-nested-input` | `input=` on a nested group, which TTP ignores |
 | `routing-input-tag` | an `<input>` tag |
-| `show-version` | a single-command parser with `input=` |
+
+`show-version` is the single-command control: its `input="version"` names no
+capture, so gate 1 gives an `allowlist` warning and an `unmatched-line`
+failure, as before multi-input parsers, and no `input-routing` failure.

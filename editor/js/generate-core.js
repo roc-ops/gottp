@@ -930,7 +930,7 @@
     const GATE1_RULES = new Set(['compile', 'parse', 'unmatched-line', 'ignore-outside-void', 'ignore-pattern', 'catch-all',
         'uncaptured-digits', 'outside-group', 'double-match', 'dropped-match', 'allowlist', 'input-routing']);
     /** Gate 2's rule ids (parser/gate2.go), with the check's schema-missing. */
-    const GATE2_RULES = new Set(['schema-module', 'schema-binding', 'yang-error', 'yang-warning', 'empty-output', 'expect-empty', 'input-group-name', 'non-finite-number', 'schema-missing']);
+    const GATE2_RULES = new Set(['schema-module', 'schema-binding', 'yang-error', 'yang-warning', 'empty-output', 'expect-empty', 'input-group-name', 'input-output-shape', 'non-finite-number', 'schema-missing']);
 
     const SCRATCH = { platform: 'generate', dir: 'generate/unknown/candidate', command: 'candidate' };
     const SCRATCH_ID = '00000000-0000-4000-8000-000000000000';

@@ -62,8 +62,9 @@ const (
 	// data, has exactly one input= naming a declared input, every
 	// declared input is read by at least one top-level group, no nested
 	// group has input= (TTP routes only top-level groups) and the template
-	// has no <input> tag. A single-command parser's template has no
-	// input= at all. It fails every template, generated or not.
+	// has no <input> tag. It applies only to multi-input parsers (a
+	// single-command parser's input= is an allowlist breach, as before
+	// multi-input parsers), and fails every template, generated or not.
 	RuleInputRouting = "input-routing"
 )
 
@@ -391,6 +392,11 @@ func (g *gate1) allowlistStatic() {
 			switch {
 			case !ok:
 				g.breach(nil, line, text, "group attribute %s= is not on the template allowlist", name)
+			case g.allow.GroupAttributeConditions[name] == conditionInputRouting && !g.p.Manifest.MultiInput():
+				// input= is allowed only to route a multi-input parser's
+				// groups; a single-command parser keeps the verdict of
+				// the versions before it was allowed.
+				g.breach(nil, line, text, "group attribute %s= is not on the template allowlist for a single-command parser (only a multi-input parser's top-level groups route to inputs)", name)
 			case len(allowed) > 0 && !containsString(allowed, value):
 				g.breach(nil, line, text, "group attribute %s=%q is not on the template allowlist (allowed: %s)", name, value, quoteAll(allowed))
 			}
@@ -742,23 +748,25 @@ func inputAttr(cg *compiler.CompiledGroup) (string, bool) {
 
 // inputRouting checks RuleInputRouting: a multi-input parser's template
 // routes every top-level group to exactly one declared input and reads
-// every declared input; a single-command parser's template routes none.
+// every declared input. It doesn't apply to a single-command parser.
 func (g *gate1) inputRouting() {
 	m := g.p.Manifest
 	at := func(gr *tmplGroup, format string, args ...any) {
 		g.fail(Failure{Rule: RuleInputRouting, Message: fmt.Sprintf(format, args...), TemplateLine: gr.tagLine, TemplateText: g.templateLine(gr.tagLine)})
 	}
 	if !m.MultiInput() {
-		g.eachGroup(func(gr *tmplGroup) {
-			if v, ok := inputAttr(gr.cg); ok {
-				at(gr, "group %s has input=%q, but a single-command parser parses one capture, which no named input holds, so the group never parses it: remove input= (only a multi-input parser's top-level groups route to inputs)", groupLabel(gr.cg), v)
-			}
-		})
+		// A single-command parser's input= is an allowlist breach
+		// (allowlistStatic), as it was before multi-input parsers.
 		return
 	}
 	names := m.InputNames()
 	declared := quoteAll(names)
+	// loose is set when a top-level group may parse more than one input
+	// (an <input> tag, a group with no input=, or a list), so an input no
+	// group names may still be parsed.
+	loose := false
 	if len(g.info.compiled.Inputs) > 0 {
+		loose = true
 		n := g.info.find(0, func(s string) bool { return strings.Contains(strings.ToLower(s), "<input") }) + 1
 		g.fail(Failure{Rule: RuleInputRouting, Message: "an <input> tag in a multi-input parser's template adds or reorders inputs: a multi-input parser's inputs are the manifest's declared inputs (" + declared + "); remove the tag", TemplateLine: n, TemplateText: g.templateLine(n)})
 	}
@@ -767,8 +775,10 @@ func (g *gate1) inputRouting() {
 		v, ok := inputAttr(gr.cg)
 		switch {
 		case !ok:
+			loose = true
 			at(gr, "top-level group %s has no input=, so it parses every capture of the sample set: route it to one declared input with input=\"<name>\" (declared: %s)", groupLabel(gr.cg), declared)
 		case strings.Contains(v, ","):
+			loose = true
 			at(gr, "top-level group %s has input=%q, which names more than one input: route each top-level group to exactly one declared input (declared: %s), with a group per input", groupLabel(gr.cg), v, declared)
 		case m.Inputs[v] == "":
 			at(gr, "top-level group %s has input=%q, which isn't a declared input (declared: %s)", groupLabel(gr.cg), v, declared)
@@ -787,7 +797,11 @@ func (g *gate1) inputRouting() {
 		nested(gr.children)
 	}
 	for _, name := range names {
-		if !read[name] {
+		switch {
+		case read[name]:
+		case loose:
+			g.fail(Failure{Rule: RuleInputRouting, Message: fmt.Sprintf("declared input %q (%s) is named by no top-level group's input=: route a group to it with input=%q, or remove the input from %s", name, m.Inputs[name], name, ManifestFile)})
+		default:
 			g.fail(Failure{Rule: RuleInputRouting, Message: fmt.Sprintf("declared input %q (%s) is read by no top-level group, so its captures are never parsed: route a group to it with input=%q, or remove the input from %s", name, m.Inputs[name], name, ManifestFile)})
 		}
 	}

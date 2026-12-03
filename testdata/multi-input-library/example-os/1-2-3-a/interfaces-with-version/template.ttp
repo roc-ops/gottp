@@ -3,5 +3,5 @@
 </group>
 <group name="ver" input="version">
 Example OS Software, Version {{ version }}
-{{ hostname }} uptime is {{ uptime | ORPHRASE }}
+{{ dev }} uptime is {{ uptime | ORPHRASE }}
 </group>

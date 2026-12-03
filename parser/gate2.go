@@ -45,6 +45,10 @@ const (
 	// parser that read different inputs share a name (their first path
 	// segment), so one name would stand for two inputs' records.
 	RuleInputGroupName = "input-group-name"
+	// RuleInputOutputShape: a multi-input parser's output for a sample
+	// isn't one element per input (results="per_template", or an <input>
+	// tag), so gate 2 can't judge each input's records.
+	RuleInputOutputShape = "input-output-shape"
 	// RuleNonFiniteNumber: the output holds NaN or an infinity, which JSON
 	// can't hold (Python TTP writes them as NaN and Infinity, which aren't
 	// JSON). A gate 2 failure when gate 2 runs, else a gate 1 failure.
@@ -373,20 +377,14 @@ func (r *engineRun) run(s Sample) *sampleRun {
 // input by input: each input's element of the output (data) must have a
 // record unless the sample lists the input under expect_empty, and must
 // have none if it does. When the elements can't be told apart (an <input>
-// tag, which gate 1 fails, or output of another shape) the output is
-// judged as a whole: empty unless every input is listed.
+// tag, which gate 1 fails, or output of another shape, such as
+// results="per_template") it fails RuleInputOutputShape rather than
+// judging the output as a whole.
 func (r *engineRun) emptyInputs(s Sample, data any) []Failure {
 	listed := s.Meta.ExpectEmpty.Inputs
 	elems, ok := data.([]any)
 	if !ok || r.inputOrder == nil || len(elems) != len(r.inputOrder) {
-		all := len(listed) == len(s.Inputs)
-		switch empty := emptyOutput(data); {
-		case empty && !all:
-			return []Failure{{Rule: RuleEmptyOutput, Message: "no bound group made a record from this sample set, so nothing in it was checked against " + SchemaFile + ": fix the template, or list the inputs whose capture legitimately prints nothing under the sample's expect_empty in " + ManifestFile, Sample: s.Name}}
-		case !empty && all:
-			return []Failure{{Rule: RuleExpectEmpty, Message: "the sample lists every input under expect_empty in " + ManifestFile + ", but the output has records: remove the inputs that have records from the list, or fix the template", Sample: s.Name}}
-		}
-		return nil
+		return []Failure{{Rule: RuleInputOutputShape, Message: fmt.Sprintf("the output isn't one element per input (%d declared), so gate 2 can't tell which input's capture made which records, or judge expect_empty: route each top-level group to one declared input, and drop results=\"per_template\" and any <input> tag", len(s.Inputs)), Sample: s.Name}}
 	}
 	var out []Failure
 	for i, name := range r.inputOrder {

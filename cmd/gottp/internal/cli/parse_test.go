@@ -268,8 +268,13 @@ func TestParseMultiInput(t *testing.T) {
 
 	// A gate 1 failure names the sample set and the capture.
 	r = run(t, root, args(in("interfaces", "intf.txt"), in("version", "odd.txt"), []string{"--name", "lab"})...)
-	if r.code != 1 || !strings.Contains(r.stderr, "FAIL unmatched-line (lab version line 2)") {
+	if r.code != 1 || !strings.Contains(r.stderr, "FAIL unmatched-line (set lab, input version line 2)") {
 		t.Errorf("gate 1 failure: %+v", r)
+	}
+	// Without --name the set is "set", told apart from the input.
+	r = run(t, root, args(in("interfaces", "intf.txt"), in("version", "odd.txt"))...)
+	if r.code != 1 || !strings.Contains(r.stderr, "FAIL unmatched-line (set set, input version line 2)") || !strings.Contains(r.stderr, "failed on set\n") {
+		t.Errorf("gate 1 failure, default name: %+v", r)
 	}
 	// --expect-empty-input marks an empty capture (no schema, so gate 2
 	// doesn't run; the flag is accepted and the parse passes).

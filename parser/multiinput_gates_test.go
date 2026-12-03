@@ -41,7 +41,6 @@ func TestInputRoutingFixtures(t *testing.T) {
 		{"routing-unread-input", `declared input "clock" (show clock) is read by no top-level group`, 0},
 		{"routing-nested-input", `nested group "v" has input="version", which TTP ignores`, 3},
 		{"routing-input-tag", `an <input> tag in a multi-input parser's template`, 1},
-		{"show-version", `group "ver" has input="version", but a single-command parser parses one capture`, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.dir, func(t *testing.T) {
@@ -75,6 +74,22 @@ func TestInputRoutingFixtures(t *testing.T) {
 			}
 			checkResultFits(t, cr)
 		})
+	}
+}
+
+// The routing library's single-command control keeps its pre-v3 verdict:
+// an allowlist warning and an unmatched line, no input-routing failure.
+func TestInputRoutingSingleCommandControl(t *testing.T) {
+	p, err := parser.Load(os.DirFS(multiInputRouting), "example-os/1-2-3-a/show-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := p.Gate1()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routingFailures(res.Failures)) != 0 || len(res.Failures) != 1 || res.Failures[0].Rule != parser.RuleUnmatchedLine || len(res.Warnings) != 1 || res.Warnings[0].Rule != parser.RuleAllowlist {
+		t.Fatalf("failures:\n%s\nwarnings:\n%s", describe(res.Failures), describe(res.Warnings))
 	}
 }
 
@@ -229,7 +244,7 @@ const miSchema = `module example-os-1-2-3-a-interfaces-with-version {
     }
     container ver {
       leaf version { type string; }
-      leaf hostname { type string; }
+      leaf dev { type string; }
       leaf uptime { type string; }
     }
   }
@@ -475,7 +490,7 @@ Interface IP Status {{ _start_ }}
 </group>
 <group name="ver" input="version">
 Example OS Software, Version {{ version }}
-{{ hostname }} uptime is {{ uptime | ORPHRASE }}
+{{ dev }} uptime is {{ uptime | ORPHRASE }}
 </group>
 `)
 	f["samples/edge-1/interfaces.txt"].Data = []byte("Interface IP Status\nGi0/0 192.0.2.1 up\nGi0/1 198.51.100.7 down\n")
@@ -501,5 +516,99 @@ Example OS Software, Version {{ version }}
 	b, _ := json.Marshal(pr.Report)
 	if !strings.Contains(string(b), `"context_samples":[{"name":"edge-1","input":"","inputs":{`) {
 		t.Errorf("report JSON: %s", b)
+	}
+}
+
+// A single-command parser's input= keeps its pre-v3 verdict: an allowlist
+// breach, failing a generated template and warning on a person-made one,
+// and no input-routing failure. input="Default_Input" names the one
+// capture, so a person-made template passes.
+func TestSingleCommandInputAttribute(t *testing.T) {
+	const tmpl = "<group name=\"ver\" input=\"Default_Input\">\nExample OS Software, Version {{ version }}\n</group>\n"
+	samples := map[string]string{"core-1": "Example OS Software, Version 1.2(3)A\n"}
+	for _, c := range []struct {
+		name, prov string
+		strict     bool
+	}{
+		{"person-made", humanMade, false},
+		{"person-made v2", "  generator: human\n  allowlist_version: 2\n", false},
+		{"generated v2", generatedV2, true},
+		{"generated v3", "  generator: model\n  model_id: example-model\n  allowlist_version: 3\n", true},
+		{"generated v1", generatedV1, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res := gate1(t, c.prov, tmpl, samples)
+			breaches := res.Warnings
+			if c.strict {
+				breaches = res.Failures
+			}
+			if len(routingFailures(res.Failures)) != 0 {
+				t.Fatalf("input-routing failure on a single-command parser:\n%s", describe(res.Failures))
+			}
+			if len(breaches) != 1 || breaches[0].Rule != parser.RuleAllowlist || !strings.Contains(breaches[0].Message, "group attribute input= is not on the template allowlist") || breaches[0].TemplateLine != 1 {
+				t.Fatalf("breaches:\n%s\nfailures:\n%s", describe(breaches), describe(res.Failures))
+			}
+			if c.strict {
+				if res.Passed || len(res.Failures) != 1 || len(res.Warnings) != 0 {
+					t.Errorf("generated: failures %s warnings %s", describe(res.Failures), describe(res.Warnings))
+				}
+			} else if !res.Passed || len(res.Failures) != 0 {
+				t.Errorf("person-made: want pass with a warning, failures:\n%s", describe(res.Failures))
+			}
+		})
+	}
+	// input= naming no capture: the group parses nothing, so the line is
+	// unmatched, as before; still no input-routing failure.
+	res := gate1(t, humanMade, strings.Replace(tmpl, "Default_Input", "version", 1), samples)
+	if len(routingFailures(res.Failures)) != 0 || len(res.Warnings) != 1 {
+		t.Fatalf("input=\"version\": failures %s warnings %s", describe(res.Failures), describe(res.Warnings))
+	}
+	wantFail(t, res, parser.RuleUnmatchedLine)
+}
+
+// An input no group names is "never parsed" only when every top-level
+// group routes to one input; beside a group with no input= (which parses
+// every capture) the failure says only that no group names it.
+func TestInputRoutingUnnamedInput(t *testing.T) {
+	f := multiInputParser(t)
+	f["template.ttp"].Data = []byte("<group name=\"interfaces*\" input=\"interfaces\">\n{{ name }} {{ ip }} {{ status }}\n</group>\n<group name=\"ver\">\nExample OS Software, Version {{ version }}\n</group>\n")
+	p, err := parser.Load(f, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := p.Gate1()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := routingFailures(res.Failures)
+	if len(got) != 2 || !strings.Contains(got[0].Message, `declared input "version" (show version) is named by no top-level group's input=`) {
+		t.Fatalf("input-routing failures:\n%s", describe(got))
+	}
+	for _, f := range got {
+		if strings.Contains(f.Message, "never pars") {
+			t.Errorf("claims an input is never parsed: %s", f.Message)
+		}
+	}
+}
+
+// Output that isn't one element per input (results="per_template", which
+// a person-made template may use with an allowlist warning) can't be
+// judged input by input: gate 2 fails it loudly with input-output-shape,
+// rather than judging the output as a whole.
+func TestGate2PerInputShape(t *testing.T) {
+	f := withSchema(t)
+	f["template.ttp"].Data = []byte("<template results=\"per_template\">\n" + string(f["template.ttp"].Data) + "</template>\n")
+	res := gate2Of(t, f)
+	if res.Passed {
+		t.Fatalf("gate 2 passed per_template output")
+	}
+	var shape []parser.Failure
+	for _, g := range res.Failures {
+		if g.Rule == parser.RuleInputOutputShape {
+			shape = append(shape, g)
+		}
+	}
+	if len(shape) != 2 || shape[0].Sample != "edge-1" || shape[1].Sample != "edge-2" || !strings.Contains(shape[0].Message, "one element per input") {
+		t.Fatalf("gate 2:\n%s", describe(res.Failures))
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
 	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
+	"github.com/roc-ops/gottp/guard"
 )
 
 const (
@@ -122,13 +123,16 @@ func TestMCPBlocksMultiInputFailureReports(t *testing.T) {
 	}
 	cs := connect(t, cli.MCPConfig{Library: root})
 	r := call(t, cs, "run_tests", nil)
+	// The fixture's dev variable has a neutral name, so only the
+	// multi-input block keeps lab-rtr-alpha out of the reply. An MCP block
+	// names only the files involved; the CLI below gives the reason.
 	if !r.isError || !strings.HasPrefix(r.text, mcpserver.GuardBlockMessage) || r.data != nil {
 		t.Fatalf("run_tests: not blocked:\n%s", r.text)
 	}
 	noCaptureText(t, "run_tests", r)
 	// The CLI's --format json output is blocked the same way.
 	res := run(t, root, "test", "--format", "json")
-	if res.code != 3 {
+	if res.code != 3 || !strings.Contains(res.stdout+res.stderr, guard.MultiInputReportMessage) {
 		t.Fatalf("test --format json: %+v", res)
 	}
 	for _, v := range miCaptureText {

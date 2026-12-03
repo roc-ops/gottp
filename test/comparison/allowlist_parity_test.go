@@ -349,7 +349,7 @@ Header {{ _start_ }}
 
 // runInputsComparison compares gottp and Python TTP on named inputs: the
 // inputs are added in the given order and in reverse, which must not
-// change either's output.
+// change either's output. Both compile the same template text.
 func runInputsComparison(t *testing.T, template string, inputs [][2]string) {
 	t.Helper()
 	root, err := getProjectRoot()
@@ -360,7 +360,11 @@ func runInputsComparison(t *testing.T, template string, inputs [][2]string) {
 	for _, i := range inputs {
 		in[i[0]] = i[1]
 	}
-	ct, err := gottp.CompileTemplate(`<template results_method="per_input">` + template + `</template>`)
+	// Both engines get the template text as it is, as the parser library
+	// compiles it: no per_input wrapper (RunComparison adds one, but
+	// per_input is both engines' default, and a parser's template.ttp
+	// carries none).
+	ct, err := gottp.CompileTemplate(template)
 	if err != nil {
 		t.Fatal(err)
 	}
