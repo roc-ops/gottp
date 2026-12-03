@@ -184,16 +184,17 @@ var configWords = map[string]bool{
 	"vrf": true, "bgp": true, "ospf": true, "isis": true, "rip": true, "eigrp": true, "mpls": true, "aaa": true,
 	"logging": true, "system": true, "context": true, "controller": true, "port": true, "slot": true,
 	"module": true, "card": true, "member": true, "session": true, "terminal": true, "term": true, "tty": true,
-	"prompt": true, "host": true, "hostname": true, "device": true, "node": true, "cli": true, "shell": true,
+	"prompt": true, "hostname": true, "cli": true, "shell": true,
 }
 
-// configWord reports whether w is a configuration-mode word or a default
-// device name (configWords, genericPrompts), alone or with a number
-// after it.
+// configWord reports whether w is a configuration-mode word, alone or
+// with a number after it (configWords), or a default device name
+// (genericPrompts; with a number, "router1" and "switch-2" may be names a
+// person gave).
 func configWord(w string) bool {
 	l := strings.ToLower(w)
 	stem := strings.TrimRight(strings.TrimRight(l, "0123456789"), "-_")
-	return configWords[l] || configWords[stem] || genericPrompts[l] || genericPrompts[stem]
+	return configWords[l] || configWords[stem] || genericPrompts[l]
 }
 
 // genericPrompts are device names that come with a device, not ones a

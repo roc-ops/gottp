@@ -47,15 +47,16 @@ func TestPromptHostsConfigWords(t *testing.T) {
 		"configure2#exit\n",
 		"Interface12(config)#end\n",
 		"line1#show\n",
-		"router1#show version\n",
-		"switch2#\n",
+		"Router#show version\n",
 	} {
 		if got := guard.PromptHosts(text); got != nil {
 			t.Errorf("PromptHosts(%q) = %q, want none", text, got)
 		}
 	}
-	if got := guard.PromptHosts("core-rtr1#show version\n"); !slices.Equal(got, []string{"core-rtr1"}) {
-		t.Errorf("a device name is lost: %q", got)
+	for text, want := range map[string]string{"core-rtr1#show version\n": "core-rtr1", "router1#show version\n": "router1", "switch-2#\n": "switch-2", "device-1#show\n": "device-1"} {
+		if got := guard.PromptHosts(text); !slices.Equal(got, []string{want}) {
+			t.Errorf("PromptHosts(%q) = %q, want %q", text, got, want)
+		}
 	}
 }
 
