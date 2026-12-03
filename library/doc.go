@@ -20,6 +20,11 @@
 // sample's output and stamps the parser, and Stamp re-stamps parsers whose
 // tests all pass unchanged. Both return the files to write.
 //
+// ExportZip builds a deterministic zip of the whole library through the
+// sample guard, and returns it as data; ReadZip reads a library zip as an
+// fs.FS, and ImportZip loads it and returns its files. Both are person
+// steps too.
+//
 // The package reads through io/fs.FS and never writes. Init returns the files
 // a new library needs for the caller to write.
 package library

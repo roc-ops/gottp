@@ -3,8 +3,10 @@ package bridge_test
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"reflect"
@@ -422,6 +424,7 @@ func TestImportZipLimits(t *testing.T) {
 		many[fmt.Sprintf("d/%05d.txt", i)] = ""
 	}
 	big := zipOf(t, map[string]string{"library.yaml": "x"}, func(zw *zip.Writer) {
+		zw.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) { return flate.NewWriter(w, flate.BestSpeed) })
 		w, _ := zw.Create("big.txt")
 		chunk := make([]byte, 1<<20)
 		for i := 0; i <= bridge.MaxZipSize>>20; i++ {

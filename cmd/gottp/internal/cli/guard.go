@@ -419,11 +419,17 @@ func testReports(res *library.TestResult) []parser.FailureReport {
 // stderr, and returns exit 3. The text view, for a person at the terminal,
 // is local display and isn't guarded.
 func (e *env) guardedJSON(root string, v any, id, digest string) error {
+	return e.guardedJSONFS(os.DirFS(root), v, id, digest)
+}
+
+// guardedJSONFS is guardedJSON for a library that isn't on disk (yet),
+// such as a zip being imported.
+func (e *env) guardedJSONFS(fsys fs.FS, v any, id, digest string) error {
 	data, err := encodeJSON(v)
 	if err != nil {
 		return err
 	}
-	_, err = guard.CheckOutput(os.DirFS(root), "stdout", data)
+	_, err = guard.CheckOutput(fsys, "stdout", data)
 	if blocked, ok := guard.IsBlocked(err); ok {
 		blocked.SetLibrary(id, digest)
 		if err := e.json(blocked); err != nil {
