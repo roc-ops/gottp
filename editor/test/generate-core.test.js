@@ -144,6 +144,29 @@ test('the exclude the heuristic adds passes gate 1 (the header is ignored, not a
     assert.deepEqual(r.samples[0].output, [{ names: [{ name: 'alpha', role: 'primary', state: 'active' }, { name: 'bravo', role: 'backup', state: 'standby' }] }]);
 }));
 
+test('the heuristic passes gate 1 on harder shapes', withEngine(async (t, bridge) => {
+    const cases = {
+        // label=value with no space: a value, not a label (no empty group).
+        'no-space-kv': ['cpu=12%\nmem=40%\nname=edge-1\n'],
+        // A colon inside a value, and a digit-bearing word after a lead.
+        'colon-value': ['Boot image:flash:/img-1.2.bin\npath C:\\dir\\x1 size 10\n'],
+        // A table drawn with "|": no ORPHRASE without an anchoring word.
+        'pipe-table': ['+------+--------+\n| Port | Status |\n+------+--------+\n| 1    | up     |\n| 2    | down   |\n+------+--------+\n'],
+        // A column renamed between software versions: still one table.
+        'renamed-column': ['Port   Status  Vlan\nGi1    up      10\nGi2    down    20\n', 'Port   State   Vlan\nGi3    up      30\n'],
+        // Values wider than their columns: word positions.
+        'uneven-columns': ['Network          Next Hop        Metric LocPrf\n* 192.0.2.0/24   198.51.100.1         0    100\n> 203.0.113.0/24 198.51.100.22       10    100\n'],
+    };
+    for (const [name, samples] of Object.entries(cases)) {
+        const tpl = gc.heuristicTemplate(samples);
+        assert.doesNotMatch(tpl, /<group name="[^"]*">\n<\/group>/, `${name}: empty group`);
+        const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+        assert.ok(r.gate1.passed, `${name}:\n${tpl}\n${JSON.stringify(r.gate1.failures, null, 1)}`);
+    }
+    const renamed = gc.heuristicTemplate(cases['renamed-column']);
+    assert.equal(gc.countGroups(renamed), 2, renamed);
+}));
+
 // ------------------------------------------------------- candidate checks
 
 const TABLE = ['Port  Vlan  State\nGi1   10    up\nGi2   20    down\n', 'Port  Vlan  State\nGi7   30    up\n'];
@@ -180,9 +203,17 @@ test('checkCandidate checks a candidate as generated: leaving the allowlist and 
     const all = await gc.checkCandidate(bridge, { samples: TABLE }, '<group name="lines*">\n{{ line | ROW }}\n</group>\n');
     assert.ok(all.gate1.failures.some(f => f.rule === 'catch-all'), JSON.stringify(all.gate1.failures));
 
+    // A template that doesn't compile matches nothing: every line is unmatched,
+    // so it ranks below a near-miss.
     const broken = await gc.checkCandidate(bridge, { samples: TABLE }, '<group name="x">\n{{ a | nosuchfunction }}\n');
     assert.equal(broken.gate1.passed, false);
     assert.ok(broken.gate1.failures.length > 0);
+    assert.deepEqual(broken.samples.map(s => [s.unmatched, s.output]), [[3, null], [2, null]]);
+    const near = await gc.checkCandidate(bridge, { samples: TABLE }, '<group name="ports*">\n{{ port | re("\\\\S*\\\\d\\\\S*") }} {{ vlan | DIGIT | to_int }} {{ state }}\n</group>\n');
+    assert.equal(near.unmatched, 2);
+    assert.deepEqual(gc.rankCandidates([broken, near]), [near, broken]);
+
+    await assert.rejects(gc.checkCandidate(bridge, { samples: TABLE }, near.template, { generator: 'human' }), /heuristic, model or hybrid/);
 }));
 
 test('checkCandidate runs gate 2 when a schema is given', withEngine(async (t, bridge) => {
@@ -431,6 +462,20 @@ test('the WebLLM runner interrupts generation when its signal aborts', async () 
     const pre = new AbortController();
     pre.abort();
     await assert.rejects(runner.generate([{ role: 'user', content: 'x' }], { signal: pre.signal }), { name: 'AbortError' });
+    // unload() while a load is still running: the model it makes is freed.
+    let release;
+    const slowWeb = fakeWebLLM();
+    let calls = 0;
+    const slow = createWebLLMRunner('m', { importer: () => (calls++ === 0 ? new Promise(r => { release = () => r(slowWeb); }) : Promise.resolve(fakeWebLLM())) });
+    const loading = slow.load();
+    await new Promise(r => setImmediate(r));
+    await slow.unload();
+    release();
+    await assert.rejects(loading, /unloaded while it loaded/);
+    assert.deepEqual(slowWeb.log.map(e => e[0]), ['create', 'unload']);
+    await assert.rejects(slow.generate([{ role: 'user', content: 'x' }]), /not loaded/);
+    await slow.load();
+    assert.equal(await slow.generate([{ role: 'user', content: 'y' }]), 'reply to y');
     // A failed import can be retried.
     let n = 0;
     const flaky = createWebLLMRunner('m', { importer: async () => { if (n++ === 0) throw new Error('offline'); return fakeWebLLM(); } });
@@ -472,6 +517,20 @@ test('the provenance goes through the engine\'s generated save', withEngine(asyn
     assert.match(manifest, /model_version: v1/);
     assert.match(manifest, new RegExp(`generator_version: ${gc.GENERATOR_VERSION}`));
     assert.match(manifest, new RegExp(`allowlist_version: ${check.allowlistVersion}`));
+
+    // Known gap (library.SaveGenerated today): it takes only model_id,
+    // model_version and generator_version, and always records generator
+    // "model" and the latest allowlist; a heuristic candidate's generator and
+    // a reference_doc are not recorded. This pins today's behaviour so a
+    // change to it shows up here.
+    const heur = gc.buildProvenance({ generator: 'heuristic', allowlistVersion: check.allowlistVersion, referenceDoc: { name: 'guide.txt', hash: await gc.referenceDocHash('guide') } });
+    const res2 = await bridge.engineSaveGenerated(files, {
+        platform: 'Example OS', software_version: 'unknown', command: 'show ports', template, schema: null, provenance: heur,
+        samples: samples.map(s => ({ name: s.name, text: s.text, expect_empty: false })), created: '2026-12-03T10:00:00Z',
+    });
+    const m2 = new TextDecoder().decode(res2.files[`${res2.result.path}/manifest.yaml`]);
+    assert.match(m2, /generator: model\n/);
+    assert.doesNotMatch(m2, /reference_doc/);
 }));
 
 test('normalizeSamples names samples validly and distinctly', () => {

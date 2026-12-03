@@ -45,6 +45,9 @@
         let engine = null;
         let loading = null;
         let busy = false;
+        // Each unload() starts a new epoch: a load still running from an
+        // earlier one frees what it made instead of keeping it.
+        let epoch = 0;
         const runner = {
             modelId,
             modelVersion: opts.modelVersion || `web-llm@${WEBLLM_VERSION}`,
@@ -54,6 +57,7 @@
             load(progress) {
                 if (engine) return Promise.resolve();
                 if (!loading) {
+                    const mine = epoch;
                     loading = (async () => {
                         const webllm = await importer();
                         const config = Object.assign({}, opts.engineConfig || {}, {
@@ -61,9 +65,14 @@
                                 if (progress) progress({ progress: typeof r.progress === 'number' ? r.progress : 0, text: r.text || '' });
                             },
                         });
-                        engine = await webllm.CreateMLCEngine(modelId, config);
+                        const made = await webllm.CreateMLCEngine(modelId, config);
+                        if (mine !== epoch) {
+                            await made.unload();
+                            throw new Error('the model was unloaded while it loaded');
+                        }
+                        engine = made;
                     })().catch(err => {
-                        loading = null;
+                        if (mine === epoch) loading = null;
                         throw err;
                     });
                 }
@@ -113,6 +122,7 @@
             /** unload frees the model (its cached weights stay in the browser). */
             async unload() {
                 const e = engine;
+                epoch++;
                 engine = null;
                 loading = null;
                 if (e) await e.unload();

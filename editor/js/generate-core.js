@@ -166,15 +166,22 @@
         return out;
     }
 
-    // label : value, label = value (the label has no digit).
-    const KV = /^(\s*)([A-Za-z][A-Za-z ()/_.,'-]*?)\s*([:=])\s+(\S.*)$|^(\s*)([A-Za-z][A-Za-z ()/_.,'-]*?)([:=])\s*(\S.*)$/;
+    // label : value, label = value: the label has no digit, and a space
+    // follows the separator (so "cpu=12%" and "image:flash:/a-1.bin" are
+    // values, not labels).
+    const KV = /^(\s*)([A-Za-z][A-Za-z ()/_.,'-]*?)\s*([:=])\s+(\S.*)$/;
 
     function kvOf(body) {
         const m = body.match(KV);
         if (!m) return null;
-        const label = (m[2] || m[6]).trim();
+        const label = m[2].trim();
         if (label.split(/\s+/).length > 6) return null;
-        return { label, sep: m[3] || m[7] };
+        return { label, sep: m[3] };
+    }
+
+    /** isAnchor: a literal word that anchors a catch-all capture under gate 1 (two or more letters, no digit). */
+    function isAnchor(word) {
+        return (word.match(/[A-Za-z]/g) || []).length >= 2 && !/\d/.test(word);
     }
 
     function tokensOf(raw) {
@@ -305,6 +312,16 @@
                 cur = null;
             }
         }
+        // Every row with the same number of words, but the gaps give another
+        // number of columns: the columns are the word positions.
+        const n = rows[0].tokens.length;
+        const byPosition = rows.every(r => r.tokens.length === n) && cols.length !== n;
+        if (byPosition) {
+            cols = Array.from({ length: n }, (_, k) => ({
+                start: Math.min(...rows.map(r => r.tokens[k].start)),
+                end: Math.max(...rows.map(r => r.tokens[k].end)),
+            }));
+        }
         if (header) {
             // Header cells: words separated by one space belong together.
             const cells = [];
@@ -316,7 +333,7 @@
             const overlap = (a, b) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
             const merged = [];
             cols.forEach(c => {
-                if (merged.length && !cells.some(h => overlap(h, c) > 0)) {
+                if (!byPosition && merged.length && !cells.some(h => overlap(h, c) > 0)) {
                     merged[merged.length - 1].end = c.end;
                 } else {
                     merged.push(Object.assign({ words: [] }, c));
@@ -349,8 +366,8 @@
         });
         const cellRows = rows.map(r => {
             const cells = {};
-            r.tokens.forEach(t => {
-                const c = cols.find(col => t.start >= col.start && t.start < col.end) || cols[cols.length - 1];
+            r.tokens.forEach((t, k) => {
+                const c = byPosition ? cols[k] : cols.find(col => t.start >= col.start && t.start < col.end) || cols[cols.length - 1];
                 (cells[c.name] = cells[c.name] || []).push(t.text);
             });
             return { line: r, cells };
@@ -413,7 +430,8 @@
         // A label: value line seen once can't tell fixed words from values:
         // its whole value is captured.
         if (cluster.kv && cluster.lines.length === 1 && first.tokens.length > leadLen) counts.add(-1);
-        if (counts.size > 1 && leadLen > 0) {
+        const anchored = first.tokens.slice(0, leadLen).some(t => isAnchor(t.text));
+        if (counts.size > 1 && leadLen > 0 && anchored) {
             const rest = cluster.lines.map(l => l.tokens.slice(leadLen).map(t => t.text));
             if (rest.every(r => r.length > 0)) {
                 const multi = rest.some(r => r.length > 1);
@@ -450,8 +468,13 @@
                 const from = Math.max(leadLen, 1);
                 if (from >= n) return; // a lone word: leave it to the void group
                 const rest = parts.splice(from);
-                const vals = ls.map(l => l.tokens.slice(from).map(t => t.text).join(' '));
-                parts.push({ type: rest.length > 1 ? 'phrase' : colType(vals.map(tokType)), vals });
+                if (rest.length > 1 && !parts.some(q => isAnchor(q.lit))) {
+                    // No word to anchor a phrase: capture each word.
+                    rest.forEach((q, k) => parts.push({ type: colType(ls.map(l => tokType(l.tokens[from + k].text))), vals: [] }));
+                } else {
+                    const vals = ls.map(l => l.tokens.slice(from).map(t => t.text).join(' '));
+                    parts.push({ type: rest.length > 1 ? 'phrase' : colType(vals.map(tokType)), vals });
+                }
             }
             // Names: the label of a label: value line; a unit word after a
             // number; else the nearest literal word before; else the lead.
@@ -530,6 +553,22 @@
      * stay ignorable text.
      */
     function promoteText(all) {
+        // Headers: two or more words, and the next line (past separators)
+        // has two or more words starting or ending where the header's do.
+        // The aligned lines under a header are rows, even with no digit.
+        const headers = new Set();
+        all.forEach(lines => {
+            for (let i = 0; i < lines.length; i++) {
+                const H = lines[i];
+                if (H.kind !== 'text' || H.tokens.length < 2 || headers.has(H)) continue;
+                let j = i + 1;
+                while (j < lines.length && lines[j].kind === 'sep') j++;
+                const isRow = R => R && (R.kind === 'text' || R.kind === 'data') && !R.kv && R.tokens.length >= 2 && aligned(H, R);
+                if (!isRow(lines[j])) continue;
+                headers.add(H);
+                for (; isRow(lines[j]); j++) lines[j].kind = 'data';
+            }
+        });
         const key = L => `${L.indent}|${L.tokens[0].text}`;
         const dataKeys = new Set();
         const bodies = new Map();
@@ -541,25 +580,16 @@
             }
         }));
         all.forEach(lines => lines.forEach(L => {
-            if (L.kind === 'text' && L.tokens.length >= 2 && (dataKeys.has(key(L)) || bodies.get(key(L)).size > 1)) L.kind = 'data';
+            if (L.kind === 'text' && L.tokens.length >= 2 && !headers.has(L) && isAnchor(L.tokens[0].text) &&
+                (dataKeys.has(key(L)) || bodies.get(key(L)).size > 1)) L.kind = 'data';
         }));
-        // Rows of words under a header: lines (past separators) with two or
-        // more words starting where the header's words start.
-        all.forEach(lines => {
-            for (let i = 0; i < lines.length; i++) {
-                const H = lines[i];
-                if (H.kind !== 'text' || H.tokens.length < 2) continue;
-                const starts = new Set(H.tokens.map(t => t.start));
-                let j = i + 1;
-                while (j < lines.length && lines[j].kind === 'sep') j++;
-                for (; j < lines.length; j++) {
-                    const R = lines[j];
-                    if ((R.kind !== 'text' && R.kind !== 'data') || R.kv || R.tokens.length < 2) break;
-                    if (R.tokens.filter(t => starts.has(t.start)).length < 2) break;
-                    R.kind = 'data';
-                }
-            }
-        });
+    }
+
+    /** aligned: two or more of H's words start or end where one of R's words does. */
+    function aligned(H, R) {
+        const starts = new Set(R.tokens.map(t => t.start));
+        const ends = new Set(R.tokens.map(t => t.end));
+        return H.tokens.filter(t => starts.has(t.start) || ends.has(t.end)).length >= 2;
     }
 
     function groupName(ctx, want) {
@@ -614,7 +644,9 @@
                     sec.bodies.push(it.body);
                 } else if (it.kind === 'table') {
                     if (it.header) addVoid(ctx, it.header, false);
-                    const key = it.header ? 'h|' + it.header.tokens.map(t => t.text).join(' ') : 'r|' + it.rows[0].indent + '|' + it.rows[0].tokens.map(t => tokType(t.text)).join(',');
+                    // A header's first word and word count: a column renamed in
+                    // another software version is still the same table.
+                    const key = it.header ? `h|${it.header.indent}|${it.header.tokens[0].text}|${it.header.tokens.length}` : 'r|' + it.rows[0].indent + '|' + it.rows[0].tokens.map(t => tokType(t.text)).join(',');
                     if (!tables.has(key)) tables.set(key, { order: order.n++, instances: [] });
                     tables.get(key).instances.push(it);
                 } else if (it.kind === 'stmt') {
@@ -755,6 +787,15 @@
     function tableGroup(ctx, t) {
         const header = t.instances[0].header;
         const cols = t.instances.map(it => tableColumns(it.header, it.rows));
+        // The same number of columns as the first sample's: its names.
+        cols.slice(1).forEach(c => {
+            if (c.names.length !== cols[0].names.length) return;
+            const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
+            c.names = cols[0].names;
+            c.rows.forEach(r => {
+                r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [to.get(n), v]));
+            });
+        });
         const firstName = cols[0].names[0];
         const g = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
         // Column types over every row of every sample.
@@ -818,6 +859,7 @@
     }
 
     function renderGroup(g, out) {
+        if (g.lines.length === 0 && g.children.length === 0) return;
         out.push(`<group name="${g.name}${g.list ? '*' : ''}">`);
         g.lines.forEach(tl => out.push(renderLine(tl)));
         g.children.forEach(c => renderGroup(c, out));
@@ -851,7 +893,7 @@
     const GATE1_RULES = new Set(['compile', 'parse', 'unmatched-line', 'ignore-outside-void', 'ignore-pattern', 'catch-all',
         'uncaptured-digits', 'outside-group', 'double-match', 'dropped-match', 'allowlist']);
     /** Gate 2's rule ids (parser/gate2.go), with the check's schema-missing. */
-    const GATE2_RULES = new Set(['schema-module', 'schema-binding', 'yang-error', 'yang-warning', 'empty-output', 'expect-empty', 'schema-missing']);
+    const GATE2_RULES = new Set(['schema-module', 'schema-binding', 'yang-error', 'yang-warning', 'empty-output', 'expect-empty', 'non-finite-number', 'schema-missing']);
 
     const SCRATCH = { platform: 'generate', dir: 'generate/unknown/candidate', command: 'candidate' };
     const SCRATCH_ID = '00000000-0000-4000-8000-000000000000';
@@ -966,10 +1008,16 @@
      * @param {object} [opts] {generator: 'heuristic'|'model'|'hybrid' (default 'model'), allowlistVersion}
      * @returns {Promise<CandidateResult>} {template, generator, error, gate1: {passed, failures},
      *   gate2: {passed, failures}|null, failures, warnings, samples: [{sample, unmatched, unmatchedLines,
-     *   gate1Passed, gate2Passed, output}], unmatched, capturedDigitTokens, groups, allowlistVersion}
+     *   gate1Passed, gate2Passed, output}], unmatched, capturedDigitTokens, groups, allowlistVersion}.
+     *   A sample with no output (the template doesn't compile, or its parse
+     *   failed) counts every non-blank line as unmatched. Sample names are
+     *   normalizeSamples' for pasted samples.
      */
     async function checkCandidate(engine, source, template, opts = {}) {
         const generator = opts.generator || 'model';
+        if (!GENERATORS.has(generator)) {
+            throw new Error(`a candidate's generator is heuristic, model or hybrid, not ${JSON.stringify(generator)}: candidates are checked as generated templates`);
+        }
         const base = { template, generator, error: '', gate1: { passed: false, failures: [] }, gate2: null, failures: [], warnings: [], samples: [], unmatched: 0, capturedDigitTokens: 0, groups: countGroups(template) };
         let src;
         try {
@@ -1030,6 +1078,13 @@
         const parserGate1 = parserLevel.filter(f => GATE1_RULES.has(f.rule)).length === 0;
         perSample.forEach(ps => {
             ps.gate1Passed = parserGate1 && !g1.some(f => f.sample === ps.sample);
+            // No output (the template doesn't compile, or the parse failed):
+            // nothing matched, so every non-blank line counts as unmatched.
+            const s = byName.get(ps.sample);
+            if (ps.output === null && s) {
+                ps.unmatchedLines = splitLines(s.text).map((l, i) => (l.trim() ? i + 1 : 0)).filter(Boolean);
+                ps.unmatched = ps.unmatchedLines.length;
+            }
         });
         return Object.assign(base, {
             allowlistVersion: r.allowlist_version || allowlistVersion,
@@ -1284,6 +1339,11 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
      * generatorVersion (default GENERATOR_VERSION), allowlistVersion (from
      * the candidate's check), referenceDoc: {name, hash: 'sha256:<hex>'}}.
      * A heuristic candidate has no model fields. Empty fields are left out.
+     *
+     * The editor's save (LibrarySteps.saveGenerated → library.SaveGenerated)
+     * takes only model_id, model_version and generator_version today: it
+     * records generator "model" and the latest allowlist whatever this says,
+     * and drops reference_doc. The rest is for when it takes them.
      */
     function buildProvenance(opts = {}) {
         const generator = opts.generator || 'model';
