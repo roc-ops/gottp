@@ -22,12 +22,15 @@ type MCPConfig struct {
 	Anonymize bool
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// ParseTimeout bounds each parse; 0 is mcpserver.DefaultParseTimeout
+	// (10 s).
+	ParseTimeout time.Duration
 }
 
 // NewMCPServer returns the MCP server gottp mcp runs, without running it:
 // its tools write (save_parser) through the command line's atomic writer.
 func NewMCPServer(cfg MCPConfig) (*mcp.Server, error) {
-	opts := mcpserver.Options{Root: cfg.Library, AllowWrite: cfg.AllowWrite, Now: cfg.Now}
+	opts := mcpserver.Options{Root: cfg.Library, AllowWrite: cfg.AllowWrite, Now: cfg.Now, ParseTimeout: cfg.ParseTimeout}
 	if v := gottpVersion(); v != develVersion {
 		opts.Version = v
 	}

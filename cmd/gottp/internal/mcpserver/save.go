@@ -67,33 +67,43 @@ var savedFiles = map[string]bool{parser.TemplateFile: true, parser.SchemaFile: t
 
 // buildFiles returns the files that make a parser of the template (and
 // schema) in dir: template.ttp, schema.yang when given, and manifest.yaml.
-// An existing parser (old) keeps its samples' entries, and its sensitive
-// tags unless new ones are given; its schema stays when no schema is given.
+// An existing parser (old) keeps its samples' entries and its sensitive
+// tags, and gets the sensitive tags given that it doesn't have yet (see
+// addOnlySensitive); its schema stays when no schema is given. Its
+// manifest is edited in place (editManifest), so comments and key order
+// stay.
 func buildFiles(old *parser.Parser, dir string, id identity, prov parser.Provenance, template string, schema *string, sensitive map[string]string) ([]parser.File, error) {
 	stem := parser.CleanName(id.Command)
-	m := parser.Manifest{FormatVersion: parser.FormatVersion, Platform: id.Platform, SoftwareVersion: id.SoftwareVersion, Command: id.Command, CommandStem: stem, Provenance: prov}
+	want := parser.Manifest{FormatVersion: parser.FormatVersion, Platform: id.Platform, SoftwareVersion: id.SoftwareVersion, Command: id.Command, CommandStem: stem, Provenance: prov, Sensitive: sensitive}
+	var data []byte
 	if old != nil {
-		m.Samples = old.Manifest.Samples
-		m.Sensitive = old.Manifest.Sensitive
-	}
-	if sensitive != nil {
-		m.Sensitive = sensitive
-		if len(sensitive) == 0 {
-			m.Sensitive = nil
+		want.Samples = old.Manifest.Samples
+		want.Sensitive = mergedSensitive(old.Manifest.Sensitive, sensitive)
+		var err error
+		if data, err = editManifest(old.ManifestData, prov, sensitive); err != nil {
+			return nil, err
+		}
+	} else {
+		if len(want.Sensitive) == 0 {
+			want.Sensitive = nil
+		}
+		var err error
+		if data, err = encodeYAML(&want); err != nil {
+			return nil, err
 		}
 	}
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&m); err != nil {
-		return nil, err
-	}
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-	back, err := parser.ParseManifest(buf.Bytes())
+	back, err := parser.ParseManifest(data)
 	if err != nil {
 		return nil, fmt.Errorf("the manifest doesn't validate: %w", err)
+	}
+	if len(want.Sensitive) == 0 {
+		want.Sensitive = nil
+	}
+	if len(back.Sensitive) == 0 {
+		back.Sensitive = nil
+	}
+	if !reflect.DeepEqual(*back, want) {
+		return nil, errors.New("internal error: the edited manifest doesn't load as the manifest wanted")
 	}
 	// The samples' entries are evidence: never changed.
 	if old != nil && !reflect.DeepEqual(back.Samples, old.Manifest.Samples) {
@@ -103,8 +113,156 @@ func buildFiles(old *parser.Parser, dir string, id identity, prov parser.Provena
 	if schema != nil {
 		files = append(files, parser.File{Path: path.Join(dir, parser.SchemaFile), Data: []byte(*schema)})
 	}
-	files = append(files, parser.File{Path: path.Join(dir, parser.ManifestFile), Data: buf.Bytes()})
+	files = append(files, parser.File{Path: path.Join(dir, parser.ManifestFile), Data: data})
 	return files, nil
+}
+
+func encodeYAML(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// editManifest returns manifest.yaml data with provenance replaced by prov
+// and the sensitive tags in add that it doesn't have yet added, editing
+// the YAML node tree as parser.StampManifest does: every other key keeps
+// its value, place and comments. Only provenance's own content is written
+// anew (the old provenance is in prov.Previous).
+func editManifest(data []byte, prov parser.Provenance, add map[string]string) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", parser.ManifestFile, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s is not a mapping", parser.ManifestFile)
+	}
+	root := doc.Content[0]
+	var pn yaml.Node
+	if err := pn.Encode(prov); err != nil {
+		return nil, err
+	}
+	if v := mappingValue(root, "provenance"); v != nil {
+		pn.HeadComment, pn.LineComment, pn.FootComment = v.HeadComment, v.LineComment, v.FootComment
+		*v = pn
+	} else {
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "provenance"}, &pn)
+	}
+	if len(add) > 0 {
+		sens := mappingValue(root, "sensitive")
+		if sens == nil {
+			sens = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "sensitive"}, sens)
+		}
+		if sens.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("%s: sensitive is not a mapping", parser.ManifestFile)
+		}
+		sens.Style = 0
+		for _, k := range sortedKeysOf(add) {
+			if mappingValue(sens, k) != nil {
+				continue
+			}
+			sens.Content = append(sens.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: add[k]})
+		}
+	}
+	return encodeYAML(&doc)
+}
+
+// dropSampleEntries returns manifest.yaml data without the samples' entries
+// named, editing the YAML node tree.
+func dropSampleEntries(data []byte, names []string) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", parser.ManifestFile, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 {
+		return nil, fmt.Errorf("%s is not a mapping", parser.ManifestFile)
+	}
+	samples := mappingValue(doc.Content[0], "samples")
+	if samples == nil || samples.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s has no samples mapping", parser.ManifestFile)
+	}
+	drop := map[string]bool{}
+	for _, n := range names {
+		drop[n] = true
+	}
+	var kept []*yaml.Node
+	for i := 0; i+1 < len(samples.Content); i += 2 {
+		if !drop[samples.Content[i].Value] {
+			kept = append(kept, samples.Content[i], samples.Content[i+1])
+		}
+	}
+	samples.Content = kept
+	if len(kept) == 0 {
+		samples.Style = yaml.FlowStyle
+	}
+	return encodeYAML(&doc)
+}
+
+// mappingValue returns the value of key in mapping m, or nil.
+func mappingValue(m *yaml.Node, key string) *yaml.Node {
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// addOnlySensitive refuses sensitive tags (given) that would do more than
+// add to the existing ones (old): a tag of kind none, a tag left out
+// (removed) or a tag of another kind. Taking a tag away loosens the guard,
+// which is a person's step. nil given keeps the existing tags.
+func addOnlySensitive(old, given map[string]string) error {
+	if given == nil {
+		return nil
+	}
+	var why []string
+	for _, k := range sortedKeysOf(given) {
+		if given[k] == parser.SensitiveNone && old[k] != parser.SensitiveNone {
+			why = append(why, fmt.Sprintf("%s: none", k))
+		}
+	}
+	for _, k := range sortedKeysOf(old) {
+		switch v, ok := given[k]; {
+		case !ok:
+			why = append(why, fmt.Sprintf("%s: left out (removed)", k))
+		case v != old[k]:
+			// The kinds aren't quoted: "secret" next to a value reads as
+			// a secret line to the guard.
+			why = append(why, fmt.Sprintf("%s: another kind than its tag has", k))
+		}
+	}
+	if len(why) > 0 {
+		return fmt.Errorf("save_parser can only add sensitive tags, and refuses: %s. Tagging a variable none, removing a tag or changing its kind is a person's step: give every existing tag as it is (or leave sensitive out to keep them)", strings.Join(why, "; "))
+	}
+	return nil
+}
+
+// mergedSensitive is old with the tags of add it doesn't have.
+func mergedSensitive(old, add map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range old {
+		out[k] = v
+	}
+	for k, v := range add {
+		if _, ok := out[k]; !ok {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // overlay returns base (nil for an empty folder) with files over it.
@@ -133,23 +291,46 @@ type saveResult struct {
 	// Changed are the files written (or that would have been), sorted.
 	Changed []string `json:"changed"`
 	// Check is the parser's check as saved (or as it would have been).
-	Check         *parser.CheckResult `json:"check"`
-	Created       bool                `json:"created"`
-	FormatVersion int                 `json:"format_version"`
-	Kind          string              `json:"kind"`
-	LibraryDigest string              `json:"library_digest,omitempty"`
-	LibraryID     string              `json:"library_id"`
-	Path          string              `json:"path"`
+	// It is left out (see Withheld) unless the server anonymizes: a
+	// template saved over MCP is model-made and unapproved.
+	Check   *parser.CheckResult `json:"check,omitempty"`
+	Created bool                `json:"created"`
+	// Failures are the check's parser-level failures (of the template and
+	// schema), and Samples each sample's status.
+	Failures      []parser.Failure `json:"failures"`
+	FormatVersion int              `json:"format_version"`
+	Kind          string           `json:"kind"`
+	LibraryDigest string           `json:"library_digest,omitempty"`
+	LibraryID     string           `json:"library_id"`
+	Path          string           `json:"path"`
 	// PreviousRecorded is true when an existing parser's provenance was
 	// kept as provenance.previous.
 	PreviousRecorded bool `json:"previous_recorded"`
 	// Reasons say why the save was refused.
-	Reasons   []string `json:"reasons"`
-	Saved     bool     `json:"saved"`
-	Unchanged []string `json:"unchanged"`
+	Reasons   []string     `json:"reasons"`
+	Samples   []saveSample `json:"samples"`
+	Saved     bool         `json:"saved"`
+	Unchanged []string     `json:"unchanged"`
+	// Withheld says why Check is left out.
+	Withheld string `json:"withheld,omitempty"`
 }
 
-func (s *server) saveParser(_ context.Context, in saveInput) (*reply, error) {
+type saveSample struct {
+	Sample string `json:"sample"`
+	Status string `json:"status"`
+}
+
+// withheldCheck is saveResult.Withheld.
+const withheldCheck = "The check's failure reports and sample failures are not returned: the saved template is model-made and no person has approved it, so nothing built from the parser's samples is returned over MCP until a person approves it (gottp approve), unless the server runs with --anonymize. The parser-level failures and each sample's status are returned."
+
+func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
+	lim := limitsOf(ctx)
+	if err := checkSize("template", &in.Template); err != nil {
+		return nil, err
+	}
+	if err := checkSize("schema", in.Schema); err != nil {
+		return nil, err
+	}
 	id := identity{Platform: in.Platform, SoftwareVersion: in.SoftwareVersion, Command: in.Command}
 	dir, err := id.dir()
 	if err != nil {
@@ -184,15 +365,20 @@ func (s *server) saveParser(_ context.Context, in saveInput) (*reply, error) {
 		return nil, failf(raw, "%s exists but holds no %s", dir, parser.ManifestFile)
 	}
 	var previous *parser.Provenance
+	var oldTags map[string]string
 	if old != nil {
 		previous = &old.Manifest.Provenance
+		oldTags = old.Manifest.Sensitive
+	}
+	if err := addOnlySensitive(oldTags, in.Sensitive); err != nil {
+		return nil, failf(nil, "%v", err)
 	}
 	created := s.opts.Now().UTC().Format(time.RFC3339)
 	files, err := buildFiles(old, dir, id, draftProvenance(provenanceInput{ModelID: in.ModelID, ModelVersion: in.ModelVersion, GeneratorVersion: in.GeneratorVersion}, created, previous), in.Template, in.Schema, in.Sensitive)
 	if err != nil {
 		return nil, failf(raw, "%v", err)
 	}
-	out := &saveResult{Changed: []string{}, Created: old == nil, FormatVersion: parser.ResultFormatVersion, Kind: KindSave, Path: dir, PreviousRecorded: previous != nil, Reasons: []string{}, Unchanged: []string{}}
+	out := &saveResult{Changed: []string{}, Created: old == nil, Failures: []parser.Failure{}, FormatVersion: parser.ResultFormatVersion, Kind: KindSave, Path: dir, PreviousRecorded: previous != nil, Reasons: []string{}, Samples: []saveSample{}, Unchanged: []string{}}
 	var write []parser.File
 	for _, f := range files {
 		if !savedFiles[path.Base(f.Path)] || path.Dir(f.Path) != dir {
@@ -211,7 +397,7 @@ func (s *server) saveParser(_ context.Context, in saveInput) (*reply, error) {
 
 	// The gates, on the library as it would be.
 	after := overlay(raw, files)
-	reasons, err := gateReasons(after, dir)
+	reasons, err := gateReasons(after, dir, lim)
 	if err != nil {
 		return nil, failf(after, "%v", err)
 	}
@@ -219,28 +405,52 @@ func (s *server) saveParser(_ context.Context, in saveInput) (*reply, error) {
 
 	// What the LLM sees is the parser's check on its view of the library
 	// as it would be: the anonymized copy with --anonymize.
-	v, err := s.readView()
+	v, err := s.readView(lim)
 	if err != nil {
 		return nil, err
 	}
 	shown := overlay(v.fsys, files)
-	if p, err := parser.Load(shown, dir); err == nil {
+	r := &reply{payload: out, fsys: shown, stored: v.fsys}
+	if p, err := v.load(shown, dir); err == nil {
 		if c, err := p.Check(); err == nil {
 			c.SetLibrary(v.id, "")
-			out.Check = c
+			out.Failures = c.Failures
+			for _, sr := range c.Samples {
+				out.Samples = append(out.Samples, saveSample{Sample: sr.Sample, Status: sr.Status})
+			}
+			// The parser-level failures are the draft's.
+			r.llm = append(r.llm, "/failures")
+			if s.needsApproval(p) != "" {
+				out.Withheld = withheldCheck
+			} else {
+				out.Check = c
+				r.llm = append(r.llm, draftCheckPointers("/check", c, in.Schema != nil)...)
+				if old != nil {
+					// The check carries the parser's samples: scan them
+					// through the stored parser.
+					r.sources = []string{dir}
+				}
+			}
 		}
 	}
 	out.LibraryID = v.id
-	r := &reply{payload: out, fsys: shown}
 	if len(reasons) > 0 {
 		r.refused = true
 		r.message = "save_parser refused, nothing was written: " + strings.Join(reasons, "; ")
-		if out.Check != nil {
-			r.llm = draftCheckPointers("/check", out.Check, in.Schema != nil)
-		}
 		return r, nil
 	}
 
+	// The reply is guarded before anything is written: a save whose reply
+	// the guard would block is refused.
+	out.Saved = true
+	if d, err := library.Digest(after); err == nil {
+		out.LibraryDigest = d
+	}
+	if s.wouldBlock(r, lim) {
+		out.Saved, out.LibraryDigest = false, ""
+		r.blockNote = "save_parser refused, nothing was written: the sample guard blocks its reply."
+		return r, nil
+	}
 	if len(write) > 0 {
 		if err := s.safeTargets(raw, dir, write); err != nil {
 			return nil, failf(raw, "%v", err)
@@ -249,10 +459,6 @@ func (s *server) saveParser(_ context.Context, in saveInput) (*reply, error) {
 			return nil, failf(raw, "writing %s: %v", dir, err)
 		}
 	}
-	out.Saved = true
-	if d, err := library.Digest(os.DirFS(s.opts.Root)); err == nil {
-		out.LibraryDigest = d
-	}
 	return r, nil
 }
 
@@ -260,12 +466,13 @@ func (s *server) saveParser(_ context.Context, in saveInput) (*reply, error) {
 // or gate 2 fails on any of its samples, or (with no samples) its template
 // doesn't compile or its schema doesn't validate, or the library would no
 // longer load. A compare mismatch or an unapproved sample doesn't stop it.
-func gateReasons(fsys fs.FS, dir string) ([]string, error) {
+func gateReasons(fsys fs.FS, dir string, lim *parser.Limits) ([]string, error) {
 	var reasons []string
 	p, err := parser.Load(fsys, dir)
 	if err != nil {
 		return []string{fmt.Sprintf("the parser doesn't load: %v", err)}, nil
 	}
+	p.Limits = lim
 	c, err := p.Check()
 	if err != nil {
 		return nil, err

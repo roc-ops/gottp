@@ -32,10 +32,53 @@ func addTool[In any](s *server, name, desc string, h func(ctx context.Context, i
 	if library.IsPersonStep(strings.ReplaceAll(name, "_", " ")) {
 		panic("mcpserver: " + name + " is a person step and never offered over MCP")
 	}
-	mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
-		r, err := h(ctx, in)
-		return s.respond(r, err), nil, nil
+	mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (res *mcp.CallToolResult, _ any, _ error) {
+		// A panic is an internal error: the panic value may quote the
+		// library, so it is neither returned nor logged.
+		defer func() {
+			if recover() != nil {
+				res = s.errorResult(InternalErrorMessage)
+			}
+		}()
+		lim := s.limits(ctx)
+		r, err := h(context.WithValue(ctx, limitsKey{}, lim), in)
+		return s.respond(r, err, lim), nil, nil
 	})
+}
+
+type limitsKey struct{}
+
+// limitsOf returns the limits of the call ctx belongs to.
+func limitsOf(ctx context.Context) *parser.Limits {
+	lim, _ := ctx.Value(limitsKey{}).(*parser.Limits)
+	return lim
+}
+
+// checkSize refuses an input over MaxInputBytes.
+func checkSize(what string, v *string) error {
+	if v != nil && len(*v) > MaxInputBytes {
+		return failf(nil, "%s is %d bytes, over the 1 MiB (%d bytes) limit on an input", what, len(*v), MaxInputBytes)
+	}
+	return nil
+}
+
+// modelMadeUnapproved reports whether a parser's current template was made
+// by a model (generator model or hybrid, not edited by a person since) and
+// no person has approved it (provenance.accepted is empty: gottp approve
+// sets it, and save_parser always drops it).
+func modelMadeUnapproved(m parser.Manifest) bool {
+	pv := m.Provenance
+	return (pv.Generator == parser.GeneratorModel || pv.Generator == parser.GeneratorHybrid) && !pv.HumanEdited && pv.Accepted == ""
+}
+
+// needsApproval returns p's folder when responses may not carry its
+// samples or what is built from them: its template is model-made and
+// unapproved, and the server doesn't anonymize.
+func (s *server) needsApproval(p *parser.Parser) string {
+	if s.opts.AnonymizeKey == nil && modelMadeUnapproved(p.Manifest) {
+		return p.Dir
+	}
+	return ""
 }
 
 func (s *server) register() {
@@ -83,18 +126,21 @@ type listResult struct {
 	Passed        bool             `json:"passed"`
 	Platforms     []listPlatform   `json:"platforms"`
 	Problems      []parser.Problem `json:"problems"`
+	// Withheld lists the samples an --anonymize server leaves out: the
+	// anonymizer can't prove them, so they are never served.
+	Withheld []string `json:"withheld,omitempty"`
 }
 
-func (s *server) listParsers(_ context.Context, _ listInput) (*reply, error) {
-	v, err := s.readView()
+func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
+	v, err := s.readView(limitsOf(ctx))
 	if err != nil {
 		return nil, err
 	}
-	tr, err := library.Test(v.fsys, &library.TestOptions{})
+	tr, err := library.Test(v.fsys, &library.TestOptions{Limits: v.lim})
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
-	out := &listResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParsers, LibraryDigest: v.digest, LibraryID: v.id, Passed: tr.Passed, Platforms: []listPlatform{}, Problems: tr.Problems}
+	out := &listResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParsers, LibraryDigest: v.digest, LibraryID: v.id, Passed: tr.Passed, Platforms: []listPlatform{}, Problems: tr.Problems, Withheld: v.withheld}
 	plats := map[string]*listPlatform{}
 	versions := map[string]*listVersion{}
 	platform := func(dir string) *listPlatform {
@@ -196,14 +242,17 @@ type readResult struct {
 	Samples       []readSample     `json:"samples"`
 	Schema        string           `json:"schema,omitempty"`
 	Template      string           `json:"template"`
+	// Withheld lists the parser's samples an --anonymize server leaves
+	// out (see listResult).
+	Withheld []string `json:"withheld,omitempty"`
 }
 
-func (s *server) readParser(_ context.Context, in readInput) (*reply, error) {
+func (s *server) readParser(ctx context.Context, in readInput) (*reply, error) {
 	id, err := parseID(in.Parser)
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.readView()
+	v, err := s.readView(limitsOf(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +260,15 @@ func (s *server) readParser(_ context.Context, in readInput) (*reply, error) {
 	if err != nil {
 		return nil, err
 	}
+	if dir := s.needsApproval(p); dir != "" {
+		return &reply{needsApproval: dir}, nil
+	}
 	out := &readResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParser, LibraryDigest: v.digest, LibraryID: v.id, Manifest: string(p.ManifestData), Parser: ref(p), Samples: []readSample{}, Schema: string(p.Schema), Template: string(p.Template)}
+	for _, w := range v.withheld {
+		if path.Dir(path.Dir(w)) == p.Dir {
+			out.Withheld = append(out.Withheld, w)
+		}
+	}
 	sources := []string{p.Dir}
 	if id.Sample != "" {
 		sources = nil
@@ -238,6 +295,9 @@ func (s *server) readParser(_ context.Context, in readInput) (*reply, error) {
 		out.Samples = append(out.Samples, rs)
 	}
 	if id.Sample != "" && len(out.Samples) == 0 {
+		if len(out.Withheld) > 0 {
+			return nil, failf(nil, "parser %s has no sample %q it can serve (withheld samples are never served)", id.ParserDir(), id.Sample)
+		}
 		return nil, failf(v.fsys, "parser %s has no sample %q", id.ParserDir(), id.Sample)
 	}
 	return &reply{payload: out, fsys: v.fsys, sources: sources}, nil
@@ -255,16 +315,24 @@ type parseInput struct {
 	ExpectEmpty bool    `json:"expect_empty,omitempty" jsonschema:"the sample text legitimately has nothing to record"`
 }
 
-func (s *server) parse(_ context.Context, in parseInput) (*reply, error) {
+func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 	if (in.Sample == "") == (in.Text == nil) {
 		return nil, failf(nil, "give exactly one of sample (a sample of the parser) or text (sample text you supply)")
 	}
 	if in.Schema != nil && in.Template == nil {
 		return nil, failf(nil, "a draft schema needs a draft template")
 	}
-	d, err := s.draftFor(in.Parser, in.Template, in.Schema, in.Sample != "")
+	for what, v := range map[string]*string{"text": in.Text, "template": in.Template, "schema": in.Schema} {
+		if err := checkSize(what, v); err != nil {
+			return nil, err
+		}
+	}
+	d, err := s.draftFor(limitsOf(ctx), in.Parser, in.Template, in.Schema, in.Sample != "")
 	if err != nil {
 		return nil, err
+	}
+	if d.approval != "" {
+		return &reply{needsApproval: d.approval}, nil
 	}
 	name, text := in.Name, []byte(nil)
 	opts := &parser.ParseOptions{ExpectEmpty: in.ExpectEmpty}
@@ -281,7 +349,11 @@ func (s *server) parse(_ context.Context, in parseInput) (*reply, error) {
 		}
 		name, text = sm.Name, sm.Text
 		opts.ExpectEmpty = opts.ExpectEmpty || sm.Meta.ExpectEmpty
-		sources = []string{sm.Path}
+		for _, f := range []string{sm.Path, sm.ExpectedPath, sm.VersionEvidencePath} {
+			if f != "" {
+				sources = append(sources, f)
+			}
+		}
 	} else {
 		if name == "" {
 			name = "input"
@@ -295,7 +367,21 @@ func (s *server) parse(_ context.Context, in parseInput) (*reply, error) {
 	if d.inLibrary {
 		res.SetLibrary(d.id, d.digest)
 	}
-	r := &reply{payload: res, fsys: d.fsys, sources: sources}
+	if d.draft && d.inLibrary {
+		// Gate 1 judges a draft's template-level rules over every sample
+		// of the parser, so the verdict says something of each.
+		sources = []string{d.stored.Dir}
+	} else if res.Report != nil {
+		// A report's context samples are the parser's.
+		for _, cs := range res.Report.ContextSamples {
+			for _, sm := range d.p.Samples {
+				if sm.Name == cs.Name {
+					sources = append(sources, sm.Path)
+				}
+			}
+		}
+	}
+	r := &reply{payload: res, fsys: d.fsys, stored: d.storedFS, sources: sources}
 	switch {
 	case !d.inLibrary && in.Text != nil:
 		r.llm = []string{""}
@@ -334,19 +420,32 @@ type checkInput struct {
 	Schema   *string `json:"schema,omitempty" jsonschema:"a draft schema.yang to check with the draft template"`
 }
 
-func (s *server) check(_ context.Context, in checkInput) (*reply, error) {
+func (s *server) check(ctx context.Context, in checkInput) (*reply, error) {
 	if in.Schema != nil && in.Template == nil {
 		return nil, failf(nil, "a draft schema needs a draft template")
 	}
-	d, err := s.draftFor(in.Parser, in.Template, in.Schema, false)
+	for what, v := range map[string]*string{"template": in.Template, "schema": in.Schema} {
+		if err := checkSize(what, v); err != nil {
+			return nil, err
+		}
+	}
+	d, err := s.draftFor(limitsOf(ctx), in.Parser, in.Template, in.Schema, false)
 	if err != nil {
 		return nil, err
+	}
+	if d.approval != "" {
+		return &reply{needsApproval: d.approval}, nil
 	}
 	res, err := d.p.Check()
 	if err != nil {
 		return nil, failf(d.fsys, "%v", err)
 	}
-	r := &reply{payload: res, fsys: d.fsys}
+	r := &reply{payload: res, fsys: d.fsys, stored: d.storedFS}
+	if d.inLibrary {
+		// The check carries the parser's samples, approved outputs and
+		// reports built from them.
+		r.sources = []string{d.stored.Dir}
+	}
 	if d.inLibrary {
 		res.SetLibrary(d.id, d.digest)
 	}
@@ -399,9 +498,12 @@ type inferResult struct {
 	Template      string           `json:"template,omitempty"`
 }
 
-func (s *server) inferSchema(_ context.Context, in inferInput) (*reply, error) {
+func (s *server) inferSchema(ctx context.Context, in inferInput) (*reply, error) {
 	if in.Parser == "" {
 		return nil, failf(nil, "infer_schema needs a parser: the schema is inferred from its samples")
+	}
+	if err := checkSize("template", in.Template); err != nil {
+		return nil, err
 	}
 	rev := in.Revision
 	if rev == "" {
@@ -409,9 +511,12 @@ func (s *server) inferSchema(_ context.Context, in inferInput) (*reply, error) {
 	} else if t, err := time.Parse(time.DateOnly, rev); err != nil || t.Format(time.DateOnly) != rev {
 		return nil, failf(nil, "revision %q is not a date YYYY-MM-DD", rev)
 	}
-	d, err := s.draftFor(in.Parser, in.Template, nil, false)
+	d, err := s.draftFor(limitsOf(ctx), in.Parser, in.Template, nil, false)
 	if err != nil {
 		return nil, err
+	}
+	if d.approval != "" {
+		return &reply{needsApproval: d.approval}, nil
 	}
 	lib, err := library.Load(d.fsys)
 	if err != nil {
@@ -432,7 +537,7 @@ func (s *server) inferSchema(_ context.Context, in inferInput) (*reply, error) {
 		out.Module, out.Namespace = res.Module, res.Namespace
 		out.Schema, out.Template = string(res.Schema), string(res.Template)
 	}
-	r := &reply{payload: out, fsys: d.fsys, sources: []string{d.p.Dir}}
+	r := &reply{payload: out, fsys: d.fsys, stored: d.storedFS, sources: []string{d.stored.Dir}}
 	if d.draft {
 		r.llm = []string{"/template"}
 	}
@@ -445,8 +550,8 @@ type testInput struct {
 	Paths []string `json:"paths,omitempty" jsonschema:"library-relative platform, software version or parser folders to test; empty tests the whole library"`
 }
 
-func (s *server) runTests(_ context.Context, in testInput) (*reply, error) {
-	v, err := s.readView()
+func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
+	v, err := s.readView(limitsOf(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -454,11 +559,40 @@ func (s *server) runTests(_ context.Context, in testInput) (*reply, error) {
 	for i, p := range in.Paths {
 		paths[i] = strings.TrimPrefix(strings.TrimRight(p, "/"), "./")
 	}
-	res, err := library.Test(v.fsys, &library.TestOptions{Paths: paths, GottpVersion: s.opts.Version})
+	res, err := library.Test(v.fsys, &library.TestOptions{Paths: paths, GottpVersion: s.opts.Version, Limits: v.lim})
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
+	// A failing parser's report is built from its samples: not for a
+	// model-made, unapproved template.
+	for _, c := range res.Parsers {
+		if !carriesSamples(&c) {
+			continue
+		}
+		if p, err := parser.Load(v.fsys, c.Parser.Path); err == nil {
+			if dir := s.needsApproval(p); dir != "" {
+				return &reply{needsApproval: dir}, nil
+			}
+		}
+	}
 	return &reply{payload: res, fsys: v.fsys}, nil
+}
+
+// carriesSamples reports whether a check result holds anything built from
+// the parser's samples beyond their statuses: a failure report, or a
+// sample's failures (whose messages may quote it).
+func carriesSamples(c *parser.CheckResult) bool {
+	if len(c.Reports) > 0 {
+		return true
+	}
+	for _, sr := range c.Samples {
+		for _, st := range []*parser.StepResult{&sr.Gate1, sr.Gate2, sr.Compare} {
+			if st != nil && len(st.Failures) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // --- shared ---
@@ -477,7 +611,7 @@ func loadParser(v *view, id library.ID) (*parser.Parser, error) {
 	if _, err := fs.Stat(v.fsys, path.Join(dir, parser.ManifestFile)); err != nil {
 		return nil, failf(v.fsys, "no parser %s in the library", dir)
 	}
-	p, err := parser.Load(v.fsys, dir)
+	p, err := v.load(v.fsys, dir)
 	if err != nil {
 		return nil, failf(v.fsys, "parser %s doesn't load: %v", dir, err)
 	}
@@ -493,7 +627,15 @@ func ref(p *parser.Parser) parser.ParserRef {
 type draft struct {
 	p *parser.Parser
 	// fsys is the view, with the draft's files over it.
-	fsys       fs.FS
+	fsys fs.FS
+	// stored and storedFS are the stored parser and the view without the
+	// draft's files (for a stored parser with no draft, p and fsys).
+	stored   *parser.Parser
+	storedFS fs.FS
+	// approval is set when the stored parser's template is model-made and
+	// unapproved (needsApproval): nothing built from its samples may be
+	// returned.
+	approval   string
 	id, digest string
 	// inLibrary is false for a draft with no parser: nothing in it comes
 	// from the library.
@@ -506,7 +648,7 @@ type draft struct {
 // model provenance, so the template allowlist is strict. With no parser
 // id, a draft stands alone, with no samples; needSample says the call needs
 // the parser's samples.
-func (s *server) draftFor(idArg string, template, schema *string, needSample bool) (*draft, error) {
+func (s *server) draftFor(lim *parser.Limits, idArg string, template, schema *string, needSample bool) (*draft, error) {
 	if idArg == "" {
 		if template == nil {
 			return nil, failf(nil, "give a parser id, or a draft template")
@@ -523,7 +665,8 @@ func (s *server) draftFor(idArg string, template, schema *string, needSample boo
 		if err != nil {
 			return nil, failf(nil, "the draft doesn't load: %v", err)
 		}
-		return &draft{p: p, fsys: fsys, draft: true, draftSchema: schema != nil}, nil
+		p.Limits = lim
+		return &draft{p: p, fsys: fsys, stored: p, storedFS: fsys, draft: true, draftSchema: schema != nil}, nil
 	}
 	id, err := parseID(idArg)
 	if err != nil {
@@ -532,7 +675,7 @@ func (s *server) draftFor(idArg string, template, schema *string, needSample boo
 	if id.Sample != "" {
 		return nil, failf(nil, "%s names a sample; give the parser, %s", id, id.ParserDir())
 	}
-	v, err := s.readView()
+	v, err := s.readView(lim)
 	if err != nil {
 		return nil, err
 	}
@@ -540,8 +683,8 @@ func (s *server) draftFor(idArg string, template, schema *string, needSample boo
 	if err != nil {
 		return nil, err
 	}
-	d := &draft{p: p, fsys: v.fsys, id: v.id, digest: v.digest, inLibrary: true}
-	if template == nil {
+	d := &draft{p: p, fsys: v.fsys, stored: p, storedFS: v.fsys, id: v.id, digest: v.digest, inLibrary: true, approval: s.needsApproval(p)}
+	if template == nil || d.approval != "" {
 		return d, nil
 	}
 	files, err := buildFiles(p, p.Dir, identityOf(p.Manifest), draftProvenance(provenanceInput{}, "", &p.Manifest.Provenance), *template, schema, nil)
@@ -549,7 +692,7 @@ func (s *server) draftFor(idArg string, template, schema *string, needSample boo
 		return nil, failf(nil, "%v", err)
 	}
 	d.fsys = overlay(v.fsys, files)
-	if d.p, err = parser.Load(d.fsys, p.Dir); err != nil {
+	if d.p, err = v.load(d.fsys, p.Dir); err != nil {
 		return nil, failf(d.fsys, "the draft doesn't load: %v", err)
 	}
 	d.draft, d.draftSchema = true, schema != nil

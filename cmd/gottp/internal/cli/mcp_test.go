@@ -398,7 +398,7 @@ func TestMCPSaveParserCreatesAParser(t *testing.T) {
 	before := listTree(t, root)
 	r := call(t, cs, "save_parser", map[string]any{
 		"platform": "Example OS", "software_version": "2.0(1)", "command": "show clock",
-		"template": clockTmpl, "model_id": "example-model", "sensitive": map[string]any{"zone": "none"},
+		"template": clockTmpl, "model_id": "example-model", "sensitive": map[string]any{"zone": "hostname"},
 	})
 	if r.isError || r.data["saved"] != true || r.data["created"] != true {
 		t.Fatalf("save_parser: %+v", r)
@@ -429,7 +429,7 @@ func TestMCPSaveParserCreatesAParser(t *testing.T) {
 		}
 	}
 	pv := p.Manifest.Provenance
-	if pv.Generator != "model" || pv.ModelID != "example-model" || pv.Created != "2026-12-02T10:00:00Z" || pv.GottpVersion != "" || pv.Accepted != "" || pv.AllowlistVersion == nil || p.Manifest.Sensitive["zone"] != "none" {
+	if pv.Generator != "model" || pv.ModelID != "example-model" || pv.Created != "2026-12-02T10:00:00Z" || pv.GottpVersion != "" || pv.Accepted != "" || pv.AllowlistVersion == nil || p.Manifest.Sensitive["zone"] != "hostname" {
 		t.Fatalf("manifest: %+v", p.Manifest)
 	}
 }
@@ -481,8 +481,9 @@ func TestMCPSaveParserReplacesOnlyAllowedFiles(t *testing.T) {
 	if len(p.Manifest.Samples) != 1 || p.Manifest.Samples["edge-1"].VersionSource != "asserted" {
 		t.Fatalf("the sample entries changed: %+v", p.Manifest.Samples)
 	}
-	// The check shows the mismatch for a person to re-approve.
-	if r := call(t, cs, "run_tests", nil); r.isError || r.data["passed"] != false || !strings.Contains(r.text, "output-mismatch") {
+	// The mismatch's report is for a person to see: the template is
+	// model-made and unapproved now.
+	if r := call(t, cs, "run_tests", nil); !r.isError || !strings.Contains(r.text, "a person must approve") {
 		t.Fatalf("run_tests after save: %+v", r)
 	}
 }
@@ -612,34 +613,5 @@ func TestMCPOneResponsePath(t *testing.T) {
 	}
 	if results != 4 {
 		t.Fatalf("server.go builds an MCP result in %d places; review that each is respond's", results)
-	}
-}
-
-// With --anonymize, a sample the anonymizer can't prove (it fails its
-// checks now) stays raw in the copy: a response carrying it is blocked,
-// the rest still work.
-func TestMCPAnonymizeLeavesAFailingSampleRawAndBlocked(t *testing.T) {
-	isolateConfig(t)
-	root := anonLibrary(t)
-	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
-		t.Fatalf("key new: %+v", r)
-	}
-	// edge-2's approved output no longer matches.
-	writeTree(t, root, map[string]string{aDir + "/expected/edge-2.json": "[{}]\n"})
-	cs := connect(t, cli.MCPConfig{Library: root, Anonymize: true})
-	if r := call(t, cs, "list_parsers", nil); r.isError {
-		t.Fatalf("list_parsers: %s", r.text)
-	}
-	r := call(t, cs, "read_parser", map[string]any{"parser": aDir + "/samples/edge-1"})
-	if r.isError || strings.Contains(r.text, "10.0.3.77") {
-		t.Fatalf("edge-1: %+v", r)
-	}
-	r = call(t, cs, "read_parser", map[string]any{"parser": aDir + "/samples/edge-2"})
-	if !r.isError || strings.Contains(r.text, "172.20.1.9") {
-		t.Fatalf("edge-2 (raw) not blocked: %+v", r)
-	}
-	r = call(t, cs, "run_tests", nil)
-	if !r.isError || strings.Contains(r.text, "172.20.1.9") {
-		t.Fatalf("a failure report of the raw sample isn't blocked: %+v", r)
 	}
 }

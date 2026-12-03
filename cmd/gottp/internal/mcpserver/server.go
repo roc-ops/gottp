@@ -16,6 +16,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,7 +54,26 @@ type Options struct {
 	// Now is the clock save_parser records provenance with; nil is
 	// time.Now.
 	Now func() time.Time
+	// ParseTimeout is the longest one parse of one sample may run; 0 is
+	// DefaultParseTimeout. A call whose parse runs past it fails.
+	ParseTimeout time.Duration
 }
+
+// Limits on what one call may take: MaxInputBytes for each of text,
+// template and schema, and DefaultParseTimeout for each parse.
+const (
+	MaxInputBytes       = 1 << 20
+	DefaultParseTimeout = 10 * time.Second
+)
+
+// InternalErrorMessage is all a call that panicked returns.
+const InternalErrorMessage = "internal error"
+
+// ApprovalMessage starts the block of a response that would carry the
+// samples, version evidence or approved outputs of a parser whose current
+// template a model made and no person has approved yet (or failure reports
+// built from them).
+const ApprovalMessage = "Not returned: a person must approve this parser first. Its current template was made by a model and no person has approved it since, so samples, version evidence, approved outputs and failure reports built from them are not returned over MCP: the sample guard checks them through the template's own variable names, which the model chose. A person can review it and approve it (gottp approve), or start the server with --anonymize."
 
 // Tool names. ToolNames lists those a server registers.
 const (
@@ -91,6 +111,16 @@ type server struct {
 // once to fail early on a missing or broken library.yaml; every tool call
 // reads it again, so it sees changes made since.
 func New(opts Options) (*mcp.Server, error) {
+	s, err := newServer(opts)
+	if err != nil {
+		return nil, err
+	}
+	s.register()
+	return s.mcp, nil
+}
+
+// newServer is New without the tools.
+func newServer(opts Options) (*server, error) {
 	if opts.AllowWrite && opts.Write == nil {
 		return nil, errors.New("mcpserver: AllowWrite needs a Write function")
 	}
@@ -100,6 +130,9 @@ func New(opts Options) (*mcp.Server, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if opts.ParseTimeout <= 0 {
+		opts.ParseTimeout = DefaultParseTimeout
+	}
 	data, err := os.ReadFile(path.Join(opts.Root, library.LibraryFile))
 	if err != nil {
 		return nil, fmt.Errorf("%s: no %s there: %w", opts.Root, library.LibraryFile, err)
@@ -108,13 +141,12 @@ func New(opts Options) (*mcp.Server, error) {
 		return nil, fmt.Errorf("%s: %w", path.Join(opts.Root, library.LibraryFile), err)
 	}
 	s := &server{opts: opts}
-	instr := "Tools over one gottp parser library. Parsers are named by library-relative ids, <platform>/<software_version>/<command_stem>, as list_parsers shows them. A failing parser is a successful result whose JSON holds the failure report; isError means the call itself failed or the sample guard blocked the response. Approving output, stamping, accepting guard findings, anonymizing and exporting are a person's steps and are not offered here."
+	instr := "Tools over one gottp parser library. Parsers are named by library-relative ids, <platform>/<software_version>/<command_stem>, as list_parsers shows them. A failing parser is a successful result whose JSON holds the failure report; isError means the call itself failed or the sample guard blocked the response. Approving output, stamping, accepting guard findings, anonymizing and exporting are a person's steps and are not offered here. Text, template and schema inputs are limited to 1 MiB each, and each parse to " + opts.ParseTimeout.String() + "."
 	if opts.AnonymizeKey != nil {
 		instr += " " + AnonymizedNotice
 	}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "gottp", Version: versionOr(opts.Version)}, &mcp.ServerOptions{Instructions: instr})
-	s.register()
-	return s.mcp, nil
+	return s, nil
 }
 
 func versionOr(v string) string {
@@ -130,9 +162,14 @@ type reply struct {
 	// payload is encoded to JSON once; those exact bytes are guarded and
 	// returned.
 	payload any
-	// fsys is the library view the payload was built from: its guard.yaml
-	// files hold the acceptances.
+	// fsys is the library view the payload was built from, a draft's
+	// files over it included: its guard.yaml files hold the acceptances
+	// the pattern layer and the failure reports' field layer use.
 	fsys fs.FS
+	// stored is the library view without the call's draft files, which
+	// sources are scanned in: through the stored parser, whose variable
+	// names a draft can't change. nil is fsys.
+	stored fs.FS
 	// refused marks a call that failed but carries a payload (save_parser
 	// refusing on its gates); message says why.
 	refused bool
@@ -146,6 +183,12 @@ type reply struct {
 	// layers (a sensitive variable's value in a sample is only found
 	// through the parser's source map).
 	sources []string
+	// needsApproval names a parser whose samples (or what is built from
+	// them) the payload would carry while its current template is
+	// model-made and unapproved: respond returns ApprovalMessage instead.
+	needsApproval string
+	// blockNote, when set, ends the message of a guard block.
+	blockNote string
 }
 
 // callError is a call failure whose message is guarded against fsys.
@@ -166,7 +209,13 @@ func failf(fsys fs.FS, format string, args ...any) error {
 // library files the payload carries), and returns them, or, when the guard
 // blocks, an isError result with the guard's masked findings only. A call
 // failure's message goes through the guard too.
-func (s *server) respond(r *reply, err error) *mcp.CallToolResult {
+func (s *server) respond(r *reply, err error, lim *parser.Limits) *mcp.CallToolResult {
+	if lim.Exceeded() {
+		return s.errorResult(s.limitMessage())
+	}
+	if err == nil && r.needsApproval != "" {
+		return s.errorResult(ApprovalMessage + " (parser " + r.needsApproval + ")")
+	}
 	if err != nil {
 		var fsys fs.FS
 		var ce *callError
@@ -178,13 +227,9 @@ func (s *server) respond(r *reply, err error) *mcp.CallToolResult {
 		}
 		r = &reply{payload: map[string]string{"error": err.Error()}, fsys: fsys, refused: true, message: err.Error()}
 	}
-	data, encErr := encodeJSON(r.payload)
-	if encErr != nil {
-		return s.errorResult("internal error: the result doesn't encode as JSON: " + encErr.Error())
-	}
-	res, gerr := guardResponse(r.fsys, data, r.llm, r.sources)
-	if gerr != nil {
-		return s.errorResult("the sample guard couldn't check this response, so it is not returned: " + gerr.Error())
+	data, res, fail := s.guardReply(r, lim)
+	if fail != nil {
+		return fail
 	}
 	if !res.Passed {
 		masked, mErr := encodeJSON(res)
@@ -194,7 +239,7 @@ func (s *server) respond(r *reply, err error) *mcp.CallToolResult {
 		return s.withLabel(&mcp.CallToolResult{
 			IsError: true,
 			Content: []mcp.Content{
-				&mcp.TextContent{Text: blockedMessage(res, s.opts.AnonymizeKey != nil)},
+				&mcp.TextContent{Text: strings.TrimSpace(blockedMessage(res, s.opts.AnonymizeKey != nil) + " " + r.blockNote)},
 				&mcp.TextContent{Text: string(masked)},
 			},
 		})
@@ -211,6 +256,46 @@ func (s *server) respond(r *reply, err error) *mcp.CallToolResult {
 		Content:           []mcp.Content{&mcp.TextContent{Text: string(data)}},
 		StructuredContent: json.RawMessage(data),
 	})
+}
+
+// guardReply encodes r's payload and runs the sample guard over it. A
+// non-nil result is the call failure to return instead.
+func (s *server) guardReply(r *reply, lim *parser.Limits) ([]byte, *guard.Result, *mcp.CallToolResult) {
+	data, encErr := encodeJSON(r.payload)
+	if encErr != nil {
+		return nil, nil, s.errorResult("internal error: the result doesn't encode as JSON: " + encErr.Error())
+	}
+	stored := r.stored
+	if stored == nil {
+		stored = r.fsys
+	}
+	res, gerr := guardResponse(r.fsys, stored, data, r.llm, r.sources, lim)
+	if lim.Exceeded() {
+		return nil, nil, s.errorResult(s.limitMessage())
+	}
+	if gerr != nil {
+		return nil, nil, s.errorResult("the sample guard couldn't check this response, so it is not returned: " + gerr.Error())
+	}
+	return data, res, nil
+}
+
+// wouldBlock reports whether respond would block r: the guard, the
+// approval rule or a limit.
+func (s *server) wouldBlock(r *reply, lim *parser.Limits) bool {
+	if r.needsApproval != "" {
+		return true
+	}
+	_, res, fail := s.guardReply(r, lim)
+	return fail != nil || !res.Passed
+}
+
+func (s *server) limitMessage() string {
+	return fmt.Sprintf("the call ran past its time limit (each parse may run %s) or was cancelled, so nothing is returned", s.opts.ParseTimeout)
+}
+
+// limits returns the limits of one call.
+func (s *server) limits(ctx context.Context) *parser.Limits {
+	return &parser.Limits{Context: ctx, ParseTimeout: s.opts.ParseTimeout}
 }
 
 // errorResult is a call failure with a fixed message, which carries nothing
@@ -231,7 +316,7 @@ func (s *server) withLabel(r *mcp.CallToolResult) *mcp.CallToolResult {
 func blockedMessage(res *guard.Result, anonymized bool) string {
 	msg := fmt.Sprintf("The sample guard blocked this response: it holds %d finding(s) no acceptance covers and %d problem(s). The values are not returned; the guard result below lists each finding with a masked preview. ", len(res.Findings), len(res.Problems))
 	if anonymized {
-		return msg + "Samples that fail their checks now can't be anonymized and stay as they are, as do templates, schemas and manifests. A person can fix them, accept a safe value (gottp guard accept) or anonymize the library (gottp anonymize)."
+		return msg + "Templates, schemas, manifests and notes are not anonymized. A person can fix them, accept a safe value (gottp guard accept) or anonymize the library (gottp anonymize)."
 	}
 	return msg + "A person can accept a safe value (gottp guard accept), anonymize the library (gottp anonymize), or start the server with --anonymize."
 }
@@ -239,14 +324,15 @@ func blockedMessage(res *guard.Result, anonymized bool) string {
 // guardResponse runs the sample guard over data, the exact bytes of a
 // response built from fsys: guard.CheckOutput over the document, less the
 // findings in content the LLM supplied (llm, JSON Pointer prefixes), and
-// guard.Scan over sources. It returns a result whose Passed says whether the
-// response may leave.
-func guardResponse(fsys fs.FS, data []byte, llm, sources []string) (*guard.Result, error) {
+// guard.Scan over sources in stored, the library without the call's draft
+// files. It returns a result whose Passed says whether the response may
+// leave.
+func guardResponse(fsys, stored fs.FS, data []byte, llm, sources []string, lim *parser.Limits) (*guard.Result, error) {
 	if len(llm) == 1 && llm[0] == "" {
 		// Nothing in it came from the library.
 		return &guard.Result{Kind: guard.KindGuard, FormatVersion: guard.FormatVersion, Passed: true, Paths: []string{}, Findings: []guard.Finding{}, Problems: []parser.Problem{}}, nil
 	}
-	res, err := guard.CheckOutput(fsys, "response", data)
+	res, err := guard.CheckOutputWithOptions(fsys, "response", data, &guard.Options{Limits: lim})
 	if err != nil {
 		if _, blocked := guard.IsBlocked(err); !blocked {
 			return nil, err
@@ -260,7 +346,7 @@ func guardResponse(fsys fs.FS, data []byte, llm, sources []string) (*guard.Resul
 	}
 	res.Findings = kept
 	if len(sources) > 0 {
-		sres, err := guard.Scan(fsys, &guard.Options{Paths: sources})
+		sres, err := guard.Scan(stored, &guard.Options{Paths: sources, Limits: lim})
 		if err != nil {
 			if _, blocked := guard.IsBlocked(err); !blocked {
 				return nil, err
@@ -311,22 +397,32 @@ type view struct {
 	// id and digest are the library's id and digest (of the files on
 	// disk).
 	id, digest string
-	// anonymized is true when fsys is an anonymized copy; left lists the
-	// samples left as they are because the anonymizer can't prove them
-	// (they fail their checks now): the guard blocks any response
-	// carrying them.
+	// anonymized is true when fsys is an anonymized copy; withheld lists
+	// the samples left out of it because the anonymizer can't prove them
+	// (they fail their checks now): they are never served.
 	anonymized bool
-	left       []string
+	withheld   []string
+	// lim bounds the call's parses.
+	lim *parser.Limits
+}
+
+// load loads a parser of the view, with the call's limits.
+func (v *view) load(fsys fs.FS, dir string) (*parser.Parser, error) {
+	p, err := parser.Load(fsys, dir)
+	if p != nil {
+		p.Limits = v.lim
+	}
+	return p, err
 }
 
 // readView reads the library into memory and, with --anonymize, makes its
 // anonymized copy.
-func (s *server) readView() (*view, error) {
+func (s *server) readView(lim *parser.Limits) (*view, error) {
 	raw, err := readTree(s.opts.Root)
 	if err != nil {
 		return nil, failf(nil, "can't read the library: %v", err)
 	}
-	v := &view{fsys: raw, raw: raw}
+	v := &view{fsys: raw, raw: raw, lim: lim}
 	if f, ok := raw[library.LibraryFile]; ok {
 		if c, err := library.ParseConfig(f.Data); err == nil {
 			v.id = c.ID
@@ -343,8 +439,10 @@ func (s *server) readView() (*view, error) {
 
 // anonymizeView replaces v.fsys with a self-checked anonymized copy. A
 // sample the anonymizer refuses as its baseline (it fails its checks now,
-// so nothing could prove its anonymized copy) is left out and stays raw;
-// any other refusal fails the call.
+// so nothing could prove its anonymized copy) is withheld: its text, version
+// evidence, approved output and manifest entry are left out of the copy, so
+// no response can carry it, and no acceptance can let it through. Any other
+// refusal fails the call.
 func (s *server) anonymizeView(v *view) error {
 	var todo []string
 	for _, p := range sortedKeys(v.raw) {
@@ -364,15 +462,15 @@ func (s *server) anonymizeView(v *view) error {
 	at := s.opts.Now().UTC().Format(time.RFC3339)
 	var left []string
 	for len(todo) > 0 {
-		res, err := guard.Anonymize(v.raw, &guard.AnonymizeOptions{Key: s.opts.AnonymizeKey, Paths: todo, By: "gottp mcp --anonymize", At: at})
+		res, err := guard.Anonymize(v.raw, &guard.AnonymizeOptions{Key: s.opts.AnonymizeKey, Paths: todo, By: "gottp mcp --anonymize", At: at, Limits: v.lim})
+		if v.lim.Exceeded() {
+			return failf(nil, "%s", s.limitMessage())
+		}
 		if err != nil {
 			return failf(v.raw, "--anonymize: can't anonymize the library: %v", err)
 		}
 		if !res.Refused {
-			v.fsys = guard.OverlayFS(v.raw, res.Files)
-			v.anonymized = true
-			v.left = left
-			return nil
+			return v.withhold(res.Files, left)
 		}
 		drop := map[string]bool{}
 		var other []string
@@ -397,9 +495,74 @@ func (s *server) anonymizeView(v *view) error {
 		todo = next
 	}
 	// Nothing to anonymize: every sample is already anonymized, or left.
-	v.anonymized = true
-	v.left = left
+	return v.withhold(nil, left)
+}
+
+// withhold makes v.fsys the raw library with the anonymized files over it
+// and the samples in left taken out: each one's text, version evidence
+// (unless another sample uses it) and approved output, and its manifest
+// entry.
+func (v *view) withhold(files []parser.File, left []string) error {
+	out := fstest.MapFS{}
+	for p, f := range v.raw {
+		out[p] = f
+	}
+	for _, f := range files {
+		out[f.Path] = &fstest.MapFile{Data: f.Data, Mode: 0o644}
+	}
+	byParser := map[string][]string{}
+	for _, p := range left {
+		dir := path.Dir(path.Dir(p))
+		byParser[dir] = append(byParser[dir], p)
+	}
+	for _, dir := range sortedKeysOf(byParser) {
+		p, err := parser.Load(out, dir)
+		if err != nil {
+			return failf(nil, "--anonymize: parser %s doesn't load: %v", dir, err)
+		}
+		drop := map[string]bool{}
+		for _, sp := range byParser[dir] {
+			drop[sp] = true
+		}
+		var names []string
+		evidenceUsed := map[string]bool{}
+		for _, sm := range p.Samples {
+			if !drop[sm.Path] {
+				evidenceUsed[sm.VersionEvidencePath] = true
+			}
+		}
+		for _, sm := range p.Samples {
+			if !drop[sm.Path] {
+				continue
+			}
+			names = append(names, sm.Name)
+			delete(out, sm.Path)
+			if sm.ExpectedPath != "" {
+				delete(out, sm.ExpectedPath)
+			}
+			if sm.VersionEvidencePath != "" && !evidenceUsed[sm.VersionEvidencePath] {
+				delete(out, sm.VersionEvidencePath)
+			}
+		}
+		mpath := path.Join(dir, parser.ManifestFile)
+		data, err := dropSampleEntries(out[mpath].Data, names)
+		if err != nil {
+			return failf(nil, "--anonymize: parser %s: %v", dir, err)
+		}
+		out[mpath] = &fstest.MapFile{Data: data, Mode: 0o644}
+	}
+	sort.Strings(left)
+	v.fsys, v.anonymized, v.withheld = out, true, left
 	return nil
+}
+
+func sortedKeysOf[T any](m map[string]T) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // readTree reads the library folder into memory: every folder and file but
