@@ -92,8 +92,10 @@ func TestMCPWithholdsMultiInputParser(t *testing.T) {
 		t.Fatalf("list_parsers:\n%s", r.text)
 	}
 	noCaptureText(t, "list_parsers", r)
+	// The multi-input parser is checked: edge-1 passes and edge-2 is
+	// unapproved, so no failure report carries a capture.
 	r = call(t, cs, "run_tests", nil)
-	if r.isError || r.data["passed"] != false || !strings.Contains(r.text, "multi-input-unsupported") {
+	if r.isError || r.data["passed"] != false || !strings.Contains(r.text, `"samples_unapproved": 1`) || strings.Contains(r.text, "multi-input-unsupported") {
 		t.Fatalf("run_tests:\n%s", r.text)
 	}
 	noCaptureText(t, "run_tests", r)
@@ -101,6 +103,38 @@ func TestMCPWithholdsMultiInputParser(t *testing.T) {
 	// The single-command parser beside it is served as usual.
 	if r := call(t, cs, "read_parser", map[string]any{"parser": miSingle}); r.isError || !strings.Contains(r.text, "Example OS Software, Version 1.2(3)A") {
 		t.Fatalf("read_parser on the single-command parser:\n%s", r.text)
+	}
+}
+
+// A multi-input parser's failure report carries its sample set, which the
+// guard can't check by variable yet: a test run whose reports hold one is
+// blocked, and no capture text leaves.
+func TestMCPBlocksMultiInputFailureReports(t *testing.T) {
+	root := multiInputLibrary(t)
+	tmpl := filepath.Join(root, filepath.FromSlash(miParser), "template.ttp")
+	b, err := os.ReadFile(tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A routing failure fails every sample, with a report on each.
+	if err := os.WriteFile(tmpl, []byte(strings.Replace(string(b), ` input="version"`, "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cs := connect(t, cli.MCPConfig{Library: root})
+	r := call(t, cs, "run_tests", nil)
+	if !r.isError || !strings.HasPrefix(r.text, mcpserver.GuardBlockMessage) || r.data != nil {
+		t.Fatalf("run_tests: not blocked:\n%s", r.text)
+	}
+	noCaptureText(t, "run_tests", r)
+	// The CLI's --format json output is blocked the same way.
+	res := run(t, root, "test", "--format", "json")
+	if res.code != 3 {
+		t.Fatalf("test --format json: %+v", res)
+	}
+	for _, v := range miCaptureText {
+		if strings.Contains(res.stdout, v) {
+			t.Errorf("test --format json prints %q:\n%s", v, res.stdout)
+		}
 	}
 }
 

@@ -1,0 +1,30 @@
+{
+  "version": 3,
+  "description": "Version 2 plus input= for multi-input parsers from roc-ops/gottp#477 (2026-12-03): input=\"<one declared input>\" on each top-level group of a multi-input parser (format_version 2), and nowhere else; gate 1's input-routing rule enforces it for every template. <input> tags stay out. For a single-command parser it allows exactly what version 2 allows.",
+  "tags": ["template", "group"],
+  "template_attributes": [],
+  "group_attributes": {
+    "name": [],
+    "void": [""],
+    "method": ["table"],
+    "yang": [],
+    "input": []
+  },
+  "group_attribute_conditions": {
+    "input": "input-routing"
+  },
+  "max_group_depth": 3,
+  "functions": [
+    "_start_", "_end_", "_exact_",
+    "DIGIT", "WORD", "PHRASE", "ORPHRASE", "ROW", "IP", "IPV6", "PREFIX", "PREFIXV6", "MAC", "re",
+    "ignore",
+    "joinmatches", "to_list",
+    "to_int", "to_float",
+    "exclude"
+  ],
+  "conditions": {
+    "re": "literal-argument",
+    "ignore": "void-group-only",
+    "exclude": "ignored-header-text"
+  }
+}

@@ -324,62 +324,62 @@ func loadMultiInput(t *testing.T) *parser.Parser {
 	return p
 }
 
-// Check on a multi-input parser fails loudly at parser level, fails every
-// sample, and runs nothing.
-func TestCheckMultiInputUnsupported(t *testing.T) {
+// Check runs on a multi-input parser: each sample set through gate 1 and
+// the compare with its one approved output. The fixture's edge-1 passes
+// and edge-2 is unapproved.
+func TestCheckMultiInput(t *testing.T) {
 	p := loadMultiInput(t)
 	res, err := p.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Passed || res.Unapproved {
-		t.Fatalf("passed %v unapproved %v", res.Passed, res.Unapproved)
-	}
-	if len(res.Failures) != 1 || res.Failures[0].Rule != parser.RuleMultiInputUnsupported {
-		t.Fatalf("failures = %+v", res.Failures)
+	if res.Passed || res.Unapproved || len(res.Failures) != 0 || len(res.Reports) != 0 || res.AllowlistVersion != 3 {
+		t.Fatalf("check = %+v", res)
 	}
 	if len(res.Samples) != 2 {
 		t.Fatalf("samples = %+v", res.Samples)
 	}
-	for _, s := range res.Samples {
-		if s.Status != parser.StatusFail || s.Gate2 != nil || s.Compare != nil {
-			t.Errorf("sample %+v", s)
-		}
+	e1, e2 := res.Samples[0], res.Samples[1]
+	if e1.Sample != "edge-1" || e1.Status != parser.StatusPass || e1.Compare == nil || !e1.Compare.Passed || e1.Gate2 != nil {
+		t.Errorf("edge-1 = %+v", e1)
 	}
-	if len(res.Reports) != 1 || res.Reports[0].Sample != "" || res.Reports[0].Input != "" || res.Reports[0].Failures[0].Rule != parser.RuleMultiInputUnsupported {
-		t.Errorf("reports = %+v", res.Reports)
+	if e2.Sample != "edge-2" || e2.Status != parser.StatusUnapproved || !e2.Unapproved || e2.Compare != nil {
+		t.Errorf("edge-2 = %+v", e2)
 	}
 	if res.Parser.Name != "interfaces with version" || res.Parser.Command != "" || res.Parser.CommandStem != "interfaces-with-version" {
 		t.Errorf("parser ref = %+v", res.Parser)
 	}
-
-	// The result is in the result format.
-	schema, err := jsonschema.Compile(parser.ResultSchema())
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, _ := json.Marshal(res)
-	var v any
-	if err := json.Unmarshal(data, &v); err != nil {
-		t.Fatal(err)
-	}
-	if err := schema.Validate(v); err != nil {
-		t.Errorf("result doesn't fit the result schema: %v\n%s", err, data)
-	}
+	data := checkResultFits(t, res)
 	if strings.Contains(string(data), `"command":`) {
 		t.Errorf("a multi-input parser's ref carries a command: %s", data)
 	}
 }
 
-// Parse and Approve fail the same way; Approve writes nothing.
-func TestParseApproveMultiInputUnsupported(t *testing.T) {
-	p := loadMultiInput(t)
-	pr, err := p.Parse("x", []byte("Gi0/0 192.0.2.1 up\n"), nil)
+// checkResultFits checks that v is in the result format, and returns its
+// JSON.
+func checkResultFits(t *testing.T, v any) []byte {
+	t.Helper()
+	schema, err := jsonschema.Compile(parser.ResultSchema())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pr.Passed || len(pr.Failures) != 1 || pr.Failures[0].Rule != parser.RuleMultiInputUnsupported || pr.Output != nil || pr.Report == nil || pr.Sample.Status != parser.StatusFail {
-		t.Errorf("parse = %+v", pr)
+	data, _ := json.Marshal(v)
+	var doc any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(doc); err != nil {
+		t.Errorf("result doesn't fit the result schema: %v\n%s", err, data)
+	}
+	return data
+}
+
+// Approve still refuses a multi-input parser (slice 3 of #477), and
+// writes nothing; Parse wants a set of captures (ParseInputs).
+func TestApproveMultiInputUnsupported(t *testing.T) {
+	p := loadMultiInput(t)
+	if _, err := p.Parse("x", []byte("Gi0/0 192.0.2.1 up\n"), nil); !errors.Is(err, parser.ErrMultiInputParse) {
+		t.Errorf("Parse: err = %v", err)
 	}
 	ar, err := p.Approve(&parser.ApproveOptions{GottpVersion: "v0.0.0-test", Accepted: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)})
 	if err != nil {
@@ -397,13 +397,11 @@ func TestParseApproveMultiInputUnsupported(t *testing.T) {
 	}
 }
 
-// The engine steps that take one text, or that can't run over sets yet,
-// refuse a multi-input parser with ErrMultiInputUnsupported.
+// The engine steps that can't run over sets yet refuse a multi-input
+// parser with ErrMultiInputUnsupported. Gate 1 and gate 2 run.
 func TestEngineStepsRefuseMultiInput(t *testing.T) {
 	p := loadMultiInput(t)
 	steps := map[string]func() error{
-		"Gate1":    func() error { _, err := p.Gate1(); return err },
-		"Gate2":    func() error { _, err := p.Gate2(); return err },
 		"Captures": func() error { _, err := p.Captures([]byte("x\n")); return err },
 		"InferSchema": func() error {
 			_, err := p.InferSchema(parser.InferOptions{NamespaceBase: "urn:example:parsers"})
@@ -418,5 +416,11 @@ func TestEngineStepsRefuseMultiInput(t *testing.T) {
 		if err := step(); !errors.Is(err, parser.ErrMultiInputUnsupported) {
 			t.Errorf("%s: err = %v", name, err)
 		}
+	}
+	if g1, err := p.Gate1(); err != nil || !g1.Passed {
+		t.Errorf("Gate1: %+v, %v", g1, err)
+	}
+	if _, err := p.Gate2(); !errors.Is(err, parser.ErrNoSchema) {
+		t.Errorf("Gate2: err = %v", err)
 	}
 }

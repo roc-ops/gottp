@@ -59,36 +59,80 @@ func TestLoadLibraryWithMultiInputParser(t *testing.T) {
 	}
 }
 
-// A test run counts a multi-input parser as failed, never passed or
-// approved, and its samples as failed; the rest of the library is tested
-// as usual.
-func TestTestCountsMultiInputAsFailed(t *testing.T) {
-	check := func(t *testing.T, f fstest.MapFS, opts *library.TestOptions) {
+// A test run checks a multi-input parser on the gates and the compare,
+// like any other: the fixture's edge-1 passes and edge-2 has no approved
+// output, so the parser fails as unapproved (and is unapproved when
+// model-made); the rest of the library is tested as usual.
+func TestTestChecksMultiInput(t *testing.T) {
+	check := func(t *testing.T, f fstest.MapFS, opts *library.TestOptions, modelMade bool) {
 		t.Helper()
 		res, err := library.Test(f, opts)
 		if err != nil {
 			t.Fatal(err)
 		}
 		s := res.Summary
-		if res.Passed || s.Parsers != 2 || s.ParsersPassed != 1 || s.ParsersFailed != 1 || s.ParsersUnapproved != 0 || s.SamplesFailed != 2 || s.SamplesPassed != 1 || s.SamplesUnapproved != 0 || len(res.Problems) != 0 {
-			t.Fatalf("summary = %+v, problems %v", s, res.Problems)
+		// A person-made parser with an unapproved sample fails; a
+		// model-made, unapproved one is unapproved, as are all its
+		// samples.
+		want := library.TestSummary{Parsers: 2, ParsersPassed: 1, ParsersFailed: 1, Samples: 3, SamplesPassed: 2, SamplesUnapproved: 1}
+		if modelMade {
+			want.ParsersFailed, want.ParsersUnapproved = 0, 1
+			want.SamplesPassed, want.SamplesUnapproved = 1, 2
+		}
+		if res.Passed || !reflect.DeepEqual(s, want) || len(res.Problems) != 0 {
+			t.Fatalf("summary = %+v, want %+v, problems %v", s, want, res.Problems)
 		}
 		c := res.Parsers[0]
-		if c.Parser.Path != multiInputParser || c.Unapproved || c.Passed || c.Failures[0].Rule != parser.RuleMultiInputUnsupported {
+		if c.Parser.Path != multiInputParser || c.Passed || len(c.Failures) != 0 || c.Unapproved != modelMade {
 			t.Errorf("multi-input check = %+v", c)
 		}
-		if c.LibraryID == "" || c.Reports[0].LibraryID == "" {
+		if c.LibraryID == "" {
 			t.Errorf("library not recorded")
 		}
 	}
-	t.Run("person-made", func(t *testing.T) { check(t, multiInputFS(t), nil) })
-	// A model-made, unapproved multi-input parser still fails: it is never
-	// shown as merely unapproved.
+	t.Run("person-made", func(t *testing.T) { check(t, multiInputFS(t), nil, false) })
 	f := multiInputFS(t)
 	m := multiInputParser + "/manifest.yaml"
-	f[m] = &fstest.MapFile{Data: []byte(strings.Replace(string(f[m].Data), "  generator: human\n", "  generator: model\n  allowlist_version: 2\n", 1))}
-	t.Run("model-made", func(t *testing.T) { check(t, f, nil) })
-	t.Run("model-made, skip unapproved", func(t *testing.T) { check(t, f, &library.TestOptions{SkipUnapproved: true}) })
+	f[m] = &fstest.MapFile{Data: []byte(strings.Replace(string(f[m].Data), "  generator: human\n", "  generator: model\n  allowlist_version: 3\n", 1))}
+	t.Run("model-made", func(t *testing.T) { check(t, f, nil, true) })
+
+	// A routing failure fails the parser and every sample, with a report
+	// carrying each sample set.
+	f = multiInputFS(t)
+	tm := multiInputParser + "/template.ttp"
+	f[tm] = &fstest.MapFile{Data: []byte(strings.Replace(string(f[tm].Data), ` input="version"`, "", 1))}
+	res, err := library.Test(f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := res.Parsers[0]
+	if res.Summary.ParsersFailed != 1 || c.Passed || len(c.Failures) != 2 || c.Failures[0].Rule != parser.RuleInputRouting || c.Failures[1].Rule != parser.RuleInputRouting || len(c.Reports) != 2 || len(c.Reports[0].Inputs) != 2 || c.Reports[0].LibraryID == "" {
+		t.Errorf("check = %+v", c)
+	}
+}
+
+// Stamp refuses a multi-input parser, which can't be approved yet, even
+// when its test passes.
+func TestStampRefusesMultiInput(t *testing.T) {
+	f := multiInputFS(t)
+	// Approve edge-2 by hand, so the test passes.
+	f[multiInputParser+"/expected/edge-2.json"] = &fstest.MapFile{Data: []byte(`[{}, {"ver": {"version": "1.2(3)A"}}]`)}
+	test, err := library.Test(f, &library.TestOptions{Paths: []string{multiInputParser}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !test.Passed {
+		t.Fatalf("test = %+v", test.Parsers)
+	}
+	res, err := library.Stamp(f, &library.StampOptions{GottpVersion: "v9.9.9", Paths: []string{multiInputParser}})
+	if !errors.Is(err, parser.ErrMultiInputUnsupported) || res != nil {
+		t.Errorf("stamp = %+v, %v", res, err)
+	}
+	// The single-command parser alone still stamps.
+	res, err = library.Stamp(f, &library.StampOptions{GottpVersion: "v9.9.9", Paths: []string{singleParser}})
+	if err != nil || res.Refused || len(res.Files) != 1 {
+		t.Errorf("stamp single = %+v, %v", res, err)
+	}
 }
 
 // An unknown parser format version fails only that parser: the rest of the

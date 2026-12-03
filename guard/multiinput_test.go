@@ -1,6 +1,7 @@
 package guard_test
 
 import (
+	"encoding/json"
 	"io/fs"
 	"os"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"testing/fstest"
 
 	"github.com/roc-ops/gottp/guard"
+	"github.com/roc-ops/gottp/parser"
 )
 
 const (
@@ -111,5 +113,69 @@ func TestAnonymizeRefusesMultiInput(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("failures = %+v", res.Failures)
+	}
+}
+
+// A multi-input parser's failure report carries a set of captures, which
+// the field layer can't check by variable yet: exporting it, or a JSON
+// output holding it, blocks.
+func TestFailureReportsOfMultiInputBlock(t *testing.T) {
+	const routing = "../testdata/multi-input-routing"
+	fsys := os.DirFS(routing)
+	p, err := parser.Load(fsys, "example-os/1-2-3-a/routing-undeclared-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := p.Check()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Reports) != 1 || res.Reports[0].Inputs == nil {
+		t.Fatalf("reports = %+v", res.Reports)
+	}
+	blocked := func(t *testing.T, what string, r *guard.Result, err error) {
+		t.Helper()
+		if _, ok := guard.IsBlocked(err); !ok || r == nil || r.Passed {
+			t.Fatalf("%s: not blocked: %v", what, err)
+		}
+		found := false
+		for _, pr := range r.Problems {
+			if strings.Contains(pr.Message, guard.MultiInputReportMessage) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: problems = %+v", what, r.Problems)
+		}
+	}
+	file, r, err := guard.ExportFailureReports(fsys, "reports.json", res.Reports)
+	if file != nil {
+		t.Error("exported a file")
+	}
+	blocked(t, "reports export", r, err)
+
+	data, _ := json.Marshal(res)
+	r, err = guard.CheckOutput(fsys, "stdout", data)
+	blocked(t, "check output", r, err)
+
+	// A report about the parser alone (no sample) blocks too: it names a
+	// multi-input parser.
+	rep := res.Reports[0]
+	rep.Sample, rep.Inputs, rep.ContextSamples = "", nil, nil
+	_, r, err = guard.ExportFailureReports(fsys, "reports.json", []parser.FailureReport{rep})
+	blocked(t, "parser-level report", r, err)
+
+	// A single-command parser's report from the same library still goes
+	// through.
+	single, err := parser.Load(fsys, "example-os/1-2-3-a/show-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sres, err := single.Check()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := guard.ExportFailureReports(fsys, "reports.json", sres.Reports); err != nil || len(sres.Reports) == 0 {
+		t.Errorf("single-command reports: %d, %v", len(sres.Reports), err)
 	}
 }

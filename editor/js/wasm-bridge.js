@@ -582,6 +582,20 @@ class GottpWasmBridge {
     }
 
     /**
+     * engineParseInputs: gate 1 and gate 2 on a multi-input parser's set of
+     * captures ((*parser.Parser).ParseInputs). inputs maps each declared
+     * input's name to its capture (string or Uint8Array); expectEmptyInputs
+     * lists the inputs whose capture legitimately has nothing to record.
+     */
+    engineParseInputs(files, parserDir, sampleName, inputs, expectEmptyInputs = []) {
+        const enc = {};
+        for (const [name, text] of Object.entries(inputs || {})) {
+            enc[name] = text instanceof Uint8Array ? text : new TextEncoder().encode(text);
+        }
+        return this.engineCall('engineParseInputs', files, parserDir, sampleName, enc, JSON.stringify(expectEmptyInputs || []));
+    }
+
+    /**
      * engineInferSchema: the schema inferrer ((*parser.Parser).InferSchema)
      * on one parser: {passed, module, namespace, schema, template, message,
      * failures}. It writes nothing.

@@ -1,0 +1,14 @@
+format_version: 2
+platform: Example OS
+software_version: 1.2(3)A
+name: routing void group without input
+command_stem: routing-void-group-without-input
+inputs:
+  interfaces: show interfaces brief
+  version: show version
+provenance:
+  generator: human
+samples:
+  edge-1:
+    software_version: unknown
+    version_source: unknown

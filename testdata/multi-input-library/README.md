@@ -7,6 +7,8 @@ host name is made up.
 - `example-os/1-2-3-a/interfaces-with-version` is a multi-input parser: its
   inputs `interfaces` and `version` are `show interfaces brief` and
   `show version`, and each sample is a folder with one capture per input.
-  `edge-1` takes its software version from its `version` capture; `edge-2`'s
-  `interfaces` capture is empty and listed under `expect_empty`.
+  `edge-1` takes its software version from its `version` capture, passes
+  the checks and is approved; `edge-2`'s `interfaces` capture is empty and
+  listed under `expect_empty`, and it is unapproved. The output's elements
+  follow the template's top-level groups: `interfaces`, then `version`.
 - `example-os/1-2-3-a/show-version` is a single-command parser that passes.

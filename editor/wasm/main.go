@@ -759,6 +759,7 @@ func main() {
 		"engineTest":        js.FuncOf(engineTest),
 		"engineCheck":       js.FuncOf(engineCheck),
 		"engineParse":       js.FuncOf(engineParse),
+		"engineParseInputs": js.FuncOf(engineParseInputs),
 		"engineInferSchema": js.FuncOf(engineInferSchema),
 		"engineImportZip":   js.FuncOf(engineImportZip),
 		// The person steps, the guard and the ways out (package bridge).

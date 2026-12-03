@@ -1,0 +1,9 @@
+<group name="interfaces*" input="interfaces">
+{{ name }} {{ ip }} {{ status }}
+<group name="v" input="version">
+never {{ x }}
+</group>
+</group>
+<group name="ver" input="version">
+Example OS Software, Version {{ version }}
+</group>

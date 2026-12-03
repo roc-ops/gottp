@@ -25,6 +25,7 @@
   "$defs": {
     "line": {"type": "integer", "minimum": 1},
     "allowlist_version": {"description": "The template allowlist version gate 1 checked against.", "type": "integer", "minimum": 1},
+    "capture_set": {"description": "A multi-input parser's sample set: each input's name to its capture's text (an empty capture is \"\").", "type": "object", "minProperties": 1, "additionalProperties": {"type": "string"}},
     "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}},
     "library_id": {"description": "The id of the library the result was run over (library.yaml's id).", "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
     "library_digest": {"description": "The library digest of the library the result was run over: which library state was tested. gottp mcp replies carry it keyed, hmac-sha256:<hex>: an HMAC-SHA-256 of the digest under a random key the server makes at start, which changes with the library but can't be computed from its files.", "type": "string", "pattern": "^(sha256|hmac-sha256):[0-9a-f]{64}$"},
@@ -52,11 +53,11 @@
       "required": ["rule", "message"],
       "properties": {
         "rule": {
-          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Check: no-samples, schema-missing, output-mismatch, approved-output, multi-input-unsupported (a multi-input parser, which this gottp loads but can't check yet).",
+          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Gate 1, multi-input routing: input-routing. Gate 2, multi-input parsers: input-group-name. Check: no-samples, schema-missing, output-mismatch, approved-output. Approve: multi-input-unsupported (a multi-input parser, which this gottp checks but can't approve yet).",
           "enum": [
             "compile", "parse", "unmatched-line", "ignore-outside-void", "ignore-pattern", "catch-all",
-            "uncaptured-digits", "outside-group", "double-match", "dropped-match", "allowlist",
-            "schema-module", "schema-binding", "yang-error", "yang-warning", "empty-output", "expect-empty",
+            "uncaptured-digits", "outside-group", "double-match", "dropped-match", "allowlist", "input-routing",
+            "schema-module", "schema-binding", "yang-error", "yang-warning", "empty-output", "expect-empty", "input-group-name",
             "non-finite-number",
             "no-samples", "schema-missing", "output-mismatch", "approved-output",
             "multi-input-unsupported"
@@ -64,6 +65,7 @@
         },
         "message": {"type": "string", "minLength": 1},
         "sample": {"description": "The sample's name, for a failure seen in a sample.", "type": "string", "minLength": 1},
+        "input": {"description": "The input's name, for a failure seen in one capture of a multi-input parser's sample (or in its part of the output); lines are then that capture's.", "type": "string", "minLength": 1},
         "lines": {"description": "1-based sample line numbers.", "type": "array", "items": {"$ref": "#/$defs/line"}},
         "template_line": {"description": "1-based line of template.ttp.", "$ref": "#/$defs/line"},
         "template_text": {"type": "string", "minLength": 1},
@@ -201,6 +203,7 @@
         "parser": {"$ref": "#/$defs/parser_ref"},
         "sample": {"type": "string", "minLength": 1},
         "input": {"description": "The sample's text.", "type": "string"},
+        "inputs": {"description": "A multi-input parser's sample, in place of input: each input's name to its capture's text.", "$ref": "#/$defs/capture_set"},
         "template": {"description": "template.ttp.", "type": "string"},
         "schema": {"description": "schema.yang, when the parser has one.", "type": "string"},
         "allowlist_version": {"$ref": "#/$defs/allowlist_version"},
@@ -208,6 +211,7 @@
         "human_edited": {"description": "The parser's provenance human_edited.", "type": "boolean"},
         "strict_allowlist": {"description": "Whether an allowlist breach failed (a generated template nobody edited) rather than warned.", "type": "boolean"},
         "expect_empty": {"description": "The sample was marked as expecting output with no record.", "type": "boolean"},
+        "expect_empty_inputs": {"description": "A multi-input parser's sample: the inputs whose capture was marked as expecting output with no record.", "type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
         "context_samples": {
           "description": "Other samples of the parser whose lines a template-level gate 1 rule (the exclude exception) needs to judge the template as the run did. Re-run the report with them in the parser.",
           "type": "array",
@@ -215,7 +219,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["name", "input"],
-            "properties": {"name": {"type": "string", "minLength": 1}, "input": {"type": "string"}}
+            "properties": {"name": {"type": "string", "minLength": 1}, "input": {"type": "string"}, "inputs": {"description": "A multi-input parser's sample's captures (input is then empty).", "$ref": "#/$defs/capture_set"}}
           }
         },
         "approved_output": {"description": "The sample's approved output."},

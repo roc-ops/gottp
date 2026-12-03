@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 )
 
 // ResultFormatVersion is the version of the result format: the JSON of
@@ -32,21 +33,28 @@ const (
 	// an object with a repeated key.
 	RuleApprovedOutput = "approved-output"
 	// RuleMultiInputUnsupported: the parser is a multi-input parser
-	// (format_version 2), which this gottp loads but can't check yet. It
-	// fails the parser and every sample.
+	// (format_version 2), which this gottp checks but can't approve yet.
+	// Approve gives it as a parser-level failure that fails every sample.
 	RuleMultiInputUnsupported = "multi-input-unsupported"
 )
 
 // ErrMultiInputUnsupported is the error of an engine step that can't run
-// on a multi-input parser yet (Gate1, Gate2, Captures, InferSchema,
-// AddSample). Check, Parse and Approve give the parser-level failure
-// RuleMultiInputUnsupported instead.
-var ErrMultiInputUnsupported = errors.New("this is a multi-input parser (format_version 2): this gottp loads it, but can't check, parse or change it yet")
+// on a multi-input parser yet (Captures, InferSchema, AddSample). Approve
+// gives the parser-level failure RuleMultiInputUnsupported instead.
+var ErrMultiInputUnsupported = errors.New("this is a multi-input parser (format_version 2): this gottp checks and parses it, but can't approve, stamp, anonymize or change it yet")
 
-// multiInputFailure is the parser-level failure of a multi-input parser.
+// multiInputFailure is the parser-level failure Approve gives a
+// multi-input parser.
 func multiInputFailure() Failure {
-	return Failure{Rule: RuleMultiInputUnsupported, Message: "this is a multi-input parser (format_version 2), which this gottp loads but can't check yet: its samples are sets of captures, and the gates don't run over sets. It fails until a gottp that checks multi-input parsers runs it"}
+	return Failure{Rule: RuleMultiInputUnsupported, Message: "this is a multi-input parser (format_version 2), which this gottp checks but can't approve yet: nothing is approved. Check it with gottp test until a gottp that approves multi-input parsers runs"}
 }
+
+// ErrNotMultiInput is the error of ParseInputs on a single-command parser,
+// and ErrMultiInputParse of Parse on a multi-input parser.
+var (
+	ErrNotMultiInput   = errors.New("this is a single-command parser: it parses one sample text (Parse), not a set of captures")
+	ErrMultiInputParse = errors.New("this is a multi-input parser (format_version 2): it parses a set of captures, one per declared input (ParseInputs), not one text")
+)
 
 // Sample statuses (SampleResult.Status).
 const (
@@ -182,9 +190,12 @@ type FailureReport struct {
 	LibraryDigest string    `json:"library_digest,omitempty"`
 	Parser        ParserRef `json:"parser"`
 	// Sample is the sample's name and Input its text; both empty when
-	// the report is about the parser alone.
-	Sample string `json:"sample,omitempty"`
-	Input  string `json:"input,omitempty"`
+	// the report is about the parser alone. A multi-input parser's sample
+	// is a set of captures: Inputs maps each input's name to its capture
+	// in place of Input (and an empty capture is kept, as "").
+	Sample string            `json:"sample,omitempty"`
+	Input  string            `json:"input,omitempty"`
+	Inputs map[string]string `json:"inputs,omitempty"`
 	// Template is template.ttp, and Schema schema.yang (absent when the
 	// parser has none).
 	Template string `json:"template"`
@@ -203,6 +214,10 @@ type FailureReport struct {
 	// with no record (the manifest's expect_empty, or
 	// ParseOptions.ExpectEmpty).
 	ExpectEmpty bool `json:"expect_empty,omitempty"`
+	// ExpectEmptyInputs is a multi-input parser's sample's expect_empty:
+	// the inputs whose capture was marked as expecting output with no
+	// record (the manifest's list, or ParseOptions.ExpectEmptyInputs).
+	ExpectEmptyInputs []string `json:"expect_empty_inputs,omitempty"`
 	// ContextSamples are the parser's other samples whose lines a
 	// template-level gate 1 rule needs to judge the template as this run
 	// did: for each exclude() text the sample's own ignored lines don't
@@ -239,19 +254,26 @@ func (r *ParseResult) SetLibrary(id, digest string) {
 }
 
 // ContextSample is a sample a failure report carries for its
-// template-level rules.
+// template-level rules: its text in Input, or a multi-input parser's
+// sample's captures in Inputs (Input is then "").
 type ContextSample struct {
-	Name  string `json:"name"`
-	Input string `json:"input"`
+	Name   string            `json:"name"`
+	Input  string            `json:"input"`
+	Inputs map[string]string `json:"inputs,omitempty"`
 }
 
-// ParseOptions are Parse's options.
+// ParseOptions are Parse's and ParseInputs' options.
 type ParseOptions struct {
 	// ExpectEmpty says the sample legitimately has nothing to record, as
 	// the manifest's expect_empty says of a library sample: gate 2 then
 	// wants output with no record. Without it, output with no record
-	// fails gate 2.
+	// fails gate 2. Parse only.
 	ExpectEmpty bool
+	// ExpectEmptyInputs lists the inputs whose capture legitimately has
+	// nothing to record, as a multi-input parser's manifest lists them
+	// under a sample's expect_empty: gate 2 wants no record from them,
+	// and a record from every other input. ParseInputs only.
+	ExpectEmptyInputs []string
 }
 
 func (p *Parser) ref() ParserRef { return p.Ref() }
@@ -271,10 +293,9 @@ func (p *Parser) allowlistVersion() int {
 	return LatestAllowlistVersion()
 }
 
-// multiInputResult is the check result of a multi-input parser: the
-// parser-level failure RuleMultiInputUnsupported, every sample failed, and
-// one failure report about the parser alone (a sample set has no one
-// text). Nothing runs.
+// multiInputResult is what Approve gives a multi-input parser, as a check
+// result: the parser-level failure RuleMultiInputUnsupported, every sample
+// failed, and one failure report about the parser alone. Nothing runs.
 func (p *Parser) multiInputResult() *CheckResult {
 	fail := []Failure{multiInputFailure()}
 	res := &CheckResult{
@@ -302,9 +323,6 @@ func (p *Parser) multiInputResult() *CheckResult {
 //
 // It returns an error only when the checks can't run (see Gate1).
 func (p *Parser) Check() (*CheckResult, error) {
-	if p.Manifest.MultiInput() {
-		return p.multiInputResult(), nil
-	}
 	g1, g, err := p.gate1()
 	if err != nil {
 		return nil, err
@@ -360,30 +378,93 @@ func (p *Parser) Check() (*CheckResult, error) {
 // sample has no manifest entry, so opts says whether it expects output
 // with no record; nil means it doesn't.
 //
-// It returns an error when name is empty, or when the gates can't run
-// (see Gate1).
+// It returns an error when name is empty, when p is a multi-input parser
+// (ErrMultiInputParse: use ParseInputs), or when the gates can't run (see
+// Gate1).
 func (p *Parser) Parse(name string, text []byte, opts *ParseOptions) (*ParseResult, error) {
 	if name == "" {
 		return nil, errors.New("the sample needs a name")
 	}
+	if p.Manifest.MultiInput() {
+		return nil, ErrMultiInputParse
+	}
 	if opts == nil {
 		opts = &ParseOptions{}
 	}
-	if p.Manifest.MultiInput() {
-		c := p.multiInputResult()
-		res := &ParseResult{
-			Kind: KindParse, FormatVersion: ResultFormatVersion, Parser: c.Parser,
-			AllowlistVersion: c.AllowlistVersion, Failures: c.Failures, Warnings: c.Warnings,
-			Sample: SampleResult{Sample: name, Status: StatusFail, Gate1: step(nil)},
-		}
-		rep := c.Reports[0]
-		res.Report = &rep
-		return res, nil
+	if len(opts.ExpectEmptyInputs) > 0 {
+		return nil, errors.New("expect-empty inputs are for a multi-input parser's set of captures: a single-command parser's sample is marked with ExpectEmpty")
 	}
-	s := Sample{Name: name, Path: name, Text: text, Meta: SampleMeta{ExpectEmpty: ExpectEmpty{All: opts.ExpectEmpty}}}
-	// Gate 1 sees text under a name no sample can have (manifest names
-	// start with a lowercase letter or digit), so it can't be confused
-	// with one of p's samples.
+	return p.parse(Sample{Name: name, Path: name, Text: text, Meta: SampleMeta{ExpectEmpty: ExpectEmpty{All: opts.ExpectEmpty}}})
+}
+
+// ParseInputs is Parse for a multi-input parser: it runs gate 1 and gate 2
+// on a set of captures from one device, inputs mapping each declared
+// input's name to its capture (one for every declared input, and no
+// other; an empty capture is a command that printed nothing), as a sample
+// named name. Gate 1's rules run on each capture's own lines, and the
+// output is one document for the set. opts.ExpectEmptyInputs lists the
+// inputs whose capture legitimately has nothing to record.
+//
+// It returns an error when name is empty, when p is a single-command
+// parser (ErrNotMultiInput: use Parse), when the set doesn't hold exactly
+// the declared inputs, when opts names an input that isn't declared, or
+// when the gates can't run (see Gate1).
+func (p *Parser) ParseInputs(name string, inputs map[string][]byte, opts *ParseOptions) (*ParseResult, error) {
+	if name == "" {
+		return nil, errors.New("the sample needs a name")
+	}
+	m := p.Manifest
+	if !m.MultiInput() {
+		return nil, ErrNotMultiInput
+	}
+	if opts == nil {
+		opts = &ParseOptions{}
+	}
+	if opts.ExpectEmpty {
+		return nil, errors.New("a multi-input parser's sample is marked expect-empty by input (ExpectEmptyInputs), not as a whole")
+	}
+	names := m.InputNames()
+	var missing, extra []string
+	for _, n := range names {
+		if _, ok := inputs[n]; !ok {
+			missing = append(missing, n)
+		}
+	}
+	for n := range inputs {
+		if m.Inputs[n] == "" {
+			extra = append(extra, n)
+		}
+	}
+	sort.Strings(extra)
+	switch {
+	case len(missing) > 0:
+		return nil, fmt.Errorf("the set has no capture of input %s: give one capture per declared input (%s); a command that printed nothing is an empty capture", quoteAll(missing), quoteAll(names))
+	case len(extra) > 0:
+		return nil, fmt.Errorf("input %s isn't declared: give one capture per declared input (%s), and no other", quoteAll(extra), quoteAll(names))
+	}
+	var empty []string
+	for _, n := range opts.ExpectEmptyInputs {
+		if m.Inputs[n] == "" {
+			return nil, fmt.Errorf("expect-empty input %q isn't declared (declared: %s)", n, quoteAll(names))
+		}
+		if !containsString(empty, n) {
+			empty = append(empty, n)
+		}
+	}
+	sort.Strings(empty)
+	s := Sample{Name: name, Path: name, Meta: SampleMeta{ExpectEmpty: ExpectEmpty{Inputs: empty}}}
+	for _, n := range names {
+		s.Inputs = append(s.Inputs, SampleInput{Input: n, Path: name + "/" + n + ".txt", Text: inputs[n]})
+	}
+	return p.parse(s)
+}
+
+// parse is Parse and ParseInputs on the ad-hoc sample s.
+func (p *Parser) parse(s Sample) (*ParseResult, error) {
+	name := s.Name
+	// Gate 1 sees the sample under a name no sample can have (manifest
+	// names start with a lowercase letter or digit), so it can't be
+	// confused with one of p's samples.
 	q := *p
 	inner := s
 	inner.Name = parseSampleName
@@ -435,7 +516,7 @@ func (p *Parser) contextSamples(g *gate1, sample string) []ContextSample {
 	for _, name := range g.context(sample) {
 		for _, s := range p.Samples {
 			if s.Name == name {
-				out = append(out, ContextSample{Name: s.Name, Input: string(s.Text)})
+				out = append(out, ContextSample{Name: s.Name, Input: string(s.Text), Inputs: s.inputTexts()})
 			}
 		}
 	}
@@ -532,6 +613,10 @@ func (r *engineRun) report(allowlist int, parserFailures []Failure, s *Sample, s
 	rep.Failures = append([]Failure{}, parserFailures...)
 	if s != nil {
 		rep.Sample, rep.Input, rep.ExpectEmpty = s.Name, string(s.Text), s.Meta.ExpectEmpty.All
+		rep.Inputs = s.inputTexts()
+		if len(s.Meta.ExpectEmpty.Inputs) > 0 {
+			rep.ExpectEmptyInputs = append([]string{}, s.Meta.ExpectEmpty.Inputs...)
+		}
 		if s.Expected != nil && json.Valid(s.Expected) {
 			rep.ApprovedOutput = append(json.RawMessage(nil), s.Expected...)
 		}
@@ -547,4 +632,17 @@ func (r *engineRun) report(allowlist int, parserFailures []Failure, s *Sample, s
 		}
 	}
 	return rep
+}
+
+// inputTexts maps each of a multi-input parser's sample's inputs to its
+// capture's text; nil for a single-command parser's sample.
+func (s *Sample) inputTexts() map[string]string {
+	if s.Inputs == nil {
+		return nil
+	}
+	out := make(map[string]string, len(s.Inputs))
+	for _, in := range s.Inputs {
+		out[in.Input] = string(in.Text)
+	}
+	return out
 }

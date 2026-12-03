@@ -1,0 +1,16 @@
+# multi-input-routing
+
+An invented parser library for tests of gate 1's `input-routing` rule. Each
+parser breaks the rule one way; every address is from a documentation range
+and every host name is made up.
+
+| Parser | Breaks the rule by |
+|---|---|
+| `routing-group-without-input` | a top-level data group with no `input=` |
+| `routing-void-group-without-input` | a top-level void group with no `input=` |
+| `routing-undeclared-input` | `input="clock"`, which the manifest doesn't declare |
+| `routing-two-inputs` | `input="interfaces,version"`: more than one input |
+| `routing-unread-input` | declaring `clock`, which no group reads |
+| `routing-nested-input` | `input=` on a nested group, which TTP ignores |
+| `routing-input-tag` | an `<input>` tag |
+| `show-version` | a single-command parser with `input=` |
