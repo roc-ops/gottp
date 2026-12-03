@@ -92,3 +92,82 @@ test('compareNames is Go\'s byte order', () => {
     // U+FF21 (3 UTF-8 bytes) sorts before U+1F600 (4 bytes, a surrogate pair in JS).
     assert.deepEqual(['\u{1F600}', 'Ａ'].sort(I.compareNames), ['Ａ', '\u{1F600}']);
 });
+
+// ---- Task 4.2: routing on the real engine --------------------------------
+
+const P = require('../js/problems.js');
+const { engine } = require('./engine.js');
+
+test('real engine: named inputs route with input=, and a YANG marker lands on its own input\'s record', async (t) => {
+    const { bridge, skip } = await engine();
+    if (!bridge) {
+        t.skip(skip);
+        return;
+    }
+    const template = [
+        '<group name="device" input="system">',
+        'hostname {{ hostname }}',
+        '</group>',
+        '<group name="arp*" input="arp">',
+        'Internet  {{ ip }}  {{ age }}  {{ mac }}  ARPA  {{ interface }}',
+        '</group>',
+        '<group name="interface*" yang="m:interfaces/interface">',
+        '{{ name | re("Gi\\\\S+") }} {{ ip | IP }} {{ status | WORD }}',
+        '</group>',
+    ].join('\n');
+    const schema = 'module m { namespace "urn:example:m"; prefix m; container interfaces { list interface { key name; '
+        + 'leaf name { type string; } leaf ip { type string; } leaf status { type enumeration { enum up; enum down; } } } } }';
+    const ins = {
+        system: 'hostname edge-1.example.net\n',
+        arp: 'Internet  198.51.100.7  0  0050.56a3.0001  ARPA  Gi0/1\n',
+        Default_Input: 'Gi0/1 192.0.2.1 up\nGi0/2 192.0.2.2 testing\n',
+        empty: 'nothing here\n',
+        other: 'Gi0/9 203.0.113.9 sideways\n',
+    };
+    const compiled = await bridge.compileTemplate(template);
+    const cj = compiled.compiledJSON || compiled;
+    const res = await bridge.parseTemplate(cj, JSON.stringify(ins), null,
+        JSON.stringify({ Modules: { m: schema } }), compiled.cacheKey || template, true, null);
+
+    // One item per input, in the engine's order: input= names, then the rest sorted.
+    const order = I.engineInputOrder(cj, Object.keys(ins));
+    assert.deepEqual(order, ['system', 'arp', 'Default_Input', 'empty', 'other']);
+    assert.ok(Array.isArray(res.data) && res.data.length === 5, JSON.stringify(res.data));
+    assert.equal(res.data[order.indexOf('system')].device.hostname, 'edge-1.example.net');
+    assert.equal(res.data[order.indexOf('arp')].arp[0].ip, '198.51.100.7');
+    assert.deepEqual(res.data[order.indexOf('empty')], {});
+    assert.equal(res.data[order.indexOf('other')].interface[0].status, 'sideways');
+    assert.deepEqual(Object.keys(res.sourceMap.Inputs).sort(), Object.keys(ins).sort());
+
+    const yang = P.collectProblems({ validationResults: res.validationResults, sourceMap: res.sourceMap, inputs: ins })
+        .filter(p => p.kind === 'yang');
+    assert.deepEqual(yang.map(p => [p.input, p.line, p.column]).sort(), [['Default_Input', 2, 17], ['other', 1, 19]]);
+
+    const json = await bridge.formatJSON(JSON.stringify(res.data));
+    const at = (r) => json.split('\n')[r.line - 1].slice(r.startColumn - 1, r.endColumn - 1);
+    const ctx = { sourceMap: res.sourceMap, inputNames: Object.keys(ins), inputOrder: order };
+    assert.equal(at(P.outputRange(yang.find(p => p.input === 'other'), json, 'json', ctx)), '"sideways"');
+    assert.equal(at(P.outputRange(yang.find(p => p.input === 'Default_Input'), json, 'json', ctx)), '"testing"');
+
+    // Output item -> input, for the hover across tabs.
+    const items = require('../js/result-path.js').scanJSONIndex(json).itemStarts.length;
+    assert.equal(I.inputAtOutputItem(order, 4, items, !!res.sourceMap.TemplateNames), 'other');
+});
+
+test('real engine: the Multiple inputs example gives device and both arp records', async (t) => {
+    const { bridge, skip } = await engine();
+    if (!bridge) {
+        t.skip(skip);
+        return;
+    }
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const src = fs.readFileSync(path.join(__dirname, '../js/examples.js'), 'utf8');
+    const ex = new Function(`${src}\nreturn TTP_EXAMPLES;`)().multi_input;
+    assert.deepEqual(Object.keys(ex.inputs), ['system', 'arp']);
+    const c = await bridge.compileTemplate(ex.template);
+    const res = await bridge.parseTemplate(c.compiledJSON || c, JSON.stringify(ex.inputs), null, null, c.cacheKey || ex.template, true, null);
+    assert.deepEqual(res.data.map(Object.keys), [['device'], ['arp']]);
+    assert.equal(res.data[0].device.hostname, 'edge-1.example.net');
+    assert.deepEqual(res.data[1].arp.map(r => r.ip), ['198.51.100.7', '198.51.100.8']);
+});
