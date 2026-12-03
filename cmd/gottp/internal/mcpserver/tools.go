@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"sort"
@@ -123,6 +124,10 @@ type listResult struct {
 	// Withheld lists the samples an --anonymize server leaves out: the
 	// anonymizer can't prove them, so they are never served.
 	Withheld []string `json:"withheld,omitempty"`
+	// LeftOut lists the parser folders an --anonymize server left out of
+	// the anonymized copy (they don't load, or failed its final check):
+	// nothing from them is served, and passed is false.
+	LeftOut []string `json:"left_out,omitempty"`
 }
 
 func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
@@ -139,7 +144,7 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 	}
 	// The runner's passed: false whenever a parser is model-made and
 	// unapproved, as gottp test says.
-	out := &listResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParsers, LibraryDigest: v.digest, LibraryID: v.id, Passed: tr.Passed, Platforms: []listPlatform{}, Problems: tr.Problems, Withheld: v.withheld}
+	out := &listResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParsers, LibraryDigest: v.digest, LibraryID: v.id, Passed: tr.Passed && len(v.leftOut) == 0, Platforms: []listPlatform{}, Problems: v.scrubProblems(tr.Problems), Withheld: v.withheld, LeftOut: v.leftOut}
 	plats := map[string]*listPlatform{}
 	versions := map[string]*listVersion{}
 	platform := func(dir string) *listPlatform {
@@ -611,6 +616,14 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 	paths := make([]string, len(in.Paths))
 	for i, p := range in.Paths {
 		paths[i] = strings.TrimPrefix(strings.TrimRight(p, "/"), "./")
+		// A path naming a left-out parser, or inside one, gets its fixed
+		// message; a platform or version folder holding one is served
+		// without it.
+		for _, d := range v.leftOut {
+			if paths[i] == d || strings.HasPrefix(paths[i], d+"/") {
+				return nil, leftOutError(d)
+			}
+		}
 	}
 	// SkipUnapproved: see list_parsers.
 	res, err := library.Test(v.fsys, &library.TestOptions{Paths: paths, GottpVersion: s.opts.Version, Limits: v.lim, SkipUnapproved: true})
@@ -624,6 +637,18 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 	for i, c := range res.Parsers {
 		if c.Unapproved {
 			res.Parsers[i] = unapprovedOnly(c)
+		}
+	}
+	res.Problems = v.scrubProblems(res.Problems)
+	// A run whose selection holds a parser left out of the anonymized
+	// copy didn't test all of it: it never passes.
+	for _, d := range v.leftOut {
+		in := len(paths) == 0
+		for _, p := range paths {
+			in = in || p == "." || strings.HasPrefix(d, p+"/")
+		}
+		if in {
+			res.Passed = false
 		}
 	}
 	// The runner's digest is the real one, of the view it ran on: every
@@ -655,14 +680,33 @@ func parseID(s string) (library.ID, error) {
 // loadParser loads the parser an id names from a view.
 func loadParser(v *view, id library.ID) (*parser.Parser, error) {
 	dir := id.ParserDir()
+	if v.isLeftOut(dir) {
+		return nil, leftOutError(dir)
+	}
 	if _, err := fs.Stat(v.fsys, path.Join(dir, parser.ManifestFile)); err != nil {
 		return nil, failf(v.fsys, "no parser %s in the library", dir)
 	}
 	p, err := v.load(v.fsys, dir)
 	if err != nil {
-		return nil, failf(v.fsys, "parser %s doesn't load: %v", dir, err)
+		msg := fmt.Sprintf("parser %s doesn't load: %v", dir, err)
+		if _, scrubbed := v.scrub(dir, msg); scrubbed != msg {
+			return nil, &fixedError{msg: scrubbed}
+		}
+		return nil, failf(v.fsys, "%s", msg)
 	}
 	return p, nil
+}
+
+// scrubProblems returns problems as they may be served: each one whose
+// path or message holds a copy of a final-check value (view.scrub) has
+// the fixed message instead.
+func (v *view) scrubProblems(problems []parser.Problem) []parser.Problem {
+	out := make([]parser.Problem, 0, len(problems))
+	for _, pr := range problems {
+		pr.Path, pr.Message = v.scrub(pr.Path, pr.Message)
+		out = append(out, pr)
+	}
+	return out
 }
 
 func ref(p *parser.Parser) parser.ParserRef {

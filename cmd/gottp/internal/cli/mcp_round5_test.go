@@ -245,7 +245,8 @@ func TestMCPAnonymizeSelfCheckFailureIsFixed(t *testing.T) {
 		}
 		cs := connect(t, cli.MCPConfig{Library: root, Anonymize: true})
 		r := call(t, cs, "list_parsers", nil)
-		want := mcpserver.AnonymizedNotice + "\n" + mcpserver.SelfCheckMessage + " " + hostsDir + "/samples/edge-1.txt."
+		// The other-failure path names the parser folder, never a file.
+		want := mcpserver.AnonymizedNotice + "\n" + mcpserver.SelfCheckMessage + " " + hostsDir + "."
 		if !r.isError || r.text != want {
 			t.Fatalf("%q: reply\n%s\nwant\n%s", sample, r.text, want)
 		}

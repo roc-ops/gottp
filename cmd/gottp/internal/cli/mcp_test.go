@@ -137,9 +137,14 @@ func TestMCPToolListIsExactAndHasNoPersonStep(t *testing.T) {
 		t.Fatalf("tools with --allow-write: %v, want %v", all, want)
 	}
 	// No tool is, or does, a person step: no word of a person step's name
-	// is in a tool's name.
+	// is in a tool's name, but for the nouns naming what the read tools
+	// read ("parser new", "sample add").
+	nouns := map[string]bool{"parser": true, "sample": true}
 	for _, step := range library.PersonSteps() {
 		for _, word := range strings.Fields(step) {
+			if nouns[word] {
+				continue
+			}
 			for _, name := range all {
 				for _, part := range strings.Split(name, "_") {
 					if part == word {

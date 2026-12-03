@@ -155,6 +155,8 @@ type anonCopy struct {
 	digest   string
 	fsys     fstest.MapFS
 	withheld []string
+	leftOut  []string
+	final    []guard.FoundValue
 }
 
 // DigestKeySize is the size of the random key a server keys library
@@ -510,6 +512,13 @@ type view struct {
 	// (they fail their checks now): they are never served.
 	anonymized bool
 	withheld   []string
+	// leftOut lists the parser folders left out of the anonymized copy
+	// (they don't load, or failed servedFilesCheck): every call naming one gets
+	// LeftOutMessage. final are the values the final check looks for
+	// (guard.FinalValues), which no load or problem message served may
+	// hold (scrub).
+	leftOut []string
+	final   []guard.FoundValue
 	// lim bounds the call's parses.
 	lim *parser.Limits
 }
@@ -554,14 +563,14 @@ func (s *server) viewOf(raw fstest.MapFS, lim *parser.Limits) (*view, error) {
 	s.anonMu.Lock()
 	defer s.anonMu.Unlock()
 	if c := s.anonCache; derr == nil && c != nil && c.digest == d {
-		v.fsys, v.anonymized, v.withheld = c.fsys, true, c.withheld
+		v.fsys, v.anonymized, v.withheld, v.leftOut, v.final = c.fsys, true, c.withheld, c.leftOut, c.final
 		return v, nil
 	}
 	if err := s.anonymizeView(v); err != nil {
 		return v, err
 	}
 	if derr == nil {
-		s.anonCache = &anonCopy{digest: d, fsys: v.fsys.(fstest.MapFS), withheld: v.withheld}
+		s.anonCache = &anonCopy{digest: d, fsys: v.fsys.(fstest.MapFS), withheld: v.withheld, leftOut: v.leftOut, final: v.final}
 	}
 	return v, nil
 }
@@ -572,6 +581,14 @@ func (s *server) viewOf(raw fstest.MapFS, lim *parser.Limits) (*view, error) {
 // once). It carries no preview, rule name or count: those are for a person
 // (gottp anonymize --dry-run).
 const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed its self-check, so nothing from the library is returned. A person can see why with gottp anonymize --dry-run. The files involved:"
+
+// LeftOutMessage starts the whole of a call failure of an --anonymize
+// server for a parser left out of the anonymized copy: it doesn't load, or
+// a file or file name of it would carry a value of a final-check kind
+// (servedFilesCheck); the parser folder follows it. The rest of the
+// library is still served. Like SelfCheckMessage, it carries no file path,
+// preview, kind or count.
+const LeftOutMessage = "--anonymize: this parser doesn't load, or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret or serial), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
 
 // anonymizeView replaces v.fsys with a self-checked anonymized copy. A
 // sample the anonymizer refuses as its baseline (it fails its checks now,
@@ -587,9 +604,9 @@ const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed
 // Then no served sample's text, version evidence or approved output may
 // hold a copy (guard.HoldsAnyCopy) of a value the guard finds in the raw
 // samples of the served parsers; a sample with one is withheld too. Last,
-// no other file or path served may hold a copy of a host name, domain,
-// email, secret or host-shaped value (servedFilesCheck); one that does
-// fails the call.
+// the final check (servedFilesCheck): a parser any of whose files or paths
+// served holds a copy of a host name, domain, email, secret, serial or
+// host-shaped value is left out of the copy.
 func (s *server) anonymizeView(v *view) error {
 	var todo []string
 	// dirs are the parser folders of the library; a path a self-check
@@ -600,7 +617,10 @@ func (s *server) anonymizeView(v *view) error {
 	// does so for every sample of a parser that may be served.
 	files := map[string][]string{}
 	served := map[string][]string{}
-	var servedDirs []string
+	// checked are the folders whose files or messages may be served: every
+	// parser but a model-made, unapproved one, which is never served. One
+	// that doesn't load is in it: its load error quotes its manifest.
+	var checked, broken []string
 	for _, p := range sortedKeys(v.raw) {
 		if path.Base(p) != parser.ManifestFile {
 			continue
@@ -608,7 +628,9 @@ func (s *server) anonymizeView(v *view) error {
 		dirs = append(dirs, path.Dir(p))
 		pr, err := parser.Load(v.raw, path.Dir(p))
 		if err != nil {
-			continue // the anonymizer's selection reports it
+			checked = append(checked, path.Dir(p))
+			broken = append(broken, path.Dir(p))
+			continue
 		}
 		if library.ModelMadeUnapproved(pr.Manifest) {
 			// Never served (needsApproval), so never anonymized: the
@@ -616,7 +638,7 @@ func (s *server) anonymizeView(v *view) error {
 			// error would tell what the samples hold.
 			continue
 		}
-		servedDirs = append(servedDirs, pr.Dir)
+		checked = append(checked, pr.Dir)
 		for _, sm := range pr.Samples {
 			for _, f := range []string{sm.Path, sm.VersionEvidencePath, sm.ExpectedPath} {
 				if f != "" {
@@ -693,61 +715,120 @@ func (s *server) anonymizeView(v *view) error {
 		}
 		left = append(left, hits...)
 	}
-	return servedFilesCheck(v, values, servedDirs, dirs)
+	return servedFilesCheck(v, values, checked, broken, dirs)
 }
 
-// strongValues are the values whose copies count in any file served, not
-// only in samples: host names, domains, emails and secrets, and any value
-// shaped like a host name (guard.GlueChecked). A description's or
-// username's ordinary words ("Management") don't trip it in a template.
-func strongValues(values []guard.FoundValue) []guard.FoundValue {
-	var out []guard.FoundValue
-	for _, fv := range values {
-		if guard.GlueChecked(fv.Kind, fv.Value) {
-			out = append(out, fv)
+// servedFilesCheck is the last check before anything is served
+// (guard.FinalCheck): no file of a checked parser in the anonymized copy
+// (its template, schema, raw manifest bytes, guard.yaml, notes, samples,
+// version evidence and approved outputs), no path of one (sample,
+// evidence and approved-output file names; the manifest's sample keys are
+// in its bytes), and no withheld sample's path (the withheld list prints
+// it) may hold a copy of a value of a final-check kind
+// (guard.FinalValues). A value a guard.yaml accepts for the file, and an
+// interface name, are exempt. A parser with a hit is left out of the copy
+// (leaveOut): calls naming it get LeftOutMessage, and the rest of the
+// library is served. A hit that can't be told by its parser folder alone
+// (the folder's own name holds the value, or the file is in none) fails
+// the call with SelfCheckMessage.
+//
+// A parser that doesn't load (broken) is left out too: its load error
+// quotes its manifest, which isn't anonymized, and the guard can't find
+// the values of a parser it can't load (a serial its samples are named
+// after, say), so no check could vouch for the message.
+func servedFilesCheck(v *view, values []guard.FoundValue, checked, broken, dirs []string) error {
+	v.final = guard.FinalValues(values)
+	out := map[string]bool{}
+	for _, dir := range broken {
+		if guard.HoldsAnyCopy(dir, v.final) {
+			return selfCheckFailed(map[string]bool{dir: true}, dirs, values)
 		}
+		out[dir] = true
 	}
-	return out
-}
-
-// servedFilesCheck is the last check before anything is served: no file
-// of a served parser in the anonymized copy (its template, schema, raw
-// manifest bytes, notes, samples, version evidence and approved outputs),
-// no path of one (sample, evidence and approved-output file names; the
-// manifest's sample keys are in its bytes), and no withheld sample's path
-// (the withheld list prints it) may hold a copy (guard.HoldsAnyCopy) of a
-// strong value (strongValues). On a hit, the call fails with
-// SelfCheckMessage naming the parser folders only, never a file path.
-func servedFilesCheck(v *view, values []guard.FoundValue, servedDirs, dirs []string) error {
-	strong := strongValues(values)
-	if len(strong) == 0 {
+	if len(v.final) == 0 {
+		v.leaveOut(sortedKeysOf(out))
 		return nil
 	}
 	fsys := v.fsys.(fstest.MapFS)
-	holds := func(s string) bool { return guard.HoldsAnyCopy(s, strong) }
-	hit := map[string]bool{}
-	all := sortedKeys(fsys)
-	for _, dir := range servedDirs {
-		for _, p := range all {
-			if !strings.HasPrefix(p, dir+"/") {
-				continue
-			}
-			f := fsys[p]
-			if holds(p) || (f.Mode.IsRegular() && holds(string(f.Data))) {
-				hit[dir] = true
-				break
-			}
+	var files []string
+	for _, p := range sortedKeys(fsys) {
+		if fsys[p].Mode.IsRegular() && parserDirOf(p, checked) != "" {
+			files = append(files, p)
 		}
 	}
+	hits, err := guard.FinalCheck(fsys, values, files, v.withheld)
+	if err != nil {
+		return selfCheckFailed(map[string]bool{}, dirs, values)
+	}
+	for _, h := range hits {
+		dir := parserDirOf(h.File, dirs)
+		if dir == "" || guard.HoldsAnyCopy(dir, v.final) {
+			return selfCheckFailed(map[string]bool{h.File: true}, dirs, values)
+		}
+		out[dir] = true
+	}
+	v.leaveOut(sortedKeysOf(out))
+	return nil
+}
+
+// leaveOut takes the parsers at dirs out of the anonymized copy: every file
+// under them, and their withheld samples.
+func (v *view) leaveOut(dirs []string) {
+	if len(dirs) == 0 {
+		return
+	}
+	in := map[string]bool{}
+	for _, d := range dirs {
+		in[d] = true
+	}
+	out := fstest.MapFS{}
+	for p, f := range v.fsys.(fstest.MapFS) {
+		if !in[p] && parserDirOf(p, dirs) == "" {
+			out[p] = f
+		}
+	}
+	var withheld []string
 	for _, w := range v.withheld {
-		if holds(w) {
-			hit[parserDirOf(w, dirs)] = true
+		if parserDirOf(w, dirs) == "" {
+			withheld = append(withheld, w)
 		}
 	}
-	if len(hit) == 0 {
-		return nil
+	v.fsys, v.withheld, v.leftOut = out, withheld, dirs
+}
+
+// isLeftOut reports whether the parser at dir was left out of the
+// anonymized copy.
+func (v *view) isLeftOut(dir string) bool {
+	return slices.Contains(v.leftOut, dir)
+}
+
+// leftOutError is the call failure LeftOutMessage for the parser at dir.
+func leftOutError(dir string) error {
+	return &fixedError{msg: LeftOutMessage + " " + dir + "."}
+}
+
+// scrub returns p and msg, a load or problem message about the file or
+// folder at p, as they may be served: when it holds a copy of a final-check value
+// (v.final), LeftOutMessage naming p's parser folder, or SelfCheckMessage
+// when that can't be named either. p itself is scrubbed the same way.
+func (v *view) scrub(p, msg string) (string, string) {
+	if len(v.final) == 0 || (!guard.HoldsAnyCopy(msg, v.final) && !guard.HoldsAnyCopy(p, v.final)) {
+		return p, msg
 	}
-	return selfCheckFailed(hit, dirs, values)
+	var dirs []string
+	for f := range v.raw {
+		if path.Base(f) == parser.ManifestFile {
+			dirs = append(dirs, path.Dir(f))
+		}
+	}
+	dir := parserDirOf(p, dirs)
+	if dir == "" && slices.Contains(dirs, p) {
+		dir = p
+	}
+	if dir == "" || guard.HoldsAnyCopy(dir, v.final) {
+		return "", SelfCheckMessage + " the library."
+	}
+	return dir, LeftOutMessage + " " + dir + "."
 }
 
 // parserDirOf is the parser folder of dirs holding the file p ("" when
@@ -783,7 +864,7 @@ func (s *server) rawValues(v *view, served map[string][]string, dirs []string) (
 		for _, p := range res.Problems {
 			paths[parserDirOf(p.Path, dirs)] = true
 		}
-		return nil, selfCheckFailed(paths, nil, nil)
+		return nil, selfCheckFailed(paths, dirs, nil)
 	}
 	return values, nil
 }
@@ -852,21 +933,22 @@ func jsonStrings(data []byte) string {
 	return b.String()
 }
 
-// selfCheckFailed is the call failure SelfCheckMessage, with the paths of
-// the files involved. A path holding a copy of a strong value
-// (strongValues: "…/samples/core-rtr1.txt") is named by its parser folder
-// of dirs instead, and a folder holding one, or none, as "the library".
+// selfCheckFailed is the call failure SelfCheckMessage, naming the parser
+// folder of dirs of each path involved, never a file path: a path in no
+// parser folder, or whose folder holds a copy of a final-check value
+// (guard.FinalValues: "core-rtr1-os/…"), is named "the library".
 func selfCheckFailed(paths map[string]bool, dirs []string, values []guard.FoundValue) error {
-	strong := strongValues(values)
+	final := guard.FinalValues(values)
 	var ps []string
 	for p := range paths {
-		if p != "" && guard.HoldsAnyCopy(p, strong) {
-			p = parserDirOf(p, dirs)
+		d := parserDirOf(p, dirs)
+		if d == "" && slices.Contains(dirs, p) {
+			d = p
 		}
-		if p == "" || guard.HoldsAnyCopy(p, strong) {
-			p = "the library"
+		if d == "" || guard.HoldsAnyCopy(d, final) {
+			d = "the library"
 		}
-		ps = append(ps, p)
+		ps = append(ps, d)
 	}
 	sort.Strings(ps)
 	ps = slices.Compact(ps)

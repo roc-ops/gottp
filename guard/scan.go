@@ -266,13 +266,29 @@ func ScanValues(fsys fs.FS, opts *Options) (*Result, []FoundValue, error) {
 		}
 	}
 	// A host-shaped word of a description or username is a host name
-	// value of its own (as the anonymizer takes it).
+	// value of its own (as the anonymizer takes it), unless a guard.yaml
+	// accepts it in every file the phrase was found in.
+	where := map[string][]string{}
+	for _, f := range res.Findings {
+		where[f.value] = append(where[f.value], f.File)
+	}
+	idx, err := acceptanceIndex(fsys)
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, v := range sortedStrings(kinds) {
 		if k := kinds[v]; k != KindDescription && k != KindUsername {
 			continue
 		}
 		for _, w := range hostShapedWords(v) {
-			if _, ok := kinds[w]; !ok {
+			if _, ok := kinds[w]; ok {
+				continue
+			}
+			accepted := len(where[v]) > 0
+			for _, file := range where[v] {
+				accepted = accepted && idx.valueAccepted(w, file)
+			}
+			if !accepted {
 				kinds[w] = KindHostname
 			}
 		}
@@ -422,9 +438,21 @@ func (s *scanner) accepted(f *Finding) bool {
 	if f.scopes == nil {
 		pdir = s.parserOf(f.File)
 	}
-	match := func(a Acceptance) bool {
+	return s.acceptedIn(func(a Acceptance) bool {
 		return a.Value == f.value && (a.Kind == f.Kind || a.Kind == KindAnonymized)
-	}
+	}, files, pdir)
+}
+
+// valueAccepted reports whether a guard.yaml entry accepts value, of any
+// kind, with a scope covering file: the library, file's parser, or file
+// itself.
+func (s *scanner) valueAccepted(value, file string) bool {
+	return s.acceptedIn(func(a Acceptance) bool { return a.Value == value }, []string{file}, s.parserOf(file))
+}
+
+// acceptedIn reports whether an acceptance match takes, with a scope
+// covering one of files (of the parser at pdir), is in a guard.yaml.
+func (s *scanner) acceptedIn(match func(Acceptance) bool, files []string, pdir string) bool {
 	// The library root's guard.yaml (or a standalone parser's own).
 	for _, a := range s.accepts["."] {
 		if !match(a) {
@@ -456,6 +484,18 @@ func (s *scanner) accepted(f *Finding) bool {
 		}
 	}
 	return false
+}
+
+// acceptanceIndex reads the guard.yaml files of fsys (as Scan does) into a
+// scanner that answers valueAccepted.
+func acceptanceIndex(fsys fs.FS) (*scanner, error) {
+	s := &scanner{fsys: fsys, res: &Result{Problems: []parser.Problem{}}}
+	files, err := s.walk(func(string) bool { return true })
+	if err != nil {
+		return nil, err
+	}
+	s.loadAcceptances(files)
+	return s, nil
 }
 
 // patternFile runs the pattern layer over one file: line by line, or for a

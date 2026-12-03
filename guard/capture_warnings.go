@@ -26,20 +26,56 @@ func hostShaped(w string) bool {
 	return deviceNameRe.MatchString(w) && strings.ContainsAny(w, "0123456789")
 }
 
-// hostShapedWords returns the words of v (split at white space, with
-// surrounding punctuation and a sentence's final dot trimmed) that are
-// shaped like a host name (hostShaped), in order, each once.
+// hostShapedWords returns the words of v that are shaped like a host name
+// (hostShaped), in order, each once: each white-space-separated word (with
+// surrounding punctuation and a sentence's final dot trimmed) when it is
+// host-shaped itself, and every host-shaped piece of it, split at each
+// character outside [A-Za-z0-9.-] (so at ":", "/" and "_"): "core-rtr1" of
+// "core-rtr1:Gi0/1", "core-rtr1/Gi0/1" and "TO_CORE-RTR1" (which is
+// host-shaped whole, too). An interface name (InterfaceShaped:
+// "Port-channel1", "Gi0/1") is never taken.
 func hostShapedWords(v string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, w := range strings.Fields(v) {
-		w = strings.TrimRight(strings.Trim(w, ",;:()[]{}<>\"'`!?"), ".")
-		if hostShaped(w) && !seen[w] {
+	add := func(w string) {
+		if hostShaped(w) && !InterfaceShaped(w) && !seen[w] {
 			seen[w] = true
 			out = append(out, w)
 		}
 	}
+	for _, w := range strings.Fields(v) {
+		w = strings.TrimRight(strings.Trim(w, ",;:()[]{}<>\"'`!?"), ".")
+		add(w)
+		for _, piece := range strings.FieldsFunc(w, func(r rune) bool { return !hostPieceRune(r) }) {
+			add(strings.Trim(piece, ".-"))
+		}
+	}
 	return out
+}
+
+// hostPieceRune reports whether r may be part of a host name piece of a
+// word: an ASCII letter or digit, ".", or "-".
+func hostPieceRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-'
+}
+
+// interfaceRe is an interface name: a common interface type, in full or
+// abbreviated, then its number ("Port-channel1", "Gi0/1", "Ethernet1/1",
+// "ge-0/0/0.0", "Vlan100", "lo0").
+var interfaceRe = regexp.MustCompile(`(?i)^(?:` +
+	`ethernet|fastethernet|gigabitethernet|tengigabitethernet|twentyfivegigabitethernet|twentyfivegige|fortygigabitethernet|fortygige|fiftygige|` +
+	`hundredgigabitethernet|hundredgige|twohundredgige|fourhundredgige|tengige|appgigabitethernet|` +
+	`port-channel|portchannel|bundle-ether|loopback|vlan|tunnel|serial|mgmt|management|nve|bvi|irb|dialer|virtual-template|` +
+	`ae|xe|ge|et|eth|gi|gig|te|ten|tw|twe|fa|fo|hu|po|lo|tu|be|vl|se|mg|ma` +
+	`)-?[0-9]+(?:[/.:][0-9]+)*$`)
+
+// InterfaceShaped reports whether w is shaped like an interface name: a
+// common interface type, in full or abbreviated, then its number
+// ("Port-channel1", "Gi0/1", "Ethernet1/1", "ge-0/0/0"). Such a word is
+// not a host name value: it is never taken out of a description or
+// username, and never counts in the final check before serving.
+func InterfaceShaped(w string) bool {
+	return interfaceRe.MatchString(w)
 }
 
 // looksLikeHostname reports whether w, one word of a captured value, looks

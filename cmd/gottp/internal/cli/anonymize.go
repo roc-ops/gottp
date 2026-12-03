@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -255,7 +256,7 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 	out := fl.String("out", "", "write an anonymized copy of the library to this new folder, leaving the library as it is")
 	discard := fl.Bool("discard-originals", false, "drop the originals and the reverse mapping instead of keeping them in the user config folder")
 	by := fl.String("by", "", "who anonymizes, recorded with the fakes in guard.yaml (default: git config user.name)")
-	dryRun := fl.Bool("dry-run", false, "run every check and show what would be written, and write nothing")
+	dryRun := fl.Bool("dry-run", false, "run every check (with no paths, also gottp mcp --anonymize's final check) and show what would be written, and write nothing")
 	reuse := fl.Bool(ReuseKeyFlag, false, "use the key of this library's id although it was made for another library folder (a moved library, or a fresh clone), and record this folder as its library")
 	pos, err := e.parse(fl, args, -1)
 	if err != nil {
@@ -369,10 +370,22 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 			}
 		}
 	}
+	var final []string
+	if *dryRun && len(paths) == 0 {
+		if final, err = finalCheckLines(os.DirFS(root), res.Files); err != nil {
+			return err
+		}
+	}
 	if e.format == "json" {
+		for _, l := range final {
+			fmt.Fprintln(e.inv.Stderr, l)
+		}
 		return e.guardedJSON(root, res, id, digest)
 	}
 	e.printAnonymize(res, root, *dryRun)
+	for _, l := range final {
+		e.printf("%s\n", l)
+	}
 	dest := root
 	if outDir != "" {
 		dest = outDir
@@ -397,6 +410,95 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 		e.printf("the reverse mapping is in %s (outside the library; keep it on this machine)\n", stored)
 	}
 	return nil
+}
+
+// finalCheckLines runs, over the library at fsys with the anonymized files
+// over it, the final check gottp mcp --anonymize runs before it serves
+// anything (guard.FinalCheck), on the same files: every file of each
+// parser but a model-made, unapproved one (which MCP never serves), with
+// the values the guard finds in the raw samples, version evidence and
+// approved outputs of the parsers that load. It returns one line per hit,
+// naming the file, the kind and the masked value, so a person can see why
+// MCP leaves a parser out.
+func finalCheckLines(fsys fs.FS, files []parser.File) ([]string, error) {
+	var checked, sources []string
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && p != "." && strings.HasPrefix(d.Name(), ".") {
+			return fs.SkipDir
+		}
+		if d.IsDir() || d.Name() != parser.ManifestFile {
+			return nil
+		}
+		dir := path.Dir(p)
+		pr, err := parser.Load(fsys, dir)
+		if err != nil {
+			checked = append(checked, dir)
+			return nil
+		}
+		if library.ModelMadeUnapproved(pr.Manifest) {
+			return nil
+		}
+		checked = append(checked, dir)
+		for _, sm := range pr.Samples {
+			for _, f := range []string{sm.Path, sm.VersionEvidencePath, sm.ExpectedPath} {
+				if f != "" {
+					sources = append(sources, f)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, broken("the final check can't read the library: %v", err)
+	}
+	if len(sources) == 0 {
+		return nil, nil
+	}
+	_, values, err := guard.ScanValues(fsys, &guard.Options{Paths: slices.Compact(sorted(sources))})
+	if err != nil {
+		return nil, broken("the final check can't scan the library: %v", err)
+	}
+	snap := guard.OverlayFS(fsys, files)
+	var check []string
+	err = fs.WalkDir(snap, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			for _, dir := range checked {
+				if strings.HasPrefix(p, dir+"/") {
+					check = append(check, p)
+					break
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, broken("the final check can't read the library: %v", err)
+	}
+	hits, err := guard.FinalCheck(snap, values, check, nil)
+	if err != nil {
+		return nil, broken("the final check can't read the library: %v", err)
+	}
+	var out []string
+	for _, h := range hits {
+		where := h.File
+		if h.InName {
+			where += " (in its name)"
+		}
+		out = append(out, fmt.Sprintf("FINAL CHECK %s: holds a %s value (%s), so gottp mcp --anonymize leaves its parser out", where, h.Kind, h.Preview))
+	}
+	return slices.Compact(out), nil
+}
+
+func sorted(s []string) []string {
+	s = slices.Clone(s)
+	slices.Sort(s)
+	return s
 }
 
 // guardFilesFirst orders the files so each guard.yaml is renamed into place

@@ -46,7 +46,8 @@ func selfCheckFails(t *testing.T, what string, r toolResult) {
 }
 
 // A template holding a sample's host name (in a <doc>) is served by no
-// tool: the last check covers templates, not only samples.
+// tool: the last check covers templates, not only samples. The parser is
+// left out (round 8); list_parsers is still served.
 func TestMCPAnonymizeFinalCheckCoversTemplate(t *testing.T) {
 	isolateConfig(t)
 	root := hostsLibrary(t, "")
@@ -57,8 +58,18 @@ func TestMCPAnonymizeFinalCheckCoversTemplate(t *testing.T) {
 		toolCall{"infer_schema", map[string]any{"parser": hostsDir}},
 		toolCall{"list_parsers", nil},
 	)
-	for i, what := range []string{"read_parser", "read_parser sample", "infer_schema", "list_parsers"} {
-		selfCheckFails(t, what, rs[i])
+	for i, what := range []string{"read_parser", "read_parser sample", "infer_schema"} {
+		leftOut(t, what, rs[i], hostsDir)
+	}
+	listsLeftOut(t, rs[3])
+}
+
+// listsLeftOut asserts r is list_parsers served, listing the hosts parser
+// as left out and not among the parsers.
+func listsLeftOut(t *testing.T, r toolResult) {
+	t.Helper()
+	if r.isError || !strings.Contains(r.text, `"left_out": [`) || strings.Contains(r.text, `"path": "`+hostsDir+`"`) {
+		t.Errorf("list_parsers doesn't list %s as left out only:\n%s", hostsDir, r.text)
 	}
 }
 
@@ -68,11 +79,12 @@ func TestMCPAnonymizeFinalCheckCoversSchema(t *testing.T) {
 	root := hostsLibrary(t, "")
 	writeTree(t, root, map[string]string{hostsDir + "/schema.yang": "module hosts {\n  namespace \"urn:example:hosts\";\n  prefix h;\n  description \"from CORE-RTR1\";\n}\n"})
 	rs := anonymizedCalls(t, root, toolCall{"read_parser", map[string]any{"parser": hostsDir}})
-	selfCheckFails(t, "read_parser", rs[0])
+	leftOut(t, "read_parser", rs[0], hostsDir)
 }
 
 // A sample named after a device's host name (its file and manifest key)
-// fails every call, naming the parser folder only.
+// leaves its parser out: every call naming it fails, naming the parser
+// folder only.
 func TestMCPAnonymizeFinalCheckCoversSamplePaths(t *testing.T) {
 	isolateConfig(t)
 	root := hostsLibrary(t, "")
@@ -92,13 +104,18 @@ func TestMCPAnonymizeFinalCheckCoversSamplePaths(t *testing.T) {
 		{"list_parsers", nil},
 	}
 	rs := anonymizedCalls(t, root, calls...)
-	for i, c := range calls {
-		selfCheckFails(t, c.tool, rs[i])
+	for i, c := range calls[:4] {
+		if c.tool == "run_tests" {
+			served(t, c.tool, rs[i])
+			continue
+		}
+		leftOut(t, c.tool, rs[i], hostsDir)
 	}
+	listsLeftOut(t, rs[4])
 }
 
 // A withheld sample named after a host name isn't printed in the withheld
-// list: the call fails, naming the parser folder.
+// list: its parser is left out.
 func TestMCPAnonymizeWithheldPathHoldsNoHostName(t *testing.T) {
 	isolateConfig(t)
 	root := hostsLibrary(t, "")
@@ -115,8 +132,11 @@ func TestMCPAnonymizeWithheldPathHoldsNoHostName(t *testing.T) {
 		toolCall{"list_parsers", nil},
 		toolCall{"read_parser", map[string]any{"parser": hostsDir}},
 	)
-	selfCheckFails(t, "list_parsers", rs[0])
-	selfCheckFails(t, "read_parser", rs[1])
+	listsLeftOut(t, rs[0])
+	if strings.Contains(rs[0].text, `"withheld"`) {
+		t.Errorf("list_parsers still lists the withheld sample:\n%s", rs[0].text)
+	}
+	leftOut(t, "read_parser", rs[1], hostsDir)
 }
 
 // descriptionLibrary is hostsLibrary with a description template and one
