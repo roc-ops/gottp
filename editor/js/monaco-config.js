@@ -31,14 +31,7 @@ function decodeJSONKey(raw) {
     }
 }
 
-// matchResultPath is a source-map match's ResultPath; "" (the root) is a
-// path, so only a match without one falls back to its GroupName.
-function matchResultPath(match) {
-    if (typeof match.ResultPath === 'string') {
-        return match.ResultPath;
-    }
-    return match.GroupName || '';
-}
+// matchResultPath (a source-map match's ResultPath) is in result-path.js.
 
 // TTP Language Definition - Simplified to avoid infinite recursion
 const ttpLanguageDefinition = {
