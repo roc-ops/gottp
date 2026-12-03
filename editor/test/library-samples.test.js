@@ -1,7 +1,7 @@
 // Tests for Add sample and New parser (editor/js/library-steps.js and the
 // forms in editor/js/library-dialogs.js): the request building and
 // validation with no engine, and the steps over the real engine (the
-// committed gottp.wasm, loaded by ./engine.js) and fakes of IndexedDB and
+// built gottp.wasm, loaded by ./engine.js) and fakes of IndexedDB and
 // the File System Access API. Run from the repo root:
 //   node --test editor/test/*.test.js
 'use strict';

@@ -249,6 +249,27 @@
     }
 
     /**
+     * boundSchemaNote says what library mode's verdict checks while the
+     * Generate panel has a schema bound (#494): the parser's saved
+     * schema.yang (or none), not the bound one, until the panel saves it.
+     * The verdict keeps checking the saved parser, the one approvals are
+     * for. bound: {module, schema} or null; saved: schema.yang's text or
+     * null. Returns {short, text} (the status bar's mark and the Problems
+     * row), or null when nothing is bound or the two are the same.
+     */
+    function boundSchemaNote(bound, saved) {
+        if (!bound || (saved !== null && saved !== undefined && saved === bound.schema)) return null;
+        const has = saved !== null && saved !== undefined;
+        const short = has ? 'saved schema.yang' : 'no schema.yang';
+        const m = bound.module;
+        const then = `The library verdict is the saved parser's, the one approvals are for; Save in the Generate panel makes ${m} the parser's schema.`;
+        const text = has
+            ? `The library verdict checks the parser's saved schema.yang, not the schema bound in the Generate panel (${m}), so their gate 2 can differ. ${then}`
+            : `The parser has no schema.yang, so its verdict runs no gate 2, while ${m} is bound in the Generate panel and its gate 2 runs there. ${then}`;
+        return { short, text };
+    }
+
+    /**
      * replaceWarning says what loading a generated template into Template
      * would replace without saving it, or '' when nothing would be lost:
      * edits since the panel last loaded a template (or, before that, any
@@ -475,9 +496,26 @@
             return this.libraryOpen() ? `lib:${this.entry() ? this.entry().parser.path : ''}` : 'scratch';
         }
 
+        /**
+         * boundSchemaFor is the schema Infer schema bound for the parser at
+         * path, or null: only while that parser is open and the panel is on
+         * it (library mode may have switched parser before telling it).
+         */
+        boundSchemaFor(path) {
+            const key = `lib:${path}`;
+            return this.schema && this.contextKey === key && this.contextKeyNow() === key ? this.schema : null;
+        }
+
+        /** schemaChanged tells library mode the bound schema changed: its verdict says what it checks. */
+        schemaChanged() {
+            const lib = this.app.library;
+            if (lib && typeof lib.schemaBindingChanged === 'function') lib.schemaBindingChanged();
+        }
+
         contextChanged() {
             const key = this.contextKeyNow();
             if (key !== this.contextKey) {
+                const hadSchema = !!this.schema;
                 this.contextKey = key;
                 this.checkSeq++;
                 clearTimeout(this.recheckTimer);
@@ -487,6 +525,7 @@
                 this.schema = null;
                 this.schemaCheck = null;
                 this.setProblems(null);
+                if (hadSchema) this.schemaChanged();
             }
             this.render();
         }
@@ -649,6 +688,7 @@
                 this.schema = { module: r.module, schema: r.schema };
                 this.app.state.yangModules = Object.assign({}, this.app.state.yangModules || {}, { [r.module]: r.schema });
                 if (typeof this.app.updateYANGModulesList === 'function') this.app.updateYANGModulesList();
+                this.schemaChanged();
                 if (!this.generatedShown()) {
                     // No candidate this panel generated is in Template: bind
                     // the schema only. Gate 2 runs on the open template as
@@ -684,6 +724,7 @@
                 delete this.app.state.yangModules[mod];
                 if (typeof this.app.updateYANGModulesList === 'function') this.app.updateYANGModulesList();
             }
+            this.schemaChanged();
             this.recheck();
             this.render();
         }
@@ -1037,6 +1078,7 @@
         generateCandidates,
         refineCandidate,
         saveState,
+        boundSchemaNote,
         replaceWarning,
         failureRows,
         scratchSamples,

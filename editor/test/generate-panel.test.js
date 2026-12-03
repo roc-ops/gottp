@@ -1,6 +1,6 @@
 // Tests for editor/js/generate-panel.js, the Generate panel's logic with no
 // DOM: the candidate pipeline (a fake ModelRunner and the real engine, the
-// committed gottp.wasm through ./engine.js), the hybrid only when the
+// built gottp.wasm through ./engine.js), the hybrid only when the
 // heuristic's draft fails gate 1, refining, save enablement, the reference
 // doc cut to the model's context window, and provenance. No model is
 // downloaded. Run from the repo root:
@@ -50,12 +50,17 @@ function fakeRunner(replies) {
 
 const fence = t => '```ttp\n' + t + '```';
 
-/** A sample the heuristic draft fails gate 1 on: its literal "<group>" reads as a tag. */
-const TAGGY = [
-    { name: 'lab-1', text: 'Members: <group> 5 ports\nMembers: <group> 7 ports\n' },
-    { name: 'lab-2', text: 'Members: <group> 12 ports\n' },
+/**
+ * A sample the heuristic draft fails gate 1 on: a ragged table (a cell with
+ * a space, rows of different widths) gives it rows with only a catch-all
+ * ORPHRASE, which gate 1's catch-all rule rejects.
+ */
+const RAGGED = [
+    { name: 'lab-1', text: 'Pool       Free\nblue team  5 left\nred 7\n' },
+    { name: 'lab-2', text: 'Pool       Free\ngreen 12\n' },
 ];
-const TAGGY_FIX = '<group name="members*">\nMembers: {{ tag }} {{ ports | DIGIT | to_int }} ports\n</group>\n';
+const RAGGED_FIX = '<group void="">\nPool Free {{ _start_ }}\n</group>\n<group name="pools*">\n' +
+    '{{ pool | _start_ }} {{ team }} {{ free | DIGIT | to_int }} left\n{{ pool | _start_ }} {{ free | DIGIT | to_int }}\n</group>\n';
 
 const PORTS = fs.readdirSync(path.join(FIXTURES, 'interfaces-brief')).filter(f => f.endsWith('.txt')).sort()
     .map(f => ({ name: f.slice(0, -4), text: fs.readFileSync(path.join(FIXTURES, 'interfaces-brief', f), 'utf8') }));
@@ -127,14 +132,14 @@ test('a passing heuristic draft gets a model candidate and no hybrid', withEngin
 }));
 
 test('a failing heuristic draft gets a hybrid: the model refines it with its gate 1 failures', withEngine(async (t, bridge) => {
-    const runner = fakeRunner([fence('<group name="x">\n{{ a }}\n</group>\n'), fence(TAGGY_FIX)]);
-    const res = await gp.generateCandidates({ engine: bridge, source: { samples: TAGGY }, samples: TAGGY, runner });
+    const runner = fakeRunner([fence('<group name="x">\n{{ a }}\n</group>\n'), fence(RAGGED_FIX)]);
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner });
     assert.ok(!res.heuristic.gate1.passed, 'the heuristic draft fails');
     assert.equal(runner.calls.length, 2);
     const hybridPrompt = runner.calls[1][runner.calls[1].length - 1].content;
     assert.ok(hybridPrompt.includes(res.heuristic.template.trim()), 'the hybrid prompt holds the heuristic draft');
     assert.match(hybridPrompt, /Problems with it:/);
-    assert.match(hybridPrompt, /does not compile/);
+    assert.match(hybridPrompt, /no fixed word to anchor it/);
     assert.deepEqual(res.candidates.map(c => c.generator).sort(), ['heuristic', 'hybrid', 'model']);
     assert.equal(res.best.generator, 'hybrid');
     assert.ok(res.best.gate1.passed, JSON.stringify(res.best.gate1.failures));
@@ -142,7 +147,7 @@ test('a failing heuristic draft gets a hybrid: the model refines it with its gat
 }));
 
 test('when every candidate fails, the best-ranked one is still given, with its failures', withEngine(async (t, bridge) => {
-    const res = await gp.generateCandidates({ engine: bridge, source: { samples: TAGGY }, samples: TAGGY, runner: null });
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner: null });
     assert.equal(res.best.generator, 'heuristic');
     assert.ok(!res.best.gate1.passed);
     const rows = gp.failureRows(res.best, { 'lab-1': 'Lab 1' });
@@ -163,21 +168,37 @@ test('a model failure is a failed candidate ranked last; an abort rejects', with
 }));
 
 test('refineCandidate sends the failures and the note; a refined heuristic draft is a hybrid', withEngine(async (t, bridge) => {
-    const heur = await gc.checkCandidate(bridge, { samples: TAGGY }, gc.heuristicTemplate(TAGGY), { generator: 'heuristic' });
-    const runner = fakeRunner([fence(TAGGY_FIX)]);
+    const heur = await gc.checkCandidate(bridge, { samples: RAGGED }, gc.heuristicTemplate(RAGGED), { generator: 'heuristic' });
+    const runner = fakeRunner([fence(RAGGED_FIX)]);
     const c = await gp.refineCandidate({
-        engine: bridge, source: { samples: TAGGY }, samples: TAGGY, runner, template: heur.template, generator: 'heuristic',
-        failures: heur.gate1.failures, note: 'the tag is literal text',
+        engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner, template: heur.template, generator: 'heuristic',
+        failures: heur.gate1.failures, note: 'the pool names are one or two words',
     });
     assert.equal(c.generator, 'hybrid');
     assert.ok(c.gate1.passed);
     const prompt = runner.calls[0][runner.calls[0].length - 1].content;
-    assert.match(prompt, /The user says: the tag is literal text/);
+    assert.match(prompt, /The user says: the pool names are one or two words/);
     assert.match(prompt, /Your previous template was/);
-    const again = await gp.refineCandidate({ engine: bridge, source: { samples: TAGGY }, samples: TAGGY, runner: fakeRunner([fence(TAGGY_FIX)]), template: TAGGY_FIX, generator: 'model', failures: [], note: '' });
+    const again = await gp.refineCandidate({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner: fakeRunner([fence(RAGGED_FIX)]), template: RAGGED_FIX, generator: 'model', failures: [], note: '' });
     assert.equal(again.generator, 'model');
-    await assert.rejects(gp.refineCandidate({ engine: bridge, source: { samples: TAGGY }, samples: TAGGY, runner: null, template: 'x' }), /download/);
+    await assert.rejects(gp.refineCandidate({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner: null, template: 'x' }), /download/);
 }));
+
+// ------------------------------------------------------ bound schema
+
+test('boundSchemaNote: a note only while the bound schema differs from the parser\'s saved one (#494)', () => {
+    const bound = { module: 'gen-ports', schema: 'module gen-ports { }' };
+    assert.equal(gp.boundSchemaNote(null, 'module x { }'), null);
+    assert.equal(gp.boundSchemaNote(bound, 'module gen-ports { }'), null, 'the same schema: one verdict');
+    const other = gp.boundSchemaNote(bound, 'module x { }');
+    assert.match(other.short, /saved schema\.yang/);
+    assert.match(other.text, /checks the parser's saved schema\.yang, not the schema bound in the Generate panel \(gen-ports\)/);
+    assert.match(other.text, /Generate panel/);
+    assert.match(other.text, /approv/i);
+    const none = gp.boundSchemaNote(bound, null);
+    assert.match(none.short, /no schema\.yang/);
+    assert.match(none.text, /has no schema\.yang, so its verdict runs no gate 2/);
+});
 
 // --------------------------------------------------------------- save
 
@@ -227,8 +248,8 @@ test('provenance: the true generator, the model only for model and hybrid, the d
     };
     const hash = await gc.referenceDocHash('the doc');
     const doc = { name: 'cli-guide.txt', hash };
-    const runner = fakeRunner([fence(TAGGY_FIX), fence(TAGGY_FIX)]);
-    const res = await gp.generateCandidates({ engine: bridge, source: { samples: TAGGY }, samples: TAGGY, runner, referenceDoc: 'the doc' });
+    const runner = fakeRunner([fence(RAGGED_FIX), fence(RAGGED_FIX)]);
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner, referenceDoc: 'the doc' });
     const hybrid = res.candidates.find(c => c.generator === 'hybrid');
     const heur = res.candidates.find(c => c.generator === 'heuristic');
     assert.ok(hybrid.docUsed && !heur.docUsed);
@@ -239,7 +260,7 @@ test('provenance: the true generator, the model only for model and hybrid, the d
     // Through the engine's save: the manifest records it, never the doc's text.
     const r = await bridge.engineSaveGenerated(files, {
         platform: 'Example OS', software_version: 'unknown', command: 'show members', template: hybrid.template, schema: null, provenance: prov,
-        samples: TAGGY.map(s => ({ name: s.name, text: s.text, expect_empty: false })), created: '2026-12-03T10:00:00Z',
+        samples: RAGGED.map(s => ({ name: s.name, text: s.text, expect_empty: false })), created: '2026-12-03T10:00:00Z',
     });
     assert.equal(r.error, '', JSON.stringify(r.problems));
     const m = dec(r.files[`${r.result.path}/manifest.yaml`]);
