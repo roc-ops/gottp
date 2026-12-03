@@ -196,8 +196,10 @@ ofdma minislot-cfg {{ id | DIGIT }}
 
 // Tag-like text written with entities or in CDATA is literal text, as in
 // Python TTP, so it gets no unknown-tag warning; a real unknown tag beside
-// it still does, and an escaped end tag doesn't close a real start tag
-// (#499).
+// it still does (#499). An escaped end tag doesn't close a real start tag:
+// the two half-escaped cases below leave a lone real tag, which gottp
+// doesn't warn about (as for `Desc: <b> {{ x }}`), while Python TTP fails
+// to load them (ParseError: mismatched tag). See KNOWN_DIFFERENCES #305.
 func TestEscapedTagTextNoWarning(t *testing.T) {
 	for _, c := range []struct{ tmpl, want string }{
 		{"<group name=\"r\">\nDesc: &lt;b&gt;bold&lt;/b&gt; {{ x }}\n</group>", ""},

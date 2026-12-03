@@ -2674,6 +2674,8 @@ func (r *xmlReader) tagText(from, to int, text string) string {
 	for i := 0; i < len(raw); i++ {
 		switch raw[i] {
 		case '<':
+			// Unreachable in practice (a CharData token's raw text only holds
+			// '<' inside CDATA, handled above); kept so the counts stay aligned.
 			literal = append(literal, false)
 		case '&':
 			if loc := ltEntityRe.FindStringIndex(raw[i:]); loc != nil {
