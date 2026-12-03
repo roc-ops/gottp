@@ -405,19 +405,204 @@ body {
     cursor: pointer;
 }
 
-/* Main Content */
-.main-content {
-    display: flex;
+/* Workbench: the rail, the side panel and its divider, and the pane area
+   (js/shell.js). A closed panel's tracks are 0 wide. At 1200 px and below
+   (data-panel-mode="float") the panel floats over the panes instead. */
+.workbench {
+    --panel-width: 300px;
+    position: relative;
+    display: grid;
+    grid-template-columns: 36px auto auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     flex: 1;
+    min-height: 0;
     overflow: hidden;
+}
+
+.rail {
+    grid-column: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding-top: 6px;
+    background-color: var(--bg-secondary);
+    border-right: 1px solid var(--border-color);
+}
+
+.rail-button {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    border: none;
+    border-left: 2px solid transparent;
+    border-radius: 3px;
+    background: none;
+    color: var(--text-primary);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.7;
+}
+
+.rail-button:hover,
+.rail-button:focus-visible {
+    background-color: var(--bg-hover);
+    opacity: 1;
+}
+
+.rail-button.active {
+    border-left-color: var(--accent-color);
+    background-color: var(--bg-tertiary);
+    opacity: 1;
+}
+
+.rail-button[hidden],
+.rail-badge[hidden] {
+    display: none;
+}
+
+.rail-badge {
+    position: absolute;
+    top: 0;
+    right: -2px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background-color: var(--error-color);
+    color: #1e1e1e;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 14px;
+    text-align: center;
+}
+
+.side-panel {
+    grid-column: 2;
+    width: var(--panel-width);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    background-color: var(--bg-secondary);
+    font-size: 13px;
+}
+
+.side-panel[hidden],
+.side-panel[hidden] + .panel-divider,
+.panel[hidden] {
+    display: none;
+}
+
+.panel-divider {
+    grid-column: 3;
+    width: 4px;
+    cursor: col-resize;
+    background-color: var(--border-color);
+    touch-action: none;
+}
+
+.panel-divider:hover,
+.panel-divider:focus-visible,
+.panel-divider.dragging {
+    background-color: var(--accent-color);
+    outline: none;
+}
+
+.workbench[data-panel-mode="float"] .side-panel {
+    /* auto placement: positioned against the workbench, not a grid area */
+    grid-column: auto;
+    position: absolute;
+    left: 36px;
+    top: 0;
+    bottom: 0;
+    z-index: 20;
+    box-shadow: 4px 0 16px rgba(0, 0, 0, 0.5);
+}
+
+.workbench[data-panel-mode="float"] .panel-divider {
+    /* auto placement: positioned against the workbench, not a grid area */
+    grid-column: auto;
+    position: absolute;
+    left: calc(36px + var(--panel-width));
+    top: 0;
+    bottom: 0;
+    z-index: 21;
+}
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+.panel-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color);
+    flex-shrink: 0;
+}
+
+.panel-title {
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+    margin-right: auto;
+}
+
+.panel-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.panel-body > p {
+    padding: 12px;
+}
+
+#panel-settings .panel-body {
+    padding: 12px;
+}
+
+.panel-section {
+    border-bottom: 1px solid var(--border-color);
+}
+
+.panel-section > summary {
+    padding: 8px 12px;
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+}
+
+.panel-section > summary:hover {
+    background-color: var(--bg-hover);
+}
+
+.panel-section-body {
+    padding: 4px 12px 12px;
+}
+
+.panel-section-body h3 {
+    font-size: 13px;
+}
+
+.panel-section-body .modal-editor {
+    min-height: 160px;
 }
 
 /* The pane area: a grid of the panes, with a divider track between each
    visible pair (js/layout.js sets grid-template-columns). */
 .pane-area {
+    grid-column: 4;
     display: grid;
     grid-template-rows: minmax(0, 1fr);
-    flex: 1;
     min-width: 0;
     overflow: hidden;
 }
@@ -937,13 +1122,8 @@ body.resizing .monaco-editor {
 }
 
 .library-sidebar {
-    width: 260px;
-    flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--border-color);
-    background-color: var(--bg-secondary);
-    overflow: hidden;
     font-size: 13px;
 }
 

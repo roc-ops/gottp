@@ -73,18 +73,218 @@
             </div>
         </header>
 
-        <!-- Main Content Area -->
-        <div class="main-content">
-            <!-- Library sidebar: only while a parser library is open -->
-            <aside id="library-sidebar" class="library-sidebar" hidden>
-                <div class="library-header">
-                    <div id="library-name" class="library-name"></div>
-                    <code id="library-digest" class="library-digest"></code>
-                    <div id="library-summary" class="library-summary"></div>
-                </div>
-                <div id="library-problems" class="library-problems" hidden></div>
-                <ul id="library-tree" class="library-tree"></ul>
+        <!-- Workbench: the rail, one side panel at a time, and the panes
+             (js/shell.js, js/layout.js) -->
+        <div class="workbench" id="workbench" data-panel-mode="push">
+            <nav class="rail" aria-label="Panels">
+                <button class="rail-button" data-panel="library" title="Library" aria-label="Library panel" aria-pressed="false">📚<span class="rail-badge" hidden></span></button>
+                <button class="rail-button" data-panel="generate" title="Generate" aria-label="Generate panel" aria-pressed="false" hidden>✨<span class="rail-badge" hidden></span></button>
+                <button class="rail-button" data-panel="context" title="Context: variables, lookup tables, YANG modules" aria-label="Context panel" aria-pressed="false">🧩<span class="rail-badge" hidden></span></button>
+                <button class="rail-button" data-panel="settings" title="Settings" aria-label="Settings panel" aria-pressed="false">⚙<span class="rail-badge" hidden></span></button>
+            </nav>
+
+            <aside id="side-panel" class="side-panel" hidden>
+                <section class="panel" id="panel-library" data-panel="library" hidden>
+                    <div class="panel-header"><span class="panel-title">Library</span></div>
+                    <div class="panel-body">
+                    <!-- Library sidebar: only while a parser library is open -->
+                    <aside id="library-sidebar" class="library-sidebar" hidden>
+                        <div class="library-header">
+                            <div id="library-name" class="library-name"></div>
+                            <code id="library-digest" class="library-digest"></code>
+                            <div id="library-summary" class="library-summary"></div>
+                        </div>
+                        <div id="library-problems" class="library-problems" hidden></div>
+                        <ul id="library-tree" class="library-tree"></ul>
+                    </aside>
+                    </div>
+                </section>
+
+                <section class="panel" id="panel-generate" data-panel="generate" hidden>
+                    <div class="panel-header"><span class="panel-title">Generate</span></div>
+                    <div class="panel-body">
+                        <p class="lib-muted">Generate is coming (map #37).</p>
+                    </div>
+                </section>
+
+                <section class="panel" id="panel-context" data-panel="context" hidden>
+                    <div class="panel-header"><span class="panel-title">Context</span></div>
+                    <div class="panel-body">
+                        <details class="panel-section" id="context-variables" open>
+                            <summary>Variables</summary>
+                            <div class="panel-section-body">
+                                <textarea id="variables-editor" class="modal-editor" placeholder='Enter variables as JSON, YAML, or Python dict&#10;Example JSON: {"site": "datacenter1", "region": "us-east"}&#10;Example YAML:&#10;  site: datacenter1&#10;  region: us-east'></textarea>
+                                <div class="modal-actions">
+                                    <button class="button-primary" id="save-variables-btn">Save</button>
+                                    <button class="button-secondary" id="clear-variables-btn">Clear</button>
+                                </div>
+                            </div>
+                        </details>
+                        <details class="panel-section" id="context-lookups">
+                            <summary>Lookup tables</summary>
+                            <div class="panel-section-body">
+                                <div style="margin-bottom: 20px;">
+                                    <h3 style="margin-bottom: 10px;">Add Lookup Table</h3>
+                                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                                        <button class="button-primary" id="lookup-load-file-btn">Load from File(s)</button>
+                                        <button class="button-primary" id="lookup-paste-btn">Paste Content</button>
+                                    </div>
+                                    <input type="file" id="lookup-file-input" accept=".json,.yaml,.yml,.csv" multiple style="display: none;">
+                                    <div id="lookup-paste-container" style="display: none; margin-top: 10px;">
+                                        <input type="text" id="lookup-paste-name" placeholder="Lookup table name (required)" style="width: 100%; padding: 8px; margin-bottom: 10px;">
+                                        <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                                            <select id="lookup-paste-format" style="padding: 8px;">
+                                                <option value="json">JSON</option>
+                                                <option value="yaml">YAML</option>
+                                                <option value="csv">CSV</option>
+                                            </select>
+                                            <input type="text" id="lookup-csv-key-column" placeholder="CSV key column (optional, defaults to first column)" style="flex: 1; padding: 8px; display: none;">
+                                        </div>
+                                        <textarea id="lookup-paste-content" placeholder="Paste lookup table content here..." style="width: 100%; min-height: 200px; padding: 8px; font-family: monospace; margin-bottom: 10px;"></textarea>
+                                        <button class="button-primary" id="lookup-paste-load-btn">Load</button>
+                                    </div>
+                                </div>
+                                <div>
+                                    <h3 style="margin-bottom: 10px;">Loaded Lookup Tables</h3>
+                                    <div id="lookups-list" style="border: 1px solid var(--border-color); border-radius: 4px; padding: 10px; min-height: 100px; max-height: 400px; overflow-y: auto;">
+                                        <div style="color: var(--text-secondary); text-align: center; padding: 20px;">No lookup tables loaded</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                        <details class="panel-section" id="context-yang">
+                            <summary>YANG modules</summary>
+                            <div class="panel-section-body">
+                                <div style="margin-bottom: 20px;">
+                                    <h3 style="margin-bottom: 10px;">Add YANG Module</h3>
+                                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                                        <button class="button-primary" id="yang-load-file-btn">Load from File(s)</button>
+                                        <button class="button-primary" id="yang-paste-btn">Paste Content</button>
+                                        <button class="button-primary" id="yang-load-url-btn">Load from URL</button>
+                                    </div>
+                                    <input type="file" id="yang-file-input" accept=".yang" multiple style="display: none;">
+                                    <div id="yang-url-input-container" style="display: none; margin-top: 10px;">
+                                        <input type="text" id="yang-url-input" placeholder="Enter YANG module URL" style="width: 100%; padding: 8px; margin-bottom: 10px;">
+                                        <button class="button-primary" id="yang-url-load-btn">Load</button>
+                                    </div>
+                                    <div id="yang-paste-container" style="display: none; margin-top: 10px;">
+                                        <textarea id="yang-paste-content" placeholder="Paste YANG module content here..." style="width: 100%; min-height: 200px; padding: 8px; font-family: monospace; margin-bottom: 10px;"></textarea>
+                                        <input type="text" id="yang-module-name" placeholder="Module name (optional, will be extracted from content)" style="width: 100%; padding: 8px; margin-bottom: 10px;">
+                                        <button class="button-primary" id="yang-paste-load-btn">Load</button>
+                                    </div>
+                                    <div id="yang-load-status" role="status" aria-live="polite" style="display: none; margin-top: 10px; padding: 8px 10px; border-radius: 4px; border: 1px solid var(--border-color); font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; word-break: break-word;"></div>
+                                </div>
+                                <div>
+                                    <h3 style="margin-bottom: 10px;">Loaded Modules</h3>
+                                    <div id="yang-modules-list" style="border: 1px solid var(--border-color); border-radius: 4px; padding: 10px; min-height: 100px; max-height: 400px; overflow-y: auto;">
+                                        <div style="color: var(--text-secondary); text-align: center; padding: 20px;">No YANG modules loaded</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+                </section>
+
+                <section class="panel" id="panel-settings" data-panel="settings" hidden>
+                    <div class="panel-header"><span class="panel-title">Settings</span></div>
+                    <div class="panel-body">
+                        <div class="options-section">
+                            <h3 style="margin-bottom: 15px;">Debug</h3>
+
+                            <!-- Source Maps Toggle -->
+                            <div style="margin-bottom: 20px;">
+                                <label class="checkbox-label" style="display: flex; align-items: center; gap: 10px;">
+                                    <input type="checkbox" id="source-maps-enabled" style="width: auto;">
+                                    <span>Enable Source Maps</span>
+                                </label>
+                                <p style="margin-top: 5px; color: var(--text-secondary); font-size: 0.9em;">
+                                    Visualize which parts of the input matched which template patterns
+                                </p>
+                            </div>
+
+                            <!-- Color/Opacity Controls -->
+                            <div id="source-map-color-controls" style="display: none;">
+                                <!-- Input Highlights Section -->
+                                <h4 style="margin-bottom: 10px; margin-top: 20px;">Input Highlights</h4>
+
+                                <!-- Matched Gutter Marker -->
+                                <div class="color-control-group" style="margin-bottom: 15px;">
+                                    <label style="display: block; margin-bottom: 5px;">Matched Line Marker</label>
+                                    <div style="display: flex; gap: 10px; align-items: center;">
+                                        <input type="color" id="matched-gutter-color" value="#89d185" style="width: 60px; height: 30px;">
+                                        <input type="range" id="matched-gutter-opacity" min="0" max="100" value="90" style="flex: 1;">
+                                        <span id="matched-gutter-opacity-value" style="min-width: 40px;">90%</span>
+                                    </div>
+                                </div>
+
+                                <!-- Unmatched Gutter Marker -->
+                                <div class="color-control-group" style="margin-bottom: 15px;">
+                                    <label style="display: block; margin-bottom: 5px;">Unmatched Line Marker</label>
+                                    <div style="display: flex; gap: 10px; align-items: center;">
+                                        <input type="color" id="unmatched-gutter-color" value="#f48771" style="width: 60px; height: 30px;">
+                                        <input type="range" id="unmatched-gutter-opacity" min="0" max="100" value="90" style="flex: 1;">
+                                        <span id="unmatched-gutter-opacity-value" style="min-width: 40px;">90%</span>
+                                    </div>
+                                </div>
+
+                                <!-- Group Highlight (Input) -->
+                                <div class="color-control-group" style="margin-bottom: 15px;">
+                                    <label style="display: block; margin-bottom: 5px;">Group Highlight</label>
+                                    <div style="display: flex; gap: 10px; align-items: center;">
+                                        <input type="color" id="group-highlight-color" value="#ffa500" style="width: 60px; height: 30px;">
+                                        <input type="range" id="group-highlight-opacity" min="0" max="100" value="15" style="flex: 1;">
+                                        <span id="group-highlight-opacity-value" style="min-width: 40px;">15%</span>
+                                    </div>
+                                </div>
+
+                                <!-- Match Highlight -->
+                                <div class="color-control-group" style="margin-bottom: 15px;">
+                                    <label style="display: block; margin-bottom: 5px;">Match Highlight</label>
+                                    <div style="display: flex; gap: 10px; align-items: center;">
+                                        <input type="color" id="match-highlight-color" value="#ffa500" style="width: 60px; height: 30px;">
+                                        <input type="range" id="match-highlight-opacity" min="0" max="100" value="15" style="flex: 1;">
+                                        <span id="match-highlight-opacity-value" style="min-width: 40px;">15%</span>
+                                    </div>
+                                </div>
+
+                                <!-- Variable Highlight -->
+                                <div class="color-control-group" style="margin-bottom: 15px;">
+                                    <label style="display: block; margin-bottom: 5px;">Variable Highlight</label>
+                                    <div style="display: flex; gap: 10px; align-items: center;">
+                                        <input type="color" id="variable-highlight-color" value="#007acc" style="width: 60px; height: 30px;">
+                                        <input type="range" id="variable-highlight-opacity" min="0" max="100" value="20" style="flex: 1;">
+                                        <span id="variable-highlight-opacity-value" style="min-width: 40px;">20%</span>
+                                    </div>
+                                </div>
+
+                                <!-- Hover Highlight -->
+                                <div class="color-control-group" style="margin-bottom: 15px;">
+                                    <label style="display: block; margin-bottom: 5px;">Hover Highlight</label>
+                                    <div style="display: flex; gap: 10px; align-items: center;">
+                                        <input type="color" id="hover-highlight-color" value="#007acc" style="width: 60px; height: 30px;">
+                                        <input type="range" id="hover-highlight-opacity" min="0" max="100" value="25" style="flex: 1;">
+                                        <span id="hover-highlight-opacity-value" style="min-width: 40px;">25%</span>
+                                    </div>
+                                </div>
+
+                                <!-- Output Highlights Section -->
+                                <h4 style="margin-bottom: 10px; margin-top: 30px;">Output Highlights</h4>
+
+                                <!-- Group Name Highlight (Output) -->
+                                <div class="color-control-group" style="margin-bottom: 15px;">
+                                    <label style="display: block; margin-bottom: 5px;">Group Name Highlight</label>
+                                    <div style="display: flex; gap: 10px; align-items: center;">
+                                        <input type="color" id="output-group-highlight-color" value="#ffa500" style="width: 60px; height: 30px;">
+                                        <input type="range" id="output-group-highlight-opacity" min="0" max="100" value="15" style="flex: 1;">
+                                        <span id="output-group-highlight-opacity-value" style="min-width: 40px;">15%</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
             </aside>
+            <div class="panel-divider" id="panel-divider" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0" title="Drag to resize, double-click to reset"></div>
 
             <!-- Pane area: a CSS grid of the panes with draggable dividers
                  (js/layout.js) -->
@@ -166,75 +366,8 @@
     </div>
 
     <!-- Modals -->
-    <!-- Inputs Modal -->
-    <div id="inputs-modal" class="modal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2>Inputs Configuration</h2>
-                <button class="modal-close" data-modal="inputs-modal">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div id="inputs-list"></div>
-                <button class="button-primary" id="add-input-btn">Add Input</button>
-            </div>
-        </div>
-    </div>
 
-    <!-- Variables Modal -->
-    <div id="variables-modal" class="modal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2>Variables</h2>
-                <button class="modal-close" data-modal="variables-modal">&times;</button>
-            </div>
-            <div class="modal-body">
-                <textarea id="variables-editor" class="modal-editor" placeholder='Enter variables as JSON, YAML, or Python dict&#10;Example JSON: {"site": "datacenter1", "region": "us-east"}&#10;Example YAML:&#10;  site: datacenter1&#10;  region: us-east'></textarea>
-                <div class="modal-actions">
-                    <button class="button-primary" id="save-variables-btn">Save</button>
-                    <button class="button-secondary" id="clear-variables-btn">Clear</button>
-                </div>
-            </div>
-        </div>
-    </div>
 
-    <!-- Lookups Modal -->
-    <div id="lookups-modal" class="modal">
-        <div class="modal-content" style="max-width: 800px;">
-            <div class="modal-header">
-                <h2>Lookup Tables</h2>
-                <button class="modal-close" data-modal="lookups-modal">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div style="margin-bottom: 20px;">
-                    <h3 style="margin-bottom: 10px;">Add Lookup Table</h3>
-                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
-                        <button class="button-primary" id="lookup-load-file-btn">Load from File(s)</button>
-                        <button class="button-primary" id="lookup-paste-btn">Paste Content</button>
-                    </div>
-                    <input type="file" id="lookup-file-input" accept=".json,.yaml,.yml,.csv" multiple style="display: none;">
-                    <div id="lookup-paste-container" style="display: none; margin-top: 10px;">
-                        <input type="text" id="lookup-paste-name" placeholder="Lookup table name (required)" style="width: 100%; padding: 8px; margin-bottom: 10px;">
-                        <div style="display: flex; gap: 10px; margin-bottom: 10px;">
-                            <select id="lookup-paste-format" style="padding: 8px;">
-                                <option value="json">JSON</option>
-                                <option value="yaml">YAML</option>
-                                <option value="csv">CSV</option>
-                            </select>
-                            <input type="text" id="lookup-csv-key-column" placeholder="CSV key column (optional, defaults to first column)" style="flex: 1; padding: 8px; display: none;">
-                        </div>
-                        <textarea id="lookup-paste-content" placeholder="Paste lookup table content here..." style="width: 100%; min-height: 200px; padding: 8px; font-family: monospace; margin-bottom: 10px;"></textarea>
-                        <button class="button-primary" id="lookup-paste-load-btn">Load</button>
-                    </div>
-                </div>
-                <div>
-                    <h3 style="margin-bottom: 10px;">Loaded Lookup Tables</h3>
-                    <div id="lookups-list" style="border: 1px solid var(--border-color); border-radius: 4px; padding: 10px; min-height: 100px; max-height: 400px; overflow-y: auto;">
-                        <div style="color: var(--text-secondary); text-align: center; padding: 20px;">No lookup tables loaded</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
 
     <!-- Workspace Management Modal -->
     <div id="workspace-manage-modal" class="modal">
@@ -262,147 +395,7 @@
         </div>
     </div>
 
-    <!-- Options Modal -->
-    <div id="options-modal" class="modal">
-        <div class="modal-content" style="max-width: 700px;">
-            <div class="modal-header">
-                <h2>Options</h2>
-                <button class="modal-close" data-modal="options-modal">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div class="options-section">
-                    <h3 style="margin-bottom: 15px;">Debug</h3>
-                    
-                    <!-- Source Maps Toggle -->
-                    <div style="margin-bottom: 20px;">
-                        <label class="checkbox-label" style="display: flex; align-items: center; gap: 10px;">
-                            <input type="checkbox" id="source-maps-enabled" style="width: auto;">
-                            <span>Enable Source Maps</span>
-                        </label>
-                        <p style="margin-top: 5px; color: var(--text-secondary); font-size: 0.9em;">
-                            Visualize which parts of the input matched which template patterns
-                        </p>
-                    </div>
-                    
-                    <!-- Color/Opacity Controls -->
-                    <div id="source-map-color-controls" style="display: none;">
-                        <!-- Input Highlights Section -->
-                        <h4 style="margin-bottom: 10px; margin-top: 20px;">Input Highlights</h4>
-                        
-                        <!-- Matched Gutter Marker -->
-                        <div class="color-control-group" style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px;">Matched Line Marker</label>
-                            <div style="display: flex; gap: 10px; align-items: center;">
-                                <input type="color" id="matched-gutter-color" value="#89d185" style="width: 60px; height: 30px;">
-                                <input type="range" id="matched-gutter-opacity" min="0" max="100" value="90" style="flex: 1;">
-                                <span id="matched-gutter-opacity-value" style="min-width: 40px;">90%</span>
-                            </div>
-                        </div>
-                        
-                        <!-- Unmatched Gutter Marker -->
-                        <div class="color-control-group" style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px;">Unmatched Line Marker</label>
-                            <div style="display: flex; gap: 10px; align-items: center;">
-                                <input type="color" id="unmatched-gutter-color" value="#f48771" style="width: 60px; height: 30px;">
-                                <input type="range" id="unmatched-gutter-opacity" min="0" max="100" value="90" style="flex: 1;">
-                                <span id="unmatched-gutter-opacity-value" style="min-width: 40px;">90%</span>
-                            </div>
-                        </div>
-                        
-                        <!-- Group Highlight (Input) -->
-                        <div class="color-control-group" style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px;">Group Highlight</label>
-                            <div style="display: flex; gap: 10px; align-items: center;">
-                                <input type="color" id="group-highlight-color" value="#ffa500" style="width: 60px; height: 30px;">
-                                <input type="range" id="group-highlight-opacity" min="0" max="100" value="15" style="flex: 1;">
-                                <span id="group-highlight-opacity-value" style="min-width: 40px;">15%</span>
-                            </div>
-                        </div>
-                        
-                        <!-- Match Highlight -->
-                        <div class="color-control-group" style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px;">Match Highlight</label>
-                            <div style="display: flex; gap: 10px; align-items: center;">
-                                <input type="color" id="match-highlight-color" value="#ffa500" style="width: 60px; height: 30px;">
-                                <input type="range" id="match-highlight-opacity" min="0" max="100" value="15" style="flex: 1;">
-                                <span id="match-highlight-opacity-value" style="min-width: 40px;">15%</span>
-                            </div>
-                        </div>
-                        
-                        <!-- Variable Highlight -->
-                        <div class="color-control-group" style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px;">Variable Highlight</label>
-                            <div style="display: flex; gap: 10px; align-items: center;">
-                                <input type="color" id="variable-highlight-color" value="#007acc" style="width: 60px; height: 30px;">
-                                <input type="range" id="variable-highlight-opacity" min="0" max="100" value="20" style="flex: 1;">
-                                <span id="variable-highlight-opacity-value" style="min-width: 40px;">20%</span>
-                            </div>
-                        </div>
-                        
-                        <!-- Hover Highlight -->
-                        <div class="color-control-group" style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px;">Hover Highlight</label>
-                            <div style="display: flex; gap: 10px; align-items: center;">
-                                <input type="color" id="hover-highlight-color" value="#007acc" style="width: 60px; height: 30px;">
-                                <input type="range" id="hover-highlight-opacity" min="0" max="100" value="25" style="flex: 1;">
-                                <span id="hover-highlight-opacity-value" style="min-width: 40px;">25%</span>
-                            </div>
-                        </div>
-                        
-                        <!-- Output Highlights Section -->
-                        <h4 style="margin-bottom: 10px; margin-top: 30px;">Output Highlights</h4>
-                        
-                        <!-- Group Name Highlight (Output) -->
-                        <div class="color-control-group" style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px;">Group Name Highlight</label>
-                            <div style="display: flex; gap: 10px; align-items: center;">
-                                <input type="color" id="output-group-highlight-color" value="#ffa500" style="width: 60px; height: 30px;">
-                                <input type="range" id="output-group-highlight-opacity" min="0" max="100" value="15" style="flex: 1;">
-                                <span id="output-group-highlight-opacity-value" style="min-width: 40px;">15%</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
 
-    <!-- YANG Modules Modal -->
-    <div id="yang-modules-modal" class="modal">
-        <div class="modal-content" style="max-width: 800px;">
-            <div class="modal-header">
-                <h2>YANG Modules</h2>
-                <button class="modal-close" data-modal="yang-modules-modal">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div style="margin-bottom: 20px;">
-                    <h3 style="margin-bottom: 10px;">Add YANG Module</h3>
-                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
-                        <button class="button-primary" id="yang-load-file-btn">Load from File(s)</button>
-                        <button class="button-primary" id="yang-paste-btn">Paste Content</button>
-                        <button class="button-primary" id="yang-load-url-btn">Load from URL</button>
-                    </div>
-                    <input type="file" id="yang-file-input" accept=".yang" multiple style="display: none;">
-                    <div id="yang-url-input-container" style="display: none; margin-top: 10px;">
-                        <input type="text" id="yang-url-input" placeholder="Enter YANG module URL" style="width: 100%; padding: 8px; margin-bottom: 10px;">
-                        <button class="button-primary" id="yang-url-load-btn">Load</button>
-                    </div>
-                    <div id="yang-paste-container" style="display: none; margin-top: 10px;">
-                        <textarea id="yang-paste-content" placeholder="Paste YANG module content here..." style="width: 100%; min-height: 200px; padding: 8px; font-family: monospace; margin-bottom: 10px;"></textarea>
-                        <input type="text" id="yang-module-name" placeholder="Module name (optional, will be extracted from content)" style="width: 100%; padding: 8px; margin-bottom: 10px;">
-                        <button class="button-primary" id="yang-paste-load-btn">Load</button>
-                    </div>
-                    <div id="yang-load-status" role="status" aria-live="polite" style="display: none; margin-top: 10px; padding: 8px 10px; border-radius: 4px; border: 1px solid var(--border-color); font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; word-break: break-word;"></div>
-                </div>
-                <div>
-                    <h3 style="margin-bottom: 10px;">Loaded Modules</h3>
-                    <div id="yang-modules-list" style="border: 1px solid var(--border-color); border-radius: 4px; padding: 10px; min-height: 100px; max-height: 400px; overflow-y: auto;">
-                        <div style="color: var(--text-secondary); text-align: center; padding: 20px;">No YANG modules loaded</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
 
     <!-- Library dialog: save conflicts and import problems -->
     <div id="library-conflict-modal" class="modal">

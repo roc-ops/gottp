@@ -216,6 +216,162 @@
             document.getElementById('palette-button').addEventListener('click', () => this.openPalette());
             this.fillExampleSubmenu();
             this.updateBreadcrumb();
+            this.setupPanels();
+        }
+
+        // ---- Rail and side panel ----------------------------------------
+
+        /** The stored layout (shared with the pane layout, saved with it). */
+        get state() {
+            return this.app.layout.layout;
+        }
+
+        setupPanels() {
+            this.workbench = document.getElementById('workbench');
+            this.sidePanel = document.getElementById('side-panel');
+            this.divider = document.getElementById('panel-divider');
+            this.paneArea = document.getElementById('pane-area');
+            this.railButtons = Array.from(document.querySelectorAll('.rail-button[data-panel]'));
+            for (const btn of this.railButtons) {
+                btn.addEventListener('click', () => this.togglePanel(btn.dataset.panel));
+            }
+            // Floating, the panel covers the panes: working in them closes it.
+            this.paneArea.addEventListener('pointerdown', () => {
+                if (this.mode === 'float' && this.openId()) {
+                    this.openPanel(null);
+                }
+            }, true);
+            window.addEventListener('resize', () => this.applyMode());
+            this.bindPanelDivider();
+            this.applyMode();
+        }
+
+        /** The open panel's id, or null. */
+        openId() {
+            return this.sidePanel.hidden ? null : this.state.panel;
+        }
+
+        /** Reopens the panel that was open last time. */
+        restorePanel() {
+            const id = this.state.panel;
+            this.openPanel(id && this.panelSection(id) ? id : null, { save: false });
+        }
+
+        panelSection(id) {
+            const sec = document.getElementById(`panel-${id}`);
+            const btn = this.railButtons.find(b => b.dataset.panel === id);
+            // A hidden rail button (Generate, for now) has no panel to open.
+            return sec && btn && !btn.hidden ? sec : null;
+        }
+
+        /** Opens panel id (closing any other), or closes the panel with null. */
+        openPanel(id, opts = {}) {
+            const sec = id ? this.panelSection(id) : null;
+            const open = sec ? id : null;
+            for (const s of this.sidePanel.querySelectorAll(':scope > .panel')) {
+                s.hidden = s !== sec;
+            }
+            for (const b of this.railButtons) {
+                b.setAttribute('aria-pressed', b.dataset.panel === open ? 'true' : 'false');
+                b.classList.toggle('active', b.dataset.panel === open);
+            }
+            this.sidePanel.hidden = !open;
+            this.state.panel = open;
+            this.applyWidth();
+            if (opts.save !== false) {
+                this.app.layout.save();
+            }
+            if (open && typeof this.app.onPanelOpen === 'function') {
+                this.app.onPanelOpen(open);
+            }
+        }
+
+        togglePanel(id) {
+            this.openPanel(this.openId() === id ? null : id);
+        }
+
+        /** Opens a <details> section inside a panel and scrolls it into view. */
+        openSection(panelId, sectionId) {
+            if (this.openId() !== panelId) {
+                this.openPanel(panelId);
+            }
+            const d = document.getElementById(sectionId);
+            if (d) {
+                d.open = true;
+                d.scrollIntoView({ block: 'nearest' });
+            }
+        }
+
+        setRailBadge(id, count) {
+            const btn = this.railButtons.find(b => b.dataset.panel === id);
+            const badge = btn && btn.querySelector('.rail-badge');
+            if (!badge) {
+                return;
+            }
+            const n = Number(count) || 0;
+            badge.textContent = n > 99 ? '99+' : String(n);
+            badge.hidden = n <= 0;
+            btn.title = btn.title.replace(/ \(\d+ problems?\)$/, '') + (n > 0 ? ` (${n} problem${n > 1 ? 's' : ''})` : '');
+        }
+
+        applyMode() {
+            this.mode = panelMode(window.innerWidth);
+            this.workbench.dataset.panelMode = this.mode;
+            this.applyWidth();
+        }
+
+        applyWidth() {
+            const w = clampPanelWidth(this.state.panelWidth, window.innerWidth);
+            this.workbench.style.setProperty('--panel-width', `${w}px`);
+            return w;
+        }
+
+        bindPanelDivider() {
+            const d = this.divider;
+            let drag = null;
+            d.addEventListener('pointerdown', e => {
+                if (e.button !== 0) {
+                    return;
+                }
+                e.preventDefault();
+                d.setPointerCapture(e.pointerId);
+                d.classList.add('dragging');
+                document.body.classList.add('resizing');
+                drag = { startX: e.clientX, startW: this.sidePanel.getBoundingClientRect().width };
+            });
+            d.addEventListener('pointermove', e => {
+                if (drag) {
+                    this.state.panelWidth = clampPanelWidth(drag.startW + e.clientX - drag.startX, window.innerWidth);
+                    this.applyWidth();
+                }
+            });
+            const end = () => {
+                if (!drag) {
+                    return;
+                }
+                drag = null;
+                d.classList.remove('dragging');
+                document.body.classList.remove('resizing');
+                this.app.layout.save();
+            };
+            d.addEventListener('pointerup', end);
+            d.addEventListener('pointercancel', end);
+            d.addEventListener('lostpointercapture', end);
+            d.addEventListener('keydown', e => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') {
+                    return;
+                }
+                e.preventDefault();
+                const now = this.sidePanel.getBoundingClientRect().width;
+                this.state.panelWidth = clampPanelWidth(now + (e.key === 'ArrowLeft' ? -16 : 16), window.innerWidth);
+                this.applyWidth();
+                this.app.layout.save();
+            });
+            d.addEventListener('dblclick', () => {
+                this.state.panelWidth = PANEL_DEFAULT_PX;
+                this.applyWidth();
+                this.app.layout.save();
+            });
         }
 
         /** Every command, in registry order: {id, title, run(), when?()}. */
@@ -247,6 +403,13 @@
                 { id: 'pane.toggle.template', title: 'Toggle Template pane', run: () => app.layout.toggle('template') },
                 { id: 'pane.toggle.output', title: 'Toggle Output pane', run: () => app.layout.toggle('output') },
                 { id: 'inputs.manage', title: 'Inputs', run: () => app.showInputsModal() },
+                { id: 'panel.library', title: 'Show Library panel', run: () => this.openPanel('library') },
+                { id: 'panel.context', title: 'Show Context panel', run: () => this.openPanel('context') },
+                { id: 'panel.settings', title: 'Show Settings panel', run: () => app.showOptionsModal() },
+                { id: 'panel.close', title: 'Close side panel', run: () => this.openPanel(null), when: () => !!this.openId() },
+                { id: 'context.variables', title: 'Variables', run: () => app.showVariablesModal() },
+                { id: 'context.lookups', title: 'Lookup tables', run: () => app.showLookupsModal() },
+                { id: 'context.yang', title: 'YANG modules', run: () => app.showYANGModulesModal() },
             ];
             return list.concat(this.extraCommands);
         }
@@ -266,8 +429,13 @@
             });
         }
 
+        /** Back to the default pane sizes and panel width; the open panel stays open. */
         resetLayout() {
+            const open = this.openId();
             this.app.layout.reset();
+            this.state.panel = open;
+            this.applyWidth();
+            this.app.layout.save();
         }
 
         fillExampleSubmenu() {
