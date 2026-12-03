@@ -207,7 +207,9 @@ func TestAddSampleRefusals(t *testing.T) {
 		{"evidence nul", nil, func(r *parser.AddSampleRequest) {
 			r.VersionSource, r.Evidence = parser.VersionFromEvidence, []byte("v\x00")
 		}, "NUL"},
-		{"evidence empty", nil, func(r *parser.AddSampleRequest) { r.VersionSource, r.Evidence = parser.VersionFromEvidence, []byte("  \n") }, "evidence"},
+		{"evidence empty", nil, func(r *parser.AddSampleRequest) {
+			r.VersionSource, r.Evidence = parser.VersionFromEvidence, []byte("  \n")
+		}, "evidence"},
 		{"evidence missing", nil, func(r *parser.AddSampleRequest) { r.VersionSource = parser.VersionFromEvidence }, "evidence"},
 		{"evidence with asserted", nil, func(r *parser.AddSampleRequest) { r.Evidence = []byte("Version 9.0\n") }, "evidence"},
 		{"evidence other version", nil, func(r *parser.AddSampleRequest) {
