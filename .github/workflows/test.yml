@@ -136,12 +136,13 @@ jobs:
         working-directory: editor/wasm
         run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./bridge/...
 
-      # The build is reproducible (pinned toolchain, -trimpath), so a rebuild
-      # must give the committed file byte for byte.
-      - name: The committed editor/gottp.wasm is current
+      # gottp.wasm is not committed (#425): build it for the Node tests that
+      # run the real engine. With CI set, engine.js fails them, rather than
+      # skipping them, when it is missing.
+      - name: Build editor/gottp.wasm
         run: |
           make -C editor wasm
-          git diff --exit-code --stat editor/gottp.wasm || { echo "::error file=editor/gottp.wasm::stale: run make -C editor wasm and commit it"; exit 1; }
+          ls -l editor/gottp.wasm
 
       - name: Node tests
         run: node --test editor/test/*.test.js

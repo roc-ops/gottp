@@ -49,7 +49,7 @@ class GottpWasmBridge {
                     try {
                         await this.loadScript(GottpWasmBridge.stamped('wasm_exec.js', this.build));
                     } catch (error) {
-                        throw new Error('Failed to load wasm_exec.js. Please run "make build" to generate it.');
+                        throw new Error('Failed to load wasm_exec.js: it is a build product, not committed. Run "make -C editor build" from the repository root to generate it.');
                     }
                 }
 
@@ -61,7 +61,7 @@ class GottpWasmBridge {
                         throw new Error(`Failed to load gottp.wasm: ${wasmResponse.status} ${wasmResponse.statusText}`);
                     }
                 } catch (error) {
-                    throw new Error('Failed to load gottp.wasm. Please run "make build" to generate it.');
+                    throw new Error('Failed to load gottp.wasm: it is a build product, not committed. Run "make -C editor build" from the repository root to generate it.');
                 }
                 const wasmBytes = await wasmResponse.arrayBuffer();
 
@@ -779,12 +779,11 @@ window.addEventListener('DOMContentLoaded', async () => {
                 <div style="margin-top: 30px; padding: 20px; background-color: var(--bg-secondary); border-radius: 4px; max-width: 600px;">
                     <p style="color: var(--text-primary); margin-bottom: 10px; font-weight: bold;">To fix this issue:</p>
                     <ol style="color: var(--text-secondary); text-align: left; margin-left: 20px;">
-                        <li style="margin: 8px 0;">Navigate to the editor directory: <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">cd editor</code></li>
-                        <li style="margin: 8px 0;">Build the WASM module: <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">make build</code></li>
+                        <li style="margin: 8px 0;">From the repository root, build the WASM module: <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">make -C editor build</code></li>
                         <li style="margin: 8px 0;">Refresh this page</li>
                     </ol>
                     <p style="color: var(--text-secondary); margin-top: 15px; font-size: 12px;">
-                        This will generate <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">gottp.wasm</code> and <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">wasm_exec.js</code> files.
+                        <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">gottp.wasm</code> and <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">wasm_exec.js</code> are build products, not committed to the repository.
                     </p>
                 </div>
             </div>

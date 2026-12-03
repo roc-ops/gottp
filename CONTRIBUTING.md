@@ -85,11 +85,11 @@ cd editor/wasm && go test -race ./bridge/... && GOOS=js GOARCH=wasm go vet ./...
 node --test editor/test/*.test.js   # from the repo root
 ```
 
-`editor/gottp.wasm` is committed. After changing the engine or the bridge, rebuild it with `make -C editor wasm` (a pinned toolchain, `-trimpath`, reproducible) and commit it: CI rebuilds it and fails when the committed file is stale.
+`editor/gottp.wasm` and `editor/wasm_exec.js` are build products, not committed (#425): CI and the Pages deploy build them. Locally, `make -C editor build` builds both (the wasm with a pinned toolchain, `-trimpath` and `-ldflags="-s -w"`, reproducible); after changing the engine or the bridge, rebuild the wasm with `make -C editor wasm`. Without them, the editor page says how to build them.
 
-Some Node tests (`editor/test/library-steps.test.js`) load the committed `editor/gottp.wasm` and run the real engine, with `wasm_exec.js` from the Go toolchain the Makefile pins (`go env GOROOT` under that `GOTOOLCHAIN`); without Go they are skipped and say why. Rebuild the wasm before running them after an engine or bridge change.
+Some Node tests (`editor/test/library-steps.test.js` and others through `editor/test/engine.js`) load `editor/gottp.wasm` and run the real engine, with `wasm_exec.js` from the Go toolchain the Makefile pins (`go env GOROOT` under that `GOTOOLCHAIN`). Without the wasm or without Go they are skipped and say why (with `CI` set, a missing wasm fails them instead). Rebuild the wasm before running them after an engine or bridge change.
 
-The committed `gottp.wasm` is a development build: like a development `gottp`, its editor shows an approval's diff but refuses to approve, since a stamp must name a real version. To approve in the editor, build one with a version (and don't commit it):
+A `gottp.wasm` built without `GOTTP_VERSION` is a development build: like a development `gottp`, its editor shows an approval's diff but refuses to approve, since a stamp must name a real version. To approve in the editor, build one with a version (the Pages deploy does this with the release tag on the commit it deploys):
 
 ```bash
 make -C editor wasm GOTTP_VERSION=v0.5.0
