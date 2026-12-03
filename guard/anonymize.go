@@ -76,6 +76,18 @@ type AnonymizeOptions struct {
 	// entries in guard.yaml; At is when (RFC 3339). Both required.
 	By string
 	At string
+	// Limits, when not nil, bound every parse the anonymizer runs (see
+	// parser.Limits). A parse past a limit fails the sample's checks.
+	Limits *parser.Limits
+	// ValuesFrom selects more samples, as Paths does, whose values are
+	// replaced in the selected samples' files without the samples
+	// themselves being anonymized: their text, version evidence and
+	// approved output are scanned for values (with their parser's template
+	// and tags), and never rewritten or self-checked. A caller that leaves
+	// a sample out of an anonymized copy (it can't be proved) names it
+	// here, so a value of it standing in another sample's files is still
+	// replaced. A sample selected by Paths too is anonymized.
+	ValuesFrom []string
 }
 
 // AnonymizeResult is the outcome of Anonymize. When the anonymization is
@@ -226,10 +238,13 @@ type selSample struct {
 // was found (in an approved output: at the JSON Pointer the guard flagged).
 // A value of four or more characters that isn't all digits is also
 // replaced wherever else it stands on its own in those files (not inside a
-// longer word or number); a shorter or all-digit one (an AS number "7") is
-// replaced only where it was found, so "mtu 7" stays. Templates, manifests
-// (beyond marking the samples) and schemas are never rewritten: fix or
-// accept their findings by hand.
+// longer word or number), in any case: a copy in another case gets the fake
+// in the copy's case pattern (all upper, all lower or title case;
+// otherwise the fake as it is), so "CORE-RTR1" becomes the fake in capitals.
+// A shorter or all-digit one (an AS number "7") is replaced only where it
+// was found, so "mtu 7" stays. Templates, manifests (beyond marking the
+// samples) and schemas are never rewritten: fix or accept their findings by
+// hand.
 //
 // With no paths, an already-anonymized sample is skipped (Skipped); so is
 // one selected through a named folder that also selects samples still to
@@ -248,7 +263,11 @@ type selSample struct {
 // (it never anonymizes twice), a sample that doesn't pass its gates or its
 // compare now, two different real values that would get one fake, a fake
 // that would be its value, or a real value left in a rewritten file
-// outside the replaced spans. A fake equal to another real value of the
+// outside the replaced spans: a host name, domain, email or secret glued to
+// other letters or digits ("core-rtr1x"), in any case (see HoldsCopy). A
+// username's or description's glued copy isn't one: they are often everyday
+// words ("admin" in "administratively"). When a glued copy is a common word
+// ("Router" in "routerboot"), the person accepts the value in guard.yaml. A fake equal to another real value of the
 // run is allowed: that value is replaced too, so the fake's acceptance
 // hides nothing.
 //
@@ -298,6 +317,17 @@ func Anonymize(fsys fs.FS, opts *AnonymizeOptions) (*AnonymizeResult, error) {
 	}
 	sort.Strings(sel)
 	res.Paths = append(res.Paths, sel...)
+	var from []string
+	for _, p := range opts.ValuesFrom {
+		c := path.Clean(strings.TrimPrefix(p, "./"))
+		if !fs.ValidPath(c) {
+			return nil, fmt.Errorf("%q is not a path relative to the root", p)
+		}
+		if _, err := fs.Stat(fsys, c); err != nil {
+			return nil, fmt.Errorf("%s: %w", c, err)
+		}
+		from = append(from, c)
+	}
 	selected := func(file string) bool {
 		if len(sel) == 0 {
 			return true
@@ -311,7 +341,7 @@ func Anonymize(fsys fs.FS, opts *AnonymizeOptions) (*AnonymizeResult, error) {
 	}
 
 	r := &anonRun{an: an, fsys: fsys, opts: opts, res: res, report: &AnonymizeReport{RulesVersion: AnonymizerRulesVersion, Failures: []AnonymizeReportEntry{}}}
-	r.scan = &scanner{fsys: fsys, res: &Result{Problems: []parser.Problem{}}}
+	r.scan = &scanner{fsys: fsys, res: &Result{Problems: []parser.Problem{}}, limits: opts.Limits}
 	files, err := r.scan.walk(selected)
 	if err != nil {
 		return nil, err
@@ -324,6 +354,10 @@ func Anonymize(fsys fs.FS, opts *AnonymizeOptions) (*AnonymizeResult, error) {
 		return r.refuse(), nil
 	}
 	r.samples = samples
+	r.selectSources(from)
+	if r.refused() {
+		return r.refuse(), nil
+	}
 	if !r.collect() {
 		return r.refuse(), nil
 	}
@@ -342,6 +376,9 @@ type anonRun struct {
 	scan    *scanner
 	files   []string
 	samples []selSample
+	// sources are the samples of opts.ValuesFrom not in samples: values
+	// are collected from their files, which are never rewritten.
+	sources []selSample
 	// mapping is original -> fake; kinds original -> kind; where
 	// original -> the first file it was found in.
 	mapping map[string]string
@@ -359,6 +396,10 @@ type anonRun struct {
 type occ struct {
 	start, end int
 	orig       string
+	// rep replaces it: the fake, in the copy's case pattern for a copy in
+	// another case (exact false).
+	rep   string
+	exact bool
 }
 
 func (r *anonRun) fail(e AnonymizeReportEntry, masked string) {
@@ -412,6 +453,9 @@ func (r *anonRun) selectSamples(sel []string, selected func(string) bool) []selS
 			continue
 		}
 		p, err := parser.Load(r.fsys, dir)
+		if p != nil {
+			p.Limits = r.opts.Limits
+		}
 		if err != nil {
 			msg := err.Error()
 			var le *parser.LoadError
@@ -501,6 +545,61 @@ func (r *anonRun) selectSamples(sel []string, selected func(string) bool) []selS
 	return out
 }
 
+// selectSources records, as r.sources, the samples under the paths in from
+// that aren't selected to anonymize, loading their parsers.
+func (r *anonRun) selectSources(from []string) {
+	if len(from) == 0 {
+		return
+	}
+	in := func(file string) bool {
+		for _, s := range from {
+			if s == "." || file == s || strings.HasPrefix(file, s+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	chosen := map[string]bool{}
+	for _, ss := range r.samples {
+		chosen[ss.s.Path] = true
+	}
+	dirs := make([]string, 0, len(r.scan.parserDirs))
+	for d := range r.scan.parserDirs {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	for _, dir := range dirs {
+		any := false
+		for _, f := range r.files {
+			rel := relTo(dir, f)
+			if in(f) && r.scan.parserOf(f) == dir && strings.HasPrefix(rel, parser.SamplesDir+"/") && strings.HasSuffix(rel, ".txt") {
+				any = true
+				break
+			}
+		}
+		if !any {
+			continue
+		}
+		p := r.parsers[dir]
+		if p == nil {
+			var err error
+			p, err = parser.Load(r.fsys, dir)
+			if err != nil {
+				msg := "the parser doesn't load, so the values of its samples can't be found"
+				r.fail(AnonymizeReportEntry{Path: dir, Check: CheckLoad, Message: msg + ": " + err.Error()}, msg)
+				continue
+			}
+			p.Limits = r.opts.Limits
+			r.parsers[dir] = p
+		}
+		for _, s := range p.Samples {
+			if in(s.Path) && !chosen[s.Path] {
+				r.sources = append(r.sources, selSample{p: p, s: s})
+			}
+		}
+	}
+}
+
 func derefInt(p *int) int {
 	if p == nil {
 		return 0
@@ -522,7 +621,7 @@ func (r *anonRun) collect() bool {
 	s := r.scan
 	seen := map[string]bool{}
 	byDir := map[string][]string{}
-	for _, ss := range r.samples {
+	for _, ss := range append(append([]selSample(nil), r.samples...), r.sources...) {
 		for _, f := range []struct {
 			path string
 			data []byte
@@ -569,6 +668,22 @@ func (r *anonRun) collect() bool {
 			r.where[f.value] = f.File
 		}
 	}
+	// A host-shaped word of a description or username ("core-rtr1" in
+	// "uplink to core-rtr1") is a host name value of its own, replaced
+	// wherever it stands on its own, unless it is a value already or
+	// accepted.
+	for _, v := range sortedStrings(open) {
+		if k := open[v]; k != KindDescription && k != KindUsername {
+			continue
+		}
+		for _, w := range hostShapedWords(v) {
+			if _, ok := open[w]; ok || accepted[w] {
+				continue
+			}
+			open[w] = KindHostname
+			r.where[w] = r.where[v]
+		}
+	}
 	kept := 0
 	for v := range accepted {
 		if _, ok := open[v]; !ok {
@@ -589,7 +704,7 @@ func (r *anonRun) collect() bool {
 			// reserved AS number): the re-scan says whether it blocks.
 			continue
 		}
-		if f == v {
+		if f == v || (byValue(v) && strings.EqualFold(f, v)) {
 			msg := fmt.Sprintf("the %s fake of %q would be the value itself", kind, PreviewKind(kind, v))
 			r.fail(AnonymizeReportEntry{Path: r.where[v], Check: CheckUnchanged, Message: fmt.Sprintf("the %s fake of %q would be the value itself", kind, v)}, msg+"; accept it in guard.yaml if it is safe, or replace it by hand")
 			continue
@@ -670,11 +785,21 @@ func (r *anonRun) collect() bool {
 		}
 		off := ls[f.Line-1] + f.Column - 1
 		if off >= 0 && off+len(f.value) <= len(text) && string(text[off:off+len(f.value)]) == f.value {
-			r.at[f.File] = append(r.at[f.File], occ{off, off + len(f.value), f.value})
+			r.at[f.File] = append(r.at[f.File], occ{start: off, end: off + len(f.value), orig: f.value, exact: true})
 		}
 	}
 	r.res.Replaced, r.res.Kept = len(r.mapping), kept
 	return true
+}
+
+// sortedStrings returns the keys of m, sorted.
+func sortedStrings(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // identity names the value a string is, so notations of one value are
@@ -719,40 +844,64 @@ func byValue(v string) bool {
 	return false
 }
 
+// glueChecked are the kinds whose copies glued to other letters or digits
+// ("core-rtr1x") still count as the real value. A username or description
+// is often an everyday word ("admin" in "administratively", "Management"
+// in "vrf management"), so its glued copies don't, unless it is shaped
+// like a host name (GlueChecked).
+var glueChecked = map[string]bool{KindHostname: true, KindDomain: true, KindEmail: true, KindSecret: true}
+
+// GlueChecked reports whether a value's copies glued to other letters or
+// digits ("core-rtr1x") count as the value: for the glueChecked kinds, and
+// for any value shaped like a host name (letters and digits joined by "-",
+// "." or "_", with a digit), whatever its kind, so a description
+// "core-rtr1" gets the check too. "admin" and "Management" don't.
+func GlueChecked(kind, value string) bool {
+	return glueChecked[kind] || hostShaped(value)
+}
+
 // rewrite replaces in text the values at the given places, and every
-// by-value original (byValue) wherever it stands on its own: at each place
-// the longest wins. It returns the new text, the originals replaced, and
-// the by-value originals still standing on their own outside the replaced
-// spans (a real value left behind).
+// by-value original (byValue) wherever it stands on its own, in any case: a
+// copy in another case gets the fake in its case pattern (caseLike). At
+// each place the longest wins, and an exact copy before one in another
+// case. It returns the new text, the originals replaced, and the by-value
+// originals still in the text outside the replaced spans (a real value
+// left behind): a copy standing on its own, or, for the glueChecked kinds
+// and host-shaped values (GlueChecked), one glued to other letters or digits ("core-rtr1x"), in any case.
 func (r *anonRun) rewrite(text string, at []occ) (string, map[string]bool, []string) {
 	var occs []occ
 	for _, o := range at {
-		if _, ok := r.mapping[o.orig]; ok {
+		if f, ok := r.mapping[o.orig]; ok {
+			o.rep, o.exact = f, true
 			occs = append(occs, o)
 		}
 	}
+	ft := newFoldText(text)
 	for _, o := range r.originals {
 		if !byValue(o) {
 			continue
 		}
-		for from := 0; from <= len(text); {
-			i := strings.Index(text[from:], o)
-			if i < 0 {
-				break
+		fake := r.mapping[o]
+		for _, m := range ft.matches(o) {
+			if !bounded(text, m[0], m[1]) {
+				continue
 			}
-			s, e := from+i, from+i+len(o)
-			if bounded(text, s, e) {
-				occs = append(occs, occ{s, e, o})
+			seg := text[m[0]:m[1]]
+			if seg == o {
+				occs = append(occs, occ{start: m[0], end: m[1], orig: o, rep: fake, exact: true})
+			} else {
+				occs = append(occs, occ{start: m[0], end: m[1], orig: o, rep: caseLike(seg, fake)})
 			}
-			_, w := utf8.DecodeRuneInString(text[s:])
-			from = s + max(w, 1)
 		}
 	}
 	sort.SliceStable(occs, func(i, j int) bool {
 		if occs[i].start != occs[j].start {
 			return occs[i].start < occs[j].start
 		}
-		return occs[i].end > occs[j].end
+		if occs[i].end != occs[j].end {
+			return occs[i].end > occs[j].end
+		}
+		return occs[i].exact && !occs[j].exact
 	})
 	used := map[string]bool{}
 	var b strings.Builder
@@ -769,7 +918,7 @@ func (r *anonRun) rewrite(text string, at []occ) (string, map[string]bool, []str
 			continue
 		}
 		keep(o.start)
-		b.WriteString(r.mapping[o.orig])
+		b.WriteString(o.rep)
 		used[o.orig] = true
 		pos = o.end
 	}
@@ -780,15 +929,185 @@ func (r *anonRun) rewrite(text string, at []occ) (string, map[string]bool, []str
 		if !byValue(o) {
 			continue
 		}
+		glued := GlueChecked(r.kinds[o], o)
 		for _, k := range keptSpans {
-			seg := out[k[0]:k[1]]
-			if i := strings.Index(seg, o); i >= 0 && bounded(out, k[0]+i, k[0]+i+len(o)) {
+			if leftIn(out, k[0], k[1], o, glued) {
 				left = append(left, o)
 				break
 			}
 		}
 	}
 	return out, used, left
+}
+
+// leftIn reports whether out[from:to] holds a copy of v in any case: any
+// copy when glued, else one standing on its own in out.
+func leftIn(out string, from, to int, v string, glued bool) bool {
+	for _, m := range newFoldText(out[from:to]).matches(v) {
+		if glued || bounded(out, from+m[0], from+m[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// HoldsCopy reports whether text holds a copy of a value of the given kind
+// that the anonymizer's leftover rule counts as the value: one in any case
+// standing on its own, or, for a host name, domain, email or secret, or a
+// value of any kind shaped like a host name (GlueChecked), one glued to
+// other letters or digits too ("CORE-RTR1", "core-rtr1x"). A value
+// shorter than four characters, or all digits, is never counted (it is too
+// likely to stand for something else).
+func HoldsCopy(text, kind, value string) bool {
+	return HoldsAnyCopy(text, []FoundValue{{Kind: kind, Value: value}})
+}
+
+// HoldsAnyCopy reports whether text holds a copy of any of values, as
+// HoldsCopy counts one.
+func HoldsAnyCopy(text string, values []FoundValue) bool {
+	ft := newFoldText(text)
+	for _, v := range values {
+		if !byValue(v.Value) {
+			continue
+		}
+		for _, m := range ft.matches(v.Value) {
+			if GlueChecked(v.Kind, v.Value) || bounded(text, m[0], m[1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// caseLike returns fake in the case pattern of copy, a copy of its value in
+// another case: all upper case, all lower case, or title case (the first
+// letter upper and the others lower); a copy of any other pattern gets the
+// fake as it is.
+func caseLike(copy, fake string) string {
+	letters, upper, lower, title := 0, true, true, true
+	for _, c := range copy {
+		if !unicode.IsLetter(c) {
+			continue
+		}
+		if !unicode.IsUpper(c) {
+			upper = false
+		}
+		if !unicode.IsLower(c) {
+			lower = false
+		}
+		if letters == 0 {
+			title = unicode.IsUpper(c)
+		} else if !unicode.IsLower(c) {
+			title = false
+		}
+		letters++
+	}
+	switch {
+	case letters == 0:
+		return fake
+	case upper:
+		return strings.ToUpper(fake)
+	case lower:
+		return strings.ToLower(fake)
+	case title:
+		return titleCase(fake)
+	}
+	return fake
+}
+
+// titleCase is s with its first letter upper case and its other letters
+// lower case.
+func titleCase(s string) string {
+	var b strings.Builder
+	first := true
+	for _, c := range s {
+		if unicode.IsLetter(c) {
+			if first {
+				c = unicode.ToUpper(c)
+				first = false
+			} else {
+				c = unicode.ToLower(c)
+			}
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+// caseVariants are the forms of a fake caseLike can write, the fake first,
+// each once.
+func caseVariants(fake string) []string {
+	return dedupe([]string{fake, strings.ToUpper(fake), strings.ToLower(fake), titleCase(fake)})
+}
+
+// foldText is a text to search in any case; lower is its ASCII lower case
+// when the text is ASCII.
+type foldText struct {
+	s, lower string
+	ascii    bool
+}
+
+func newFoldText(s string) foldText {
+	ft := foldText{s: s, ascii: isASCII(s)}
+	if ft.ascii {
+		ft.lower = strings.ToLower(s)
+	}
+	return ft
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// matches returns where sub stands in the text in any case (Unicode simple
+// case folding), as [start, end) byte offsets, overlapping ones included.
+func (ft foldText) matches(sub string) [][2]int {
+	var out [][2]int
+	if sub == "" {
+		return nil
+	}
+	if ft.ascii && isASCII(sub) {
+		ls := strings.ToLower(sub)
+		for from := 0; from < len(ft.lower); {
+			i := strings.Index(ft.lower[from:], ls)
+			if i < 0 {
+				break
+			}
+			out = append(out, [2]int{from + i, from + i + len(sub)})
+			from += i + 1
+		}
+		return out
+	}
+	s := ft.s
+	n := utf8.RuneCountInString(sub)
+	for i := 0; i < len(s); {
+		j, k := i, 0
+		for k < n && j < len(s) {
+			_, w := utf8.DecodeRuneInString(s[j:])
+			j += w
+			k++
+		}
+		if k < n {
+			break
+		}
+		if strings.EqualFold(s[i:j], sub) {
+			out = append(out, [2]int{i, j})
+		}
+		_, w := utf8.DecodeRuneInString(s[i:])
+		i += w
+	}
+	return out
+}
+
+// containsFold reports whether s holds sub in any case (Unicode simple case
+// folding).
+func containsFold(s, sub string) bool {
+	return len(newFoldText(s).matches(sub)) > 0
 }
 
 // bounded reports whether text[s:e] stands on its own: a letter or digit
@@ -820,7 +1139,7 @@ func hitOccs(text string) []occ {
 		body := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		for _, h := range lineHits(body, false) {
 			if h.col >= 0 && h.col+len(h.value) <= len(body) && body[h.col:h.col+len(h.value)] == h.value {
-				out = append(out, occ{off + h.col, off + h.col + len(h.value), h.value})
+				out = append(out, occ{start: off + h.col, end: off + h.col + len(h.value), orig: h.value, exact: true})
 			}
 		}
 		off += len(line)
@@ -838,7 +1157,7 @@ func (r *anonRun) fieldPointers(dir string, data []byte) map[string]map[string]b
 	if p == nil || err != nil {
 		return out
 	}
-	s := &scanner{fsys: r.fsys, res: &Result{Problems: []parser.Problem{}}}
+	s := &scanner{fsys: r.fsys, res: &Result{Problems: []parser.Problem{}}, limits: r.opts.Limits}
 	s.fieldJSON("", data, leaves, 0, p.Manifest.Sensitive, dynamicKeysOf(string(p.Template)), nil)
 	for _, f := range s.findings {
 		if out[f.Pointer] == nil {
@@ -931,9 +1250,10 @@ func (r *anonRun) selfCheck() bool {
 	leftover := func(file string, left []string) {
 		for _, v := range left {
 			kind := r.kinds[v]
-			msg := fmt.Sprintf("the %s %q would still stand in the rewritten file outside the replaced values", kind, PreviewKind(kind, v))
-			full := fmt.Sprintf("the %s %q would still stand in the rewritten file outside the replaced values", kind, v)
-			r.fail(AnonymizeReportEntry{Path: file, Check: CheckLeftover, Message: full}, msg+": replace it by hand, or accept it in guard.yaml if it is safe")
+			const what = "the %s %q would still stand in the rewritten file outside the replaced values (inside a longer word, in any case)"
+			msg := fmt.Sprintf(what, kind, PreviewKind(kind, v))
+			full := fmt.Sprintf(what, kind, v)
+			r.fail(AnonymizeReportEntry{Path: file, Check: CheckLeftover, Message: full}, msg+": if it is a common word there (a host named \"Switch\" inside \"switchport\"), accept the value in guard.yaml, which keeps it as it is wherever the acceptance covers; otherwise replace it by hand")
 		}
 	}
 	for _, ss := range r.samples {
@@ -1198,21 +1518,24 @@ func (r *anonRun) guardFile(dir string, files map[string][]byte) ([]byte, error)
 			leaves, _ = walkJSON(files[p])
 		}
 		for _, v := range r.originals {
-			fake := r.mapping[v]
-			if !containsFake(text, leaves, fake) {
-				continue
+			// The fake, and each case variant of it written for a copy in
+			// another case.
+			for _, fake := range caseVariants(r.mapping[v]) {
+				if !containsFake(text, leaves, fake) {
+					continue
+				}
+				k := [3]string{relTo(dir, p), KindAnonymized, fake}
+				if have[k] {
+					continue
+				}
+				have[k] = true
+				added = true
+				gf.Accepted = append(gf.Accepted, Acceptance{
+					Value: fake, Kind: KindAnonymized, Scope: k[0],
+					Reason:     fmt.Sprintf("Fake value made by the anonymizer (rules version %d).", AnonymizerRulesVersion),
+					AcceptedBy: r.opts.By, AcceptedAt: r.opts.At,
+				})
 			}
-			k := [3]string{relTo(dir, p), KindAnonymized, fake}
-			if have[k] {
-				continue
-			}
-			have[k] = true
-			added = true
-			gf.Accepted = append(gf.Accepted, Acceptance{
-				Value: fake, Kind: KindAnonymized, Scope: k[0],
-				Reason:     fmt.Sprintf("Fake value made by the anonymizer (rules version %d).", AnonymizerRulesVersion),
-				AcceptedBy: r.opts.By, AcceptedAt: r.opts.At,
-			})
 		}
 	}
 	if !added {
@@ -1237,7 +1560,7 @@ func containsFake(text string, leaves []jsonLeaf, fake string) bool {
 // with their values, for the local failure report.
 func (r *anonRun) rescanValues(fsys fs.FS, paths []string) []ReportFinding {
 	// Scan's result drops values: scan by hand to keep them.
-	s := &scanner{fsys: fsys, res: &Result{Problems: []parser.Problem{}}}
+	s := &scanner{fsys: fsys, res: &Result{Problems: []parser.Problem{}}, limits: r.opts.Limits}
 	selected := func(f string) bool {
 		for _, p := range paths {
 			if f == p {

@@ -25,5 +25,6 @@ var (
 	// Parse parses inputs with a *gottp.CompiledTemplate as
 	// ParseWithValidation does without YANG modules, and returns its
 	// internal source map with Detail (compiled.ParseOptions.SourceMapDetail).
-	Parse func(ct any, inputs map[string]string) (*compiled.SourceMap, error)
+	// opts is a *gottp.ParseOptions (its Context and MacroLimits), or nil.
+	Parse func(ct any, inputs map[string]string, opts any) (*compiled.SourceMap, error)
 )

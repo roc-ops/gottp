@@ -246,8 +246,9 @@ func (r *engineRun) run(s Sample) *sampleRun {
 	if validate {
 		opts.YANGModules = r.mods
 	}
-	res, err := r.ct.ParseWithValidation(gottp.Inputs{sampleInput: string(s.Text)}, nil, opts)
+	res, err := r.ct.ParseWithValidation(gottp.Inputs{sampleInput: string(s.Text)}, nil, r.p.Limits.parseOptions(opts))
 	if err != nil {
+		r.p.Limits.note(err)
 		out.parseFailure = &Failure{Rule: RuleParse, Message: err.Error(), Sample: s.Name}
 		return out
 	}

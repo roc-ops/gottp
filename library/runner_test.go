@@ -2,6 +2,7 @@ package library_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -545,5 +546,43 @@ func TestModelMadeUnapproved(t *testing.T) {
 	replaceIn(f, pArp+"/manifest.yaml", "  generator: human\n", "  generator: model\n  model_id: example-model\n  allowlist_version: 2\n  accepted: \"2026-12-03T10:00:00Z\"\n")
 	if c := checkFor(t, runTests(t, f, nil), pArp); c.Unapproved || !c.Passed {
 		t.Errorf("an approved model-made parser passes, got %+v", c)
+	}
+}
+
+// TestOptions.SkipUnapproved reports a model-made, unapproved parser from
+// its manifest alone: the same status and counts, without running its
+// template.
+func TestRunnerSkipUnapproved(t *testing.T) {
+	f := runnerLibrary()
+	replaceIn(f, pArp+"/manifest.yaml", "  generator: human\n  gottp_version: v0.4.0\n", "  generator: hybrid\n  model_id: example-model\n  allowlist_version: 2\n")
+	f[pArp+"/expected/edge-1.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
+	ran := runTests(t, f, nil)
+	skipped := runTests(t, f, &library.TestOptions{SkipUnapproved: true})
+	if ran.Summary != skipped.Summary || ran.Passed != skipped.Passed {
+		t.Fatalf("summary %+v passed %v, want %+v passed %v", skipped.Summary, skipped.Passed, ran.Summary, ran.Passed)
+	}
+	c := checkFor(t, skipped, pArp)
+	if !c.Unapproved || c.Passed || len(c.Samples) != 1 || c.Samples[0].Sample != "edge-1" || c.Samples[0].Status != parser.StatusUnapproved {
+		t.Fatalf("skipped parser: %+v", c)
+	}
+	if c.Samples[0].Compare != nil || len(c.Failures) != 0 || len(c.Reports) != 0 || c.AllowlistVersion != 2 {
+		t.Errorf("the template ran, or the result isn't from the manifest: %+v", c)
+	}
+	// The other parsers are checked as ever.
+	for _, p := range []string{pInterfaces, pIPInt, pOther} {
+		if !reflect.DeepEqual(checkFor(t, skipped, p), checkFor(t, ran, p)) {
+			t.Errorf("%s: checked differently", p)
+		}
+	}
+	// No parse runs: a cancelled run over the unapproved parser alone
+	// never reaches its limit.
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	lim := &parser.Limits{Context: cancelled}
+	if _, err := library.Test(f, &library.TestOptions{Paths: []string{pArp}, SkipUnapproved: true, Limits: lim}); err != nil || lim.Exceeded() {
+		t.Fatalf("the unapproved parser's template ran: exceeded %v, err %v", lim.Exceeded(), err)
+	}
+	if _, err := library.Test(f, &library.TestOptions{Paths: []string{pArp}, Limits: lim}); err != nil || !lim.Exceeded() {
+		t.Fatalf("without the switch it runs: exceeded %v, err %v", lim.Exceeded(), err)
 	}
 }

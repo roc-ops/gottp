@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/netip"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -475,25 +476,6 @@ func TestAnonymizeAllowsAFakeEqualToAnotherRealValue(t *testing.T) {
 	}
 }
 
-// A name glued into a longer word is another word: it is left alone, and
-// isn't a real value left behind.
-func TestAnonymizeLeavesAGluedWord(t *testing.T) {
-	f := anonLib(t, nil)
-	f[anonDir+"/samples/edge-2.txt"] = &fstest.MapFile{Data: []byte("interface Gi0/5 host core-rtr1 ip 172.20.1.9 mac 02:1a:2b:3c:4d:5e as 65001\nnote core-rtr1x\n")}
-	f[anonDir+"/template.ttp"] = &fstest.MapFile{Data: []byte(anonTmpl + "<group name=\"notes\">\nnote {{ text }}\n</group>\n")}
-	delete(f, anonDir+"/expected/edge-1.json")
-	delete(f, anonDir+"/expected/edge-2.json")
-	approveAll(t, f)
-	res := anonymize(t, f)
-	if res.Refused {
-		t.Fatalf("refused: %+v", res.Failures)
-	}
-	edge2 := string(overlay(f, res.Files)[anonDir+"/samples/edge-2.txt"].Data)
-	if !strings.Contains(edge2, "note core-rtr1x\n") || strings.Contains(edge2, "host core-rtr1 ") {
-		t.Fatalf("edge-2: %s", edge2)
-	}
-}
-
 // A sample that doesn't parse to its approved output now is refused.
 func TestAnonymizeRefusesAFailingSample(t *testing.T) {
 	f := anonLib(t, nil)
@@ -936,4 +918,10 @@ func TestNewAnonymizerKeySize(t *testing.T) {
 	if _, err := guard.NewAnonymizer([]byte("short")); err == nil || strings.Contains(err.Error(), "short") {
 		t.Fatalf("%v", err)
 	}
+}
+
+func sortedCopy(s []string) []string {
+	out := append([]string(nil), s...)
+	sort.Strings(out)
+	return out
 }

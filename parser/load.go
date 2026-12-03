@@ -23,6 +23,9 @@ type Parser struct {
 	Schema []byte
 	// Samples are sorted by name.
 	Samples []Sample
+	// Limits, when not nil, bound every parse p's methods run (see
+	// Limits). Load leaves it nil.
+	Limits *Limits
 
 	// bundle, when set, replaces the standalone schema in gate 2
 	// (CheckBundle).

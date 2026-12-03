@@ -46,8 +46,9 @@ func (p *Parser) Captures(text []byte) ([]Capture, error) {
 		return nil, errors.New("can't read the compiled template")
 	}
 	info := analyzeTemplate(string(p.Template), cc)
-	sm, err := smhook.Parse(ct, map[string]string{sampleInput: string(text)})
+	sm, err := smhook.Parse(ct, map[string]string{sampleInput: string(text)}, p.Limits.parseOptions(nil))
 	if err != nil {
+		p.Limits.note(err)
 		return nil, err
 	}
 	in := sm.Inputs[sampleInput]

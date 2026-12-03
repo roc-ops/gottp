@@ -56,7 +56,8 @@
     /**
      * approveView is the approval's diff: each approved output and the
      * manifest, new (every line added) or changed (a line diff of the file
-     * there now and the new one), and the stamp it writes. lineDiff is the
+     * there now and the new one), and the stamp it writes, with approve's
+     * capture warnings above the diff. lineDiff is the
      * editor's line diff ([[tag, line]]: '- ', '+ ' or '  ').
      */
     function approveView(el, result, lineDiff) {
@@ -69,6 +70,20 @@
         wrap.append(el('p', { class: 'lib-muted', text: stamp }));
         if (result.gottp_version === '(devel)') {
             wrap.append(el('p', { class: 'lib-fail-text', text: 'This editor is a development build: it has no gottp version to stamp, so approving will be refused. Use an editor built with a version (make -C editor wasm GOTTP_VERSION=<version>) or the gottp command.' }));
+        }
+        // A model-made template's captured values the guard would miss
+        // (capture_warnings): by variable and kind, never a value. They
+        // don't block: the person can add a sensitive: tag, or approve
+        // anyway.
+        const warnings = result.capture_warnings || [];
+        if (warnings.length > 0) {
+            const ul = el('ul', { class: 'lib-failures' });
+            for (const w of warnings) {
+                ul.append(el('li', { class: 'lib-fail-item' }, el('code', { text: w.variable }), el('span', { text: ` captures values that look like ${/^[aeiou]/.test(w.kind) ? 'an' : 'a'} ${w.kind}` })));
+            }
+            wrap.append(el('div', { class: 'lib-approve-warnings' },
+                el('p', { class: 'lib-fail-text', text: 'Warning: a model made this template, and these variables capture values that look like ones the sample guard flags, but have neither a name the guard knows nor a sensitive: tag, so the guard and the anonymizer won\'t find their values. Add a tag to manifest.yaml (sensitive:), or approve anyway.' }),
+                ul));
         }
         for (const c of result.changes) {
             if (c.status === 'unchanged') {
