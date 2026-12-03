@@ -739,6 +739,7 @@ cd cmd/gottp && go build -o gottp .
 | `gottp export bundle [--library <dir>] --out <dir> [--namespace-base <base>] [--dry-run] <platform>...` | A person step. Builds, proves and guards the schema bundle of each platform folder named (see [Schema bundle export](#schema-bundle-export)) and writes it to `<out>/<platform>/`. Each platform must be a platform folder name (a cleaned platform name, such as `example-os`; a trailing `/` is allowed), checked before anything is read, so `../sibling` exits 2; a platform named twice is exported once. `--out` is required, and is refused (exit 2) when it is the library or inside it, or when a bundle folder would hold the library. These compare file identity, not names, so a path through a symlink, in another case on a case-insensitive filesystem, or in another Unicode normalization is still refused. `--out` must point at the previous bundles for the revision rules to hold. A bundle folder that exists must hold only the files its previous `bundle.yaml` lists (each included template, `yang/<module>.yang` and `yang/<submodule>.yang`, `bundle.yaml` and `yang-library.json`); any other file is refused (exit 2) and nothing is written or removed. That bundle is what added and removed commands are found against, and it is replaced: listed files the new bundle no longer has are removed, and then the folders they were in, when empty. No other file or folder is touched. Each file is written to a temporary file first, then renamed into place, `bundle.yaml` last. A problem or a failed proof prints why and exits 1, a guard block lists the masked findings and exits 3; both write nothing. `--dry-run` lists the files and writes nothing. With `--format json` it prints the `bundle` result through the sample guard (it can carry failure reports). A development build refuses (exit 2), except with `--dry-run`: `bundle.yaml` records the gottp version. |
 | `gottp init [--name <name>] [--description <text>] [--dry-run] [<dir>]` | Writes `library.yaml` with a fresh `id` into `<dir>` (default: the current folder). Refuses a folder holding anything but dotfiles, and a folder inside another library. The name defaults to the folder's name. |
 | `gottp info [--library <dir>]` | Prints the name, `id`, `format_version`, digest and parser counts per platform and software version. |
+| `gottp mcp [--library <dir>] [--allow-write] [--anonymize]` | Serves the library to an external LLM over MCP on stdio: stdout carries only MCP messages, and everything else goes to stderr. `save_parser` is offered only with `--allow-write`; `--anonymize` builds every response from a self-checked anonymized copy, with the library's key, and fails at startup (exit 2) when there is none. See [The MCP server](#the-mcp-server). |
 | `gottp parse [--library <dir>] [--expect-empty] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id (a leading `./` and a trailing `/` are dropped); the sample file can be anywhere, and its name without the extension is the sample name (the whole name for a file such as `.txt`). `--expect-empty` says the sample legitimately has nothing to record. With `--format json` it prints a `parse` result; when the result carries a failure report, the sample guard checks it first, and on a block prints the `guard` result in its place and exits 3. A broken library is exit 2, even when the named parser loads. |
 | `gottp schema infer [--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <parser>` | Runs the schema inferrer on a parser and writes `schema.yang` and the template with its `yang=` binding, each atomically (a temporary file, then a rename). It refuses when the parser already has a `schema.yang`, even with `--dry-run`, unless `--replace` is given. A file whose bytes don't change is left alone and reported as unchanged. `--revision` defaults to today (UTC). `--dry-run` prints each file it would write, with its contents, and writes nothing; with `--format json` it prints the module, namespace and files with their contents. A schema the inferrer can't infer, or that fails gate 2, is exit 1 with the failures on stderr, and nothing is written. |
 | `gottp stamp [--library <dir>] [--dry-run] [<path>...]` | A person step. Re-stamps the gottp version on the parsers of the whole library, or of the folders named (selected as `gottp test` selects them), only if every selected test passes unchanged. Otherwise it prints the test run, refuses and writes nothing, with `gottp test`'s exit codes: 1 for a failure, an unapproved sample or paths that match no parser, 2 for a broken library or invocation. Only `provenance.gottp_version` changes. `--dry-run` lists the parsers it would stamp. With `--format json` it prints the `stamp` result, through the sample guard (its test run carries failure reports): on a block it prints the `guard` result in its place and exits 3. If a manifest can't be written, the error lists the parsers stamped and not stamped. A development build refuses (exit 2), except with `--dry-run`. |
@@ -757,6 +758,58 @@ Shared rules:
 - `--format text|json` picks the output format.
 - Exit codes: `0` ok, `1` a check failed, `2` the library or the invocation is broken, `3` the sample guard blocked.
 - Writes never overwrite an existing file, except where a command says so (`schema infer` rewrites the template and, with `--replace`, the schema; `approve` replaces approved outputs and the manifest; `stamp` replaces manifests; `anonymize --in-place` replaces samples, version evidence, approved outputs, manifests and `guard.yaml`). Each file is written to a temporary file and then linked into place, or renamed over the file it replaces, so it appears whole or not at all. A command that writes several files is atomic per file, not as a set. `--dry-run` prints the files a command would write and writes nothing.
+
+## The MCP server
+
+`gottp mcp` serves one library to an external LLM client (a desktop app, an IDE or a CLI agent) over MCP on stdio, with the official Go SDK (`github.com/modelcontextprotocol/go-sdk`). The client starts it as a subprocess:
+
+```json
+{"mcpServers": {"gottp": {"command": "gottp", "args": ["mcp", "--library", "/path/to/library"]}}}
+```
+
+stdout is the protocol: nothing but MCP messages is written there; a start-up line and errors go to stderr. Each tool call reads the library again, so it sees changes made since (by a person, git or another program).
+
+### Tools
+
+Parsers are named by the same library-relative ids as on the command line. Every result's JSON is in both the text content and `structuredContent`; for `check`, `parse` and `run_tests` it is the engine's published result (`check`, `parse`, `test`).
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `list_parsers` | none | `kind: parsers`: the platform → software version → command tree, each parser with its path, command, software version, number of samples and status (`pass`, `fail` or `unapproved`, from the test runner), the library's `library_id` and `library_digest`, and its problems. |
+| `read_parser` | `parser` (a parser id, or a sample id for one sample) | `kind: parser`: the manifest, template and schema as they are, and each sample's text, software version, how it is known, `expect_empty`, version evidence and approved output. `guard.yaml` is never returned. |
+| `parse` | `parser`; `sample` (a sample's name) or `text` (sample text the LLM supplies); optional `name`, `template` and `schema` (a draft), `expect_empty` | A `parse` result: gate 1 and gate 2, and the output. It never compares. A draft with no `parser` stands alone. |
+| `check` | `parser` and/or a draft `template` (and `schema`) | A `check` result: gate 1, gate 2 and the compare on each of the parser's samples. A draft is checked over the stored parser's samples. |
+| `infer_schema` | `parser`; optional draft `template`, `revision` (default today, UTC) | `kind: infer-schema`: the inferred `schema.yang` and the template with its `yang=` binding, or `passed: false` with the inferrer's failures. It writes nothing. |
+| `run_tests` | optional `paths` | A `test` result, as `gottp test --format json` gives it. |
+| `save_parser` | `platform`, `software_version`, `command`, `template`; optional `schema`, `sensitive`, `model_id`, `model_version`, `generator_version` | Only with `--allow-write`. `kind: save`: whether it saved, the files changed (and unchanged), whether the earlier provenance was recorded, and the parser's check as saved. |
+
+A draft is judged as `save_parser` would save it: with `generator: model` provenance, so the template allowlist is strict.
+
+**Failures.** A failing parser is a successful call whose result holds the failure report. `isError` is used only when the call itself fails (bad arguments, an unknown parser, a broken library), when `save_parser` refuses, and when the sample guard blocks.
+
+**No person steps.** No tool approves output, stamps, accepts a guard finding, anonymizes the library's files, or exports a bundle or zip (`library.PersonSteps()`). A tool named after one can't be registered.
+
+### `save_parser`
+
+`save_parser` writes only a parser's `template.ttp`, its `schema.yang` (when given; left out, an existing schema stays) and its `manifest.yaml`, and never samples, approved outputs, version evidence or `guard.yaml`. The parser folder is derived from `platform`, `software_version` and `command` by the cleanup rule; the platform folder and its `platform.yaml` must exist, and `platform` must equal its `platform` exactly (a person creates platforms). The software version and parser folders are created when they don't exist.
+
+The manifest gets the identity, the `sensitive:` tags (left out, existing tags stay), and new provenance: `generator: model`, the model fields given, `created` (now), and `allowlist_version` (the latest). `gottp_version` and `accepted` are left out: a parser saved by an LLM is neither stamped nor approved. When it replaces a parser, the earlier provenance is kept as `provenance.previous`, and the sample entries are kept as they are. The manifest is written again in the engine's layout, so comments in it are not kept.
+
+It refuses, and writes nothing, unless gate 1 and gate 2 pass on every sample the parser has; a new parser with no samples only has to compile and validate (every parser-level rule but `no-samples`). The library must also still load. A compare mismatch or an unapproved sample doesn't stop it: the change shows as a failed test until a person approves the new output. A refusal is `isError`, with the reasons and the check result (through the guard).
+
+Writes go through the command line's writer: each file to a temporary file, synced, then renamed into place, the manifest last. It refuses to write through a symlink or outside the library, and over a file that changed since the call read the library. A file whose bytes don't change is not written. There is no draft area: git is the undo.
+
+### The sample guard
+
+Every result leaves the server through one function that runs the sample guard over the exact bytes returned (`guard.CheckOutput`, as for the command line's `--format json`), and also scans, with both layers, the library files a result carries or is derived from (`guard.Scan`): a parser's folder for `read_parser` and `infer_schema`, a sample's files for `parse` of a library sample and `read_parser` of one sample. A call failure's message is guarded too. A block is an `isError` result holding the `guard` result: each finding with its file, line, column, kind and masked preview, never the value.
+
+Text the LLM supplied in the call is not held against the result: `parse`'s `text` (with its output and its own failures) and a draft template or schema (with the parser-level failures they cause). A draft parsed against `text` with no parser is not scanned at all, since nothing in it comes from the library. Everything else (library samples, version evidence, approved outputs, templates, manifests, and failure reports built from them) is scanned.
+
+### `--anonymize`
+
+With `--anonymize`, each call first makes an anonymized copy of the library in memory with `guard.Anonymize` and the library's key from the key store (`<user config dir>/gottp/keys/<library id>`, as `gottp anonymize` keeps it; a missing key fails at start-up, loudly). Every response is built from that self-checked copy and still goes through the guard. Each result starts with a text block saying it is anonymized and carries `_meta: {"gottp/anonymized": true}`; `list_parsers` and `read_parser` also say `anonymized: true`. Nothing is written, and no tool argument turns it on or off.
+
+A failed self-check fails every call that needs the library. A sample the anonymizer can't prove because it fails its checks now (a `baseline` refusal: its approved output no longer matches) is left raw in the copy: any response carrying it is blocked by the guard, and the rest still work. Templates, schemas and manifests are never anonymized, so a finding in them still blocks.
 
 ## The editor
 
