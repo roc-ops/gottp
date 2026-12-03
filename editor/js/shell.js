@@ -256,13 +256,14 @@
                 result: document.getElementById('output-display'),
                 approved: document.getElementById('output-approved'),
                 diff: document.getElementById('output-diff'),
+                problems: document.getElementById('output-problems'),
             };
             this.tab = 'result';
             for (const t of this.tabs) {
                 t.addEventListener('click', () => this.select(t.dataset.tab));
             }
             this.observer = new MutationObserver(() => {
-                if (this.libraryTabs.hidden && this.tab !== 'result') {
+                if (this.libraryTabs.hidden && (this.tab === 'approved' || this.tab === 'diff')) {
                     this.select('result');
                 } else {
                     this.select(this.tab);
@@ -277,7 +278,7 @@
         }
 
         available(tab) {
-            if (tab === 'result') {
+            if (tab === 'result' || tab === 'problems') {
                 return true;
             }
             return (tab === 'approved' || tab === 'diff') && !this.libraryTabs.hidden;
@@ -299,7 +300,7 @@
             }
             // The approve buttons belong to the approved output and its compare.
             if (this.actions) {
-                this.actions.hidden = next === 'result';
+                this.actions.hidden = !(next === 'approved' || next === 'diff');
             }
             if (next === 'result' && typeof outputEditor !== 'undefined' && outputEditor) {
                 outputEditor.layout();
@@ -503,6 +504,7 @@
                 { id: 'output.table', title: 'Output as Table', run: setFormat('table') },
                 { id: 'output.csv', title: 'Output as CSV', run: setFormat('csv') },
                 { id: 'output.download', title: 'Download output', run: () => app.download() },
+                { id: 'output.problems', title: 'Show problems', run: () => app.showProblems() },
                 { id: 'layout.reset', title: 'Reset layout', run: () => this.resetLayout() },
                 { id: 'pane.toggle.input', title: 'Toggle Input pane', run: () => app.layout.toggle('input') },
                 { id: 'pane.toggle.template', title: 'Toggle Template pane', run: () => app.layout.toggle('template') },

@@ -289,6 +289,17 @@ async function initMonacoEditor() {
                 cursorStyle: 'line',
                 mouseStyle: 'text'
             });
+
+            // The Output markers' hover link to the input line (app.js
+            // renderOutputMarkers). Without registerCommand the hover says
+            // the same without a link, and Problems still jumps.
+            if (typeof monaco.editor.registerCommand === 'function') {
+                monaco.editor.registerCommand('gottp.revealInput', (_accessor, name, line, column) => {
+                    if (typeof app !== 'undefined' && app) {
+                        app.revealInput(name, line, column);
+                    }
+                });
+            }
             
             // Add hover handler for result-to-input navigation
             let hoverTimeout = null;

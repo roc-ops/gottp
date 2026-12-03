@@ -78,6 +78,7 @@
                             <a href="#" id="library-open-working-copy-btn" style="display: none;">Open working copy</a>
                             <a href="#" id="library-export-zip-btn" style="display: none;">Export zip…</a>
                             <a href="#" id="library-export-reports-btn" style="display: none;">Export failure reports…</a>
+                            <a href="#" id="library-guard-btn" style="display: none;" title="Run the sample guard over the saved library, then accept or anonymize its findings, without exporting">Sample guard…</a>
                             <a href="#" id="library-key-btn" style="display: none;">Anonymizer key…</a>
                             <a href="#" id="library-close-btn" style="display: none;">Close library</a>
                             <a href="#" id="library-discard-btn" style="display: none;">Discard working copy…</a>
@@ -333,6 +334,7 @@
                             <button class="output-tab" id="output-tab-approved" role="tab" data-tab="approved" aria-selected="false" aria-controls="output-approved" title="The approved output of the open sample">Approved</button>
                             <button class="output-tab" id="output-tab-diff" role="tab" data-tab="diff" aria-selected="false" aria-controls="output-diff" title="The engine's compare with the approved output (runs on Save)">Diff</button>
                         </span>
+                        <button class="output-tab" id="output-tab-problems" role="tab" data-tab="problems" aria-selected="false" aria-controls="output-problems" title="YANG, template and library problems, and unmatched input lines">Problems <span id="problems-badge" class="badge" hidden></span></button>
                     </div>
                     <span class="output-library-actions" hidden>
                         <button class="action-button library-approve-button" id="library-approve-sample-btn" title="Approve the open sample's output: shows the diff, then asks">Approve sample</button>
@@ -360,6 +362,13 @@
                 </div>
                 <div id="output-diff" class="output-body" role="tabpanel" aria-labelledby="output-tab-diff" hidden>
                     <div id="library-diff" class="library-diff"></div>
+                </div>
+                <div id="output-problems" class="output-body problems-body" role="tabpanel" aria-labelledby="output-tab-problems" hidden>
+                    <p id="problems-hint" class="lib-muted" hidden>Source maps are off: problems show without input locations. Turn them on in ⚙ Settings.</p>
+                    <p id="problems-note" class="lib-muted" hidden></p>
+                    <p id="problems-unmatched" class="lib-muted" hidden></p>
+                    <p id="problems-empty" class="lib-muted">No problems.</p>
+                    <ul id="problems-list" class="problems-list"></ul>
                 </div>
             </div>
             </div>

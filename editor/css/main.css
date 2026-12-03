@@ -1443,3 +1443,103 @@ body:not(.library-open) .library-empty {
 }
 .lib-field { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .lib-preview { color: var(--warning-color); }
+
+/* Problems tab (js/problems.js, app.js renderProblems) */
+.badge {
+    display: inline-block;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    margin-left: 2px;
+    border-radius: 8px;
+    background-color: var(--warning-color);
+    color: #1e1e1e;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    vertical-align: 1px;
+}
+
+.badge.badge-error {
+    background-color: var(--error-color);
+}
+
+.badge[hidden],
+.problems-body p[hidden] {
+    display: none;
+}
+
+.problems-body {
+    overflow: auto;
+    padding: 6px 0;
+    font-size: 13px;
+}
+
+.problems-body > p {
+    margin: 2px 12px 6px;
+}
+
+.problems-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.problem-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-right: 8px;
+}
+
+.problem-item:hover {
+    background-color: var(--bg-tertiary);
+}
+
+.problem-row {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: baseline;
+    gap: 8px;
+    padding: 3px 12px;
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+.problem-icon {
+    flex: none;
+    font-size: 10px;
+}
+
+.problem-row[data-severity="error"] .problem-icon { color: var(--error-color); }
+.problem-row[data-severity="warning"] .problem-icon { color: var(--warning-color); }
+.problem-row[data-severity="info"] .problem-icon { color: var(--accent-color); }
+
+.problem-message {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.problem-location {
+    flex: none;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.problem-actions {
+    display: inline-flex;
+    flex: none;
+    gap: 4px;
+}
+
+.problem-actions button {
+    padding: 1px 8px;
+    font-size: 12px;
+}

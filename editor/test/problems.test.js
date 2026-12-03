@@ -182,3 +182,75 @@ test('diffRange: a missing value marks its parent, an extra value itself', () =>
     assert.equal(P.diffRange({ kind: 'diff', pointer: '/0/zzz', diffKind: 'extra' }, t, 'json'), null);
     assert.equal(P.diffRange({ kind: 'diff', pointer: '/0/arp/0', diffKind: 'changed' }, t, 'table'), null);
 });
+
+// ---- Task 3.5: the real engine -------------------------------------------
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { engine } = require('./engine.js');
+
+test('real engine: a YANG error lists at its input line and marks its value in JSON and YAML', async (t) => {
+    const { bridge, skip } = await engine();
+    if (!bridge) {
+        t.skip(skip);
+        return;
+    }
+    const dir = path.join(__dirname, '../testdata/example-library/example-os/1-2-3-a/show-interfaces-brief');
+    const template = fs.readFileSync(path.join(dir, 'template.ttp'), 'utf8');
+    const schema = fs.readFileSync(path.join(dir, 'schema.yang'), 'utf8');
+    const compiled = await bridge.compileTemplate(template);
+    const ins = { Default_Input: 'Gi0/1 192.0.2.1 up\nGi0/2 192.0.2.2 testing\n' };
+    const res = await bridge.parseTemplate(compiled.compiledJSON || compiled, JSON.stringify(ins), null,
+        JSON.stringify({ Modules: { 'example-os-1-2-3-a-show-interfaces-brief': schema } }), compiled.cacheKey || template, true, null);
+    const ps = P.collectProblems({ validationResults: res.validationResults, sourceMap: res.sourceMap, inputs: ins });
+    const yang = ps.filter(p => p.kind === 'yang');
+    assert.equal(yang.length, 1, JSON.stringify(ps));
+    assert.deepEqual([yang[0].severity, yang[0].input, yang[0].line, yang[0].column, yang[0].field], ['error', 'Default_Input', 2, 17, 'status']);
+    const ctx = { sourceMap: res.sourceMap, inputNames: Object.keys(ins) };
+    const json = await bridge.formatJSON(JSON.stringify(res.data));
+    const r = P.outputRange(yang[0], json, 'json', ctx);
+    assert.equal(at(json, r), '"testing"');
+    assert.equal(r.exact, true);
+    const yaml = await bridge.formatYAML(JSON.stringify(res.data));
+    assert.equal(at(yaml, P.outputRange(yang[0], yaml, 'yaml', ctx)), 'testing');
+    // The template's group line, for a row with nowhere else to go.
+    assert.equal(P.templateGroupLine(template, yang[0].group), 1);
+});
+
+test('real engine: the example library\'s stale approval marks the differing value in the output', async (t) => {
+    const { bridge, skip } = await engine();
+    if (!bridge) {
+        t.skip(skip);
+        return;
+    }
+    const lib = path.join(__dirname, '../testdata/example-library');
+    const files = {};
+    const walk = (d) => {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            const p = path.join(d, e.name);
+            if (e.isDirectory()) {
+                walk(p);
+            } else {
+                files[path.relative(lib, p).split(path.sep).join('/')] = new Uint8Array(fs.readFileSync(p));
+            }
+        }
+    };
+    walk(lib);
+    const res = await bridge.engineTest(files, {});
+    assert.ok(!res.error, res.error);
+    const parser = res.result.parsers.find(c => c.parser.path === 'example-os/1-2-3-a/show-arp');
+    const sr = parser.samples.find(x => x.sample === 'core-1');
+    const ps = P.collectProblems({ compare: sr.compare });
+    assert.ok(ps.length > 0 && ps.every(p => p.kind === 'diff' && p.severity === 'warning'), JSON.stringify(ps));
+
+    // The editor's own output of that sample: the scratch pad's parse.
+    const dir = path.join(lib, 'example-os/1-2-3-a/show-arp');
+    const template = fs.readFileSync(path.join(dir, 'template.ttp'), 'utf8');
+    const compiled = await bridge.compileTemplate(template);
+    const out = await bridge.parseTemplate(compiled.compiledJSON || compiled, JSON.stringify({ Default_Input: fs.readFileSync(path.join(dir, 'samples/core-1.txt'), 'utf8') }), null, null, compiled.cacheKey || template, true, null);
+    for (const format of ['json', 'yaml']) {
+        const text = format === 'json' ? await bridge.formatJSON(JSON.stringify(out.data)) : await bridge.formatYAML(JSON.stringify(out.data));
+        const marked = ps.map(p => P.diffRange(p, text, format)).filter(Boolean).map(r => at(text, r));
+        assert.ok(marked.some(m => m.includes('Gi0/1')), `${format}: ${JSON.stringify(marked)} of ${JSON.stringify(ps.map(p => p.pointer))}`);
+    }
+});
