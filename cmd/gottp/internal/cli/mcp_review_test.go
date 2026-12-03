@@ -57,9 +57,9 @@ func holdsHostName(text string) bool {
 	return false
 }
 
-// A draft template doesn't switch off the field layer: the library files a
-// response carries are scanned through the stored parser, whatever the
-// draft calls its variables.
+// A draft template doesn't switch off the field layer: on a parser whose
+// samples the guard blocks through the stored parser, a draft (whatever it
+// calls its variables) is refused before it runs.
 func TestMCPDraftKeepsTheFieldLayer(t *testing.T) {
 	root := hostsLibrary(t, "")
 	cs := connect(t, cli.MCPConfig{Library: root})
@@ -74,8 +74,8 @@ func TestMCPDraftKeepsTheFieldLayer(t *testing.T) {
 		{"infer_schema", map[string]any{"parser": hostsDir, "template": hostsRenamed}},
 	} {
 		r := call(t, cs, c.name, c.args)
-		if !r.isError || !strings.Contains(r.text, "sample guard blocked") || holdsHostName(r.text) {
-			t.Errorf("%s %v: not blocked:\n%s", c.name, c.args, r.text)
+		if !r.isError || !strings.HasPrefix(r.text, mcpserver.WithheldMessage) || holdsHostName(r.text) {
+			t.Errorf("%s %v: not refused:\n%s", c.name, c.args, r.text)
 		}
 	}
 }
@@ -152,20 +152,22 @@ func TestMCPModelMadeTemplateNeedsAPerson(t *testing.T) {
 	root := hostsLibrary(t, "  generator: model\n  allowlist_version: 2\n  model_id: example-model\n")
 	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": hostsRenamed})
 	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
+	approve, refused := "a person must approve", mcpserver.WithheldMessage
 	for _, c := range []struct {
 		name string
 		args map[string]any
+		want string
 	}{
-		{"read_parser", map[string]any{"parser": hostsDir}},
-		{"read_parser", map[string]any{"parser": hostsDir + "/samples/edge-1"}},
-		{"parse", map[string]any{"parser": hostsDir, "sample": "edge-1"}},
-		{"parse", map[string]any{"parser": hostsDir, "sample": "edge-1", "template": hostsTmpl}},
-		{"check", map[string]any{"parser": hostsDir}},
-		{"check", map[string]any{"parser": hostsDir, "template": hostsRenamed}},
-		{"infer_schema", map[string]any{"parser": hostsDir}},
+		{"read_parser", map[string]any{"parser": hostsDir}, approve},
+		{"read_parser", map[string]any{"parser": hostsDir + "/samples/edge-1"}, approve},
+		{"parse", map[string]any{"parser": hostsDir, "sample": "edge-1"}, refused},
+		{"parse", map[string]any{"parser": hostsDir, "sample": "edge-1", "template": hostsTmpl}, refused},
+		{"check", map[string]any{"parser": hostsDir}, approve},
+		{"check", map[string]any{"parser": hostsDir, "template": hostsRenamed}, refused},
+		{"infer_schema", map[string]any{"parser": hostsDir}, approve},
 	} {
 		r := call(t, cs, c.name, c.args)
-		if !r.isError || !strings.Contains(r.text, "a person must approve") || holdsHostName(r.text) || r.data != nil {
+		if !r.isError || !strings.Contains(r.text, c.want) || holdsHostName(r.text) || r.data != nil {
 			t.Errorf("%s %v: not blocked:\n%s", c.name, c.args, r.text)
 		}
 	}

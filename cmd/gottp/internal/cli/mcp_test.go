@@ -258,28 +258,31 @@ func addSample(t *testing.T, root, dir, name string) {
 }
 
 // The guard blocks responses carrying library data with unaccepted
-// findings: isError, masked previews only.
-func TestMCPGuardBlocksWithMaskedPreviews(t *testing.T) {
+// findings: isError, a fixed message and the files involved only, with no
+// masked preview. A draft or a sample name on such a parser is refused up
+// front.
+func TestMCPGuardBlocksWithoutPreviews(t *testing.T) {
 	root := anonLibrary(t)
 	cs := connect(t, cli.MCPConfig{Library: root})
 	for _, c := range []struct {
-		name string
-		args map[string]any
+		name  string
+		args  map[string]any
+		start string
 	}{
-		{"read_parser", map[string]any{"parser": aDir}},
-		{"read_parser", map[string]any{"parser": aDir + "/samples/edge-2"}},
-		{"parse", map[string]any{"parser": aDir, "sample": "edge-1"}},
-		// A failing draft: its failure reports carry the samples.
-		{"check", map[string]any{"parser": aDir, "template": "interface {{ name }} host {{ hostname }} ip {{ ip }} mac 02:00:00:00:00:01\n"}},
-		{"infer_schema", map[string]any{"parser": aDir}},
+		{"read_parser", map[string]any{"parser": aDir}, mcpserver.GuardBlockMessage},
+		{"read_parser", map[string]any{"parser": aDir + "/samples/edge-2"}, mcpserver.GuardBlockMessage},
+		{"check", map[string]any{"parser": aDir}, mcpserver.GuardBlockMessage},
+		{"infer_schema", map[string]any{"parser": aDir}, mcpserver.GuardBlockMessage},
+		{"parse", map[string]any{"parser": aDir, "sample": "edge-1"}, mcpserver.WithheldMessage},
+		{"check", map[string]any{"parser": aDir, "template": "interface {{ name }} host {{ hostname }} ip {{ ip }} mac 02:00:00:00:00:01\n"}, mcpserver.WithheldMessage},
 	} {
 		r := call(t, cs, c.name, c.args)
 		if !r.isError {
 			t.Errorf("%s %v: not blocked:\n%s", c.name, c.args, r.text)
 			continue
 		}
-		if !strings.Contains(r.text, "sample guard blocked") || !strings.Contains(r.text, `"preview"`) {
-			t.Errorf("%s: no masked findings:\n%s", c.name, r.text)
+		if !strings.HasPrefix(r.text, c.start) || strings.Contains(r.text, "preview") || strings.Contains(r.text, "finding") || strings.Contains(r.text, "{") {
+			t.Errorf("%s: not a fixed block:\n%s", c.name, r.text)
 		}
 		for _, v := range realValues {
 			if strings.Contains(r.text, v) {
@@ -615,7 +618,7 @@ func TestMCPOneResponsePath(t *testing.T) {
 	if addTool != 2 {
 		t.Fatalf("tools are registered in %d places, want one (addTool)", addTool/2)
 	}
-	if results != 4 {
+	if results != 3 {
 		t.Fatalf("server.go builds an MCP result in %d places; review that each is respond's", results)
 	}
 }

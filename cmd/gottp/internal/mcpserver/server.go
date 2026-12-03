@@ -80,6 +80,28 @@ const InternalErrorMessage = "internal error"
 // built from them).
 const ApprovalMessage = "Not returned: a person must approve this parser first. Its current template was made by a model and no person has approved it since, so samples, version evidence, approved outputs and failure reports built from them are not returned over MCP: the sample guard checks them through the template's own variable names, which the model chose. A person can review it and approve it (gottp approve), or start the server with --anonymize."
 
+// WithheldMessage is all check, parse and infer_schema return, before
+// anything reads the samples, when called with a draft template (or parse
+// with a sample name) on a parser whose samples MCP withholds: the sample
+// guard blocks them, or its current template is model-made and no person
+// has approved it. Running the LLM's draft over them, or naming one, would
+// tell what they hold by the reply or by how long it took. The reply ends
+// with " (parser <path>)".
+const WithheldMessage = "Not run: this parser's samples are not returned over MCP (the sample guard blocks them, or its current template is model-made and no person has approved it), so a draft template is not run against them and none of them is parsed by name: the reply, or how long it took, would tell what they hold. A person can review the parser and approve it (gottp approve) or accept safe values (gottp guard accept). A draft template with sample text you supply and no parser id can still be parsed."
+
+// GuardBlockMessage starts the whole of a response the sample guard
+// blocks; the paths of the files involved follow it, then GuardBlockAdvice
+// (GuardBlockAdviceAnonymized on an --anonymize server). It carries no
+// masked preview, count, pointer or problem message: those are for a
+// person (gottp guard, the editor).
+const (
+	GuardBlockMessage          = "The sample guard blocked this response, so nothing from it is returned. The files involved:"
+	GuardBlockAdvice           = "A person can review them (gottp guard), accept safe values (gottp guard accept), anonymize the library (gottp anonymize), or start the server with --anonymize."
+	GuardBlockAdviceAnonymized = "Templates, schemas, manifests and notes are not anonymized. A person can review them (gottp guard), fix them, accept safe values (gottp guard accept) or anonymize the library (gottp anonymize)."
+	// responseName is the name the guard gives the response itself.
+	responseName = "response"
+)
+
 // Tool names. ToolNames lists those a server registers.
 const (
 	ToolListParsers = "list_parsers"
@@ -207,6 +229,13 @@ type callError struct {
 
 func (e *callError) Error() string { return e.err.Error() }
 
+// fixedError is a call failure with a fixed message, built from nothing in
+// the library but the parser path the call gave: respond returns it as it
+// is, without running the guard.
+type fixedError struct{ msg string }
+
+func (e *fixedError) Error() string { return e.msg }
+
 // failf returns a call failure.
 func failf(fsys fs.FS, format string, args ...any) error {
 	return &callError{fsys: fsys, err: fmt.Errorf(format, args...)}
@@ -215,7 +244,8 @@ func failf(fsys fs.FS, format string, args ...any) error {
 // respond is the one way a result leaves the server. It encodes the reply's
 // payload, runs the sample guard over those exact bytes (and over the
 // library files the payload carries), and returns them, or, when the guard
-// blocks, an isError result with the guard's masked findings only. A call
+// blocks, an isError result with a fixed message and the paths of the files
+// involved only (blockedMessage). A call
 // failure's message goes through the guard too.
 func (s *server) respond(r *reply, err error, lim *parser.Limits) *mcp.CallToolResult {
 	if lim.Exceeded() {
@@ -223,6 +253,10 @@ func (s *server) respond(r *reply, err error, lim *parser.Limits) *mcp.CallToolR
 	}
 	if err == nil && r.needsApproval != "" {
 		return s.errorResult(ApprovalMessage + " (parser " + r.needsApproval + ")")
+	}
+	var fe *fixedError
+	if errors.As(err, &fe) {
+		return s.errorResult(fe.msg)
 	}
 	if err != nil {
 		var fsys fs.FS
@@ -240,17 +274,7 @@ func (s *server) respond(r *reply, err error, lim *parser.Limits) *mcp.CallToolR
 		return fail
 	}
 	if !res.Passed {
-		masked, mErr := encodeJSON(res)
-		if mErr != nil {
-			return s.errorResult("the sample guard blocked this response")
-		}
-		return s.withLabel(&mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{
-				&mcp.TextContent{Text: strings.TrimSpace(blockedMessage(res, s.opts.AnonymizeKey != nil) + " " + r.blockNote)},
-				&mcp.TextContent{Text: string(masked)},
-			},
-		})
+		return s.errorResult(strings.TrimSpace(blockedMessage(res, s.opts.AnonymizeKey != nil) + " " + r.blockNote))
 	}
 	if r.refused {
 		// A call failure carries no structured content.
@@ -282,7 +306,8 @@ func (s *server) guardReply(r *reply, lim *parser.Limits) ([]byte, *guard.Result
 		return nil, nil, s.errorResult(s.limitMessage())
 	}
 	if gerr != nil {
-		return nil, nil, s.errorResult("the sample guard couldn't check this response, so it is not returned: " + gerr.Error())
+		// The engine's error isn't quoted: it can quote the library.
+		return nil, nil, s.errorResult("the sample guard couldn't check this response, so it is not returned")
 	}
 	return data, res, nil
 }
@@ -321,12 +346,36 @@ func (s *server) withLabel(r *mcp.CallToolResult) *mcp.CallToolResult {
 	return r
 }
 
+// blockedMessage is the whole of a guard block: GuardBlockMessage, the
+// paths of the files involved (the findings' and problems', sorted, each
+// once; "response" is the response itself), and the advice.
 func blockedMessage(res *guard.Result, anonymized bool) string {
-	msg := fmt.Sprintf("The sample guard blocked this response: it holds %d finding(s) no acceptance covers and %d problem(s). The values are not returned; the guard result below lists each finding with a masked preview. ", len(res.Findings), len(res.Problems))
-	if anonymized {
-		return msg + "Templates, schemas, manifests and notes are not anonymized. A person can fix them, accept a safe value (gottp guard accept) or anonymize the library (gottp anonymize)."
+	seen := map[string]bool{}
+	var paths []string
+	add := func(p string) {
+		if p == responseName {
+			p = "the response itself"
+		}
+		if p != "" && !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
 	}
-	return msg + "A person can accept a safe value (gottp guard accept), anonymize the library (gottp anonymize), or start the server with --anonymize."
+	for _, f := range res.Findings {
+		add(f.File)
+	}
+	for _, p := range res.Problems {
+		add(p.Path)
+	}
+	sort.Strings(paths)
+	if len(paths) == 0 {
+		paths = []string{"the response itself"}
+	}
+	advice := GuardBlockAdvice
+	if anonymized {
+		advice = GuardBlockAdviceAnonymized
+	}
+	return GuardBlockMessage + " " + strings.Join(paths, ", ") + ". " + advice
 }
 
 // guardResponse runs the sample guard over data, the exact bytes of a
@@ -340,7 +389,7 @@ func guardResponse(fsys, stored fs.FS, data []byte, llm, sources []string, lim *
 		// Nothing in it came from the library.
 		return &guard.Result{Kind: guard.KindGuard, FormatVersion: guard.FormatVersion, Passed: true, Paths: []string{}, Findings: []guard.Finding{}, Problems: []parser.Problem{}}, nil
 	}
-	res, err := guard.CheckOutputWithOptions(fsys, "response", data, &guard.Options{Limits: lim})
+	res, err := guard.CheckOutputWithOptions(fsys, responseName, data, &guard.Options{Limits: lim})
 	if err != nil {
 		if _, blocked := guard.IsBlocked(err); !blocked {
 			return nil, err

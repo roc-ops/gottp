@@ -110,6 +110,9 @@ func TestMCPModelMadeStatusIsUnapproved(t *testing.T) {
 			t.Fatalf("save_parser: %+v", r)
 		}
 		l := call(t, cs, "list_parsers", nil)
+		if l.isError || l.data["passed"] != false {
+			t.Fatalf("list_parsers passed with a model-made, unapproved parser: %+v", l)
+		}
 		lp := l.data["platforms"].([]any)[0].(map[string]any)["versions"].([]any)[0].(map[string]any)["parsers"].([]any)[0].(map[string]any)
 		rt := call(t, cs, "run_tests", nil)
 		if rt.isError || rt.data["passed"] != false {
@@ -130,7 +133,7 @@ func TestMCPModelMadeStatusIsUnapproved(t *testing.T) {
 	if !reflect.DeepEqual(same.saveSamples, []any{map[string]any{"sample": "edge-1", "status": "unapproved"}}) {
 		t.Fatalf("save_parser samples %v", same.saveSamples)
 	}
-	if s := same.summary.(map[string]any); s["samples_passed"] != float64(0) || s["samples_failed"] != float64(0) || s["samples_unapproved"] != float64(1) || s["parsers_passed"] != float64(0) {
+	if s := same.summary.(map[string]any); s["samples_passed"] != float64(0) || s["samples_failed"] != float64(0) || s["samples_unapproved"] != float64(1) || s["parsers_passed"] != float64(0) || s["parsers_failed"] != float64(0) || s["parsers_unapproved"] != float64(1) {
 		t.Fatalf("run_tests summary %v", s)
 	}
 	if !reflect.DeepEqual(same, differs) {

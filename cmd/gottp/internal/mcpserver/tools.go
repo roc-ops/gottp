@@ -62,20 +62,12 @@ func checkSize(what string, v *string) error {
 	return nil
 }
 
-// modelMadeUnapproved reports whether a parser's current template was made
-// by a model (generator model or hybrid, not edited by a person since) and
-// no person has approved it (provenance.accepted is empty: gottp approve
-// sets it, and save_parser always drops it).
-func modelMadeUnapproved(m parser.Manifest) bool {
-	pv := m.Provenance
-	return (pv.Generator == parser.GeneratorModel || pv.Generator == parser.GeneratorHybrid) && !pv.HumanEdited && pv.Accepted == ""
-}
-
 // needsApproval returns p's folder when responses may not carry its
 // samples or what is built from them: its template is model-made and
-// unapproved, and the server doesn't anonymize.
+// unapproved (library.ModelMadeUnapproved; save_parser always drops
+// provenance.accepted), and the server doesn't anonymize.
 func (s *server) needsApproval(p *parser.Parser) string {
-	if s.opts.AnonymizeKey == nil && modelMadeUnapproved(p.Manifest) {
+	if s.opts.AnonymizeKey == nil && library.ModelMadeUnapproved(p.Manifest) {
 		return p.Dir
 	}
 	return ""
@@ -140,6 +132,8 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
+	// The runner's passed: false whenever a parser is model-made and
+	// unapproved, as gottp test says.
 	out := &listResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParsers, LibraryDigest: v.digest, LibraryID: v.id, Passed: tr.Passed, Platforms: []listPlatform{}, Problems: tr.Problems, Withheld: v.withheld}
 	plats := map[string]*listPlatform{}
 	versions := map[string]*listVersion{}
@@ -169,9 +163,10 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 	}
 	for _, c := range tr.Parsers {
 		status := parser.StatusPass
-		if unapprovedModel(v.fsys, c.Parser.Path) {
-			// No pass or fail: it would say whether the model's output
-			// equals the approved outputs.
+		if c.Unapproved {
+			// Model-made and unapproved (the runner's status): no pass
+			// or fail, which would say whether the model's output equals
+			// the approved outputs.
 			status = parser.StatusUnapproved
 		} else if !c.Passed {
 			status = parser.StatusUnapproved
@@ -331,7 +326,7 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 			return nil, err
 		}
 	}
-	d, err := s.draftFor(limitsOf(ctx), in.Parser, in.Template, in.Schema, in.Sample != "")
+	d, err := s.draftFor(ctx, in.Parser, in.Template, in.Schema, in.Sample != "")
 	if err != nil {
 		return nil, err
 	}
@@ -437,7 +432,7 @@ func (s *server) check(ctx context.Context, in checkInput) (*reply, error) {
 			return nil, err
 		}
 	}
-	d, err := s.draftFor(limitsOf(ctx), in.Parser, in.Template, in.Schema, false)
+	d, err := s.draftFor(ctx, in.Parser, in.Template, in.Schema, false)
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +543,7 @@ func (s *server) inferSchema(ctx context.Context, in inferInput) (*reply, error)
 	} else if t, err := time.Parse(time.DateOnly, rev); err != nil || t.Format(time.DateOnly) != rev {
 		return nil, failf(nil, "revision %q is not a date YYYY-MM-DD", rev)
 	}
-	d, err := s.draftFor(limitsOf(ctx), in.Parser, in.Template, nil, false)
+	d, err := s.draftFor(ctx, in.Parser, in.Template, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -600,48 +595,23 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
-	// A model-made, unapproved parser is reported unapproved only: its
-	// reports are built from its samples, and pass or fail would say
-	// whether the model's output equals the approved outputs.
+	// A model-made, unapproved parser is reported unapproved only, as the
+	// runner reports and counts it (parsers_unapproved, samples_unapproved,
+	// and the run fails), but without the gates' details the runner keeps
+	// for a person: they are built from its samples.
 	for i, c := range res.Parsers {
-		if unapprovedModel(v.fsys, c.Parser.Path) {
-			res.Parsers[i] = unapprovedOnly(c, &res.Summary)
-			// An unapproved parser fails the run.
-			res.Passed = false
+		if c.Unapproved {
+			res.Parsers[i] = unapprovedOnly(c)
 		}
 	}
 	return &reply{payload: res, fsys: v.fsys}, nil
 }
 
-// unapprovedModel reports whether the parser at dir loads and its current
-// template is model-made and unapproved (modelMadeUnapproved). Its status
-// is unapproved, with no pass or fail, with or without --anonymize.
-func unapprovedModel(fsys fs.FS, dir string) bool {
-	p, err := parser.Load(fsys, dir)
-	return err == nil && modelMadeUnapproved(p.Manifest)
-}
-
 // unapprovedOnly is the check result of a model-made, unapproved parser as
-// run_tests returns it: its identity and nothing else, no sample results,
-// failures or reports. The summary counts it as the runner counts a parser
-// that didn't pass (parsers_failed), and each of its samples as unapproved.
-func unapprovedOnly(c parser.CheckResult, sum *library.TestSummary) parser.CheckResult {
-	if c.Passed {
-		sum.ParsersPassed--
-		sum.ParsersFailed++
-	}
-	for _, sr := range c.Samples {
-		switch sr.Status {
-		case parser.StatusPass:
-			sum.SamplesPassed--
-		case parser.StatusFail:
-			sum.SamplesFailed--
-		default:
-			continue
-		}
-		sum.SamplesUnapproved++
-	}
-	return parser.CheckResult{Kind: c.Kind, FormatVersion: c.FormatVersion, LibraryID: c.LibraryID, LibraryDigest: c.LibraryDigest, Parser: c.Parser, AllowlistVersion: c.AllowlistVersion, Failures: []parser.Failure{}, Warnings: []parser.Failure{}, Samples: []parser.SampleResult{}, Reports: []parser.FailureReport{}}
+// run_tests returns it: its identity and its unapproved status, with no
+// sample results, failures or reports.
+func unapprovedOnly(c parser.CheckResult) parser.CheckResult {
+	return parser.CheckResult{Kind: c.Kind, FormatVersion: c.FormatVersion, LibraryID: c.LibraryID, LibraryDigest: c.LibraryDigest, Parser: c.Parser, AllowlistVersion: c.AllowlistVersion, Unapproved: true, Failures: []parser.Failure{}, Warnings: []parser.Failure{}, Samples: []parser.SampleResult{}, Reports: []parser.FailureReport{}}
 }
 
 // --- shared ---
@@ -697,7 +667,13 @@ type draft struct {
 // model provenance, so the template allowlist is strict. With no parser
 // id, a draft stands alone, with no samples; needSample says the call needs
 // the parser's samples.
-func (s *server) draftFor(lim *parser.Limits, idArg string, template, schema *string, needSample bool) (*draft, error) {
+//
+// A draft or a sample name on a parser whose samples MCP withholds
+// (withholdsSamples) is refused with WithheldMessage before anything parses
+// the samples: the draft's reply, or how long it took, would tell what they
+// hold, and so would whether a sample name exists.
+func (s *server) draftFor(ctx context.Context, idArg string, template, schema *string, needSample bool) (*draft, error) {
+	lim := limitsOf(ctx)
 	if idArg == "" {
 		if template == nil {
 			return nil, failf(nil, "give a parser id, or a draft template")
@@ -732,6 +708,9 @@ func (s *server) draftFor(lim *parser.Limits, idArg string, template, schema *st
 	if err != nil {
 		return nil, err
 	}
+	if (template != nil || needSample) && s.withholdsSamples(ctx, p.Dir) {
+		return nil, withheld(p.Dir)
+	}
 	d := &draft{p: p, fsys: v.fsys, stored: p, storedFS: v.fsys, id: v.id, digest: v.digest, inLibrary: true, approval: s.needsApproval(p)}
 	if template == nil || d.approval != "" {
 		return d, nil
@@ -750,4 +729,10 @@ func (s *server) draftFor(lim *parser.Limits, idArg string, template, schema *st
 
 func identityOf(m parser.Manifest) identity {
 	return identity{Platform: m.Platform, SoftwareVersion: m.SoftwareVersion, Command: m.Command}
+}
+
+// withheld is the call failure WithheldMessage, for the parser at dir (the
+// id the call gave).
+func withheld(dir string) error {
+	return &fixedError{msg: WithheldMessage + " (parser " + dir + ")"}
 }
