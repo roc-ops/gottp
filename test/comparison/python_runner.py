@@ -47,7 +47,7 @@ def normalize_result(result):
     return str(result)
 
 
-def run_ttp(template_str, data_str=None, vars_dict=None, lookup_tables=None):
+def run_ttp(template_str, data_str=None, vars_dict=None, lookup_tables=None, inputs=None):
     """
     Run Python TTP with given template and data.
     
@@ -56,6 +56,8 @@ def run_ttp(template_str, data_str=None, vars_dict=None, lookup_tables=None):
         data_str: Input data as string (optional, can be in template)
         vars_dict: Template variables as dict (optional)
         lookup_tables: Lookup tables as dict (optional)
+        inputs: Named inputs as a list of [name, data] pairs, added in
+            order (optional)
     
     Returns:
         Normalized result as JSON-serializable structure
@@ -73,6 +75,8 @@ def run_ttp(template_str, data_str=None, vars_dict=None, lookup_tables=None):
         # Add data if provided
         if data_str:
             parser.add_input(data_str)
+        for name, data in inputs or []:
+            parser.add_input(data, input_name=name)
         
         # Add variables if provided
         if vars_dict:
@@ -111,6 +115,7 @@ def main():
     parser.add_argument("--data", "-d", help="Input data string or file path")
     parser.add_argument("--vars", "-v", help="Variables as JSON string or file path")
     parser.add_argument("--lookups", "-l", help="Lookup tables as JSON string or file path")
+    parser.add_argument("--inputs", help="Named inputs as a JSON list of [name, data] pairs")
     parser.add_argument("--template-file", action="store_true", help="Treat template as file path")
     parser.add_argument("--data-file", action="store_true", help="Treat data as file path")
     parser.add_argument("--vars-file", action="store_true", help="Treat vars as file path")
@@ -153,7 +158,8 @@ def main():
             lookup_tables = json.loads(args.lookups)
     
     # Run TTP
-    result = run_ttp(template_str, data_str, vars_dict, lookup_tables)
+    inputs = json.loads(args.inputs) if args.inputs else None
+    result = run_ttp(template_str, data_str, vars_dict, lookup_tables, inputs)
     
     # Output as JSON
     print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))

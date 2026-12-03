@@ -232,3 +232,78 @@ func TestParseDoesNotEscapeHTML(t *testing.T) {
 		}
 	}
 }
+
+// gottp parse runs a multi-input parser over a set of captures given as
+// --input name=file, and prints one output document.
+func TestParseMultiInput(t *testing.T) {
+	root := multiInputLibrary(t)
+	caps := t.TempDir()
+	writeTree(t, caps, map[string]string{
+		"intf.txt":  "Gi0/3 203.0.113.9 up\n",
+		"ver.txt":   "Example OS Software, Version 1.2(3)A\n",
+		"odd.txt":   "Example OS Software, Version 1.2(3)A\nodd\n",
+		"empty.txt": "",
+	})
+	in := func(name, file string) []string { return []string{"--input", name + "=" + filepath.Join(caps, file)} }
+	args := func(parts ...[]string) []string {
+		out := []string{"parse", miParser}
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+		return out
+	}
+	before := treeSnapshot(t, root)
+	r := run(t, root, args(in("interfaces", "intf.txt"), in("version", "ver.txt"))...)
+	if r.code != 0 || strings.TrimSpace(r.stderr) != "" {
+		t.Fatalf("parse: %+v", r)
+	}
+	var got any
+	if err := json.Unmarshal([]byte(r.stdout), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []any{map[string]any{"interfaces": []any{map[string]any{"ip": "203.0.113.9", "name": "Gi0/3", "status": "up"}}}, map[string]any{"ver": map[string]any{"version": "1.2(3)A"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("output = %s", r.stdout)
+	}
+
+	// A gate 1 failure names the sample set and the capture.
+	r = run(t, root, args(in("interfaces", "intf.txt"), in("version", "odd.txt"), []string{"--name", "lab"})...)
+	if r.code != 1 || !strings.Contains(r.stderr, "FAIL unmatched-line (set lab, input version line 2)") {
+		t.Errorf("gate 1 failure: %+v", r)
+	}
+	// Without --name the set is "set", told apart from the input.
+	r = run(t, root, args(in("interfaces", "intf.txt"), in("version", "odd.txt"))...)
+	if r.code != 1 || !strings.Contains(r.stderr, "FAIL unmatched-line (set set, input version line 2)") || !strings.Contains(r.stderr, "failed on set\n") {
+		t.Errorf("gate 1 failure, default name: %+v", r)
+	}
+	// --expect-empty-input marks an empty capture (no schema, so gate 2
+	// doesn't run; the flag is accepted and the parse passes).
+	r = run(t, root, args(in("interfaces", "empty.txt"), in("version", "ver.txt"), []string{"--expect-empty-input", "interfaces"})...)
+	if r.code != 0 {
+		t.Errorf("expect-empty input: %+v", r)
+	}
+
+	// Refusals: each is a broken invocation (exit 2).
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{args(in("interfaces", "intf.txt")), `no capture of input "version"`},
+		{args(in("interfaces", "intf.txt"), in("version", "ver.txt"), in("clock", "ver.txt")), `input "clock" isn't declared`},
+		{args(in("interfaces", "intf.txt"), in("interfaces", "ver.txt")), "--input interfaces is given twice"},
+		{args([]string{"--input", "interfaces"}), `want name=file`},
+		{args(in("interfaces", "intf.txt"), in("version", "ver.txt"), []string{"--expect-empty"}), "--expect-empty-input"},
+		{args(in("interfaces", "intf.txt"), in("version", "ver.txt"), []string{filepath.Join(caps, "ver.txt")}), "no sample file"},
+		{[]string{"parse", miParser, filepath.Join(caps, "ver.txt")}, "is a multi-input parser: give a capture of each declared input as --input name=file (interfaces, version)"},
+		{[]string{"parse", miSingle, "--input", "version=" + filepath.Join(caps, "ver.txt")}, "is a single-command parser"},
+		{[]string{"parse", miSingle, filepath.Join(caps, "ver.txt"), "--expect-empty-input", "version"}, "--expect-empty-input marks a capture"},
+	} {
+		r := run(t, root, c.args...)
+		if r.code != 2 || !strings.Contains(r.stderr, c.want) {
+			t.Errorf("%v: %+v\nwant %q", c.args, r, c.want)
+		}
+	}
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Error("parse wrote to the library")
+	}
+}

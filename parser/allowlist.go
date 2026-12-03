@@ -34,6 +34,16 @@ type Allowlist struct {
 	// GroupAttributes maps each allowed group attribute to its allowed
 	// values; an empty list allows any value.
 	GroupAttributes map[string][]string `json:"group_attributes"`
+	// GroupAttributeConditions maps a group attribute to the condition
+	// its use must meet:
+	//
+	//	input-routing  input="<one declared input>" on a multi-input
+	//	               parser's top-level group, and nowhere else
+	//	               (enforced by gate 1's input-routing rule, which
+	//	               fails every template, so not repeated as a
+	//	               breach; on a single-command parser the
+	//	               attribute is a breach, as in earlier versions)
+	GroupAttributeConditions map[string]string `json:"group_attribute_conditions,omitempty"`
 	// MaxGroupDepth caps group nesting: a top-level group is depth 1.
 	MaxGroupDepth int `json:"max_group_depth"`
 	// Functions are the allowed match variable functions and indicators.
@@ -54,6 +64,7 @@ const (
 	conditionLiteralArgument   = "literal-argument"
 	conditionVoidGroupOnly     = "void-group-only"
 	conditionIgnoredHeaderText = "ignored-header-text"
+	conditionInputRouting      = "input-routing"
 )
 
 //go:embed allowlists/*.json
@@ -99,6 +110,16 @@ func loadAllowlists() (map[int]*Allowlist, error) {
 				}
 				if !slices.Contains(a.Functions, fn) {
 					allowlistsErr = fmt.Errorf("%s: condition for %s, which is not an allowed function", name, fn)
+					return
+				}
+			}
+			for attr, cond := range a.GroupAttributeConditions {
+				if cond != conditionInputRouting {
+					allowlistsErr = fmt.Errorf("%s: unknown group attribute condition %q for %s", name, cond, attr)
+					return
+				}
+				if _, ok := a.GroupAttributes[attr]; !ok {
+					allowlistsErr = fmt.Errorf("%s: condition for group attribute %s, which is not an allowed group attribute", name, attr)
 					return
 				}
 			}
@@ -153,6 +174,7 @@ func TemplateAllowlist(version int) (*Allowlist, error) {
 	c.TemplateAttributes = slices.Clone(a.TemplateAttributes)
 	c.Functions = slices.Clone(a.Functions)
 	c.Conditions = maps.Clone(a.Conditions)
+	c.GroupAttributeConditions = maps.Clone(a.GroupAttributeConditions)
 	c.GroupAttributes = make(map[string][]string, len(a.GroupAttributes))
 	for k, v := range a.GroupAttributes {
 		c.GroupAttributes[k] = slices.Clone(v)

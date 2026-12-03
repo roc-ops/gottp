@@ -199,6 +199,23 @@ func Parse(files Files, dir, name string, text []byte, expectEmpty bool) *Respon
 	return result(res)
 }
 
+// ParseInputs runs (*parser.Parser).ParseInputs on the multi-input parser
+// folder dir: gate 1 and gate 2 on a set of captures (inputs maps each
+// declared input's name to its capture), as a sample set named name, and
+// its one output document. expectEmptyInputs lists the inputs whose
+// capture legitimately has nothing to record. It never compares.
+func ParseInputs(files Files, dir, name string, inputs map[string][]byte, expectEmptyInputs []string) *Response {
+	p, resp := loadParser(files, dir)
+	if resp != nil {
+		return resp
+	}
+	res, err := p.ParseInputs(name, inputs, &parser.ParseOptions{ExpectEmptyInputs: expectEmptyInputs})
+	if err != nil {
+		return failure(err)
+	}
+	return result(res)
+}
+
 // InferOptions are InferSchema's options.
 type InferOptions struct {
 	// Revision is the schema's revision date, YYYY-MM-DD; empty writes none.

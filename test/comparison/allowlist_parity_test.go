@@ -1,10 +1,14 @@
 package comparison
 
 import (
+	"encoding/json"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"testing"
 
+	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/parser"
 )
 
@@ -12,6 +16,9 @@ import (
 // between gottp and Python TTP.
 type allowlistParityCase struct {
 	template, data string
+	// inputs, when set, are named inputs given in place of data, in
+	// order (a multi-input parser's captures).
+	inputs [][2]string
 }
 
 // allowlistParity holds a case for every feature of every template
@@ -55,6 +62,20 @@ S    {{ prefix | PREFIX }} via {{ next_hop | IP }}
 C    {{ prefix | PREFIX }} is directly connected, {{ interface }}
 </group>`,
 		data: "S    198.51.100.0/24 via 192.0.2.254\nC    192.0.2.0/24 is directly connected, Gi0/0\n",
+	},
+	// The groups' order isn't the inputs' name order: the output follows
+	// the groups.
+	"attr:input": {
+		template: `<group name="ver" input="version">
+Example OS Software, Version {{ version }}
+</group>
+<group name="interfaces*" input="interfaces">
+{{ name }} {{ ip | IP }} {{ status }}
+</group>`,
+		inputs: [][2]string{
+			{"interfaces", "Gi0/0 192.0.2.1 up\nGi0/1 198.51.100.7 down\n"},
+			{"version", "Example OS Software, Version 1.2(3)A\n"},
+		},
 	},
 	"depth:3": {
 		template: `<group name="vrfs">
@@ -289,6 +310,10 @@ func TestAllowlistParity(t *testing.T) {
 			continue // TestAllowlistParityCoversEveryFeature reports it
 		}
 		t.Run(f, func(t *testing.T) {
+			if c.inputs != nil {
+				runInputsComparison(t, c.template, c.inputs)
+				return
+			}
 			RunComparison(t, "allowlist_"+f, c.template, c.data, nil, nil)
 		})
 	}
@@ -320,4 +345,51 @@ Header {{ _start_ }}
 {{ a | WORD }} {{ b | DIGIT }}
 </group>
 </group>`, "Section 1\nHeader\nfoo 1\nbar 2\n", nil, nil)
+}
+
+// runInputsComparison compares gottp and Python TTP on named inputs: the
+// inputs are added in the given order and in reverse, which must not
+// change either's output. Both compile the same template text.
+func runInputsComparison(t *testing.T, template string, inputs [][2]string) {
+	t.Helper()
+	root, err := getProjectRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := gottp.Inputs{}
+	for _, i := range inputs {
+		in[i[0]] = i[1]
+	}
+	// Both engines get the template text as it is, as the parser library
+	// compiles it: no per_input wrapper (RunComparison adds one, but
+	// per_input is both engines' default, and a parser's template.ttp
+	// carries none).
+	ct, err := gottp.CompileTemplate(template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goResult, err := ct.Parse(in, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reversed := make([][2]string, len(inputs))
+	for i, x := range inputs {
+		reversed[len(inputs)-1-i] = x
+	}
+	for _, order := range [][][2]string{inputs, reversed} {
+		arg, _ := json.Marshal(order)
+		cmd := exec.Command(pythonBin(), filepath.Join(root, "test", "comparison", "python_runner.py"), "--template", template, "--inputs", string(arg))
+		cmd.Dir = root
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("python ttp: %v", err)
+		}
+		var pyResult any
+		if err := json.Unmarshal(out, &pyResult); err != nil {
+			t.Fatalf("python ttp output: %v\n%s", err, out)
+		}
+		if equal, diff := compareResults(pyResult, []any{goResult}, false); !equal {
+			t.Errorf("inputs added in order %v:\n%s", order, diff)
+		}
+	}
 }

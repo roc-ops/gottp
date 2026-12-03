@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,16 +268,35 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 		in := func(rel string) string { return path.Join(dir, rel) }
 		sample := in(parser.SamplesDir + "/" + r.Sample + ".txt")
 		expected := in(parser.ExpectedDir + "/" + r.Sample + ".json")
+		// A multi-input parser's sample is a folder of captures.
+		captures := func(name string, inputs map[string]string) []string {
+			var out []string
+			for _, n := range slices.Sorted(maps.Keys(inputs)) {
+				out = append(out, in(parser.SamplesDir+"/"+name+"/"+n+".txt"))
+			}
+			return out
+		}
+		sampleFiles := []string{sample}
+		if r.Inputs != nil {
+			sampleFiles = captures(r.Sample, r.Inputs)
+		}
 		parts := strings.SplitN(strings.TrimPrefix(rest, "/"), "/", 3)
 		field := parts[0]
 		c := leafCtx{scoped: true, parserDir: dir}
 		switch field {
 		case "input":
 			c.scopes = []string{sample}
+		case "inputs":
+			c.scopes = sampleFiles
+			if len(parts) > 1 {
+				if _, ok := r.Inputs[unescapePointer(parts[1])]; ok {
+					c.scopes = []string{in(parser.SamplesDir + "/" + r.Sample + "/" + unescapePointer(parts[1]) + ".txt")}
+				}
+			}
 		case "approved_output":
 			c.scopes = []string{expected}
 		case "output":
-			c.scopes = []string{sample, expected}
+			c.scopes = append(append([]string{}, sampleFiles...), expected)
 		case "template":
 			c.scopes = []string{in(parser.TemplateFile)}
 			c.mode = modeTemplate
@@ -287,14 +308,22 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 		case "context_samples":
 			if len(parts) > 1 {
 				if j, err := strconv.Atoi(parts[1]); err == nil && j < len(r.ContextSamples) {
-					c.scopes = []string{in(parser.SamplesDir + "/" + r.ContextSamples[j].Name + ".txt")}
+					if cs := r.ContextSamples[j]; cs.Inputs != nil {
+						c.scopes = captures(cs.Name, cs.Inputs)
+					} else {
+						c.scopes = []string{in(parser.SamplesDir + "/" + cs.Name + ".txt")}
+					}
 				}
 			}
 		default:
 			// failures and the rest quote what the report carries.
-			c.scopes = []string{sample, expected, in(parser.TemplateFile), in(parser.SchemaFile)}
+			c.scopes = append(append([]string{}, sampleFiles...), expected, in(parser.TemplateFile), in(parser.SchemaFile))
 			for _, cs := range r.ContextSamples {
-				c.scopes = append(c.scopes, in(parser.SamplesDir+"/"+cs.Name+".txt"))
+				if cs.Inputs != nil {
+					c.scopes = append(c.scopes, captures(cs.Name, cs.Inputs)...)
+				} else {
+					c.scopes = append(c.scopes, in(parser.SamplesDir+"/"+cs.Name+".txt"))
+				}
 			}
 		}
 		if r.Sample == "" {
@@ -323,6 +352,11 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 			}
 		}
 		s.fieldJSON(name, data, sub, skip, tags, dyn, ctxOf)
+		if multiInputReport(r) {
+			// Loud: a set of captures can't be checked by variable yet.
+			s.problem(name, "report %d (%s): %s", i, r.Parser.Path, MultiInputReportMessage)
+			continue
+		}
 		texts := []string{prefix + "input"}
 		for j := range r.ContextSamples {
 			texts = append(texts, prefix+"context_samples/"+strconv.Itoa(j)+"/input")
@@ -446,4 +480,18 @@ func IsBlocked(err error) (*Result, bool) {
 		return b.Result, true
 	}
 	return nil, false
+}
+
+// multiInputReport reports whether r is a multi-input parser's failure
+// report: it names the parser by name, or carries a set of captures.
+func multiInputReport(r parser.FailureReport) bool {
+	if r.Parser.Name != "" || r.Inputs != nil || len(r.ExpectEmptyInputs) > 0 {
+		return true
+	}
+	for _, cs := range r.ContextSamples {
+		if cs.Inputs != nil {
+			return true
+		}
+	}
+	return false
 }

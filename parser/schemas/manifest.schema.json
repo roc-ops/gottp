@@ -84,7 +84,7 @@
         "created": {"$ref": "#/$defs/timestamp"},
         "accepted": {"$ref": "#/$defs/timestamp"},
         "human_edited": {"type": "boolean"},
-        "allowlist_version": {"description": "The template allowlist version the template was accepted under; gate 1 re-checks it against that version. Required for a generated template (heuristic, model or hybrid).", "enum": [1, 2]},
+        "allowlist_version": {"description": "The template allowlist version the template was accepted under; gate 1 re-checks it against that version. Required for a generated template (heuristic, model or hybrid).", "enum": [1, 2, 3]},
         "reference_doc": {
           "type": "object",
           "additionalProperties": false,

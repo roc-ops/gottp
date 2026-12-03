@@ -41,6 +41,14 @@ const (
 	// RuleExpectEmpty: the sample is marked expect_empty, but the output
 	// has records.
 	RuleExpectEmpty = "expect-empty"
+	// RuleInputGroupName: two top-level data groups of a multi-input
+	// parser that read different inputs share a name (their first path
+	// segment), so one name would stand for two inputs' records.
+	RuleInputGroupName = "input-group-name"
+	// RuleInputOutputShape: a multi-input parser's output for a sample
+	// isn't one element per input (results="per_template", or an <input>
+	// tag), so gate 2 can't judge each input's records.
+	RuleInputOutputShape = "input-output-shape"
 	// RuleNonFiniteNumber: the output holds NaN or an infinity, which JSON
 	// can't hold (Python TTP writes them as NaN and Infinity, which aren't
 	// JSON). A gate 2 failure when gate 2 runs, else a gate 1 failure.
@@ -72,9 +80,6 @@ var ErrNoSchema = errors.New("the parser has no " + SchemaFile + ", so gate 2 do
 //
 // It returns ErrNoSchema for a parser without schema.yang.
 func (p *Parser) Gate2() (*Gate2Result, error) {
-	if p.Manifest.MultiInput() {
-		return nil, ErrMultiInputUnsupported
-	}
 	if p.Schema == nil {
 		return nil, ErrNoSchema
 	}
@@ -110,6 +115,9 @@ type engineRun struct {
 	schemaFailures []Failure
 	// unboundSchema is a check failure: a yang= binding with no schema.
 	unboundSchema *Failure
+	// inputOrder names, for a multi-input parser, the input each element
+	// of the output comes from (outputInputs); nil when it can't be told.
+	inputOrder []string
 }
 
 func (p *Parser) prepare() *engineRun {
@@ -123,6 +131,9 @@ func (p *Parser) prepare() *engineRun {
 	} else {
 		r.ct = ct
 		r.info = analyzeTemplate(text, cc)
+		if p.Manifest.MultiInput() {
+			r.inputOrder = r.outputInputs()
+		}
 	}
 
 	if p.bundle != nil {
@@ -168,7 +179,87 @@ func (p *Parser) prepare() *engineRun {
 	if bound {
 		r.schemaFailures = append(r.schemaFailures, r.uncovered()...)
 	}
+	if p.Manifest.MultiInput() {
+		r.schemaFailures = append(r.schemaFailures, r.sharedNames()...)
+	}
 	return r
+}
+
+// outputInputs names the input each element of a multi-input parser's
+// output comes from. The engine gives one element per input, in the order
+// the inputs are first named by the top-level groups' input= (group by
+// group, a comma list in its order; a name that isn't a declared input
+// gives no element), then the declared inputs no group names, sorted. An <input> tag adds and reorders inputs, so with one the order
+// can't be told (nil; gate 1's input-routing rule fails it).
+func (r *engineRun) outputInputs() []string {
+	if len(r.info.compiled.Inputs) > 0 {
+		return nil
+	}
+	var out []string
+	for _, g := range r.info.groups {
+		v, ok := inputAttr(g.cg)
+		if !ok {
+			continue
+		}
+		for _, n := range strings.Split(v, ",") {
+			// Only passed inputs give an element: the declared ones.
+			if n = strings.TrimSpace(n); r.p.Manifest.Inputs[n] != "" && !containsString(out, n) {
+				out = append(out, n)
+			}
+		}
+	}
+	for _, n := range r.p.Manifest.InputNames() {
+		if !containsString(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// sharedNames reports top-level data groups of a multi-input parser that
+// read different inputs but share a name (the first segment of the group's
+// path, without its "*"), which would stand for two inputs' records in
+// the schema. Void groups make no output and don't count. Each name is
+// reported once, at its second group.
+func (r *engineRun) sharedNames() []Failure {
+	type first struct {
+		input string
+		g     *tmplGroup
+	}
+	seen := map[string]first{}
+	reported := map[string]bool{}
+	var out []Failure
+	for _, g := range r.info.groups {
+		if g.void {
+			continue
+		}
+		input, _ := inputAttr(g.cg)
+		name := topName(g.cg)
+		f, ok := seen[name]
+		if !ok {
+			seen[name] = first{input, g}
+			continue
+		}
+		if f.input == input || reported[name] {
+			continue
+		}
+		reported[name] = true
+		out = append(out, Failure{Rule: RuleInputGroupName, Message: fmt.Sprintf("top-level groups %s (input=%q, template line %d) and %s (input=%q) share the name %q: two inputs' records may not share a top-level name, or one name in the schema stands for both; rename one", groupLabel(f.g.cg), f.input, f.g.tagLine, groupLabel(g.cg), input, name), TemplateLine: g.tagLine, TemplateText: r.templateLine(g.tagLine)})
+	}
+	return out
+}
+
+// topName is the name a top-level group's records get in the output: the
+// first segment of its name's path, without "*"; "_anonymous_" for a
+// group with no name.
+func topName(cg *compiler.CompiledGroup) string {
+	name := strings.TrimLeft(cg.Attributes["name"], "/")
+	name, _, _ = strings.Cut(name, ".")
+	name = strings.TrimRight(name, "*")
+	if name == "" {
+		return "_anonymous_"
+	}
+	return name
 }
 
 // uncovered reports each data group that is neither bound with yang= nor
@@ -249,7 +340,7 @@ func (r *engineRun) run(s Sample) *sampleRun {
 	if validate {
 		opts.YANGModules = r.mods
 	}
-	res, err := r.ct.ParseWithValidation(gottp.Inputs{sampleInput: string(s.Text)}, nil, r.p.Limits.parseOptions(opts))
+	res, err := r.ct.ParseWithValidation(s.engineInputs(), nil, r.p.Limits.parseOptions(opts))
 	if err != nil {
 		r.p.Limits.note(err)
 		out.parseFailure = &Failure{Rule: RuleParse, Message: err.Error(), Sample: s.Name}
@@ -267,12 +358,43 @@ func (r *engineRun) run(s Sample) *sampleRun {
 	out.output = json.RawMessage(b)
 	if validate {
 		out.gate2 = r.validationFailures(s.Name, res.ValidationResults)
+		if s.Inputs != nil {
+			out.gate2 = append(out.gate2, r.emptyInputs(s, res.Data)...)
+			return out
+		}
 		empty := emptyOutput(res.Data)
 		switch {
 		case empty && !s.Meta.ExpectEmpty.All:
 			out.gate2 = append(out.gate2, Failure{Rule: RuleEmptyOutput, Message: "no bound group made a record from this sample, so nothing in it was checked against " + SchemaFile + ": fix the template, or, if the command legitimately prints nothing to record, mark the sample expect_empty: true in " + ManifestFile, Sample: s.Name})
 		case !empty && s.Meta.ExpectEmpty.All:
 			out.gate2 = append(out.gate2, Failure{Rule: RuleExpectEmpty, Message: "the sample is marked expect_empty in " + ManifestFile + ", but the output has records: remove the mark, or fix the template", Sample: s.Name})
+		}
+	}
+	return out
+}
+
+// emptyInputs is gate 2's empty check on a multi-input parser's sample s,
+// input by input: each input's element of the output (data) must have a
+// record unless the sample lists the input under expect_empty, and must
+// have none if it does. When the elements can't be told apart (an <input>
+// tag, which gate 1 fails, or output of another shape, such as
+// results="per_template") it fails RuleInputOutputShape rather than
+// judging the output as a whole.
+func (r *engineRun) emptyInputs(s Sample, data any) []Failure {
+	listed := s.Meta.ExpectEmpty.Inputs
+	elems, ok := data.([]any)
+	if !ok || r.inputOrder == nil || len(elems) != len(r.inputOrder) {
+		return []Failure{{Rule: RuleInputOutputShape, Message: fmt.Sprintf("the output isn't one element per input (%d declared), so gate 2 can't tell which input's capture made which records, or judge expect_empty: route each top-level group to one declared input, and drop results=\"per_template\" and any <input> tag", len(s.Inputs)), Sample: s.Name}}
+	}
+	var out []Failure
+	for i, name := range r.inputOrder {
+		empty := emptyOutput(elems[i])
+		cmd := r.p.Manifest.Inputs[name]
+		switch {
+		case empty && !containsString(listed, name):
+			out = append(out, Failure{Rule: RuleEmptyOutput, Message: fmt.Sprintf("no bound group made a record from this sample's %q capture (%s), so nothing in it was checked against %s: fix the template, or, if the command legitimately prints nothing to record, list %q under the sample's expect_empty in %s", name, cmd, SchemaFile, name, ManifestFile), Sample: s.Name, Input: name})
+		case !empty && containsString(listed, name):
+			out = append(out, Failure{Rule: RuleExpectEmpty, Message: fmt.Sprintf("the sample lists %q under expect_empty in %s, but the output from its %q capture (%s) has records: remove it from the list, or fix the template", name, ManifestFile, name, cmd), Sample: s.Name, Input: name})
 		}
 	}
 	return out

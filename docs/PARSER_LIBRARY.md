@@ -127,7 +127,7 @@ Identity:
 | `created`, `accepted` | RFC 3339 timestamps. |
 | `human_edited` | Whether a person edited the template. |
 | `reference_doc` | `name` and `hash` (`sha256:<hex>`) of the vendor documentation used; never its text. |
-| `allowlist_version` | The template allowlist version the template was accepted under (`1` or `2`). Required when `generator` is `heuristic`, `model` or `hybrid`. Gate 1 re-checks the template against this version, so a later allowlist never quietly changes the verdict on an older parser. A human-made parser without it is checked against the latest version. |
+| `allowlist_version` | The template allowlist version the template was accepted under (`1`, `2` or `3`). Required when `generator` is `heuristic`, `model` or `hybrid`. Gate 1 re-checks the template against this version, so a later allowlist never quietly changes the verdict on an older parser. A human-made parser without it is checked against the latest version. |
 | `previous` | The earlier revision's provenance, kept when a parser is replaced. |
 
 `samples` holds one entry per `samples/<name>.txt`, keyed by `<name>` (a lowercase letter or digit, then lowercase letters, digits, `.`, `_` or `-`; lowercase only, so two names can never clash on a case-insensitive file system):
@@ -170,9 +170,9 @@ Every error names its file, relative to the library root. `library.Load` checks 
 
 ## Multi-input parsers
 
-> **In progress.** This is the first of eight slices of [#477](https://github.com/roc-ops/gottp/issues/477). gottp loads multi-input parsers and checks their folders, but can't yet check, parse, approve, anonymize or add samples to them. Until it can, every check fails them and the sample guard blocks their samples.
+> **In progress.** Slices 1 and 2 of eight of [#477](https://github.com/roc-ops/gottp/issues/477) are in: gottp loads multi-input parsers, checks them (gate 1, gate 2 and the compare) and parses a set of captures with them. It can't yet approve, stamp, anonymize or add samples to them, and the sample guard still blocks their samples and their failure reports.
 
-A multi-input parser reads the output of several commands from one device, together, into one output document. Its template routes each top-level group to one input with the group attribute `input="<name>"`, and the output holds one element per input, inputs sorted by name.
+A multi-input parser reads the output of several commands from one device, together, into one output document. Its template routes each top-level group to exactly one input with the group attribute `input="<name>"`. The output holds one element per input, in the order the template's top-level groups first name the inputs (as gottp and Python TTP both order them; it is not the input names' order). So moving a group above another reorders the output, and the approved outputs must be approved again.
 
 ```yaml
 format_version: 2
@@ -195,6 +195,17 @@ samples:
     version_source: unknown
     expect_empty: [interfaces]         # a list of inputs, not true
 ```
+
+```
+<group name="interfaces*" input="interfaces">
+{{ name }} {{ ip }} {{ status }}
+</group>
+<group name="ver" input="version">
+Example OS Software, Version {{ version }}
+</group>
+```
+
+gives `[{"interfaces": [...]}, {"ver": {...}}]`: the `interfaces` capture's records, then the `version` capture's.
 
 ```
 interfaces-with-version/
@@ -220,12 +231,23 @@ Each kind refuses the other's fields by their presence, even with an empty value
 
 The loader also fails on, for a multi-input parser: a file directly under `samples/`; a sample folder with no manifest entry, or an entry with no folder; a missing capture of a declared input (a command that printed nothing is an empty capture listed under `expect_empty`); a capture of an undeclared input, a non-`.txt` file or a folder inside a sample folder. A single-command parser still refuses a folder under `samples/`.
 
-What gottp does with one today:
+### Checking a multi-input parser
 
-- **Check and the test runner** fail it with the parser-level failure `multi-input-unsupported`: every sample fails, and there is one failure report, about the parser alone. The test runner counts it as failed, never as passed or unapproved, even when its template is model-made. `Parse` and `Approve` fail the same way, and `Approve` returns no files. `Gate1`, `Gate2`, `Captures`, `InferSchema` and `AddSample` return `parser.ErrMultiInputUnsupported`.
-- **The sample guard** still runs its pattern layer on each capture, but its field layer can't parse a set of captures yet: each selected capture and approved output is a problem (`guard.MultiInputMessage`), which blocks. So no zip export, MCP reply or guarded export carries them.
+`Check`, `Gate1`, `Gate2` and the test runner run on a multi-input parser as on any other, over its sample sets:
+
+- **Gate 1** parses each sample set as one parse, each capture under its input's name, and runs every line rule on each capture's own lines. A failure seen in a capture carries `input` (the input's name) with `sample`, and its `lines` are that capture's.
+- **`input-routing`** (gate 1, every template, generated or not): every top-level group, `void` included, has exactly one `input=` naming a declared input; every declared input is read by at least one top-level group; no nested group has `input=` (TTP ignores it there); and the template has no `<input>` tag. A group with no `input=` would parse every capture, so it's refused. These are parser-level failures, at the group's `<group>` line (an unread input has no template line). The rule applies only to multi-input parsers: on a single-command parser `input=` is a template allowlist breach, as it was before version 3 (a failure for a generated template, a warning for a person-made one).
+- **Gate 2** judges each input's element of the output: an input not listed under the sample's `expect_empty` whose element has no record fails `empty-output`, and a listed one with records fails `expect-empty`; each failure carries `input`. `yang=` binding coverage is judged over every top-level group, whatever its input. `input-group-name`: two top-level data groups that read different inputs may not share a name (the first segment of the group's path, without `*`), so one name in the schema can't stand for two inputs' records. Void groups don't count. `input-output-shape`: when a sample set's output isn't one element per input (for example `<template results="per_template">`, or an `<input>` tag), gate 2 can't tell which input made which records, so it fails the sample rather than judging the output as a whole.
+- **The compare** is unchanged: one approved output per sample set, `expected/<name>.json`, compared with the set's one output document.
+- **Failure reports** carry the set as `inputs` (input name to capture text, an empty capture kept as `""`) in place of `input`, and `expect_empty_inputs` in place of `expect_empty`. A context sample is a set too: `inputs` with `input` empty.
+- **`(*parser.Parser).ParseInputs(name, inputs, opts)`** is `Parse` for a set of captures: `inputs` maps every declared input's name to its capture (no other, and none missing; an empty capture is a command that printed nothing), and `opts.ExpectEmptyInputs` lists the inputs whose capture legitimately has nothing to record. `Parse` refuses a multi-input parser (`parser.ErrMultiInputParse`), and `ParseInputs` a single-command one (`parser.ErrNotMultiInput`). On the command line: `gottp parse <parser> --input interfaces=intf.txt --input version=ver.txt [--name <set>] [--expect-empty-input <input>]...`. The editor's engine has `engineParseInputs`.
+
+What gottp doesn't do with one yet:
+
+- **Approve** fails it with the parser-level failure `multi-input-unsupported` and returns no files; **stamp** refuses a selection holding one (`parser.ErrMultiInputUnsupported`), even when its tests pass. So in a test run its samples are unapproved unless their approved outputs were written by hand: a person-made parser fails as unapproved, and a model-made one is unapproved. `Captures`, `InferSchema` and `AddSample` return `parser.ErrMultiInputUnsupported`.
+- **The sample guard** still runs its pattern layer on each capture, but its field layer can't parse a set of captures yet: each selected capture and approved output is a problem (`guard.MultiInputMessage`), which blocks. A failure report of a multi-input parser (one that carries a set) is a problem too (`guard.MultiInputReportMessage`), so `gottp test --reports`, any `--format json` output holding one, and MCP replies holding one are blocked. So no zip export, MCP reply or guarded export carries a capture.
 - **The anonymizer** refuses the parser. An `--anonymize` MCP server leaves it out of its copy (`LeftOutMessage`).
-- **MCP** withholds it: `read_parser` and `check` are blocked by the guard, and a sample name or a draft template on it is refused with `WithheldMessage`. `list_parsers` shows it by `name`, failing. Result documents name it with `parser.name` in place of `parser.command`.
+- **MCP** withholds it: `read_parser` and `check` are blocked by the guard, and a sample name or a draft template on it is refused with `WithheldMessage`. `list_parsers` shows it by `name`. Result documents name it with `parser.name` in place of `parser.command`.
 - **The library digest and zip import** treat sample folders as ordinary files.
 - **Schema bundles** leave it out, listed as skipped with `the parser is a multi-input parser, which schema bundles don't carry yet` (`library.SkipMultiInput`), so a multi-input parser with a `schema.yang` doesn't block its platform's bundle.
 - **The editor** lists it, by `name`, but can't open it yet: it shows `Multi-input parsers can't be opened in the editor yet (#477)` and the parser read-only (template and samples), runs no check on it, and makes no change set for it. Add sample, Approve, Generate and Save are off for it. The engine's load result marks it `multi_input: true` and gives its samples no `path`, so nothing in the editor can write over a sample folder.
@@ -269,8 +291,9 @@ Gate 1 compiles the template with `CompileOptions.Sandbox`, parses each sample w
 | `double-match` | A sample line is matched by more than one group, `void` or data. A match `exclude` invalidates doesn't count; a match TTP drops does. This catches the fake header record (a data row that also matches a header a `void` group ignores) and a nested data row that also matches its parent's start line (`Section 1` captured as `{a: Section, b: 1}`, which loses the parent's own value). |
 | `dropped-match` | A sample line a data group matched has captured values that never reach the output. TTP keeps a record's first value of each name, so a second ` ip address {{ ip \| IP }} {{ mask \| IP }}` line under one `interface {{ name }}` is matched and silently dropped, in gottp and Python TTP alike. |
 | `allowlist` | The template uses a feature outside the template allowlist (below). |
+| `input-routing` | The template's `input=` routing doesn't fit the parser. A [multi-input parser](#multi-input-parsers)'s template routes every top-level group, `void` included, to exactly one declared input with `input=`, reads every declared input, has no `input=` on a nested group and no `<input>` tag. It fails every template, generated or not. It applies only to multi-input parsers; a single-command parser's `input=` is an `allowlist` breach. |
 
-Each failure carries the rule, a message, the sample's name, the 1-based sample line numbers, and the 1-based line of `template.ttp` with its text (when a template line applies). Failures are sorted: template failures first by template line, then sample failures by sample, line and rule.
+Each failure carries the rule, a message, the sample's name, the 1-based sample line numbers, and the 1-based line of `template.ttp` with its text (when a template line applies). A failure seen in one capture of a multi-input parser's sample also carries `input`, the input's name; its line numbers are that capture's. Failures are sorted: template failures first by template line, then sample failures by sample, line and rule.
 
 ```json
 {"rule": "uncaptured-digits", "message": "digit-bearing token \"1/0\" is not inside a captured variable",
@@ -284,7 +307,7 @@ The template allowlist is versioned data owned by gottp ([`parser/allowlists/`](
 | | Allowed |
 |---|---|
 | Tags | `<template>` (one optional wrapper, with no attributes) and `<group>`. Not `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>`, `<doc>`, or a `<template>` inside a `<template>`. |
-| Group attributes | `name`, `void` (empty: `void=""`), `method="table"`, `yang`. |
+| Group attributes | `name`, `void` (empty: `void=""`), `method="table"`, `yang`. Version 3 adds `input="<one declared input>"`, only on a multi-input parser's top-level groups; gate 1's `input-routing` rule enforces where, for every template, so the allowlist doesn't repeat it as a breach. On a single-command parser `input=` stays a breach under version 3, as under 1 and 2. |
 | Nesting | At most 3 levels of groups. |
 | Indicators | `_start_`, `_end_`, `_exact_`. (Version 1 also lists `_line_`, but gate 1's `ignore-pattern` and `catch-all` rules forbid it everywhere, so version 2 drops it.) |
 | Patterns | `DIGIT`, `WORD`, `PHRASE`, `ORPHRASE`, `ROW`, `IP`, `IPV6`, `PREFIX`, `PREFIXV6`, `MAC`, and `re("<regex>")` with the regex quoted inline. |
@@ -297,7 +320,7 @@ Everything else is outside it: value rewriting (`replace`, `resub`, `sformat`, `
 
 **No regex alternation.** A generated template can't use `|` in a regex: `|` splits a variable's function chain, so `re("up|down")` is read as `re("up` and `down")`, and the usual escape, a named regex in `<vars>`, is not allowed. Write one regex per template line, or a class that covers the values (`re("[a-z]+")`).
 
-Version 1 is the allowlist as first decided, with no filters. Version 2 adds the header exception and drops `_line_`. A template whose data row also matches the header line gets a fake header record, which gate 1 fails (`double-match`). `exclude("Interface")` on the data row's first variable drops it:
+Version 1 is the allowlist as first decided, with no filters. Version 2 adds the header exception and drops `_line_`. Version 3 adds `input=` for [multi-input parsers](#multi-input-parsers) and is otherwise version 2: a single-command template gets the same verdict under either, and a template accepted under version 2 stays strict under it. `<input>` tags stay out. A human-made parser that records no allowlist version is checked against the latest, now 3. A template whose data row also matches the header line gets a fake header record, which gate 1 fails (`double-match`). `exclude("Interface")` on the data row's first variable drops it:
 
 ```
 <group void="">
@@ -324,8 +347,10 @@ Every allowed feature except `yang` gives the same output in gottp and Python TT
 | `schema-binding` | No group binds to the schema's module with `yang="<module>:<path>"`, a `yang=` names another module, or a data group is neither bound with `yang=` nor inside a bound group (so some output would go unchecked). Void groups make no output and don't count. Only the outermost uncovered group is reported. |
 | `yang-error` | The output breaks the schema: a missing mandatory leaf, a value outside its type, a path that names no node. |
 | `yang-warning` | YANG validation warns about the output: a field the schema doesn't define, a list entry without its key. |
-| `empty-output` | No bound group made a record from the sample (the output is `[{}]`), so nothing in it was checked, and the sample isn't marked `expect_empty`. |
-| `expect-empty` | The sample is marked `expect_empty`, but the output has records. |
+| `empty-output` | No bound group made a record from the sample (the output is `[{}]`), so nothing in it was checked, and the sample isn't marked `expect_empty`. For a multi-input parser it is judged per input: an input's element of the output has no record and the sample's `expect_empty` doesn't list the input (the failure carries `input`). |
+| `expect-empty` | The sample is marked `expect_empty`, but the output has records. For a multi-input parser: an input the sample's `expect_empty` lists has records in its element. |
+| `input-group-name` | A multi-input parser's top-level data groups that read different inputs share a name (the first segment of the group's path, without `*`). Void groups don't count. |
+| `input-output-shape` | A multi-input parser's output for a sample set isn't one element per input (`results="per_template"`, or an `<input>` tag), so gate 2 can't judge each input's records. |
 | `non-finite-number` | The output holds NaN or an infinity (for example `to_float` of `nan`), which JSON can't hold. Python TTP writes `NaN` and `Infinity`, which aren't JSON, so gottp fails loudly instead. This is a gate 2 failure when gate 2 runs, otherwise a gate 1 failure. |
 
 The output is written as Python TTP writes JSON: a float that is a whole number keeps its `.0` (`to_float` of `3` is `3.0`, `to_int` is `3`), other floats are written as Python's `repr` writes them (`1e+20`), and `&`, `<` and `>` are written as they are. Keys are sorted and the output is compact (no spaces). A non-ASCII character is written as a `\uXXXX` escape, as Python's `json.dumps` writes it.
@@ -369,15 +394,17 @@ Parser-level failures (gate 1 template failures, gate 2 `schema-module` and `sch
 
 An ad-hoc sample has no manifest entry, so nothing marks it `expect_empty`: output with no record fails gate 2 unless `opts.ExpectEmpty` is set (`gottp parse --expect-empty`).
 
+A multi-input parser parses a set of captures with `(*parser.Parser).ParseInputs(name, inputs, opts)` instead, with `opts.ExpectEmptyInputs` (`gottp parse <parser> --input <name>=<file>... --expect-empty-input <input>`); see [Multi-input parsers](#checking-a-multi-input-parser).
+
 ### Failure reports
 
 Every failing sample gets a failure report: enough to reproduce the failure without the parser folder. It holds:
 
 - the parser's identity;
-- the sample's name and text, and `expect_empty` when the sample was marked;
+- the sample's name and text, and `expect_empty` when the sample was marked. A multi-input parser's report carries the set in `inputs` (input name to capture text) and the marked inputs in `expect_empty_inputs`;
 - the template and the schema;
 - the template allowlist version, and the provenance that decides whether an allowlist breach fails or warns: `generator`, `human_edited` and the resulting `strict_allowlist`;
-- `context_samples`: the parser's other samples whose lines a template-level gate 1 rule needs. For each `exclude()` text that the sample's own ignored lines don't hold, it carries one sample whose ignored lines do. A sample without the table header needs one to keep the exclude exception;
+- `context_samples`: the parser's other samples whose lines a template-level gate 1 rule needs. For each `exclude()` text that the sample's own ignored lines don't hold, it carries one sample whose ignored lines do. A sample without the table header needs one to keep the exclude exception. A multi-input parser's context sample is a set (`inputs`, with `input` empty);
 - the approved output and the output;
 - every failing rule: the parser-level failures first, then the sample's gate 1, gate 2 and compare failures.
 
@@ -391,7 +418,7 @@ The report carries the sample's text in full, so it holds real device data. Repo
 
 A result run over a library carries the library's `library_id` (the `id` in `library.yaml`) and `library_digest`, so it says which library state was tested. A check result and every failure report in it carry both, as does a `gottp parse` result and its report (`SetLibrary`). A result of a standalone parser has neither. Both fields are optional, so the format version stays 1. The JSON Schema, versioned with gottp, is [`parser/schemas/result.schema.json`](../parser/schemas/result.schema.json) (`parser.ResultSchema()`). Its `$defs` also describe `parser.Gate1Result`, `parser.Gate2Result` and a difference.
 
-Every failure, of any gate or the compare, is one `parser.Failure`: `rule`, `message`, and when they apply `sample`, `lines`, `template_line`, `template_text`, `validation` (gate 2) and `differences` (`output-mismatch`). Gate 1's failures keep their JSON field names; `validation` and `differences` are new optional fields.
+Every failure, of any gate or the compare, is one `parser.Failure`: `rule`, `message`, and when they apply `sample`, `input` (a multi-input parser's capture), `lines`, `template_line`, `template_text`, `validation` (gate 2) and `differences` (`output-mismatch`). Gate 1's failures keep their JSON field names; `validation` and `differences` are new optional fields.
 
 ```json
 {
@@ -507,7 +534,7 @@ The result is an `approve` document in the result format (`parser.ApproveResult`
 
 ### Stamp
 
-`library.Stamp(fsys, opts)` re-stamps `provenance.gottp_version` on the selected parsers, after a test run over the same selection (`library.Test`, same paths) shows that every test case still passes unchanged. If anything fails (a check, an unapproved sample, a library problem, or paths that match no parser), it refuses and returns no file. Otherwise it returns the manifest of each parser whose stamp differs, with only `gottp_version` changed. `accepted` stays, since no output is newly approved. Parsers already stamped with this version are listed as current. The library is read once, so the manifests written are the ones the run checked. The result is a `stamp` document (`library.StampResult`) holding the test run.
+`library.Stamp(fsys, opts)` re-stamps `provenance.gottp_version` on the selected parsers, after a test run over the same selection (`library.Test`, same paths) shows that every test case still passes unchanged. If anything fails (a check, an unapproved sample, a library problem, or paths that match no parser), it refuses and returns no file. A selection holding a [multi-input parser](#multi-input-parsers) is an error (`parser.ErrMultiInputUnsupported`) until approve supports them. Otherwise it returns the manifest of each parser whose stamp differs, with only `gottp_version` changed. `accepted` stays, since no output is newly approved. Parsers already stamped with this version are listed as current. The library is read once, so the manifests written are the ones the run checked. The result is a `stamp` document (`library.StampResult`) holding the test run.
 
 ### Manifest edits
 
@@ -902,7 +929,7 @@ cd cmd/gottp && go build -o gottp .
 | `gottp init [--name <name>] [--description <text>] [--dry-run] [<dir>]` | Writes `library.yaml` with a fresh `id` into `<dir>` (default: the current folder). Refuses a folder holding anything but dotfiles, and a folder inside another library. The name defaults to the folder's name. |
 | `gottp info [--library <dir>]` | Prints the name, `id`, `format_version`, digest and parser counts per platform and software version. When the library's write lock is held it says, on stderr, who holds it (and whether it is stale), as a refused writer would. |
 | `gottp mcp [--library <dir>] [--allow-write] [--anonymize]` | Serves the library to an external LLM over MCP on stdio: stdout carries only MCP messages, and everything else goes to stderr. `save_parser` is offered only with `--allow-write`; `--anonymize` builds every response from a self-checked anonymized copy, with the library's key, and fails at startup (exit 2) when there is none. The two flags can't be used together: the server refuses to start (exit 2). See [The MCP server](#the-mcp-server). |
-| `gottp parse [--library <dir>] [--expect-empty] <parser> <sample-file>` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file and prints the output as indented JSON on stdout, with each failure and warning on stderr. It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id (a leading `./` and a trailing `/` are dropped); the sample file can be anywhere, and its name without the extension is the sample name (the whole name for a file such as `.txt`). `--expect-empty` says the sample legitimately has nothing to record. With `--format json` it prints a `parse` result; when the result carries a failure report, the sample guard checks it first, and on a block prints the `guard` result in its place and exits 3. A broken library is exit 2, even when the named parser loads. |
+| `gottp parse [--library <dir>] [--expect-empty] <parser> <sample-file>`, or for a multi-input parser `gottp parse [--library <dir>] [--name <name>] [--expect-empty-input <input>]... <parser> --input <name>=<file>...` | Runs gate 1 and gate 2 (when the parser has a schema) on any sample file, or on a [multi-input parser](#multi-input-parsers)'s set of captures (one `--input` for each declared input, and no sample file; the set is named by `--name`, default `set`, and `--expect-empty-input` marks an input whose capture legitimately has nothing to record), and prints the output as indented JSON on stdout, with each failure and warning on stderr (a capture's failure names the set and the input: `set lab, input version line 2`). It doesn't compare and writes nothing. Exit 1 on a gate failure. `<parser>` is a parser id (a leading `./` and a trailing `/` are dropped); the sample file can be anywhere, and its name without the extension is the sample name (the whole name for a file such as `.txt`). `--expect-empty` says the sample legitimately has nothing to record. With `--format json` it prints a `parse` result; when the result carries a failure report, the sample guard checks it first, and on a block prints the `guard` result in its place and exits 3. A broken library is exit 2, even when the named parser loads. |
 | `gottp parser new [--library <dir>] --platform <name> --version <v> --command <cmd> --template <file> [--dry-run]` | A person step. Creates a new, human-made parser from a template (see [Adding a sample](#adding-a-sample)): `manifest.yaml` and `template.ttp`, plus `platform.yaml` for a new platform. It refuses (exit 2, writing nothing) an existing parser, a platform written differently from its `platform.yaml`, an identity the sample guard flags as a name, a template that doesn't compile with `Sandbox`, and a library that doesn't load. Each file is written to a temporary file, then linked into place, never over an existing file, with the manifest last. Every write goes through an `os.Root` at the library, never through a symlinked folder. If a write fails, the files and folders it made are removed. A crash part way can still leave files without their manifest; the loader then names them, so delete them. Then it runs the sample guard over the new files and lists the findings, masked; it still exits 0. `--dry-run` shows the files and the findings and writes nothing. With `--format json` it prints the `parser-new` result with the `guard` result in it. Its top-level `library_digest` is the library's digest before the write (what the engine read); `guard.library_digest` is the digest after it, of the library the guard scanned (with `--dry-run`, the library with the new files in place). |
 | `gottp sample add [--library <dir>] <parser> <file> [--name <name>] [--version <v> (--evidence <file> \| --asserted)] [--expect-empty] [--dry-run]` | A person step. Adds the file as an unapproved sample of the parser (see [Adding a sample](#adding-a-sample)). The name defaults to the file's name without its extension, cleaned. Without `--version` the sample's version is `unknown`. `--version` needs `--evidence <file>` (stored as `evidence/<name>-version.txt`) or `--asserted`. It refuses (exit 2, writing nothing) a name the sample guard flags; give another `--name`. It writes as `parser new` does, the manifest last. It refuses (exit 2, writing nothing) when the library's files changed while it ran, and when the manifest changed just before its own went in, and holds the library's write lock throughout, so another gottp writer can't slip in between that check and the rename. Then it runs the sample guard over the files it wrote, the manifest included, and lists the findings, masked, with how to anonymize or accept them. It still exits 0, since a raw sample may be kept locally. `--dry-run` shows the files and the findings and writes nothing. With `--format json` it prints the `sample-add` result with the `guard` result in it. Its top-level `library_digest` is the library's digest before the write (what the engine read); `guard.library_digest` is the digest after it, of the library the guard scanned (with `--dry-run`, the library with the new files in place). |
 | `gottp schema infer [--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <parser>` | Runs the schema inferrer on a parser and writes `schema.yang` and the template with its `yang=` binding, each atomically (a temporary file, then a rename). It refuses when the parser already has a `schema.yang`, even with `--dry-run`, unless `--replace` is given. A file whose bytes don't change is left alone and reported as unchanged. `--revision` defaults to today (UTC). `--dry-run` prints each file it would write, with its contents, and writes nothing; with `--format json` it prints the module, namespace and files with their contents. A schema the inferrer can't infer, or that fails gate 2, is exit 1 with the failures on stderr, and nothing is written. |
@@ -1042,7 +1069,7 @@ The Library panel's header shows the mode (`Folder: <name>` or `Working copy`), 
 
 **Saving.** Edits to a parser's template and samples stay in the editor until you press **Save parser** (or Ctrl/Cmd+S); there is no autosave. A parser with unsaved edits has a dot in the tree, and leaving the page asks first. Each save is one named change set (the files and a reason such as `edit <parser>: template.ttp`). The editor records each file's SHA-256 when it reads the library; Save re-reads the files it is about to write and refuses if any changed since (another program, such as `gottp` or git, wrote them), offering a diff or a reload from disk. Nothing is written. In the working copy the check and the write are one IndexedDB transaction. A folder save first checks the `gottp` command's write lock (`.gottp.lock` at the library's top; see [The `gottp` command](#the-gottp-command)): while it is there the save is refused, naming the command, process and host that hold it when the file says, and nothing is written. The editor checks the lock but can't take it: the File System Access API has no exclusive create (or hard link), so a `gottp` command that starts while the editor is saving isn't kept out, and a program writing the same file in the moment between the re-read and the write still goes unnoticed. A folder save writes each file atomically, as `gottp` does, not the change set: if a file fails to write, the editor lists the files saved and those not saved, which keep their unsaved edits. Focusing the tab re-reads the library and refreshes the tree and the marks; files you have unsaved edits of keep the hash they were read with, so saving over a change made since is still refused. Only library files are written: no editor state, cache or test result ever goes into the library. A sample that isn't valid UTF-8 or starts with a byte order mark is shown read-only and parsed from its own bytes, since a text area can't hold it byte for byte.
 
-**The engine decides.** Every mark, verdict, digest and import check comes from the engine through the WebAssembly bridge (`editor/wasm/bridge`): stateless calls over the files the editor passes in (`engineLoad`, `engineTest`, `engineCheck`, `engineParse`, `engineImportZip`, and the person steps' calls below). Their results are the engine's JSON, the same as `gottp … --format json` gives for the same files. With a library open, the scratch pad's own YANG validation markers are off; the engine's gate 2 (which counts YANG warnings as failures) is shown instead.
+**The engine decides.** Every mark, verdict, digest and import check comes from the engine through the WebAssembly bridge (`editor/wasm/bridge`): stateless calls over the files the editor passes in (`engineLoad`, `engineTest`, `engineCheck`, `engineParse`, `engineParseInputs` (a multi-input parser's set of captures; the editor doesn't call it yet), `engineImportZip`, and the person steps' calls below). Their results are the engine's JSON, the same as `gottp … --format json` gives for the same files. With a library open, the scratch pad's own YANG validation markers are off; the engine's gate 2 (which counts YANG warnings as failures) is shown instead.
 
 The editor's storage is one store interface (`editor/js/library-store.js`) with two implementations, the folder store and the working-copy store; a git-backed store can be added as a third.
 

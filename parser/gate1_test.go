@@ -671,10 +671,10 @@ func TestGate1Deterministic(t *testing.T) {
 }
 
 func TestAllowlistVersions(t *testing.T) {
-	if got := parser.AllowlistVersions(); !reflect.DeepEqual(got, []int{1, 2}) {
-		t.Fatalf("AllowlistVersions() = %v, want [1 2]", got)
+	if got := parser.AllowlistVersions(); !reflect.DeepEqual(got, []int{1, 2, 3}) {
+		t.Fatalf("AllowlistVersions() = %v, want [1 2 3]", got)
 	}
-	if parser.LatestAllowlistVersion() != 2 {
+	if parser.LatestAllowlistVersion() != 3 {
 		t.Fatalf("LatestAllowlistVersion() = %d", parser.LatestAllowlistVersion())
 	}
 	v1, err := parser.TemplateAllowlist(1)
@@ -706,6 +706,25 @@ func TestAllowlistVersions(t *testing.T) {
 	}
 	if _, ok := v2.Conditions["_line_"]; ok {
 		t.Error("v2 still has a condition for _line_")
+	}
+	// Version 3 is version 2 plus input= (roc-ops/gottp#477), which gate
+	// 1's input-routing rule polices.
+	v3, err := parser.TemplateAllowlist(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := v2.GroupAttributes["input"]; ok {
+		t.Error("v2 allows input=")
+	}
+	if got := v3.GroupAttributes["input"]; got == nil || len(got) != 0 || v3.GroupAttributeConditions["input"] != "input-routing" {
+		t.Errorf("v3 input=: values %v, condition %q", got, v3.GroupAttributeConditions["input"])
+	}
+	w := *v3
+	w.Version, w.Description = v2.Version, v2.Description
+	delete(w.GroupAttributes, "input")
+	w.GroupAttributeConditions = nil
+	if !reflect.DeepEqual(&w, v2) {
+		t.Errorf("v3 is more than v2 plus input=:\n%+v\n%+v", &w, v2)
 	}
 	if _, err := parser.TemplateAllowlist(99); err == nil {
 		t.Error("TemplateAllowlist(99) succeeds")

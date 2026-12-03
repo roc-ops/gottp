@@ -553,3 +553,45 @@ func TestLoadMarksMultiInputParsers(t *testing.T) {
 		}
 	}
 }
+
+// The engine checks and parses a multi-input parser: Check runs over its
+// sample sets, and ParseInputs over a set of captures; Parse, which takes
+// one text, refuses it.
+func TestCheckAndParseInputsMultiInput(t *testing.T) {
+	src := os.DirFS("../../../testdata/multi-input-library")
+	f := bridge.Files{}
+	err := fs.WalkDir(src, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(src, p)
+		f[p] = b
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const dir = "example-os/1-2-3-a/interfaces-with-version"
+	var check parser.CheckResult
+	if err := json.Unmarshal(decode(t, bridge.Check(f, dir)).Result, &check); err != nil {
+		t.Fatal(err)
+	}
+	if len(check.Failures) != 0 || len(check.Samples) != 2 || check.Samples[0].Status != parser.StatusPass || check.Samples[1].Status != parser.StatusUnapproved {
+		t.Errorf("check = %+v", check)
+	}
+
+	set := map[string][]byte{"interfaces": nil, "version": []byte("Example OS Software, Version 1.2(3)A\n")}
+	var pr parser.ParseResult
+	if err := json.Unmarshal(decode(t, bridge.ParseInputs(f, dir, "lab", set, []string{"interfaces"})).Result, &pr); err != nil {
+		t.Fatal(err)
+	}
+	if !pr.Passed || string(pr.Output) != `[{},{"ver":{"version":"1.2(3)A"}}]` {
+		t.Errorf("parse = %+v, output %s", pr, pr.Output)
+	}
+	if r := bridge.ParseInputs(f, dir, "lab", map[string][]byte{"interfaces": nil}, nil); r.Error == "" || !strings.Contains(r.Error, `no capture of input "version"`) {
+		t.Errorf("missing input: %+v", r)
+	}
+	if r := bridge.Parse(f, dir, "lab", []byte("x\n"), false); r.Error == "" || !strings.Contains(r.Error, "ParseInputs") {
+		t.Errorf("Parse on a multi-input parser: %+v", r)
+	}
+}

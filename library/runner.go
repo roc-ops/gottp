@@ -197,9 +197,7 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 	var run []*parser.Parser
 	skipped := map[*parser.Parser]checked{}
 	for _, p := range todo {
-		// A multi-input parser always fails (parser.RuleMultiInputUnsupported),
-		// model-made or not, and its check runs nothing.
-		if opts.SkipUnapproved && ModelMadeUnapproved(p.Manifest) && !p.Manifest.MultiInput() {
+		if opts.SkipUnapproved && ModelMadeUnapproved(p.Manifest) {
 			skipped[p] = unapprovedFromManifest(p)
 		} else {
 			run = append(run, p)
@@ -221,7 +219,7 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 			res.Problems = append(res.Problems, parser.Problem{Path: p.Dir, Message: "the checks can't run: " + c.err.Error()})
 			continue
 		}
-		if ModelMadeUnapproved(p.Manifest) && !p.Manifest.MultiInput() {
+		if ModelMadeUnapproved(p.Manifest) {
 			markUnapproved(c.res)
 		}
 		c.res.SetLibrary(res.LibraryID, res.LibraryDigest)

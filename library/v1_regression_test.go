@@ -22,6 +22,11 @@ const exampleLibrary = "../editor/testdata/example-library"
 
 // The golden file was made by the gottp before multi-input parsers
 // (format_version 2) existed; set GOTTP_UPDATE_GOLDEN=1 to rewrite it.
+// One change since, on purpose: template allowlist version 3 (input=,
+// #477 slice 2) is the latest, so a human-made parser that records no
+// allowlist version is checked against it and its results say
+// allowlist_version 3 (version 3 allows a single-command parser exactly
+// what version 2 does).
 const exampleGolden = "testdata/example-library.golden.json"
 
 // v1EdgeLibrary is a library of single-command parsers with a sample

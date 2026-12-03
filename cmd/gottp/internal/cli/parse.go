@@ -13,16 +13,34 @@ import (
 	"github.com/roc-ops/gottp/parser"
 )
 
+// stringList is a flag that may be given more than once.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ", ") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
+
 func runParse(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
 	expectEmpty := fl.Bool("expect-empty", false, "the sample legitimately has nothing to record (as a manifest's expect_empty marks a library sample): gate 2 wants output with no record")
+	var inputs, emptyInputs stringList
+	fl.Var(&inputs, "input", "a multi-input parser's capture, as `name=file`: give one for each declared input, in place of the sample file")
+	fl.Var(&emptyInputs, "expect-empty-input", "a multi-input parser's `input` whose capture legitimately has nothing to record (as a manifest's expect_empty list marks it); may be given more than once")
+	setName := fl.String("name", "set", "the sample set's name, with --input")
 	pos, err := e.parse(fl, args, 2)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 2 {
-		return broken("want a parser and a sample file (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
+	multi := len(inputs) > 0
+	switch {
+	case multi && len(pos) != 1:
+		return broken("want a parser, and its captures as --input name=file, with no sample file (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
+	case !multi && len(pos) != 2:
+		return broken("want a parser and a sample file, or a multi-input parser's captures as --input name=file (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
+	case !multi && len(emptyInputs) > 0:
+		return broken("--expect-empty-input marks a capture of a multi-input parser's set: give the captures with --input name=file")
+	case multi && *expectEmpty:
+		return broken("a multi-input parser's set is marked expect-empty by input: use --expect-empty-input <input>")
 	}
 	// Shell completion writes "./" before and "/" after a folder.
 	idArg := strings.TrimPrefix(strings.TrimRight(pos[0], "/"), "./")
@@ -33,10 +51,29 @@ func runParse(_ context.Context, e *env, args []string) error {
 	if id.Sample != "" {
 		return broken("%s names a sample; give the parser, %s, and the sample file", id, id.ParserDir())
 	}
-	samplePath := e.abs(pos[1])
-	text, err := os.ReadFile(samplePath)
-	if err != nil {
-		return broken("sample file: %v", err)
+	var text []byte
+	var samplePath string
+	set := map[string][]byte{}
+	if multi {
+		for _, in := range inputs {
+			name, file, ok := strings.Cut(in, "=")
+			if !ok || name == "" || file == "" {
+				return broken("--input %q: want name=file", in)
+			}
+			if _, dup := set[name]; dup {
+				return broken("--input %s is given twice", name)
+			}
+			data, err := os.ReadFile(e.abs(file))
+			if err != nil {
+				return broken("--input %s: %v", name, err)
+			}
+			set[name] = data
+		}
+	} else {
+		samplePath = e.abs(pos[1])
+		if text, err = os.ReadFile(samplePath); err != nil {
+			return broken("sample file: %v", err)
+		}
 	}
 	root, err := e.findLibrary(*libFlag)
 	if err != nil {
@@ -56,12 +93,22 @@ func runParse(_ context.Context, e *env, args []string) error {
 		return broken("no parser %s in library %s", id, root)
 	}
 
-	base := filepath.Base(samplePath)
-	name := strings.TrimSuffix(base, filepath.Ext(base))
-	if name == "" {
-		name = base // ".txt": nothing is left without the extension
+	var res *parser.ParseResult
+	switch {
+	case multi && !p.Manifest.MultiInput():
+		return broken("%s is a single-command parser: give one sample file, not --input", id)
+	case !multi && p.Manifest.MultiInput():
+		return broken("%s is a multi-input parser: give a capture of each declared input as --input name=file (%s), not a sample file", id, strings.Join(p.Manifest.InputNames(), ", "))
+	case multi:
+		res, err = p.ParseInputs(*setName, set, &parser.ParseOptions{ExpectEmptyInputs: emptyInputs})
+	default:
+		base := filepath.Base(samplePath)
+		name := strings.TrimSuffix(base, filepath.Ext(base))
+		if name == "" {
+			name = base // ".txt": nothing is left without the extension
+		}
+		res, err = p.Parse(name, text, &parser.ParseOptions{ExpectEmpty: *expectEmpty})
 	}
-	res, err := p.Parse(name, text, &parser.ParseOptions{ExpectEmpty: *expectEmpty})
 	if err != nil {
 		return broken("%s: %v", id, err)
 	}
@@ -119,6 +166,11 @@ func describeFailure(f parser.Failure) string {
 	var at []string
 	if f.Sample != "" {
 		s := f.Sample
+		if f.Input != "" {
+			// A multi-input parser's sample set and its capture, told
+			// apart: "set lab, input version line 2".
+			s = "set " + f.Sample + ", input " + f.Input
+		}
 		if len(f.Lines) > 0 {
 			s += fmt.Sprintf(" line %d", f.Lines[0])
 		}

@@ -57,6 +57,15 @@ const (
 	// failure for a generated template, a warning for a human-made or
 	// human-edited one.
 	RuleAllowlist = "allowlist"
+	// RuleInputRouting: the template's input= routing doesn't fit the
+	// parser. In a multi-input parser every top-level group, void or
+	// data, has exactly one input= naming a declared input, every
+	// declared input is read by at least one top-level group, no nested
+	// group has input= (TTP routes only top-level groups) and the template
+	// has no <input> tag. It applies only to multi-input parsers (a
+	// single-command parser's input= is an allowlist breach, as before
+	// multi-input parsers), and fails every template, generated or not.
+	RuleInputRouting = "input-routing"
 )
 
 // Gate1Result is the outcome of gate 1 over every sample of a parser.
@@ -81,6 +90,10 @@ type Failure struct {
 	Message string `json:"message"`
 	// Sample is the sample's name, for a failure seen in a sample.
 	Sample string `json:"sample,omitempty"`
+	// Input is the input's name, for a failure seen in one capture of a
+	// multi-input parser's sample (or in its part of the output); Lines
+	// are then lines of that capture. Empty for a single-command parser.
+	Input string `json:"input,omitempty"`
 	// Lines are the 1-based sample line numbers.
 	Lines []int `json:"lines,omitempty"`
 	// TemplateLine is the 1-based line of template.ttp the failure is
@@ -95,8 +108,41 @@ type Failure struct {
 	Differences []Difference `json:"differences,omitempty"`
 }
 
-// sampleInput is the input name gate 1 parses each sample as.
+// sampleInput is the input name a single-command parser's sample is
+// parsed as.
 const sampleInput = "Default_Input"
+
+// sampleCapture is one text of a sample the engine parses: a
+// single-command parser's one text (input sampleInput, label ""), or one
+// capture of a multi-input parser's sample (label the input's name, which
+// failures carry in Failure.Input).
+type sampleCapture struct {
+	input, label string
+	text         []byte
+}
+
+// captures lists the texts the engine parses s as, in input name order.
+func (s *Sample) captures() []sampleCapture {
+	if s.Inputs == nil {
+		return []sampleCapture{{input: sampleInput, text: s.Text}}
+	}
+	out := make([]sampleCapture, len(s.Inputs))
+	for i, in := range s.Inputs {
+		out[i] = sampleCapture{input: in.Input, label: in.Input, text: in.Text}
+	}
+	return out
+}
+
+// engineInputs is the gottp.Inputs the engine parses s as: one text for a
+// single-command parser's sample, each capture under its input's name for
+// a multi-input parser's.
+func (s *Sample) engineInputs() gottp.Inputs {
+	in := gottp.Inputs{}
+	for _, c := range s.captures() {
+		in[c.input] = string(c.text)
+	}
+	return in
+}
 
 // Gate1 runs gate 1 over every sample of p, with the template allowlist
 // version p's provenance records (the latest for a human-made parser that
@@ -113,9 +159,6 @@ func (p *Parser) Gate1() (*Gate1Result, error) {
 // gate1 is Gate1, also returning the run, which knows the lines each
 // sample ignored.
 func (p *Parser) gate1() (*Gate1Result, *gate1, error) {
-	if p.Manifest.MultiInput() {
-		return nil, nil, ErrMultiInputUnsupported
-	}
 	prov := p.Manifest.Provenance
 	version := LatestAllowlistVersion()
 	switch {
@@ -203,6 +246,7 @@ func (g *gate1) run() {
 	}
 
 	g.templateRules()
+	g.inputRouting()
 	g.allowlistStatic()
 	for _, s := range g.p.Samples {
 		g.sample(ct, s)
@@ -348,6 +392,11 @@ func (g *gate1) allowlistStatic() {
 			switch {
 			case !ok:
 				g.breach(nil, line, text, "group attribute %s= is not on the template allowlist", name)
+			case g.allow.GroupAttributeConditions[name] == conditionInputRouting && !g.p.Manifest.MultiInput():
+				// input= is allowed only to route a multi-input parser's
+				// groups; a single-command parser keeps the verdict of
+				// the versions before it was allowed.
+				g.breach(nil, line, text, "group attribute %s= is not on the template allowlist for a single-command parser (only a multi-input parser's top-level groups route to inputs)", name)
 			case len(allowed) > 0 && !containsString(allowed, value):
 				g.breach(nil, line, text, "group attribute %s=%q is not on the template allowlist (allowed: %s)", name, value, quoteAll(allowed))
 			}
@@ -416,25 +465,34 @@ func (a *callArgs) oneQuotedString() bool {
 var tokenRe = regexp.MustCompile(`\S+`)
 
 // sample checks the rules seen in one sample's source map: 2, 6, 8 and
-// the double match.
+// the double match. A multi-input parser's sample is parsed as one set
+// (each capture under its input's name), and the rules run on each
+// capture's own lines.
 func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
-	sm, err := smhook.Parse(ct, map[string]string{sampleInput: string(s.Text)}, g.p.Limits.parseOptions(nil))
+	sm, err := smhook.Parse(ct, map[string]string(s.engineInputs()), g.p.Limits.parseOptions(nil))
 	if err != nil {
 		g.p.Limits.note(err)
 		g.fail(Failure{Rule: RuleParse, Message: err.Error(), Sample: s.Name})
 		return
 	}
+	for _, c := range s.captures() {
+		g.capture(sm, s.Name, c)
+	}
+}
+
+// capture checks one capture c of sample against the source map sm.
+func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) {
 	var lines []*compiled.LineMapping
-	if in := sm.Inputs[sampleInput]; in != nil {
+	if in := sm.Inputs[c.input]; in != nil {
 		lines = in.Lines
 	}
 	// unused holds, by line, the matches no record took (TTP drops them):
 	// they don't make a line matched, but their groups matched it.
 	unused := map[int][]compiled.UnusedMatch{}
-	for _, u := range sm.Unused[sampleInput] {
+	for _, u := range sm.Unused[c.input] {
 		unused[u.Line] = append(unused[u.Line], u)
 	}
-	text := strings.Split(string(s.Text), "\n")
+	text := strings.Split(string(c.text), "\n")
 	for i, raw := range text {
 		line := strings.TrimSuffix(raw, "\r")
 		if strings.TrimSpace(line) == "" {
@@ -446,7 +504,7 @@ func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
 			lm = lines[i]
 		}
 		if lm == nil || !lm.Matched || len(lm.Matches) == 0 {
-			g.fail(Failure{Rule: RuleUnmatchedLine, Message: "no template line matches this sample line and no void group ignores it", Sample: s.Name, Lines: []int{n}})
+			g.fail(Failure{Rule: RuleUnmatchedLine, Message: "no template line matches this sample line and no void group ignores it", Sample: sample, Input: c.label, Lines: []int{n}})
 			continue
 		}
 		// A match is void or data by the compiled group that made it,
@@ -482,7 +540,7 @@ func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
 			}
 		}
 		at := func(tl *tmplLine, rule, msg string) {
-			f := Failure{Rule: rule, Message: msg, Sample: s.Name, Lines: []int{n}}
+			f := Failure{Rule: rule, Message: msg, Sample: sample, Input: c.label, Lines: []int{n}}
 			if tl != nil {
 				f.TemplateLine, f.TemplateText = tl.number, tl.text
 			}
@@ -492,7 +550,7 @@ func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
 			g.doubleMatch(at, voidLines, dataLines, others)
 		}
 		if len(data) == 0 {
-			g.ignored = append(g.ignored, ignoredLine{s.Name, line})
+			g.ignored = append(g.ignored, ignoredLine{sample, line})
 			continue
 		}
 		// Rule 8: every captured value reaches the output.
@@ -639,6 +697,9 @@ func sortFailures(fs []Failure) {
 		if a.Sample != b.Sample {
 			return a.Sample < b.Sample
 		}
+		if a.Input != b.Input {
+			return a.Input < b.Input
+		}
 		al, bl := firstLine(a), firstLine(b)
 		if al != bl {
 			return al < bl
@@ -675,4 +736,73 @@ func quoteAll(list []string) string {
 		q[i] = fmt.Sprintf("%q", s)
 	}
 	return strings.Join(q, ", ")
+}
+
+// inputAttr returns a group's input= value, and whether it has one.
+func inputAttr(cg *compiler.CompiledGroup) (string, bool) {
+	if v, ok := cg.Attributes["input"]; ok {
+		return v, true
+	}
+	return cg.Input, cg.Input != ""
+}
+
+// inputRouting checks RuleInputRouting: a multi-input parser's template
+// routes every top-level group to exactly one declared input and reads
+// every declared input. It doesn't apply to a single-command parser.
+func (g *gate1) inputRouting() {
+	m := g.p.Manifest
+	at := func(gr *tmplGroup, format string, args ...any) {
+		g.fail(Failure{Rule: RuleInputRouting, Message: fmt.Sprintf(format, args...), TemplateLine: gr.tagLine, TemplateText: g.templateLine(gr.tagLine)})
+	}
+	if !m.MultiInput() {
+		// A single-command parser's input= is an allowlist breach
+		// (allowlistStatic), as it was before multi-input parsers.
+		return
+	}
+	names := m.InputNames()
+	declared := quoteAll(names)
+	// loose is set when a top-level group may parse more than one input
+	// (an <input> tag, a group with no input=, or a list), so an input no
+	// group names may still be parsed.
+	loose := false
+	if len(g.info.compiled.Inputs) > 0 {
+		loose = true
+		n := g.info.find(0, func(s string) bool { return strings.Contains(strings.ToLower(s), "<input") }) + 1
+		g.fail(Failure{Rule: RuleInputRouting, Message: "an <input> tag in a multi-input parser's template adds or reorders inputs: a multi-input parser's inputs are the manifest's declared inputs (" + declared + "); remove the tag", TemplateLine: n, TemplateText: g.templateLine(n)})
+	}
+	read := map[string]bool{}
+	for _, gr := range g.info.groups {
+		v, ok := inputAttr(gr.cg)
+		switch {
+		case !ok:
+			loose = true
+			at(gr, "top-level group %s has no input=, so it parses every capture of the sample set: route it to one declared input with input=\"<name>\" (declared: %s)", groupLabel(gr.cg), declared)
+		case strings.Contains(v, ","):
+			loose = true
+			at(gr, "top-level group %s has input=%q, which names more than one input: route each top-level group to exactly one declared input (declared: %s), with a group per input", groupLabel(gr.cg), v, declared)
+		case m.Inputs[v] == "":
+			at(gr, "top-level group %s has input=%q, which isn't a declared input (declared: %s)", groupLabel(gr.cg), v, declared)
+		default:
+			read[v] = true
+		}
+		var nested func(gs []*tmplGroup)
+		nested = func(gs []*tmplGroup) {
+			for _, c := range gs {
+				if v, ok := inputAttr(c.cg); ok {
+					at(c, "nested group %s has input=%q, which TTP ignores: only a top-level group routes to an input, and its nested groups parse the same capture; remove it", groupLabel(c.cg), v)
+				}
+				nested(c.children)
+			}
+		}
+		nested(gr.children)
+	}
+	for _, name := range names {
+		switch {
+		case read[name]:
+		case loose:
+			g.fail(Failure{Rule: RuleInputRouting, Message: fmt.Sprintf("declared input %q (%s) is named by no top-level group's input=: route a group to it with input=%q, or remove the input from %s", name, m.Inputs[name], name, ManifestFile)})
+		default:
+			g.fail(Failure{Rule: RuleInputRouting, Message: fmt.Sprintf("declared input %q (%s) is read by no top-level group, so its captures are never parsed: route a group to it with input=%q, or remove the input from %s", name, m.Inputs[name], name, ManifestFile)})
+		}
+	}
 }

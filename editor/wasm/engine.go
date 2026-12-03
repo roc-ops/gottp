@@ -97,6 +97,30 @@ func engineParse(_ js.Value, args []js.Value) any {
 	return filesCall(args, func(f bridge.Files) *bridge.Response { return bridge.Parse(f, dir, name, text, expectEmpty) })
 }
 
+// engineParseInputs(files, parserDir, sampleName, inputs,
+// expectEmptyInputsJSON?) → bridge.ParseInputs. inputs is an object of
+// input name → Uint8Array; expectEmptyInputsJSON a JSON array of input
+// names.
+func engineParseInputs(_ js.Value, args []js.Value) any {
+	if len(args) < 4 {
+		return argError(fmt.Errorf("missing arguments: need files, parser folder, sample name, inputs"))
+	}
+	dir, name := args[1].String(), args[2].String()
+	inputs, err := jsFiles(args[3])
+	if err != nil {
+		return argError(fmt.Errorf("inputs: %w", err))
+	}
+	var empty []string
+	if len(args) >= 5 && args[4].Type() == js.TypeString && args[4].String() != "" {
+		if err := json.Unmarshal([]byte(args[4].String()), &empty); err != nil {
+			return argError(fmt.Errorf("expect-empty inputs: %w", err))
+		}
+	}
+	return filesCall(args, func(f bridge.Files) *bridge.Response {
+		return bridge.ParseInputs(f, dir, name, inputs, empty)
+	})
+}
+
 // engineInferSchema(files, parserDir, optionsJSON?) → bridge.InferSchema.
 func engineInferSchema(_ js.Value, args []js.Value) any {
 	if len(args) < 2 {

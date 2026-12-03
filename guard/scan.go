@@ -994,6 +994,13 @@ func (s *scanner) fieldParser(dir string, files []string) {
 // leaves (export, MCP, anonymize) until it can.
 const MultiInputMessage = "this is a multi-input parser's sample (format_version 2): the guard can't check a set of captures by variable yet, so it blocks; the pattern layer still scanned the file"
 
+// MultiInputReportMessage is the guard's problem on a failure report of a
+// multi-input parser (one carrying a sample set: inputs, or context
+// samples with inputs). The field layer can't parse a set of captures
+// yet, so it can't check the report by variable, and the problem blocks:
+// no such report leaves (reports export, --format json, MCP) until it can.
+const MultiInputReportMessage = "a multi-input parser's failure report (it carries a set of captures): the guard can't check a set of captures by variable yet, so it blocks; the pattern layer still scanned it"
+
 // fieldMultiInput reports each selected capture and approved output of the
 // multi-input parser p as a problem (MultiInputMessage).
 func (s *scanner) fieldMultiInput(p *parser.Parser, want map[string]bool) {

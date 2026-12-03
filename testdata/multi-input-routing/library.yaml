@@ -1,0 +1,4 @@
+format_version: 1
+id: 3f8a1c6e-5b2d-4c7e-9a0f-1e2d3c4b5a69
+name: multi-input-routing
+description: Invented multi-input parsers, each breaking the input-routing rule one way.
