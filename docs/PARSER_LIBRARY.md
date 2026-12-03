@@ -262,7 +262,21 @@ The loader also fails on, for a multi-input parser: a file directly under `sampl
 ### Schemas and bundles of a multi-input parser
 
 - **The schema inferrer** (`(*parser.Parser).InferSchema`, `gottp schema infer <parser>`) infers a multi-input parser's schema as a single-command parser's, from its template and every sample set, each parsed as one set of captures (each under its input's name, as the check parses it). The schema's one `container <command_stem>` holds every input's top-level groups, each a list, and each outermost data group is bound with `yang=` (its `input=` is kept). Top-level groups of different inputs are never merged: before inferring anything, it refuses (an `*InferError`) a template whose top-level groups aren't each routed to exactly one declared input (gate 1's `input-routing`), or whose top-level data groups of different inputs share a name (gate 2's `input-group-name`). Groups of one input with one name are one list, as in a single-command parser. The proof is gate 2 on every sample set, so its `yang=` coverage and per-input empty checks are judged over every input's groups.
-- **Schema bundles** carry it as they carry a single-command parser ([ADR 0002](adr/0002-schema-bundle-module-per-software-version.md) holds): one submodule `<module>-<command_stem>` of its software version's module, with its one `container <command_stem>`, and its rewritten template at `templates/<platform>/<software_version>/<command_stem>.ttp` (its `input=` kept). Its folder name, the command stem, shares a namespace with single-command parsers' stems (the loader refuses a clash), so its submodule's name doesn't clash with theirs. The bundle's proof re-runs each of its sample sets against the bundle: gate 2 and the exact compare with the set's approved output.
+- **Schema bundles** carry it as they carry a single-command parser ([ADR 0002](adr/0002-schema-bundle-module-per-software-version.md) holds): one submodule `<module>-<command_stem>` of its software version's module, with its one `container <command_stem>`, and its rewritten template at `templates/<platform>/<software_version>/<command_stem>.ttp` (its `input=` kept). Its folder name, the command stem, shares a namespace with single-command parsers' stems (the loader refuses a clash), so its submodule's name doesn't clash with theirs. The bundle's proof re-runs each of its sample sets against the bundle: gate 2 and the exact compare with the set's approved output. Its entry in `bundle.yaml`'s `included` (and the result's) adds its `name` and `inputs`, each input name its template routes with `input=` mapped to the full command, so a consumer knows it is a multi-input parser and which command's captured output feeds each input:
+
+  ```yaml
+  included:
+    - inputs:
+        interfaces: show interfaces brief
+        version: show version
+      module: example-os-1-2-3-a
+      name: interfaces with version
+      parser: example-os/1-2-3-a/interfaces-with-version
+      submodule: example-os-1-2-3-a-interfaces-with-version
+      template: templates/example-os/1-2-3-a/interfaces-with-version.ttp
+  ```
+
+  A single-command parser's entry has neither key, so a bundle without a multi-input parser is byte for byte what it was, and `format_version` stays 1.
 
 What gottp doesn't do with one yet:
 
@@ -876,7 +890,7 @@ These rules compare with the previous bundle only, so **`--out` must point at th
 
 - Each template is the parser's `template.ttp` with only the module of each `yang=` rewritten: `yang="example-os-1-2-3-a-show-arp:show-arp/entries"` becomes `yang="example-os-1-2-3-a:show-arp/entries"` (`parser.RebindTemplate`). Every other byte is kept.
 - `yang-library.json` is RFC 8525's `ietf-yang-library:yang-library`: one module set named after the platform with each module, its namespace, revision and submodules (and imported modules as `import-only-module`), a schema, the operational datastore, and a `content-id` that is the SHA-256 of the YANG files.
-- `bundle.yaml` (`format_version: 1`) records the gottp version, the library's `library_id` and `library_digest`, the base namespace, the platform, the modules with their revisions and submodules, and the parsers included (with module, submodule and template) and skipped (with the reason). Keys are sorted. It holds no export time, so the same library gives the same bytes on any day.
+- `bundle.yaml` (`format_version: 1`) records the gottp version, the library's `library_id` and `library_digest`, the base namespace, the platform, the modules with their revisions and submodules, and the parsers included (with module, submodule and template, and for a [multi-input parser](#schemas-and-bundles-of-a-multi-input-parser) its `name` and `inputs`, each input mapped to its full command) and skipped (with the reason). Keys are sorted. It holds no export time, so the same library gives the same bytes on any day.
 
 **The proof.** Before returning any file, the export re-runs every included sample with its rewritten template against the bundle: `(*parser.Parser).CheckBundle` runs the parser's check with gate 2 validating against the bundle module (made of the module and all its submodules) in place of the standalone schema. Gate 2 and the exact compare with the approved output must pass (gate 1 runs too, as in any check), so an unapproved sample fails the proof. If any parser fails, the result's `proof` holds its check result with failure reports (carrying the rewritten template and the submodule), and there is no file. There is no way around the proof.
 

@@ -239,3 +239,33 @@ func TestInferSchemaMultiInputUnroutedGroup(t *testing.T) {
 		t.Errorf("message = %q", ie.Message)
 	}
 }
+
+// A multi-input parser whose template has an <input> tag is refused before
+// anything is inferred, even when every top-level group is routed: the tag
+// adds or reorders inputs, so the inferrer couldn't tell which input a
+// group's records come from.
+func TestInferSchemaMultiInputInputTag(t *testing.T) {
+	f := similarShapes("left*", "right*")
+	f["template.ttp"] = &fstest.MapFile{Data: []byte(`<input name="a" load="text">
+192.0.2.9 up
+</input>
+<group name="left*" input="a">
+{{ peer }} {{ state }}
+</group>
+<group name="right*" input="b">
+{{ peer }} {{ state }} {{ uptime }}
+</group>
+`)}
+	p, err := parser.Load(f, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := p.InferSchema(parser.InferOptions{NamespaceBase: "urn:example:parsers"})
+	var ie *parser.InferError
+	if !errors.As(err, &ie) {
+		t.Fatalf("err = %v, want an *InferError (result %+v)", err, res)
+	}
+	if !strings.Contains(ie.Message, "<input> tag") || !strings.Contains(ie.Message, parser.RuleInputRouting) {
+		t.Errorf("message = %q", ie.Message)
+	}
+}

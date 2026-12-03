@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"sort"
@@ -128,13 +129,22 @@ type BundleSubmodule struct {
 	Revision string `json:"revision"`
 }
 
-// BundleParser is a parser included in a bundle.
+// BundleParser is a parser included in a bundle. Its fields are declared
+// in sorted order, so bundle.yaml has sorted keys.
 type BundleParser struct {
-	Module    string `json:"module"`
-	Parser    string `json:"parser"`
-	Submodule string `json:"submodule"`
+	// Inputs is a multi-input parser's inputs: each input name its
+	// template routes with input= mapped to the full command whose
+	// captured output a consumer feeds it. Nil for a single-command
+	// parser, whose entry is then exactly as before.
+	Inputs map[string]string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
+	Module string            `json:"module" yaml:"module"`
+	// Name is a multi-input parser's name (its manifest's name); empty for
+	// a single-command parser.
+	Name      string `json:"name,omitempty" yaml:"name,omitempty"`
+	Parser    string `json:"parser" yaml:"parser"`
+	Submodule string `json:"submodule" yaml:"submodule"`
 	// Template is the rewritten template's path in the bundle folder.
-	Template string `json:"template"`
+	Template string `json:"template" yaml:"template"`
 }
 
 // BundleSkipped is a parser left out of a bundle, and why.
@@ -578,7 +588,11 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			tmplPath := path.Join(plat.Dir, tmplRel)
 			out.files = append(out.files, File{Path: tmplPath, Data: mb.tmpls[i]})
 			out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: mb.tmpls[i], Sources: []string{path.Join(p.Dir, parser.TemplateFile)}})
-			bp.Included = append(bp.Included, BundleParser{Module: module, Parser: p.Dir, Submodule: s.name, Template: tmplRel})
+			inc := BundleParser{Module: module, Parser: p.Dir, Submodule: s.name, Template: tmplRel}
+			if p.Manifest.MultiInput() {
+				inc.Name, inc.Inputs = p.Manifest.Name, maps.Clone(p.Manifest.Inputs)
+			}
+			bp.Included = append(bp.Included, inc)
 		}
 		for i, s := range mb.subs {
 			out.parsers = append(out.parsers, includedParser{p: mb.parsers[i], schema: parser.BundleSchema{Template: mb.tmpls[i], Module: module, Submodule: s.name, Files: bundleFiles}})

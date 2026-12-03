@@ -460,7 +460,8 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 		t.Errorf("skipped %+v", plat.Skipped)
 	}
 	wantIncluded := []library.BundleParser{
-		{Module: "example-os-1-2-3-a", Parser: multiInputParser, Submodule: "example-os-1-2-3-a-interfaces-with-version", Template: "templates/" + multiInputParser + ".ttp"},
+		{Module: "example-os-1-2-3-a", Parser: multiInputParser, Submodule: "example-os-1-2-3-a-interfaces-with-version", Template: "templates/" + multiInputParser + ".ttp",
+			Name: "interfaces with version", Inputs: map[string]string{"interfaces": "show interfaces brief", "version": "show version"}},
 		{Module: "example-os-1-2-3-a", Parser: "example-os/1-2-3-a/show-interfaces-brief", Submodule: "example-os-1-2-3-a-show-interfaces-brief", Template: "templates/example-os/1-2-3-a/show-interfaces-brief.ttp"},
 		{Module: "example-os-1-2-3-a", Parser: singleParser, Submodule: "example-os-1-2-3-a-show-version", Template: "templates/" + singleParser + ".ttp"},
 	}
@@ -468,6 +469,46 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 		t.Errorf("included:\n got %+v\nwant %+v", plat.Included, wantIncluded)
 	}
 	files := fileMap(res.Files)
+
+	// bundle.yaml tells a consumer which command feeds each of the
+	// multi-input parser's inputs (its template routes input=), and names
+	// it; a single-command parser's entry is as in format_version 1, with
+	// neither key.
+	wantManifest := `included:
+  - inputs:
+      interfaces: show interfaces brief
+      version: show version
+    module: example-os-1-2-3-a
+    name: interfaces with version
+    parser: example-os/1-2-3-a/interfaces-with-version
+    submodule: example-os-1-2-3-a-interfaces-with-version
+    template: templates/example-os/1-2-3-a/interfaces-with-version.ttp
+  - module: example-os-1-2-3-a
+    parser: example-os/1-2-3-a/show-interfaces-brief
+    submodule: example-os-1-2-3-a-show-interfaces-brief
+    template: templates/example-os/1-2-3-a/show-interfaces-brief.ttp
+  - module: example-os-1-2-3-a
+    parser: example-os/1-2-3-a/show-version
+    submodule: example-os-1-2-3-a-show-version
+    template: templates/example-os/1-2-3-a/show-version.ttp
+`
+	if got := files["example-os/bundle.yaml"]; !strings.Contains(got, wantManifest) {
+		t.Errorf("bundle.yaml:\n%s\nwant it to hold:\n%s", got, wantManifest)
+	}
+	// A bundle.yaml with these keys is a previous bundle the next export
+	// reads (strictly): re-exporting over it changes nothing.
+	prev := fstest.MapFS{}
+	for _, file := range res.Files {
+		prev[file.Path] = &fstest.MapFile{Data: file.Data}
+	}
+	if _, err := library.PreviousBundleFiles(prev, "example-os"); err != nil {
+		t.Fatalf("PreviousBundleFiles: %v", err)
+	}
+	opts := exportOpts("example-os")
+	opts.Previous = prev
+	if again := mustExport(t, f, opts); !reflect.DeepEqual(again.Files, res.Files) {
+		t.Errorf("re-exporting over the bundle changed it")
+	}
 	wantModule := `module example-os-1-2-3-a {
   yang-version 1.1;
   namespace urn:gottp:parser:example-os:1-2-3-a;
