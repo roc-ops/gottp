@@ -24,8 +24,8 @@ func runInit(_ context.Context, e *env, args []string) error {
 	if len(pos) == 1 {
 		dir = e.abs(pos[0])
 	}
-	if outer, ok := walkUp(filepath.Dir(dir)); ok {
-		return broken("%s is inside the library at %s; a library can't hold another", dir, outer)
+	if err := checkNotInLibrary(dir); err != nil {
+		return err
 	}
 	if err := checkEmpty(dir); err != nil {
 		return err

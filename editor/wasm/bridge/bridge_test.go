@@ -3,8 +3,10 @@ package bridge_test
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"reflect"
@@ -422,6 +424,7 @@ func TestImportZipLimits(t *testing.T) {
 		many[fmt.Sprintf("d/%05d.txt", i)] = ""
 	}
 	big := zipOf(t, map[string]string{"library.yaml": "x"}, func(zw *zip.Writer) {
+		zw.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) { return flate.NewWriter(w, flate.BestSpeed) })
 		w, _ := zw.Create("big.txt")
 		chunk := make([]byte, 1<<20)
 		for i := 0; i <= bridge.MaxZipSize>>20; i++ {
@@ -436,8 +439,13 @@ func TestImportZipLimits(t *testing.T) {
 	}
 	for name, data := range cases {
 		got, resp := bridge.ImportZip(data)
-		if r := decode(t, resp); got != nil || r.Error == "" || r.Result != nil {
+		r := decode(t, resp)
+		if got != nil || r.Error == "" || r.Result != nil {
 			t.Errorf("%s: want a refusal and no files, got %d files, %+v", name, len(got), r)
+		}
+		// The editor's own limits, smaller than the command line's.
+		if want := map[string]string{"too many entries": "more than 10000 entries", "too large": "more than 64 MiB"}[name]; want != "" && !strings.Contains(r.Error, want) {
+			t.Errorf("%s: want %q in %q", name, want, r.Error)
 		}
 	}
 	// Exactly MaxZipEntries entries is within the limit: the zip is

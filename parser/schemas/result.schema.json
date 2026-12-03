@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gottp:schema:parser-result:1",
-  "title": "gottp engine result (check, parse, failure report, test, approve, stamp, guard, anonymize, bundle)",
-  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport), a test run over a library (library.TestResult), an approval (parser.ApproveResult), a stamp (library.StampResult), a sample guard run (guard.Result), an anonymization (guard.AnonymizeResult) or a schema bundle export (library.BundleResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
+  "title": "gottp engine result (check, parse, failure report, test, approve, stamp, guard, anonymize, bundle, zip export, zip import)",
+  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport), a test run over a library (library.TestResult), an approval (parser.ApproveResult), a stamp (library.StampResult), a sample guard run (guard.Result), an anonymization (guard.AnonymizeResult) a schema bundle export (library.BundleResult), a zip export (library.ZipResult) or a zip import (library.ZipImportResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
   "type": "object",
   "required": ["kind", "format_version"],
   "properties": {
-    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp", "guard", "anonymize", "bundle"]},
+    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp", "guard", "anonymize", "bundle", "zip-export", "zip-import"]},
     "format_version": {"const": 1}
   },
   "allOf": [
@@ -18,7 +18,9 @@
     {"if": {"properties": {"kind": {"const": "stamp"}}}, "then": {"$ref": "#/$defs/stamp_result"}},
     {"if": {"properties": {"kind": {"const": "guard"}}}, "then": {"$ref": "#/$defs/guard_result"}},
     {"if": {"properties": {"kind": {"const": "anonymize"}}}, "then": {"$ref": "#/$defs/anonymize_result"}},
-    {"if": {"properties": {"kind": {"const": "bundle"}}}, "then": {"$ref": "#/$defs/bundle_result"}}
+    {"if": {"properties": {"kind": {"const": "bundle"}}}, "then": {"$ref": "#/$defs/bundle_result"}},
+    {"if": {"properties": {"kind": {"const": "zip-export"}}}, "then": {"$ref": "#/$defs/zip_export_result"}},
+    {"if": {"properties": {"kind": {"const": "zip-import"}}}, "then": {"$ref": "#/$defs/zip_import_result"}}
   ],
   "$defs": {
     "line": {"type": "integer", "minimum": 1},
@@ -524,6 +526,39 @@
         },
         "proof": {"description": "Each included parser checked against its bundle, sorted by parser.", "type": "array", "items": {"$ref": "#/$defs/check_result"}},
         "guard": {"$ref": "#/$defs/guard_result"}
+      }
+    },
+    "zip_export_result": {
+      "description": "library.ZipResult: gottp zip export. The zip is written only when passed; the result never holds its bytes. A person step: never served over MCP.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "library_id", "library_digest", "passed", "anonymized", "files", "guard"],
+      "properties": {
+        "kind": {"const": "zip-export"},
+        "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
+        "passed": {"description": "True when the sample guard passed the zip's files: only then is there a zip.", "type": "boolean"},
+        "anonymized": {"description": "True when the zip holds an anonymized copy of the library (the guard blocked and a key was given).", "type": "boolean"},
+        "digest": {"description": "The library digest of the zip's files: library_digest, or the anonymized copy's. Absent with no zip.", "$ref": "#/$defs/library_digest"},
+        "file_name": {"description": "The default file name, <library name>-<first 12 hex of digest>.zip. Absent with no zip.", "type": "string", "pattern": "^[a-z0-9-]+-[0-9a-f]{12}\\.zip$"},
+        "files": {"description": "The zip's entries, sorted; empty with no zip.", "type": "array", "items": {"type": "string", "minLength": 1}},
+        "guard": {"$ref": "#/$defs/guard_result"},
+        "anonymize": {"$ref": "#/$defs/anonymize_result"}
+      }
+    },
+    "zip_import_result": {
+      "description": "library.ZipImportResult: gottp zip import, a library zip that loads. A person step: never served over MCP.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "library_id", "library_name", "library_digest", "files"],
+      "properties": {
+        "kind": {"const": "zip-import"},
+        "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_name": {"type": "string", "minLength": 1},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
+        "files": {"description": "The library-relative paths of the files imported, sorted.", "type": "array", "items": {"type": "string", "minLength": 1}}
       }
     }
   }
