@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gottp:schema:parser-result:1",
-  "title": "gottp engine result (check, parse, failure report, test, approve, stamp, guard)",
-  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport), a test run over a library (library.TestResult), an approval (parser.ApproveResult), a stamp (library.StampResult) or a sample guard run (guard.Result), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
+  "title": "gottp engine result (check, parse, failure report, test, approve, stamp, guard, anonymize)",
+  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport), a test run over a library (library.TestResult), an approval (parser.ApproveResult), a stamp (library.StampResult), a sample guard run (guard.Result) or an anonymization (guard.AnonymizeResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
   "type": "object",
   "required": ["kind", "format_version"],
   "properties": {
-    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp", "guard"]},
+    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp", "guard", "anonymize"]},
     "format_version": {"const": 1}
   },
   "allOf": [
@@ -16,7 +16,8 @@
     {"if": {"properties": {"kind": {"const": "test"}}}, "then": {"$ref": "#/$defs/test_result"}},
     {"if": {"properties": {"kind": {"const": "approve"}}}, "then": {"$ref": "#/$defs/approve_result"}},
     {"if": {"properties": {"kind": {"const": "stamp"}}}, "then": {"$ref": "#/$defs/stamp_result"}},
-    {"if": {"properties": {"kind": {"const": "guard"}}}, "then": {"$ref": "#/$defs/guard_result"}}
+    {"if": {"properties": {"kind": {"const": "guard"}}}, "then": {"$ref": "#/$defs/guard_result"}},
+    {"if": {"properties": {"kind": {"const": "anonymize"}}}, "then": {"$ref": "#/$defs/anonymize_result"}}
   ],
   "$defs": {
     "line": {"type": "integer", "minimum": 1},
@@ -296,6 +297,52 @@
             "additionalProperties": false,
             "required": ["path", "message"],
             "properties": {"path": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}}
+          }
+        }
+      }
+    },
+    "anonymize_result": {
+      "description": "guard.AnonymizeResult: an anonymization (gottp anonymize). It never holds an original value or a fake: the reverse mapping, the originals and the local failure report stay on the person's machine.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "paths", "rules_version", "refused", "samples", "replaced", "kept", "changed", "failures"],
+      "properties": {
+        "kind": {"const": "anonymize"},
+        "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
+        "paths": {"description": "The selection, sorted. Empty for every sample.", "type": "array", "items": {"type": "string", "minLength": 1}},
+        "rules_version": {"description": "The anonymizer rules version.", "type": "integer", "minimum": 1},
+        "refused": {"description": "True when a check failed: nothing is written.", "type": "boolean"},
+        "samples": {
+          "description": "The samples anonymized (or that would have been), sorted by parser and name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["parser", "sample", "replaced"],
+            "properties": {
+              "parser": {"type": "string", "minLength": 1},
+              "sample": {"type": "string", "minLength": 1},
+              "replaced": {"description": "Different values replaced in the sample, its version evidence and approved output.", "type": "integer", "minimum": 0}
+            }
+          }
+        },
+        "replaced": {"description": "Different values replaced.", "type": "integer", "minimum": 0},
+        "kept": {"description": "Different flagged values left as they are because guard.yaml accepts every finding of them.", "type": "integer", "minimum": 0},
+        "changed": {"description": "The files written (or to write), sorted; empty when refused.", "type": "array", "items": {"type": "string", "minLength": 1}},
+        "failures": {
+          "description": "Why the anonymization was refused, sorted by path and check. Messages mask values.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "check", "message"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "check": {"enum": ["selection", "already-anonymized", "load", "scan", "shared-evidence", "baseline", "collision", "unchanged", "parse", "rescan"]},
+              "message": {"type": "string", "minLength": 1}
+            }
           }
         }
       }

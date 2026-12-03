@@ -191,9 +191,62 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 	}
 
 	s := &scanner{fsys: fsys, res: res}
+	files, err := s.walk(selected)
+	if err != nil {
+		return nil, err
+	}
+	s.loadAcceptances(files)
+
+	for _, f := range files {
+		if !selected(f) {
+			continue
+		}
+		data, err := fs.ReadFile(fsys, f)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		res.Files++
+		s.patternPath(f)
+		if path.Base(f) == FileName {
+			s.patternGuardFile(f, data)
+			continue
+		}
+		s.patternFile(f, data)
+	}
+
+	// The field layer, per parser with a selected sample or approved
+	// output.
+	dirs := make([]string, 0, len(s.parserDirs))
+	for d := range s.parserDirs {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	for _, dir := range dirs {
+		var want []string
+		for _, f := range files {
+			if !selected(f) || s.parserOf(f) != dir {
+				continue
+			}
+			rel := relTo(dir, f)
+			if strings.HasPrefix(rel, parser.SamplesDir+"/") || strings.HasPrefix(rel, parser.ExpectedDir+"/") {
+				want = append(want, f)
+			}
+		}
+		if len(want) > 0 {
+			s.fieldParser(dir, want)
+		}
+	}
+	s.finish()
+	return res, nil
+}
+
+// walk lists the regular files of the scanned file system (all but .git),
+// sorted, and records its parser folders. A selected file that isn't a
+// regular file is a problem.
+func (s *scanner) walk(selected func(string) bool) ([]string, error) {
 	var files []string
 	parserDirs := map[string]bool{}
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(s.fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -224,49 +277,7 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 		return nil, err
 	}
 	s.parserDirs = parserDirs
-	s.loadAcceptances(files)
-
-	for _, f := range files {
-		if !selected(f) {
-			continue
-		}
-		data, err := fs.ReadFile(fsys, f)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		res.Files++
-		s.patternPath(f)
-		if path.Base(f) == FileName {
-			s.patternGuardFile(f, data)
-			continue
-		}
-		s.patternFile(f, data)
-	}
-
-	// The field layer, per parser with a selected sample or approved
-	// output.
-	dirs := make([]string, 0, len(parserDirs))
-	for d := range parserDirs {
-		dirs = append(dirs, d)
-	}
-	sort.Strings(dirs)
-	for _, dir := range dirs {
-		var want []string
-		for _, f := range files {
-			if !selected(f) || s.parserOf(f) != dir {
-				continue
-			}
-			rel := relTo(dir, f)
-			if strings.HasPrefix(rel, parser.SamplesDir+"/") || strings.HasPrefix(rel, parser.ExpectedDir+"/") {
-				want = append(want, f)
-			}
-		}
-		if len(want) > 0 {
-			s.fieldParser(dir, want)
-		}
-	}
-	s.finish()
-	return res, nil
+	return files, nil
 }
 
 type scanner struct {
