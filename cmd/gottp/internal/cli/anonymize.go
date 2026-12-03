@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -229,6 +230,17 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 		return &exitError{code: ExitCheckFailed}
 	}
 
+	var copied []library.File
+	if outDir != "" {
+		// Everything written to --out leaves the library's protection: the
+		// guard checks the whole copy first, and a block writes nothing.
+		if copied, err = anonymizedCopy(root, res.Files); err != nil {
+			return err
+		}
+		if err := e.guardCopy(root, copied, outDir); err != nil {
+			return err
+		}
+	}
 	var stored string
 	if !*dryRun {
 		if now, err := library.Digest(os.DirFS(root)); err != nil || now != digest {
@@ -240,11 +252,24 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 			}
 		}
 		if *inPlace {
-			if err := replaceFiles(root, res.Files, false); err != nil {
+			if err := replaceFiles(root, guardFilesFirst(res.Files), false); err != nil {
+				var we *writeError
+				if errors.As(err, &we) && len(we.written) > 0 {
+					where := "the originals were dropped (--discard-originals), so restore them from version control"
+					if stored != "" {
+						where = "the originals are in " + stored + " (files/ holds each one at its library path)"
+					}
+					return fmt.Errorf("%w. The library is partly anonymized: %s", err, where)
+				}
 				return err
 			}
-		} else if err := copyAnonymized(root, outDir, res.Files); err != nil {
-			return err
+		} else {
+			if err := os.MkdirAll(outDir, 0o755); err != nil {
+				return err
+			}
+			if err := writeFiles(outDir, copied, false); err != nil {
+				return err
+			}
 		}
 	}
 	if e.format == "json" {
@@ -277,10 +302,47 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 	return nil
 }
 
+// guardFilesFirst orders the files so each guard.yaml is renamed into place
+// first: the fakes are accepted before they appear, so a crash part way
+// leaves no fake the guard blocks. (replaceFiles still renames manifests
+// last.)
+func guardFilesFirst(files []parser.File) []parser.File {
+	out := make([]parser.File, 0, len(files))
+	for _, first := range []bool{true, false} {
+		for _, f := range files {
+			if (path.Base(f.Path) == guard.FileName) == first {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// guardCopy runs the sample guard over the whole anonymized copy, as it
+// would be written to out: a finding blocks (exit 3) and a problem breaks
+// (exit 2), and either way nothing is written.
+func (e *env) guardCopy(root string, files []library.File, out string) error {
+	snap := guard.OverlayFS(os.DirFS(root), files)
+	res, err := guard.Scan(snap, &guard.Options{})
+	if err != nil {
+		return broken("the sample guard can't check the copy for --out: %v", err)
+	}
+	if res.Passed {
+		return nil
+	}
+	res.SetLibrary(libraryIdentity(snap))
+	fmt.Fprintf(e.inv.Stderr, "gottp anonymize: the sample guard blocks the copy for --out %s, so nothing was written. Anonymize or accept these first (the files not selected are copied as they are):\n", out)
+	e.printGuard(e.inv.Stderr, res, false)
+	return guardExit(res)
+}
+
 // printAnonymize writes a result as text: the samples, or the failures.
 func (e *env) printAnonymize(res *guard.AnonymizeResult, root string, dryRun bool) {
 	for _, f := range res.Failures {
 		e.printf("REFUSED %s (%s): %s\n", f.Path, f.Check, f.Message)
+	}
+	for _, s := range res.Skipped {
+		e.printf("skipped %s/samples/%s: already anonymized\n", s.Parser, s.Sample)
 	}
 	if res.Refused {
 		return
@@ -313,10 +375,9 @@ func checkOutDir(root, out string) (string, error) {
 	return out, nil
 }
 
-// copyAnonymized writes the library to out with the anonymized files in
-// place of theirs: every file but a .git folder, each written atomically,
-// never overwriting.
-func copyAnonymized(root, out string, files []parser.File) error {
+// anonymizedCopy returns the library with the anonymized files in place of
+// theirs: every file but a .git folder, for --out.
+func anonymizedCopy(root string, files []parser.File) ([]library.File, error) {
 	repl := map[string][]byte{}
 	for _, f := range files {
 		repl[f.Path] = f.Data
@@ -346,15 +407,12 @@ func copyAnonymized(root, out string, files []parser.File) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for p, data := range repl {
 		all = append(all, library.File{Path: p, Data: data})
 	}
-	if err := os.MkdirAll(out, 0o755); err != nil {
-		return err
-	}
-	return writeFiles(out, all, false)
+	return all, nil
 }
 
 // mappingFile is mapping.json: the reverse mapping of one anonymization.

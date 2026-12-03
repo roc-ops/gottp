@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/parser"
 )
@@ -260,10 +262,15 @@ func TestAnonymizeInPlace(t *testing.T) {
 	if !strings.Contains(r.stdout, runs[0]) {
 		t.Fatalf("stdout doesn't say where the originals are:\n%s", r.stdout)
 	}
-	// Never twice.
+	// Never twice: with no paths every sample is skipped, so there is
+	// nothing to do; naming one is a refusal.
 	again := runNoWrite(t, root, "anonymize", "--in-place", "--by", "Test Person")
-	if again.code != 1 || !strings.Contains(again.stdout, "already-anonymized") {
+	if again.code != 1 || !strings.Contains(again.stdout, "skipped "+aDir+"/samples/edge-1: already anonymized") || !strings.Contains(again.stdout, "(selection)") {
 		t.Fatalf("anonymized twice: %+v", again)
+	}
+	named := runNoWrite(t, root, "anonymize", "--in-place", "--by", "Test Person", aDir+"/samples/edge-1.txt")
+	if named.code != 1 || !strings.Contains(named.stdout, "already-anonymized") {
+		t.Fatalf("a named anonymized sample: %+v", named)
 	}
 }
 
@@ -465,5 +472,112 @@ func TestAnonymizeRefusesAPublicKeyFile(t *testing.T) {
 	os.Chmod(filepath.Join(cfg, "keys", libraryID(t, root)), 0o644)
 	if r := runNoWrite(t, root, "anonymize", "--in-place", "--by", "x"); r.code != 2 || !strings.Contains(r.stderr, "chmod 600") {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// A library holding anonymized and raw samples: with no paths, the
+// anonymized ones are skipped and listed, in text and in JSON.
+func TestAnonymizeSkipsAnonymizedSamples(t *testing.T) {
+	isolateConfig(t)
+	root := anonLibrary(t)
+	run(t, root, "anonymize", "key", "new")
+	if r := run(t, root, "anonymize", "--in-place", "--by", "Test Person", aDir+"/samples/edge-1.txt"); r.code != 0 {
+		t.Fatalf("first: %+v", r)
+	}
+	dry := runNoWrite(t, root, "anonymize", "--in-place", "--dry-run", "--by", "Test Person", "--format", "json")
+	if dry.code != 0 {
+		t.Fatalf("dry run: %+v", dry)
+	}
+	var res guard.AnonymizeResult
+	if err := json.Unmarshal([]byte(dry.stdout), &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Skipped) != 1 || res.Skipped[0].Sample != "edge-1" || len(res.Samples) != 1 || res.Samples[0].Sample != "edge-2" {
+		t.Fatalf("json: %s", dry.stdout)
+	}
+	r := run(t, root, "anonymize", "--in-place", "--by", "Test Person")
+	if r.code != 0 || !strings.Contains(r.stdout, "skipped "+aDir+"/samples/edge-1: already anonymized") || !strings.Contains(r.stdout, "anonymized "+aDir+"/samples/edge-2") {
+		t.Fatalf("second: %+v", r)
+	}
+	if found := holdsReal(t, root); len(found) > 0 {
+		t.Fatalf("real values left: %v", found)
+	}
+	if r := runTest(t, root); r.code != 0 {
+		t.Fatalf("gottp test: %+v", r)
+	}
+}
+
+// Everything written to --out is guarded: an unselected raw sample holding
+// a real address blocks the copy (exit 3), and nothing is written.
+func TestAnonymizeOutIsGuarded(t *testing.T) {
+	cfg := isolateConfig(t)
+	root := anonLibrary(t)
+	run(t, root, "anonymize", "key", "new")
+	writeTree(t, root, map[string]string{
+		aDir + "/samples/edge-3.txt": "interface Gi0/9 host spare-sw9 ip 10.1.2.3 mac 02:1a:2b:3c:4d:7a\n",
+	})
+	manifest := string(mustRead(t, filepath.Join(root, aDir, "manifest.yaml"))) + "  edge-3:\n    software_version: 1.2(3)A\n    version_source: asserted\n"
+	writeTree(t, root, map[string]string{aDir + "/manifest.yaml": manifest})
+	out := filepath.Join(t.TempDir(), "copy")
+	r := runNoWrite(t, root, "anonymize", "--out", out, "--by", "Test Person", aDir+"/samples/edge-1.txt", aDir+"/samples/edge-2.txt")
+	if r.code != 3 || !strings.Contains(r.stderr, "blocks the copy") || !strings.Contains(r.stderr, "edge-3.txt") {
+		t.Fatalf("--out with a raw sample: %+v", r)
+	}
+	if strings.Contains(r.stdout+r.stderr, "10.1.2.3") {
+		t.Fatalf("the output shows the value:\n%s", r.stderr)
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Fatal("--out was written")
+	}
+	if _, err := os.Stat(filepath.Join(cfg, "originals")); err == nil {
+		t.Fatal("the mapping was stored")
+	}
+	// A dry run is blocked the same way.
+	if r := runNoWrite(t, root, "anonymize", "--out", out, "--dry-run", "--by", "Test Person", aDir+"/samples/edge-1.txt", aDir+"/samples/edge-2.txt"); r.code != 3 {
+		t.Fatalf("dry run: %+v", r)
+	}
+	// Anonymizing every sample, the copy passes.
+	if r := run(t, root, "anonymize", "--out", out, "--by", "Test Person"); r.code != 0 {
+		t.Fatalf("--out of everything: %+v", r)
+	}
+	if found := holdsReal(t, out); len(found) > 0 {
+		t.Fatalf("real values in the copy: %v", found)
+	}
+}
+
+// guard.yaml is renamed into place first, so the fakes are accepted before
+// they appear; a rename that fails part way says where the originals are.
+func TestAnonymizeRenameFailureSaysWhereTheOriginalsAre(t *testing.T) {
+	cfg := isolateConfig(t)
+	root := anonLibrary(t)
+	run(t, root, "anonymize", "key", "new")
+	var renamed []string
+	restore := cli.SetRenameFile(func(oldpath, newpath string) error {
+		if len(renamed) == 1 {
+			return errors.New("injected rename failure")
+		}
+		renamed = append(renamed, newpath)
+		return os.Rename(oldpath, newpath)
+	})
+	defer restore()
+	r := run(t, root, "anonymize", "--in-place", "--by", "Test Person")
+	restore()
+	if r.code == 0 || !strings.Contains(r.stderr, "injected rename failure") || !strings.Contains(r.stderr, "partly anonymized") {
+		t.Fatalf("anonymize: %+v", r)
+	}
+	if len(renamed) != 1 || filepath.Base(renamed[0]) != "guard.yaml" {
+		t.Fatalf("first renamed %v, want guard.yaml", renamed)
+	}
+	runs, _ := filepath.Glob(filepath.Join(cfg, "originals", libraryID(t, root), "*"))
+	if len(runs) != 1 || !strings.Contains(r.stderr, runs[0]) {
+		t.Fatalf("the error doesn't name the originals folder %v:\n%s", runs, r.stderr)
+	}
+	// Nothing but guard.yaml changed, and it only accepts fakes: the
+	// samples still hold the real values, which the guard still blocks.
+	if r := runNoWrite(t, root, "guard"); r.code != 3 {
+		t.Fatalf("guard after the failure: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(runs[0], "files", filepath.FromSlash(aDir+"/samples/edge-1.txt"))); err != nil {
+		t.Fatalf("the original sample isn't stored: %v", err)
 	}
 }

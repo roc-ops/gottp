@@ -139,7 +139,7 @@ func replaceFiles(root string, files []library.File, dryRun bool) error {
 	}
 	var written []string
 	for n, i := range order {
-		if err := os.Rename(temps[i], targets[i]); err != nil {
+		if err := renameFile(temps[i], targets[i]); err != nil {
 			return &writeError{err: err, written: written, notWritten: notWritten(n)}
 		}
 		temps[i] = ""
@@ -147,6 +147,9 @@ func replaceFiles(root string, files []library.File, dryRun bool) error {
 	}
 	return nil
 }
+
+// renameFile is os.Rename; tests replace it to make a rename fail.
+var renameFile = os.Rename
 
 // writeError is replaceFiles' error: what failed, and which files (by
 // their paths under root) were written and which weren't.
