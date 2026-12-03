@@ -20,8 +20,10 @@ import (
 // other fakes from the same key; it never re-anonymizes a sample.
 //
 // Version 2 makes a small AS number class's fakes a derangement (no AS
-// number maps to itself, Anonymizer.walkPerm), and finds more copies: a fully-qualified name's bare label, a prompt's
-// device name, an AS number after "AS" or a BGP keyword. A sample
+// number maps to itself, Anonymizer.walkPerm), keeps a secret that is not
+// all hex from faking to an all-hex value (Anonymizer.secret), and finds
+// more copies: a fully-qualified name's bare label, a prompt's device
+// name, an AS number after "AS" or a BGP keyword. A sample
 // anonymized under version 1 may now be withheld for a copy version 1
 // left behind; a person fixes it by hand, or removes its anonymized mark
 // and anonymizes it again.
@@ -56,7 +58,9 @@ const AnonymizerRulesVersion = 2
 //     fakes.
 //   - email: the local part as a username, the domain as a domain.
 //   - secret: the same rule, so length and format are kept; an all-hex
-//     secret stays hex, and a crypt hash keeps its "$1$"-style format id.
+//     secret stays hex, any other secret's fake is never all hex (cycle
+//     walked, Anonymizer.secret), and a crypt hash keeps its "$1$"-style
+//     format id.
 //   - asn: stays in its block (16-bit or 32-bit, public or private) and
 //     keeps its digit count; asdot stays asdot, each part keeping its
 //     digit count.
@@ -270,9 +274,9 @@ func (a *Anonymizer) fake(kind, v string) (string, bool) {
 	}
 	// The text rule goes by the value's shape: a hostname, a description
 	// or a serial holding the same name gets the same fake. Only a secret
-	// keeps no top-level domain (and stays hex when it is).
+	// keeps no top-level domain, and stays hex when it is (secret).
 	if kind == KindSecret {
-		return a.text(v, false, allHex(v)), hasAlnum(v)
+		return a.secret(v), hasAlnum(v)
 	}
 	return a.text(v, true, false), hasAlnum(v)
 }
@@ -288,6 +292,50 @@ var (
 		regexp.MustCompile(`^` + macHuaweiRe.String() + `$`),
 	}
 )
+
+// secret returns a secret's fake by the text rule: an all-hex secret's
+// fake is all hex (the word rule over the hex classes), and any other
+// secret's fake is not all hex, so the two classes never share a fake, in
+// any run (#503). It is one-to-one under a key, for secrets of ASCII
+// letters and digits (and the kept characters between them):
+//
+//   - An all-hex secret maps by the word rule over the classes digit,
+//     hexlower and hexupper: a bijection on the hex strings of its class
+//     pattern (each character is permuted by a keyed permutation chosen
+//     by the characters before it, so the fake decodes left to right).
+//   - Any other secret maps by the word rule over digit, lower and upper.
+//     Its fake keeps every character that is not a letter or digit, and an
+//     address, MAC or email inside it gets a fake holding a separator
+//     (".", ":", "-" or "@"), so the fake can only be all hex when the
+//     secret is one run of letters and digits. Then the word rule W is a
+//     bijection on S, the strings of the secret's class pattern, and the
+//     fake is cycle walked: W applied again until it leaves H, the all-hex
+//     strings. For x in S\H that is the first W^k(x) (k >= 1) outside H,
+//     which is a bijection of S\H onto itself (the standard cycle-walking
+//     argument: W's cycle through x holds x, so the walk ends, and the
+//     inverse walks W's inverse the same way). Fakes of secrets that are
+//     not one run never were all hex, and the walk leaves them as they
+//     were.
+//
+// So the "fake equals itself" rule still holds: when the walk comes back
+// to the secret, the fake is the secret, and Anonymize refuses it
+// (CheckUnchanged). A letter outside ASCII maps by a hash, not a
+// permutation (word), so it may share a fake as before; when such a
+// secret's walk comes back to its first fake without leaving H, the
+// secret is returned as it is and refused the same way.
+func (a *Anonymizer) secret(v string) string {
+	if allHex(v) {
+		return a.text(v, false, true)
+	}
+	f := a.text(v, false, false)
+	for start := f; allHex(f); {
+		f = a.word([]rune(f), false)
+		if f == start {
+			return v
+		}
+	}
+	return f
+}
 
 func allHex(v string) bool {
 	if v == "" {
