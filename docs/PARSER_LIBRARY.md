@@ -781,11 +781,13 @@ Parsers are named by the same library-relative ids as on the command line. Every
 | `check` | `parser` and/or a draft `template` (and `schema`) | A `check` result: gate 1, gate 2 and the compare on each of the parser's samples. A draft is checked over the stored parser's samples. |
 | `infer_schema` | `parser`; optional draft `template`, `revision` (default today, UTC) | `kind: infer-schema`: the inferred `schema.yang` and the template with its `yang=` binding, or `passed: false` with the inferrer's failures. It writes nothing. |
 | `run_tests` | optional `paths` | A `test` result, as `gottp test --format json` gives it. |
-| `save_parser` | `platform`, `software_version`, `command`, `template`; optional `schema`, `sensitive`, `model_id`, `model_version`, `generator_version` | Only with `--allow-write`. `kind: save`: whether it saved, the files changed (and unchanged), whether the earlier provenance was recorded, and the parser's check as saved. |
+| `save_parser` | `platform`, `software_version`, `command`, `template`; optional `schema`, `sensitive`, `model_id`, `model_version`, `generator_version` | Only with `--allow-write`. `kind: save`: whether it saved, the files changed (and unchanged), whether the earlier provenance was recorded, the check's parser-level `failures` and each sample's status, and (only with `--anonymize`) the full check as saved; otherwise `withheld` says why it is left out (see [Model-made templates](#model-made-templates-need-a-person)). |
 
 A draft is judged as `save_parser` would save it: with `generator: model` provenance, so the template allowlist is strict.
 
-**Failures.** A failing parser is a successful call whose result holds the failure report. `isError` is used only when the call itself fails (bad arguments, an unknown parser, a broken library), when `save_parser` refuses, and when the sample guard blocks.
+**Failures.** A failing parser is a successful call whose result holds the failure report. `isError` is used only when the call itself fails (bad arguments, an unknown parser, a broken library, a limit hit), when `save_parser` refuses, when the sample guard blocks, and when a model-made template needs a person first.
+
+**Limits.** Each `text`, `template` and `schema` input may be at most 1 MiB (1,048,576 bytes), and each parse of one sample may run at most 10 s (`parser.Limits`, which the server sets on every parse it runs: the checks, the test runner, the guard's field layer and the anonymizer). A parse also stops when the client cancels the call. Hitting either limit is an `isError` call failure that returns nothing else. A panic in a tool is recovered: the call returns the fixed text `internal error`, and the panic value (which may quote the library) is neither returned nor logged.
 
 **No person steps.** No tool approves output, stamps, accepts a guard finding, anonymizes the library's files, or exports a bundle or zip (`library.PersonSteps()`). A tool named after one can't be registered.
 
@@ -793,23 +795,39 @@ A draft is judged as `save_parser` would save it: with `generator: model` proven
 
 `save_parser` writes only a parser's `template.ttp`, its `schema.yang` (when given; left out, an existing schema stays) and its `manifest.yaml`, and never samples, approved outputs, version evidence or `guard.yaml`. The parser folder is derived from `platform`, `software_version` and `command` by the cleanup rule; the platform folder and its `platform.yaml` must exist, and `platform` must equal its `platform` exactly (a person creates platforms). The software version and parser folders are created when they don't exist.
 
-The manifest gets the identity, the `sensitive:` tags (left out, existing tags stay), and new provenance: `generator: model`, the model fields given, `created` (now), and `allowlist_version` (the latest). `gottp_version` and `accepted` are left out: a parser saved by an LLM is neither stamped nor approved. When it replaces a parser, the earlier provenance is kept as `provenance.previous`, and the sample entries are kept as they are. The manifest is written again in the engine's layout, so comments in it are not kept.
+The manifest gets the identity, the `sensitive:` tags, and new provenance: `generator: model`, the model fields given, `created` (now), and `allowlist_version` (the latest). `gottp_version` and `accepted` are left out: a parser saved by an LLM is neither stamped nor approved. When it replaces a parser, the earlier provenance is kept as `provenance.previous`, and the sample entries are kept as they are. An existing manifest is edited in place, as approve and stamp edit it: only `provenance` is written anew and new `sensitive:` tags are added at the end of the mapping, so every other key keeps its value, order and comments.
 
-It refuses, and writes nothing, unless gate 1 and gate 2 pass on every sample the parser has; a new parser with no samples only has to compile and validate (every parser-level rule but `no-samples`). The library must also still load. A compare mismatch or an unapproved sample doesn't stop it: the change shows as a failed test until a person approves the new output. A refusal is `isError`, with the reasons and the check result (through the guard).
+**`sensitive:` tags are add-only.** Left out, the existing tags stay. Given, they must hold every existing tag with its kind; new tags are added. A tag of kind `none`, a tag left out (removed) or a tag of another kind is refused, and nothing is written: each loosens the guard, which is a person's step.
+
+It refuses, and writes nothing, unless gate 1 and gate 2 pass on every sample the parser has; a new parser with no samples only has to compile and validate (every parser-level rule but `no-samples`). The library must also still load. A compare mismatch or an unapproved sample doesn't stop it: the change shows as a failed test until a person approves the new output. A refusal is `isError`, with the reasons (through the guard).
+
+It builds and guards its whole reply before it writes anything: when the guard would block the reply, the save is refused, nothing is written, and the block says so.
 
 Writes go through the command line's writer: each file to a temporary file, synced, then renamed into place, the manifest last. It refuses to write through a symlink or outside the library, and over a file that changed since the call read the library. A file whose bytes don't change is not written. There is no draft area: git is the undo.
 
 ### The sample guard
 
-Every result leaves the server through one function that runs the sample guard over the exact bytes returned (`guard.CheckOutput`, as for the command line's `--format json`), and also scans, with both layers, the library files a result carries or is derived from (`guard.Scan`): a parser's folder for `read_parser` and `infer_schema`, a sample's files for `parse` of a library sample and `read_parser` of one sample. A call failure's message is guarded too. A block is an `isError` result holding the `guard` result: each finding with its file, line, column, kind and masked preview, never the value.
+Every result leaves the server through one function that runs the sample guard over the exact bytes returned (`guard.CheckOutput`, as for the command line's `--format json`), and also scans, with both layers, the library files a result carries or is derived from (`guard.Scan`): a parser's folder for `read_parser`, `check` and `infer_schema`; a sample's text, version evidence and approved output for `parse` of a library sample and `read_parser` of one sample; the context samples a `parse` report carries. A call failure's message is guarded too. A block is an `isError` result holding the `guard` result: each finding with its file, line, column, kind and masked preview, never the value.
+
+**Two views.** A draft template can't switch the field layer off. The response's own view (the draft's files over the library) gives the acceptances and the pattern layer, but the library files a response carries are scanned in the **stored** library, through the stored parser's template and its variable names, whatever the draft calls them. Any draft over a stored parser (`parse`, `check`, `infer_schema`) scans the whole parser folder, since gate 1 judges a draft's template-level rules over every sample. So a draft is blocked over a parser whose samples hold unaccepted findings, whether it passes or fails: `exclude("<text>")` in a draft can't serve as an oracle for what a sample holds.
 
 Text the LLM supplied in the call is not held against the result: `parse`'s `text` (with its output and its own failures) and a draft template or schema (with the parser-level failures they cause). A draft parsed against `text` with no parser is not scanned at all, since nothing in it comes from the library. Everything else (library samples, version evidence, approved outputs, templates, manifests, and failure reports built from them) is scanned.
+
+### Model-made templates need a person
+
+The guard's field layer finds values through the parser's own variable names, which a model chose when it wrote the template. So MCP returns no samples, version evidence, approved outputs or failure reports built from them for a parser whose current template is **model-made and not yet approved by a person**, unless the server runs with `--anonymize`. The test is the manifest's provenance:
+
+- `generator` is `model` or `hybrid` (a `heuristic` template is gottp's own, and `human` a person's);
+- `human_edited` is not true (a person edited it since, as the template allowlist also counts it); and
+- `accepted` is empty: no person approved output under it. `gottp approve` sets it; `save_parser` always drops it.
+
+`read_parser`, `parse`, `check` and `infer_schema` on such a parser (with a draft or not) return an `isError` block whose text starts `Not returned: a person must approve this parser first`. `run_tests` returns that block when such a parser's check holds a failure report or a sample failure; its statuses alone, and `list_parsers`, are still returned. `save_parser` saves such a template (every save is one) and returns only the parser-level failures and each sample's status, with `withheld` saying why.
 
 ### `--anonymize`
 
 With `--anonymize`, each call first makes an anonymized copy of the library in memory with `guard.Anonymize` and the library's key from the key store (`<user config dir>/gottp/keys/<library id>`, as `gottp anonymize` keeps it; a missing key fails at start-up, loudly). Every response is built from that self-checked copy and still goes through the guard. Each result starts with a text block saying it is anonymized and carries `_meta: {"gottp/anonymized": true}`; `list_parsers` and `read_parser` also say `anonymized: true`. Nothing is written, and no tool argument turns it on or off.
 
-A failed self-check fails every call that needs the library. A sample the anonymizer can't prove because it fails its checks now (a `baseline` refusal: its approved output no longer matches) is left raw in the copy: any response carrying it is blocked by the guard, and the rest still work. Templates, schemas and manifests are never anonymized, so a finding in them still blocks.
+A failed self-check fails every call that needs the library. A sample the anonymizer can't prove because it fails its checks now (a `baseline` refusal: its approved output no longer matches) is **withheld**: its text, approved output, version evidence (unless another sample uses it) and manifest entry are left out of the copy, so no response can carry it and no acceptance (an `anonymized` one included) can let it through. `list_parsers` and `read_parser` list such samples as `withheld`; the rest still work. Templates, schemas, manifests and notes are never anonymized, so a finding in them still blocks.
 
 ## The editor
 
