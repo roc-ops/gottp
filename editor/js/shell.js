@@ -48,6 +48,48 @@
         return [text(info.library) || '(unnamed library)', pv, text(info.command), text(info.sample)].filter(Boolean);
     }
 
+    /** The version of the stored editor options (gottp-editor-options). */
+    const OPTIONS_VERSION = 2;
+
+    /**
+     * The editor options stored in gottp-editor-options. Source maps are
+     * on unless the stored options say otherwise at OPTIONS_VERSION:
+     * before it, every state save wrote false, so an older value isn't a
+     * choice the person made. sourceMapColors is passed through when it is
+     * an object. Bad JSON gives the defaults.
+     * @param {string|null} raw
+     * @returns {{sourceMapsEnabled: boolean, sourceMapColors?: object}}
+     */
+    function readEditorOptions(raw) {
+        const out = { sourceMapsEnabled: true };
+        let o = null;
+        try {
+            o = raw ? JSON.parse(raw) : null;
+        } catch (e) {
+            o = null;
+        }
+        if (!o || typeof o !== 'object' || Array.isArray(o)) {
+            return out;
+        }
+        if (o.v === OPTIONS_VERSION && typeof o.sourceMapsEnabled === 'boolean') {
+            out.sourceMapsEnabled = o.sourceMapsEnabled;
+        }
+        // Only well-formed colours: the editor reads .color and .opacity.
+        if (o.sourceMapColors && typeof o.sourceMapColors === 'object' && !Array.isArray(o.sourceMapColors)) {
+            const colors = {};
+            for (const [k, v] of Object.entries(o.sourceMapColors)) {
+                if (v && typeof v === 'object' && typeof v.color === 'string' && /^#[0-9a-f]{6}$/i.test(v.color)
+                    && typeof v.opacity === 'number' && Number.isFinite(v.opacity)) {
+                    colors[k] = { color: v.color, opacity: v.opacity };
+                }
+            }
+            if (Object.keys(colors).length > 0) {
+                out.sourceMapColors = colors;
+            }
+        }
+        return out;
+    }
+
     /**
      * The commands whose title holds every whitespace-separated word of the
      * query (case-insensitive). Titles that start with the whole query come
@@ -224,13 +266,14 @@
                 result: document.getElementById('output-display'),
                 approved: document.getElementById('output-approved'),
                 diff: document.getElementById('output-diff'),
+                problems: document.getElementById('output-problems'),
             };
             this.tab = 'result';
             for (const t of this.tabs) {
                 t.addEventListener('click', () => this.select(t.dataset.tab));
             }
             this.observer = new MutationObserver(() => {
-                if (this.libraryTabs.hidden && this.tab !== 'result') {
+                if (this.libraryTabs.hidden && (this.tab === 'approved' || this.tab === 'diff')) {
                     this.select('result');
                 } else {
                     this.select(this.tab);
@@ -245,7 +288,7 @@
         }
 
         available(tab) {
-            if (tab === 'result') {
+            if (tab === 'result' || tab === 'problems') {
                 return true;
             }
             return (tab === 'approved' || tab === 'diff') && !this.libraryTabs.hidden;
@@ -267,7 +310,7 @@
             }
             // The approve buttons belong to the approved output and its compare.
             if (this.actions) {
-                this.actions.hidden = next === 'result';
+                this.actions.hidden = !(next === 'approved' || next === 'diff');
             }
             if (next === 'result' && typeof outputEditor !== 'undefined' && outputEditor) {
                 outputEditor.layout();
@@ -471,6 +514,7 @@
                 { id: 'output.table', title: 'Output as Table', run: setFormat('table') },
                 { id: 'output.csv', title: 'Output as CSV', run: setFormat('csv') },
                 { id: 'output.download', title: 'Download output', run: () => app.download() },
+                { id: 'output.problems', title: 'Show problems', run: () => app.showProblems() },
                 { id: 'layout.reset', title: 'Reset layout', run: () => this.resetLayout() },
                 { id: 'pane.toggle.input', title: 'Toggle Input pane', run: () => app.layout.toggle('input') },
                 { id: 'pane.toggle.template', title: 'Toggle Template pane', run: () => app.layout.toggle('template') },
@@ -631,6 +675,8 @@
         clampPanelWidth,
         breadcrumbOf,
         filterCommands,
+        OPTIONS_VERSION,
+        readEditorOptions,
         CommandPalette: typeof document !== 'undefined' ? CommandPalette : undefined,
         Shell: typeof document !== 'undefined' ? Shell : undefined,
         OutputTabs: typeof document !== 'undefined' ? OutputTabs : undefined,

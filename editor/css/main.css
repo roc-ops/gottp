@@ -1306,10 +1306,6 @@ body:not(.library-open) .library-empty {
     margin-right: 0;
 }
 
-.output-header .pane-stats {
-    margin-left: 10px;
-}
-
 .output-tabs {
     display: flex;
     align-items: center;
@@ -1443,3 +1439,159 @@ body:not(.library-open) .library-empty {
 }
 .lib-field { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .lib-preview { color: var(--warning-color); }
+
+/* Problems tab (js/problems.js, app.js renderProblems) */
+.badge {
+    display: inline-block;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    margin-left: 2px;
+    border-radius: 8px;
+    background-color: var(--warning-color);
+    color: #1e1e1e;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    vertical-align: 1px;
+}
+
+.badge.badge-error {
+    background-color: var(--error-color);
+}
+
+.badge[hidden],
+.problems-body p[hidden] {
+    display: none;
+}
+
+.problems-body {
+    overflow: auto;
+    padding: 6px 0;
+    font-size: 13px;
+}
+
+.problems-body > p {
+    margin: 2px 12px 6px;
+}
+
+.problems-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.problem-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+    padding-right: 8px;
+}
+
+.problem-item:hover {
+    background-color: var(--bg-tertiary);
+}
+
+.problem-row {
+    display: flex;
+    flex: 1 1 240px;
+    min-width: 0;
+    align-items: baseline;
+    gap: 8px;
+    padding: 3px 12px;
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+.problem-icon {
+    flex: none;
+    font-size: 10px;
+}
+
+.problem-row[data-severity="error"] .problem-icon { color: var(--error-color); }
+.problem-row[data-severity="warning"] .problem-icon { color: var(--warning-color); }
+.problem-row[data-severity="info"] .problem-icon { color: var(--accent-color); }
+
+.problem-message {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.problem-location {
+    flex: none;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.problem-actions {
+    display: inline-flex;
+    flex: none;
+    gap: 4px;
+    margin-left: auto;
+    padding-left: 30px;
+}
+
+.problem-actions button {
+    padding: 1px 8px;
+    font-size: 12px;
+}
+
+/* Status bar (app.js updateStatusBar) */
+.status-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 14px;
+    height: 22px;
+    padding: 0 10px;
+    overflow: hidden;
+    background-color: var(--bg-secondary);
+    border-top: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.status-item {
+    flex: none;
+}
+
+.status-item[hidden] {
+    display: none;
+}
+
+.status-button {
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 0 4px;
+    height: 20px;
+}
+
+.status-button:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-tertiary);
+}
+
+#status-verdict {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.status-error { color: var(--error-color); }
+.status-warning { color: var(--warning-color); }
+.status-pass { color: var(--success-color); }
+.status-fail { color: var(--error-color); }
+.status-unapproved { color: var(--warning-color); }

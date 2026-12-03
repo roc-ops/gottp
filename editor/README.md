@@ -128,7 +128,7 @@ The editor includes a powerful source map visualization feature for debugging te
   - Click on a property in the output editor to highlight the corresponding input line
   - Hover over matches to see tooltips with group names and result paths
 * **Customizable Colors**: Adjust highlight colors and opacities in the ⚙ Settings panel
-* **Performance**: Source maps are optional and disabled by default for better performance
+* **On by default**: source maps are on unless you turn them off in ⚙ Settings (a setting stored before they became the default is ignored once)
 
 ### Export/Import
 
@@ -169,7 +169,10 @@ The application features a modern, organized interface:
 * **Command palette** (Ctrl/Cmd+K): type to search every command (menu
   items, panels, output formats, layout); ↑/↓ and Enter run one, Esc closes.
 * **Output header**: Result (and, in library mode, Approved and Diff) tabs,
-  the format selector, ⬇ Download and word wrap
+  Problems with its count, the format selector, ⬇ Download and word wrap
+* **Status bar**: the library verdict (in library mode), the problem count,
+  the number of inputs and the compile and execution times. Click the verdict
+  or the count to open Problems.
 * **Editor Headers**: Word wrap toggle checkboxes for each editor (Input, Template, Output)
 * **Auto-completion**: Context-aware suggestions for TTP functions
 * **Syntax Highlighting**: Custom highlighting for TTP templates
@@ -190,6 +193,21 @@ each pair:
   are saved in `localStorage` under `gottp-layout`. A missing or broken entry
   opens the default layout. "Reset layout" in the command palette restores
   the default sizes.
+
+### Problems
+
+The Output pane's **Problems** tab lists YANG errors and warnings, template
+compile errors, macro warnings and input lines no group matched; with a
+library open, also the engine's failures for the open parser, the
+differences from the approved output and the sample guard's findings (with
+Accept… and Anonymize…). The badge counts errors and warnings, red when
+there is an error. Click a row to go to the output value, the input line or
+the template line. In JSON and YAML, each YANG problem and each difference
+from the approved output has a wavy marker on its output value; a YANG
+marker's hover links to the input line it came from. Table and CSV have no
+markers. Input locations need source maps, which are on by default: with
+them off, Problems still lists every problem, without input locations, and
+says so.
 
 ### Word Wrap Control
 
@@ -230,6 +248,7 @@ editor/
 │   ├── wasm-bridge.js      # WASM loading and function wrappers
 │   ├── examples.js         # Sample templates and data
 │   ├── result-path.js      # Source-map ResultPath helpers (escaped keys, indexed lookups, child templates)
+│   ├── problems.js         # Problems: collecting them, and locating them in the output
 │   ├── layout.js           # Resizable, collapsible panes and their remembered sizes
 │   ├── shell.js            # Top bar, command palette, rail and side panels, Output tabs
 │   ├── library-store.js    # Parser library stores: folder, working copy, change sets
@@ -239,6 +258,7 @@ editor/
 │   ├── result-path.test.js   # Tests for result-path.js
 │   ├── layout.test.js        # Tests for layout.js
 │   ├── shell.test.js         # Tests for shell.js
+│   ├── problems.test.js      # Tests for problems.js
 │   ├── library-store.test.js # Tests for library-store.js
 │   └── fakes.js              # File System Access and IndexedDB fakes
 ├── testdata/
@@ -302,7 +322,8 @@ For more detailed TTP documentation, visit the [GoTTP User Guide](../docs/USER_G
 
 The source-map navigation helpers in `js/result-path.js`, the pane layout
 maths in `js/layout.js`, the shell helpers in `js/shell.js` (panel width,
-breadcrumb, palette filter) and the parser library stores in
+breadcrumb, palette filter), problem collection and the output locators in
+`js/problems.js` and the parser library stores in
 `js/library-store.js` have Node tests (Node 18 or later, no
 dependencies). From the repository root:
 

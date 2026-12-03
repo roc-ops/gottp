@@ -38,3 +38,18 @@ test('filterCommands ranks prefix matches first and needs every word', () => {
     assert.deepEqual(S.filterCommands(cmds, 'parser save').map(c => c.id), ['c']);
     assert.deepEqual(S.filterCommands([{ id: 'x', title: 'Reset layout' }, { id: 'y', title: 'Layout reset' }], 'layout').map(c => c.id), ['y', 'x']);
 });
+test('readEditorOptions: source maps default on; old stored false is ignored once', () => {
+    assert.equal(S.readEditorOptions(null).sourceMapsEnabled, true);
+    assert.equal(S.readEditorOptions('{bad').sourceMapsEnabled, true);
+    assert.equal(S.readEditorOptions('{"sourceMapsEnabled":false}').sourceMapsEnabled, true);
+    assert.equal(S.readEditorOptions('{"v":2,"sourceMapsEnabled":false}').sourceMapsEnabled, false);
+    assert.deepEqual(S.readEditorOptions('{"v":2,"sourceMapsEnabled":true,"sourceMapColors":{"a":{"color":"#007acc","opacity":20}}}').sourceMapColors, { a: { color: '#007acc', opacity: 20 } });
+    assert.equal(S.readEditorOptions('null').sourceMapsEnabled, true);
+    assert.equal(S.readEditorOptions('{"v":2,"sourceMapColors":[1]}').sourceMapColors, undefined);
+    assert.equal(S.OPTIONS_VERSION, 2);
+});
+test('readEditorOptions keeps only well-formed colours', () => {
+    const o = S.readEditorOptions('{"v":2,"sourceMapColors":{"matchedGutter":null,"groupHighlight":{"color":"#ffa500","opacity":15},"x":{"color":"red","opacity":1},"y":{"color":"#00ff00","opacity":"9"}}}');
+    assert.deepEqual(o.sourceMapColors, { groupHighlight: { color: '#ffa500', opacity: 15 } });
+    assert.equal(S.readEditorOptions('{"v":2,"sourceMapColors":{"matchedGutter":7}}').sourceMapColors, undefined);
+});
