@@ -39,3 +39,12 @@ func SetCheckOutput(f func(fsys fs.FS, name string, data []byte) (*guard.Result,
 
 // WriteFiles is writeFiles, for a test's write hook.
 func WriteFiles(root string, files []library.File) error { return writeFiles(root, files, false) }
+
+// SetLinkFile replaces the hard link createFiles puts new files in place
+// with, for a test that makes one fail, and returns a function restoring
+// it.
+func SetLinkFile(f func(oldpath, newpath string) error) func() {
+	old := linkFile
+	linkFile = f
+	return func() { linkFile = old }
+}
