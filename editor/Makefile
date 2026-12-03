@@ -11,6 +11,14 @@ GO := go
 GOROOT := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go env GOROOT)
 WASM_FLAGS := -trimpath -buildvcs=false
 
+# GOTTP_VERSION is the gottp version the editor stamps approvals with
+# (bridge.Version). Left empty, the build is a development build, which, as
+# the gottp command, shows an approval's diff but refuses to approve. The
+# committed gottp.wasm is a development build; a release sets it:
+#   make -C editor wasm GOTTP_VERSION=v1.2.3
+GOTTP_VERSION ?=
+VERSION_FLAGS := $(if $(GOTTP_VERSION),-ldflags "-X github.com/roc-ops/gottp/editor/wasm/bridge.Version=$(GOTTP_VERSION)")
+
 # Output directory
 OUTPUT_DIR := .
 WASM_FILE := gottp.wasm
@@ -25,7 +33,7 @@ build: wasm-exec
 # wasm builds gottp.wasm alone, reproducibly (what CI checks).
 wasm:
 	@echo "Building GoTTP WASM module with $(GOTOOLCHAIN)..."
-	cd wasm && GOOS=js GOARCH=wasm $(GO) build $(WASM_FLAGS) -o ../$(WASM_FILE) .
+	cd wasm && GOOS=js GOARCH=wasm $(GO) build $(WASM_FLAGS) $(VERSION_FLAGS) -o ../$(WASM_FILE) .
 
 wasm-exec:
 	@echo "Copying wasm_exec.js..."

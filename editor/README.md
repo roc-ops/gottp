@@ -287,9 +287,13 @@ cd editor/wasm && go test ./bridge/
 
 ### Parser libraries
 
-The **Library** menu opens a parser library folder or imports a library zip;
-see [docs/PARSER_LIBRARY.md](../docs/PARSER_LIBRARY.md#the-editor). To try it,
-open `testdata/example-library` (Chromium) or zip it and import the zip.
+The **Library** menu creates a new library, opens a parser library folder or
+imports a library zip, and, with a library open, exports a zip or failure
+reports through the sample guard and manages the library's anonymizer key; the
+parser pane approves a sample or a parser. See
+[docs/PARSER_LIBRARY.md](../docs/PARSER_LIBRARY.md#the-editor). To try it,
+open `testdata/example-library` (Chromium) or zip it and import the zip. Its
+MAC addresses are findings, so exporting it shows the guard's block dialog.
 
 ### Adding New Examples
 

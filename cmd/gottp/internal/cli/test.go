@@ -101,6 +101,13 @@ func (e *env) printTest(res *library.TestResult) {
 	var unapproved []string
 	for i := range res.Parsers {
 		c := &res.Parsers[i]
+		if c.Unapproved {
+			fmt.Fprintf(w, "--   %s (unapproved: a model made its template and no person has approved it; neither pass nor fail until gottp approve)\n", c.Parser.Path)
+			for _, f := range c.Warnings {
+				fmt.Fprintf(w, "  WARN %s\n", describeFailure(f))
+			}
+			continue
+		}
 		for _, s := range c.Samples {
 			if s.Status == parser.StatusUnapproved {
 				unapproved = append(unapproved, c.Parser.Path+"/samples/"+s.Sample)
@@ -139,8 +146,11 @@ func (e *env) printTest(res *library.TestResult) {
 		fmt.Fprintf(w, "\nNo parser matched %s: nothing was checked, so the run fails.\n", strings.Join(res.Paths, ", "))
 	}
 	s := res.Summary
-	fmt.Fprintf(w, "\n%d %s: %d passed, %d failed. %d %s: %d passed, %d failed, %d unapproved.",
-		s.Parsers, plural(s.Parsers, "parser", "parsers"), s.ParsersPassed, s.ParsersFailed,
+	fmt.Fprintf(w, "\n%d %s: %d passed, %d failed", s.Parsers, plural(s.Parsers, "parser", "parsers"), s.ParsersPassed, s.ParsersFailed)
+	if s.ParsersUnapproved > 0 {
+		fmt.Fprintf(w, ", %d unapproved", s.ParsersUnapproved)
+	}
+	fmt.Fprintf(w, ". %d %s: %d passed, %d failed, %d unapproved.",
 		s.Samples, plural(s.Samples, "sample", "samples"), s.SamplesPassed, s.SamplesFailed, s.SamplesUnapproved)
 	if s.Problems > 0 {
 		fmt.Fprintf(w, " The library is broken: %d %s (on stderr).", s.Problems, plural(s.Problems, "problem", "problems"))

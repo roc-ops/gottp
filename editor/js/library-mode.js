@@ -17,6 +17,8 @@
     const { FolderStore, WorkingCopyStore, LibrarySession, ConflictError, PartialWriteError, badgeOf } = root.LibraryStore;
 
     const OPEN_KEY = 'gottp-library-open'; // 'zip' while the working copy is open
+    const NAME_KEY = 'gottp-person-name'; // who accepts and anonymizes, remembered for this browser
+    const Dialogs = root.LibraryDialogs;
     const enc = s => new TextEncoder().encode(s);
     const dec = b => new TextDecoder().decode(b);
 
@@ -70,22 +72,14 @@
         return o;
     }
 
-    /** verdictOf reads a check result as `gottp test` prints it. */
-    function verdictOf(check) {
-        if (!check) {
-            return 'unknown';
-        }
-        const failed = check.failures.length > 0 || check.samples.some(s => s.status === 'fail');
-        if (failed) {
-            return 'fail';
-        }
-        return check.passed ? 'pass' : 'unapproved';
-    }
+    /** verdictOf reads a check result as `gottp test` prints it (LibraryDialogs.verdictOf). */
+    const verdictOf = root.LibraryDialogs.verdictOf;
 
     const VERDICT_TEXT = {
         pass: 'passes',
         fail: 'fails',
         unapproved: 'has unapproved samples',
+        'model-unapproved': 'unapproved: a model made its template and no person has approved it (neither pass nor fail until approved)',
         unknown: 'not checked',
     };
 
@@ -145,6 +139,8 @@
             this.verdictTimer = null;
             this.verdictSeq = 0;
             this.busy = false;
+            this.keys = null; // the anonymizer key store (KeyStore), opened on first use
+            this.guardSeq = 0;
             this.setupDOM();
             this.restoreWorkingCopy();
         }
@@ -184,6 +180,14 @@
                 openWorkingCopy: $('library-open-working-copy-btn'),
                 close: $('library-close-btn'),
                 discard: $('library-discard-btn'),
+                newLibrary: $('library-new-btn'),
+                exportZip: $('library-export-zip-btn'),
+                exportReports: $('library-export-reports-btn'),
+                keyButton: $('library-key-btn'),
+                keyInput: $('library-key-input'),
+                approveSample: $('library-approve-sample-btn'),
+                approveParser: $('library-approve-parser-btn'),
+                guardLine: $('library-guard-line'),
             };
             if (!('showDirectoryPicker' in window)) {
                 this.ui.openFolder.classList.add('disabled');
@@ -217,6 +221,22 @@
                 this.discardWorkingCopy();
             });
             this.ui.save.addEventListener('click', () => this.saveCurrent());
+            const menu = (elem, fn) => elem.addEventListener('click', e => {
+                e.preventDefault();
+                fn();
+            });
+            menu(this.ui.newLibrary, () => this.newLibrary());
+            menu(this.ui.exportZip, () => this.exportZip());
+            menu(this.ui.exportReports, () => this.exportReports());
+            menu(this.ui.keyButton, () => this.keyDialog());
+            this.ui.keyInput.addEventListener('change', () => {
+                const f = this.ui.keyInput.files && this.ui.keyInput.files[0];
+                if (f) {
+                    this.importKeyFile(f);
+                }
+            });
+            this.ui.approveSample.addEventListener('click', () => this.approveCurrent(false));
+            this.ui.approveParser.addEventListener('click', () => this.approveCurrent(true));
             this.ui.sampleSelect.addEventListener('change', () => this.selectSample(this.ui.sampleSelect.value));
 
             document.addEventListener('keydown', e => {
@@ -252,6 +272,9 @@
         async updateMenu() {
             const open = this.isOpen();
             this.ui.close.style.display = open ? '' : 'none';
+            for (const item of [this.ui.exportZip, this.ui.exportReports, this.ui.keyButton]) {
+                item.style.display = open ? '' : 'none';
+            }
             let hasWC = false;
             try {
                 hasWC = await (await this.workingCopyStore()).hasLibrary();
@@ -329,7 +352,7 @@
                     this.showProblemsDialog(`Couldn't import ${file.name}: nothing was imported`, res.error, res.problems);
                     return;
                 }
-                await wc.replaceAll(new Map(Object.entries(res.files)), { name: file.name });
+                await wc.replaceAll(new Map(Object.entries(res.files)), { name: file.name, zip: true });
                 this.importedDigest = res.result.digest;
             } catch (err) {
                 this.showProblemsDialog(`Couldn't import ${file.name}: nothing was imported, and the working copy is as it was`, err.message, []);
@@ -429,6 +452,8 @@
             this.show(this.ui.badge, false);
             this.show(this.ui.save, false);
             this.clearMarkers();
+            this.guardSeq++;
+            this.setGuardMarks([], null);
             if (typeof inputEditor !== 'undefined' && inputEditor) {
                 inputEditor.updateOptions({ readOnly: false });
             }
@@ -872,6 +897,8 @@
             const box = this.ui.verdict;
             const hasSchema = !!entry.schema;
             if (this.sample === null) {
+                this.guardSeq++;
+                this.setGuardMarks([], null);
                 // No sample: the engine's check of the parser as edited
                 // (gate 1, the schema, and "no samples").
                 const res = await wasmBridge.engineCheck(this.parserFiles(entry), entry.parser.path);
@@ -915,6 +942,7 @@
                 box.append(el('div', { class: 'lib-muted', text: 'Unsaved changes: the compare with the approved output runs on Save.' }));
             }
             this.setMarkers(failures, r.warnings);
+            this.runGuardMarks();
         }
 
         renderEngineError(box, res) {
@@ -1215,6 +1243,532 @@
             } finally {
                 this.rescanning = false;
             }
+        }
+
+        // ---- Person steps, the guard and the ways out --------------------
+
+        async keyStore() {
+            if (!this.keys) {
+                this.keys = await root.KeyStore.KeyStore.open(indexedDB);
+            }
+            return this.keys;
+        }
+
+        /** stepContext is what LibrarySteps runs over: the library as saved. */
+        async stepContext() {
+            return {
+                session: this.session,
+                engine: wasmBridge,
+                keys: await this.keyStore(),
+                files: this.files,
+                libraryId: this.loaded ? this.loaded.id : '',
+            };
+        }
+
+        personName() {
+            try {
+                return localStorage.getItem(NAME_KEY) || '';
+            } catch (err) {
+                return '';
+            }
+        }
+
+        rememberName(name) {
+            try {
+                localStorage.setItem(NAME_KEY, name);
+            } catch (err) {
+                // storage unavailable: the name is asked for again next time
+            }
+        }
+
+        /** download hands the person a file. */
+        download(bytes, name, type) {
+            const url = URL.createObjectURL(new Blob([bytes], { type }));
+            const a = el('a', { href: url, download: name });
+            document.body.append(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+        }
+
+        /**
+         * stepDialog shows the step dialog with body and buttons
+         * ([{text, value, primary?, disabled?}]) and resolves to the value of
+         * the button pressed, or null when it is closed.
+         */
+        stepDialog(title, body, buttons) {
+            const modal = document.getElementById('library-step-modal');
+            document.getElementById('library-step-title').textContent = title;
+            const box = document.getElementById('library-step-body');
+            return new Promise(resolve => {
+                let settled = false;
+                const finish = (v) => {
+                    if (settled) {
+                        return;
+                    }
+                    settled = true;
+                    observer.disconnect();
+                    this.app.closeModal('library-step-modal');
+                    resolve(v);
+                };
+                const observer = new MutationObserver(() => {
+                    if (!modal.classList.contains('active')) {
+                        finish(null);
+                    }
+                });
+                const actions = el('div', { class: 'modal-actions' }, ...buttons.map(b => el('button', {
+                    class: b.primary ? 'button-primary' : 'button-secondary',
+                    text: b.text,
+                    disabled: !!b.disabled,
+                    title: b.title || '',
+                    onclick: async () => {
+                        if (b.check) {
+                            const err = b.check();
+                            if (err) {
+                                this.notify(err, 'warning');
+                                return;
+                            }
+                        }
+                        finish(b.value);
+                    },
+                })));
+                box.replaceChildren(body, actions);
+                this.app.showModal('library-step-modal');
+                observer.observe(modal, { attributes: true, attributeFilter: ['class'] });
+            });
+        }
+
+        /** written puts the files a step wrote into the editor's copy and refreshes. */
+        async afterWrite(files, path) {
+            for (const f of files) {
+                this.files.set(f.path, f.data);
+            }
+            await this.refreshAfterSave(path || (this.current && this.current.parser.path));
+        }
+
+        /** stepFailed shows why a step couldn't run or write. */
+        stepFailed(what, err) {
+            if (err instanceof ConflictError) {
+                this.showConflictDialog(err.paths, []);
+            } else if (err instanceof root.KeyStore.MissingKeyError) {
+                this.showProblemsDialog(`${what}: no anonymizer key`, err.message, []);
+            } else if (err instanceof root.KeyStore.KeyReuseRefused) {
+                this.notify(err.message, 'info');
+            } else {
+                this.showProblemsDialog(`${what} failed`, err.message || String(err), []);
+            }
+        }
+
+        /**
+         * confirmKeyReuse asks the person before anonymizing with a key made
+         * for another library with this id (LibrarySteps.libraryKey).
+         */
+        confirmKeyReuse(info) {
+            const { describeOrigin } = root.KeyStore;
+            return Promise.resolve(window.confirm(`This browser's anonymizer key for library id ${info.id} was made, imported or last confirmed for ${describeOrigin(info.keyFor)}, but the library open now is ${describeOrigin(info.here)}.\n\nThe key is found by the id in library.yaml, and a zip (or any copy) can carry any id. Anonymizing a library someone else made with your key would show them the fakes your key gives values they chose, so they could recognise those values in what you publish.\n\nUse this key for this library? Only say yes if it is the same library (for example one you exported and imported again). Yes records this library as the key's.`));
+        }
+
+        /** approveCurrent approves the open sample (or the whole parser): diff, then confirm. */
+        async approveCurrent(wholeParser) {
+            const entry = this.current;
+            if (!this.isOpen() || !entry || this.busy) {
+                return;
+            }
+            if (this.isUnsaved(entry.parser.path)) {
+                this.notify('Save the parser first: an approval is of the parser as saved, and approves its output.', 'warning');
+                return;
+            }
+            if (!wholeParser && this.sample === null) {
+                this.notify('This parser has no sample to approve.', 'warning');
+                return;
+            }
+            const id = wholeParser ? entry.parser.path : `${entry.parser.path}/samples/${this.sample}`;
+            this.busy = true;
+            try {
+                const ctx = await this.stepContext();
+                const r = await root.LibrarySteps.approve(ctx, id, {
+                    confirm: (result) => this.stepDialog(`Approve ${id}`, Dialogs.approveView(el, result, lineDiff), [
+                        { text: 'Approve', value: true, primary: true, disabled: result.gottp_version === '(devel)', title: result.gottp_version === '(devel)' ? 'A development build of the editor has no gottp version to stamp' : '' },
+                        { text: 'Cancel', value: false },
+                    ]).then(v => v === true),
+                });
+                switch (r.status) {
+                case 'error':
+                    this.showProblemsDialog(`Couldn't approve ${id}; nothing was written`, r.error, r.problems);
+                    break;
+                case 'failed':
+                    this.stepDialog(`Approve ${id}`, Dialogs.approveFailuresView(el, r.result), [{ text: 'Close', value: false, primary: true }]);
+                    break;
+                case 'unchanged':
+                    this.notify(`Nothing to approve: the approved output${wholeParser ? 's are' : ' is'} already current.`, 'info');
+                    break;
+                case 'cancelled':
+                    this.notify('Approval cancelled; nothing was written.', 'info');
+                    break;
+                case 'approved':
+                    this.notify(`Approved ${id}: ${r.files.map(f => f.path.slice(entry.parser.path.length + 1)).join(', ')}${r.result.stamp_kept ? ` (the stamp is kept: ${r.result.stamp_kept})` : ''}`, 'success');
+                    await this.afterWrite(r.files, entry.parser.path);
+                    break;
+                }
+            } catch (err) {
+                this.stepFailed(`Approving ${id}`, err);
+            } finally {
+                this.busy = false;
+            }
+        }
+
+        /**
+         * runGuardMarks shows the sample guard's findings in the open
+         * sample as passive marks (information markers and a line in the
+         * parser pane): they block nothing. The guard runs over the library
+         * with the sample as edited.
+         */
+        async runGuardMarks() {
+            const entry = this.current;
+            const s = entry && entry.samples.find(x => x.name === this.sample);
+            if (!s || typeof monaco === 'undefined') {
+                this.setGuardMarks([], null);
+                return;
+            }
+            const seq = ++this.guardSeq;
+            const files = new Map(this.files);
+            for (const f of this.changedFiles(entry.parser.path)) {
+                files.set(f.path, f.data);
+            }
+            let res;
+            try {
+                res = await root.LibrarySteps.scan(await this.stepContext(), [s.path], files);
+            } catch (err) {
+                res = { status: 'error', error: err.message };
+            }
+            if (seq !== this.guardSeq || this.current !== entry || this.sample !== s.name) {
+                return;
+            }
+            this.setGuardMarks(res.status === 'error' ? [] : res.result.findings.filter(f => f.file === s.path), res);
+        }
+
+        setGuardMarks(findings, res) {
+            if (typeof monaco !== 'undefined' && typeof inputEditor !== 'undefined' && inputEditor) {
+                const im = inputEditor.getModel();
+                const marks = [];
+                for (const f of findings) {
+                    if (f.line > 0 && f.line <= im.getLineCount()) {
+                        const col = Math.min(f.column, im.getLineMaxColumn(f.line));
+                        marks.push({
+                            severity: monaco.MarkerSeverity.Info,
+                            startLineNumber: f.line, endLineNumber: f.line, startColumn: col, endColumn: Math.min(col + f.preview.length, im.getLineMaxColumn(f.line)),
+                            message: `Sample guard: ${f.kind} ${f.preview}. Exports are blocked until it is accepted or anonymized; editing isn't.`,
+                        });
+                    }
+                }
+                monaco.editor.setModelMarkers(im, 'gottp-guard', marks);
+            }
+            const line = this.ui.guardLine;
+            if (!line) {
+                return;
+            }
+            if (!res) {
+                line.textContent = '';
+            } else if (res.status === 'error') {
+                line.textContent = `Sample guard: couldn't scan (${res.error})`;
+            } else if (findings.length === 0) {
+                line.textContent = 'Sample guard: no finding in this sample.';
+            } else {
+                line.textContent = `Sample guard: ${findings.length} finding${findings.length === 1 ? '' : 's'} in this sample (marked; exports are blocked until accepted or anonymized).`;
+            }
+        }
+
+        /** confirmUnsavedExport warns that an export holds the library as saved. */
+        confirmUnsavedExport(what) {
+            const unsaved = this.unsavedParsers();
+            return unsaved.length === 0 || window.confirm(`${unsaved.length} parser${unsaved.length > 1 ? 's have' : ' has'} unsaved changes (${unsaved.join(', ')}). ${what} holds the library as saved, without them. Go on?`);
+        }
+
+        async exportZip(opts = {}) {
+            if (!this.isOpen() || this.busy || !this.confirmUnsavedExport('The zip')) {
+                return;
+            }
+            await this.wayOut('zip', opts);
+        }
+
+        async exportReports(opts = {}) {
+            if (!this.isOpen() || this.busy || !this.confirmUnsavedExport('The failure reports export')) {
+                return;
+            }
+            await this.wayOut('reports', opts);
+        }
+
+        /**
+         * wayOut runs a zip or failure-report export through the engine. A
+         * guard block opens the block dialog; its choices (accept, anonymize
+         * in place, or anonymize on the way out) are applied through the
+         * engine, then the export runs again.
+         */
+        async wayOut(kind, opts) {
+            const what = kind === 'zip' ? 'the zip export' : 'the failure-report export';
+            this.busy = true;
+            try {
+                for (;;) {
+                    const ctx = await this.stepContext();
+                    const run = kind === 'zip' ? root.LibrarySteps.exportZip : root.LibrarySteps.exportReports;
+                    const r = await run(ctx, Object.assign({}, opts, { confirmKeyReuse: (info) => this.confirmKeyReuse(info) }));
+                    if (r.status === 'error') {
+                        this.showProblemsDialog(`Couldn't run ${what}; nothing was exported`, r.error, r.problems);
+                        return;
+                    }
+                    if (r.status === 'exported') {
+                        if (kind === 'zip') {
+                            this.download(r.data, r.fileName, 'application/zip');
+                            this.notify(`Exported ${r.fileName}${r.result.anonymized ? ' (an anonymized copy; the reverse mapping is kept in this browser)' : ''}: digest ${r.result.digest}`, 'success');
+                        } else {
+                            this.download(r.data, r.fileName, 'application/json');
+                            this.notify(`Exported ${r.result.reports} failure report${r.result.reports === 1 ? '' : 's'}${r.result.anonymized ? ' of an anonymized copy' : ''} as ${r.fileName}`, 'success');
+                        }
+                        await this.renderHeader();
+                        return;
+                    }
+                    // Blocked.
+                    if (r.result.anonymize && r.result.anonymize.refused) {
+                        await this.stepDialog('Anonymize refused', Dialogs.anonymizeRefusedView(el, r.result.anonymize), [{ text: 'Close', value: false, primary: true }]);
+                        return;
+                    }
+                    // The failure-report export offers Accept only: a report
+                    // exists only for a failing sample, which the anonymizer
+                    // refuses (it can't prove the copy), so Anonymize would
+                    // be a dead end there.
+                    const view = Dialogs.blockView(el, r.result.guard, { what: r.result.anonymized === false && opts.anonymize ? `${what}, even anonymized (the anonymizer rewrites only samples, version evidence and approved outputs)` : what, by: this.personName(), anonymize: kind === 'zip' });
+                    const choice = await this.stepDialog('The sample guard blocks the export', view.node, [
+                        { text: 'Apply and export again', value: 'apply', primary: true, check: () => view.read().error || '' },
+                        { text: 'Cancel', value: null },
+                    ]);
+                    if (choice !== 'apply') {
+                        this.notify('Export cancelled; nothing was exported.', 'info');
+                        return;
+                    }
+                    const plan = view.read();
+                    this.rememberName(plan.by);
+                    if (!(await this.applyBlockChoices(plan))) {
+                        return;
+                    }
+                    // Anonymizing on the way out, once chosen, stays chosen
+                    // for the runs after it.
+                    opts = root.LibrarySteps.wayOutOptions(opts, plan);
+                }
+            } catch (err) {
+                this.stepFailed(`Exporting (${what})`, err);
+            } finally {
+                this.busy = false;
+            }
+        }
+
+        /** applyBlockChoices writes the acceptances and the in-place anonymization. */
+        async applyBlockChoices(plan) {
+            for (const a of plan.accepts) {
+                const ctx = await this.stepContext();
+                const r = await root.LibrarySteps.accept(ctx, a.finding, { value: a.value, reason: a.reason, scope: a.scope, by: plan.by });
+                if (r.status === 'error') {
+                    this.showProblemsDialog(`Couldn't accept the ${a.finding.kind} in ${Dialogs.where(a.finding)}`, r.error, r.problems);
+                    return false;
+                }
+                for (const f of r.files) {
+                    this.files.set(f.path, f.data);
+                }
+            }
+            if (plan.anonymize.length > 0 && plan.mode === 'in-place') {
+                const paths = [...new Set(plan.anonymize.map(Dialogs.anonymizePath))].sort();
+                const r = await root.LibrarySteps.anonymizeInPlace(await this.stepContext(), paths, { by: plan.by, confirmKeyReuse: (info) => this.confirmKeyReuse(info) });
+                if (r.status === 'error') {
+                    this.showProblemsDialog('Couldn\'t anonymize; nothing was written', r.error, r.problems);
+                    return false;
+                }
+                if (r.status === 'refused') {
+                    await this.stepDialog('Anonymize refused', Dialogs.anonymizeRefusedView(el, r.result), [{ text: 'Close', value: false, primary: true }]);
+                    return false;
+                }
+                for (const f of r.files) {
+                    this.files.set(f.path, f.data);
+                }
+                this.notify(`Anonymized ${r.result.replaced} value${r.result.replaced === 1 ? '' : 's'} in place; the originals are kept in this browser`, 'success');
+            }
+            await this.refreshAfterSave(this.current && this.current.parser.path);
+            return true;
+        }
+
+        /** keyDialog shows the library's anonymizer key state, with new, export and import. */
+        async keyDialog() {
+            if (!this.isOpen() || !this.loaded || !this.loaded.id) {
+                this.notify('Open a library that loads (it needs an id) to manage its anonymizer key.', 'warning');
+                return;
+            }
+            const ctx = await this.stepContext();
+            const { sameOrigin, describeOrigin } = root.KeyStore;
+            const entry = await ctx.keys.getEntry(ctx.libraryId);
+            const have = entry !== null;
+            const runs = have ? (await ctx.keys.runs(ctx.libraryId)).length : 0;
+            const here = await ctx.session.store.origin();
+            const body = el('div', {},
+                el('p', { text: `Library ${this.loaded.name || ''} (id ${ctx.libraryId}).` }),
+                el('p', { text: have ? `This browser has its anonymizer key, and keeps ${runs} anonymization${runs === 1 ? '' : 's'}' originals and reverse mappings.` : 'This browser has no anonymizer key for it. Anonymizing needs one: create one, or import the key file the gottp command (gottp anonymize key export) or another browser exported, so the fakes match earlier ones.' }),
+                have ? el('p', { class: sameOrigin(entry.origin, here) ? 'lib-muted' : 'lib-fail-text', text: sameOrigin(entry.origin, here)
+                    ? `The key was made for this library (${describeOrigin(here)}).`
+                    : `The key was made, imported or last confirmed for ${describeOrigin(entry.origin)}, not this library (${describeOrigin(here)}): anonymizing asks first.` }) : null,
+                el('p', { class: 'lib-muted', text: 'The key, originals and mappings stay in this browser, by library id: never in the library, its folder or a zip. Export originals… saves them to a file of your own (it holds real values: keep it out of the library); Discard originals drops them for good.' }));
+            const choice = await this.stepDialog('Anonymizer key', body, [
+                { text: 'New key', value: 'new', disabled: have },
+                { text: 'Export key file…', value: 'export', disabled: !have },
+                { text: 'Import key file…', value: 'import', disabled: have },
+                { text: 'Export originals…', value: 'export-originals', disabled: runs === 0 },
+                { text: 'Discard originals', value: 'discard-originals', disabled: runs === 0 },
+                { text: 'Close', value: null, primary: true },
+            ]);
+            try {
+                if (choice === 'new') {
+                    if (!window.confirm('Create a new anonymizer key? Its fakes won\'t match those made with another key for this library (by the gottp command or another browser). Import that key instead if there is one.')) {
+                        return;
+                    }
+                    await root.LibrarySteps.newKey(ctx);
+                    this.notify('Created an anonymizer key for this library. Export it (key file) to use it elsewhere.', 'success');
+                } else if (choice === 'export') {
+                    const data = await root.LibrarySteps.exportKey(ctx);
+                    this.download(data, `${(this.loaded.name || 'library').replace(/[^A-Za-z0-9._-]+/g, '-')}-${ctx.libraryId}.key`, 'application/octet-stream');
+                    this.notify('Exported the key file: keep it private, and out of the library.', 'warning');
+                } else if (choice === 'import') {
+                    this.ui.keyInput.value = '';
+                    this.ui.keyInput.click();
+                } else if (choice === 'export-originals') {
+                    const out = await root.LibrarySteps.exportOriginals(ctx);
+                    this.download(out.data, out.fileName, 'application/json');
+                    this.notify(`Exported ${out.runs} anonymization${out.runs === 1 ? '' : 's'}' originals and reverse mappings: they hold real values, so keep the file private and out of the library.`, 'warning');
+                } else if (choice === 'discard-originals') {
+                    if (!window.confirm(`Discard the originals and reverse mappings of ${runs} anonymization${runs === 1 ? '' : 's'} of this library from this browser? They can't be recovered afterwards (export them first to keep a copy). The key stays.`)) {
+                        return;
+                    }
+                    const n = await root.LibrarySteps.discardOriginals(ctx);
+                    this.notify(`Discarded the originals and reverse mappings of ${n} anonymization${n === 1 ? '' : 's'}.`, 'success');
+                }
+            } catch (err) {
+                this.stepFailed('Anonymizer key', err);
+            }
+        }
+
+        async importKeyFile(file) {
+            try {
+                const ctx = await this.stepContext();
+                await root.LibrarySteps.importKey(ctx, new Uint8Array(await file.arrayBuffer()));
+                this.notify('Imported the anonymizer key for this library.', 'success');
+            } catch (err) {
+                this.stepFailed('Importing the key file', err);
+            }
+        }
+
+        /**
+         * newLibrary asks for a name and writes library.yaml with a fresh id
+         * (from the engine, as gottp init does) into an empty folder or a
+         * new working copy, then opens it.
+         */
+        async newLibrary() {
+            if (!this.confirmDropUnsaved('Create a new library')) {
+                return;
+            }
+            const name = el('input', { type: 'text', class: 'lib-input', placeholder: 'library name' });
+            const desc = el('input', { type: 'text', class: 'lib-input', placeholder: 'description (optional)' });
+            const canFolder = 'showDirectoryPicker' in window;
+            const inFolder = el('input', { type: 'radio', name: 'lib-new-where', value: 'folder', checked: canFolder, disabled: !canFolder });
+            const inWC = el('input', { type: 'radio', name: 'lib-new-where', value: 'wc', checked: !canFolder });
+            const body = el('div', {},
+                el('label', { class: 'lib-field' }, el('span', { text: 'Name: ' }), name),
+                el('label', { class: 'lib-field' }, el('span', { text: 'Description: ' }), desc),
+                el('div', { class: 'lib-field' },
+                    el('label', {}, inFolder, el('span', { text: ' in an empty folder on disk' + (canFolder ? '' : ' (needs a Chromium browser)') })),
+                    el('label', {}, inWC, el('span', { text: ' as a new working copy in this browser (export it as a zip)' }))));
+            const ok = await this.stepDialog('New library', body, [
+                { text: 'Create', value: true, primary: true, check: () => (name.value.trim() ? '' : 'A library needs a name.') },
+                { text: 'Cancel', value: null },
+            ]);
+            if (!ok) {
+                return;
+            }
+            const res = await root.LibrarySteps.newLibraryFiles(wasmBridge, { name: name.value.trim(), description: desc.value.trim() });
+            if (res.status === 'error') {
+                this.showProblemsDialog('Couldn\'t create the library', res.error, res.problems);
+                return;
+            }
+            try {
+                if (inFolder.checked) {
+                    let dir;
+                    try {
+                        dir = await window.showDirectoryPicker({ id: 'gottp-library', mode: 'readwrite' });
+                    } catch (err) {
+                        return; // cancelled
+                    }
+                    const store = new FolderStore(dir);
+                    const present = await store.listFiles();
+                    if (present.length > 0) {
+                        this.notify(`${dir.name} isn't empty (it holds ${present.slice(0, 3).join(', ')}${present.length > 3 ? ', …' : ''}): choose an empty folder for a new library`, 'error');
+                        return;
+                    }
+                    const session = new LibrarySession(store);
+                    await session.open();
+                    if (typeof store.ensureWritable === 'function') {
+                        await store.ensureWritable();
+                    }
+                    await session.save({ reason: 'new library', files: [...res.files].map(([path, data]) => ({ path, data })) });
+                    if (this.isOpen()) {
+                        this.leave();
+                    }
+                    await this.openStore(store);
+                } else {
+                    const wc = await this.workingCopyStore();
+                    if (await wc.hasLibrary()) {
+                        const changed = await wc.changedSinceExport();
+                        if (!window.confirm(`A new library replaces the working copy kept in this browser.${changed ? ' It has changes since it was last exported.' : ''} Replace it?`)) {
+                            return;
+                        }
+                    }
+                    if (this.isOpen()) {
+                        this.leave();
+                    }
+                    await wc.replaceAll(res.files, { name: `${name.value.trim()} (new)` });
+                    await this.openStore(wc);
+                }
+                this.notify(`Created library ${name.value.trim()} (id ${res.result.id})`, 'success');
+            } catch (err) {
+                this.stepFailed('Creating the library', err);
+            }
+            this.updateMenu();
+        }
+
+        /**
+         * saveGenerated is the save the Generate panel calls (the panel
+         * itself belongs to the LLM generation work): it shows the derived
+         * path, asks before replacing a parser, and writes the template,
+         * schema, manifest and samples used, never approved output. req is
+         * {platform, software_version, command, template, schema,
+         * provenance: {model_id, model_version, generator_version}, samples:
+         * [{name, text, expect_empty}]}. Resolves to the step's result.
+         */
+        async saveGenerated(req) {
+            if (!this.isOpen()) {
+                throw new Error('no library is open');
+            }
+            const ctx = await this.stepContext();
+            const r = await root.LibrarySteps.saveGenerated(ctx, req, {
+                showPath: (path) => this.notify(`Saving to ${path}`, 'info'),
+                confirmReplace: (res) => {
+                    const prev = res.previous || {};
+                    const body = el('div', {},
+                        el('p', { text: `A parser is at ${res.path} already. Replace its template${req.schema ? ', schema' : ''} and manifest provenance? Its samples, approved outputs and guard.yaml stay; the earlier provenance is recorded as provenance.previous.` }),
+                        el('p', { class: 'lib-muted', text: `Earlier provenance: generator ${prev.generator || '?'}${prev.model_id ? `, model ${prev.model_id}` : ''}${prev.gottp_version ? `, stamped ${prev.gottp_version}` : ''}${prev.accepted ? `, accepted ${prev.accepted}` : ''}.` }));
+                    return this.stepDialog('Replace a parser?', body, [
+                        { text: 'Replace', value: true, primary: true },
+                        { text: 'Cancel', value: false },
+                    ]).then(v => v === true);
+                },
+            });
+            if (r.status === 'saved') {
+                await this.afterWrite(r.files, r.result.path);
+            }
+            return r;
         }
 
         showProblemsDialog(title, error, problems) {

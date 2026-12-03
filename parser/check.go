@@ -38,7 +38,9 @@ const (
 	StatusPass = "pass"
 	StatusFail = "fail"
 	// StatusUnapproved: the gates passed but the sample has no approved
-	// output. It counts as a failure, shown apart from real ones.
+	// output, or (in a test run over a library) the parser's template is
+	// model-made and not yet approved by a person, whatever the gates
+	// said. It counts as a failure, shown apart from real ones.
 	StatusUnapproved = "unapproved"
 )
 
@@ -98,6 +100,14 @@ type CheckResult struct {
 	// Passed is true when every sample passed: none failed and none is
 	// unapproved, and there is at least one.
 	Passed bool `json:"passed"`
+	// Unapproved is true when a test run over a library
+	// (library.Test) found the parser's template model-made and not yet
+	// approved by a person (library.ModelMadeUnapproved). The parser and
+	// every sample are then unapproved, never pass or fail: Passed is
+	// false, each sample's status is StatusUnapproved, and there is no
+	// failure report. The gates' details stay, as evidence for the person
+	// who approves it.
+	Unapproved bool `json:"unapproved,omitempty"`
 	// AllowlistVersion is the template allowlist version gate 1 checked
 	// against.
 	AllowlistVersion int `json:"allowlist_version"`
