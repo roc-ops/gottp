@@ -101,6 +101,22 @@ const ApprovalMessage = "Not returned: a person must approve this parser first. 
 // with " (parser <path>)".
 const WithheldMessage = "Not run: this parser's samples are not returned over MCP (the sample guard blocks them, or its current template was generated, by a model or the heuristic generator, and no person has approved it), so a draft template is not run against them and none of them is parsed by name: the reply, or how long it took, would tell what they hold. A person can review the parser and approve it (gottp approve) or accept safe values (gottp guard accept). A draft template with sample text you supply and no parser id can still be parsed."
 
+// MultiInputMessage is all read_parser, parse, check and infer_schema
+// return for a multi-input parser (format_version 2), before anything
+// reads its samples: MCP takes no set of captures and returns none yet
+// (#477 slice 6), so its sample sets are not served, whatever the sample
+// guard says of them. A draft template or a sample name on one gets
+// WithheldMessage, as on any parser whose samples MCP withholds.
+// list_parsers lists it and run_tests tests it, as gottp test does. The
+// reply ends with " (parser <path>)".
+const MultiInputMessage = "Not returned: this is a multi-input parser (it reads a set of captures, one per input, for each sample), and MCP doesn't take or return sets of captures yet, so nothing built from its samples is returned by read_parser, parse, check or infer_schema. list_parsers lists it and run_tests tests it. A person can work on it with the gottp command (gottp parse, gottp test, gottp approve)."
+
+// MultiInputReportsMessage is all run_tests returns when a parser it tests
+// is a multi-input parser with a failure report: the report carries the
+// set of captures, which MCP doesn't return yet (#477 slice 6). The reply
+// ends with " (parser <path>)".
+const MultiInputReportsMessage = "Not returned: a multi-input parser in this test run fails, and its failure reports carry its sets of captures, which MCP doesn't return yet. Test a selection without it (paths); a person can see its failures with gottp test."
+
 // GuardBlockMessage starts the whole of a response the sample guard
 // blocks; the paths of the files involved follow it, then GuardBlockAdvice
 // (GuardBlockAdviceAnonymized on an --anonymize server). It carries no
@@ -275,6 +291,10 @@ type reply struct {
 	// them) the payload would carry while its current template is
 	// model-made and unapproved: respond returns ApprovalMessage instead.
 	needsApproval string
+	// multiInput names a multi-input parser whose samples (or what is
+	// built from them) the payload would carry: respond returns
+	// MultiInputMessage instead.
+	multiInput string
 	// blockNote, when set, ends the message of a guard block.
 	blockNote string
 }
@@ -311,6 +331,9 @@ func (s *server) respond(r *reply, err error, lim *parser.Limits) *mcp.CallToolR
 	}
 	if err == nil && r.needsApproval != "" {
 		return s.errorResult(ApprovalMessage + " (parser " + r.needsApproval + ")")
+	}
+	if err == nil && r.multiInput != "" {
+		return s.errorResult(MultiInputMessage + " (parser " + r.multiInput + ")")
 	}
 	var fe *fixedError
 	if errors.As(err, &fe) {
@@ -373,7 +396,7 @@ func (s *server) guardReply(r *reply, lim *parser.Limits) ([]byte, *guard.Result
 // wouldBlock reports whether respond would block r: the guard, the
 // approval rule or a limit.
 func (s *server) wouldBlock(r *reply, lim *parser.Limits) bool {
-	if r.needsApproval != "" {
+	if r.needsApproval != "" || r.multiInput != "" {
 		return true
 	}
 	_, res, fail := s.guardReply(r, lim)
@@ -597,7 +620,7 @@ const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed
 // (servedFilesCheck); the parser folder follows it. The rest of the
 // library is still served. Like SelfCheckMessage, it carries no file path,
 // preview, kind or count.
-const LeftOutMessage = "--anonymize: this parser doesn't load, is a multi-input parser (whose sets of captures can't be anonymized yet), or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret, serial, AS number or a device name from a command-line prompt), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
+const LeftOutMessage = "--anonymize: this parser doesn't load, or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret, serial, AS number or a device name from a command-line prompt), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
 
 // ProblemWithheldMessage replaces a load or problem message of an
 // --anonymize server that would carry a value of a final-check kind when
@@ -679,9 +702,7 @@ func (s *server) anonymizeView(v *view) error {
 		}
 		dirs = append(dirs, path.Dir(p))
 		pr, err := parser.Load(v.raw, path.Dir(p))
-		if err != nil || pr.Manifest.MultiInput() {
-			// A multi-input parser is left out too: the anonymizer
-			// can't anonymize a set of captures yet.
+		if err != nil {
 			checked = append(checked, path.Dir(p))
 			broken = append(broken, path.Dir(p))
 			continue
@@ -692,7 +713,7 @@ func (s *server) anonymizeView(v *view) error {
 			// error would tell what the samples hold. Their prompts are
 			// read as text only.
 			for _, sm := range pr.Samples {
-				for _, f := range []string{sm.Path, sm.VersionEvidencePath} {
+				for _, f := range append(sm.Files(), sm.VersionEvidencePath) {
 					if f != "" {
 						unapprovedFiles = append(unapprovedFiles, f)
 					}
@@ -701,15 +722,18 @@ func (s *server) anonymizeView(v *view) error {
 			continue
 		}
 		checked = append(checked, pr.Dir)
+		// A multi-input parser's sample is a set: each of its captures
+		// belongs to the set (sm.Path, its folder), so a capture that
+		// can't be served withholds the whole set.
 		for _, sm := range pr.Samples {
-			for _, f := range []string{sm.Path, sm.VersionEvidencePath, sm.ExpectedPath} {
+			for _, f := range append(sm.Files(), sm.VersionEvidencePath, sm.ExpectedPath) {
 				if f != "" {
 					served[f] = append(served[f], sm.Path)
 				}
 			}
 			if !sm.Meta.Anonymized {
 				todo = append(todo, sm.Path)
-				for _, f := range []string{sm.Path, sm.VersionEvidencePath, sm.ExpectedPath} {
+				for _, f := range append(sm.Files(), sm.VersionEvidencePath, sm.ExpectedPath) {
 					if f != "" {
 						files[f] = append(files[f], sm.Path)
 					}
@@ -1084,7 +1108,9 @@ func (v *view) withhold(files []parser.File, left []string) error {
 				continue
 			}
 			names = append(names, sm.Name)
-			delete(out, sm.Path)
+			for _, f := range sm.Files() {
+				delete(out, f)
+			}
 			if sm.ExpectedPath != "" {
 				delete(out, sm.ExpectedPath)
 			}

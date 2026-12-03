@@ -9,11 +9,11 @@ import (
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
 )
 
-// gottp test's text output for a failing multi-input parser shows where
-// each failure is and how many lines its output diff adds and removes,
-// never a failure's message or the diff itself: both can quote a capture's
-// values, which the guard can't check by variable yet (#477 slice 4).
-func TestTestMultiInputWithholdsValues(t *testing.T) {
+// gottp test's text output for a failing multi-input parser is a single
+// command parser's: each failure with its message (naming the set and
+// the capture's input) and the output diff, under a header naming the
+// set's folder. Text is local display; nothing is withheld.
+func TestTestMultiInputShowsFailures(t *testing.T) {
 	root := multiInputLibrary(t)
 	miYANG(t, root)
 	intf := filepath.Join(root, miParser, "samples", "edge-1", "interfaces.txt")
@@ -34,18 +34,21 @@ func TestTestMultiInputWithholdsValues(t *testing.T) {
 	if r.code != cli.ExitCheckFailed {
 		t.Fatalf("test: %+v", r)
 	}
-	for _, leak := range []string{"zz-secret-status-9", "198.51.100.7", "Gi0/1", "lab-rtr-alpha", "invalid value", "not on the template allowlist", "@@", "samples/edge-1.txt"} {
-		if strings.Contains(r.stdout+r.stderr, leak) {
-			t.Errorf("test prints %q:\n%s", leak, r.stdout+r.stderr)
+	for _, gone := range []string{"Note:", "samples/edge-1.txt", "withheld"} {
+		if strings.Contains(r.stdout+r.stderr, gone) {
+			t.Errorf("test prints %q:\n%s", gone, r.stdout+r.stderr)
 		}
 	}
 	for _, want := range []string{
 		"FAIL " + miParser + "\n",
-		"  FAIL yang-error (set edge-1, input interfaces line 1, template line 2)\n",
-		"  FAIL output-mismatch (set edge-1)\n",
-		"    " + miParser + "/expected/edge-1.json vs " + miParser + "/samples/edge-1/ (output): +",
-		"  WARN allowlist (template line 1)\n",
-		"  Note: " + cli.MultiInputFailureNote + "\n",
+		"  FAIL yang-error (set edge-1, input interfaces line 1, template line 2): ",
+		"zz-secret-status-9",
+		"  FAIL output-mismatch (set edge-1): ",
+		"    --- " + miParser + "/expected/edge-1.json\n",
+		"    +++ " + miParser + "/samples/edge-1/ (output)\n",
+		"@@",
+		"198.51.100.7",
+		"  WARN allowlist (template line 1): ",
 		// The single-command parser's output is as before.
 		"ok   example-os/1-2-3-a/show-version (1 sample)\n",
 	} {

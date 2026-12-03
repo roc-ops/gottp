@@ -201,7 +201,6 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	case err != nil:
 		return broken("%s: %v", id, err)
 	}
-	multiParser := len(req.Inputs) > 0
 
 	var created, replaced []library.File
 	before := map[string][]byte{}
@@ -235,24 +234,18 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	note := ""
-	if multiParser {
-		note = MultiInputGuardNote
-	}
-
 	if e.format == "json" {
 		return e.json(struct {
 			DryRun        bool          `json:"dry_run"`
 			Files         []string      `json:"files"`
 			FormatVersion int           `json:"format_version"`
 			Guard         *guard.Result `json:"guard"`
-			GuardNote     string        `json:"guard_note,omitempty"`
 			Kind          string        `json:"kind"`
 			LibraryDigest string        `json:"library_digest"` // before the write; Guard's is after it
 			LibraryID     string        `json:"library_id"`
 			Parser        string        `json:"parser"`
 			Sample        string        `json:"sample"`
-		}{*dryRun, res.Paths, res.FormatVersion, g, note, res.Kind, res.LibraryDigest, res.LibraryID, res.Parser, res.Sample})
+		}{*dryRun, res.Paths, res.FormatVersion, g, res.Kind, res.LibraryDigest, res.LibraryID, res.Parser, res.Sample})
 	}
 	verb := "wrote"
 	if *dryRun {
@@ -266,39 +259,8 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	} else {
 		e.printf("added sample %s to %s, unapproved: approve it with gottp approve %s/samples/%s\n", res.Sample, res.Parser, res.Parser, res.Sample)
 	}
-	if multiParser {
-		e.printMultiInputGuard(g)
-	} else {
-		e.printWrittenGuard(g)
-	}
+	e.printWrittenGuard(g)
 	return nil
-}
-
-// MultiInputGuardNote is what sample add and parser new print, in place of
-// the guard's blocking problems, for a multi-input parser's new files: the
-// guard can't check a set of captures by variable yet (#477 slice 4).
-const MultiInputGuardNote = "multi-input samples are checked by the guard from slice 4 of #477; until then the guard blocks them, so exports and MCP stay blocked. The pattern layer still scanned each file."
-
-// printMultiInputGuard lists what the guard found in a multi-input
-// parser's new files, then MultiInputGuardNote in place of the problems
-// the guard gives every capture and approved output of such a parser
-// (guard.MultiInputMessage). Any other finding or problem is listed.
-func (e *env) printMultiInputGuard(g *guard.Result) {
-	rest := *g
-	rest.Problems = nil
-	for _, p := range g.Problems {
-		if p.Message != guard.MultiInputMessage {
-			rest.Problems = append(rest.Problems, p)
-		}
-	}
-	printFindings(e.inv.Stdout, &rest)
-	if n := len(rest.Findings); n > 0 {
-		e.printf("\nThe sample guard's pattern layer finds %d %s in these files (%d accepted): anonymize them (gottp anonymize, once it takes multi-input parsers) or accept each safe one (gottp guard accept <file> --value <value> --kind <kind> --reason <why>) before they leave this machine.\n",
-			n, plural(n, "value", "values"), g.Accepted)
-	} else if len(rest.Problems) > 0 {
-		e.printf("\nThe sample guard couldn't check these files: %d %s.\n", len(rest.Problems), plural(len(rest.Problems), "problem", "problems"))
-	}
-	e.printf("Note: %s\n", MultiInputGuardNote)
 }
 
 // readSet reads a multi-input parser's sample set, given as input=file
@@ -573,24 +535,19 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	note := ""
-	if multi {
-		note = MultiInputGuardNote
-	}
 	if e.format == "json" {
 		return e.json(struct {
 			DryRun        bool          `json:"dry_run"`
 			Files         []string      `json:"files"`
 			FormatVersion int           `json:"format_version"`
 			Guard         *guard.Result `json:"guard"`
-			GuardNote     string        `json:"guard_note,omitempty"`
 			Kind          string        `json:"kind"`
 			LibraryDigest string        `json:"library_digest"` // before the write; Guard's is after it
 			LibraryID     string        `json:"library_id"`
 			NewPlatform   bool          `json:"new_platform"`
 			Parser        string        `json:"parser"`
 			Sample        string        `json:"sample,omitempty"`
-		}{*dryRun, res.Paths, res.FormatVersion, g, note, res.Kind, res.LibraryDigest, res.LibraryID, res.NewPlatform, res.Parser, res.Sample})
+		}{*dryRun, res.Paths, res.FormatVersion, g, res.Kind, res.LibraryDigest, res.LibraryID, res.NewPlatform, res.Parser, res.Sample})
 	}
 	verb := "wrote"
 	if *dryRun {
@@ -608,11 +565,7 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	default:
 		e.printf("created parser %s; add samples with gottp sample add %s <file>\n", res.Parser, res.Parser)
 	}
-	if multi {
-		e.printMultiInputGuard(g)
-	} else {
-		e.printWrittenGuard(g)
-	}
+	e.printWrittenGuard(g)
 	return nil
 }
 

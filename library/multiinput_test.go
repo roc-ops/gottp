@@ -318,27 +318,59 @@ func TestUnknownParserFormatVersionFailsOnlyThatParser(t *testing.T) {
 	}
 }
 
-// A zip export can't carry a multi-input parser's samples: the guard
-// blocks them, and the anonymizer refuses them.
-func TestExportZipBlocksMultiInputSamples(t *testing.T) {
+// A zip export takes a multi-input parser's samples through the guard as
+// any other's: the fixture's sets pass; a private address in one capture
+// blocks the zip, and with a key the anonymized copy replaces it.
+func TestExportZipMultiInputSamples(t *testing.T) {
 	f := multiInputFS(t)
 	res, err := library.ExportZip(f, nil)
+	if err != nil || !res.Passed || res.Zip == nil {
+		t.Fatalf("export of the fixture: %v %+v", err, res.Guard)
+	}
+	capture := multiInputParser + "/samples/edge-1/interfaces.txt"
+	if !slicesContains(res.Files, capture) {
+		t.Errorf("the zip lacks %s: %v", capture, res.Files)
+	}
+
+	f[capture].Data = bytes.Replace(f[capture].Data, []byte("192.0.2.1"), []byte("10.20.30.40"), 1)
+	exp := multiInputParser + "/expected/edge-1.json"
+	f[exp].Data = bytes.Replace(f[exp].Data, []byte("192.0.2.1"), []byte("10.20.30.40"), 1)
+	res, err = library.ExportZip(f, nil)
 	if _, blocked := guard.IsBlocked(err); !blocked || res.Zip != nil || res.Passed {
 		t.Fatalf("export without key: err %v", err)
 	}
-	found := false
-	for _, p := range res.Guard.Problems {
-		if p.Path == multiInputParser+"/samples/edge-1/interfaces.txt" && p.Message == guard.MultiInputMessage {
-			found = true
+	if len(res.Guard.Findings) != 2 || res.Guard.Findings[0].File != exp || res.Guard.Findings[1].File != capture || len(res.Guard.Problems) != 0 {
+		t.Errorf("guard: %+v %+v", res.Guard.Findings, res.Guard.Problems)
+	}
+	res, err = library.ExportZip(f, &library.ZipOptions{Key: bytes.Repeat([]byte{7}, 32), By: "tester", At: "2026-12-03T10:00:00Z"})
+	if err != nil || !res.Passed || !res.Anonymized || res.Zip == nil {
+		t.Fatalf("export with key: err %v, result %+v", err, res.Anonymize)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(res.Zip), int64(len(res.Zip)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, zf := range zr.File {
+		rc, err := zf.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b bytes.Buffer
+		_, _ = b.ReadFrom(rc)
+		rc.Close()
+		if strings.Contains(b.String(), "10.20.30.40") {
+			t.Errorf("%s holds the private address", zf.Name)
 		}
 	}
-	if !found {
-		t.Errorf("no multi-input problem: %+v", res.Guard.Problems)
+}
+
+func slicesContains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
 	}
-	res, err = library.ExportZip(f, &library.ZipOptions{Key: make([]byte, 32), By: "tester", At: "2026-12-03T10:00:00Z"})
-	if _, blocked := guard.IsBlocked(err); !blocked || res.Zip != nil || res.Anonymize == nil || !res.Anonymize.Refused {
-		t.Fatalf("export with key: err %v, result %+v", err, res)
-	}
+	return false
 }
 
 // The library digest and the zip round trip hold sample folders like any
