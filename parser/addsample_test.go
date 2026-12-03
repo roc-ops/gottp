@@ -221,6 +221,7 @@ func TestAddSampleRefusals(t *testing.T) {
 		{"no version", nil, func(r *parser.AddSampleRequest) { r.SoftwareVersion = "" }, "software_version"},
 		{"newline in version", nil, func(r *parser.AddSampleRequest) { r.SoftwareVersion = "9.0\nprovenance: x" }, "control character"},
 		{"tab in version", nil, func(r *parser.AddSampleRequest) { r.SoftwareVersion = "9.0\t" }, "control character"},
+		{"zero-width space in version", nil, func(r *parser.AddSampleRequest) { r.SoftwareVersion = "1\u200b" }, "isn't printable"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

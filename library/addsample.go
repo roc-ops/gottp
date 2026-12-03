@@ -43,6 +43,8 @@ type AddSampleResult struct {
 	Kind          string `json:"kind"`
 	FormatVersion int    `json:"format_version"`
 	LibraryID     string `json:"library_id"`
+	// LibraryDigest is the digest of the library the engine read, before
+	// the files are written.
 	LibraryDigest string `json:"library_digest"`
 	// Parser is the parser folder and Sample the new sample's name.
 	Parser string `json:"parser"`
@@ -132,6 +134,8 @@ type NewParserResult struct {
 	Kind          string `json:"kind"`
 	FormatVersion int    `json:"format_version"`
 	LibraryID     string `json:"library_id"`
+	// LibraryDigest is the digest of the library the engine read, before
+	// the files are written.
 	LibraryDigest string `json:"library_digest"`
 	// Parser is the new parser folder.
 	Parser string `json:"parser"`

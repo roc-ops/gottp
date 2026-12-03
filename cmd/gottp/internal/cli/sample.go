@@ -137,6 +137,10 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 			return broken("the sample file's name has no letter or digit; pass --name <name>")
 		}
 	}
+	// The name's own rules first, so --name x.txt is told it ends in .txt.
+	if err := parser.CheckNewSampleName(req.Name); err != nil {
+		return broken("%v", err)
+	}
 	if err := guardName("the sample name", req.Name, "pass another --name <name>"); err != nil {
 		return err
 	}
@@ -173,6 +177,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 		}
 	}
 	if !*dryRun {
+		beforeWrite()
 		if err := checkUnchanged(root, res.LibraryDigest, "sample add"); err != nil {
 			return err
 		}
@@ -202,7 +207,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 			FormatVersion int           `json:"format_version"`
 			Guard         *guard.Result `json:"guard"`
 			Kind          string        `json:"kind"`
-			LibraryDigest string        `json:"library_digest"`
+			LibraryDigest string        `json:"library_digest"` // before the write; Guard's is after it
 			LibraryID     string        `json:"library_id"`
 			Parser        string        `json:"parser"`
 			Sample        string        `json:"sample"`
@@ -265,18 +270,30 @@ func (e *env) printWrittenGuard(g *guard.Result) {
 // guardName refuses a name the sample guard's pattern layer flags as a
 // file name (an address, a MAC, an email, a dotted host name): it would
 // name a file or folder, and names are shown unmasked in paths and
-// messages. The error shows only the guard's masked preview.
+// messages. A name holding '/' or '\\' is split there, and each element
+// (other than an empty one, "." and "..") is scanned, so a separator never
+// hides a flagged value. A scan that can't run refuses too. The error shows
+// only the guard's masked preview.
 func guardName(what, name, hint string) error {
-	p := "n/" + name + ".txt"
-	if !fs.ValidPath(p) {
-		return nil
+	for _, el := range strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if el == "." || el == ".." {
+			continue
+		}
+		p := "n/" + el + ".txt"
+		if !fs.ValidPath(p) {
+			return broken("%s can't be checked by the sample guard; %s", what, hint)
+		}
+		g, err := guard.Scan(fstest.MapFS{p: {Data: []byte{}}}, &guard.Options{Paths: []string{p}})
+		if err != nil {
+			return broken("%s can't be checked by the sample guard (%v); %s", what, err, hint)
+		}
+		if len(g.Findings) == 0 {
+			continue
+		}
+		f := g.Findings[0]
+		return broken("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)
 	}
-	g, err := guard.Scan(fstest.MapFS{p: {Data: []byte{}}}, &guard.Options{Paths: []string{p}})
-	if err != nil || len(g.Findings) == 0 {
-		return nil
-	}
-	f := g.Findings[0]
-	return broken("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)
+	return nil
 }
 
 func article(kind string) string {
@@ -326,6 +343,7 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 		return broken("%v", err)
 	}
 	if !*dryRun {
+		beforeWrite()
 		if err := checkUnchanged(root, res.LibraryDigest, "parser new"); err != nil {
 			return err
 		}
@@ -344,7 +362,7 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 			FormatVersion int           `json:"format_version"`
 			Guard         *guard.Result `json:"guard"`
 			Kind          string        `json:"kind"`
-			LibraryDigest string        `json:"library_digest"`
+			LibraryDigest string        `json:"library_digest"` // before the write; Guard's is after it
 			LibraryID     string        `json:"library_id"`
 			NewPlatform   bool          `json:"new_platform"`
 			Parser        string        `json:"parser"`
@@ -363,6 +381,10 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	e.printWrittenGuard(g)
 	return nil
 }
+
+// beforeWrite runs between the engine's read and the write; tests set it
+// to change the library there.
+var beforeWrite = func() {}
 
 // checkUnchanged refuses to write when the library's files changed since
 // the engine read them: the files to write were checked against what it

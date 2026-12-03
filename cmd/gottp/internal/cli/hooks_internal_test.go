@@ -51,3 +51,12 @@ func SetLinkFile(f func(oldpath, newpath string) error) func() {
 	rootLink = func(r *os.Root, o, n string) error { return f(filepath.Join(r.Name(), o), filepath.Join(r.Name(), n)) }
 	return func() { rootLink = old }
 }
+
+// SetBeforeWrite sets a function sample add and parser new run between the
+// engine's read and the write, for a test that changes the library there,
+// and returns a function restoring it.
+func SetBeforeWrite(f func()) func() {
+	old := beforeWrite
+	beforeWrite = f
+	return func() { beforeWrite = old }
+}

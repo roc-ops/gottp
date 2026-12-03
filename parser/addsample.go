@@ -67,7 +67,7 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 	if req == nil {
 		return nil, errors.New("no sample to add")
 	}
-	if err := checkNewSampleName(req.Name); err != nil {
+	if err := CheckNewSampleName(req.Name); err != nil {
 		return nil, err
 	}
 	samplePath := SamplesDir + "/" + req.Name + ".txt"
@@ -139,8 +139,8 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 	return files, nil
 }
 
-// checkNewSampleName checks a name for a new sample.
-func checkNewSampleName(name string) error {
+// CheckNewSampleName checks a name for a new sample, as AddSample does.
+func CheckNewSampleName(name string) error {
 	if !sampleNameRe.MatchString(name) {
 		return fmt.Errorf("sample name %q must start with a lowercase letter or digit and hold only lowercase letters, digits, '.', '_' and '-'", name)
 	}
@@ -157,13 +157,18 @@ func checkNewSampleName(name string) error {
 }
 
 // NoControl refuses a value for a new manifest field that holds a control
-// character (a newline, tab, DEL or C1 control): such a value would be
-// written quoted and escaped, and is never a platform, software version or
-// command anyone means.
+// character (a newline, tab, DEL or C1 control), a format character (a bidi
+// override, a zero-width space or joiner) or any other character that isn't
+// printable, other than a plain space: such a value would be written quoted
+// and escaped, or would show as something it isn't, and is never a
+// platform, software version or command anyone means.
 func NoControl(field, v string) error {
 	for _, r := range v {
-		if unicode.IsControl(r) {
+		switch {
+		case unicode.IsControl(r):
 			return fmt.Errorf("%s %q holds a control character", field, v)
+		case r != ' ' && !unicode.IsPrint(r):
+			return fmt.Errorf("%s %q holds a character that isn't printable (%U)", field, v, r)
 		}
 	}
 	return nil
@@ -187,8 +192,9 @@ var manifestOrder = []string{"format_version", "platform", "software_version", "
 
 // AddSampleEntry returns the manifest.yaml data with one more sample entry,
 // name: meta. Every other field keeps its value, keys keep their order and
-// comments are kept. The entry goes in sorted place among the samples; a
-// manifest with no samples: field gets one in the manifest's field order.
+// comments are kept. The entry goes before the first sample with a larger
+// name (last when there is none); a manifest with no samples: field gets
+// one in the manifest's field order.
 // The YAML is written again with two-space indentation, as StampManifest
 // writes it. It writes nothing.
 //

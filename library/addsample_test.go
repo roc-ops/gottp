@@ -206,6 +206,9 @@ func TestNewParserRefusals(t *testing.T) {
 		{"newline in command", func(r *library.NewParserRequest) { r.Command = "show ip route\nplatform: x" }, "control character"},
 		{"control in platform", func(r *library.NewParserRequest) { r.Platform = "Example\x7fOS" }, "control character"},
 		{"newline in version", func(r *library.NewParserRequest) { r.SoftwareVersion = "1.2\n" }, "control character"},
+		{"bidi override in platform", func(r *library.NewParserRequest) { r.Platform = "Acme\u202eSO" }, "isn't printable"},
+		{"zero-width space in version", func(r *library.NewParserRequest) { r.SoftwareVersion = "1\u200b" }, "isn't printable"},
+		{"no-break space in command", func(r *library.NewParserRequest) { r.Command = "show\u00a0ip route" }, "isn't printable"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

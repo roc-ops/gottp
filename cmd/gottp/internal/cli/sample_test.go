@@ -472,7 +472,76 @@ func TestParserNewRefusesAnIdentityTheGuardFlags(t *testing.T) {
 	if r.code != 2 || strings.Contains(r.stdout+r.stderr, "10.44.55.66") || strings.Contains(r.stdout+r.stderr, "10-44-55-66") {
 		t.Errorf("want exit 2, masked: %+v", r)
 	}
+	// A / or \ never skips the guard: each element is scanned.
+	for _, c := range []struct{ flag, v, raw string }{
+		{"--command", "show x/./rtr1.corp-lab.zz", "rtr1.corp-lab.zz"},
+		{"--version", "/rtr1.corp-lab.zz", "rtr1.corp-lab.zz"},
+		{"--platform", "/10.1.2.3", "10.1.2.3"},
+		{"--command", "ping //10.1.2.3", "10.1.2.3"},
+		{"--command", "copy a/../10.1.2.3", "10.1.2.3"},
+		{"--command", `copy a\10.1.2.3`, "10.1.2.3"},
+	} {
+		args := map[string]string{"--platform": "Example OS", "--version": "1.2(3)A", "--command": "show ip route"}
+		args[c.flag] = c.v
+		r := run(t, root, "parser", "new", "--dry-run", "--platform", args["--platform"], "--version", args["--version"], "--command", args["--command"], "--template", tf)
+		if r.code != 2 || !strings.Contains(r.stderr, "names must not identify") || strings.Contains(r.stdout+r.stderr, c.raw) {
+			t.Errorf("%s %q: want exit 2, masked: %+v", c.flag, c.v, r)
+		}
+	}
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("a refusal wrote")
+	}
+}
+
+// --name x.txt is told it ends in .txt, before the guard runs.
+func TestSampleAddChecksTheNameBeforeTheGuard(t *testing.T) {
+	root := newLibrary(t)
+	f := sampleFile(t, "edge.txt", "x\n")
+	r := run(t, root, "sample", "add", "--name", "x.txt", sIfaces, f)
+	if r.code != 2 || !strings.Contains(r.stderr, "ends in .txt") {
+		t.Errorf("want the name rule: %+v", r)
+	}
+}
+
+// A file changed between the engine's read and the write refuses the
+// write: the files to write were checked against what the engine read.
+func TestPersonStepsRefuseALibraryChangedBeforeTheWrite(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args func(t *testing.T) []string
+	}{
+		{"sample add", func(t *testing.T) []string {
+			return []string{"sample", "add", "--name", "edge-9", sIfaces, sampleFile(t, "edge.txt", "x\n")}
+		}},
+		{"parser new", func(t *testing.T) []string {
+			return []string{"parser", "new", "--platform", "Example OS", "--version", "1.2(3)A", "--command", "show ip route", "--template", sampleFile(t, "t.ttp", sTemplate)}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := newLibrary(t)
+			args := c.args(t)
+			var mid []string
+			defer cli.SetBeforeWrite(func() {
+				p := filepath.Join(root, "example-os", "platform.yaml")
+				b, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, append(b, "# another writer\n"...), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				mid = treeSnapshot(t, root)
+			})()
+			r := run(t, root, args...)
+			if r.code != 2 || !strings.Contains(r.stderr, "changed while gottp "+c.name) {
+				t.Errorf("want a refusal: %+v", r)
+			}
+			if mid == nil {
+				t.Fatal("the hook didn't run")
+			}
+			if after := treeSnapshot(t, root); !reflect.DeepEqual(mid, after) {
+				t.Errorf("a refusal wrote:\n%v\n%v", mid, after)
+			}
+		})
 	}
 }
