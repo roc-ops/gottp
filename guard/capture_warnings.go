@@ -63,12 +63,19 @@ func hostPieceRune(r rune) bool {
 // abbreviated, then its number ("Port-channel1", "Gi0/1", "Ethernet1/1",
 // "Vlan100", "lo0"). A hyphen before the number is allowed only after a
 // full name of more than one word ("Port-channel-1", "Bundle-Ether-1"), or
-// when a "/" follows the number (Junos: "ge-0/0/0.0"): "mgmt-01", "se-1",
-// "lo-1" and "vlan-10" are host names, not interfaces.
+// when a "/" follows the number (Junos: "ge-0/0/0.0", SR Linux:
+// "ethernet-1/1"): "mgmt-01", "se-1", "lo-1" and "vlan-10" are host names,
+// not interfaces. The number's first part has no leading zero ("mgmt0",
+// not "mgmt01", which is a host name). A few vendor forms are written out:
+// Junos "irb.100", Nokia "lag-10", IOS XR "MgmtEth0/RSP0/CPU0/0".
+// TestInterfaceNamesByVendor lists the names it must and mustn't match.
 var interfaceRe = regexp.MustCompile(`(?i)^(?:` +
 	`(?:` + interfaceMultiWord + `)-?` + interfaceNumber +
 	`|(?:` + interfaceMultiWord + `|` + interfaceOneWord + `)` + interfaceNumber +
-	`|(?:` + interfaceMultiWord + `|` + interfaceOneWord + `)-[0-9]+/[0-9]+(?:[/.:][0-9]+)*` +
+	`|(?:` + interfaceMultiWord + `|` + interfaceOneWord + `|` + interfaceSlashOnly + `)-` + interfaceFirst + `/[0-9]+(?:[/.:][0-9]+)*` +
+	`|(?:irb|vlan)\.[0-9]+` +
+	`|lag-` + interfaceFirst + `(?::[0-9]+)?` +
+	`|mgmteth` + interfaceFirst + `/r?s?p[0-9]+/cpu[0-9]+/[0-9]+` +
 	`)$`)
 
 const (
@@ -76,13 +83,19 @@ const (
 	// one word.
 	interfaceMultiWord = `fastethernet|gigabitethernet|tengigabitethernet|twentyfivegigabitethernet|twentyfivegige|fortygigabitethernet|fortygige|fiftygige|` +
 		`hundredgigabitethernet|hundredgige|twohundredgige|fourhundredgige|tengige|appgigabitethernet|` +
-		`port-channel|portchannel|bundle-ether|virtual-template`
+		`port-channel|portchannel|bundle-ether|virtual-template|tunnel-ip|tunnel-te`
 	// interfaceOneWord are the other interface types, in full or
 	// abbreviated.
-	interfaceOneWord = `ethernet|loopback|vlan|tunnel|serial|mgmt|management|nve|bvi|irb|dialer|` +
-		`ae|xe|ge|et|eth|gi|gig|te|ten|tw|twe|fa|fo|hu|po|lo|tu|be|vl|se|mg|ma`
+	interfaceOneWord = `ethernet|loopback|vlan|tunnel|serial|mgmt|management|nve|bvi|irb|dialer|vxlan|fxp|reth|` +
+		`ae|xe|ge|et|eth|gi|gig|te|ten|tw|twe|fa|fo|fh|hu|po|lo|tu|be|vl|se|mg|ma`
+	// interfaceSlashOnly are interface types taken only before a hyphen
+	// and a slashed number (Junos "gr-0/0/0", "lt-0/0/0"; Nokia
+	// "esat-1/1/1").
+	interfaceSlashOnly = `gr|lt|esat`
+	// interfaceFirst is the first number of an interface: no leading zero.
+	interfaceFirst = `(?:0|[1-9][0-9]*)`
 	// interfaceNumber is an interface number: "1", "0/1", "1/0/1.100".
-	interfaceNumber = `[0-9]+(?:[/.:][0-9]+)*`
+	interfaceNumber = interfaceFirst + `(?:[/.:][0-9]+)*`
 )
 
 // InterfaceShaped reports whether w is shaped like an interface name: a

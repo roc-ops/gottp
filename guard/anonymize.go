@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/netip"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,6 +89,19 @@ type AnonymizeOptions struct {
 	// here, so a value of it standing in another sample's files is still
 	// replaced. A sample selected by Paths too is anonymized.
 	ValuesFrom []string
+	// Values are more values to replace, found by the caller in files the
+	// anonymizer doesn't read: the device names in the prompts
+	// (PromptValues) of samples of a parser whose template must not run,
+	// say. Each is replaced as a value of its kind found in the selected
+	// samples is, unless it is a value found there already, one a
+	// guard.yaml accepts every finding of, or one a guard.yaml accepts
+	// for the file it was found in (its File).
+	Values []PlacedValue
+}
+
+// PlacedValue is a value and the file it was found in.
+type PlacedValue struct {
+	Kind, Value, File string
 }
 
 // AnonymizeResult is the outcome of Anonymize. When the anonymization is
@@ -692,6 +706,52 @@ func (r *anonRun) collect() bool {
 			r.where[w] = r.where[v]
 		}
 	}
+	// The device names in the prompts of the samples' text and version
+	// evidence (PromptHosts: "core-rtr1" of "core-rtr1#show version") are
+	// host name values, though no template captures them, unless a
+	// guard.yaml accepts them for the file; so are the caller's values.
+	idx, err := acceptanceIndex(r.fsys)
+	if err != nil {
+		r.fail(AnonymizeReportEntry{Path: ".", Check: CheckScan, Message: "can't read the guard.yaml files"}, "can't read the guard.yaml files")
+		return false
+	}
+	for _, ss := range append(append([]selSample(nil), r.samples...), r.sources...) {
+		for _, f := range []struct {
+			path string
+			data []byte
+		}{{ss.s.Path, ss.s.Text}, {ss.s.VersionEvidencePath, ss.s.VersionEvidence}} {
+			if f.path == "" {
+				continue
+			}
+			for _, w := range PromptHosts(string(f.data)) {
+				if _, ok := open[w]; ok || accepted[w] || idx.valueAccepted(w, f.path) {
+					continue
+				}
+				open[w] = KindHostname
+				r.where[w] = f.path
+			}
+		}
+	}
+	for _, v := range r.opts.Values {
+		if _, ok := open[v.Value]; ok || accepted[v.Value] || v.Value == "" || idx.valueAccepted(v.Value, v.File) {
+			continue
+		}
+		open[v.Value] = v.Kind
+		r.where[v.Value] = "."
+	}
+	// The first label (and the other label prefixes, HostLabels) of a
+	// fully-qualified host name ("core-rtr1" of
+	// core-rtr1.corp-example.net) is a host name value of its own too: a
+	// bare copy elsewhere names the same device.
+	for _, v := range sortedStrings(open) {
+		for _, w := range HostLabels(open[v], v) {
+			if _, ok := open[w]; ok || accepted[w] {
+				continue
+			}
+			open[w] = KindHostname
+			r.where[w] = r.where[v]
+		}
+	}
 	kept := 0
 	for v := range accepted {
 		if _, ok := open[v]; !ok {
@@ -712,7 +772,7 @@ func (r *anonRun) collect() bool {
 			// reserved AS number): the re-scan says whether it blocks.
 			continue
 		}
-		if f == v || (byValue(v) && strings.EqualFold(f, v)) {
+		if sameAsValue(f, v) {
 			msg := fmt.Sprintf("the %s fake of %q would be the value itself", kind, PreviewKind(kind, v))
 			r.fail(AnonymizeReportEntry{Path: r.where[v], Check: CheckUnchanged, Message: fmt.Sprintf("the %s fake of %q would be the value itself", kind, v)}, msg+"; accept it in guard.yaml if it is safe, or replace it by hand")
 			continue
@@ -965,7 +1025,11 @@ func leftIn(out string, from, to int, v string, glued bool) bool {
 // value of any kind shaped like a host name (GlueChecked), one glued to
 // other letters or digits too ("CORE-RTR1", "core-rtr1x"). A value
 // shorter than four characters, or all digits, is never counted (it is too
-// likely to stand for something else).
+// likely to stand for something else), except an AS number of four
+// digits or more (asnCounted): a copy of it is the same number standing
+// on its own among digits, right after "AS" or a BGP keyword ("AS65001",
+// "remote-as 65001", "router bgp 65001"; not "165001", "10.65001.1",
+// "1:65001", "mtu 9000" or a counter).
 func HoldsCopy(text, kind, value string) bool {
 	return HoldsAnyCopy(text, []FoundValue{{Kind: kind, Value: value}})
 }
@@ -975,6 +1039,12 @@ func HoldsCopy(text, kind, value string) bool {
 func HoldsAnyCopy(text string, values []FoundValue) bool {
 	ft := newFoldText(text)
 	for _, v := range values {
+		if v.Kind == KindASN && asnCounted(v.Value) {
+			if holdsNumber(text, v.Value) {
+				return true
+			}
+			continue
+		}
 		if !byValue(v.Value) {
 			continue
 		}
@@ -1624,4 +1694,90 @@ func dedupe(list []string) []string {
 		}
 	}
 	return out
+}
+
+// asnCounted reports whether an AS number value counts as a copy wherever
+// it stands (HoldsCopy, the final check): plain digits, four or more. A
+// shorter one ("7", "100") stands for too many other numbers, and an
+// asdot one ("1.10") for a version.
+func asnCounted(v string) bool {
+	if len(v) < 4 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if !isDigit(v[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// asnContextRe is what comes right before an AS number standing in text:
+//
+//   - a BGP keyword: "remote-as", "local-as", "peer-as", "neighbor-as",
+//     "router bgp", "autonomous-system", "asn", "as-number", the same
+//     glued or in camelCase (NX-OS "localas", "neighboras"; "peerAs",
+//     "remoteAs") and the field names of an approved output ("remote_as",
+//     "peer_asn"); then any run of spaces and line breaks, quotes, ":",
+//     "=", ">", "[", "{" and the word "data", up to asnSepMax characters, so
+//     an XML element ("<peer-as>65001"), a padded column ("remote-as
+//     65001") and Junos JSON ("peer-as" : [{"data" : "65001"}]) count;
+//   - "AS" ("AS65001", "AS 65001", "AS-65001"), then at most a few spaces,
+//     quotes, ":" or "=" on the same line: "as" is also an English word;
+//   - "bgp" at the start of a line (Huawei VRP's "bgp 65001").
+var asnContextRe = regexp.MustCompile(`(?i)(?:` +
+	`(?:^|[^A-Za-z0-9])(?:asn|as[-_ ]?number|(?:remote|local|peer|neighbor|neighbour|bgp|origin)[-_]?asn?|router[ \t]{1,3}bgp|autonomous[-_ ]system)` +
+	`(?:[\s"':=>\[{]|data){0,` + strconv.Itoa(asnSepMax) + `}` +
+	`|(?:^|[^A-Za-z0-9])as-?[ \t"':=]{0,4}` +
+	`|(?:\A|\n)[ \t]*bgp[ \t]+` +
+	`)$`)
+
+// asnSepMax is how many separator characters asnContextRe takes between a
+// BGP keyword and its AS number.
+const asnSepMax = 64
+
+// asnContext reports whether the text before an AS number's place is "AS"
+// or a BGP keyword (asnContextRe).
+func asnContext(before string) bool {
+	lo := max(0, len(before)-(asnSepMax+40))
+	// Start the window at a word's start.
+	for lo > 0 && lo < len(before) && isAlnum(before[lo-1]) {
+		lo++
+	}
+	w := before[lo:]
+	if lo > 0 {
+		// Not the text's start, so not a line's start either.
+		w = "\x00" + w
+	}
+	return asnContextRe.MatchString(w)
+}
+
+// holdsNumber reports whether text holds the digits n as an AS number of
+// its own: not glued to another digit, not one part of a dotted or
+// colon-separated number ("10.65001.1", "1:65001", an address or a time),
+// and right after "AS" or a BGP keyword (asnContext: "AS65001",
+// "remote-as 65001", "router bgp 65001"), so a counter, an MTU or a year
+// that happens to be the same number isn't a copy of it.
+func holdsNumber(text, n string) bool {
+	for from := 0; ; {
+		i := strings.Index(text[from:], n)
+		if i < 0 {
+			return false
+		}
+		s, e := from+i, from+i+len(n)
+		from = s + 1
+		if s > 0 && isDigit(text[s-1]) || e < len(text) && isDigit(text[e]) {
+			continue
+		}
+		if s >= 2 && (text[s-1] == '.' || text[s-1] == ':') && isHex(text[s-2]) {
+			continue
+		}
+		if e+1 < len(text) && (text[e] == '.' || text[e] == ':') && isHex(text[e+1]) {
+			continue
+		}
+		if !asnContext(text[:s]) {
+			continue
+		}
+		return true
+	}
 }
