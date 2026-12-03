@@ -7,7 +7,9 @@
  *   the template allowlist; ignored lines in a void group of literal and
  *   separator lines with {{ _start_ }}; no catch-all capture; every
  *   digit-bearing token on a data line captured; exclude("<literal>") only
- *   to drop a fake header record).
+ *   to drop a fake header record; sample text never written where it reads
+ *   as template syntax: "&", "<" and ">" as entities, and a word holding
+ *   "{{", "}}" or a tag captured, or ignore()d on a void line).
  * - checkCandidate(engine, source, template, opts): gate 1 (and gate 2 when
  *   a schema is given) from the engine itself (engineCheck and engineParse
  *   of js/wasm-bridge.js), never a re-implementation of the gates.
@@ -25,7 +27,7 @@
     'use strict';
 
     /** The version of this generator (heuristic and prompt), for provenance. */
-    const GENERATOR_VERSION = 'generate-core/1';
+    const GENERATOR_VERSION = 'generate-core/2'; // 2: sample text that reads as template syntax is never literal (#493)
 
     // ------------------------------------------------------------ samples
 
@@ -383,7 +385,7 @@
      */
     function renderLine(tl) {
         const parts = tl.parts.map(p => {
-            if (p.lit !== undefined) return p.lit;
+            if (p.lit !== undefined) return xmlText(p.lit);
             let s = `{{ ${p.name}${CAPTURE[p.type]}`;
             if (p.exclude) s += ` | exclude("${p.exclude}")`;
             if (p.start) s += ' | _start_';
@@ -391,6 +393,40 @@
         });
         if (tl.startIndicator) parts.push('{{ _start_ }}');
         return tl.indent + parts.join(' ');
+    }
+
+    // Literal sample text in a template is XML text, so "&", "<" and ">"
+    // are written as entities (a bare "<" would start a tag), which gottp
+    // and Python TTP both read back as the text.
+    const xmlText = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    // Words that aren't written as literal template text (#493): "{{" and
+    // "}}", which TTP reads as a variable's bounds and which can't be
+    // escaped, and tag-like text ("<group>", "</b>", "<input>"). Escaped,
+    // a lone tag compiles: gottp's unknownTagWarning (#305) fires only when
+    // an unknown tag forms an element in a group's text (a self-closing tag,
+    // or a start tag with its end tag later in the same group), and it
+    // can't tell an escaped tag from a bare one. Rather than track which
+    // tags pair up across a group, every tag-like word is kept out of
+    // literal text for now; #499 is the engine follow-up that would let the
+    // heuristic write them as escaped literals. Such a word is captured on
+    // a data line and ignored with a literal ignore("<regex>") on a void
+    // line (gate 1's ignore-pattern rule allows a literal regex).
+    const UNSAFE = /\{\{|\}\}|<\/?[A-Za-z_]/;
+    // ignoreLiteral is {{ ignore("<tok as a literal regex>") }}, or null
+    // when tok can't be written in one: "|" splits the variable's
+    // functions, and a word holding both quote characters can't be quoted.
+    // A word with '"' is quoted with "'". gottp and Python TTP 0.10.1 both
+    // match these literally.
+    function ignoreLiteral(tok) {
+        if (tok.includes('|')) return null;
+        const q = tok.includes('"') ? "'" : '"';
+        if (tok.includes(q)) return null;
+        // Each metacharacter is escaped with a backslash, and every
+        // backslash in the regex is written twice in the argument, as
+        // sepRegex's are.
+        const re = tok.replace(/[.*+?^${}()[\]<>\\]/g, '\\$&').replace(/\\/g, '\\\\');
+        return `{{ ignore(${q}${xmlText(re)}${q}) }}`;
     }
 
     function simRegex(tl) {
@@ -457,7 +493,7 @@
             for (let p = 0; p < n; p++) {
                 const vals = ls.map(l => l.tokens[p].text);
                 const constant = vals.every(v => v === vals[0]);
-                if (p < leadLen || (constant && !/\d/.test(vals[0]) && !/\{\{|\}\}/.test(vals[0]))) {
+                if (p < leadLen || (constant && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0]))) {
                     parts.push({ lit: vals[0] });
                 } else {
                     parts.push({ type: colType(vals.map(tokType)), vals });
@@ -517,7 +553,7 @@
             return { key: `kv|${L.indent}|${L.kv.label}|${L.kv.sep}`, leadLen, leadText: L.kv.label, kv: true };
         }
         const t0 = L.tokens[0].text;
-        if (!/\d/.test(t0) && !/\{\{|\}\}/.test(t0)) {
+        if (!/\d/.test(t0) && !UNSAFE.test(t0)) {
             return { key: `w|${L.indent}|${t0}`, leadLen: 1, leadText: t0.replace(/[,.:;]$/, '') };
         }
         return { key: `t|${L.indent}|${L.tokens.map(t => tokType(t.text)).join(',')}`, leadLen: 0, leadText: '' };
@@ -606,8 +642,9 @@
             const parts = L.tokens.map(t => sepRegex(t.text));
             text = parts.every(Boolean) ? L.indent + parts.map(r => `{{ ignore("${r}") }}`).join(' ') : `${L.indent}${L.body} {{ _start_ }}`;
         } else {
-            if (/\{\{|\}\}/.test(L.body)) return;
-            text = `${L.indent}${L.tokens.map(t => t.text).join(' ')} {{ _start_ }}`;
+            const parts = L.tokens.map(t => (UNSAFE.test(t.text) ? ignoreLiteral(t.text) : xmlText(t.text)));
+            if (parts.some(p => p === null)) return;
+            text = `${L.indent}${parts.join(' ')} {{ _start_ }}`;
         }
         if (!ctx.voids.has(text)) {
             ctx.voids.set(text, true);
@@ -776,7 +813,7 @@
         if (g.lines.length === 0) {
             // A start with no value: capture its last word.
             const L = sec.starts[0];
-            g.lines = [{ indent: L.indent, parts: L.tokens.slice(0, -1).map(t => ({ lit: t.text })).concat([{ name: uniqueName(g, snake(L.tokens[0].text) || 'name'), type: 'word' }]) }];
+            g.lines = [{ indent: L.indent, parts: L.tokens.slice(0, -1).map(t => (UNSAFE.test(t.text) ? { name: uniqueName(g, 'text'), type: 'word' } : { lit: t.text })).concat([{ name: uniqueName(g, snake(L.tokens[0].text) || 'name'), type: 'word' }]) }];
         }
         if (g.lines.length > 1) g.lines.forEach(markStart);
         const children = buildLevel(ctx, [sec.bodies], depth + 1, g);
