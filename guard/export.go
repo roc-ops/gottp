@@ -344,7 +344,9 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 			caps, err := p.Captures([]byte(leaf.value))
 			if err != nil {
 				// Loud: what the guard can't check by variable blocks.
-				s.problem(name, "report %d (%s): the template can't parse %s, so the guard can't check it by variable: %v", i, r.Parser.Path, strings.TrimPrefix(ptr, prefix), err)
+				// The engine's error isn't quoted: it can quote the
+				// input (a macro's fail message, for one).
+				s.problem(name, "report %d (%s): the template couldn't read %s, so the guard can't check it by variable", i, r.Parser.Path, ptr)
 				continue
 			}
 			line, col := pos.at(leaf.offset)

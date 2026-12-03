@@ -734,7 +734,9 @@ func (s *scanner) fieldParser(dir string, files []string) {
 		if want[smp.Path] {
 			caps, err := p.Captures(smp.Text)
 			if err != nil {
-				s.problem(smp.Path, "the template can't parse this sample, so the guard can't check it by variable: %v", err)
+				// The engine's error isn't quoted: it can quote the
+				// sample (a macro's fail message, for one).
+				s.problem(smp.Path, "the template couldn't read %s, so the guard can't check it by variable", smp.Path)
 			} else {
 				for _, c := range caps {
 					s.fieldValue(Finding{File: smp.Path, Line: c.Line, Column: c.Column, Layer: LayerField, Variable: c.Variable, value: c.Value}, c.Variable, c.Name, tags)
