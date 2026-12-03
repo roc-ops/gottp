@@ -415,8 +415,9 @@ var tokenRe = regexp.MustCompile(`\S+`)
 // sample checks the rules seen in one sample's source map: 2, 6, 8 and
 // the double match.
 func (g *gate1) sample(ct *gottp.CompiledTemplate, s Sample) {
-	sm, err := smhook.Parse(ct, map[string]string{sampleInput: string(s.Text)})
+	sm, err := smhook.Parse(ct, map[string]string{sampleInput: string(s.Text)}, g.p.Limits.parseOptions(nil))
 	if err != nil {
+		g.p.Limits.note(err)
 		g.fail(Failure{Rule: RuleParse, Message: err.Error(), Sample: s.Name})
 		return
 	}

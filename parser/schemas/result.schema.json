@@ -27,7 +27,7 @@
     "allowlist_version": {"description": "The template allowlist version gate 1 checked against.", "type": "integer", "minimum": 1},
     "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}},
     "library_id": {"description": "The id of the library the result was run over (library.yaml's id).", "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
-    "library_digest": {"description": "The library digest of the library the result was run over: which library state was tested.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "library_digest": {"description": "The library digest of the library the result was run over: which library state was tested. gottp mcp replies carry it keyed, hmac-sha256:<hex>: an HMAC-SHA-256 of the digest under a random key the server makes at start, which changes with the library but can't be computed from its files.", "type": "string", "pattern": "^(sha256|hmac-sha256):[0-9a-f]{64}$"},
     "parser_ref": {
       "description": "The parser a result is about.",
       "type": "object",
@@ -419,7 +419,20 @@
         "warnings": {"$ref": "#/$defs/failures"},
         "samples": {"description": "The gates' results on the samples being approved; never a compare.", "type": "array", "items": {"$ref": "#/$defs/sample_result"}},
         "reports": {"type": "array", "items": {"$ref": "#/$defs/failure_report"}},
-        "changes": {"description": "When the gates passed: each sample's approved output, then the stamped manifest when anything is written.", "type": "array", "items": {"$ref": "#/$defs/change"}}
+        "changes": {"description": "When the gates passed: each sample's approved output, then the stamped manifest when anything is written.", "type": "array", "items": {"$ref": "#/$defs/change"}},
+        "capture_warnings": {
+          "description": "When the gates passed on a model-made template (provenance generator heuristic, model or hybrid): each captured variable whose values look like ones the sample guard flags but that has neither a name the guard's field layer recognises nor a sensitive: tag. Never a value; never blocks.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["variable", "kind"],
+            "properties": {
+              "variable": {"description": "The variable's path.", "type": "string", "minLength": 1},
+              "kind": {"enum": ["asn", "description", "domain", "email", "hostname", "ipv4", "ipv6", "mac", "secret", "serial", "username"]}
+            }
+          }
+        }
       }
     },
     "stamp_result": {

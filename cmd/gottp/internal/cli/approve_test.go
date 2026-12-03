@@ -523,3 +523,48 @@ func TestApproveOneSampleKeepsTheStampWhenAnotherFails(t *testing.T) {
 		t.Errorf("json: %+v", r)
 	}
 }
+
+// Approving a model-made template that captures host names into a
+// variable the guard doesn't know warns on stderr, by variable and kind
+// and with no value, before the question; the warning doesn't block.
+func TestApproveWarnsAboutUnguardedCaptures(t *testing.T) {
+	released(t, "v0.5.0")
+	root := labLibrary(t, modelProvenance)
+	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": xTmpl("[a-z0-9-]+")})
+	before := treeSnapshot(t, root)
+	r := runIn(t, root, "no\n", "approve", hostsDir)
+	if r.code != 1 {
+		t.Fatalf("want exit 1 on no, got %+v", r)
+	}
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatalf("approve wrote without a yes")
+	}
+	w := strings.Index(r.stderr, "warning: variable hosts.x captures values that look like a hostname")
+	q := strings.Index(r.stderr, "Type yes to approve")
+	if w < 0 || q < 0 || w > q {
+		t.Fatalf("want the warning before the question on stderr:\n%s", r.stderr)
+	}
+	if holdsHostName(r.stderr) {
+		t.Fatalf("the warning holds a value:\n%s", r.stderr)
+	}
+	r = runIn(t, root, "yes\n", "approve", hostsDir)
+	if r.code != 0 || !strings.Contains(r.stderr, "warning: variable hosts.x") {
+		t.Fatalf("the warning blocked the approval, or wasn't shown: %+v", r)
+	}
+
+	// A tag silences it.
+	root = labLibrary(t, modelProvenance)
+	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": xTmpl("[a-z0-9-]+")})
+	m := readFile(t, filepath.Join(root, hostsDir, "manifest.yaml"))
+	writeTree(t, root, map[string]string{hostsDir + "/manifest.yaml": strings.Replace(m, "samples:\n", "sensitive:\n  x: hostname\nsamples:\n", 1)})
+	if r := runIn(t, root, "no\n", "approve", hostsDir); strings.Contains(r.stderr, "warning:") || !strings.Contains(r.stderr, "Type yes") {
+		t.Fatalf("a tagged variable still warns: %+v", r)
+	}
+
+	// A person-made template doesn't warn.
+	root = labLibrary(t, "  generator: human\n")
+	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": xTmpl("[a-z0-9-]+")})
+	if r := runIn(t, root, "no\n", "approve", hostsDir); strings.Contains(r.stderr, "warning:") || !strings.Contains(r.stderr, "Type yes") {
+		t.Fatalf("a person-made template warns: %+v", r)
+	}
+}

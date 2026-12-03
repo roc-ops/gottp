@@ -711,14 +711,15 @@ func init() {
 		}
 		return nil
 	}
-	smhook.Parse = func(ct any, inputs map[string]string) (*compiled.SourceMap, error) {
+	smhook.Parse = func(ct any, inputs map[string]string, opts any) (*compiled.SourceMap, error) {
 		c, ok := ct.(*CompiledTemplate)
 		if !ok || c == nil {
 			return nil, fmt.Errorf("smhook.Parse: %T is not a *gottp.CompiledTemplate", ct)
 		}
+		po, _ := opts.(*ParseOptions)
 		targets, children := c.targets()
 		var sm *compiled.SourceMap
-		if _, err := parseTargetsDetail(targets, children, Inputs(inputs), nil, nil, true, &sm); err != nil {
+		if _, err := parseTargetsDetail(targets, children, Inputs(inputs), nil, po, true, &sm); err != nil {
 			return nil, err
 		}
 		if sm == nil {

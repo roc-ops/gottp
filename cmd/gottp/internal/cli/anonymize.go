@@ -11,9 +11,11 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
@@ -255,7 +257,7 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 	out := fl.String("out", "", "write an anonymized copy of the library to this new folder, leaving the library as it is")
 	discard := fl.Bool("discard-originals", false, "drop the originals and the reverse mapping instead of keeping them in the user config folder")
 	by := fl.String("by", "", "who anonymizes, recorded with the fakes in guard.yaml (default: git config user.name)")
-	dryRun := fl.Bool("dry-run", false, "run every check and show what would be written, and write nothing")
+	dryRun := fl.Bool("dry-run", false, "run every check (with no paths, also gottp mcp --anonymize's final check) and show what would be written, and write nothing")
 	reuse := fl.Bool(ReuseKeyFlag, false, "use the key of this library's id although it was made for another library folder (a moved library, or a fresh clone), and record this folder as its library")
 	pos, err := e.parse(fl, args, -1)
 	if err != nil {
@@ -312,12 +314,24 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 				return err
 			}
 		}
+		// MCP withholds the refused samples and serves the rest: the
+		// dry run shows that copy's final check too.
+		var final []string
+		if *dryRun && len(paths) == 0 {
+			final = finalCheckLines(root, key)
+		}
 		if e.format == "json" {
+			for _, l := range final {
+				fmt.Fprintln(e.inv.Stderr, l)
+			}
 			if err := e.guardedJSON(root, res, id, digest); err != nil {
 				return err
 			}
 		} else {
 			e.printAnonymize(res, root, *dryRun)
+			for _, l := range final {
+				e.printf("%s\n", l)
+			}
 		}
 		if report != "" {
 			fmt.Fprintf(e.inv.Stderr, "gottp anonymize: refused, nothing was written. The local failure report, with the real values, is %s (keep it on this machine).\n", report)
@@ -369,10 +383,20 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 			}
 		}
 	}
+	var final []string
+	if *dryRun && len(paths) == 0 {
+		final = finalCheckLines(root, key)
+	}
 	if e.format == "json" {
+		for _, l := range final {
+			fmt.Fprintln(e.inv.Stderr, l)
+		}
 		return e.guardedJSON(root, res, id, digest)
 	}
 	e.printAnonymize(res, root, *dryRun)
+	for _, l := range final {
+		e.printf("%s\n", l)
+	}
 	dest := root
 	if outDir != "" {
 		dest = outDir
@@ -397,6 +421,29 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 		e.printf("the reverse mapping is in %s (outside the library; keep it on this machine)\n", stored)
 	}
 	return nil
+}
+
+// finalCheckLines runs, over the library at root, the final check gottp
+// mcp --anonymize runs before it serves anything, on the files it would
+// serve (mcpserver.FinalCheck): its anonymized copy, with key, and the
+// samples it would withhold (those the anonymizer refuses) taken out. It
+// returns one line per hit, naming the file, the kind and the masked
+// value, so a person can see why MCP leaves a parser out; or one line
+// saying why the server would serve nothing at all.
+func finalCheckLines(root string, key []byte) []string {
+	hits, err := mcpserver.FinalCheck(root, key)
+	if err != nil {
+		return []string{"FINAL CHECK: " + err.Error()}
+	}
+	var out []string
+	for _, h := range hits {
+		where := h.File
+		if h.InName {
+			where += " (in its name)"
+		}
+		out = append(out, fmt.Sprintf("FINAL CHECK %s: holds a %s value (%s), so gottp mcp --anonymize leaves its parser out", where, h.Kind, h.Preview))
+	}
+	return slices.Compact(out)
 }
 
 // guardFilesFirst orders the files so each guard.yaml is renamed into place
