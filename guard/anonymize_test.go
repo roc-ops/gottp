@@ -357,21 +357,47 @@ func TestAnonymizeNeverTwice(t *testing.T) {
 		t.Fatalf("refused: %+v", res.Failures)
 	}
 	after := overlay(f, res.Files)
-	again := anonymize(t, after)
-	if !again.Refused || again.Failures[0].Check != guard.CheckAlreadyAnonymized || again.Failures[0].Path != anonDir+"/samples/edge-1.txt" {
-		t.Fatalf("anonymized twice: %+v", again)
+	// Naming the anonymized sample (or a folder holding only anonymized
+	// samples) is a refusal.
+	for _, named := range []string{anonDir + "/samples/edge-1.txt"} {
+		again := anonymize(t, after, named)
+		if !again.Refused || again.Failures[0].Check != guard.CheckAlreadyAnonymized || again.Failures[0].Path != anonDir+"/samples/edge-1.txt" {
+			t.Fatalf("%s: anonymized twice: %+v", named, again.Failures)
+		}
+		if again.Replaced != 0 || again.Kept != 0 {
+			t.Fatalf("a refusal counts values: %+v", again)
+		}
 	}
-	// The raw sample alone: the same fakes as before.
-	raw := anonymize(t, after, anonDir+"/samples/edge-2.txt")
-	if raw.Refused {
-		t.Fatalf("refused: %+v", raw.Failures)
-	}
-	if fakeOf(t, raw, "core-rtr1") != fakeOf(t, res, "core-rtr1") {
-		t.Fatal("the raw sample got other fakes")
-	}
-	final := overlay(after, raw.Files)
-	if g := scan(t, final); !g.Passed {
-		t.Fatalf("the guard blocks: %v", summary(g))
+	// With no paths (or a folder that also holds raw samples), the
+	// anonymized sample is skipped and listed, and the raw one gets the
+	// same fakes as before.
+	for _, paths := range [][]string{nil, {anonDir}} {
+		raw := anonymize(t, after, paths...)
+		if raw.Refused {
+			t.Fatalf("%v: refused: %+v", paths, raw.Failures)
+		}
+		if len(raw.Skipped) != 1 || raw.Skipped[0] != (guard.SkippedSample{Parser: anonDir, Sample: "edge-1"}) {
+			t.Fatalf("%v: skipped %+v", paths, raw.Skipped)
+		}
+		if len(raw.Samples) != 1 || raw.Samples[0].Sample != "edge-2" {
+			t.Fatalf("%v: samples %+v", paths, raw.Samples)
+		}
+		if fakeOf(t, raw, "core-rtr1") != fakeOf(t, res, "core-rtr1") {
+			t.Fatal("the raw sample got other fakes")
+		}
+		final := overlay(after, raw.Files)
+		if g := scan(t, final); !g.Passed {
+			t.Fatalf("the guard blocks: %v", summary(g))
+		}
+		// Everything anonymized: nothing to do is a refusal that says what
+		// was skipped.
+		done := anonymize(t, final)
+		if !done.Refused || done.Failures[0].Check != guard.CheckSelection || len(done.Skipped) != 2 || !strings.Contains(done.Failures[0].Message, "2 already-anonymized samples skipped") {
+			t.Fatalf("all anonymized: %+v %+v", done.Failures, done.Skipped)
+		}
+		if again := anonymize(t, final, anonDir); !again.Refused || again.Failures[0].Check != guard.CheckAlreadyAnonymized {
+			t.Fatalf("a named folder of anonymized samples: %+v", again.Failures)
+		}
 	}
 }
 
@@ -422,8 +448,9 @@ func TestAnonymizeNeverRewritesTemplatesManifestsSchemas(t *testing.T) {
 	}
 }
 
-// A fake equal to another real value of the run is refused.
-func TestAnonymizeRefusesACollision(t *testing.T) {
+// A fake equal to another real value of the run is allowed: that value is
+// replaced too, so the fake hides nothing.
+func TestAnonymizeAllowsAFakeEqualToAnotherRealValue(t *testing.T) {
 	an, err := guard.NewAnonymizer(testKey)
 	if err != nil {
 		t.Fatal(err)
@@ -434,11 +461,36 @@ func TestAnonymizeRefusesACollision(t *testing.T) {
 	delete(f, anonDir+"/expected/edge-2.json")
 	approveAll(t, f)
 	res := anonymize(t, f)
-	if !res.Refused || res.Failures[0].Check != guard.CheckCollision {
-		t.Fatalf("collision not refused: %+v", res.Failures)
+	if res.Refused {
+		t.Fatalf("refused: %+v", res.Failures)
 	}
-	if strings.Contains(res.Failures[0].Message, "10.0.3.77") || strings.Contains(res.Failures[0].Message, fake) {
-		t.Fatalf("the message shows a value: %s", res.Failures[0].Message)
+	after := overlay(f, res.Files)
+	if g := scan(t, after); !g.Passed {
+		t.Fatalf("the guard blocks: %v", summary(g))
+	}
+	two := fakeOf(t, res, fake)
+	edge2 := string(after[anonDir+"/samples/edge-2.txt"].Data)
+	if !strings.Contains(edge2, " ip "+two+" ") {
+		t.Fatalf("the second address wasn't replaced: %s", edge2)
+	}
+}
+
+// A name glued into a longer word is another word: it is left alone, and
+// isn't a real value left behind.
+func TestAnonymizeLeavesAGluedWord(t *testing.T) {
+	f := anonLib(t, nil)
+	f[anonDir+"/samples/edge-2.txt"] = &fstest.MapFile{Data: []byte("interface Gi0/5 host core-rtr1 ip 172.20.1.9 mac 02:1a:2b:3c:4d:5e as 65001\nnote core-rtr1x\n")}
+	f[anonDir+"/template.ttp"] = &fstest.MapFile{Data: []byte(anonTmpl + "<group name=\"notes\">\nnote {{ text }}\n</group>\n")}
+	delete(f, anonDir+"/expected/edge-1.json")
+	delete(f, anonDir+"/expected/edge-2.json")
+	approveAll(t, f)
+	res := anonymize(t, f)
+	if res.Refused {
+		t.Fatalf("refused: %+v", res.Failures)
+	}
+	edge2 := string(overlay(f, res.Files)[anonDir+"/samples/edge-2.txt"].Data)
+	if !strings.Contains(edge2, "note core-rtr1x\n") || strings.Contains(edge2, "host core-rtr1 ") {
+		t.Fatalf("edge-2: %s", edge2)
 	}
 }
 
@@ -593,8 +645,8 @@ func TestFakeIPv4(t *testing.T) {
 		}
 		vp, fp := strings.Split(v, "."), strings.Split(f, ".")
 		for j := range vp {
-			if len(vp[j]) != len(fp[j]) {
-				t.Fatalf("%s -> %s: octet %d digit count", v, f, j)
+			if (len(vp[j]) == 3) != (len(fp[j]) == 3) {
+				t.Fatalf("%s -> %s: octet %d width class", v, f, j)
 			}
 		}
 		if prev, dup := seen[f]; dup && prev != v {
@@ -614,9 +666,19 @@ func TestFakeIPv4(t *testing.T) {
 	if strings.Join(strings.Split(a, ".")[:2], ".") != strings.Join(strings.Split(c, ".")[:2], ".") {
 		t.Fatalf("same /16 not kept: %s %s", a, c)
 	}
-	// Leading zeros keep their width; never-flagged addresses stay.
+	// Leading zeros keep the octet's width; never-flagged addresses stay.
 	if f := fake(t, an, guard.KindIPv4, "010.001.020.007"); len(f) != len("010.001.020.007") || !strings.HasPrefix(f, "010.") {
 		t.Fatalf("leading zeros: %s", f)
+	}
+	// A one-digit octet may become two digits: over every last octet of a
+	// /24, both widths occur, and the mapping stays one-to-one.
+	widths := map[int]bool{}
+	for n := 0; n < 10; n++ {
+		f := fake(t, an, guard.KindIPv4, "10.0.0."+strconv.Itoa(n))
+		widths[len(f[strings.LastIndex(f, ".")+1:])] = true
+	}
+	if !widths[1] && !widths[2] || len(widths) == 0 {
+		t.Fatalf("one-digit octets: widths %v", widths)
 	}
 	for _, keep := range []string{"192.0.2.7", "255.255.255.0", "0.0.0.255", "127.0.0.1", "224.0.0.5"} {
 		if f := fake(t, an, guard.KindIPv4, keep); f != keep {
@@ -654,9 +716,17 @@ func TestFakeIPv6(t *testing.T) {
 	if p, _ := x.Prefix(64); p.Contains(z) {
 		t.Fatalf("different /64s merged: %s %s", x, z)
 	}
-	// Compressed and full notation of one address give one fake.
-	if fake(t, an, guard.KindIPv6, "2600:1f18:4a:1::1") != fake(t, an, guard.KindIPv6, "2600:1f18:004a:0001:0000:0000:0000:0001") {
-		t.Fatal("notations differ")
+	// Compressed and full notation of one address give one fake address,
+	// each written in its original's notation.
+	comp, full := fake(t, an, guard.KindIPv6, "2600:1f18:4a:1::1"), fake(t, an, guard.KindIPv6, "2600:1f18:004a:0001:0000:0000:0000:0001")
+	if netip.MustParseAddr(comp) != netip.MustParseAddr(full) {
+		t.Fatalf("notations differ: %s %s", comp, full)
+	}
+	if len(full) != len("2600:1f18:004a:0001:0000:0000:0000:0001") || strings.Contains(full, "::") {
+		t.Fatalf("notation not kept: %s %s", comp, full)
+	}
+	if f := fake(t, an, guard.KindIPv6, "fd12:3456:0:0:0:0:0:1"); strings.Count(f, ":") != 7 || strings.Contains(f, "::") {
+		t.Fatalf("eight-group notation not kept: %s", f)
 	}
 	if f := fake(t, an, guard.KindIPv6, "2600:1F18:4A:1::1"); f != strings.ToUpper(f) {
 		t.Fatalf("upper case not kept: %s", f)
@@ -750,13 +820,14 @@ func TestFakeNamesKeepTheirShape(t *testing.T) {
 			t.Errorf("%s %q -> %q: shape %q, want %q", tc.kind, tc.v, f, classes(f), classes(tc.v))
 		}
 	}
-	// Top-level domains are kept; labels are mapped on their own, so a
-	// shared label gets one fake.
-	h := fake(t, an, guard.KindHostname, "core-rtr1.site-b.corp")
-	if !strings.HasSuffix(h, ".corp") {
+	// Well-known top-level domains are kept, any other last label is
+	// mapped; labels are mapped on their own, so a shared label gets one
+	// fake.
+	h := fake(t, an, guard.KindHostname, "core-rtr1.site-b.net")
+	if !strings.HasSuffix(h, ".net") {
 		t.Fatalf("TLD not kept: %s", h)
 	}
-	h2 := fake(t, an, guard.KindHostname, "core-sw2.site-b.corp")
+	h2 := fake(t, an, guard.KindHostname, "core-sw2.site-b.net")
 	if strings.SplitN(h, "-", 2)[0] != strings.SplitN(h2, "-", 2)[0] || strings.SplitN(h, ".", 2)[1] != strings.SplitN(h2, ".", 2)[1] {
 		t.Fatalf("shared labels mapped differently: %s %s", h, h2)
 	}
@@ -785,8 +856,8 @@ func TestFakeNamesKeepTheirShape(t *testing.T) {
 	if f := fake(t, an, guard.KindSecret, "$1$mERr$hx5rVt7rPNoS4wqbXKX7m0"); !strings.HasPrefix(f, "$1$") || len(f) != 30 || strings.Count(f, "$") != 3 {
 		t.Errorf("crypt hash %s", f)
 	}
-	// Email: local part and domain apart, TLD kept.
-	if f := fake(t, an, guard.KindEmail, "noc.team@corp-internal.zz"); classes(f) != classes("noc.team@corp-internal.zz") || !strings.HasSuffix(f, ".zz") {
+	// Email: local part and domain apart, a well-known TLD kept.
+	if f := fake(t, an, guard.KindEmail, "noc.team@corp-internal.de"); classes(f) != classes("noc.team@corp-internal.de") || !strings.HasSuffix(f, ".de") {
 		t.Errorf("email %s", f)
 	}
 	if f := fake(t, an, guard.KindEmail, "noc@example.com"); f != "noc@example.com" {
@@ -816,7 +887,7 @@ func TestFakeASN(t *testing.T) {
 		return -1
 	}
 	seen := map[string]string{}
-	for _, v := range []string{"7", "42", "1234", "13335", "64600", "65001", "65534", "131072", "4200000001", "4294967294", "396982", "64495"} {
+	for _, v := range []string{"7", "42", "1234", "64700", "64600", "65001", "65534", "131072", "4200000001", "4294967294", "4200000123", "64495"} {
 		f := fake(t, an, guard.KindASN, v)
 		n, _ := strconv.ParseUint(v, 10, 32)
 		m, err := strconv.ParseUint(f, 10, 32)
@@ -837,8 +908,22 @@ func TestFakeASN(t *testing.T) {
 		}
 		got[f] = true
 	}
-	if f := fake(t, an, guard.KindASN, "1.10"); !regexp.MustCompile(`^[0-9]+\.[0-9]+$`).MatchString(f) {
-		t.Fatalf("asdot %s", f)
+	// asdot stays asdot, each part keeping its digit count, and in its
+	// block.
+	for _, v := range []string{"3.10", "2.65000", "64100.7", "65000.12345"} {
+		f := fake(t, an, guard.KindASN, v)
+		vh, vl, _ := strings.Cut(v, ".")
+		fh, fl, ok := strings.Cut(f, ".")
+		if !ok || len(fh) != len(vh) || len(fl) != len(vl) || f == v {
+			t.Fatalf("asdot %s -> %s", v, f)
+		}
+		h, _ := strconv.ParseUint(fh, 10, 16)
+		l, _ := strconv.ParseUint(fl, 10, 16)
+		oh, _ := strconv.ParseUint(vh, 10, 16)
+		ol, _ := strconv.ParseUint(vl, 10, 16)
+		if block(h<<16|l) != block(oh<<16|ol) {
+			t.Fatalf("asdot %s -> %s: block changed", v, f)
+		}
 	}
 	for _, keep := range []string{"0", "23456", "64500", "65535", "65540"} {
 		if f := fake(t, an, guard.KindASN, keep); f != keep {

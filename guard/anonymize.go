@@ -2,14 +2,16 @@ package guard
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
-	"testing/fstest"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -25,8 +27,10 @@ const KindAnonymize = "anonymize"
 const (
 	// CheckSelection: the selection names no sample.
 	CheckSelection = "selection"
-	// CheckAlreadyAnonymized: a selected sample is already anonymized; the
-	// anonymizer never anonymizes a sample twice.
+	// CheckAlreadyAnonymized: a path named explicitly selects only samples
+	// that are already anonymized; the anonymizer never anonymizes a
+	// sample twice. (Already-anonymized samples selected otherwise are
+	// skipped: AnonymizeResult.Skipped.)
 	CheckAlreadyAnonymized = "already-anonymized"
 	// CheckLoad: a selected sample's parser doesn't load.
 	CheckLoad = "load"
@@ -41,11 +45,15 @@ const (
 	// doesn't parse to its approved output, so nothing can prove the
 	// anonymized one still does.
 	CheckBaseline = "baseline"
-	// CheckCollision: a fake would equal another value of the run: a real
-	// value, or another value's fake.
+	// CheckCollision: two different real values would get one fake. (Two
+	// notations of one address are one value, and a fake equal to another
+	// real value is allowed: that value is replaced too.)
 	CheckCollision = "collision"
 	// CheckUnchanged: a value's fake would be the value itself.
 	CheckUnchanged = "unchanged"
+	// CheckLeftover: a real value would still stand in a rewritten file
+	// outside the replaced spans.
+	CheckLeftover = "leftover"
 	// CheckParse: the self-check's first step: the anonymized sample
 	// doesn't pass its gates, or doesn't parse to the approved output (or,
 	// unapproved, the output) with every replaced value substituted.
@@ -90,9 +98,14 @@ type AnonymizeResult struct {
 	// Samples are the samples anonymized (or that would have been), sorted
 	// by parser and name.
 	Samples []AnonymizedSample `json:"samples"`
+	// Skipped are the already-anonymized samples left out, sorted by parser
+	// and name: with no paths, or selected through a folder that also
+	// holds samples to anonymize.
+	Skipped []SkippedSample `json:"skipped"`
 	// Replaced is the number of different values replaced; Kept the
 	// number of different flagged values left as they are because an
-	// acceptance in guard.yaml covers every finding of them.
+	// acceptance in guard.yaml covers every finding of them. Both are 0
+	// when refused.
 	Replaced int `json:"replaced"`
 	Kept     int `json:"kept"`
 	// Changed lists the files to write, sorted (Files' paths).
@@ -134,6 +147,12 @@ type AnonymizedSample struct {
 	// Replaced is the number of different values replaced in the sample,
 	// its version evidence and its approved output.
 	Replaced int `json:"replaced"`
+}
+
+// SkippedSample is an already-anonymized sample the anonymizer left out.
+type SkippedSample struct {
+	Parser string `json:"parser"`
+	Sample string `json:"sample"`
 }
 
 // AnonymizeFailure is one reason an anonymization was refused.
@@ -203,10 +222,19 @@ type selSample struct {
 // approved outputs with fakes made from opts.Key (see Anonymizer), the same
 // fake for the same value everywhere. It finds them as Scan does, by
 // pattern and by sensitive variable; a value every finding of which an
-// acceptance in guard.yaml covers is kept. A value found anywhere is
-// replaced wherever it stands on its own in those files (not inside a
-// longer word or number). Templates, manifests (beyond marking the samples)
-// and schemas are never rewritten: fix or accept their findings by hand.
+// acceptance in guard.yaml covers is kept. Each value is replaced where it
+// was found (in an approved output: at the JSON Pointer the guard flagged).
+// A value of four or more characters that isn't all digits is also
+// replaced wherever else it stands on its own in those files (not inside a
+// longer word or number); a shorter or all-digit one (an AS number "7") is
+// replaced only where it was found, so "mtu 7" stays. Templates, manifests
+// (beyond marking the samples) and schemas are never rewritten: fix or
+// accept their findings by hand.
+//
+// With no paths, an already-anonymized sample is skipped (Skipped); so is
+// one selected through a named folder that also selects samples still to
+// anonymize. A named path that selects only already-anonymized samples is
+// a refusal.
 //
 // Every anonymization is self-checked, and refused when a check fails:
 //
@@ -216,11 +244,13 @@ type selSample struct {
 //  2. the guard, re-run over the anonymized files, must find nothing that
 //     an acceptance doesn't cover.
 //
-// It refuses, too, before replacing anything: a selected sample already
-// marked anonymized (it never anonymizes twice), a sample that doesn't pass
-// its gates or its compare now, a fake that would equal another value of
-// the run (a real one, or another value's fake), or a fake that would be
-// its value.
+// It refuses, too: a named path selecting only already-anonymized samples
+// (it never anonymizes twice), a sample that doesn't pass its gates or its
+// compare now, two different real values that would get one fake, a fake
+// that would be its value, or a real value left in a rewritten file
+// outside the replaced spans. A fake equal to another real value of the
+// run is allowed: that value is replaced too, so the fake's acceptance
+// hides nothing.
 //
 // When it doesn't refuse it returns the files to write: the anonymized
 // samples, version evidence and approved outputs (written from the
@@ -253,7 +283,7 @@ func Anonymize(fsys fs.FS, opts *AnonymizeOptions) (*AnonymizeResult, error) {
 	}
 	res := &AnonymizeResult{
 		Kind: KindAnonymize, FormatVersion: parser.ResultFormatVersion, RulesVersion: AnonymizerRulesVersion,
-		Paths: []string{}, Samples: []AnonymizedSample{}, Changed: []string{}, Failures: []AnonymizeFailure{},
+		Paths: []string{}, Samples: []AnonymizedSample{}, Skipped: []SkippedSample{}, Changed: []string{}, Failures: []AnonymizeFailure{},
 	}
 	var sel []string
 	for _, p := range opts.Paths {
@@ -289,7 +319,7 @@ func Anonymize(fsys fs.FS, opts *AnonymizeOptions) (*AnonymizeResult, error) {
 	r.scan.loadAcceptances(files)
 	r.files = files
 
-	samples := r.selectSamples(selected)
+	samples := r.selectSamples(sel, selected)
 	if r.refused() {
 		return r.refuse(), nil
 	}
@@ -317,8 +347,18 @@ type anonRun struct {
 	mapping map[string]string
 	kinds   map[string]string
 	where   map[string]string
-	// longest first: the order apply tries originals in.
+	// originals, longest first: the order rewrite tries them in.
 	originals []string
+	// at is, per text file, where each finding of a replaced value stands.
+	at map[string][]occ
+	// parsers are the loaded parsers by folder.
+	parsers map[string]*parser.Parser
+}
+
+// occ is one place a value stands in a text: text[start:end] == orig.
+type occ struct {
+	start, end int
+	orig       string
 }
 
 func (r *anonRun) fail(e AnonymizeReportEntry, masked string) {
@@ -332,6 +372,7 @@ func (r *anonRun) refuse() *AnonymizeResult {
 	res := r.res
 	res.Refused = true
 	res.Files, res.Originals, res.Mapping, res.Changed = nil, nil, nil, []string{}
+	res.Replaced, res.Kept = 0, 0
 	sort.SliceStable(res.Failures, func(i, j int) bool {
 		a, b := res.Failures[i], res.Failures[j]
 		if a.Path != b.Path {
@@ -345,9 +386,10 @@ func (r *anonRun) refuse() *AnonymizeResult {
 
 // selectSamples loads the parsers holding a selected sample and returns the
 // selected samples, recording failures for a parser that doesn't load, an
-// already-anonymized sample, an empty selection, a problem scanning, and
-// shared version evidence.
-func (r *anonRun) selectSamples(selected func(string) bool) []selSample {
+// explicitly named path selecting only already-anonymized samples, an empty
+// selection, a problem scanning, and shared version evidence. Other
+// already-anonymized samples are skipped.
+func (r *anonRun) selectSamples(sel []string, selected func(string) bool) []selSample {
 	for _, p := range r.scan.res.Problems {
 		r.fail(AnonymizeReportEntry{Path: p.Path, Check: CheckScan, Message: p.Message}, p.Message)
 	}
@@ -356,7 +398,8 @@ func (r *anonRun) selectSamples(selected func(string) bool) []selSample {
 		dirs = append(dirs, d)
 	}
 	sort.Strings(dirs)
-	var out []selSample
+	r.parsers = map[string]*parser.Parser{}
+	var loaded []*parser.Parser
 	for _, dir := range dirs {
 		any := false
 		for _, f := range r.files {
@@ -382,6 +425,30 @@ func (r *anonRun) selectSamples(selected func(string) bool) []selSample {
 				"the parser doesn't load: "+maskQuoted(msg))
 			continue
 		}
+		r.parsers[dir] = p
+		loaded = append(loaded, p)
+	}
+	// A named path is "already anonymized" when every sample it selects
+	// is: naming it is a mistake, and a refusal. Otherwise an
+	// already-anonymized sample is skipped.
+	under := func(name, file string) bool { return name == "." || file == name || strings.HasPrefix(file, name+"/") }
+	onlyAnonymized := map[string]bool{}
+	for _, name := range sel {
+		n, anon := 0, 0
+		for _, p := range loaded {
+			for _, s := range p.Samples {
+				if under(name, s.Path) {
+					n++
+					if s.Meta.Anonymized {
+						anon++
+					}
+				}
+			}
+		}
+		onlyAnonymized[name] = n > 0 && n == anon
+	}
+	var out []selSample
+	for _, p := range loaded {
 		users := map[string][]string{} // evidence path -> samples using it
 		for _, s := range p.Samples {
 			if s.VersionEvidencePath != "" {
@@ -394,7 +461,17 @@ func (r *anonRun) selectSamples(selected func(string) bool) []selSample {
 				continue
 			}
 			if s.Meta.Anonymized {
-				msg := fmt.Sprintf("sample %s is already anonymized (rules version %d); the anonymizer never anonymizes a sample twice: leave it out of the selection", s.Name, derefInt(s.Meta.AnonymizerRulesVersion))
+				var named []string
+				for _, name := range sel {
+					if under(name, s.Path) && onlyAnonymized[name] {
+						named = append(named, name)
+					}
+				}
+				if len(named) == 0 {
+					r.res.Skipped = append(r.res.Skipped, SkippedSample{Parser: p.Dir, Sample: s.Name})
+					continue
+				}
+				msg := fmt.Sprintf("sample %s is already anonymized (rules version %d), and %s names nothing else to anonymize; the anonymizer never anonymizes a sample twice: leave it out", s.Name, derefInt(s.Meta.AnonymizerRulesVersion), strings.Join(named, ", "))
 				r.fail(AnonymizeReportEntry{Path: s.Path, Check: CheckAlreadyAnonymized, Message: msg}, msg)
 				continue
 			}
@@ -416,6 +493,9 @@ func (r *anonRun) selectSamples(selected func(string) bool) []selSample {
 	}
 	if len(out) == 0 && !r.refused() {
 		msg := "the selection names no sample to anonymize"
+		if n := len(r.res.Skipped); n > 0 {
+			msg += fmt.Sprintf(" (%d already-anonymized %s skipped)", n, plural(n, "sample", "samples"))
+		}
 		r.fail(AnonymizeReportEntry{Path: ".", Check: CheckSelection, Message: msg}, msg)
 	}
 	return out
@@ -489,9 +569,10 @@ func (r *anonRun) collect() bool {
 			r.where[f.value] = f.File
 		}
 	}
+	kept := 0
 	for v := range accepted {
 		if _, ok := open[v]; !ok {
-			r.res.Kept++
+			kept++
 		}
 	}
 	values := make([]string, 0, len(open))
@@ -510,30 +591,35 @@ func (r *anonRun) collect() bool {
 		}
 		if f == v {
 			msg := fmt.Sprintf("the %s fake of %q would be the value itself", kind, PreviewKind(kind, v))
-			r.fail(AnonymizeReportEntry{Path: r.where[v], Check: CheckUnchanged, Message: fmt.Sprintf("the %s fake of %q would be the value itself", kind, v)}, msg)
+			r.fail(AnonymizeReportEntry{Path: r.where[v], Check: CheckUnchanged, Message: fmt.Sprintf("the %s fake of %q would be the value itself", kind, v)}, msg+"; accept it in guard.yaml if it is safe, or replace it by hand")
 			continue
 		}
 		r.mapping[v], r.kinds[v] = f, kind
 	}
-	// Collisions: two values with one fake, or a fake that is another real
-	// value of the run.
+	// Collisions: two different real values with one fake. Notations of
+	// one address are one value (and their fakes one address). A fake
+	// equal to another real value is allowed: that value is replaced too,
+	// and a real value left behind is refused when the files are rewritten.
 	byFake := map[string]string{}
 	for _, v := range values {
 		f, ok := r.mapping[v]
 		if !ok {
 			continue
 		}
-		if other, dup := byFake[f]; dup {
+		id := identity(r.kinds[v], v)
+		for _, fk := range []string{"raw:" + f, identity(r.kinds[v], f)} {
+			other, dup := byFake[fk]
+			if !dup {
+				byFake[fk] = v
+				continue
+			}
+			if identity(r.kinds[other], other) == id {
+				continue
+			}
 			msg := fmt.Sprintf("two values (%s %q and %s %q) would get the same fake %q", r.kinds[other], PreviewKind(r.kinds[other], other), r.kinds[v], PreviewKind(r.kinds[v], v), PreviewKind(r.kinds[v], f))
 			full := fmt.Sprintf("two values (%s %q and %s %q) would get the same fake %q", r.kinds[other], other, r.kinds[v], v, f)
-			r.fail(AnonymizeReportEntry{Path: r.where[v], Check: CheckCollision, Message: full}, msg+"; anonymize with another key, or accept one of them")
-			continue
-		}
-		byFake[f] = v
-		if _, real := open[f]; real {
-			msg := fmt.Sprintf("the %s fake of %q would equal another real value of this run, %q", r.kinds[v], PreviewKind(r.kinds[v], v), PreviewKind(r.kinds[v], f))
-			full := fmt.Sprintf("the %s fake of %q would equal another real value of this run, %q", r.kinds[v], v, f)
-			r.fail(AnonymizeReportEntry{Path: r.where[v], Check: CheckCollision, Message: full}, msg+"; anonymize with another key, or accept one of them")
+			r.fail(AnonymizeReportEntry{Path: r.where[v], Check: CheckCollision, Message: full}, msg+"; accept one of them in guard.yaml if it is safe, or replace it by hand (the library's key can't change once anything is anonymized with it)")
+			break
 		}
 	}
 	if r.refused() {
@@ -557,21 +643,98 @@ func (r *anonRun) collect() bool {
 		}
 		return a.Original < b.Original
 	})
-	r.res.Replaced = len(r.mapping)
+	// Where each finding of a replaced value stands in a text file: the
+	// places it is replaced at, whatever its length.
+	r.at = map[string][]occ{}
+	data := map[string][]byte{}
+	for _, ss := range r.samples {
+		data[ss.s.Path] = ss.s.Text
+		if ss.s.VersionEvidencePath != "" {
+			data[ss.s.VersionEvidencePath] = ss.s.VersionEvidence
+		}
+	}
+	starts := map[string][]int{}
+	for i := range s.findings {
+		f := s.findings[i]
+		text, ok := data[f.File]
+		if _, mapped := r.mapping[f.value]; !ok || !mapped || f.Line == 0 {
+			continue
+		}
+		ls, ok := starts[f.File]
+		if !ok {
+			ls = newPositions(text).starts
+			starts[f.File] = ls
+		}
+		if f.Line > len(ls) {
+			continue
+		}
+		off := ls[f.Line-1] + f.Column - 1
+		if off >= 0 && off+len(f.value) <= len(text) && string(text[off:off+len(f.value)]) == f.value {
+			r.at[f.File] = append(r.at[f.File], occ{off, off + len(f.value), f.value})
+		}
+	}
+	r.res.Replaced, r.res.Kept = len(r.mapping), kept
 	return true
 }
 
-// apply replaces every original that stands on its own in text (no letter
-// or digit glued to it where it starts or ends with one) by its fake: at
-// each place the longest original wins. It returns the new text and the
-// originals replaced.
-func (r *anonRun) apply(text string) (string, map[string]bool) {
-	type occ struct {
-		start, end int
-		orig       string
+// identity names the value a string is, so notations of one value are
+// one: an IPv6 address in any notation or case, a MAC in any notation, an
+// IPv4 address with or without leading zeros.
+func identity(kind, v string) string {
+	switch kind {
+	case KindIPv6:
+		if a, err := netip.ParseAddr(v); err == nil {
+			return "ipv6:" + a.String()
+		}
+	case KindMAC:
+		b := macBytes(v)
+		return "mac:" + hex.EncodeToString(b[:])
+	case KindIPv4:
+		parts := strings.Split(v, ".")
+		for i, p := range parts {
+			if t := strings.TrimLeft(p, "0"); t != "" {
+				parts[i] = t
+			} else {
+				parts[i] = "0"
+			}
+		}
+		return "ipv4:" + strings.Join(parts, ".")
 	}
+	return "raw:" + v
+}
+
+// byValue reports whether a value is replaced wherever it stands on its own,
+// not only where it was found: four or more characters, not all digits.
+// A short or all-digit value ("7", an AS number) is too likely to stand for
+// something else elsewhere ("mtu 7").
+func byValue(v string) bool {
+	if utf8.RuneCountInString(v) < 4 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if !isDigit(v[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// rewrite replaces in text the values at the given places, and every
+// by-value original (byValue) wherever it stands on its own: at each place
+// the longest wins. It returns the new text, the originals replaced, and
+// the by-value originals still standing on their own outside the replaced
+// spans (a real value left behind).
+func (r *anonRun) rewrite(text string, at []occ) (string, map[string]bool, []string) {
 	var occs []occ
+	for _, o := range at {
+		if _, ok := r.mapping[o.orig]; ok {
+			occs = append(occs, o)
+		}
+	}
 	for _, o := range r.originals {
+		if !byValue(o) {
+			continue
+		}
 		for from := 0; from <= len(text); {
 			i := strings.Index(text[from:], o)
 			if i < 0 {
@@ -593,18 +756,39 @@ func (r *anonRun) apply(text string) (string, map[string]bool) {
 	})
 	used := map[string]bool{}
 	var b strings.Builder
+	var keptSpans [][2]int // the output's spans copied from text
 	pos := 0
+	keep := func(to int) {
+		if to > pos {
+			keptSpans = append(keptSpans, [2]int{b.Len(), b.Len() + to - pos})
+			b.WriteString(text[pos:to])
+		}
+	}
 	for _, o := range occs {
 		if o.start < pos {
 			continue
 		}
-		b.WriteString(text[pos:o.start])
+		keep(o.start)
 		b.WriteString(r.mapping[o.orig])
 		used[o.orig] = true
 		pos = o.end
 	}
-	b.WriteString(text[pos:])
-	return b.String(), used
+	keep(len(text))
+	out := b.String()
+	var left []string
+	for _, o := range r.originals {
+		if !byValue(o) {
+			continue
+		}
+		for _, k := range keptSpans {
+			seg := out[k[0]:k[1]]
+			if i := strings.Index(seg, o); i >= 0 && bounded(out, k[0]+i, k[0]+i+len(o)) {
+				left = append(left, o)
+				break
+			}
+		}
+	}
+	return out, used, left
 }
 
 // bounded reports whether text[s:e] stands on its own: a letter or digit
@@ -626,38 +810,99 @@ func bounded(text string, s, e int) bool {
 	return true
 }
 
-// mapJSON applies the mapping to a JSON document: each string and object
-// key as text (apply), and each number written exactly as a replaced
-// value, when its fake is a JSON number too.
-func (r *anonRun) mapJSON(data []byte) ([]byte, error) {
+// hitOccs returns where the pattern layer finds each value in a text (as
+// Scan reads a plain file or a JSON string), so a value is replaced where
+// the guard flags it even when glued to a word ("ip10.0.3.77").
+func hitOccs(text string) []occ {
+	var out []occ
+	off := 0
+	for _, line := range strings.SplitAfter(text, "\n") {
+		body := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		for _, h := range lineHits(body, false) {
+			if h.col >= 0 && h.col+len(h.value) <= len(body) && body[h.col:h.col+len(h.value)] == h.value {
+				out = append(out, occ{off + h.col, off + h.col + len(h.value), h.value})
+			}
+		}
+		off += len(line)
+	}
+	return out
+}
+
+// fieldPointers returns, for a JSON document of the parser in dir, the
+// values the field layer flags at each JSON Pointer (a string, number or
+// key): the places a short or all-digit value is replaced at.
+func (r *anonRun) fieldPointers(dir string, data []byte) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	p := r.parsers[dir]
+	leaves, err := walkJSON(data)
+	if p == nil || err != nil {
+		return out
+	}
+	s := &scanner{fsys: r.fsys, res: &Result{Problems: []parser.Problem{}}}
+	s.fieldJSON("", data, leaves, 0, p.Manifest.Sensitive, dynamicKeysOf(string(p.Template)), nil)
+	for _, f := range s.findings {
+		if out[f.Pointer] == nil {
+			out[f.Pointer] = map[string]bool{}
+		}
+		out[f.Pointer][f.value] = true
+	}
+	return out
+}
+
+// mapJSON applies the mapping to a JSON document of the parser in dir: a
+// string, number or key the field layer flags is replaced whole when it is
+// a replaced value (a number only by a fake that is a JSON number too);
+// every other string and key is rewritten as text (rewrite), at the places
+// the pattern layer finds values, and by value. It returns the originals
+// replaced and those left behind.
+func (r *anonRun) mapJSON(dir string, data []byte) ([]byte, map[string]bool, []string, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var doc any
 	if err := dec.Decode(&doc); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	var walk func(v any) any
-	walk = func(v any) any {
+	flagged := r.fieldPointers(dir, data)
+	used := map[string]bool{}
+	var left []string
+	str := func(ptr, v string) string {
+		if flagged[ptr][v] {
+			if f, ok := r.mapping[v]; ok {
+				used[v] = true
+				return f
+			}
+		}
+		out, u, l := r.rewrite(v, hitOccs(v))
+		for k := range u {
+			used[k] = true
+		}
+		left = append(left, l...)
+		return out
+	}
+	esc := strings.NewReplacer("~", "~0", "/", "~1")
+	var walk func(ptr string, v any) any
+	walk = func(ptr string, v any) any {
 		switch v := v.(type) {
 		case map[string]any:
 			out := make(map[string]any, len(v))
 			for k, c := range v {
-				nk, _ := r.apply(k)
-				out[nk] = walk(c)
+				kp := ptr + "/" + esc.Replace(k)
+				out[str(kp, k)] = walk(kp, c)
 			}
 			return out
 		case []any:
 			out := make([]any, len(v))
 			for i, c := range v {
-				out[i] = walk(c)
+				out[i] = walk(ptr+"/"+strconv.Itoa(i), c)
 			}
 			return out
 		case string:
-			s, _ := r.apply(v)
-			return s
+			return str(ptr, v)
 		case json.Number:
-			if f, ok := r.mapping[string(v)]; ok && json.Valid([]byte(f)) {
+			f, ok := r.mapping[string(v)]
+			if ok && (flagged[ptr][string(v)] || byValue(string(v))) && json.Valid([]byte(f)) {
 				if _, err := json.Number(f).Float64(); err == nil {
+					used[string(v)] = true
 					return json.Number(f)
 				}
 			}
@@ -665,7 +910,8 @@ func (r *anonRun) mapJSON(data []byte) ([]byte, error) {
 		}
 		return v
 	}
-	return json.Marshal(walk(doc))
+	out, err := json.Marshal(walk("", doc))
+	return out, used, dedupe(left), err
 }
 
 // selfCheck anonymizes the selected samples, checks each one parses as it
@@ -682,11 +928,21 @@ func (r *anonRun) selfCheck() bool {
 	// The anonymized parsers, with every selected sample replaced, so
 	// gate 1's template-level rules judge the anonymized samples together.
 	anonParsers := map[string]*parser.Parser{}
+	leftover := func(file string, left []string) {
+		for _, v := range left {
+			kind := r.kinds[v]
+			msg := fmt.Sprintf("the %s %q would still stand in the rewritten file outside the replaced values", kind, PreviewKind(kind, v))
+			full := fmt.Sprintf("the %s %q would still stand in the rewritten file outside the replaced values", kind, v)
+			r.fail(AnonymizeReportEntry{Path: file, Check: CheckLeftover, Message: full}, msg+": replace it by hand, or accept it in guard.yaml if it is safe")
+		}
+	}
 	for _, ss := range r.samples {
-		text, used := r.apply(string(ss.s.Text))
+		text, used, left := r.rewrite(string(ss.s.Text), r.at[ss.s.Path])
+		leftover(ss.s.Path, left)
 		a := &anonSample{ss: ss, text: []byte(text), used: used}
 		if ss.s.VersionEvidencePath != "" {
-			ev, u := r.apply(string(ss.s.VersionEvidence))
+			ev, u, left := r.rewrite(string(ss.s.VersionEvidence), r.at[ss.s.VersionEvidencePath])
+			leftover(ss.s.VersionEvidencePath, left)
 			a.evidence = []byte(ev)
 			for k := range u {
 				used[k] = true
@@ -729,7 +985,13 @@ func (r *anonRun) selfCheck() bool {
 			}
 			want = s.Expected
 		}
-		mapped, err := r.mapJSON(want)
+		mapped, used, left, err := r.mapJSON(a.ss.p.Dir, want)
+		for k := range used {
+			a.used[k] = true
+		}
+		if s.Expected != nil {
+			leftover(s.ExpectedPath, left)
+		}
 		if err != nil {
 			msg := "can't substitute the replaced values in the output: " + err.Error()
 			r.fail(AnonymizeReportEntry{Path: s.Path, Check: CheckParse, Message: msg}, maskQuoted(msg))
@@ -791,10 +1053,6 @@ func (r *anonRun) selfCheck() bool {
 			if !bytes.Equal(data, s.Expected) {
 				newFiles[s.ExpectedPath] = data
 			}
-			_, used := r.apply(string(s.Expected))
-			for k := range used {
-				a.used[k] = true
-			}
 		}
 		counts[s.Path] = len(a.used)
 		byDir[a.ss.p.Dir] = append(byDir[a.ss.p.Dir], s.Name)
@@ -831,19 +1089,7 @@ func (r *anonRun) selfCheck() bool {
 	}
 
 	// Self-check, step 2: the guard over the anonymized files.
-	overlay := fstest.MapFS{}
-	for _, f := range r.files {
-		data, err := fs.ReadFile(r.fsys, f)
-		if err != nil {
-			msg := fmt.Sprintf("cannot read: %v", err)
-			r.fail(AnonymizeReportEntry{Path: f, Check: CheckScan, Message: msg}, maskQuoted(msg))
-			return false
-		}
-		overlay[f] = &fstest.MapFile{Data: data, Mode: 0o644}
-	}
-	for p, data := range newFiles {
-		overlay[p] = &fstest.MapFile{Data: data, Mode: 0o644}
-	}
+	overlay := newOverlayFS(r.fsys, newFiles)
 	var scope []string
 	for _, a := range all {
 		s := a.ss.s

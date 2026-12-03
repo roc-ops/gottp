@@ -305,7 +305,7 @@
       "description": "guard.AnonymizeResult: an anonymization (gottp anonymize). It never holds an original value or a fake: the reverse mapping, the originals and the local failure report stay on the person's machine.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "format_version", "paths", "rules_version", "refused", "samples", "replaced", "kept", "changed", "failures"],
+      "required": ["kind", "format_version", "paths", "rules_version", "refused", "samples", "skipped", "replaced", "kept", "changed", "failures"],
       "properties": {
         "kind": {"const": "anonymize"},
         "format_version": {"const": 1},
@@ -328,8 +328,21 @@
             }
           }
         },
-        "replaced": {"description": "Different values replaced.", "type": "integer", "minimum": 0},
-        "kept": {"description": "Different flagged values left as they are because guard.yaml accepts every finding of them.", "type": "integer", "minimum": 0},
+        "skipped": {
+          "description": "Samples left out because they are already anonymized (selected through a folder, or with no paths), sorted by parser and name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["parser", "sample"],
+            "properties": {
+              "parser": {"type": "string", "minLength": 1},
+              "sample": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "replaced": {"description": "Different values replaced; 0 when refused.", "type": "integer", "minimum": 0},
+        "kept": {"description": "Different flagged values left as they are because guard.yaml accepts every finding of them; 0 when refused.", "type": "integer", "minimum": 0},
         "changed": {"description": "The files written (or to write), sorted; empty when refused.", "type": "array", "items": {"type": "string", "minLength": 1}},
         "failures": {
           "description": "Why the anonymization was refused, sorted by path and check. Messages mask values.",
@@ -340,7 +353,7 @@
             "required": ["path", "check", "message"],
             "properties": {
               "path": {"type": "string", "minLength": 1},
-              "check": {"enum": ["selection", "already-anonymized", "load", "scan", "shared-evidence", "baseline", "collision", "unchanged", "parse", "rescan"]},
+              "check": {"enum": ["selection", "already-anonymized", "load", "scan", "shared-evidence", "baseline", "collision", "unchanged", "leftover", "parse", "rescan"]},
               "message": {"type": "string", "minLength": 1}
             }
           }

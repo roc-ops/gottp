@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 // AnonymizerRulesVersion is the version of the rules the anonymizer makes
@@ -28,25 +27,32 @@ const AnonymizerRulesVersion = 1
 //
 // The rules, per kind (see docs/PARSER_LIBRARY.md):
 //
-//   - ipv4: prefix-preserving octet by octet, each octet's digit count kept
-//     (leading zeros too); private (10/8, 172.16/12, 192.168/16, 100.64/10)
-//     stays private and public stays public.
+//   - ipv4: prefix-preserving octet by octet; a one- or two-digit octet
+//     maps to a one- or two-digit octet, a three-digit one to a three-digit
+//     one, and leading zeros keep the octet's width; private (10/8,
+//     172.16/12, 192.168/16, 100.64/10) stays private and public stays
+//     public.
 //   - ipv6: moved into 2001:db8::/32, the low 96 bits prefix-preserved
-//     within the address's original /32; written compressed, so its width
-//     may change; upper case kept.
+//     within the address's original /32; written in the original's
+//     notation (compressed, or eight groups with their widths); upper case
+//     kept.
 //   - mac: notation, group widths and case kept; the bytes come from the
 //     key, with the locally administered bit set and the group bit clear.
 //   - hostname, domain, username, serial, description: each letter or digit
 //     replaced by one of its class (lower case, upper case, digit), each run
 //     of letters and digits (a label or word) mapped on its own and
 //     prefix-preserving, so the mapping is one-to-one; everything else kept.
-//     A hostname's or domain's top-level domain is kept. Addresses, MACs and
-//     emails inside the value get their own kinds' fakes.
+//     The rule goes by the value's shape, not its kind: in a dotted name
+//     the last label is kept only when it is a well-known top-level domain
+//     (see KeptTLDs), so .internal, .local or a company name is mapped.
+//     Addresses, MACs and emails inside the value get their own kinds'
+//     fakes.
 //   - email: the local part as a username, the domain as a domain.
 //   - secret: the same rule, so length and format are kept; an all-hex
 //     secret stays hex, and a crypt hash keeps its "$1$"-style format id.
 //   - asn: stays in its block (16-bit or 32-bit, public or private) and
-//     keeps its digit count; asdot stays asdot.
+//     keeps its digit count; asdot stays asdot, each part keeping its
+//     digit count.
 type Anonymizer struct {
 	key  []byte
 	memo map[string]uint64
@@ -178,9 +184,13 @@ func (a *Anonymizer) fake(kind, v string) (string, bool) {
 			return m + a.text(v[len(m):], false, false), true
 		}
 	}
-	keepTLD := kind == KindHostname || kind == KindDomain
-	hexOnly := kind == KindSecret && allHex(v)
-	return a.text(v, keepTLD, hexOnly), hasAlnum(v)
+	// The text rule goes by the value's shape: a hostname, a description
+	// or a serial holding the same name gets the same fake. Only a secret
+	// keeps no top-level domain (and stays hex when it is).
+	if kind == KindSecret {
+		return a.text(v, false, allHex(v)), hasAlnum(v)
+	}
+	return a.text(v, true, false), hasAlnum(v)
 }
 
 var (
@@ -235,12 +245,20 @@ var ipv4Second = map[int]func(int) bool{
 	192: func(x int) bool { return x == 168 },            // 192.168.0.0/16
 }
 
-func digitCount(n int) int { return len(strconv.Itoa(n)) }
+// octetClass is an octet's width class: 2 for 0-99 (one or two digits),
+// 3 for 100-255. An octet maps within its class, so a one-digit octet may
+// become two digits and back, and an address rarely maps to itself.
+func octetClass(n int) int {
+	if n < 100 {
+		return 2
+	}
+	return 3
+}
 
 // ipv4Choices returns the values octet i (of value n, after the octets
 // before it) may map to, sorted, and a tag naming that set.
 func ipv4Choices(i int, prev []int, n int) ([]int, string) {
-	d := digitCount(n)
+	d := octetClass(n)
 	var set []int
 	var tag string
 	switch {
@@ -248,7 +266,7 @@ func ipv4Choices(i int, prev []int, n int) ([]int, string) {
 		return []int{n}, "kept"
 	case i == 0:
 		for x := 1; x <= 223; x++ {
-			if !ipv4KeptFirst[x] && digitCount(x) == d {
+			if !ipv4KeptFirst[x] && octetClass(x) == d {
 				set = append(set, x)
 			}
 		}
@@ -256,20 +274,20 @@ func ipv4Choices(i int, prev []int, n int) ([]int, string) {
 	case i == 1 && ipv4Second[prev[0]] != nil:
 		in := ipv4Second[prev[0]]
 		for x := 0; x <= 255; x++ {
-			if in(x) == in(n) && digitCount(x) == d {
+			if in(x) == in(n) && octetClass(x) == d {
 				set = append(set, x)
 			}
 		}
 		tag = "block-" + strconv.FormatBool(in(n))
 	default:
 		for x := 0; x <= 255; x++ {
-			if digitCount(x) == d {
+			if octetClass(x) == d {
 				set = append(set, x)
 			}
 		}
 		tag = "any"
 	}
-	return set, tag + "-" + strconv.Itoa(d)
+	return set, tag + "-class" + strconv.Itoa(d)
 }
 
 // ipv4 maps a dotted quad (leading zeros allowed) octet by octet.
@@ -287,7 +305,8 @@ func (a *Anonymizer) ipv4(v string) string {
 		}
 		o := set[a.permute(label("ipv4", strconv.Itoa(i), strings.Join(prefix, "."), tag), uint64(idx), uint64(len(set)))]
 		s := strconv.Itoa(o)
-		if len(s) < len(p) {
+		if len(p) > 1 && p[0] == '0' && len(s) < len(p) {
+			// A zero-padded octet keeps its width.
 			s = strings.Repeat("0", len(p)-len(s)) + s
 		}
 		out[i] = s
@@ -318,11 +337,32 @@ func (a *Anonymizer) ipv6(v string, addr netip.Addr) string {
 	var out [16]byte
 	copy(out[:4], []byte{0x20, 0x01, 0x0d, 0xb8})
 	copy(out[4:], res[:])
-	s := netip.AddrFrom16(out).String()
+	s := ipv6Notation(v, netip.AddrFrom16(out))
 	if upperOnly(v) {
 		s = strings.ToUpper(s)
 	}
 	return s
+}
+
+// ipv6Notation writes addr in v's notation: compressed when v is (or
+// holds an embedded IPv4 address), else as eight groups, each as wide as
+// v's (a four-digit group keeps its leading zeros).
+func ipv6Notation(v string, addr netip.Addr) string {
+	groups := strings.Split(v, ":")
+	if strings.Contains(v, "::") || strings.Contains(v, ".") || len(groups) != 8 {
+		return addr.String()
+	}
+	b := addr.As16()
+	out := make([]string, 8)
+	for i := range out {
+		g := uint16(b[2*i])<<8 | uint16(b[2*i+1])
+		if len(groups[i]) == 4 {
+			out[i] = fmt.Sprintf("%04x", g)
+		} else {
+			out[i] = strconv.FormatUint(uint64(g), 16)
+		}
+	}
+	return strings.Join(out, ":")
 }
 
 // upperOnly reports whether v has an upper case letter and no lower case
@@ -353,12 +393,25 @@ func (a *Anonymizer) mac(v string) string {
 	groups := strings.Split(v, string(sep))
 	var out []string
 	if len(groups) == 6 {
-		for i, g := range groups {
+		netSNMP := false
+		for _, g := range groups {
 			if len(g) == 1 {
-				fb[i] &= 0x0f
+				netSNMP = true
 			}
 		}
 		fb[0] = (fb[0] | 0x02) &^ 0x01
+		for i, g := range groups {
+			switch {
+			case len(g) == 1:
+				// A one-digit group (net-snmp's notation) holds a byte
+				// under 16; keeping the low nibble keeps the LA bit.
+				fb[i] &= 0x0f
+			case netSNMP && fb[i] < 0x10:
+				// net-snmp never writes a leading zero, so a two-digit
+				// group holds a byte of 16 or more.
+				fb[i] |= 0x10
+			}
+		}
 		for i, g := range groups {
 			out = append(out, fmt.Sprintf("%0*x", len(g), fb[i]))
 		}
@@ -394,37 +447,58 @@ func reservedASN(n uint64) bool {
 }
 
 // asn maps an AS number within its block and digit count; asdot stays
-// asdot.
+// asdot, each part keeping its digit count.
 func (a *Anonymizer) asn(v string, n uint64) (string, bool) {
 	if reservedASN(n) {
 		return v, false
 	}
-	var lo, hi uint64
-	for _, b := range asBlocks {
-		if n >= b[0] && n <= b[1] {
-			lo, hi = b[0], b[1]
+	blockOf := func(n uint64) int {
+		for i, b := range asBlocks {
+			if n >= b[0] && n <= b[1] {
+				return i
+			}
 		}
+		return -1
 	}
-	d := len(strconv.FormatUint(n, 10))
-	pow := func(k int) uint64 {
+	blk := blockOf(n)
+	digitRange := func(s string, lo, hi uint64) (uint64, uint64) {
+		d := len(s)
 		p := uint64(1)
-		for ; k > 0; k-- {
+		for k := 1; k < d; k++ {
 			p *= 10
 		}
-		return p
+		if d == 1 {
+			return max(lo, 0), min(hi, 9)
+		}
+		return max(lo, p), min(hi, p*10-1)
 	}
-	lo, hi = max(lo, pow(d-1)), min(hi, pow(d)-1)
+	if hiS, loS, ok := strings.Cut(v, "."); ok {
+		// asdot: the pair (high, low) is permuted as one number over the
+		// pairs whose parts have the original's digit counts, cycle
+		// walking until the AS number is in the original's block and not
+		// reserved.
+		h0, h1 := digitRange(hiS, 0, 65535)
+		l0, l1 := digitRange(loS, 0, 65535)
+		hn, ln := n>>16, n&0xffff
+		width := l1 - l0 + 1
+		m := (h1 - h0 + 1) * width
+		lbl := label("asdot", strconv.Itoa(len(hiS)), strconv.Itoa(len(loS)), strconv.Itoa(blk))
+		y := a.permute(lbl, (hn-h0)*width+(ln-l0), m)
+		as := func(y uint64) uint64 { return (h0+y/width)<<16 | (l0 + y%width) }
+		for reservedASN(as(y)) || blockOf(as(y)) != blk {
+			y = a.permute(lbl, y, m)
+		}
+		f := as(y)
+		return strconv.FormatUint(f>>16, 10) + "." + strconv.FormatUint(f&0xffff, 10), true
+	}
+	lo, hi := digitRange(v, asBlocks[blk][0], asBlocks[blk][1])
 	lbl := label("asn", strconv.FormatUint(lo, 10), strconv.FormatUint(hi, 10))
 	m := hi - lo + 1
 	y := a.permute(lbl, n-lo, m)
 	for reservedASN(lo + y) {
 		y = a.permute(lbl, y, m)
 	}
-	f := lo + y
-	if strings.Contains(v, ".") {
-		return strconv.FormatUint(f>>16, 10) + "." + strconv.FormatUint(f&0xffff, 10), true
-	}
-	return strconv.FormatUint(f, 10), true
+	return strconv.FormatUint(lo+y, 10), true
 }
 
 // --- text: names, words and secrets ---
@@ -489,7 +563,8 @@ type span struct {
 // mapped on its own and everything else is kept. Addresses, MACs and
 // emails inside it get their own kinds' fakes, and those the guard never
 // flags (documentation ranges, masks and the like) are kept. With keepTLD,
-// a final ".tld" of letters is kept.
+// the last label of a dotted name is kept when it is a well-known
+// top-level domain (keptTLDs).
 func (a *Anonymizer) text(v string, keepTLD, hexOnly bool) string {
 	var spans []span
 	off := 0
@@ -508,9 +583,7 @@ func (a *Anonymizer) text(v string, keepTLD, hexOnly bool) string {
 		off += len(line)
 	}
 	if keepTLD {
-		if i := strings.LastIndexByte(v, '.'); i >= 0 && i+3 <= len(v) && isLetters(v[i+1:]) {
-			spans = append(spans, span{i + 1, len(v), v[i+1:]})
-		}
+		spans = append(spans, keptTLDSpans(v)...)
 	}
 	// The earliest span wins; a longer one first at the same place.
 	sort.SliceStable(spans, func(i, j int) bool {
@@ -556,6 +629,55 @@ func (a *Anonymizer) text(v string, keepTLD, hexOnly bool) string {
 	return b.String()
 }
 
+// keptTLDs are the top-level domains the text rule keeps: the generic
+// ones every network uses, the two-letter country codes (ISO 3166-1
+// alpha-2, with IANA's ac, eu, su and uk), and the special-use names. Any
+// other last label (.internal, .local, .lan, a company or city name) can
+// name the network, and is mapped like any other label.
+var keptTLDs = func() map[string]bool {
+	m := map[string]bool{}
+	for _, t := range strings.Fields(`com net org edu gov mil int arpa example test invalid localhost
+		ac eu su uk
+		ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bl bm bn bo bq br bs bt bv bw by bz
+		ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg eh er es et
+		fi fj fk fm fo fr ga gb gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu
+		id ie il im in io iq ir is it je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly
+		ma mc md me mf mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz
+		om pa pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw
+		sa sb sc sd se sg sh si sj sk sl sm sn so sr ss st sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz
+		ua ug um us uy uz va vc ve vg vi vn vu wf ws ye yt za zm zw`) {
+		m[t] = true
+	}
+	return m
+}()
+
+// KeptTLDs returns the top-level domains the anonymizer keeps, sorted.
+func KeptTLDs() []string {
+	out := make([]string, 0, len(keptTLDs))
+	for t := range keptTLDs {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// dottedNameRe is a dotted name: two or more labels of letters, digits and
+// inner hyphens.
+var dottedNameRe = regexp.MustCompile(`[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+`)
+
+// keptTLDSpans returns, for each dotted name in v whose last label is a
+// kept top-level domain, a span keeping that label.
+func keptTLDSpans(v string) []span {
+	var out []span
+	for _, m := range dottedNameRe.FindAllStringIndex(v, -1) {
+		i := strings.LastIndexByte(v[m[0]:m[1]], '.') + m[0]
+		if tld := v[i+1 : m[1]]; keptTLDs[strings.ToLower(tld)] {
+			out = append(out, span{i + 1, m[1], tld})
+		}
+	}
+	return out
+}
+
 // keptAddress reports whether a candidate is an address, MAC or email the
 // guard never flags, which the word rule keeps.
 func keptAddress(c string) bool {
@@ -574,14 +696,4 @@ func keptAddress(c string) bool {
 		return documentationDomain(c[strings.LastIndexByte(c, '@')+1:])
 	}
 	return false
-}
-
-func isLetters(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
-			return false
-		}
-	}
-	return s != "" && utf8.ValidString(s)
 }
