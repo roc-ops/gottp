@@ -42,11 +42,15 @@ type PlatformEntry struct {
 
 // ParserEntry is one parser and the library-relative paths of its files.
 type ParserEntry struct {
-	Generator   string           `json:"generator"`
-	HumanEdited bool             `json:"human_edited,omitempty"`
-	Manifest    string           `json:"manifest"`
-	Parser      parser.ParserRef `json:"parser"`
-	Samples     []SampleEntry    `json:"samples"`
+	Generator   string `json:"generator"`
+	HumanEdited bool   `json:"human_edited,omitempty"`
+	Manifest    string `json:"manifest"`
+	// MultiInput marks a multi-input parser (#477), which the editor
+	// can't open yet: it is listed read-only, and its samples have no
+	// path, so nothing in the editor can write over a sample folder.
+	MultiInput bool             `json:"multi_input,omitempty"`
+	Parser     parser.ParserRef `json:"parser"`
+	Samples    []SampleEntry    `json:"samples"`
 	// Schema is the path of schema.yang; absent when the parser has none.
 	Schema string `json:"schema,omitempty"`
 	// SchemaModule is the name of the module schema.yang holds, as gate 2
@@ -61,8 +65,10 @@ type SampleEntry struct {
 	ExpectEmpty bool `json:"expect_empty,omitempty"`
 	// Expected is the path of the approved output; absent when the sample
 	// is unapproved.
-	Expected        string `json:"expected,omitempty"`
-	Name            string `json:"name"`
+	Expected string `json:"expected,omitempty"`
+	Name     string `json:"name"`
+	// Path is the sample file's path; empty for a multi-input parser's
+	// sample, which is a folder of captures the editor can't edit yet.
 	Path            string `json:"path"`
 	SoftwareVersion string `json:"software_version"`
 	VersionEvidence string `json:"version_evidence,omitempty"`
@@ -127,6 +133,7 @@ func parserEntry(p *parser.Parser) ParserEntry {
 		Generator:   m.Provenance.Generator,
 		HumanEdited: m.Provenance.HumanEdited,
 		Manifest:    join(p.Dir, parser.ManifestFile),
+		MultiInput:  m.MultiInput(),
 		Parser:      p.Ref(),
 		Samples:     []SampleEntry{},
 		Template:    join(p.Dir, parser.TemplateFile),
@@ -138,11 +145,15 @@ func parserEntry(p *parser.Parser) ParserEntry {
 		}
 	}
 	for _, s := range p.Samples {
+		path := s.Path
+		if m.MultiInput() {
+			path = ""
+		}
 		e.Samples = append(e.Samples, SampleEntry{
 			ExpectEmpty:     s.Meta.ExpectEmpty.All,
 			Expected:        s.ExpectedPath,
 			Name:            s.Name,
-			Path:            s.Path,
+			Path:            path,
 			SoftwareVersion: s.Meta.SoftwareVersion,
 			VersionEvidence: s.VersionEvidencePath,
 			VersionSource:   s.Meta.VersionSource,

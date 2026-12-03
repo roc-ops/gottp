@@ -154,9 +154,6 @@ func CaptureWarnings(p *parser.Parser, sample string) ([]parser.CaptureWarning, 
 		if sample != "" && s.Name != sample {
 			continue
 		}
-		if s.Inputs != nil {
-			continue // Captures refuses a multi-input parser
-		}
 		caps, err := p.Captures(s.Text)
 		if err != nil {
 			continue

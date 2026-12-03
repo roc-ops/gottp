@@ -213,12 +213,14 @@ func TestMultiInputManifests(t *testing.T) {
 		"version_input missing":     r(good, "    version_input: version\n", ""),
 		"version_input not input":   r(good, "    version_source: unknown\n    expect_empty", "    version_source: unknown\n    version_input: version\n    expect_empty"),
 		"format_version 3":          r(good, "format_version: 2", "format_version: 3"),
+		"empty command":             r(good, "name: interfaces with version\n", "name: interfaces with version\ncommand: \"\"\n"),
 	}
 	decoderOnly := map[string]string{ // the schema can't compare fields
 		"name cleans to an input's command": r(good, "name: interfaces with version\ncommand_stem: interfaces-with-version", "name: Show Version\ncommand_stem: show-version"),
 		"two inputs, one command":           r(good, "version: show version", "version: show interfaces brief"),
 		"expect_empty unknown input":        r(good, "expect_empty: [interfaces]", "expect_empty: [arp]"),
 		"version_input unknown input":       r(good, "version_input: version", "version_input: arp"),
+		"two inputs, one cleaned command":   r(good, "version: show version", "version: Show  Interfaces-Brief"),
 	}
 	for name, doc := range goods {
 		if _, err := parser.ParseManifest([]byte(doc)); err != nil {
@@ -261,6 +263,9 @@ func TestSingleCommandManifestRefusesMultiInputForms(t *testing.T) {
 		"version_source input": r("    software_version: unknown\n    version_source: unknown\n", "    software_version: 1.2(3)A\n    version_source: input\n    version_input: version\n"),
 		"name":                 r("command: show interfaces brief\n", "command: show interfaces brief\nname: interfaces\n"),
 		"inputs":               r("command: show interfaces brief\n", "command: show interfaces brief\ninputs:\n  a: show a\n  b: show b\n"),
+		"empty name":           r("command: show interfaces brief\n", "command: show interfaces brief\nname: \"\"\n"),
+		"empty inputs":         r("command: show interfaces brief\n", "command: show interfaces brief\ninputs: {}\n"),
+		"empty version_input":  r("    version_source: unknown\n", "    version_source: unknown\n    version_input: \"\"\n"),
 	}
 	for name, doc := range bad {
 		_, err := parser.ParseManifest([]byte(doc))
@@ -269,6 +274,26 @@ func TestSingleCommandManifestRefusesMultiInputForms(t *testing.T) {
 		}
 		if err := validateYAML(schema, doc); err == nil {
 			t.Errorf("bad %q: schema accepts", name)
+		}
+	}
+}
+
+// A quoted format_version is one clear problem, whichever version it
+// quotes: the manifest isn't judged under either layout.
+func TestQuotedFormatVersion(t *testing.T) {
+	for _, q := range []string{`"2"`, `'1'`} {
+		good := multiInputManifest(t)
+		doc := strings.Replace(good, "format_version: 2", "format_version: "+q, 1)
+		_, err := parser.ParseManifest([]byte(doc))
+		if err == nil || !strings.Contains(err.Error(), "format_version is the string") || !strings.Contains(err.Error(), "without quotes") {
+			t.Errorf("%s: err = %v", q, err)
+		}
+		f := multiInputParser(t)
+		f["manifest.yaml"] = &fstest.MapFile{Data: []byte(doc)}
+		_, err = parser.Load(f, ".")
+		var le *parser.LoadError
+		if !errors.As(err, &le) || len(le.Problems) != 1 || !strings.Contains(le.Problems[0].Message, "format_version is the string") {
+			t.Errorf("%s: load err = %v", q, err)
 		}
 	}
 }

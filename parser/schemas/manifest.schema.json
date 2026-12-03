@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gottp:schema:parser-manifest:1",
   "title": "gottp self-validating parser manifest (manifest.yaml)",
-  "description": "Identity, provenance, per-sample entries and sensitive tags of one self-validating parser. Format version 1 is a single-command parser (command, samples/<name>.txt); format version 2 is a multi-input parser (name and inputs, samples/<name>/<input>.txt). Not expressed here, and checked by gottp: name must not clean to the cleaned form of one of its own input commands; no two inputs share a command; version_input and expect_empty name declared inputs.",
+  "description": "Identity, provenance, per-sample entries and sensitive tags of one self-validating parser. Format version 1 is a single-command parser (command, samples/<name>.txt); format version 2 is a multi-input parser (name and inputs, samples/<name>/<input>.txt). Not expressed here, and checked by gottp: name must not clean to the cleaned form of one of its own input commands; no two inputs share a command once cleaned (CleanName); version_input and expect_empty name declared inputs.",
   "type": "object",
   "additionalProperties": false,
   "required": ["format_version", "platform", "software_version", "command_stem", "provenance"],

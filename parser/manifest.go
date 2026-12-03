@@ -241,6 +241,14 @@ var (
 // types, missing required fields and values outside their allowed set are
 // errors. It checks only the manifest itself, not the files around it.
 func ParseManifest(data []byte) (*Manifest, error) {
+	var doc yaml.Node
+	root := (*yaml.Node)(nil)
+	if yaml.Unmarshal(data, &doc) == nil && len(doc.Content) == 1 {
+		root = doc.Content[0]
+	}
+	if err := quotedFormatVersion(root); err != nil {
+		return nil, err
+	}
 	var m Manifest
 	if err := strictyaml.Decode(data, &m); err != nil {
 		return nil, err
@@ -248,28 +256,67 @@ func ParseManifest(data []byte) (*Manifest, error) {
 	if err := m.validate(); err != nil {
 		return nil, err
 	}
-	if m.MultiInput() {
-		if err := noBooleanExpectEmpty(data, &m); err != nil {
-			return nil, err
-		}
+	if err := m.presentFields(root); err != nil {
+		return nil, err
 	}
 	return &m, nil
 }
 
-// noBooleanExpectEmpty refuses expect_empty: false in a multi-input
-// parser's manifest (true is refused by validate): its samples list inputs.
-func noBooleanExpectEmpty(data []byte, m *Manifest) error {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) != 1 {
-		return err
+// quotedFormatVersion refuses a format_version written as a string, such
+// as "2", before the rest of the manifest is judged under either layout.
+func quotedFormatVersion(root *yaml.Node) error {
+	if root == nil {
+		return nil
 	}
-	samples := mapValue(doc.Content[0], "samples")
+	if v := mapValue(root, "format_version"); v != nil && v.Kind == yaml.ScalarNode && v.Tag == "!!str" {
+		return fmt.Errorf("format_version is the string %q: write the number %s without quotes", v.Value, v.Value)
+	}
+	return nil
+}
+
+// FormatVersionQuoted reports whether a manifest's format_version is
+// written as a string, so it has no layout this gottp knows.
+func FormatVersionQuoted(data []byte) bool {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) != 1 {
+		return false
+	}
+	return quotedFormatVersion(doc.Content[0]) != nil
+}
+
+// presentFields refuses the fields that don't fit the parser's format by
+// their presence, even with an empty value (the struct can't tell an
+// empty value from a missing one): name, inputs and a sample's
+// version_input on a single-command parser; command, and a boolean
+// expect_empty, on a multi-input one.
+func (m *Manifest) presentFields(root *yaml.Node) error {
+	if root == nil {
+		return nil
+	}
+	if m.MultiInput() {
+		if mapValue(root, "command") != nil {
+			return fmt.Errorf("command is set, but a multi-input parser (format_version %d) has a name and inputs in its place: write each command under inputs", MultiInputFormatVersion)
+		}
+	} else {
+		if mapValue(root, "name") != nil {
+			return fmt.Errorf("name is set, but only a multi-input parser (format_version %d) has a name: a single-command parser is named by its command", MultiInputFormatVersion)
+		}
+		if mapValue(root, "inputs") != nil {
+			return fmt.Errorf("inputs is set, but only a multi-input parser (format_version %d) declares inputs", MultiInputFormatVersion)
+		}
+	}
+	samples := mapValue(root, "samples")
 	if samples == nil || samples.Kind != yaml.MappingNode {
 		return nil
 	}
 	for i := 0; i+1 < len(samples.Content); i += 2 {
-		if v := mapValue(samples.Content[i+1], "expect_empty"); v != nil && v.Kind == yaml.ScalarNode {
-			return expectEmptyBoolean("samples."+samples.Content[i].Value, m)
+		at := "samples." + samples.Content[i].Value
+		s := samples.Content[i+1]
+		if !m.MultiInput() && mapValue(s, "version_input") != nil {
+			return fmt.Errorf("%s.version_input is set, but only a multi-input parser's sample (format_version %d) takes its version from one of its captures", at, MultiInputFormatVersion)
+		}
+		if v := mapValue(s, "expect_empty"); m.MultiInput() && v != nil && v.Kind == yaml.ScalarNode {
+			return expectEmptyBoolean(at, m)
 		}
 	}
 	return nil
@@ -353,7 +400,7 @@ func (m *Manifest) validateInputs() error {
 		return fmt.Errorf("inputs: a multi-input parser declares at least %d inputs (input name: full command); it has %d", MinInputs, len(m.Inputs))
 	}
 	stem := CleanName(m.Name)
-	byCommand := map[string]string{}
+	byCommand := map[string]string{} // cleaned command -> input
 	for _, in := range sortedKeys(m.Inputs) {
 		cmd := m.Inputs[in]
 		if !sampleNameRe.MatchString(in) {
@@ -362,10 +409,10 @@ func (m *Manifest) validateInputs() error {
 		if err := needName("inputs."+in, cmd); err != nil {
 			return err
 		}
-		if other, dup := byCommand[cmd]; dup {
-			return fmt.Errorf("inputs.%s: command %q is input %s's too; each input is a different command", in, cmd, other)
+		if other, dup := byCommand[CleanName(cmd)]; dup {
+			return fmt.Errorf("inputs.%s: command %q is input %s's command %q once cleaned (%q); each input is a different command", in, cmd, other, m.Inputs[other], CleanName(cmd))
 		}
-		byCommand[cmd] = in
+		byCommand[CleanName(cmd)] = in
 		if CleanName(cmd) == stem {
 			return fmt.Errorf("name %q cleans to %q, the cleaned form of its own input %s's command %q: choose a name that says what the parser joins, so it can't be taken for a single-command parser of %q", m.Name, stem, in, cmd, cmd)
 		}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/roc-ops/gottp/library"
+	gparser "github.com/roc-ops/gottp/parser"
 )
 
 // exampleLibrary is the editor's example library, a library of
@@ -22,22 +24,37 @@ const exampleLibrary = "../editor/testdata/example-library"
 // (format_version 2) existed; set GOTTP_UPDATE_GOLDEN=1 to rewrite it.
 const exampleGolden = "testdata/example-library.golden.json"
 
+// v1EdgeLibrary is a library of single-command parsers with a sample
+// marked expect_empty: true and a broken parser, so the golden file pins
+// how they marshal and which problems they give.
+const (
+	v1EdgeLibrary = "testdata/v1-edge-library"
+	v1EdgeGolden  = "testdata/v1-edge-library.golden.json"
+)
+
 // A library of single-command parsers loads, and tests, exactly as it did
-// before multi-input parsers: the same parsers, manifests, samples and
-// files, and the same test result, byte for byte.
+// before multi-input parsers: the same parsers, manifests, samples, files
+// and problems, and the same test result, byte for byte.
 func TestExampleLibraryLoadsAsBefore(t *testing.T) {
-	got := renderLibrary(t, exampleLibrary)
-	if os.Getenv("GOTTP_UPDATE_GOLDEN") != "" {
-		if err := os.WriteFile(exampleGolden, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile(exampleGolden)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Errorf("the example library loads or tests differently from before:\n%s", got)
+	for _, c := range []struct{ root, golden string }{
+		{exampleLibrary, exampleGolden},
+		{v1EdgeLibrary, v1EdgeGolden},
+	} {
+		t.Run(filepath.Base(c.root), func(t *testing.T) {
+			got := renderLibrary(t, c.root)
+			if os.Getenv("GOTTP_UPDATE_GOLDEN") != "" {
+				if err := os.WriteFile(c.golden, got, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(c.golden)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("the library loads or tests differently from before:\n%s", got)
+			}
+		})
 	}
 }
 
@@ -49,7 +66,8 @@ func renderLibrary(t *testing.T, root string) []byte {
 	}
 	fsys := os.DirFS(abs)
 	lib, err := library.Load(fsys)
-	if err != nil {
+	var le *gparser.LoadError
+	if err != nil && !errors.As(err, &le) {
 		t.Fatalf("load: %v", err)
 	}
 	hash := func(b []byte) string {
@@ -69,7 +87,13 @@ func renderLibrary(t *testing.T, root string) []byte {
 	var out struct {
 		Platforms []string
 		Parsers   []parser
+		Problems  []string `json:",omitempty"`
 		Test      json.RawMessage
+	}
+	if le != nil {
+		for _, p := range le.Problems {
+			out.Problems = append(out.Problems, p.Path+": "+p.Message)
+		}
 	}
 	for _, p := range lib.Platforms {
 		out.Platforms = append(out.Platforms, p.Dir)

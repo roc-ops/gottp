@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -185,5 +186,20 @@ func TestReadZipWithSampleFolders(t *testing.T) {
 	want, _ := library.Digest(f)
 	if got, _ := library.Digest(zfs); got != want {
 		t.Errorf("digest %s, want %s", got, want)
+	}
+}
+
+// A multi-input parser with a schema.yang is left out of its platform's
+// schema bundle, listed with SkipMultiInput, rather than blocking it.
+func TestExportBundleSkipsMultiInputParser(t *testing.T) {
+	f := multiInputFS(t)
+	f[multiInputParser+"/schema.yang"] = &fstest.MapFile{Data: []byte("module interfaces-with-version {\n  yang-version 1.1;\n  namespace \"urn:example:interfaces-with-version\";\n  prefix iwv;\n}\n")}
+	res := mustExport(t, f, exportOpts("example-os"))
+	want := []library.BundleSkipped{
+		{Parser: multiInputParser, Reason: library.SkipMultiInput},
+		{Parser: singleParser, Reason: library.SkipNoSchema},
+	}
+	if got := res.Platforms[0].Skipped; !reflect.DeepEqual(got, want) {
+		t.Errorf("skipped %+v, want %+v", got, want)
 	}
 }

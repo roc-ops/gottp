@@ -321,8 +321,12 @@ func (l *loader) load() *Parser {
 
 // peekFormatVersion reads format_version from a manifest that doesn't pass
 // ParseManifest, to tell how its samples are laid out: FormatVersion when
-// it can't be read or is missing.
+// it can't be read or is missing, and 0 (no known layout) when it is
+// quoted.
 func peekFormatVersion(data []byte) int {
+	if FormatVersionQuoted(data) {
+		return 0 // no layout: the manifest's own problem says so
+	}
 	var v struct {
 		FormatVersion int `yaml:"format_version"`
 	}
