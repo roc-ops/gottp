@@ -72,6 +72,9 @@ var ErrNoSchema = errors.New("the parser has no " + SchemaFile + ", so gate 2 do
 //
 // It returns ErrNoSchema for a parser without schema.yang.
 func (p *Parser) Gate2() (*Gate2Result, error) {
+	if p.Manifest.MultiInput() {
+		return nil, ErrMultiInputUnsupported
+	}
 	if p.Schema == nil {
 		return nil, ErrNoSchema
 	}
@@ -266,9 +269,9 @@ func (r *engineRun) run(s Sample) *sampleRun {
 		out.gate2 = r.validationFailures(s.Name, res.ValidationResults)
 		empty := emptyOutput(res.Data)
 		switch {
-		case empty && !s.Meta.ExpectEmpty:
+		case empty && !s.Meta.ExpectEmpty.All:
 			out.gate2 = append(out.gate2, Failure{Rule: RuleEmptyOutput, Message: "no bound group made a record from this sample, so nothing in it was checked against " + SchemaFile + ": fix the template, or, if the command legitimately prints nothing to record, mark the sample expect_empty: true in " + ManifestFile, Sample: s.Name})
-		case !empty && s.Meta.ExpectEmpty:
+		case !empty && s.Meta.ExpectEmpty.All:
 			out.gate2 = append(out.gate2, Failure{Rule: RuleExpectEmpty, Message: "the sample is marked expect_empty in " + ManifestFile + ", but the output has records: remove the mark, or fix the template", Sample: s.Name})
 		}
 	}

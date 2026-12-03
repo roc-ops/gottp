@@ -31,7 +31,22 @@ const (
 	// RuleApprovedOutput: the approved output isn't one JSON value, or has
 	// an object with a repeated key.
 	RuleApprovedOutput = "approved-output"
+	// RuleMultiInputUnsupported: the parser is a multi-input parser
+	// (format_version 2), which this gottp loads but can't check yet. It
+	// fails the parser and every sample.
+	RuleMultiInputUnsupported = "multi-input-unsupported"
 )
+
+// ErrMultiInputUnsupported is the error of an engine step that can't run
+// on a multi-input parser yet (Gate1, Gate2, Captures, InferSchema,
+// AddSample). Check, Parse and Approve give the parser-level failure
+// RuleMultiInputUnsupported instead.
+var ErrMultiInputUnsupported = errors.New("this is a multi-input parser (format_version 2): this gottp loads it, but can't check, parse or change it yet")
+
+// multiInputFailure is the parser-level failure of a multi-input parser.
+func multiInputFailure() Failure {
+	return Failure{Rule: RuleMultiInputUnsupported, Message: "this is a multi-input parser (format_version 2), which this gottp loads but can't check yet: its samples are sets of captures, and the gates don't run over sets. It fails until a gottp that checks multi-input parsers runs it"}
+}
 
 // Sample statuses (SampleResult.Status).
 const (
@@ -52,8 +67,11 @@ type ParserRef struct {
 	Path            string `json:"path"`
 	Platform        string `json:"platform"`
 	SoftwareVersion string `json:"software_version"`
-	Command         string `json:"command"`
-	CommandStem     string `json:"command_stem"`
+	// Command is a single-command parser's command, and Name a
+	// multi-input parser's name; each is absent for the other kind.
+	Name        string `json:"name,omitempty"`
+	Command     string `json:"command,omitempty"`
+	CommandStem string `json:"command_stem"`
 }
 
 // StepResult is the outcome of one check (gate 1, gate 2 or the compare)
@@ -236,9 +254,45 @@ type ParseOptions struct {
 	ExpectEmpty bool
 }
 
-func (p *Parser) ref() ParserRef {
+func (p *Parser) ref() ParserRef { return p.Ref() }
+
+// Ref names p in a result.
+func (p *Parser) Ref() ParserRef {
 	m := p.Manifest
-	return ParserRef{Path: p.Dir, Platform: m.Platform, SoftwareVersion: m.SoftwareVersion, Command: m.Command, CommandStem: m.CommandStem}
+	return ParserRef{Path: p.Dir, Platform: m.Platform, SoftwareVersion: m.SoftwareVersion, Name: m.Name, Command: m.Command, CommandStem: m.CommandStem}
+}
+
+// allowlistVersion is the template allowlist version gate 1 would check p
+// against, without running it.
+func (p *Parser) allowlistVersion() int {
+	if v := p.Manifest.Provenance.AllowlistVersion; v != nil {
+		return *v
+	}
+	return LatestAllowlistVersion()
+}
+
+// multiInputResult is the check result of a multi-input parser: the
+// parser-level failure RuleMultiInputUnsupported, every sample failed, and
+// one failure report about the parser alone (a sample set has no one
+// text). Nothing runs.
+func (p *Parser) multiInputResult() *CheckResult {
+	fail := []Failure{multiInputFailure()}
+	res := &CheckResult{
+		Kind: KindCheck, FormatVersion: ResultFormatVersion, Parser: p.ref(),
+		AllowlistVersion: p.allowlistVersion(), Failures: fail, Warnings: []Failure{},
+		Samples: []SampleResult{}, Reports: []FailureReport{},
+	}
+	for _, s := range p.Samples {
+		res.Samples = append(res.Samples, SampleResult{Sample: s.Name, Status: StatusFail, Unapproved: s.Expected == nil, Gate1: step(nil)})
+	}
+	prov := p.Manifest.Provenance
+	res.Reports = append(res.Reports, FailureReport{
+		Kind: KindFailureReport, FormatVersion: ResultFormatVersion, Parser: p.ref(),
+		Template: string(p.Template), Schema: string(p.Schema), AllowlistVersion: res.AllowlistVersion,
+		Generator: prov.Generator, HumanEdited: prov.HumanEdited, StrictAllowlist: prov.StrictAllowlist(),
+		Failures: append([]Failure{}, fail...),
+	})
+	return res
 }
 
 // Check checks every sample of p: gate 1, gate 2 when p has a schema, and
@@ -248,6 +302,9 @@ func (p *Parser) ref() ParserRef {
 //
 // It returns an error only when the checks can't run (see Gate1).
 func (p *Parser) Check() (*CheckResult, error) {
+	if p.Manifest.MultiInput() {
+		return p.multiInputResult(), nil
+	}
 	g1, g, err := p.gate1()
 	if err != nil {
 		return nil, err
@@ -312,7 +369,18 @@ func (p *Parser) Parse(name string, text []byte, opts *ParseOptions) (*ParseResu
 	if opts == nil {
 		opts = &ParseOptions{}
 	}
-	s := Sample{Name: name, Path: name, Text: text, Meta: SampleMeta{ExpectEmpty: opts.ExpectEmpty}}
+	if p.Manifest.MultiInput() {
+		c := p.multiInputResult()
+		res := &ParseResult{
+			Kind: KindParse, FormatVersion: ResultFormatVersion, Parser: c.Parser,
+			AllowlistVersion: c.AllowlistVersion, Failures: c.Failures, Warnings: c.Warnings,
+			Sample: SampleResult{Sample: name, Status: StatusFail, Gate1: step(nil)},
+		}
+		rep := c.Reports[0]
+		res.Report = &rep
+		return res, nil
+	}
+	s := Sample{Name: name, Path: name, Text: text, Meta: SampleMeta{ExpectEmpty: ExpectEmpty{All: opts.ExpectEmpty}}}
 	// Gate 1 sees text under a name no sample can have (manifest names
 	// start with a lowercase letter or digit), so it can't be confused
 	// with one of p's samples.
@@ -463,7 +531,7 @@ func (r *engineRun) report(allowlist int, parserFailures []Failure, s *Sample, s
 	}
 	rep.Failures = append([]Failure{}, parserFailures...)
 	if s != nil {
-		rep.Sample, rep.Input, rep.ExpectEmpty = s.Name, string(s.Text), s.Meta.ExpectEmpty
+		rep.Sample, rep.Input, rep.ExpectEmpty = s.Name, string(s.Text), s.Meta.ExpectEmpty.All
 		if s.Expected != nil && json.Valid(s.Expected) {
 			rep.ApprovedOutput = append(json.RawMessage(nil), s.Expected...)
 		}

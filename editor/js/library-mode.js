@@ -23,6 +23,19 @@
     const dec = b => new TextDecoder().decode(b);
 
     /**
+     * MULTI_INPUT_MESSAGE is what the editor says of a multi-input parser
+     * (format_version 2), which it lists but can't open yet: its samples
+     * are folders of captures. It is read-only, makes no change set, and
+     * Add sample, Approve, Generate and Save are off for it.
+     */
+    const MULTI_INPUT_MESSAGE = "Multi-input parsers can't be opened in the editor yet (#477)";
+
+    /** isMultiInput reports whether a parser entry is a multi-input parser's. */
+    function isMultiInput(entry) {
+        return !!(entry && entry.multi_input);
+    }
+
+    /**
      * rawTextProblem says why bytes can't be edited as text without changing
      * them (a text area holds a string, and saving encodes it as UTF-8 with
      * no BOM), or null when they can.
@@ -491,6 +504,9 @@
             if (typeof inputEditor !== 'undefined' && inputEditor) {
                 inputEditor.updateOptions({ readOnly: false });
             }
+            if (typeof templateEditor !== 'undefined' && templateEditor) {
+                templateEditor.updateOptions({ readOnly: false });
+            }
             this.restoreScratch();
             // With no scratch pad put aside, the tabs still leave the samples.
             if (this.app.inputTabs.isSampleMode()) {
@@ -666,7 +682,7 @@
                 onclick: () => this.selectParser(path),
             },
             el('span', { class: `lib-dot lib-${verdict}`, 'aria-label': VERDICT_TEXT[verdict] }),
-            el('span', { class: 'lib-command', text: p.parser.command }),
+            el('span', { class: 'lib-command', text: p.parser.command || p.parser.name }),
             unsaved ? el('span', { class: 'lib-unsaved', text: '●', 'aria-label': 'unsaved changes' }) : null));
             return li;
         }
@@ -709,6 +725,15 @@
             }
             this.ui.save.classList.toggle('unsaved', !!this.current && this.isUnsaved(this.current.parser.path));
             this.ui.save.disabled = !this.current || !this.isUnsaved(this.current.parser.path);
+            const multi = isMultiInput(this.current);
+            for (const b of [this.ui.approveSample, this.ui.approveParser]) {
+                if (b) {
+                    b.disabled = multi;
+                }
+            }
+            if (this.ui.addSample) {
+                this.ui.addSample.classList.toggle('disabled', multi);
+            }
         }
 
         showEmptyParser() {
@@ -775,7 +800,9 @@
         changedFiles(path) {
             const entry = this.loaded && this.loaded.parsers.find(p => p.parser.path === path);
             const d = this.drafts.get(path);
-            if (!entry || !d) {
+            // A multi-input parser's sample is a folder: nothing is ever
+            // written for it from the editor.
+            if (!entry || !d || isMultiInput(entry)) {
                 return [];
             }
             const out = [];
@@ -805,7 +832,11 @@
             }
             this.current = entry;
             this.ui.parserTitle.textContent = path;
-            this.ui.parserTitle.title = `${entry.parser.platform} · ${entry.parser.software_version} · ${entry.parser.command}`;
+            this.ui.parserTitle.title = `${entry.parser.platform} · ${entry.parser.software_version} · ${entry.parser.command || entry.parser.name}`;
+            const multi = isMultiInput(entry);
+            if (multi) {
+                this.notify(`${MULTI_INPUT_MESSAGE}: ${path} is shown read-only.`, 'warning');
+            }
 
             // The schema goes in the YANG modules dialog, as the only module.
             const yang = {};
@@ -832,6 +863,7 @@
             this.applying = true;
             try {
                 templateEditor.setValue(this.templateText(entry));
+                templateEditor.updateOptions({ readOnly: multi });
             } finally {
                 this.applying = false;
             }
@@ -848,16 +880,26 @@
             const entry = this.current;
             this.sample = name;
             this.app.inputTabs.markSelected(name);
-            const text = name === null ? '' : this.sampleText(entry, name);
+            const multi = isMultiInput(entry);
+            // A multi-input parser's sample is a folder of captures: it has
+            // no text to show here.
+            const text = name === null || multi ? '' : this.sampleText(entry, name);
             // A sample that a text area can't hold byte for byte is shown,
             // and parsed from its own bytes, but not edited.
             const problem = this.sampleProblem(entry, name);
             this.applying = true;
             try {
                 inputEditor.setValue(text);
-                inputEditor.updateOptions({ readOnly: problem !== null });
+                inputEditor.updateOptions({ readOnly: multi || problem !== null });
             } finally {
                 this.applying = false;
+            }
+            if (multi) {
+                this.app.state.inputs = { Default_Input: '' };
+                this.showApproved();
+                this.runVerdict();
+                this.app.shell && this.app.shell.libraryChanged();
+                return;
             }
             if (problem !== null) {
                 this.notify(`Sample ${name} is shown read-only: ${problem}, so editing it here would change its bytes`, 'warning');
@@ -878,6 +920,11 @@
                 this.ui.approved.textContent = '';
                 return;
             }
+            if (isMultiInput(entry)) {
+                this.ui.approved.textContent = `${MULTI_INPUT_MESSAGE}.`;
+                this.ui.approved.classList.add('lib-muted');
+                return;
+            }
             if (!s.expected) {
                 this.ui.approved.textContent = `Unapproved: ${s.path} has no approved output yet.`;
                 this.ui.approved.classList.add('lib-muted');
@@ -896,7 +943,7 @@
 
         /** onEditorChange records an edit of the open parser's template or sample. */
         onEditorChange(which) {
-            if (!this.isOpen() || this.applying || !this.current) {
+            if (!this.isOpen() || this.applying || !this.current || isMultiInput(this.current)) {
                 return;
             }
             const d = this.draftOf(this.current.parser.path);
@@ -937,6 +984,12 @@
             const seq = ++this.verdictSeq;
             const box = this.ui.verdict;
             this.ui.diff.replaceChildren();
+            if (isMultiInput(entry)) {
+                box.replaceChildren(el('div', { class: 'lib-warn-item', text: `${MULTI_INPUT_MESSAGE}. Check it with gottp test; it is shown read-only here.` }));
+                this.app.setLibraryCompare(null, null);
+                this.showVerdict(entry, 'fail', MULTI_INPUT_MESSAGE);
+                return;
+            }
             const hasSchema = !!entry.schema;
             if (this.sample === null) {
                 this.guardSeq++;
@@ -1171,6 +1224,10 @@
 
         async saveCurrent() {
             if (!this.isOpen() || !this.current || this.busy) {
+                return;
+            }
+            if (isMultiInput(this.current)) {
+                this.notify(`${MULTI_INPUT_MESSAGE}: nothing to save.`, 'warning');
                 return;
             }
             const path = this.current.parser.path;
@@ -1496,6 +1553,10 @@
         async approveCurrent(wholeParser) {
             const entry = this.current;
             if (!this.isOpen() || !entry || this.busy) {
+                return;
+            }
+            if (isMultiInput(entry)) {
+                this.notify(`${MULTI_INPUT_MESSAGE}: approve it with gottp approve once it can be checked.`, 'warning');
                 return;
             }
             if (this.isUnsaved(entry.parser.path)) {
@@ -1993,6 +2054,10 @@
                 this.notify('Open a parser to add a sample to (or create one: Library → New parser…).', 'warning');
                 return;
             }
+            if (isMultiInput(entry)) {
+                this.notify(`${MULTI_INPUT_MESSAGE}: add a sample folder outside the editor.`, 'warning');
+                return;
+            }
             const Steps = root.LibrarySteps;
             const dir = entry.parser.path;
             const existing = entry.samples.map(s => s.name);
@@ -2117,5 +2182,6 @@
     }
 
     root.LibraryMode = LibraryMode;
+    root.LIBRARY_MULTI_INPUT_MESSAGE = MULTI_INPUT_MESSAGE;
     root.libraryLineDiff = lineDiff;
 })(window);

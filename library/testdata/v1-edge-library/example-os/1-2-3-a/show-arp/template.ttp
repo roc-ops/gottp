@@ -1,0 +1,3 @@
+<group name="arp*">
+{{ ip | IP }} {{ mac | MAC }} {{ interface | re("Gi\\S+") }}
+</group>

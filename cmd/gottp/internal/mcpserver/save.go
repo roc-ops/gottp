@@ -413,7 +413,7 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 			return nil, failf(nil, "%s", SaveWithheldMessage)
 		}
 		if identityOf(old.Manifest) != id {
-			return nil, failf(raw, "the parser at %s is for %q %q %q, not this one", dir, old.Manifest.Platform, old.Manifest.SoftwareVersion, old.Manifest.Command)
+			return nil, failf(raw, "the parser at %s is for %q %q %q, not this one", dir, old.Manifest.Platform, old.Manifest.SoftwareVersion, old.Manifest.Title())
 		}
 	} else if _, ok := raw[dir]; ok {
 		return nil, failf(raw, "%s exists but holds no %s", dir, parser.ManifestFile)

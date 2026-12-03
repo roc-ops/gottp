@@ -134,7 +134,7 @@ func TestLoadBadParsers(t *testing.T) {
 			setManifest(f, strings.Replace(goodManifest, "software_version: 1.2(3)A\ncommand", "software_version: 15.2\ncommand", 1))
 		}, "manifest.yaml", "want a string"},
 		{"unsupported format_version", func(f fstest.MapFS) {
-			setManifest(f, strings.Replace(goodManifest, "format_version: 1", "format_version: 2", 1))
+			setManifest(f, strings.Replace(goodManifest, "format_version: 1", "format_version: 3", 1))
 		}, "manifest.yaml", "format_version"},
 		{"bad generator", func(f fstest.MapFS) {
 			setManifest(f, strings.Replace(goodManifest, "generator: human", "generator: robot", 1))

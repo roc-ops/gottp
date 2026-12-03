@@ -503,3 +503,53 @@ func TestInferSchemaEqualsEngine(t *testing.T) {
 		t.Fatal("no error for a missing parser")
 	}
 }
+
+// A multi-input parser is marked multi_input and gives no sample path: the
+// editor can't open one yet (#477), and must never write a sample folder
+// as if it were a file. A single-command parser is unchanged.
+func TestLoadMarksMultiInputParsers(t *testing.T) {
+	src := os.DirFS("../../../testdata/multi-input-library")
+	f := bridge.Files{}
+	err := fs.WalkDir(src, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(src, p)
+		f[p] = b
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := decode(t, bridge.Load(f))
+	if len(got.Problems) != 0 {
+		t.Fatalf("problems: %v", got.Problems)
+	}
+	if !strings.Contains(string(got.Result), `"multi_input":true`) {
+		t.Errorf("no multi_input in %s", got.Result)
+	}
+	var res bridge.LoadResult
+	if err := json.Unmarshal(got.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Parsers) != 2 {
+		t.Fatalf("parsers = %+v", res.Parsers)
+	}
+	for _, p := range res.Parsers {
+		multi := p.Parser.Path == "example-os/1-2-3-a/interfaces-with-version"
+		if p.MultiInput != multi {
+			t.Errorf("%s: multi_input %v", p.Parser.Path, p.MultiInput)
+		}
+		if len(p.Samples) == 0 {
+			t.Fatalf("%s: no samples", p.Parser.Path)
+		}
+		for _, s := range p.Samples {
+			if multi && s.Path != "" {
+				t.Errorf("%s sample %s: path %q, want none", p.Parser.Path, s.Name, s.Path)
+			}
+			if !multi && s.Path != p.Parser.Path+"/samples/"+s.Name+".txt" {
+				t.Errorf("%s sample %s: path %q", p.Parser.Path, s.Name, s.Path)
+			}
+		}
+	}
+}

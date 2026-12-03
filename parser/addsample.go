@@ -67,6 +67,9 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 	if req == nil {
 		return nil, errors.New("no sample to add")
 	}
+	if p.Manifest.MultiInput() {
+		return nil, ErrMultiInputUnsupported
+	}
 	if err := CheckNewSampleName(req.Name); err != nil {
 		return nil, err
 	}
@@ -89,7 +92,7 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 	if err := NoControl("software_version", req.SoftwareVersion); err != nil {
 		return nil, err
 	}
-	meta := SampleMeta{SoftwareVersion: req.SoftwareVersion, VersionSource: req.VersionSource, ExpectEmpty: req.ExpectEmpty}
+	meta := SampleMeta{SoftwareVersion: req.SoftwareVersion, VersionSource: req.VersionSource, ExpectEmpty: ExpectEmpty{All: req.ExpectEmpty}}
 	switch req.VersionSource {
 	case VersionFromEvidence:
 		if req.Evidence == nil {
@@ -115,7 +118,7 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 	default:
 		return nil, fmt.Errorf("version_source %q is not one of evidence, asserted, unknown", req.VersionSource)
 	}
-	if err := meta.validate(req.Name); err != nil {
+	if err := meta.validate(req.Name, &p.Manifest); err != nil {
 		return nil, err
 	}
 	manifest, err := AddSampleEntry(p.ManifestData, req.Name, meta)

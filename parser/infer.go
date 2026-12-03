@@ -137,6 +137,9 @@ func yangIdent(s string) bool {
 // type, output it can't trace to a group or variable, and a schema that
 // doesn't pass gate 2.
 func (p *Parser) InferSchema(opts InferOptions) (*InferResult, error) {
+	if p.Manifest.MultiInput() {
+		return nil, ErrMultiInputUnsupported
+	}
 	if opts.NamespaceBase == "" || whitespaceRe.MatchString(opts.NamespaceBase) {
 		return nil, inferFail("the namespace base %q is empty or holds whitespace", opts.NamespaceBase)
 	}

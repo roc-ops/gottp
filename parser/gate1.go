@@ -113,6 +113,9 @@ func (p *Parser) Gate1() (*Gate1Result, error) {
 // gate1 is Gate1, also returning the run, which knows the lines each
 // sample ignored.
 func (p *Parser) gate1() (*Gate1Result, *gate1, error) {
+	if p.Manifest.MultiInput() {
+		return nil, nil, ErrMultiInputUnsupported
+	}
 	prov := p.Manifest.Provenance
 	version := LatestAllowlistVersion()
 	switch {

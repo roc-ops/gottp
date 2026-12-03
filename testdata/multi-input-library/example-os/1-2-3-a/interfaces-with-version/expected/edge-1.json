@@ -1,0 +1,11 @@
+[
+  {
+    "interfaces": [
+      {"ip": "192.0.2.1", "name": "Gi0/0", "status": "up"},
+      {"ip": "198.51.100.7", "name": "Gi0/1", "status": "down"}
+    ]
+  },
+  {
+    "ver": {"version": "1.2(3)A"}
+  }
+]

@@ -82,7 +82,7 @@ func TestAddSampleEntryWithoutSamples(t *testing.T) {
     software_version: unknown
     version_source: unknown
 `, "", 1)
-	out, err := parser.AddSampleEntry([]byte(in), "edge-1", parser.SampleMeta{SoftwareVersion: "unknown", VersionSource: parser.VersionUnknown, ExpectEmpty: true})
+	out, err := parser.AddSampleEntry([]byte(in), "edge-1", parser.SampleMeta{SoftwareVersion: "unknown", VersionSource: parser.VersionUnknown, ExpectEmpty: parser.ExpectEmpty{All: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestAddSampleEntryWithoutSamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := m.Samples["edge-1"]; !got.ExpectEmpty || got.VersionSource != "unknown" {
+	if got := m.Samples["edge-1"]; !got.ExpectEmpty.All || got.VersionSource != "unknown" {
 		t.Errorf("entry = %+v", got)
 	}
 }

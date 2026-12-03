@@ -1,0 +1,4 @@
+description: Invented single-command parsers for the v1 regression test, with an expect_empty sample and a broken parser.
+format_version: 1
+id: 6f2c1a9e-3b7d-4c5e-8a1f-2d4b6e8c0a13
+name: v1-edge-parsers

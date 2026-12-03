@@ -436,6 +436,7 @@
                 const lib = this.app.library;
                 const entry = lib.current;
                 if (!entry) return { error: 'Open a parser in the Library panel, or create one with New parser….' };
+                if (entry.multi_input) return { error: `${root.LIBRARY_MULTI_INPUT_MESSAGE || "Multi-input parsers can't be opened in the editor yet (#477)"}: there is nothing to generate from.` };
                 if (entry.samples.length === 0) return { error: `${entry.parser.path} has no samples: add one with + on the sample tabs.` };
                 const files = lib.parserFiles(entry);
                 const platformDir = entry.parser.path.split('/')[0];
