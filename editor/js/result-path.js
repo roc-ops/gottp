@@ -442,7 +442,21 @@
         return path ? path + '.' + escapeResultPathKey(key) : escapeResultPathKey(key);
     }
 
+    /**
+     * A source-map match's ResultPath. "" (the root) is a path, so only a
+     * match without one falls back to its GroupName.
+     * @param {{ResultPath?: string, GroupName?: string}} match
+     * @returns {string}
+     */
+    function matchResultPath(match) {
+        if (typeof match.ResultPath === 'string') {
+            return match.ResultPath;
+        }
+        return match.GroupName || '';
+    }
+
     const api = {
+        matchResultPath,
         parseResultPath,
         resultPathSegments,
         resultEntryAt,

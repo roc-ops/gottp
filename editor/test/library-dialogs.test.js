@@ -153,6 +153,70 @@ test('block dialog: hostile findings as text, previews only, and the choices rea
     assert.match(view.read().error, /Who are you/);
 });
 
+// The editor's other ways into the block dialog (Problems rows and "Sample
+// guard…" in the Library panel), with no export.
+const guardFindings = () => [
+    finding({ file: 'other-os/9-0/show-arp/samples/dist-1.txt', line: 1, column: 12 }),
+    finding({ file: 'other-os/9-0/show-arp/samples/dist-1.txt', line: 2, column: 15 }),
+    finding({ file: 'other-os/9-0/show-arp/expected/dist-1.json', line: 1, column: 61, pointer: '/0/arp/0/mac' }),
+    finding({ file: 'example-os/1-2-3-a/show-arp/samples/core-1.txt', line: 1, column: 12 }),
+];
+const choiceSelects = nodes => nodes.filter(n => n.tag === 'select' && n.children.some(o => o.value === 'leave'));
+
+test('guardDialogOptions: Accept from a row is that finding alone, Accept preset, no Anonymize', () => {
+    const all = guardFindings();
+    const g = dialogs.guardDialogOptions('accept', Object.assign({}, all[1]), all, { by: 'Pat' });
+    assert.deepEqual(g.findings, [all[1]]);
+    const { el, nodes } = fakeEl();
+    const view = dialogs.blockView(el, { findings: g.findings, accepted: 0 }, g.opts);
+    const [sel] = choiceSelects(nodes);
+    assert.deepEqual(sel.children.map(o => o.value), ['leave', 'accept']);
+    assert.equal(sel.value, 'accept');
+    assert.equal(nodes.some(n => n.attrs.name === 'lib-anon-mode'), false);
+    assert.equal(allText(nodes).includes('Nothing was exported'), false);
+    assert.match(view.read().error, /exact value and a reason/);
+    assert.equal(dialogs.guardDialogOptions('accept', finding({ line: 99 }), all, {}), null, 'a finding no longer there');
+});
+
+test('guardDialogOptions: Anonymize from a row is that sample, the finding preset, in place', () => {
+    const all = guardFindings();
+    const g = dialogs.guardDialogOptions('anonymize', all[0], all, { by: 'Pat' });
+    // Every finding the anonymizer rewrites with that sample: its text and its approved output.
+    assert.deepEqual(g.findings, all.slice(0, 3));
+    const { el, nodes } = fakeEl();
+    const view = dialogs.blockView(el, { findings: g.findings, accepted: 0 }, g.opts);
+    assert.deepEqual(choiceSelects(nodes).map(s => s.value), ['anonymize', 'leave', 'leave']);
+    const plan = view.read();
+    assert.equal(plan.error, undefined, plan.error);
+    assert.equal(plan.mode, 'in-place');
+    assert.deepEqual(plan.anonymize, [all[0]]);
+    assert.equal(plan.by, 'Pat');
+});
+
+test('guardDialogOptions: "Sample guard…" has every finding, Accept and Anonymize, in place by default', () => {
+    const all = guardFindings();
+    const g = dialogs.guardDialogOptions('all', null, all, { by: 'Pat' });
+    assert.deepEqual(g.findings, all);
+    const { el, nodes } = fakeEl();
+    const view = dialogs.blockView(el, { findings: g.findings, accepted: 1 }, g.opts);
+    assert.deepEqual(choiceSelects(nodes).map(s => s.value), ['leave', 'leave', 'leave', 'leave']);
+    const modes = nodes.filter(n => n.attrs.name === 'lib-anon-mode');
+    assert.deepEqual(modes.map(n => [n.attrs.value, n.checked]), [['export', false], ['in-place', true]]);
+    choiceSelects(nodes)[3].value = 'anonymize';
+    assert.equal(view.read().mode, 'in-place');
+    modes[1].checked = false;
+    modes[0].checked = true;
+    assert.equal(view.read().mode, 'export');
+});
+
+test('blockView without the new options is the export dialog as before', () => {
+    const { el, nodes } = fakeEl();
+    dialogs.blockView(el, { findings: guardFindings(), accepted: 0 }, { what: 'the zip export' });
+    assert.ok(allText(nodes).includes('Nothing was exported'));
+    assert.deepEqual(choiceSelects(nodes).map(s => s.value), ['leave', 'leave', 'leave', 'leave']);
+    assert.deepEqual(nodes.filter(n => n.attrs.name === 'lib-anon-mode').map(n => n.checked), [true, false]);
+});
+
 test('anonymize refusal shows the engine failures as text', () => {
     const { el, nodes } = fakeEl();
     dialogs.anonymizeRefusedView(el, { failures: [{ path: EVIL, check: 'baseline', message: EVIL }] });

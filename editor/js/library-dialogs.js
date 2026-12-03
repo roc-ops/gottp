@@ -157,7 +157,8 @@
         const offerAnonymize = opts.anonymize !== false;
         const rows = [];
         const wrap = el('div', { class: 'lib-block' });
-        wrap.append(el('p', { text: `The sample guard blocks ${opts.what || 'the export'}: ${findings.length} finding${findings.length === 1 ? '' : 's'} no guard.yaml accepts (${guardResult.accepted || 0} accepted). Nothing was exported. For each finding, ${offerAnonymize ? 'accept it as safe to publish, anonymize it, or leave it' : 'accept it as safe to publish (in the library file it comes from) or leave it'}; or cancel.` }));
+        const intro = opts.intro || `The sample guard blocks ${opts.what || 'the export'}: ${findings.length} finding${findings.length === 1 ? '' : 's'} no guard.yaml accepts (${guardResult.accepted || 0} accepted). Nothing was exported.`;
+        wrap.append(el('p', { text: `${intro} For each finding, ${offerAnonymize ? 'accept it as safe to publish, anonymize it, or leave it' : 'accept it as safe to publish (in the library file it comes from) or leave it'}; or cancel.` }));
         for (const p of guardResult.problems || []) {
             wrap.append(el('p', { class: 'lib-fail-text' }, el('code', { text: p.path }), el('span', { text: `: ${p.message}` })));
         }
@@ -173,7 +174,14 @@
                 el('option', { value: 'file', text: 'this file' }),
                 /\/(samples|expected|evidence)\//.test(f.file) || f.file.split('/').length > 3 ? el('option', { value: 'parser', text: 'this parser' }) : null,
                 el('option', { value: 'library', text: 'the whole library' }));
-            const acceptBox = el('div', { class: 'lib-accept-fields', hidden: true }, value, reason, scope);
+            // opts.preset[i] is the choice the row starts on (the editor's
+            // Problems row actions), when the row offers it.
+            const preset = opts.preset && opts.preset[i];
+            const offered = ['leave', 'accept'].concat(offerAnonymize && canAnonymize(f) ? ['anonymize'] : []);
+            if (offered.includes(preset)) {
+                choice.value = preset;
+            }
+            const acceptBox = el('div', { class: 'lib-accept-fields', hidden: choice.value !== 'accept' }, value, reason, scope);
             choice.addEventListener('change', () => {
                 acceptBox.hidden = choice.value !== 'accept';
             });
@@ -189,11 +197,12 @@
         wrap.append(el('label', { class: 'lib-field' }, el('span', { text: offerAnonymize ? 'Who accepts or anonymizes: ' : 'Who accepts: ' }), by));
         let inPlace = null;
         if (offerAnonymize) {
-            const way = el('input', { type: 'radio', name: 'lib-anon-mode', value: 'export', checked: true });
-            inPlace = el('input', { type: 'radio', name: 'lib-anon-mode', value: 'in-place' });
+            const startInPlace = opts.mode === 'in-place';
+            const way = el('input', { type: 'radio', name: 'lib-anon-mode', value: 'export', checked: !startInPlace });
+            inPlace = el('input', { type: 'radio', name: 'lib-anon-mode', value: 'in-place', checked: startInPlace });
             wrap.append(el('div', { class: 'lib-field' },
                 el('span', { text: 'Anonymize: ' }),
-                el('label', {}, way, el('span', { text: ' on the way out (the export holds a self-checked anonymized copy; the library is unchanged)' })),
+                el('label', {}, way, el('span', { text: opts.wayOutText || ' on the way out (the export holds a self-checked anonymized copy; the library is unchanged)' })),
                 el('label', {}, inPlace, el('span', { text: ' in place (the samples are rewritten, self-checked; the originals stay in this browser)' }))));
         }
         const read = () => {
@@ -219,12 +228,65 @@
         return { node: wrap, read };
     }
 
+    /** sameFinding says whether two findings are the same place and kind. */
+    function sameFinding(a, b) {
+        return !!a && !!b && a.file === b.file && a.line === b.line && a.column === b.column && a.kind === b.kind;
+    }
+
+    /**
+     * guardDialogOptions are the block dialog's findings and options for
+     * the editor's ways in without an export, from a fresh scan's
+     * findings:
+     * - 'accept' (a Problems row's Accept…): that finding alone, Accept
+     *   preset, no Anonymize;
+     * - 'anonymize' (a row's Anonymize…): every finding the anonymizer
+     *   rewrites with that finding's sample, that finding preset to
+     *   Anonymize, in place;
+     * - 'all' ("Sample guard…"): every finding, Accept and Anonymize, in
+     *   place unless the person picks on the way out (the next export).
+     * null when the row's finding isn't among them any more.
+     */
+    function guardDialogOptions(action, finding, findings, opts = {}) {
+        const all = findings || [];
+        const by = opts.by || '';
+        if (action === 'all') {
+            return {
+                findings: all,
+                opts: {
+                    by, mode: 'in-place',
+                    intro: `The sample guard finds ${all.length} value${all.length === 1 ? '' : 's'} no guard.yaml accepts in the saved library. Exports are blocked until each is accepted or anonymized.`,
+                    wayOutText: ' on the way out (the next Export zip… holds a self-checked anonymized copy; the library is unchanged)',
+                },
+            };
+        }
+        const hit = all.find(f => sameFinding(f, finding));
+        if (!hit) {
+            return null;
+        }
+        if (action === 'accept') {
+            return {
+                findings: [hit],
+                opts: { by, anonymize: false, preset: ['accept'], intro: `Accept this ${hit.kind} as safe to publish: it is recorded in guard.yaml with your name.` },
+            };
+        }
+        const sample = anonymizePath(hit);
+        const same = all.filter(f => canAnonymize(f) && anonymizePath(f) === sample);
+        return {
+            findings: same,
+            opts: {
+                by, mode: 'in-place',
+                preset: same.map(f => (f === hit ? 'anonymize' : 'leave')),
+                intro: `Anonymize ${sample}: the sample (and its approved output) are rewritten with fakes in place, self-checked; the originals stay in this browser.`,
+            },
+        };
+    }
+
     /** anonymizeRefusedView is an anonymizer's refusal: its failures, masked by the engine. */
     function anonymizeRefusedView(el, result) {
         return failuresView(el, 'The anonymizer refused, so nothing was written or exported. Its self-check must prove every anonymized sample still parses to its approved output, and a sample failing now can\'t be proved.', result.failures);
     }
 
-    const api = { verdictOf, approveView, approveFailuresView, blockView, anonymizeRefusedView, failuresView, canAnonymize, anonymizePath, where };
+    const api = { verdictOf, approveView, approveFailuresView, blockView, anonymizeRefusedView, failuresView, canAnonymize, anonymizePath, where, guardDialogOptions, sameFinding };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {

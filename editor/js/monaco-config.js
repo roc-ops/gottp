@@ -31,14 +31,7 @@ function decodeJSONKey(raw) {
     }
 }
 
-// matchResultPath is a source-map match's ResultPath; "" (the root) is a
-// path, so only a match without one falls back to its GroupName.
-function matchResultPath(match) {
-    if (typeof match.ResultPath === 'string') {
-        return match.ResultPath;
-    }
-    return match.GroupName || '';
-}
+// matchResultPath (a source-map match's ResultPath) is in result-path.js.
 
 // TTP Language Definition - Simplified to avoid infinite recursion
 const ttpLanguageDefinition = {
@@ -294,8 +287,22 @@ async function initMonacoEditor() {
                 formatOnPaste: false,
                 formatOnType: false,
                 cursorStyle: 'line',
-                mouseStyle: 'text'
+                mouseStyle: 'text',
+                // Output is read-only, and Monaco draws no markers in a
+                // read-only editor unless asked: the Problems markers.
+                renderValidationDecorations: 'on'
             });
+
+            // The Output markers' hover link to the input line (app.js
+            // renderOutputMarkers). Without registerCommand the hover says
+            // the same without a link, and Problems still jumps.
+            if (typeof monaco.editor.registerCommand === 'function') {
+                monaco.editor.registerCommand('gottp.revealInput', (_accessor, name, line, column) => {
+                    if (typeof app !== 'undefined' && app) {
+                        app.revealInput(name, line, column);
+                    }
+                });
+            }
             
             // Add hover handler for result-to-input navigation
             let hoverTimeout = null;

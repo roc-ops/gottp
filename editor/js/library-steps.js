@@ -422,6 +422,35 @@
         return o;
     }
 
+    /**
+     * guardChoices is the editor's way to the block dialog without an
+     * export (a Problems row, or "Sample guard…"): it scans the files
+     * (paths selects; none: everything), lets the person choose
+     * (opts.choose(guardResult) gives the dialog's plan, or null to
+     * cancel), and hands the plan to opts.apply, which is library mode's
+     * applyBlockChoices, so the person's name, the key checks, the
+     * self-check and refusals are the export path's. A plan anonymizing on
+     * the way out gives wayOut, the options for the next export
+     * (wayOutOptions). Statuses: error, passed (no finding: nothing to
+     * choose), cancelled, applied, not-applied.
+     */
+    async function guardChoices(ctx, opts) {
+        const r = await scan(ctx, opts.paths, opts.files);
+        if (r.status === 'error') {
+            return r;
+        }
+        if (r.status === 'passed' || (r.result.findings || []).length === 0) {
+            return { status: 'passed', result: r.result };
+        }
+        const plan = await opts.choose(r.result);
+        if (!plan) {
+            return { status: 'cancelled', result: r.result };
+        }
+        const ok = await opts.apply(plan);
+        const wayOut = plan.mode === 'export' && plan.anonymize.length > 0 ? wayOutOptions({}, plan) : null;
+        return { status: ok ? 'applied' : 'not-applied', result: r.result, plan, wayOut };
+    }
+
     // ---- New library --------------------------------------------------------
 
     /**
@@ -503,6 +532,7 @@
         discardOriginals,
         libraryKey,
         wayOutOptions,
+        guardChoices,
         newLibraryFiles,
         saveGenerated,
         parserDirOf,
