@@ -155,8 +155,8 @@ body {
     height: 100vh;
 }
 
-/* Menu Bar */
-.menu-bar {
+/* Top bar */
+.top-bar {
     display: flex;
     align-items: center;
     background-color: var(--bg-secondary);
@@ -204,7 +204,7 @@ body {
 }
 
 /* Support both hover and explicit display toggle */
-.menu-item:hover .dropdown-menu {
+.menu-item:hover > .dropdown-menu {
     display: block;
 }
 
@@ -228,6 +228,143 @@ body {
 
 .menu-spacer {
     flex: 1;
+}
+
+.menu-separator {
+    height: 1px;
+    margin: 4px 0;
+    background-color: var(--border-color);
+}
+
+/* File ▸ Load example: a submenu to the right of its item. */
+.submenu-parent {
+    position: relative;
+}
+
+.dropdown-menu.submenu {
+    top: -1px;
+    left: 100%;
+    max-height: 70vh;
+    overflow-y: auto;
+    min-width: 220px;
+}
+
+.submenu-parent:hover > .submenu,
+.submenu-parent:focus-within > .submenu {
+    display: block;
+}
+
+/* Where you are: "Scratch pad", or library › platform version › command › sample. */
+.breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-left: 4px;
+}
+
+.breadcrumb-part {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+.breadcrumb-part:last-child {
+    color: var(--text-primary);
+}
+
+.breadcrumb-sep {
+    color: var(--text-muted);
+    flex-shrink: 0;
+}
+
+.palette-button {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    border: 1px solid var(--border-color);
+    margin-right: 10px;
+    flex-shrink: 0;
+}
+
+/* Small icon button in a pane header (Download). */
+.pane-button {
+    background: none;
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 2px 8px;
+    margin-left: 8px;
+}
+
+.pane-button:hover {
+    background-color: var(--bg-hover);
+}
+
+/* Command palette (Ctrl/Cmd+K) */
+.palette {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 12vh;
+    background-color: rgba(0, 0, 0, 0.35);
+}
+
+.palette[hidden] {
+    display: none;
+}
+
+.palette-box {
+    width: min(560px, calc(100vw - 32px));
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
+}
+
+.palette-input {
+    width: 100%;
+    padding: 10px 12px;
+    border: none;
+    border-bottom: 1px solid var(--border-color);
+    background-color: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-size: 14px;
+    outline: none;
+}
+
+.palette-list {
+    list-style: none;
+    max-height: 50vh;
+    overflow-y: auto;
+    padding: 4px 0;
+}
+
+.palette-item,
+.palette-empty {
+    padding: 6px 12px;
+    font-size: 13px;
+}
+
+.palette-item {
+    cursor: pointer;
+}
+
+.palette-item.selected {
+    background-color: var(--bg-active);
+}
+
+.palette-empty {
+    color: var(--text-secondary);
 }
 
 .action-button {
@@ -268,19 +405,204 @@ body {
     cursor: pointer;
 }
 
-/* Main Content */
-.main-content {
-    display: flex;
+/* Workbench: the rail, the side panel and its divider, and the pane area
+   (js/shell.js). A closed panel's tracks are 0 wide. At 1200 px and below
+   (data-panel-mode="float") the panel floats over the panes instead. */
+.workbench {
+    --panel-width: 300px;
+    position: relative;
+    display: grid;
+    grid-template-columns: 36px auto auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     flex: 1;
+    min-height: 0;
     overflow: hidden;
+}
+
+.rail {
+    grid-column: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding-top: 6px;
+    background-color: var(--bg-secondary);
+    border-right: 1px solid var(--border-color);
+}
+
+.rail-button {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    border: none;
+    border-left: 2px solid transparent;
+    border-radius: 3px;
+    background: none;
+    color: var(--text-primary);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.7;
+}
+
+.rail-button:hover,
+.rail-button:focus-visible {
+    background-color: var(--bg-hover);
+    opacity: 1;
+}
+
+.rail-button.active {
+    border-left-color: var(--accent-color);
+    background-color: var(--bg-tertiary);
+    opacity: 1;
+}
+
+.rail-button[hidden],
+.rail-badge[hidden] {
+    display: none;
+}
+
+.rail-badge {
+    position: absolute;
+    top: 0;
+    right: -2px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background-color: var(--error-color);
+    color: #1e1e1e;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 14px;
+    text-align: center;
+}
+
+.side-panel {
+    grid-column: 2;
+    width: var(--panel-width);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    background-color: var(--bg-secondary);
+    font-size: 13px;
+}
+
+.side-panel[hidden],
+.side-panel[hidden] + .panel-divider,
+.panel[hidden] {
+    display: none;
+}
+
+.panel-divider {
+    grid-column: 3;
+    width: 4px;
+    cursor: col-resize;
+    background-color: var(--border-color);
+    touch-action: none;
+}
+
+.panel-divider:hover,
+.panel-divider:focus-visible,
+.panel-divider.dragging {
+    background-color: var(--accent-color);
+    outline: none;
+}
+
+.workbench[data-panel-mode="float"] .side-panel {
+    /* auto placement: positioned against the workbench, not a grid area */
+    grid-column: auto;
+    position: absolute;
+    left: 36px;
+    top: 0;
+    bottom: 0;
+    z-index: 20;
+    box-shadow: 4px 0 16px rgba(0, 0, 0, 0.5);
+}
+
+.workbench[data-panel-mode="float"] .panel-divider {
+    /* auto placement: positioned against the workbench, not a grid area */
+    grid-column: auto;
+    position: absolute;
+    left: calc(36px + var(--panel-width));
+    top: 0;
+    bottom: 0;
+    z-index: 21;
+}
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+.panel-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color);
+    flex-shrink: 0;
+}
+
+.panel-title {
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+    margin-right: auto;
+}
+
+.panel-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.panel-body > p {
+    padding: 12px;
+}
+
+#panel-settings .panel-body {
+    padding: 12px;
+}
+
+.panel-section {
+    border-bottom: 1px solid var(--border-color);
+}
+
+.panel-section > summary {
+    padding: 8px 12px;
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+}
+
+.panel-section > summary:hover {
+    background-color: var(--bg-hover);
+}
+
+.panel-section-body {
+    padding: 4px 12px 12px;
+}
+
+.panel-section-body h3 {
+    font-size: 13px;
+}
+
+.panel-section-body .modal-editor {
+    min-height: 160px;
 }
 
 /* The pane area: a grid of the panes, with a divider track between each
    visible pair (js/layout.js sets grid-template-columns). */
 .pane-area {
+    grid-column: 4;
     display: grid;
     grid-template-rows: minmax(0, 1fr);
-    flex: 1;
     min-width: 0;
     overflow: hidden;
 }
@@ -795,18 +1117,68 @@ body.resizing .monaco-editor {
     content: " ●";
 }
 
-.dropdown-menu a.disabled {
+.dropdown-menu a.disabled,
+.panel-actions a.disabled {
     color: var(--text-muted);
 }
 
-.library-sidebar {
-    width: 260px;
-    flex-shrink: 0;
+/* The Library panel: its actions (library mode shows the ones that apply),
+   a hint while no library is open, then the tree and the open parser. */
+.panel-actions {
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--border-color);
-    background-color: var(--bg-secondary);
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.panel-actions a {
+    padding: 4px 12px;
+    color: var(--text-primary);
+    text-decoration: none;
+    font-size: 13px;
+}
+
+.panel-actions a:hover {
+    background-color: var(--bg-hover);
+}
+
+.library-empty {
+    display: none;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+body:not(.library-open) .library-empty {
+    display: block;
+}
+
+.panel-header .panel-title {
+    flex-shrink: 0;
+}
+
+.panel-header .library-mode-badge {
+    font-size: 11px;
+    padding: 1px 6px;
+    min-width: 0;
     overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.library-parser-section {
+    border-top: 1px solid var(--border-color);
+    padding: 8px 12px;
+    font-size: 12px;
+}
+
+.library-parser-title {
+    font-weight: 600;
+    margin-bottom: 6px;
+    word-break: break-all;
+}
+
+.library-sidebar {
+    display: flex;
+    flex-direction: column;
     font-size: 13px;
 }
 
@@ -923,16 +1295,79 @@ body.resizing .monaco-editor {
     max-width: 180px;
 }
 
-.library-approved-body {
-    flex: 1;
-    overflow: auto;
-    padding: 8px 12px;
+/* Output tabs: Result, and in library mode Approved and Diff. */
+.output-header {
+    flex-wrap: wrap;
+    row-gap: 4px;
+}
+
+.output-header .word-wrap-toggle {
+    margin-left: 10px;
+    margin-right: 0;
+}
+
+.output-header .pane-stats {
+    margin-left: 10px;
+}
+
+.output-tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-right: auto;
+}
+
+.output-library-tabs {
+    display: inline-flex;
+    gap: 2px;
+}
+
+.output-library-tabs[hidden],
+.output-library-actions[hidden],
+.output-container[hidden],
+.output-body[hidden] {
+    display: none;
+}
+
+.output-tab {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 2px 6px;
+}
+
+.output-tab:hover {
+    color: var(--text-primary);
+}
+
+.output-tab.active {
+    color: var(--text-primary);
+    border-bottom-color: var(--accent-color);
+}
+
+.output-library-actions {
+    display: inline-flex;
+    gap: 6px;
+    margin-right: 8px;
+}
+
+.output-library-actions .action-button {
+    padding: 3px 10px;
     font-size: 12px;
 }
 
-.library-approved-title {
-    font-weight: 600;
-    margin: 12px 0 4px;
+.output-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 8px 12px;
+    font-size: 12px;
+    background-color: var(--bg-primary);
 }
 
 .library-approved {

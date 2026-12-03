@@ -1,0 +1,40 @@
+// Tests for editor/js/shell.js. Run from the repo root:
+//   node --test editor/test/*.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const S = require('../js/shell.js');
+
+test('panelMode floats at 1200 px and below', () => {
+    assert.equal(S.panelMode(1200), 'float');
+    assert.equal(S.panelMode(1201), 'push');
+    assert.equal(S.panelMode(1000), 'float');
+});
+test('clampPanelWidth keeps the panel between 220 px and the lesser of 560 px and 45% of the viewport', () => {
+    assert.equal(S.clampPanelWidth(100, 1600), 220);
+    assert.equal(S.clampPanelWidth(900, 1600), 560);
+    assert.equal(S.clampPanelWidth(500, 1000), 450);
+    assert.equal(S.clampPanelWidth(300, 300), 220);
+});
+test('clampPanelWidth treats a non-finite width as the default', () => {
+    assert.equal(S.clampPanelWidth(NaN, 1600), 300);
+    assert.equal(S.clampPanelWidth(undefined, 1600), 300);
+});
+test('breadcrumbOf', () => {
+    assert.deepEqual(S.breadcrumbOf(null), ['Scratch pad']);
+    assert.deepEqual(S.breadcrumbOf({ library: 'example-parsers', platform: 'Example OS', version: '1.2(3)A', command: 'show arp', sample: 'core-1' }),
+        ['example-parsers', 'Example OS 1.2(3)A', 'show arp', 'core-1']);
+    assert.deepEqual(S.breadcrumbOf({ library: '', platform: 'Example OS', version: '1.2(3)A', command: '', sample: null }),
+        ['(unnamed library)', 'Example OS 1.2(3)A']);
+    assert.deepEqual(S.breadcrumbOf({ library: 'lib', platform: null, version: null, command: null, sample: null }), ['lib']);
+});
+test('filterCommands ranks prefix matches first and needs every word', () => {
+    const cmds = [{ id: 'a', title: 'Save workspace…' }, { id: 'b', title: 'Load workspace…' }, { id: 'c', title: 'Save parser' }];
+    assert.deepEqual(S.filterCommands(cmds, 'save').map(c => c.id), ['a', 'c']);
+    assert.deepEqual(S.filterCommands(cmds, 'work').map(c => c.id), ['a', 'b']);
+    assert.deepEqual(S.filterCommands(cmds, 'WORK load').map(c => c.id), ['b']);
+    assert.deepEqual(S.filterCommands(cmds, '').map(c => c.id), ['a', 'b', 'c']);
+    assert.deepEqual(S.filterCommands(cmds, '  ').map(c => c.id), ['a', 'b', 'c']);
+    assert.deepEqual(S.filterCommands(cmds, 'parser save').map(c => c.id), ['c']);
+    assert.deepEqual(S.filterCommands([{ id: 'x', title: 'Reset layout' }, { id: 'y', title: 'Layout reset' }], 'layout').map(c => c.id), ['y', 'x']);
+});
