@@ -229,6 +229,7 @@ func yangWalk(lines []string, d *yangDecls, out [][]hit) {
 	var stack []yangBlock
 	var stmt []yangTok
 	stmtLines := map[int]bool{}
+	plainLines := map[int]bool{}
 	// end evaluates the statement read so far, ended by ";", "{" (open)
 	// or the text's end.
 	end := func(open bool) {
@@ -256,9 +257,11 @@ func yangWalk(lines []string, d *yangDecls, out [][]hit) {
 			arg = stmt[1].text
 		}
 		if !syntax {
-			// Not a YANG statement: read its lines as plain text.
+			// Not a YANG statement: its lines are read as plain text,
+			// each once, after the walk (a line can hold many such
+			// statements).
 			for i := range stmtLines {
-				add(i, scanSecrets(lines[i], false), 0)
+				plainLines[i] = true
 			}
 		} else {
 			// Strings joined by "+" on one line are read as one.
@@ -437,6 +440,9 @@ func yangWalk(lines []string, d *yangDecls, out [][]hit) {
 	}
 	for len(stack) > 0 {
 		closeBlock()
+	}
+	for i := range plainLines {
+		add(i, scanSecrets(lines[i], false), 0)
 	}
 }
 

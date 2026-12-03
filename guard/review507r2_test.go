@@ -49,8 +49,13 @@ func TestTemplateDefaultsNearLinear(t *testing.T) {
 			return "password {{ x" + strings.Repeat(` | default("a")`, n/16) + " }}"
 		},
 	} {
-		quarter := templateTime(draft(1 << 18))
-		whole := templateTime(draft(1 << 20))
+		// Under the race detector, a quarter of the sizes (same ratio).
+		size := 1 << 20
+		if timeScale > 1 {
+			size = 1 << 18
+		}
+		quarter := templateTime(draft(size / 4))
+		whole := templateTime(draft(size))
 		if whole > 6*quarter+100*time.Millisecond*timeScale {
 			t.Errorf("%s: 1 MiB took %s, 256 KiB %s: not near-linear", name, whole, quarter)
 		}
@@ -170,5 +175,40 @@ func TestYANGRound2Low(t *testing.T) {
 		if got := yangValues(t, text); len(got) > 0 {
 			t.Errorf("schema %q: secrets %q, want none", text, got)
 		}
+	}
+}
+
+// #507 round 2 review: a long schema line holding many statements that
+// aren't YANG is read as plain text once, not once per statement.
+func TestSchemaPlainStatementsNearLinear(t *testing.T) {
+	yangTime := func(text string) time.Duration {
+		start := time.Now()
+		modeLineHits(text, modeYANG)
+		return time.Since(start)
+	}
+	for _, unit := range []string{"x a b; ", "zz:x a; "} {
+		schema := func(n int) string {
+			return "module m { prefix m; " + strings.Repeat(unit, n/len(unit)) + "}\n"
+		}
+		yangTime(schema(1 << 10)) // warm up
+		t8 := yangTime(schema(8 << 10))
+		t32 := yangTime(schema(32 << 10))
+		if t32 > 8*t8+50*time.Millisecond*timeScale {
+			t.Errorf("%q: 32 KiB took %s, 8 KiB %s: not near-linear", unit, t32, t8)
+		}
+		if t32 > time.Second*timeScale {
+			t.Errorf("%q: 32 KiB took %s", unit, t32)
+		}
+	}
+	// Still found: a secret in such a line.
+	hs := modeLineHits("module m { prefix m; x a b; password hunter2Secret; y c d; }\n", modeYANG)
+	found := false
+	for _, line := range hs {
+		for _, h := range line {
+			found = found || h.value == "hunter2Secret"
+		}
+	}
+	if !found {
+		t.Errorf("hunter2Secret not found: %+v", hs)
 	}
 }
