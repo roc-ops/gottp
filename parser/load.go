@@ -23,6 +23,10 @@ type Parser struct {
 	Schema []byte
 	// Samples are sorted by name.
 	Samples []Sample
+
+	// bundle, when set, replaces the standalone schema in gate 2
+	// (CheckBundle).
+	bundle *BundleSchema
 }
 
 // Sample is one sample with its approved output, if any.
