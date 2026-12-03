@@ -44,6 +44,7 @@ class GottpEditor {
             inputOrder: null, // their order in the output (EditorInputs.engineInputOrder)
             compileError: null,
             macroMarkers: [],
+            libraryNote: null, // what the library verdict checks, when the Generate panel has another schema bound
             library: null,
             generate: null, // the Generate panel's failures (js/generate-panel.js failureRows)
             compare: null,
@@ -2294,6 +2295,10 @@ class GottpEditor {
             this.revealTemplateLine(line || 1);
             return;
         }
+        if (p.kind === 'library-note' && this.shell && typeof this.shell.openPanel === 'function') {
+            this.shell.openPanel('generate');
+            return;
+        }
         if (p.kind === 'generate' && p.row && this.generate) {
             this.generate.goTo(p.row);
             return;
@@ -2345,9 +2350,19 @@ class GottpEditor {
         this.renderProblems();
     }
 
-    /** The open parser's verdict for the status bar: {kind, text}, or null. */
+    /**
+     * The open parser's verdict for the status bar: {kind, text, note}, or
+     * null. note ({short, text}, or null) says the verdict checks the saved
+     * schema while the Generate panel has another one bound (#494): a mark
+     * and a tooltip on the status bar, and an info row in Problems.
+     */
     setLibraryVerdict(v) {
         this.libraryVerdict = v || null;
+        const note = v && v.note ? v.note.text : null;
+        if (note !== (this.problemSources.libraryNote || null)) {
+            this.problemSources.libraryNote = note;
+            this.renderProblems();
+        }
         if (typeof this.updateStatusBar === 'function') {
             this.updateStatusBar();
         }
@@ -2365,8 +2380,8 @@ class GottpEditor {
             const v = this.libraryVerdict;
             verdict.hidden = !v;
             verdict.className = 'status-item status-button' + (v ? ` status-${v.kind}` : '');
-            verdict.textContent = v ? `● ${v.text}` : '';
-            verdict.title = v ? `${v.text}: show the problems` : '';
+            verdict.textContent = v ? `● ${v.text}${v.note ? ` (${v.note.short})` : ''}` : '';
+            verdict.title = v ? `${v.text}: show the problems${v.note ? `\n${v.note.text}` : ''}` : '';
         }
         const counts = EditorProblems.problemCounts(this.problems);
         const n = counts.errors + counts.warnings;

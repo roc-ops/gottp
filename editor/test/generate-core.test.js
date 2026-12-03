@@ -167,6 +167,66 @@ test('the heuristic passes gate 1 on harder shapes', withEngine(async (t, bridge
     assert.equal(gc.countGroups(renamed), 2, renamed);
 }));
 
+test('tag-like and brace-bearing literal text is captured or ignored, never written bare, so the heuristic draft compiles and matches (#493)', withEngine(async (t, bridge) => {
+    const cases = {
+        // The issue's sample: "<group>" in a repeated data line.
+        'group-tag': {
+            samples: [{ name: 'lab-1', text: 'Members: <group> 5 ports\nMembers: <group> 7 ports\n' }, { name: 'lab-2', text: 'Members: <group> 12 ports\n' }],
+            output: [{ members: [{ members: '<group>', members_ports: 5 }, { members: '<group>', members_ports: 7 }] }],
+        },
+        // Tag-like text on ignored (void) lines: a banner, a closing tag, a
+        // tag the allowlist leaves out, an ampersand, template braces.
+        'void-tags': {
+            samples: ['Use <macro> here\nBanner </group> & <b>bold</b>\nNote {{ x }} and }} too\nName: alpha 5\n'],
+            output: [{ info: { name: 'alpha 5' } }],
+        },
+        // Braces before a section's start value.
+        'brace-lead': {
+            samples: ['Slot {{ 1\n  card 5 up\nSlot {{ 2\n  card 6 down\n'],
+        },
+    };
+    for (const [name, c] of Object.entries(cases)) {
+        const tpl = gc.heuristicTemplate(c.samples);
+        const r = await gc.checkCandidate(bridge, { samples: c.samples }, tpl, { generator: 'heuristic' });
+        assert.ok(r.gate1.passed, `${name}:\n${tpl}\n${JSON.stringify(r.gate1.failures, null, 1)}`);
+        if (c.output) assert.deepEqual(r.samples[0].output, c.output, `${name}:\n${tpl}`);
+    }
+    // A tag-like word is captured on a data line, not written as text.
+    const tpl = gc.heuristicTemplate(cases['group-tag'].samples);
+    assert.match(tpl, /^Members: \{\{ members \}\} \{\{ members_ports \| DIGIT \| to_int \}\} ports$/m, tpl);
+    // On a void line it is ignored with a literal regex; "&" is an entity.
+    const voids = gc.heuristicTemplate(cases['void-tags'].samples);
+    assert.match(voids, /^Banner \{\{ ignore\("\\\\&lt;\/group\\\\&gt;"\) \}\} &amp; /m, voids);
+    assert.match(voids, /^Note \{\{ ignore\("\\\\\{\\\\\{"\) \}\} x /m, voids);
+    assert.doesNotMatch(voids, /<(?!\/?group)/, voids);
+}));
+
+test('a tag-like word holding a quote or a backslash on a void line is ignored literally; "|" is the limit (#496)', withEngine(async (t, bridge) => {
+    // '"' is quoted with "'", "'" with '"', and "\\" is escaped.
+    const cases = [
+        ['Desc "<b>" here', /^Desc \{\{ ignore\('"\\\\&lt;b\\\\&gt;"'\) \}\} here \{\{ _start_ \}\}$/m],
+        ['Note \'<i>\' here', /^Note \{\{ ignore\("'\\\\&lt;i\\\\&gt;'"\) \}\} here \{\{ _start_ \}\}$/m],
+        ['Path a\\<p> here', /^Path \{\{ ignore\("a\\\\\\\\\\\\&lt;p\\\\&gt;"\) \}\} here \{\{ _start_ \}\}$/m],
+    ];
+    for (const [line, want] of cases) {
+        const samples = [`${line}\nName: alpha 5\n`];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+        assert.ok(r.gate1.passed, `${line}:\n${tpl}\n${JSON.stringify(r.gate1.failures, null, 1)}`);
+        assert.deepEqual(r.samples[0].output, [{ info: { name: 'alpha 5' } }], tpl);
+        assert.match(tpl, want, tpl);
+    }
+    // The limit: "|" splits ignore()'s functions, and a word holding both
+    // quote characters can't be quoted, so such a void line is left out
+    // and gate 1 reports it unmatched.
+    for (const line of ['Pipe a|<b> here', 'Both "<b>\' here']) {
+        const samples = [`${line}\nName: alpha 5\n`];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+        assert.deepEqual(r.gate1.failures.map(f => f.rule), ['unmatched-line'], `${line}:\n${tpl}`);
+    }
+}));
+
 // ------------------------------------------------------- candidate checks
 
 const TABLE = ['Port  Vlan  State\nGi1   10    up\nGi2   20    down\n', 'Port  Vlan  State\nGi7   30    up\n'];
