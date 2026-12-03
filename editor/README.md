@@ -29,39 +29,25 @@ A powerful browser-based TTP (Template Text Parser) template editor that runs en
 
 ### Important: Build First!
 
-**You must build the WASM module before running the editor.** The editor requires `gottp.wasm` and `wasm_exec.js` files which are generated during the build process.
+**You must build the WASM module before running the editor.** The editor requires `gottp.wasm` and `wasm_exec.js`, which are build products: they are not committed to the repository (CI and the GitHub Pages deploy build them). Without them, the editor page shows an error saying how to build them.
 
 ### Building the WASM Module
 
-1. Navigate to the editor directory:
-   ```bash
-   cd editor
-   ```
+From the repository root:
 
-2. Build the WASM module:
-   ```bash
-   make build
-   ```
+```bash
+make -C editor build
+```
 
-   This will:
-   - Compile the Go code to WebAssembly (`gottp.wasm`)
-   - Copy `wasm_exec.js` from your Go installation
+This will:
+- Compile the Go code to WebAssembly (`editor/gottp.wasm`), with the Go toolchain the Makefile pins, `-trimpath` and `-ldflags="-s -w"`
+- Copy `wasm_exec.js` from that Go installation
 
-   **Note:** If you see errors about missing files when running the editor, make sure you've run `make build` first.
-
-3. Alternatively, build manually:
-   ```bash
-   cd wasm
-   go mod tidy
-   GOOS=js GOARCH=wasm go build -o ../gottp.wasm .
-   # Try lib/wasm first (newer Go versions), then misc/wasm (older versions)
-   cp $(go env GOROOT)/lib/wasm/wasm_exec.js .. 2>/dev/null || \
-     cp $(go env GOROOT)/misc/wasm/wasm_exec.js ..
-   ```
+After changing the engine or the bridge, `make -C editor wasm` rebuilds `gottp.wasm` alone. A build without `GOTTP_VERSION` is a development build, which shows an approval's diff but refuses to approve; `make -C editor wasm GOTTP_VERSION=v1.2.3` builds one that approves as that version.
 
 ### Running the Application
 
-1. **Local Development Server** (recommended):
+1. **Local Development Server** (recommended), from the `editor` directory:
    ```bash
    python3 -m http.server 8080
    ```
@@ -366,8 +352,11 @@ the parser library stores in
 dependencies). From the repository root:
 
 ```bash
+make -C editor wasm   # the tests that run the real engine load editor/gottp.wasm
 node --test editor/test/*.test.js
 ```
+
+Without `editor/gottp.wasm` the tests that run the real engine are skipped and say how to build it; with `CI` set, they fail instead.
 
 The WebAssembly bridge's engine calls (`wasm/bridge`) are plain Go and test on
 the host:

@@ -1,6 +1,6 @@
 // Tests for the Generate panel's Save guard (editor/js/generate-panel.js's
 // GeneratePanel class), on a minimal fake DOM and the real engine (the
-// committed gottp.wasm through ./engine.js): only a template the panel
+// built gottp.wasm through ./engine.js): only a template the panel
 // generated in this session, for the parser open now, can be saved as
 // generated. Infer schema with no generated candidate binds the schema
 // only; after a switch of parser, pasted text never becomes saveable; a hand
