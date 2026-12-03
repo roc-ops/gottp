@@ -275,16 +275,45 @@ body {
     overflow: hidden;
 }
 
+/* The pane area: a grid of the panes, with a divider track between each
+   visible pair (js/layout.js sets grid-template-columns). */
+.pane-area {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+}
+
 .pane-container {
     display: flex;
     flex-direction: column;
-    flex: 1;
-    border-right: 1px solid var(--border-color);
     min-width: 0;
+    min-height: 0;
+    overflow: hidden;
 }
 
-.pane-container:last-child {
-    border-right: none;
+.pane-divider {
+    cursor: col-resize;
+    background-color: var(--border-color);
+    touch-action: none;
+}
+
+.pane-divider:hover,
+.pane-divider:focus-visible,
+.pane-divider.dragging {
+    background-color: var(--accent-color);
+    outline: none;
+}
+
+body.resizing {
+    cursor: col-resize;
+    user-select: none;
+}
+
+body.resizing iframe,
+body.resizing .monaco-editor {
+    pointer-events: none;
 }
 
 .pane-header {
@@ -660,23 +689,6 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
     background: var(--text-muted);
-}
-
-/* Responsive Design */
-@media (max-width: 1200px) {
-    .main-content {
-        flex-direction: column;
-    }
-    
-    .pane-container {
-        border-right: none;
-        border-bottom: 1px solid var(--border-color);
-        min-height: 200px;
-    }
-    
-    .pane-container:last-child {
-        border-bottom: none;
-    }
 }
 
 /* Monaco Editor Overrides */

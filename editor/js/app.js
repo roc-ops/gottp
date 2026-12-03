@@ -41,6 +41,8 @@ class GottpEditor {
     init() {
         // Wait for Monaco to be ready
         this.waitForMonaco().then(() => {
+            // Resizable, collapsible panes; sizes are remembered.
+            this.layout = new EditorLayout.PaneLayout(document.getElementById('pane-area'));
             this.loadWorkspaceFromStorage(); // Load options before setting up listeners
             this.setupEventListeners();
             this.setupKeyboardShortcuts();
