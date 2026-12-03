@@ -768,6 +768,8 @@ func main() {
 		"engineZipExport":     js.FuncOf(engineZipExport),
 		"engineExportReports": js.FuncOf(engineExportReports),
 		"engineSaveGenerated": js.FuncOf(engineSaveGenerated),
+		"engineAddSample":     js.FuncOf(engineAddSample),
+		"engineNewParser":     js.FuncOf(engineNewParser),
 		"engineInit":          js.FuncOf(engineInit),
 		"engineNewKey":        js.FuncOf(engineNewKey),
 		"engineReadKey":       js.FuncOf(engineReadKey),

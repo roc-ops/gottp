@@ -71,6 +71,23 @@ jobs:
           make build GOTTP_VERSION="$GOTTP_VERSION"
           ls -la gottp.wasm wasm_exec.js
 
+      # Cache-busting: index.html loads every local script and stylesheet
+      # with ?v=dev, and wasm-bridge.js passes the same stamp on to
+      # wasm_exec.js and gottp.wasm. The deploy stamps them with the commit,
+      # so a browser holding files of an earlier deploy fetches this one's
+      # instead of mixing old and new modules.
+      - name: Stamp the editor's URLs with the commit
+        working-directory: editor
+        run: |
+          stamp="${GITHUB_SHA::12}"
+          n="$(grep -c '?v=dev"' index.html || true)"
+          sed -i "s/?v=dev\"/?v=${stamp}\"/g" index.html
+          if [[ "$n" -lt 2 ]] || grep -q '?v=dev"' index.html; then
+            echo "::error file=editor/index.html::the build stamp ?v=dev wasn't found on the scripts, or is left over"
+            exit 1
+          fi
+          echo "Stamped $n editor URLs with ?v=$stamp"
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"testing/fstest"
 	"time"
 
 	"github.com/roc-ops/gottp/guard"
@@ -625,4 +626,312 @@ func SaveGenerated(files Files, opts GeneratedOptions) (Written, *Response) {
 		return nil, &Response{Error: err.Error()}
 	}
 	return written(res.Files), result(res)
+}
+
+// ---- Add sample and new parser ---------------------------------------------------
+
+// AddSampleOptions are AddSample's options: the fields of `gottp sample
+// add`, with the sample and the evidence as text (the editor reads a file
+// as UTF-8 before it calls).
+type AddSampleOptions struct {
+	// Parser is the parser folder, library-relative.
+	Parser string `json:"parser"`
+	// Name is the sample's name: samples/<Name>.txt.
+	Name string `json:"name"`
+	Text string `json:"text"`
+	// SoftwareVersion is the sample's software version; empty (or
+	// "unknown") is unknown.
+	SoftwareVersion string `json:"software_version"`
+	// VersionSource says how SoftwareVersion is known: "evidence" (with
+	// Evidence) or "asserted"; it is "unknown" or empty when the version
+	// is unknown.
+	VersionSource string `json:"version_source"`
+	// Evidence is the version evidence text (such as show version output),
+	// written to evidence/<Name>-version.txt; only with "evidence".
+	Evidence *string `json:"evidence"`
+	// ExpectEmpty marks a sample whose command legitimately prints nothing.
+	ExpectEmpty bool `json:"expect_empty"`
+	// SourceName is the name of the file the sample was loaded from, as
+	// the person's system gave it (empty for a pasted sample). When Name
+	// is that file's name cleaned (the name the editor suggests, as gottp
+	// sample add names a sample with no --name), the file's own name is
+	// checked by the sample guard first, before cleanup turns an address
+	// or a dotted host name into something the guard no longer sees.
+	SourceName string `json:"source_name"`
+}
+
+// AddSampleResult is what `gottp sample add --format json` prints, after
+// the write: the files, and the sample guard's findings in them.
+type AddSampleResult struct {
+	Files         []string      `json:"files"`
+	FormatVersion int           `json:"format_version"`
+	Guard         *guard.Result `json:"guard"`
+	Kind          string        `json:"kind"`
+	LibraryDigest string        `json:"library_digest"` // before the write; Guard's is after it
+	LibraryID     string        `json:"library_id"`
+	Parser        string        `json:"parser"`
+	Sample        string        `json:"sample"`
+}
+
+// sampleRequest is the engine's request for opts, as `gottp sample add`
+// builds it from its flags: an empty version is unknown, a known one says
+// how it is known, and evidence goes only with version_source evidence.
+func sampleRequest(opts AddSampleOptions) (*parser.AddSampleRequest, error) {
+	if base := sourceBase(opts.SourceName); base != "" && parser.CleanName(base) == opts.Name {
+		if err := checkName("the sample file's name", base, "type another name"); err != nil {
+			return nil, err
+		}
+	}
+	if err := parser.CheckNewSampleName(opts.Name); err != nil {
+		return nil, err
+	}
+	if err := checkName("the sample name", opts.Name, "type another name"); err != nil {
+		return nil, err
+	}
+	req := &parser.AddSampleRequest{Name: opts.Name, Text: []byte(opts.Text), SoftwareVersion: opts.SoftwareVersion, ExpectEmpty: opts.ExpectEmpty}
+	src := opts.VersionSource
+	switch {
+	case opts.SoftwareVersion == "" || opts.SoftwareVersion == parser.UnknownSoftwareVersion:
+		if src != "" && src != parser.VersionUnknown {
+			return nil, fmt.Errorf("version_source %s says how a software version is known: give the version too", src)
+		}
+		if opts.Evidence != nil {
+			return nil, errors.New("version evidence confirms a software version: give the version too")
+		}
+		req.SoftwareVersion, req.VersionSource = parser.UnknownSoftwareVersion, parser.VersionUnknown
+	case src == parser.VersionFromEvidence:
+		if opts.Evidence == nil {
+			return nil, errors.New("version_source evidence needs the version evidence text")
+		}
+		req.VersionSource, req.Evidence = src, []byte(*opts.Evidence)
+	case src == parser.VersionAsserted:
+		if opts.Evidence != nil {
+			return nil, errors.New("give version evidence or say the version is asserted, not both")
+		}
+		req.VersionSource = src
+	default:
+		return nil, fmt.Errorf("say how software version %q is known: evidence (with the version evidence) or asserted (a person says so)", opts.SoftwareVersion)
+	}
+	return req, nil
+}
+
+// sourceBase is a loaded file's name without its folders and its
+// extension, as gottp sample add takes a sample's name from its file
+// (filepath.Base, then filepath.Ext trimmed unless it is the whole name).
+// The editor's file names may come from any system, so both '/' and '\\'
+// end a folder.
+func sourceBase(name string) string {
+	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
+		name = name[i+1:]
+	}
+	if i := strings.LastIndexByte(name, '.'); i > 0 {
+		name = name[:i]
+	}
+	return name
+}
+
+// AddSample runs library.AddSample, what `gottp sample add` writes: the new
+// sample, its version evidence when given, and the manifest with the new,
+// unapproved entry, returned for the editor to write. Every file is in the
+// parser's folder; only the manifest replaces a file. The result carries
+// the sample guard's findings in those files, as the gottp command prints
+// them after writing. Adding a sample approves nothing and changes no
+// provenance, so a model-made parser no person approved stays unapproved.
+func AddSample(files Files, opts AddSampleOptions) (Written, *Response) {
+	if err := files.Check(); err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	id, err := library.ParseID(strings.TrimPrefix(strings.TrimRight(opts.Parser, "/"), "./"))
+	if err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	if id.Sample != "" {
+		return nil, &Response{Error: fmt.Sprintf("%s names a sample; give the parser, %s", id, id.ParserDir())}
+	}
+	req, err := sampleRequest(opts)
+	if err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	fsys := files.FS()
+	res, err := library.AddSample(fsys, id, req)
+	if err != nil {
+		return nil, failure(err)
+	}
+	g, err := guardNew(fsys, res.Files)
+	if err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	return written(res.Files), result(AddSampleResult{
+		Files: res.Paths, FormatVersion: res.FormatVersion, Guard: g, Kind: res.Kind,
+		LibraryDigest: res.LibraryDigest, LibraryID: res.LibraryID, Parser: res.Parser, Sample: res.Sample,
+	})
+}
+
+// NewParserOptions are NewParser's options: the fields of `gottp parser
+// new`, and an optional first sample.
+type NewParserOptions struct {
+	Platform        string `json:"platform"`
+	SoftwareVersion string `json:"software_version"`
+	Command         string `json:"command"`
+	Template        string `json:"template"`
+	// Created is when the parser was made (RFC 3339); empty is now.
+	Created string `json:"created"`
+	// Sample is the parser's first sample, or nil; its Parser is ignored.
+	Sample *AddSampleOptions `json:"sample"`
+}
+
+// NewParserResult is what `gottp parser new --format json` prints, after
+// the write, with the first sample's name when one was added.
+type NewParserResult struct {
+	Files         []string      `json:"files"`
+	FormatVersion int           `json:"format_version"`
+	Guard         *guard.Result `json:"guard"`
+	Kind          string        `json:"kind"`
+	LibraryDigest string        `json:"library_digest"` // before the write; Guard's is after it
+	LibraryID     string        `json:"library_id"`
+	NewPlatform   bool          `json:"new_platform"`
+	Parser        string        `json:"parser"`
+	Sample        string        `json:"sample,omitempty"`
+}
+
+// NewParser runs library.NewParser, what `gottp parser new` writes: a new,
+// human-made parser (manifest and template, and platform.yaml for a new
+// platform), returned for the editor to write. With a first sample, the
+// sample is added to the new parser as AddSample adds one (unapproved),
+// and the files are written as one: the manifest is the one with the
+// sample's entry. The result carries the sample guard's findings in the
+// files. The platform, software version and command name folders, so, as
+// for gottp parser new, none may look like an address or a host name.
+func NewParser(files Files, opts NewParserOptions) (Written, *Response) {
+	if err := files.Check(); err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	for _, f := range [3][2]string{{"the platform", opts.Platform}, {"the software version", opts.SoftwareVersion}, {"the command", opts.Command}} {
+		if strings.TrimSpace(f[1]) == "" {
+			return nil, &Response{Error: f[0] + " is required"}
+		}
+		if err := checkName(f[0], f[1], "folders are named after it"); err != nil {
+			return nil, &Response{Error: err.Error()}
+		}
+	}
+	created, err := timeOr(opts.Created)
+	if err != nil {
+		return nil, &Response{Error: fmt.Sprintf("created: %v", err)}
+	}
+	var req *parser.AddSampleRequest
+	if opts.Sample != nil {
+		if req, err = sampleRequest(*opts.Sample); err != nil {
+			return nil, &Response{Error: err.Error()}
+		}
+	}
+	fsys := files.FS()
+	res, err := library.NewParser(fsys, &library.NewParserRequest{
+		Platform: opts.Platform, SoftwareVersion: opts.SoftwareVersion, Command: opts.Command, Template: opts.Template, Created: created,
+	})
+	if err != nil {
+		return nil, failure(err)
+	}
+	out := res.Files
+	paths := res.Paths
+	if req != nil {
+		id, err := library.ParseID(res.Parser)
+		if err != nil {
+			return nil, &Response{Error: err.Error()}
+		}
+		s, err := library.AddSample(guard.OverlayFS(fsys, res.Files), id, req)
+		if err != nil {
+			var le *parser.LoadError
+			if errors.As(err, &le) {
+				return nil, failure(err)
+			}
+			return nil, &Response{Error: fmt.Sprintf("the first sample: %v", err)}
+		}
+		out = merge(res.Files, s.Files)
+		paths = make([]string, len(out))
+		for i, f := range out {
+			paths[i] = f.Path
+		}
+	}
+	g, err := guardNew(fsys, out)
+	if err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	r := NewParserResult{
+		Files: paths, FormatVersion: res.FormatVersion, Guard: g, Kind: res.Kind, LibraryDigest: res.LibraryDigest,
+		LibraryID: res.LibraryID, NewPlatform: res.NewPlatform, Parser: res.Parser,
+	}
+	if req != nil {
+		r.Sample = req.Name
+	}
+	return written(out), result(r)
+}
+
+// merge is a's files with b's over them (b's replace a's at the same
+// path), sorted by path.
+func merge(a, b []parser.File) Written {
+	byPath := map[string]parser.File{}
+	for _, f := range a {
+		byPath[f.Path] = f
+	}
+	for _, f := range b {
+		byPath[f.Path] = f
+	}
+	out := make([]parser.File, 0, len(byPath))
+	for _, f := range byPath {
+		out = append(out, f)
+	}
+	return written(out)
+}
+
+// guardNew runs the sample guard over the files a step returns, as they
+// will be once written, and nothing else (the gottp command's
+// guardWritten).
+func guardNew(fsys fs.FS, files []parser.File) (*guard.Result, error) {
+	after := guard.OverlayFS(fsys, files)
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	g, err := guard.Scan(after, &guard.Options{Paths: paths})
+	if err != nil {
+		return nil, fmt.Errorf("the sample guard couldn't run over the new files, so nothing is returned: %w", err)
+	}
+	g.SetLibrary(identity(after))
+	return g, nil
+}
+
+// checkName refuses a name the sample guard's pattern layer flags as a
+// file name (an address, a MAC, an email, a dotted host name), as the
+// gottp command's sample add and parser new do: it would name a file or
+// folder, and names are shown unmasked in paths and messages. A name
+// holding '/' or '\\' is split there and each element scanned, so a
+// separator never hides a flagged value. The error shows only the guard's
+// masked preview; hint says what to do instead, as the gottp command's
+// does.
+func checkName(what, name, hint string) error {
+	for _, el := range strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if el == "." || el == ".." {
+			continue
+		}
+		p := "n/" + el + ".txt"
+		if !fs.ValidPath(p) {
+			return fmt.Errorf("%s can't be checked by the sample guard; %s", what, hint)
+		}
+		g, err := guard.Scan(fstest.MapFS{p: {Data: []byte{}}}, &guard.Options{Paths: []string{p}})
+		if err != nil {
+			return fmt.Errorf("%s can't be checked by the sample guard (%v); %s", what, err, hint)
+		}
+		if len(g.Findings) > 0 {
+			f := g.Findings[0]
+			return fmt.Errorf("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)
+		}
+	}
+	return nil
+}
+
+func article(kind string) string {
+	if kind != "" && strings.ContainsRune("aeiou", rune(kind[0])) {
+		return "an"
+	}
+	return "a"
 }

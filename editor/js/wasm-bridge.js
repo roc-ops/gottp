@@ -4,7 +4,30 @@
  */
 
 class GottpWasmBridge {
+    /**
+     * buildStamp is the editor's build stamp: the v parameter of a script
+     * URL (index.html loads every script and stylesheet with ?v=<stamp>,
+     * the commit a deploy is built from), or '' when it has none.
+     */
+    static buildStamp(src) {
+        const m = /[?&]v=([^&#]*)/.exec(src || '');
+        return m ? decodeURIComponent(m[1]) : '';
+    }
+
+    /**
+     * stamped is url with the build stamp, so a browser holding files of an
+     * earlier deploy in its cache fetches this deploy's (a cached old
+     * module with a new one fails to start).
+     */
+    static stamped(url, stamp) {
+        return stamp ? `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(stamp)}` : url;
+    }
+
     constructor() {
+        // The stamp of the build this script is from (its own URL's).
+        this.build = typeof document !== 'undefined' && document.currentScript
+            ? GottpWasmBridge.buildStamp(document.currentScript.src)
+            : '';
         this.go = null;
         this.gottp = null;
         this.initialized = false;
@@ -24,7 +47,7 @@ class GottpWasmBridge {
                 // Load wasm_exec.js
                 if (typeof Go === 'undefined') {
                     try {
-                        await this.loadScript('wasm_exec.js');
+                        await this.loadScript(GottpWasmBridge.stamped('wasm_exec.js', this.build));
                     } catch (error) {
                         throw new Error('Failed to load wasm_exec.js. Please run "make build" to generate it.');
                     }
@@ -33,7 +56,7 @@ class GottpWasmBridge {
                 // Load WASM module
                 let wasmResponse;
                 try {
-                    wasmResponse = await fetch('gottp.wasm');
+                    wasmResponse = await fetch(GottpWasmBridge.stamped('gottp.wasm', this.build));
                     if (!wasmResponse.ok) {
                         throw new Error(`Failed to load gottp.wasm: ${wasmResponse.status} ${wasmResponse.statusText}`);
                     }
@@ -643,6 +666,23 @@ class GottpWasmBridge {
     /** engineSaveGenerated: library.SaveGenerated (the Generate panel's save). */
     engineSaveGenerated(files, options) {
         return this.engineStep('engineSaveGenerated', files, options);
+    }
+
+    /**
+     * engineAddSample: library.AddSample, as gottp sample add ({parser,
+     * name, text, software_version, version_source, evidence?,
+     * expect_empty}); the result carries the guard's findings in the files.
+     */
+    engineAddSample(files, options) {
+        return this.engineStep('engineAddSample', files, options);
+    }
+
+    /**
+     * engineNewParser: library.NewParser, as gottp parser new ({platform,
+     * software_version, command, template, created?, sample?}).
+     */
+    engineNewParser(files, options) {
+        return this.engineStep('engineNewParser', files, options);
     }
 
     /** engineInit: a new library's files (library.Init, fresh id). */

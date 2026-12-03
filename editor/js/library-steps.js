@@ -1,7 +1,7 @@
 /**
  * The person steps, the sample guard and the ways out of the editor, with no
  * DOM: approve, guard accept, anonymize, zip export, failure-report export,
- * new library and the Generate panel's save.
+ * new library, add sample, new parser and the Generate panel's save.
  *
  * Every decision is the engine's, through the WebAssembly bridge
  * (wasmBridge.engine*: the same engine calls as the gottp command). These
@@ -517,6 +517,278 @@
         return { status: 'saved', result: r, files: out, record };
     }
 
+    // ---- Add sample and new parser --------------------------------------
+
+    /** The manifest's sample-name rule (parser.CheckNewSampleName). */
+    const SAMPLE_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/;
+    const MAX_SAMPLE_NAME_BYTES = 200;
+
+    /**
+     * cleanName is parser.CleanName: lowercase ASCII letters and digits,
+     * every run of anything else one '-', none at either end. It names
+     * folders from identities, and suggests a sample name from a file's.
+     */
+    function cleanName(s) {
+        let out = '';
+        let dash = false;
+        for (const ch of String(s).toLowerCase()) {
+            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+                if (dash && out.length > 0) {
+                    out += '-';
+                }
+                dash = false;
+                out += ch;
+            } else {
+                dash = true;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * checkSampleName says why name can't be a new sample's name, or ''.
+     * It is the manifest's rule, as the engine checks it (which still
+     * decides, and also refuses a name the sample guard flags); existing
+     * are the parser's sample names, so a clash is told at once.
+     */
+    function checkSampleName(name, existing) {
+        if (!name) {
+            return 'A sample needs a name.';
+        }
+        if (!SAMPLE_NAME_RE.test(name)) {
+            return `Sample name "${name}" must start with a lowercase letter or digit and hold only lowercase letters, digits, '.', '_' and '-'.`;
+        }
+        if (name.endsWith('.txt')) {
+            return `Sample name "${name}" ends in .txt: give the name without it.`;
+        }
+        if (new TextEncoder().encode(name).length > MAX_SAMPLE_NAME_BYTES) {
+            return `Sample name is too long (at most ${MAX_SAMPLE_NAME_BYTES} bytes).`;
+        }
+        if ((existing || []).includes(name)) {
+            return `The parser already has a sample ${name}.`;
+        }
+        return '';
+    }
+
+    /**
+     * suggestSampleName is a sample name from a file's name, as gottp
+     * sample add makes one: the name without its extension, cleaned.
+     * Empty when nothing is left.
+     */
+    function suggestSampleName(fileName) {
+        let base = String(fileName || '').split(/[\\/]/).pop();
+        const dot = base.lastIndexOf('.');
+        if (dot > 0) {
+            base = base.slice(0, dot);
+        }
+        return cleanName(base);
+    }
+
+    /**
+     * isBlank is whether text is only white space as the engine counts it
+     * (Go's unicode.IsSpace, which bytes.TrimSpace uses): unlike JS trim(),
+     * a byte order mark is not white space, so a sample holding only a BOM
+     * is not empty to the engine either.
+     */
+    function isBlank(text) {
+        return /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/.test(text);
+    }
+
+    /**
+     * decodeText reads a file's bytes as the text the engine gets, exactly:
+     * UTF-8, a byte order mark kept, and no NUL. {text} or {error}.
+     */
+    function decodeText(bytes, what = 'the file') {
+        let text;
+        try {
+            text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch (err) {
+            return { error: `${what} is not valid UTF-8` };
+        }
+        if (text.includes('\u0000')) {
+            return { error: `${what} holds a NUL byte` };
+        }
+        return { text };
+    }
+
+    /**
+     * sampleOptions builds the engine's options for one new sample from the
+     * Add sample form ({name, text, version, how, evidence, expectEmpty,
+     * sourceName}; how is 'evidence', 'asserted' or 'unknown'; sourceName
+     * is the name of the file the sample was last loaded from), as gottp
+     * sample add builds them from its flags: no version is unknown, a
+     * version says how it is known, and evidence goes only with 'evidence'.
+     * Nothing is trimmed: what the person typed goes to the engine as
+     * typed, as the gottp command's flags do. The file's name goes too
+     * (source_name): when the sample's name is that file's name cleaned,
+     * the engine checks the file's own name with the sample guard first, as
+     * gottp sample add does. {options} or {error}; existing are the
+     * parser's sample names.
+     */
+    function sampleOptions(form, existing) {
+        const name = form.name || '';
+        const bad = checkSampleName(name, existing);
+        if (bad) {
+            return { error: bad };
+        }
+        const text = form.text === undefined || form.text === null ? '' : String(form.text);
+        if (!form.expectEmpty && isBlank(text)) {
+            return { error: 'The sample is empty: paste or load its text, or tick "expect empty" when the command legitimately prints nothing.' };
+        }
+        if (text.includes('\u0000')) {
+            return { error: 'The sample holds a NUL byte.' };
+        }
+        const version = form.version || '';
+        const hasEvidence = form.evidence !== undefined && form.evidence !== null;
+        const o = { name, text, expect_empty: !!form.expectEmpty };
+        if (form.sourceName) {
+            o.source_name = String(form.sourceName);
+        }
+        if (version === '' || version === 'unknown') {
+            if (hasEvidence || form.how === 'asserted' || form.how === 'evidence') {
+                return { error: 'Evidence and "asserted" say how a software version is known: give the version too, or choose unknown.' };
+            }
+            o.software_version = 'unknown';
+            o.version_source = 'unknown';
+            return { options: o };
+        }
+        o.software_version = version;
+        if (form.how === 'evidence') {
+            if (!hasEvidence) {
+                return { error: `Load the version evidence file (such as show version output) that confirms ${version}, or say the version is asserted.` };
+            }
+            o.version_source = 'evidence';
+            o.evidence = String(form.evidence);
+        } else if (form.how === 'asserted') {
+            if (hasEvidence) {
+                return { error: 'Give version evidence or say the version is asserted, not both.' };
+            }
+            o.version_source = 'asserted';
+        } else {
+            return { error: `Say how software version ${version} is known: from an evidence file (confirmed) or asserted (a person says so).` };
+        }
+        return { options: o };
+    }
+
+    /**
+     * addSampleRequest is the engine's options for Add sample: {options:
+     * {parser, ...sampleOptions}} or {error}.
+     */
+    function addSampleRequest(parserDir, form, existing) {
+        if (!parserDir) {
+            return { error: 'Open a parser to add a sample to.' };
+        }
+        const r = sampleOptions(form, existing);
+        return r.error ? r : { options: Object.assign({ parser: parserDir }, r.options) };
+    }
+
+    /**
+     * newParserRequest is the engine's options for New parser from its
+     * form ({platform, version, command, template, sample?}: sample is the
+     * optional first sample's form, used when it has a name or text).
+     * {options} or {error}. The engine decides the rest (folder names,
+     * clashes, the platform's spelling, the template compiling). Nothing
+     * is trimmed, as for gottp parser new's flags.
+     */
+    function newParserRequest(form) {
+        const o = {
+            platform: form.platform || '',
+            software_version: form.version || '',
+            command: form.command || '',
+            template: form.template || '',
+        };
+        for (const [k, what] of [['platform', 'the platform'], ['software_version', 'the software version (or unknown)'], ['command', 'the command']]) {
+            if (o[k] === '') {
+                return { error: `A new parser needs ${what}.` };
+            }
+        }
+        if (isBlank(o.template)) {
+            return { error: 'A new parser needs a template.' };
+        }
+        const s = form.sample;
+        if (s && ((s.name || '') !== '' || (s.text || '') !== '' || s.expectEmpty)) {
+            const r = sampleOptions(s, []);
+            if (r.error) {
+                return { error: `First sample: ${r.error}` };
+            }
+            o.sample = r.options;
+        }
+        return { options: o };
+    }
+
+    /**
+     * outsideWrites lists the paths of a step's files that are not where it
+     * may write: inside dir/ (and, for a new platform, its platform.yaml),
+     * never an approved output or guard.yaml. The engine already keeps
+     * them there; this is the editor's own check before anything is saved.
+     */
+    function outsideWrites(paths, dir, also) {
+        return paths.filter(p => !(p.startsWith(dir + '/') || (also || []).includes(p)) || neverWritten(p) || p.split('/').some(x => x === '..' || x === '.' || x === ''));
+    }
+
+    /**
+     * addSample is Add sample, as `gottp sample add`: the engine checks the
+     * request (the name rule, a clash, the guard on the name, how the
+     * version is known) and returns the new sample, its version evidence
+     * and the manifest with the new, unapproved entry, all inside the
+     * parser's folder. The editor writes only the sample, its evidence and
+     * the manifest (no other path, and no file but the manifest that
+     * exists already); they are written as one change set, made from the
+     * parser's files as read (refused when any changed since). The result
+     * carries the sample guard's findings in the new files. Adding a
+     * sample approves nothing and changes no provenance. Statuses: error,
+     * added.
+     */
+    async function addSample(ctx, options) {
+        const res = await ctx.engine.engineAddSample(filesObject(ctx.files), options);
+        if (res.error) {
+            return engineError(res);
+        }
+        const r = res.result;
+        const out = written(res.files);
+        const dir = options.parser;
+        const may = [`${dir}/manifest.yaml`, `${dir}/samples/${options.name}.txt`, `${dir}/evidence/${options.name}-version.txt`];
+        const paths = out.map(f => f.path);
+        const bad = outsideWrites(paths, dir).concat(paths.filter(p => !may.includes(p) || (p !== may[0] && ctx.files.has(p))));
+        if (bad.length > 0 || r.parser !== dir || r.sample !== options.name) {
+            return { status: 'error', error: `refusing to write ${[...new Set(bad)].join(', ') || r.parser}: adding a sample writes only its sample, its version evidence and the manifest, inside ${dir}`, problems: [] };
+        }
+        const record = await ctx.session.save({ reason: `add sample ${r.sample} to ${r.parser}`, files: out, reads: filesUnder(ctx, r.parser) });
+        return { status: 'added', result: r, files: out, record };
+    }
+
+    /**
+     * newParser is New parser, as `gottp parser new`: the engine derives
+     * the folder from the identity, refuses a parser that exists (under any
+     * spelling), a platform spelled otherwise and a template that doesn't
+     * compile, and returns manifest.yaml (generator human) and
+     * template.ttp, platform.yaml for a new platform, and, with a first
+     * sample, the sample (unapproved) and its evidence. They are all new
+     * files, written as one change set (refused when any exists by then).
+     * Statuses: error, created.
+     */
+    async function newParser(ctx, options, opts = {}) {
+        const o = Object.assign({}, options);
+        if (!o.created) {
+            o.created = nowSeconds(opts.now);
+        }
+        const res = await ctx.engine.engineNewParser(filesObject(ctx.files), o);
+        if (res.error) {
+            return engineError(res);
+        }
+        const r = res.result;
+        const out = written(res.files);
+        const platformFile = r.parser.split('/')[0] + '/platform.yaml';
+        const bad = outsideWrites(out.map(f => f.path), r.parser, r.new_platform ? [platformFile] : []);
+        const existing = out.filter(f => ctx.files.has(f.path)).map(f => f.path);
+        if (bad.length > 0 || existing.length > 0) {
+            return { status: 'error', error: `refusing to write ${bad.concat(existing).join(', ')}: a new parser writes only new files inside ${r.parser}`, problems: [] };
+        }
+        const reads = ['library.yaml'].concat(r.new_platform ? [] : [platformFile]);
+        const record = await ctx.session.save({ reason: `new parser ${r.parser}`, files: out, reads });
+        return { status: 'created', result: r, files: out, record };
+    }
+
     const api = {
         approve,
         scan,
@@ -536,6 +808,17 @@
         newLibraryFiles,
         saveGenerated,
         parserDirOf,
+        cleanName,
+        isBlank,
+        checkSampleName,
+        suggestSampleName,
+        decodeText,
+        sampleOptions,
+        addSampleRequest,
+        newParserRequest,
+        outsideWrites,
+        addSample,
+        newParser,
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
