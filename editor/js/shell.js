@@ -411,7 +411,7 @@
                 { id: 'context.lookups', title: 'Lookup tables', run: () => app.showLookupsModal() },
                 { id: 'context.yang', title: 'YANG modules', run: () => app.showYANGModulesModal() },
             ];
-            return list.concat(this.extraCommands);
+            return list.concat(this.libraryCommands(), this.extraCommands);
         }
 
         openPalette() {
@@ -480,9 +480,42 @@
             this.breadcrumb.title = parts.join(' › ');
         }
 
-        /** Library mode calls this when what is open changes. */
+        /**
+         * Library mode calls this when what is open changes. A library that
+         * has just opened shows the Library panel, unless another is open.
+         */
         libraryChanged() {
             this.updateBreadcrumb();
+            const open = !!(this.app.library && this.app.library.isOpen());
+            if (open && !this.libraryWasOpen && !this.openId()) {
+                this.openPanel('library');
+            }
+            if (!open) {
+                this.setRailBadge('library', 0);
+            }
+            this.libraryWasOpen = open;
+        }
+
+        /** Palette commands for the Library panel's actions, while each is shown. */
+        libraryCommands() {
+            const out = [];
+            for (const a of document.querySelectorAll('#panel-library .panel-actions a[id]')) {
+                const name = a.id.replace(/^library-/, '').replace(/-btn$/, '').replace(/-(\w)/g, (m, c) => c.toUpperCase());
+                out.push({
+                    id: `library.${name}`,
+                    title: `Library: ${a.textContent.trim()}`,
+                    when: () => a.style.display !== 'none',
+                    run: () => a.click(),
+                });
+            }
+            const save = document.getElementById('library-save-button');
+            out.push({
+                id: 'library.save',
+                title: 'Save parser',
+                when: () => !!(this.app.library && this.app.library.isOpen()),
+                run: () => save.click(),
+            });
+            return out;
         }
 
         /** The global keys the shell owns: Ctrl/Cmd+K and Esc. */

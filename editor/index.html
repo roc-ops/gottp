@@ -37,25 +37,6 @@
                     <a href="#" id="clear-all-btn">Clear all</a>
                 </div>
             </div>
-            <div class="menu-item">
-                <button class="menu-button" id="library-menu-btn">Library</button>
-                <div class="dropdown-menu" id="library-menu">
-                    <a href="#" id="library-new-btn">New library…</a>
-                    <a href="#" id="library-open-folder-btn">Open folder…</a>
-                    <a href="#" id="library-import-zip-btn">Import zip…</a>
-                    <a href="#" id="library-open-working-copy-btn" style="display: none;">Open working copy</a>
-                    <a href="#" id="library-export-zip-btn" style="display: none;">Export zip…</a>
-                    <a href="#" id="library-export-reports-btn" style="display: none;">Export failure reports…</a>
-                    <a href="#" id="library-key-btn" style="display: none;">Anonymizer key…</a>
-                    <a href="#" id="library-close-btn" style="display: none;">Close library</a>
-                    <a href="#" id="library-discard-btn" style="display: none;">Discard working copy…</a>
-                </div>
-                <input type="file" id="library-zip-input" accept=".zip,application/zip" style="display: none;">
-                <input type="file" id="library-key-input" accept=".key,text/plain" style="display: none;">
-            </div>
-            <div class="menu-item" hidden>
-                <span id="library-mode-badge" class="library-mode-badge" hidden></span>
-            </div>
             <nav id="breadcrumb" class="breadcrumb" aria-label="Location"></nav>
             <div class="menu-spacer"></div>
             <button class="menu-button palette-button" id="palette-button" title="Command palette (Ctrl/Cmd+K)">⌘K</button>
@@ -85,10 +66,27 @@
 
             <aside id="side-panel" class="side-panel" hidden>
                 <section class="panel" id="panel-library" data-panel="library" hidden>
-                    <div class="panel-header"><span class="panel-title">Library</span></div>
+                    <div class="panel-header">
+                        <span class="panel-title">Library</span>
+                        <span id="library-mode-badge" class="library-mode-badge" hidden></span>
+                    </div>
                     <div class="panel-body">
-                    <!-- Library sidebar: only while a parser library is open -->
-                    <aside id="library-sidebar" class="library-sidebar" hidden>
+                        <div class="panel-actions">
+                            <a href="#" id="library-new-btn">New library…</a>
+                            <a href="#" id="library-open-folder-btn">Open folder…</a>
+                            <a href="#" id="library-import-zip-btn">Import zip…</a>
+                            <a href="#" id="library-open-working-copy-btn" style="display: none;">Open working copy</a>
+                            <a href="#" id="library-export-zip-btn" style="display: none;">Export zip…</a>
+                            <a href="#" id="library-export-reports-btn" style="display: none;">Export failure reports…</a>
+                            <a href="#" id="library-key-btn" style="display: none;">Anonymizer key…</a>
+                            <a href="#" id="library-close-btn" style="display: none;">Close library</a>
+                            <a href="#" id="library-discard-btn" style="display: none;">Discard working copy…</a>
+                            <input type="file" id="library-zip-input" accept=".zip,application/zip" style="display: none;">
+                            <input type="file" id="library-key-input" accept=".key,text/plain" style="display: none;">
+                        </div>
+                        <p class="library-empty">Open a parser library folder, import a zip, or start a new library.</p>
+                        <!-- Library sidebar: only while a parser library is open -->
+                        <aside id="library-sidebar" class="library-sidebar" hidden>
                         <div class="library-header">
                             <div id="library-name" class="library-name"></div>
                             <code id="library-digest" class="library-digest"></code>
@@ -96,7 +94,12 @@
                         </div>
                         <div id="library-problems" class="library-problems" hidden></div>
                         <ul id="library-tree" class="library-tree"></ul>
-                    </aside>
+                        <div class="library-parser-section">
+                            <div class="library-parser-title" id="library-parser-title">Parser</div>
+                            <div id="library-verdict" class="library-verdict"></div>
+                            <div id="library-guard-line" class="library-guard-line lib-muted"></div>
+                        </div>
+                        </aside>
                     </div>
                 </section>
 
@@ -323,7 +326,7 @@
             <div class="pane-container library-approved-pane" id="library-approved-pane" data-pane="parser" hidden>
                 <div class="pane-header">
                     <button class="pane-collapse" data-collapse="parser" title="Collapse" aria-label="Collapse Parser pane">‹</button>
-                    <span class="pane-title" id="library-parser-title">Parser</span>
+                    <span class="pane-title">Parser</span>
                     <div class="pane-controls">
                         <button class="action-button library-approve-button" id="library-approve-sample-btn" title="Approve the open sample's output: shows the diff, then asks">Approve sample</button>
                         <button class="action-button library-approve-button" id="library-approve-parser-btn" title="Approve every sample of the parser: shows the diff, then asks">Approve parser</button>
@@ -331,8 +334,6 @@
                 </div>
                 <button class="pane-strip" data-expand="parser" title="Expand Parser"><span>Parser</span></button>
                 <div class="library-approved-body">
-                    <div id="library-verdict" class="library-verdict"></div>
-                    <div id="library-guard-line" class="library-guard-line lib-muted"></div>
                     <div class="library-approved-title">Approved output</div>
                     <pre id="library-approved" class="library-approved"></pre>
                 </div>

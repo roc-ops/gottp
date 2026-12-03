@@ -470,6 +470,7 @@
                 inputEditor.updateOptions({ readOnly: false });
             }
             this.restoreScratch();
+            this.app.shell && this.app.shell.libraryChanged();
         }
 
         putScratchAside() {
@@ -587,6 +588,7 @@
             this.ui.summary.textContent = sum
                 ? `${sum.parsers_passed}/${sum.parsers} parsers pass · ${sum.samples_unapproved} unapproved`
                 : '';
+            this.app.shell && this.app.shell.libraryChanged();
         }
 
         renderTree() {
@@ -657,6 +659,7 @@
             if (testError) {
                 items.push({ path: '.', message: testError });
             }
+            this.app.shell && this.app.shell.setRailBadge('library', items.length);
             if (items.length === 0) {
                 box.hidden = true;
                 return;
@@ -689,6 +692,7 @@
             this.ui.verdict.replaceChildren(el('div', { class: 'lib-muted', text: 'This library has no parsers yet.' }));
             this.ui.approved.textContent = '';
             this.updateTreeMarks();
+            this.app.shell && this.app.shell.libraryChanged();
         }
 
         // ---- Parsers and samples ----------------------------------------
@@ -812,6 +816,7 @@
             const keep = entry.samples.find(s => s.name === this.sample);
             this.selectSample(keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null));
             this.updateTreeMarks();
+            this.app.shell && this.app.shell.libraryChanged();
         }
 
         selectSample(name) {
@@ -840,6 +845,7 @@
             if (this.app.state.template.trim().length >= 3) {
                 this.app.process();
             }
+            this.app.shell && this.app.shell.libraryChanged();
         }
 
         showApproved() {

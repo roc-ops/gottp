@@ -1117,8 +1117,56 @@ body.resizing .monaco-editor {
     content: " ●";
 }
 
-.dropdown-menu a.disabled {
+.dropdown-menu a.disabled,
+.panel-actions a.disabled {
     color: var(--text-muted);
+}
+
+/* The Library panel: its actions (library mode shows the ones that apply),
+   a hint while no library is open, then the tree and the open parser. */
+.panel-actions {
+    display: flex;
+    flex-direction: column;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.panel-actions a {
+    padding: 4px 12px;
+    color: var(--text-primary);
+    text-decoration: none;
+    font-size: 13px;
+}
+
+.panel-actions a:hover {
+    background-color: var(--bg-hover);
+}
+
+.library-empty {
+    display: none;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+body:not(.library-open) .library-empty {
+    display: block;
+}
+
+.panel-header .library-mode-badge {
+    font-size: 11px;
+    padding: 1px 6px;
+}
+
+.library-parser-section {
+    border-top: 1px solid var(--border-color);
+    padding: 8px 12px;
+    font-size: 12px;
+}
+
+.library-parser-title {
+    font-weight: 600;
+    margin-bottom: 6px;
+    word-break: break-all;
 }
 
 .library-sidebar {

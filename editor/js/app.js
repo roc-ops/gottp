@@ -175,8 +175,7 @@ class GottpEditor {
     setupMenuDropdowns() {
         // Add click handlers for menu buttons to toggle dropdowns
         const menuButtons = [
-            'file-menu-btn',
-            'library-menu-btn'
+            'file-menu-btn'
         ];
         
         menuButtons.forEach(btnId => {
