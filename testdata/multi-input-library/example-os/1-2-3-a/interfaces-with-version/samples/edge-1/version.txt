@@ -1,0 +1,2 @@
+Example OS Software, Version 1.2(3)A
+lab-rtr-alpha uptime is 3 days

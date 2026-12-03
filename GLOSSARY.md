@@ -11,8 +11,16 @@ A TTP template that turns one command's CLI output into structured data.
 _Avoid_: parser (on its own), TTP file
 
 **Sample**:
-One captured CLI output for a single command on a single software version, used to build or check a template.
+One captured CLI output for a single command on a single software version, used to build or check a template. A multi-input parser's sample is a set of captures from one device, one per input.
 _Avoid_: fixture (outside tests), raw file
+
+**Multi-input parser**:
+A self-validating parser that reads several commands' output from one device together into one output document. Each of its inputs has a name and the full command its capture comes from, and a person names the parser.
+_Avoid_: composite parser, join parser
+
+**Capture**:
+One command's output within a multi-input parser's sample, stored as one file per input.
+_Avoid_: sub-sample, input file
 
 **Software version**:
 The version string a device reports for its operating software; templates and schemas are keyed to it, because the same software version produces the same output shape.

@@ -29,6 +29,7 @@ var known = map[string]bool{
 	"additionalProperties": true, "propertyNames": true, "enum": true, "const": true,
 	"pattern": true, "minLength": true, "minimum": true, "items": true, "allOf": true,
 	"if": true, "then": true, "else": true, "not": true, "examples": true, "default": true,
+	"minProperties": true, "minItems": true, "uniqueItems": true,
 }
 
 // Compile parses a JSON schema document.
@@ -158,6 +159,9 @@ func (s *Schema) validate(node any, v any, at string) error {
 		}
 	}
 	if obj, ok := v.(map[string]any); ok {
+		if m, ok := sch["minProperties"].(float64); ok && float64(len(obj)) < m {
+			return fmt.Errorf("%s: fewer than %v properties", loc(at), m)
+		}
 		if req, ok := sch["required"].([]any); ok {
 			for _, r := range req {
 				if _, ok := obj[r.(string)]; !ok {
@@ -192,6 +196,18 @@ func (s *Schema) validate(node any, v any, at string) error {
 		}
 	}
 	if arr, ok := v.([]any); ok {
+		if m, ok := sch["minItems"].(float64); ok && float64(len(arr)) < m {
+			return fmt.Errorf("%s: fewer than %v items", loc(at), m)
+		}
+		if u, ok := sch["uniqueItems"].(bool); ok && u {
+			for i := range arr {
+				for j := 0; j < i; j++ {
+					if equal(arr[i], arr[j]) {
+						return fmt.Errorf("%s: items %d and %d are equal", loc(at), j, i)
+					}
+				}
+			}
+		}
 		if it, ok := sch["items"]; ok {
 			for i, e := range arr {
 				if err := s.validate(it, e, at+"/"+strconv.Itoa(i)); err != nil {

@@ -592,12 +592,12 @@ func (s *server) viewOf(raw fstest.MapFS, lim *parser.Limits) (*view, error) {
 const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed its self-check, so nothing from the library is returned. A person can see why with gottp anonymize --dry-run. The files involved:"
 
 // LeftOutMessage starts the whole of a call failure of an --anonymize
-// server for a parser left out of the anonymized copy: it doesn't load, or
-// a file or file name of it would carry a value of a final-check kind
+// server for a parser left out of the anonymized copy: it doesn't load, is
+// a multi-input parser, or a file or file name of it would carry a value of a final-check kind
 // (servedFilesCheck); the parser folder follows it. The rest of the
 // library is still served. Like SelfCheckMessage, it carries no file path,
 // preview, kind or count.
-const LeftOutMessage = "--anonymize: this parser doesn't load, or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret or serial), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
+const LeftOutMessage = "--anonymize: this parser doesn't load, is a multi-input parser (whose sets of captures can't be anonymized yet), or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret or serial), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
 
 // ProblemWithheldMessage replaces a load or problem message of an
 // --anonymize server that would carry a value of a final-check kind when
@@ -674,7 +674,9 @@ func (s *server) anonymizeView(v *view) error {
 		}
 		dirs = append(dirs, path.Dir(p))
 		pr, err := parser.Load(v.raw, path.Dir(p))
-		if err != nil {
+		if err != nil || pr.Manifest.MultiInput() {
+			// A multi-input parser is left out too: the anonymizer
+			// can't anonymize a set of captures yet.
 			checked = append(checked, path.Dir(p))
 			broken = append(broken, path.Dir(p))
 			continue

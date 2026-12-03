@@ -196,6 +196,21 @@ func (p *Parser) Approve(opts *ApproveOptions) (*ApproveResult, error) {
 			return nil, fmt.Errorf("%w %q in %s", ErrNoSuchSample, opts.Sample, p.Dir)
 		}
 	}
+	if p.Manifest.MultiInput() {
+		c := p.multiInputResult()
+		res := &ApproveResult{
+			Kind: KindApprove, FormatVersion: ResultFormatVersion, Parser: c.Parser,
+			Sample: opts.Sample, GottpVersion: opts.GottpVersion, Accepted: AcceptedTime(opts.Accepted),
+			AllowlistVersion: c.AllowlistVersion, Failures: c.Failures, Warnings: c.Warnings,
+			Samples: []SampleResult{}, Reports: c.Reports, Changes: []Change{},
+		}
+		for _, sr := range c.Samples {
+			if opts.Sample == "" || sr.Sample == opts.Sample {
+				res.Samples = append(res.Samples, sr)
+			}
+		}
+		return res, nil
+	}
 	g1, g, err := p.gate1()
 	if err != nil {
 		return nil, err

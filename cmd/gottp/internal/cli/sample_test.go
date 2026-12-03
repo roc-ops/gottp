@@ -108,7 +108,7 @@ func TestSampleAddExpectEmpty(t *testing.T) {
 	if r := run(t, root, "sample", "add", sIfaces, f, "--expect-empty"); r.code != 0 {
 		t.Fatalf("sample add: %+v", r)
 	}
-	if s := loadParser(t, root, sIfaces).Samples[1]; !s.Meta.ExpectEmpty || len(s.Text) != 0 {
+	if s := loadParser(t, root, sIfaces).Samples[1]; !s.Meta.ExpectEmpty.All || len(s.Text) != 0 {
 		t.Errorf("sample = %+v", s)
 	}
 }

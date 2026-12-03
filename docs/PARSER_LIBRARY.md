@@ -2,7 +2,7 @@
 
 A **parser library** is a folder of self-validating parsers arranged by platform, then software version, then command. A **self-validating parser** is a template, an optional schema, its samples, the approved output for each sample, and a manifest saying what it is for and how it was made. Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
 
-This page describes format version 1 of the folders and files, the rules the loader enforces, the library digest, and the `gottp` command. The Go API is in the packages `github.com/roc-ops/gottp/parser`, `github.com/roc-ops/gottp/library` and `github.com/roc-ops/gottp/guard` (the sample guard).
+This page describes format version 1 of the folders and files (and format version 2, the [multi-input parsers](#multi-input-parsers) in progress), the rules the loader enforces, the library digest, and the `gottp` command. The Go API is in the packages `github.com/roc-ops/gottp/parser`, `github.com/roc-ops/gottp/library` and `github.com/roc-ops/gottp/guard` (the sample guard).
 
 ## Layout
 
@@ -22,6 +22,8 @@ This page describes format version 1 of the folders and files, the rules the loa
         expected/<name>.json       # the approved output for samples/<name>.txt
         evidence/<file>.txt        # version evidence, named by a sample's version_evidence
 ```
+
+A multi-input parser's folder holds `samples/<name>/<input>.txt` in place of `samples/<name>.txt`; see [Multi-input parsers](#multi-input-parsers).
 
 A parser folder is also valid on its own, without a library around it (`parser.Load`).
 
@@ -108,10 +110,10 @@ Identity:
 
 | Field | Required | Meaning |
 |---|---|---|
-| `format_version` | yes | `1`. |
+| `format_version` | yes | `1` (`2` for a [multi-input parser](#multi-input-parsers)), written as a number: a quoted `"2"` is one problem, and the parser's samples aren't judged under either layout. |
 | `platform` | yes | Must equal the `platform` of the platform's `platform.yaml` exactly. |
 | `software_version` | yes | The software version, or `unknown`. |
-| `command` | yes | The full command, with no alias expansion. |
+| `command` | yes, for a single-command parser | The full command, with no alias expansion. A [multi-input parser](#multi-input-parsers) has `name` and `inputs` in its place and may not have `command`. |
 | `command_stem` | yes | The cleaned form of `command` (the cleanup rule below); the parser folder is named after it. |
 
 `provenance` (required, with `generator`):
@@ -161,9 +163,72 @@ The loader also fails on:
 - an unexpected file or folder;
 - a missing `library.yaml`, `platform.yaml`, `manifest.yaml` or `template.ttp`;
 - a sample without a manifest entry, or an entry without its sample; an approved output without its sample; version evidence that is missing or that no sample names;
-- a sample with `version_source: evidence` whose `software_version` disagrees with the parser's.
+- a sample with `version_source: evidence` whose `software_version` disagrees with the parser's;
+- a manifest `format_version` this gottp doesn't read. Only that parser fails: the rest of the library loads.
 
 Every error names its file, relative to the library root. `library.Load` checks every parser it can, so one broken parser doesn't hide another; it returns all the problems together with the parsers that loaded cleanly.
+
+## Multi-input parsers
+
+> **In progress.** This is the first of eight slices of [#477](https://github.com/roc-ops/gottp/issues/477). gottp loads multi-input parsers and checks their folders, but can't yet check, parse, approve, anonymize or add samples to them. Until it can, every check fails them and the sample guard blocks their samples.
+
+A multi-input parser reads the output of several commands from one device, together, into one output document. Its template routes each top-level group to one input with the group attribute `input="<name>"`, and the output holds one element per input, inputs sorted by name.
+
+```yaml
+format_version: 2
+platform: Example OS
+software_version: 1.2(3)A
+name: interfaces with version          # in place of command
+command_stem: interfaces-with-version  # the cleaned form of name
+inputs:                                # input name: full command; at least two
+  interfaces: show interfaces brief
+  version: show version
+provenance:
+  generator: human
+samples:
+  edge-1:
+    software_version: 1.2(3)A
+    version_source: input              # the sample's own version capture
+    version_input: version
+  edge-2:
+    software_version: unknown
+    version_source: unknown
+    expect_empty: [interfaces]         # a list of inputs, not true
+```
+
+```
+interfaces-with-version/
+  manifest.yaml  template.ttp
+  samples/edge-1/interfaces.txt        # one capture per declared input
+  samples/edge-1/version.txt
+  samples/edge-2/interfaces.txt        # empty: listed under expect_empty
+  samples/edge-2/version.txt
+  expected/edge-1.json                 # one approved output per sample
+```
+
+What differs from a single-command parser's manifest:
+
+| Field | Meaning |
+|---|---|
+| `format_version` | `2`. `library.yaml` stays at `1`: a library can hold both kinds, and a gottp that doesn't read `2` fails only those parsers. |
+| `name` | Required, in place of `command`, which a multi-input parser may not have. A person chooses it. `command_stem` is its cleaned form, and the parser folder is named after it, in the same namespace as command stems. The name may not clean to the cleaned form of one of its own inputs' commands, so it can't be taken for that command's single-command parser. |
+| `inputs` | Required: input name to the full command its capture comes from, at least two, no two with the same command once cleaned (so `show version` and `Show  Version` are one command). An input name follows the sample name rule; it names the capture files and the template's `input=`. |
+| `samples.<name>.version_source` | May also be `input`, with `version_input` naming a declared input: that capture in the sample is its version evidence, so `show version` isn't stored twice. Its `software_version` must equal the parser's, as with `evidence`. `evidence`, `asserted` and `unknown` work as before. |
+| `samples.<name>.expect_empty` | A list of the inputs whose capture legitimately has nothing to record. `true` is for a single-command parser's sample only; each kind refuses the other's form. |
+
+Each kind refuses the other's fields by their presence, even with an empty value: a single-command parser may not have `name`, `inputs` or a sample's `version_input` (so `name: ""` is refused), and a multi-input parser may not have `command` (so `command: ""` is refused).
+
+The loader also fails on, for a multi-input parser: a file directly under `samples/`; a sample folder with no manifest entry, or an entry with no folder; a missing capture of a declared input (a command that printed nothing is an empty capture listed under `expect_empty`); a capture of an undeclared input, a non-`.txt` file or a folder inside a sample folder. A single-command parser still refuses a folder under `samples/`.
+
+What gottp does with one today:
+
+- **Check and the test runner** fail it with the parser-level failure `multi-input-unsupported`: every sample fails, and there is one failure report, about the parser alone. The test runner counts it as failed, never as passed or unapproved, even when its template is model-made. `Parse` and `Approve` fail the same way, and `Approve` returns no files. `Gate1`, `Gate2`, `Captures`, `InferSchema` and `AddSample` return `parser.ErrMultiInputUnsupported`.
+- **The sample guard** still runs its pattern layer on each capture, but its field layer can't parse a set of captures yet: each selected capture and approved output is a problem (`guard.MultiInputMessage`), which blocks. So no zip export, MCP reply or guarded export carries them.
+- **The anonymizer** refuses the parser. An `--anonymize` MCP server leaves it out of its copy (`LeftOutMessage`).
+- **MCP** withholds it: `read_parser` and `check` are blocked by the guard, and a sample name or a draft template on it is refused with `WithheldMessage`. `list_parsers` shows it by `name`, failing. Result documents name it with `parser.name` in place of `parser.command`.
+- **The library digest and zip import** treat sample folders as ordinary files.
+- **Schema bundles** leave it out, listed as skipped with `the parser is a multi-input parser, which schema bundles don't carry yet` (`library.SkipMultiInput`), so a multi-input parser with a `schema.yang` doesn't block its platform's bundle.
+- **The editor** lists it, by `name`, but can't open it yet: it shows `Multi-input parsers can't be opened in the editor yet (#477)` and the parser read-only (template and samples), runs no check on it, and makes no change set for it. Add sample, Approve, Generate and Save are off for it. The engine's load result marks it `multi_input: true` and gives its samples no `path`, so nothing in the editor can write over a sample folder.
 
 ## JSON Schemas
 
@@ -181,6 +246,7 @@ Known gaps, where a schema accepts something the decoder rejects:
 
 - An integer written with a fraction, such as `format_version: 1.0`. JSON Schema counts `1.0` as the integer `1`; the decoder rejects it as a float.
 - An impossible day of the month, such as `2026-02-30T10:00:00Z`. The schemas check each part's range; the decoder also checks the calendar.
+- In a multi-input manifest, rules that compare fields: a `name` that cleans to an input command's cleaned form, two inputs with one command once cleaned, and a `version_input` or `expect_empty` entry that isn't a declared input.
 
 `guard.yaml` has its own JSON Schema, [`guard/schemas/guard.schema.json`](../guard/schemas/guard.schema.json) (see [`guard.yaml`](#guardyaml-accepted-findings)). The loader allows it and leaves it to the sample guard, which decodes it strictly. Known gap: the schema can't say that a scope, kind and value appear once; the decoder does.
 
@@ -699,6 +765,7 @@ A **schema bundle** turns one platform's schemas into YANG modules a consumer lo
 |---|---|
 | a parser with no `schema.yang` | `the parser has no schema.yang` |
 | a parser whose `software_version` is `unknown` | `the parser's software version is unknown` |
+| a [multi-input parser](#multi-input-parsers), until bundles can carry one | `the parser is a multi-input parser, which schema bundles don't carry yet` |
 
 A software version with nothing left makes no module. A platform with nothing left still gets its `bundle.yaml` and `yang-library.json`.
 

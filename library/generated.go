@@ -243,7 +243,7 @@ func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 		}
 		m := old.Manifest
 		if m.Platform != req.Platform || m.SoftwareVersion != req.SoftwareVersion || m.Command != req.Command {
-			return nil, fmt.Errorf("the parser at %s is for %q %q %q, not this one", dir, m.Platform, m.SoftwareVersion, m.Command)
+			return nil, fmt.Errorf("the parser at %s is for %q %q %q, not this one", dir, m.Platform, m.SoftwareVersion, m.Title())
 		}
 	} else if _, err := fs.Stat(fsys, dir); err == nil {
 		return nil, fmt.Errorf("%s exists but holds no %s", dir, parser.ManifestFile)
@@ -261,7 +261,7 @@ func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 			return nil, fmt.Errorf("sample %s is given twice", s.Name)
 		}
 		seen[s.Name] = true
-		meta := parser.SampleMeta{SoftwareVersion: req.SoftwareVersion, VersionSource: source, ExpectEmpty: s.ExpectEmpty}
+		meta := parser.SampleMeta{SoftwareVersion: req.SoftwareVersion, VersionSource: source, ExpectEmpty: parser.ExpectEmpty{All: s.ExpectEmpty}}
 		sp := path.Join(dir, "samples", s.Name+".txt")
 		if old != nil {
 			if _, ok := old.Manifest.Samples[s.Name]; ok {

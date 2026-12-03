@@ -1,0 +1,376 @@
+{
+  "Platforms": [
+    "example-os",
+    "other-os"
+  ],
+  "Parsers": [
+    {
+      "Dir": "example-os/1-2-3-a/show-arp",
+      "Manifest": "format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show arp\ncommand_stem: show-arp\nprovenance:\n    generator: human\nsamples:\n    core-1:\n        software_version: 1.2(3)A\n        version_source: asserted\n",
+      "ManifestData": "e582b59ad691f6876c00bf6fcbf4c76276a0630b963e1e54cc08fbeb6eb4b374",
+      "Template": "1eed40bb569cb349cabb2893e1666768245615740a73e893d976f4014e5dbc81",
+      "Schema": "",
+      "Samples": [
+        {
+          "Name": "core-1",
+          "Path": "example-os/1-2-3-a/show-arp/samples/core-1.txt",
+          "Text": "ffbf621999cfb3e8d4790b6724b76d1af7f9398b44abf3cf7e91ac5cc685141a",
+          "Meta": "software_version: 1.2(3)A\nversion_source: asserted\n",
+          "ExpectedPath": "example-os/1-2-3-a/show-arp/expected/core-1.json",
+          "Expected": "26e398f63b139b42a40fc4d8155872591ad50678bbaa507762c2a52d64b57bae",
+          "EvidencePath": "",
+          "Evidence": ""
+        }
+      ]
+    },
+    {
+      "Dir": "example-os/1-2-3-a/show-interfaces-brief",
+      "Manifest": "format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show interfaces brief\ncommand_stem: show-interfaces-brief\nprovenance:\n    generator: human\nsamples:\n    edge-1:\n        software_version: 1.2(3)A\n        version_source: asserted\n    edge-2:\n        software_version: 1.2(3)A\n        version_source: asserted\n",
+      "ManifestData": "fefebe5352bd01c1a95b7d6007898e2bbf519e697b19a2f5d9ff91ca2b1095b0",
+      "Template": "e4a95f851a3a62261d30500fbada480eb15fb6a7a9ac4ef8389a85340b555aad",
+      "Schema": "60704f764817c5b735f10e1cebaa60d2943b8687ef728f76e0659436af88e8b0",
+      "Samples": [
+        {
+          "Name": "edge-1",
+          "Path": "example-os/1-2-3-a/show-interfaces-brief/samples/edge-1.txt",
+          "Text": "b3fd0721599dfcd01a044a43a49a22cd610a86d3139e28ee4740545c0f7b09eb",
+          "Meta": "software_version: 1.2(3)A\nversion_source: asserted\n",
+          "ExpectedPath": "example-os/1-2-3-a/show-interfaces-brief/expected/edge-1.json",
+          "Expected": "3ac9061cd28147e7c30dba32680e87c0dbbe5ae7b9a75cd828100b4bf25758ff",
+          "EvidencePath": "",
+          "Evidence": ""
+        },
+        {
+          "Name": "edge-2",
+          "Path": "example-os/1-2-3-a/show-interfaces-brief/samples/edge-2.txt",
+          "Text": "577c95714efba9b8ecccfc4bbe2cb386c71987f4668c19969450bf525c5a43ab",
+          "Meta": "software_version: 1.2(3)A\nversion_source: asserted\n",
+          "ExpectedPath": "",
+          "Expected": "",
+          "EvidencePath": "",
+          "Evidence": ""
+        }
+      ]
+    },
+    {
+      "Dir": "other-os/9-0/show-arp",
+      "Manifest": "format_version: 1\nplatform: Other-OS\nsoftware_version: \"9.0\"\ncommand: show arp\ncommand_stem: show-arp\nprovenance:\n    generator: human\nsamples:\n    dist-1:\n        software_version: \"9.0\"\n        version_source: asserted\n",
+      "ManifestData": "a1129af211f79b452e8b89eb2ea48e766ae757805bc6e375c5c06d2db2cddc32",
+      "Template": "1eed40bb569cb349cabb2893e1666768245615740a73e893d976f4014e5dbc81",
+      "Schema": "",
+      "Samples": [
+        {
+          "Name": "dist-1",
+          "Path": "other-os/9-0/show-arp/samples/dist-1.txt",
+          "Text": "ffbf621999cfb3e8d4790b6724b76d1af7f9398b44abf3cf7e91ac5cc685141a",
+          "Meta": "software_version: \"9.0\"\nversion_source: asserted\n",
+          "ExpectedPath": "other-os/9-0/show-arp/expected/dist-1.json",
+          "Expected": "11de87b2763076e7b2a4d144d87ebac632010a2403e11e1a436235cc9fd508b9",
+          "EvidencePath": "",
+          "Evidence": ""
+        }
+      ]
+    },
+    {
+      "Dir": "other-os/unknown/show-clock",
+      "Manifest": "format_version: 1\nplatform: Other-OS\nsoftware_version: unknown\ncommand: show clock\ncommand_stem: show-clock\nprovenance:\n    generator: human\n",
+      "ManifestData": "4b9897ddb5f42117a9d7ff1aba0149619dfa3f63f505259f8d38c76d6a020d99",
+      "Template": "38b22fdc95c139c99479f73bf70d18c8da8afa1072bda3ee62cb9dd961397f75",
+      "Schema": "",
+      "Samples": null
+    }
+  ],
+  "Test": {
+    "kind": "test",
+    "format_version": 1,
+    "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
+    "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+    "gottp_version": "v0.0.0-golden",
+    "paths": [],
+    "selection_empty": false,
+    "passed": false,
+    "summary": {
+      "parsers": 4,
+      "parsers_passed": 1,
+      "parsers_failed": 3,
+      "parsers_unapproved": 0,
+      "samples": 4,
+      "samples_passed": 2,
+      "samples_failed": 1,
+      "samples_unapproved": 1,
+      "problems": 0,
+      "information": 4
+    },
+    "parsers": [
+      {
+        "kind": "check",
+        "format_version": 1,
+        "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
+        "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+        "parser": {
+          "path": "example-os/1-2-3-a/show-arp",
+          "platform": "Example OS",
+          "software_version": "1.2(3)A",
+          "command": "show arp",
+          "command_stem": "show-arp"
+        },
+        "passed": false,
+        "allowlist_version": 2,
+        "failures": [],
+        "warnings": [],
+        "samples": [
+          {
+            "sample": "core-1",
+            "status": "fail",
+            "gate1": {
+              "passed": true,
+              "failures": []
+            },
+            "compare": {
+              "passed": false,
+              "failures": [
+                {
+                  "rule": "output-mismatch",
+                  "message": "the output differs from the approved output example-os/1-2-3-a/show-arp/expected/core-1.json in 1 place",
+                  "sample": "core-1",
+                  "differences": [
+                    {
+                      "path": "/0/arp/1/interface",
+                      "kind": "changed",
+                      "expected": "Gi0/9",
+                      "actual": "Gi0/1"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "reports": [
+          {
+            "kind": "failure-report",
+            "format_version": 1,
+            "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
+            "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+            "parser": {
+              "path": "example-os/1-2-3-a/show-arp",
+              "platform": "Example OS",
+              "software_version": "1.2(3)A",
+              "command": "show arp",
+              "command_stem": "show-arp"
+            },
+            "sample": "core-1",
+            "input": "192.0.2.10 02:00:5e:10:00:01 Gi0/0\n198.51.100.20 02:00:5e:10:00:02 Gi0/1\n",
+            "template": "\u003cgroup name=\"arp*\"\u003e\n{{ ip | IP }} {{ mac | MAC }} {{ interface | re(\"Gi\\\\S+\") }}\n\u003c/group\u003e\n",
+            "allowlist_version": 2,
+            "generator": "human",
+            "strict_allowlist": false,
+            "approved_output": [
+              {
+                "arp": [
+                  {
+                    "interface": "Gi0/0",
+                    "ip": "192.0.2.10",
+                    "mac": "02:00:5e:10:00:01"
+                  },
+                  {
+                    "interface": "Gi0/9",
+                    "ip": "198.51.100.20",
+                    "mac": "02:00:5e:10:00:02"
+                  }
+                ]
+              }
+            ],
+            "output": [
+              {
+                "arp": [
+                  {
+                    "interface": "Gi0/0",
+                    "ip": "192.0.2.10",
+                    "mac": "02:00:5e:10:00:01"
+                  },
+                  {
+                    "interface": "Gi0/1",
+                    "ip": "198.51.100.20",
+                    "mac": "02:00:5e:10:00:02"
+                  }
+                ]
+              }
+            ],
+            "failures": [
+              {
+                "rule": "output-mismatch",
+                "message": "the output differs from the approved output example-os/1-2-3-a/show-arp/expected/core-1.json in 1 place",
+                "sample": "core-1",
+                "differences": [
+                  {
+                    "path": "/0/arp/1/interface",
+                    "kind": "changed",
+                    "expected": "Gi0/9",
+                    "actual": "Gi0/1"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "check",
+        "format_version": 1,
+        "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
+        "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+        "parser": {
+          "path": "example-os/1-2-3-a/show-interfaces-brief",
+          "platform": "Example OS",
+          "software_version": "1.2(3)A",
+          "command": "show interfaces brief",
+          "command_stem": "show-interfaces-brief"
+        },
+        "passed": false,
+        "allowlist_version": 2,
+        "failures": [],
+        "warnings": [],
+        "samples": [
+          {
+            "sample": "edge-1",
+            "status": "pass",
+            "gate1": {
+              "passed": true,
+              "failures": []
+            },
+            "gate2": {
+              "passed": true,
+              "failures": []
+            },
+            "compare": {
+              "passed": true,
+              "failures": []
+            }
+          },
+          {
+            "sample": "edge-2",
+            "status": "unapproved",
+            "unapproved": true,
+            "gate1": {
+              "passed": true,
+              "failures": []
+            },
+            "gate2": {
+              "passed": true,
+              "failures": []
+            }
+          }
+        ],
+        "reports": []
+      },
+      {
+        "kind": "check",
+        "format_version": 1,
+        "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
+        "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+        "parser": {
+          "path": "other-os/9-0/show-arp",
+          "platform": "Other-OS",
+          "software_version": "9.0",
+          "command": "show arp",
+          "command_stem": "show-arp"
+        },
+        "passed": true,
+        "allowlist_version": 2,
+        "failures": [],
+        "warnings": [],
+        "samples": [
+          {
+            "sample": "dist-1",
+            "status": "pass",
+            "gate1": {
+              "passed": true,
+              "failures": []
+            },
+            "compare": {
+              "passed": true,
+              "failures": []
+            }
+          }
+        ],
+        "reports": []
+      },
+      {
+        "kind": "check",
+        "format_version": 1,
+        "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
+        "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+        "parser": {
+          "path": "other-os/unknown/show-clock",
+          "platform": "Other-OS",
+          "software_version": "unknown",
+          "command": "show clock",
+          "command_stem": "show-clock"
+        },
+        "passed": false,
+        "allowlist_version": 2,
+        "failures": [
+          {
+            "rule": "no-samples",
+            "message": "the parser has no samples, so nothing shows it works: add a sample and approve its output"
+          }
+        ],
+        "warnings": [],
+        "samples": [],
+        "reports": [
+          {
+            "kind": "failure-report",
+            "format_version": 1,
+            "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
+            "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+            "parser": {
+              "path": "other-os/unknown/show-clock",
+              "platform": "Other-OS",
+              "software_version": "unknown",
+              "command": "show clock",
+              "command_stem": "show-clock"
+            },
+            "template": "\u003cgroup name=\"clock\"\u003e\n{{ time | WORD }} {{ zone | WORD }}\n\u003c/group\u003e\n",
+            "allowlist_version": 2,
+            "generator": "human",
+            "strict_allowlist": false,
+            "failures": [
+              {
+                "rule": "no-samples",
+                "message": "the parser has no samples, so nothing shows it works: add a sample and approve its output"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "problems": [],
+    "information": [
+      {
+        "kind": "stamp",
+        "parser": "example-os/1-2-3-a/show-arp",
+        "message": "not stamped: no gottp version has vouched for this parser; this is gottp v0.0.0-golden",
+        "gottp_version": "v0.0.0-golden"
+      },
+      {
+        "kind": "stamp",
+        "parser": "example-os/1-2-3-a/show-interfaces-brief",
+        "message": "not stamped: no gottp version has vouched for this parser; this is gottp v0.0.0-golden",
+        "gottp_version": "v0.0.0-golden"
+      },
+      {
+        "kind": "stamp",
+        "parser": "other-os/9-0/show-arp",
+        "message": "not stamped: no gottp version has vouched for this parser; this is gottp v0.0.0-golden",
+        "gottp_version": "v0.0.0-golden"
+      },
+      {
+        "kind": "stamp",
+        "parser": "other-os/unknown/show-clock",
+        "message": "not stamped: no gottp version has vouched for this parser; this is gottp v0.0.0-golden",
+        "gottp_version": "v0.0.0-golden"
+      }
+    ]
+  }
+}

@@ -94,7 +94,10 @@ func (s *server) register() {
 type listInput struct{}
 
 type listParser struct {
-	Command         string `json:"command"`
+	// Command is a single-command parser's command, and Name a
+	// multi-input parser's name.
+	Name            string `json:"name,omitempty"`
+	Command         string `json:"command,omitempty"`
 	Path            string `json:"path"`
 	Samples         int    `json:"samples"`
 	SoftwareVersion string `json:"software_version"`
@@ -194,7 +197,7 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 			}
 		}
 		dir := path.Dir(c.Parser.Path)
-		version(dir).Parsers = append(version(dir).Parsers, listParser{Command: c.Parser.Command, Path: c.Parser.Path, Samples: len(c.Samples), SoftwareVersion: c.Parser.SoftwareVersion, Status: status})
+		version(dir).Parsers = append(version(dir).Parsers, listParser{Name: c.Parser.Name, Command: c.Parser.Command, Path: c.Parser.Path, Samples: len(c.Samples), SoftwareVersion: c.Parser.SoftwareVersion, Status: status})
 		if p := platform(path.Dir(dir)); p.Platform == "" {
 			p.Platform = c.Parser.Platform
 		}
@@ -311,7 +314,7 @@ func (s *server) readParserIn(v *view, id library.ID) (*reply, error) {
 				}
 			}
 		}
-		rs := readSample{Anonymized: sm.Meta.Anonymized, ExpectEmpty: sm.Meta.ExpectEmpty, Name: sm.Name, Path: sm.Path, SoftwareVersion: sm.Meta.SoftwareVersion, Text: string(sm.Text), VersionSource: sm.Meta.VersionSource}
+		rs := readSample{Anonymized: sm.Meta.Anonymized, ExpectEmpty: sm.Meta.ExpectEmpty.All, Name: sm.Name, Path: sm.Path, SoftwareVersion: sm.Meta.SoftwareVersion, Text: string(sm.Text), VersionSource: sm.Meta.VersionSource}
 		if sm.ExpectedPath != "" {
 			rs.ApprovedOutput = &readFile{Path: sm.ExpectedPath, Text: string(sm.Expected)}
 		}
@@ -374,7 +377,7 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 			return nil, failf(d.fsys, "parser %s has no sample %q", d.p.Dir, in.Sample)
 		}
 		name, text = sm.Name, sm.Text
-		opts.ExpectEmpty = opts.ExpectEmpty || sm.Meta.ExpectEmpty
+		opts.ExpectEmpty = opts.ExpectEmpty || sm.Meta.ExpectEmpty.All
 		for _, f := range []string{sm.Path, sm.ExpectedPath, sm.VersionEvidencePath} {
 			if f != "" {
 				sources = append(sources, f)
@@ -714,7 +717,7 @@ func (v *view) scrubProblems(problems []parser.Problem) []parser.Problem {
 }
 
 func ref(p *parser.Parser) parser.ParserRef {
-	return parser.ParserRef{Path: p.Dir, Platform: p.Manifest.Platform, SoftwareVersion: p.Manifest.SoftwareVersion, Command: p.Manifest.Command, CommandStem: p.Manifest.CommandStem}
+	return p.Ref()
 }
 
 // draft is the parser a call works on: a stored parser, or a draft template

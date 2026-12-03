@@ -469,6 +469,10 @@ func (r *anonRun) selectSamples(sel []string, selected func(string) bool) []selS
 				"the parser doesn't load: "+maskQuoted(msg))
 			continue
 		}
+		if p.Manifest.MultiInput() {
+			r.fail(AnonymizeReportEntry{Path: dir, Check: CheckLoad, Message: MultiInputMessage}, MultiInputMessage)
+			continue
+		}
 		r.parsers[dir] = p
 		loaded = append(loaded, p)
 	}
@@ -591,6 +595,10 @@ func (r *anonRun) selectSources(from []string) {
 			}
 			p.Limits = r.opts.Limits
 			r.parsers[dir] = p
+		}
+		if p.Manifest.MultiInput() {
+			r.fail(AnonymizeReportEntry{Path: dir, Check: CheckLoad, Message: MultiInputMessage}, MultiInputMessage)
+			continue
 		}
 		for _, s := range p.Samples {
 			if in(s.Path) && !chosen[s.Path] {
@@ -1284,7 +1292,7 @@ func (r *anonRun) selfCheck() bool {
 	}
 	for _, a := range all {
 		s := a.ss.s
-		opts := &parser.ParseOptions{ExpectEmpty: s.Meta.ExpectEmpty}
+		opts := &parser.ParseOptions{ExpectEmpty: s.Meta.ExpectEmpty.All}
 		orig, err := a.ss.p.Parse(s.Name, s.Text, opts)
 		if err != nil {
 			msg := "the parser can't run its gates: " + err.Error()

@@ -35,11 +35,14 @@ const (
 	BundleTemplates = "templates"
 )
 
-// SkipNoSchema and SkipUnknownVersion are the reasons a parser is left out
-// of a schema bundle (BundleSkipped.Reason).
+// SkipNoSchema, SkipUnknownVersion and SkipMultiInput are the reasons a
+// parser is left out of a schema bundle (BundleSkipped.Reason).
 const (
 	SkipNoSchema       = "the parser has no schema.yang"
 	SkipUnknownVersion = "the parser's software version is unknown"
+	// SkipMultiInput: a multi-input parser can't be checked yet, so its
+	// schema isn't proven against approved output (#477).
+	SkipMultiInput = "the parser is a multi-input parser, which schema bundles don't carry yet"
 )
 
 // BundleOptions are ExportBundle's options.
@@ -346,6 +349,8 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			continue
 		}
 		switch {
+		case p.Manifest.MultiInput():
+			bp.Skipped = append(bp.Skipped, BundleSkipped{Parser: p.Dir, Reason: SkipMultiInput})
 		case p.Manifest.SoftwareVersion == "unknown":
 			bp.Skipped = append(bp.Skipped, BundleSkipped{Parser: p.Dir, Reason: SkipUnknownVersion})
 		case p.Schema == nil:
