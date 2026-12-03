@@ -37,6 +37,11 @@
  *   ensureWritable()           optional → Promise: asks for write access
  *                                before a save; throws StoreError when it
  *                                isn't granted
+ *   origin()                   → Promise<{kind, name, copy?, zip?}>: which
+ *                                library this is, for the anonymizer key
+ *                                store: a folder by name, or one working
+ *                                copy (copy: its own random id, made anew
+ *                                on every import; zip: imported from a zip)
  *
  * checkExpected() is the conflict check for a store that has no atomic
  * compare-and-write: it re-reads and hashes the files just before the write.
@@ -365,6 +370,11 @@
             return this.log.map(r => ({ ...r, paths: r.paths.slice(), deleted: r.deleted.slice() }));
         }
 
+        /** origin is this folder, as the anonymizer key store records it (by name). */
+        async origin() {
+            return { kind: 'folder', name: this.dir.name };
+        }
+
         async status() {
             return { kind: this.kind, label: this.label, title: 'Folder mode: saves go straight to disk' };
         }
@@ -398,6 +408,17 @@
      * the change sets saved, the hashes at the last export) is kept apart in
      * "meta", so it is never part of the library.
      */
+    /** newCopyID is a fresh random id for a working copy. */
+    function newCopyID() {
+        const c = typeof crypto !== 'undefined' ? crypto : (typeof globalThis !== 'undefined' ? globalThis.crypto : undefined);
+        if (c && typeof c.randomUUID === 'function') {
+            return c.randomUUID();
+        }
+        const b = new Uint8Array(16);
+        c.getRandomValues(b);
+        return [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+    }
+
     class WorkingCopyStore {
         /**
          * @param {IDBFactory} idb indexedDB
@@ -458,6 +479,10 @@
             }
             tx.objectStore(META).put({
                 source: source.name || '',
+                // Which working copy this is, for the anonymizer key store:
+                // a new id on every import, and whether it came from a zip.
+                copy: newCopyID(),
+                zip: source.zip === true,
                 importedAt: this.now(),
                 exportedAt: null,
                 changeSets: [],
@@ -611,6 +636,12 @@
                 return true;
             }
             return thenPaths.some(p => now[p] !== then[p]);
+        }
+
+        /** origin is this working copy, as the anonymizer key store records it. */
+        async origin() {
+            const state = await this.state();
+            return { kind: 'working-copy', name: (state && state.source) || '', copy: (state && state.copy) || '', zip: !!(state && state.zip) };
         }
 
         async status() {

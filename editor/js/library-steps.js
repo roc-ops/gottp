@@ -11,9 +11,11 @@
  * hash checks). Anonymizer keys, originals and reverse mappings go only to
  * the key store (KeyStore), never into the library or a zip.
  *
- * A context is {session, engine, keys, files, libraryId}: the open
+ * A context is {session, engine, keys, files, libraryId, origin?}: the open
  * library's session, the engine (wasmBridge, or a fake in tests), the key
- * store, the library's files as read (Map<path, Uint8Array>) and its id.
+ * store, the library's files as read (Map<path, Uint8Array>), its id, and
+ * which library it is for the key store (origin; by default the session's
+ * store's origin()).
  *
  * Each step returns {status, ...}: 'error' (with error and problems) when
  * the engine couldn't run it; otherwise a status naming what happened.
@@ -47,6 +49,73 @@
     /** filesUnder lists the library's files under dir/. */
     function filesUnder(ctx, dir) {
         return [...ctx.files.keys()].filter(p => p.startsWith(dir + '/'));
+    }
+
+    /** originOf is which library the context is, for the key store. */
+    async function originOf(ctx) {
+        if (ctx.origin !== undefined) {
+            return ctx.origin;
+        }
+        const store = ctx.session && ctx.session.store;
+        return store && typeof store.origin === 'function' ? store.origin() : null;
+    }
+
+    function keyStoreAPI() {
+        if (typeof module !== 'undefined' && module.exports) {
+            return require('./key-store.js');
+        }
+        return root.KeyStore;
+    }
+
+    /**
+     * libraryKey is the library's anonymizer key, to anonymize with. The key
+     * is looked up by the id in library.yaml, which a zip (or any copy) can
+     * claim: when the key was made, imported or last confirmed for another
+     * library (or has no record of one), the person is asked first, through
+     * opts.confirmKeyReuse({id, keyFor, here}) (keyFor and here are origins;
+     * see KeyStore.describeOrigin), and a yes records this library as the
+     * key's. With no yes it throws KeyReuseRefused, and nothing is
+     * anonymized. A missing key throws MissingKeyError.
+     */
+    async function libraryKey(ctx, opts = {}) {
+        const ks = keyStoreAPI();
+        const key = await ctx.keys.requireKey(ctx.libraryId);
+        const entry = await ctx.keys.getEntry(ctx.libraryId);
+        const here = await originOf(ctx);
+        if (ks.sameOrigin(entry.origin, here)) {
+            return key;
+        }
+        const ok = typeof opts.confirmKeyReuse === 'function' && (await opts.confirmKeyReuse({ id: ctx.libraryId, keyFor: entry.origin, here })) === true;
+        if (!ok) {
+            throw new ks.KeyReuseRefused(ctx.libraryId);
+        }
+        await ctx.keys.setOrigin(ctx.libraryId, here);
+        return key;
+    }
+
+    /**
+     * readsOf is what an anonymization reads: every file of each parser a
+     * selection path touches (a sample, evidence or approved output names
+     * its parser), or, with no path, the whole library.
+     */
+    function readsOf(ctx, paths) {
+        if (!paths || paths.length === 0) {
+            return [...ctx.files.keys()];
+        }
+        const dirs = new Set(paths.map(p => {
+            const m = p.match(/^(.*?)\/(samples|expected|evidence)\//);
+            return m ? m[1] : p.replace(/\/+$/, '');
+        }));
+        const out = new Set();
+        for (const d of dirs) {
+            for (const f of filesUnder(ctx, d)) {
+                out.add(f);
+            }
+            if (ctx.files.has(d)) {
+                out.add(d);
+            }
+        }
+        return [...out].sort();
     }
 
     /** parserDirOf is the parser folder of an approve id (<parser>[/samples/<name>]). */
@@ -144,13 +213,17 @@
     /**
      * anonymizeInPlace anonymizes the selected samples in the library, as
      * `gottp anonymize --in-place` does, with the library's key from the key
-     * store (a missing key throws MissingKeyError: it never makes one). The
-     * engine self-checks every anonymization; a refusal writes nothing. The
-     * originals and the reverse mapping go to the key store first, then the
-     * files are written as one change set.
+     * store (libraryKey: a missing key throws MissingKeyError, as it never
+     * makes one; a key made for another library needs the person's yes).
+     * The engine self-checks every anonymization; a refusal writes nothing.
+     * The originals and the reverse mapping go to the key store first, then
+     * the files are written as one change set, made from the files as read:
+     * the save is refused when any file of a parser it touches changed
+     * since (a template changed on disk would change what the self-check
+     * proved).
      */
     async function anonymizeInPlace(ctx, paths, opts) {
-        const key = await ctx.keys.requireKey(ctx.libraryId);
+        const key = await libraryKey(ctx, opts);
         const at = opts.at || nowSeconds(opts.now);
         const res = await ctx.engine.engineAnonymize(filesObject(ctx.files), { paths: paths || [], key, by: opts.by, at });
         if (res.error) {
@@ -161,7 +234,7 @@
         }
         const out = written(res.files);
         await ctx.keys.addRun(ctx.libraryId, { at, what: 'anonymize in place', mapping: res.secrets.mapping, originals: res.secrets.originals });
-        const record = await ctx.session.save({ reason: `anonymize ${(paths && paths.length) ? paths.join(', ') : 'the library'}`, files: out });
+        const record = await ctx.session.save({ reason: `anonymize ${(paths && paths.length) ? paths.join(', ') : 'the library'}`, files: out, reads: readsOf(ctx, paths) });
         return { status: 'anonymized', result: res.result, files: out, record };
     }
 
@@ -179,7 +252,7 @@
     async function exportZip(ctx, opts = {}) {
         const o = {};
         if (opts.anonymize) {
-            o.key = await ctx.keys.requireKey(ctx.libraryId);
+            o.key = await libraryKey(ctx, opts);
             o.by = opts.by;
             o.at = opts.at || nowSeconds(opts.now);
         }
@@ -230,7 +303,7 @@
     async function exportReports(ctx, opts = {}) {
         const o = { paths: opts.paths || [] };
         if (opts.anonymize) {
-            o.key = await ctx.keys.requireKey(ctx.libraryId);
+            o.key = await libraryKey(ctx, opts);
             o.by = opts.by;
             o.at = opts.at || nowSeconds(opts.now);
         }
@@ -262,17 +335,20 @@
         if (res.error) {
             throw new Error(res.error);
         }
-        await ctx.keys.setKey(ctx.libraryId, res.result.key);
+        await ctx.keys.setKey(ctx.libraryId, res.result.key, await originOf(ctx));
         return res.result.key;
     }
 
-    /** importKey reads a key file through the engine and keeps its key. */
+    /**
+     * importKey reads a key file through the engine and keeps its key, for
+     * this library: importing it is the person saying it is this library's.
+     */
     async function importKey(ctx, bytes) {
         const res = await ctx.engine.engineReadKey(bytes);
         if (res.error) {
             throw new Error(res.error);
         }
-        await ctx.keys.setKey(ctx.libraryId, res.result.key);
+        await ctx.keys.setKey(ctx.libraryId, res.result.key, await originOf(ctx));
         return res.result.key;
     }
 
@@ -284,6 +360,66 @@
             throw new Error(res.error);
         }
         return res.data;
+    }
+
+    // ---- Originals ------------------------------------------------------------
+
+    function base64(bytes) {
+        if (typeof Buffer !== 'undefined') {
+            return Buffer.from(bytes).toString('base64');
+        }
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        return btoa(bin);
+    }
+
+    /**
+     * exportOriginals is the originals and reverse mappings this browser
+     * keeps for the library, as one JSON file for the person to keep (they
+     * hold real values: never put it in the library): {kind:
+     * "anonymizer-originals", library_id, runs: [{name, at, what, mapping,
+     * originals: {path: base64}}]}. Returns {data, fileName, runs}.
+     */
+    async function exportOriginals(ctx) {
+        const runs = await ctx.keys.runs(ctx.libraryId);
+        const doc = {
+            kind: 'anonymizer-originals',
+            format_version: 1,
+            library_id: ctx.libraryId,
+            runs: runs.map(r => ({
+                name: r.name,
+                at: r.at,
+                what: r.what || '',
+                mapping: r.mapping || [],
+                originals: Object.fromEntries(Object.keys(r.originals || {}).sort().map(p => [p, base64(r.originals[p])])),
+            })),
+        };
+        const data = new TextEncoder().encode(JSON.stringify(doc, null, 2) + '\n');
+        return { data, fileName: `anonymizer-originals-${ctx.libraryId}.json`, runs: runs.length };
+    }
+
+    /** discardOriginals drops the originals and reverse mappings kept for the library, for good. */
+    async function discardOriginals(ctx) {
+        return ctx.keys.discardRuns(ctx.libraryId);
+    }
+
+    // ---- Ways out: the block dialog's next run -------------------------------
+
+    /**
+     * wayOutOptions are the options of the export run after a block
+     * dialog's plan: anonymizing on the way out, once chosen, stays chosen
+     * for every run after it (a later dialog that only accepts keeps it),
+     * with the person's name from the latest plan.
+     */
+    function wayOutOptions(prev, plan) {
+        const o = Object.assign({}, prev || {});
+        if ((plan.anonymize.length > 0 && plan.mode === 'export') || o.anonymize) {
+            o.anonymize = true;
+            o.by = plan.by || o.by;
+        }
+        return o;
     }
 
     // ---- New library --------------------------------------------------------
@@ -363,6 +499,10 @@
         newKey,
         importKey,
         exportKey,
+        exportOriginals,
+        discardOriginals,
+        libraryKey,
+        wayOutOptions,
         newLibraryFiles,
         saveGenerated,
         parserDirOf,

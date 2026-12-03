@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ls = require('../js/library-store.js');
-const { KeyStore, MissingKeyError } = require('../js/key-store.js');
+const { KeyStore, MissingKeyError, KeyReuseRefused, sameOrigin } = require('../js/key-store.js');
 const steps = require('../js/library-steps.js');
 const { FakeDirectoryHandle, FakeIndexedDB } = require('./fakes.js');
 const { engine } = require('./engine.js');
@@ -125,7 +125,7 @@ test('zip export: blocked, anonymized on the way out, the key and mapping stay o
     // Anonymizing needs the key: a missing key fails loudly.
     await assert.rejects(steps.exportZip(ctx, { anonymize: true, by: BY, at: AT }), MissingKeyError);
 
-    await keys.setKey(ID, KEY);
+    await keys.setKey(ID, KEY, await wc.origin());
     const out = await steps.exportZip(ctx, { anonymize: true, by: BY, at: AT });
     assert.equal(out.status, 'exported', JSON.stringify(out));
     assert.equal(out.result.anonymized, true);
@@ -254,7 +254,7 @@ test('anonymize in place: the originals and mapping go to the key store, the lib
     const keys = await KeyStore.open(idb);
     const ctx = await context(wc, bridge, keys);
     await assert.rejects(steps.anonymizeInPlace(ctx, [P], { by: BY, at: AT }), MissingKeyError);
-    await keys.setKey(ID, KEY);
+    await keys.setKey(ID, KEY, await wc.origin());
     const r = await steps.anonymizeInPlace(ctx, [P], { by: BY, at: AT });
     assert.equal(r.status, 'anonymized', JSON.stringify(r));
     await refreshed(ctx);
@@ -447,4 +447,134 @@ test('failure-report export: blocked, each finding accepted in its library file 
     assert.equal(out.status, 'exported', JSON.stringify(out.result));
     assert.equal(out.fileName, 'failure-reports.json');
     assert.ok(out.result.reports > 0);
+});
+
+// ---- Key reuse, anonymize reads, originals, way-out options ----------------
+
+test('key store: a key records the library it is for; a bare key from before has none', async () => {
+    const idb = new FakeIndexedDB();
+    const keys = await KeyStore.open(idb);
+    const folder = { kind: 'folder', name: 'lib' };
+    await keys.setKey(ID, KEY, folder);
+    assert.deepEqual(await keys.getEntry(ID), { key: KEY, origin: folder });
+    assert.equal(sameOrigin(folder, { kind: 'folder', name: 'lib' }), true);
+    assert.equal(sameOrigin(folder, { kind: 'folder', name: 'other' }), false);
+    assert.equal(sameOrigin({ kind: 'working-copy', copy: 'a', zip: true }, { kind: 'working-copy', copy: 'b', zip: true }), false);
+    assert.equal(sameOrigin(null, folder), false);
+    const wc = { kind: 'working-copy', name: 'x.zip', copy: 'c1', zip: true };
+    await keys.setOrigin(ID, wc);
+    assert.deepEqual((await keys.getEntry(ID)).origin, wc);
+    // A key kept as bare hex (before origins) reads back with no origin.
+    const tx = keys.db.transaction(['keys'], 'readwrite');
+    tx.objectStore('keys').put(KEY, 'legacy-id');
+    await new Promise(r => { tx.oncomplete = r; });
+    assert.deepEqual(await keys.getEntry('legacy-id'), { key: KEY, origin: null });
+    assert.equal(await keys.getKey('legacy-id'), KEY);
+});
+
+test('key reuse: a key made for another library with the same id is used only after the person says yes', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const idb = new FakeIndexedDB();
+    const wc = await workingCopy(idb);
+    const keys = await KeyStore.open(idb);
+    let ctx = await context(wc, bridge, keys);
+    await steps.newKey(ctx);
+    const mine = await wc.origin();
+    assert.equal(sameOrigin((await keys.getEntry(ID)).origin, mine), true);
+    // The same library: no question.
+    let asked = 0;
+    const ask = (answer) => async (info) => {
+        asked++;
+        assert.equal(info.id, ID);
+        return answer;
+    };
+    const ok = await steps.exportZip(ctx, { anonymize: true, by: BY, at: AT, confirmKeyReuse: ask(true) });
+    assert.equal(ok.status, 'exported');
+    assert.equal(asked, 0);
+
+    // Another zip with the same id (a crafted one, say) replaces the
+    // working copy: anonymizing asks first, and no yes writes nothing.
+    await wc.replaceAll(libraryMap(), { name: 'crafted.zip', zip: true });
+    ctx = await context(wc, bridge, keys);
+    const before = idb.keys('wc-test', 'files').length;
+    await assert.rejects(steps.exportZip(ctx, { anonymize: true, by: BY, at: AT }), KeyReuseRefused);
+    await assert.rejects(steps.exportZip(ctx, { anonymize: true, by: BY, at: AT, confirmKeyReuse: ask(false) }), KeyReuseRefused);
+    await assert.rejects(steps.anonymizeInPlace(ctx, [P], { by: BY, at: AT, confirmKeyReuse: ask(false) }), KeyReuseRefused);
+    await assert.rejects(steps.exportReports(ctx, { anonymize: true, by: BY, at: AT, confirmKeyReuse: ask(false) }), KeyReuseRefused);
+    assert.equal(asked, 3);
+    assert.equal(idb.keys('wc-test', 'files').length, before);
+    assert.equal((await keys.runs(ID)).length, 1, 'a refused key reuse kept a run');
+    // A yes uses the key and records this working copy as its library.
+    const yes = await steps.exportZip(ctx, { anonymize: true, by: BY, at: AT, confirmKeyReuse: ask(true) });
+    assert.equal(yes.status, 'exported');
+    assert.equal(sameOrigin((await keys.getEntry(ID)).origin, await wc.origin()), true);
+    assert.equal(sameOrigin(mine, await wc.origin()), false);
+});
+
+test('anonymize in place: refused when a file of the parser changed since it was read', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const idb = new FakeIndexedDB();
+    const wc = await workingCopy(idb);
+    const keys = await KeyStore.open(idb);
+    await keys.setKey(ID, KEY, await wc.origin());
+    const ctx = await context(wc, bridge, keys);
+    // template.ttp changes on disk after the editor read it: the self-check
+    // proved the old template, so nothing is written.
+    const other = new ls.LibrarySession(wc);
+    await other.open();
+    const tmpl = LIBRARY[`${P}/template.ttp`].replace('{{ interface', '{{ port');
+    await other.save({ reason: 'edit elsewhere', files: [{ path: `${P}/template.ttp`, data: enc(tmpl) }] });
+    await assert.rejects(steps.anonymizeInPlace(ctx, [`${P}/samples/dist-1.txt`], { by: BY, at: AT }), ls.ConflictError);
+    assert.equal(dec(await wc.readFile(`${P}/samples/dist-1.txt`)), LIBRARY[`${P}/samples/dist-1.txt`]);
+});
+
+test('originals: exported to a file of the person\'s own, or discarded for good', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const idb = new FakeIndexedDB();
+    const wc = await workingCopy(idb);
+    const keys = await KeyStore.open(idb);
+    await keys.setKey(ID, KEY, await wc.origin());
+    const ctx = await context(wc, bridge, keys);
+    const r = await steps.anonymizeInPlace(ctx, [P], { by: BY, at: AT });
+    assert.equal(r.status, 'anonymized', JSON.stringify(r));
+    const out = await steps.exportOriginals(ctx);
+    assert.equal(out.runs, 1);
+    assert.equal(out.fileName, `anonymizer-originals-${ID}.json`);
+    const doc = JSON.parse(dec(out.data));
+    assert.equal(doc.kind, 'anonymizer-originals');
+    assert.equal(doc.library_id, ID);
+    assert.equal(Buffer.from(doc.runs[0].originals[`${P}/samples/dist-1.txt`], 'base64').toString(), LIBRARY[`${P}/samples/dist-1.txt`]);
+    assert.ok(doc.runs[0].mapping.some(m => m.original === MAC1));
+    assert.equal(bytesHold(out.data, KEY), false, 'the originals file holds the key');
+    // Discarded, they are gone; the key stays.
+    assert.equal(await steps.discardOriginals(ctx), 1);
+    assert.deepEqual(await keys.runs(ID), []);
+    assert.deepEqual(idb.keys('gottp-anonymizer-keys', 'runs'), []);
+    assert.equal(await keys.getKey(ID), KEY);
+    assert.equal((await steps.exportOriginals(ctx)).runs, 0);
+});
+
+test('way out: anonymizing on the way out, once chosen, stays chosen for the next run', () => {
+    const plan = (extra) => Object.assign({ by: BY, mode: 'export', accepts: [], anonymize: [] }, extra);
+    let o = steps.wayOutOptions({}, plan({ accepts: [{}] }));
+    assert.deepEqual(o, {});
+    o = steps.wayOutOptions(o, plan({ anonymize: [{}] }));
+    assert.deepEqual(o, { anonymize: true, by: BY });
+    // The next dialog only accepts: the re-run still anonymizes.
+    o = steps.wayOutOptions(o, plan({ accepts: [{}], by: 'Other Person' }));
+    assert.deepEqual(o, { anonymize: true, by: 'Other Person' });
+    // In place doesn't start anonymizing on the way out.
+    assert.deepEqual(steps.wayOutOptions({}, plan({ anonymize: [{}], mode: 'in-place' })), {});
 });

@@ -352,7 +352,7 @@
                     this.showProblemsDialog(`Couldn't import ${file.name}: nothing was imported`, res.error, res.problems);
                     return;
                 }
-                await wc.replaceAll(new Map(Object.entries(res.files)), { name: file.name });
+                await wc.replaceAll(new Map(Object.entries(res.files)), { name: file.name, zip: true });
                 this.importedDigest = res.result.digest;
             } catch (err) {
                 this.showProblemsDialog(`Couldn't import ${file.name}: nothing was imported, and the working copy is as it was`, err.message, []);
@@ -1352,9 +1352,20 @@
                 this.showConflictDialog(err.paths, []);
             } else if (err instanceof root.KeyStore.MissingKeyError) {
                 this.showProblemsDialog(`${what}: no anonymizer key`, err.message, []);
+            } else if (err instanceof root.KeyStore.KeyReuseRefused) {
+                this.notify(err.message, 'info');
             } else {
                 this.showProblemsDialog(`${what} failed`, err.message || String(err), []);
             }
+        }
+
+        /**
+         * confirmKeyReuse asks the person before anonymizing with a key made
+         * for another library with this id (LibrarySteps.libraryKey).
+         */
+        confirmKeyReuse(info) {
+            const { describeOrigin } = root.KeyStore;
+            return Promise.resolve(window.confirm(`This browser's anonymizer key for library id ${info.id} was made, imported or last confirmed for ${describeOrigin(info.keyFor)}, but the library open now is ${describeOrigin(info.here)}.\n\nThe key is found by the id in library.yaml, and a zip (or any copy) can carry any id. Anonymizing a library someone else made with your key would show them the fakes your key gives values they chose, so they could recognise those values in what you publish.\n\nUse this key for this library? Only say yes if it is the same library (for example one you exported and imported again). Yes records this library as the key's.`));
         }
 
         /** approveCurrent approves the open sample (or the whole parser): diff, then confirm. */
@@ -1500,7 +1511,7 @@
                 for (;;) {
                     const ctx = await this.stepContext();
                     const run = kind === 'zip' ? root.LibrarySteps.exportZip : root.LibrarySteps.exportReports;
-                    const r = await run(ctx, opts);
+                    const r = await run(ctx, Object.assign({}, opts, { confirmKeyReuse: (info) => this.confirmKeyReuse(info) }));
                     if (r.status === 'error') {
                         this.showProblemsDialog(`Couldn't run ${what}; nothing was exported`, r.error, r.problems);
                         return;
@@ -1539,7 +1550,9 @@
                     if (!(await this.applyBlockChoices(plan))) {
                         return;
                     }
-                    opts = plan.anonymize.length > 0 && plan.mode === 'export' ? { anonymize: true, by: plan.by } : {};
+                    // Anonymizing on the way out, once chosen, stays chosen
+                    // for the runs after it.
+                    opts = root.LibrarySteps.wayOutOptions(opts, plan);
                 }
             } catch (err) {
                 this.stepFailed(`Exporting (${what})`, err);
@@ -1563,7 +1576,7 @@
             }
             if (plan.anonymize.length > 0 && plan.mode === 'in-place') {
                 const paths = [...new Set(plan.anonymize.map(Dialogs.anonymizePath))].sort();
-                const r = await root.LibrarySteps.anonymizeInPlace(await this.stepContext(), paths, { by: plan.by });
+                const r = await root.LibrarySteps.anonymizeInPlace(await this.stepContext(), paths, { by: plan.by, confirmKeyReuse: (info) => this.confirmKeyReuse(info) });
                 if (r.status === 'error') {
                     this.showProblemsDialog('Couldn\'t anonymize; nothing was written', r.error, r.problems);
                     return false;
@@ -1588,16 +1601,24 @@
                 return;
             }
             const ctx = await this.stepContext();
-            const have = (await ctx.keys.getKey(ctx.libraryId)) !== null;
+            const { sameOrigin, describeOrigin } = root.KeyStore;
+            const entry = await ctx.keys.getEntry(ctx.libraryId);
+            const have = entry !== null;
             const runs = have ? (await ctx.keys.runs(ctx.libraryId)).length : 0;
+            const here = await ctx.session.store.origin();
             const body = el('div', {},
                 el('p', { text: `Library ${this.loaded.name || ''} (id ${ctx.libraryId}).` }),
                 el('p', { text: have ? `This browser has its anonymizer key, and keeps ${runs} anonymization${runs === 1 ? '' : 's'}' originals and reverse mappings.` : 'This browser has no anonymizer key for it. Anonymizing needs one: create one, or import the key file the gottp command (gottp anonymize key export) or another browser exported, so the fakes match earlier ones.' }),
-                el('p', { class: 'lib-muted', text: 'The key, originals and mappings stay in this browser, by library id: never in the library, its folder or a zip.' }));
+                have ? el('p', { class: sameOrigin(entry.origin, here) ? 'lib-muted' : 'lib-fail-text', text: sameOrigin(entry.origin, here)
+                    ? `The key was made for this library (${describeOrigin(here)}).`
+                    : `The key was made, imported or last confirmed for ${describeOrigin(entry.origin)}, not this library (${describeOrigin(here)}): anonymizing asks first.` }) : null,
+                el('p', { class: 'lib-muted', text: 'The key, originals and mappings stay in this browser, by library id: never in the library, its folder or a zip. Export originals… saves them to a file of your own (it holds real values: keep it out of the library); Discard originals drops them for good.' }));
             const choice = await this.stepDialog('Anonymizer key', body, [
                 { text: 'New key', value: 'new', disabled: have },
                 { text: 'Export key file…', value: 'export', disabled: !have },
                 { text: 'Import key file…', value: 'import', disabled: have },
+                { text: 'Export originals…', value: 'export-originals', disabled: runs === 0 },
+                { text: 'Discard originals', value: 'discard-originals', disabled: runs === 0 },
                 { text: 'Close', value: null, primary: true },
             ]);
             try {
@@ -1614,6 +1635,16 @@
                 } else if (choice === 'import') {
                     this.ui.keyInput.value = '';
                     this.ui.keyInput.click();
+                } else if (choice === 'export-originals') {
+                    const out = await root.LibrarySteps.exportOriginals(ctx);
+                    this.download(out.data, out.fileName, 'application/json');
+                    this.notify(`Exported ${out.runs} anonymization${out.runs === 1 ? '' : 's'}' originals and reverse mappings: they hold real values, so keep the file private and out of the library.`, 'warning');
+                } else if (choice === 'discard-originals') {
+                    if (!window.confirm(`Discard the originals and reverse mappings of ${runs} anonymization${runs === 1 ? '' : 's'} of this library from this browser? They can't be recovered afterwards (export them first to keep a copy). The key stays.`)) {
+                        return;
+                    }
+                    const n = await root.LibrarySteps.discardOriginals(ctx);
+                    this.notify(`Discarded the originals and reverse mappings of ${n} anonymization${n === 1 ? '' : 's'}.`, 'success');
                 }
             } catch (err) {
                 this.stepFailed('Anonymizer key', err);
