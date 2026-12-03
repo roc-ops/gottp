@@ -1,0 +1,9 @@
+          Mac Address Table
+-------------------------------------------
+
+Vlan    Mac Address       Type        Ports
+----    -----------       --------    -----
+  10    02:00:5e:00:01:0a DYNAMIC     Gi1/0/1
+  10    02:00:5e:00:01:0b DYNAMIC     Gi1/0/2
+  20    02:00:5e:00:02:01 STATIC      Gi1/0/24
+Total Mac Addresses for this criterion: 3

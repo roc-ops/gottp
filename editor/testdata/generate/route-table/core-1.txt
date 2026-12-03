@@ -1,0 +1,7 @@
+Codes: C - connected, S - static, O - OSPF
+Gateway of last resort is 192.0.2.254 to network 0.0.0.0
+
+S*    0.0.0.0/0 [1/0] via 192.0.2.254
+      198.51.100.0/24 is variably subnetted, 2 subnets, 2 masks
+C        198.51.100.0/30 is directly connected, GigabitEthernet0/0
+O        203.0.113.0/24 [110/2] via 198.51.100.2, 00:01:02, GigabitEthernet0/0
