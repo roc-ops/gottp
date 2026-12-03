@@ -1,5 +1,5 @@
 // Tests for editor/js/generate-core.js and editor/js/generate-webllm.js: the
-// heuristic generator, candidate checks over the real engine (the committed
+// heuristic generator, candidate checks over the real engine (the built
 // gottp.wasm, loaded by ./engine.js), ranking, the model-facing text, the
 // ModelRunner (through fakes; no model is downloaded) and provenance. Run
 // from the repo root:

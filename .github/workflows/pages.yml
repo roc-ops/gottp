@@ -36,6 +36,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.24'
+          cache-dependency-path: editor/wasm/go.sum
 
       # The editor stamps approvals with GOTTP_VERSION (bridge.Version). It
       # is the release tag: the tag pushed, or the release tag (vX.Y.Z) on
@@ -63,6 +64,8 @@ jobs:
             echo "Deployed the editor built as gottp **$v**: it approves with that version." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # gottp.wasm and wasm_exec.js are not committed (#425): the deploy
+      # builds them, before the stamp step and the upload.
       - name: Build WASM files
         working-directory: editor
         env:

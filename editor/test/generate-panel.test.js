@@ -1,6 +1,6 @@
 // Tests for editor/js/generate-panel.js, the Generate panel's logic with no
 // DOM: the candidate pipeline (a fake ModelRunner and the real engine, the
-// committed gottp.wasm through ./engine.js), the hybrid only when the
+// built gottp.wasm through ./engine.js), the hybrid only when the
 // heuristic's draft fails gate 1, refining, save enablement, the reference
 // doc cut to the model's context window, and provenance. No model is
 // downloaded. Run from the repo root:
