@@ -265,6 +265,18 @@ func ScanValues(fsys fs.FS, opts *Options) (*Result, []FoundValue, error) {
 			kinds[f.value] = f.Kind
 		}
 	}
+	// A host-shaped word of a description or username is a host name
+	// value of its own (as the anonymizer takes it).
+	for _, v := range sortedStrings(kinds) {
+		if k := kinds[v]; k != KindDescription && k != KindUsername {
+			continue
+		}
+		for _, w := range hostShapedWords(v) {
+			if _, ok := kinds[w]; !ok {
+				kinds[w] = KindHostname
+			}
+		}
+	}
 	out := make([]FoundValue, 0, len(kinds))
 	for v, k := range kinds {
 		out = append(out, FoundValue{Kind: k, Value: v})

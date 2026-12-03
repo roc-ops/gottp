@@ -668,6 +668,22 @@ func (r *anonRun) collect() bool {
 			r.where[f.value] = f.File
 		}
 	}
+	// A host-shaped word of a description or username ("core-rtr1" in
+	// "uplink to core-rtr1") is a host name value of its own, replaced
+	// wherever it stands on its own, unless it is a value already or
+	// accepted.
+	for _, v := range sortedStrings(open) {
+		if k := open[v]; k != KindDescription && k != KindUsername {
+			continue
+		}
+		for _, w := range hostShapedWords(v) {
+			if _, ok := open[w]; ok || accepted[w] {
+				continue
+			}
+			open[w] = KindHostname
+			r.where[w] = r.where[v]
+		}
+	}
 	kept := 0
 	for v := range accepted {
 		if _, ok := open[v]; !ok {
@@ -776,6 +792,16 @@ func (r *anonRun) collect() bool {
 	return true
 }
 
+// sortedStrings returns the keys of m, sorted.
+func sortedStrings(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // identity names the value a string is, so notations of one value are
 // one: an IPv6 address in any notation or case, a MAC in any notation, an
 // IPv4 address with or without leading zeros.
@@ -821,8 +847,18 @@ func byValue(v string) bool {
 // glueChecked are the kinds whose copies glued to other letters or digits
 // ("core-rtr1x") still count as the real value. A username or description
 // is often an everyday word ("admin" in "administratively", "Management"
-// in "vrf management"), so its glued copies don't.
+// in "vrf management"), so its glued copies don't, unless it is shaped
+// like a host name (GlueChecked).
 var glueChecked = map[string]bool{KindHostname: true, KindDomain: true, KindEmail: true, KindSecret: true}
+
+// GlueChecked reports whether a value's copies glued to other letters or
+// digits ("core-rtr1x") count as the value: for the glueChecked kinds, and
+// for any value shaped like a host name (letters and digits joined by "-",
+// "." or "_", with a digit), whatever its kind, so a description
+// "core-rtr1" gets the check too. "admin" and "Management" don't.
+func GlueChecked(kind, value string) bool {
+	return glueChecked[kind] || hostShaped(value)
+}
 
 // rewrite replaces in text the values at the given places, and every
 // by-value original (byValue) wherever it stands on its own, in any case: a
@@ -830,8 +866,8 @@ var glueChecked = map[string]bool{KindHostname: true, KindDomain: true, KindEmai
 // each place the longest wins, and an exact copy before one in another
 // case. It returns the new text, the originals replaced, and the by-value
 // originals still in the text outside the replaced spans (a real value
-// left behind): a copy standing on its own, or, for the glueChecked kinds,
-// one glued to other letters or digits ("core-rtr1x"), in any case.
+// left behind): a copy standing on its own, or, for the glueChecked kinds
+// and host-shaped values (GlueChecked), one glued to other letters or digits ("core-rtr1x"), in any case.
 func (r *anonRun) rewrite(text string, at []occ) (string, map[string]bool, []string) {
 	var occs []occ
 	for _, o := range at {
@@ -893,7 +929,7 @@ func (r *anonRun) rewrite(text string, at []occ) (string, map[string]bool, []str
 		if !byValue(o) {
 			continue
 		}
-		glued := glueChecked[r.kinds[o]]
+		glued := GlueChecked(r.kinds[o], o)
 		for _, k := range keptSpans {
 			if leftIn(out, k[0], k[1], o, glued) {
 				left = append(left, o)
@@ -917,8 +953,9 @@ func leftIn(out string, from, to int, v string, glued bool) bool {
 
 // HoldsCopy reports whether text holds a copy of a value of the given kind
 // that the anonymizer's leftover rule counts as the value: one in any case
-// standing on its own, or, for a host name, domain, email or secret, one
-// glued to other letters or digits too ("CORE-RTR1", "core-rtr1x"). A value
+// standing on its own, or, for a host name, domain, email or secret, or a
+// value of any kind shaped like a host name (GlueChecked), one glued to
+// other letters or digits too ("CORE-RTR1", "core-rtr1x"). A value
 // shorter than four characters, or all digits, is never counted (it is too
 // likely to stand for something else).
 func HoldsCopy(text, kind, value string) bool {
@@ -934,7 +971,7 @@ func HoldsAnyCopy(text string, values []FoundValue) bool {
 			continue
 		}
 		for _, m := range ft.matches(v.Value) {
-			if glueChecked[v.Kind] || bounded(text, m[0], m[1]) {
+			if GlueChecked(v.Kind, v.Value) || bounded(text, m[0], m[1]) {
 				return true
 			}
 		}

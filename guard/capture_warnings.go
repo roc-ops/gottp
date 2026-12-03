@@ -16,6 +16,32 @@ var deviceNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(?:[-._][A-Za-z0-9]+
 // alnumWordRe is a single word of letters and digits ("NYCCORE01").
 var alnumWordRe = regexp.MustCompile(`^[A-Za-z0-9]+$`)
 
+// hostShaped reports whether w is shaped like a host name: letters and
+// digits joined by "-", "." or "_", starting with a letter, with a digit
+// ("core-rtr1", "edge_sw2", "r1.example"). An everyday word ("admin",
+// "Management") never is. The anonymizer's glued-copy check
+// (glueCheckedValue) and the words it takes out of a description or
+// username (hostShapedWords) use it, and so does looksLikeHostname.
+func hostShaped(w string) bool {
+	return deviceNameRe.MatchString(w) && strings.ContainsAny(w, "0123456789")
+}
+
+// hostShapedWords returns the words of v (split at white space, with
+// surrounding punctuation and a sentence's final dot trimmed) that are
+// shaped like a host name (hostShaped), in order, each once.
+func hostShapedWords(v string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range strings.Fields(v) {
+		w = strings.TrimRight(strings.Trim(w, ",;:()[]{}<>\"'`!?"), ".")
+		if hostShaped(w) && !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
 // looksLikeHostname reports whether w, one word of a captured value, looks
 // like a host name: a single word of letters and digits holding both
 // ("NYCCORE01", "rtr01", "SW01"), a device name with a digit or an
@@ -32,7 +58,7 @@ func looksLikeHostname(w string) bool {
 	if alnumWordRe.MatchString(w) {
 		return digit && letter
 	}
-	if deviceNameRe.MatchString(w) && (digit || strings.Contains(w, "_")) {
+	if hostShaped(w) || (deviceNameRe.MatchString(w) && strings.Contains(w, "_")) {
 		return true
 	}
 	return hostnameRe.FindString(w) == w
