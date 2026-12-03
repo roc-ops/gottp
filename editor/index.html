@@ -321,29 +321,23 @@
                 <div id="template-editor" class="editor-container"></div>
             </div>
 
-            <!-- Library parser pane: the engine's verdict and the approved
-                 output, beside the result; only while a library is open -->
-            <div class="pane-container library-approved-pane" id="library-approved-pane" data-pane="parser" hidden>
-                <div class="pane-header">
-                    <button class="pane-collapse" data-collapse="parser" title="Collapse" aria-label="Collapse Parser pane">‹</button>
-                    <span class="pane-title">Parser</span>
-                    <div class="pane-controls">
-                        <button class="action-button library-approve-button" id="library-approve-sample-btn" title="Approve the open sample's output: shows the diff, then asks">Approve sample</button>
-                        <button class="action-button library-approve-button" id="library-approve-parser-btn" title="Approve every sample of the parser: shows the diff, then asks">Approve parser</button>
-                    </div>
-                </div>
-                <button class="pane-strip" data-expand="parser" title="Expand Parser"><span>Parser</span></button>
-                <div class="library-approved-body">
-                    <div class="library-approved-title">Approved output</div>
-                    <pre id="library-approved" class="library-approved"></pre>
-                </div>
-            </div>
-
             <!-- Output Pane -->
             <div class="pane-container" data-pane="output">
-                <div class="pane-header">
+                <div class="pane-header output-header">
                     <button class="pane-collapse" data-collapse="output" title="Collapse" aria-label="Collapse Output pane">‹</button>
-                    <span class="pane-title">Output</span>
+                    <div class="output-tabs" role="tablist" aria-label="Output">
+                        <button class="output-tab" id="output-tab-result" role="tab" data-tab="result" aria-selected="true" aria-controls="output-display">Result</button>
+                        <!-- Library mode shows and hides this (its id is the old
+                             parser pane's): the approved output and the compare -->
+                        <span id="library-approved-pane" class="output-library-tabs" hidden>
+                            <button class="output-tab" id="output-tab-approved" role="tab" data-tab="approved" aria-selected="false" aria-controls="output-approved" title="The approved output of the open sample">Approved</button>
+                            <button class="output-tab" id="output-tab-diff" role="tab" data-tab="diff" aria-selected="false" aria-controls="output-diff" title="The engine's compare with the approved output (runs on Save)">Diff</button>
+                        </span>
+                    </div>
+                    <span class="output-library-actions" hidden>
+                        <button class="action-button library-approve-button" id="library-approve-sample-btn" title="Approve the open sample's output: shows the diff, then asks">Approve sample</button>
+                        <button class="action-button library-approve-button" id="library-approve-parser-btn" title="Approve every sample of the parser: shows the diff, then asks">Approve parser</button>
+                    </span>
                     <select id="output-format" class="format-select" title="Output format">
                         <option value="json">JSON</option>
                         <option value="yaml">YAML</option>
@@ -358,8 +352,14 @@
                     <span id="output-stats" class="pane-stats"></span>
                 </div>
                 <button class="pane-strip" data-expand="output" title="Expand Output"><span>Output</span></button>
-                <div id="output-display" class="output-container">
+                <div id="output-display" class="output-container" role="tabpanel" aria-labelledby="output-tab-result">
                     <div style="padding: 12px; color: var(--text-secondary);">Results will appear here after processing...</div>
+                </div>
+                <div id="output-approved" class="output-body" role="tabpanel" aria-labelledby="output-tab-approved" hidden>
+                    <pre id="library-approved" class="library-approved"></pre>
+                </div>
+                <div id="output-diff" class="output-body" role="tabpanel" aria-labelledby="output-tab-diff" hidden>
+                    <div id="library-diff" class="library-diff"></div>
                 </div>
             </div>
             </div>

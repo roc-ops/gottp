@@ -203,6 +203,72 @@
     }
 
     /**
+     * The Output pane's tabs: Result (the output editor), and in library
+     * mode Approved and Diff. Library mode shows and hides the Approved and
+     * Diff tabs through #library-approved-pane's hidden attribute; when they
+     * go, Result is selected again.
+     */
+    class OutputTabs {
+        constructor() {
+            this.libraryTabs = document.getElementById('library-approved-pane');
+            this.actions = document.querySelector('.output-library-actions');
+            this.tabs = Array.from(document.querySelectorAll('.output-tab[data-tab]'));
+            this.bodies = {
+                result: document.getElementById('output-display'),
+                approved: document.getElementById('output-approved'),
+                diff: document.getElementById('output-diff'),
+            };
+            this.tab = 'result';
+            for (const t of this.tabs) {
+                t.addEventListener('click', () => this.select(t.dataset.tab));
+            }
+            this.observer = new MutationObserver(() => {
+                if (this.libraryTabs.hidden && this.tab !== 'result') {
+                    this.select('result');
+                } else {
+                    this.select(this.tab);
+                }
+            });
+            this.observer.observe(this.libraryTabs, { attributes: true, attributeFilter: ['hidden'] });
+            this.select('result');
+        }
+
+        current() {
+            return this.tab;
+        }
+
+        available(tab) {
+            if (tab === 'result') {
+                return true;
+            }
+            return (tab === 'approved' || tab === 'diff') && !this.libraryTabs.hidden;
+        }
+
+        select(tab) {
+            const next = this.available(tab) ? tab : 'result';
+            this.tab = next;
+            for (const t of this.tabs) {
+                const on = t.dataset.tab === next;
+                t.setAttribute('aria-selected', on ? 'true' : 'false');
+                t.classList.toggle('active', on);
+                t.tabIndex = on ? 0 : -1;
+            }
+            for (const [id, body] of Object.entries(this.bodies)) {
+                if (body) {
+                    body.hidden = id !== next;
+                }
+            }
+            // The approve buttons belong to the approved output and its compare.
+            if (this.actions) {
+                this.actions.hidden = next === 'result';
+            }
+            if (next === 'result' && typeof outputEditor !== 'undefined' && outputEditor) {
+                outputEditor.layout();
+            }
+        }
+    }
+
+    /**
      * The shell: top bar (File menu, breadcrumb, palette button), the rail
      * and its side panel, and the command registry the palette searches.
      */
@@ -553,6 +619,7 @@
         filterCommands,
         CommandPalette: typeof document !== 'undefined' ? CommandPalette : undefined,
         Shell: typeof document !== 'undefined' ? Shell : undefined,
+        OutputTabs: typeof document !== 'undefined' ? OutputTabs : undefined,
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

@@ -45,6 +45,7 @@ class GottpEditor {
             this.layout = new EditorLayout.PaneLayout(document.getElementById('pane-area'));
             // Top bar, rail and side panels, command palette (js/shell.js).
             this.shell = new EditorShell.Shell(this);
+            this.outputTabs = new EditorShell.OutputTabs();
             this.loadWorkspaceFromStorage(); // Load options before setting up listeners
             this.setupEventListeners();
             this.setupKeyboardShortcuts();

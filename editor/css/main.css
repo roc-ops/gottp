@@ -1152,9 +1152,16 @@ body:not(.library-open) .library-empty {
     display: block;
 }
 
+.panel-header .panel-title {
+    flex-shrink: 0;
+}
+
 .panel-header .library-mode-badge {
     font-size: 11px;
     padding: 1px 6px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .library-parser-section {
@@ -1288,16 +1295,79 @@ body:not(.library-open) .library-empty {
     max-width: 180px;
 }
 
-.library-approved-body {
-    flex: 1;
-    overflow: auto;
-    padding: 8px 12px;
+/* Output tabs: Result, and in library mode Approved and Diff. */
+.output-header {
+    flex-wrap: wrap;
+    row-gap: 4px;
+}
+
+.output-header .word-wrap-toggle {
+    margin-left: 10px;
+    margin-right: 0;
+}
+
+.output-header .pane-stats {
+    margin-left: 10px;
+}
+
+.output-tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-right: auto;
+}
+
+.output-library-tabs {
+    display: inline-flex;
+    gap: 2px;
+}
+
+.output-library-tabs[hidden],
+.output-library-actions[hidden],
+.output-container[hidden],
+.output-body[hidden] {
+    display: none;
+}
+
+.output-tab {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 2px 6px;
+}
+
+.output-tab:hover {
+    color: var(--text-primary);
+}
+
+.output-tab.active {
+    color: var(--text-primary);
+    border-bottom-color: var(--accent-color);
+}
+
+.output-library-actions {
+    display: inline-flex;
+    gap: 6px;
+    margin-right: 8px;
+}
+
+.output-library-actions .action-button {
+    padding: 3px 10px;
     font-size: 12px;
 }
 
-.library-approved-title {
-    font-weight: 600;
-    margin: 12px 0 4px;
+.output-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 8px 12px;
+    font-size: 12px;
+    background-color: var(--bg-primary);
 }
 
 .library-approved {
