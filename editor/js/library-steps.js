@@ -475,7 +475,7 @@
     /**
      * saveGenerated is the Generate panel's Save: it takes the panel's
      * platform, software version, command, template, schema, provenance
-     * ({model_id, model_version, generator_version}) and the samples used
+     * ({generator, model_id, model_version, generator_version, allowlist_version, reference_doc: {name, hash}}) and the samples used
      * ([{name, text, expect_empty}]), asks the engine for the derived parser
      * folder and the files (template, schema, manifest and samples: the
      * same file set as MCP save_parser plus the samples, never an approved

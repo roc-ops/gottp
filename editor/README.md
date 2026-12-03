@@ -282,6 +282,9 @@ editor/
 │   ├── shell.js            # Top bar, command palette, rail and side panels, Output tabs
 │   ├── library-store.js    # Parser library stores: folder, working copy, change sets
 │   ├── library-mode.js     # The editor with a parser library open
+│   ├── generate-core.js    # Generation core: heuristic, engine checks, ranking, prompts, provenance
+│   ├── generate-webllm.js  # The WebLLM ModelRunner (WebLLM imported only on the person's click)
+│   ├── generate-panel.js   # The ✨ Generate panel: candidates, failures, refine, schema, save
 │   └── monaco-config.js    # Monaco Editor configuration
 ├── test/
 │   ├── result-path.test.js   # Tests for result-path.js
@@ -290,6 +293,8 @@ editor/
 │   ├── problems.test.js      # Tests for problems.js
 │   ├── inputs.test.js        # Tests for inputs.js (and routing on the real engine)
 │   ├── library-store.test.js # Tests for library-store.js
+│   ├── generate-core.test.js # Tests for generate-core.js and generate-webllm.js (fakes; real engine)
+│   ├── generate-panel.test.js # Tests for generate-panel.js's pipeline (a fake model; real engine)
 │   └── fakes.js              # File System Access and IndexedDB fakes
 ├── testdata/
 │   └── example-library/    # An invented parser library for tests and manual checks
@@ -353,7 +358,9 @@ For more detailed TTP documentation, visit the [GoTTP User Guide](../docs/USER_G
 The source-map navigation helpers in `js/result-path.js`, the pane layout
 maths in `js/layout.js`, the shell helpers in `js/shell.js` (panel width,
 breadcrumb, palette filter), problem collection and the output locators in
-`js/problems.js`, the input naming and order helpers in `js/inputs.js` and
+`js/problems.js`, the input naming and order helpers in `js/inputs.js`, the
+generation core and the Generate panel's pipeline in `js/generate-core.js` and
+`js/generate-panel.js` (with a fake model; no model is downloaded), and
 the parser library stores in
 `js/library-store.js` have Node tests (Node 18 or later, no
 dependencies). From the repository root:

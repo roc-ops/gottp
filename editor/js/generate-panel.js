@@ -665,7 +665,7 @@
             const check = this.current.check;
             const template = this.templateText();
             const gen = check.generator;
-            if (template !== this.current.candidate.template &&
+            if (template !== this.baseline &&
                 !this.confirm(`Template has edits since the ${this.current.candidate.label} candidate was loaded. Save it as a ${gen}-generated parser anyway? It stays unapproved until a person approves it, and gate 1 judges it as generated (the template allowlist applies).`)) {
                 return;
             }
@@ -796,6 +796,8 @@
 
         showCheck() {
             const check = this.current && this.current.check;
+            // A gate 2 failure is fixed in the Schema section: show it.
+            if (check && check.gate2 && !check.gate2.passed && this.ui) this.ui.schemaSection.open = true;
             this.setProblems(check ? failureRows(check, this.current.inputOf) : null);
             this.render();
         }
@@ -855,6 +857,7 @@
             ui.note = el('textarea', { class: 'gen-textarea', rows: '2', placeholder: 'A note for the model (optional), e.g. "speed is a number"', 'aria-label': 'Note for the model' });
             ui.refine = el('button', { class: 'button-secondary', text: 'Refine with feedback', title: 'Send the current failures and your note to the model', onclick: () => this.refine() });
             ui.schemaLine = el('p', { class: 'lib-muted gen-small' });
+            ui.schemaSection = null;
             ui.infer = el('button', { class: 'button-secondary', text: 'Infer schema', title: 'Infer a YANG schema from the template and samples, bind it, and run gate 2', onclick: () => this.inferSchema() });
             ui.unbind = el('button', { class: 'button-secondary', text: 'Unbind', onclick: () => this.unbindSchema() });
             ui.save = el('button', { class: 'button-primary', text: 'Save parser (unapproved)', onclick: () => this.save() });
@@ -868,7 +871,7 @@
                 el('div', { class: 'gen-block gen-row' }, ui.generate, ui.cancel, ui.status),
                 section('Candidates', true, ui.candidates),
                 section('Failures', true, ui.verdict, ui.failures, ui.note, el('div', { class: 'gen-row' }, ui.refine)),
-                section('Schema (optional)', false, ui.schemaLine, el('div', { class: 'gen-row' }, ui.infer, ui.unbind)),
+                ui.schemaSection = section('Schema (optional)', false, ui.schemaLine, el('div', { class: 'gen-row' }, ui.infer, ui.unbind)),
                 el('div', { class: 'gen-block' }, el('div', { class: 'gen-row' }, ui.save, ui.copy), ui.saveWhy),
             );
             this.ui = ui;
@@ -947,7 +950,7 @@
             } else {
                 const g2 = check.gate2 ? (check.gate2.passed ? ', gate 2 passes' : `, gate 2 fails (${check.gate2.failures.length})`) : '';
                 ui.verdict.textContent = (check.gate1.passed ? 'Gate 1 passes' : `Gate 1 fails (${check.gate1.failures.length})`) + g2 + `: ${check.unmatched} unmatched line${check.unmatched === 1 ? '' : 's'}.` +
-                    (check.template !== this.current.candidate.template ? ' (edited by hand)' : '');
+                    (check.template !== this.baseline ? ' (edited by hand)' : '');
                 ui.verdict.classList.add(check.gate1.passed && (!check.gate2 || check.gate2.passed) ? 'pass' : 'fail');
             }
             ui.failures.replaceChildren(...rows.map(r => el('li', {},

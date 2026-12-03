@@ -2008,12 +2008,12 @@
         }
 
         /**
-         * saveGenerated is the save the Generate panel calls (the panel
-         * itself belongs to the LLM generation work): it shows the derived
+         * saveGenerated is the save the Generate panel (js/generate-panel.js)
+         * calls: it shows the derived
          * path, asks before replacing a parser, and writes the template,
          * schema, manifest and samples used, never approved output. req is
          * {platform, software_version, command, template, schema,
-         * provenance: {model_id, model_version, generator_version}, samples:
+         * provenance: {generator, model_id, model_version, generator_version, allowlist_version, reference_doc}, samples:
          * [{name, text, expect_empty}]}. Resolves to the step's result.
          */
         async saveGenerated(req) {
