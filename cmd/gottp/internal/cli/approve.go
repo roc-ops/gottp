@@ -73,6 +73,13 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The write lock, before the library is read: held until the last
+	// file is in place, and released on every return.
+	unlock, err := e.lockFor(root, *dryRun)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	res, err := library.Approve(os.DirFS(root), id, library.ApproveOptions{GottpVersion: version, Accepted: e.now()})
 	var le *parser.LoadError
 	switch {
@@ -286,6 +293,13 @@ func runStamp(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The write lock, before the library is read: held until the last
+	// file is in place, and released on every return.
+	unlock, err := e.lockFor(root, *dryRun)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	paths, typed := selectionPaths(pos)
 	res, err := library.Stamp(os.DirFS(root), &library.StampOptions{Paths: paths, GottpVersion: version})
 	var pe *library.PathError

@@ -11,7 +11,10 @@ import (
 	"github.com/roc-ops/gottp/library"
 )
 
-func runInit(_ context.Context, e *env, args []string) error {
+// initWrite is the write init makes its files with; tests replace it.
+var initWrite = writeFiles
+
+func runInit(_ context.Context, e *env, args []string) (retErr error) {
 	fl := e.flags()
 	name := fl.String("name", "", "library name (default: the folder's name)")
 	desc := fl.String("description", "", "library description")
@@ -30,6 +33,36 @@ func runInit(_ context.Context, e *env, args []string) error {
 	if err := checkEmpty(dir); err != nil {
 		return err
 	}
+	if !*dryRun {
+		// The new library's write lock, so two inits of one folder (or
+		// a writer finding the library half made) can't interleave; then
+		// the folder is checked again under it. The folders init makes
+		// for it are removed again when it fails (after the lock is
+		// released, which the deferred calls' order ensures).
+		made, err := mkdirAllNew(dir)
+		defer func() {
+			if retErr != nil {
+				// Deepest first; a folder another process has put a
+				// file in stays (Remove fails on it).
+				for i := len(made) - 1; i >= 0; i-- {
+					if os.Remove(made[i]) != nil {
+						break
+					}
+				}
+			}
+		}()
+		if err != nil {
+			return err
+		}
+		unlock, err := e.lockFor(dir, false)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if err := checkEmpty(dir); err != nil {
+			return err
+		}
+	}
 	if *name == "" {
 		*name = filepath.Base(dir)
 	}
@@ -41,7 +74,7 @@ func runInit(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return broken("%v", err)
 	}
-	if err := writeFiles(dir, files, *dryRun); err != nil {
+	if err := initWrite(dir, files, *dryRun); err != nil {
 		return err
 	}
 	paths := make([]string, len(files))

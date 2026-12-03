@@ -270,6 +270,13 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The write lock, before the library is read: held until the last
+	// file is in place, and released on every return.
+	unlock, err := e.lockFor(root, *dryRun || !*inPlace)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	id, err := libraryIDOf(root)
 	if err != nil {
 		return err

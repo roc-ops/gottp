@@ -60,3 +60,19 @@ func SetBeforeWrite(f func()) func() {
 	beforeWrite = f
 	return func() { beforeWrite = old }
 }
+
+// SetLockAlive replaces how the library write lock tells whether a process
+// on this host runs, and returns a function restoring it.
+func SetLockAlive(f func(pid int) (alive, known bool)) func() {
+	old := lockAlive
+	lockAlive = f
+	return func() { lockAlive = old }
+}
+
+// SetInitWrite replaces the write init makes its files with, for a test
+// that makes it fail, and returns a function restoring it.
+func SetInitWrite(f func(root string, files []library.File, dryRun bool) error) func() {
+	old := initWrite
+	initWrite = f
+	return func() { initWrite = old }
+}
