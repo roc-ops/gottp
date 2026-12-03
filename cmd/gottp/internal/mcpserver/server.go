@@ -597,7 +597,7 @@ const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed
 // (servedFilesCheck); the parser folder follows it. The rest of the
 // library is still served. Like SelfCheckMessage, it carries no file path,
 // preview, kind or count.
-const LeftOutMessage = "--anonymize: this parser doesn't load, is a multi-input parser (whose sets of captures can't be anonymized yet), or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret or serial), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
+const LeftOutMessage = "--anonymize: this parser doesn't load, is a multi-input parser (whose sets of captures can't be anonymized yet), or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret, serial, AS number or a device name from a command-line prompt), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
 
 // ProblemWithheldMessage replaces a load or problem message of an
 // --anonymize server that would carry a value of a final-check kind when
@@ -668,6 +668,11 @@ func (s *server) anonymizeView(v *view) error {
 	// parser but a model-made, unapproved one, which is never served. One
 	// that doesn't load is in it: its load error quotes its manifest.
 	var checked, broken []string
+	// unapprovedFiles are the sample texts and version evidence of the
+	// parsers that are never served. The device names in their prompts
+	// (guard.PromptValues, which runs no template) are values: a copy of
+	// one in a served file is replaced, or checked.
+	var unapprovedFiles []string
 	for _, p := range sortedKeys(v.raw) {
 		if path.Base(p) != parser.ManifestFile {
 			continue
@@ -684,7 +689,15 @@ func (s *server) anonymizeView(v *view) error {
 		if library.ModelMadeUnapproved(pr.Manifest) {
 			// Never served (needsApproval), so never anonymized: the
 			// anonymizer runs the template, and its time or a limit's
-			// error would tell what the samples hold.
+			// error would tell what the samples hold. Their prompts are
+			// read as text only.
+			for _, sm := range pr.Samples {
+				for _, f := range []string{sm.Path, sm.VersionEvidencePath} {
+					if f != "" {
+						unapprovedFiles = append(unapprovedFiles, f)
+					}
+				}
+			}
 			continue
 		}
 		checked = append(checked, pr.Dir)
@@ -710,11 +723,16 @@ func (s *server) anonymizeView(v *view) error {
 	if err != nil {
 		return err
 	}
+	unapproved, err := guard.PromptValues(v.raw, unapprovedFiles)
+	if err != nil {
+		return failf(v.raw, "--anonymize: can't read the library: %v", err)
+	}
+	values = addValues(values, unapproved)
 	at := s.opts.Now().UTC().Format(time.RFC3339)
 	var left []string
 	var anon []parser.File
 	for len(todo) > 0 {
-		res, err := guard.Anonymize(v.raw, &guard.AnonymizeOptions{Key: s.opts.AnonymizeKey, Paths: todo, ValuesFrom: left, By: "gottp mcp --anonymize", At: at, Limits: v.lim})
+		res, err := guard.Anonymize(v.raw, &guard.AnonymizeOptions{Key: s.opts.AnonymizeKey, Paths: todo, ValuesFrom: left, Values: unapproved, By: "gottp mcp --anonymize", At: at, Limits: v.lim})
 		if v.lim.Exceeded() {
 			return failf(nil, "%s", s.limitMessage())
 		}
@@ -918,6 +936,25 @@ func (s *server) rawValues(v *view, served map[string][]string, dirs []string) (
 		return nil, selfCheckFailed(paths, dirs, nil)
 	}
 	return values, nil
+}
+
+// addValues returns values with each of more whose value isn't among
+// them yet, sorted by value. (A value of more a guard.yaml accepts for
+// the file it was found in is never in it: guard.PromptValues leaves it
+// out.)
+func addValues(values []guard.FoundValue, more []guard.PlacedValue) []guard.FoundValue {
+	have := map[string]bool{}
+	for _, v := range values {
+		have[v.Value] = true
+	}
+	for _, v := range more {
+		if !have[v.Value] {
+			have[v.Value] = true
+			values = append(values, guard.FoundValue{Kind: v.Kind, Value: v.Value})
+		}
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].Value < values[j].Value })
+	return values
 }
 
 // heldCopies returns the samples, not yet in left, whose text, version

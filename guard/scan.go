@@ -294,6 +294,38 @@ func ScanValues(fsys fs.FS, opts *Options) (*Result, []FoundValue, error) {
 			}
 			if !accepted {
 				kinds[w] = KindHostname
+				where[w] = where[v]
+			}
+		}
+	}
+	// The device names in the prompts of the selected samples and version
+	// evidence (PromptHosts) are host name values, as the anonymizer
+	// takes them, unless a guard.yaml accepts them for the file.
+	prompts, err := promptValues(fsys, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, pv := range prompts {
+		if _, ok := kinds[pv.Value]; ok || idx.valueAccepted(pv.Value, pv.file) {
+			continue
+		}
+		kinds[pv.Value] = KindHostname
+		where[pv.Value] = append(where[pv.Value], pv.file)
+	}
+	// The first label (and the other label prefixes, HostLabels) of a
+	// fully-qualified host name is a host name value of its own, as the
+	// anonymizer takes it, under the same acceptance rule.
+	for _, v := range sortedStrings(kinds) {
+		for _, w := range HostLabels(kinds[v], v) {
+			if _, ok := kinds[w]; ok {
+				continue
+			}
+			accepted := len(where[v]) > 0
+			for _, file := range where[v] {
+				accepted = accepted && idx.valueAccepted(w, file)
+			}
+			if !accepted {
+				kinds[w] = KindHostname
 			}
 		}
 	}
@@ -303,6 +335,88 @@ func ScanValues(fsys fs.FS, opts *Options) (*Result, []FoundValue, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Value < out[j].Value })
 	return res, out, nil
+}
+
+// promptValue is a device name of a prompt (PromptHosts) and the file it
+// is in.
+type promptValue struct {
+	Value, file string
+}
+
+// PromptValues returns the device names in the prompts (PromptHosts) of
+// files of fsys, a sample's text or version evidence each, as host name
+// values with the file each is in, in order: the values of the samples of
+// a parser whose template must not run (a generated, unapproved one), for
+// AnonymizeOptions.Values and the final check. A name a guard.yaml of
+// fsys accepts with a scope covering its file is left out, as ScanValues
+// leaves it out. It reads the files as text and runs no template.
+func PromptValues(fsys fs.FS, files []string) ([]PlacedValue, error) {
+	idx, err := acceptanceIndex(fsys)
+	if err != nil {
+		return nil, err
+	}
+	var out []PlacedValue
+	seen := map[string]bool{}
+	for _, f := range files {
+		data, err := fs.ReadFile(fsys, f)
+		if err != nil {
+			return nil, err
+		}
+		for _, w := range PromptHosts(string(data)) {
+			if seen[w+"\x00"+f] || idx.valueAccepted(w, f) {
+				continue
+			}
+			seen[w+"\x00"+f] = true
+			out = append(out, PlacedValue{Kind: KindHostname, Value: w, File: f})
+		}
+	}
+	return out, nil
+}
+
+// promptValues returns the device names in the prompts of the samples and
+// version evidence of fsys's parsers that opts selects (as Scan selects
+// files), with their files, in order.
+func promptValues(fsys fs.FS, opts *Options) ([]promptValue, error) {
+	var paths []string
+	if opts != nil {
+		paths = opts.Paths
+	}
+	selected := func(f string) bool {
+		if len(paths) == 0 {
+			return true
+		}
+		for _, p := range paths {
+			if p == "." || f == p || strings.HasPrefix(f, p+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	var out []promptValue
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != "." && strings.HasPrefix(d.Name(), ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		dir := path.Base(path.Dir(p))
+		if !d.Type().IsRegular() || !selected(p) || (dir != parser.SamplesDir && dir != parser.EvidenceDir) {
+			return nil
+		}
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return err
+		}
+		for _, w := range PromptHosts(string(data)) {
+			out = append(out, promptValue{Value: w, file: p})
+		}
+		return nil
+	})
+	return out, err
 }
 
 // walk lists the regular files of the scanned file system (all but .git
