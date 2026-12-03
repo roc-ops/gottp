@@ -33,7 +33,9 @@
 
     /**
      * The one model offered (#46 measured it). contextTokens is WebLLM's
-     * context window for its prebuilt build; replyTokens the reply budget
+     * context window for its prebuilt build: web-llm 0.2.89's model record
+     * for this id sets overrides.context_window_size to 4096 (checked in
+     * the package's prebuiltAppConfig). replyTokens is the reply budget
      * (the runner's maxTokens).
      */
     const MODEL = {
@@ -365,7 +367,14 @@
             this.modelState = 'none'; // none | loading | ready | failed
             this.modelProgress = null;
             this.candidates = [];
-            this.current = null; // {candidate, check, generator}: what Template shows
+            // {candidate, check, generator, inputOf, key}: the candidate this
+            // panel generated and loaded into Template, for the parser (or
+            // scratch pad) named by key. Only such a template can be saved
+            // as generated; nothing else ever becomes one.
+            this.current = null;
+            // {template, gate2} after Infer schema with no generated
+            // candidate: gate 2's verdict on the open template, feedback only.
+            this.schemaCheck = null;
             this.baseline = null; // the text the panel last put in Template
             this.schema = null; // {module, schema} bound by Infer schema
             this.busy = false;
@@ -442,6 +451,16 @@
             return !!e && (e.generator === 'human' || !!e.human_edited) && this.savedTemplate().trim() !== '';
         }
 
+        /**
+         * generatedShown: Template's candidate is one this panel generated
+         * (or refined) in this session for what is open now. After a switch
+         * of parser, or before any Generate, it is false, whatever text is
+         * in Template: pasted text never becomes a generated template.
+         */
+        generatedShown() {
+            return !!this.current && this.current.key === this.contextKeyNow();
+        }
+
         referenceDoc() {
             const text = this.ui.docText.value;
             if (!text.trim()) return null;
@@ -466,6 +485,7 @@
                 this.current = null;
                 this.baseline = null;
                 this.schema = null;
+                this.schemaCheck = null;
                 this.setProblems(null);
             }
             this.render();
@@ -540,7 +560,8 @@
 
         /** load shows a checked candidate in Template (no question asked). */
         load(c, src) {
-            this.current = { candidate: c, check: c, generator: c.generator, inputOf: src.inputOf };
+            this.current = { candidate: c, check: c, generator: c.generator, inputOf: src.inputOf, key: src.key };
+            this.schemaCheck = null;
             this.baseline = c.template;
             this.setTemplate(c.template);
             this.showCheck();
@@ -628,8 +649,20 @@
                 this.schema = { module: r.module, schema: r.schema };
                 this.app.state.yangModules = Object.assign({}, this.app.state.yangModules || {}, { [r.module]: r.schema });
                 if (typeof this.app.updateYANGModulesList === 'function') this.app.updateYANGModulesList();
-                if (!this.current) {
-                    this.current = { candidate: { label: 'edited', generator: 'heuristic', docUsed: false }, check: null, generator: 'heuristic', inputOf: src.inputOf };
+                if (!this.generatedShown()) {
+                    // No candidate this panel generated is in Template: bind
+                    // the schema only. Gate 2 runs on the open template as
+                    // feedback; the template stays what it is (library
+                    // mode's Save parser saves it), never a generated one.
+                    this.current = null;
+                    this.setTemplate(r.template);
+                    const c = await GC.checkCandidate(this.engine, Object.assign({}, src.check, { schema: r.schema }), r.template, { generator: 'model' });
+                    this.schemaCheck = { template: r.template, gate2: c.error ? null : c.gate2, error: c.error };
+                    const ok = !c.error && c.gate2 && c.gate2.passed;
+                    if (!ok && this.ui) this.ui.schemaSection.open = true;
+                    this.render();
+                    this.app.showNotification(`Bound schema ${r.module}: gate 2 ${c.error ? `not checked (${c.error})` : ok ? 'passes' : 'fails'} on the open template. Generate a template to save one from this panel.`, ok ? 'success' : 'warning');
+                    return;
                 }
                 this.baseline = r.template;
                 this.setTemplate(r.template);
@@ -646,6 +679,7 @@
             if (!this.schema || this.busy) return;
             const mod = this.schema.module;
             this.schema = null;
+            this.schemaCheck = null;
             if (this.app.state.yangModules && this.app.state.yangModules[mod] !== undefined) {
                 delete this.app.state.yangModules[mod];
                 if (typeof this.app.updateYANGModulesList === 'function') this.app.updateYANGModulesList();
@@ -662,6 +696,7 @@
                 if (st.reason) this.app.showNotification(st.reason, 'warning');
                 return;
             }
+            if (!this.generatedShown() || !this.current.check) return;
             const check = this.current.check;
             const template = this.templateText();
             const gen = check.generator;
@@ -829,7 +864,7 @@
             const lib = this.app.library;
             return saveState({
                 libraryOpen: this.libraryOpen(), parserOpen: !!entry, busy: this.busy,
-                check: this.current && this.current.check, template: this.templateText(), schemaBound: !!this.schema,
+                check: this.generatedShown() ? this.current.check : null, template: this.templateText(), schemaBound: !!this.schema,
                 sampleEdits: !!entry && lib.changedFiles(entry.parser.path).some(f => f.path !== entry.template),
             });
         }
@@ -966,7 +1001,14 @@
 
             // Schema.
             const fileSchema = entry && entry.schema;
-            ui.schemaLine.textContent = this.schema ? `Bound: ${this.schema.module} (gate 2 runs on every sample).`
+            const sc = this.schemaCheck;
+            const scText = !sc ? ''
+                : sc.template !== this.templateText() ? ' Template has changed since gate 2 ran on it.'
+                    : sc.error ? ` Gate 2 didn't run: ${sc.error}.`
+                        : sc.gate2 && sc.gate2.passed ? ' Gate 2 passes on the open template.'
+                            : ` Gate 2 fails on the open template (${(sc.gate2 && sc.gate2.failures.length) || 0}).`;
+            ui.schemaLine.textContent = this.schema && !this.generatedShown() ? `Bound: ${this.schema.module}, for gate 2 feedback only.${scText} Save here needs a template this panel generated; library mode's Save parser saves the open template as it is.`
+                : this.schema ? `Bound: ${this.schema.module} (gate 2 runs on every sample).`
                 : fileSchema ? `The parser has a schema.yang: gate 2 runs against it. Infer schema replaces it on Save.`
                     : 'No schema: only gate 1 runs. Infer schema derives one from the template and samples and binds it (gate 2).';
             ui.infer.disabled = this.busy || !!src.error;

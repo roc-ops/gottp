@@ -301,3 +301,49 @@ func TestSaveGeneratedRecordsTrueProvenance(t *testing.T) {
 		})
 	}
 }
+
+// A heuristic save over a parser whose samples pass against their approved
+// outputs is unapproved, like a model's: the approved outputs were a
+// person's verdict on the earlier template, not this one.
+func TestSaveGeneratedHeuristicIsUnapproved(t *testing.T) {
+	lib := runnerLibrary()
+	if c := checkFor(t, runTests(t, lib, nil), pInterfaces); !c.Passed {
+		t.Fatalf("fixture: want %s passing before the save, got %+v", pInterfaces, c)
+	}
+	req := &library.GeneratedParser{
+		Platform: "Example OS", SoftwareVersion: "1.2(3)A", Command: "show interfaces brief",
+		Template:   string(lib[pInterfaces+"/template.ttp"].Data),
+		Provenance: library.GeneratedProvenance{Generator: parser.GeneratorHeuristic, GeneratorVersion: "generate-core/1"},
+		Samples: []library.GeneratedSample{
+			{Name: "edge-1", Text: lib[pInterfaces+"/samples/edge-1.txt"].Data},
+			{Name: "edge-2", Text: lib[pInterfaces+"/samples/edge-2.txt"].Data},
+		},
+		Created: generatedAt,
+	}
+	res, err := library.SaveGenerated(lib, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := overlayOf(lib, res.Files)
+	c := checkFor(t, runTests(t, after, nil), pInterfaces)
+	if !c.Unapproved || c.Passed {
+		t.Fatalf("want a heuristic save unapproved and not passed, got %+v", c)
+	}
+	for _, s := range c.Samples {
+		if s.Status != parser.StatusUnapproved {
+			t.Errorf("sample %s: status %q, want unapproved", s.Sample, s.Status)
+		}
+	}
+	if c := checkFor(t, runTests(t, after, &library.TestOptions{SkipUnapproved: true}), pInterfaces); !c.Unapproved {
+		t.Fatalf("SkipUnapproved: want unapproved, got %+v", c)
+	}
+	// A person's approval makes it pass.
+	ar, err := library.Approve(after, mustID(t, pInterfaces), library.ApproveOptions{GottpVersion: "v0.5.0", Accepted: stampAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyFiles(after, ar.Files)
+	if c := checkFor(t, runTests(t, after, nil), pInterfaces); c.Unapproved || !c.Passed {
+		t.Fatalf("an approved heuristic parser passes, got %+v", c)
+	}
+}

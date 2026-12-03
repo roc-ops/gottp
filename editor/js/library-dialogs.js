@@ -20,7 +20,7 @@
     /**
      * verdictOf reads a check result as `gottp test` prints it: pass, fail,
      * unapproved (a sample has no approved output), model-unapproved (the
-     * test run found the template model-made and not yet approved by a
+     * test run found the template generated and not yet approved by a
      * person: neither pass nor fail), or unknown (no result).
      */
     function verdictOf(check) {
@@ -71,7 +71,7 @@
         if (result.gottp_version === '(devel)') {
             wrap.append(el('p', { class: 'lib-fail-text', text: 'This editor is a development build: it has no gottp version to stamp, so approving will be refused. Use an editor built with a version (make -C editor wasm GOTTP_VERSION=<version>) or the gottp command.' }));
         }
-        // A model-made template's captured values the guard would miss
+        // A generated template's captured values the guard would miss
         // (capture_warnings): by variable and kind, never a value. They
         // don't block: the person can add a sensitive: tag, or approve
         // anyway.
@@ -82,7 +82,7 @@
                 ul.append(el('li', { class: 'lib-fail-item' }, el('code', { text: w.variable }), el('span', { text: ` captures values that look like ${/^[aeiou]/.test(w.kind) ? 'an' : 'a'} ${w.kind}` })));
             }
             wrap.append(el('div', { class: 'lib-approve-warnings' },
-                el('p', { class: 'lib-fail-text', text: 'Warning: a model made this template, and these variables capture values that look like ones the sample guard flags, but have neither a name the guard knows nor a sensitive: tag, so the guard and the anonymizer won\'t find their values. Add a tag to manifest.yaml (sensitive:), or approve anyway.' }),
+                el('p', { class: 'lib-fail-text', text: 'Warning: this template was generated (a model or the heuristic generator chose its variable names), and these variables capture values that look like ones the sample guard flags, but have neither a name the guard knows nor a sensitive: tag, so the guard and the anonymizer won\'t find their values. Add a tag to manifest.yaml (sensitive:), or approve anyway.' }),
                 ul));
         }
         for (const c of result.changes) {

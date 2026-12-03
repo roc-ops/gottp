@@ -79,7 +79,7 @@
         pass: 'passes',
         fail: 'fails',
         unapproved: 'has unapproved samples',
-        'model-unapproved': 'unapproved: a model made its template and no person has approved it (neither pass nor fail until approved)',
+        'model-unapproved': 'unapproved: its template was generated (by a model or the heuristic generator) and no person has approved it (neither pass nor fail until approved)',
         unknown: 'not checked',
     };
 

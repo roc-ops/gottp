@@ -188,14 +188,15 @@ func TestMCPModelMadeTemplateNeedsAPerson(t *testing.T) {
 		t.Fatalf("run_tests with a report of a model-made template: %+v", r)
 	}
 
-	// The test is provenance: a model or hybrid template, not edited by a
-	// person, with no accepted time.
+	// The test is provenance: a generated template (heuristic, model or
+	// hybrid), not edited by a person, with no accepted time.
 	for prov, blocked := range map[string]bool{
-		"  generator: model\n  allowlist_version: 2\n":                                       true,
-		"  generator: hybrid\n  allowlist_version: 2\n":                                      true,
-		"  generator: model\n  allowlist_version: 2\n  human_edited: true\n":                 false,
-		"  generator: model\n  allowlist_version: 2\n  accepted: \"2026-12-01T09:00:00Z\"\n": false,
-		"  generator: heuristic\n  allowlist_version: 2\n":                                   false,
+		"  generator: model\n  allowlist_version: 2\n":                                           true,
+		"  generator: hybrid\n  allowlist_version: 2\n":                                          true,
+		"  generator: model\n  allowlist_version: 2\n  human_edited: true\n":                     false,
+		"  generator: model\n  allowlist_version: 2\n  accepted: \"2026-12-01T09:00:00Z\"\n":     false,
+		"  generator: heuristic\n  allowlist_version: 2\n":                                       true,
+		"  generator: heuristic\n  allowlist_version: 2\n  accepted: \"2026-12-01T09:00:00Z\"\n": false,
 		"  generator: human\n": false,
 	} {
 		root := hostsLibrary(t, prov)

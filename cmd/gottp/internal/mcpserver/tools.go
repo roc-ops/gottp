@@ -64,11 +64,12 @@ func checkSize(what string, v *string) error {
 }
 
 // needsApproval returns p's folder when responses may not carry its
-// samples or what is built from them: its template is model-made and
-// unapproved (library.ModelMadeUnapproved; save_parser always drops
+// samples or what is built from them: its template was generated (heuristic,
+// model or hybrid) and no person has approved it
+// (library.ModelMadeUnapproved; save_parser always drops
 // provenance.accepted). An --anonymize server withholds them too: the
 // anonymizer finds values through the template's variable names, which
-// the model chose, so a model-made template can hide a value from it.
+// the generator chose, so a generated template can hide a value from it.
 func (s *server) needsApproval(p *parser.Parser) string {
 	if library.ModelMadeUnapproved(p.Manifest) {
 		return p.Dir
@@ -77,14 +78,14 @@ func (s *server) needsApproval(p *parser.Parser) string {
 }
 
 func (s *server) register() {
-	addTool(s, ToolListParsers, "List the library's parsers as a platform → software version → command tree, each with its test status (pass, fail or unapproved; a parser whose current template a model made and no person has approved is unapproved, with no pass or fail), plus the library id and digest.", s.listParsers)
+	addTool(s, ToolListParsers, "List the library's parsers as a platform → software version → command tree, each with its test status (pass, fail or unapproved; a parser whose current template was generated, by a model or the heuristic generator, and no person has approved is unapproved, with no pass or fail), plus the library id and digest.", s.listParsers)
 	addTool(s, ToolReadParser, "Read one parser: its manifest, template, schema, and each sample with its text, version evidence and approved output.", s.readParser)
 	addTool(s, ToolParse, "Run gate 1 and gate 2 on one sample and return the output (never compares). The template is the stored one, or a draft you pass; the sample is one of the parser's samples, or text you pass.", s.parse)
 	addTool(s, ToolCheck, "Check a stored parser, or a draft template (and schema) against a stored parser's samples: gate 1, gate 2 and the compare with each approved output. A failing parser is a successful result holding failure reports.", s.check)
 	addTool(s, ToolInferSchema, "Infer a parser's schema.yang (and the template's yang= binding) from its template, stored or draft, and the output of every sample. Returns the text; writes nothing.", s.inferSchema)
-	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named. A parser whose current template a model made and no person has approved is reported unapproved only: no sample results, failures or reports.", s.runTests)
+	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only: no sample results, failures or reports.", s.runTests)
 	if s.opts.AllowWrite {
-		addTool(s, ToolSaveParser, "Save a parser's template, schema and manifest fields (platform, software version, command, model provenance, sensitive tags), creating its folder if needed. Refused, before any gate runs, over an existing parser whose samples are not returned over MCP (the sample guard blocks them, or its template is model-made and unapproved). Refused unless gate 1 and gate 2 pass on every sample the parser has (a new parser with no samples only has to compile and validate); such a refusal says only that a gate fails on a sample. May only add sensitive tags. Never writes samples, approved outputs or guard.yaml. Returns the changed files.", s.saveParser)
+		addTool(s, ToolSaveParser, "Save a parser's template, schema and manifest fields (platform, software version, command, model provenance, sensitive tags), creating its folder if needed. Refused, before any gate runs, over an existing parser whose samples are not returned over MCP (the sample guard blocks them, or its template was generated and no person has approved it). Refused unless gate 1 and gate 2 pass on every sample the parser has (a new parser with no samples only has to compile and validate); such a refusal says only that a gate fails on a sample. May only add sensitive tags. Never writes samples, approved outputs or guard.yaml. Returns the changed files.", s.saveParser)
 	}
 }
 

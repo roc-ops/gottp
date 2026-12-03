@@ -246,7 +246,7 @@ func (e *env) printCaptureWarnings(res *parser.ApproveResult) {
 		if strings.ContainsRune("aeiou", rune(w.Kind[0])) {
 			article = "an"
 		}
-		fmt.Fprintf(e.inv.Stderr, "gottp approve: warning: variable %s captures values that look like %s %s, but a model made this template and the variable has neither a name the sample guard knows nor a sensitive: tag, so the guard and the anonymizer won't find its values. Add a tag to manifest.yaml (sensitive: {%s: %s}), or approve anyway.\n", w.Variable, article, w.Kind, name, w.Kind)
+		fmt.Fprintf(e.inv.Stderr, "gottp approve: warning: variable %s captures values that look like %s %s, but this template was generated (a model or the heuristic generator chose its variable names) and the variable has neither a name the sample guard knows nor a sensitive: tag, so the guard and the anonymizer won't find its values. Add a tag to manifest.yaml (sensitive: {%s: %s}), or approve anyway.\n", w.Variable, article, w.Kind, name, w.Kind)
 	}
 }
 

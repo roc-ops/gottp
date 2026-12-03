@@ -29,6 +29,7 @@ func TestMCPSaveIsNoOracle(t *testing.T) {
 	for name, prov := range map[string]string{
 		"person-made, guard-blocked": "  generator: human\n",
 		"model-made, unapproved":     "  generator: model\n  allowlist_version: 2\n  model_id: example-model\n",
+		"heuristic, unapproved":      heuristicProvenance,
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := hostsLibrary(t, prov)

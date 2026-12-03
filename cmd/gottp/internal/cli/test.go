@@ -102,7 +102,7 @@ func (e *env) printTest(res *library.TestResult) {
 	for i := range res.Parsers {
 		c := &res.Parsers[i]
 		if c.Unapproved {
-			fmt.Fprintf(w, "--   %s (unapproved: a model made its template and no person has approved it; neither pass nor fail until gottp approve)\n", c.Parser.Path)
+			fmt.Fprintf(w, "--   %s (unapproved: its template was generated, by a model or the heuristic generator, and no person has approved it; neither pass nor fail until gottp approve)\n", c.Parser.Path)
 			for _, f := range c.Warnings {
 				fmt.Fprintf(w, "  WARN %s\n", describeFailure(f))
 			}
