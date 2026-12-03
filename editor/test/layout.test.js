@@ -46,3 +46,11 @@ test('canCollapse refuses to collapse the last expanded pane', () => {
     assert.equal(L.canCollapse(l, 'output', ['input', 'template', 'output']), false);
     assert.equal(L.canCollapse(l, 'output', ['input', 'template', 'output', 'parser']), true);
 });
+test('gridColumns scales expanded weights that sum below 1 so the panes fill the area', () => {
+    // CSS grid divides free space by max(sum of fr, 1): weights summing
+    // below 1 would leave a blank band.
+    assert.equal(L.gridColumns([{ size: 0.8, collapsed: false }, { size: 1, collapsed: true }]),
+        'minmax(160px, 1fr) 6px 28px');
+    assert.equal(L.gridColumns([{ size: 0.01, collapsed: false }, { size: 0.03, collapsed: false }]),
+        'minmax(160px, 0.5fr) 6px minmax(160px, 1.5fr)');
+});

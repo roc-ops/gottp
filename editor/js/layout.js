@@ -94,10 +94,18 @@
         return out;
     }
 
-    /** grid-template-columns for the visible panes, with a divider track between each pair. */
+    /**
+     * grid-template-columns for the visible panes, with a divider track
+     * between each pair. CSS grid shares free space by max(sum of fr, 1), so
+     * expanded weights that sum below 1 (the parser pane alone at 0.8, or a
+     * hand-edited layout) are scaled to a mean of 1 to fill the area.
+     */
     function gridColumns(panes) {
+        const open = panes.filter(p => !p.collapsed);
+        const sum = open.reduce((a, p) => a + p.size, 0);
+        const scale = sum > 0 && sum < 1 ? open.length / sum : 1;
         return panes
-            .map(p => (p.collapsed ? `${STRIP_PX}px` : `minmax(${MIN_PANE_PX}px, ${p.size}fr)`))
+            .map(p => (p.collapsed ? `${STRIP_PX}px` : `minmax(${MIN_PANE_PX}px, ${+(p.size * scale).toFixed(6)}fr)`))
             .join(` ${DIVIDER_PX}px `);
     }
 
@@ -153,6 +161,14 @@
         }
 
         render() {
+            // Re-rendering replaces the dividers, so a drag in progress (the
+            // parser pane shown or hidden mid-drag) would lose its pointer
+            // capture without an end event: end it here.
+            if (this.drag) {
+                this.drag = null;
+                document.body.classList.remove('resizing');
+                this.save();
+            }
             for (const d of this.area.querySelectorAll(':scope > .pane-divider')) {
                 d.remove();
             }
