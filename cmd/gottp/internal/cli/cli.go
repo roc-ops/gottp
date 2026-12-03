@@ -52,6 +52,7 @@ type command struct {
 }
 
 var commands = []command{
+	{"anonymize", "[--library <dir>] (--in-place | --out <dir>) [--discard-originals] [--by <name>] [--dry-run] [<path>...] | key new | key export <file> | key import <file>", "replace the findings in samples, version evidence and approved outputs with consistent, self-checked fakes (a person step); 'key' manages the library's anonymizer key", runAnonymize},
 	{"approve", "[--library <dir>] [--yes] [--dry-run] <parser>[/samples/<name>]", "run the gates, show the diff against the approved output, and on confirmation write the approved output and stamp the parser (a person step)", runApprove},
 	{"init", "[--name <name>] [--description <text>] [--dry-run] [<dir>]", "create a new, empty parser library", runInit},
 	{"info", "[--library <dir>]", "show a library's name, id, format version, digest and parser counts", runInfo},
@@ -94,7 +95,7 @@ func (e *env) usage(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Commands:")
 	for _, c := range commands {
-		fmt.Fprintf(w, "  %-8s %s\n", c.name, c.summary)
+		fmt.Fprintf(w, "  %-9s %s\n", c.name, c.summary)
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Run 'gottp <command> -h' for a command's flags.")

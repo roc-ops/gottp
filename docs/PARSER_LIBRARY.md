@@ -321,7 +321,7 @@ The report carries the sample's text in full, so it holds real device data. Repo
 
 ## Result format
 
-`parser.CheckResult`, `parser.ParseResult`, `parser.FailureReport`, `library.TestResult` (see [The test runner](#the-test-runner)), `parser.ApproveResult` and `library.StampResult` (see [Approve and stamp](#approve-and-stamp-person-steps)) and `guard.Result` (see [The sample guard](#the-sample-guard)) are the engine's one published result format. Their JSON is the only format for `--format json`, and later for MCP and the WebAssembly bridge. Each document has `kind` (`check`, `parse`, `failure-report`, `test`, `approve`, `stamp` or `guard`) and `format_version` (`parser.ResultFormatVersion`, now 1).
+`parser.CheckResult`, `parser.ParseResult`, `parser.FailureReport`, `library.TestResult` (see [The test runner](#the-test-runner)), `parser.ApproveResult` and `library.StampResult` (see [Approve and stamp](#approve-and-stamp-person-steps)) `guard.Result` (see [The sample guard](#the-sample-guard)) and `guard.AnonymizeResult` (see [The anonymizer](#the-anonymizer)) are the engine's one published result format. Their JSON is the only format for `--format json`, and later for MCP and the WebAssembly bridge. Each document has `kind` (`check`, `parse`, `failure-report`, `test`, `approve`, `stamp`, `guard` or `anonymize`) and `format_version` (`parser.ResultFormatVersion`, now 1).
 
 A result run over a library carries the library's `library_id` (the `id` in `library.yaml`) and `library_digest`, so it says which library state was tested. A check result and every failure report in it carry both, as does a `gottp parse` result and its report (`SetLibrary`). A result of a standalone parser has neither. Both fields are optional, so the format version stays 1. The JSON Schema, versioned with gottp, is [`parser/schemas/result.schema.json`](../parser/schemas/result.schema.json) (`parser.ResultSchema()`). Its `$defs` also describe `parser.Gate1Result`, `parser.Gate2Result` and a difference.
 
@@ -557,6 +557,66 @@ An acceptance unblocks a finding of its value and kind only within its scope: a 
 
 `gottp test`, `gottp parse`, `gottp approve` and `gottp stamp` print their `--format json` results through it: on a block the guard's result (masked) is printed in their place and they exit 3. The command line can't print a value that can hold a failure report any other way: its JSON printer checks every value's type and refuses one that can.
 
+## The anonymizer
+
+The anonymizer (package `guard`) replaces findings in samples, version evidence and approved outputs with consistent, same-shaped fake values, and proves the parser still produces the same output. It is a person step (`anonymize` in `library.PersonSteps()`): never offered over MCP. It reads through `io/fs.FS` and never writes.
+
+`guard.Anonymize(fsys, opts)` anonymizes the samples `opts.Paths` selects (files or folders, library-relative; a sample is selected when its `samples/<name>.txt` is; empty selects every sample), with the library's key `opts.Key`. `opts.By` and `opts.At` (RFC 3339) are recorded with the fakes in `guard.yaml`. It finds what to replace as the guard does, by pattern and by sensitive variable, in each selected sample, its version evidence and its approved output. A value every finding of which an acceptance covers is kept (counted as `kept`). A value found anywhere is replaced wherever it stands on its own in those files: not where a letter or digit is glued to it. At each place the longest value wins.
+
+**What it never rewrites:** templates, schemas, manifests (beyond marking the samples), `library.yaml`, `platform.yaml` and notes. Findings there must be fixed by hand or accepted.
+
+### Rules
+
+Every fake comes from one keyed HMAC-SHA-256 over the value (`guard.Anonymizer`, standard library only), so the same value gives the same fake in every file, parser and run with the same key. `guard.AnonymizerRulesVersion` (1) names these rules.
+
+| Kind | Rule |
+|---|---|
+| `ipv4` | Prefix-preserving, octet by octet: each octet goes through a keyed permutation of the octets with its digit count, chosen by the octets before it. Leading zeros keep their width. Private stays private: `10/8` keeps `10`, `172.16/12`, `192.168/16` and `100.64/10` keep their first octet and a second octet inside the block; an address outside them stays outside (the first octets `10`, `100`, `127`, `169`, `172`, `192`, `0` and `224`–`255` are kept, and a public first octet maps to another). Addresses the guard never flags (documentation ranges, masks, loopback and so on) are left alone. |
+| `ipv6` | Moved into `2001:db8::/32`. The low 96 bits are prefix-preserving, bit by bit, within the address's original `/32`. Written compressed, so the width may change. Upper case is kept. |
+| `mac` | The notation, each group's width and the case are kept; the bytes come from the key and the MAC's own bytes (so `02:1a:…`, `02-1A-…` and `021a.…` get the same bytes), with the locally administered bit set and the group bit clear. A one-digit group (net-snmp) gets a byte under 16. |
+| `hostname`, `domain`, `username`, `serial`, `description` | Each letter or digit is replaced by one of its class (lower case, upper case, digit); everything else is kept. Each run of letters and digits (a dot- or dash-separated label, or a word) is mapped on its own, character by character through keyed permutations chosen by the characters before it, so the mapping is one-to-one and a shared label gets one fake (`core-rtr1` and `core-sw2` keep a shared `core`). A host name's or domain's top-level domain is kept. An address, MAC or email inside the value gets its own kind's fake; one the guard never flags is kept. |
+| `email` | The local part as a username, the domain as a domain (its top-level domain kept). Documentation domains are left alone. |
+| `secret` | The same character-class rule, so the length and format are kept. An all-hex secret stays hex, and a crypt hash keeps its format id (`$1$`, `$9$`). |
+| `asn` | Stays in its block (16-bit public `1`–`64495`, 16-bit private `64512`–`65534`, 32-bit public, 32-bit private `4200000000`–`4294967294`) and keeps its digit count, through a keyed permutation; asdot stays asdot. Documentation numbers and the reserved `0`, `23456`, `65535` and `4294967295` are left alone. |
+
+A value found as more than one kind takes the first of `ipv4`, `ipv6`, `mac`, `email`, `asn`, `secret`, `domain`, `hostname`, `serial`, `username`, `description`. A number in an approved output written exactly as a replaced value (an AS number after `to_int`) is replaced by its fake too.
+
+### Self-check and refusals
+
+Every anonymization is self-checked, with no way to skip it:
+
+1. Each anonymized sample must pass its gates and parse to its approved output with every replaced value substituted, numbers included. An unapproved sample must parse to its own output now, substituted the same way.
+2. The guard, re-run over the anonymized samples, version evidence and approved outputs (with the new `guard.yaml`), must find nothing that no acceptance covers, and no problem.
+
+It refuses before that, too, when:
+
+- a selected sample is already marked `anonymized: true` (`already-anonymized`): it never anonymizes a sample twice, even under new rules. Select the raw samples by their files (`<parser>/samples/<name>.txt`); with the same key, a new raw sample gets the same fakes as the earlier ones;
+- the selection names no sample (`selection`), a parser doesn't load (`load`), or the guard can't scan what it would rewrite (`scan`);
+- a selected sample's version evidence is also another sample's, which isn't being anonymized (`shared-evidence`);
+- a sample doesn't pass its gates now, or doesn't parse to its approved output now (`baseline`): nothing could prove the anonymized one does;
+- a fake would equal another value of the run, real or fake (`collision`), or the value itself (`unchanged`). A fake that equals a real value would be accepted in `guard.yaml`, where it would hide that real value. Anonymize with another key, or accept one of the values.
+
+A refusal returns no file, no originals and no mapping: only the failures (with values masked, as findings are) and a local failure report (`AnonymizeResult.Report`), which holds the real values, the texts and the differences for the person's own machine.
+
+### What it returns
+
+- `Files`: the anonymized samples, version evidence and approved outputs (an approved output is written from the anonymized sample's parse, in the approved-output layout, so `gottp test` passes), each parser's manifest with the samples marked `anonymized: true` and `anonymizer_rules_version`, and each parser's `guard.yaml` with every fake accepted as kind `anonymized`, scoped to each file it is in. File scope keeps a fake from hiding the same value in a raw sample added later.
+- `Originals`: the files `Files` replace, as they were. `Mapping`: every replacement (kind, original, fake), the reverse mapping. Both hold real values; the caller keeps them outside the library or drops them. The engine stores neither the key nor the mapping.
+- The `anonymize` result (`kind: anonymize`): the selection, `rules_version`, `refused`, the samples with the number of values replaced in each, `replaced`, `kept`, `changed` (the files) and `failures`. It never holds a value.
+
+### Keys, originals and `gottp anonymize`
+
+A key is `guard.KeySize` (32) random bytes (`guard.NewKey`); a key file holds its 64 lowercase hex digits and a newline (`guard.EncodeKey`, `guard.DecodeKey`). Nothing in the library refers to the key, the originals or the mapping, and none of them is part of the library digest.
+
+The command line keeps them in the user config folder (`os.UserConfigDir()`: `~/Library/Application Support` on macOS, `$XDG_CONFIG_HOME` or `~/.config` on Linux), every folder `0700` and every file `0600`, written atomically:
+
+| Path | Holds |
+|---|---|
+| `gottp/keys/<library id>` | The library's key. A key other users can read is refused. |
+| `gottp/originals/<library id>/<run>/mapping.json` | One anonymization's reverse mapping. |
+| `gottp/originals/<library id>/<run>/files/<path>` | Each original file, with `--in-place`. |
+| `gottp/reports/<library id>/anonymize-<time>-<n>.json` | A refusal's local failure report. |
+
 ## Library digest
 
 The library digest is the library's only version identity, written `sha256:<hex>`. It is computed on demand and never stored.
@@ -583,6 +643,8 @@ cd cmd/gottp && go build -o gottp .
 | `gottp guard [--library <dir>] [--staged] [<path>...]` | Runs the sample guard over the library, or over the files and folders named (library-relative). With `--staged` it scans the library's files as git's index holds them, which is what the next commit holds: a pre-commit hook. `--staged` covers the library folder only, not the rest of the repository. It works from a pre-commit hook, in a linked worktree too: gottp's own git commands run without the `GIT_DIR` and `GIT_WORK_TREE` git exports to a hook (they find the repository from the library folder), and keep `GIT_INDEX_FILE`, the index the commit is made from. A finding in a file's or folder's name is listed as `<path> (name)`. It lists each finding with its file, line, column, kind and masked preview, and each problem. With `--format json` it prints the `guard` result. Exit 0 when nothing blocks, 3 when a finding blocks, 2 when only a problem does (the guard couldn't check something) or the invocation is broken. It never writes. |
 | `gottp guard accept [--library <dir>] <file> --value <value> --kind <kind> --reason <text> [--by <name>] [--scope file\|parser\|library] [--at <time>] [--dry-run]` | Records a finding as accepted in `guard.yaml`: the file's parser folder's for scope `file` (the default: that file only) or `parser`, the library root's for `library`. "Who" is `--by`, or `git config user.name`; without either it fails. "When" is `--at`, or now. It refuses a scope, kind and value already accepted. `accept` comes first, before any flag. |
 | `gottp test --reports <file> ...` | Also writes every failure report of the run, as a JSON array, to `<file>`, through the sample guard. When the guard blocks it writes nothing, lists the findings on stderr and exits 3. The file must not exist and must be outside the library. |
+| `gottp anonymize [--library <dir>] (--in-place \| --out <dir>) [--discard-originals] [--by <name>] [--dry-run] [<path>...]` | A person step. Anonymizes the samples of the library, or of the files and folders named, with the library's key (see [The anonymizer](#the-anonymizer)). `--in-place` rewrites the library's files; the originals and the reverse mapping go to the user config folder first. `--out <dir>` writes a copy of the whole library (but a `.git` folder) to a new or empty folder outside the library, with the anonymized files in it, and leaves the library as it is; the reverse mapping is kept. `--discard-originals` keeps neither. A missing key fails (exit 2) and says how to create or import one. "Who" (recorded with the fakes in `guard.yaml`) is `--by`, or `git config user.name`. A refusal writes nothing, prints the failures (masked) and writes the local failure report to the user config folder (exit 1); an already-anonymized sample is a refusal. If the library changes while it runs, it writes nothing (exit 1). `--dry-run` runs every check and lists the files it would write, and writes nothing anywhere. With `--format json` it prints the `anonymize` result, through the sample guard. |
+| `gottp anonymize key new \| export <file> \| import <file>` | Manages the library's key. `new` creates one, warning that its fakes won't match those made with another key; it never replaces a key. `export` writes the key to a new file (`0600`) outside the library. `import` stores a key file's key, and refuses one different from the key the library already has. The key is never printed. |
 | `gottp version` | Prints the gottp version. |
 
 Shared rules:
@@ -591,4 +653,4 @@ Shared rules:
 - Parsers and samples are named by library-relative path ids: `<platform>/<software_version>/<command_stem>[/samples/<name>]` (`library.ParseID`).
 - `--format text|json` picks the output format.
 - Exit codes: `0` ok, `1` a check failed, `2` the library or the invocation is broken, `3` the sample guard blocked.
-- Writes never overwrite an existing file, except where a command says so (`schema infer` rewrites the template and, with `--replace`, the schema; `approve` replaces approved outputs and the manifest; `stamp` replaces manifests). Each file is written to a temporary file and then linked into place, or renamed over the file it replaces, so it appears whole or not at all. A command that writes several files is atomic per file, not as a set. `--dry-run` prints the files a command would write and writes nothing.
+- Writes never overwrite an existing file, except where a command says so (`schema infer` rewrites the template and, with `--replace`, the schema; `approve` replaces approved outputs and the manifest; `stamp` replaces manifests; `anonymize --in-place` replaces samples, version evidence, approved outputs, manifests and `guard.yaml`). Each file is written to a temporary file and then linked into place, or renamed over the file it replaces, so it appears whole or not at all. A command that writes several files is atomic per file, not as a set. `--dry-run` prints the files a command would write and writes nothing.
