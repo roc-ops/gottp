@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -122,6 +124,18 @@ type NewParserRequest struct {
 	Platform        string
 	SoftwareVersion string
 	Command         string
+	// Name and Inputs make a multi-input parser (format_version 2) in
+	// place of Command: Name is the name a person chose, its cleaned form
+	// the parser folder, and Inputs maps each input name (the sample name
+	// rule) to its full command, at least two. Name may not clean to the
+	// cleaned form of one of its own commands, and no two inputs may have
+	// the same command once cleaned.
+	Name   string
+	Inputs map[string]string
+	// Sample is the new parser's first sample set, unapproved, or nil
+	// for none (a multi-input parser only; a single-command parser gets
+	// its samples with AddSample).
+	Sample *parser.AddSampleRequest
 	// Template is template.ttp. It must compile with Sandbox.
 	Template string
 	// Created is when the parser was made, written as provenance.created
@@ -142,6 +156,8 @@ type NewParserResult struct {
 	// NewPlatform is true when the platform folder is new: Files then
 	// holds its platform.yaml.
 	NewPlatform bool `json:"new_platform"`
+	// Sample is the first sample set's name, when one was given.
+	Sample string `json:"sample,omitempty"`
 	// Paths are the files' paths, library-relative and sorted.
 	Paths []string `json:"files"`
 	// Files are the files to write, all new.
@@ -154,13 +170,19 @@ type NewParserResult struct {
 // the root of fsys, for the caller to write; it reads only and never
 // writes: manifest.yaml (provenance.generator human, created, no stamp,
 // acceptance or samples) and template.ttp, plus platform.yaml when the
-// platform is new.
+// platform is new. With Name and Inputs in place of Command it makes a
+// multi-input parser (format_version 2), and with Sample it also adds its
+// first sample set, as (*parser.Parser).AddSample would, so the manifest
+// lists it.
 //
 // It refuses (an error, and no result) an identity field with no folder
 // name, a parser that exists already (under any spelling that cleans to
 // its folder), a platform whose platform.yaml names it otherwise, and a
 // template that is empty, isn't UTF-8, holds NUL or doesn't compile with
-// Sandbox. The library must load cleanly, before (a broken library returns
+// Sandbox; for a multi-input parser also fewer than two inputs, a bad
+// input name, two inputs with the same command once cleaned, a name that
+// cleans to one of its own commands' cleaned form, and any sample set
+// AddSample refuses. The library must load cleanly, before (a broken library returns
 // its *parser.LoadError) and with the new files, which also refuses a
 // software version that collides with another after cleanup.
 func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
@@ -170,13 +192,39 @@ func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
 	if req.Created.IsZero() {
 		return nil, errors.New("created is missing: when was the parser made?")
 	}
-	for _, f := range [3][2]string{{"platform", req.Platform}, {"software_version", req.SoftwareVersion}, {"command", req.Command}} {
+	multi := req.Name != "" || req.Inputs != nil
+	title := req.Command
+	switch {
+	case multi && req.Command != "":
+		return nil, errors.New("give a command (a single-command parser) or a name and inputs (a multi-input parser), not both")
+	case multi && req.Name == "":
+		return nil, errors.New("a multi-input parser needs a name: what the parser joins, such as \"interfaces with version\"")
+	case multi && len(req.Inputs) < parser.MinInputs:
+		return nil, fmt.Errorf("a multi-input parser declares at least %d inputs (name: command); %d given", parser.MinInputs, len(req.Inputs))
+	case !multi && req.Sample != nil:
+		return nil, errors.New("a first sample is for a multi-input parser: add a single-command parser's samples with sample add")
+	case multi:
+		title = req.Name
+	}
+	titleField := "command"
+	if multi {
+		titleField = "name"
+	}
+	for _, f := range [3][2]string{{"platform", req.Platform}, {"software_version", req.SoftwareVersion}, {titleField, title}} {
 		if err := parser.NoControl(f[0], f[1]); err != nil {
 			return nil, err
 		}
 	}
-	id, err := IDFor(req.Platform, req.SoftwareVersion, req.Command)
+	if multi {
+		if err := checkNewInputs(req.Name, req.Inputs); err != nil {
+			return nil, err
+		}
+	}
+	id, err := IDFor(req.Platform, req.SoftwareVersion, title)
 	if err != nil {
+		if multi {
+			err = errors.New(strings.Replace(err.Error(), "command ", "name ", 1))
+		}
 		return nil, err
 	}
 	if err := checkTemplate(req.Template); err != nil {
@@ -228,6 +276,9 @@ func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
 		CommandStem:     id.CommandStem,
 		Provenance:      parser.Provenance{Generator: parser.GeneratorHuman, Created: parser.AcceptedTime(req.Created)},
 	}
+	if multi {
+		m.FormatVersion, m.Name, m.Inputs = parser.MultiInputFormatVersion, req.Name, req.Inputs
+	}
 	var node yaml.Node
 	if err := node.Encode(&m); err != nil {
 		return nil, err
@@ -242,7 +293,7 @@ func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
 	}
 	if back, err := parser.ParseManifest(manifest); err != nil {
 		return nil, fmt.Errorf("the manifest doesn't validate: %w", err)
-	} else if back.Platform != m.Platform || back.SoftwareVersion != m.SoftwareVersion || back.Command != m.Command || back.Provenance.Created != m.Provenance.Created {
+	} else if back.Platform != m.Platform || back.SoftwareVersion != m.SoftwareVersion || back.Command != m.Command || back.Name != m.Name || !maps.Equal(back.Inputs, m.Inputs) || back.Provenance.Created != m.Provenance.Created {
 		return nil, errors.New("internal error: the manifest doesn't load as the manifest wanted")
 	}
 	files = append(files,
@@ -254,18 +305,78 @@ func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the library with the new parser doesn't load: %v", err)
 	}
-	found := false
+	var made *parser.Parser
 	for _, p := range after.Parsers {
-		found = found || p.Dir == dir
+		if p.Dir == dir {
+			made = p
+		}
 	}
-	if !found {
+	if made == nil {
 		return nil, fmt.Errorf("internal error: the new parser %s doesn't load", dir)
+	}
+	if req.Sample != nil {
+		// The first sample set, added as AddSample adds one: its
+		// manifest replaces the new parser's.
+		sfiles, err := made.AddSample(req.Sample)
+		if err != nil {
+			return nil, fmt.Errorf("sample %s: %w", req.Sample.Name, err)
+		}
+		byPath := map[string]int{}
+		for i, f := range files {
+			byPath[f.Path] = i
+		}
+		for _, f := range sfiles {
+			if !strings.HasPrefix(f.Path, dir+"/") || path.Clean(f.Path) != f.Path {
+				return nil, fmt.Errorf("internal error: would write %s, outside %s", f.Path, dir)
+			}
+			if i, ok := byPath[f.Path]; ok {
+				files[i] = f
+			} else {
+				files = append(files, f)
+			}
+		}
+		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+		if _, err := Load(guard.OverlayFS(snap, files)); err != nil {
+			return nil, fmt.Errorf("the library with the new parser and its sample doesn't load: %v", err)
+		}
+		res.Sample = req.Sample.Name
 	}
 	for _, f := range files {
 		res.Paths = append(res.Paths, f.Path)
 	}
 	res.Files = files
 	return res, nil
+}
+
+// checkNewInputs checks a new multi-input parser's inputs: each name
+// follows the sample name rule and each command names a folder and holds
+// no control character, no two commands are one once cleaned, and the
+// parser's name doesn't clean to one of its own commands' cleaned form
+// (so it can't be taken for that command's single-command parser).
+func checkNewInputs(name string, inputs map[string]string) error {
+	stem := parser.CleanName(name)
+	byCommand := map[string]string{}
+	for _, in := range slices.Sorted(maps.Keys(inputs)) {
+		cmd := inputs[in]
+		if err := parser.CheckNewSampleName(in); err != nil {
+			return errors.New(strings.Replace(err.Error(), "sample name", "input name", 1))
+		}
+		if err := parser.NoControl("input "+in+"'s command", cmd); err != nil {
+			return err
+		}
+		c := parser.CleanName(cmd)
+		if c == "" {
+			return fmt.Errorf("input %s's command %q has no letter or digit", in, cmd)
+		}
+		if other, dup := byCommand[c]; dup {
+			return fmt.Errorf("inputs %s and %s have the same command once cleaned (%q): each input is a different command", other, in, c)
+		}
+		byCommand[c] = in
+		if c == stem {
+			return fmt.Errorf("name %q cleans to %q, the cleaned form of its own input %s's command %q: choose a name that says what the parser joins, so it can't be taken for a single-command parser of %q", name, stem, in, cmd, cmd)
+		}
+	}
+	return nil
 }
 
 // checkTemplate refuses a template that is empty, isn't UTF-8, holds NUL,

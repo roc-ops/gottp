@@ -145,7 +145,10 @@ func looksLikeHostname(w string) bool {
 // It returns one warning per variable and kind, sorted, and never a value.
 // A person-made parser gets none. It never blocks: the person can add a
 // tag, or approve anyway. A sample the template can't read is skipped
-// (approve's gates report it).
+// (approve's gates report it). A multi-input parser's sample set is parsed
+// as one set (parser.CaptureInputs), so its warnings cover every capture;
+// like every warning, they name the variable and the kind, not the
+// capture.
 func CaptureWarnings(p *parser.Parser, sample string) ([]parser.CaptureWarning, error) {
 	switch p.Manifest.Provenance.Generator {
 	case parser.GeneratorHeuristic, parser.GeneratorModel, parser.GeneratorHybrid:
@@ -167,7 +170,7 @@ func CaptureWarnings(p *parser.Parser, sample string) ([]parser.CaptureWarning, 
 		if sample != "" && s.Name != sample {
 			continue
 		}
-		caps, err := p.Captures(s.Text)
+		caps, err := sampleCaptures(p, &s)
 		if err != nil {
 			continue
 		}
@@ -214,4 +217,17 @@ func valueKinds(v string) []string {
 		}
 	}
 	return out
+}
+
+// sampleCaptures returns the captured values of s: its one text, or its
+// set of captures for a multi-input parser.
+func sampleCaptures(p *parser.Parser, s *parser.Sample) ([]parser.Capture, error) {
+	if !p.Manifest.MultiInput() {
+		return p.Captures(s.Text)
+	}
+	set := make(map[string][]byte, len(s.Inputs))
+	for _, in := range s.Inputs {
+		set[in.Input] = in.Text
+	}
+	return p.CaptureInputs(set)
 }

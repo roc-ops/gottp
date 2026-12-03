@@ -32,22 +32,12 @@ const (
 	// RuleApprovedOutput: the approved output isn't one JSON value, or has
 	// an object with a repeated key.
 	RuleApprovedOutput = "approved-output"
-	// RuleMultiInputUnsupported: the parser is a multi-input parser
-	// (format_version 2), which this gottp checks but can't approve yet.
-	// Approve gives it as a parser-level failure that fails every sample.
-	RuleMultiInputUnsupported = "multi-input-unsupported"
 )
 
 // ErrMultiInputUnsupported is the error of an engine step that can't run
-// on a multi-input parser yet (Captures, InferSchema, AddSample). Approve
-// gives the parser-level failure RuleMultiInputUnsupported instead.
-var ErrMultiInputUnsupported = errors.New("this is a multi-input parser (format_version 2): this gottp checks and parses it, but can't approve, stamp, anonymize or change it yet")
-
-// multiInputFailure is the parser-level failure Approve gives a
-// multi-input parser.
-func multiInputFailure() Failure {
-	return Failure{Rule: RuleMultiInputUnsupported, Message: "this is a multi-input parser (format_version 2), which this gottp checks but can't approve yet: nothing is approved. Check it with gottp test until a gottp that approves multi-input parsers runs"}
-}
+// on a multi-input parser yet (Captures, which reads one text; use
+// CaptureInputs, and InferSchema).
+var ErrMultiInputUnsupported = errors.New("this is a multi-input parser (format_version 2): this gottp checks, parses, approves and stamps it and adds samples to it, but can't yet infer its schema or anonymize it")
 
 // ErrNotMultiInput is the error of ParseInputs on a single-command parser,
 // and ErrMultiInputParse of Parse on a multi-input parser.
@@ -282,38 +272,6 @@ func (p *Parser) ref() ParserRef { return p.Ref() }
 func (p *Parser) Ref() ParserRef {
 	m := p.Manifest
 	return ParserRef{Path: p.Dir, Platform: m.Platform, SoftwareVersion: m.SoftwareVersion, Name: m.Name, Command: m.Command, CommandStem: m.CommandStem}
-}
-
-// allowlistVersion is the template allowlist version gate 1 would check p
-// against, without running it.
-func (p *Parser) allowlistVersion() int {
-	if v := p.Manifest.Provenance.AllowlistVersion; v != nil {
-		return *v
-	}
-	return LatestAllowlistVersion()
-}
-
-// multiInputResult is what Approve gives a multi-input parser, as a check
-// result: the parser-level failure RuleMultiInputUnsupported, every sample
-// failed, and one failure report about the parser alone. Nothing runs.
-func (p *Parser) multiInputResult() *CheckResult {
-	fail := []Failure{multiInputFailure()}
-	res := &CheckResult{
-		Kind: KindCheck, FormatVersion: ResultFormatVersion, Parser: p.ref(),
-		AllowlistVersion: p.allowlistVersion(), Failures: fail, Warnings: []Failure{},
-		Samples: []SampleResult{}, Reports: []FailureReport{},
-	}
-	for _, s := range p.Samples {
-		res.Samples = append(res.Samples, SampleResult{Sample: s.Name, Status: StatusFail, Unapproved: s.Expected == nil, Gate1: step(nil)})
-	}
-	prov := p.Manifest.Provenance
-	res.Reports = append(res.Reports, FailureReport{
-		Kind: KindFailureReport, FormatVersion: ResultFormatVersion, Parser: p.ref(),
-		Template: string(p.Template), Schema: string(p.Schema), AllowlistVersion: res.AllowlistVersion,
-		Generator: prov.Generator, HumanEdited: prov.HumanEdited, StrictAllowlist: prov.StrictAllowlist(),
-		Failures: append([]Failure{}, fail...),
-	})
-	return res
 }
 
 // Check checks every sample of p: gate 1, gate 2 when p has a schema, and

@@ -206,6 +206,9 @@ func (e *env) printBundleFailures(res *library.BundleResult) {
 				e.printf("  UNAPPROVED %s: the proof compares every sample with its approved output\n", s.Sample)
 			}
 		}
+		if c.Parser.Name != "" {
+			e.printf("  Note: %s\n", MultiInputFailureNote)
+		}
 	}
 }
 

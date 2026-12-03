@@ -2,7 +2,6 @@ package library
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 
 	"github.com/roc-ops/gottp/parser"
@@ -78,13 +77,6 @@ func Stamp(fsys fs.FS, opts *StampOptions) (*StampResult, error) {
 	res := &StampResult{
 		Kind: KindStamp, FormatVersion: parser.ResultFormatVersion, GottpVersion: opts.GottpVersion,
 		Test: test, Changes: []parser.Change{}, Current: []string{},
-	}
-	// A multi-input parser can't be approved yet (#477), so it can't be
-	// stamped either, whatever its test says.
-	for _, c := range test.Parsers {
-		if c.Parser.Name != "" {
-			return nil, fmt.Errorf("%s: %w", c.Parser.Path, parser.ErrMultiInputUnsupported)
-		}
 	}
 	if !test.Passed {
 		res.Refused = true

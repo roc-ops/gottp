@@ -163,13 +163,29 @@ func (e *env) printFailures(res *parser.ParseResult) {
 
 // describeFailure is one failure on a line: rule, where, message.
 func describeFailure(f parser.Failure) string {
+	return failureAt(f, false) + ": " + f.Message
+}
+
+// describeWithheld is a multi-input parser's failure on a line: rule and
+// where, with no message (failureAt).
+func describeWithheld(f parser.Failure) string { return failureAt(f, true) }
+
+// failureAt is a failure's rule and where it is (sample, input, line and
+// template line), without its message: what a multi-input parser's
+// failures show in text, since a message can quote a capture's values
+// (MultiInputFailureNote). With set, the sample is named as a set even
+// when no input is named.
+func failureAt(f parser.Failure, set bool) string {
 	var at []string
 	if f.Sample != "" {
 		s := f.Sample
-		if f.Input != "" {
+		switch {
+		case f.Input != "":
 			// A multi-input parser's sample set and its capture, told
 			// apart: "set lab, input version line 2".
 			s = "set " + f.Sample + ", input " + f.Input
+		case set:
+			s = "set " + f.Sample
 		}
 		if len(f.Lines) > 0 {
 			s += fmt.Sprintf(" line %d", f.Lines[0])
@@ -183,5 +199,5 @@ func describeFailure(f parser.Failure) string {
 	if len(at) > 0 {
 		s += " (" + strings.Join(at, ", ") + ")"
 	}
-	return s + ": " + f.Message
+	return s
 }

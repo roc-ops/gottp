@@ -45,13 +45,30 @@ type AddSampleRequest struct {
 	// and refused otherwise.
 	Evidence []byte
 	// ExpectEmpty marks a sample whose command legitimately prints nothing
-	// to record.
+	// to record. A single-command parser's sample only.
 	ExpectEmpty bool
+
+	// Inputs are a multi-input parser's sample set: every declared input
+	// name to its capture, each written to samples/<Name>/<input>.txt
+	// byte for byte. Required for a multi-input parser (with Text nil),
+	// refused for a single-command one.
+	Inputs map[string][]byte
+	// VersionInput names the input whose capture in the set is the
+	// sample's version evidence, with VersionSource input (a multi-input
+	// parser only). Its capture must hold text, and SoftwareVersion must
+	// be the parser's; an empty SoftwareVersion is taken to be.
+	VersionInput string
+	// ExpectEmptyInputs lists the inputs whose capture legitimately has
+	// nothing to record (a multi-input parser only), written as the
+	// sample's expect_empty list. Only a listed input's capture may be
+	// empty.
+	ExpectEmptyInputs []string
 }
 
 // AddSample returns the files that add one sample to the parser:
-// samples/<name>.txt, evidence/<name>-version.txt when Evidence is given,
-// and manifest.yaml with the new entry (AddSampleEntry), sorted by path
+// samples/<name>.txt (for a multi-input parser, the set
+// samples/<name>/<input>.txt, one per declared input),
+// evidence/<name>-version.txt when Evidence is given, and manifest.yaml with the new entry (AddSampleEntry), sorted by path
 // and relative to the root of the fs.FS the parser was loaded from. It
 // reads only and never writes.
 //
@@ -62,18 +79,20 @@ type AddSampleRequest struct {
 // NUL, empty text without ExpectEmpty, version_source evidence without
 // evidence or with another software version than the parser's, evidence
 // with another version_source, unknown with a version other than
-// "unknown", and asserted with the version "unknown".
+// "unknown", and asserted with the version "unknown". For a multi-input
+// parser it also refuses a set missing a declared input's capture or
+// holding an undeclared one (every capture is required; an empty one is
+// listed in ExpectEmptyInputs), applies the text rules to each capture,
+// and refuses version_source input without a declared VersionInput whose
+// capture holds text, or with another software version than the parser's.
 func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 	if req == nil {
 		return nil, errors.New("no sample to add")
 	}
-	if p.Manifest.MultiInput() {
-		return nil, ErrMultiInputUnsupported
-	}
 	if err := CheckNewSampleName(req.Name); err != nil {
 		return nil, err
 	}
-	samplePath := SamplesDir + "/" + req.Name + ".txt"
+	multi := p.Manifest.MultiInput()
 	evidencePath := EvidenceDir + "/" + req.Name + EvidenceSuffix
 	if _, ok := p.Manifest.Samples[req.Name]; ok {
 		return nil, fmt.Errorf("the parser already has a sample %s", req.Name)
@@ -83,16 +102,40 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 			return nil, fmt.Errorf("the parser already has %s, the version evidence of sample %s", evidencePath, s.Name)
 		}
 	}
-	if err := checkText("the sample", req.Text); err != nil {
+	var texts []File // parser-relative
+	var expectEmpty ExpectEmpty
+	if multi {
+		var err error
+		if texts, expectEmpty, err = p.sampleSet(req); err != nil {
+			return nil, err
+		}
+	} else {
+		switch {
+		case req.Inputs != nil:
+			return nil, errors.New("a single-command parser's sample is one text: a set of captures is for a multi-input parser")
+		case req.VersionInput != "" || req.ExpectEmptyInputs != nil:
+			return nil, errors.New("version_input and an expect_empty list are for a multi-input parser's sample")
+		}
+		if err := checkText("the sample", req.Text); err != nil {
+			return nil, err
+		}
+		if !req.ExpectEmpty && len(bytes.TrimSpace(req.Text)) == 0 {
+			return nil, errors.New("the sample is empty: give its text, or mark it expect_empty when the command legitimately prints nothing")
+		}
+		texts = []File{{Path: SamplesDir + "/" + req.Name + ".txt", Data: append([]byte{}, req.Text...)}}
+		expectEmpty = ExpectEmpty{All: req.ExpectEmpty}
+	}
+	softwareVersion := req.SoftwareVersion
+	if req.VersionSource == VersionFromInput && softwareVersion == "" {
+		softwareVersion = p.Manifest.SoftwareVersion
+	}
+	if err := NoControl("software_version", softwareVersion); err != nil {
 		return nil, err
 	}
-	if !req.ExpectEmpty && len(bytes.TrimSpace(req.Text)) == 0 {
-		return nil, errors.New("the sample is empty: give its text, or mark it expect_empty when the command legitimately prints nothing")
+	meta := SampleMeta{SoftwareVersion: softwareVersion, VersionSource: req.VersionSource, ExpectEmpty: expectEmpty}
+	if req.VersionInput != "" && req.VersionSource != VersionFromInput {
+		return nil, fmt.Errorf("version_input %s is given but version_source is %s, not input", req.VersionInput, req.VersionSource)
 	}
-	if err := NoControl("software_version", req.SoftwareVersion); err != nil {
-		return nil, err
-	}
-	meta := SampleMeta{SoftwareVersion: req.SoftwareVersion, VersionSource: req.VersionSource, ExpectEmpty: ExpectEmpty{All: req.ExpectEmpty}}
 	switch req.VersionSource {
 	case VersionFromEvidence:
 		if req.Evidence == nil {
@@ -108,6 +151,26 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 			return nil, fmt.Errorf("software_version %q is confirmed by evidence but the parser is for %q: a sample of another version goes in that version's parser, or is asserted", req.SoftwareVersion, p.Manifest.SoftwareVersion)
 		}
 		meta.VersionEvidence = evidencePath
+	case VersionFromInput:
+		if !multi {
+			return nil, fmt.Errorf("version_source input is for a multi-input parser's sample: use evidence")
+		}
+		if req.Evidence != nil {
+			return nil, errors.New("version evidence is given but version_source is input: the capture of the version input is the evidence")
+		}
+		text, ok := req.Inputs[req.VersionInput]
+		switch {
+		case req.VersionInput == "":
+			return nil, errors.New("version_source input needs the version input: the input whose capture shows the version")
+		case !ok:
+			return nil, fmt.Errorf("version input %q is not one of the parser's inputs (%s)", req.VersionInput, strings.Join(p.Manifest.InputNames(), ", "))
+		case len(bytes.TrimSpace(text)) == 0:
+			return nil, fmt.Errorf("the version input %s's capture is empty, so it can't show the version", req.VersionInput)
+		}
+		if softwareVersion != p.Manifest.SoftwareVersion {
+			return nil, fmt.Errorf("software_version %q is confirmed by input %s but the parser is for %q: a sample of another version goes in that version's parser, or is asserted", softwareVersion, req.VersionInput, p.Manifest.SoftwareVersion)
+		}
+		meta.VersionInput = req.VersionInput
 	case VersionAsserted, VersionUnknown:
 		if req.Evidence != nil {
 			return nil, fmt.Errorf("version evidence is given but version_source is %s, not evidence", req.VersionSource)
@@ -116,7 +179,11 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 			return nil, fmt.Errorf("software_version %q is asserted: use version_source unknown", UnknownSoftwareVersion)
 		}
 	default:
-		return nil, fmt.Errorf("version_source %q is not one of evidence, asserted, unknown", req.VersionSource)
+		sources := "evidence, asserted, unknown"
+		if multi {
+			sources += ", input"
+		}
+		return nil, fmt.Errorf("version_source %q is not one of %s", req.VersionSource, sources)
 	}
 	if err := meta.validate(req.Name, &p.Manifest); err != nil {
 		return nil, err
@@ -131,15 +198,68 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 		}
 		return p.Dir + "/" + rel
 	}
-	files := []File{
-		{Path: join(ManifestFile), Data: manifest},
-		{Path: join(samplePath), Data: append([]byte{}, req.Text...)},
+	files := []File{{Path: join(ManifestFile), Data: manifest}}
+	for _, t := range texts {
+		files = append(files, File{Path: join(t.Path), Data: t.Data})
 	}
 	if req.Evidence != nil {
 		files = append(files, File{Path: join(evidencePath), Data: append([]byte{}, req.Evidence...)})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
+}
+
+// sampleSet checks a multi-input parser's new sample set (req.Inputs and
+// req.ExpectEmptyInputs) and returns its capture files, parser-relative,
+// and its expect_empty list.
+func (p *Parser) sampleSet(req *AddSampleRequest) ([]File, ExpectEmpty, error) {
+	names := p.Manifest.InputNames()
+	switch {
+	case req.Text != nil:
+		return nil, ExpectEmpty{}, fmt.Errorf("a multi-input parser's sample is a set of captures, one per input (%s), not one text", strings.Join(names, ", "))
+	case req.ExpectEmpty:
+		return nil, ExpectEmpty{}, fmt.Errorf("a multi-input parser's sample lists the inputs whose capture legitimately has nothing to record (%s), rather than expect_empty true", strings.Join(names, ", "))
+	}
+	for in := range req.Inputs {
+		if _, ok := p.Manifest.Inputs[in]; !ok {
+			return nil, ExpectEmpty{}, fmt.Errorf("%q is not one of the parser's inputs (%s)", in, strings.Join(names, ", "))
+		}
+	}
+	var missing []string
+	for _, in := range names {
+		if _, ok := req.Inputs[in]; !ok {
+			missing = append(missing, in)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, ExpectEmpty{}, fmt.Errorf("the capture of %s is missing: a sample set has every declared input (%s); a command that printed nothing is an empty capture listed in the set's expect_empty (--expect-empty-input <input> on the command line)", strings.Join(missing, ", "), strings.Join(names, ", "))
+	}
+	empty := map[string]bool{}
+	for _, in := range req.ExpectEmptyInputs {
+		if _, ok := p.Manifest.Inputs[in]; !ok {
+			return nil, ExpectEmpty{}, fmt.Errorf("expect-empty %q is not one of the parser's inputs (%s)", in, strings.Join(names, ", "))
+		}
+		if empty[in] {
+			return nil, ExpectEmpty{}, fmt.Errorf("expect-empty lists %s twice", in)
+		}
+		empty[in] = true
+	}
+	var files []File
+	for _, in := range names {
+		text := req.Inputs[in]
+		if err := checkText("the capture of input "+in, text); err != nil {
+			return nil, ExpectEmpty{}, err
+		}
+		if !empty[in] && len(bytes.TrimSpace(text)) == 0 {
+			return nil, ExpectEmpty{}, fmt.Errorf("the capture of input %s is empty: give its text, or list %s in the set's expect_empty (--expect-empty-input %s on the command line) when the command legitimately prints nothing", in, in, in)
+		}
+		files = append(files, File{Path: SamplesDir + "/" + req.Name + "/" + in + ".txt", Data: append([]byte{}, text...)})
+	}
+	var ee ExpectEmpty
+	if len(empty) > 0 {
+		ee.Inputs = sortedKeys(empty)
+	}
+	return files, ee, nil
 }
 
 // CheckNewSampleName checks a name for a new sample, as AddSample does.
@@ -191,7 +311,7 @@ func checkText(what string, data []byte) error {
 
 // manifestOrder is the order of the manifest's top-level fields, where
 // AddSampleEntry puts a samples: field the manifest doesn't have yet.
-var manifestOrder = []string{"format_version", "platform", "software_version", "command", "command_stem", "provenance", "samples", "sensitive"}
+var manifestOrder = []string{"format_version", "platform", "software_version", "name", "command", "command_stem", "inputs", "provenance", "samples", "sensitive"}
 
 // AddSampleEntry returns the manifest.yaml data with one more sample entry,
 // name: meta. Every other field keeps its value, keys keep their order and
