@@ -419,22 +419,50 @@ func testReports(res *library.TestResult) []parser.FailureReport {
 // stderr, and returns exit 3. The text view, for a person at the terminal,
 // is local display and isn't guarded.
 func (e *env) guardedJSON(root string, v any, id, digest string) error {
-	data, err := encodeJSON(v)
+	return e.guardedJSONFS(os.DirFS(root), v, id, digest)
+}
+
+// guardedJSONFS is guardedJSON for a library that isn't on disk (yet),
+// such as a zip being imported.
+func (e *env) guardedJSONFS(fsys fs.FS, v any, id, digest string) error {
+	show, err := e.checkedJSON(fsys, v, id, digest)
 	if err != nil {
 		return err
 	}
-	_, err = guard.CheckOutput(os.DirFS(root), "stdout", data)
+	return show()
+}
+
+// checkedJSON is guardedJSONFS in two steps, for a command that must know
+// its JSON output may leave before it writes anything: it encodes v and
+// runs the guard over it, and returns a function printing it. When the
+// guard blocks, it prints the guard's result in v's place and returns the
+// exit-3 error (isGuardBlock).
+func (e *env) checkedJSON(fsys fs.FS, v any, id, digest string) (func() error, error) {
+	data, err := encodeJSON(v)
+	if err != nil {
+		return nil, err
+	}
+	_, err = checkOutput(fsys, "stdout", data)
 	if blocked, ok := guard.IsBlocked(err); ok {
 		blocked.SetLibrary(id, digest)
 		if err := e.json(blocked); err != nil {
-			return err
+			return nil, err
 		}
 		fmt.Fprintf(e.inv.Stderr, "gottp %s: the sample guard blocks the JSON output, which holds values no guard.yaml accepts; its findings are printed instead (masked). Accept or anonymize them, or use the text output.\n", e.cmd.name)
-		return &exitError{code: ExitGuardBlocked}
+		return nil, &exitError{code: ExitGuardBlocked}
 	}
 	if err != nil {
-		return broken("the sample guard can't check the JSON output: %v", err)
+		return nil, broken("the sample guard can't check the JSON output: %v", err)
 	}
-	_, err = e.inv.Stdout.Write(data)
-	return err
+	return func() error { _, err := e.inv.Stdout.Write(data); return err }, nil
 }
+
+// isGuardBlock reports whether err is checkedJSON's exit-3 error.
+func isGuardBlock(err error) bool {
+	var xe *exitError
+	return errors.As(err, &xe) && xe.code == ExitGuardBlocked
+}
+
+// checkOutput is guard.CheckOutput; a test replaces it to make the guard
+// block a JSON output.
+var checkOutput = guard.CheckOutput

@@ -63,6 +63,7 @@ var commands = []command{
 	{"stamp", "[--library <dir>] [--dry-run] [<path>...]", "re-stamp the gottp version on the selected parsers, only if every test passes unchanged (a person step)", runStamp},
 	{"test", "[--library <dir>] [--reports <file>] [<path>...]", "check every test case of the library, or of the platform, software version and parser folders named; writes nothing but --reports", runTest},
 	{"version", "", "show the gottp version", runVersion},
+	{"zip", "export [flags] | import <file.zip> --into <dir>", "export the library as a deterministic zip through the sample guard, or import one into a new folder (person steps)", runZip},
 }
 
 // Run runs the command line and returns the exit code.
