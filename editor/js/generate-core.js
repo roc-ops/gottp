@@ -27,7 +27,9 @@
     'use strict';
 
     /** The version of this generator (heuristic and prompt), for provenance. */
-    const GENERATOR_VERSION = 'generate-core/2'; // 2: sample text that reads as template syntax is never literal (#493)
+    // 2: sample text that reads as template syntax is never literal (#493).
+    // 3: stacked table headers and statement names from their segment (#508).
+    const GENERATOR_VERSION = 'generate-core/3';
 
     // ------------------------------------------------------------ samples
 
@@ -232,6 +234,18 @@
                 i++;
                 continue;
             }
+            // A header stacked over two or more lines (promoteText found it):
+            // every header line and separator is a void line, then the rows.
+            const st = L.stack;
+            if (st && depth < 3 && lines[i + st.span - 1] === st.lines[st.span - 1]) {
+                const rows = stackRows(lines, i + st.span);
+                if (rows.length > 0) {
+                    st.lines.forEach(h => items.push({ kind: h.kind === 'sep' ? 'sep' : 'void', line: h }));
+                    items.push({ kind: 'table', header: st.headers[0], headers: st.headers, rows });
+                    i += st.span + rows.length;
+                    continue;
+                }
+            }
             // A section: a line followed by more deeply indented lines.
             const n = i + 1 < lines.length ? lines[i + 1] : null;
             if (depth < 3 && n && n.kind !== 'blank' && n.kind !== 'sep' && n.indent.length > L.indent.length && L.tokens.length >= 1 &&
@@ -296,12 +310,12 @@
     // ------------------------------------------------------ table columns
 
     /**
-     * tableColumns splits a table's rows into columns where every row has a
-     * space, names them from the header, and returns the columns and each
-     * row's cells ({name: text}). A column with no header word over it is
-     * part of the column to its left (a cell value with spaces).
+     * rowColumns is the columns of a table's rows: the spans where every row
+     * has a space between them, or, when every row has the same number of
+     * words but the gaps give another number of columns, the word positions
+     * (byPosition).
      */
-    function tableColumns(header, rows) {
+    function rowColumns(rows) {
         const width = Math.max(...rows.map(r => r.raw.length));
         let cols = [];
         let cur = null;
@@ -324,18 +338,112 @@
                 end: Math.max(...rows.map(r => r.tokens[k].end)),
             }));
         }
-        if (header) {
+        return { cols, byPosition };
+    }
+
+    const overlap = (a, b) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+    const gap = (a, b) => Math.max(0, b.start - a.end, a.start - b.end);
+
+    // The most header lines a stacked header may have.
+    const MAX_STACK = 8;
+
+    /**
+     * findStack finds a table header stacked over two or more lines whose
+     * top line is lines[i] (#508): lines with no digit that aren't label:
+     * value lines (separator lines may come between and under them), then
+     * table rows with a digit. The bottom header line has two or more words
+     * (as a one-line header). Every line above it must sit over the rows'
+     * columns (stackLineFits), so a banner or a label value line above a
+     * table stays a line of its own. Returns {lines, headers, span}, lines
+     * being the header and separator lines in order, or null.
+     */
+    function findStack(lines, i) {
+        if (lines[i].kind !== 'text') return null;
+        let j = i;
+        while (j < lines.length && j - i < MAX_STACK && (lines[j].kind === 'text' || lines[j].kind === 'sep')) j++;
+        const headers = lines.slice(i, j).filter(l => l.kind === 'text');
+        if (headers.length < 2 || headers[headers.length - 1].tokens.length < 2) return null;
+        if (!lines[j] || !lines[j].hasDigit) return null;
+        const rows = stackRows(lines, j);
+        if (rows.length === 0) return null;
+        const { cols } = rowColumns(rows);
+        const rowIndent = rows[0].indent.length;
+        if (!headers.slice(0, -1).every(h => stackLineFits(h, cols, rowIndent))) return null;
+        return { lines: lines.slice(i, j), headers, span: j - i };
+    }
+
+    /**
+     * stackRows is the table rows under a stacked header: tableRows, up to
+     * the first row whose words don't line up with the first row's (at
+     * least half of them, and two or more, starting or ending where one of
+     * its words does), so a summary line under the table ("online cm 3 ;
+     * offline cm 0") stays a line of its own.
+     */
+    function stackRows(lines, j) {
+        const rows = tableRows(lines, j);
+        const starts = new Set(rows.length ? rows[0].tokens.map(t => t.start) : []);
+        const ends = new Set(rows.length ? rows[0].tokens.map(t => t.end) : []);
+        const fits = R => {
+            const n = R.tokens.filter(t => starts.has(t.start) || ends.has(t.end)).length;
+            return n >= 2 && n * 2 >= R.tokens.length;
+        };
+        let k = 1;
+        while (k < rows.length && fits(rows[k])) k++;
+        return rows.slice(0, k);
+    }
+
+    /**
+     * stackLineFits: a header line above the bottom one sits over the rows'
+     * columns. It is indented no less than the rows; at most one of its
+     * words overlaps two or more columns (a word wider than its column),
+     * and two or more overlap exactly one. A single word fits when it
+     * overlaps one column and is indented further than the rows (a title at
+     * the rows' indent is a banner).
+     */
+    function stackLineFits(h, cols, rowIndent) {
+        if (h.indent.length < rowIndent) return false;
+        const hits = h.tokens.map(t => cols.filter(c => overlap(t, c) > 0).length);
+        const placed = hits.filter(n => n === 1).length;
+        if (h.tokens.length === 1) return placed === 1 && h.indent.length > rowIndent;
+        return placed >= 2 && hits.filter(n => n > 1).length <= 1;
+    }
+
+    /**
+     * tableColumns splits a table's rows into columns where every row has a
+     * space, names them from the header, and returns the columns and each
+     * row's cells ({name: text}). A column with no header word over it is
+     * part of the column to its left (a cell value with spaces).
+     *
+     * header is one header line, or a stacked header's lines top to bottom
+     * (#508). A column's name is the words over it on every header line, top
+     * to bottom ("RxPwr" over "(dBmv)" is rxpwr_dbmv). On a stacked header,
+     * a word that overlaps several columns belongs to the one it overlaps
+     * most, and a word over no column belongs to the nearest one when it is
+     * at most one space away, else to none (a header column with no data
+     * under it gives no variable).
+     */
+    function tableColumns(header, rows) {
+        const spans = rowColumns(rows);
+        const byPosition = spans.byPosition;
+        let cols = spans.cols;
+        const headers = !header ? [] : Array.isArray(header) ? header : [header];
+        const stacked = headers.length > 1;
+        if (headers.length) {
             // Header cells: words separated by one space belong together.
-            const cells = [];
-            const re = /\S+(?: \S+)*/g;
-            let m;
-            while ((m = re.exec(header.raw))) {
-                cells.push({ text: m[0], start: m.index, end: m.index + m[0].length, words: tokensOf(header.raw).filter(t => t.start >= m.index && t.end <= m.index + m[0].length) });
-            }
-            const overlap = (a, b) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+            const cellsOf = line => {
+                const cells = [];
+                const re = /\S+(?: \S+)*/g;
+                let m;
+                while ((m = re.exec(line.raw))) {
+                    cells.push({ text: m[0], start: m.index, end: m.index + m[0].length, words: tokensOf(line.raw).filter(t => t.start >= m.index && t.end <= m.index + m[0].length) });
+                }
+                return cells;
+            };
+            const lineCells = headers.map(cellsOf);
+            const allCells = [].concat(...lineCells);
             const merged = [];
             cols.forEach(c => {
-                if (!byPosition && merged.length && !cells.some(h => overlap(h, c) > 0)) {
+                if (!byPosition && merged.length && !allCells.some(h => overlap(h, c) > 0)) {
                     merged[merged.length - 1].end = c.end;
                 } else {
                     merged.push(Object.assign({ words: [] }, c));
@@ -343,20 +451,32 @@
             });
             cols = merged;
             const nearest = (span, among) => among.reduce((best, c) => {
-                const d = Math.max(0, c.start - span.end, span.start - c.end);
+                const d = gap(span, c);
                 return !best || d < best.d ? { c, d } : best;
-            }, null).c;
-            cells.forEach(h => {
+            }, null);
+            // owner is the column a header word or cell belongs to, or null.
+            const owner = (span, among) => {
+                if (stacked) {
+                    const o = among.filter(c => overlap(span, c) > 0);
+                    if (o.length) return o.reduce((a, b) => (overlap(span, b) > overlap(span, a) ? b : a));
+                    const near = nearest(span, cols);
+                    return near.d <= 1 ? near.c : null;
+                }
+                const o = among.filter(c => overlap(span, c) > 0);
+                return o[0] || nearest(span, among).c;
+            };
+            lineCells.forEach(cells => cells.forEach(h => {
                 const over = cols.filter(c => overlap(h, c) > 0);
                 if (over.length <= 1) {
-                    (over[0] || nearest(h, cols)).words.push(...h.words.map(w => w.text));
+                    const c = stacked ? owner(h, over) : over[0] || nearest(h, cols).c;
+                    if (c) c.words.push(...h.words.map(w => w.text));
                 } else {
                     h.words.forEach(w => {
-                        const o = over.filter(c => overlap(w, c) > 0);
-                        (o[0] || nearest(w, over)).words.push(w.text);
+                        const c = owner(w, over);
+                        if (c) c.words.push(w.text);
                     });
                 }
-            });
+            }));
         }
         const used = new Set();
         cols.forEach((c, i) => {
@@ -449,6 +569,9 @@
         return name;
     }
 
+    // The most words a statement value's name takes from its segment.
+    const SEGMENT_WORDS = 3;
+
     /**
      * stmtLines turns a cluster of statement lines (one key) into template
      * lines: words the same in every line stay literal, everything else is
@@ -512,13 +635,32 @@
                     parts.push({ type: rest.length > 1 ? 'phrase' : colType(vals.map(tokType)), vals });
                 }
             }
-            // Names: the label of a label: value line; a unit word after a
-            // number; else the nearest literal word before; else the lead.
+            // Names: the label of a label: value line; the words before the
+            // value in its own segment, with the unit word after a number
+            // ("MTU 1500 bytes," → mtu_bytes); else the word after a number
+            // ("5 minute", "12 no buffer"); else the nearest literal word
+            // before; else the lead.
             const nvars = parts.filter(p => p.lit === undefined).length;
             parts.forEach((p, idx) => {
                 if (p.lit !== undefined) return;
                 const word = s => s && s.lit !== undefined && /^[A-Za-z][A-Za-z_-]*[,.:;]?$/.test(s.lit) ? snake(s.lit) : '';
                 const next = word(parts[idx + 1]);
+                // The segment: back to the previous value or a ";", "," or "|"
+                // ("online cm 3 ; offline cm 0" → online_cm, offline_cm), at
+                // most SEGMENT_WORDS words, stop words left out.
+                const seg = [];
+                for (let b = idx - 1; b >= 0 && seg.length < SEGMENT_WORDS; b--) {
+                    const q = parts[b];
+                    if (q.lit === undefined || /[;,|]$/.test(q.lit)) break;
+                    const w = word(q);
+                    if (w && !STOPWORDS.has(w) && w.length > 1) seg.unshift(w);
+                }
+                // A word after a number is its unit when it ends the segment
+                // ("2 weeks,", "3 days" at the end); one followed by another
+                // value labels that value ("used 4 free 12").
+                const after = parts[idx + 2];
+                const unit = next && ['int', 'sint', 'float'].includes(p.type) &&
+                    (!after || /[;,|]$/.test(parts[idx + 1].lit) || (after.lit !== undefined && /^[;,|]/.test(after.lit))) ? next : '';
                 let prev = '';
                 for (let b = idx - 1; b >= 0; b--) {
                     const w = word(parts[b]);
@@ -529,6 +671,7 @@
                 }
                 let want;
                 if (cluster.kv) want = nvars > 1 && next && p.type !== 'word' ? `${leadName}_${next}` : leadName;
+                else if (seg.length || unit) want = seg.concat(unit ? [unit] : []).join('_');
                 else if (next && ['int', 'sint', 'float'].includes(p.type)) want = next;
                 else want = prev || leadName || (next && !STOPWORDS.has(next) ? next : '') || cluster.fallbackName || 'value';
                 if (shared.has(want) && !inLine.has(shared.get(want))) {
@@ -593,6 +736,18 @@
         // has two or more words starting or ending where the header's do.
         // The aligned lines under a header are rows, even with no digit.
         const headers = new Set();
+        // Stacked headers first, before any line is promoted: their lines
+        // stay text (void lines), and structure() reads them from the top
+        // line's stack.
+        all.forEach(lines => {
+            for (let i = 0; i < lines.length; i++) {
+                const st = findStack(lines, i);
+                if (!st) continue;
+                lines[i].stack = st;
+                st.headers.forEach(h => headers.add(h));
+                i += st.span - 1;
+            }
+        });
         all.forEach(lines => {
             for (let i = 0; i < lines.length; i++) {
                 const H = lines[i];
@@ -680,10 +835,12 @@
                     sec.starts.push(it.start);
                     sec.bodies.push(it.body);
                 } else if (it.kind === 'table') {
-                    if (it.header) addVoid(ctx, it.header, false);
-                    // A header's first word and word count: a column renamed in
-                    // another software version is still the same table.
-                    const key = it.header ? `h|${it.header.indent}|${it.header.tokens[0].text}|${it.header.tokens.length}` : 'r|' + it.rows[0].indent + '|' + it.rows[0].tokens.map(t => tokType(t.text)).join(',');
+                    // A stacked header's lines are void items already.
+                    if (it.header && !it.headers) addVoid(ctx, it.header, false);
+                    // A header's first word and word count (each line's, when
+                    // stacked): a column renamed in another software version is
+                    // still the same table.
+                    const key = it.header ? 'h|' + (it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/') : 'r|' + it.rows[0].indent + '|' + it.rows[0].tokens.map(t => tokType(t.text)).join(',');
                     if (!tables.has(key)) tables.set(key, { order: order.n++, instances: [] });
                     tables.get(key).instances.push(it);
                 } else if (it.kind === 'stmt') {
@@ -823,7 +980,7 @@
 
     function tableGroup(ctx, t) {
         const header = t.instances[0].header;
-        const cols = t.instances.map(it => tableColumns(it.header, it.rows));
+        const cols = t.instances.map(it => tableColumns(it.headers || it.header, it.rows));
         // The same number of columns as the first sample's: its names.
         cols.slice(1).forEach(c => {
             if (c.names.length !== cols[0].names.length) return;
