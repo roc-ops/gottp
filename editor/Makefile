@@ -1,23 +1,30 @@
-.PHONY: build clean wasm wasm-exec
+.PHONY: build clean wasm wasm-exec help
 
-# The Go toolchain the committed gottp.wasm is built with. With -trimpath and
+# gottp.wasm and wasm_exec.js are build products: they are not committed
+# (#425). CI and the Pages deploy build them; locally, run `make -C editor
+# build` (or `make -C editor wasm` after an engine or bridge change).
+#
+# The Go toolchain gottp.wasm is built with. With -trimpath and
 # -buildvcs=false the build is reproducible: the same toolchain gives the same
-# bytes on any machine and checkout path, and CI rebuilds it to check that the
-# committed file isn't stale. Change it (and rebuild) to move to a new Go.
+# bytes on any machine and checkout path. Change it to move to a new Go.
 export GOTOOLCHAIN := go1.25.3
 
 # Go installation path (the pinned toolchain's)
 GO := go
 GOROOT := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go env GOROOT)
 WASM_FLAGS := -trimpath -buildvcs=false
+# -s -w drop the symbol table and DWARF (the wasm name section): about 2%
+# smaller. Go's own panic traces keep their function names.
+STRIP_LDFLAGS := -s -w
 
 # GOTTP_VERSION is the gottp version the editor stamps approvals with
 # (bridge.Version). Left empty, the build is a development build, which, as
-# the gottp command, shows an approval's diff but refuses to approve. The
-# committed gottp.wasm is a development build; a release sets it:
+# the gottp command, shows an approval's diff but refuses to approve. A local
+# build is a development build unless you set it; the Pages deploy sets it to
+# the release tag on the commit it deploys:
 #   make -C editor wasm GOTTP_VERSION=v1.2.3
 GOTTP_VERSION ?=
-VERSION_FLAGS := $(if $(GOTTP_VERSION),-ldflags "-X github.com/roc-ops/gottp/editor/wasm/bridge.Version=$(GOTTP_VERSION)")
+LDFLAGS := $(STRIP_LDFLAGS)$(if $(GOTTP_VERSION), -X github.com/roc-ops/gottp/editor/wasm/bridge.Version=$(GOTTP_VERSION))
 
 # Output directory
 OUTPUT_DIR := .
@@ -30,10 +37,10 @@ build: wasm-exec
 	$(MAKE) wasm
 	@echo "Build complete: $(WASM_FILE)"
 
-# wasm builds gottp.wasm alone, reproducibly (what CI checks).
+# wasm builds gottp.wasm alone, reproducibly.
 wasm:
 	@echo "Building GoTTP WASM module with $(GOTOOLCHAIN)..."
-	cd wasm && GOOS=js GOARCH=wasm $(GO) build $(WASM_FLAGS) $(VERSION_FLAGS) -o ../$(WASM_FILE) .
+	cd wasm && GOOS=js GOARCH=wasm $(GO) build $(WASM_FLAGS) -ldflags "$(LDFLAGS)" -o ../$(WASM_FILE) .
 
 wasm-exec:
 	@echo "Copying wasm_exec.js..."
@@ -62,7 +69,7 @@ help:
 	@echo ""
 	@echo "Targets:"
 	@echo "  build      - Build WASM module and copy wasm_exec.js"
-	@echo "  wasm       - Build gottp.wasm only, reproducibly (as CI checks it)"
+	@echo "  wasm       - Build gottp.wasm only, reproducibly"
 	@echo "  wasm-exec  - Copy wasm_exec.js from Go installation"
 	@echo "  clean      - Remove build artifacts"
 	@echo "  help       - Show this help message"

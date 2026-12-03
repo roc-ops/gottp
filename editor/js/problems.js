@@ -155,7 +155,8 @@
      *   macroMarkers?: Array<{line: number, message: string}>,
      *   library?: {failures: object[], warnings: object[], input: string|null}|null,
      *   generate?: Array<{gate, rule, message, input, line, templateLine}>|null,
-     *   compare?: object|null, guard?: {findings: object[], input: string|null}|null}} src
+     *   compare?: object|null, guard?: {findings: object[], input: string|null}|null,
+     *   libraryNote?: string|null}} src
      */
     function collectProblems(src) {
         const s = src || {};
@@ -197,6 +198,11 @@
                     }));
                 }
             }
+        }
+        if (s.libraryNote) {
+            // What the library verdict checks, when that isn't what the
+            // Generate panel checks (#494): an info row with no place.
+            all.push({ severity: 'info', kind: 'library-note', message: s.libraryNote });
         }
         for (const r of s.generate || []) {
             all.push(problem({
