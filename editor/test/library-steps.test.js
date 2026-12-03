@@ -1,6 +1,6 @@
 // Tests for editor/js/key-store.js and editor/js/library-steps.js: the
 // browser key store, and the person steps and ways out over the real engine
-// (the committed gottp.wasm, loaded by ./engine.js) and fakes of IndexedDB
+// (the built gottp.wasm, loaded by ./engine.js) and fakes of IndexedDB
 // and the File System Access API. Run from the repo root:
 //   node --test editor/test/*.test.js
 'use strict';
@@ -203,8 +203,8 @@ test('approve: the diff is shown first; cancelling or a development build writes
     assert.ok(shown.changes.some(c => c.path === `${ARP}/expected/edge-1.json` && c.status === 'new'));
     assert.deepEqual(dir.writes, []);
 
-    // The committed gottp.wasm is a development build: it shows the diff,
-    // and refuses to approve, as the gottp command does.
+    // A gottp.wasm built without GOTTP_VERSION is a development build: it
+    // shows the diff, and refuses to approve, as the gottp command does.
     const devel = await steps.approve(ctx, `${ARP}/samples/edge-1`, { accepted: AT, confirm: async () => true });
     assert.equal(devel.status, 'error');
     assert.match(devel.error, /development build/);

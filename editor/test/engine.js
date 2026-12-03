@@ -1,9 +1,11 @@
-// Loads the committed editor/gottp.wasm under Node, with the editor's own
-// engine calls (the GottpWasmBridge class of js/wasm-bridge.js), so Node
+// Loads editor/gottp.wasm (built, not committed: make -C editor wasm) under
+// Node, with the editor's own engine calls (the GottpWasmBridge class of js/wasm-bridge.js), so Node
 // tests run the real engine: the same calls the editor makes. It needs Go's
 // wasm_exec.js, from the toolchain the wasm is built with (the Makefile's
 // GOTOOLCHAIN); when that can't be found, engine() resolves null and the
-// tests that need it are skipped with the reason.
+// tests that need it are skipped with the reason. A missing gottp.wasm is
+// skipped the same way, saying how to build it, except in CI (CI set), where
+// it fails: CI builds the wasm before the tests, so a missing one is a bug.
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,12 +20,33 @@ function goroot() {
     return execFileSync('go', ['env', 'GOROOT'], { env, encoding: 'utf8' }).trim();
 }
 
+const WASM = path.join(EDITOR, 'gottp.wasm');
+
+/**
+ * missingWasm returns null when the wasm at file exists; otherwise the skip
+ * result saying how to build it, or, with CI set in env, it throws.
+ */
+function missingWasm(file, env) {
+    if (fs.existsSync(file)) {
+        return null;
+    }
+    const msg = `editor/gottp.wasm is not built (it is not committed): run \`make -C editor wasm\` from the repository root (${file})`;
+    if (env.CI) {
+        throw new Error(msg);
+    }
+    return { bridge: null, skip: msg };
+}
+
 let loading = null;
 
 /** engine resolves to {bridge, skip}: the editor's bridge over the real engine, or why not. */
 function engine() {
     if (!loading) {
         loading = (async () => {
+            const missing = missingWasm(WASM, process.env);
+            if (missing) {
+                return missing;
+            }
             let execJS = null;
             try {
                 const root = goroot();
@@ -36,7 +59,7 @@ function engine() {
             }
             require(execJS);
             const go = new globalThis.Go();
-            const bytes = fs.readFileSync(path.join(EDITOR, 'gottp.wasm'));
+            const bytes = fs.readFileSync(WASM);
             const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
             go.run(instance);
             for (let i = 0; i < 200 && !globalThis.gottp; i++) {
@@ -59,4 +82,4 @@ function engine() {
     return loading;
 }
 
-module.exports = { engine };
+module.exports = { engine, missingWasm };
