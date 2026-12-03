@@ -432,17 +432,143 @@ func TestReadZipWithSampleFolders(t *testing.T) {
 	}
 }
 
-// A multi-input parser with a schema.yang is left out of its platform's
-// schema bundle, listed with SkipMultiInput, rather than blocking it.
-func TestExportBundleSkipsMultiInputParser(t *testing.T) {
+// multiInputBundleFS is the multi-input fixture library with every parser's
+// schema inferred and every sample approved, through the public API, and a
+// single-command parser of one of the multi-input parser's commands
+// (show interfaces brief) in the same platform and software version.
+func multiInputBundleFS(t *testing.T) fstest.MapFS {
+	t.Helper()
 	f := multiInputFS(t)
-	f[multiInputParser+"/schema.yang"] = &fstest.MapFile{Data: []byte("module interfaces-with-version {\n  yang-version 1.1;\n  namespace \"urn:example:interfaces-with-version\";\n  prefix iwv;\n}\n")}
+	addRaw(f, "example-os/1-2-3-a/show-interfaces-brief", "Example OS", "1.2(3)A", "show interfaces brief", "show-interfaces-brief", tmplInterfaces, sampleIfaces)
+	inferAndApprove(t, f, multiInputParser, "2026-11-20")
+	inferAndApprove(t, f, singleParser, "2026-11-01")
+	inferAndApprove(t, f, "example-os/1-2-3-a/show-interfaces-brief", "2026-11-10")
+	return f
+}
+
+// A multi-input parser is one submodule "<module>-<command_stem>" of its
+// software version's module, with its one container <command_stem>, exactly
+// like a single-command parser (ADR 0002): it is bundled next to the
+// single-command parsers of its platform and version, including one of its
+// own commands, with no name clash; the bundle's YANG loads; and the proof
+// validates each of its sample sets' approved output against the bundle.
+func TestExportBundleCarriesMultiInputParser(t *testing.T) {
+	f := multiInputBundleFS(t)
 	res := mustExport(t, f, exportOpts("example-os"))
-	want := []library.BundleSkipped{
-		{Parser: multiInputParser, Reason: library.SkipMultiInput},
-		{Parser: singleParser, Reason: library.SkipNoSchema},
+	plat := res.Platforms[0]
+	if len(plat.Skipped) != 0 {
+		t.Errorf("skipped %+v", plat.Skipped)
 	}
-	if got := res.Platforms[0].Skipped; !reflect.DeepEqual(got, want) {
-		t.Errorf("skipped %+v, want %+v", got, want)
+	wantIncluded := []library.BundleParser{
+		{Module: "example-os-1-2-3-a", Parser: multiInputParser, Submodule: "example-os-1-2-3-a-interfaces-with-version", Template: "templates/" + multiInputParser + ".ttp"},
+		{Module: "example-os-1-2-3-a", Parser: "example-os/1-2-3-a/show-interfaces-brief", Submodule: "example-os-1-2-3-a-show-interfaces-brief", Template: "templates/example-os/1-2-3-a/show-interfaces-brief.ttp"},
+		{Module: "example-os-1-2-3-a", Parser: singleParser, Submodule: "example-os-1-2-3-a-show-version", Template: "templates/" + singleParser + ".ttp"},
+	}
+	if !reflect.DeepEqual(plat.Included, wantIncluded) {
+		t.Errorf("included:\n got %+v\nwant %+v", plat.Included, wantIncluded)
+	}
+	files := fileMap(res.Files)
+	wantModule := `module example-os-1-2-3-a {
+  yang-version 1.1;
+  namespace urn:gottp:parser:example-os:1-2-3-a;
+  prefix example-os-1-2-3-a;
+
+  include example-os-1-2-3-a-interfaces-with-version {
+    revision-date 2026-11-20;
+  }
+  include example-os-1-2-3-a-show-interfaces-brief {
+    revision-date 2026-11-10;
+  }
+  include example-os-1-2-3-a-show-version {
+    revision-date 2026-11-01;
+  }
+
+  revision 2026-11-20;
+}
+`
+	if got := files["example-os/yang/example-os-1-2-3-a.yang"]; got != wantModule {
+		t.Errorf("module:\n%s\nwant:\n%s", got, wantModule)
+	}
+	sub := files["example-os/yang/example-os-1-2-3-a-interfaces-with-version.yang"]
+	for _, want := range []string{
+		"submodule example-os-1-2-3-a-interfaces-with-version {\n",
+		"\n  container interfaces-with-version {\n    config false;\n    list interfaces {\n",
+		"\n    list ver {\n",
+	} {
+		if !strings.Contains(sub, want) {
+			t.Errorf("submodule has no %q:\n%s", want, sub)
+		}
+	}
+	tmpl := files["example-os/templates/"+multiInputParser+".ttp"]
+	for _, want := range []string{
+		`<group name="interfaces*" input="interfaces" yang="example-os-1-2-3-a:interfaces-with-version/interfaces">`,
+		`<group name="ver" input="version" yang="example-os-1-2-3-a:interfaces-with-version/ver">`,
+	} {
+		if !strings.Contains(tmpl, want) {
+			t.Errorf("template has no %q:\n%s", want, tmpl)
+		}
+	}
+
+	// The bundle's YANG loads: the module with its submodules.
+	subs := map[string]string{}
+	for _, s := range res.Platforms[0].Modules[0].Submodules {
+		subs[s.Name] = files["example-os/yang/"+s.Name+".yang"]
+	}
+	if err := parser.CheckYANGModule("example-os-1-2-3-a", wantModule, subs); err != nil {
+		t.Errorf("the bundle module doesn't load: %v", err)
+	}
+
+	// The proof ran every sample set of the multi-input parser against
+	// the bundle: gate 2 and the compare with its approved output.
+	var proof *parser.CheckResult
+	for _, cr := range res.Proof {
+		if cr.Parser.Path == multiInputParser {
+			proof = cr
+		}
+	}
+	if proof == nil || !proof.Passed || len(proof.Samples) != 2 {
+		t.Fatalf("proof of %s: %+v", multiInputParser, proof)
+	}
+	for _, s := range proof.Samples {
+		if s.Status != parser.StatusPass || s.Gate2 == nil || !s.Gate2.Passed || s.Compare == nil || !s.Compare.Passed {
+			t.Errorf("proof of %s: %+v", s.Sample, s)
+		}
+	}
+}
+
+// The bundle proof catches a multi-input parser whose approved output for
+// one sample set no longer fits: an export with it fails and writes nothing.
+func TestExportBundleProvesMultiInputSets(t *testing.T) {
+	f := multiInputBundleFS(t)
+	exp := multiInputParser + "/expected/edge-1.json"
+	f[exp] = &fstest.MapFile{Data: bytes.Replace(f[exp].Data, []byte(`"Gi0/0"`), []byte(`"Gi0/9"`), 1)}
+	res, err := library.ExportBundle(f, exportOpts("example-os"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Passed || res.Files != nil {
+		t.Fatalf("export passed with a changed approved output")
+	}
+	for _, cr := range res.Proof {
+		if cr.Parser.Path == multiInputParser && cr.Passed {
+			t.Errorf("proof of %s passed", multiInputParser)
+		}
+	}
+}
+
+// Gate 2 passes on every parser of the library after inference, the
+// multi-input parser's sample sets included: its yang= coverage is judged
+// over every input's top-level groups.
+func TestGate2AfterInferMultiInputLibrary(t *testing.T) {
+	f := multiInputBundleFS(t)
+	lib, err := library.Load(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range lib.Parsers {
+		g2, err := p.Gate2()
+		if err != nil || !g2.Passed {
+			t.Errorf("%s: gate 2 after infer: %v %+v", p.Dir, err, g2)
+		}
 	}
 }

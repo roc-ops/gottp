@@ -35,14 +35,11 @@ const (
 	BundleTemplates = "templates"
 )
 
-// SkipNoSchema, SkipUnknownVersion and SkipMultiInput are the reasons a
-// parser is left out of a schema bundle (BundleSkipped.Reason).
+// SkipNoSchema and SkipUnknownVersion are the reasons a parser is left out
+// of a schema bundle (BundleSkipped.Reason).
 const (
 	SkipNoSchema       = "the parser has no schema.yang"
 	SkipUnknownVersion = "the parser's software version is unknown"
-	// SkipMultiInput: a multi-input parser can't be checked yet, so its
-	// schema isn't proven against approved output (#477).
-	SkipMultiInput = "the parser is a multi-input parser, which schema bundles don't carry yet"
 )
 
 // BundleOptions are ExportBundle's options.
@@ -125,7 +122,7 @@ type BundleModule struct {
 	Submodules []BundleSubmodule `json:"submodules"`
 }
 
-// BundleSubmodule is a submodule of a bundle module: one command.
+// BundleSubmodule is a submodule of a bundle module: one parser.
 type BundleSubmodule struct {
 	Name     string `json:"name"`
 	Revision string `json:"revision"`
@@ -173,8 +170,9 @@ type bundleManifestModule struct {
 // from the library at the root of fsys, which must load cleanly. A bundle
 // has one YANG module per software version, "<platform>-<software_version>"
 // with namespace "<base>:<platform>:<software_version>" and the module name
-// as its prefix, holding one submodule per command,
-// "<module>-<command_stem>". The bundle folder <platform>/ holds yang/ (the
+// as its prefix, holding one submodule per parser,
+// "<module>-<command_stem>" (a multi-input parser is one submodule, as a
+// single-command parser is). The bundle folder <platform>/ holds yang/ (the
 // modules and submodules), templates/<platform>/<software_version>/
 // <command_stem>.ttp (each template with only yang= rewritten to name the
 // bundle module), yang-library.json (RFC 8525) and bundle.yaml (the gottp
@@ -349,8 +347,6 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			continue
 		}
 		switch {
-		case p.Manifest.MultiInput():
-			bp.Skipped = append(bp.Skipped, BundleSkipped{Parser: p.Dir, Reason: SkipMultiInput})
 		case p.Manifest.SoftwareVersion == "unknown":
 			bp.Skipped = append(bp.Skipped, BundleSkipped{Parser: p.Dir, Reason: SkipUnknownVersion})
 		case p.Schema == nil:

@@ -35,9 +35,9 @@ const (
 )
 
 // ErrMultiInputUnsupported is the error of an engine step that can't run
-// on a multi-input parser yet (Captures, which reads one text; use
-// CaptureInputs, and InferSchema).
-var ErrMultiInputUnsupported = errors.New("this is a multi-input parser (format_version 2): this gottp checks, parses, approves and stamps it and adds samples to it, but can't yet infer its schema or anonymize it")
+// on a multi-input parser (Captures, which reads one text; use
+// CaptureInputs).
+var ErrMultiInputUnsupported = errors.New("this is a multi-input parser (format_version 2): its sample is a set of captures, not one text")
 
 // ErrNotMultiInput is the error of ParseInputs on a single-command parser,
 // and ErrMultiInputParse of Parse on a multi-input parser.

@@ -515,16 +515,13 @@ func TestCaptureInputs(t *testing.T) {
 	}
 }
 
-// The engine steps that can't run over sets yet refuse a multi-input
-// parser with ErrMultiInputUnsupported. Gate 1 and gate 2 run.
+// Captures, which reads one text, refuses a multi-input parser with
+// ErrMultiInputUnsupported. Gate 1 and gate 2 run (InferSchema runs too:
+// multiinput_infer_test.go).
 func TestEngineStepsRefuseMultiInput(t *testing.T) {
 	p := loadMultiInput(t)
 	steps := map[string]func() error{
 		"Captures": func() error { _, err := p.Captures([]byte("x\n")); return err },
-		"InferSchema": func() error {
-			_, err := p.InferSchema(parser.InferOptions{NamespaceBase: "urn:example:parsers"})
-			return err
-		},
 	}
 	for name, step := range steps {
 		if err := step(); !errors.Is(err, parser.ErrMultiInputUnsupported) {
