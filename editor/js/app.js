@@ -43,6 +43,8 @@ class GottpEditor {
         this.waitForMonaco().then(() => {
             // Resizable, collapsible panes; sizes are remembered.
             this.layout = new EditorLayout.PaneLayout(document.getElementById('pane-area'));
+            // Top bar, rail and side panels, command palette (js/shell.js).
+            this.shell = new EditorShell.Shell(this);
             this.loadWorkspaceFromStorage(); // Load options before setting up listeners
             this.setupEventListeners();
             this.setupKeyboardShortcuts();
@@ -136,16 +138,14 @@ class GottpEditor {
             });
         });
         
-        // Action menu items
-        document.getElementById('process-btn').addEventListener('click', () => this.process());
-        document.getElementById('clear-all-btn').addEventListener('click', () => this.clearAll());
-        document.getElementById('load-example-btn').addEventListener('click', () => this.showExampleModal());
-        
-        // Config menu items
-        document.getElementById('inputs-btn').addEventListener('click', () => this.showInputsModal());
-        document.getElementById('variables-btn').addEventListener('click', () => this.showVariablesModal());
-        document.getElementById('lookups-btn').addEventListener('click', () => this.showLookupsModal());
-        document.getElementById('yang-modules-btn').addEventListener('click', () => this.showYANGModulesModal());
+        // File menu: the menu's links run the app's actions.
+        const fileItem = (id, fn) => document.getElementById(id).addEventListener('click', (e) => {
+            e.preventDefault();
+            this.shell.closeMenus();
+            fn();
+        });
+        fileItem('clear-all-btn', () => this.clearAll());
+        fileItem('load-example-btn', () => this.showExampleModal());
         
         // YANG module handlers
         this.setupYANGModuleHandlers();
@@ -153,17 +153,12 @@ class GottpEditor {
         // Lookup table handlers
         this.setupLookupHandlers();
         
-        // File menu items
-        document.getElementById('export-btn').addEventListener('click', () => this.exportConfig());
-        document.getElementById('import-btn').addEventListener('click', () => this.importConfig());
+        fileItem('export-btn', () => this.exportConfig());
+        fileItem('import-btn', () => this.importConfig());
+        fileItem('save-workspace-btn', () => this.saveWorkspace());
+        fileItem('load-workspace-btn', () => this.loadWorkspace());
+        fileItem('manage-workspaces-btn', () => this.showWorkspaceManageModal());
         
-        // Workspace menu items
-        document.getElementById('save-workspace-btn').addEventListener('click', () => this.saveWorkspace());
-        document.getElementById('load-workspace-btn').addEventListener('click', () => this.loadWorkspace());
-        document.getElementById('manage-workspaces-btn').addEventListener('click', () => this.showWorkspaceManageModal());
-        
-        // Options menu
-        document.getElementById('options-menu-btn').addEventListener('click', () => this.showOptionsModal());
         this.setupOptionsHandlers();
     }
     
@@ -171,9 +166,6 @@ class GottpEditor {
         // Add click handlers for menu buttons to toggle dropdowns
         const menuButtons = [
             'file-menu-btn',
-            'config-menu-btn',
-            'actions-menu-btn',
-            'workspace-menu-btn',
             'library-menu-btn'
         ];
         
@@ -186,7 +178,7 @@ class GottpEditor {
                     const dropdown = menuItem?.querySelector('.dropdown-menu');
                     
                     // Close all other dropdowns
-                    document.querySelectorAll('.dropdown-menu').forEach(menu => {
+                    document.querySelectorAll('.menu-item > .dropdown-menu').forEach(menu => {
                         if (menu !== dropdown) {
                             menu.style.display = 'none';
                         }
@@ -204,7 +196,7 @@ class GottpEditor {
         // Close dropdowns when clicking outside
         document.addEventListener('click', (e) => {
             if (!e.target.closest('.menu-item')) {
-                document.querySelectorAll('.dropdown-menu').forEach(menu => {
+                document.querySelectorAll('.menu-item > .dropdown-menu').forEach(menu => {
                     menu.style.display = 'none';
                 });
             }
@@ -2092,6 +2084,9 @@ class GottpEditor {
     
     // Keyboard Shortcuts
     setupKeyboardShortcuts() {
+        // Ctrl/Cmd+K (the command palette) and Esc for the palette and the
+        // menus, in the capture phase so they work with focus in Monaco.
+        window.addEventListener('keydown', (e) => this.shell.onKeyDown(e), true);
         document.addEventListener('keydown', (e) => {
             const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
             const ctrlKey = isMac ? e.metaKey : e.ctrlKey;
@@ -2100,12 +2095,6 @@ class GottpEditor {
             if (ctrlKey && e.key === 'Enter') {
                 e.preventDefault();
                 this.process();
-            }
-            
-            // Ctrl/Cmd + K: Clear all
-            if (ctrlKey && e.key === 'k') {
-                e.preventDefault();
-                this.clearAll();
             }
             
             // Ctrl/Cmd + L: Load example

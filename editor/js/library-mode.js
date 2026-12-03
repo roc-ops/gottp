@@ -149,6 +149,18 @@
             return this.session !== null;
         }
 
+        /** What the top bar's breadcrumb shows: library, platform, version, command and sample. */
+        breadcrumbInfo() {
+            const p = this.current && this.current.parser;
+            return {
+                library: (this.loaded && this.loaded.name) || null,
+                platform: (p && p.platform) || null,
+                version: (p && p.software_version) || null,
+                command: (p && p.command) || null,
+                sample: this.sample === undefined ? null : this.sample,
+            };
+        }
+
         /** show shows or hides a toolbar element and its menu item. */
         show(elem, on) {
             elem.hidden = !on;

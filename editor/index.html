@@ -17,38 +17,24 @@
 
     <!-- Main Application -->
     <div id="app" class="app-container" style="display: none;">
-        <!-- Menu Bar -->
-        <div class="menu-bar">
+        <!-- Top bar: File menu, where you are, the command palette, and
+             Process (js/shell.js) -->
+        <header class="top-bar">
             <div class="menu-item">
-                <button class="menu-button" id="file-menu-btn">File</button>
+                <button class="menu-button" id="file-menu-btn" aria-haspopup="true">File ▾</button>
                 <div class="dropdown-menu" id="file-menu">
-                    <a href="#" id="export-btn">Export</a>
-                    <a href="#" id="import-btn">Import</a>
-                </div>
-            </div>
-            <div class="menu-item">
-                <button class="menu-button" id="config-menu-btn">Config</button>
-                <div class="dropdown-menu" id="config-menu">
-                    <a href="#" id="inputs-btn">📥 Inputs</a>
-                    <a href="#" id="variables-btn">Variables</a>
-                    <a href="#" id="lookups-btn">Lookups</a>
-                    <a href="#" id="yang-modules-btn">📦 YANG Modules</a>
-                </div>
-            </div>
-            <div class="menu-item">
-                <button class="menu-button" id="actions-menu-btn">Actions</button>
-                <div class="dropdown-menu" id="actions-menu">
-                    <a href="#" id="process-btn">Process</a>
-                    <a href="#" id="clear-all-btn">Clear All</a>
-                    <a href="#" id="load-example-btn">Load Example</a>
-                </div>
-            </div>
-            <div class="menu-item">
-                <button class="menu-button" id="workspace-menu-btn">Workspace</button>
-                <div class="dropdown-menu" id="workspace-menu">
-                    <a href="#" id="save-workspace-btn">Save</a>
-                    <a href="#" id="load-workspace-btn">Load</a>
-                    <a href="#" id="manage-workspaces-btn">Manage</a>
+                    <a href="#" id="save-workspace-btn">Save workspace…</a>
+                    <a href="#" id="load-workspace-btn">Load workspace…</a>
+                    <a href="#" id="manage-workspaces-btn">Manage workspaces…</a>
+                    <div class="menu-separator" role="separator"></div>
+                    <div class="submenu-parent">
+                        <a href="#" id="load-example-btn" title="Pick an example (Ctrl/Cmd+L)">Load example ▸</a>
+                        <div class="dropdown-menu submenu" id="example-submenu"></div>
+                    </div>
+                    <a href="#" id="import-btn">Import…</a>
+                    <a href="#" id="export-btn">Export…</a>
+                    <div class="menu-separator" role="separator"></div>
+                    <a href="#" id="clear-all-btn">Clear all</a>
                 </div>
             </div>
             <div class="menu-item">
@@ -67,37 +53,25 @@
                 <input type="file" id="library-zip-input" accept=".zip,application/zip" style="display: none;">
                 <input type="file" id="library-key-input" accept=".key,text/plain" style="display: none;">
             </div>
-            <div class="menu-item">
-                <button class="menu-button" id="options-menu-btn">Options</button>
-            </div>
             <div class="menu-item" hidden>
                 <span id="library-mode-badge" class="library-mode-badge" hidden></span>
             </div>
+            <nav id="breadcrumb" class="breadcrumb" aria-label="Location"></nav>
             <div class="menu-spacer"></div>
+            <button class="menu-button palette-button" id="palette-button" title="Command palette (Ctrl/Cmd+K)">⌘K</button>
             <div class="menu-item" hidden>
                 <button class="action-button library-save-button" id="library-save-button" title="Save the open parser's edits (Ctrl/Cmd+S)" hidden disabled>Save parser</button>
             </div>
             <div class="menu-item">
-                <button class="action-button" id="process-button">Process</button>
+                <button class="action-button" id="process-button" title="Process (Ctrl/Cmd+Enter)">▶ Process</button>
             </div>
             <div class="menu-item">
-                <button class="action-button" id="download-button">Download</button>
-            </div>
-            <div class="menu-item">
-                <select id="output-format" class="format-select">
-                    <option value="json">JSON</option>
-                    <option value="yaml">YAML</option>
-                    <option value="table">Table</option>
-                    <option value="csv">CSV</option>
-                </select>
-            </div>
-            <div class="menu-item">
-                <label class="checkbox-label">
+                <label class="checkbox-label" title="Process after every edit">
                     <input type="checkbox" id="auto-process">
-                    Auto-process
+                    Auto
                 </label>
             </div>
-        </div>
+        </header>
 
         <!-- Main Content Area -->
         <div class="main-content">
@@ -169,6 +143,13 @@
                 <div class="pane-header">
                     <button class="pane-collapse" data-collapse="output" title="Collapse" aria-label="Collapse Output pane">‹</button>
                     <span class="pane-title">Output</span>
+                    <select id="output-format" class="format-select" title="Output format">
+                        <option value="json">JSON</option>
+                        <option value="yaml">YAML</option>
+                        <option value="table">Table</option>
+                        <option value="csv">CSV</option>
+                    </select>
+                    <button class="pane-button" id="download-button" title="Download the output">⬇</button>
                     <label class="word-wrap-toggle">
                         <input type="checkbox" id="output-word-wrap" checked>
                         <span>Word Wrap</span>
@@ -443,6 +424,14 @@
                 <button class="modal-close" data-modal="library-step-modal">&times;</button>
             </div>
             <div class="modal-body" id="library-step-body"></div>
+        </div>
+    </div>
+
+    <!-- Command palette (Ctrl/Cmd+K) -->
+    <div id="command-palette" class="palette" role="dialog" aria-modal="true" aria-label="Command palette" hidden>
+        <div class="palette-box">
+            <input id="palette-input" class="palette-input" type="text" placeholder="Type a command" autocomplete="off" spellcheck="false" role="combobox" aria-controls="palette-list" aria-expanded="true">
+            <ul id="palette-list" class="palette-list" role="listbox"></ul>
         </div>
     </div>
 
