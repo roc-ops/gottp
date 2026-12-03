@@ -166,6 +166,20 @@ The application features a modern, organized interface:
 * **Syntax Highlighting**: Custom highlighting for TTP templates
 * **Professional Modals**: Beautiful dialogs for configuration and management
 
+### Layout
+
+The Input, Template and Output panes (and the Parser pane while a parser
+library is open) sit side by side with a divider between each pair:
+
+* **Resize**: drag a divider, or focus it and press ←/→. No pane gets
+  narrower than 160 px.
+* **Even out**: double-click a divider to give its two panes the same width.
+* **Collapse**: the ‹ button in a pane's header collapses it to a thin strip
+  with its name; click the strip to bring it back at its old size. The last
+  open pane can't collapse.
+* **Remembered**: sizes and collapsed panes are saved in `localStorage` under
+  `gottp-layout`. A missing or broken entry opens the default layout.
+
 ### Word Wrap Control
 
 Each editor (Input, Template, Output) has a word wrap checkbox in its header:
@@ -204,11 +218,13 @@ editor/
 │   ├── wasm-bridge.js      # WASM loading and function wrappers
 │   ├── examples.js         # Sample templates and data
 │   ├── result-path.js      # Source-map ResultPath helpers (escaped keys, indexed lookups, child templates)
+│   ├── layout.js           # Resizable, collapsible panes and their remembered sizes
 │   ├── library-store.js    # Parser library stores: folder, working copy, change sets
 │   ├── library-mode.js     # The editor with a parser library open
 │   └── monaco-config.js    # Monaco Editor configuration
 ├── test/
 │   ├── result-path.test.js   # Tests for result-path.js
+│   ├── layout.test.js        # Tests for layout.js
 │   ├── library-store.test.js # Tests for library-store.js
 │   └── fakes.js              # File System Access and IndexedDB fakes
 ├── testdata/
@@ -270,8 +286,9 @@ For more detailed TTP documentation, visit the [GoTTP User Guide](../docs/USER_G
 
 ### Running the JS Tests
 
-The source-map navigation helpers in `js/result-path.js` and the parser
-library stores in `js/library-store.js` have Node tests (Node 18 or later, no
+The source-map navigation helpers in `js/result-path.js`, the pane layout
+maths in `js/layout.js` and the parser library stores in
+`js/library-store.js` have Node tests (Node 18 or later, no
 dependencies). From the repository root:
 
 ```bash
