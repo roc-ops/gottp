@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
@@ -313,12 +314,24 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 				return err
 			}
 		}
+		// MCP withholds the refused samples and serves the rest: the
+		// dry run shows that copy's final check too.
+		var final []string
+		if *dryRun && len(paths) == 0 {
+			final = finalCheckLines(root, key)
+		}
 		if e.format == "json" {
+			for _, l := range final {
+				fmt.Fprintln(e.inv.Stderr, l)
+			}
 			if err := e.guardedJSON(root, res, id, digest); err != nil {
 				return err
 			}
 		} else {
 			e.printAnonymize(res, root, *dryRun)
+			for _, l := range final {
+				e.printf("%s\n", l)
+			}
 		}
 		if report != "" {
 			fmt.Fprintf(e.inv.Stderr, "gottp anonymize: refused, nothing was written. The local failure report, with the real values, is %s (keep it on this machine).\n", report)
@@ -372,9 +385,7 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 	}
 	var final []string
 	if *dryRun && len(paths) == 0 {
-		if final, err = finalCheckLines(os.DirFS(root), res.Files); err != nil {
-			return err
-		}
+		final = finalCheckLines(root, key)
 	}
 	if e.format == "json" {
 		for _, l := range final {
@@ -412,77 +423,17 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 	return nil
 }
 
-// finalCheckLines runs, over the library at fsys with the anonymized files
-// over it, the final check gottp mcp --anonymize runs before it serves
-// anything (guard.FinalCheck), on the same files: every file of each
-// parser but a model-made, unapproved one (which MCP never serves), with
-// the values the guard finds in the raw samples, version evidence and
-// approved outputs of the parsers that load. It returns one line per hit,
-// naming the file, the kind and the masked value, so a person can see why
-// MCP leaves a parser out.
-func finalCheckLines(fsys fs.FS, files []parser.File) ([]string, error) {
-	var checked, sources []string
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && p != "." && strings.HasPrefix(d.Name(), ".") {
-			return fs.SkipDir
-		}
-		if d.IsDir() || d.Name() != parser.ManifestFile {
-			return nil
-		}
-		dir := path.Dir(p)
-		pr, err := parser.Load(fsys, dir)
-		if err != nil {
-			checked = append(checked, dir)
-			return nil
-		}
-		if library.ModelMadeUnapproved(pr.Manifest) {
-			return nil
-		}
-		checked = append(checked, dir)
-		for _, sm := range pr.Samples {
-			for _, f := range []string{sm.Path, sm.VersionEvidencePath, sm.ExpectedPath} {
-				if f != "" {
-					sources = append(sources, f)
-				}
-			}
-		}
-		return nil
-	})
+// finalCheckLines runs, over the library at root, the final check gottp
+// mcp --anonymize runs before it serves anything, on the files it would
+// serve (mcpserver.FinalCheck): its anonymized copy, with key, and the
+// samples it would withhold (those the anonymizer refuses) taken out. It
+// returns one line per hit, naming the file, the kind and the masked
+// value, so a person can see why MCP leaves a parser out; or one line
+// saying why the server would serve nothing at all.
+func finalCheckLines(root string, key []byte) []string {
+	hits, err := mcpserver.FinalCheck(root, key)
 	if err != nil {
-		return nil, broken("the final check can't read the library: %v", err)
-	}
-	if len(sources) == 0 {
-		return nil, nil
-	}
-	_, values, err := guard.ScanValues(fsys, &guard.Options{Paths: slices.Compact(sorted(sources))})
-	if err != nil {
-		return nil, broken("the final check can't scan the library: %v", err)
-	}
-	snap := guard.OverlayFS(fsys, files)
-	var check []string
-	err = fs.WalkDir(snap, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Type().IsRegular() {
-			for _, dir := range checked {
-				if strings.HasPrefix(p, dir+"/") {
-					check = append(check, p)
-					break
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, broken("the final check can't read the library: %v", err)
-	}
-	hits, err := guard.FinalCheck(snap, values, check, nil)
-	if err != nil {
-		return nil, broken("the final check can't read the library: %v", err)
+		return []string{"FINAL CHECK: " + err.Error()}
 	}
 	var out []string
 	for _, h := range hits {
@@ -492,13 +443,7 @@ func finalCheckLines(fsys fs.FS, files []parser.File) ([]string, error) {
 		}
 		out = append(out, fmt.Sprintf("FINAL CHECK %s: holds a %s value (%s), so gottp mcp --anonymize leaves its parser out", where, h.Kind, h.Preview))
 	}
-	return slices.Compact(out), nil
-}
-
-func sorted(s []string) []string {
-	s = slices.Clone(s)
-	slices.Sort(s)
-	return s
+	return slices.Compact(out)
 }
 
 // guardFilesFirst orders the files so each guard.yaml is renamed into place

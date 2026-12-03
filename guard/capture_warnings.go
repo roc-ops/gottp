@@ -61,19 +61,37 @@ func hostPieceRune(r rune) bool {
 
 // interfaceRe is an interface name: a common interface type, in full or
 // abbreviated, then its number ("Port-channel1", "Gi0/1", "Ethernet1/1",
-// "ge-0/0/0.0", "Vlan100", "lo0").
+// "Vlan100", "lo0"). A hyphen before the number is allowed only after a
+// full name of more than one word ("Port-channel-1", "Bundle-Ether-1"), or
+// when a "/" follows the number (Junos: "ge-0/0/0.0"): "mgmt-01", "se-1",
+// "lo-1" and "vlan-10" are host names, not interfaces.
 var interfaceRe = regexp.MustCompile(`(?i)^(?:` +
-	`ethernet|fastethernet|gigabitethernet|tengigabitethernet|twentyfivegigabitethernet|twentyfivegige|fortygigabitethernet|fortygige|fiftygige|` +
-	`hundredgigabitethernet|hundredgige|twohundredgige|fourhundredgige|tengige|appgigabitethernet|` +
-	`port-channel|portchannel|bundle-ether|loopback|vlan|tunnel|serial|mgmt|management|nve|bvi|irb|dialer|virtual-template|` +
-	`ae|xe|ge|et|eth|gi|gig|te|ten|tw|twe|fa|fo|hu|po|lo|tu|be|vl|se|mg|ma` +
-	`)-?[0-9]+(?:[/.:][0-9]+)*$`)
+	`(?:` + interfaceMultiWord + `)-?` + interfaceNumber +
+	`|(?:` + interfaceMultiWord + `|` + interfaceOneWord + `)` + interfaceNumber +
+	`|(?:` + interfaceMultiWord + `|` + interfaceOneWord + `)-[0-9]+/[0-9]+(?:[/.:][0-9]+)*` +
+	`)$`)
+
+const (
+	// interfaceMultiWord are the full interface type names of more than
+	// one word.
+	interfaceMultiWord = `fastethernet|gigabitethernet|tengigabitethernet|twentyfivegigabitethernet|twentyfivegige|fortygigabitethernet|fortygige|fiftygige|` +
+		`hundredgigabitethernet|hundredgige|twohundredgige|fourhundredgige|tengige|appgigabitethernet|` +
+		`port-channel|portchannel|bundle-ether|virtual-template`
+	// interfaceOneWord are the other interface types, in full or
+	// abbreviated.
+	interfaceOneWord = `ethernet|loopback|vlan|tunnel|serial|mgmt|management|nve|bvi|irb|dialer|` +
+		`ae|xe|ge|et|eth|gi|gig|te|ten|tw|twe|fa|fo|hu|po|lo|tu|be|vl|se|mg|ma`
+	// interfaceNumber is an interface number: "1", "0/1", "1/0/1.100".
+	interfaceNumber = `[0-9]+(?:[/.:][0-9]+)*`
+)
 
 // InterfaceShaped reports whether w is shaped like an interface name: a
 // common interface type, in full or abbreviated, then its number
-// ("Port-channel1", "Gi0/1", "Ethernet1/1", "ge-0/0/0"). Such a word is
-// not a host name value: it is never taken out of a description or
-// username, and never counts in the final check before serving.
+// ("Port-channel1", "Gi0/1", "Ethernet1/1", "ge-0/0/0"; interfaceRe).
+// Such a word of a description or username is not a host name value: it is
+// never taken out of one, and a description or username value that is
+// one doesn't count in the final check before serving (FinalValue). A
+// value a hostname, domain or serial field captured always counts.
 func InterfaceShaped(w string) bool {
 	return interfaceRe.MatchString(w)
 }

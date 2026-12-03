@@ -689,7 +689,10 @@ func loadParser(v *view, id library.ID) (*parser.Parser, error) {
 	p, err := v.load(v.fsys, dir)
 	if err != nil {
 		msg := fmt.Sprintf("parser %s doesn't load: %v", dir, err)
-		if _, scrubbed := v.scrub(dir, msg); scrubbed != msg {
+		if _, scrubbed := v.scrub(dir, msg); scrubbed == ProblemWithheldMessage {
+			// The call fails: nothing from the library is returned.
+			return nil, &fixedError{msg: SelfCheckMessage + " the library."}
+		} else if scrubbed != msg {
 			return nil, &fixedError{msg: scrubbed}
 		}
 		return nil, failf(v.fsys, "%s", msg)

@@ -9,14 +9,37 @@ import (
 )
 
 func TestInterfaceShaped(t *testing.T) {
-	for _, w := range []string{"Port-channel1", "Gi0/1", "Ethernet1/1", "ge-0/0/0.0", "Vlan100", "lo0", "TenGigabitEthernet1/0/1", "Bundle-Ether10"} {
+	for _, w := range []string{"Port-channel1", "Gi0/1", "Ethernet1/1", "ge-0/0/0.0", "Vlan100", "lo0", "TenGigabitEthernet1/0/1", "Bundle-Ether10", "Bundle-Ether1", "Port-channel-1", "xe-0/0/1"} {
 		if !guard.InterfaceShaped(w) {
 			t.Errorf("%s isn't interface-shaped", w)
 		}
 	}
-	for _, w := range []string{"core-rtr1", "edge_sw2", "NYCCORE01", "rtr01", "port-channel"} {
+	for _, w := range []string{"core-rtr1", "edge_sw2", "NYCCORE01", "rtr01", "port-channel", "mgmt-01", "se-1", "ma-1", "ge-1", "lo-1", "vlan-10"} {
 		if guard.InterfaceShaped(w) {
 			t.Errorf("%s is interface-shaped", w)
+		}
+	}
+}
+
+// The interface-name exemption applies to a description or username value
+// only, never to a value a hostname, domain or serial field captured.
+func TestFinalValueInterfaceExemption(t *testing.T) {
+	for _, v := range []guard.FoundValue{
+		{Kind: guard.KindHostname, Value: "mgmt01"},
+		{Kind: guard.KindHostname, Value: "Port-channel1"},
+		{Kind: guard.KindSerial, Value: "Gi0/1"},
+		{Kind: guard.KindHostname, Value: "mgmt-01"},
+	} {
+		if !guard.FinalValue(v) {
+			t.Errorf("%+v doesn't count", v)
+		}
+	}
+	for _, v := range []guard.FoundValue{
+		{Kind: guard.KindDescription, Value: "Port-channel1"},
+		{Kind: guard.KindUsername, Value: "ge-0/0/0.0"},
+	} {
+		if guard.FinalValue(v) {
+			t.Errorf("%+v counts", v)
 		}
 	}
 }

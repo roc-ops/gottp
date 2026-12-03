@@ -9,11 +9,16 @@ import (
 // FinalValue reports whether a value counts in the final check before an
 // anonymized copy is served (FinalCheck): a host name, domain, email,
 // secret or serial, or a value of any kind shaped like a host name
-// (GlueChecked), and not an interface name (InterfaceShaped). A
-// description's or username's ordinary words ("Management") don't count,
-// and AS numbers stay out.
+// (GlueChecked). A description or username value that is an interface
+// name (InterfaceShaped) doesn't count, and neither do its ordinary words
+// ("Management"); the interface-name exemption never applies to a value
+// of another kind (a hostname field's "mgmt01" counts). AS numbers stay
+// out.
 func FinalValue(v FoundValue) bool {
-	return (GlueChecked(v.Kind, v.Value) || v.Kind == KindSerial) && !InterfaceShaped(v.Value)
+	if !GlueChecked(v.Kind, v.Value) && v.Kind != KindSerial {
+		return false
+	}
+	return !(InterfaceShaped(v.Value) && (v.Kind == KindDescription || v.Kind == KindUsername))
 }
 
 // FinalValues returns the values of values that count in the final check

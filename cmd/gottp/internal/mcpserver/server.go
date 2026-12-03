@@ -519,6 +519,9 @@ type view struct {
 	// hold (scrub).
 	leftOut []string
 	final   []guard.FoundValue
+	// finalHits are the final check's hits (servedFilesCheck), for
+	// FinalCheck; a cached copy doesn't keep them.
+	finalHits []guard.FinalHit
 	// lim bounds the call's parses.
 	lim *parser.Limits
 }
@@ -589,6 +592,44 @@ const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed
 // library is still served. Like SelfCheckMessage, it carries no file path,
 // preview, kind or count.
 const LeftOutMessage = "--anonymize: this parser doesn't load, or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret or serial), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
+
+// ProblemWithheldMessage replaces a load or problem message of an
+// --anonymize server that would carry a value of a final-check kind when
+// it is about no parser folder that can be named (a library-level file
+// such as a platform.yaml): the message alone is withheld, and the rest of
+// the reply is served. Like SelfCheckMessage, it carries no file path,
+// preview, kind or count. It is served inside a reply, so it avoids words
+// the guard's secret patterns take ("secret or ...").
+const ProblemWithheldMessage = "--anonymize: this problem's message would carry a value the final check looks for, and it is about no parser that can be named, so the message is withheld; the rest of the reply is served. A person can see it with gottp check."
+
+// FinalCheck runs, over the library at root, the final check an
+// --anonymize server with key runs before it serves anything
+// (servedFilesCheck), on the same files: the anonymized copy it would
+// serve, with the samples it would withhold taken out. gottp anonymize
+// --dry-run shows its hits, so a person can see why a parser is left out.
+// An error is the fixed call failure the server would return for every
+// call (SelfCheckMessage, say), or FinalCheckFailedMessage; neither
+// carries a value.
+func FinalCheck(root string, key []byte) ([]guard.FinalHit, error) {
+	s, err := newServer(Options{Root: root, AnonymizeKey: key})
+	if err != nil {
+		return nil, errors.New(FinalCheckFailedMessage)
+	}
+	v, err := s.readView(nil)
+	var fe *fixedError
+	if errors.As(err, &fe) {
+		return nil, fe
+	}
+	if err != nil {
+		return nil, errors.New(FinalCheckFailedMessage)
+	}
+	return v.finalHits, nil
+}
+
+// FinalCheckFailedMessage is FinalCheck's error when it can't make the
+// anonymized copy for a reason other than a fixed call failure: its own
+// error could quote the library.
+const FinalCheckFailedMessage = "gottp mcp --anonymize couldn't make its anonymized copy of the library, so the final check didn't run; gottp check and gottp guard show why"
 
 // anonymizeView replaces v.fsys with a self-checked anonymized copy. A
 // sample the anonymizer refuses as its baseline (it fails its checks now,
@@ -760,6 +801,7 @@ func servedFilesCheck(v *view, values []guard.FoundValue, checked, broken, dirs 
 	if err != nil {
 		return selfCheckFailed(map[string]bool{}, dirs, values)
 	}
+	v.finalHits = hits
 	for _, h := range hits {
 		dir := parserDirOf(h.File, dirs)
 		if dir == "" || guard.HoldsAnyCopy(dir, v.final) {
@@ -809,8 +851,9 @@ func leftOutError(dir string) error {
 
 // scrub returns p and msg, a load or problem message about the file or
 // folder at p, as they may be served: when it holds a copy of a final-check value
-// (v.final), LeftOutMessage naming p's parser folder, or SelfCheckMessage
-// when that can't be named either. p itself is scrubbed the same way.
+// (v.final), LeftOutMessage naming p's parser folder, or
+// ProblemWithheldMessage (and no path) when that can't be named either. p
+// itself is scrubbed the same way.
 func (v *view) scrub(p, msg string) (string, string) {
 	if len(v.final) == 0 || (!guard.HoldsAnyCopy(msg, v.final) && !guard.HoldsAnyCopy(p, v.final)) {
 		return p, msg
@@ -826,7 +869,7 @@ func (v *view) scrub(p, msg string) (string, string) {
 		dir = p
 	}
 	if dir == "" || guard.HoldsAnyCopy(dir, v.final) {
-		return "", SelfCheckMessage + " the library."
+		return "", ProblemWithheldMessage
 	}
 	return dir, LeftOutMessage + " " + dir + "."
 }
