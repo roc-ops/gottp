@@ -59,7 +59,8 @@ type Options struct {
 	Write func(root string, files []parser.File) error
 	// Lock takes the library's write lock (the command line's), which
 	// save_parser holds from before it reads the library until its last
-	// file is written; release releases it. Nil takes none.
+	// file is written; release releases it. When another writer holds
+	// it, the error is a *LockHeldError. Nil takes none.
 	Lock func(root string) (release func(), err error)
 	// Now is the clock save_parser records provenance with; nil is
 	// time.Now.

@@ -414,3 +414,35 @@ test('a third store needs only the store interface', async () => {
     assert.deepEqual(await s.rescan(), { changed: [`${P}/template.ttp`], added: [], removed: [] });
     assert.deepEqual(ls.badgeOf(await store.status()), { text: 'Memory: test · 1 saves', title: '' });
 });
+
+// The gottp command's library write lock (.gottp.lock at the library's
+// top): a folder save is refused while it is there, naming who holds it,
+// and writes nothing. The editor checks the lock but can't take it.
+test('folder: a save is refused while the gottp command holds the write lock', async () => {
+    const dir = await folderLibrary();
+    const store = new ls.FolderStore(dir, { now: fixedNow });
+    const s = new ls.LibrarySession(store);
+    await s.open();
+    await dir.put('.gottp.lock', '# gottp holds this library\'s write lock while a command writes the library.\ncommand: gottp approve\npid: 4242\nhost: build-02.example.net\nsince: 2026-12-03T09:00:00Z\ntoken: 0123\n');
+    dir.writes.length = 0;
+    const before = (await store.history()).length;
+    await assert.rejects(
+        s.save({ reason: 'edit', files: [{ path: `${P}/template.ttp`, data: 'mine\n' }] }),
+        err => err instanceof ls.LockedError && err instanceof ls.StoreError &&
+            /gottp approve \(process 4242 on build-02\.example\.net, since 2026-12-03T09:00:00Z\)/.test(err.message) &&
+            /\.gottp\.lock/.test(err.message) && /nothing was saved/.test(err.message),
+    );
+    assert.deepEqual(dir.writes, []);
+    assert.equal((await store.history()).length, before);
+    assert.equal(dec(await store.readFile(`${P}/template.ttp`)), LIBRARY[`${P}/template.ttp`]);
+    // A lock the editor can't read still refuses, without naming anyone.
+    await dir.put('.gottp.lock', '');
+    await assert.rejects(
+        s.save({ reason: 'edit', files: [{ path: `${P}/template.ttp`, data: 'mine\n' }] }),
+        err => err instanceof ls.LockedError && /\.gottp\.lock/.test(err.message) && !/process/.test(err.message),
+    );
+    // Once it is gone, the save goes through.
+    await dir.removeEntry('.gottp.lock');
+    await s.save({ reason: 'edit', files: [{ path: `${P}/template.ttp`, data: 'mine\n' }] });
+    assert.equal(dec(await store.readFile(`${P}/template.ttp`)), 'mine\n');
+});

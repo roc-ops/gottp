@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
+	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
+	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
 )
 
@@ -307,5 +309,49 @@ func TestMCPSaveParserRefusedWhileLocked(t *testing.T) {
 	}
 	if _, err := os.Stat(lock); err == nil {
 		t.Fatal("save_parser left its lock")
+	}
+}
+
+// A lock save_parser can't take for another reason than another writer
+// (here, a library folder it can't create files in) isn't reported as held:
+// the call is refused with the generic message.
+func TestMCPSaveParserLockFailureIsNotHeld(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	root := approvedLibrary(t)
+	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
+	if err := os.Chmod(root, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(root, 0o755) })
+	args := map[string]any{"platform": "Example OS", "software_version": "2.0(1)", "command": "show clock", "template": clockTmpl}
+	r := call(t, cs, "save_parser", args)
+	if !r.isError || r.text != mcpserver.SaveLockFailedMessage {
+		t.Fatalf("save_parser: %+v", r)
+	}
+}
+
+// An init that fails after it made the library's folder (and the folders
+// above it) removes the folders it made, and only those.
+func TestInitFailingLeavesNoFolder(t *testing.T) {
+	base := t.TempDir()
+	defer cli.SetInitWrite(func(string, []library.File, bool) error { return fmt.Errorf("disk full") })()
+	r := run(t, base, "init", "a/b/lib")
+	if r.code == 0 {
+		t.Fatalf("init: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(base, "a")); !os.IsNotExist(err) {
+		t.Fatalf("a failed init left its folder: %v", err)
+	}
+	// A folder that was there stays.
+	if err := os.Mkdir(filepath.Join(base, "there"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, base, "init", "there/lib"); r.code == 0 {
+		t.Fatalf("init: %+v", r)
+	}
+	if got := listTree(t, filepath.Join(base, "there")); strings.Join(got, " ") != "." {
+		t.Fatalf("left %v", got)
 	}
 }

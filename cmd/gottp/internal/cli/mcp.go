@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -43,6 +44,10 @@ func NewMCPServer(cfg MCPConfig) (*mcp.Server, error) {
 		}
 		opts.Lock = func(root string) (func(), error) {
 			l, err := lockLibrary(root, "mcp save_parser")
+			var held *lockHeldError
+			if errors.As(err, &held) {
+				return nil, &mcpserver.LockHeldError{Err: err}
+			}
 			if err != nil {
 				return nil, err
 			}

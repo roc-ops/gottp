@@ -5,6 +5,7 @@ package guard_test
 // they prove the guard detects them.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -29,6 +30,34 @@ func TestDashedNamesFlagged(t *testing.T) {
 		{"notes/fw-dmz-corp-com.txt", guard.KindHostname, "fw-dmz-corp-com"},
 		{pdir + "/samples/10-1-2-3.txt", guard.KindIPv4, "10-1-2-3"},
 		{pdir + "/samples/rtr1-corp-lab-zz.txt", guard.KindHostname, "rtr1-corp-lab-zz"},
+		// A host name inside a longer run: the window that is one is
+		// reported, and a command's verb outside it doesn't hide it.
+		{"notes/rtr1-corp-lab-zz-show-arp.txt", guard.KindHostname, "rtr1-corp-lab-zz"},
+		{"notes/show-ver-rtr1-corp-lab-zz.txt", guard.KindHostname, "rtr1-corp-lab-zz"},
+		{"notes/rtr1-corp-lab-zz-2026-12-03.txt", guard.KindHostname, "rtr1-corp-lab-zz"},
+		{"notes/arp-rtr1-corp-lab-zz-1405.txt", guard.KindHostname, "rtr1-corp-lab-zz"},
+		// An address followed by a prefix length, a mask, a port or a
+		// date.
+		{"notes/10-1-2-0-24.txt", guard.KindIPv4, "10-1-2-0"},
+		{"notes/10-1-2-3-255-255-255-0.txt", guard.KindIPv4, "10-1-2-3"},
+		{"notes/capture-10-1-2-3-22.txt", guard.KindIPv4, "10-1-2-3"},
+		{"notes/10-1-2-3-20261203.txt", guard.KindIPv4, "10-1-2-3"},
+		{"notes/20261203-10-1-2-3.txt", guard.KindIPv4, "10-1-2-3"},
+		// A five-part number whose last part could be a prefix length
+		// reads as an address with one.
+		{"notes/1-10-1-2-3.txt", guard.KindIPv4, "1-10-1-2"},
+		// A word that is also a Junos interface type doesn't hide an
+		// address; nor does an interface type when the address can't be
+		// an interface.
+		{"notes/pe-10-1-2-3.txt", guard.KindIPv4, "10-1-2-3"},
+		{"notes/peer-pe-10-1-2-3.txt", guard.KindIPv4, "10-1-2-3"},
+		{"notes/at-10-1-2-3.txt", guard.KindIPv4, "10-1-2-3"},
+		{"notes/so-10-1-2-3.txt", guard.KindIPv4, "10-1-2-3"},
+		{"notes/ge-100-1-2-3.txt", guard.KindIPv4, "100-1-2-3"},
+		{"notes/xe-10-1-2-3-up.txt", guard.KindIPv4, "10-1-2-3"},
+		// A domain-only last label, without a command's verb in the
+		// window.
+		{"notes/fw-dmz-corp-com-show-arp.txt", guard.KindHostname, "fw-dmz-corp-com"},
 	} {
 		t.Run(c.file, func(t *testing.T) {
 			fs := textLib("nothing\n")
@@ -57,11 +86,16 @@ func TestDashedNamesNotFlagged(t *testing.T) {
 		"show-interfaces-ge-1-0-0-0", "show-interfaces-xe-2-0-5-100",
 		"show-interfaces-xe-0-0-1-0", "show-cable-modem-0000-5e00-5301-verbose",
 		"show-route-table-vrf1-inet-0", "display-ip-routing-table",
-		"1-2-3-a", "17-3-4a", "15-2-4-m11", "21-4r3-s2", "1-10-1-2-3",
+		"1-2-3-a", "17-3-4a", "15-2-4-m11", "21-4r3-s2",
 		"2026-12-03", "capture-2026-12-03-1405",
 		"192-0-2-1", "show-ip-bgp-neighbors-198-51-100-1-routes", "255-255-255-0", "0-0-0-255",
 		"rtr1-corp-example-com", "rtr1-lab-test", "v2-show-ip-int-br", "n9k-vpc-up",
 		"test1-empty-output", "case2-no-neighbors", "c9300-48p-uplinks", "asr1k-show-ver",
+		// Two-letter last labels that are words, not country codes.
+		"n9k-arp-entries-ok", "sw01-vlan-brief-ok", "mx960-bfd-sessions-up",
+		"n7k-int-errors-rx", "asr9k-bgp-peers-ok", "sw01-port-channel-be",
+		// Junos interfaces, and a command's verb in a domain-only window.
+		"show-interfaces-ge-1-0-0-0", "show-interfaces-et-15-1-2-3", "show-run-com", "display-dns-org",
 	} {
 		t.Run(name, func(t *testing.T) {
 			fs := textLib("nothing\n")
@@ -74,30 +108,54 @@ func TestDashedNamesNotFlagged(t *testing.T) {
 	}
 }
 
-// A parser's platform, software version and command folders are named from
-// its manifest, whose fields the guard scans as they are: the dashed rule
-// leaves those folder names alone (a four-part version such as 9.12.4.37
-// would flag its folder). The same folders without a manifest are flagged.
-func TestDashedNamesSkipManifestFolders(t *testing.T) {
-	dir := "example-os/9-12-4-37/show-ip-route-10-1-2-3"
+// A parser's software version folder is named from its manifest, whose
+// field the guard scans as it is: the address rule leaves that folder's
+// name alone (a four-part version such as 9.12.4.37 would flag it), and
+// only that rule. The platform and command folders, and the host-name rule
+// everywhere, are as for any folder.
+func TestDashedNamesSkipVersionFolderAddresses(t *testing.T) {
 	manifest := "format_version: 1\nplatform: Example OS\nsoftware_version: unknown\ncommand: show ip route\ncommand_stem: show-ip-route\nprovenance:\n  generator: human\n"
+	template := "<group name=\"x\">\nnever {{ matches }}\n</group>\n"
+	for _, c := range []struct {
+		dir  string
+		want []string // the flagged folders' depth (0 is the platform's), with their kinds
+	}{
+		{"example-os/9-12-4-37/show-ip-route", nil},
+		{"example-os/9-12-4-37/show-ip-route-10-1-2-3", []string{"2 ipv4"}},
+		{"os-10-1-2-3/9-12-4-37/show-ip-route", []string{"0 ipv4"}},
+		{"example-os/rtr1-corp-lab-zz/show-ip-route", []string{"1 hostname"}},
+		{"rtr1-corp-lab-zz/9-12-4-37/show-ip-route", []string{"0 hostname"}},
+		{"example-os/9-12-4-37/rtr1-corp-lab-zz", []string{"2 hostname"}},
+	} {
+		t.Run(c.dir, func(t *testing.T) {
+			fs := fstest.MapFS{
+				c.dir + "/" + parser.ManifestFile: {Data: []byte(manifest)},
+				c.dir + "/template.ttp":           {Data: []byte(template)},
+			}
+			var got []string
+			for _, f := range scan(t, fs).Findings {
+				got = append(got, fmt.Sprint(strings.Count(f.File, "/"), " ", f.Kind))
+			}
+			if strings.Join(got, ",") != strings.Join(c.want, ",") {
+				t.Fatalf("findings %v, want %v", got, c.want)
+			}
+		})
+	}
+	// A sample's name in it still is flagged; without the manifest, the
+	// version folder is a plain folder.
+	dir := "example-os/9-12-4-37/show-ip-route"
 	fs := fstest.MapFS{
 		dir + "/" + parser.ManifestFile: {Data: []byte(manifest)},
-		dir + "/template.ttp":           {Data: []byte("<group name=\"x\">\nnever {{ matches }}\n</group>\n")},
+		dir + "/template.ttp":           {Data: []byte(template)},
+		dir + "/samples/10-1-2-4.txt":   {Data: []byte("clean\n")},
 	}
-	if res := scan(t, fs); len(res.Findings) > 0 {
-		t.Fatalf("a parser's own folders are flagged: %v", summary(res))
-	}
-	// A sample's name in it still is.
-	fs[dir+"/samples/10-1-2-4.txt"] = &fstest.MapFile{Data: []byte("clean\n")}
 	if got := summary(scan(t, fs)); len(got) != 1 || !strings.Contains(got[0], "samples/") {
 		t.Fatalf("findings %v, want the sample's name only", got)
 	}
-	// Without the manifest, the folders are plain folders.
 	delete(fs, dir+"/"+parser.ManifestFile)
 	delete(fs, dir+"/samples/10-1-2-4.txt")
-	if got := kindsIn(scan(t, fs)); strings.Join(got, " ") != "ipv4 ipv4" {
-		t.Fatalf("kinds %v, want the version and command folders flagged", got)
+	if got := kindsIn(scan(t, fs)); strings.Join(got, " ") != "ipv4" {
+		t.Fatalf("kinds %v, want the version folder flagged", got)
 	}
 }
 

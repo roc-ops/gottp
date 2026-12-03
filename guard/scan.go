@@ -152,8 +152,8 @@ type Options struct {
 // dot folders get the pattern layer too; only .git and a library's write lock
 // (parser.LockFile, at the top) are skipped. In file and folder names the
 // pattern layer also flags the dashed forms of addresses and host names
-// (10-1-2-3, rtr1-corp-lab-zz), except in a parser's platform, software
-// version and command folders, which are named from its manifest. A file that
+// (10-1-2-3, rtr1-corp-lab-zz), except an address in a parser's software
+// version folder, which is named from its manifest. A file that
 // isn't UTF-8 text (or UTF-16 with a byte order mark, which is decoded), or
 // holds a NUL byte, is a problem. In guard.yaml the pattern layer scans
 // everything but the accepted values, and no acceptance covers what it finds
@@ -360,9 +360,9 @@ type scanner struct {
 	// entries.
 	accepts  map[string][]Acceptance
 	findings []Finding
-	// manifestFolders are the parser folders and the folders above them
-	// (manifestFolder), made on first use.
-	manifestFolders map[string]bool
+	// versionFolders are the folders right above the parser folders
+	// (versionFolder), made on first use.
+	versionFolders map[string]bool
 	// pathsSeen are the paths whose segments patternPath scanned.
 	pathsSeen map[string]bool
 	// limits bound the field layer's parses (Options.Limits).
@@ -613,32 +613,30 @@ func (s *scanner) patternPath(file string) {
 				hits = append(hits, hit{value: m, kind: KindHostname})
 			}
 		}
-		// The dashed forms, but not in a parser's platform, software
-		// version and command folders: their names are made from the
-		// manifest's fields, which the guard scans in their own form
-		// (a four-part version such as 9.12.4.37 would otherwise flag
-		// its folder, 9-12-4-37, too).
-		if !s.manifestFolder(p) {
-			hits = append(hits, dashedHits(name)...)
-		}
+		// The dashed forms, but no address in a parser's software
+		// version folder: its name is made from the manifest's
+		// software_version, which the guard scans in its own form (a
+		// four-part version such as 9.12.4.37 would otherwise flag its
+		// folder, 9-12-4-37, too).
+		hits = append(hits, dashedHits(name, s.versionFolder(p))...)
 		for _, h := range hits {
 			s.add(Finding{File: p, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value, inPath: true})
 		}
 	}
 }
 
-// manifestFolder reports whether p is a parser folder or a folder above
-// one (its platform and software version folders in a library).
-func (s *scanner) manifestFolder(p string) bool {
-	if s.manifestFolders == nil {
-		s.manifestFolders = map[string]bool{}
+// versionFolder reports whether p is the folder right above a parser
+// folder (its software version folder in a library).
+func (s *scanner) versionFolder(p string) bool {
+	if s.versionFolders == nil {
+		s.versionFolders = map[string]bool{}
 		for d := range s.parserDirs {
-			for ; d != "." && d != "" && !s.manifestFolders[d]; d = path.Dir(d) {
-				s.manifestFolders[d] = true
+			if v := path.Dir(d); v != "." {
+				s.versionFolders[v] = true
 			}
 		}
 	}
-	return s.manifestFolders[p]
+	return s.versionFolders[p]
 }
 
 // hostnameRe is a dotted name in a file or folder name: two labels or more,

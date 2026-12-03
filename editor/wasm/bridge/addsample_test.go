@@ -298,8 +298,9 @@ func TestNewParserRefusals(t *testing.T) {
 // looks like an address or a dotted host name, even where the cleaned name
 // alone wouldn't be; the refusal is the gottp command's, masked. A name the
 // person typed in place of the suggestion is theirs, as --name is. The
-// guard flags most dashed forms in names too (#487): 10-20-30-40 alone is
-// refused, as the sample name.
+// guard flags most dashed forms in names too (#487): 10-20-30-40 and
+// core-rtr1-corp-lab-zz (the host name rtr1-corp-lab-zz inside a longer
+// name) alone are refused, as the sample name.
 func TestAddSampleChecksTheFilesOwnName(t *testing.T) {
 	for _, tc := range []struct {
 		file, clean, kind string
@@ -307,14 +308,15 @@ func TestAddSampleChecksTheFilesOwnName(t *testing.T) {
 	}{
 		{"10.20.30.40.txt", "10-20-30-40", "ipv4", true},
 		{`C:\samples\10.20.30.40.txt`, "10-20-30-40", "ipv4", true},
-		{"core-rtr1.corp-lab.zz.txt", "core-rtr1-corp-lab-zz", "hostname", false},
-		{"dir/core-rtr1.corp-lab.zz.txt", "core-rtr1-corp-lab-zz", "hostname", false},
+		{"core-rtr1.corp-lab.zz.txt", "core-rtr1-corp-lab-zz", "hostname", true},
+		{"dir/core-rtr1.corp-lab.zz.txt", "core-rtr1-corp-lab-zz", "hostname", true},
+		{"core-rtr.corp-lab.zz.txt", "core-rtr-corp-lab-zz", "hostname", false},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			_, resp := bridge.AddSample(files(t), bridge.AddSampleOptions{Parser: pArpPass, Name: tc.clean, Text: newSampleText})
 			e := decode(t, resp).Error
 			switch {
-			case tc.cleanFlagged && (!strings.HasPrefix(e, "the sample name looks like an "+tc.kind) || strings.Contains(e, tc.clean)):
+			case tc.cleanFlagged && (!strings.HasPrefix(e, "the sample name looks like a") || !strings.Contains(e, tc.kind) || strings.Contains(e, tc.clean)):
 				t.Fatalf("the cleaned name alone: want a masked refusal, got %q", e)
 			case !tc.cleanFlagged && e != "":
 				t.Fatalf("the cleaned name alone: %s", e)

@@ -68,3 +68,11 @@ func SetLockAlive(f func(pid int) (alive, known bool)) func() {
 	lockAlive = f
 	return func() { lockAlive = old }
 }
+
+// SetInitWrite replaces the write init makes its files with, for a test
+// that makes it fail, and returns a function restoring it.
+func SetInitWrite(f func(root string, files []library.File, dryRun bool) error) func() {
+	old := initWrite
+	initWrite = f
+	return func() { initWrite = old }
+}

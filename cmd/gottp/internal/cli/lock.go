@@ -106,9 +106,9 @@ func lockLibrary(dir, command string) (*libraryLock, error) {
 		root.Close()
 		if held == nil {
 			// Released between our link and our read.
-			return nil, broken("another gottp command was writing the library at %s a moment ago (it held the library's write lock %s): run the command again", dir, l.path)
+			held = broken("another gottp command was writing the library at %s a moment ago (it held the library's write lock %s): run the command again", dir, l.path)
 		}
-		return nil, held
+		return nil, &lockHeldError{held}
 	}
 	if err != nil {
 		root.Close()
@@ -116,6 +116,13 @@ func lockLibrary(dir, command string) (*libraryLock, error) {
 	}
 	return l, nil
 }
+
+// lockHeldError is lockLibrary's error when another writer holds the lock
+// (as opposed to one it couldn't take for another reason).
+type lockHeldError struct{ err error }
+
+func (e *lockHeldError) Error() string { return e.err.Error() }
+func (e *lockHeldError) Unwrap() error { return e.err }
 
 // heldError says who holds the lock at lockPath (the file parser.LockFile
 // under root), read from its file, and what to do; nil when it isn't held.
