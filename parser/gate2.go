@@ -122,6 +122,10 @@ func (p *Parser) prepare() *engineRun {
 		r.info = analyzeTemplate(text, cc)
 	}
 
+	if p.bundle != nil {
+		r.prepareBundle(p.bundle)
+		return r
+	}
 	if p.Schema == nil {
 		if r.info != nil {
 			for _, b := range r.bindings() {
