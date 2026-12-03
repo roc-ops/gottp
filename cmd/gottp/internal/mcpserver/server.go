@@ -592,7 +592,7 @@ const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed
 // (servedFilesCheck); the parser folder follows it. The rest of the
 // library is still served. Like SelfCheckMessage, it carries no file path,
 // preview, kind or count.
-const LeftOutMessage = "--anonymize: this parser doesn't load, or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret or serial), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
+const LeftOutMessage = "--anonymize: this parser doesn't load, or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret, serial, AS number or a device name from a command-line prompt), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
 
 // ProblemWithheldMessage replaces a load or problem message of an
 // --anonymize server that would carry a value of a final-check kind when
