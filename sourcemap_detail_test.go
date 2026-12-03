@@ -36,7 +36,7 @@ interface {{ name }}
 		t.Fatalf("ordinary source map has detail: %v %v", plain.Detail, plain.Unused)
 	}
 
-	sm, err := smhook.Parse(ct, map[string]string{"Default_Input": input})
+	sm, err := smhook.Parse(ct, map[string]string{"Default_Input": input}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

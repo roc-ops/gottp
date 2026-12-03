@@ -34,6 +34,9 @@ type TestOptions struct {
 	// Parallelism is how many parsers are checked at once; 0 or less means
 	// runtime.GOMAXPROCS(0). It never changes the result.
 	Parallelism int
+	// Limits, when not nil, bound every parse the checks run (see
+	// parser.Limits). A parse past a limit fails its sample.
+	Limits *parser.Limits
 }
 
 // TestResult is the outcome of a test run over a library: a check result
@@ -172,6 +175,7 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 	if lib != nil {
 		for _, p := range append(append([]*parser.Parser(nil), lib.Parsers...), lib.unplaced...) {
 			if selected(p.Dir, sel) {
+				p.Limits = opts.Limits
 				todo = append(todo, p)
 			}
 		}

@@ -136,6 +136,9 @@ type Options struct {
 	// Paths selects what to scan: files or folders relative to the root,
 	// slash-separated. Empty scans everything.
 	Paths []string
+	// Limits, when not nil, bound every parse the field layer runs (see
+	// parser.Limits). A parse past a limit is a problem that blocks.
+	Limits *parser.Limits
 }
 
 // Scan runs the sample guard over the files of fsys, a library or a
@@ -190,7 +193,7 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 		return false
 	}
 
-	s := &scanner{fsys: fsys, res: res}
+	s := &scanner{fsys: fsys, res: res, limits: opts.Limits}
 	files, err := s.walk(selected)
 	if err != nil {
 		return nil, err
@@ -290,6 +293,8 @@ type scanner struct {
 	findings []Finding
 	// pathsSeen are the paths whose segments patternPath scanned.
 	pathsSeen map[string]bool
+	// limits bound the field layer's parses (Options.Limits).
+	limits *parser.Limits
 }
 
 // problem records what the guard couldn't check. The values the message
@@ -704,6 +709,9 @@ func yangKeyLines(text string, mode textMode) map[int]bool {
 // outputs of the parser in dir.
 func (s *scanner) fieldParser(dir string, files []string) {
 	p, err := parser.Load(s.fsys, dir)
+	if p != nil {
+		p.Limits = s.limits
+	}
 	if err != nil {
 		var le *parser.LoadError
 		msg := err.Error()

@@ -64,7 +64,7 @@ func ExportFailureReports(fsys fs.FS, name string, reports []parser.FailureRepor
 	for i, r := range reports {
 		embedded[i] = embeddedReport{pointer: "/" + strconv.Itoa(i), report: r}
 	}
-	res, err := checkJSON(fsys, name, data, embedded, false)
+	res, err := checkJSON(fsys, name, data, embedded, false, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -90,6 +90,15 @@ func ExportFailureReports(fsys fs.FS, name string, reports []parser.FailureRepor
 // returns another error when data isn't one JSON document. It reads only and
 // never writes.
 func CheckOutput(fsys fs.FS, name string, data []byte) (*Result, error) {
+	return CheckOutputWithOptions(fsys, name, data, nil)
+}
+
+// CheckOutputWithOptions is CheckOutput with options; it uses only
+// opts.Limits (opts.Paths selects nothing here). nil is CheckOutput.
+func CheckOutputWithOptions(fsys fs.FS, name string, data []byte, opts *Options) (*Result, error) {
+	if opts == nil {
+		opts = &Options{}
+	}
 	var doc any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -131,7 +140,7 @@ func CheckOutput(fsys fs.FS, name string, data []byte) (*Result, error) {
 		return nil, err
 	}
 	sort.Slice(embedded, func(i, j int) bool { return embedded[i].pointer < embedded[j].pointer })
-	res, err := checkJSON(fsys, name, data, embedded, true)
+	res, err := checkJSON(fsys, name, data, embedded, true, opts.Limits)
 	if err != nil {
 		return nil, err
 	}
@@ -170,9 +179,9 @@ type embeddedReport struct {
 // at the given pointers. With outside, a value outside every report is
 // scoped by what encloses it (CheckOutput); otherwise only the library's
 // acceptances cover it.
-func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, outside bool) (*Result, error) {
+func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, outside bool, limits *parser.Limits) (*Result, error) {
 	res := &Result{Kind: KindGuard, FormatVersion: parser.ResultFormatVersion, Paths: []string{}, Findings: []Finding{}, Problems: []parser.Problem{}, Files: 1}
-	s := &scanner{fsys: fsys, res: res, parserDirs: map[string]bool{}}
+	s := &scanner{fsys: fsys, res: res, parserDirs: map[string]bool{}, limits: limits}
 	for _, e := range reports {
 		dir := path.Clean(e.report.Parser.Path)
 		if !fs.ValidPath(dir) {
@@ -330,7 +339,7 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 				continue
 			}
 			if p == nil {
-				p = &parser.Parser{Template: []byte(r.Template), Manifest: parser.Manifest{Sensitive: tags}}
+				p = &parser.Parser{Template: []byte(r.Template), Manifest: parser.Manifest{Sensitive: tags}, Limits: s.limits}
 			}
 			caps, err := p.Captures([]byte(leaf.value))
 			if err != nil {

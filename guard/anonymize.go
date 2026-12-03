@@ -76,6 +76,9 @@ type AnonymizeOptions struct {
 	// entries in guard.yaml; At is when (RFC 3339). Both required.
 	By string
 	At string
+	// Limits, when not nil, bound every parse the anonymizer runs (see
+	// parser.Limits). A parse past a limit fails the sample's checks.
+	Limits *parser.Limits
 }
 
 // AnonymizeResult is the outcome of Anonymize. When the anonymization is
@@ -311,7 +314,7 @@ func Anonymize(fsys fs.FS, opts *AnonymizeOptions) (*AnonymizeResult, error) {
 	}
 
 	r := &anonRun{an: an, fsys: fsys, opts: opts, res: res, report: &AnonymizeReport{RulesVersion: AnonymizerRulesVersion, Failures: []AnonymizeReportEntry{}}}
-	r.scan = &scanner{fsys: fsys, res: &Result{Problems: []parser.Problem{}}}
+	r.scan = &scanner{fsys: fsys, res: &Result{Problems: []parser.Problem{}}, limits: opts.Limits}
 	files, err := r.scan.walk(selected)
 	if err != nil {
 		return nil, err
@@ -412,6 +415,9 @@ func (r *anonRun) selectSamples(sel []string, selected func(string) bool) []selS
 			continue
 		}
 		p, err := parser.Load(r.fsys, dir)
+		if p != nil {
+			p.Limits = r.opts.Limits
+		}
 		if err != nil {
 			msg := err.Error()
 			var le *parser.LoadError
@@ -838,7 +844,7 @@ func (r *anonRun) fieldPointers(dir string, data []byte) map[string]map[string]b
 	if p == nil || err != nil {
 		return out
 	}
-	s := &scanner{fsys: r.fsys, res: &Result{Problems: []parser.Problem{}}}
+	s := &scanner{fsys: r.fsys, res: &Result{Problems: []parser.Problem{}}, limits: r.opts.Limits}
 	s.fieldJSON("", data, leaves, 0, p.Manifest.Sensitive, dynamicKeysOf(string(p.Template)), nil)
 	for _, f := range s.findings {
 		if out[f.Pointer] == nil {
@@ -1237,7 +1243,7 @@ func containsFake(text string, leaves []jsonLeaf, fake string) bool {
 // with their values, for the local failure report.
 func (r *anonRun) rescanValues(fsys fs.FS, paths []string) []ReportFinding {
 	// Scan's result drops values: scan by hand to keep them.
-	s := &scanner{fsys: fsys, res: &Result{Problems: []parser.Problem{}}}
+	s := &scanner{fsys: fsys, res: &Result{Problems: []parser.Problem{}}, limits: r.opts.Limits}
 	selected := func(f string) bool {
 		for _, p := range paths {
 			if f == p {
