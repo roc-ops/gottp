@@ -69,3 +69,24 @@ func isAllHex(s string) bool {
 	}
 	return s != ""
 }
+
+// A secret of digits outside ASCII takes the hex rule, so it is faked, not
+// refused as its own fake (#503 review).
+func TestSecretFakeNonASCIIDigits(t *testing.T) {
+	for i := 0; i < 32; i++ {
+		key := sha256.Sum256([]byte("secret-non-ascii-digits-" + strconv.Itoa(i)))
+		for _, v := range []string{"٣", "١٢٣٤٥٦", "１２３４"} {
+			a, err := guard.NewAnonymizer(key[:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := a.Fake(guard.KindSecret, v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f == v {
+				t.Errorf("key %d: the secret %q is its own fake", i, v)
+			}
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // AnonymizerRulesVersion is the version of the rules the anonymizer makes
@@ -324,7 +325,10 @@ var (
 // secret's walk comes back to its first fake without leaving H, the
 // secret is returned as it is and refused the same way.
 func (a *Anonymizer) secret(v string) string {
-	if allHex(v) {
+	// A secret of digits outside ASCII (and ASCII hex letters) takes the
+	// hex rule too: its digits hash to ASCII digits, so every fake the
+	// other rule could give is all hex and the walk would never leave H.
+	if allHex(v) || hexDigitsOnly(v) {
 		return a.text(v, false, true)
 	}
 	f := a.text(v, false, false)
@@ -335,6 +339,20 @@ func (a *Anonymizer) secret(v string) string {
 		}
 	}
 	return f
+}
+
+// hexDigitsOnly reports whether v is made of digits (in any script) and
+// ASCII hex letters only.
+func hexDigitsOnly(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, r := range v {
+		if !unicode.IsDigit(r) && (r >= utf8.RuneSelf || !isHex(byte(r))) {
+			return false
+		}
+	}
+	return true
 }
 
 func allHex(v string) bool {
