@@ -27,6 +27,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"testing/fstest"
@@ -536,14 +537,26 @@ func (s *server) viewOf(raw fstest.MapFS, lim *parser.Limits) (*view, error) {
 	return v, s.anonymizeView(v)
 }
 
+// SelfCheckMessage starts the whole of a call failure of an --anonymize
+// server whose anonymized copy failed its self-check other than by a sample
+// it can withhold; the paths of the files involved follow it (sorted, each
+// once). It carries no preview, rule name or count: those are for a person
+// (gottp anonymize --dry-run).
+const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed its self-check, so nothing from the library is returned. A person can see why with gottp anonymize --dry-run. The files involved:"
+
 // anonymizeView replaces v.fsys with a self-checked anonymized copy. A
 // sample the anonymizer refuses as its baseline (it fails its checks now,
-// so nothing could prove its anonymized copy) is withheld: its text, version
-// evidence, approved output and manifest entry are left out of the copy, so
-// no response can carry it, and no acceptance can let it through. Any other
-// refusal fails the call.
+// so nothing could prove its anonymized copy), or because a real value
+// would be left behind in it, its version evidence or its approved output
+// (a leftover), is withheld: its text, version evidence, approved output
+// and manifest entry are left out of the copy, so no response can carry
+// it, and no acceptance can let it through. Any other refusal fails the
+// call with SelfCheckMessage.
 func (s *server) anonymizeView(v *view) error {
 	var todo []string
+	// files maps each file of a sample to anonymize (its text, version
+	// evidence and approved output) to the samples it belongs to.
+	files := map[string][]string{}
 	for _, p := range sortedKeys(v.raw) {
 		if path.Base(p) != parser.ManifestFile {
 			continue
@@ -561,6 +574,11 @@ func (s *server) anonymizeView(v *view) error {
 		for _, sm := range pr.Samples {
 			if !sm.Meta.Anonymized {
 				todo = append(todo, sm.Path)
+				for _, f := range []string{sm.Path, sm.VersionEvidencePath, sm.ExpectedPath} {
+					if f != "" {
+						files[f] = append(files[f], sm.Path)
+					}
+				}
 			}
 		}
 	}
@@ -578,16 +596,21 @@ func (s *server) anonymizeView(v *view) error {
 			return v.withhold(res.Files, left)
 		}
 		drop := map[string]bool{}
-		var other []string
+		other := map[string]bool{}
 		for _, f := range res.Failures {
-			if f.Check == guard.CheckBaseline {
+			switch {
+			case f.Check == guard.CheckBaseline:
 				drop[f.Path] = true
-			} else {
-				other = append(other, f.Check+": "+f.Message)
+			case f.Check == guard.CheckLeftover && len(files[f.Path]) > 0:
+				for _, sp := range files[f.Path] {
+					drop[sp] = true
+				}
+			default:
+				other[f.Path] = true
 			}
 		}
 		if len(other) > 0 || len(drop) == 0 {
-			return failf(v.raw, "--anonymize: the anonymized copy of the library failed its self-check, so nothing from the library is returned (run gottp anonymize --dry-run for the details): %s", strings.Join(other, "; "))
+			return selfCheckFailed(other)
 		}
 		var next []string
 		for _, p := range todo {
@@ -601,6 +624,24 @@ func (s *server) anonymizeView(v *view) error {
 	}
 	// Nothing to anonymize: every sample is already anonymized, or left.
 	return v.withhold(nil, left)
+}
+
+// selfCheckFailed is the call failure SelfCheckMessage, with the paths of
+// the files involved.
+func selfCheckFailed(paths map[string]bool) error {
+	var ps []string
+	for p := range paths {
+		if p == "" {
+			p = "the library"
+		}
+		ps = append(ps, p)
+	}
+	sort.Strings(ps)
+	ps = slices.Compact(ps)
+	if len(ps) == 0 {
+		ps = []string{"the library"}
+	}
+	return &fixedError{msg: SelfCheckMessage + " " + strings.Join(ps, ", ") + "."}
 }
 
 // withhold makes v.fsys the raw library with the anonymized files over it

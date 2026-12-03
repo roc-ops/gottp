@@ -227,3 +227,79 @@ func TestMCPDigestChangesAfterSave(t *testing.T) {
 		t.Fatalf("the reply digest is the real one")
 	}
 }
+
+// hostsEvidenceLibrary is hostsLibrary (person-made) with version evidence
+// for edge-1.
+func hostsEvidenceLibrary(t *testing.T, evidence string) string {
+	t.Helper()
+	root := hostsLibrary(t, "")
+	writeTree(t, root, map[string]string{
+		hostsDir + "/manifest.yaml": "format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show hosts\ncommand_stem: show-hosts\nprovenance:\n  generator: human\n" +
+			"samples:\n  edge-1:\n    software_version: 1.2(3)A\n    version_source: evidence\n    version_evidence: evidence/edge-1.txt\n",
+		hostsDir + "/evidence/edge-1.txt": evidence,
+	})
+	return root
+}
+
+// Under --anonymize, version evidence holding a sample's host name in
+// another case, or glued to a letter, is a leftover: the sample is
+// withheld, and no reply holds the name in any case.
+func TestMCPAnonymizeWithholdsACaseVariantLeftover(t *testing.T) {
+	for _, ev := range []string{"CORE-RTR1 uptime is 3 days\n", "core-rtr1x uptime is 3 days\n"} {
+		isolateConfig(t)
+		root := hostsEvidenceLibrary(t, ev)
+		if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
+			t.Fatalf("key new: %+v", r)
+		}
+		cs := connect(t, cli.MCPConfig{Library: root, Anonymize: true})
+		for _, c := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"list_parsers", nil},
+			{"read_parser", map[string]any{"parser": hostsDir}},
+			{"read_parser", map[string]any{"parser": hostsDir + "/samples/edge-1"}},
+			{"parse", map[string]any{"parser": hostsDir, "sample": "edge-1"}},
+			{"check", map[string]any{"parser": hostsDir}},
+			{"infer_schema", map[string]any{"parser": hostsDir}},
+			{"run_tests", nil},
+		} {
+			r := call(t, cs, c.tool, c.args)
+			if strings.Contains(strings.ToLower(r.text), "core-rtr1") {
+				t.Errorf("%q %s %v: holds the host name:\n%s", ev, c.tool, c.args, r.text)
+			}
+		}
+		r := call(t, cs, "read_parser", map[string]any{"parser": hostsDir})
+		if r.isError || !strings.Contains(r.text, `"withheld"`) || !strings.Contains(r.text, hostsDir+"/samples/edge-1.txt") {
+			t.Fatalf("%q: edge-1 isn't withheld:\n%s", ev, r.text)
+		}
+	}
+}
+
+// A self-check failure other than a sample to withhold fails the call with
+// a fixed message and the paths of the files involved only: no preview,
+// rule name or count, so a hit and a miss read the same.
+func TestMCPAnonymizeSelfCheckFailureIsFixed(t *testing.T) {
+	// The template only matches host names of one shape, so anonymizing
+	// changes the parse.
+	tmpl := "<group name=\"hosts*\">\ninterface {{ name | re(\"Gi\\\\S+\") }} host {{ hostname | re(\"core-[a-z0-9]+\") }}\n</group>\n"
+	var replies []toolResult
+	for _, sample := range []string{"interface Gi0/0 host core-rtr1\n", "interface Gi0/0 host core-sw77\ninterface Gi0/1 host core-sw78\n"} {
+		isolateConfig(t)
+		root := hostsLibrary(t, "")
+		writeTree(t, root, map[string]string{hostsDir + "/template.ttp": tmpl, hostsDir + "/samples/edge-1.txt": sample})
+		if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
+			t.Fatalf("key new: %+v", r)
+		}
+		cs := connect(t, cli.MCPConfig{Library: root, Anonymize: true})
+		r := call(t, cs, "list_parsers", nil)
+		want := mcpserver.AnonymizedNotice + "\n" + mcpserver.SelfCheckMessage + " " + hostsDir + "/samples/edge-1.txt."
+		if !r.isError || r.text != want {
+			t.Fatalf("%q: reply\n%s\nwant\n%s", sample, r.text, want)
+		}
+		replies = append(replies, r)
+	}
+	if replies[0].text != replies[1].text || replies[0].isError != replies[1].isError {
+		t.Fatalf("hit and miss differ:\n%s\n%s", replies[0].text, replies[1].text)
+	}
+}
