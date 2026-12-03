@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/netip"
-	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -474,54 +473,6 @@ func TestAnonymizeAllowsAFakeEqualToAnotherRealValue(t *testing.T) {
 	edge2 := string(after[anonDir+"/samples/edge-2.txt"].Data)
 	if !strings.Contains(edge2, " ip "+two+" ") {
 		t.Fatalf("the second address wasn't replaced: %s", edge2)
-	}
-}
-
-// A replaced value glued into a longer word, or in another case, is still
-// the real value: after rewriting, any case-insensitive copy of a replaced
-// value (4+ characters, not all digits) left in a rewritten sample,
-// version evidence or approved output is a leftover, and the anonymizer
-// refuses.
-func TestAnonymizeRefusesAGluedOrCaseVariantCopy(t *testing.T) {
-	for _, note := range []string{"core-rtr1x", "CORE-RTR1", "Core-Rtr1", "xcore-rtr1"} {
-		f := anonLib(t, nil)
-		f[anonDir+"/samples/edge-2.txt"] = &fstest.MapFile{Data: []byte("interface Gi0/5 host core-rtr1 ip 172.20.1.9 mac 02:1a:2b:3c:4d:5e as 65001\nnote " + note + "\n")}
-		f[anonDir+"/template.ttp"] = &fstest.MapFile{Data: []byte(anonTmpl + "<group name=\"notes\">\nnote {{ text }}\n</group>\n")}
-		delete(f, anonDir+"/expected/edge-1.json")
-		delete(f, anonDir+"/expected/edge-2.json")
-		approveAll(t, f)
-		res := anonymize(t, f)
-		if !res.Refused {
-			t.Fatalf("%s: not refused", note)
-		}
-		var paths []string
-		for _, fl := range res.Failures {
-			if fl.Check != guard.CheckLeftover {
-				t.Errorf("%s: failure %+v", note, fl)
-			}
-			paths = append(paths, fl.Path)
-		}
-		// The sample, and its approved output (the note's text).
-		if want := []string{anonDir + "/expected/edge-2.json", anonDir + "/samples/edge-2.txt"}; !reflect.DeepEqual(sortedCopy(paths), want) {
-			t.Errorf("%s: failure paths %v, want %v", note, paths, want)
-		}
-	}
-}
-
-// The fifth review's case: version evidence holding the sample's host name
-// in capitals, or glued to a letter, is refused.
-func TestAnonymizeRefusesCaseVariantAndGluedEvidence(t *testing.T) {
-	for _, ev := range []string{"CORE-RTR1 uptime is 3 days\n", "core-rtr1x uptime is 3 days\n"} {
-		f := anonLib(t, map[string]string{
-			anonDir + "/evidence/edge-1.txt": ev,
-			anonDir + "/manifest.yaml": strings.Replace(anonManifest("show-interfaces", "show interfaces", "edge-1", "edge-2"),
-				"  edge-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n",
-				"  edge-1:\n    software_version: 1.2(3)A\n    version_source: evidence\n    version_evidence: evidence/edge-1.txt\n", 1),
-		})
-		res := anonymize(t, f)
-		if !res.Refused || len(res.Failures) != 1 || res.Failures[0].Check != guard.CheckLeftover || res.Failures[0].Path != anonDir+"/evidence/edge-1.txt" {
-			t.Fatalf("%q: failures %+v", ev, res.Failures)
-		}
 	}
 }
 

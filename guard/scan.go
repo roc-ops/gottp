@@ -243,6 +243,36 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 	return res, nil
 }
 
+// FoundValue is a value the guard finds, with its kind (the first of
+// kindRank when it is found as more than one). It is the real value: it
+// never belongs in anything that leaves the machine.
+type FoundValue struct {
+	Kind  string
+	Value string
+}
+
+// ScanValues runs Scan and returns, with its result, the distinct values of
+// the findings no acceptance covers, sorted by value. A caller checking
+// that a copy of the library holds none of them uses it (with HoldsCopy).
+func ScanValues(fsys fs.FS, opts *Options) (*Result, []FoundValue, error) {
+	res, err := Scan(fsys, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	kinds := map[string]string{}
+	for _, f := range res.Findings {
+		if k, ok := kinds[f.value]; !ok || kindRank[f.Kind] < kindRank[k] {
+			kinds[f.value] = f.Kind
+		}
+	}
+	out := make([]FoundValue, 0, len(kinds))
+	for v, k := range kinds {
+		out = append(out, FoundValue{Kind: k, Value: v})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Value < out[j].Value })
+	return res, out, nil
+}
+
 // walk lists the regular files of the scanned file system (all but .git),
 // sorted, and records its parser folders. A selected file that isn't a
 // regular file is a problem.

@@ -1,7 +1,9 @@
 package guard_test
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -78,6 +80,60 @@ func TestCaptureWarnings(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// The sixth review's wider host-name shapes: a single word of letters and
+// digits holding a digit, an underscore name, and a phrase holding one of
+// those as a word. Pure numbers, addresses and MACs keep their own kinds.
+func TestCaptureWarningsHostNameShapes(t *testing.T) {
+	tmpl := "<group name=\"notes*\">\nnote {{ x | ORPHRASE }}\n</group>\n"
+	for _, c := range []struct {
+		value string
+		want  []string
+	}{
+		{"NYCCORE01", []string{guard.KindHostname}},
+		{"rtr01", []string{guard.KindHostname}},
+		{"SW01", []string{guard.KindHostname}},
+		{"edge_sw2", []string{guard.KindHostname}},
+		{"edge_sw", []string{guard.KindHostname}},
+		{"uplink to core-rtr1", []string{guard.KindHostname}},
+		{"uplink to NYCCORE01, port 3", []string{guard.KindHostname}},
+		{"core-rtr1", []string{guard.KindHostname}},
+		{"65001", nil},
+		{"uplink to the core", nil},
+		{"10.0.3.77", []string{guard.KindIPv4}},
+		{"peer 10.0.3.77 up", []string{guard.KindIPv4}},
+		{"02:1a:2b:3c:4d:5e", []string{guard.KindMAC}},
+		{"switch.example.com", nil},
+	} {
+		f := fstest.MapFS{
+			cwDir + "/manifest.yaml": {Data: []byte("format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show hosts\ncommand_stem: show-hosts\nprovenance:\n" + cwModel +
+				"samples:\n  lab-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n")},
+			cwDir + "/template.ttp":      {Data: []byte(tmpl)},
+			cwDir + "/samples/lab-1.txt": {Data: []byte("note " + c.value + "\n")},
+		}
+		p, err := parser.Load(f, cwDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := guard.CaptureWarnings(p, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kinds []string
+		for _, w := range got {
+			if w.Variable != "notes.x" {
+				t.Errorf("%q: variable %q", c.value, w.Variable)
+			}
+			kinds = append(kinds, w.Kind)
+			if b, _ := json.Marshal(w); strings.Contains(string(b), c.value) {
+				t.Errorf("%q: the warning holds the value: %s", c.value, b)
+			}
+		}
+		if !reflect.DeepEqual(kinds, c.want) {
+			t.Errorf("%q: kinds %v, want %v", c.value, kinds, c.want)
 		}
 	}
 }

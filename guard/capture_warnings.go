@@ -8,22 +8,34 @@ import (
 	"github.com/roc-ops/gottp/parser"
 )
 
-// deviceNameRe is a value that looks like a device name: labels of
-// letters and digits joined by "-" or ".", starting with a letter
-// ("core-rtr1", "edge-sw2").
-var deviceNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+)+$`)
+// deviceNameRe is a word that looks like a device name: labels of
+// letters and digits joined by "-", "." or "_", starting with a letter
+// ("core-rtr1", "edge_sw2").
+var deviceNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(?:[-._][A-Za-z0-9]+)+$`)
 
-// looksLikeHostname reports whether v, a whole captured value, looks like a
-// host name: a device name with a digit in it, or a dotted name the guard
-// flags in a file path (hostnameRe), and not a documentation domain.
-func looksLikeHostname(v string) bool {
-	if len(v) > 253 || documentationDomain(strings.ToLower(v)) {
+// alnumWordRe is a single word of letters and digits ("NYCCORE01").
+var alnumWordRe = regexp.MustCompile(`^[A-Za-z0-9]+$`)
+
+// looksLikeHostname reports whether w, one word of a captured value, looks
+// like a host name: a single word of letters and digits holding both
+// ("NYCCORE01", "rtr01", "SW01"), a device name with a digit or an
+// underscore in it ("core-rtr1", "edge_sw2"), or a dotted name the guard
+// flags in a file path (hostnameRe); and not a documentation domain. A
+// pure number never does. Interface names ("Port-channel1", "Ethernet1")
+// do too: the warning never blocks, so some noise is accepted.
+func looksLikeHostname(w string) bool {
+	if w == "" || len(w) > 253 || documentationDomain(strings.ToLower(w)) {
 		return false
 	}
-	if deviceNameRe.MatchString(v) && strings.ContainsAny(v, "0123456789") {
+	digit := strings.ContainsAny(w, "0123456789")
+	letter := strings.IndexFunc(w, func(r rune) bool { return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') }) >= 0
+	if alnumWordRe.MatchString(w) {
+		return digit && letter
+	}
+	if deviceNameRe.MatchString(w) && (digit || strings.Contains(w, "_")) {
 		return true
 	}
-	return hostnameRe.FindString(v) == v && v != ""
+	return hostnameRe.FindString(w) == w
 }
 
 // CaptureWarnings is approve's warning about a model-made template (its
@@ -89,16 +101,24 @@ func CaptureWarnings(p *parser.Parser, sample string) ([]parser.CaptureWarning, 
 }
 
 // valueKinds returns the kinds of the values the pattern layer finds in a
-// captured value, and hostname when the whole value looks like one.
+// captured value, and hostname when a word of it looks like one
+// (looksLikeHostname): each whitespace-separated word is tested on its own,
+// so "uplink to core-rtr1" is one. A word the pattern layer finds whole (an
+// address, a MAC) keeps its own kind only.
 func valueKinds(v string) []string {
 	var out []string
+	whole := map[string]bool{}
 	for _, line := range strings.Split(v, "\n") {
 		for _, h := range lineHits(line, false) {
 			out = append(out, h.kind)
+			whole[h.value] = true
 		}
 	}
-	if looksLikeHostname(strings.TrimSpace(v)) {
-		out = append(out, KindHostname)
+	for _, w := range strings.Fields(v) {
+		w = strings.Trim(w, ",;:()[]{}<>\"'`")
+		if !whole[w] && looksLikeHostname(w) {
+			return append(out, KindHostname)
+		}
 	}
 	return out
 }

@@ -30,6 +30,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing/fstest"
 	"time"
 
@@ -141,6 +142,19 @@ type server struct {
 	// DigestKeySize random bytes, made when the server starts and never
 	// returned or stored.
 	digestKey []byte
+	// anonMu guards anonCache: with --anonymize, the last anonymized copy,
+	// by the real digest of the library it was made from, so a call on an
+	// unchanged library doesn't make it again.
+	anonMu    sync.Mutex
+	anonCache *anonCopy
+}
+
+// anonCopy is an anonymized copy of the library (view.fsys and
+// view.withheld) made from the library whose real digest is digest.
+type anonCopy struct {
+	digest   string
+	fsys     fstest.MapFS
+	withheld []string
 }
 
 // DigestKeySize is the size of the random key a server keys library
@@ -528,13 +542,28 @@ func (s *server) viewOf(raw fstest.MapFS, lim *parser.Limits) (*view, error) {
 			v.id = c.ID
 		}
 	}
-	if d, err := library.Digest(raw); err == nil {
+	d, derr := library.Digest(raw)
+	if derr == nil {
 		v.digest = s.keyedDigest(d)
 	}
 	if s.opts.AnonymizeKey == nil {
 		return v, nil
 	}
-	return v, s.anonymizeView(v)
+	// The anonymized copy depends only on the library (and the server's
+	// key): an unchanged library reuses the last copy.
+	s.anonMu.Lock()
+	defer s.anonMu.Unlock()
+	if c := s.anonCache; derr == nil && c != nil && c.digest == d {
+		v.fsys, v.anonymized, v.withheld = c.fsys, true, c.withheld
+		return v, nil
+	}
+	if err := s.anonymizeView(v); err != nil {
+		return v, err
+	}
+	if derr == nil {
+		s.anonCache = &anonCopy{digest: d, fsys: v.fsys.(fstest.MapFS), withheld: v.withheld}
+	}
+	return v, nil
 }
 
 // SelfCheckMessage starts the whole of a call failure of an --anonymize
@@ -550,13 +579,21 @@ const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed
 // would be left behind in it, its version evidence or its approved output
 // (a leftover), is withheld: its text, version evidence, approved output
 // and manifest entry are left out of the copy, so no response can carry
-// it, and no acceptance can let it through. Any other refusal fails the
-// call with SelfCheckMessage.
+// it, and no acceptance can let it through. A withheld sample still
+// supplies its values (guard.AnonymizeOptions.ValuesFrom), so they are
+// replaced in every file served. Any other refusal fails the call with
+// SelfCheckMessage.
+//
+// Last, no served sample's text, version evidence or approved output may
+// hold a copy (guard.HoldsAnyCopy) of a value the guard finds in the raw
+// samples of the served parsers; a sample with one is withheld too.
 func (s *server) anonymizeView(v *view) error {
 	var todo []string
 	// files maps each file of a sample to anonymize (its text, version
-	// evidence and approved output) to the samples it belongs to.
+	// evidence and approved output) to the samples it belongs to; served
+	// does so for every sample of a parser that may be served.
 	files := map[string][]string{}
+	served := map[string][]string{}
 	for _, p := range sortedKeys(v.raw) {
 		if path.Base(p) != parser.ManifestFile {
 			continue
@@ -572,6 +609,11 @@ func (s *server) anonymizeView(v *view) error {
 			continue
 		}
 		for _, sm := range pr.Samples {
+			for _, f := range []string{sm.Path, sm.VersionEvidencePath, sm.ExpectedPath} {
+				if f != "" {
+					served[f] = append(served[f], sm.Path)
+				}
+			}
 			if !sm.Meta.Anonymized {
 				todo = append(todo, sm.Path)
 				for _, f := range []string{sm.Path, sm.VersionEvidencePath, sm.ExpectedPath} {
@@ -584,8 +626,9 @@ func (s *server) anonymizeView(v *view) error {
 	}
 	at := s.opts.Now().UTC().Format(time.RFC3339)
 	var left []string
+	var anon []parser.File
 	for len(todo) > 0 {
-		res, err := guard.Anonymize(v.raw, &guard.AnonymizeOptions{Key: s.opts.AnonymizeKey, Paths: todo, By: "gottp mcp --anonymize", At: at, Limits: v.lim})
+		res, err := guard.Anonymize(v.raw, &guard.AnonymizeOptions{Key: s.opts.AnonymizeKey, Paths: todo, ValuesFrom: left, By: "gottp mcp --anonymize", At: at, Limits: v.lim})
 		if v.lim.Exceeded() {
 			return failf(nil, "%s", s.limitMessage())
 		}
@@ -593,7 +636,8 @@ func (s *server) anonymizeView(v *view) error {
 			return failf(v.raw, "--anonymize: can't anonymize the library: %v", err)
 		}
 		if !res.Refused {
-			return v.withhold(res.Files, left)
+			anon = res.Files
+			break
 		}
 		drop := map[string]bool{}
 		other := map[string]bool{}
@@ -622,8 +666,110 @@ func (s *server) anonymizeView(v *view) error {
 		}
 		todo = next
 	}
-	// Nothing to anonymize: every sample is already anonymized, or left.
-	return v.withhold(nil, left)
+	// (With nothing left to anonymize, every sample is already anonymized
+	// or withheld.)
+	values, err := s.rawValues(v, served)
+	if err != nil {
+		return err
+	}
+	for {
+		if err := v.withhold(anon, left); err != nil {
+			return err
+		}
+		hits := heldCopies(v, values, served, left)
+		if len(hits) == 0 {
+			return nil
+		}
+		left = append(left, hits...)
+	}
+}
+
+// rawValues returns the values the guard finds, and no acceptance covers,
+// in the raw samples, version evidence and approved outputs of the parsers
+// that may be served (the files of served).
+func (s *server) rawValues(v *view, served map[string][]string) ([]guard.FoundValue, error) {
+	if len(served) == 0 {
+		return nil, nil
+	}
+	res, values, err := guard.ScanValues(v.raw, &guard.Options{Paths: sortedKeysOf(served), Limits: v.lim})
+	if v.lim.Exceeded() {
+		return nil, failf(nil, "%s", s.limitMessage())
+	}
+	if err != nil {
+		return nil, failf(v.raw, "--anonymize: can't scan the library: %v", err)
+	}
+	if len(res.Problems) > 0 {
+		paths := map[string]bool{}
+		for _, p := range res.Problems {
+			paths[p.Path] = true
+		}
+		return nil, selfCheckFailed(paths)
+	}
+	return values, nil
+}
+
+// heldCopies returns the samples, not yet in left, whose text, version
+// evidence or approved output in the anonymized copy holds a copy of one
+// of values (for an approved output: in its bytes or in a decoded string
+// or key), sorted: they are withheld.
+func heldCopies(v *view, values []guard.FoundValue, served map[string][]string, left []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	gone := map[string]bool{}
+	for _, p := range left {
+		gone[p] = true
+	}
+	hit := map[string]bool{}
+	for _, file := range sortedKeysOf(served) {
+		f, ok := v.fsys.(fstest.MapFS)[file]
+		if !ok {
+			continue // withheld
+		}
+		holds := guard.HoldsAnyCopy(string(f.Data), values)
+		if !holds && path.Ext(file) == ".json" {
+			holds = guard.HoldsAnyCopy(jsonStrings(f.Data), values)
+		}
+		if !holds {
+			continue
+		}
+		for _, sp := range served[file] {
+			if !gone[sp] {
+				hit[sp] = true
+			}
+		}
+	}
+	return sortedKeysOf(hit)
+}
+
+// jsonStrings is every string and key of a JSON document, decoded, one per
+// line ("" when it isn't JSON).
+func jsonStrings(data []byte) string {
+	var doc any
+	if json.Unmarshal(data, &doc) != nil {
+		return ""
+	}
+	var b strings.Builder
+	var walk func(any)
+	walk = func(x any) {
+		switch x := x.(type) {
+		case map[string]any:
+			for k, e := range x {
+				b.WriteString(k)
+				b.WriteByte('\n')
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		case string:
+			b.WriteString(x)
+			b.WriteByte('\n')
+		}
+	}
+	walk(doc)
+	return b.String()
 }
 
 // selfCheckFailed is the call failure SelfCheckMessage, with the paths of
