@@ -93,6 +93,13 @@ const (
 	EvidenceDir  = "evidence"
 )
 
+// LockFile is the library's write lock: the file, at the top of a library,
+// that the gottp command holds while it writes the library, so two writers
+// never interleave. It is a dotfile, so the loader, the library digest and
+// a zip export leave it out, and the sample guard skips it at the top of
+// the library. The root module never writes it.
+const LockFile = ".gottp.lock"
+
 // Ignored reports whether the loader skips a file or folder name: dotfiles
 // and dot folders (such as .git) anywhere, and *.md files anywhere.
 func Ignored(name string, isDir bool) bool {

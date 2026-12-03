@@ -521,6 +521,7 @@ func TestPersonStepsRefuseALibraryChangedBeforeTheWrite(t *testing.T) {
 			root := newLibrary(t)
 			args := c.args(t)
 			var mid []string
+			sawLock := false
 			defer cli.SetBeforeWrite(func() {
 				p := filepath.Join(root, "example-os", "platform.yaml")
 				b, err := os.ReadFile(p)
@@ -530,7 +531,14 @@ func TestPersonStepsRefuseALibraryChangedBeforeTheWrite(t *testing.T) {
 				if err := os.WriteFile(p, append(b, "# another writer\n"...), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				mid = treeSnapshot(t, root)
+				// The write lock is held here, and only here.
+				for _, e := range treeSnapshot(t, root) {
+					if strings.HasPrefix(e, parser.LockFile+" ") {
+						sawLock = true
+					} else {
+						mid = append(mid, e)
+					}
+				}
 			})()
 			r := run(t, root, args...)
 			if r.code != 2 || !strings.Contains(r.stderr, "changed while gottp "+c.name) {
@@ -538,6 +546,9 @@ func TestPersonStepsRefuseALibraryChangedBeforeTheWrite(t *testing.T) {
 			}
 			if mid == nil {
 				t.Fatal("the hook didn't run")
+			}
+			if !sawLock {
+				t.Error("the library's write lock wasn't held while it wrote")
 			}
 			if after := treeSnapshot(t, root); !reflect.DeepEqual(mid, after) {
 				t.Errorf("a refusal wrote:\n%v\n%v", mid, after)

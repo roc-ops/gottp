@@ -156,6 +156,13 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The write lock, before the library is read: held until the last
+	// file is in place, and released on every return.
+	unlock, err := e.lockFor(root, *dryRun)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	res, err := library.AddSample(os.DirFS(root), id, req)
 	var le *parser.LoadError
 	switch {
@@ -332,6 +339,13 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The write lock, before the library is read: held until the last
+	// file is in place, and released on every return.
+	unlock, err := e.lockFor(root, *dryRun)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	res, err := library.NewParser(os.DirFS(root), &library.NewParserRequest{
 		Platform: *platform, SoftwareVersion: *version, Command: *cmd, Template: string(text), Created: e.now(),
 	})

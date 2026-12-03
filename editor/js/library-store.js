@@ -77,6 +77,45 @@
     }
 
     /**
+     * A folder save refused because the gottp command holds the library's
+     * write lock (.gottp.lock at the library's top). holder is what the lock
+     * file says ({command, pid, host, since}), or null when it can't be read.
+     */
+    class LockedError extends StoreError {
+        constructor(holder) {
+            const who = holder
+                ? `${holder.command || 'a gottp command'} (process ${holder.pid} on ${holder.host}, since ${holder.since || 'unknown'})`
+                : 'a gottp command';
+            super(`nothing was saved: the library is being written by ${who}, which holds its write lock ${LOCK_FILE}. ` +
+                `Save again when it has finished. If no gottp command is writing the library, the lock is stale: remove ${LOCK_FILE} from the library folder (gottp info shows who held it).`);
+            this.name = 'LockedError';
+            this.holder = holder;
+        }
+    }
+
+    /** The gottp command's library write lock, at the library's top. */
+    const LOCK_FILE = '.gottp.lock';
+
+    /**
+     * parseLock reads a lock file's "key: value" lines, as the gottp command
+     * does; null when it doesn't name a process and host.
+     */
+    function parseLock(text) {
+        const h = {};
+        for (const line of text.split('\n')) {
+            const i = line.indexOf(':');
+            if (i < 0 || line.startsWith('#')) {
+                continue;
+            }
+            const k = line.slice(0, i).trim();
+            if (['command', 'pid', 'host', 'since'].includes(k)) {
+                h[k] = line.slice(i + 1).trim();
+            }
+        }
+        return h.pid && /^[0-9]+$/.test(h.pid) && Number(h.pid) > 0 && h.host ? h : null;
+    }
+
+    /**
      * A save that wrote some of its files and not others (a folder store
      * writes each file atomically, not the change set). written lists the
      * paths written, failed the paths not written with why: [{path, message}].
@@ -307,6 +346,14 @@
          * and the write (the gottp command, git, another tab) still goes
          * unnoticed: a small gap no folder store can close. Saves through
          * this store are queued, so the editor itself never races itself.
+         *
+         * The gottp command's write lock (.gottp.lock at the library's top)
+         * is checked first: while it is there the save is refused with a
+         * LockedError naming who holds it, and nothing is written. The editor
+         * checks the lock but can't take it: the File System Access API has
+         * no exclusive create (and no hard link), so two writers could both
+         * create the file and each believe it held the lock. A gottp command
+         * that starts while the editor saves isn't kept out.
          */
         writeChangeSet(changeSet, expected) {
             const run = this.queue.then(() => this.writeNow(changeSet, expected));
@@ -315,6 +362,7 @@
         }
 
         async writeNow(changeSet, expected) {
+            await this.checkLock();
             if (expected) {
                 const conflicts = await checkExpected(this, expected);
                 if (conflicts.length > 0) {
@@ -338,6 +386,26 @@
             if (failed.length > 0) {
                 throw new PartialWriteError(written, failed);
             }
+        }
+
+        /** checkLock throws LockedError while the gottp command's write lock is there. */
+        async checkLock() {
+            let fh;
+            try {
+                fh = await this.dir.getFileHandle(LOCK_FILE);
+            } catch (err) {
+                if (isNotFound(err)) {
+                    return;
+                }
+                throw err;
+            }
+            let holder = null;
+            try {
+                holder = parseLock(new TextDecoder().decode(await (await fh.getFile()).arrayBuffer()));
+            } catch (_) {
+                // Unreadable: still held, by a process the editor can't name.
+            }
+            throw new LockedError(holder);
         }
 
         async writeOne(f) {
@@ -801,6 +869,8 @@
         StoreError,
         ConflictError,
         PartialWriteError,
+        LockedError,
+        LOCK_FILE,
         checkExpected,
         badgeOf,
         isLibraryPath,
