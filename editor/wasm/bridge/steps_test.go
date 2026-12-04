@@ -190,7 +190,7 @@ func TestGuardAcceptEqualsEngine(t *testing.T) {
 
 func TestAnonymizeEqualsEngine(t *testing.T) {
 	paths := []string{pArpPass}
-	want, err := guard.Anonymize(engineFS(), &guard.AnonymizeOptions{Key: testKey(t), Paths: paths, By: testBy, At: testAt})
+	want, err := guard.Anonymize(engineFS(), &guard.AnonymizeOptions{Key: testKey(t), Paths: paths, By: testBy, At: testAt, CheckOtherFiles: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +221,28 @@ func TestAnonymizeEqualsEngine(t *testing.T) {
 	}
 	if !res.Passed {
 		t.Fatalf("still blocked after anonymizing: %+v", res.Findings)
+	}
+}
+
+// #544: as `gottp anonymize --in-place` does, a value the anonymizer
+// replaces that still stands in the parser's template (which it doesn't
+// rewrite) is a refusal, with no file.
+func TestAnonymizeRefusesCopyInTemplate(t *testing.T) {
+	fs := files(t)
+	tp := pArpPass + "/template.ttp"
+	fs[tp] = append(append([]byte(nil), fs[tp]...), []byte("<doc>\nLab gateway 02:00:5e:10:00:01.\n</doc>\n")...)
+	w, sec, resp := bridge.Anonymize(fs, bridge.AnonymizeOptions{Paths: []string{pArpPass}, Key: testKeyHex, By: testBy, At: testAt})
+	got := decode(t, resp)
+	var res guard.AnonymizeResult
+	if err := json.Unmarshal(got.Result, &res); err != nil || !res.Refused || w != nil || sec != nil {
+		t.Fatalf("not refused: %+v err %v", got, err)
+	}
+	found := false
+	for _, f := range res.Failures {
+		found = found || f.Path == tp && f.Check == guard.CheckLeftover
+	}
+	if !found || strings.Contains(string(got.Result), "02:00:5e:10:00:01") {
+		t.Fatalf("failures %+v", res.Failures)
 	}
 }
 

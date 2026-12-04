@@ -249,7 +249,7 @@ func Anonymize(files Files, opts AnonymizeOptions) (Written, *Secrets, *Response
 		return nil, nil, &Response{Error: fmt.Sprintf("at: %v", err)}
 	}
 	fsys := files.FS()
-	res, err := guard.Anonymize(fsys, &guard.AnonymizeOptions{Key: k, Paths: opts.Paths, By: opts.By, At: at.Format(time.RFC3339)})
+	res, err := guard.Anonymize(fsys, &guard.AnonymizeOptions{Key: k, Paths: opts.Paths, By: opts.By, At: at.Format(time.RFC3339), CheckOtherFiles: true})
 	if err != nil {
 		return nil, nil, failure(err)
 	}

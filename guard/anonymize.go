@@ -99,6 +99,21 @@ type AnonymizeOptions struct {
 	// guard.yaml accepts every finding of, or one a guard.yaml accepts
 	// for the file it was found in (its File).
 	Values []PlacedValue
+	// CheckOtherFiles, for a caller that writes the anonymized files over
+	// the library or into a copy of it (`gottp anonymize --in-place` or
+	// --out), refuses a run when a value it replaces still stands, as the
+	// leftover rule counts a copy (HoldsCopy), in a file of an anonymized
+	// sample's parser that it doesn't rewrite: its template, schema,
+	// manifest (as it is now), notes, another sample's version evidence,
+	// any other file in its folder but its samples, approved outputs and
+	// guard.yaml. Once the samples hold fakes, the guard no longer knows
+	// the real value, so a later scan wouldn't find the copy. A copy a
+	// guard.yaml accepts for its file, the parser or the library (of the
+	// value as the sample holds it, or as the copy is written) is allowed,
+	// as the guard's own copy search allows it. A caller whose final check
+	// covers those files already (`gottp mcp --anonymize`, zip export with
+	// a key) leaves it off.
+	CheckOtherFiles bool
 }
 
 // PlacedValue is a value and the file it was found in.
@@ -1353,6 +1368,9 @@ func (r *anonRun) selfCheck() bool {
 		output   json.RawMessage
 	}
 	var all []*anonSample
+	if r.opts.CheckOtherFiles {
+		r.otherFileCopies()
+	}
 	// The anonymized parsers, with every selected sample replaced, so
 	// gate 1's template-level rules judge the anonymized samples together.
 	anonParsers := map[string]*parser.Parser{}
