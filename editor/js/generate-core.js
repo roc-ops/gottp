@@ -532,7 +532,8 @@
         case 'mon': re = '[A-Za-z]{3,9}\\.?'; break;
         case 'num': case 'year': case 'int': re = '\\d+'; break;
         case 'clock': re = '[*.]?\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?(?:[AP]M)?'; break;
-        case 'zone': re = /\d/.test(core) ? '(?:UTC|GMT)?[+-]\\d{1,2}(?::?\\d{2})?' : '[A-Z]{1,5}'; break;
+        // (No "|" in a pattern: it would split the capture's functions.)
+        case 'zone': re = /\d/.test(core) ? '(?:[A-Z]{3})?[+-]\\d{1,2}(?::?\\d{2})?' : '[A-Z]{1,5}'; break;
         case 'unit': re = '[A-Za-z]+'; break;
         case 'compact': re = '\\d+[a-z](?:\\d+[a-z])+'; break;
         default: re = shapeOf(core);
@@ -1905,11 +1906,12 @@
                 return;
             }
             const after = clean(nextVar ? (UNIT_WORD.test(afterAll[0] || '') ? [afterAll[0]] : []) : afterAll).slice(0, SEGMENT_WORDS);
-            // A number opening a bracket, before a plural or a unit: the
-            // words after name it ("(988 matches)", "(updated 3 seconds
-            // ago)").
+            // A number opening a bracket, before a plural or a unit and
+            // more words: the words after name it ("(988 matches)",
+            // "(updated 3 seconds ago)"). A unit alone keeps its label
+            // ("(max data segment is 1460 bytes)", "RX 12 (3 KB)").
             const bracketed = numeric && after.length > 0 && (/^[([]/.test(parts[idx].prefix || '') || (from < idx && /^[([]/.test(parts[from].lit || ''))) &&
-                (UNIT_WORD.test(after[0]) || /[a-z]s$/i.test(after[0]));
+                !after.every(w => UNIT_WORD.test(w)) && (UNIT_WORD.test(after[0]) || /[a-z]s$/i.test(after[0]));
             let words = [];
             if (bracketed) {
                 words = after;
@@ -2365,18 +2367,19 @@
         // neither varies nor makes another line vary.
         // Two digit-free lines that each head aligned rows (past
         // separators) are not alike either ("Port Name Status Vlan" and
-        // "Port Name Speed Duplex", each over its rows): half or more of
-        // the line's words start or end where a row's do, and neither has
-        // a word glued to "," or ";" (a sentence, as "Encapsulation ARPA,
-        // loopback not set").
+        // "Port Name Speed Duplex", each over its rows): three or more
+        // words, each starting or ending where a word of the row below
+        // does, no ":" and no word glued to "," or ";" in the line or the
+        // row (not "[VRF: DMZ]", "description test one" over "service
+        // tcp …", "Encapsulation ARPA, loopback not set").
         const sentence = X => X.tokens.some(t => /[,;]$/.test(t.text));
         all.forEach(lines => lines.forEach((L, i) => {
             if (L.kind === 'text' && lines[i + 1] && lines[i + 1].kind === 'sep' && /-{3}|={3}/.test(lines[i + 1].body)) L.overSep = true;
-            if (L.kind === 'text' && L.tokens.length >= 2 && !sentence(L)) {
+            if (L.kind === 'text' && L.tokens.length >= 3 && !sentence(L) && !L.body.includes(':')) {
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
                 const R = lines[j];
-                if (R && (R.kind === 'text' || R.kind === 'data') && !R.kv && R.tokens.length >= 2 && !sentence(R) && 2 * alignedCount(L, R) >= L.tokens.length && aligned(L, R)) L.overRows = true;
+                if (R && (R.kind === 'text' || R.kind === 'data') && !R.kv && R.tokens.length >= L.tokens.length && !sentence(R) && alignedCount(L, R) === L.tokens.length) L.overRows = true;
             }
         }));
         const inSample = new Set();

@@ -461,6 +461,14 @@ test('a lone number is named from the words after it, but for an ACL action or a
     // any (N matches)", fortinet "(updated N seconds ago)".
     assert.equal(name(parts('deny', 'any', 'any', '(#', 'matches)')), 'matches');
     assert.equal(name(parts('(updated', '#', 'seconds', 'ago):')), 'seconds_ago');
+    // …but a unit alone in brackets keeps its label (cisco_ios "(max data
+    // segment is N bytes)", fortinet "RX N (N Bytes)", cisco_nxos
+    // "Load-Interval #2: 5 minute (300 seconds)").
+    assert.equal(name(parts('Datagrams', '(max', 'data', 'segment', 'is', '#', 'bytes):')), 'max_data_segment_bytes');
+    const rx = parts('RX', '#', '(#', 'Bytes)');
+    assert.deepEqual([...counterNames(rx).values()], ['rx', 'rx_bytes']);
+    const standby = parts('priority', '#', '(expires', 'in', '#', 'sec)');
+    assert.deepEqual([...counterNames(standby).values()], ['priority', 'expires_sec']);
     // An ACL's sequence number before its action: no name from the rule.
     for (const w of ['permit', 'deny', 'remark', 'evaluate', 'dynamic']) assert.equal(name(parts('#', w, 'tcp', 'any', 'any')), '', w);
     const acl = parts('#', 'deny', 'any', 'any', '(#', 'matches)');
@@ -485,14 +493,20 @@ test('a sequence-numbered list is lines led by rising multiples of five at one i
     assert.deepEqual(marks('  10 match community blue\n    20 set local-preference 200'), [false, false]);
 });
 
-test('only listed timezones join a date-time; a zone after the year and UTC+8 do (#514)', () => {
+test('only listed timezones join a date-time; a zone after the year and UTC+8 do (#514)', withEngine(async (t, bridge) => {
     const { valueTokens, tokensOf } = gc._internal;
     const spans = l => valueTokens(l, tokensOf(l)).filter(t => t.span).map(t => t.text);
     for (const w of ['RST', 'DST', 'MCAST', 'TRUST', 'FIRST', 'ADST']) assert.deepEqual(spans(`at 2026-12-04 07:08:17 ${w} now`), ['2026-12-04 07:08:17'], w);
     for (const z of ['CAT', 'EAT', 'WAT', 'MSD', 'AEST', 'NZDT', 'CDT', 'UTC+8', 'GMT-05:00']) assert.deepEqual(spans(`at 2026-12-04 07:08:17 ${z} now`), [`2026-12-04 07:08:17 ${z}`], z);
     assert.deepEqual(spans('Thu Dec 4 07:09:20 2026 CDT'), ['Thu Dec 4 07:09:20 2026 CDT']);
     assert.deepEqual(spans('Thu Dec 4 07:09:20 CDT 2026'), ['Thu Dec 4 07:09:20 CDT 2026']);
-});
+    // An offset zone reads through the engine (avaya_ers show sys-info);
+    // its pattern holds no "|", which would split the capture's functions.
+    const ntp = ['sysNtpTime:            2015-10-21 20:26:44 GMT+00:00\nsysUpTime:  5 days\n', 'sysNtpTime:            2016-07-03 23:45:16 UTC+8\nsysUpTime:  7 days\n'];
+    const tpl = gc.heuristicTemplate(ntp);
+    const r = await check(bridge, ntp, tpl);
+    assert.deepEqual(r.samples.map(x => records(x.output, 'sysntptime')[0].sysntptime), ['2015-10-21 20:26:44 GMT+00:00', '2016-07-03 23:45:16 UTC+8'], tpl);
+}));
 
 test('a label-less compact duration is named duration (#514)', () => {
     const tpl = gc.heuristicTemplate(['Port 1\n  3d04h\nPort 2\n  1d02h\n']);
