@@ -149,8 +149,9 @@ type ZipResult struct {
 //     every sample not yet anonymized, with its self-check), runs the guard
 //     over the whole copy again, and returns a zip of the copy only if that
 //     passes. If the anonymizer refuses or the guard still blocks (a finding
-//     in a template, say, which the anonymizer never rewrites), it returns
-//     no zip and a *guard.Blocked error, with Anonymize saying why.
+//     in a template, say, which the anonymizer never rewrites, including a
+//     copy of a sample's value the first run found there), it returns no
+//     zip and a *guard.Blocked error, with Anonymize saying why.
 //
 // When the guard passes, a key is not used. ExportZip reads the library
 // once and never writes; it returns the zip as data.
@@ -202,6 +203,30 @@ func ExportZip(fsys fs.FS, opts *ZipOptions) (*ZipResult, error) {
 		if err != nil {
 			return nil, err
 		}
+		// A copy of a sample's value in a file the anonymizer never
+		// rewrites (a template's literal text, a schema) is still the
+		// real value, though the re-scan, whose samples now hold fakes,
+		// no longer knows it.
+		rewritten := map[string]bool{}
+		for _, f := range ares.Files {
+			rewritten[f.Path] = true
+		}
+		for _, f := range gres.Findings {
+			if f.Layer == guard.LayerField && !rewritten[f.File] {
+				again.Findings = append(again.Findings, f)
+				again.Passed = false
+			}
+		}
+		sort.SliceStable(again.Findings, func(i, j int) bool {
+			a, b := again.Findings[i], again.Findings[j]
+			if a.File != b.File {
+				return a.File < b.File
+			}
+			if a.Line != b.Line {
+				return a.Line < b.Line
+			}
+			return a.Column < b.Column
+		})
 		again.SetLibrary(lib.Config.ID, digest)
 		res.Guard = again
 		if !again.Passed {

@@ -337,31 +337,27 @@ func guardName(what, name, hint string) error {
 
 // guardVersionName is guardName for a software version, which names a
 // parser's version folder: the cleaned form keeps the guard's exemption
-// for that folder (#487), where the address rule is skipped (a four-part
-// version such as 9.12.4.37 makes 9-12-4-37). The version as given is
-// checked as any name.
+// for that folder (#487, #512), where the address rule (IPv4 and IPv6) is
+// skipped (a four-part version such as 9.12.4.37 makes 9-12-4-37). The
+// version as given is checked as any name.
 func guardVersionName(what, name, hint string) error {
 	return guardNameAs(what, name, hint, true)
 }
 
 func guardNameAs(what, name, hint string, versionFolder bool) error {
-	if err := scanName(what, name, hint, ""); err != nil {
+	if err := scanName(what, name, hint, false); err != nil {
 		return err
 	}
 	clean := parser.CleanName(name)
 	if clean == "" || clean == name {
 		return nil
 	}
-	skip := ""
-	if versionFolder {
-		skip = guard.KindIPv4
-	}
-	return scanName(what, clean, hint, skip)
+	return scanName(what, clean, hint, versionFolder)
 }
 
-// scanName is guardName on one form of a name, leaving out findings of
-// the kind skip.
-func scanName(what, name, hint, skip string) error {
+// scanName is guardName on one form of a name, leaving out address
+// findings (IPv4 and IPv6) with skipAddr.
+func scanName(what, name, hint string, skipAddr bool) error {
 	for _, el := range strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if el == "." || el == ".." {
 			continue
@@ -375,7 +371,7 @@ func scanName(what, name, hint, skip string) error {
 			return broken("%s can't be checked by the sample guard (%v); %s", what, err, hint)
 		}
 		for _, f := range g.Findings {
-			if f.Kind == skip {
+			if skipAddr && (f.Kind == guard.KindIPv4 || f.Kind == guard.KindIPv6) {
 				continue
 			}
 			return broken("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)

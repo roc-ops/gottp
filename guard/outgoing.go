@@ -98,6 +98,9 @@ func CheckFiles(fsys fs.FS, files []Outgoing) (*Result, error) {
 		} else {
 			s.outgoingLines(f.Path, string(data), c)
 		}
+		if c.parserDir != "" {
+			s.copyFindings(f.Path, f.Data, c.parserDir, &c)
+		}
 		for i := before; i < len(s.findings); i++ {
 			s.findings[i].scopes, s.findings[i].parserDir = c.scopes, c.parserDir
 		}

@@ -343,6 +343,7 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 	// template, and its approved output and output by key.
 	pos := newPositions(data)
 	for i, e := range reports {
+		before := len(s.findings)
 		r := e.report
 		tags := sensitiveTags(fsys, path.Clean(r.Parser.Path))
 		dyn := dynamicKeysOf(r.Template)
@@ -430,9 +431,47 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 				s.reportCaptures(name, pos, *leaf, ctxOf, byInput[n], tags)
 			}
 		}
+		// The values the field layer flags in the report, and in its
+		// parser's samples in the library, are looked for in the
+		// template and schema it carries, as in the parser's own files.
+		var values []sampleValue
+		seen := map[string]bool{}
+		for _, f := range s.findings[before:] {
+			v := FoundValue{Kind: f.Kind, Value: f.value}
+			if f.Layer == LayerField && copySought(v) && !seen[v.Value] {
+				seen[v.Value] = true
+				values = append(values, sampleValue{v, f.Variable})
+			}
+		}
+		if dir := path.Clean(r.Parser.Path); dir != "." || fileExists(fsys, parser.ManifestFile) {
+			for _, v := range s.sampleValues(dir) {
+				if !seen[v.Value] {
+					seen[v.Value] = true
+					values = append(values, v)
+				}
+			}
+		}
+		for _, l := range leaves {
+			if l.isKey || l.number || (l.pointer != prefix+"template" && l.pointer != prefix+"schema") {
+				continue
+			}
+			c := ctxOf(l)
+			line, col := pos.at(l.offset)
+			for _, v := range values {
+				for _, sp := range copySpans(l.value, v.FoundValue) {
+					s.add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: l.value[sp[0]:sp[1]], scopes: c.scopes, parserDir: c.parserDir})
+				}
+			}
+		}
 	}
 	s.finish()
 	return res, nil
+}
+
+// fileExists reports whether name is a file of fsys.
+func fileExists(fsys fs.FS, name string) bool {
+	st, err := fs.Stat(fsys, name)
+	return err == nil && !st.IsDir()
 }
 
 // pointerKeys lists the object keys (not array indexes) on a pointer's way,

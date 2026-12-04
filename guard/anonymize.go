@@ -1853,10 +1853,17 @@ func asnContext(before string) bool {
 // "remote-as 65001", "router bgp 65001"), so a counter, an MTU or a year
 // that happens to be the same number isn't a copy of it.
 func holdsNumber(text, n string) bool {
+	return len(numberAt(text, n)) > 0
+}
+
+// numberAt returns where text holds the digits n as an AS number of its
+// own (holdsNumber), as byte offsets.
+func numberAt(text, n string) []int {
+	var out []int
 	for from := 0; ; {
 		i := strings.Index(text[from:], n)
 		if i < 0 {
-			return false
+			return out
 		}
 		s, e := from+i, from+i+len(n)
 		from = s + 1
@@ -1872,6 +1879,6 @@ func holdsNumber(text, n string) bool {
 		if !asnContext(text[:s]) {
 			continue
 		}
-		return true
+		out = append(out, s)
 	}
 }

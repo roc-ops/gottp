@@ -80,3 +80,31 @@ func TestNameChecksRefuseSpacedForms(t *testing.T) {
 		t.Errorf("--version 9 12 4 37: %+v", r)
 	}
 }
+
+// #512: the name checks refuse a dashed IPv6 address too, full or
+// "::"-compressed ("--"), as given or once cleaned, masked; a software
+// version keeps the version folder's exemption from the address rule.
+func TestNameChecksRefuseDashedIPv6(t *testing.T) {
+	root := newLibrary(t)
+	f := sampleFile(t, "edge.txt", "Gi0/9 192.0.2.9 up\n")
+	for _, name := range []string{"fd12-3456--1", "nbr-fd12-3456-789a-1-0-0-0-5"} {
+		before := treeSnapshot(t, root)
+		r := run(t, root, "sample", "add", "--name", name, sIfaces, f)
+		if r.code != 2 || !strings.Contains(r.stderr, "the sample name looks like an ipv6") || strings.Contains(r.stderr, "fd12-3456") {
+			t.Errorf("--name %s: %+v", name, r)
+		}
+		if !reflect.DeepEqual(before, treeSnapshot(t, root)) {
+			t.Errorf("--name %s: a refusal wrote", name)
+		}
+	}
+	tmpl := sampleFile(t, "t.ttp", sTemplate)
+	if r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "1.2(3)A", "--command", "show ipv6 neighbor fd12 3456 789a 1 0 0 0 5", "--template", tmpl); r.code != 2 || !strings.Contains(r.stderr, "--command looks like an ipv6") || strings.Contains(r.stderr, "fd12") {
+		t.Errorf("parser new --command: %+v", r)
+	}
+	if r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "fd12 3456 789a 1 0 0 0 5", "--command", "show ipv6 neighbor", "--template", tmpl); r.code != 0 {
+		t.Errorf("--version keeps the exemption: %+v", r)
+	}
+	if r := run(t, root, "sample", "add", "--name", "show-ipv6-route-cafe-babe", sIfaces, f); r.code != 0 {
+		t.Errorf("an ordinary name: %+v", r)
+	}
+}
