@@ -107,10 +107,14 @@ test('heuristicTemplate captures every digit-bearing token and needs no <templat
 });
 
 test('heuristicTemplate adds exclude("<header word>") only when a data row would match the header', () => {
-    // Every column is plain words, so the row pattern also matches the header.
+    // Every column is plain words. A row line of untyped words alone is
+    // typed from its values (#530): the shape that keeps the header off
+    // ("[a-z]+" isn't "Name") goes on the first column, so the row needs
+    // no exclude.
     const words = 'Name      State     Role\nalpha     active    primary\nbravo     standby   backup\n';
     const t = gc.heuristicTemplate([words, 'Name      State     Role\ncharlie   active    primary\n']);
-    assert.match(t, /\{\{ name \| exclude\("Name"\) \}\} \{\{ state \}\} \{\{ role \}\}/);
+    assert.match(t, /\{\{ name \| re\("\[a-z\]\+"\) \}\} \{\{ state \}\} \{\{ role \}\}/);
+    assert.doesNotMatch(t, /exclude/);
     // A typed column keeps the header out: no exclude.
     const typed = gc.heuristicTemplate('Port  Vlan  State\nGi1   10    up\nGi2   20    down\n');
     assert.doesNotMatch(typed, /exclude/);

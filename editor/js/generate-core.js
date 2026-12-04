@@ -43,7 +43,7 @@
     // 9: date-times and durations as one value (#514), counter sentences
     //    named by segment and unit (#516), digit-free lines that vary as
     //    data (#518).
-    const GENERATOR_VERSION = 'generate-core/9';
+    const GENERATOR_VERSION = 'generate-core/10';
 
     // ------------------------------------------------------------ samples
 
@@ -734,8 +734,18 @@
             // by an indented stacked header: its lines are a table's).
             // Labels right-aligned on their colon (#515) are not nested:
             // the deeper indent only pads the shorter label.
+            // In a section's body, a data line set one space left of the
+            // body's first line, between two lines of one indent
+            // ("    Dead timer …" / "   Index 1/1, …" / "    First …"), is one
+            // more line of the block, not a section over the lines after it
+            // (#530): a slip of one space. A line further out, one ending in
+            // ":" ("    RSVP Resv Info:", "  Traffic Statistics for …:"), or
+            // one indented by tabs is a section header.
             const n = i + 1 < lines.length ? lines[i + 1] : null;
-            if (depth < 3 && n && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) &&
+            const p = i > 0 && lines[i - 1].kind !== 'blank' && lines[i - 1].kind !== 'sep' ? lines[i - 1] : null;
+            const outdented = depth > 0 && L.kind === 'data' && p && n && /^ +$/.test(lines[0].indent) && /^ *$/.test(L.indent) &&
+                L.indent.length === lines[0].indent.length - 1 && p.indent.length > L.indent.length && n.indent === p.indent && !/:$/.test(L.tokens[L.tokens.length - 1].text);
+            if (depth < 3 && n && !outdented && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) &&
                 (L.kind === 'data' || (L.tokens.length >= 2 && !/\d/.test(n.tokens[0].text)))) {
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
@@ -2560,8 +2570,11 @@
         })));
         const recordTypes = new Map(); // start key → {key, order, records: [{lines, at}]}
         let at = 0;
+        const stmtRunLines = []; // per instance: the statement lines, as stmtRuns
         instances.forEach(list => list.forEach(items => {
             const run = [];
+            const runLines = [];
+            stmtRunLines.push(runLines);
             at++;
             const recs = new Map(); // item index → the records starting in it
             recordsOf(items, typeStarts).forEach(r => recs.set(r.item, (recs.get(r.item) || []).concat([r])));
@@ -2599,6 +2612,7 @@
                     tables.get(key).instances.push(it);
                 } else if (it.kind === 'stmt') {
                     run.push(addCluster(stmts, it.line, order));
+                    runLines.push(it.line);
                 }
             });
             stmtRuns.push(run);
@@ -2654,6 +2668,7 @@
         merged.forEach(rt => ordered.push({ order: rt.order, build: () => recordGroup(ctx, rt, parent) }));
 
         if (stmts.size > 0) {
+            if (parent) splitRepeats(stmts, stmtRuns, stmtRunLines);
             if (parent) {
                 // Inside a section: lines once per section are its own lines;
                 // a line repeated in one section gets a list group of its own.
@@ -2687,6 +2702,78 @@
             (Array.isArray(g) ? g : [g]).forEach(x => x && groups.push(x));
         });
         return groups;
+    }
+
+    /**
+     * splitRepeats splits a statement cluster led by one word whose lines
+     * occur more than once in one section, each time with another wording
+     * (its words, a digit-bearing one as any number) of another word
+     * count, and with the same wordings in every section holding them,
+     * into one cluster per wording (#530): "Last retransmission
+     * scan length is 1, maximum is 1" and "Last retransmission scan time is
+     * 0 msec, maximum is 0 msec" are two sentences of the section, not one
+     * line repeated in it. Read as one, their words were one phrase in a
+     * list group of its own. A cluster with a wording twice in one section
+     * is a repeated line, and one whose wordings differ between sections a
+     * list of items ("if-match cost 10", "if-match ip address …"): those
+     * stay one. stmts and runs are
+     * updated in place, the new clusters where the old one was.
+     */
+    function splitRepeats(stmts, runs, runLines) {
+        // A line's wording: its words, each with a digit as "#".
+        const wording = L => (L.vtokens || L.tokens).map(t => (/\d/.test(t.text) ? '#' : t.text)).join(' ');
+        const split = new Set();
+        const bad = new Set();
+        const sets = new Map(); // key → its wordings in the first section holding it
+        runs.forEach((run, r) => {
+            const seen = new Map(); // key → Set of wordings
+            run.forEach((k, j) => {
+                const w = wording(runLines[r][j]);
+                if (!seen.has(k)) seen.set(k, new Set());
+                const s = seen.get(k);
+                if (s.size > 0) split.add(k);
+                if (s.has(w)) bad.add(k);
+                s.add(w);
+            });
+            // The same sentences in every section, of different lengths:
+            // lines of one length that differ in a word differ in a value
+            // ("fwname Interface inside …", "fwname Interface outside …").
+            seen.forEach((s, k) => {
+                const lens = [...s].map(w => w.split(' ').length);
+                if (new Set(lens).size !== lens.length) bad.add(k);
+                const key = [...s].sort().join('\n');
+                if (!sets.has(k)) sets.set(k, key);
+                else if (sets.get(k) !== key) bad.add(k);
+            });
+        });
+        bad.forEach(k => split.delete(k));
+        split.forEach(k => {
+            if (!k.startsWith('w|')) split.delete(k);
+        });
+        if (split.size === 0) return;
+        // One cluster per wording, numbered in order of first sight.
+        const nth = new Map();
+        const keyOf = (k, L) => {
+            const w = wording(L);
+            if (!nth.has(k)) nth.set(k, new Map());
+            const m = nth.get(k);
+            if (!m.has(w)) m.set(w, m.size + 1);
+            return `${k}#${m.get(w)}`;
+        };
+        const out = new Map();
+        stmts.forEach((c, k) => {
+            if (!split.has(k)) return void out.set(k, c);
+            c.lines.forEach(L => {
+                const nk = keyOf(k, L);
+                if (!out.has(nk)) out.set(nk, Object.assign({}, c, { key: nk, lines: [] }));
+                out.get(nk).lines.push(L);
+            });
+        });
+        stmts.clear();
+        out.forEach((c, k) => stmts.set(k, c));
+        runs.forEach((run, r) => run.forEach((k, j) => {
+            if (split.has(k)) run[j] = keyOf(k, runLines[r][j]);
+        }));
     }
 
     /**
@@ -3487,11 +3574,25 @@
     /**
      * placeExcludes adds exclude("<word>") to a data line that would also
      * match a line the void group ignores (the fake header record), on the
-     * first variable that captures a plain word there.
+     * first variable that captures a plain word there, unless that would
+     * drop a line of its own that no other line reads.
      */
     function placeExcludes(ctx, groups) {
+        const entries = dataEntries(groups);
+        // A line the void group ignores, by its text: that text is ignored
+        // wherever it is.
+        const voidKey = L => L.indent + L.tokens.map(t => t.text).join(' ');
+        const voids = new Set(ctx.voidLines.map(voidKey));
         const walk = gs => gs.forEach(g => {
             g.lines.forEach(tl => {
+                // tl's own data lines with what it reads there. An exclude()
+                // of a word tl reads on one that no other line reads would
+                // drop that line's values (#530): a line typed from
+                // "Unconfigured" must not exclude it.
+                let own = null;
+                const ownLines = () => (own = own || (tl.src || []).filter(L => !voids.has(voidKey(L))).map(L => ({ L, caps: simMatch(tl, L.raw) })).filter(o => o.caps));
+                const readElsewhere = L => entries.some(e => e.tl !== tl && simKeep(e.tl, L.raw));
+                const drops = (i, w) => ownLines().some(o => (o.caps[i] || '').includes(w) && !readElsewhere(o.L));
                 ctx.voidLines.forEach(L => {
                     const caps = simMatch(tl, L.raw);
                     if (!caps) return;
@@ -3504,7 +3605,8 @@
                         // Not on a capture with text glued to it ("[{{ name }}]",
                         // #516): the word would be its brackets' inside, as
                         // the capture of "[onboard]" was not before.
-                        if (v && !vars[i].exclude && !vars[i].prefix && !vars[i].suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v)) {
+                        if (v && !vars[i].exclude && !vars[i].prefix && !vars[i].suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v) &&
+                            !drops(i, v.split(' ')[0])) {
                             vars[i].exclude = v.split(' ')[0];
                             break;
                         }
@@ -3642,6 +3744,308 @@
             walk(g.children);
         });
         walk(groups);
+    }
+
+    // A re() that takes any word, or any words: a capture with one is no
+    // more typed than one with no pattern (#530).
+    const GENERIC_RES = [/^\\S[+*]$/, /^\\S\+\(\?: \+?\\S\+\)(?:\*|\{\d+(?:,\d+)?\})$/, /^\\S\+\(\?: \+\[\^\\s=\]\+\)\*$/, /^\[\^\\x22\]\*$/, /^\[\^\\s,;\]\+\(\?: \[\^\\s,;\]\+\)\*$/];
+    const genericRe = re => {
+        const m = re.match(/^\(\?:(.*)\)\?$/);
+        return GENERIC_RES.some(g => g.test(m ? m[1] : re));
+    };
+
+    /** untypedPart: a capture with no type: a word, words, or a re() of any words. */
+    function untypedPart(p) {
+        if (p.type === 're') return genericRe(p.re);
+        return p.type === 'word' || multiWord(p.type);
+    }
+
+    /** weakPart: a capture typed only by a shape that takes nearly any word (WEAK_SHAPES). */
+    function weakPart(p) {
+        return p.type === 're' && WEAK_SHAPES.has(p.re);
+    }
+
+    /**
+     * untypedLine: no capture of tl has a strong type (each is untyped or
+     * weak: weakPart), and two or more are untyped unless all are; and no
+     * literal text on it (glued text included) has a word of two letters in
+     * a row and no digit. Such a line matches nearly any line of its word
+     * count, other groups' lines too (#530): a weak shape beside two
+     * untyped captures types it no more than none.
+     */
+    function untypedLine(tl) {
+        const vars = tl.parts.filter(isVar);
+        if (vars.length === 0 || !vars.every(p => untypedPart(p) || weakPart(p))) return false;
+        if (!vars.every(untypedPart) && vars.filter(untypedPart).length < 2) return false;
+        const text = tl.parts.map(p => (isVar(p) ? `${p.prefix || ''} ${p.suffix || ''}` : p.lit)).join(' ');
+        return !text.split(/\s+/).some(isAnchor);
+    }
+
+    // Value shapes an untyped capture can take from its values (#530),
+    // narrowest first: shapesFor's, less the three that take nearly any
+    // word ("[^\s:]+", a word with a letter, a word with no digit), which
+    // would leave the line as loose as before.
+    const WEAK_SHAPES = new Set(['[^\\s:]+', '\\S*[A-Za-z]\\S*', '[^\\s\\d]+']);
+
+    /** strongShapes is the strong shapes every word of vals fits, narrowest first. */
+    function strongShapes(vals) {
+        const words = vals.flatMap(v => v.split(/ +/)).filter(Boolean);
+        if (words.length === 0) return [];
+        return shapesFor(words).filter(x => !WEAK_SHAPES.has(x) && words.every(w => shapeRegex(x).test(w)));
+    }
+
+    // A frame word: punctuation only, as a table's "|" border.
+    // A border or separator a row holds in one place, never a value: "|",
+    // ":", "=" (a "-" or "*" can be a value: no size, the best route).
+    const BORDER = /^(?:\|+|:|=)$/;
+    const FRAME = /^[^A-Za-z0-9]+$/;
+
+    /**
+     * labelOf reads a line as "<frame> <label>: <value> <frame>": the
+     * frame is punctuation-only words at either end ("|"); the label is up
+     * to four words of letters (no digit, no "," or ";"), one of them an
+     * anchor, the last ending in ":" (or a ":" of its own). Returns {pre, label, value, post} as
+     * token lists, or null.
+     */
+    function labelOf(L) {
+        const toks = L.tokens;
+        const frame = t => FRAME.test(t.text) && !t.text.includes(':');
+        let a = 0;
+        while (a < toks.length && frame(toks[a])) a++;
+        let b = toks.length;
+        while (b > a && frame(toks[b - 1])) b--;
+        for (let k = a; k < Math.min(b, a + 4); k++) {
+            const w = toks[k].text;
+            // A label word: letters first, no digit, no separator.
+            if (!/^[A-Za-z(][A-Za-z()/_.'-]*:?$/.test(w) && w !== ':') return null;
+            if (/:$/.test(w)) {
+                const label = toks.slice(a, k + 1);
+                if (k === a && w === ':') return null;
+                if (!label.some(t => isAnchor(t.text.replace(/:$/, ''))) || k + 1 >= b) return null;
+                return { pre: toks.slice(0, a), label, value: toks.slice(k + 1, b), post: toks.slice(b) };
+            }
+        }
+        return null;
+    }
+
+    /**
+     * labelLines rebuilds an untyped line from the lines it was made from
+     * that read as "label: value" (labelOf), one line per frame and label:
+     * the label words are literal and anchor it, the value is one capture
+     * of its type, or the rest of the words between label and frame. Each
+     * value is named from its label. Returns {lines, rest}: the new lines,
+     * and the source lines with no label.
+     */
+    function labelLines(g, tl) {
+        const by = new Map();
+        const rest = [];
+        (tl.src || []).forEach(L => {
+            const lv = labelOf(L);
+            if (!lv) return void rest.push(L);
+            const key = [L.indent, lv.pre.length, ...lv.pre.map(t => t.text), ...lv.label.map(t => t.text), '|', ...lv.post.map(t => t.text)].join(' ');
+            if (!by.has(key)) by.set(key, []);
+            by.get(key).push({ L, lv });
+        });
+        const lines = [];
+        by.forEach(list => {
+            const { L, lv } = list[0];
+            const n = new Set(list.map(x => x.lv.value.length));
+            const name = uniqueName(g, nameOf(lv.label.map(t => t.text.replace(/:$/, '')).filter(w => w && w !== ':')) || 'value');
+            const cap = n.size === 1 && n.has(1) ? capturePart(list.map(x => x.lv.value[0])) : { type: 'phrase' };
+            const parts = lv.pre.map(t => ({ lit: t.text }))
+                .concat(lv.label.map(t => ({ lit: t.text })))
+                .concat([Object.assign({ name }, cap)])
+                .concat(lv.post.map(t => ({ lit: t.text })));
+            lines.push({ indent: L.indent, parts, src: list.map(x => x.L), from: tl.from });
+        });
+        return { lines, rest };
+    }
+
+    // Words that read as a state, never as text a line is anchored by:
+    // VALUE_WORDS and these (#530).
+    const STATE_WORDS = new Set(['timeout', 'fault', 'faulty', 'err-disabled', 'shutdown', 'blocked', 'blocking', 'forwarding', 'listening', 'learning',
+        'standby', 'primary', 'secondary', 'master', 'slave', 'backup', 'idle', 'established', 'pass', 'passed', 'fail', 'failed', 'good', 'bad',
+        'normal', 'present', 'absent', 'ready', 'running', 'stopped', 'open', 'closed', 'allow', 'deny', 'permit', 'static', 'dynamic',
+        'reachable', 'unreachable', 'valid', 'invalid', 'complete', 'incomplete', 'no', 'n/a', 'na', 'unconfigured', 'configured', 'locked', 'unlocked']);
+
+    /**
+     * literalWords: the words v that capture p reads, the same in every
+     * line of tl, may be literal text when no capture of tl can be typed
+     * (#530): punctuation (a "/" between two cells), or words none of which
+     * reads as a value: a state (VALUE_WORDS, STATE_WORDS: "up",
+     * "disabled", "timeout") or a word in capitals ("DISABLED"). In a
+     * table's row, only when the column is named for the word itself (the
+     * table has no header but its first row: "access-group … in interface
+     * …"): a column under a header of its own ("Admin", "INTERFACE") is a
+     * field however often its value repeats; other samples fill it with
+     * "down" or another interface. A line the same in every one of its
+     * lines (all: no capture reads a value) is text whatever its words: it
+     * then holds no value and goes to the void group, where another
+     * device's line that differs is an unmatched line, not a value read
+     * wrong.
+     */
+    function literalWords(tl, p, v, all) {
+        const words = v.split(' ');
+        if (all || words.every(w => FRAME.test(w))) return true;
+        if (!tl.from && (p.name || '').replace(/_\d+$/, '') !== snake(v)) return false;
+        return words.every(w => {
+            const x = w.toLowerCase().replace(/[.,;:]+$/, '');
+            return !VALUE_WORDS.has(x) && !STATE_WORDS.has(x) && !(/[A-Z]/.test(w) && !/[a-z]/.test(w));
+        });
+    }
+
+    /**
+     * typeLine gives tl's untyped captures the shapes of their values,
+     * read by matching tl against the lines it was made from (#530). A
+     * capture that is the same digit-free word in every one of two or more
+     * lines is literal text when it is a "|" border, or when no capture can
+     * be typed and literalWords allows it ("access-group … in interface
+     * …"; never a state such as "up"). As resolveDoubles narrows, each
+     * other capture in turn takes the shape that keeps tl off the most of
+     * the other sample lines it matches (a header), the widest of those
+     * that keep off as many. When none needs to and no literal word
+     * anchors the line, every capture takes the widest shape its values
+     * fit. Returns whether the line is now typed or anchored (false leaves
+     * it as it was).
+     */
+    function typeLine(tl, lines, taken) {
+        const src = new Set(tl.src || []);
+        if (src.size === 0 || (budget && budget.out)) return false;
+        const vars = tl.parts.filter(isVar);
+        // Its own lines: those it was made from, and those it alone reads.
+        // The others it matches are another line's (or the void group's).
+        const own = [];
+        let rest = [];
+        lines.forEach(L => {
+            const caps = simKeep(tl, L.raw);
+            if (caps) (src.has(L) || !taken(L) ? own : rest).push(caps);
+        });
+        if (own.length === 0) return false;
+        const valsOf = i => own.map(c => c[i]).filter(v => v !== '');
+        const same = i => {
+            const v = valsOf(i);
+            return v.length > 1 && v.every(x => x === v[0]);
+        };
+        // Only a one-word capture takes a shape: a run of words of any
+        // shape still matches gate 1's catch-all probes ("foo bar baz").
+        const shapes = vars.map((p, i) => ((untypedPart(p) || weakPart(p)) && !p.rest && !multiWord(p.type) && !valsOf(i).some(v => / /.test(v)) ? strongShapes(valsOf(i)) : []));
+        // The same digit-free word or words in every row (two or more) can be
+        // literal text: a border (BORDER: "|") always; other words only
+        // when no capture can be typed (literalWords), as a value the same
+        // in every row (a status "up") is still a value.
+        const constant = vars.map((p, i) => {
+            const v = valsOf(i);
+            return same(i) && v.length === own.length && !/\d/.test(v[0]) && !/  |\t/.test(v[0]) && !UNSAFE.test(v[0]) && !p.opt && !p.start && !p.prefix && !p.suffix && !p.join;
+        });
+        const typable = vars.some((p, i) => shapes[i].length > 0 && !constant[i]);
+        const fixed = constant.map((c, i) => c && (BORDER.test(valsOf(i)[0]) || (!typable && literalWords(tl, vars[i], valsOf(i)[0], constant.every(Boolean)))));
+        if (fixed.every(Boolean)) return false;
+        if (!typable && !vars.some((p, i) => fixed[i] && valsOf(i)[0].split(' ').some(isAnchor))) return false;
+        const pick = vars.map(() => '');
+        vars.forEach((p, i) => {
+            if (constant[i] || shapes[i].length === 0 || rest.length === 0) return;
+            const fits = (sh, c) => (p.opt && c[i] === '') || shapeRegex(sh).test(c[i]);
+            let best = null;
+            shapes[i].forEach(sh => {
+                const still = rest.filter(c => fits(sh, c));
+                if (still.length < rest.length && (!best || still.length <= best.still.length)) best = { sh, still };
+            });
+            if (best) {
+                pick[i] = best.sh;
+                rest = best.still;
+            }
+        });
+        // Nothing to keep off, and no word to anchor it: the widest shape
+        // each capture's values fit.
+        const anchors = vars.some((p, i) => fixed[i] && valsOf(i)[0].split(' ').some(isAnchor));
+        if (!pick.some(Boolean) && !anchors) vars.forEach((p, i) => (pick[i] = shapes[i].length && !constant[i] ? shapes[i][shapes[i].length - 1] : ''));
+        const saved = tl.parts.map(p => Object.assign({}, p));
+        vars.forEach((p, i) => {
+            const vals = valsOf(i);
+            if (fixed[i]) {
+                // The same word every time: literal text, not a field.
+                Object.keys(p).forEach(k => delete p[k]);
+                p.lit = vals[0];
+                return;
+            }
+            const sh = pick[i];
+            if (!sh) return;
+            p.re = sh;
+            p.type = 're';
+        });
+        // Words made literal between cells would leave a catch-all line.
+        if (catchAll(tl) || untypedLine(tl)) {
+            tl.parts = saved;
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * guardUntyped (#530): a data line made only of untyped captures with
+     * no anchor word (untypedLine) matches nearly any line of its word
+     * count, and so can take lines built for another group. It runs after
+     * narrowing (resolveDoubles), so only lines narrowing left untyped are
+     * changed. Each one is
+     * - anchored: its lines that read as "label: value" (labelLines) get a
+     *   line of their own per label;
+     * - else typed from its values (typeLine), or anchored by its words
+     *   that are the same in every line, when it is a table's row or its
+     *   lines hold a digit;
+     * - else, when its lines hold no digit, dropped: its lines another
+     *   line reads are that line's, the others go to the void group (a
+     *   constant legend line, a statement with no value).
+     * A line none of these apply to stays as it was. Returns whether there
+     * was a line to change.
+     */
+    function guardUntyped(ctx, groups, all) {
+        // Nothing to change: skip the simulation below.
+        if (!dataEntries(groups).some(e => untypedLine(e.tl))) return false;
+        const sample = all.flat().filter(L => L.kind !== 'blank');
+        let changed = false;
+        // Which lines read which sample lines, as the template stood
+        // before this pass (no simulation past the budget).
+        const sim = !(budget && budget.out);
+        const matches = sim ? matchMap(dataEntries(groups), sample) : new Map();
+        const voids = new Set(ctx.voidLines);
+        // taken: another line than tl reads L, or the void group does.
+        const readBy = (tl, L) => (matches.get(L) || []).some(e => e.tl !== tl && !untypedLine(e.tl));
+        const takenBy = tl => L => voids.has(L) || readBy(tl, L);
+        const walk = gs => gs.forEach(g => {
+            if (g.lines.some(untypedLine)) {
+                changed = true;
+                const seen = new Set();
+                g.lines = g.lines.flatMap(tl => {
+                    if (!untypedLine(tl)) return [tl];
+                    const { lines, rest } = labelLines(g, tl);
+                    // A start line matched each of these lines, so each
+                    // opened a record: each label line still does.
+                    if (isStart(tl)) lines.forEach(markStart);
+                    if (rest.length === 0) return lines;
+                    const left = Object.assign({}, tl, { src: rest });
+                    const digitFree = rest.every(L => !/\d/.test(L.raw));
+                    // A table's row is data: typed before it is left to the
+                    // void group. A statement line with no digit is not.
+                    if ((!tl.from || !digitFree) && typeLine(left, sample, takenBy(tl))) return lines.concat([left]);
+                    if (digitFree) {
+                        // A line another data line reads already is that
+                        // line's (folded into its group); the others go to
+                        // the void group.
+                        rest.filter(L => !readBy(tl, L)).forEach(L => addVoid(ctx, L, false));
+                        return lines;
+                    }
+                    return lines.concat([left]);
+                }).filter(tl => {
+                    const k = lineShape(tl);
+                    if (seen.has(k)) return false;
+                    seen.add(k);
+                    return true;
+                });
+            }
+            walk(g.children);
+        });
+        walk(groups);
+        return changed;
     }
 
     /** simKeep matches tl against a sample line as simMatch does, and drops a match an exclude() drops. */
@@ -3935,9 +4339,37 @@
     function selfCheck(ctx, groups, all) {
         const lines = all.flat().filter(L => L.kind !== 'blank');
         resolveDoubles(groups, all);
+        // Lines narrowing left untyped (#530); the lines that rebuilds are
+        // narrowed in turn.
+        if (guardUntyped(ctx, groups, all)) resolveDoubles(groups, all);
         markRepeats(groups, all);
         placeExcludes(ctx, groups);
         checkExcludes(ctx, groups, lines);
+    }
+
+    /**
+     * renameChildren gives a child group a name none of its parent's own
+     * variables has (#530). TTP puts a child's records under its name in
+     * the parent's record, so a child named like a parent variable ("name"
+     * under a group that captures name) loses every record to the
+     * variable's value: gate 1's dropped-match.
+     */
+    function renameChildren(ctx, groups) {
+        const walk = g => {
+            const own = new Set(g.lines.flatMap(tl => tl.parts.filter(isVar).flatMap(p => [p.name, p.keyName].filter(Boolean))));
+            g.children.forEach(c => {
+                if (own.has(c.name)) {
+                    // The plural of its name, less a "_2" suffix
+                    // ("interference_2" → "interferences"), else that
+                    // with a suffix of its own.
+                    const base = pluralName(c.name.replace(/_\d+$/, ''));
+                    c.name = freeName(ctx.groupNames, base);
+                    while (own.has(c.name)) c.name = freeName(ctx.groupNames, base);
+                }
+                walk(c);
+            });
+        };
+        groups.forEach(walk);
     }
 
     function renderGroup(g, out) {
@@ -3979,11 +4411,13 @@
                 budget.out = true;
                 built = buildHeuristic(list);
                 guardCatchAll(built.ctx, built.groups);
+                guardUntyped(built.ctx, built.groups, built.all);
             }
         } finally {
             budget = null;
         }
         const { ctx, groups } = built;
+        renameChildren(ctx, groups);
         const out = [];
         if (ctx.voids.size > 0) {
             out.push('<group void="">', ...ctx.voids.keys(), '</group>');
