@@ -46,7 +46,7 @@ test('readEditorOptions: source maps default on; old stored false is ignored onc
     assert.deepEqual(S.readEditorOptions('{"v":2,"sourceMapsEnabled":true,"sourceMapColors":{"a":{"color":"#007acc","opacity":20}}}').sourceMapColors, { a: { color: '#007acc', opacity: 20 } });
     assert.equal(S.readEditorOptions('null').sourceMapsEnabled, true);
     assert.equal(S.readEditorOptions('{"v":2,"sourceMapColors":[1]}').sourceMapColors, undefined);
-    assert.equal(S.OPTIONS_VERSION, 3);
+    assert.equal(S.OPTIONS_VERSION, 4);
     // v2 options still keep their source-map choice, and say which version they are.
     assert.equal(S.readEditorOptions('{"v":3,"sourceMapsEnabled":false}').sourceMapsEnabled, false);
     assert.equal(S.readEditorOptions('{"v":2,"sourceMapsEnabled":false}').version, 2);
@@ -65,4 +65,15 @@ test('fileOptionsVersion reads a config or workspace file\'s options version (#5
     assert.equal(S.fileOptionsVersion({ version: '1.0' }), 0);
     assert.equal(S.fileOptionsVersion({ optionsVersion: '3' }), 0);
     assert.equal(S.fileOptionsVersion(null), 0);
+});
+
+test('readEditorOptions reads the theme and the per-theme colours (v4, #573)', () => {
+    assert.equal(S.readEditorOptions(null).theme, 'system');
+    assert.equal(S.readEditorOptions('{"v":4,"theme":"light"}').theme, 'light');
+    assert.equal(S.readEditorOptions('{"v":4,"theme":"neon"}').theme, 'system');
+    const o = S.readEditorOptions('{"v":4,"sourceMapColorsByTheme":{"dark":{"a":{"color":"#000000","opacity":1}},"light":{}}}');
+    assert.deepEqual(o.sourceMapColorsByTheme, { dark: { a: { color: '#000000', opacity: 1 } }, light: {} });
+    assert.equal(S.readEditorOptions('{"v":4,"sourceMapColorsByTheme":[1]}').sourceMapColorsByTheme, undefined);
+    // A v3 save keeps its sourceMapColors for the migration to dark.
+    assert.deepEqual(S.readEditorOptions('{"v":3,"sourceMapColors":{"a":{"color":"#000000","opacity":1}}}').sourceMapColors, { a: { color: '#000000', opacity: 1 } });
 });

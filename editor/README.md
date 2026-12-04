@@ -105,16 +105,28 @@ The editor includes a powerful source map visualization feature for debugging te
 
 * **Enable Source Maps**: Open the ⚙ Settings panel → Enable "Source Maps" checkbox
 * **Visual Indicators**: 
-  - Green markers in the gutter indicate matched lines
+  - Teal markers in the gutter indicate matched lines
   - Red markers indicate unmatched lines
-  - Purple whole-line bands show each group match's line range: its own lines and its child groups' lines, from the first to the last (unmatched lines between them included). Where another group's record overlaps the range (say a `system` group with `hostname` at the top and `domain name` at the bottom, and interfaces between), the bands break around each other: a matched line is tinted only for its own record and that record's parents, an unmatched line for the innermost range it lies in, and each band carries on after the other in its own shade. Sibling records under the same parent alternate between two shades, each record's first line has a thin top edge and each later piece of a broken record a dashed one, and nested groups stack (deeper groups read darker)
-  - Orange highlights show which parts of each line matched
+  - Violet whole-line bands show each group match's line range: its own lines and its child groups' lines, from the first to the last (unmatched lines between them included). Where another group's record overlaps the range (say a `system` group with `hostname` at the top and `domain name` at the bottom, and interfaces between), the bands break around each other: a matched line is tinted only for its own record and that record's parents, an unmatched line for the innermost range it lies in, and each band carries on after the other in its own shade. Sibling records under the same parent alternate between two shades, each record's first line has a thin top edge and each later piece of a broken record a dashed one, and nested groups stack (deeper groups read darker)
+  - Amber highlights show which parts of each line matched
   - Blue highlights show individual variable matches
+  - Hovering shows a grey highlight with an outline
 * **Bidirectional Navigation**:
   - Click on a match in the input editor to highlight the corresponding result in the output
   - Click on a property in the output editor to highlight the corresponding input line
   - Hover over matches to see tooltips with group names and result paths
-* **Customizable Colors**: Adjust each highlight's colour and opacity in the ⚙ Settings panel; the swatch beside each shows the colour as the editor draws it (at that opacity over the editor's background)
+* **Customizable Colors**: Adjust each highlight's colour and opacity in the ⚙ Settings panel; the swatch beside each shows the colour as the editor draws it (at that opacity over the current theme's editor background). Colours are kept per theme: a change applies to the theme you are in, and **Reset to theme defaults** drops that theme's changes
+* **Palettes**: each theme has its own default palette, chosen so that editor text over every highlight, and every stack of them (group bands nested three deep under a match, a variable and the hover), keeps at least 4.5:1 contrast, the line markers keep 3:1 against the gutter, and the highlights stay distinct from each other and from what they sit on, also under protanopia, deuteranopia and tritanopia simulation. `editor/test/palette.test.js` checks this; `node editor/test/palette-check.js` prints the numbers:
+
+  | Control | Dark | Light |
+  |---|---|---|
+  | Matched Line Marker | `#4ec9b0` 90% | `#1b7c83` 90% |
+  | Unmatched Line Marker | `#f14c4c` 90% | `#d1242f` 90% |
+  | Group Highlight (alternate records at half) | `#8a5cc9` 45% | `#6639ba` 40% |
+  | Match Highlight | `#7a4e00` 60% | `#e3b341` 60% |
+  | Variable Highlight | `#0b4f9e` 45% | `#54aeff` 35% |
+  | Hover Highlight | `#6a6a6a` 40% | `#6e7781` 35% |
+  | Group Name Highlight (output) | `#7a4e00` 60% | `#e3b341` 40% |
 * **On by default**: source maps are on unless you turn them off in ⚙ Settings (a setting stored before they became the default is ignored once)
 
 ### Export/Import
@@ -129,7 +141,7 @@ Save and share complete configurations:
     - Lookup tables
     - YANG modules
     - Debug settings (source maps enabled/disabled)
-    - Source map color customizations
+    - Source map color customizations, for each theme (`sourceMapColorsByTheme`; a file from before the light theme has one set, which loads as the dark theme's)
     - Word wrap settings for all editors
 * **Import**: Click "File" → "Import…" to load configuration from `gottp-config.json` file
   * Restores all exported settings automatically
@@ -149,8 +161,8 @@ The application features a modern, organized interface:
   **▶ Process** and **Auto** (Save parser too, while a library parser is open)
 * **Rail and side panels**: the icons on the left open one panel at a time:
   📚 **Library**, 🧩 **Context** (Variables, Lookup tables and YANG modules,
-  one collapsible section each) and ⚙ **Settings** (source maps and their
-  colours). Click the open icon again to close it. Drag the panel's edge to
+  one collapsible section each) and ⚙ **Settings** (the theme, source maps
+  and their colours). Click the open icon again to close it. Drag the panel's edge to
   resize it (double-click resets it). At 1200 px wide or less the panel
   floats over the panes and closes when you click into a pane.
 * **Command palette** (Ctrl/Cmd+K): type to search every command (menu
@@ -164,6 +176,12 @@ The application features a modern, organized interface:
 * **Auto-completion**: Context-aware suggestions for TTP functions
 * **Syntax Highlighting**: Custom highlighting for TTP templates
 * **Professional Modals**: Beautiful dialogs for configuration and management
+* **Light and dark themes**: ⚙ Settings → Appearance → Theme: **System** (the
+  default) follows your device's light or dark setting and switches with it;
+  **Light** and **Dark** stay put. The whole editor follows: panels, dialogs,
+  tabs, Problems, the Monaco editors (TTP syntax colours tuned for each) and
+  the source-map highlights (each theme has its own palette). The choice is
+  saved with the editor's options.
 
 ### Layout
 
@@ -271,7 +289,8 @@ editor/
 │   ├── wasm-bridge.js      # WASM loading and function wrappers
 │   ├── examples.js         # Sample templates and data
 │   ├── result-path.js      # Source-map ResultPath helpers (escaped keys, indexed lookups, child templates)
-│   ├── highlight-colors.js # Source-map highlight colours: each control's CSS, swatches, group ranges
+│   ├── theme.js            # Light / dark / System theme: the page's data-theme, Monaco themes
+│   ├── highlight-colors.js # Source-map highlight colours: per-theme palettes, each control's CSS, swatches, group ranges
 │   ├── problems.js         # Problems: collecting them, and locating them in the output
 │   ├── inputs.js           # Named inputs: the Input pane's tabs, naming and the engine's input order
 │   ├── layout.js           # Resizable, collapsible panes and their remembered sizes
@@ -285,6 +304,8 @@ editor/
 ├── test/
 │   ├── result-path.test.js   # Tests for result-path.js
 │   ├── highlight-colors.test.js # Tests for highlight-colors.js
+│   ├── theme.test.js         # Tests for theme.js
+│   ├── palette.test.js       # The palettes' contrast and colour-blindness checks (palette-check.js)
 │   ├── layout.test.js        # Tests for layout.js
 │   ├── shell.test.js         # Tests for shell.js
 │   ├── problems.test.js      # Tests for problems.js
@@ -407,7 +428,7 @@ To add new examples, edit `js/examples.js` and add entries to the `TTP_EXAMPLES`
 
 ### Customizing Styles
 
-The application uses CSS custom properties for easy theming. Main colors and styles are defined in `css/main.css`.
+The application uses CSS custom properties for theming, defined in `css/main.css` once for the dark theme (`:root`, `[data-theme="dark"]`) and once for the light one (`[data-theme="light"]`). Use a variable for any new colour so it works in both. Colours kept on purpose: the favicon and app icons, the web manifest's colours, and the `<meta name="theme-color">` default (js/theme.js sets it per theme).
 
 ### Extending Functionality
 

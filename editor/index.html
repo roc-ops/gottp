@@ -9,6 +9,8 @@
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="manifest" href="site.webmanifest">
     <meta name="theme-color" content="#1e2327">
+    <!-- Marks the saved light or dark theme before the first paint (#573). -->
+    <script src="js/theme.js?v=dev"></script>
     <link rel="stylesheet" href="css/main.css?v=dev">
 </head>
 <body>
@@ -201,6 +203,21 @@
                     <div class="panel-header"><span class="panel-title">Settings</span></div>
                     <div class="panel-body">
                         <div class="options-section">
+                            <h3 style="margin-bottom: 15px;">Appearance</h3>
+                            <div style="margin-bottom: 20px;">
+                                <label class="options-field" for="theme-select">
+                                    <span>Theme</span>
+                                    <select id="theme-select" class="format-select">
+                                        <option value="system">System</option>
+                                        <option value="light">Light</option>
+                                        <option value="dark">Dark</option>
+                                    </select>
+                                </label>
+                                <p style="margin-top: 5px; color: var(--text-secondary); font-size: 0.9em;">
+                                    System follows your device's light or dark setting
+                                </p>
+                            </div>
+
                             <h3 style="margin-bottom: 15px;">Debug</h3>
 
                             <!-- Source Maps Toggle -->
@@ -223,7 +240,7 @@
                                 <div class="color-control-group" role="group" aria-labelledby="matched-gutter-label">
                                     <div class="color-control-label" id="matched-gutter-label">Matched Line Marker</div>
                                     <div class="color-control-row">
-                                        <input type="color" id="matched-gutter-color" value="#89d185" aria-label="Matched Line Marker colour">
+                                        <input type="color" id="matched-gutter-color" value="#4ec9b0" aria-label="Matched Line Marker colour">
                                         <span class="highlight-swatch" id="matched-gutter-swatch" role="img"><span class="highlight-swatch-overlay">Gi0/1 up</span></span>
                                     </div>
                                     <div class="color-control-row">
@@ -237,7 +254,7 @@
                                 <div class="color-control-group" role="group" aria-labelledby="unmatched-gutter-label">
                                     <div class="color-control-label" id="unmatched-gutter-label">Unmatched Line Marker</div>
                                     <div class="color-control-row">
-                                        <input type="color" id="unmatched-gutter-color" value="#f48771" aria-label="Unmatched Line Marker colour">
+                                        <input type="color" id="unmatched-gutter-color" value="#f14c4c" aria-label="Unmatched Line Marker colour">
                                         <span class="highlight-swatch" id="unmatched-gutter-swatch" role="img"><span class="highlight-swatch-overlay">Gi0/1 up</span></span>
                                     </div>
                                     <div class="color-control-row">
@@ -251,13 +268,13 @@
                                 <div class="color-control-group" role="group" aria-labelledby="group-highlight-label">
                                     <div class="color-control-label" id="group-highlight-label">Group Highlight</div>
                                     <div class="color-control-row">
-                                        <input type="color" id="group-highlight-color" value="#c586c0" aria-label="Group Highlight colour">
+                                        <input type="color" id="group-highlight-color" value="#8a5cc9" aria-label="Group Highlight colour">
                                         <span class="highlight-swatch" id="group-highlight-swatch" role="img"><span class="highlight-swatch-overlay">Gi0/1 up</span></span>
                                     </div>
                                     <div class="color-control-row">
                                         <label class="opacity-label" for="group-highlight-opacity">Opacity</label>
-                                        <input type="range" id="group-highlight-opacity" min="0" max="100" value="14" aria-label="Group Highlight opacity">
-                                        <output id="group-highlight-opacity-value" for="group-highlight-opacity">14%</output>
+                                        <input type="range" id="group-highlight-opacity" min="0" max="100" value="45" aria-label="Group Highlight opacity">
+                                        <output id="group-highlight-opacity-value" for="group-highlight-opacity">45%</output>
                                     </div>
                                 </div>
 
@@ -265,13 +282,13 @@
                                 <div class="color-control-group" role="group" aria-labelledby="match-highlight-label">
                                     <div class="color-control-label" id="match-highlight-label">Match Highlight</div>
                                     <div class="color-control-row">
-                                        <input type="color" id="match-highlight-color" value="#ffa500" aria-label="Match Highlight colour">
+                                        <input type="color" id="match-highlight-color" value="#7a4e00" aria-label="Match Highlight colour">
                                         <span class="highlight-swatch" id="match-highlight-swatch" role="img"><span class="highlight-swatch-overlay">Gi0/1 up</span></span>
                                     </div>
                                     <div class="color-control-row">
                                         <label class="opacity-label" for="match-highlight-opacity">Opacity</label>
-                                        <input type="range" id="match-highlight-opacity" min="0" max="100" value="15" aria-label="Match Highlight opacity">
-                                        <output id="match-highlight-opacity-value" for="match-highlight-opacity">15%</output>
+                                        <input type="range" id="match-highlight-opacity" min="0" max="100" value="60" aria-label="Match Highlight opacity">
+                                        <output id="match-highlight-opacity-value" for="match-highlight-opacity">60%</output>
                                     </div>
                                 </div>
 
@@ -279,13 +296,13 @@
                                 <div class="color-control-group" role="group" aria-labelledby="variable-highlight-label">
                                     <div class="color-control-label" id="variable-highlight-label">Variable Highlight</div>
                                     <div class="color-control-row">
-                                        <input type="color" id="variable-highlight-color" value="#007acc" aria-label="Variable Highlight colour">
+                                        <input type="color" id="variable-highlight-color" value="#0b4f9e" aria-label="Variable Highlight colour">
                                         <span class="highlight-swatch" id="variable-highlight-swatch" role="img"><span class="highlight-swatch-overlay">Gi0/1 up</span></span>
                                     </div>
                                     <div class="color-control-row">
                                         <label class="opacity-label" for="variable-highlight-opacity">Opacity</label>
-                                        <input type="range" id="variable-highlight-opacity" min="0" max="100" value="20" aria-label="Variable Highlight opacity">
-                                        <output id="variable-highlight-opacity-value" for="variable-highlight-opacity">20%</output>
+                                        <input type="range" id="variable-highlight-opacity" min="0" max="100" value="45" aria-label="Variable Highlight opacity">
+                                        <output id="variable-highlight-opacity-value" for="variable-highlight-opacity">45%</output>
                                     </div>
                                 </div>
 
@@ -293,13 +310,13 @@
                                 <div class="color-control-group" role="group" aria-labelledby="hover-highlight-label">
                                     <div class="color-control-label" id="hover-highlight-label">Hover Highlight</div>
                                     <div class="color-control-row">
-                                        <input type="color" id="hover-highlight-color" value="#007acc" aria-label="Hover Highlight colour">
+                                        <input type="color" id="hover-highlight-color" value="#6a6a6a" aria-label="Hover Highlight colour">
                                         <span class="highlight-swatch" id="hover-highlight-swatch" role="img"><span class="highlight-swatch-overlay">Gi0/1 up</span></span>
                                     </div>
                                     <div class="color-control-row">
                                         <label class="opacity-label" for="hover-highlight-opacity">Opacity</label>
-                                        <input type="range" id="hover-highlight-opacity" min="0" max="100" value="25" aria-label="Hover Highlight opacity">
-                                        <output id="hover-highlight-opacity-value" for="hover-highlight-opacity">25%</output>
+                                        <input type="range" id="hover-highlight-opacity" min="0" max="100" value="40" aria-label="Hover Highlight opacity">
+                                        <output id="hover-highlight-opacity-value" for="hover-highlight-opacity">40%</output>
                                     </div>
                                 </div>
 
@@ -310,15 +327,20 @@
                                 <div class="color-control-group" role="group" aria-labelledby="output-group-highlight-label">
                                     <div class="color-control-label" id="output-group-highlight-label">Group Name Highlight</div>
                                     <div class="color-control-row">
-                                        <input type="color" id="output-group-highlight-color" value="#ffa500" aria-label="Group Name Highlight colour">
+                                        <input type="color" id="output-group-highlight-color" value="#7a4e00" aria-label="Group Name Highlight colour">
                                         <span class="highlight-swatch" id="output-group-highlight-swatch" role="img"><span class="highlight-swatch-overlay">Gi0/1 up</span></span>
                                     </div>
                                     <div class="color-control-row">
                                         <label class="opacity-label" for="output-group-highlight-opacity">Opacity</label>
-                                        <input type="range" id="output-group-highlight-opacity" min="0" max="100" value="15" aria-label="Group Name Highlight opacity">
-                                        <output id="output-group-highlight-opacity-value" for="output-group-highlight-opacity">15%</output>
+                                        <input type="range" id="output-group-highlight-opacity" min="0" max="100" value="60" aria-label="Group Name Highlight opacity">
+                                        <output id="output-group-highlight-opacity-value" for="output-group-highlight-opacity">60%</output>
                                     </div>
                                 </div>
+
+                                <p style="margin-top: 16px; color: var(--text-secondary); font-size: 0.9em;">
+                                    Colours are kept for each theme: changing them here changes the current theme's only.
+                                </p>
+                                <button type="button" class="action-button" id="reset-highlight-colors" style="margin-top: 8px;">Reset to theme defaults</button>
                             </div>
                         </div>
                     </div>

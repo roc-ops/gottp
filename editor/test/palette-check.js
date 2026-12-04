@@ -1,0 +1,182 @@
+// The colour checks for the source-map highlight palettes (#573), shared by
+// editor/test/palette.test.js and, run directly, the report of their
+// numbers:
+//   node editor/test/palette-check.js            (markdown tables)
+// Text contrast is WCAG 2's; colours are compared in OKLab (a difference
+// of about 0.02 is just noticeable), as seen and as the Machado et al.
+// (2009) full-severity simulations of protanopia, deuteranopia and
+// tritanopia show them.
+'use strict';
+const hc = require('../js/highlight-colors.js');
+
+const rgb01 = hex => {
+    const c = hc.hexToRgb(hex);
+    return [c.r / 255, c.g / 255, c.b / 255];
+};
+const toHex = c => '#' + c.map(v => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('');
+const lin = v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+const delin = v => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+
+/** WCAG relative luminance of an sRGB colour (channels 0-1). */
+function luminance(c) {
+    const [r, g, b] = c.map(lin);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG contrast ratio of two colours. */
+function contrast(a, b) {
+    const x = luminance(a);
+    const y = luminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/** c at alpha a painted over bg, as the browser rounds it (8 bits). */
+function over(c, a, bg) {
+    return c.map((v, i) => Math.round((v * a + bg[i] * (1 - a)) * 255) / 255);
+}
+
+const MACHADO = {
+    protanopia: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+    deuteranopia: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+    tritanopia: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]],
+};
+const VISIONS = ['normal', 'protanopia', 'deuteranopia', 'tritanopia'];
+
+/** c as a person with the vision sees it. */
+function simulate(c, vision) {
+    const m = MACHADO[vision];
+    if (!m) {
+        return c;
+    }
+    const l = c.map(lin);
+    return m.map(r => delin(Math.min(1, Math.max(0, r[0] * l[0] + r[1] * l[1] + r[2] * l[2]))));
+}
+
+function oklab(c) {
+    const [r, g, b] = c.map(lin);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    ];
+}
+
+/** The OKLab distance between two colours as the vision sees them. */
+function difference(a, b, vision = 'normal') {
+    const x = oklab(simulate(a, vision));
+    const y = oklab(simulate(b, vision));
+    return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+
+/**
+ * The input's highlights and stacks, bottom layer first. A layer is a
+ * control and the factor its opacity is drawn at (highlight-colors.js
+ * ruleCSS: the alternate group band is at half). Bands nest: a child
+ * record's band lies on its parent's.
+ */
+const STACKS = {
+    'background': [],
+    'group band': [['groupHighlight', 1]],
+    'group band (alt)': [['groupHighlight', 0.5]],
+    'match': [['matchHighlight', 1]],
+    'variable': [['variableHighlight', 1]],
+    'hover': [['hoverHighlight', 1]],
+    'band + match': [['groupHighlight', 1], ['matchHighlight', 1]],
+    'alt band + match': [['groupHighlight', 0.5], ['matchHighlight', 1]],
+    'match + variable': [['matchHighlight', 1], ['variableHighlight', 1]],
+    'band + match + variable': [['groupHighlight', 1], ['matchHighlight', 1], ['variableHighlight', 1]],
+    'alt band + match + variable': [['groupHighlight', 0.5], ['matchHighlight', 1], ['variableHighlight', 1]],
+    'band in band': [['groupHighlight', 1], ['groupHighlight', 1]],
+    'alt band in band': [['groupHighlight', 1], ['groupHighlight', 0.5]],
+    '3 bands + match + variable': [['groupHighlight', 1], ['groupHighlight', 1], ['groupHighlight', 1], ['matchHighlight', 1], ['variableHighlight', 1]],
+    'band + hover': [['groupHighlight', 1], ['hoverHighlight', 1]],
+    'match + hover': [['matchHighlight', 1], ['hoverHighlight', 1]],
+    'band + match + hover': [['groupHighlight', 1], ['matchHighlight', 1], ['hoverHighlight', 1]],
+    'band + match + variable + hover': [['groupHighlight', 1], ['matchHighlight', 1], ['variableHighlight', 1], ['hoverHighlight', 1]],
+    '3 bands + match + variable + hover': [['groupHighlight', 1], ['groupHighlight', 1], ['groupHighlight', 1], ['matchHighlight', 1], ['variableHighlight', 1], ['hoverHighlight', 1]],
+};
+
+/**
+ * The pairs that must look different: each highlight from the background
+ * and the others, the two band shades, and each stack from the one it is
+ * drawn on (a layer added must show).
+ */
+const DISTINCT = [
+    ['background', 'group band'], ['background', 'group band (alt)'], ['group band', 'group band (alt)'],
+    ['background', 'match'], ['background', 'variable'], ['background', 'hover'],
+    ['group band', 'match'], ['group band (alt)', 'match'], ['group band', 'variable'], ['group band', 'hover'],
+    ['match', 'variable'], ['match', 'hover'], ['variable', 'hover'],
+    ['group band', 'band + match'], ['group band (alt)', 'alt band + match'], ['match', 'band + match'],
+    ['band + match', 'band + match + variable'], ['match', 'match + variable'],
+    ['group band', 'band in band'], ['group band', 'alt band in band'],
+    ['group band', 'band + hover'], ['match', 'match + hover'], ['band + match', 'band + match + hover'],
+    ['band + match + variable', 'band + match + variable + hover'],
+];
+
+/** Every stack's colour over theme's background with colors (a palette). */
+function stackColors(colors, theme) {
+    const bg = rgb01(hc.THEMES[theme].background);
+    const out = {};
+    for (const [name, layers] of Object.entries(STACKS)) {
+        out[name] = layers.reduce((acc, [key, f]) => over(rgb01(colors[key].color), Math.min(1, colors[key].opacity / 100 * f), acc), bg);
+    }
+    return out;
+}
+
+/**
+ * The palette's numbers in theme: each stack's colour and its text
+ * contrast; each line marker's contrast against the gutter; the output's
+ * group-name highlight (and its hover, at 1.5 times) under the JSON key
+ * colour; each DISTINCT pair's difference per vision, and the line
+ * markers'.
+ */
+function check(colors, theme) {
+    const t = hc.THEMES[theme];
+    const bg = rgb01(t.background);
+    const fg = rgb01(t.foreground);
+    const stacks = stackColors(colors, theme);
+    const text = Object.entries(stacks).map(([name, c]) => ({ name, color: toHex(c), contrast: contrast(fg, c) }));
+    const marker = key => over(rgb01(colors[key].color), colors[key].opacity / 100, bg);
+    const gutter = ['matchedGutter', 'unmatchedGutter'].map(key => ({ key, color: toHex(marker(key)), contrast: contrast(marker(key), bg) }));
+    const og = colors.outputGroupHighlight;
+    const output = [1, 1.5].map(f => {
+        const c = over(rgb01(og.color), Math.min(1, og.opacity / 100 * f), bg);
+        return { name: f === 1 ? 'group name' : 'group name (hover)', color: toHex(c), contrast: contrast(rgb01(t.outputKey), c) };
+    });
+    const pairs = DISTINCT.map(([a, b]) => {
+        const d = {};
+        VISIONS.forEach(v => { d[v] = difference(stacks[a], stacks[b], v); });
+        return { a, b, ...d };
+    });
+    const markers = {};
+    VISIONS.forEach(v => { markers[v] = difference(marker('matchedGutter'), marker('unmatchedGutter'), v); });
+    return { text, gutter, output, pairs, markers };
+}
+
+/** check's numbers as markdown, for the PR and the docs. */
+function report(colors, theme) {
+    const r = check(colors, theme);
+    const t = hc.THEMES[theme];
+    const lines = [`### ${theme} (background ${t.background}, text ${t.foreground})`, ''];
+    lines.push('| Highlight or stack | Drawn as | Text contrast |', '|---|---|---|');
+    r.text.forEach(x => lines.push(`| ${x.name} | \`${x.color}\` | ${x.contrast.toFixed(2)}:1 |`));
+    r.output.forEach(x => lines.push(`| output ${x.name} (key text ${t.outputKey}) | \`${x.color}\` | ${x.contrast.toFixed(2)}:1 |`));
+    lines.push('', '| Line marker | Drawn as | Contrast with gutter |', '|---|---|---|');
+    r.gutter.forEach(x => lines.push(`| ${x.key} | \`${x.color}\` | ${x.contrast.toFixed(2)}:1 |`));
+    lines.push('', '| Must differ (OKLab ΔE) | normal | protanopia | deuteranopia | tritanopia |', '|---|---|---|---|---|');
+    r.pairs.forEach(p => lines.push(`| ${p.a} / ${p.b} | ${VISIONS.map(v => p[v].toFixed(3)).join(' | ')} |`));
+    lines.push(`| matched / unmatched marker | ${VISIONS.map(v => r.markers[v].toFixed(3)).join(' | ')} |`);
+    return lines.join('\n');
+}
+
+module.exports = { rgb01, toHex, contrast, over, simulate, difference, VISIONS, STACKS, DISTINCT, stackColors, check, report };
+
+if (require.main === module) {
+    for (const theme of hc.THEME_NAMES) {
+        console.log(report(hc.DEFAULT_PALETTES[theme], theme));
+        console.log('');
+    }
+}

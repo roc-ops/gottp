@@ -213,6 +213,11 @@ async function initMonacoEditor() {
             monaco.languages.register({ id: 'ttp' });
             monaco.languages.setMonarchTokensProvider('ttp', ttpLanguageDefinition);
             monaco.languages.registerCompletionItemProvider('ttp', ttpCompletionProvider);
+
+            // The light and dark themes (js/theme.js); the editors start in
+            // the one the page was marked with, app.js switches them.
+            EditorTheme.defineMonacoThemes(monaco);
+            const monacoTheme = EditorTheme.monacoThemeName(document.documentElement.dataset.theme);
             
             // Get word wrap settings from localStorage
             const inputWordWrap = getWordWrapSetting('input');
@@ -228,7 +233,7 @@ async function initMonacoEditor() {
             inputEditor = monaco.editor.create(document.getElementById('input-editor'), {
                 value: '',
                 language: 'plaintext',
-                theme: 'vs-dark',
+                theme: monacoTheme,
                 fontSize: 13,
                 fontFamily: 'Consolas, Monaco, "Courier New", monospace',
                 minimap: { enabled: false },
@@ -245,7 +250,7 @@ async function initMonacoEditor() {
             templateEditor = monaco.editor.create(document.getElementById('template-editor'), {
                 value: '',
                 language: 'ttp',
-                theme: 'vs-dark',
+                theme: monacoTheme,
                 fontSize: 13,
                 fontFamily: 'Consolas, Monaco, "Courier New", monospace',
                 minimap: { enabled: false },
@@ -273,7 +278,7 @@ async function initMonacoEditor() {
             outputEditor = monaco.editor.create(outputContainer, {
                 value: 'Results will appear here after processing...',
                 language: 'json',
-                theme: 'vs-dark',
+                theme: monacoTheme,
                 fontSize: 13,
                 fontFamily: 'Consolas, Monaco, "Courier New", monospace',
                 minimap: { enabled: false },

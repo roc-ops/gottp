@@ -53,21 +53,40 @@
      * 2: sourceMapsEnabled is a choice the person made. 3: so is
      * sourceMapColors.groupHighlight (before it, every save wrote the old
      * default, orange at 15%; see HighlightColors.mergeSourceMapColors).
+     * 4 (#573): theme, and the custom highlight colours per theme
+     * (sourceMapColorsByTheme, {dark, light}); an older sourceMapColors
+     * becomes the dark theme's (HighlightColors.customColorsFromSaved).
      */
-    const OPTIONS_VERSION = 3;
+    const OPTIONS_VERSION = 4;
+
+    /** The colours a saved set (of one theme) holds that the editor can use. */
+    function wellFormedColors(saved) {
+        const colors = {};
+        for (const [k, v] of Object.entries(saved)) {
+            if (v && typeof v === 'object' && typeof v.color === 'string' && /^#[0-9a-f]{6}$/i.test(v.color)
+                && typeof v.opacity === 'number' && Number.isFinite(v.opacity)) {
+                colors[k] = { color: v.color, opacity: v.opacity };
+            }
+        }
+        return colors;
+    }
+
+    const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
 
     /**
      * The editor options stored in gottp-editor-options. Source maps are
      * on unless the stored options (version 2 or later) say otherwise:
      * before version 2, every state save wrote false, so an older value
-     * isn't a choice the person made. sourceMapColors is passed through when
-     * it is an object. version is the stored version (0 when there is
-     * none). Bad JSON gives the defaults.
+     * isn't a choice the person made. sourceMapColors (before version 4)
+     * and sourceMapColorsByTheme's dark and light are passed through with
+     * their well-formed colours. theme is "system" (the default), "light"
+     * or "dark". version is the stored version (0 when there is none). Bad
+     * JSON gives the defaults.
      * @param {string|null} raw
-     * @returns {{sourceMapsEnabled: boolean, version: number, sourceMapColors?: object}}
+     * @returns {{sourceMapsEnabled: boolean, version: number, theme: string, sourceMapColors?: object, sourceMapColorsByTheme?: object}}
      */
     function readEditorOptions(raw) {
-        const out = { sourceMapsEnabled: true, version: 0 };
+        const out = { sourceMapsEnabled: true, version: 0, theme: 'system' };
         let o = null;
         try {
             o = raw ? JSON.parse(raw) : null;
@@ -83,17 +102,25 @@
         if (out.version >= 2 && typeof o.sourceMapsEnabled === 'boolean') {
             out.sourceMapsEnabled = o.sourceMapsEnabled;
         }
+        if (o.theme === 'light' || o.theme === 'dark' || o.theme === 'system') {
+            out.theme = o.theme;
+        }
         // Only well-formed colours: the editor reads .color and .opacity.
-        if (o.sourceMapColors && typeof o.sourceMapColors === 'object' && !Array.isArray(o.sourceMapColors)) {
-            const colors = {};
-            for (const [k, v] of Object.entries(o.sourceMapColors)) {
-                if (v && typeof v === 'object' && typeof v.color === 'string' && /^#[0-9a-f]{6}$/i.test(v.color)
-                    && typeof v.opacity === 'number' && Number.isFinite(v.opacity)) {
-                    colors[k] = { color: v.color, opacity: v.opacity };
-                }
-            }
+        if (isObject(o.sourceMapColors)) {
+            const colors = wellFormedColors(o.sourceMapColors);
             if (Object.keys(colors).length > 0) {
                 out.sourceMapColors = colors;
+            }
+        }
+        if (isObject(o.sourceMapColorsByTheme)) {
+            const byTheme = {};
+            for (const t of ['dark', 'light']) {
+                if (isObject(o.sourceMapColorsByTheme[t])) {
+                    byTheme[t] = wellFormedColors(o.sourceMapColorsByTheme[t]);
+                }
+            }
+            if (Object.keys(byTheme).length > 0) {
+                out.sourceMapColorsByTheme = byTheme;
             }
         }
         return out;
