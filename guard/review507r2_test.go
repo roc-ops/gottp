@@ -31,12 +31,13 @@ func TestTemplateDefaultsNearLinear(t *testing.T) {
 		line := func(n int) string { return strings.Repeat(unit, n) + "\n" }
 		templateTime(line(100)) // warm up
 		t2 := templateTime(line(2000))
-		t4 := templateTime(line(4000))
+		// Four times the size: linear is 4x, quadratic 16x.
+		t4 := templateTime(line(8000))
 		if t2 > 8*time.Second*timeScale {
 			t.Errorf("%q x2000 took %s", unit, t2)
 		}
-		if t4 > 3*t2+50*time.Millisecond*timeScale {
-			t.Errorf("%q: x4000 took %s, x2000 %s: not near-linear", unit, t4, t2)
+		if t4 > 8*t2+50*time.Millisecond*timeScale {
+			t.Errorf("%q: x8000 took %s, x2000 %s: not near-linear", unit, t4, t2)
 		}
 	}
 	// 1 MiB drafts of them: one line, many lines, one placeholder holding
