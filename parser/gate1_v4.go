@@ -146,13 +146,25 @@ func (g *gate1) addFieldProblem(c *call.Call, gr *tmplGroup) string {
 	// TTP adds the field after the variable's value, in the same record:
 	// it would replace that key's value (#570 review). A "_" group's
 	// record is the one it merges into: its nearest ancestor not named
-	// "_" (#570 review 3).
+	// "_" (#570 review 3); for a top-level one, the results' top level,
+	// which holds every top-level group's results (#577).
 	rec := gr
 	for rec != nil && rec.parent != nil && mergesIntoParent(rec) {
 		rec = rec.parent
 	}
+	top := rec != nil && rec.parent == nil && mergesIntoParent(rec)
+	if top {
+		rec = &tmplGroup{children: g.info.groups}
+	}
 	if what := groupKeyKind(rec, f); what != "" {
-		if rec != gr {
+		switch {
+		case top:
+			kind := "a top-level group"
+			if strings.HasPrefix(what, "a variable") {
+				kind = "a variable of a top-level \"_\" group"
+			}
+			what = kind + ", a key of the results' top level, where this top-level \"_\" group's results go too"
+		case rec != gr:
 			what += ", the record this \"_\" group's results merge into"
 		}
 		return fmt.Sprintf("add_field=%q is the name of %s, whose value the meaning would replace: name the field something else", f, what)
