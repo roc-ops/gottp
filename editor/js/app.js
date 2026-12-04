@@ -1095,6 +1095,9 @@ class GottpEditor {
             yangModules: this.state.yangModules,
             sourceMapsEnabled: this.state.sourceMapsEnabled,
             sourceMapColors: this.state.sourceMapColors,
+            // Loading tells a chosen orange 15% Group Highlight from the
+            // old default by it (mergeSourceMapColors).
+            optionsVersion: EditorShell.OPTIONS_VERSION,
             wordWrap: wordWrapSettings,
             version: '1.0'
         };
@@ -1157,7 +1160,10 @@ class GottpEditor {
                     }
                     
                     if (config.sourceMapColors) {
-                        this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, config.sourceMapColors);
+                        // A file without optionsVersion is from before #571:
+                        // its orange 15% Group Highlight is the old default.
+                        this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, config.sourceMapColors,
+                            { migrateOldGroupDefault: EditorShell.fileOptionsVersion(config) < 3 });
                         // Apply colors
                         this.updateSourceMapColors();
                     }
@@ -1226,6 +1232,7 @@ class GottpEditor {
             yangModules: this.state.yangModules,
             sourceMapsEnabled: this.state.sourceMapsEnabled,
             sourceMapColors: this.state.sourceMapColors,
+            optionsVersion: EditorShell.OPTIONS_VERSION,
             wordWrap: wordWrapSettings,
             timestamp: new Date().toISOString()
         };
@@ -1356,7 +1363,8 @@ class GottpEditor {
         }
         
         if (workspace.sourceMapColors) {
-            this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, workspace.sourceMapColors);
+            this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, workspace.sourceMapColors,
+                { migrateOldGroupDefault: EditorShell.fileOptionsVersion(workspace) < 3 });
             this.updateSourceMapColors();
         }
         

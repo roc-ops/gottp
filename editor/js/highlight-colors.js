@@ -10,14 +10,15 @@
  * Group Highlight draws a whole-line background over the line range of each
  * group match in the input (sourceMapGroupRanges): a record's lines and its
  * descendants', from the first to the last, unmatched lines between them
- * included, broken where another group's record starts inside it. A record
+ * included, broken around other groups' records that overlap it. A record
  * is the matches that share a ResultPath (in one child template). To keep
  * the ranges readable:
  *   - Sibling records (under one parent record) alternate between the colour
  *     at its opacity and at half of it (source-map-group-highlight-alt), and
  *     each record's first line has a thin top edge in the colour
- *     (source-map-group-highlight-start), so where one record ends and the
- *     next begins shows even between groups.
+ *     (source-map-group-highlight-start), each later piece of a broken
+ *     record a dashed one (source-map-group-highlight-cont), so where one
+ *     piece ends and the next begins shows even between groups.
  *   - Nested groups stack: a child record's range lies inside its parent's,
  *     so its lines carry both tints and read darker the deeper they are.
  * Group ranges are drawn under match and variable highlights (Monaco paints
@@ -57,7 +58,7 @@
     const CONTROL_CLASSES = Object.freeze({
         matchedGutter: ['source-map-matched-gutter'],
         unmatchedGutter: ['source-map-unmatched-gutter'],
-        groupHighlight: ['source-map-group-highlight', 'source-map-group-highlight-alt', 'source-map-group-highlight-start'],
+        groupHighlight: ['source-map-group-highlight', 'source-map-group-highlight-alt', 'source-map-group-highlight-start', 'source-map-group-highlight-cont'],
         matchHighlight: ['source-map-match-highlight'],
         variableHighlight: ['source-map-variable-highlight'],
         hoverHighlight: ['source-map-hover-highlight'],
@@ -142,7 +143,8 @@
             case 'groupHighlight':
                 return `.monaco-editor .source-map-group-highlight { ${bg(1)} }
 .monaco-editor .source-map-group-highlight-alt { ${bg(0.5)} }
-.monaco-editor .source-map-group-highlight-start { box-shadow: inset 0 1px 0 ${rgba(rgb, alpha(o, 4))} !important; }`;
+.monaco-editor .source-map-group-highlight-start { box-shadow: inset 0 1px 0 ${rgba(rgb, alpha(o, 4))} !important; }
+.monaco-editor .source-map-group-highlight-cont { background: repeating-linear-gradient(90deg, ${rgba(rgb, alpha(o, 4))} 0 4px, transparent 4px 8px) top left / 100% 1px no-repeat !important; }`;
             case 'matchHighlight':
                 return `.monaco-editor .source-map-match-highlight { ${bg(1)} }`;
             case 'variableHighlight':
@@ -202,11 +204,11 @@
      * current with saved's well-formed colours (#rrggbb, a numeric opacity,
      * clamped to 0–100) for the known keys. With migrateOldGroupDefault
      * (the default: saved options from before OPTIONS_VERSION 3, and config
-     * and workspace files, which carry no version), a saved Group Highlight
+     * and workspace files without an optionsVersion), a saved Group Highlight
      * equal to its pre-#569 default (orange at 15%, which was drawn on match
      * highlights and never on groups) gives the new default, so group ranges
-     * and matches don't share a colour. Options saved at version 3 or later
-     * pass false: orange at 15% is then a choice, and kept.
+     * and matches don't share a colour. Options and files saved at version 3
+     * or later pass false: orange at 15% is then a choice, and kept.
      */
     function mergeSourceMapColors(current, saved, { migrateOldGroupDefault = true } = {}) {
         const out = {};
@@ -245,16 +247,22 @@
      *   - A record's range runs from its first line to its last, over its
      *     own lines and its descendants' (records whose ResultPath starts
      *     with its path and "." or "["), unmatched lines between included.
-     *   - The range breaks where a record of the same template that is
-     *     neither its descendant nor its ancestor starts inside it: that
-     *     record's span is left out (except the record's own and its
-     *     descendants' lines), and what is left is drawn as separate
-     *     segments of the same record.
+     *   - Other records of the same template that are neither its
+     *     descendants nor its ancestors break it, both ways: a line matched
+     *     by a record (or its descendants) belongs only to that record and
+     *     its ancestors, and to the records whose range it lies in when it
+     *     is an ancestor's line (a parent's line between a child's lines
+     *     doesn't break the child). An unmatched line belongs to the
+     *     innermost range it lies in (the one starting last; of two
+     *     starting on one line, the shorter) and that record's ancestors.
+     *     What a record keeps is drawn as separate segments of it.
      *   - alt alternates between the records under one parent record (the
      *     nearest ancestor present; top-level records share one), in order
      *     of their first line. A record's segments share its alt; first is
-     *     true only on its first segment (which draws the top edge).
+     *     true only on its first segment (groupRangeClasses gives the rest
+     *     an edge of their own).
      * In order of start line, an enclosing segment before those inside it.
+     * Time is about n log n in the lines drawn, however records interleave.
      * @returns {Array<{startLine: number, endLine: number, groupName: string, resultPath: string, alt: boolean, first: boolean}>}
      */
     function sourceMapGroupRanges(inputSourceMap, lineCount) {
@@ -283,38 +291,81 @@
                     r = { tpl, groupName, resultPath, lines: new Set() };
                     byKey.set(key, r);
                 }
-                r.lines.add(line);
+                // A record past the model still counts as an ancestor.
+                if (line <= lineCount) {
+                    r.lines.add(line);
+                }
             }
         });
-        const records = [...byKey.values()];
-        const isDesc = (d, p) => d !== p && d.tpl === p.tpl && isDescendantPath(d.resultPath, p.resultPath);
+        // Records only break each other within one child template: each
+        // child template parses the whole input on its own, so its records
+        // and another's overlap freely.
+        const byTpl = new Map();
+        for (const r of byKey.values()) {
+            if (!byTpl.has(r.tpl)) {
+                byTpl.set(r.tpl, []);
+            }
+            byTpl.get(r.tpl).push(r);
+        }
+        const out = [];
+        for (const records of byTpl.values()) {
+            templateRanges(records, out);
+        }
+        return out.sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine);
+    }
+
+    /** sourceMapGroupRanges for the records of one child template, into out. */
+    function templateRanges(records, out) {
         // Ancestors: the records at the path's prefixes ending before a
         // "." or "[", nearest first.
         const byPath = new Map();
         for (const r of records) {
             if (r.resultPath) {
-                byPath.set(`${r.tpl}\u0000${r.resultPath}`, r);
+                byPath.set(r.resultPath, r);
             }
         }
-        for (const r of records) {
-            r.ancestors = [];
-            const p = r.resultPath;
-            for (let i = p.length - 1; i > 0; i--) {
-                if (p[i] === '.' || p[i] === '[') {
-                    const a = byPath.get(`${r.tpl}\u0000${p.slice(0, i)}`);
+        const ancestorsOf = r => {
+            if (!r.ancestors) {
+                r.ancestors = [];
+                const p = r.resultPath;
+                for (let i = p.length - 1; i > 0; i--) {
+                    const a = (p[i] === '.' || p[i] === '[') && byPath.get(p.slice(0, i));
                     if (a && a !== r) {
-                        r.ancestors.push(a);
+                        r.ancestors = [a, ...ancestorsOf(a)];
+                        break;
                     }
                 }
             }
+            return r.ancestors;
+        };
+        for (const r of records) {
+            ancestorsOf(r);
+            r.own = [...r.lines].sort((a, b) => a - b);
             r.all = new Set(r.lines);
+            r.children = [];
         }
-        // Each record's lines with its descendants', and its span.
+        // Each record's lines with its descendants', its span, and the tree
+        // (tin/tout: a is r's ancestor or r when a.tin <= r.tin <= a.tout).
+        const roots = [];
         for (const r of records) {
             for (const a of r.ancestors) {
                 r.lines.forEach(l => a.all.add(l));
             }
+            (r.ancestors.length ? r.ancestors[0].children : roots).push(r);
         }
+        let clock = 0;
+        const stack = roots.map(r => [r, false]);
+        while (stack.length) {
+            const [r, done] = stack.pop();
+            if (done) {
+                r.tout = clock++;
+                continue;
+            }
+            r.tin = clock++;
+            stack.push([r, true]);
+            r.children.forEach(c => stack.push([c, false]));
+        }
+        const ancOrSelf = (a, r) => a.tin <= r.tin && r.tin <= a.tout;
         for (const r of records) {
             let lo = Infinity;
             let hi = -Infinity;
@@ -323,47 +374,114 @@
                 hi = Math.max(hi, l);
             });
             r.start = lo;
-            r.end = Math.min(hi, lineCount);
-            r.parentKey = `${r.tpl}\u0000${r.ancestors.length ? r.ancestors[0].resultPath : ''}`;
+            r.end = hi;
+            r.parentKey = r.ancestors.length ? r.ancestors[0].resultPath : '';
         }
-        const live = records.filter(r => r.start <= lineCount)
-            .sort((a, b) => a.start - b.start || b.end - a.end);
+        const live = records.filter(r => r.start <= r.end)
+            .sort((a, b) => a.start - b.start || b.end - a.end || a.ancestors.length - b.ancestors.length);
+        if (live.length === 0) {
+            return;
+        }
         const seen = new Map();
         for (const r of live) {
             const n = seen.get(r.parentKey) || 0;
             seen.set(r.parentKey, n + 1);
             r.alt = n % 2 === 1;
+            r.keep = [...r.all];
         }
-        const out = [];
-        live.forEach((r, idx) => {
-            // Records of r's template that start inside r and aren't its
-            // descendants cut their span out of it (live is in start order).
-            const cut = new Set();
-            for (let j = idx + 1; j < live.length && live[j].start <= r.end; j++) {
-                const o = live[j];
-                if (o.start <= r.start || o.tpl !== r.tpl || isDesc(o, r) || isDesc(r, o)) {
+        // A matched line's owner: the deepest record matching it when those
+        // that do lie on one chain of ancestors, else MULTI (unrelated
+        // records share it: it is only theirs and their ancestors').
+        const MULTI = {};
+        const owner = new Map();
+        for (const r of live) {
+            for (const l of r.own) {
+                const o = owner.get(l);
+                if (o === undefined || (o !== MULTI && ancOrSelf(o, r))) {
+                    owner.set(l, r);
+                } else if (o !== MULTI && !ancOrSelf(r, o)) {
+                    owner.set(l, MULTI);
+                }
+            }
+        }
+        // An unmatched line goes to the innermost range it lies in and that
+        // record's ancestors. live is in start order, enclosing first, so
+        // the latest-started open range is on top of the stack.
+        const open = [];
+        let next = 0;
+        let maxEnd = 0;
+        live.forEach(r => { maxEnd = Math.max(maxEnd, r.end); });
+        for (let l = live[0].start; l <= maxEnd; l++) {
+            while (next < live.length && live[next].start <= l) {
+                open.push(live[next++]);
+            }
+            while (open.length && open[open.length - 1].end < l) {
+                open.pop();
+            }
+            if (open.length === 0 || owner.has(l)) {
+                continue;
+            }
+            const w = open[open.length - 1];
+            w.keep.push(l);
+            w.ancestors.forEach(a => a.keep.push(l));
+        }
+        // An ancestor's line inside a record's range (and not matched by an
+        // unrelated record) stays the record's.
+        for (const r of live) {
+            for (const a of r.ancestors) {
+                if (!a.own.length || a.own[a.own.length - 1] < r.start || a.own[0] > r.end) {
                     continue;
                 }
-                for (let l = o.start; l <= Math.min(o.end, r.end); l++) {
-                    if (!r.all.has(l)) {
-                        cut.add(l);
+                for (let i = lowerBound(a.own, r.start); i < a.own.length && a.own[i] <= r.end; i++) {
+                    const l = a.own[i];
+                    const o = owner.get(l);
+                    if (!r.all.has(l) && o !== MULTI && o !== r && ancOrSelf(o, r)) {
+                        r.keep.push(l);
                     }
                 }
             }
+        }
+        for (const r of live) {
+            const lines = r.keep.sort((a, b) => a - b);
             let first = true;
-            let segStart = null;
-            for (let l = r.start; l <= r.end + 1; l++) {
-                const inSeg = l <= r.end && !cut.has(l);
-                if (inSeg && segStart === null) {
-                    segStart = l;
-                } else if (!inSeg && segStart !== null) {
-                    out.push({ startLine: segStart, endLine: l - 1, groupName: r.groupName, resultPath: r.resultPath, alt: r.alt, first });
-                    first = false;
-                    segStart = null;
+            let segStart = lines[0];
+            for (let i = 1; i <= lines.length; i++) {
+                if (i < lines.length && lines[i] <= lines[i - 1] + 1) {
+                    continue; // same run (or a line kept twice)
                 }
+                out.push({ startLine: segStart, endLine: lines[i - 1], groupName: r.groupName, resultPath: r.resultPath, alt: r.alt, first });
+                first = false;
+                segStart = lines[i];
             }
-        });
-        return out.sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine);
+        }
+    }
+
+    /** The first index of sorted a whose value is >= x. */
+    function lowerBound(a, x) {
+        let lo = 0;
+        let hi = a.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (a[mid] < x) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    /**
+     * The classes a group range (sourceMapGroupRanges) is drawn with: its
+     * band (the record's shade) and its first line's edge, solid on a
+     * record's first segment and dashed on the rest, so every piece shows
+     * where it starts even next to a record of the same shade.
+     */
+    function groupRangeClasses(range) {
+        return {
+            band: range.alt ? 'source-map-group-highlight-alt' : 'source-map-group-highlight',
+            edge: range.first ? 'source-map-group-highlight-start' : 'source-map-group-highlight-cont',
+        };
     }
 
     const api = {
@@ -379,6 +497,7 @@
         applySourceMapColorRules,
         mergeSourceMapColors,
         sourceMapGroupRanges,
+        groupRangeClasses,
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

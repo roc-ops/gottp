@@ -59,3 +59,10 @@ test('readEditorOptions keeps only well-formed colours', () => {
     assert.deepEqual(o.sourceMapColors, { groupHighlight: { color: '#ffa500', opacity: 15 } });
     assert.equal(S.readEditorOptions('{"v":2,"sourceMapColors":{"matchedGutter":7}}').sourceMapColors, undefined);
 });
+
+test('fileOptionsVersion reads a config or workspace file\'s options version (#571)', () => {
+    assert.equal(S.fileOptionsVersion({ optionsVersion: 3, version: '1.0' }), 3);
+    assert.equal(S.fileOptionsVersion({ version: '1.0' }), 0);
+    assert.equal(S.fileOptionsVersion({ optionsVersion: '3' }), 0);
+    assert.equal(S.fileOptionsVersion(null), 0);
+});

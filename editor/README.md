@@ -107,7 +107,7 @@ The editor includes a powerful source map visualization feature for debugging te
 * **Visual Indicators**: 
   - Green markers in the gutter indicate matched lines
   - Red markers indicate unmatched lines
-  - Purple whole-line bands show each group match's line range: its own lines and its child groups' lines, from the first to the last (unmatched lines between them included). Where another group's record starts inside the range (say a `system` group with `hostname` at the top and `domain name` at the bottom), the band breaks around that record and carries on after it in the same shade. Sibling records under the same parent alternate between two shades, each record's first line has a thin top edge, and nested groups stack (deeper groups read darker)
+  - Purple whole-line bands show each group match's line range: its own lines and its child groups' lines, from the first to the last (unmatched lines between them included). Where another group's record overlaps the range (say a `system` group with `hostname` at the top and `domain name` at the bottom, and interfaces between), the bands break around each other: a matched line is tinted only for its own record and that record's parents, an unmatched line for the innermost range it lies in, and each band carries on after the other in its own shade. Sibling records under the same parent alternate between two shades, each record's first line has a thin top edge and each later piece of a broken record a dashed one, and nested groups stack (deeper groups read darker)
   - Orange highlights show which parts of each line matched
   - Blue highlights show individual variable matches
 * **Bidirectional Navigation**:

@@ -715,6 +715,16 @@
         }
     }
 
+    /**
+     * The options version a config or workspace file was written at (its
+     * optionsVersion, OPTIONS_VERSION when it was saved), or 0 for a file
+     * from before #571, which has none. (Its "version" is the file format's.)
+     */
+    function fileOptionsVersion(file) {
+        const v = file && typeof file === 'object' ? file.optionsVersion : undefined;
+        return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0;
+    }
+
     const api = {
         FLOAT_BREAKPOINT_PX,
         PANEL_MIN_PX,
@@ -726,6 +736,7 @@
         filterCommands,
         OPTIONS_VERSION,
         readEditorOptions,
+        fileOptionsVersion,
         CommandPalette: typeof document !== 'undefined' ? CommandPalette : undefined,
         Shell: typeof document !== 'undefined' ? Shell : undefined,
         OutputTabs: typeof document !== 'undefined' ? OutputTabs : undefined,

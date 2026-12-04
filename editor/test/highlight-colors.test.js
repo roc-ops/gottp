@@ -298,3 +298,136 @@ test('gutter-marker controls preview a gutter bar', () => {
     assert.equal(hc.swatchStyle({ color: '#89d185', opacity: 90 }, undefined, 'matchedGutter').kind, 'gutter');
     assert.equal(hc.swatchStyle({ color: '#ffa500', opacity: 15 }, undefined, 'matchHighlight').kind, 'fill');
 });
+
+// Review round 2 (#571).
+
+/** A source map of lines, each [groupName, resultPath] or null (unmatched). */
+function mapOf(lines) {
+    return {
+        Lines: lines.map((x, i) => ({
+            LineNumber: i,
+            Matched: !!x,
+            Matches: x ? [].concat(Array.isArray(x[0]) ? x : [x]).map(([g, p]) => m(g, p)) : [],
+        })),
+    };
+}
+
+/** Each record's drawn lines, as "path: a-b c-d". */
+function piecesOf(ranges) {
+    const by = new Map();
+    for (const r of ranges) {
+        by.set(r.resultPath, [...(by.get(r.resultPath) || []), `${r.startLine}-${r.endLine}`]);
+    }
+    return Object.fromEntries([...by].map(([k, v]) => [k, v.join(' ')]));
+}
+
+/**
+ * Two groups that share ResultPaths (interfaces.{{ name }}**): blocks of
+ * three config lines per interface, "!", then one status line each.
+ */
+function interleavedMap(n) {
+    const lines = [];
+    for (let k = 0; k < n; k++) {
+        const p = `interfaces.Gi${k}`;
+        lines.push(['interfaces.{{ name }}**', p], ['interfaces.{{ name }}**', p], ['interfaces.{{ name }}**', p]);
+    }
+    lines.push(null);
+    for (let k = 0; k < n; k++) {
+        lines.push(['interfaces.{{ name }}**#2', `interfaces.Gi${k}`]);
+    }
+    return mapOf(lines);
+}
+
+function timed(fn) {
+    const t0 = process.hrtime.bigint();
+    const out = fn();
+    return { out, ms: Number(process.hrtime.bigint() - t0) / 1e6 };
+}
+
+test('records interleaved across the input break in about n log n time', () => {
+    const sm = interleavedMap(1250); // 5,001 lines
+    const { out, ms } = timed(() => hc.sourceMapGroupRanges(sm, 5001));
+    console.log(`interleaved 5,001 lines: ${ms.toFixed(1)} ms`);
+    assert.ok(ms < 500, `took ${ms} ms`);
+    // Each interface: its block, and its status line.
+    const p = piecesOf(out);
+    assert.equal(p['interfaces.Gi0'], '1-3 3752-3752');
+    // "!" lies in every range; it goes to the innermost (the last started).
+    assert.equal(p['interfaces.Gi1249'], '3748-3751 5001-5001');
+    assert.equal(out.length, 2500);
+});
+
+test('ordinary nesting and deep chains stay fast', () => {
+    // 1,000 interfaces of 5 lines: name, description, three addresses.
+    const lines = [];
+    for (let i = 0; i < 1000; i++) {
+        lines.push(['interfaces*', `interfaces[${i}]`], ['interfaces*', `interfaces[${i}]`]);
+        for (let j = 0; j < 3; j++) {
+            lines.push(['ipv4*', `interfaces[${i}].ipv4[${j}]`]);
+        }
+    }
+    let { out, ms } = timed(() => hc.sourceMapGroupRanges(mapOf(lines), 5000));
+    console.log(`nesting 5,000 lines: ${ms.toFixed(1)} ms`);
+    // Generous: these grow with lines x depth, and CI runners are slow.
+    assert.ok(ms < 1000, `took ${ms} ms`);
+    assert.equal(out.length, 4000);
+    // 50 chains 100 deep, each level one line, the top's last line after them.
+    const deep = [];
+    for (let c = 0; c < 50; c++) {
+        let p = `c[${c}]`;
+        for (let d = 0; d < 99; d++) {
+            deep.push([`l${d}`, p]);
+            p += `.l${d}[0]`;
+        }
+        deep.push(['leaf', p]);
+    }
+    ({ out, ms } = timed(() => hc.sourceMapGroupRanges(mapOf(deep), 5000)));
+    console.log(`deep chains 5,000 lines: ${ms.toFixed(1)} ms`);
+    assert.ok(ms < 1000, `took ${ms} ms`);
+    assert.equal(out.length, 5000);
+    // Each level runs from its line to the leaf's.
+    assert.deepEqual(out.slice(0, 2).map(r => [r.startLine, r.endLine]), [[1, 100], [2, 100]]);
+});
+
+test('records starting on the same line cut each other', () => {
+    // 1 interface Gi1   a, b
+    // 2 x
+    // 3 speed 100       b
+    // 4 mtu 9000        a
+    const sm = mapOf([[['a', 'a'], ['b', 'b']], null, ['b', 'b'], ['a', 'a']]);
+    const p = piecesOf(hc.sourceMapGroupRanges(sm, 4));
+    // Line 3 is b's alone; the unmatched line 2 goes to the inner range (b).
+    assert.equal(p.a, '1-1 4-4');
+    assert.equal(p.b, '1-3');
+});
+
+test('interleaved records cut each other both ways', () => {
+    // A: lines 1, 5; B: lines 3, 8.
+    const sm = mapOf([['a', 'a'], null, ['b', 'b'], null, ['a', 'a'], null, null, ['b', 'b']]);
+    const p = piecesOf(hc.sourceMapGroupRanges(sm, 8));
+    assert.equal(p.a, '1-2 5-5');
+    assert.equal(p.b, '3-4 6-8');
+});
+
+test('a parent\'s own line inside a child\'s range does not break it', () => {
+    const sm = mapOf([['v*', 'v[0]'], ['m*', 'v[0].m[0]'], ['v*', 'v[0]'], ['m*', 'v[0].m[0]']]);
+    assert.deepEqual(piecesOf(hc.sourceMapGroupRanges(sm, 4)), { 'v[0]': '1-4', 'v[0].m[0]': '2-4' });
+});
+
+test('a continuation piece has an edge of its own', () => {
+    // 1 system name r1     sys
+    // 2 vlan 10            vlans[0]
+    // 3 vlan 20            vlans[1]
+    // 4 system contact ops sys: same shade as vlans[1]
+    const sm = mapOf([['sys', 'sys'], ['vlans*', 'vlans[0]'], ['vlans*', 'vlans[1]'], ['sys', 'sys']]);
+    const r = hc.sourceMapGroupRanges(sm, 4);
+    const last = r.find(x => x.startLine === 4);
+    assert.equal(last.first, false);
+    assert.equal(last.alt, r.find(x => x.startLine === 3).alt);
+    const cls = r.map(x => hc.groupRangeClasses(x));
+    assert.deepEqual(cls[0], { band: 'source-map-group-highlight', edge: 'source-map-group-highlight-start' });
+    assert.equal(hc.groupRangeClasses(last).edge, 'source-map-group-highlight-cont');
+    // The continuation edge is drawn (dashed), in the Group Highlight rule.
+    const css = hc.sourceMapColorRules(defaults()).find(x => x.key === 'groupHighlight').css;
+    assert.match(css, /\.source-map-group-highlight-cont \{[^}]*repeating-linear-gradient/);
+});
