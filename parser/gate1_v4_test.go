@@ -554,6 +554,20 @@ var xmlBreakCases = []struct {
 	{"& in CDATA", "<vars><![CDATA[\nSTATE = \"up|down|administratively down|a&b<c\"\n]]></vars>\n<group name=\"interfaces*\">\n" + stateRow + "\n</group>\n", false},
 	{"> in a line", stateTemplate(`STATE = "up|down|administratively down|->"`, stateRow), false},
 	{"processing instruction", "<?note R&D?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), false},
+	// #577: an XML declaration, and characters XML doesn't allow inside
+	// a comment, a processing instruction or CDATA.
+	{"XML declaration", "<?xml version=\"1.0\"?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"XML declaration with encoding", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"PI named xml:", "<?xml:foo a?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"xml processing instruction, upper case", "<?XML foo?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"xml processing instruction, mixed case, no data", "<?xMl?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"xml-stylesheet processing instruction", "<?xml-stylesheet href=\"a\"?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), false},
+	{"xmlx processing instruction", "<?xmlx a?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), false},
+	{"control character in a comment", "<!-- a\x01b -->\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"U+FFFE in a comment", "<!-- a\uFFFEb -->\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"control character in a processing instruction", "<?x a\x0Bb ?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"control character in CDATA", "<doc><![CDATA[a\x01b]]></doc>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"tab, U+FFFD and U+1F600 in a comment", "<!-- a\tb \uFFFD \U0001F600 -->\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), false},
 }
 
 // Under version 4, a raw "<", "&", "]]>" or character, or a character
@@ -636,4 +650,183 @@ func TestGate1V4LegendSwallowedAfterBlanks(t *testing.T) {
 	tmpl := routeLookup(`{"L": "local  S E - static"}`) + "<group void=\"\">\n" + legend + " {{ _start_ }}\n</group>\n" + routeRow
 	res := gate1(t, generatedV4, tmpl, map[string]string{"s": legend + "\nC        192.0.2.0/24 is directly connected, Gi0/0\n"})
 	wantBreach(t, res, "next entry")
+}
+
+// pythonTTP runs Python TTP 0.10.1 (GOTTP_PYTHON) with script, which reads
+// the JSON of in from stdin and prints JSON into out.
+func pythonTTP(t *testing.T, script string, in, out any) {
+	t.Helper()
+	py := os.Getenv("GOTTP_PYTHON")
+	if py == "" {
+		t.Skip("GOTTP_PYTHON is not set")
+	}
+	b, _ := json.Marshal(in)
+	cmd := exec.Command(py, "-I", "-c", script)
+	cmd.Stdin = bytes.NewReader(b)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	res, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("python: %v\n%s", err, stderr.String())
+	}
+	if err := json.Unmarshal(res, out); err != nil {
+		t.Fatalf("python output %q: %v", res, err)
+	}
+}
+
+// xmlBreach reports whether gate 1 refused the template as breaking
+// Python TTP's XML parse (or gottp couldn't compile it).
+func xmlBreach(res *parser.Gate1Result) bool {
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "breaks Python TTP's XML parse") || f.Rule == parser.RuleCompile {
+			return true
+		}
+	}
+	return false
+}
+
+// #577 items 1 and 2: gate 1 refuses a template iff Python TTP itself (not
+// just its XML parser) can't load it. The one deliberate difference: a
+// declaration before a <template> root, which TTP loads and gate 1 still
+// refuses.
+func TestGate1V4XMLGapsAgreeWithTTP(t *testing.T) {
+	body := stateTemplate(`STATE = "up|down|administratively down"`, stateRow)
+	cases := []struct {
+		name, tmpl string
+		refuse     bool // gate 1's verdict
+	}{
+		{"declaration", "<?xml version=\"1.0\"?>\n" + body, true},
+		{"declaration, upper case", "<?XML foo?>\n" + body, true},
+		{"xml-stylesheet", "<?xml-stylesheet href=\"a\"?>\n" + body, false},
+		{"control character in a comment", "<!-- a\x01b -->\n" + body, true},
+		{"U+FFFE in a comment", "<!-- a\uFFFEb -->\n" + body, true},
+		{"control character in a processing instruction", "<?x a\x0Bb ?>\n" + body, true},
+		{"tab and U+FFFD in a comment", "<!-- a\tb \uFFFD -->\n" + body, false},
+		{"declaration before a <template> root", "<?xml version=\"1.0\"?>\n<template>\n" + body + "</template>\n", true},
+	}
+	const deliberate = "declaration before a <template> root"
+	script := `import json, sys, logging
+logging.disable(logging.CRITICAL)
+from ttp import ttp
+out = []
+for t in json.load(sys.stdin):
+    try:
+        p = ttp(data="Gi0/0 is up\n", template=t)
+        p.parse()
+        out.append(True)
+    except Exception:
+        out.append(False)
+print(json.dumps(out))
+`
+	var tmpls []string
+	for _, c := range cases {
+		tmpls = append(tmpls, c.tmpl)
+	}
+	var loads []bool
+	pythonTTP(t, script, tmpls, &loads)
+	samples := map[string]string{"s": stateSample}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := xmlBreach(gate1(t, generatedV4, c.tmpl, samples))
+			if got != c.refuse {
+				t.Errorf("gate 1 refuses it: %v, want %v", got, c.refuse)
+			}
+			if agree := got == !loads[i]; agree == (c.name == deliberate) {
+				t.Errorf("Python TTP loads it: %v; gate 1 refuses it: %v (deliberate difference: %v)", loads[i], got, c.name == deliberate)
+			}
+		})
+	}
+	t.Run("v3 keeps its verdict", func(t *testing.T) {
+		v3 := "  generator: heuristic\n  allowlist_version: 3\n"
+		row := "<group name=\"interfaces*\">\n{{ name | re(\"Gi\\\\S+\") }} is {{ state | re(\"up|down\") }}\n</group>\n"
+		for _, pre := range []string{"<?xml version=\"1.0\"?>\n", "<!-- a\x01b -->\n", "<?x a\x0Bb ?>\n"} {
+			for _, f := range gate1(t, v3, pre+row, samples).Failures {
+				if strings.Contains(f.Message, "breaks Python TTP's XML parse") {
+					t.Errorf("v3 got a v4 rule for %q: %s", pre, f.Message)
+				}
+			}
+		}
+	})
+}
+
+// #577 item 3: a top-level "_" group's results merge into the results'
+// top level, with every other top-level group's. add_field may not name
+// a key there. Python TTP decides which cases collide: the field
+// collides iff the results differ from the same template's with the
+// field renamed to a new name (then renamed back).
+func TestGate1V4AddFieldTopLevelUnderscoreAgreesWithTTP(t *testing.T) {
+	const legend = "Codes: L - local, C - connected"
+	lk := "<lookup name=\"t\" load=\"python\">\n{\"L\": \"local\", \"C\": \"connected\"}\n</lookup>\n<group void=\"\">\n" + legend + " {{ _start_ }}\n</group>\n"
+	row := func(field string) string {
+		return "{{ code | re(\"[A-Z]\") | lookup(\"t\", add_field=\"" + field + "\") }} {{ prefix | PREFIX }} is up\n"
+	}
+	data := legend + "\nC 192.0.2.0/24 is up\n via 198.51.100.1 L\n"
+	cases := []struct{ name, field, tmpl string }{
+		{"two top-level _, the other's variable", "hop", "<group name=\"_\">\n" + row("hop") + "</group>\n<group name=\"_\">\n via {{ hop }} {{ c2 }}\n</group>\n"},
+		{"two top-level _, a new field", "pm", "<group name=\"_\">\n" + row("pm") + "</group>\n<group name=\"_\">\n via {{ hop }} {{ c2 }}\n</group>\n"},
+		{"top-level _, a top-level group's name", "routes", "<group name=\"_\">\n" + row("routes") + "</group>\n<group name=\"routes\">\n via {{ hop }} {{ c2 }}\n</group>\n"},
+		{"top-level _, a top-level list group's name", "routes", "<group name=\"_\">\n" + row("routes") + "</group>\n<group name=\"routes*\">\n via {{ hop }} {{ c2 }}\n</group>\n"},
+		{"top-level _, a variable of a named top-level group", "hop", "<group name=\"_\">\n" + row("hop") + "</group>\n<group name=\"r\">\n via {{ hop }} {{ c2 }}\n</group>\n"},
+		{"top-level _, its own variable", "prefix", "<group name=\"_\">\n" + row("prefix") + "</group>\n"},
+		{"top-level _ in a _, the other top-level _'s variable", "hop", "<group name=\"_\">\n{{ x | re(\"Codes:\") }} {{ y | ORPHRASE }}\n<group name=\"_\">\n" + row("hop") + "</group>\n</group>\n<group name=\"_\">\n via {{ hop }} {{ c2 }}\n</group>\n"},
+		{"top-level _, a variable of the <template> wrapper's other _", "hop", "<template>\n<group name=\"_\">\n" + row("hop") + "</group>\n<group name=\"_\">\n via {{ hop }} {{ c2 }}\n</group>\n</template>\n"},
+	}
+	script := `import json, sys, logging
+logging.disable(logging.CRITICAL)
+from ttp import ttp
+def run(t, d):
+    p = ttp(data=d, template=t)
+    p.parse()
+    return p.result()[0][0]
+out = []
+for c in json.load(sys.stdin):
+    got = run(c["tmpl"], c["data"])
+    fresh = run(c["tmpl"].replace('add_field="%s"' % c["field"], 'add_field="zzfresh"'), c["data"])
+    if c["field"] in fresh:
+        out.append(True)
+        continue
+    fresh[c["field"]] = fresh.pop("zzfresh")
+    out.append(got != fresh)
+print(json.dumps(out))
+`
+	var in []map[string]string
+	for _, c := range cases {
+		in = append(in, map[string]string{"tmpl": lk + c.tmpl, "field": c.field, "data": data})
+	}
+	var collides []bool
+	pythonTTP(t, script, in, &collides)
+	samples := map[string]string{"s": data}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			refused := false
+			for _, f := range gate1(t, generatedV4, lk+c.tmpl, samples).Failures {
+				if strings.Contains(f.Message, `add_field="`+c.field+`"`) {
+					refused = true
+					t.Log(f.Message)
+				}
+			}
+			if refused != collides[i] {
+				t.Errorf("gate 1 refuses add_field=%q: %v; in Python TTP it collides: %v", c.field, refused, collides[i])
+			}
+		})
+	}
+}
+
+// #577 item 4: a raw < in a {{ ... }} is reported as that variable's, on
+// its line.
+func TestGate1V4RawLessThanInVariable(t *testing.T) {
+	tmpl := "<group name=\"g\">\n{{ a | re(\"x<y\") }} z\n</group>\n"
+	res := gate1(t, generatedV4, tmpl, map[string]string{"s": "xy z\n"})
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "breaks Python TTP's XML parse") {
+			if !strings.Contains(f.Message, `{{ a | re("x<y") }} has a raw <`) || f.TemplateLine != 2 {
+				t.Errorf("line %d: %s", f.TemplateLine, f.Message)
+			}
+			if strings.Contains(f.Message, "attribute value") {
+				t.Errorf("read as an attribute value: %s", f.Message)
+			}
+			return
+		}
+	}
+	t.Errorf("no XML breach:\n%s", describe(res.Failures))
 }

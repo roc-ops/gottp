@@ -18,7 +18,11 @@ type xmlTextProblem struct {
 // rejects in text or in a quoted attribute value: a raw "<" that starts
 // no markup, an "&" that starts no well-formed entity (one of the five
 // predefined ones, or a character reference to a character XML allows),
-// a "]]>" outside CDATA, and a raw character XML doesn't allow. It reports
+// a "]]>" outside CDATA, and a raw character XML doesn't allow; inside
+// comments, CDATA and processing instructions, a character XML doesn't
+// allow; and a processing instruction named xml in any case (an XML
+// declaration, which TTP's <template> wrapper puts after the start; #577).
+// A raw < in a {{ ... }} is reported as the variable's. It reports
 // each kind once per line, in order (#570 review 3). It checks nothing
 // else of the XML's form: gottp's own reading of the template does.
 func xmlTextProblems(text string) []xmlTextProblem {
@@ -33,7 +37,9 @@ func xmlTextProblems(text string) []xmlTextProblem {
 		}
 	}
 	// skip moves past the first end after i, counting lines; to the text's
-	// end when there is none.
+	// end when there is none. It is for a comment, CDATA section or
+	// processing instruction, whose text XML still limits to the
+	// characters it allows (#577).
 	skip := func(i int, end string) int {
 		j := strings.Index(text[i:], end)
 		if j < 0 {
@@ -41,7 +47,16 @@ func xmlTextProblems(text string) []xmlTextProblem {
 		} else {
 			j += len(end)
 		}
-		line += strings.Count(text[i:i+j], "\n")
+		for k := i; k < i+j; {
+			r, n := utf8.DecodeRuneInString(text[k:])
+			switch {
+			case r == '\n':
+				line++
+			case !xmlChar(r) || (r == utf8.RuneError && n == 1):
+				add(fmt.Sprintf("the character %U is not one XML allows", r), "remove it")
+			}
+			k += n
+		}
 		return i + j
 	}
 	// char checks the text at i outside markup and returns the index after
@@ -72,6 +87,20 @@ func xmlTextProblems(text string) []xmlTextProblem {
 		return i + 1
 	}
 	for i := 0; i < len(text); {
+		if v := variableAt(text[i:]); v != "" {
+			// A {{ ... }} in text: a < in it is the variable's, whatever
+			// follows it (#577).
+			for k := i; k < i+len(v); {
+				if text[k] == '<' {
+					add(v+" has a raw <", "write &lt;")
+					k++
+					continue
+				}
+				k = char(k, false)
+			}
+			i += len(v)
+			continue
+		}
 		if text[i] != '<' {
 			i = char(i, false)
 			continue
@@ -83,6 +112,17 @@ func xmlTextProblems(text string) []xmlTextProblem {
 		case strings.HasPrefix(rest, "<![CDATA["):
 			i = skip(i, "]]>")
 		case strings.HasPrefix(rest, "<?"):
+			target := rest[2:]
+			if end := strings.IndexAny(target, " \t\r\n?"); end >= 0 {
+				target = target[:end]
+			}
+			// "xml:..." is also refused: expat reads the target as
+			// "xml" followed by a bad token, so TTP can't load it.
+			if lt := strings.ToLower(target); lt == "xml" || strings.HasPrefix(lt, "xml:") {
+				// TTP reads the template inside a <template> wrapper,
+				// where a declaration is never at the start (#577).
+				add(fmt.Sprintf("<?%s ...?> is an XML declaration (or a processing instruction named xml, which XML reserves)", target), "delete it")
+			}
 			i = skip(i, "?>")
 		case len(rest) > 1 && (rest[1] == '/' || xmlNameStart(rest[1:])):
 			// A tag: its quoted attribute values are text.
@@ -113,6 +153,22 @@ func xmlTextProblems(text string) []xmlTextProblem {
 		}
 	}
 	return out
+}
+
+// variableAt returns the {{ ... }} s starts with, on one line, or "".
+func variableAt(s string) string {
+	if !strings.HasPrefix(s, "{{") {
+		return ""
+	}
+	lineEnd := strings.IndexByte(s, '\n')
+	if lineEnd < 0 {
+		lineEnd = len(s)
+	}
+	j := strings.Index(s[2:lineEnd], "}}")
+	if j < 0 {
+		return ""
+	}
+	return s[:j+4]
 }
 
 // xmlNameStart reports whether s starts with a character an XML name may
