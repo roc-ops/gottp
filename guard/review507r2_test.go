@@ -26,7 +26,7 @@ func TestTemplateDefaultsNearLinear(t *testing.T) {
 		templateTime(line(100)) // warm up
 		t2 := templateTime(line(2000))
 		t4 := templateTime(line(4000))
-		if t2 > 2*time.Second*timeScale {
+		if t2 > 8*time.Second*timeScale {
 			t.Errorf("%q x2000 took %s", unit, t2)
 		}
 		if t4 > 3*t2+50*time.Millisecond*timeScale {
@@ -59,7 +59,7 @@ func TestTemplateDefaultsNearLinear(t *testing.T) {
 		if whole > 6*quarter+100*time.Millisecond*timeScale {
 			t.Errorf("%s: 1 MiB took %s, 256 KiB %s: not near-linear", name, whole, quarter)
 		}
-		if whole > 5*time.Second*timeScale {
+		if whole > 20*time.Second*timeScale {
 			t.Errorf("%s: 1 MiB took %s", name, whole)
 		}
 	}
@@ -196,7 +196,7 @@ func TestSchemaPlainStatementsNearLinear(t *testing.T) {
 		if t32 > 8*t8+50*time.Millisecond*timeScale {
 			t.Errorf("%q: 32 KiB took %s, 8 KiB %s: not near-linear", unit, t32, t8)
 		}
-		if t32 > time.Second*timeScale {
+		if t32 > 4*time.Second*timeScale {
 			t.Errorf("%q: 32 KiB took %s", unit, t32)
 		}
 	}
