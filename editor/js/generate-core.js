@@ -407,15 +407,14 @@
     const DATE = /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-/][A-Za-z]{3,9}[-/]\d{2,4}|[A-Za-z]{3,9}[-/]\d{1,2}[-/]\d{2,4})$/;
     // A compact duration ("22w0d", "1d02h", "6w6d").
     const COMPACT = /^\d+[ywdhms](?:\d+[ywdhms])+$/;
-    // A timezone: a known abbreviation, an "…ST"/"…DT" form ("AEST",
-    // "NZDT") that is no common word, or an offset ("+05:30"). Any other
-    // capitalised word after a date-time ("CORE", "ACK", "ONT", "DOWN")
-    // is not part of it.
+    // A timezone: a listed abbreviation, or an offset ("+05:30", "UTC+8",
+    // "GMT-05:00"). Any other capitalised word after a date-time ("CORE",
+    // "ACK", "ONT", "DOWN", "RST", "MCAST") is not part of it.
     const ZONES = new Set(['UTC', 'UT', 'GMT', 'Z', 'ZULU', 'UCT', 'EST', 'EDT', 'CST', 'CDT', 'MST', 'MDT', 'PST', 'PDT', 'AKST', 'AKDT', 'HST', 'AST', 'ADT', 'NST', 'NDT',
-        'MSK', 'WET', 'WEST', 'BST', 'IST', 'CET', 'CEST', 'MET', 'MEST', 'EET', 'EEST', 'SAST', 'JST', 'KST', 'HKT', 'SGT', 'PHT', 'WIB', 'ICT', 'PKT', 'GST',
+        'MSK', 'MSD', 'WET', 'WEST', 'BST', 'IST', 'CET', 'CEST', 'MET', 'MEST', 'EET', 'EEST', 'SAST', 'CAT', 'EAT', 'WAT', 'JST', 'KST', 'HKT', 'SGT', 'PHT', 'WIB', 'ICT', 'PKT', 'GST',
         'AEST', 'AEDT', 'ACST', 'ACDT', 'AWST', 'NZST', 'NZDT', 'ART', 'BRT', 'BRA', 'BRST', 'AMT', 'CLT', 'COT', 'PET', 'VET', 'UYT', 'PYT', 'BOT', 'ECT', 'IDT', 'TRT']);
-    const NOT_ZONE = new Set(['LAST', 'LIST', 'LOST', 'HOST', 'POST', 'MOST', 'TEST', 'BEST', 'REST', 'FAST', 'PAST', 'CAST', 'COST', 'DIST', 'JUST', 'MUST', 'EAST', 'FIRST', 'BURST', 'WORST']);
-    const isZone = w => ZONES.has(w) || (/^[A-Z]{1,3}[SD]T$/.test(w) && !NOT_ZONE.has(w)) || /^[+-]\d{2}:?\d{2}$/.test(w);
+    const OFFSET = /^(?:UTC|GMT)?[+-]\d{1,2}(?::?\d{2})?$/;
+    const isZone = w => ZONES.has(w) || (OFFSET.test(w) && (/^[A-Z]/.test(w) || /^[+-]\d{2}:?\d{2}$/.test(w)));
 
     /** wordClass is a sample word's class for spanAt: 'wd', 'mon', 'num', 'year', 'clock', 'date', 'compact', 'zone', 'unit' or ''. */
     function wordClass(w) {
@@ -486,8 +485,13 @@
             if (!comma(j - 1) && cls(j) === 'clock') {
                 full = true;
                 j++;
-                if (!comma(j - 1) && cls(j) === 'zone') j++;
-                if (!comma(j - 1) && cls(j) === 'year') j++;
+                const zoned = !comma(j - 1) && cls(j) === 'zone';
+                if (zoned) j++;
+                if (!comma(j - 1) && cls(j) === 'year') {
+                    j++;
+                    // "Thu Dec 4 07:09:20 2026 CDT": a zone after the year.
+                    if (!zoned && !comma(j - 1) && cls(j) === 'zone') j++;
+                }
             }
             return full ? { end: j, kind: 'time' } : null;
         }
@@ -528,7 +532,7 @@
         case 'mon': re = '[A-Za-z]{3,9}\\.?'; break;
         case 'num': case 'year': case 'int': re = '\\d+'; break;
         case 'clock': re = '[*.]?\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?(?:[AP]M)?'; break;
-        case 'zone': re = /\d/.test(core) ? '[+-]\\d{2}:?\\d{2}' : '[A-Z]{1,5}'; break;
+        case 'zone': re = /\d/.test(core) ? '(?:UTC|GMT)?[+-]\\d{1,2}(?::?\\d{2})?' : '[A-Z]{1,5}'; break;
         case 'unit': re = '[A-Za-z]+'; break;
         case 'compact': re = '\\d+[a-z](?:\\d+[a-z])+'; break;
         default: re = shapeOf(core);
@@ -594,6 +598,26 @@
             i = sp.end;
         }
         return out;
+    }
+
+    /**
+     * markSequence sets seqNo on the lines of a sequence-numbered list
+     * ("10 match community blue", "20 set local-preference 200"): two or
+     * more lines in a row at one indent, each led by a number, the
+     * numbers multiples of five that rise. The words after such a number
+     * are the line's rule, not its name (#516).
+     */
+    function markSequence(lines) {
+        const lead = L => (L.kind !== 'blank' && L.tokens.length >= 2 && /^\d+$/.test(L.tokens[0].text) ? Number(L.tokens[0].text) : -1);
+        for (let i = 0; i < lines.length;) {
+            let j = i + 1;
+            const n = lead(lines[i]);
+            if (n > 0 && n % 5 === 0) {
+                while (j < lines.length && lines[j].indent === lines[i].indent && lead(lines[j]) > lead(lines[j - 1]) && lead(lines[j]) % 5 === 0) j++;
+                if (j - i >= 2) for (let k = i; k < j; k++) lines[k].seqNo = true;
+            }
+            i = j;
+        }
     }
 
     /** lineInfo describes one sample line. */
@@ -1831,7 +1855,11 @@
      * Returns, per part index, the name wanted, or '' when the segment
      * has no word to give.
      */
-    function counterNames(parts) {
+    // An ACL rule's action after its sequence number ("10 permit tcp any
+    // …"): the words after the number are the rule, not its name.
+    const ACL_ACTION = /^(?:permit|deny|remark|evaluate|dynamic|reflect)$/i;
+
+    function counterNames(parts, opts = {}) {
         const seg = segmentsOf(parts);
         const vars = [];
         // A captured unit right after a number is that number's: it is
@@ -1845,11 +1873,11 @@
         const out = new Map();
         let label = [];
         const clean = ws => ws.filter(w => w && w.length > 1 && !STOPWORDS.has(w.toLowerCase()));
-        // The words after a value name it only in a counter sentence: two
-        // or more values ("0 input errors, 0 CRC"), or words that end a
-        // "," or ";" segment. A lone number before words ("10 permit tcp
-        // any …", an ACL's sequence number) keeps the old name.
-        const sentence = to => vars.length >= 2 || (to > 0 && parts[to - 1].lit !== undefined && /[,;]$/.test(parts[to - 1].lit));
+        // The words after a value name it ("135 unknown protocol drops"),
+        // but for an ACL rule's sequence number ("10 permit tcp any …") or
+        // the number leading a line of a sequence-numbered list (opts.seq,
+        // "20 set local-preference 200"): those words are the rule.
+        const ruleAfter = (idx, at) => (ACL_ACTION.test(nameWord(parts[at]) || '') && parts.slice(0, idx).every(p => p.lit === undefined || !/[A-Za-z]/.test(p.lit))) || (opts.seq && idx === vars[0] && idx === 0);
         vars.forEach((idx, n) => {
             const prevVar = n > 0 && seg[vars[n - 1]] === seg[idx];
             const nextVar = n + 1 < vars.length && seg[vars[n + 1]] === seg[idx];
@@ -1877,13 +1905,20 @@
                 return;
             }
             const after = clean(nextVar ? (UNIT_WORD.test(afterAll[0] || '') ? [afterAll[0]] : []) : afterAll).slice(0, SEGMENT_WORDS);
+            // A number opening a bracket, before a plural or a unit: the
+            // words after name it ("(988 matches)", "(updated 3 seconds
+            // ago)").
+            const bracketed = numeric && after.length > 0 && (/^[([]/.test(parts[idx].prefix || '') || (from < idx && /^[([]/.test(parts[from].lit || ''))) &&
+                (UNIT_WORD.test(after[0]) || /[a-z]s$/i.test(after[0]));
             let words = [];
-            if (before.length) {
+            if (bracketed) {
+                words = after;
+            } else if (before.length) {
                 // A number takes the one word after it that says what it
                 // counts ("MTU 1500 bytes", "Received 0 broadcasts").
                 words = before.concat(numeric && after.length === 1 ? after : []);
                 label = before;
-            } else if (after.length && sentence(to)) {
+            } else if (after.length && !ruleAfter(idx, at)) {
                 words = after.every(w => UNIT_WORD.test(w)) && label.length ? label.concat(after) : after;
             }
             out.set(idx, nameOf(words));
@@ -1950,6 +1985,9 @@
                 part.unit = true;
                 if (cores.every(c => INTERVAL_UNIT.test(c))) part.interval = true;
             }
+            // A label-less compact duration ("3d04h") is named for its
+            // kind, as a span is.
+            if (cores.every(c => COMPACT.test(c))) part.spanName = 'duration';
             return Object.assign(part, { type: colType(cores.map(tokType)) });
         }
         let re;
@@ -2048,7 +2086,7 @@
             // (counterNames, #516), prefixed with the label of a label:
             // value line; else the nearest literal word before; else the
             // lead.
-            const named = counterNames(parts);
+            const named = counterNames(parts, { seq: ls.every(l => l.seqNo) });
             let firstVar = true;
             parts.forEach((p, idx) => {
                 if (p.lit !== undefined) return;
@@ -2262,6 +2300,7 @@
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set() };
         const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
         all.forEach(markPadded);
+        all.forEach(markSequence);
         // A label padded in one place is one everywhere (one group matches
         // it), also where its words are further apart ("PCB      Version :").
         const padded = new Set(all.flat().filter(L => L.pkv).map(pkvKey));
@@ -2324,8 +2363,21 @@
         // Status Ports" and "VLAN Type SAID MTU …" in one sample, or
         // huawei's "Port-type Port-ID …" headers): it keeps that role, and
         // neither varies nor makes another line vary.
+        // Two digit-free lines that each head aligned rows (past
+        // separators) are not alike either ("Port Name Status Vlan" and
+        // "Port Name Speed Duplex", each over its rows): half or more of
+        // the line's words start or end where a row's do, and neither has
+        // a word glued to "," or ";" (a sentence, as "Encapsulation ARPA,
+        // loopback not set").
+        const sentence = X => X.tokens.some(t => /[,;]$/.test(t.text));
         all.forEach(lines => lines.forEach((L, i) => {
             if (L.kind === 'text' && lines[i + 1] && lines[i + 1].kind === 'sep' && /-{3}|={3}/.test(lines[i + 1].body)) L.overSep = true;
+            if (L.kind === 'text' && L.tokens.length >= 2 && !sentence(L)) {
+                let j = i + 1;
+                while (j < lines.length && lines[j].kind === 'sep') j++;
+                const R = lines[j];
+                if (R && (R.kind === 'text' || R.kind === 'data') && !R.kv && R.tokens.length >= 2 && !sentence(R) && 2 * alignedCount(L, R) >= L.tokens.length && aligned(L, R)) L.overRows = true;
+            }
         }));
         const inSample = new Set();
         all.forEach(lines => {
@@ -2333,10 +2385,10 @@
             lines.forEach(L => {
                 if (L.kind !== 'text' || L.tokens.length < 2 || L.overSep) return;
                 const b = L.body.replace(/\s+/g, ' ');
-                if (!seen.has(key(L))) seen.set(key(L), new Set());
+                if (!seen.has(key(L))) seen.set(key(L), new Map());
                 const prior = seen.get(key(L));
-                if (!prior.has(b) && [...prior].some(o => alike(o, b))) inSample.add(key(L));
-                if (prior.size < 8) prior.add(b);
+                if (!prior.has(b) && [...prior].some(([o, rows]) => !(rows && L.overRows) && alike(o, b))) inSample.add(key(L));
+                if (prior.size < 8) prior.set(b, (prior.get(b) !== false) && !!L.overRows);
             });
         });
         const variesInSample = L => !L.overSep && L.tokens.length >= 2 && isAnchor(L.tokens[0].text) && inSample.has(key(L));
@@ -2409,11 +2461,16 @@
         return A.tokens.length === B.tokens.length && A.tokens.every((t, k) => t.start === B.tokens[k].start);
     }
 
-    /** aligned: two or more of H's words start or end where one of R's words does. */
-    function aligned(H, R) {
+    /** alignedCount is how many of H's words start or end where one of R's words does. */
+    function alignedCount(H, R) {
         const starts = new Set(R.tokens.map(t => t.start));
         const ends = new Set(R.tokens.map(t => t.end));
-        return H.tokens.filter(t => starts.has(t.start) || ends.has(t.end)).length >= 2;
+        return H.tokens.filter(t => starts.has(t.start) || ends.has(t.end)).length;
+    }
+
+    /** aligned: two or more of H's words start or end where one of R's words does. */
+    function aligned(H, R) {
+        return alignedCount(H, R) >= 2;
     }
 
     function groupName(ctx, want) {
@@ -4441,7 +4498,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { simMatch, resolveDoubles, valueTokens, tokensOf },
+        _internal: { simMatch, resolveDoubles, valueTokens, tokensOf, counterNames, markSequence, lineInfo },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

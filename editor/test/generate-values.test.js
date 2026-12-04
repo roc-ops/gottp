@@ -409,6 +409,96 @@ test('status words are captured and never names (#518)', withEngine(async (t, br
     assert.deepEqual(records(r.samples[0].output, 'duplex').map(x => x.duplex), ['Full', 'Half'], tpl);
 }));
 
+// ------------------------------------------------------------- round 2
+
+// Two tables in one sample led by one word, with no dashed separator
+// ("Port Name Status Vlan" / "Port Name Speed Duplex"): each line heads
+// aligned rows, so each keeps its header role. Round 1 read them as one
+// varying "Port Name {{ port_name }} {{ name }}" line and the rows as
+// col2….
+const NO_DASH_HEADERS = [
+    `Port      Name     Status     Vlan
+Gi0/1     uplink   connected  10
+Gi0/2     server   notconnect 20
+
+Port      Name     Speed      Duplex
+Gi0/1     uplink   1000       full
+Gi0/2     server   auto       auto
+`,
+    `Port      Name     Status     Vlan
+Gi0/3     users    connected  30
+
+Port      Name     Speed      Duplex
+Gi0/3     users    100        half
+`,
+];
+
+test('a line over aligned rows keeps its header role though another header shares its first word (#518)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(NO_DASH_HEADERS);
+    const names = vars(tpl);
+    assert.ok(!names.some(n => /^col\d+$/.test(n)), tpl);
+    ['port', 'name', 'status', 'vlan'].forEach(n => assert.ok(names.includes(n), `${n} missing:\n${tpl}`));
+    assert.ok(!names.includes('port_name'), tpl);
+    assert.ok(voidLines(tpl).some(l => l.startsWith('Port Name Status Vlan')) && voidLines(tpl).some(l => l.startsWith('Port Name Speed Duplex')), tpl);
+    // (Both tables' rows read into one group, as on base: their columns
+    // start in the same places. Telling them apart is table work.)
+    const r = await check(bridge, NO_DASH_HEADERS, tpl);
+    assert.deepEqual(records(r.samples[0].output, 'port').map(x => x.port), ['Gi0/1', 'Gi0/2', 'Gi0/1', 'Gi0/2'], tpl);
+}));
+
+test('a lone number is named from the words after it, but for an ACL action or a sequence-numbered list (#516)', () => {
+    const { counterNames } = gc._internal;
+    const parts = (...ws) => ws.map(w => (w === '#' ? { type: 'int' } : w === '(#' ? { type: 'int', prefix: '(' } : { lit: w }));
+    const name = (ps, opts) => counterNames(ps, opts).get(ps.findIndex(p => p.lit === undefined));
+    // cisco_ios show interfaces, show ip interface; oneaccess show
+    // interfaces; cisco_nxos show interface.
+    assert.equal(name(parts('#', 'unknown', 'protocol', 'drops')), 'protocol_drops');
+    assert.equal(name(parts('#', 'unknown', 'protocols')), 'protocols');
+    assert.equal(name(parts('#', 'suppressed', 'verification', 'drops')), 'suppressed_verification_drops');
+    assert.equal(name(parts('#', 'carrier', 'transitions')), 'carrier_transitions');
+    assert.equal(name(parts('full-duplex,', '#', 'Mb/s')), 'mb_s');
+    // A number in brackets before a plural or a unit: oneaccess "deny any
+    // any (N matches)", fortinet "(updated N seconds ago)".
+    assert.equal(name(parts('deny', 'any', 'any', '(#', 'matches)')), 'matches');
+    assert.equal(name(parts('(updated', '#', 'seconds', 'ago):')), 'seconds_ago');
+    // An ACL's sequence number before its action: no name from the rule.
+    for (const w of ['permit', 'deny', 'remark', 'evaluate', 'dynamic']) assert.equal(name(parts('#', w, 'tcp', 'any', 'any')), '', w);
+    const acl = parts('#', 'deny', 'any', 'any', '(#', 'matches)');
+    assert.deepEqual([...counterNames(acl).values()], ['', 'matches']);
+    // A sequence-numbered list ("10 match …", "20 set …").
+    assert.equal(name(parts('#', 'match', 'community', 'blue'), { seq: true }), '');
+    assert.equal(name(parts('#', 'match', 'community', 'blue')), 'match_community_blue');
+});
+
+test('a sequence-numbered list is lines led by rising multiples of five at one indent (#516)', () => {
+    const { markSequence, lineInfo } = gc._internal;
+    const marks = text => {
+        const lines = text.split('\n').map((raw, i) => lineInfo(raw, 's1', i));
+        markSequence(lines);
+        return lines.map(L => !!L.seqNo);
+    };
+    assert.deepEqual(marks('route-map BLUE\n  10 match community blue\n  20 set local-preference 200\n  30 match tag red'), [false, true, true, true]);
+    // Counters are no list: not rising, not multiples of five, or alone.
+    assert.deepEqual(marks('  135 unknown protocol drops\n  2 input errors, 0 CRC'), [false, false]);
+    assert.deepEqual(marks('  30 second input rate 0 bits/sec\n  30 second output rate 0 bits/sec'), [false, false]);
+    assert.deepEqual(marks('  10 packets input\n  5 packets output'), [false, false]);
+    assert.deepEqual(marks('  10 match community blue\n    20 set local-preference 200'), [false, false]);
+});
+
+test('only listed timezones join a date-time; a zone after the year and UTC+8 do (#514)', () => {
+    const { valueTokens, tokensOf } = gc._internal;
+    const spans = l => valueTokens(l, tokensOf(l)).filter(t => t.span).map(t => t.text);
+    for (const w of ['RST', 'DST', 'MCAST', 'TRUST', 'FIRST', 'ADST']) assert.deepEqual(spans(`at 2026-12-04 07:08:17 ${w} now`), ['2026-12-04 07:08:17'], w);
+    for (const z of ['CAT', 'EAT', 'WAT', 'MSD', 'AEST', 'NZDT', 'CDT', 'UTC+8', 'GMT-05:00']) assert.deepEqual(spans(`at 2026-12-04 07:08:17 ${z} now`), [`2026-12-04 07:08:17 ${z}`], z);
+    assert.deepEqual(spans('Thu Dec 4 07:09:20 2026 CDT'), ['Thu Dec 4 07:09:20 2026 CDT']);
+    assert.deepEqual(spans('Thu Dec 4 07:09:20 CDT 2026'), ['Thu Dec 4 07:09:20 CDT 2026']);
+});
+
+test('a label-less compact duration is named duration (#514)', () => {
+    const tpl = gc.heuristicTemplate(['Port 1\n  3d04h\nPort 2\n  1d02h\n']);
+    assert.ok(vars(tpl).includes('duration') && !vars(tpl).includes('value'), tpl);
+});
+
 // ---------------------------------------------------------------- timing
 
 /** buildMs builds text's template in a worker and returns how long it took, or rejects after limitMs. */

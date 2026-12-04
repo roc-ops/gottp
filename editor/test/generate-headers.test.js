@@ -71,11 +71,11 @@ test('a statement number is named from the words before it in its own segment (#
     const t3 = gc.heuristicTemplate('slots used 4 free 12\n');
     assert.deepEqual(vars(dataLines(t3)[0]), ['slots_used', 'free'], t3);
     // A word after a number that ends its segment is its unit; with no
-    // words before the number, the words after it name it in a counter
-    // sentence (#516: "0 input errors, 0 CRC" → input_errors), but a lone
-    // number before words keeps the old name ("12 no buffer" → no).
+    // words before the number, the words after it name it (#516: "0 input
+    // errors, 0 CRC" → input_errors, "12 no buffer" → no_buffer), but for
+    // an ACL rule's sequence number ("10 permit …", generate-values).
     const t4 = gc.heuristicTemplate('MTU 1500 bytes, DLY 10 usec\n  12 no buffer\n  3 input errors, 4 CRC\n');
-    assert.deepEqual(dataLines(t4).map(vars), [['mtu_bytes', 'dly_usec'], ['no'], ['input_errors', 'crc']], t4);
+    assert.deepEqual(dataLines(t4).map(vars), [['mtu_bytes', 'dly_usec'], ['no_buffer'], ['input_errors', 'crc']], t4);
 });
 
 test('the stacked-header sample passes gate 1 and parses into named columns (#508)', withEngine(async (t, bridge) => {
