@@ -376,10 +376,11 @@ func (p *IndicatorProfile) HasBlankStart() bool { return p.hasBlankStart }
 func (p *IndicatorProfile) MatchesBlank(i int) bool { return p.Pattern(i).MatchesBlank }
 
 // Matches reports whether pattern i is matched against input. A line without
-// {{ variables }} is not: Python TTP skips it. (An unconditional set() line is
-// RoleNone in the partition but still matched, because gottp resolves its
-// value per parse there.)
-func (p *IndicatorProfile) Matches(i int) bool { return !p.Pattern(i).NoVariables }
+// {{ variables }} is not: Python TTP skips it. Nor is an unconditional set()
+// line: TTP has no regex for it, and its value is a group default (#71); a
+// match of it would only reach the source map, as a match no record took
+// (#565).
+func (p *IndicatorProfile) Matches(i int) bool { return p.Pattern(i).Role != RoleNone }
 
 // JoinMatches returns the joinmatches variables of the group by name. The map
 // is shared; callers must not modify it.
