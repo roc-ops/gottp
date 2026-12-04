@@ -29,6 +29,12 @@ func TestDashedIPv6NamesFlagged(t *testing.T) {
 		{"notes/arp-2600--1-0.txt", "2600--1-0"},
 		{"notes/show-ipv6-neighbor-2600-1700-ab-5.txt", "2600-1700-ab-5"},
 		{"notes/ping-fd12-3456-789a-5.txt", "fd12-3456-789a-5"},
+		{"notes/ping-2a02-1234-ab-5.txt", "2a02-1234-ab-5"},
+		{"notes/ping-2001-1234-ab-5.txt", "2001-1234-ab-5"},
+		// A full address in a stretch of nine groups or more: the window
+		// of eight from an allocated first group.
+		{"notes/2600-1700-ab12-cd34-ef56-1234-5678-9abc-64.txt", "2600-1700-ab12-cd34-ef56-1234-5678-9abc"},
+		{"notes/be-2600-1700-ab12-cd34-ef56-1234-5678-9abc.txt", "2600-1700-ab12-cd34-ef56-1234-5678-9abc"},
 		{pdir + "/samples/fd12-3456--1.txt", "fd12-3456--1"},
 		// "show ipv6 neighbor fd12:3456:789a:1:0:0:0:5" with its spaces and
 		// colons cleaned to dashes.
@@ -63,6 +69,10 @@ func TestDashedIPv6NamesNotFlagged(t *testing.T) {
 		"1-2-3-a", "17-3-4a", "15-2-4-m11", "21-4r3-s2", "c9300-48p-uplinks", "2960x-48fpd-l",
 		"show-interfaces-hundredgige0-0-0-10", "show-interfaces-xe-0-0-1-0", "abc-def-a-b-c-d-e1",
 		"2600-1700-12-34", "3000-1234-5678-9",
+		// Dates and model numbers: a collapsed "::" is read only from a
+		// first group in allocated or unique-local space.
+		"show-ver-2024-12-03-a", "capture-2025-01-02-dc1", "2024-dec-15-1", "3850-01-02-ab",
+		"2020-01-02-ab", "3fff-1234-ab-5", "2400-cafe", "2026-12-03-1a2b",
 	} {
 		t.Run(name, func(t *testing.T) {
 			fs := textLib("nothing\n")

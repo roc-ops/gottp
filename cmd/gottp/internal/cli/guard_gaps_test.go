@@ -78,3 +78,45 @@ func TestTemplateCopyOfSampleValueBlocks(t *testing.T) {
 		t.Fatalf("gottp guard after accepting the copy: %+v", r)
 	}
 }
+
+// #543 round 1: a prompt's device name in a failing sample leaves in the
+// failure report's input: gottp test --format json and --reports block
+// (exit 3) and print or write nothing of it, until it is accepted for the
+// sample; a multi-input parser's capture (inputs) too.
+func TestFailureReportPromptNameBlocks(t *testing.T) {
+	const name = "kilo-core-5"
+	// --reports prints the text view too, which is local display and not
+	// guarded: only its block message is checked.
+	blocked := func(label string, r result) {
+		t.Helper()
+		shown := r.stdout + r.stderr
+		if strings.Contains(label, "--reports") {
+			shown = r.stderr
+		}
+		if r.code != 3 || strings.Contains(shown, name) {
+			t.Fatalf("%s: want exit 3 without the name: %+v", label, r)
+		}
+	}
+	root := testLibrary(t)
+	writeTree(t, root, map[string]string{gSample: name + "#show interfaces brief\nGi0/0 198.51.100.9 up\n"})
+	blocked("test --format json", runTest(t, root, "--format", "json"))
+	out := filepath.Join(t.TempDir(), "reports.json")
+	blocked("test --reports", runTest(t, root, "--reports", out))
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatal("blocked reports were written")
+	}
+	if r := run(t, root, "guard", "accept", gSample, "--value", name, "--kind", "hostname", "--reason", "lab", "--by", "Test Person"); r.code != 0 {
+		t.Fatalf("accept: %+v", r)
+	}
+	if r := runTest(t, root, "--format", "json"); r.code != 1 {
+		t.Fatalf("test --format json after the acceptance: %+v", r)
+	}
+	if r := runTest(t, root, "--reports", out); r.code != 1 {
+		t.Fatalf("test --reports after the acceptance: %+v", r)
+	}
+
+	root = multiInputLibrary(t)
+	writeTree(t, root, map[string]string{miParser + "/samples/edge-1/interfaces.txt": name + "#show interfaces brief\nGi0/0 192.0.2.1 down\nGi0/1 198.51.100.7 down\n"})
+	blocked("multi-input test --format json", runTest(t, root, "--format", "json"))
+	blocked("multi-input test --reports", runTest(t, root, "--reports", filepath.Join(t.TempDir(), "reports.json")))
+}

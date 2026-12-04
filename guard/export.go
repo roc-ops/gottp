@@ -339,9 +339,29 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 	}
 	s.patternJSON(name, data, leaves, ctxOf)
 
+	pos := newPositions(data)
+	// A command-line prompt's device name in the texts a report carries
+	// (its input or inputs, its context samples') is a host name, as in
+	// the library's samples (promptFindings), scoped to the sample.
+	for _, l := range leaves {
+		if l.isKey || l.number {
+			continue
+		}
+		i, rest := reportAt(l.pointer)
+		if i < 0 || !reportText(rest) {
+			continue
+		}
+		c := ctxOf(l)
+		line, col := pos.at(l.offset)
+		for _, ln := range strings.Split(l.value, "\n") {
+			for _, p := range linePrompts(strings.TrimSuffix(ln, "\r")) {
+				s.add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: KindHostname, Layer: LayerPattern, value: p.names[0], scopes: c.scopes, parserDir: c.parserDir})
+			}
+		}
+	}
+
 	// The field layer: each report's input and context samples through its
 	// template, and its approved output and output by key.
-	pos := newPositions(data)
 	for i, e := range reports {
 		before := len(s.findings)
 		r := e.report
@@ -451,21 +471,34 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 				}
 			}
 		}
+		var carried []jsonLeaf
 		for _, l := range leaves {
-			if l.isKey || l.number || (l.pointer != prefix+"template" && l.pointer != prefix+"schema") {
-				continue
-			}
-			c := ctxOf(l)
-			line, col := pos.at(l.offset)
-			for _, v := range values {
-				for _, sp := range copySpans(l.value, v.FoundValue) {
-					s.add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: l.value[sp[0]:sp[1]], scopes: c.scopes, parserDir: c.parserDir})
-				}
+			if !l.isKey && !l.number && (l.pointer == prefix+"template" || l.pointer == prefix+"schema") {
+				carried = append(carried, l)
 			}
 		}
+		copiesInLeaves(carried, values, func(l jsonLeaf, v sampleValue, copy string) {
+			c := ctxOf(l)
+			line, col := pos.at(l.offset)
+			s.add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: copy, scopes: c.scopes, parserDir: c.parserDir})
+		})
 	}
 	s.finish()
 	return res, nil
+}
+
+// reportText reports whether a pointer within a failure report is a
+// sample text it carries: its input, one of its inputs, or a context
+// sample's input or one of its inputs.
+func reportText(rest string) bool {
+	parts := strings.Split(strings.TrimPrefix(rest, "/"), "/")
+	switch {
+	case len(parts) == 1 && parts[0] == "input", len(parts) == 2 && parts[0] == "inputs":
+		return true
+	case len(parts) >= 3 && parts[0] == "context_samples":
+		return len(parts) == 3 && parts[2] == "input" || len(parts) == 4 && parts[2] == "inputs"
+	}
+	return false
 }
 
 // fileExists reports whether name is a file of fsys.

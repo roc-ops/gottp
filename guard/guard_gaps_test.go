@@ -273,3 +273,52 @@ func TestExportFailureReportsFindsValueInTemplate(t *testing.T) {
 		t.Fatalf("accepted for both: %v %v", err, summary(res))
 	}
 }
+
+// #543 round 1: a device's default name as a sample value ("Router",
+// "Switch") stands for ordinary template text, so it isn't looked for in
+// the parser's other files, as the prompt rule doesn't take it either.
+func TestScanGenericSampleValuesNotLookedFor(t *testing.T) {
+	for _, v := range []string{"Router", "Switch", "localhost", "firewall", "HUAWEI"} {
+		tmpl := "<group name=\"ver\">\ndevice {{ dev }} up\n</group>\n<doc>\nThe " + v + " prompt.\n</doc>\n"
+		fs := lib("sensitive:\n  ver.dev: hostname\n", tmpl, "device "+v+" up\n", "", map[string]string{pdir + "/notes.md": v + " notes\n"})
+		for _, f := range scan(t, fs).Findings {
+			if !strings.Contains(f.File, "/samples/") && !strings.Contains(f.File, "/expected/") {
+				t.Errorf("%s: finding in %s", v, f.File)
+			}
+		}
+	}
+}
+
+// #543 round 1: a prompt's device name in a failure report's input,
+// inputs or context samples is a host name finding of the export, scoped
+// to the sample it came from, as in the library (#531).
+func TestExportFailureReportsFlagsPromptNames(t *testing.T) {
+	fs := failingLib("kilo-core-5#show arp\nGi0/0 198.51.100.7 other.example.org\n", "edge.example.org")
+	rs := reports(t, fs)
+	_, res, err := guard.ExportFailureReports(fs, "reports.json", rs)
+	if _, blocked := guard.IsBlocked(err); !blocked {
+		t.Fatalf("not blocked: %v %v", err, summary(res))
+	}
+	var got []string
+	for _, f := range res.Findings {
+		if f.Kind == guard.KindHostname {
+			got = append(got, f.Pointer)
+		}
+		if strings.Contains(f.String(), "kilo") {
+			t.Fatalf("value shown: %s", f.String())
+		}
+	}
+	if strings.Join(got, " ") != "/0/input" {
+		t.Fatalf("hostname findings at %v: %v", got, summary(res))
+	}
+	// Accepted for the sample, it passes.
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("kilo-core-5", guard.KindHostname, "samples/edge-1.txt")))}
+	if _, res, err := guard.ExportFailureReports(fs, "reports.json", rs); err != nil {
+		t.Fatalf("accepted: %v %v", err, summary(res))
+	}
+	// Accepted for another file only, it still blocks.
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("kilo-core-5", guard.KindHostname, "template.ttp")))}
+	if _, _, err := guard.ExportFailureReports(fs, "reports.json", rs); err == nil {
+		t.Fatal("an acceptance of template.ttp unblocked the sample's prompt")
+	}
+}

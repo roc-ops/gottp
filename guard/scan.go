@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1105,9 +1106,14 @@ func (s *scanner) sampleValues(dir string) []sampleValue {
 // counts (FinalValue: a host name, domain, email, secret, serial, AS number
 // of four digits or more, or a host-shaped value of any kind), or an
 // address or MAC, of four characters or more and not all digits (byValue).
-// An ordinary word of a description or username, and a short or
-// all-digit value, stand for too much else.
+// An ordinary word of a description or username, a short or all-digit
+// value, and a device's default name ("Router", "Switch": genericPrompts,
+// genericLabels, which the prompt rule doesn't take either) stand for too
+// much else.
 func copySought(v FoundValue) bool {
+	if l := strings.ToLower(strings.TrimSpace(v.Value)); genericPrompts[l] || genericLabels[l] {
+		return false
+	}
 	switch v.Kind {
 	case KindIPv4, KindIPv6, KindMAC:
 		return byValue(v.Value)
@@ -1117,32 +1123,14 @@ func copySought(v FoundValue) bool {
 	return FinalValue(v) && byValue(v.Value)
 }
 
-// copySpans returns where text holds a copy of v as the anonymizer's
-// leftover rule counts one (HoldsCopy), as [start, end) byte offsets.
-func copySpans(text string, v FoundValue) [][2]int {
-	if v.Kind == KindASN {
-		var out [][2]int
-		for _, at := range numberAt(text, v.Value) {
-			out = append(out, [2]int{at, at + len(v.Value)})
-		}
-		return out
-	}
-	var out [][2]int
-	for _, m := range newFoldText(text).matches(v.Value) {
-		if GlueChecked(v.Kind, v.Value) || bounded(text, m[0], m[1]) {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
 // copyFindings flags, in a file of the parser in dir other than its
 // samples and approved outputs (its template, schema, manifest, notes,
 // version evidence, or an outgoing file made from them), each copy of a
 // value its samples hold (sampleValues), as a field layer finding: a
 // value a person typed into the template's literal text leaves with it.
 // A JSON file is searched string by string; ctx, when set, scopes the
-// findings (an outgoing file).
+// findings (an outgoing file). The file is read once for all the values
+// (copyText).
 func (s *scanner) copyFindings(name string, data []byte, dir string, ctx *leafCtx) {
 	values := s.sampleValues(dir)
 	if len(values) == 0 {
@@ -1157,27 +1145,68 @@ func (s *scanner) copyFindings(name string, data []byte, dir string, ctx *leafCt
 	}
 	if strings.HasSuffix(name, ".json") {
 		if leaves, err := walkJSON(text); err == nil {
-			pos := newPositions(text)
+			var strs []jsonLeaf
 			for _, l := range leaves {
-				if l.number {
-					continue
-				}
-				line, col := pos.at(l.offset)
-				for _, v := range values {
-					for _, sp := range copySpans(l.value, v.FoundValue) {
-						add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: l.value[sp[0]:sp[1]]})
-					}
+				if !l.number {
+					strs = append(strs, l)
 				}
 			}
+			pos := newPositions(text)
+			copiesInLeaves(strs, values, func(l jsonLeaf, v sampleValue, copy string) {
+				line, col := pos.at(l.offset)
+				add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: copy})
+			})
 			return
 		}
 	}
 	pos := newPositions(text)
+	ct := newCopyText(string(text))
 	for _, v := range values {
-		for _, sp := range copySpans(string(text), v.FoundValue) {
+		for _, sp := range ct.copySpansIn(v.FoundValue, nil) {
 			line, col := pos.at(sp[0])
 			add(Finding{File: name, Line: line, Column: col, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: string(text[sp[0]:sp[1]])})
 		}
+	}
+}
+
+// copiesInLeaves calls found for each copy of each of values in the JSON
+// strings leaves, in leaf order and, within a leaf, in values' order: the
+// strings are joined and read once (copyText), each match judged within
+// its own string.
+func copiesInLeaves(leaves []jsonLeaf, values []sampleValue, found func(l jsonLeaf, v sampleValue, copy string)) {
+	if len(leaves) == 0 || len(values) == 0 {
+		return
+	}
+	strs := make([]string, len(leaves))
+	for i, l := range leaves {
+		strs[i] = l.value
+	}
+	joined, starts := joinedLeaves(strs)
+	leafAt := func(at int) int {
+		i, ok := slices.BinarySearch(starts, at)
+		if !ok {
+			i--
+		}
+		return i
+	}
+	within := func(at int) (string, int) {
+		i := leafAt(at)
+		return strs[i], starts[i]
+	}
+	type copyAt struct {
+		leaf, value, start int
+		copy               string
+	}
+	var all []copyAt
+	ct := newCopyText(joined)
+	for vi, v := range values {
+		for _, sp := range ct.copySpansIn(v.FoundValue, within) {
+			all = append(all, copyAt{leafAt(sp[0]), vi, sp[0], joined[sp[0]:sp[1]]})
+		}
+	}
+	slices.SortStableFunc(all, func(a, b copyAt) int { return a.leaf - b.leaf })
+	for _, c := range all {
+		found(leaves[c.leaf], values[c.value], c.copy)
 	}
 }
 

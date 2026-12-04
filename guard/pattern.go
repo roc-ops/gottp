@@ -492,14 +492,17 @@ func dashedHits(name string, skipAddr bool) []hit {
 //   - compressed, with one "--": it parses as an IPv6 address, has two
 //     groups or more, and one of them is 3 or 4 characters with a decimal
 //     digit (2001-db8--1, 2600--1-0; not cafe--babe or a1--b2);
-//   - full: exactly eight groups, one with a decimal digit
-//     (fd12-3456-789a-1-0-0-0-5);
+//   - full: eight groups, one with a decimal digit
+//     (fd12-3456-789a-1-0-0-0-5); in a stretch of nine or more, the
+//     first window of eight from an allocated first group
+//     (allocatedFirstGroup), else the first window of eight
+//     (2600-1700-ab12-cd34-ef56-1234-5678-9abc-64);
 //   - a compressed address whose "::" the names cleanup rule collapsed into
-//     one dash: four to seven groups from a 4-digit first group of a
-//     global unicast (2000::/3) or unique local (fc00::/7) address to the
-//     stretch's end, with a hex letter among them
-//     (show-ipv6-neighbor-2600-1700-ab-5; not 2026-12-03-1405 or
-//     2600-1700-12-34).
+//     one dash: four to seven groups to the stretch's end, from a first
+//     group in allocated or unique-local space (allocatedFirstGroup: 2001,
+//     2003, 24xx, 26xx, 28xx, 2axx, 2cxx, fcxx, fdxx), with a hex letter
+//     among them (show-ipv6-neighbor-2600-1700-ab-5; not 2026-12-03-1405,
+//     show-ver-2024-12-03-a, 3850-01-02-ab or 2600-1700-12-34).
 //
 // The addresses the guard never flags are left out; for a collapsed one,
 // the range is judged with the "::" at its end.
@@ -617,20 +620,38 @@ func dashedIPv6In(name string, labels []string, offs []int) (hit, bool) {
 		}
 		return h, true
 	}
-	if len(groups) == 8 && fullIPv6Groups(groups) {
-		v := strings.Join(groups, ":")
-		if reportableIPv6(v) {
-			return hit{col: offs[lo], value: value(lo, hi), kind: KindIPv6}, true
+	if len(groups) >= 8 {
+		// A full address: the stretch's eight groups, or, in a longer
+		// stretch ("…-9abc-64", "be-2600-…"), the first window of eight
+		// from an allocated first group, else the first window of eight.
+		full := func(i int) bool {
+			w := groups[i : i+8]
+			return fullIPv6Groups(w) && reportableIPv6(strings.Join(w, ":"))
 		}
-		return hit{}, false
+		at := -1
+		for i := 0; i+8 <= len(groups) && at < 0; i++ {
+			if allocatedFirstGroup(groups[i]) && full(i) {
+				at = i
+			}
+		}
+		for i := 0; i+8 <= len(groups) && at < 0; i++ {
+			if full(i) {
+				at = i
+			}
+		}
+		if at >= 0 {
+			return hit{col: offs[lo+at], value: value(lo+at, lo+at+8), kind: KindIPv6}, true
+		}
+		if len(groups) == 8 {
+			return hit{}, false
+		}
 	}
 	for i := 0; i < len(groups); i++ {
 		n := len(groups) - i
 		if n < 4 || n > 7 {
 			continue
 		}
-		g := strings.ToLower(groups[i])
-		if len(g) != 4 || !(g[0] == '2' || g[0] == '3' || g[0] == 'f' && (g[1] == 'c' || g[1] == 'd')) {
+		if !allocatedFirstGroup(groups[i]) {
 			continue
 		}
 		if !strings.ContainsAny(strings.ToLower(strings.Join(groups[i:], "")), "abcdef") {
@@ -642,6 +663,25 @@ func dashedIPv6In(name string, labels []string, offs []int) (hit, bool) {
 		return hit{col: offs[lo+i], value: value(lo+i, hi), kind: KindIPv6}, true
 	}
 	return hit{}, false
+}
+
+// allocatedFirstGroup reports whether a dashed group is a first group of
+// the space the registries allocate addresses from (2001, 2003, 24xx,
+// 26xx, 28xx, 2axx, 2cxx) or of unique-local addresses (fcxx, fdxx): the
+// only first groups a collapsed "::" is read from, so a date
+// (2024-12-03-a) or a model number (3850-01-02-ab) isn't an address.
+func allocatedFirstGroup(g string) bool {
+	g = strings.ToLower(g)
+	if len(g) != 4 || !isHex(g[2]) || !isHex(g[3]) {
+		return false
+	}
+	switch g[:2] {
+	case "24", "26", "28", "2a", "2c", "fc", "fd":
+		return true
+	case "20":
+		return g == "2001" || g == "2003"
+	}
+	return false
 }
 
 // fullIPv6Groups reports whether eight dashed groups are plausibly a full

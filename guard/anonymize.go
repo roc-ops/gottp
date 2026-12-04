@@ -1867,18 +1867,24 @@ func numberAt(text, n string) []int {
 		}
 		s, e := from+i, from+i+len(n)
 		from = s + 1
-		if s > 0 && isDigit(text[s-1]) || e < len(text) && isDigit(text[e]) {
-			continue
+		if numberHere(text, s, e) {
+			out = append(out, s)
 		}
-		if s >= 2 && (text[s-1] == '.' || text[s-1] == ':') && isHex(text[s-2]) {
-			continue
-		}
-		if e+1 < len(text) && (text[e] == '.' || text[e] == ':') && isHex(text[e+1]) {
-			continue
-		}
-		if !asnContext(text[:s]) {
-			continue
-		}
-		out = append(out, s)
 	}
+}
+
+// numberHere reports whether the number at text[s:e] is an AS number as
+// numberAt counts one: not part of a longer number or an address, and
+// after "AS" or a BGP keyword (asnContext).
+func numberHere(text string, s, e int) bool {
+	if s > 0 && isDigit(text[s-1]) || e < len(text) && isDigit(text[e]) {
+		return false
+	}
+	if s >= 2 && (text[s-1] == '.' || text[s-1] == ':') && isHex(text[s-2]) {
+		return false
+	}
+	if e+1 < len(text) && (text[e] == '.' || text[e] == ':') && isHex(text[e+1]) {
+		return false
+	}
+	return asnContext(text[:s])
 }
