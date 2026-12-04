@@ -46,10 +46,23 @@ test('readEditorOptions: source maps default on; old stored false is ignored onc
     assert.deepEqual(S.readEditorOptions('{"v":2,"sourceMapsEnabled":true,"sourceMapColors":{"a":{"color":"#007acc","opacity":20}}}').sourceMapColors, { a: { color: '#007acc', opacity: 20 } });
     assert.equal(S.readEditorOptions('null').sourceMapsEnabled, true);
     assert.equal(S.readEditorOptions('{"v":2,"sourceMapColors":[1]}').sourceMapColors, undefined);
-    assert.equal(S.OPTIONS_VERSION, 2);
+    assert.equal(S.OPTIONS_VERSION, 3);
+    // v2 options still keep their source-map choice, and say which version they are.
+    assert.equal(S.readEditorOptions('{"v":3,"sourceMapsEnabled":false}').sourceMapsEnabled, false);
+    assert.equal(S.readEditorOptions('{"v":2,"sourceMapsEnabled":false}').version, 2);
+    assert.equal(S.readEditorOptions('{"v":3}').version, 3);
+    assert.equal(S.readEditorOptions('{"sourceMapsEnabled":false}').version, 0);
+    assert.equal(S.readEditorOptions(null).version, 0);
 });
 test('readEditorOptions keeps only well-formed colours', () => {
     const o = S.readEditorOptions('{"v":2,"sourceMapColors":{"matchedGutter":null,"groupHighlight":{"color":"#ffa500","opacity":15},"x":{"color":"red","opacity":1},"y":{"color":"#00ff00","opacity":"9"}}}');
     assert.deepEqual(o.sourceMapColors, { groupHighlight: { color: '#ffa500', opacity: 15 } });
     assert.equal(S.readEditorOptions('{"v":2,"sourceMapColors":{"matchedGutter":7}}').sourceMapColors, undefined);
+});
+
+test('fileOptionsVersion reads a config or workspace file\'s options version (#571)', () => {
+    assert.equal(S.fileOptionsVersion({ optionsVersion: 3, version: '1.0' }), 3);
+    assert.equal(S.fileOptionsVersion({ version: '1.0' }), 0);
+    assert.equal(S.fileOptionsVersion({ optionsVersion: '3' }), 0);
+    assert.equal(S.fileOptionsVersion(null), 0);
 });
