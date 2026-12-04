@@ -110,7 +110,7 @@ type Failure struct {
 
 // sampleInput is the input name a single-command parser's sample is
 // parsed as.
-const sampleInput = "Default_Input"
+const sampleInput = DefaultInput
 
 // sampleCapture is one text of a sample the engine parses: a
 // single-command parser's one text (input sampleInput, label ""), or one

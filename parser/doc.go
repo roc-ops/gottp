@@ -30,7 +30,9 @@
 // template's yang= bindings from the template and every sample's output, and
 // returns them as files. Parser.Approve, a person step never offered over
 // MCP, returns the approved outputs and the stamped manifest (StampManifest)
-// to write, as an ApproveResult. See docs/PARSER_LIBRARY.md.
+// to write, as an ApproveResult. Parser.InputsFrom builds the gottp.Inputs a
+// consumer parses with from captures keyed by full command. See
+// docs/PARSER_LIBRARY.md.
 //
 // The package reads through io/fs.FS and never writes.
 package parser

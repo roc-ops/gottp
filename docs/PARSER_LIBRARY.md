@@ -2,7 +2,7 @@
 
 A **parser library** is a folder of self-validating parsers arranged by platform, then software version, then command. A **self-validating parser** is a template, an optional schema, its samples, the approved output for each sample, and a manifest saying what it is for and how it was made. Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
 
-This page describes format version 1 of the folders and files (and format version 2, the [multi-input parsers](#multi-input-parsers) in progress), the rules the loader enforces, the library digest, and the `gottp` command. The Go API is in the packages `github.com/roc-ops/gottp/parser`, `github.com/roc-ops/gottp/library` and `github.com/roc-ops/gottp/guard` (the sample guard).
+This page describes format version 1 of the folders and files (and format version 2, the [multi-input parsers](#multi-input-parsers)), the rules the loader enforces, the library digest, and the `gottp` command. The Go API is in the packages `github.com/roc-ops/gottp/parser`, `github.com/roc-ops/gottp/library` and `github.com/roc-ops/gottp/guard` (the sample guard).
 
 ## Layout
 
@@ -170,7 +170,7 @@ Every error names its file, relative to the library root. `library.Load` checks 
 
 ## Multi-input parsers
 
-> **In progress.** Slices 1 to 7 of eight of [#477](https://github.com/roc-ops/gottp/issues/477) are in: gottp loads multi-input parsers, checks them (gate 1, gate 2 and the compare), parses a set of captures with them, takes the person steps on them (approve, stamp, `sample add` and `parser new`), the sample guard and the anonymizer work over their sample sets, so exports carry them, it infers their schema and carries them in schema bundles, MCP serves them ([MCP and multi-input parsers](#mcp-and-multi-input-parsers)), and the editor opens, edits, saves and approves them ([The editor and multi-input parsers](#the-editor-and-multi-input-parsers)). The lookup index (`ParsersFor`/`InputsFrom`) is the last slice.
+Multi-input parsers are complete: all eight slices of [#477](https://github.com/roc-ops/gottp/issues/477) are in (#477 closes when `parser-library` reaches `main`). gottp loads multi-input parsers, checks them (gate 1, gate 2 and the compare), parses a set of captures with them, takes the person steps on them (approve, stamp, `sample add` and `parser new`); the sample guard and the anonymizer work over their sample sets, so exports carry them; it infers their schema and carries them in schema bundles; MCP serves them ([MCP and multi-input parsers](#mcp-and-multi-input-parsers)); the editor opens, edits, saves and approves them ([The editor and multi-input parsers](#the-editor-and-multi-input-parsers)); and a consumer finds the parsers it can run, of either kind, with the lookup index ([Finding the parsers for a device's captures](#finding-the-parsers-for-a-devices-captures)).
 
 A multi-input parser reads the output of several commands from one device, together, into one output document. Its template routes each top-level group to exactly one input with the group attribute `input="<name>"`. The output holds one element per input, in the order the template's top-level groups first name the inputs (as gottp and Python TTP both order them; it is not the input names' order). So moving a group above another reorders the output, and the approved outputs must be approved again.
 
@@ -277,6 +277,54 @@ The loader also fails on, for a multi-input parser: a file directly under `sampl
   ```
 
   A single-command parser's entry has neither key, so a bundle without a multi-input parser is byte for byte what it was, and `format_version` stays 1.
+
+### Finding the parsers for a device's captures
+
+A consumer that holds the captured output of some commands from one device, and knows the device's platform and software version, asks the library which parsers it can run, and builds each one's inputs, with two read-only calls:
+
+```go
+// ParsersFor returns the parsers of platform/softwareVersion runnable with the
+// captures the caller has: each single-command parser whose command is in have,
+// and each multi-input parser whose every input command is in have.
+func (l *library.Library) ParsersFor(platform, softwareVersion string, have []string) []*parser.Parser
+// InputsFrom builds the Inputs map for p from captures keyed by full command.
+func (p *parser.Parser) InputsFrom(captures map[string]string) (gottp.Inputs, error)
+```
+
+- **Platform and software version** match by their cleaned form ([the cleanup rule](#names-the-cleanup-rule), as `parser new` names the folders): `"Example OS"` and `"1.2(3)A"`, the folder names `example-os` and `1-2-3-a`, or any spelling that cleans to them find the same parsers. The loader refuses two spellings that clean to one folder, so the cleaned form is unambiguous. Only that version's folder is searched: a parser filed under `unknown` isn't returned for a known version, nor the other way round.
+- **Commands** match exactly as the manifest writes them (`command`, and each command under `inputs`): no case folding, no whitespace trimming, no abbreviation or alias expansion, so `Show Version`, `show  version` and `show version\n` are not `show version`. Normalising what a device was sent is the consumer's job. Commands in `have` that no parser reads, and repeats, are ignored.
+- **What is returned:** each single-command parser whose `command` is in `have`, and each multi-input parser whose every input's command is in `have` (one missing input and it isn't returned). Both kinds can be returned for one command: `show version` alone finds the `show-version` parser, and with `show interfaces brief` too it finds `interfaces-with-version` as well. They come sorted by parser folder, whatever order `have` is in; `nil` when none match. Parsers that failed to load, or whose `platform.yaml` is broken, are never returned.
+- **`InputsFrom`** maps a single-command parser's capture to the engine's default input (`parser.DefaultInput`, `Default_Input`), and each of a multi-input parser's declared inputs to its command's capture, under the input's name (the name the template's `input=` routes by). An empty capture is kept: a command that printed nothing. Captures of other commands are ignored. A missing capture is a `*parser.MissingCapturesError` naming every missing command, sorted.
+- The map is what `(*gottp.CompiledTemplate).Parse` takes. `InputsFrom` doesn't parse or run the gates; compile `p.Template` with `gottp.CompileOptions{Sandbox: true}`, as the gates do, and parse. Both calls only read the loaded library.
+
+```go
+lib, err := library.Load(os.DirFS("parsers"))
+if err != nil {
+	return err
+}
+// captures: full command -> captured output, from one device.
+have := make([]string, 0, len(captures))
+for cmd := range captures {
+	have = append(have, cmd)
+}
+for _, p := range lib.ParsersFor(platform, softwareVersion, have) {
+	inputs, err := p.InputsFrom(captures)
+	if err != nil {
+		return err
+	}
+	ct, err := gottp.CompileTemplateWithOptions(string(p.Template), &gottp.CompileOptions{Sandbox: true})
+	if err != nil {
+		return err
+	}
+	out, err := ct.Parse(inputs, nil, nil)
+	if err != nil {
+		return err
+	}
+	use(p, out) // p.Dir names the parser; p.Manifest.Title() is its command or name
+}
+```
+
+The runnable version is `ExampleLibrary_ParsersFor` in `library/example_lookup_test.go`, over `testdata/multi-input-library`.
 
 ### The editor and multi-input parsers
 
