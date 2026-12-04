@@ -308,7 +308,7 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 		return broken("library %s: %v", root, err)
 	}
 	paths, _ := selectionPaths(pos)
-	res, err := guard.Anonymize(os.DirFS(root), &guard.AnonymizeOptions{Key: key, Paths: paths, By: *by, At: at})
+	res, err := guard.Anonymize(os.DirFS(root), &guard.AnonymizeOptions{Key: key, Paths: paths, By: *by, At: at, CheckOtherFiles: true})
 	if err != nil {
 		return broken("%v", err)
 	}
