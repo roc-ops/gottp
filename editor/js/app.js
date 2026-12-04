@@ -1261,30 +1261,14 @@ class GottpEditor {
         
         if (names.length === 0) {
             this.showNotification('No saved workspaces', 'warning');
-            return;
+            return Promise.resolve();
         }
         
         const name = prompt(`Enter workspace name to load:\n\nAvailable: ${names.join(', ')}`);
         if (!name || !workspaces[name]) {
-            return;
+            return Promise.resolve();
         }
-        
-        const workspace = workspaces[name];
-        templateEditor.setValue(workspace.template || '');
-        this.setInputs(workspace.inputs);
-        
-        this.state.template = workspace.template || '';
-        this.state.variables = workspace.variables || null;
-        this.state.lookups = workspace.lookups || {};
-        this.state.compiledTemplate = null;
-        
-        this.saveStateToStorage();
-        this.refreshContextPanel();
-        this.showNotification(`Workspace "${name}" loaded`, 'success');
-        
-        if (this.state.autoProcess) {
-            this.process();
-        }
+        return this.applyWorkspace(workspaces[name], name);
     }
     
     showWorkspaceManageModal() {
@@ -1345,23 +1329,35 @@ class GottpEditor {
         this.showModal('workspace-manage-modal');
     }
     
-    async loadWorkspaceByName(name) {
+    loadWorkspaceByName(name) {
         const workspaces = this.getWorkspaces();
-        if (!workspaces[name]) return;
-        
-        const workspace = workspaces[name];
+        if (!workspaces[name]) return Promise.resolve();
+        return this.applyWorkspace(workspaces[name], name);
+    }
+    
+    /**
+     * applyWorkspace restores a saved workspace: File → Load workspace… and
+     * the Manage workspaces modal both load through it, so a workspace
+     * loads the same either way (#574). It sets the template, inputs,
+     * variables and lookups; the YANG modules (none clears the ones loaded
+     * before); the source-map on/off setting; each theme's custom highlight
+     * colours, read at the workspace's optionsVersion; and word wrap.
+     */
+    async applyWorkspace(workspace, name) {
         templateEditor.setValue(workspace.template || '');
         this.setInputs(workspace.inputs);
         
         this.state.template = workspace.template || '';
         this.state.variables = workspace.variables || null;
         this.state.lookups = workspace.lookups || {};
-        this.state.yangModules = workspace.yangModules || {};
+        this.state.yangModules = {};
         this.state.compiledTemplate = null;
         
         // Restore YANG modules to the UI (async)
-        if (workspace.yangModules) {
+        if (workspace.yangModules && Object.keys(workspace.yangModules).length > 0) {
             await this.restoreYANGModules(workspace.yangModules);
+        } else {
+            this.updateYANGModulesList();
         }
         
         // Restore debug settings
@@ -1377,25 +1373,19 @@ class GottpEditor {
         
         // Restore word wrap settings
         if (workspace.wordWrap) {
-            if (workspace.wordWrap.input !== undefined) {
-                localStorage.setItem('wordWrap_input', workspace.wordWrap.input ? 'on' : 'off');
-                document.getElementById('input-word-wrap').checked = workspace.wordWrap.input;
-                if (inputEditor) {
-                    inputEditor.updateOptions({ wordWrap: workspace.wordWrap.input ? 'on' : 'off' });
+            const editors = { input: inputEditor, template: templateEditor, output: outputEditor };
+            for (const pane of ['input', 'template', 'output']) {
+                const on = workspace.wordWrap[pane];
+                if (on === undefined) {
+                    continue;
                 }
-            }
-            if (workspace.wordWrap.template !== undefined) {
-                localStorage.setItem('wordWrap_template', workspace.wordWrap.template ? 'on' : 'off');
-                document.getElementById('template-word-wrap').checked = workspace.wordWrap.template;
-                if (templateEditor) {
-                    templateEditor.updateOptions({ wordWrap: workspace.wordWrap.template ? 'on' : 'off' });
+                localStorage.setItem(`wordWrap_${pane}`, on ? 'on' : 'off');
+                const box = document.getElementById(`${pane}-word-wrap`);
+                if (box) {
+                    box.checked = on;
                 }
-            }
-            if (workspace.wordWrap.output !== undefined) {
-                localStorage.setItem('wordWrap_output', workspace.wordWrap.output ? 'on' : 'off');
-                document.getElementById('output-word-wrap').checked = workspace.wordWrap.output;
-                if (outputEditor) {
-                    outputEditor.updateOptions({ wordWrap: workspace.wordWrap.output ? 'on' : 'off' });
+                if (editors[pane]) {
+                    editors[pane].updateOptions({ wordWrap: on ? 'on' : 'off' });
                 }
             }
         }
