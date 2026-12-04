@@ -1,6 +1,8 @@
 package guard
 
 import (
+	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 )
@@ -117,22 +119,104 @@ func (ct *copyText) matches(sub string) [][2]int {
 // leftover rule counts one (HoldsCopy), as [start, end) byte offsets;
 // within, when set, gives the text a match is judged in (a JSON string
 // among others) and its offset in ct.
+// An address or MAC is looked for in each of its usual spellings
+// (spellings), in order of where the copies stand.
 func (ct *copyText) copySpansIn(v FoundValue, within func(at int) (string, int)) [][2]int {
 	var out [][2]int
-	for _, m := range ct.matches(v.Value) {
-		text, base := ct.text, 0
-		if within != nil {
-			text, base = within(m[0])
+	forms := spellings(v)
+	for _, form := range forms {
+		w := FoundValue{Kind: v.Kind, Value: form}
+		for _, m := range ct.matches(form) {
+			text, base := ct.text, 0
+			if within != nil {
+				text, base = within(m[0])
+			}
+			s, e := m[0]-base, m[1]-base
+			if e > len(text) {
+				continue
+			}
+			if keptCopy(text, s, e, w) {
+				out = append(out, m)
+			}
 		}
-		s, e := m[0]-base, m[1]-base
-		if e > len(text) {
-			continue
+	}
+	if len(forms) > 1 {
+		slices.SortFunc(out, func(a, b [2]int) int { return a[0] - b[0] })
+	}
+	return out
+}
+
+// spellings returns the forms a copy of v is looked for in: the value as
+// written, then, for an address or MAC, its other usual spellings, each
+// once in any case (the search folds case). An IPv4 address with its
+// octets bare and zero-padded to three digits ("10.0.3.77",
+// "010.000.003.077"); an IPv6 address compressed, uncompressed and fully
+// expanded ("fd12::5", "fd12:0:0:0:0:0:0:5",
+// "fd12:0000:0000:0000:0000:0000:0000:0005"); a MAC with colons, dashes
+// and Cisco dots ("02:1a:2b:3c:4d:5e", "02-1a-2b-3c-4d-5e",
+// "021a.2b3c.4d5e"). A value that doesn't parse as its kind (an IPv6
+// address with a zone, a dashed one) is looked for as written only.
+func spellings(v FoundValue) []string {
+	var forms []string
+	switch v.Kind {
+	case KindIPv4:
+		a, err := netip.ParseAddr(identity(KindIPv4, v.Value)[len("ipv4:"):])
+		if err != nil || !a.Is4() {
+			break
 		}
-		if keptCopy(text, s, e, v) {
-			out = append(out, m)
+		b := a.As4()
+		forms = []string{a.String(), fmt.Sprintf("%03d.%03d.%03d.%03d", b[0], b[1], b[2], b[3])}
+	case KindIPv6:
+		a, err := netip.ParseAddr(v.Value)
+		if err != nil || !a.Is6() || a.Zone() != "" {
+			break
+		}
+		b := a.As16()
+		groups := make([]string, 8)
+		for i := range groups {
+			groups[i] = fmt.Sprintf("%x", uint16(b[2*i])<<8|uint16(b[2*i+1]))
+		}
+		forms = []string{a.String(), strings.Join(groups, ":"), a.StringExpanded()}
+	case KindMAC:
+		if !macShaped(v.Value) {
+			break
+		}
+		b := macBytes(v.Value)
+		h := fmt.Sprintf("%02x%02x%02x%02x%02x%02x", b[0], b[1], b[2], b[3], b[4], b[5])
+		pairs := []string{h[0:2], h[2:4], h[4:6], h[6:8], h[8:10], h[10:12]}
+		forms = []string{strings.Join(pairs, ":"), strings.Join(pairs, "-"), h[0:4] + "." + h[4:8] + "." + h[8:12]}
+	}
+	out := []string{v.Value}
+	for _, f := range forms {
+		if !slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, f) }) {
+			out = append(out, f)
 		}
 	}
 	return out
+}
+
+// macShaped reports whether s is a MAC in one of the spellings macBytes
+// reads: six groups of one or two hex digits split by ":" or "-", or three
+// of four split by ".".
+func macShaped(s string) bool {
+	hex := func(g string, min, max int) bool {
+		if len(g) < min || len(g) > max {
+			return false
+		}
+		for _, c := range g {
+			if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, sep := range []string{":", "-"} {
+		if g := strings.Split(s, sep); len(g) == 6 && !slices.ContainsFunc(g, func(x string) bool { return !hex(x, 1, 2) }) {
+			return true
+		}
+	}
+	g := strings.Split(s, ".")
+	return len(g) == 3 && !slices.ContainsFunc(g, func(x string) bool { return !hex(x, 4, 4) })
 }
 
 // keptCopy reports whether text[s:e], a match of v in any case, is a copy
