@@ -107,3 +107,57 @@ test('the output group name has no :hover rule (it never applies)', () => {
         assert.ok(rule && !rule.css.includes(':hover'), rule && rule.css);
     }
 });
+
+// #573 fix round 3: Ctrl/⌘F's matches are drawn over every highlight
+// (DECORATION_Z is under them), so each find match must stand out from
+// every stack and keep its text readable, the current one from the others.
+for (const theme of hc.THEME_NAMES) {
+    test(`${theme}: find matches stand out from every highlight stack and keep 4.5:1 text`, () => {
+        const f = pc.checkFind(hc.DEFAULT_PALETTES[theme], theme);
+        for (const m of f.matches) {
+            for (const v of pc.VISIONS) {
+                assert.ok(m.nearest[v] >= MIN_DIFFERENCE, `${m.name} (${m.color}) vs ${m.nearestStack[v]} under ${v}: ${m.nearest[v].toFixed(3)}`);
+            }
+            assert.ok(m.contrast >= 4.5, `${m.name} (${m.color}) under ${m.worstText}: ${m.contrast.toFixed(2)}:1`);
+        }
+        for (const v of pc.VISIONS) {
+            assert.ok(f.currentVsOther[v] >= MIN_DIFFERENCE, `current / other find match under ${v}: ${f.currentVsOther[v].toFixed(3)}`);
+        }
+    });
+}
+
+test('find-match colours come from the gottp Monaco themes, with a border on the current match', () => {
+    const T = require('../js/theme.js');
+    for (const theme of hc.THEME_NAMES) {
+        const c = T.MONACO_THEMES[theme].colors;
+        for (const k of ['editor.findMatchBackground', 'editor.findMatchHighlightBackground', 'editor.findMatchBorder']) {
+            assert.match(String(c[k]), /^#[0-9a-f]{6}$/i, `${theme} ${k}`);
+        }
+        assert.deepEqual(pc.findColors(theme), {
+            current: c['editor.findMatchBackground'],
+            other: c['editor.findMatchHighlightBackground'],
+        });
+    }
+});
+
+test('Monaco\'s own find-match colours fail the find checks in both themes', () => {
+    // #575 round 2: light's current match (#a8ac94) was ΔE 0.022 from the
+    // deepest stack; dark's (#515c6a) is closer still, and the other
+    // matches (#ea5c00 at 33%) take text under 4.5:1 on the deep stacks.
+    for (const theme of hc.THEME_NAMES) {
+        const f = pc.checkFind(hc.DEFAULT_PALETTES[theme], theme, { colors: pc.MONACO_FIND_DEFAULTS[theme] });
+        const current = f.matches.find(m => m.name === 'current find match');
+        const other = f.matches.find(m => m.name === 'other find matches');
+        assert.ok(Math.min(...pc.VISIONS.map(v => current.nearest[v])) < MIN_DIFFERENCE, `${theme} current`);
+        assert.ok(other.contrast < 4.5, `${theme} other: ${other.contrast.toFixed(2)}:1`);
+    }
+});
+
+test('find-match text checks cover the default text, the TTP tokens, the JSON tokens and the brackets', () => {
+    for (const theme of hc.THEME_NAMES) {
+        const names = Object.keys(pc.findText(theme));
+        for (const n of ['editor text', 'output key', 'keyword.ttp', 'variable.ttp', 'comment.ttp', 'JSON string', 'JSON number', 'JSON keyword', 'bracket 1', 'bracket 2', 'bracket 3', 'unexpected bracket']) {
+            assert.ok(names.includes(n), `${theme}: ${n} missing from ${names.join(', ')}`);
+        }
+    }
+});

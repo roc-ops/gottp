@@ -304,6 +304,14 @@ async function initMonacoEditor() {
                 renderValidationDecorations: 'on'
             });
 
+            // Monaco scrolls its text itself; a native scroll of its
+            // layers would leave the text under the line numbers (#573).
+            // The container, not getDomNode(): Monaco makes a new
+            // .monaco-editor node on every setModel (the input tabs).
+            EditorLayout.pinNativeScroll(inputEditor.getContainerDomNode());
+            EditorLayout.pinNativeScroll(templateEditor.getContainerDomNode());
+            EditorLayout.pinNativeScroll(outputEditor.getContainerDomNode());
+
             // The Output markers' hover link to the input line (app.js
             // renderOutputMarkers). Without registerCommand the hover says
             // the same without a link, and Problems still jumps.

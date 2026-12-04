@@ -8,6 +8,7 @@
 // tritanopia show them.
 'use strict';
 const hc = require('../js/highlight-colors.js');
+const editorTheme = require('../js/theme.js');
 
 const rgb01 = hex => {
     const c = hc.hexToRgb(hex);
@@ -192,6 +193,130 @@ function check(colors, theme, { z = hc.DECORATION_Z } = {}) {
     return { text, gutter, output, pairs, outputPairs, markers };
 }
 
+/**
+ * Monaco 0.45's own find-match colours (editor.findMatchBackground, the
+ * current match; editor.findMatchHighlightBackground, the others) in vs
+ * and vs-dark, before the gottp themes set them (#573 fix round 3).
+ */
+const MONACO_FIND_DEFAULTS = Object.freeze({
+    light: Object.freeze({ current: '#a8ac94', other: '#ea5c0055' }),
+    dark: Object.freeze({ current: '#515c6a', other: '#ea5c0055' }),
+});
+
+/** The theme's find-match colours (js/theme.js MONACO_THEMES). */
+function findColors(theme) {
+    const c = editorTheme.MONACO_THEMES[theme].colors;
+    return { current: c['editor.findMatchBackground'], other: c['editor.findMatchHighlightBackground'] };
+}
+
+/**
+ * The text colours that can sit on a find match in theme, by name: the
+ * editor's text (the input), the TTP tokens (the template) and the JSON
+ * tokens (the output), the bracket-pair colours. The gottp Monaco theme's
+ * own colours (js/theme.js) where it sets them, else Monaco's vs/vs-dark.
+ */
+const MONACO_BASE_TEXT = Object.freeze({
+    light: Object.freeze({
+        'JSON string': '#0451a5', 'JSON number': '#098658', 'JSON keyword': '#0000ff',
+        'bracket 1': '#0431fa', 'bracket 2': '#319331', 'bracket 3': '#7b3814', 'unexpected bracket': '#ff1212cc',
+    }),
+    dark: Object.freeze({
+        'JSON string': '#ce9178', 'JSON number': '#b5cea8', 'JSON keyword': '#569cd6',
+        'bracket 1': '#ffd700', 'bracket 2': '#da70d6', 'bracket 3': '#179fff', 'unexpected bracket': '#ff1212cc',
+    }),
+});
+function findText(theme) {
+    const def = editorTheme.MONACO_THEMES[theme];
+    const t = hc.THEMES[theme];
+    const out = { 'editor text': t.foreground, 'output key': t.outputKey, ...MONACO_BASE_TEXT[theme] };
+    for (const r of def.rules) {
+        const name = r.token === 'number.json' ? 'JSON number' : r.token;
+        out[name] = '#' + r.foreground;
+    }
+    const brackets = { foreground1: 'bracket 1', foreground2: 'bracket 2', foreground3: 'bracket 3', 'unexpectedBracket.foreground': 'unexpected bracket' };
+    for (const [k, name] of Object.entries(brackets)) {
+        const own = def.colors[`editorBracketHighlight.${k}`];
+        if (own) {
+            out[name] = own;
+        }
+    }
+    return out;
+}
+
+/** "#rrggbb" or "#rrggbbaa" as an sRGB colour and its alpha. */
+function parseColor(hex) {
+    const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex);
+    return { c: rgb01('#' + m[1]), a: m[2] ? parseInt(m[2], 16) / 255 : 1 };
+}
+
+/**
+ * The find matches' numbers in theme with the palette colors: each match
+ * (the current one, the others) as drawn on every input and output stack
+ * and the background; its lowest text contrast (every findText colour, a
+ * translucent one over the match); and its smallest difference, per
+ * vision, from any stack (a match sits next to any of them). And the
+ * current match's difference from the others drawn on the same stack.
+ * find is {current, other} (findColors by default).
+ */
+function checkFind(colors, theme, { colors: find = findColors(theme), z = hc.DECORATION_Z } = {}) {
+    const stacks = { ...stackColors(colors, theme, z) };
+    for (const [name, layers] of Object.entries(OUTPUT_STACKS)) {
+        stacks[`output ${name}`] = stackColor(layers, colors, theme, z);
+    }
+    const text = findText(theme);
+    const drawnOn = (hex) => {
+        const f = parseColor(hex);
+        const out = {};
+        for (const [name, s] of Object.entries(stacks)) {
+            out[name] = over(f.c, f.a, s);
+        }
+        return out;
+    };
+    const matches = [['current find match', find.current], ['other find matches', find.other]].map(([name, hex]) => {
+        const drawn = drawnOn(hex);
+        // An opaque match looks the same on every stack: say "on" only
+        // for a translucent one.
+        const opaque = parseColor(hex).a === 1;
+        const on_ = on => (opaque ? '' : ` on ${on}`);
+        let contrastMin = Infinity;
+        let worstText = '';
+        let worstOn = '';
+        for (const [on, d] of Object.entries(drawn)) {
+            for (const [tn, th] of Object.entries(text)) {
+                const tc = parseColor(th);
+                const r = contrast(over(tc.c, tc.a, d), d);
+                if (r < contrastMin) {
+                    contrastMin = r;
+                    worstText = `${tn} ${th}${on_(on)}`;
+                    worstOn = on;
+                }
+            }
+        }
+        const nearest = {};
+        const nearestStack = {};
+        for (const v of VISIONS) {
+            nearest[v] = Infinity;
+            for (const [on, d] of Object.entries(drawn)) {
+                for (const [sn, s] of Object.entries(stacks)) {
+                    const x = difference(d, s, v);
+                    if (x < nearest[v]) {
+                        nearest[v] = x;
+                        nearestStack[v] = opaque || sn === on ? sn : `${sn} (match on ${on})`;
+                    }
+                }
+            }
+        }
+        return { name, color: hex, drawnOnWorst: toHex(drawn[worstOn]), contrast: contrastMin, worstText, nearest, nearestStack };
+    });
+    const cur = drawnOn(find.current);
+    const oth = drawnOn(find.other);
+    const currentVsOther = {};
+    for (const v of VISIONS) {
+        currentVsOther[v] = Math.min(...Object.keys(stacks).map(n => difference(cur[n], oth[n], v)));
+    }
+    return { matches, currentVsOther };
+}
+
 /** check's numbers as markdown, for the PR and the docs. */
 function report(colors, theme) {
     const r = check(colors, theme);
@@ -205,10 +330,16 @@ function report(colors, theme) {
     lines.push('', '| Must differ (OKLab ΔE) | normal | protanopia | deuteranopia | tritanopia |', '|---|---|---|---|---|');
     [...r.pairs, ...r.outputPairs].forEach(p => lines.push(`| ${p.a} / ${p.b} | ${VISIONS.map(v => p[v].toFixed(3)).join(' | ')} |`));
     lines.push(`| matched / unmatched marker | ${VISIONS.map(v => r.markers[v].toFixed(3)).join(' | ')} |`);
+    const f = checkFind(colors, theme);
+    lines.push('', '| Find match (Ctrl/⌘F) | Colour | Lowest text contrast |', '|---|---|---|');
+    f.matches.forEach(m => lines.push(`| ${m.name} | \`${m.color}\` | ${m.contrast.toFixed(2)}:1 (${m.worstText}) |`));
+    lines.push('', '| Find match must differ (OKLab ΔE) | normal | protanopia | deuteranopia | tritanopia |', '|---|---|---|---|---|');
+    f.matches.forEach(m => lines.push(`| ${m.name} / nearest stack (${m.nearestStack.normal}) | ${VISIONS.map(v => m.nearest[v].toFixed(3)).join(' | ')} |`));
+    lines.push(`| current / other find match | ${VISIONS.map(v => f.currentVsOther[v].toFixed(3)).join(' | ')} |`);
     return lines.join('\n');
 }
 
-module.exports = { rgb01, toHex, contrast, over, simulate, difference, VISIONS, STACKS, OUTPUT_STACKS, MONACO_HOVER, DISTINCT, stackColor, stackColors, check, report };
+module.exports = { rgb01, toHex, contrast, over, simulate, difference, VISIONS, STACKS, OUTPUT_STACKS, MONACO_HOVER, DISTINCT, stackColor, stackColors, check, report, MONACO_FIND_DEFAULTS, findColors, findText, checkFind };
 
 if (require.main === module) {
     for (const theme of hc.THEME_NAMES) {

@@ -368,8 +368,48 @@
         }
     }
 
+    /**
+     * The layers of a Monaco editor that Monaco scrolls itself, by moving
+     * what is inside them: they are overflow:hidden and should never have
+     * a native scroll position of their own.
+     */
+    const MONACO_SCROLL_LAYERS = '.overflow-guard, .monaco-scrollable-element.editor-scrollable';
+
+    /**
+     * pinNativeScroll keeps editorDom's MONACO_SCROLL_LAYERS at native
+     * scroll 0 (#573). Monaco's text layer is 1,000,000px wide, so the
+     * browser can scroll its overflow:hidden parent (a scrollIntoView, a
+     * test driver bringing an element into view); Monaco doesn't notice,
+     * and the text sits under the line numbers until reload. One capturing
+     * listener on the editor's own node covers the layers Monaco rebuilds
+     * when the editor's model changes (an input tab switch); anything else
+     * that scrolls in the editor (a hover, the suggestions) is left alone.
+     * Returns a function that stops it.
+     */
+    function pinNativeScroll(editorDom) {
+        if (!editorDom || typeof editorDom.addEventListener !== 'function') {
+            return () => {};
+        }
+        const onScroll = (e) => {
+            const el = e && e.target;
+            if (!el || typeof el.matches !== 'function' || !el.matches(MONACO_SCROLL_LAYERS)) {
+                return;
+            }
+            if (el.scrollLeft !== 0) {
+                el.scrollLeft = 0;
+            }
+            if (el.scrollTop !== 0) {
+                el.scrollTop = 0;
+            }
+        };
+        editorDom.addEventListener('scroll', onScroll, true);
+        return () => editorDom.removeEventListener('scroll', onScroll, true);
+    }
+
     const api = {
         LAYOUT_KEY,
+        MONACO_SCROLL_LAYERS,
+        pinNativeScroll,
         MIN_PANE_PX,
         DIVIDER_PX,
         STRIP_PX,

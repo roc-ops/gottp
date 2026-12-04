@@ -64,6 +64,20 @@
      * keyword colour is also css/main.css's --syntax-keyword, for the short
      * tags app.js colours by decoration.
      */
+    /**
+     * Each theme's Ctrl/⌘F match colours (#573): the current match, the
+     * other matches, and the current match's border. Monaco draws them
+     * over the source-map highlights (highlight-colors.js DECORATION_Z),
+     * so they are opaque and picked to differ from every highlight stack
+     * by OKLab ΔE 0.035 or more, as seen and under the colour-blindness
+     * simulations, with every text colour at 4.5:1 or more on them
+     * (editor/test/palette-check.js checkFind).
+     */
+    const FIND_MATCHES = Object.freeze({
+        dark: Object.freeze({ current: '#472400', other: '#120900', border: '#ffb454' }),
+        light: Object.freeze({ current: '#f7ea3c', other: '#d4fc9c', border: '#8a5a00' }),
+    });
+
     const MONACO_THEMES = Object.freeze({
         dark: Object.freeze({
             base: 'vs-dark',
@@ -71,7 +85,9 @@
             rules: [
                 { token: 'keyword.ttp', foreground: '569cd6' },
                 { token: 'variable.ttp', foreground: '9cdcfe' },
-                { token: 'comment.ttp', foreground: '6a9955' },
+                // #73a35e, not vs-dark's #6a9955: 4.5:1 on the current
+                // find match too (#6a9955 is 4.14:1 there).
+                { token: 'comment.ttp', foreground: '73a35e' },
                 { token: 'text.ttp', foreground: 'd4d4d4' },
             ],
             colors: {
@@ -81,6 +97,13 @@
                 // vs-dark's unexpected-bracket red (#ff1212 at 80%) is
                 // 3.06:1 here; this keeps 4.5:1.
                 'editorBracketHighlight.unexpectedBracket.foreground': '#f48771',
+                // Ctrl/⌘F's matches, drawn over every source-map highlight:
+                // opaque, so each stands out from every stack (vs-dark's
+                // #515c6a current match was ΔE 0.003 from the deepest),
+                // with the current one boxed (FIND_MATCHES).
+                'editor.findMatchBackground': FIND_MATCHES.dark.current,
+                'editor.findMatchHighlightBackground': FIND_MATCHES.dark.other,
+                'editor.findMatchBorder': FIND_MATCHES.dark.border,
             },
         }),
         light: Object.freeze({
@@ -89,8 +112,13 @@
             rules: [
                 { token: 'keyword.ttp', foreground: '0000ff' },
                 { token: 'variable.ttp', foreground: '001080' },
-                { token: 'comment.ttp', foreground: '008000' },
+                // #007000, not vs's #008000: 4.5:1 on the current find
+                // match too (#008000 is 4.11:1 there).
+                { token: 'comment.ttp', foreground: '007000' },
                 { token: 'text.ttp', foreground: '1f1f1f' },
+                // The output's JSON numbers: vs's #098658 is 4.52:1 on
+                // white and 3.68:1 on the current find match.
+                { token: 'number.json', foreground: '08704a' },
             ],
             colors: {
                 'editor.background': '#ffffff',
@@ -98,9 +126,16 @@
                 'editorGutter.background': '#ffffff',
                 // vs's second bracket-pair colour (#319331) is 3.96:1 on
                 // white, and its unexpected-bracket red (#ff1212 at 80%)
-                // 3.45:1; these keep 4.5:1.
-                'editorBracketHighlight.foreground2': '#267f26',
+                // 3.45:1; these keep 4.5:1, on the find matches too.
+                'editorBracketHighlight.foreground2': '#1f6f1f',
                 'editorBracketHighlight.unexpectedBracket.foreground': '#c42b1c',
+                // Ctrl/⌘F's matches, drawn over every source-map highlight:
+                // opaque, so each stands out from every stack (vs's #a8ac94
+                // current match was ΔE 0.022 from the deepest), with the
+                // current one boxed (FIND_MATCHES).
+                'editor.findMatchBackground': FIND_MATCHES.light.current,
+                'editor.findMatchHighlightBackground': FIND_MATCHES.light.other,
+                'editor.findMatchBorder': FIND_MATCHES.light.border,
             },
         }),
     });
@@ -172,6 +207,7 @@
         THEME_PREFERENCES,
         OPTIONS_KEY,
         META_THEME_COLORS,
+        FIND_MATCHES,
         MONACO_THEMES,
         normalizePreference,
         resolveTheme,

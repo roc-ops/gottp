@@ -127,6 +127,12 @@ The editor includes a powerful source map visualization feature for debugging te
   | Variable Highlight | `#0b4f9e` 45% | `#54aeff` 35% |
   | Hover Highlight | `#6a6a6a` 40% | `#6e7781` 30% |
   | Group Name Highlight (output) | `#7a4e00` 60% | `#f2cc60` 30% |
+* **Find matches** (⌘F/Ctrl+F) are drawn over every highlight in their own opaque colours, set in each theme's Monaco theme (`EditorTheme.FIND_MATCHES` in `js/theme.js`; not in ⚙ Settings): the current match is boxed. Each differs from every highlight stack by OKLab ΔE 0.035 or more, also under the colour-blindness simulations, and the current one from the others; all text keeps 4.5:1 on them (the editor's text, the TTP and JSON token colours, the brackets). For that the light theme's TTP comments (`#007000`), JSON numbers (`#08704a`) and second bracket colour (`#1f6f1f`), and the dark theme's TTP comments (`#73a35e`), differ from Monaco's.
+
+  | Find match | Dark | Light |
+  |---|---|---|
+  | Current match | `#472400`, border `#ffb454` | `#f7ea3c`, border `#8a5a00` |
+  | Other matches | `#120900` | `#d4fc9c` |
 * **On by default**: source maps are on unless you turn them off in ⚙ Settings (a setting stored before they became the default is ignored once)
 
 ### Export/Import
@@ -429,7 +435,7 @@ To add new examples, edit `js/examples.js` and add entries to the `TTP_EXAMPLES`
 
 ### Customizing Styles
 
-The application uses CSS custom properties for theming, defined in `css/main.css` once for the dark theme (`:root`, `[data-theme="dark"]`) and once for the light one (`[data-theme="light"]`). Use a variable for any new colour so it works in both. Colours kept on purpose: the favicon and app icons, the web manifest's colours, and the `<meta name="theme-color">` default (js/theme.js sets it per theme). Monaco's own colours are kept too, except where they miss 4.5:1: the light theme's second bracket-pair colour and both themes' unexpected-bracket red are overridden in `js/theme.js`. `editor/test/css.test.js` checks that no variable refers to itself (it would compute to nothing) and that secondary and muted text keep 4.5:1 on every panel background in both themes.
+The application uses CSS custom properties for theming, defined in `css/main.css` once for the dark theme (`:root`, `[data-theme="dark"]`) and once for the light one (`[data-theme="light"]`). Use a variable for any new colour so it works in both. Colours kept on purpose: the favicon and app icons, the web manifest's colours, and the `<meta name="theme-color">` default (js/theme.js sets it per theme). Monaco's own colours are kept too, except where they miss 4.5:1 (on the background or on a find match): the light theme's second bracket-pair colour, JSON numbers and TTP comments, the dark theme's TTP comments, and both themes' unexpected-bracket red are overridden in `js/theme.js`, as are the find-match colours. The editors' text layers are kept at native scroll 0 (`EditorLayout.pinNativeScroll`): Monaco scrolls them itself, and a browser scroll of them would leave the text under the line numbers. `editor/test/css.test.js` checks that no variable refers to itself (it would compute to nothing) and that secondary and muted text keep 4.5:1 on every panel background in both themes.
 
 ### Extending Functionality
 

@@ -67,3 +67,73 @@ test('normalizeLayout: panel must be a known id; old parser pane dropped', () =>
     assert.equal(L.defaultLayout().panel, null);
     assert.equal(L.defaultLayout().panelWidth, 300);
 });
+
+// #573 fix round 3: Monaco scrolls its text itself (lines-content's
+// position); a native scroll of its overflow:hidden layers (the 1,000,000px
+// wide lines-content makes that possible) slid the text under the line
+// numbers and stayed there.
+// A fake editor node: scroll events don't bubble, so a layer's scroll
+// reaches only the node's capturing listeners, with the layer as target.
+function fakeEditorDom() {
+    const capturing = [];
+    return {
+        capturing,
+        addEventListener(type, fn, capture) { if (type === 'scroll' && capture === true) capturing.push(fn); },
+        removeEventListener(type, fn, capture) { const i = capturing.indexOf(fn); if (type === 'scroll' && capture === true && i >= 0) capturing.splice(i, 1); },
+        layer(cls) {
+            const dom = this;
+            return {
+                scrollLeft: 0, scrollTop: 0,
+                matches(sel) { assert.equal(sel, L.MONACO_SCROLL_LAYERS); return cls === 'overflow-guard' || cls === 'editor-scrollable'; },
+                scroll(left, top) { this.scrollLeft = left; this.scrollTop = top; dom.capturing.slice().forEach(f => f({ target: this })); },
+            };
+        },
+    };
+}
+
+test('pinNativeScroll puts a native scroll of a Monaco layer back to 0', () => {
+    const dom = fakeEditorDom();
+    const stop = L.pinNativeScroll(dom);
+    const guard = dom.layer('overflow-guard');
+    const scrollable = dom.layer('editor-scrollable');
+    scrollable.scroll(63, 0);
+    assert.deepEqual([scrollable.scrollLeft, scrollable.scrollTop], [0, 0]);
+    guard.scroll(10, 40);
+    assert.deepEqual([guard.scrollLeft, guard.scrollTop], [0, 0]);
+    stop();
+    scrollable.scroll(63, 0);
+    assert.equal(scrollable.scrollLeft, 63);
+});
+
+test('pinNativeScroll covers layers made after it (Monaco rebuilds them on setModel)', () => {
+    const dom = fakeEditorDom();
+    L.pinNativeScroll(dom);
+    const rebuilt = dom.layer('editor-scrollable');
+    rebuilt.scroll(63, 0);
+    assert.equal(rebuilt.scrollLeft, 0);
+});
+
+test('pinNativeScroll leaves other scrolling in the editor alone', () => {
+    const dom = fakeEditorDom();
+    L.pinNativeScroll(dom);
+    const hover = dom.layer('monaco-hover-content');
+    hover.scroll(0, 120);
+    assert.equal(hover.scrollTop, 120);
+});
+
+test('pinNativeScroll does nothing without an editor', () => {
+    assert.equal(typeof L.pinNativeScroll(null), 'function');
+    assert.equal(typeof L.pinNativeScroll({}), 'function');
+});
+
+test('MONACO_SCROLL_LAYERS names the layers Monaco scrolls itself', () => {
+    assert.equal(L.MONACO_SCROLL_LAYERS, '.overflow-guard, .monaco-scrollable-element.editor-scrollable');
+});
+
+test('monaco-config.js pins native scroll on all three editors', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../js/monaco-config.js'), 'utf8');
+    for (const ed of ['inputEditor', 'templateEditor', 'outputEditor']) {
+        // The container: getDomNode()'s node is replaced on every setModel.
+        assert.match(src, new RegExp(`EditorLayout\\.pinNativeScroll\\(${ed}\\.getContainerDomNode\\(\\)\\)`), ed);
+    }
+});
