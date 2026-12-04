@@ -275,50 +275,83 @@ var genericPrompts = map[string]bool{
 func PromptHosts(text string) []string {
 	var out []string
 	seen := map[string]bool{}
-	add := func(w string) {
-		if seen[w] || !byValue(w) || InterfaceShaped(w) {
-			return
-		}
-		l := strings.ToLower(w)
-		if configWord(w) || genericLabels[l] || allowlistWords()[l] || documentationDomain(l) {
-			return
-		}
-		seen[w] = true
-		out = append(out, w)
-	}
 	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimRight(line, "\r")
-		m := promptRe.FindStringSubmatch(line)
-		if m == nil {
-			c := promptConfigRe.FindStringSubmatch(line)
-			if c == nil {
-				continue
+		for _, p := range linePrompts(strings.TrimRight(line, "\r")) {
+			for _, w := range p.names {
+				if !seen[w] {
+					seen[w] = true
+					out = append(out, w)
+				}
 			}
-			// As a prompt before a command (group 6).
-			m = []string{c[0], c[1], "", "", "", "", "config"}
 		}
-		for _, g := range m[1:6] {
-			if g == "" {
-				continue
+	}
+	return out
+}
+
+// linePrompt is a device name of a line's prompt: its column (0-based
+// bytes), and the names PromptHosts takes from it, the name first when it
+// takes it, then its label prefixes.
+type linePrompt struct {
+	col   int
+	names []string
+}
+
+// promptName reports whether PromptHosts takes w as a device name.
+func promptName(w string) bool {
+	if !byValue(w) || InterfaceShaped(w) {
+		return false
+	}
+	l := strings.ToLower(w)
+	return !configWord(w) && !genericLabels[l] && !allowlistWords()[l] && !documentationDomain(l)
+}
+
+// linePrompts returns the device names of a line's prompt (see
+// PromptHosts), with where each name stands in the line.
+func linePrompts(line string) []linePrompt {
+	m := promptRe.FindStringSubmatchIndex(line)
+	if m == nil {
+		c := promptConfigRe.FindStringSubmatchIndex(line)
+		if c == nil {
+			return nil
+		}
+		// As a prompt before a command (group 6).
+		m = []int{c[0], c[1], c[2], c[3], -1, -1, -1, -1, -1, -1, -1, -1, 0, 0}
+	}
+	group := func(i int) string {
+		if m[2*i] < 0 {
+			return ""
+		}
+		return line[m[2*i]:m[2*i+1]]
+	}
+	command := m[12] >= 0
+	var out []linePrompt
+	for i := 1; i <= 5; i++ {
+		g := group(i)
+		if g == "" {
+			continue
+		}
+		g = strings.TrimRight(g, ".-_")
+		if !command && !strings.ContainsAny(g, "0123456789") {
+			continue
+		}
+		// "<name>" and "[name]" end lines of XML and INI files too:
+		// alone on a line, only Huawei's "[~name]" is a prompt.
+		if !command && (group(4) != "" || (group(5) != "" && !strings.HasPrefix(line, "[~") && !strings.HasPrefix(line, "[*"))) {
+			continue
+		}
+		// "<command>show version</command>" is an XML element, not a
+		// Huawei prompt: the element closes on the line.
+		if group(4) != "" && strings.Contains(line[m[1]:], "</") {
+			continue
+		}
+		p := linePrompt{col: m[2*i]}
+		for _, w := range append([]string{g}, HostLabels(KindHostname, g)...) {
+			if promptName(w) {
+				p.names = append(p.names, w)
 			}
-			g = strings.TrimRight(g, ".-_")
-			if m[6] == "" && !strings.ContainsAny(g, "0123456789") {
-				continue
-			}
-			// "<name>" and "[name]" end lines of XML and INI files too:
-			// alone on a line, only Huawei's "[~name]" is a prompt.
-			if m[6] == "" && (m[4] != "" || (m[5] != "" && !strings.HasPrefix(line, "[~") && !strings.HasPrefix(line, "[*"))) {
-				continue
-			}
-			// "<command>show version</command>" is an XML element, not a
-			// Huawei prompt: the element closes on the line.
-			if m[4] != "" && strings.Contains(line[len(m[0]):], "</") {
-				continue
-			}
-			add(g)
-			for _, p := range HostLabels(KindHostname, g) {
-				add(p)
-			}
+		}
+		if len(p.names) > 0 {
+			out = append(out, p)
 		}
 	}
 	return out

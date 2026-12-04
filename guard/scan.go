@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,6 +74,10 @@ type Finding struct {
 	// inPath is true for a finding in the file's (or folder's) path: Line
 	// and Column are 0.
 	inPath bool
+	// copy is, for a copy of a sample's value found in another file
+	// (copyFindings), the copy as it stands there, in its case: an
+	// acceptance of it covers the finding too.
+	copy string
 }
 
 // String describes the finding without its value: file, line, column,
@@ -150,11 +155,15 @@ type Options struct {
 // multi-input parser's set of captures as one parse, CaptureInputs, each
 // finding in its capture's file) and reads its approved outputs, and flags
 // the values of sensitive variables (the default names, DefaultSensitive,
-// and the manifest's sensitive tags). Dotfiles and
+// and the manifest's sensitive tags), and looks for the values it flags in
+// all of a parser's samples in the parser's other selected files (its
+// template, schema, manifest, notes and version evidence: copyFindings).
+// A command-line prompt's device name in a sample or version evidence
+// (PromptHosts) is a host name finding. Dotfiles and
 // dot folders get the pattern layer too; only .git and a library's write lock
 // (parser.LockFile, at the top) are skipped. In file and folder names the
 // pattern layer also flags the dashed forms of addresses and host names
-// (10-1-2-3, rtr1-corp-lab-zz), except an address in a parser's software
+// (10-1-2-3, 2600-1700--5, rtr1-corp-lab-zz), except an address in a parser's software
 // version folder, which is named from its manifest. A file that
 // isn't UTF-8 text (or UTF-16 with a byte order mark, which is decoded), or
 // holds a NUL byte, is a problem. In guard.yaml the pattern layer scans
@@ -221,6 +230,9 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 			continue
 		}
 		s.patternFile(f, data)
+		if sampleOrEvidenceFile(f) {
+			s.promptFindings(f, data)
+		}
 	}
 
 	// The field layer, per parser with a selected sample or approved
@@ -244,6 +256,19 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 		if len(want) > 0 {
 			s.fieldParser(dir, want)
 		}
+	}
+	// The values the field layer flags in a parser's samples, in its
+	// other selected files.
+	for _, f := range files {
+		dir := s.parserOf(f)
+		if !selected(f) || dir == "" || !otherParserFile(dir, f) {
+			continue
+		}
+		data, err := fs.ReadFile(fsys, f)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		s.copyFindings(f, data, dir, nil)
 	}
 	s.finish()
 	return res, nil
@@ -490,6 +515,9 @@ type scanner struct {
 	pathsSeen map[string]bool
 	// limits bound the field layer's parses (Options.Limits).
 	limits *parser.Limits
+	// sampleVals are the values the field layer flags in each parser's
+	// samples and approved outputs (sampleValues), by parser folder.
+	sampleVals map[string][]sampleValue
 }
 
 // problem records what the guard couldn't check. The values the message
@@ -576,7 +604,7 @@ func (s *scanner) accepted(f *Finding) bool {
 		pdir = s.parserOf(f.File)
 	}
 	return s.acceptedIn(func(a Acceptance) bool {
-		return a.Value == f.value && (a.Kind == f.Kind || a.Kind == KindAnonymized)
+		return (a.Value == f.value || f.copy != "" && a.Value == f.copy) && (a.Kind == f.Kind || a.Kind == KindAnonymized)
 	}, files, pdir)
 }
 
@@ -725,23 +753,37 @@ func (s *scanner) patternPath(file string) {
 		}
 		s.pathsSeen[p] = true
 		seg := parts[i]
-		var hits []hit
-		hits = append(hits, lineHits(seg, false)...)
 		name := seg
 		if p == file {
 			name = strings.TrimSuffix(seg, path.Ext(seg))
-		}
-		for _, m := range hostnameRe.FindAllString(name, -1) {
-			if !documentationDomain(m) {
-				hits = append(hits, hit{value: m, kind: KindHostname})
-			}
 		}
 		// The dashed forms, but no address in a parser's software
 		// version folder: its name is made from the manifest's
 		// software_version, which the guard scans in its own form (a
 		// four-part version such as 9.12.4.37 would otherwise flag its
 		// folder, 9-12-4-37, too).
-		hits = append(hits, dashedHits(name, s.versionFolder(p))...)
+		dashed := dashedHits(name, s.versionFolder(p))
+		var v6 []hit
+		for _, h := range dashed {
+			if h.kind == KindIPv6 {
+				v6 = append(v6, h)
+			}
+		}
+		var hits []hit
+		for _, h := range lineHits(seg, false) {
+			// A MAC or IPv4 address inside a dashed IPv6 address is part
+			// of it.
+			if (h.kind == KindMAC || h.kind == KindIPv4) && within(h.col, len(h.value), v6) {
+				continue
+			}
+			hits = append(hits, h)
+		}
+		for _, m := range hostnameRe.FindAllString(name, -1) {
+			if !documentationDomain(m) {
+				hits = append(hits, hit{value: m, kind: KindHostname})
+			}
+		}
+		hits = append(hits, dashed...)
 		for _, h := range hits {
 			s.add(Finding{File: p, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value, inPath: true})
 		}
@@ -772,6 +814,17 @@ var hostnameRe = regexp.MustCompile(`[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:
 // it as text, so it can't vouch for it); its bytes are still scanned, and ok
 // is false.
 func (s *scanner) text(name string, data []byte) ([]byte, bool) {
+	text, problem := decodeText(data)
+	if problem != "" {
+		s.problem(name, "%s", problem)
+		return text, false
+	}
+	return text, true
+}
+
+// decodeText returns a file's text as the scanner's text reads it, and
+// the problem when it can't be read as text (the bytes are returned then).
+func decodeText(data []byte) ([]byte, string) {
 	if len(data) >= 2 && (data[0] == 0xff && data[1] == 0xfe || data[0] == 0xfe && data[1] == 0xff) {
 		if len(data)%2 == 0 {
 			order := binary.ByteOrder(binary.LittleEndian)
@@ -784,17 +837,28 @@ func (s *scanner) text(name string, data []byte) ([]byte, bool) {
 			}
 			text := []byte(string(utf16.Decode(u)))
 			if !bytes.ContainsRune(text, 0) {
-				return text, true
+				return text, ""
 			}
 		}
-		s.problem(name, "starts with a UTF-16 byte order mark but isn't UTF-16 text without NUL, so the guard can't read it")
-		return data, false
+		return data, "starts with a UTF-16 byte order mark but isn't UTF-16 text without NUL, so the guard can't read it"
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		s.problem(name, "is not UTF-8 text (or holds a NUL byte), so the guard can't read it; save it as UTF-8 text")
-		return data, false
+		return data, "is not UTF-8 text (or holds a NUL byte), so the guard can't read it; save it as UTF-8 text"
 	}
-	return data, true
+	return data, ""
+}
+
+// promptFindings flags the device name of each command-line prompt
+// (PromptHosts) in a sample's text or version evidence as a host name, as
+// ScanValues and the anonymizer take it: the name, or, when only its label
+// prefixes are taken, the first of them.
+func (s *scanner) promptFindings(name string, data []byte) {
+	text, _ := decodeText(data)
+	for i, line := range strings.Split(string(text), "\n") {
+		for _, p := range linePrompts(strings.TrimSuffix(line, "\r")) {
+			s.add(Finding{File: name, Line: i + 1, Column: p.col + 1, Kind: KindHostname, Layer: LayerPattern, value: p.names[0]})
+		}
+	}
 }
 
 // patternGuardFile runs the pattern layer over a guard.yaml: every scalar
@@ -911,6 +975,24 @@ func (s *scanner) fieldParser(dir string, files []string) {
 	for _, f := range files {
 		want[f] = true
 	}
+	all := true
+	for i := range p.Samples {
+		for _, f := range append(p.Samples[i].Files(), p.Samples[i].ExpectedPath) {
+			if f == "" {
+				continue
+			}
+			if files == nil {
+				want[f] = true
+			}
+			all = all && want[f]
+		}
+	}
+	if all {
+		// Every sample and approved output is read: their values are the
+		// parser's sample values (sampleValues).
+		before := len(s.findings)
+		defer func() { s.recordSampleValues(dir, s.findings[before:]) }()
+	}
 	tags := p.Manifest.Sensitive
 	dyn := dynamicKeysOf(string(p.Template))
 	for i := range p.Samples {
@@ -959,6 +1041,180 @@ func (s *scanner) fieldParser(dir string, files []string) {
 			s.fieldJSON(smp.ExpectedPath, smp.Expected, leaves, 0, tags, dyn, nil)
 		}
 	}
+}
+
+// sampleValue is a value the field layer flags in a parser's samples or
+// approved outputs, with its kind and variable.
+type sampleValue struct {
+	FoundValue
+	variable string
+}
+
+// recordSampleValues keeps, as the parser in dir's sample values, the
+// values of the field layer's findings that are looked for in its other
+// files (copySought), each once.
+func (s *scanner) recordSampleValues(dir string, found []Finding) {
+	if s.sampleVals == nil {
+		s.sampleVals = map[string][]sampleValue{}
+	}
+	out := []sampleValue{}
+	at := map[string]int{}
+	for _, f := range found {
+		if f.Layer != LayerField {
+			continue
+		}
+		v := FoundValue{Kind: f.Kind, Value: f.value}
+		if !copySought(v) {
+			continue
+		}
+		if i, ok := at[v.Value]; ok {
+			if kindRank[v.Kind] < kindRank[out[i].Kind] {
+				out[i] = sampleValue{v, f.Variable}
+			}
+			continue
+		}
+		at[v.Value] = len(out)
+		out = append(out, sampleValue{v, f.Variable})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Value < out[j].Value })
+	s.sampleVals[dir] = out
+}
+
+// sampleValues returns the values the field layer flags in all the
+// samples and approved outputs of the parser in dir that are looked for in
+// its other files (copySought). A parser that doesn't load, or a sample
+// the template can't read, gives what can be read: the field layer
+// reports that as a problem where the samples are scanned.
+func (s *scanner) sampleValues(dir string) []sampleValue {
+	if v, ok := s.sampleVals[dir]; ok {
+		return v
+	}
+	sub := &scanner{fsys: s.fsys, res: &Result{Problems: []parser.Problem{}}, parserDirs: s.parserDirs, limits: s.limits}
+	sub.fieldParser(dir, nil)
+	if _, ok := sub.sampleVals[dir]; !ok {
+		sub.recordSampleValues(dir, sub.findings)
+	}
+	if s.sampleVals == nil {
+		s.sampleVals = map[string][]sampleValue{}
+	}
+	s.sampleVals[dir] = sub.sampleVals[dir]
+	return s.sampleVals[dir]
+}
+
+// copySought reports whether a value the field layer flags in a sample is
+// looked for in the parser's other files: one the anonymizer's final check
+// counts (FinalValue: a host name, domain, email, secret, serial, AS number
+// of four digits or more, or a host-shaped value of any kind), or an
+// address or MAC, of four characters or more and not all digits (byValue).
+// An ordinary word of a description or username, a short or all-digit
+// value, and a device's default name ("Router", "Switch": genericPrompts,
+// genericLabels, which the prompt rule doesn't take either) stand for too
+// much else.
+func copySought(v FoundValue) bool {
+	if l := strings.ToLower(strings.TrimSpace(v.Value)); genericPrompts[l] || genericLabels[l] {
+		return false
+	}
+	switch v.Kind {
+	case KindIPv4, KindIPv6, KindMAC:
+		return byValue(v.Value)
+	case KindASN:
+		return FinalValue(v)
+	}
+	return FinalValue(v) && byValue(v.Value)
+}
+
+// copyFindings flags, in a file of the parser in dir other than its
+// samples and approved outputs (its template, schema, manifest, notes,
+// version evidence, or an outgoing file made from them), each copy of a
+// value its samples hold (sampleValues), as a field layer finding: a
+// value a person typed into the template's literal text leaves with it.
+// A JSON file is searched string by string; ctx, when set, scopes the
+// findings (an outgoing file). The file is read once for all the values
+// (copyText).
+func (s *scanner) copyFindings(name string, data []byte, dir string, ctx *leafCtx) {
+	values := s.sampleValues(dir)
+	if len(values) == 0 {
+		return
+	}
+	text, _ := decodeText(data)
+	add := func(f Finding) {
+		if ctx != nil {
+			f.scopes, f.parserDir = ctx.scopes, ctx.parserDir
+		}
+		s.add(f)
+	}
+	if strings.HasSuffix(name, ".json") {
+		if leaves, err := walkJSON(text); err == nil {
+			var strs []jsonLeaf
+			for _, l := range leaves {
+				if !l.number {
+					strs = append(strs, l)
+				}
+			}
+			pos := newPositions(text)
+			copiesInLeaves(strs, values, func(l jsonLeaf, v sampleValue, copy string) {
+				line, col := pos.at(l.offset)
+				add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: copy})
+			})
+			return
+		}
+	}
+	pos := newPositions(text)
+	ct := newCopyText(string(text))
+	for _, v := range values {
+		for _, sp := range ct.copySpansIn(v.FoundValue, nil) {
+			line, col := pos.at(sp[0])
+			add(Finding{File: name, Line: line, Column: col, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: string(text[sp[0]:sp[1]])})
+		}
+	}
+}
+
+// copiesInLeaves calls found for each copy of each of values in the JSON
+// strings leaves, in leaf order and, within a leaf, in values' order: the
+// strings are joined and read once (copyText), each match judged within
+// its own string.
+func copiesInLeaves(leaves []jsonLeaf, values []sampleValue, found func(l jsonLeaf, v sampleValue, copy string)) {
+	if len(leaves) == 0 || len(values) == 0 {
+		return
+	}
+	strs := make([]string, len(leaves))
+	for i, l := range leaves {
+		strs[i] = l.value
+	}
+	joined, starts := joinedLeaves(strs)
+	leafAt := func(at int) int {
+		i, ok := slices.BinarySearch(starts, at)
+		if !ok {
+			i--
+		}
+		return i
+	}
+	within := func(at int) (string, int) {
+		i := leafAt(at)
+		return strs[i], starts[i]
+	}
+	type copyAt struct {
+		leaf, value, start int
+		copy               string
+	}
+	var all []copyAt
+	ct := newCopyText(joined)
+	for vi, v := range values {
+		for _, sp := range ct.copySpansIn(v.FoundValue, within) {
+			all = append(all, copyAt{leafAt(sp[0]), vi, sp[0], joined[sp[0]:sp[1]]})
+		}
+	}
+	slices.SortStableFunc(all, func(a, b copyAt) int { return a.leaf - b.leaf })
+	for _, c := range all {
+		found(leaves[c.leaf], values[c.value], c.copy)
+	}
+}
+
+// otherParserFile reports whether f, a file of the parser in dir, is one
+// copyFindings searches: not a sample, an approved output or a guard.yaml.
+func otherParserFile(dir, f string) bool {
+	rel := relTo(dir, f)
+	return !strings.HasPrefix(rel, parser.SamplesDir+"/") && !strings.HasPrefix(rel, parser.ExpectedDir+"/") && path.Base(f) != FileName
 }
 
 // fieldJSON runs the field layer over a JSON document's values: a value is

@@ -402,8 +402,9 @@ func documentationASN(n uint64) bool {
 // address and a host name that the names cleanup rule (parser.CleanName)
 // makes of their dotted forms, which the rest of the pattern layer looks
 // for: 10.1.2.3 becomes 10-1-2-3 and rtr1.corp-lab.zz becomes
-// rtr1-corp-lab-zz. It reads each run of letters, digits and dashes in the
-// name as dash-separated labels, and reports:
+// rtr1-corp-lab-zz. It reports IPv6 addresses written with dashes
+// (dashedIPv6Hits), unless skipAddr, and reads each run of letters, digits
+// and dashes in the name as dash-separated labels, and reports:
 //
 //   - four labels in a row that are each 1 to 3 digits, 0 to 255, as an
 //     IPv4 address, unless a label of 1 to 4 digits is right before them
@@ -411,7 +412,8 @@ func documentationASN(n uint64) bool {
 //     right after them, where a label of 0 to 32 (a prefix length) or four
 //     more such labels (a mask) after them still make one an address. A
 //     label of 5 digits or more next to them (a date, a serial) is a
-//     separate token. The addresses the guard never flags are left out, and
+//     separate token. Four such labels inside a dashed IPv6 address are
+//     part of it. The addresses the guard never flags are left out, and
 //     so are those whose first number is 0 (no host address starts with 0;
 //     an interface path such as 0-0-0-10 does) and those that read as a
 //     Junos interface (ge-1-0-0-0 is ge-1/0/0.0): right after an interface
@@ -433,6 +435,11 @@ func documentationASN(n uint64) bool {
 // See docs/PARSER_LIBRARY.md for how the rule was measured.
 func dashedHits(name string, skipAddr bool) []hit {
 	var out []hit
+	var v6 []hit
+	if !skipAddr {
+		v6 = dashedIPv6Hits(name)
+		out = append(out, v6...)
+	}
 	for _, m := range dashRunRe.FindAllStringIndex(name, -1) {
 		run := name[m[0]:m[1]]
 		labels := strings.Split(run, "-")
@@ -453,7 +460,9 @@ func dashedHits(name string, skipAddr bool) []hit {
 			if !ok || neverFlaggedIPv4(a) {
 				continue
 			}
-			out = append(out, hit{col: offs[i], value: v, kind: KindIPv4})
+			if !within(offs[i], len(v), v6) {
+				out = append(out, hit{col: offs[i], value: v, kind: KindIPv4})
+			}
 			i += 3
 		}
 		for i := 0; i+3 <= len(labels); i++ {
@@ -472,6 +481,225 @@ func dashedHits(name string, skipAddr bool) []hit {
 		}
 	}
 	return out
+}
+
+// dashedIPv6Hits finds, in one file or folder name, IPv6 addresses written
+// with dashes for colons (dashedHits, with skipAddr false). It reads each
+// run of letters, digits and dashes as dash-separated groups and takes each
+// stretch of groups of 1 to 4 hex digits (an empty group is a "--", the
+// "::" of a compressed address). A stretch is an address when it is:
+//
+//   - compressed, with one "--": it parses as an IPv6 address, has two
+//     groups or more, and one of them is 3 or 4 characters with a decimal
+//     digit (2001-db8--1, 2600--1-0; not cafe--babe or a1--b2);
+//   - full: eight groups, one with a decimal digit
+//     (fd12-3456-789a-1-0-0-0-5); in a stretch of nine or more, the
+//     first window of eight from an allocated first group
+//     (allocatedFirstGroup), else the first window of eight
+//     (2600-1700-ab12-cd34-ef56-1234-5678-9abc-64);
+//   - a compressed address whose "::" the names cleanup rule collapsed into
+//     one dash: four to seven groups to the stretch's end, from a first
+//     group in allocated or unique-local space (allocatedFirstGroup: 2001,
+//     2003, 24xx, 26xx, 28xx, 2axx, 2cxx, fcxx, fdxx), with a hex letter
+//     among them (show-ipv6-neighbor-2600-1700-ab-5; not 2026-12-03-1405,
+//     show-ver-2024-12-03-a, 3850-01-02-ab or 2600-1700-12-34).
+//
+// The addresses the guard never flags are left out; for a collapsed one,
+// the range is judged with the "::" at its end.
+func dashedIPv6Hits(name string) []hit {
+	var out []hit
+	for _, m := range anyDashRunRe.FindAllStringIndex(name, -1) {
+		run := name[m[0]:m[1]]
+		labels := strings.Split(run, "-")
+		offs := make([]int, len(labels))
+		o := m[0]
+		for i, l := range labels {
+			offs[i] = o
+			o += len(l) + 1
+		}
+		hexLabel := func(l string) bool {
+			if l == "" || len(l) > 4 {
+				return false
+			}
+			for i := 0; i < len(l); i++ {
+				if !isHex(l[i]) {
+					return false
+				}
+			}
+			return true
+		}
+		for i := 0; i < len(labels); {
+			if !hexLabel(labels[i]) && labels[i] != "" {
+				i++
+				continue
+			}
+			j := i
+			for j < len(labels) && (labels[j] == "" || hexLabel(labels[j])) {
+				j++
+			}
+			if h, ok := dashedIPv6In(name, labels[i:j], offs[i:j]); ok {
+				out = append(out, h)
+			}
+			i = j
+		}
+	}
+	return out
+}
+
+// within reports whether the span of n bytes at col lies inside one of
+// hits' values.
+func within(col, n int, hits []hit) bool {
+	for _, h := range hits {
+		if col >= h.col && col+n <= h.col+len(h.value) {
+			return true
+		}
+	}
+	return false
+}
+
+// anyDashRunRe is a run of letters, digits and dashes.
+var anyDashRunRe = regexp.MustCompile(`[A-Za-z0-9-]+`)
+
+// dashedIPv6In returns the dashed IPv6 address in a stretch of labels of
+// a name (each one 1 to 4 hex digits or empty), at offs (see
+// dashedIPv6Hits).
+func dashedIPv6In(name string, labels []string, offs []int) (hit, bool) {
+	// Empty labels at the stretch's ends are dashes between it and a word
+	// ("run--1"), unless they make the address's "::" ("2600-1700--").
+	lo, hi := 0, len(labels)
+	for lo < hi && labels[lo] == "" {
+		lo++
+	}
+	for hi > lo && labels[hi-1] == "" {
+		hi--
+	}
+	if lo == hi {
+		return hit{}, false
+	}
+	value := func(a, b int) string { return name[offs[a] : offs[b-1]+len(labels[b-1])] }
+	groups := labels[lo:hi]
+	gap := false
+	for _, l := range groups {
+		gap = gap || l == ""
+	}
+	if !gap && hi < len(labels) && hi+2 == len(labels) && labels[hi] == "" && labels[hi+1] == "" {
+		// A trailing "--" (the stretch ends "2600-1700--").
+		gap = true
+		groups = append(append([]string(nil), groups...), "", "")
+		hi = len(labels)
+	}
+	if gap {
+		v := strings.Join(groups, ":")
+		// A "::" at either end is three labels joined ("::1" is ["","","1"]).
+		v = strings.ReplaceAll(v, ":::", "::")
+		a, err := netip.ParseAddr(v)
+		if err != nil || !a.Is6() || a.Is4In6() {
+			return hit{}, false
+		}
+		n, digit := 0, false
+		for _, l := range groups {
+			if l == "" {
+				continue
+			}
+			n++
+			if len(l) >= 3 && strings.ContainsAny(l, "0123456789") {
+				digit = true
+			}
+		}
+		if n < 2 || !digit || !reportableIPv6(v) {
+			return hit{}, false
+		}
+		end := hi
+		for end > lo && labels[end-1] == "" {
+			end--
+		}
+		h := hit{col: offs[lo], value: value(lo, end), kind: KindIPv6}
+		if end < hi {
+			// Take the trailing "--" into the value.
+			h.value = name[offs[lo] : offs[hi-1]+len(labels[hi-1])]
+		}
+		return h, true
+	}
+	if len(groups) >= 8 {
+		// A full address: the stretch's eight groups, or, in a longer
+		// stretch ("…-9abc-64", "be-2600-…"), the first window of eight
+		// from an allocated first group, else the first window of eight.
+		full := func(i int) bool {
+			w := groups[i : i+8]
+			return fullIPv6Groups(w) && reportableIPv6(strings.Join(w, ":"))
+		}
+		at := -1
+		for i := 0; i+8 <= len(groups) && at < 0; i++ {
+			if allocatedFirstGroup(groups[i]) && full(i) {
+				at = i
+			}
+		}
+		for i := 0; i+8 <= len(groups) && at < 0; i++ {
+			if full(i) {
+				at = i
+			}
+		}
+		if at >= 0 {
+			return hit{col: offs[lo+at], value: value(lo+at, lo+at+8), kind: KindIPv6}, true
+		}
+		if len(groups) == 8 {
+			return hit{}, false
+		}
+	}
+	for i := 0; i < len(groups); i++ {
+		n := len(groups) - i
+		if n < 4 || n > 7 {
+			continue
+		}
+		if !allocatedFirstGroup(groups[i]) {
+			continue
+		}
+		if !strings.ContainsAny(strings.ToLower(strings.Join(groups[i:], "")), "abcdef") {
+			continue
+		}
+		if !reportableIPv6(strings.Join(groups[i:], ":") + "::") {
+			continue
+		}
+		return hit{col: offs[lo+i], value: value(lo+i, hi), kind: KindIPv6}, true
+	}
+	return hit{}, false
+}
+
+// allocatedFirstGroup reports whether a dashed group is a first group of
+// the space the registries allocate addresses from (2001, 2003, 24xx,
+// 26xx, 28xx, 2axx, 2cxx) or of unique-local addresses (fcxx, fdxx): the
+// only first groups a collapsed "::" is read from, so a date
+// (2024-12-03-a) or a model number (3850-01-02-ab) isn't an address.
+func allocatedFirstGroup(g string) bool {
+	g = strings.ToLower(g)
+	if len(g) != 4 || !isHex(g[2]) || !isHex(g[3]) {
+		return false
+	}
+	switch g[:2] {
+	case "24", "26", "28", "2a", "2c", "fc", "fd":
+		return true
+	case "20":
+		return g == "2001" || g == "2003"
+	}
+	return false
+}
+
+// fullIPv6Groups reports whether eight dashed groups are plausibly a full
+// IPv6 address: one holds a decimal digit, and one holds a hex letter or
+// two are 4 characters long, so an IPv4 address with its mask
+// (10-1-2-3-255-255-255-0) or a date and time isn't one.
+func fullIPv6Groups(groups []string) bool {
+	all := strings.ToLower(strings.Join(groups, ""))
+	if !strings.ContainsAny(all, "0123456789") {
+		return false
+	}
+	four := 0
+	for _, g := range groups {
+		if len(g) == 4 {
+			four++
+		}
+	}
+	return strings.ContainsAny(all, "abcdef") || four >= 2
 }
 
 // dashedAddress reports whether labels[i:i+4] are a dashed IPv4 address in
