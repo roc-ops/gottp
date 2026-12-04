@@ -1,7 +1,6 @@
 package guard
 
 import (
-	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -23,6 +22,9 @@ type copyText struct {
 	ft       *foldText
 	grams    []uint64 // gram<<32 | offset, sorted; nil until built
 	lookups  int
+	// addrs is, per address or MAC kind, where the text's tokens of that
+	// kind stand by identity (addrIndex); built on first use.
+	addrs map[string]map[string][][2]int
 }
 
 // copyIndexAfter is how many values are looked up in a text the plain way
@@ -116,83 +118,196 @@ func (ct *copyText) matches(sub string) [][2]int {
 }
 
 // copySpansIn returns where ct holds a copy of v as the anonymizer's
-// leftover rule counts one (HoldsCopy), as [start, end) byte offsets;
-// within, when set, gives the text a match is judged in (a JSON string
-// among others) and its offset in ct.
-// An address or MAC is looked for in each of its usual spellings
-// (spellings), in order of where the copies stand.
+// leftover rule counts one (HoldsCopy), as [start, end) byte offsets, in
+// order; within, when set, gives the text a match is judged in (a JSON
+// string among others) and its offset in ct.
+// An address or MAC is also found in any other spelling: the text's
+// address- or MAC-shaped tokens of its kind (addrTokens) are compared with
+// it by identity. A match of an address or MAC glued to more groups
+// (addrGlued: "fd12::5:1", "10.0.3.77.5") is part of another address, not
+// a copy.
 func (ct *copyText) copySpansIn(v FoundValue, within func(at int) (string, int)) [][2]int {
 	var out [][2]int
-	forms := spellings(v)
-	for _, form := range forms {
-		w := FoundValue{Kind: v.Kind, Value: form}
-		for _, m := range ct.matches(form) {
-			text, base := ct.text, 0
-			if within != nil {
-				text, base = within(m[0])
-			}
-			s, e := m[0]-base, m[1]-base
-			if e > len(text) {
-				continue
-			}
-			if keptCopy(text, s, e, w) {
-				out = append(out, m)
-			}
+	keep := func(m [2]int) bool {
+		text, base := ct.text, 0
+		if within != nil {
+			text, base = within(m[0])
+		}
+		s, e := m[0]-base, m[1]-base
+		return e <= len(text) && keptCopy(text, s, e, v) && !addrGlued(v.Kind, text, s, e)
+	}
+	for _, m := range ct.matches(v.Value) {
+		if keep(m) {
+			out = append(out, m)
 		}
 	}
-	if len(forms) > 1 {
+	id := addrIdentity(v.Kind, v.Value)
+	if id == "" {
+		return out
+	}
+	added := false
+	for _, m := range ct.addrIndex(v.Kind)[id] {
+		if !slices.Contains(out, m) && keep(m) {
+			out = append(out, m)
+			added = true
+		}
+	}
+	if added {
 		slices.SortFunc(out, func(a, b [2]int) int { return a[0] - b[0] })
 	}
 	return out
 }
 
-// spellings returns the forms a copy of v is looked for in: the value as
-// written, then, for an address or MAC, its other usual spellings, each
-// once in any case (the search folds case). An IPv4 address with its
-// octets bare and zero-padded to three digits ("10.0.3.77",
-// "010.000.003.077"); an IPv6 address compressed, uncompressed and fully
-// expanded ("fd12::5", "fd12:0:0:0:0:0:0:5",
-// "fd12:0000:0000:0000:0000:0000:0000:0005"); a MAC with colons, dashes
-// and Cisco dots ("02:1a:2b:3c:4d:5e", "02-1a-2b-3c-4d-5e",
-// "021a.2b3c.4d5e"). A value that doesn't parse as its kind (an IPv6
-// address with a zone, a dashed one) is looked for as written only.
-func spellings(v FoundValue) []string {
-	var forms []string
-	switch v.Kind {
-	case KindIPv4:
-		a, err := netip.ParseAddr(identity(KindIPv4, v.Value)[len("ipv4:"):])
-		if err != nil || !a.Is4() {
-			break
-		}
-		b := a.As4()
-		forms = []string{a.String(), fmt.Sprintf("%03d.%03d.%03d.%03d", b[0], b[1], b[2], b[3])}
-	case KindIPv6:
-		a, err := netip.ParseAddr(v.Value)
-		if err != nil || !a.Is6() || a.Zone() != "" {
-			break
-		}
-		b := a.As16()
-		groups := make([]string, 8)
-		for i := range groups {
-			groups[i] = fmt.Sprintf("%x", uint16(b[2*i])<<8|uint16(b[2*i+1]))
-		}
-		forms = []string{a.String(), strings.Join(groups, ":"), a.StringExpanded()}
-	case KindMAC:
-		if !macShaped(v.Value) {
-			break
-		}
-		b := macBytes(v.Value)
-		h := fmt.Sprintf("%02x%02x%02x%02x%02x%02x", b[0], b[1], b[2], b[3], b[4], b[5])
-		pairs := []string{h[0:2], h[2:4], h[4:6], h[6:8], h[8:10], h[10:12]}
-		forms = []string{strings.Join(pairs, ":"), strings.Join(pairs, "-"), h[0:4] + "." + h[4:8] + "." + h[8:12]}
+// addrIndex returns, for kind (an address or MAC kind), where each value
+// the text's tokens of that kind (addrTokens) stand, by identity; it is
+// built once per kind.
+func (ct *copyText) addrIndex(kind string) map[string][][2]int {
+	if x, ok := ct.addrs[kind]; ok {
+		return x
 	}
-	out := []string{v.Value}
-	for _, f := range forms {
-		if !slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, f) }) {
-			out = append(out, f)
+	x := map[string][][2]int{}
+	for _, m := range addrTokens(ct.text, kind) {
+		if id := addrIdentity(kind, ct.text[m[0]:m[1]]); id != "" {
+			x[id] = append(x[id], m)
 		}
+	}
+	if ct.addrs == nil {
+		ct.addrs = map[string]map[string][][2]int{}
+	}
+	ct.addrs[kind] = x
+	return x
+}
+
+// addrIdentity returns the identity of s as an address or MAC of kind (the
+// anonymizer's identity, so every spelling of one value has the same),
+// or "" when s isn't one: an IPv4 address of four decimal octets of one
+// to three digits each, an IPv6 address without a zone, a MAC macShaped
+// reads.
+func addrIdentity(kind, s string) string {
+	switch kind {
+	case KindIPv4:
+		parts := strings.Split(s, ".")
+		if len(parts) != 4 || slices.ContainsFunc(parts, func(p string) bool {
+			return len(p) < 1 || len(p) > 3 || strings.Trim(p, "0123456789") != ""
+		}) {
+			return ""
+		}
+		id := identity(KindIPv4, s)
+		if a, err := netip.ParseAddr(id[len("ipv4:"):]); err != nil || !a.Is4() {
+			return ""
+		}
+		return id
+	case KindIPv6:
+		if a, err := netip.ParseAddr(s); err == nil && a.Is6() && a.Zone() == "" {
+			return "ipv6:" + a.String()
+		}
+	case KindMAC:
+		if macShaped(s) {
+			return identity(KindMAC, s)
+		}
+	}
+	return ""
+}
+
+// addrSep reports whether c separates the groups of an address or MAC of
+// kind: "." in an IPv4 address; ":" and "." (before an IPv4 tail) in an
+// IPv6 one; ":", "-" and "." in a MAC.
+func addrSep(kind string, c byte) bool {
+	switch kind {
+	case KindIPv4:
+		return c == '.'
+	case KindIPv6:
+		return c == ':' || c == '.'
+	case KindMAC:
+		return c == ':' || c == '-' || c == '.'
+	}
+	return false
+}
+
+// addrGroup reports whether c may be in a group of an address or MAC of
+// kind: a digit in an IPv4 address, a hex digit else.
+func addrGroup(kind string, c byte) bool {
+	if kind == KindIPv4 {
+		return isDigit(c)
+	}
+	return isHex(c)
+}
+
+// addrJoins reports whether sep, an addrSep of kind between prev and next
+// (0 at the text's edge), joins them into one address or MAC: "." between
+// digits (in a MAC, hex digits); ":" between hex digits, or next to
+// another ":" ("::"); "-" between hex digits.
+func addrJoins(kind string, prev, sep, next byte) bool {
+	if sep == ':' && (prev == ':' || next == ':') {
+		return true
+	}
+	if sep == '.' && kind != KindMAC {
+		return isDigit(prev) && isDigit(next)
+	}
+	return isHex(prev) && isHex(next)
+}
+
+// addrTokens returns where the text's address- or MAC-shaped tokens of
+// kind stand: each longest run of group characters (addrGroup) and
+// separators that join them (addrJoins), so "fd12::5:1" is one token and
+// "fd12::5" isn't in it.
+func addrTokens(text, kind string) [][2]int {
+	var out [][2]int
+	at := func(i int) byte {
+		if i < 0 || i >= len(text) {
+			return 0
+		}
+		return text[i]
+	}
+	in := func(i int) bool {
+		c := text[i]
+		if addrGroup(kind, c) {
+			return true
+		}
+		return addrSep(kind, c) && addrJoins(kind, at(i-1), c, at(i+1))
+	}
+	for i := 0; i < len(text); {
+		if !in(i) {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(text) && in(j) {
+			j++
+		}
+		out = append(out, [2]int{i, j})
+		i = j
 	}
 	return out
+}
+
+// addrGlued reports whether text[s:e], a match of a value of kind (an
+// address or MAC kind), is glued to more groups of an address or MAC, so
+// it is part of a longer one ("fd12::5" in "fd12::5:1" or
+// "2001:db8:fd12::5", "10.0.3.77" in "10.0.3.77.5"): a separator at
+// either side that joins it to its neighbour (addrJoins), or a value that
+// starts or ends with a separator ("::1", "fd12::") next to a group
+// character. Other kinds are never glued this way.
+func addrGlued(kind, text string, s, e int) bool {
+	if kind != KindIPv4 && kind != KindIPv6 && kind != KindMAC || s >= e {
+		return false
+	}
+	at := func(i int) byte {
+		if i < 0 || i >= len(text) {
+			return 0
+		}
+		return text[i]
+	}
+	if c := at(s - 1); addrSep(kind, c) && addrJoins(kind, at(s-2), c, text[s]) {
+		return true
+	}
+	if c := at(e); addrSep(kind, c) && addrJoins(kind, text[e-1], c, at(e+1)) {
+		return true
+	}
+	if addrSep(kind, text[s]) && addrGroup(kind, at(s-1)) {
+		return true
+	}
+	return addrSep(kind, text[e-1]) && addrGroup(kind, at(e))
 }
 
 // macShaped reports whether s is a MAC in one of the spellings macBytes
