@@ -29,6 +29,18 @@ type Allowlist struct {
 	Description string `json:"description"`
 	// Tags are the allowed tags.
 	Tags []string `json:"tags"`
+	// TagConditions maps an allowed tag to the condition its use must
+	// meet (version 4):
+	//
+	//	sample-legend   <lookup name="NAME"> (load="python" or "json", no
+	//	                other attribute) holding a flat text -> text
+	//	                table, each KEY -> meaning pair written
+	//	                "KEY - meaning" in a line a void group of the same
+	//	                template ignores in at least one sample
+	//	named-regexes   <vars> (no attribute but load="python") holding
+	//	                only regex strings, each compiling in gottp and
+	//	                Python TTP and used only as re("NAME")
+	TagConditions map[string]string `json:"tag_conditions,omitempty"`
 	// TemplateAttributes are the allowed attributes of a <template> tag.
 	TemplateAttributes []string `json:"template_attributes"`
 	// GroupAttributes maps each allowed group attribute to its allowed
@@ -65,6 +77,9 @@ const (
 	conditionVoidGroupOnly     = "void-group-only"
 	conditionIgnoredHeaderText = "ignored-header-text"
 	conditionInputRouting      = "input-routing"
+	conditionAddField          = "add-field"
+	conditionSampleLegend      = "sample-legend"
+	conditionNamedRegexes      = "named-regexes"
 )
 
 //go:embed allowlists/*.json
@@ -103,7 +118,7 @@ func loadAllowlists() (map[int]*Allowlist, error) {
 			}
 			for fn, cond := range a.Conditions {
 				switch cond {
-				case conditionLiteralArgument, conditionVoidGroupOnly, conditionIgnoredHeaderText:
+				case conditionLiteralArgument, conditionVoidGroupOnly, conditionIgnoredHeaderText, conditionAddField:
 				default:
 					allowlistsErr = fmt.Errorf("%s: unknown condition %q for %s", name, cond, fn)
 					return
@@ -112,6 +127,27 @@ func loadAllowlists() (map[int]*Allowlist, error) {
 					allowlistsErr = fmt.Errorf("%s: condition for %s, which is not an allowed function", name, fn)
 					return
 				}
+			}
+			for tag, cond := range a.TagConditions {
+				if (tag != "lookup" || cond != conditionSampleLegend) && (tag != "vars" || cond != conditionNamedRegexes) {
+					allowlistsErr = fmt.Errorf("%s: unknown tag condition %q for <%s>", name, cond, tag)
+					return
+				}
+				if !slices.Contains(a.Tags, tag) {
+					allowlistsErr = fmt.Errorf("%s: condition for <%s>, which is not an allowed tag", name, tag)
+					return
+				}
+			}
+			for _, tag := range []string{"lookup", "vars"} {
+				// Only a condition makes these tags safe to allow.
+				if slices.Contains(a.Tags, tag) && a.TagConditions[tag] == "" {
+					allowlistsErr = fmt.Errorf("%s: <%s> is allowed only under a tag condition", name, tag)
+					return
+				}
+			}
+			if slices.Contains(a.Functions, "lookup") && a.Conditions["lookup"] != conditionAddField {
+				allowlistsErr = fmt.Errorf("%s: lookup is allowed only under the add-field condition", name)
+				return
 			}
 			for attr, cond := range a.GroupAttributeConditions {
 				if cond != conditionInputRouting {
@@ -175,6 +211,7 @@ func TemplateAllowlist(version int) (*Allowlist, error) {
 	c.Functions = slices.Clone(a.Functions)
 	c.Conditions = maps.Clone(a.Conditions)
 	c.GroupAttributeConditions = maps.Clone(a.GroupAttributeConditions)
+	c.TagConditions = maps.Clone(a.TagConditions)
 	c.GroupAttributes = make(map[string][]string, len(a.GroupAttributes))
 	for k, v := range a.GroupAttributes {
 		c.GroupAttributes[k] = slices.Clone(v)

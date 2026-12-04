@@ -1,0 +1,270 @@
+package parser_test
+
+import (
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/roc-ops/gottp/parser"
+)
+
+// Version 4 of the template allowlist (#561): legend lookups and named
+// regexes in <vars>.
+
+const generatedV4 = "  generator: heuristic\n  allowlist_version: 4\n"
+
+// A route table with its legend, as `show ip route` prints it.
+const routeSample = `Codes: L - local, C - connected, S - static, R - RIP
+       IA - OSPF inter area, + - replicated route
+C        192.0.2.0/24 is directly connected, Gi0/0
+L        192.0.2.1/32 is directly connected, Gi0/0
+`
+
+const routeLegend = `<group void="">
+Codes: L - local, C - connected, S - static, R - RIP {{ _start_ }}
+       IA - OSPF inter area, + - replicated route {{ _start_ }}
+</group>
+`
+
+const routeRow = `<group name="routes*">
+{{ code | re("[A-Z]+") | lookup("route_codes", add_field="protocol") }} {{ prefix | PREFIX }} is directly connected, {{ interface }}
+</group>
+`
+
+func routeLookup(table string) string {
+	return "<lookup name=\"route_codes\" load=\"python\">\n" + table + "\n</lookup>\n"
+}
+
+// routeTemplate is the legend lookup template with the given table and
+// data row.
+func routeTemplate(table, row string) string { return routeLookup(table) + routeLegend + row }
+
+func wantBreach(t *testing.T, res *parser.Gate1Result, mention string) {
+	t.Helper()
+	fs := wantFail(t, res, parser.RuleAllowlist)
+	for _, f := range fs {
+		if strings.Contains(f.Message, mention) {
+			return
+		}
+	}
+	t.Errorf("no allowlist failure mentions %q:\n%s", mention, describe(fs))
+}
+
+func TestGate1V4LegendLookup(t *testing.T) {
+	samples := map[string]string{"r1": routeSample}
+	full := `{"L": "local", "C": "connected", "S": "static", "R": "RIP", "IA": "OSPF inter area", "+": "replicated route"}`
+	t.Run("every pair in an ignored legend line", func(t *testing.T) {
+		res := gate1(t, generatedV4, routeTemplate(full, routeRow), samples)
+		wantPass(t, res)
+		if len(res.Warnings) > 0 {
+			t.Errorf("warnings: %s", describe(res.Warnings))
+		}
+	})
+	t.Run("json table", func(t *testing.T) {
+		tmpl := strings.Replace(routeTemplate(`{"C": "connected", "L": "local"}`, routeRow), `load="python"`, `load="json"`, 1)
+		wantPass(t, gate1(t, generatedV4, tmpl, samples))
+	})
+	t.Run("each pair in one sample or the other", func(t *testing.T) {
+		other := strings.Replace(routeSample, "S - static", "B - BGP", 1)
+		legend := routeLegend + "<group void=\"\">\nCodes: L - local, C - connected, B - BGP, R - RIP {{ _start_ }}\n</group>\n"
+		tmpl := routeLookup(`{"S": "static", "B": "BGP"}`) + legend + routeRow
+		wantPass(t, gate1(t, generatedV4, tmpl, map[string]string{"r1": routeSample, "r2": other}))
+	})
+	breaches := map[string]struct{ table, row, mention string }{
+		"invented pair":          {`{"C": "connected", "B": "BGP"}`, routeRow, `"B" -> "BGP"`},
+		"mistyped meaning":       {`{"C": "connected", "S": "statik"}`, routeRow, `"S" -> "statik"`},
+		"truncated meaning":      {`{"C": "connect"}`, routeRow, `"C" -> "connect"`},
+		"meaning of another key": {`{"C": "local"}`, routeRow, `"C" -> "local"`},
+		"key with a space":       {`{"C x": "connected"}`, routeRow, "one word"},
+		"nested table":           {`{"C": {"name": "connected"}}`, routeRow, "not text"},
+		"number value":           {`{"C": 1}`, routeRow, "not text"},
+		"empty table":            {`{}`, routeRow, "empty"},
+		"replacing lookup":       {`{"C": "connected"}`, strings.Replace(routeRow, `, add_field="protocol"`, "", 1), "replaces the captured code"},
+		"unquoted add_field":     {`{"C": "connected"}`, strings.Replace(routeRow, `add_field="protocol"`, `add_field=protocol`, 1), "quoted field name"},
+		"dotted add_field":       {`{"C": "connected"}`, strings.Replace(routeRow, `"protocol"`, `"a.b"`, 1), "quoted field name"},
+		"other keyword":          {`{"C": "connected"}`, strings.Replace(routeRow, `"route_codes", add_field="protocol"`, `"route_codes", add_field="protocol", group="x"`, 1), "group="},
+		"template= lookup":       {`{"C": "connected"}`, strings.Replace(routeRow, `"route_codes", add_field`, `template="t", add_field`, 1), `lookup("NAME", add_field="FIELD")`},
+		"unknown table":          {`{"C": "connected"}`, strings.Replace(routeRow, `"route_codes"`, `"codes"`, 1), `"codes" names no <lookup>`},
+		"rlookup is not lookup":  {`{"C": "connected"}`, strings.Replace(routeRow, "| lookup(", "| rlookup(", 1), "rlookup is not on the template allowlist"},
+		"unquoted table":         {`{"C": "connected"}`, strings.Replace(routeRow, `"route_codes"`, `route_codes`, 1), "one quoted <lookup> name"},
+		"dotted table path":      {`{"C": "connected"}`, strings.Replace(routeRow, `"route_codes"`, `"route_codes.x"`, 1), "names no <lookup>"},
+	}
+	for name, c := range breaches {
+		t.Run("breach "+name, func(t *testing.T) {
+			wantBreach(t, gate1(t, generatedV4, routeTemplate(c.table, c.row), samples), c.mention)
+		})
+	}
+	t.Run("lookup in a void group", func(t *testing.T) {
+		// Gate 1's ignore-pattern rule fails it before the allowlist.
+		tmpl := routeTemplate(`{"C": "connected"}`, routeRow+"<group void=\"\">\n{{ x | lookup(\"route_codes\", add_field=\"p\") }}\n</group>\n")
+		wantFail(t, gate1(t, generatedV4, tmpl, samples), parser.RuleIgnorePattern)
+	})
+	t.Run("breach pair only on a line a data group matched", func(t *testing.T) {
+		tmpl := routeTemplate(`{"C": "connected", "X": "extra"}`, routeRow+"<group name=\"notes\">\nNote: {{ note | ORPHRASE }}\n</group>\n")
+		wantBreach(t, gate1(t, generatedV4, tmpl, map[string]string{"r1": routeSample + "Note: X - extra\n"}), `"X" -> "extra"`)
+	})
+	t.Run("breach lookup attributes", func(t *testing.T) {
+		for attr, mention := range map[string]string{`load="yaml"`: `load="yaml"`, `load="python" key="x"`: "key=", `load="python" include="x.txt"`: "include="} {
+			tmpl := strings.Replace(routeTemplate(`{"C": "connected"}`, routeRow), `load="python"`, attr, 1)
+			ct := gateParser(t, generatedV4, tmpl, samples)
+			res, err := ct.Gate1()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Passed {
+				t.Errorf("%s: gate 1 passed", attr)
+				continue
+			}
+			found := false
+			for _, f := range res.Failures {
+				found = found || strings.Contains(f.Message, mention)
+			}
+			if !found && !slices.Contains(rules(res.Failures), parser.RuleCompile) {
+				t.Errorf("%s: no failure mentions %q:\n%s", attr, mention, describe(res.Failures))
+			}
+		}
+	})
+	t.Run("human-made: breaches are warnings", func(t *testing.T) {
+		res := gate1(t, humanMade, routeTemplate(`{"C": "connected", "B": "BGP"}`, routeRow), samples)
+		wantPass(t, res)
+		if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0].Message, `"B" -> "BGP"`) || res.AllowlistVersion != 4 {
+			t.Errorf("version %d, warnings %s", res.AllowlistVersion, describe(res.Warnings))
+		}
+	})
+	t.Run("report lines", func(t *testing.T) {
+		res := gate1(t, generatedV4, routeTemplate(`{"C": "connected", "B": "BGP"}`, routeRow), samples)
+		fs := wantFail(t, res, parser.RuleAllowlist)
+		if fs[0].TemplateLine != 1 || !strings.HasPrefix(fs[0].TemplateText, "<lookup") {
+			t.Errorf("reported at %d %q", fs[0].TemplateLine, fs[0].TemplateText)
+		}
+	})
+}
+
+// The legend pair match, case by case (gate 1 reads it from ignored
+// lines).
+func TestGate1V4LegendPairForms(t *testing.T) {
+	cases := []struct {
+		legend, table string
+		ok            bool
+	}{
+		{"Codes: C - connected, L - local", `{"C": "connected", "L": "local"}`, true},
+		{"Codes: C - connected   L - local", `{"C": "connected", "L": "local"}`, true},
+		{"Codes: C - connected; L - local", `{"C": "connected", "L": "local"}`, true},
+		{"Codes: C  -  connected L - local", `{"C": "connected", "L": "local"}`, true},
+		{"Codes: C-connected, L - local", `{"C": "connected"}`, false},
+		{"Codes: C - connected route, L - local", `{"C": "connected"}`, false},
+		{"Codes: XC - connected, L - local", `{"C": "connected"}`, false},
+		{"Codes: C - connected, L - local", `{"c": "connected"}`, false},
+	}
+	for _, c := range cases {
+		tmpl := routeLookup(c.table) + "<group void=\"\">\n" + c.legend + " {{ _start_ }}\n</group>\n" + routeRow
+		res := gate1(t, generatedV4, tmpl, map[string]string{"s": c.legend + "\nC        192.0.2.0/24 is directly connected, Gi0/0\n"})
+		if res.Passed != c.ok {
+			t.Errorf("%q with %s: passed %v, want %v:\n%s", c.legend, c.table, res.Passed, c.ok, describe(res.Failures))
+		}
+	}
+}
+
+const stateSample = `Gi0/0 is up
+Gi0/1 is administratively down
+Gi0/2 is down
+`
+
+func stateTemplate(vars, row string) string {
+	return "<vars>\n" + vars + "\n</vars>\n<group name=\"interfaces*\">\n" + row + "\n</group>\n"
+}
+
+const stateRow = `{{ name | re("Gi\\S+") }} is {{ state | re("STATE") }}`
+
+func TestGate1V4NamedRegexes(t *testing.T) {
+	samples := map[string]string{"s": stateSample}
+	t.Run("regex with alternation", func(t *testing.T) {
+		res := gate1(t, generatedV4, stateTemplate(`STATE = "up|down|administratively down"`, stateRow), samples)
+		wantPass(t, res)
+		if len(res.Warnings) > 0 {
+			t.Errorf("warnings: %s", describe(res.Warnings))
+		}
+	})
+	t.Run("load=python", func(t *testing.T) {
+		tmpl := strings.Replace(stateTemplate(`STATE = "up|down|administratively down"`, stateRow), "<vars>", `<vars load="python">`, 1)
+		wantPass(t, gate1(t, generatedV4, tmpl, samples))
+	})
+	t.Run("a value the regex doesn't list fails loudly", func(t *testing.T) {
+		res := gate1(t, generatedV4, stateTemplate(`STATE = "up|down"`, stateRow), samples)
+		wantFail(t, res, parser.RuleUnmatchedLine)
+	})
+	breaches := map[string]struct{ vars, row, mention string }{
+		"constant number":            {"STATE = \"up|down|administratively down\"\nMTU = 1500", stateRow, "constant"},
+		"constant list":              {"STATE = \"up|down|administratively down\"\nL = [\"a\"]", stateRow, "constant"},
+		"unused string":              {"STATE = \"up|down|administratively down\"\nSITE = \"lab\"", stateRow, `never used as re("SITE")`},
+		"getter":                     {"STATE = \"up|down|administratively down\"\nhost = \"gethostname\"", stateRow, "getter"},
+		"time getter":                {"STATE = \"up|down|administratively down\"\nnow = \"get_time\"", stateRow, "getter"},
+		"var read by exclude":        {"STATE = \"up|down|administratively down\"\nX = \"Gi0/9\"", stateRow + "\n{{ name | exclude(\"X\") }} is {{ state | re(\"STATE\") }} {{ x | re(\"X\") }}", "reads a <vars> variable"},
+		"pattern name":               {`WORD = "up|down|administratively down"`, `{{ name | re("Gi\\S+") }} is {{ state | re("WORD") }}`, "pattern or function name"},
+		"go-only unicode class":      {`STATE = "\\pL+(?: \\pL+)?"`, stateRow, "does not compile in both"},
+		"go-only end of text":        {`STATE = "(?:up|down|administratively down)\\z"`, stateRow, "does not compile in both"},
+		"go-only named group":        {`STATE = "(?<s>up|down|administratively down)"`, stateRow, "does not compile in both"},
+		"global flag mid-line":       {`STATE = "(?i)up|down|administratively down"`, stateRow, "does not compile in both"},
+		"python-only lookahead":      {`STATE = "(?=[a-z])(?:up|down|administratively down)"`, stateRow, ""},
+		"var used as a pattern name": {`STATE = "up|down|administratively down"`, `{{ name | re("Gi\\S+") }} is {{ state | STATE }}`, "STATE is not on the template allowlist"},
+	}
+	for name, c := range breaches {
+		t.Run("breach "+name, func(t *testing.T) {
+			res := gate1(t, generatedV4, stateTemplate(c.vars, c.row), samples)
+			if c.mention == "" {
+				// RE2 can't run it: the template doesn't compile in gottp.
+				wantFail(t, res, parser.RuleCompile)
+				return
+			}
+			wantBreach(t, res, c.mention)
+		})
+	}
+	t.Run("breach ignore reads a var", func(t *testing.T) {
+		tmpl := "<vars>\nSTATE = \"up|down|administratively down\"\nSEP = \"-+\"\n</vars>\n<group void=\"\">\n{{ ignore(\"SEP\") }}\n</group>\n<group name=\"interfaces*\">\n" + stateRow + "\n</group>\n"
+		wantBreach(t, gate1(t, generatedV4, tmpl, map[string]string{"s": "-----\n" + stateSample}), "reads a <vars> variable")
+	})
+	t.Run("breach named vars", func(t *testing.T) {
+		tmpl := `<vars name="info">` + "\nSTATE = \"up|down|administratively down\"\n</vars>\n<group name=\"interfaces*\">\n" + stateRow + "\n</group>\n"
+		wantBreach(t, gate1(t, generatedV4, tmpl, samples), "adds its variables to the results")
+	})
+	t.Run("breach vars load=yaml", func(t *testing.T) {
+		tmpl := `<vars load="yaml">` + "\nSTATE: \"up|down|administratively down\"\n</vars>\n<group name=\"interfaces*\">\n" + stateRow + "\n</group>\n"
+		wantBreach(t, gate1(t, generatedV4, tmpl, samples), `load="yaml"`)
+	})
+	t.Run("breach set reads a var", func(t *testing.T) {
+		wantBreach(t, gate1(t, generatedV4, stateTemplate("STATE = \"up|down|administratively down\"", stateRow+"\n{{ name }} {{ x | set(\"STATE\") }}"), samples), "set")
+	})
+}
+
+// Templates accepted under versions 1 to 3 keep their verdicts: lookups
+// and vars stay outside them.
+func TestGate1V4OlderVersionsUnchanged(t *testing.T) {
+	route := routeTemplate(`{"L": "local", "C": "connected"}`, routeRow)
+	state := stateTemplate(`STATE = "up|down|administratively down"`, stateRow)
+	for _, prov := range []string{generatedV1, generatedV2, "  generator: heuristic\n  allowlist_version: 3\n"} {
+		res := gate1(t, prov, route, map[string]string{"r": routeSample})
+		wantBreach(t, res, "<lookup>")
+		wantBreach(t, res, "lookup is not on the template allowlist")
+		wantBreach(t, gate1(t, prov, state, map[string]string{"s": stateSample}), "<vars>")
+	}
+	v3, _ := parser.TemplateAllowlist(3)
+	v4, err := parser.TemplateAllowlist(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := *v4
+	w.Version, w.Description = v3.Version, v3.Description
+	w.Tags = slices.DeleteFunc(slices.Clone(w.Tags), func(s string) bool { return s == "lookup" || s == "vars" })
+	w.TagConditions = nil
+	w.Functions = slices.DeleteFunc(slices.Clone(w.Functions), func(s string) bool { return s == "lookup" })
+	w.Conditions = maps.Clone(w.Conditions)
+	delete(w.Conditions, "lookup")
+	if !reflect.DeepEqual(&w, v3) {
+		t.Errorf("v4 is more than v3 plus lookup and vars:\n%+v\n%+v", &w, v3)
+	}
+	if v4.TagConditions["lookup"] != "sample-legend" || v4.TagConditions["vars"] != "named-regexes" || v4.Conditions["lookup"] != "add-field" {
+		t.Errorf("v4 conditions: tags %v, functions %v", v4.TagConditions, v4.Conditions)
+	}
+}

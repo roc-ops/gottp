@@ -197,6 +197,22 @@ func compile(src string, matchOnly bool) (*Regexp, error) {
 	return r, nil
 }
 
+// CheckInline reports why src, written inside a larger pattern as a TTP
+// re() regex sits inside its line's regex, would not compile with both
+// engines: gottp's (Compile) and Python 3.12's re. Translate reads src with
+// Python's syntax and Python's errors (re/_parser.py), so a pattern it
+// accepts compiles in Python, except for the Go-only syntax pyre keeps
+// (\p{...}, \P{...}, \z, (?<name>...)) and global flags, which Python
+// accepts only at the very start of the whole pattern: CheckInline rejects
+// those too. It returns nil when src compiles in both.
+func CheckInline(src string) error {
+	if _, err := translate(src, outInline); err != nil {
+		return err
+	}
+	_, err := Compile(src)
+	return err
+}
+
 // MustCompile is Compile that panics on an error.
 func MustCompile(src string) *Regexp {
 	r, err := Compile(src)

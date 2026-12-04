@@ -334,7 +334,7 @@ func TestCheckMultiInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Passed || res.Unapproved || len(res.Failures) != 0 || len(res.Reports) != 0 || res.AllowlistVersion != 3 {
+	if res.Passed || res.Unapproved || len(res.Failures) != 0 || len(res.Reports) != 0 || res.AllowlistVersion != parser.LatestAllowlistVersion() {
 		t.Fatalf("check = %+v", res)
 	}
 	if len(res.Samples) != 2 {

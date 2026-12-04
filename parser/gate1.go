@@ -276,6 +276,7 @@ func (g *gate1) run() {
 	}
 	g.literalDigits()
 	g.excludeCondition()
+	g.legendCondition()
 }
 
 // eachLine calls fn for every template line of every group, in template
@@ -378,8 +379,10 @@ func (g *gate1) allowlistStatic() {
 			g.breach(nil, n, g.templateLine(n), "tag <%s> is not on the template allowlist", name)
 		}
 	}
-	tag("vars", len(ct.Vars) > 0 || len(ct.VarsWithName) > 0)
+	tag("vars", len(ct.Vars) > 0 || len(ct.VarsWithName) > 0 || len(g.info.xml.vars) > 0)
 	tag("lookup", len(ct.Lookups) > 0)
+	g.lookupStatic()
+	g.varsStatic()
 	tag("input", len(ct.Inputs) > 0)
 	tag("output", len(ct.Outputs) > 0)
 	tag("macro", len(ct.Macros) > 0)
@@ -451,6 +454,10 @@ func (g *gate1) allowlistStatic() {
 				case conditionLiteralArgument:
 					if !args[i].oneQuotedString() {
 						g.breach(l, 0, "", "{{ %s }}: %s needs one quoted string argument written inline", v.text, fn)
+					}
+				case conditionAddField:
+					if msg := g.addFieldProblem(args[i].c); msg != "" {
+						g.breach(l, 0, "", "{{ %s }}: %s %s", v.text, fn, msg)
 					}
 				case conditionIgnoredHeaderText:
 					switch {
@@ -803,19 +810,19 @@ func (g *gate1) excludeCondition() {
 
 // context lists the other samples whose ignored lines a template-level
 // rule needs to judge the template as it does with sample in it: for
-// each exclude text sample's own ignored lines don't hold, the first
+// each exclude text or legend pair sample's own ignored lines don't hold, the first
 // other sample (by name) whose do. Sorted by name.
 func (g *gate1) context(sample string) []string {
 	if g == nil || g.info == nil {
 		return nil
 	}
 	var out []string
-	g.excludeTexts(func(_ *tmplLine, _ *tmplVar, _, text string) {
-		if g.ignoredIn(sample, text) {
+	g.ignoredNeeds(func(in func(string) bool) {
+		if in(sample) {
 			return
 		}
 		for _, s := range g.p.Samples {
-			if s.Name != sample && g.ignoredIn(s.Name, text) {
+			if s.Name != sample && in(s.Name) {
 				if !containsString(out, s.Name) {
 					out = append(out, s.Name)
 				}
