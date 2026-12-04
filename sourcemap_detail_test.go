@@ -69,8 +69,8 @@ interface {{ name }}
 
 // An unconditional set() line (only set() variables, no text) has no regex
 // in TTP: its value is a group default. It matches no sample line, so the
-// source map has no match of it, used or unused, in a flat group, a group
-// with children or a streamed parse (#565).
+// source map has no match of it, used or unused, in a flat group or a group
+// with children (#565). Streaming refuses such templates, so it isn't covered.
 func TestSourceMapDetailSetOnlyLineMatchesNothing(t *testing.T) {
 	const input = "C        192.0.2.0/25 is directly connected, Gi0/0\nO        203.0.113.0/24 [110/2] via 198.51.100.1, 00:01:02, Gi0/1\n"
 	for name, tmpl := range map[string]string{
