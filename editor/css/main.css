@@ -1446,6 +1446,22 @@ body:not(.library-open) .library-empty {
 .lib-first-sample { margin: 8px 0; }
 .lib-first-sample > summary { cursor: pointer; }
 .lib-form-error:empty { display: none; }
+/* Multi-input parsers: sample set captures and New parser's Inputs rows */
+.lib-capture-field,
+.lib-input-row {
+    margin: 8px 0;
+    padding: 4px 8px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+}
+.lib-capture-field > legend { padding: 0 4px; }
+.lib-input-pair .lib-input-name { flex: 0 1 160px; }
+.lib-input-pair .lib-input-command { flex: 1 1 240px; }
+.lib-input-remove { flex: none; padding: 2px 8px; }
+.lib-first-capture > summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); }
+.lib-multi-fields[hidden],
+.lib-input-row[hidden] { display: none; }
+.lib-inputs-count { font-size: 11px; }
 
 /* Problems tab (js/problems.js, app.js renderProblems) */
 .badge {
@@ -1694,6 +1710,15 @@ body:not(.library-open) .library-empty {
 .input-tab-add:focus-visible {
     outline: 1px solid var(--accent-color);
     outline-offset: -1px;
+}
+
+/* A multi-input parser's sample-set picker, before its capture tabs. */
+.input-set-picker {
+    flex: none;
+    max-width: 200px;
+    font-size: 12px;
+    padding: 1px 4px;
+    margin-right: 4px;
 }
 
 .input-tab-menu {

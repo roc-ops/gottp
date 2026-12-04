@@ -133,7 +133,9 @@
     function guardProblems(guard) {
         const out = [];
         for (const f of (guard && guard.findings) || []) {
-            const anonymizable = !f.report && f.line > 0 && /\/(samples\/[^/]+\.txt|expected\/[^/]+\.json|evidence\/[^/]+\.txt)$/.test(f.file);
+            // A multi-input parser's capture (samples/<set>/<input>.txt)
+            // too: the anonymizer takes its whole set.
+            const anonymizable = !f.report && f.line > 0 && /\/(samples\/[^/]+(\/[^/]+)?\.txt|expected\/[^/]+\.json|evidence\/[^/]+\.txt)$/.test(f.file);
             out.push(problem({
                 severity: 'info', kind: 'guard',
                 message: `Sample guard: ${f.kind} ${f.preview}`,
@@ -192,7 +194,8 @@
                     const line = (f.lines && f.lines.length) ? f.lines[0] : (f.validation ? f.validation.line : undefined);
                     all.push(problem({
                         severity, kind: 'library', message: `${f.rule}: ${f.message}`,
-                        input: lib.input || undefined,
+                        // A multi-input parser's failure names its capture.
+                        input: f.input || lib.input || undefined,
                         line: line > 0 ? line : undefined,
                         templateLine: f.template_line || undefined,
                     }));

@@ -277,6 +277,13 @@ class GottpEditor {
      */
     setInputs(inputs, active) {
         const map = EditorInputs.normalizeSavedInputs(inputs);
+        if (this.inputTabs.isCaptureMode()) {
+            // A multi-input parser's set is open: the text goes in the
+            // shown capture, and the set's other captures stay.
+            inputEditor.setValue(map[EditorInputs.DEFAULT_INPUT] || Object.values(map)[0] || '');
+            this.updateStatusBar();
+            return;
+        }
         if (this.inputTabs.isSampleMode()) {
             inputEditor.setValue(map[EditorInputs.DEFAULT_INPUT] || '');
             this.state.inputs = map;
@@ -310,6 +317,21 @@ class GottpEditor {
     onInputSwitch(name) {
         this.saveStateToStorage();
         this.buildInputNavigation();
+    }
+
+    /**
+     * refreshInputView redraws the shown input's source-map decorations
+     * and navigation from the last parse, with no new parse: library mode
+     * calls it when it shows another capture of a multi-input parser's
+     * set, which the last parse already covered.
+     */
+    refreshInputView() {
+        this.clearInputNavigation();
+        if (this.state.sourceMapsEnabled && this.state.lastSourceMap) {
+            this.visualizeSourceMap(this.state.lastSourceMap);
+        } else {
+            this.buildInputNavigation();
+        }
     }
 
     /**
@@ -2165,7 +2187,8 @@ class GottpEditor {
         }
         this.buildInputNavigation();
         const counts = {};
-        if (!this.inputTabs.isSampleMode()) {
+        // Each tab's count: a scratch input's, or a capture's of the open set.
+        if (!this.inputTabs.isSampleMode() || this.inputTabs.isCaptureMode()) {
             const un = EditorProblems.unmatchedLines(sourceMap, this.problemSources.inputs || {});
             for (const [name, lines] of Object.entries(un)) {
                 counts[name] = lines.length;
@@ -2427,11 +2450,12 @@ class GottpEditor {
 
     /**
      * revealInput goes to a line and column of an input, selecting its tab
-     * first. In library mode the one shown sample is the input.
+     * first. In library mode the one shown sample is the input; for a
+     * multi-input parser, the input names a capture of the open set.
      */
     revealInput(input, line, column = 1) {
         this.expandPane('input');
-        if (this.inputTabs && !this.inputTabs.isSampleMode() && input && input !== this.inputTabs.activeName()) {
+        if (this.inputTabs && input && input !== this.inputTabs.activeName() && this.inputTabs.hasTab(input)) {
             this.inputTabs.select(input);
         }
         this.revealIn(typeof inputEditor !== 'undefined' ? inputEditor : null, line, column, column);

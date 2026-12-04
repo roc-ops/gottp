@@ -49,6 +49,16 @@
 
     /** Characters per token, a deliberately low guess (CLI output and code tokenize densely). */
     const CHARS_PER_TOKEN = 3;
+
+    /**
+     * multiInputNote is what the panel says on a multi-input parser
+     * (#477): Generate makes single-input templates only (multi-input
+     * generation waits for #37), so Generate, Refine and Save are off;
+     * Infer schema still works on it.
+     */
+    function multiInputNote(path) {
+        return `${path} is a multi-input parser: Generate makes templates for single-command parsers only (multi-input generation waits for #37), so it is off here. Infer schema below still works on it, and library mode's Save parser saves the schema it binds.`;
+    }
     /** Tokens kept free for the chat template's own tokens and the guess's error. */
     const PROMPT_MARGIN_TOKENS = 160;
 
@@ -436,7 +446,7 @@
                 const lib = this.app.library;
                 const entry = lib.current;
                 if (!entry) return { error: 'Open a parser in the Library panel, or create one with New parser….' };
-                if (entry.multi_input) return { error: `${root.LIBRARY_MULTI_INPUT_MESSAGE || "Multi-input parsers can't be opened in the editor yet (#477)"}: there is nothing to generate from.` };
+                if (entry.multi_input) return { error: multiInputNote(entry.parser.path), multi: true };
                 if (entry.samples.length === 0) return { error: `${entry.parser.path} has no samples: add one with + on the sample tabs.` };
                 const files = lib.parserFiles(entry);
                 const platformDir = entry.parser.path.split('/')[0];
@@ -507,6 +517,18 @@
             return this.schema && this.contextKey === key && this.contextKeyNow() === key ? this.schema : null;
         }
 
+        /**
+         * draftSchemaNow is the schema library mode keeps bound for the open
+         * multi-input parser (its draft's, until saved or unbound), or null:
+         * the panel shows it again when that parser is opened again.
+         */
+        draftSchemaNow() {
+            const e = this.entry();
+            const lib = this.app.library;
+            if (!e || !e.multi_input || !lib || typeof lib.draftSchema !== 'function') return null;
+            return lib.draftSchema(e.parser.path);
+        }
+
         /** schemaChanged tells library mode the bound schema changed: its verdict says what it checks. */
         schemaChanged() {
             const lib = this.app.library;
@@ -523,10 +545,10 @@
                 this.candidates = [];
                 this.current = null;
                 this.baseline = null;
-                this.schema = null;
+                this.schema = this.draftSchemaNow();
                 this.schemaCheck = null;
                 this.setProblems(null);
-                if (hadSchema) this.schemaChanged();
+                if (hadSchema || this.schema) this.schemaChanged();
             }
             this.render();
         }
@@ -661,6 +683,10 @@
         async inferSchema() {
             if (this.busy) return;
             const src = this.source();
+            if (src.multi) {
+                await this.inferMultiInputSchema(this.entry());
+                return;
+            }
             if (src.error) {
                 this.app.showNotification(src.error, 'warning');
                 return;
@@ -716,9 +742,64 @@
             });
         }
 
+        /**
+         * inferMultiInputSchema is Infer schema on a multi-input parser: the
+         * engine's inferrer over the parser as edited (its template as in
+         * Template, every sample set, each parsed as one set), with the
+         * library's namespace base. The schema is bound and the template
+         * gets its yang= bindings; library mode's verdict then checks the
+         * bound schema (gate 2 over the open set) and its Save writes it as
+         * schema.yang with the template. Nothing is generated.
+         */
+        async inferMultiInputSchema(entry) {
+            const template = this.templateText();
+            if (!template.trim()) {
+                this.app.showNotification('The template is empty: the schema is inferred from it.', 'warning');
+                return;
+            }
+            const lib = this.app.library;
+            await this.run(async () => {
+                this.setStatus('Inferring a schema…');
+                const files = Object.assign({}, lib.parserFiles(entry));
+                const platformDir = entry.parser.path.split('/')[0];
+                ['library.yaml', `${platformDir}/platform.yaml`].forEach(p => {
+                    if (lib.files.has(p)) files[p] = lib.files.get(p);
+                });
+                files[entry.template] = new TextEncoder().encode(template);
+                const res = await this.engine.engineInferSchema(files, entry.parser.path, {});
+                if (res.error || !res.result) {
+                    this.app.showNotification(`The schema inferrer failed: ${res.error || 'no result'}`, 'error');
+                    return;
+                }
+                const r = res.result;
+                if (!r.passed) {
+                    const why = (r.failures || []).slice(0, 3).map(f => `${f.rule}: ${f.message}`).join('; ');
+                    this.app.showNotification(`No schema: ${r.message}${why ? ` (${why})` : ''}`, 'error');
+                    return;
+                }
+                this.current = null;
+                this.schemaCheck = null;
+                this.schema = { module: r.module, schema: r.schema };
+                // Kept in the parser's draft with its yang= template edits,
+                // so a switch of parser keeps both until Save writes them.
+                if (typeof lib.setDraftSchema === 'function') lib.setDraftSchema(entry.parser.path, this.schema);
+                this.app.state.yangModules = Object.assign({}, this.app.state.yangModules || {}, { [r.module]: r.schema });
+                if (typeof this.app.updateYANGModulesList === 'function') this.app.updateYANGModulesList();
+                this.setTemplate(r.template);
+                this.schemaChanged();
+                if (lib && typeof lib.runVerdict === 'function') {
+                    lib.updateTreeMarks();
+                    lib.runVerdict();
+                }
+                this.app.showNotification(`Bound schema ${r.module}, proved by gate 2 on every sample set. Save parser writes it as schema.yang with the template.`, 'success');
+            });
+        }
+
         unbindSchema() {
             if (!this.schema || this.busy) return;
             const mod = this.schema.module;
+            const e = this.entry();
+            if (e && e.multi_input && typeof this.app.library.setDraftSchema === 'function') this.app.library.setDraftSchema(e.parser.path, null);
             this.schema = null;
             this.schemaCheck = null;
             if (this.app.state.yangModules && this.app.state.yangModules[mod] !== undefined) {
@@ -1049,11 +1130,14 @@
                     : sc.error ? ` Gate 2 didn't run: ${sc.error}.`
                         : sc.gate2 && sc.gate2.passed ? ' Gate 2 passes on the open template.'
                             : ` Gate 2 fails on the open template (${(sc.gate2 && sc.gate2.failures.length) || 0}).`;
-            ui.schemaLine.textContent = this.schema && !this.generatedShown() ? `Bound: ${this.schema.module}, for gate 2 feedback only.${scText} Save here needs a template this panel generated; library mode's Save parser saves the open template as it is.`
+            ui.schemaLine.textContent = src.multi && this.schema ? `Bound: ${this.schema.module}. Library mode's verdict checks it, and Save parser writes it as schema.yang with the template.`
+                : src.multi ? (fileSchema ? 'The parser has a schema.yang: gate 2 runs against it. Infer schema derives a new one from the template and every sample set; Save parser saves it.'
+                    : 'No schema: only gate 1 runs. Infer schema derives one from the template and every sample set and binds it; Save parser saves it.')
+                : this.schema && !this.generatedShown() ? `Bound: ${this.schema.module}, for gate 2 feedback only.${scText} Save here needs a template this panel generated; library mode's Save parser saves the open template as it is.`
                 : this.schema ? `Bound: ${this.schema.module} (gate 2 runs on every sample).`
                 : fileSchema ? `The parser has a schema.yang: gate 2 runs against it. Infer schema replaces it on Save.`
                     : 'No schema: only gate 1 runs. Infer schema derives one from the template and samples and binds it (gate 2).';
-            ui.infer.disabled = this.busy || !!src.error;
+            ui.infer.disabled = this.busy || (!!src.error && !src.multi);
             ui.unbind.hidden = !this.schema;
             ui.unbind.disabled = this.busy;
 
@@ -1063,7 +1147,8 @@
             ui.save.disabled = !st.enabled;
             ui.save.title = st.enabled ? 'Write the template as a generated, unapproved parser; a person then approves it' : st.reason;
             ui.copy.disabled = !this.templateText().trim();
-            ui.saveWhy.textContent = lib ? (st.enabled ? 'Saves a generated parser, unapproved until a person approves it.' : st.reason)
+            ui.saveWhy.textContent = src.multi ? 'Generate is off on a multi-input parser; save the template and a bound schema with library mode\'s Save parser.'
+                : lib ? (st.enabled ? 'Saves a generated parser, unapproved until a person approves it.' : st.reason)
                 : 'The scratch pad has no save: copy the template.';
             this.renderDocInfo();
         }
@@ -1080,6 +1165,7 @@
         refineCandidate,
         saveState,
         boundSchemaNote,
+        multiInputNote,
         replaceWarning,
         failureRows,
         scratchSamples,

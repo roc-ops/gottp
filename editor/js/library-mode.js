@@ -23,16 +23,58 @@
     const dec = b => new TextDecoder().decode(b);
 
     /**
-     * MULTI_INPUT_MESSAGE is what the editor says of a multi-input parser
-     * (format_version 2), which it lists but can't open yet: its samples
-     * are folders of captures. It is read-only, makes no change set, and
-     * Add sample, Approve, Generate and Save are off for it.
+     * isMultiInput reports whether a parser entry is a multi-input
+     * parser's (format_version 2, #477): its samples are sample sets, one
+     * capture per declared input (the entry's inputs: name → command; each
+     * sample's inputs: name → capture path), opened through the Input
+     * pane's set picker and capture tabs.
      */
-    const MULTI_INPUT_MESSAGE = "Multi-input parsers can't be opened in the editor yet (#477)";
-
-    /** isMultiInput reports whether a parser entry is a multi-input parser's. */
     function isMultiInput(entry) {
         return !!(entry && entry.multi_input);
+    }
+
+    /** compareNames orders names as Go's sort.Strings does (by code point). */
+    function compareNames(a, b) {
+        const x = Array.from(a, c => c.codePointAt(0));
+        const y = Array.from(b, c => c.codePointAt(0));
+        for (let i = 0; i < x.length && i < y.length; i++) {
+            if (x[i] !== y[i]) {
+                return x[i] - y[i];
+            }
+        }
+        return x.length - y.length;
+    }
+
+    /** inputNamesOf is a multi-input parser's declared input names, sorted as the engine sorts them. */
+    function inputNamesOf(entry) {
+        return Object.keys((entry && entry.inputs) || {}).sort(compareNames);
+    }
+
+    /** markOf is a sample's (or set's) tab mark from its check result. */
+    function markOf(sr) {
+        return sr ? (sr.status === 'pass' ? '✓' : sr.status === 'unapproved' ? '○' : '✗') : '';
+    }
+
+    /**
+     * captureMarks are the capture tabs' marks from a parse of the open set:
+     * ✗ on each capture a failure names with Failure.input, ✓ on the
+     * others when no failure is outside every capture, and none while one
+     * is (a parser-level failure says nothing of a capture's own lines).
+     * Only failures: a warning neither fails a capture nor clears its ✓.
+     */
+    function captureMarks(inputs, failures) {
+        const bad = new Set(failures.filter(f => f.input).map(f => f.input));
+        const unplaced = failures.some(f => !f.input);
+        const out = {};
+        for (const n of inputs) {
+            out[n] = bad.has(n) ? '✗' : unplaced ? '' : '✓';
+        }
+        return out;
+    }
+
+    /** bindsYang: the template has a yang= attribute (a group bound to a schema path). */
+    function bindsYang(template) {
+        return /(?<=\s)yang\s*=/.test(template || '');
     }
 
     /**
@@ -151,6 +193,7 @@
             this.checks = new Map(); // parser path → check result
             this.current = null; // the open parser's entry
             this.sample = null; // the open sample's name
+            this.capture = null; // a multi-input parser's shown capture (input name)
             this.drafts = new Map(); // parser path → {template?, samples: {name: text}}
             this.applying = false; // true while the editor's panes are set from the library
             this.scratch = null; // the scratch pad, put aside
@@ -180,7 +223,7 @@
                 library: (this.loaded && this.loaded.name) || null,
                 platform: (p && p.platform) || null,
                 version: (p && p.software_version) || null,
-                command: (p && p.command) || null,
+                command: (p && (p.command || p.name)) || null,
                 sample: this.sample === undefined ? null : this.sample,
             };
         }
@@ -219,6 +262,7 @@
                 newParser: $('library-new-parser-btn'),
                 addSample: $('library-add-sample-btn'),
                 exportZip: $('library-export-zip-btn'),
+                saveScratch: $('library-save-scratch-btn'),
                 exportReports: $('library-export-reports-btn'),
                 keyButton: $('library-key-btn'),
                 guardButton: $('library-guard-btn'),
@@ -268,6 +312,9 @@
             menu(this.ui.newParser, () => this.newParserDialog());
             menu(this.ui.addSample, () => this.addSampleDialog());
             menu(this.ui.exportZip, () => this.exportZip());
+            if (this.ui.saveScratch) {
+                menu(this.ui.saveScratch, () => this.saveScratchAsParser());
+            }
             menu(this.ui.exportReports, () => this.exportReports());
             menu(this.ui.keyButton, () => this.keyDialog());
             menu(this.ui.guardButton, () => this.guardAction('all', null));
@@ -313,8 +360,10 @@
         async updateMenu() {
             const open = this.isOpen();
             this.ui.close.style.display = open ? '' : 'none';
-            for (const item of [this.ui.newParser, this.ui.addSample, this.ui.exportZip, this.ui.exportReports, this.ui.guardButton, this.ui.keyButton]) {
-                item.style.display = open ? '' : 'none';
+            for (const item of [this.ui.newParser, this.ui.addSample, this.ui.saveScratch, this.ui.exportZip, this.ui.exportReports, this.ui.guardButton, this.ui.keyButton]) {
+                if (item) {
+                    item.style.display = open ? '' : 'none';
+                }
             }
             let hasWC = false;
             try {
@@ -480,6 +529,7 @@
             this.checks = new Map();
             this.current = null;
             this.sample = null;
+            this.capture = null;
             this.drafts = new Map();
             try {
                 localStorage.removeItem(OPEN_KEY);
@@ -683,6 +733,9 @@
             },
             el('span', { class: `lib-dot lib-${verdict}`, 'aria-label': VERDICT_TEXT[verdict] }),
             el('span', { class: 'lib-command', text: p.parser.command || p.parser.name }),
+            // A multi-input parser is listed once, by its name, with how
+            // many commands it reads.
+            isMultiInput(p) ? el('span', { class: 'lib-inputs-count lib-muted', text: ` (${inputNamesOf(p).length} inputs)`, title: inputNamesOf(p).map(n => `${n}: ${p.inputs[n]}`).join('\n') }) : null,
             unsaved ? el('span', { class: 'lib-unsaved', text: '●', 'aria-label': 'unsaved changes' }) : null));
             return li;
         }
@@ -725,15 +778,6 @@
             }
             this.ui.save.classList.toggle('unsaved', !!this.current && this.isUnsaved(this.current.parser.path));
             this.ui.save.disabled = !this.current || !this.isUnsaved(this.current.parser.path);
-            const multi = isMultiInput(this.current);
-            for (const b of [this.ui.approveSample, this.ui.approveParser]) {
-                if (b) {
-                    b.disabled = multi;
-                }
-            }
-            if (this.ui.addSample) {
-                this.ui.addSample.classList.toggle('disabled', multi);
-            }
         }
 
         showEmptyParser() {
@@ -756,7 +800,12 @@
 
         draftOf(path) {
             if (!this.drafts.has(path)) {
-                this.drafts.set(path, { template: null, samples: {} });
+                // captures: a multi-input parser's edited captures, by set
+                // and input ({set: {input: text}}). schema: the schema
+                // Infer schema bound for a multi-input parser ({module,
+                // schema}), kept with the template's yang= edits until
+                // saved or unbound, whatever parser is open meanwhile.
+                this.drafts.set(path, { template: null, samples: {}, captures: {}, schema: null });
             }
             return this.drafts.get(path);
         }
@@ -791,19 +840,162 @@
 
         /** sampleProblem says why the open sample can't be edited as text, or null. */
         sampleProblem(entry, name) {
+            if (isMultiInput(entry)) {
+                return null; // a set's captures each have their own (captureProblem)
+            }
             const s = entry && name !== null ? entry.samples.find(x => x.name === name) : null;
             const b = s && this.files.get(s.path);
             return b ? rawTextProblem(b) : null;
         }
 
-        /** changedFiles lists a parser's edited files that differ from the library. */
-        changedFiles(path) {
+        // ---- A multi-input parser's sample sets ---------------------------
+
+        /** capturePath is the file of a set's capture of input, or null. */
+        capturePath(entry, set, input) {
+            const s = entry && set !== null ? entry.samples.find(x => x.name === set) : null;
+            return (s && s.inputs && s.inputs[input]) || null;
+        }
+
+        /** capturesDraft is the edited captures of a set, {input: text}, or null. */
+        capturesDraft(entry, set) {
+            const d = this.drafts.get(entry.parser.path);
+            const c = d && d.captures && d.captures[set];
+            return c || null;
+        }
+
+        /** captureText is a capture's text as edited, or as read. */
+        captureText(entry, set, input) {
+            const c = this.capturesDraft(entry, set);
+            if (c && Object.prototype.hasOwnProperty.call(c, input)) {
+                return c[input];
+            }
+            return this.fileText(this.capturePath(entry, set, input)) || '';
+        }
+
+        /**
+         * captureBytes is what the engine parses for a capture: the edited
+         * text when the person edited it, and otherwise the file's own
+         * bytes, untouched.
+         */
+        captureBytes(entry, set, input) {
+            const c = this.capturesDraft(entry, set);
+            if (c && Object.prototype.hasOwnProperty.call(c, input)) {
+                return enc(c[input]);
+            }
+            return this.files.get(this.capturePath(entry, set, input)) || new Uint8Array(0);
+        }
+
+        /** captureProblem says why a capture can't be edited as text, or null. */
+        captureProblem(entry, set, input) {
+            const b = this.files.get(this.capturePath(entry, set, input));
+            return b ? rawTextProblem(b) : null;
+        }
+
+        /** setInputs is the open set's captures as text, {input: text}, in the engine's input order. */
+        setInputs(entry, set) {
+            const out = {};
+            for (const n of inputNamesOf(entry)) {
+                out[n] = set === null ? '' : this.captureText(entry, set, n);
+            }
+            return out;
+        }
+
+        /**
+         * draftSchema is the schema the Generate panel's Infer schema bound
+         * for the multi-input parser at path ({module, schema}), kept in
+         * its draft, or null.
+         */
+        draftSchema(path) {
+            const d = this.drafts.get(path);
+            return (d && d.schema) || null;
+        }
+
+        /**
+         * setDraftSchema keeps (or, with null, drops) the schema Infer
+         * schema bound for the multi-input parser at path, as an unsaved
+         * edit of the parser beside its template's.
+         */
+        setDraftSchema(path, bound) {
+            if (bound) {
+                this.draftOf(path).schema = { module: bound.module, schema: bound.schema };
+            } else if (this.drafts.has(path)) {
+                this.drafts.get(path).schema = null;
+            }
+            this.updateTreeMarks();
+        }
+
+        /**
+         * boundSchema is the schema Infer schema bound for a multi-input
+         * parser (its draft's), when it differs from its schema.yang: saved
+         * with the parser (Save), and checked by the verdict. null
+         * otherwise, and always for a single-command parser, whose bound
+         * schema the Generate panel saves.
+         */
+        boundSchema(entry) {
+            if (!isMultiInput(entry)) {
+                return null;
+            }
+            const bound = this.draftSchema(entry.parser.path);
+            if (!bound || bound.schema === (this.fileText(entry.schema) || '')) {
+                return null;
+            }
+            return bound.schema;
+        }
+
+        /**
+         * multiChangeSet is changeSetOf for a multi-input parser: as files,
+         * the template and a bound schema when they differ and each edited
+         * capture; as reads, the unedited captures of each set with an
+         * edited one. A set is saved as one change set, refused whole when
+         * any of its captures changed on disk since it was read, and its
+         * unedited captures aren't rewritten. Once the library is reloaded,
+         * their new contents are what the save is made from.
+         */
+        multiChangeSet(entry, d) {
+            const out = [];
+            const reads = [];
+            if (d.template !== null && d.template !== (this.fileText(entry.template) || '')) {
+                out.push({ path: entry.template, data: enc(d.template) });
+            }
+            const schema = this.boundSchema(entry);
+            if (schema !== null) {
+                out.push({ path: `${entry.parser.path}/schema.yang`, data: enc(schema) });
+            }
+            const inputs = inputNamesOf(entry);
+            for (const s of entry.samples) {
+                const c = (d.captures || {})[s.name];
+                if (!c || !s.inputs) {
+                    continue;
+                }
+                const edited = n => Object.prototype.hasOwnProperty.call(c, n) && c[n] !== (this.fileText(s.inputs[n]) || '');
+                if (!inputs.some(edited)) {
+                    continue;
+                }
+                for (const n of inputs) {
+                    if (edited(n)) {
+                        out.push({ path: s.inputs[n], data: enc(c[n]) });
+                    } else {
+                        reads.push(s.inputs[n]);
+                    }
+                }
+            }
+            return { files: out, reads };
+        }
+
+        /**
+         * changeSetOf is what Save writes for a parser: {files, reads}, its
+         * edited files that differ from the library, and the files they were
+         * made from that aren't written (a multi-input parser's unedited
+         * captures of an edited set).
+         */
+        changeSetOf(path) {
             const entry = this.loaded && this.loaded.parsers.find(p => p.parser.path === path);
             const d = this.drafts.get(path);
-            // A multi-input parser's sample is a folder: nothing is ever
-            // written for it from the editor.
-            if (!entry || !d || isMultiInput(entry)) {
-                return [];
+            if (!entry || !d) {
+                return { files: [], reads: [] };
+            }
+            if (isMultiInput(entry)) {
+                return this.multiChangeSet(entry, d);
             }
             const out = [];
             if (d.template !== null && d.template !== (this.fileText(entry.template) || '')) {
@@ -814,7 +1006,12 @@
                     out.push({ path: s.path, data: enc(d.samples[s.name]) });
                 }
             }
-            return out;
+            return { files: out, reads: [] };
+        }
+
+        /** changedFiles lists a parser's edited files that differ from the library. */
+        changedFiles(path) {
+            return this.changeSetOf(path).files;
         }
 
         isUnsaved(path) {
@@ -835,7 +1032,7 @@
             this.ui.parserTitle.title = `${entry.parser.platform} · ${entry.parser.software_version} · ${entry.parser.command || entry.parser.name}`;
             const multi = isMultiInput(entry);
             if (multi) {
-                this.notify(`${MULTI_INPUT_MESSAGE}: ${path} is shown read-only.`, 'warning');
+                this.ui.parserTitle.title += ` (reads ${inputNamesOf(entry).map(n => `${n}: ${entry.inputs[n]}`).join('; ')})`;
             }
 
             // The schema goes in the YANG modules dialog, as the only module.
@@ -847,23 +1044,31 @@
                 // the command stem, and gate 2 says what's wrong.
                 yang[entry.schema_module || this.app.extractYANGModuleName(schema, entry.parser.command_stem)] = schema;
             }
+            // A multi-input parser's bound schema, unsaved, is its module.
+            const drafted = multi ? this.draftSchema(path) : null;
+            if (drafted) {
+                for (const k of Object.keys(yang)) {
+                    delete yang[k];
+                }
+                yang[drafted.module] = drafted.schema;
+            }
             this.app.state.yangModules = yang;
             this.app.updateYANGModulesList();
 
             // The Input pane's tabs are the samples, marked as the check
-            // left them.
+            // left them; for a multi-input parser, the set picker (marked
+            // so) and the open set's captures (selectSample draws them).
             const keep = entry.samples.find(s => s.name === this.sample);
             const check = this.checks.get(path);
-            this.app.inputTabs.showSamples(entry.samples.map(s => {
-                const sr = check && check.samples.find(x => x.sample === s.name);
-                const mark = sr ? (sr.status === 'pass' ? '✓' : sr.status === 'unapproved' ? '○' : '✗') : '';
-                return { name: s.name, mark };
-            }), keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null), name => this.selectSample(name));
+            const marks = entry.samples.map(s => ({ name: s.name, mark: markOf(check && check.samples.find(x => x.sample === s.name)) }));
+            if (!multi) {
+                this.app.inputTabs.showSamples(marks, keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null), name => this.selectSample(name));
+            }
 
             this.applying = true;
             try {
                 templateEditor.setValue(this.templateText(entry));
-                templateEditor.updateOptions({ readOnly: multi });
+                templateEditor.updateOptions({ readOnly: false });
             } finally {
                 this.applying = false;
             }
@@ -878,28 +1083,22 @@
 
         selectSample(name) {
             const entry = this.current;
+            if (isMultiInput(entry)) {
+                this.selectSet(name);
+                return;
+            }
             this.sample = name;
             this.app.inputTabs.markSelected(name);
-            const multi = isMultiInput(entry);
-            // A multi-input parser's sample is a folder of captures: it has
-            // no text to show here.
-            const text = name === null || multi ? '' : this.sampleText(entry, name);
+            const text = name === null ? '' : this.sampleText(entry, name);
             // A sample that a text area can't hold byte for byte is shown,
             // and parsed from its own bytes, but not edited.
             const problem = this.sampleProblem(entry, name);
             this.applying = true;
             try {
                 inputEditor.setValue(text);
-                inputEditor.updateOptions({ readOnly: multi || problem !== null });
+                inputEditor.updateOptions({ readOnly: problem !== null });
             } finally {
                 this.applying = false;
-            }
-            if (multi) {
-                this.app.state.inputs = { Default_Input: '' };
-                this.showApproved();
-                this.runVerdict();
-                this.app.shell && this.app.shell.libraryChanged();
-                return;
             }
             if (problem !== null) {
                 this.notify(`Sample ${name} is shown read-only: ${problem}, so editing it here would change its bytes`, 'warning');
@@ -913,6 +1112,75 @@
             this.app.shell && this.app.shell.libraryChanged();
         }
 
+        /**
+         * selectSet opens a multi-input parser's sample set: the set picker
+         * shows it, the tabs become its captures (one per declared input,
+         * the shown one kept when the set has it), and the parse, the
+         * verdict and the approved output are the set's.
+         */
+        selectSet(name) {
+            const entry = this.current;
+            this.sample = name;
+            const inputs = inputNamesOf(entry);
+            if (!this.capture || !inputs.includes(this.capture)) {
+                this.capture = inputs[0] || null;
+            }
+            const check = this.checks.get(entry.parser.path);
+            this.app.inputTabs.showCaptures(
+                entry.samples.map(s => ({ name: s.name, mark: markOf(check && check.samples.find(x => x.sample === s.name)) })),
+                name, set => this.selectSample(set),
+                inputs.map(n => ({ name: n, mark: '' })), this.capture, input => this.selectCapture(input));
+            this.showCapture();
+            // The parse is of the whole set: every capture under its
+            // input's name, as the engine parses it.
+            this.app.state.inputs = this.setInputs(entry, name);
+            this.showApproved();
+            this.runVerdict();
+            if (this.app.state.template.trim().length >= 3) {
+                this.app.process();
+            }
+            this.app.shell && this.app.shell.libraryChanged();
+        }
+
+        /** showCapture puts the open set's shown capture in the input editor. */
+        showCapture() {
+            const entry = this.current;
+            const set = this.sample;
+            const input = this.capture;
+            const text = set === null || input === null ? '' : this.captureText(entry, set, input);
+            const problem = set === null || input === null ? null : this.captureProblem(entry, set, input);
+            this.applying = true;
+            try {
+                inputEditor.setValue(text);
+                inputEditor.updateOptions({ readOnly: set === null || problem !== null });
+            } finally {
+                this.applying = false;
+            }
+            if (problem !== null) {
+                this.notify(`The ${input} capture of sample set ${set} is shown read-only: ${problem}, so editing it here would change its bytes`, 'warning');
+            }
+        }
+
+        /**
+         * selectCapture shows another capture of the open set: its text,
+         * its source-map decorations (the set's last parse covers every
+         * capture), and its own failure and guard marks.
+         */
+        selectCapture(input) {
+            const entry = this.current;
+            if (!isMultiInput(entry) || !inputNamesOf(entry).includes(input)) {
+                return;
+            }
+            this.capture = input;
+            this.app.inputTabs.markCapture(input);
+            this.showCapture();
+            if (typeof this.app.refreshInputView === 'function') {
+                this.app.refreshInputView();
+            }
+            this.runVerdict();
+            this.app.shell && this.app.shell.libraryChanged();
+        }
+
         showApproved() {
             const entry = this.current;
             const s = entry && entry.samples.find(x => x.name === this.sample);
@@ -920,13 +1188,10 @@
                 this.ui.approved.textContent = '';
                 return;
             }
-            if (isMultiInput(entry)) {
-                this.ui.approved.textContent = `${MULTI_INPUT_MESSAGE}.`;
-                this.ui.approved.classList.add('lib-muted');
-                return;
-            }
             if (!s.expected) {
-                this.ui.approved.textContent = `Unapproved: ${s.path} has no approved output yet.`;
+                this.ui.approved.textContent = isMultiInput(entry)
+                    ? `Unapproved: sample set ${s.name} has no approved output yet.`
+                    : `Unapproved: ${s.path} has no approved output yet.`;
                 this.ui.approved.classList.add('lib-muted');
                 return;
             }
@@ -943,12 +1208,19 @@
 
         /** onEditorChange records an edit of the open parser's template or sample. */
         onEditorChange(which) {
-            if (!this.isOpen() || this.applying || !this.current || isMultiInput(this.current)) {
+            if (!this.isOpen() || this.applying || !this.current) {
                 return;
             }
             const d = this.draftOf(this.current.parser.path);
             if (which === 'template') {
                 d.template = templateEditor.getValue();
+            } else if (isMultiInput(this.current)) {
+                // The shown capture of the open set.
+                if (this.sample !== null && this.capture !== null && this.captureProblem(this.current, this.sample, this.capture) === null) {
+                    d.captures = d.captures || {};
+                    d.captures[this.sample] = d.captures[this.sample] || {};
+                    d.captures[this.sample][this.capture] = inputEditor.getValue();
+                }
             } else if (this.sample !== null && this.sampleProblem(this.current, this.sample) === null) {
                 d.samples[this.sample] = inputEditor.getValue();
             }
@@ -984,13 +1256,8 @@
             const seq = ++this.verdictSeq;
             const box = this.ui.verdict;
             this.ui.diff.replaceChildren();
-            if (isMultiInput(entry)) {
-                box.replaceChildren(el('div', { class: 'lib-warn-item', text: `${MULTI_INPUT_MESSAGE}. Check it with gottp test; it is shown read-only here.` }));
-                this.app.setLibraryCompare(null, null);
-                this.showVerdict(entry, 'fail', MULTI_INPUT_MESSAGE);
-                return;
-            }
-            const hasSchema = !!entry.schema;
+            const multi = isMultiInput(entry);
+            const hasSchema = !!entry.schema || this.boundSchema(entry) !== null;
             if (this.sample === null) {
                 this.guardSeq++;
                 this.setGuardMarks([], null);
@@ -1013,8 +1280,18 @@
                 return;
             }
             const s = entry.samples.find(x => x.name === this.sample);
-            const bytes = this.sampleBytes(entry, this.sample);
-            const res = await wasmBridge.engineParse(this.parserFiles(entry), entry.parser.path, this.sample, bytes, s ? s.expect_empty : false);
+            let res;
+            if (multi) {
+                // The open set's captures, as edited, as one parse.
+                const set = {};
+                for (const n of inputNamesOf(entry)) {
+                    set[n] = this.captureBytes(entry, this.sample, n);
+                }
+                res = await wasmBridge.engineParseInputs(this.parserFiles(entry), entry.parser.path, this.sample, set, (s && s.expect_empty_inputs) || []);
+            } else {
+                const bytes = this.sampleBytes(entry, this.sample);
+                res = await wasmBridge.engineParse(this.parserFiles(entry), entry.parser.path, this.sample, bytes, s ? s.expect_empty : false);
+            }
             if (seq !== this.verdictSeq) {
                 return; // a newer edit asked again
             }
@@ -1025,7 +1302,13 @@
             const r = res.result;
             const failures = r.failures.concat(r.sample.gate1.failures, r.sample.gate2 ? r.sample.gate2.failures : []);
             box.replaceChildren(this.renderFailures(failures, r.warnings, r.passed ? 'pass' : 'fail', hasSchema, r));
-            const problem = this.sampleProblem(entry, this.sample);
+            if (multi) {
+                // Each capture tab marked from the set's failures.
+                this.app.inputTabs.setCaptureMarks(captureMarks(inputNamesOf(entry), failures));
+            }
+            const problem = multi
+                ? (this.capture === null ? null : this.captureProblem(entry, this.sample, this.capture))
+                : this.sampleProblem(entry, this.sample);
             if (problem !== null) {
                 box.prepend(el('div', { class: 'lib-warn-item', text: `Read-only: ${problem}. The engine parses the file's own bytes; edit it outside the editor.` }));
             }
@@ -1050,7 +1333,7 @@
             } else {
                 this.app.setLibraryCompare(null, null);
             }
-            this.setMarkers(failures, r.warnings);
+            this.setMarkers(failures, r.warnings, multi ? this.capture : undefined);
             this.runGuardMarks();
         }
 
@@ -1062,6 +1345,16 @@
          * are for.
          */
         schemaNote(entry) {
+            if (isMultiInput(entry)) {
+                // The verdict checks a multi-input parser's bound schema
+                // itself (boundSchema), and Save saves it: nothing to note
+                // unless its template binds yang= paths with no schema at
+                // all (none saved, none bound: unbound since Infer schema).
+                return entry.schema || this.draftSchema(entry.parser.path) || !bindsYang(this.templateText(entry)) ? null : {
+                    short: 'no schema.yang',
+                    text: 'The template binds yang= paths, but the parser has no schema.yang and no schema is bound, so its verdict runs no gate 2. Infer schema in the Generate panel binds one (Save parser writes it with the template), or remove the yang= bindings.',
+                };
+            }
             const gen = this.app.generate;
             const bound = gen && typeof gen.boundSchemaFor === 'function' ? gen.boundSchemaFor(entry.parser.path) : null;
             if (!bound || !root.EditorGenerate) {
@@ -1153,7 +1446,10 @@
 
         failureItem(f, level) {
             const where = [];
-            if (f.lines && f.lines.length) {
+            if (f.input) {
+                // A multi-input parser's failure seen in one capture.
+                where.push(f.lines && f.lines.length ? `${f.input} line ${f.lines.join(', ')}` : `input ${f.input}`);
+            } else if (f.lines && f.lines.length) {
                 where.push(`sample line ${f.lines.join(', ')}`);
             }
             if (f.template_line) {
@@ -1181,7 +1477,12 @@
             return wrap;
         }
 
-        setMarkers(failures, warnings) {
+        /**
+         * setMarkers marks the failures in the template and the input
+         * editor. For a multi-input parser, input is the shown capture: only
+         * the failures seen in it (Failure.input) mark the input editor.
+         */
+        setMarkers(failures, warnings, input) {
             const tm = templateEditor.getModel();
             const im = inputEditor.getModel();
             const tMarks = [];
@@ -1189,6 +1490,9 @@
             const add = (f, sev) => {
                 if (f.template_line && f.template_line <= tm.getLineCount()) {
                     tMarks.push({ severity: sev, startLineNumber: f.template_line, endLineNumber: f.template_line, startColumn: 1, endColumn: tm.getLineMaxColumn(f.template_line), message: `${f.rule}: ${f.message}` });
+                }
+                if (input !== undefined && f.input !== input) {
+                    return;
                 }
                 if (f.validation && f.validation.line && f.validation.line <= im.getLineCount()) {
                     const l = f.validation.line;
@@ -1226,18 +1530,14 @@
             if (!this.isOpen() || !this.current || this.busy) {
                 return;
             }
-            if (isMultiInput(this.current)) {
-                this.notify(`${MULTI_INPUT_MESSAGE}: nothing to save.`, 'warning');
-                return;
-            }
             const path = this.current.parser.path;
-            const files = this.changedFiles(path);
+            const { files, reads } = this.changeSetOf(path);
             if (files.length === 0) {
                 this.notify('Nothing to save', 'info');
                 return;
             }
             const names = files.map(f => f.path.slice(path.length + 1)).join(', ');
-            const changeSet = { reason: `edit ${path}: ${names}`, files };
+            const changeSet = { reason: `edit ${path}: ${names}`, files, reads };
             this.busy = true;
             try {
                 try {
@@ -1373,9 +1673,18 @@
                 if (paths.includes(entry.template)) {
                     d.template = null;
                 }
+                if (paths.includes(`${entry.parser.path}/schema.yang`)) {
+                    d.schema = null;
+                }
                 for (const s of entry.samples) {
-                    if (paths.includes(s.path)) {
+                    if (s.path && paths.includes(s.path)) {
                         delete d.samples[s.name];
+                    }
+                    const c = d.captures && d.captures[s.name];
+                    for (const [input, p] of Object.entries(s.inputs || {})) {
+                        if (c && paths.includes(p)) {
+                            delete c[input];
+                        }
                     }
                 }
             }
@@ -1555,10 +1864,6 @@
             if (!this.isOpen() || !entry || this.busy) {
                 return;
             }
-            if (isMultiInput(entry)) {
-                this.notify(`${MULTI_INPUT_MESSAGE}: approve it with gottp approve once it can be checked.`, 'warning');
-                return;
-            }
             if (this.isUnsaved(entry.parser.path)) {
                 this.notify('Save the parser first: an approval is of the parser as saved, and approves its output.', 'warning');
                 return;
@@ -1615,6 +1920,15 @@
                 this.setGuardMarks([], null);
                 return;
             }
+            // A multi-input parser's marks are the shown capture's: the
+            // guard parses the whole set, and its findings name the file.
+            const multi = isMultiInput(entry);
+            const capture = this.capture;
+            const file = multi ? this.capturePath(entry, s.name, capture) : s.path;
+            if (!file) {
+                this.setGuardMarks([], null);
+                return;
+            }
             const seq = ++this.guardSeq;
             const files = new Map(this.files);
             for (const f of this.changedFiles(entry.parser.path)) {
@@ -1622,17 +1936,17 @@
             }
             let res;
             try {
-                res = await root.LibrarySteps.scan(await this.stepContext(), [s.path], files);
+                res = await root.LibrarySteps.scan(await this.stepContext(), [file], files);
             } catch (err) {
                 res = { status: 'error', error: err.message };
             }
-            if (seq !== this.guardSeq || this.current !== entry || this.sample !== s.name) {
+            if (seq !== this.guardSeq || this.current !== entry || this.sample !== s.name || (multi && this.capture !== capture)) {
                 return;
             }
-            this.setGuardMarks(res.status === 'error' ? [] : res.result.findings.filter(f => f.file === s.path), res);
+            this.setGuardMarks(res.status === 'error' ? [] : res.result.findings.filter(f => f.file === file), res, multi ? capture : this.sample);
         }
 
-        setGuardMarks(findings, res) {
+        setGuardMarks(findings, res, input) {
             if (typeof monaco !== 'undefined' && typeof inputEditor !== 'undefined' && inputEditor) {
                 const im = inputEditor.getModel();
                 const marks = [];
@@ -1649,7 +1963,8 @@
                 monaco.editor.setModelMarkers(im, 'gottp-guard', marks);
             }
             // The findings are Problems rows too, with Accept and Anonymize.
-            this.app.setGuardProblems(findings, this.sample);
+            this.app.setGuardProblems(findings, input === undefined ? this.sample : input);
+            const what = input !== undefined && this.current && isMultiInput(this.current) ? 'this capture' : 'this sample';
             const line = this.ui.guardLine;
             if (!line) {
                 return;
@@ -1659,9 +1974,9 @@
             } else if (res.status === 'error') {
                 line.textContent = `Sample guard: couldn't scan (${res.error})`;
             } else if (findings.length === 0) {
-                line.textContent = 'Sample guard: no finding in this sample.';
+                line.textContent = `Sample guard: no finding in ${what}.`;
             } else {
-                line.textContent = `Sample guard: ${findings.length} finding${findings.length === 1 ? '' : 's'} in this sample (marked; exports are blocked until accepted or anonymized).`;
+                line.textContent = `Sample guard: ${findings.length} finding${findings.length === 1 ? '' : 's'} in ${what} (marked; exports are blocked until accepted or anonymized).`;
             }
         }
 
@@ -2054,13 +2369,13 @@
                 this.notify('Open a parser to add a sample to (or create one: Library → New parser…).', 'warning');
                 return;
             }
-            if (isMultiInput(entry)) {
-                this.notify(`${MULTI_INPUT_MESSAGE}: add a sample folder outside the editor.`, 'warning');
-                return;
-            }
             const Steps = root.LibrarySteps;
             const dir = entry.parser.path;
             const existing = entry.samples.map(s => s.name);
+            if (isMultiInput(entry)) {
+                await this.addSetDialog(entry, existing);
+                return;
+            }
             const view = Dialogs.addSampleView(el, {
                 parser: dir,
                 version: entry.parser.software_version,
@@ -2092,17 +2407,82 @@
         }
 
         /**
+         * addSetDialog is Add sample on a multi-input parser: one capture box
+         * per declared input, the set's name, and how its version is known
+         * (with "from the <input> capture"), then LibrarySteps.addSample
+         * through the engine (gottp sample add --name --input...), written as
+         * one change set. The new set opens, unapproved.
+         */
+        async addSetDialog(entry, existing) {
+            const Steps = root.LibrarySteps;
+            const dir = entry.parser.path;
+            const inputNames = inputNamesOf(entry);
+            const view = Dialogs.addSetView(el, {
+                parser: dir,
+                inputs: entry.inputs,
+                inputNames,
+                version: entry.parser.software_version,
+                loadText: (f, what) => this.loadText(f, what),
+                notify: (m) => this.notify(m, 'warning'),
+            });
+            this.busy = true;
+            try {
+                const r = await this.stepForm(`Add sample set to ${dir}`, view, 'Add sample set',
+                    () => Steps.addSetRequest(dir, view.read(), existing, inputNames).error || '',
+                    async () => {
+                        if (typeof this.store.ensureWritable === 'function') {
+                            await this.store.ensureWritable();
+                        }
+                        return Steps.addSample(await this.stepContext(), Steps.addSetRequest(dir, view.read(), existing, inputNames).options);
+                    });
+                if (!r) {
+                    return;
+                }
+                this.sample = r.result.sample;
+                this.notify(`Added sample set ${r.result.sample} to ${dir}, unapproved: approve it once its output is right.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
+                await this.afterWrite(r.files, dir);
+            } catch (err) {
+                this.stepFailed('Adding the sample set', err);
+            } finally {
+                this.busy = false;
+            }
+        }
+
+        /**
+         * saveScratchAsParser is "Save scratch pad as parser…": New parser,
+         * proposed from the scratch pad (put aside while the library is
+         * open). With one input tab, a single-command parser whose first
+         * sample is the tab's text; with more, a multi-input parser with one
+         * input per tab (named after it; its command is asked for) and the
+         * tabs' texts as its first sample set (LibrarySteps.scratchProposal).
+         */
+        async saveScratchAsParser() {
+            if (!this.isOpen() || this.busy) {
+                return;
+            }
+            const sc = this.scratch || { template: this.app.state.template, inputs: this.app.state.inputs };
+            const proposal = root.LibrarySteps.scratchProposal(sc);
+            if (!proposal.template.trim()) {
+                this.notify('The scratch pad has no template to save: write one there first (close the library to go back to it).', 'warning');
+                return;
+            }
+            await this.newParserDialog({ start: proposal, title: 'Save scratch pad as parser' });
+        }
+
+        /**
          * newParserDialog is New parser (Library → New parser…, or the
          * palette): the form, then LibrarySteps.newParser through the
          * engine, written as one change set of new files. The new parser
          * opens.
          */
-        async newParserDialog() {
+        async newParserDialog(opts = {}) {
             if (!this.isOpen() || this.busy) {
                 return;
             }
             const Steps = root.LibrarySteps;
             const view = Dialogs.newParserView(el, {
+                start: opts.start || null,
+                template: opts.start ? opts.start.template : undefined,
                 platforms: this.loaded ? this.loaded.platforms.map(p => p.platform) : [],
                 loadText: (f, what) => this.loadText(f, what),
                 suggestName: Steps.suggestSampleName,
@@ -2110,7 +2490,7 @@
             });
             this.busy = true;
             try {
-                const r = await this.stepForm('New parser', view, 'Create parser',
+                const r = await this.stepForm(opts.title || 'New parser', view, 'Create parser',
                     () => Steps.newParserRequest(view.read()).error || '',
                     async () => {
                         if (typeof this.store.ensureWritable === 'function') {
@@ -2122,7 +2502,8 @@
                     return;
                 }
                 this.sample = r.result.sample || null;
-                const sample = r.result.sample ? ` with sample ${r.result.sample} (unapproved)` : '; add samples with + on the sample tabs';
+                const set = r.result.parser && this.files && [...r.files].some(f => /\/samples\/[^/]+\/[^/]+\.txt$/.test(f.path));
+                const sample = r.result.sample ? ` with sample${set ? ' set' : ''} ${r.result.sample} (unapproved)` : '; add samples with + on the sample tabs';
                 this.notify(`Created parser ${r.result.parser}${sample}.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
                 await this.afterWrite(r.files, r.result.parser);
             } catch (err) {
@@ -2182,6 +2563,6 @@
     }
 
     root.LibraryMode = LibraryMode;
-    root.LIBRARY_MULTI_INPUT_MESSAGE = MULTI_INPUT_MESSAGE;
+    root.libraryCaptureMarks = captureMarks;
     root.libraryLineDiff = lineDiff;
 })(window);

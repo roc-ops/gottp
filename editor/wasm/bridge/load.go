@@ -44,10 +44,13 @@ type PlatformEntry struct {
 type ParserEntry struct {
 	Generator   string `json:"generator"`
 	HumanEdited bool   `json:"human_edited,omitempty"`
-	Manifest    string `json:"manifest"`
-	// MultiInput marks a multi-input parser (#477), which the editor
-	// can't open yet: it is listed read-only, and its samples have no
-	// path, so nothing in the editor can write over a sample folder.
+	// Inputs are a multi-input parser's declared inputs: input name to
+	// the full command its capture comes from. Absent for a
+	// single-command parser.
+	Inputs   map[string]string `json:"inputs,omitempty"`
+	Manifest string            `json:"manifest"`
+	// MultiInput marks a multi-input parser (#477): its samples are sets
+	// of captures, each sample's Inputs, and have no Path.
 	MultiInput bool             `json:"multi_input,omitempty"`
 	Parser     parser.ParserRef `json:"parser"`
 	Samples    []SampleEntry    `json:"samples"`
@@ -63,16 +66,28 @@ type ParserEntry struct {
 // SampleEntry is one sample of a parser.
 type SampleEntry struct {
 	ExpectEmpty bool `json:"expect_empty,omitempty"`
+	// ExpectEmptyInputs are a multi-input parser's sample set's
+	// expect_empty inputs: those whose capture legitimately has nothing
+	// to record.
+	ExpectEmptyInputs []string `json:"expect_empty_inputs,omitempty"`
 	// Expected is the path of the approved output; absent when the sample
 	// is unapproved.
 	Expected string `json:"expected,omitempty"`
-	Name     string `json:"name"`
+	// Inputs are a multi-input parser's sample set's captures: input name
+	// to the capture file's path (samples/<set>/<input>.txt), one per
+	// declared input. Absent for a single-command parser's sample.
+	Inputs map[string]string `json:"inputs,omitempty"`
+	Name   string            `json:"name"`
 	// Path is the sample file's path; empty for a multi-input parser's
-	// sample, which is a folder of captures the editor can't edit yet.
+	// sample, which is a folder of captures (Inputs): a step that writes
+	// "the sample" can never write over the folder.
 	Path            string `json:"path"`
 	SoftwareVersion string `json:"software_version"`
 	VersionEvidence string `json:"version_evidence,omitempty"`
-	VersionSource   string `json:"version_source"`
+	// VersionInput is the input whose capture is the sample set's version
+	// evidence (version_source input).
+	VersionInput  string `json:"version_input,omitempty"`
+	VersionSource string `json:"version_source"`
 }
 
 // Load runs library.Load over the files and describes what loaded. A
@@ -138,6 +153,12 @@ func parserEntry(p *parser.Parser) ParserEntry {
 		Samples:     []SampleEntry{},
 		Template:    join(p.Dir, parser.TemplateFile),
 	}
+	if m.MultiInput() {
+		e.Inputs = map[string]string{}
+		for name, cmd := range m.Inputs {
+			e.Inputs[name] = cmd
+		}
+	}
 	if p.Schema != nil {
 		e.Schema = join(p.Dir, parser.SchemaFile)
 		if name, err := parser.SchemaModule(p.Schema); err == nil {
@@ -145,19 +166,25 @@ func parserEntry(p *parser.Parser) ParserEntry {
 		}
 	}
 	for _, s := range p.Samples {
-		path := s.Path
-		if m.MultiInput() {
-			path = ""
-		}
-		e.Samples = append(e.Samples, SampleEntry{
+		se := SampleEntry{
 			ExpectEmpty:     s.Meta.ExpectEmpty.All,
 			Expected:        s.ExpectedPath,
 			Name:            s.Name,
-			Path:            path,
+			Path:            s.Path,
 			SoftwareVersion: s.Meta.SoftwareVersion,
 			VersionEvidence: s.VersionEvidencePath,
+			VersionInput:    s.Meta.VersionInput,
 			VersionSource:   s.Meta.VersionSource,
-		})
+		}
+		if m.MultiInput() {
+			se.Path = ""
+			se.ExpectEmptyInputs = append([]string{}, s.Meta.ExpectEmpty.Inputs...)
+			se.Inputs = map[string]string{}
+			for _, in := range s.Inputs {
+				se.Inputs[in.Input] = in.Path
+			}
+		}
+		e.Samples = append(e.Samples, se)
 	}
 	return e
 }
