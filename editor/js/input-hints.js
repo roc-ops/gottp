@@ -12,7 +12,9 @@
  *   allowlist, provenance, <doc>, XML), or "output" for a difference from
  *   the approved output. None with one input.
  * - sameCommandGroups finds inputs that look like captures of the same
- *   command; mergeInputs and retargetTemplate merge them into one.
+ *   command, and sameCommandHintText is the hint about them. It's a hint
+ *   only (#567): captures of one command belong together as samples in
+ *   the parser library. Sample sets in the editor are planned (#585).
  *
  * Every function here is pure. Loaded as a plain script in the editor
  * (window.EditorInputHints) and as a CommonJS module by
@@ -231,185 +233,22 @@
         return JSON.stringify((group || []).slice().sort());
     }
 
-    /**
-     * mergeInputs merges the named inputs into the first of them, in its
-     * place: its text is every capture, in tab order, each kept whole with
-     * one blank line between them, so each stays a run of sample lines of
-     * the one input. The other inputs go. Returns {inputs, name}.
-     */
-    function mergeInputs(inputs, names) {
-        const list = (names || []).filter(n => has(inputs, n));
-        if (list.length < 2) {
-            throw new Error('Merging needs two or more inputs');
-        }
-        const keep = list[0];
-        const drop = new Set(list.slice(1));
-        const text = list
-            .map(n => String(inputs[n] || '').replace(/\s+$/, ''))
-            .filter(t => t !== '')
-            .join('\n\n');
-        const out = {};
-        for (const [k, v] of Object.entries(inputs)) {
-            if (k === keep) {
-                out[k] = text === '' ? '' : `${text}\n`;
-            } else if (!drop.has(k)) {
-                out[k] = v;
-            }
-        }
-        return { inputs: out, name: keep };
+    /** listNames is "a and b", "a, b and c". */
+    function listNames(names) {
+        const n = Array.isArray(names) ? names : [];
+        return n.length <= 2 ? n.join(' and ') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
     }
 
     /**
-     * retargetTemplateInputs rewrites every input="…" (or '…') attribute
-     * of template so that a name in from reads to instead, listed once:
-     * after a merge the groups that read a merged input read the merged
-     * one. The rest of the template is unchanged.
+     * sameCommandHintText is the hint shown for a same-command group: the
+     * inputs look like captures of one command; inputs are for different
+     * commands or sources, and captures of one command belong together as
+     * samples, which the parser library keeps. It's a hint only: there is
+     * no merge (#567). Editor sample sets are planned (#585); the text
+     * doesn't promise them.
      */
-    function retargetTemplateInputs(template, from, to) {
-        const gone = new Set(from || []);
-        return String(template || '').replace(/\binput(\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (all, eq, dq, sq) => {
-            const q = dq !== undefined ? '"' : '\'';
-            const parts = (dq !== undefined ? dq : sq).split(',');
-            if (!parts.some(s => gone.has(s.trim()))) {
-                return all;
-            }
-            const out = [];
-            for (const part of parts) {
-                const name = gone.has(part.trim()) ? to : part.trim();
-                if (!out.includes(name)) {
-                    out.push(name);
-                }
-            }
-            return `input${eq}${q}${out.join(',')}${q}`;
-        });
-    }
-
-    /**
-     * inputTags is the template's <input> tags (and their short forms
-     * <in> and <i>) that have a name= attribute: [{start, end, name,
-     * nameAttr, groupsAttr, attrs, body}]. start..end is the whole tag, its
-     * end tag included; nameAttr and groupsAttr are {start, end, value,
-     * quote} (end past the closing quote, start at the space before it),
-     * groupsAttr null when the tag has none. An <i> with no name= (italic
-     * text in a data line) isn't one.
-     */
-    function inputTags(template) {
-        const out = [];
-        const re = /<(input|in|i)(\s[^<>]*?)?(\/?)>/g;
-        let m;
-        while ((m = re.exec(template)) !== null) {
-            const attrText = m[2] || '';
-            const attrBase = m.index + 1 + m[1].length;
-            const attrs = {};
-            const are = /(\s+)([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-            let a;
-            while ((a = are.exec(attrText)) !== null) {
-                attrs[a[2]] = {
-                    start: attrBase + a.index,
-                    end: attrBase + a.index + a[0].length,
-                    value: a[3] !== undefined ? a[3] : a[4],
-                    quote: a[3] !== undefined ? '"' : '\'',
-                };
-            }
-            if (!attrs.name) {
-                continue;
-            }
-            let end = m.index + m[0].length;
-            let body = '';
-            if (m[3] !== '/') {
-                const close = template.indexOf(`</${m[1]}>`, end);
-                if (close < 0) {
-                    continue;
-                }
-                body = template.slice(end, close);
-                end = close + m[1].length + 3;
-                re.lastIndex = end;
-            }
-            out.push({ start: m.index, end, tag: m[1], name: attrs.name.value, nameAttr: attrs.name, groupsAttr: attrs.groups || null, attrs: Object.keys(attrs), body });
-        }
-        return out;
-    }
-
-    /** routingOnly is whether an <input> tag only routes: name= and groups=, no body. */
-    function routingOnly(tag) {
-        return tag.attrs.every(k => k === 'name' || k === 'groups') && tag.body.trim() === '';
-    }
-
-    /** splitList is a comma-separated list's names, trimmed, empty ones dropped. */
-    function splitList(v) {
-        return String(v).split(',').map(x => x.trim()).filter(x => x !== '');
-    }
-
-    /**
-     * retargetTemplate points the template at the merged input: every
-     * input= that named one of from names to (retargetTemplateInputs), and
-     * the <input name="…"> tags of from go to to:
-     *   - with no tag named to, the first tag of from is renamed to;
-     *   - another tag of from merges into the kept one when both only
-     *     route (routingOnly): the kept tag's groups= becomes both lists
-     *     (no groups= on either, which routes to every group, gives none)
-     *     and the other tag goes, with its line.
-     * Tags that do more (a body, load=, url=, …) can't be merged safely:
-     * the template comes back unchanged with error saying so, and the
-     * caller doesn't merge. Returns {template, error}.
-     */
-    function retargetTemplate(template, from, to) {
-        const t = String(template || '');
-        const gone = new Set(from || []);
-        const tags = inputTags(t);
-        const moving = tags.filter(g => gone.has(g.name));
-        let kept = tags.find(g => g.name === to) || null;
-        const edits = []; // {start, end, text}, applied last first
-        let rest = moving;
-        if (!kept && moving.length > 0) {
-            kept = moving[0];
-            rest = moving.slice(1);
-            const a = kept.nameAttr;
-            edits.push({ start: a.start, end: a.end, text: ` name=${a.quote}${to}${a.quote}` });
-        }
-        if (rest.length > 0) {
-            const bad = [kept, ...rest].find(g => !routingOnly(g));
-            if (bad) {
-                const list = [kept, ...rest].map(g => `<input name="${g.name}">`);
-                return {
-                    template: t,
-                    error: `The template's ${list.slice(0, -1).join(', ')} and ${list[list.length - 1]} tags do more than route to groups; merge them by hand, then merge the inputs`,
-                };
-            }
-            let groups = kept.groupsAttr ? splitList(kept.groupsAttr.value) : null;
-            for (const g of rest) {
-                if (!g.groupsAttr || groups === null) {
-                    groups = null;
-                } else {
-                    for (const n of splitList(g.groupsAttr.value)) {
-                        if (!groups.includes(n)) {
-                            groups.push(n);
-                        }
-                    }
-                }
-                // The tag goes, with its line when it is alone on it.
-                let start = g.start;
-                let end = g.end;
-                const lineStart = t.lastIndexOf('\n', start - 1) + 1;
-                if (/^[ \t]*$/.test(t.slice(lineStart, start)) && (end === t.length || t[end] === '\n')) {
-                    start = lineStart;
-                    end = end === t.length ? end : end + 1;
-                }
-                edits.push({ start, end, text: '' });
-            }
-            const ga = kept.groupsAttr;
-            if (ga && groups === null) {
-                edits.push({ start: ga.start, end: ga.end, text: '' });
-            } else if (ga) {
-                edits.push({ start: ga.start, end: ga.end, text: ` groups=${ga.quote}${groups.join(',')}${ga.quote}` });
-            }
-        }
-        edits.sort((x, y) => y.start - x.start);
-        let out = t;
-        for (const e of edits) {
-            out = out.slice(0, e.start) + e.text + out.slice(e.end);
-        }
-        return { template: retargetTemplateInputs(out, from, to), error: null };
+    function sameCommandHintText(group) {
+        return `${listNames(group)} look like captures of the same command. Inputs are for different commands or sources; captures of one command belong together as samples. Keep them as samples in the parser library (gottp sample add, or the library's Samples).`;
     }
 
     const api = {
@@ -419,9 +258,8 @@
         commandKey,
         sameCommandGroups,
         groupKey,
-        mergeInputs,
-        retargetTemplateInputs,
-        retargetTemplate,
+        listNames,
+        sameCommandHintText,
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

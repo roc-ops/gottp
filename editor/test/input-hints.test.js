@@ -223,56 +223,21 @@ test('groupKey is the same whatever the order', () => {
     assert.notEqual(H.groupKey(['a', 'b']), H.groupKey(['a', 'c']));
 });
 
-// ---- merging --------------------------------------------------------------
+// ---- the hint's text (#567: a hint only) -----------------------------------
 
-test('mergeInputs keeps every capture whole in the first input, in its place', () => {
-    const inputs = { ver: VERSION, r1: ROUTES_R1, mid: 'x\n', r2: ROUTES_R2 };
-    const m = H.mergeInputs(inputs, ['r1', 'r2']);
-    assert.equal(m.name, 'r1');
-    assert.deepEqual(Object.keys(m.inputs), ['ver', 'r1', 'mid']);
-    assert.equal(m.inputs.r1, `${ROUTES_R1.trimEnd()}\n\n${ROUTES_R2.trimEnd()}\n`);
-    assert.ok(m.inputs.r1.includes(ROUTES_R1.trimEnd()) && m.inputs.r1.includes(ROUTES_R2.trimEnd()));
-    assert.equal(m.inputs.ver, VERSION);
-    assert.throws(() => H.mergeInputs(inputs, ['r1']), /two or more/);
-    assert.throws(() => H.mergeInputs(inputs, ['r1', 'gone']), /two or more/);
+test('sameCommandHintText names the inputs and points to the library\'s samples', () => {
+    const t = H.sameCommandHintText(['r1', 'r2', 'r3']);
+    assert.match(t, /^r1, r2 and r3 look like captures of the same command\./);
+    assert.match(t, /Inputs are for different commands or sources/);
+    assert.match(t, /captures of one command belong together as samples/);
+    assert.match(t, /gottp sample add/);
+    assert.match(t, /library's Samples/);
+    assert.doesNotMatch(t, /merge|#585|planned/i);
+    assert.equal(H.listNames(['a', 'b']), 'a and b');
 });
 
-test('retargetTemplateInputs points input= at the merged input, listed once', () => {
-    const t = '<group name="a" input="r1">\n{{ x }}\n</group>\n<group name="b" input=\'r2, ver\'>\n{{ y }}\n</group>\n<group name="c" input="r1,r2">\n{{ z }}\n</group>\n<group name="d" input="ver">\n</group>';
-    assert.equal(H.retargetTemplateInputs(t, ['r2'], 'r1'),
-        '<group name="a" input="r1">\n{{ x }}\n</group>\n<group name="b" input=\'r1,ver\'>\n{{ y }}\n</group>\n<group name="c" input="r1">\n{{ z }}\n</group>\n<group name="d" input="ver">\n</group>');
-    assert.equal(H.retargetTemplateInputs('{{ a }}', ['r2'], 'r1'), '{{ a }}');
-});
-
-// ---- merging <input> tags (#567 review) ------------------------------------
-
-test('retargetTemplate renames a merged input\'s <input name=…> tag when the kept input has none', () => {
-    const t = '<input name="r2" load="text"/>\n<group name="a" input="r2">\n{{ x }}\n</group>\n';
-    assert.deepEqual(H.retargetTemplate(t, ['r2'], 'r1'),
-        { template: '<input name="r1" load="text"/>\n<group name="a" input="r1">\n{{ x }}\n</group>\n', error: null });
-    const short = "<in name='r2'>\ngroups = \"a\"\n</in>\n";
-    assert.equal(H.retargetTemplate(short, ['r2'], 'r1').template, "<in name='r1'>\ngroups = \"a\"\n</in>\n", 'a short tag, with a body');
-});
-
-test('retargetTemplate merges routing-only tags of both inputs into the kept one', () => {
-    const t = '<input name="r1" groups="a"/>\n<input name="r2" groups="b,a"/>\n<group name="a">\n{{ x }}\n</group>\n<group name="b">\n{{ y }}\n</group>\n';
-    assert.deepEqual(H.retargetTemplate(t, ['r2'], 'r1'),
-        { template: '<input name="r1" groups="a,b"/>\n<group name="a">\n{{ x }}\n</group>\n<group name="b">\n{{ y }}\n</group>\n', error: null });
-    // A tag with no groups= routes to every group: so does the merged one.
-    const all = '<input name="r1" groups="a"></input>\n<input name="r2"/>\n';
-    assert.equal(H.retargetTemplate(all, ['r2'], 'r1').template, '<input name="r1"></input>\n');
-});
-
-test('retargetTemplate refuses tags it cannot merge, and leaves the template', () => {
-    const t = '<input name="r1" load="text">\nsome data\n</input>\n<input name="r2" groups="b"/>\n';
-    const got = H.retargetTemplate(t, ['r2'], 'r1');
-    assert.equal(got.template, t);
-    assert.match(got.error, /<input name="r1">.*<input name="r2">/);
-    const both = '<input name="r1" groups="a"/>\n<input name="r2" url="captures/r2.txt"/>\n';
-    assert.match(H.retargetTemplate(both, ['r2'], 'r1').error, /by hand/);
-});
-
-test('retargetTemplate leaves other tags and data lines alone', () => {
-    const t = '<input name="ver"/>\n<group name="g" input="r2">\n<i>r2</i> {{ x }}\n</group>\n';
-    assert.equal(H.retargetTemplate(t, ['r2'], 'r1').template, '<input name="ver"/>\n<group name="g" input="r1">\n<i>r2</i> {{ x }}\n</group>\n');
+test('there is no merge API any more (#567: hint only)', () => {
+    for (const k of ['mergeInputs', 'retargetTemplateInputs', 'retargetTemplate']) {
+        assert.equal(H[k], undefined, k);
+    }
 });

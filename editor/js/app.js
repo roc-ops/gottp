@@ -2577,11 +2577,16 @@ class GottpEditor {
     /**
      * updateInputHint shows, over the Input pane, a hint for scratch inputs
      * that look like captures of the same command
-     * (EditorInputHints.sameCommandGroups), with Merge and Dismiss. Only
-     * the first group not dismissed shows. A dismissal is this viewer's
-     * preference, kept with the editor options (saveStateToStorage), keyed
-     * by the group's input names, so it lasts across reloads. The hint's
-     * text (#input-hint-text) is the status region, not its buttons.
+     * (EditorInputHints.sameCommandGroups), with Dismiss. It's a hint
+     * only: inputs are for different commands or sources, and captures of
+     * one command belong together as samples, which the parser library
+     * keeps (`gottp sample add`, or the library's Samples). Sample sets in
+     * the editor itself are planned (#585); the owner chose not to merge
+     * inputs here (#567). Only the first group not dismissed shows. A
+     * dismissal is this viewer's preference, kept with the editor options
+     * (saveStateToStorage), keyed by the group's input names, so it lasts
+     * across reloads. The hint's text (#input-hint-text) is the status
+     * region, not its button.
      */
     updateInputHint() {
         const el = document.getElementById('input-hint');
@@ -2609,13 +2614,7 @@ class GottpEditor {
             textEl.textContent = '';
             return;
         }
-        textEl.textContent = `${this.listNames(group)} look like captures of the same command. Inputs are for different commands; captures of one command belong together as samples of one input.`;
-        const merge = document.createElement('button');
-        merge.type = 'button';
-        merge.className = 'button-secondary';
-        merge.textContent = 'Merge as samples of one input';
-        merge.title = `Merge into ${group[0]}: every capture is kept, one after another, and the checks run again`;
-        merge.addEventListener('click', () => this.mergeSameCommandInputs(group));
+        textEl.textContent = EditorInputHints.sameCommandHintText(group);
         const dismiss = document.createElement('button');
         dismiss.type = 'button';
         dismiss.className = 'button-secondary';
@@ -2627,53 +2626,7 @@ class GottpEditor {
             this.saveStateToStorage();
             this.updateInputHint();
         });
-        el.append(merge, dismiss);
-    }
-
-    /** listNames is "a and b", "a, b and c". */
-    listNames(names) {
-        return names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-    }
-
-    /**
-     * mergeSameCommandInputs merges the scratch inputs group into its
-     * first (EditorInputHints.mergeInputs): every capture is kept whole,
-     * one after another, and the template's input= attributes and
-     * <input name="…"> tags that named the others name it
-     * (EditorInputHints.retargetTemplate; when its tags can't be merged,
-     * nothing is). Then the checks run again.
-     */
-    mergeSameCommandInputs(group) {
-        if (this.inputTabs.isSampleMode()) {
-            return;
-        }
-        const H = EditorInputHints;
-        const inputs = this.inputTabs.values();
-        const names = group.filter(n => Object.prototype.hasOwnProperty.call(inputs, n));
-        if (names.length < 2) {
-            return;
-        }
-        const merged = H.mergeInputs(inputs, names);
-        const gone = names.slice(1);
-        // The template's input= and <input name="…"> tags follow (#567 review).
-        const retargeted = H.retargetTemplate(this.state.template, gone, merged.name);
-        if (retargeted.error) {
-            this.showNotification(retargeted.error, 'error');
-            return;
-        }
-        const template = retargeted.template;
-        if (template !== this.state.template) {
-            templateEditor.setValue(template);
-            this.state.template = template;
-            this.state.compiledTemplate = null;
-        }
-        this.setInputs(merged.inputs, merged.name);
-        this.saveStateToStorage();
-        if (this.generate) {
-            this.generate.onInputsEdited();
-        }
-        this.showNotification(`Merged ${this.listNames(names)} into ${merged.name}`, 'success');
-        this.process();
+        el.append(dismiss);
     }
 
     /** showProblems selects the Problems tab, expanding Output if it is collapsed. */

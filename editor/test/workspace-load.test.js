@@ -312,36 +312,58 @@ test('a Problems chip for an input that no longer exists says so', () => {
     assert.equal(revealed, 1);
 });
 
-// ---- Merge and <input> tags (#567 review) ------------------------------------
+// ---- The same-command hint (#567): a hint only, with Dismiss ----------------
 
-function mergeEnv(template) {
-    const env = load({});
-    env.app.state.template = template;
-    env.ctx.templateEditor.value = template;
-    Object.assign(env.app, {
-        inputTabs: { isSampleMode: () => false, values: () => ({ r1: 'R1#show ip route\n', r2: 'R2#show ip route\n' }) },
-        setInputs(inputs, active) { this.state.inputs = { ...inputs }; this.state.active = active; },
-    });
-    return env;
+/** fakeEl is a minimal element: children, dataset, hidden, append, remove, click. */
+function fakeEl(tag) {
+    const el = {
+        tagName: tag, children: [], dataset: {}, hidden: true, textContent: '', listeners: {}, parent: null,
+        append(...kids) { for (const k of kids) { k.parent = el; el.children.push(k); } },
+        remove() { if (el.parent) { el.parent.children = el.parent.children.filter(c => c !== el); } },
+        addEventListener(type, fn) { el.listeners[type] = fn; },
+        click() { el.listeners.click(); },
+    };
+    return el;
 }
 
-test('Merge renames the merged input\'s <input name=…> tag with its input= routes', () => {
-    const env = mergeEnv('<input name="r2" groups="g"/>\n<group name="g" input="r2">\n{{ x }}\n</group>\n');
-    env.app.mergeSameCommandInputs(['r1', 'r2']);
-    assert.equal(env.app.state.template, '<input name="r1" groups="g"/>\n<group name="g" input="r1">\n{{ x }}\n</group>\n');
-    assert.equal(env.ctx.templateEditor.value, env.app.state.template);
-    assert.deepEqual(Object.keys(env.app.state.inputs), ['r1']);
-    assert.equal(env.calls.processed, 1);
+function hintEnv() {
+    const env = load({});
+    const hint = fakeEl('div');
+    const text = fakeEl('span');
+    hint.append(text);
+    env.ids['input-hint'] = hint;
+    env.ids['input-hint-text'] = text;
+    env.ctx.document.createElement = fakeEl;
+    let saved = 0;
+    Object.assign(env.app, {
+        inputTabs: { isSampleMode: () => false, names: () => ['r1', 'r2'] },
+        saveStateToStorage() { saved++; },
+    });
+    env.app.state.inputs = { r1: 'R1#show ip route\n', r2: 'R2#show ip route\n' };
+    return { ...env, hint, text, saved: () => saved };
+}
+
+test('The same-command hint points to the library\'s samples and offers only Dismiss, no Merge', () => {
+    const env = hintEnv();
+    env.app.updateInputHint();
+    assert.equal(env.hint.hidden, false);
+    assert.match(env.text.textContent, /^r1 and r2 look like captures of the same command\./);
+    assert.match(env.text.textContent, /different commands or sources/);
+    assert.match(env.text.textContent, /gottp sample add/);
+    assert.doesNotMatch(env.text.textContent, /merge|#585/i);
+    const buttons = env.hint.children.filter(c => c !== env.text);
+    assert.deepEqual(buttons.map(b => b.textContent), ['Dismiss']);
+    assert.equal(typeof env.app.mergeSameCommandInputs, 'undefined');
 });
 
-test('Merge refuses, and changes nothing, when both inputs\' tags do more than route', () => {
-    const t = '<input name="r1" load="text">\ndata\n</input>\n<input name="r2" groups="g"/>\n';
-    const env = mergeEnv(t);
-    env.app.state.inputs = { r1: 'a', r2: 'b' };
-    env.app.mergeSameCommandInputs(['r1', 'r2']);
-    assert.equal(env.app.state.template, t);
-    assert.deepEqual(Object.keys(env.app.state.inputs), ['r1', 'r2']);
-    assert.equal(env.calls.notifications.at(-1)[1], 'error');
-    assert.match(env.calls.notifications.at(-1)[0], /by hand/);
-    assert.equal(env.calls.processed, 0);
+test('Dismiss hides the same-command hint and keeps it dismissed', () => {
+    const env = hintEnv();
+    env.app.updateInputHint();
+    env.hint.children.find(c => c.textContent === 'Dismiss').click();
+    assert.equal(env.hint.hidden, true);
+    assert.equal(env.saved(), 1);
+    assert.ok(env.app.dismissedInputHints.has(EditorInputHints.groupKey(['r1', 'r2'])));
+    // Still dismissed on the next redraw (as after a reload restores the set).
+    env.app.updateInputHint();
+    assert.equal(env.hint.hidden, true);
 });

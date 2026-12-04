@@ -268,8 +268,11 @@ were.
   chip, and a difference from the approved output an `output` chip. With
   one input there is no label and no chip.
 * **Same-command inputs** (#567): when two or more scratch inputs look like
-  captures of the same command, a hint over the Input pane offers **Merge
-  as samples of one input** (or **Dismiss**). Two inputs look alike when
+  captures of the same command, a hint over the Input pane says so: inputs
+  are for different commands or sources, and captures of one command
+  belong together as samples, which the parser library keeps
+  (`gottp sample add`, or the library's Samples). It is a hint only; the
+  editor doesn't merge inputs. Two inputs look alike when
   they have the same command (and platform), when one of their first lines
   is a device prompt with the same command after it (`R1#show ip route`,
   `R2# show ip route`; a URL is not a prompt), or when their first two
@@ -278,13 +281,8 @@ were.
   are skipped: XML and JSON opening lines (`<rpc-reply …>`, `{`), legends
   (`Codes: …`, `Status codes: …` and their indented lines), BGP table
   headers (`BGP table version is …`), and lines under 8 characters or with
-  no letter. One matching line is not enough. Merging keeps every capture,
-  whole and in tab order, in the first input with a blank line between
-  them; the others go, `input=` attributes that named them name it, an
-  `<input name="…">` tag of theirs is renamed (or, when the kept input has
-  one too and both only route, merged into it, `groups=` joined), and the
-  checks run again. If the tags do more (a body, `load=`, `url=`), Merge
-  says so and changes nothing. **Dismiss** is remembered with the editor's
+  no letter. One matching line is not enough. **Dismiss** hides the hint
+  for those inputs, and is remembered with the editor's
   options, by the inputs' names, across reloads.
 
 ### Problems
