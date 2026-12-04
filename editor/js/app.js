@@ -19,17 +19,9 @@ class GottpEditor {
             autoProcess: false, // Disabled by default to avoid issues with incomplete templates
             outputFormat: 'json',
             sourceMapsEnabled: true, // On by default (EditorShell.readEditorOptions)
-            sourceMapColors: {
-                // Input highlights
-                matchedGutter: { color: '#89d185', opacity: 90 },
-                unmatchedGutter: { color: '#f48771', opacity: 90 },
-                groupHighlight: { color: '#ffa500', opacity: 15 },
-                matchHighlight: { color: '#ffa500', opacity: 15 },
-                variableHighlight: { color: '#007acc', opacity: 20 },
-                hoverHighlight: { color: '#007acc', opacity: 25 },
-                // Output highlights
-                outputGroupHighlight: { color: '#ffa500', opacity: 15 }
-            }
+            // Each control's colour and opacity (0-100); the defaults and
+            // the CSS each one owns are in highlight-colors.js.
+            sourceMapColors: HighlightColors.mergeSourceMapColors(null, null)
         };
         
         this.processDebounceTimer = null;
@@ -1103,6 +1095,9 @@ class GottpEditor {
             yangModules: this.state.yangModules,
             sourceMapsEnabled: this.state.sourceMapsEnabled,
             sourceMapColors: this.state.sourceMapColors,
+            // Loading tells a chosen orange 15% Group Highlight from the
+            // old default by it (mergeSourceMapColors).
+            optionsVersion: EditorShell.OPTIONS_VERSION,
             wordWrap: wordWrapSettings,
             version: '1.0'
         };
@@ -1165,7 +1160,10 @@ class GottpEditor {
                     }
                     
                     if (config.sourceMapColors) {
-                        this.state.sourceMapColors = { ...this.state.sourceMapColors, ...config.sourceMapColors };
+                        // A file without optionsVersion is from before #571:
+                        // its orange 15% Group Highlight is the old default.
+                        this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, config.sourceMapColors,
+                            { migrateOldGroupDefault: EditorShell.fileOptionsVersion(config) < 3 });
                         // Apply colors
                         this.updateSourceMapColors();
                     }
@@ -1234,6 +1232,7 @@ class GottpEditor {
             yangModules: this.state.yangModules,
             sourceMapsEnabled: this.state.sourceMapsEnabled,
             sourceMapColors: this.state.sourceMapColors,
+            optionsVersion: EditorShell.OPTIONS_VERSION,
             wordWrap: wordWrapSettings,
             timestamp: new Date().toISOString()
         };
@@ -1364,7 +1363,8 @@ class GottpEditor {
         }
         
         if (workspace.sourceMapColors) {
-            this.state.sourceMapColors = { ...this.state.sourceMapColors, ...workspace.sourceMapColors };
+            this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, workspace.sourceMapColors,
+                { migrateOldGroupDefault: EditorShell.fileOptionsVersion(workspace) < 3 });
             this.updateSourceMapColors();
         }
         
@@ -1459,7 +1459,10 @@ class GottpEditor {
         const options = EditorShell.readEditorOptions(optionsJson);
         this.state.sourceMapsEnabled = options.sourceMapsEnabled;
         if (options.sourceMapColors) {
-            this.state.sourceMapColors = { ...this.state.sourceMapColors, ...options.sourceMapColors };
+            // Saved before version 3, an orange 15% Group Highlight is the
+            // old default every save wrote, not a choice.
+            this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, options.sourceMapColors,
+                { migrateOldGroupDefault: options.version < 3 });
         }
         // Apply colors immediately
         this.updateSourceMapColors();
@@ -2010,49 +2013,27 @@ class GottpEditor {
             });
         }
         
-        // Color/opacity controls - Input
-        const inputColorControls = [
-            { id: 'matched-gutter', key: 'matchedGutter' },
-            { id: 'unmatched-gutter', key: 'unmatchedGutter' },
-            { id: 'group-highlight', key: 'groupHighlight' },
-            { id: 'match-highlight', key: 'matchHighlight' },
-            { id: 'variable-highlight', key: 'variableHighlight' },
-            { id: 'hover-highlight', key: 'hoverHighlight' }
-        ];
-        
-        // Color/opacity controls - Output
-        const outputColorControls = [
-            { id: 'output-group-highlight', key: 'outputGroupHighlight' }
-        ];
-        
-        const colorControls = [...inputColorControls, ...outputColorControls];
-        
-        colorControls.forEach(control => {
+        // Color/opacity controls: each writes its own key of
+        // sourceMapColors, and updateSourceMapColors redraws its CSS and
+        // swatch.
+        this.colorControls().forEach(control => {
             const colorInput = document.getElementById(`${control.id}-color`);
             const opacityInput = document.getElementById(`${control.id}-opacity`);
             const opacityValue = document.getElementById(`${control.id}-opacity-value`);
-            
-            if (colorInput && opacityInput && opacityValue) {
-                // Initialize values
-                const colors = this.state.sourceMapColors[control.key];
-                colorInput.value = colors.color;
-                opacityInput.value = colors.opacity;
-                opacityValue.textContent = `${colors.opacity}%`;
-                
-                // Update on change
-                const updateColor = () => {
-                    const color = colorInput.value;
-                    const opacity = parseInt(opacityInput.value);
-                    this.state.sourceMapColors[control.key] = { color, opacity };
-                    opacityValue.textContent = `${opacity}%`;
-                    this.updateSourceMapColors();
-                    this.saveStateToStorage();
-                };
-                
-                colorInput.addEventListener('input', updateColor);
-                opacityInput.addEventListener('input', updateColor);
+            if (!colorInput || !opacityInput || !opacityValue) {
+                return;
             }
+            const updateColor = () => {
+                const color = colorInput.value;
+                const opacity = parseInt(opacityInput.value, 10);
+                this.state.sourceMapColors[control.key] = { color, opacity };
+                this.updateSourceMapColors();
+                this.saveStateToStorage();
+            };
+            colorInput.addEventListener('input', updateColor);
+            opacityInput.addEventListener('input', updateColor);
         });
+        this.syncColorControls();
         
         // Initialize color controls visibility
         const colorControlsDiv = document.getElementById('source-map-color-controls');
@@ -2061,108 +2042,75 @@ class GottpEditor {
         }
     }
     
+    /** The Settings panel's colour controls: element id prefix and sourceMapColors key. */
+    colorControls() {
+        return [
+            // Input
+            { id: 'matched-gutter', key: 'matchedGutter' },
+            { id: 'unmatched-gutter', key: 'unmatchedGutter' },
+            { id: 'group-highlight', key: 'groupHighlight' },
+            { id: 'match-highlight', key: 'matchHighlight' },
+            { id: 'variable-highlight', key: 'variableHighlight' },
+            { id: 'hover-highlight', key: 'hoverHighlight' },
+            // Output
+            { id: 'output-group-highlight', key: 'outputGroupHighlight' }
+        ];
+    }
+    
+    /**
+     * syncColorControls shows sourceMapColors in the Settings panel: each
+     * control's colour, opacity and swatch (the colour at its opacity over
+     * the editor's background, with sample text).
+     */
+    syncColorControls() {
+        if (typeof document === 'undefined' || !document.getElementById) {
+            return;
+        }
+        for (const control of this.colorControls()) {
+            const entry = this.state.sourceMapColors[control.key];
+            if (!entry) {
+                continue;
+            }
+            const colorInput = document.getElementById(`${control.id}-color`);
+            const opacityInput = document.getElementById(`${control.id}-opacity`);
+            const opacityValue = document.getElementById(`${control.id}-opacity-value`);
+            const swatch = document.getElementById(`${control.id}-swatch`);
+            if (colorInput && colorInput.value !== entry.color) {
+                colorInput.value = entry.color;
+            }
+            if (opacityInput && String(opacityInput.value) !== String(entry.opacity)) {
+                opacityInput.value = entry.opacity;
+            }
+            if (opacityValue) {
+                opacityValue.textContent = `${entry.opacity}%`;
+            }
+            if (swatch) {
+                const s = HighlightColors.swatchStyle(entry, undefined, control.key);
+                swatch.style.backgroundColor = s.background;
+                swatch.style.color = s.foreground;
+                const overlay = swatch.firstElementChild;
+                if (overlay) {
+                    // Line markers are a bar in the gutter; the rest fill
+                    // the text's background.
+                    overlay.style.backgroundColor = s.kind === 'gutter' ? 'transparent' : s.overlay;
+                    overlay.style.boxShadow = s.kind === 'gutter' ? `inset 6px 0 0 ${s.overlay}` : '';
+                    overlay.style.paddingLeft = s.kind === 'gutter' ? '14px' : '';
+                }
+                const label = document.getElementById(`${control.id}-label`);
+                const description = HighlightColors.swatchDescription(label ? label.textContent.trim() : control.key, entry);
+                swatch.setAttribute('aria-label', description);
+                swatch.title = description;
+            }
+        }
+    }
+    
+    /**
+     * updateSourceMapColors writes each control's CSS (each in a style
+     * element of its own, for the classes it alone owns) and its swatch.
+     */
     updateSourceMapColors() {
-        const colors = this.state.sourceMapColors;
-        
-        // Convert hex to RGB and apply opacity
-        const hexToRgb = (hex) => {
-            const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-            return result ? {
-                r: parseInt(result[1], 16),
-                g: parseInt(result[2], 16),
-                b: parseInt(result[3], 16)
-            } : null;
-        };
-        
-        const applyColor = (selector, color, opacity) => {
-            const rgb = hexToRgb(color);
-            if (rgb) {
-                const style = document.createElement('style');
-                style.id = `source-map-${selector}-style`;
-                const existing = document.getElementById(`source-map-${selector}-style`);
-                if (existing) {
-                    existing.remove();
-                }
-                style.textContent = `
-                    .monaco-editor .source-map-${selector} {
-                        background-color: rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${opacity / 100}) !important;
-                    }
-                `;
-                document.head.appendChild(style);
-            }
-        };
-        
-        // Apply colors
-        applyColor('matched-gutter', colors.matchedGutter.color, colors.matchedGutter.opacity);
-        applyColor('unmatched-gutter', colors.unmatchedGutter.color, colors.unmatchedGutter.opacity);
-        applyColor('group-highlight', colors.groupHighlight.color, colors.groupHighlight.opacity);
-        applyColor('match-highlight', colors.matchHighlight.color, colors.matchHighlight.opacity);
-        applyColor('variable-highlight', colors.variableHighlight.color, colors.variableHighlight.opacity);
-        applyColor('hover-highlight', colors.hoverHighlight.color, colors.hoverHighlight.opacity);
-        
-        // Apply group highlight to match highlights in input editor (the brown/orange highlights)
-        const groupRgb = hexToRgb(colors.groupHighlight.color);
-        if (groupRgb) {
-            const style = document.createElement('style');
-            style.id = 'source-map-group-highlight-style';
-            const existing = document.getElementById('source-map-group-highlight-style');
-            if (existing) {
-                existing.remove();
-            }
-            style.textContent = `
-                .monaco-editor .source-map-match-highlight {
-                    background-color: rgba(${groupRgb.r}, ${groupRgb.g}, ${groupRgb.b}, ${colors.groupHighlight.opacity / 100}) !important;
-                }
-            `;
-            document.head.appendChild(style);
-        }
-        
-        // Apply output group highlight to clickable keys in output (group names) - separate from input
-        const outputGroupRgb = hexToRgb(colors.outputGroupHighlight.color);
-        if (outputGroupRgb) {
-            const style = document.createElement('style');
-            style.id = 'source-map-clickable-key-style';
-            const existing = document.getElementById('source-map-clickable-key-style');
-            if (existing) {
-                existing.remove();
-            }
-            style.textContent = `
-                .monaco-editor .source-map-clickable-key {
-                    background-color: rgba(${outputGroupRgb.r}, ${outputGroupRgb.g}, ${outputGroupRgb.b}, ${colors.outputGroupHighlight.opacity / 100}) !important;
-                    border-bottom: 1px dashed rgba(${outputGroupRgb.r}, ${outputGroupRgb.g}, ${outputGroupRgb.b}, ${colors.outputGroupHighlight.opacity / 100 * 2}) !important;
-                }
-                .monaco-editor .source-map-clickable-key:hover {
-                    background-color: rgba(${outputGroupRgb.r}, ${outputGroupRgb.g}, ${outputGroupRgb.b}, ${colors.outputGroupHighlight.opacity / 100 * 1.5}) !important;
-                    border-bottom: 2px solid rgba(${outputGroupRgb.r}, ${outputGroupRgb.g}, ${outputGroupRgb.b}, ${colors.outputGroupHighlight.opacity / 100 * 2.8}) !important;
-                }
-            `;
-            document.head.appendChild(style);
-        }
-        
-        // Also update glyph margin markers (they use different selectors)
-        const applyGlyphColor = (selector, color, opacity) => {
-            const rgb = hexToRgb(color);
-            if (rgb) {
-                const style = document.createElement('style');
-                style.id = `source-map-glyph-${selector}-style`;
-                const existing = document.getElementById(`source-map-glyph-${selector}-style`);
-                if (existing) {
-                    existing.remove();
-                }
-                style.textContent = `
-                    .monaco-editor .monaco-glyph-margin .source-map-${selector} {
-                        background-color: rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${opacity / 100}) !important;
-                    }
-                    .monaco-editor [class*="source-map-${selector}"] {
-                        background-color: rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${opacity / 100}) !important;
-                    }
-                `;
-                document.head.appendChild(style);
-            }
-        };
-        
-        applyGlyphColor('matched-gutter', colors.matchedGutter.color, colors.matchedGutter.opacity);
-        applyGlyphColor('unmatched-gutter', colors.unmatchedGutter.color, colors.unmatchedGutter.opacity);
+        HighlightColors.applySourceMapColorRules(document, this.state.sourceMapColors);
+        this.syncColorControls();
     }
     
     // Options: the Settings panel (onPanelOpen syncs its controls).

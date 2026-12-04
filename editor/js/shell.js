@@ -48,20 +48,26 @@
         return [text(info.library) || '(unnamed library)', pv, text(info.command), text(info.sample)].filter(Boolean);
     }
 
-    /** The version of the stored editor options (gottp-editor-options). */
-    const OPTIONS_VERSION = 2;
+    /**
+     * The version of the stored editor options (gottp-editor-options).
+     * 2: sourceMapsEnabled is a choice the person made. 3: so is
+     * sourceMapColors.groupHighlight (before it, every save wrote the old
+     * default, orange at 15%; see HighlightColors.mergeSourceMapColors).
+     */
+    const OPTIONS_VERSION = 3;
 
     /**
      * The editor options stored in gottp-editor-options. Source maps are
-     * on unless the stored options say otherwise at OPTIONS_VERSION:
-     * before it, every state save wrote false, so an older value isn't a
-     * choice the person made. sourceMapColors is passed through when it is
-     * an object. Bad JSON gives the defaults.
+     * on unless the stored options (version 2 or later) say otherwise:
+     * before version 2, every state save wrote false, so an older value
+     * isn't a choice the person made. sourceMapColors is passed through when
+     * it is an object. version is the stored version (0 when there is
+     * none). Bad JSON gives the defaults.
      * @param {string|null} raw
-     * @returns {{sourceMapsEnabled: boolean, sourceMapColors?: object}}
+     * @returns {{sourceMapsEnabled: boolean, version: number, sourceMapColors?: object}}
      */
     function readEditorOptions(raw) {
-        const out = { sourceMapsEnabled: true };
+        const out = { sourceMapsEnabled: true, version: 0 };
         let o = null;
         try {
             o = raw ? JSON.parse(raw) : null;
@@ -71,7 +77,10 @@
         if (!o || typeof o !== 'object' || Array.isArray(o)) {
             return out;
         }
-        if (o.v === OPTIONS_VERSION && typeof o.sourceMapsEnabled === 'boolean') {
+        if (typeof o.v === 'number' && Number.isInteger(o.v) && o.v > 0) {
+            out.version = o.v;
+        }
+        if (out.version >= 2 && typeof o.sourceMapsEnabled === 'boolean') {
             out.sourceMapsEnabled = o.sourceMapsEnabled;
         }
         // Only well-formed colours: the editor reads .color and .opacity.
@@ -706,6 +715,16 @@
         }
     }
 
+    /**
+     * The options version a config or workspace file was written at (its
+     * optionsVersion, OPTIONS_VERSION when it was saved), or 0 for a file
+     * from before #571, which has none. (Its "version" is the file format's.)
+     */
+    function fileOptionsVersion(file) {
+        const v = file && typeof file === 'object' ? file.optionsVersion : undefined;
+        return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0;
+    }
+
     const api = {
         FLOAT_BREAKPOINT_PX,
         PANEL_MIN_PX,
@@ -717,6 +736,7 @@
         filterCommands,
         OPTIONS_VERSION,
         readEditorOptions,
+        fileOptionsVersion,
         CommandPalette: typeof document !== 'undefined' ? CommandPalette : undefined,
         Shell: typeof document !== 'undefined' ? Shell : undefined,
         OutputTabs: typeof document !== 'undefined' ? OutputTabs : undefined,
