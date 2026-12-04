@@ -734,14 +734,17 @@
             // by an indented stacked header: its lines are a table's).
             // Labels right-aligned on their colon (#515) are not nested:
             // the deeper indent only pads the shorter label.
-            // In a section's body, a data line set left of the body's first
-            // line, between lines of the block's indent ("    Dead timer …" /
-            // "   Index 1/1, …" / "    First …"), is one more line of the
-            // block, not a section over the lines after it (#530): those
-            // lines are at the indent of the lines before it.
+            // In a section's body, a data line set one space left of the
+            // body's first line, between two lines of one indent
+            // ("    Dead timer …" / "   Index 1/1, …" / "    First …"), is one
+            // more line of the block, not a section over the lines after it
+            // (#530): a slip of one space. A line further out, one ending in
+            // ":" ("    RSVP Resv Info:", "  Traffic Statistics for …:"), or
+            // one indented by tabs is a section header.
             const n = i + 1 < lines.length ? lines[i + 1] : null;
             const p = i > 0 && lines[i - 1].kind !== 'blank' && lines[i - 1].kind !== 'sep' ? lines[i - 1] : null;
-            const outdented = depth > 0 && L.kind === 'data' && p && n && L.indent.length < lines[0].indent.length && p.indent.length > L.indent.length && n.indent.length <= p.indent.length;
+            const outdented = depth > 0 && L.kind === 'data' && p && n && /^ +$/.test(lines[0].indent) && /^ *$/.test(L.indent) &&
+                L.indent.length === lines[0].indent.length - 1 && p.indent.length > L.indent.length && n.indent === p.indent && !/:$/.test(L.tokens[L.tokens.length - 1].text);
             if (depth < 3 && n && !outdented && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) &&
                 (L.kind === 'data' || (L.tokens.length >= 2 && !/\d/.test(n.tokens[0].text)))) {
                 let j = i + 1;
@@ -3571,11 +3574,25 @@
     /**
      * placeExcludes adds exclude("<word>") to a data line that would also
      * match a line the void group ignores (the fake header record), on the
-     * first variable that captures a plain word there.
+     * first variable that captures a plain word there, unless that would
+     * drop a line of its own that no other line reads.
      */
     function placeExcludes(ctx, groups) {
+        const entries = dataEntries(groups);
+        // A line the void group ignores, by its text: that text is ignored
+        // wherever it is.
+        const voidKey = L => L.indent + L.tokens.map(t => t.text).join(' ');
+        const voids = new Set(ctx.voidLines.map(voidKey));
         const walk = gs => gs.forEach(g => {
             g.lines.forEach(tl => {
+                // tl's own data lines with what it reads there. An exclude()
+                // of a word tl reads on one that no other line reads would
+                // drop that line's values (#530): a line typed from
+                // "Unconfigured" must not exclude it.
+                let own = null;
+                const ownLines = () => (own = own || (tl.src || []).filter(L => !voids.has(voidKey(L))).map(L => ({ L, caps: simMatch(tl, L.raw) })).filter(o => o.caps));
+                const readElsewhere = L => entries.some(e => e.tl !== tl && simKeep(e.tl, L.raw));
+                const drops = (i, w) => ownLines().some(o => (o.caps[i] || '').includes(w) && !readElsewhere(o.L));
                 ctx.voidLines.forEach(L => {
                     const caps = simMatch(tl, L.raw);
                     if (!caps) return;
@@ -3588,7 +3605,8 @@
                         // Not on a capture with text glued to it ("[{{ name }}]",
                         // #516): the word would be its brackets' inside, as
                         // the capture of "[onboard]" was not before.
-                        if (v && !vars[i].exclude && !vars[i].prefix && !vars[i].suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v)) {
+                        if (v && !vars[i].exclude && !vars[i].prefix && !vars[i].suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v) &&
+                            !drops(i, v.split(' ')[0])) {
                             vars[i].exclude = v.split(' ')[0];
                             break;
                         }
@@ -3742,24 +3760,32 @@
         return p.type === 'word' || multiWord(p.type);
     }
 
+    /** weakPart: a capture typed only by a shape that takes nearly any word (WEAK_SHAPES). */
+    function weakPart(p) {
+        return p.type === 're' && WEAK_SHAPES.has(p.re);
+    }
+
     /**
-     * untypedLine: every capture of tl is untyped, and no literal text on
-     * it (glued text included) has a word of two letters in a row and no
-     * digit. Such a line matches nearly any line of its word count, other
-     * groups' lines too (#530).
+     * untypedLine: no capture of tl has a strong type (each is untyped or
+     * weak: weakPart), and two or more are untyped unless all are; and no
+     * literal text on it (glued text included) has a word of two letters in
+     * a row and no digit. Such a line matches nearly any line of its word
+     * count, other groups' lines too (#530): a weak shape beside two
+     * untyped captures types it no more than none.
      */
     function untypedLine(tl) {
         const vars = tl.parts.filter(isVar);
-        if (vars.length === 0 || !vars.every(untypedPart)) return false;
+        if (vars.length === 0 || !vars.every(p => untypedPart(p) || weakPart(p))) return false;
+        if (!vars.every(untypedPart) && vars.filter(untypedPart).length < 2) return false;
         const text = tl.parts.map(p => (isVar(p) ? `${p.prefix || ''} ${p.suffix || ''}` : p.lit)).join(' ');
         return !text.split(/\s+/).some(isAnchor);
     }
 
     // Value shapes an untyped capture can take from its values (#530),
-    // narrowest first: shapesFor's, less the two that take nearly any word
-    // ("[^\s:]+", a word with a letter), which would leave the line as
-    // loose as before.
-    const WEAK_SHAPES = new Set(['[^\\s:]+', '\\S*[A-Za-z]\\S*']);
+    // narrowest first: shapesFor's, less the three that take nearly any
+    // word ("[^\s:]+", a word with a letter, a word with no digit), which
+    // would leave the line as loose as before.
+    const WEAK_SHAPES = new Set(['[^\\s:]+', '\\S*[A-Za-z]\\S*', '[^\\s\\d]+']);
 
     /** strongShapes is the strong shapes every word of vals fits, narrowest first. */
     function strongShapes(vals) {
@@ -3835,17 +3861,52 @@
         return { lines, rest };
     }
 
+    // Words that read as a state, never as text a line is anchored by:
+    // VALUE_WORDS and these (#530).
+    const STATE_WORDS = new Set(['timeout', 'fault', 'faulty', 'err-disabled', 'shutdown', 'blocked', 'blocking', 'forwarding', 'listening', 'learning',
+        'standby', 'primary', 'secondary', 'master', 'slave', 'backup', 'idle', 'established', 'pass', 'passed', 'fail', 'failed', 'good', 'bad',
+        'normal', 'present', 'absent', 'ready', 'running', 'stopped', 'open', 'closed', 'allow', 'deny', 'permit', 'static', 'dynamic',
+        'reachable', 'unreachable', 'valid', 'invalid', 'complete', 'incomplete', 'no', 'n/a', 'na', 'unconfigured', 'configured', 'locked', 'unlocked']);
+
+    /**
+     * literalWords: the words v that capture p reads, the same in every
+     * line of tl, may be literal text when no capture of tl can be typed
+     * (#530): punctuation (a "/" between two cells), or words none of which
+     * reads as a value: a state (VALUE_WORDS, STATE_WORDS: "up",
+     * "disabled", "timeout") or a word in capitals ("DISABLED"). In a
+     * table's row, only when the column is named for the word itself (the
+     * table has no header but its first row: "access-group … in interface
+     * …"): a column under a header of its own ("Admin", "INTERFACE") is a
+     * field however often its value repeats; other samples fill it with
+     * "down" or another interface. A line the same in every one of its
+     * lines (all: no capture reads a value) is text whatever its words: it
+     * then holds no value and goes to the void group, where another
+     * device's line that differs is an unmatched line, not a value read
+     * wrong.
+     */
+    function literalWords(tl, p, v, all) {
+        const words = v.split(' ');
+        if (all || words.every(w => FRAME.test(w))) return true;
+        if (!tl.from && (p.name || '').replace(/_\d+$/, '') !== snake(v)) return false;
+        return words.every(w => {
+            const x = w.toLowerCase().replace(/[.,;:]+$/, '');
+            return !VALUE_WORDS.has(x) && !STATE_WORDS.has(x) && !(/[A-Z]/.test(w) && !/[a-z]/.test(w));
+        });
+    }
+
     /**
      * typeLine gives tl's untyped captures the shapes of their values,
      * read by matching tl against the lines it was made from (#530). A
      * capture that is the same digit-free word in every one of two or more
-     * lines is literal text ("access-group … in interface …", a "|"
-     * border). As resolveDoubles narrows, each other capture in turn takes
-     * the shape that keeps tl off the most of the other sample lines it
-     * matches (a header), the widest of those that keep off as many. When
-     * none needs to and no literal word anchors the line, every capture
-     * takes the widest shape its values fit. Returns whether the line is
-     * now typed or anchored (false leaves it as it was).
+     * lines is literal text when it is a "|" border, or when no capture can
+     * be typed and literalWords allows it ("access-group … in interface
+     * …"; never a state such as "up"). As resolveDoubles narrows, each
+     * other capture in turn takes the shape that keeps tl off the most of
+     * the other sample lines it matches (a header), the widest of those
+     * that keep off as many. When none needs to and no literal word
+     * anchors the line, every capture takes the widest shape its values
+     * fit. Returns whether the line is now typed or anchored (false leaves
+     * it as it was).
      */
     function typeLine(tl, lines, taken) {
         const src = new Set(tl.src || []);
@@ -3867,17 +3928,17 @@
         };
         // Only a one-word capture takes a shape: a run of words of any
         // shape still matches gate 1's catch-all probes ("foo bar baz").
-        const shapes = vars.map((p, i) => (untypedPart(p) && !p.rest && !multiWord(p.type) && !valsOf(i).some(v => / /.test(v)) ? strongShapes(valsOf(i)) : []));
+        const shapes = vars.map((p, i) => ((untypedPart(p) || weakPart(p)) && !p.rest && !multiWord(p.type) && !valsOf(i).some(v => / /.test(v)) ? strongShapes(valsOf(i)) : []));
         // The same digit-free word or words in every row (two or more) can be
-        // literal text: a border (BORDER: "|") always; a word only when
-        // no capture can be typed, as a value the same in every row (a
-        // status "up") is still a value.
+        // literal text: a border (BORDER: "|") always; other words only
+        // when no capture can be typed (literalWords), as a value the same
+        // in every row (a status "up") is still a value.
         const constant = vars.map((p, i) => {
             const v = valsOf(i);
             return same(i) && v.length === own.length && !/\d/.test(v[0]) && !/  |\t/.test(v[0]) && !UNSAFE.test(v[0]) && !p.opt && !p.start && !p.prefix && !p.suffix && !p.join;
         });
         const typable = vars.some((p, i) => shapes[i].length > 0 && !constant[i]);
-        const fixed = constant.map((c, i) => c && (!typable || BORDER.test(valsOf(i)[0])));
+        const fixed = constant.map((c, i) => c && (BORDER.test(valsOf(i)[0]) || (!typable && literalWords(tl, vars[i], valsOf(i)[0], constant.every(Boolean)))));
         if (fixed.every(Boolean)) return false;
         if (!typable && !vars.some((p, i) => fixed[i] && valsOf(i)[0].split(' ').some(isAnchor))) return false;
         const pick = vars.map(() => '');
@@ -3938,6 +3999,8 @@
      * was a line to change.
      */
     function guardUntyped(ctx, groups, all) {
+        // Nothing to change: skip the simulation below.
+        if (!dataEntries(groups).some(e => untypedLine(e.tl))) return false;
         const sample = all.flat().filter(L => L.kind !== 'blank');
         let changed = false;
         // Which lines read which sample lines, as the template stood
@@ -3955,7 +4018,9 @@
                 g.lines = g.lines.flatMap(tl => {
                     if (!untypedLine(tl)) return [tl];
                     const { lines, rest } = labelLines(g, tl);
-                    if (isStart(tl) && lines.length > 0) markStart(lines[0]);
+                    // A start line matched each of these lines, so each
+                    // opened a record: each label line still does.
+                    if (isStart(tl)) lines.forEach(markStart);
                     if (rest.length === 0) return lines;
                     const left = Object.assign({}, tl, { src: rest });
                     const digitFree = rest.every(L => !/\d/.test(L.raw));
@@ -4293,8 +4358,14 @@
         const walk = g => {
             const own = new Set(g.lines.flatMap(tl => tl.parts.filter(isVar).flatMap(p => [p.name, p.keyName].filter(Boolean))));
             g.children.forEach(c => {
-                const base = c.name;
-                while (own.has(c.name)) c.name = freeName(ctx.groupNames, base);
+                if (own.has(c.name)) {
+                    // The plural of its name, less a "_2" suffix
+                    // ("interference_2" → "interferences"), else that
+                    // with a suffix of its own.
+                    const base = pluralName(c.name.replace(/_\d+$/, ''));
+                    c.name = freeName(ctx.groupNames, base);
+                    while (own.has(c.name)) c.name = freeName(ctx.groupNames, base);
+                }
                 walk(c);
             });
         };

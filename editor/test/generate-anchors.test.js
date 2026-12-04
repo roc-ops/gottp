@@ -71,6 +71,34 @@ function untypedLines(tpl) {
     return out;
 }
 
+// Shapes that take nearly any word: a capture with one is weakly typed.
+const WEAK = new Set(['[^\\s:]+', '\\S*[A-Za-z]\\S*', '[^\\s\\d]+']);
+function weakVar(v) {
+    if (/\|\s*(DIGIT|IP|PREFIX|MAC)\b/.test(v)) return false;
+    const m = v.match(/re\("((?:[^"\\]|\\.)*)"\)/);
+    return !!m && WEAK.has(m[1].replace(/\\\\/g, '\\'));
+}
+/**
+ * weakLines is every data line of tpl with no anchor word and no strongly
+ * typed capture, with two or more untyped captures beside weak ones
+ * (#530): a weak shape types such a line no more than none.
+ */
+function weakLines(tpl) {
+    const out = [];
+    let inVoid = false;
+    tpl.split('\n').forEach(l => {
+        if (/^<group void/.test(l)) return void (inVoid = true);
+        if (/^\s*<\/?group/.test(l)) return void (inVoid = false);
+        if (inVoid) return;
+        const vars = (l.match(/\{\{[^}]*\}\}/g) || []).filter(v => !/^\{\{\s*_start_\s*\}\}$/.test(v));
+        if (!vars.length) return;
+        const lit = unxml(l.replace(/\{\{[^}]*\}\}/g, ' '));
+        const anchor = lit.split(/\s+/).some(w => /[A-Za-z]{2}/.test(w) && !/\d/.test(w));
+        if (!anchor && vars.every(v => untypedVar(v) || weakVar(v)) && vars.filter(untypedVar).length >= 2) out.push(l);
+    });
+    return out;
+}
+
 /** fieldsOf is every field name in an output holding value v. */
 function fieldsOf(output, v) {
     const out = new Set();
@@ -343,4 +371,269 @@ Other host: Secondary - Standby Ready
     const tpl = gc.heuristicTemplate([text]);
     assert.doesNotMatch(tpl, /Interface inside/, tpl);
     assert.doesNotMatch(tpl, /Interface outside/, tpl);
+});
+
+// ------------------------------------------- #530 round 1 (review)
+
+// aruba_os show ip interface brief: Admin and Protocol read "up" in every
+// row of the sample the template is built from; the check text has down
+// rows.
+const WLC_3 = [
+    "Interface Name................................... my-interface",
+    "MAC Address...................................... 00:00:5e:00:53:90",
+    "IP Address....................................... 198.51.100.8",
+    "IP Netmask....................................... 255.255.254.0",
+    "IP Gateway....................................... 198.51.100.1",
+    "External NAT IP State............................ Disabled",
+    "External NAT IP Address.......................... 0.0.0.0",
+    "Link Local IPv6 Address.......................... 2001:db8::5e:5343/64",
+    "STATE ........................................... NONE",
+    "IPv6 Address..................................... ::/128",
+    "STATE ........................................... NONE",
+    "IPv6 Gateway..................................... ::",
+    "IPv6 Gateway Mac Address......................... 00:00:00:00:00:00",
+    "STATE ........................................... NONE",
+    "VLAN............................................. 300",
+    "Quarantine-vlan.................................. 0",
+    "NAS-Identifier................................... none",
+    "Active Physical Port............................. LAG (13)",
+    "Primary Physical Port............................ LAG (13)",
+    "Backup Physical Port............................. Unconfigured",
+    "DHCP Proxy Mode.................................. Global",
+    "Primary DHCP Server.............................. Unconfigured",
+    "Secondary DHCP Server............................ Unconfigured",
+    "DHCP Option 82................................... Disabled",
+    "DHCP Option 82 bridge mode insertion............. Disabled",
+    "DHCP Option 6 Opendns Override................... Disabled",
+    "IPv4 ACL......................................... Unconfigured",
+    "URL ACL.......................................... Unconfigured",
+    "mDNS Profile Name................................ Unconfigured",
+    "AP Manager....................................... No",
+    "Guest Interface.................................. No",
+    "3G VLAN.......................................... Disabled",
+    "L2 Multicast..................................... Enabled",
+].join("\n") + "\n";
+const WLC_4 = [
+    "Interface Name................................... management",
+    "MAC Address...................................... 00:00:5e:00:53:2b",
+    "IP Address....................................... 192.0.2.194",
+    "IP Netmask....................................... 255.255.255.240",
+    "IP Gateway....................................... 192.0.2.193",
+    "External NAT IP State............................ Disabled",
+    "External NAT IP Address.......................... 0.0.0.0",
+    "Link Local IPv6 Address.......................... 2001:db8::5e:5343/64",
+    "STATE ........................................... REACHABLE",
+    "Primary IPv6 Address............................. ::/128",
+    "STATE ........................................... NONE",
+    "Primary IPv6 Gateway............................. ::",
+    "Primary IPv6 Gateway Mac Address................. 00:00:00:00:00:00",
+    "STATE ........................................... INCOMPLETE",
+    "VLAN............................................. 65        ",
+    "Quarantine-vlan.................................. 0",
+    "Active Physical Port............................. LAG (8)",
+    "Primary Physical Port............................ LAG (8)",
+    "Backup Physical Port............................. Unconfigured",
+    "DHCP Proxy Mode.................................. Global",
+    "Primary DHCP Server.............................. 192.0.2.34",
+    "Secondary DHCP Server............................ 192.0.2.34",
+    "DHCP Option 82................................... Disabled",
+    "DHCP Option 82 bridge",
+    "DHCP Option 6 Opendns Override................... Disabled",
+    "IPv4 ACL......................................... Unconfigured",
+    "URL ACL.......................................... Unconfigured",
+    "IPv6 ACL......................................... Unconfigured",
+    "mDNS Profile Name................................ Unconfigured",
+    "AP Manager....................................... Yes",
+    "Guest Interface.................................. No",
+    "L2 Multicast..................................... Enabled",
+].join("\n") + "\n";
+const ARUBA = [
+    "Interface                   IP Address / IP Netmask        Admin   Protocol",
+    "vlan 93                    203.0.113.4 / 255.255.255.192   up      up  ",
+    "vlan 1                      unassigned / unassigned        up      up  ",
+    "vlan 69                    203.0.113.9 / 255.255.255.192   up      up  ",
+    "vlan 999                 203.0.113.196 / 255.255.255.240   up      up  ",
+    "loopback                    unassigned / unassigned        up      up  ",
+].join("\n") + "\n";
+const ARUBA_DOWN = [
+    "Interface                   IP Address / IP Netmask        Admin   Protocol",
+    "vlan 93                    203.0.113.4 / 255.255.255.192   up      up  ",
+    "vlan 1                      unassigned / unassigned        up      up  ",
+    "vlan 70                    192.0.2.9 / 255.255.255.192     up      down",
+    "vlan 71                    192.0.2.10 / 255.255.255.192    down    down",
+    "vlan 69                    203.0.113.9 / 255.255.255.192   up      up  ",
+    "vlan 999                 203.0.113.196 / 255.255.255.240   up      up  ",
+    "loopback                    unassigned / unassigned        up      up  ",
+].join("\n") + "\n";
+const NVFIS = [
+    "bridge-settings wan-br",
+    " ip-info interface    wan-br",
+    " ip-info ipv4_address 192.0.2.10",
+    " ip-info netmask      255.255.255.0",
+    " ip-info mtu          9216",
+    " stats rx_packets 31866",
+    " stats rx_bytes 1465956",
+    " vlan tag untagged",
+    " dhcp disabled",
+    " dhcp-ipv6 disabled",
+    " slaac-ipv6 disabled",
+    " dpdk-enabled false",
+    "bridge-settings lan-br",
+    " ip-info interface lan-br",
+    " ip-info ipv4_address 198.51.100.44",
+    " ip-info netmask 255.255.255.240",
+    " ip-info mtu          1500",
+    " stats rx_packets 1866",
+    " stats rx_bytes 65956",
+    " vlan tag untagged",
+    " dhcp disabled",
+    " dhcp-ipv6 disabled",
+    " slaac-ipv6 disabled",
+    " dpdk-enabled false",
+].join("\n") + "\n";
+const PING = [
+    "  SEQ HOST                                     SIZE TTL TIME  STATUS",
+    "    0 192.0.2.88                                              timeout",
+    "    1 192.0.2.88                                              timeout",
+    "    2 192.0.2.88                                              timeout",
+    "    3 192.0.2.88                                              timeout",
+    "    sent=4 received=0 packet-loss=100%",
+].join("\n") + "\n";
+
+/** dataLiterals is every literal word on tpl's data lines (outside the void group). */
+function dataLiterals(tpl) {
+    const out = [];
+    let inVoid = false;
+    tpl.split('\n').forEach(l => {
+        if (/^<group void/.test(l)) return void (inVoid = true);
+        if (/^\s*<\/?group/.test(l)) return void (inVoid = false);
+        if (inVoid || !/\{\{/.test(l)) return;
+        out.push(...unxml(l.replace(/\{\{[^}]*\}\}/g, ' ')).split(/\s+/).filter(Boolean));
+    });
+    return out;
+}
+
+test('a table column the same in every row stays a field: a down row is still read (#530)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate([{ name: 'build', text: ARUBA }]);
+    assert.ok(!dataLiterals(tpl).includes('up'), tpl);
+    const { r, why } = await run(bridge, [{ name: 'check', text: ARUBA_DOWN }], tpl);
+    assert.ok(r.gate1.passed, why);
+    const recs = JSON.stringify(r.samples[0].output);
+    // Every row is read, the down ones too, with both states.
+    ['vlan 70', 'vlan 71', '192.0.2.10', 'loopback'].forEach(v => assert.ok(recs.includes(`"${v}"`), `${v}\n${tpl}\n${recs}`));
+    assert.ok(fieldsOf(r.samples[0].output, 'down').size >= 2, `${tpl}\n${recs}`);
+}));
+
+test('a state the same in every line is never literal text: "disabled", "timeout" (#530)', () => {
+    // cisco_nvfis show bridge-settings and mikrotik_routeros ping, cut
+    // down: every "dhcp" line reads "disabled" and every reply "timeout"
+    // here, but another device reads "enabled" or a time.
+    const STATES = /^(?:up|down|disabled|enabled|timeout|true|false|DISABLED)$/;
+    [NVFIS, PING].forEach(text => {
+        const tpl = gc.heuristicTemplate([text]);
+        assert.deepEqual(dataLiterals(tpl).filter(w => STATES.test(w)), [], tpl);
+    });
+});
+
+test('an exclude() never drops a line that only its own line reads (#530)', withEngine(async (t, bridge) => {
+    // cisco_wlc_ssh show interface detailed, two samples: the "URL ACL"
+    // line was typed from its value "Unconfigured", then excluded it.
+    const { tpl, r } = await run(bridge, [WLC_3, WLC_4]);
+    r.samples.forEach(s => {
+        const out = JSON.stringify(s.output);
+        assert.match(out, /"URL ACL\.+"/, `${s.sample}\n${tpl}\n${out}`);
+    });
+}));
+
+test('a child group renamed off a parent variable takes a plain name, not a double suffix (#530)', () => {
+    // cisco_wlc_ssh show 802.11a cleanair config, cut down: the section
+    // "    Interference Device Types:" is a child of a group that captures
+    // interference_2.
+    const text = [
+        "Clean Air Solution............................... Disabled",
+        "Air Quality Settings:",
+        "    Air Quality Reporting........................ Enabled",
+        "    Air Quality Reporting Period (min)........... 15",
+        "    Air Quality Alarms........................... Enabled",
+        "      Air Quality Alarm Threshold................ 35",
+        "      Unclassified Interference.................. Disabled",
+        "      Unclassified Severity Threshold............ 20",
+        "Interference Device Settings:",
+        "    Interference Device Reporting................ Enabled",
+        "    Interference Device Types:",
+        "        TDD Transmitter.......................... Enabled",
+        "        Jammer................................... Enabled",
+        "        Continuous Transmitter................... Enabled",
+        "        DECT-like Phone.......................... Enabled",
+        "        Video Camera............................. Enabled",
+        "        WiFi Inverted............................ Enabled",
+        "        WiFi Invalid Channel..................... Enabled",
+        "        SuperAG.................................. Enabled",
+        "        Canopy................................... Enabled",
+        "        WiMax Mobile............................. Enabled",
+        "        WiMax Fixed.............................. Enabled",
+        "    Interference Device Alarms................... Enabled",
+        "    Interference Device Types Triggering Alarms:",
+        "        TDD Transmitter.......................... Disabled",
+        "        Jammer................................... Enabled",
+        "        Continuous Transmitter................... Disabled",
+        "        DECT-like Phone.......................... Disabled",
+        "        Video Camera............................. Disabled",
+        "        WiFi Inverted............................ Enabled",
+        "        WiFi Invalid Channel..................... Enabled",
+        "        SuperAG.................................. Disabled",
+        "        Canopy................................... Disabled",
+        "        WiMax Mobile............................. Disabled",
+        "        WiMax Fixed.............................. Disabled",
+    ].join("\n") + "\n";
+    const tpl = gc.heuristicTemplate([text]);
+    assert.doesNotMatch(tpl, /<group name="\w+_\d+_\d+\*?">/, tpl);
+});
+
+test('a weak shape beside two or more untyped captures does not type a line: it is typed from its values (#530)', () => {
+    // ciena_saos chassis show temperature: "| Current | Low | High |" was
+    // {{ col1 }} {{ temperature | re("\\S*[A-Za-z]\\S*") }} {{ col3 }} ….
+    const text = [
+        "+- TEMPERATURE THRESHOLD -+",
+        "| Low        | High       |",
+        "+------------+------------+",
+        "| -40 C      | 65  C      |",
+        "+------------+------------+",
+        "",
+        "+--- TEMPERATURE STATUS --+",
+        "| Current | Low   | High  |",
+        "+---------+-------+-------+",
+        "| 19  C   | 17  C | 20  C |",
+        "+---------+-------+-------+",
+    ].join("\n") + "\n";
+    const tpl = gc.heuristicTemplate([text]);
+    assert.deepEqual(weakLines(tpl), [], tpl);
+});
+
+test('a line two or more spaces left of its block still opens a section (#530)', () => {
+    // huawei_vrp display vlan, cut down: "             TG:…" sits three
+    // spaces left of the "                XGE…" lines around it, and the
+    // lines after it are its own.
+    const text = [
+        "",
+        "VID  Type    Ports",
+        "--------------------------------------------------------------------------------",
+        "1    common  UT:XGE0/0/1(D)     XGE0/0/2(D)     XGE0/0/3(D)     XGE0/0/4(D)",
+        "                XGE0/0/5(D)     XGE0/0/6(D)",
+        "             TG:40GE0/0/1(D)    40GE0/0/2(D)    40GE0/0/3(D)    40GE0/0/4(D)",
+        "                40GE0/0/5(D)    40GE0/0/6(D)",
+        "10   common  UT:XGE0/0/7(D)     XGE0/0/8(D)     XGE0/0/9(D)     XGE0/0/10(D)",
+        "                XGE0/0/11(D)    XGE0/0/12(D)",
+        "20   common  TG:40GE0/0/1(D)    40GE0/0/2(D)    40GE0/0/3(D)    40GE0/0/4(D)",
+        "                40GE0/0/5(D)    40GE0/0/6(D)",
+        "30   common  UT:XGE0/0/13(D)    XGE0/0/14(D)   XGE0/0/15(D)    XGE0/0/16(D)",
+        "                XGE0/0/17(D)    XGE0/0/18(D)",
+        "             TG:40GE0/0/1(D)    40GE0/0/2(D)    40GE0/0/3(D)    40GE0/0/4(D)",
+        "                40GE0/0/5(D)    40GE0/0/6(D)",
+    ].join("\n") + "\n";
+    const tpl = gc.heuristicTemplate([text]);
+    const lines = tpl.split('\n');
+    const tg = lines.findIndex(l => /^ {13}\{\{/.test(l));
+    assert.ok(tg > 0, tpl);
+    assert.match(lines[tg - 1], /^<group /, tpl);
 });
