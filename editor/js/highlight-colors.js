@@ -22,7 +22,8 @@
  *   - Nested groups stack: a child record's range lies inside its parent's,
  *     so its lines carry both tints and read darker the deeper they are.
  * Group ranges are drawn under match and variable highlights (Monaco paints
- * whole-line decorations before the others on a line).
+ * whole-line decorations before the others on a line), and the hover over
+ * all of them (DECORATION_Z).
  *
  * Loaded as a plain script in the editor (globals) and as a CommonJS module
  * by editor/test/highlight-colors.test.js.
@@ -33,13 +34,14 @@
     /**
      * Each editor theme's colours the highlights are drawn over and tuned
      * for (#573): the editor's background (the gutter's too), its default
-     * text, and the output's JSON key colour (Monaco's vs-dark and vs), on
+     * text, and the output's JSON key colour (Monaco's string.key.json:
+     * #9cdcfe in vs-dark, #a31515 in vs; #0451a5 is vs's string values), on
      * which the output's Group Name Highlight is drawn. js/theme.js gives
      * Monaco the same background and text.
      */
     const THEMES = Object.freeze({
         dark: Object.freeze({ background: '#1e1e1e', foreground: '#d4d4d4', outputKey: '#9cdcfe' }),
-        light: Object.freeze({ background: '#ffffff', foreground: '#1f1f1f', outputKey: '#0451a5' }),
+        light: Object.freeze({ background: '#ffffff', foreground: '#1f1f1f', outputKey: '#a31515' }),
     });
     const THEME_NAMES = Object.freeze(['dark', 'light']);
 
@@ -63,7 +65,7 @@
      * more against the gutter, and each highlight differs from the others
      * and from what it is stacked on, also under deuteranopia, protanopia
      * and tritanopia simulation. editor/test/palette.test.js checks this;
-     * `node editor/test/palette-report.js` prints the numbers.
+     * `node editor/test/palette-check.js` prints the numbers.
      *   - Line markers: teal for matched, red for unmatched (not green and
      *     red, which deuteranopia merges).
      *   - Group bands violet, matches amber, variables blue, the hover a
@@ -128,6 +130,23 @@
         variableHighlight: ['source-map-variable-highlight'],
         hoverHighlight: ['source-map-hover-highlight'],
         outputGroupHighlight: ['source-map-clickable-key'],
+    });
+
+    /**
+     * The zIndex each control's decorations are given (monaco-config.js
+     * decorationZ), so they are drawn group band < match < variable <
+     * hover. Monaco draws a line's decorations in order of zIndex, then of
+     * class name (whole-line ones first): with none, the hover
+     * (source-map-hover-highlight) sorted before, so under, the match and
+     * variable highlights. The output's group-name keys are under its
+     * hover too. editor/test/palette-check.js stacks layers in this order.
+     */
+    const DECORATION_Z = Object.freeze({
+        groupHighlight: 10,
+        matchHighlight: 20,
+        outputGroupHighlight: 20,
+        variableHighlight: 30,
+        hoverHighlight: 40,
     });
 
     /** "#rrggbb" as {r, g, b}, or null. */
@@ -354,7 +373,8 @@
     /**
      * The custom colours, by theme, in saved options or a config or
      * workspace file written at OPTIONS_VERSION version: from
-     * sourceMapColorsByTheme ({dark, light}) at version 4 or later, else
+     * sourceMapColorsByTheme ({dark, light}) at version 4 or later (or no
+     * version, when the source has it), else
      * from the old sourceMapColors, which become the dark theme's
      * (migrateLegacyColors). Only the themes the source carries are in the
      * result, so a caller can keep its other themes' colours; null when it
@@ -367,7 +387,10 @@
         }
         const v = typeof version === 'number' && Number.isFinite(version) ? version : 0;
         const byTheme = source.sourceMapColorsByTheme;
-        if (v >= 4 && byTheme && typeof byTheme === 'object' && !Array.isArray(byTheme)) {
+        // A file with no optionsVersion that carries sourceMapColorsByTheme
+        // (written by hand, or by a tool that left the version out) is read
+        // as v4: only v4 writes per-theme colours.
+        if ((v >= 4 || v === 0) && byTheme && typeof byTheme === 'object' && !Array.isArray(byTheme)) {
             const out = {};
             for (const t of THEME_NAMES) {
                 if (byTheme[t] && typeof byTheme[t] === 'object' && !Array.isArray(byTheme[t])) {
@@ -633,6 +656,7 @@
         DEFAULT_SOURCE_MAP_COLORS,
         V3_DEFAULTS,
         CONTROL_CLASSES,
+        DECORATION_Z,
         hexToRgb,
         blendOver,
         swatchStyle,

@@ -14,8 +14,10 @@
     --bg-active: #094771;
     --border-color: #3e3e42;
     --text-primary: #cccccc;
-    --text-secondary: #858585;
-    --text-muted: #6a6a6a;
+    /* Secondary and muted text keep 4.5:1 on every panel background, and
+       secondary 3:1 on --bg-active (editor/test/css.test.js). */
+    --text-secondary: #a6a6a6;
+    --text-muted: #969696;
     --accent-color: #007acc;
     --accent-hover: #005a9e;
     --error-color: #f48771;
@@ -31,7 +33,7 @@
     --editor-fg: #d4d4d4;
     --syntax-keyword: #569cd6;
     --shadow-color: rgba(0, 0, 0, 0.3);
-    --shadow-strong: var(--shadow-strong);
+    --shadow-strong: rgba(0, 0, 0, 0.5);
     --backdrop-light: rgba(0, 0, 0, 0.35);
     --backdrop: rgba(0, 0, 0, 0.7);
     --font-mono: 'Consolas', 'Monaco', 'Courier New', monospace;
@@ -47,7 +49,7 @@
     --border-color: #d0d0d0;
     --text-primary: #1f1f1f;
     --text-secondary: #5f5f5f;
-    --text-muted: #6b6b6b;
+    --text-muted: #636363;
     --accent-color: #005fb8;
     --accent-hover: #004c93;
     --error-color: #c42b1c;
@@ -1720,6 +1722,8 @@ body:not(.library-open) .library-empty {
     color: var(--text-secondary);
 }
 
+/* On the active tab's --bg-active, secondary text is only 4:1. */
+.input-tab.active .tab-menu,
 .tab-menu:hover,
 .input-tab-add:hover,
 .input-tab-label:hover {

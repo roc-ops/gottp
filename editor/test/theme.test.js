@@ -78,3 +78,21 @@ test('each theme\'s TTP syntax colours keep 4.5:1 on its background', () => {
         }
     }
 });
+
+test('each theme\'s bracket pair colours keep 4.5:1 on its background', () => {
+    // Monaco 0.45's own bracket colours (editorBracketHighlight.*) for vs-dark
+    // and vs; a theme's colors override them. (foreground4-6 are transparent.)
+    const base = {
+        dark: { foreground1: '#ffd700', foreground2: '#da70d6', foreground3: '#179fff', 'unexpectedBracket.foreground': ['#ff1212', 0.8] },
+        light: { foreground1: '#0431fa', foreground2: '#319331', foreground3: '#7b3814', 'unexpectedBracket.foreground': ['#ff1212', 0.8] },
+    };
+    for (const theme of hc.THEME_NAMES) {
+        const bg = pc.rgb01(hc.THEMES[theme].background);
+        for (const [k, d] of Object.entries(base[theme])) {
+            const own = T.MONACO_THEMES[theme].colors[`editorBracketHighlight.${k}`];
+            const c = own ? pc.rgb01(own) : Array.isArray(d) ? pc.over(pc.rgb01(d[0]), d[1], bg) : pc.rgb01(d);
+            const r = pc.contrast(c, bg);
+            assert.ok(r >= 4.5, `${theme} editorBracketHighlight.${k} ${own || d}: ${r.toFixed(2)}:1`);
+        }
+    }
+});

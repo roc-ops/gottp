@@ -72,10 +72,12 @@ function difference(a, b, vision = 'normal') {
 }
 
 /**
- * The input's highlights and stacks, bottom layer first. A layer is a
- * control and the factor its opacity is drawn at (highlight-colors.js
- * ruleCSS: the alternate group band is at half). Bands nest: a child
- * record's band lies on its parent's.
+ * The input's highlights and stacks. A layer is a control and the factor
+ * its opacity is drawn at (highlight-colors.js ruleCSS: the alternate group
+ * band is at half). Layers are drawn in the editor's order, by
+ * HighlightColors.DECORATION_Z (group band < match < variable < hover), not
+ * in the order listed; bands nest, a child record's band (listed after)
+ * on its parent's.
  */
 const STACKS = {
     'background': [],
@@ -116,12 +118,23 @@ const DISTINCT = [
     ['band + match + variable', 'band + match + variable + hover'],
 ];
 
-/** Every stack's colour over theme's background with colors (a palette). */
-function stackColors(colors, theme) {
+/**
+ * The colour layers draw over theme's background with colors (a palette),
+ * painted in order of z (a control's zIndex; Array sort is stable, so
+ * layers of one control keep their order).
+ */
+function stackColor(layers, colors, theme, z = hc.DECORATION_Z) {
     const bg = rgb01(hc.THEMES[theme].background);
+    return [...layers]
+        .sort((a, b) => z[a[0]] - z[b[0]])
+        .reduce((acc, [key, f]) => over(rgb01(colors[key].color), Math.min(1, colors[key].opacity / 100 * f), acc), bg);
+}
+
+/** Every stack's colour (stackColor), by name. */
+function stackColors(colors, theme, z = hc.DECORATION_Z) {
     const out = {};
     for (const [name, layers] of Object.entries(STACKS)) {
-        out[name] = layers.reduce((acc, [key, f]) => over(rgb01(colors[key].color), Math.min(1, colors[key].opacity / 100 * f), acc), bg);
+        out[name] = stackColor(layers, colors, theme, z);
     }
     return out;
 }
@@ -131,13 +144,13 @@ function stackColors(colors, theme) {
  * contrast; each line marker's contrast against the gutter; the output's
  * group-name highlight (and its hover, at 1.5 times) under the JSON key
  * colour; each DISTINCT pair's difference per vision, and the line
- * markers'.
+ * markers'. z is the drawing order (stackColor).
  */
-function check(colors, theme) {
+function check(colors, theme, { z = hc.DECORATION_Z } = {}) {
     const t = hc.THEMES[theme];
     const bg = rgb01(t.background);
     const fg = rgb01(t.foreground);
-    const stacks = stackColors(colors, theme);
+    const stacks = stackColors(colors, theme, z);
     const text = Object.entries(stacks).map(([name, c]) => ({ name, color: toHex(c), contrast: contrast(fg, c) }));
     const marker = key => over(rgb01(colors[key].color), colors[key].opacity / 100, bg);
     const gutter = ['matchedGutter', 'unmatchedGutter'].map(key => ({ key, color: toHex(marker(key)), contrast: contrast(marker(key), bg) }));
@@ -172,7 +185,7 @@ function report(colors, theme) {
     return lines.join('\n');
 }
 
-module.exports = { rgb01, toHex, contrast, over, simulate, difference, VISIONS, STACKS, DISTINCT, stackColors, check, report };
+module.exports = { rgb01, toHex, contrast, over, simulate, difference, VISIONS, STACKS, DISTINCT, stackColor, stackColors, check, report };
 
 if (require.main === module) {
     for (const theme of hc.THEME_NAMES) {

@@ -577,3 +577,59 @@ test('the hover highlight has an outline, so it shows on any stack', () => {
     const rule = hc.sourceMapColorRules({ hoverHighlight: { color: '#6a6a6a', opacity: 40 } })[0];
     assert.match(rule.css, /box-shadow: inset 0 0 0 1px rgba\(106, 106, 106, 1\)/);
 });
+
+test('a file with sourceMapColorsByTheme but no optionsVersion is read as v4', () => {
+    const file = { sourceMapColorsByTheme: { light: { matchHighlight: { color: '#123456', opacity: 30 } } } };
+    assert.deepEqual(hc.customColorsFromSaved(file, 0), { light: { matchHighlight: { color: '#123456', opacity: 30 } } });
+    assert.deepEqual(hc.customColorsFromSaved(file, undefined), { light: { matchHighlight: { color: '#123456', opacity: 30 } } });
+    // With an older version stated, the old sourceMapColors still rule.
+    assert.equal(hc.customColorsFromSaved(file, 3), null);
+});
+
+test('the light theme\'s output key colour is Monaco vs\'s JSON key colour', () => {
+    // vs draws JSON keys (string.key.json) #a31515 and string values
+    // (string.value.json) #0451a5; the group-name highlight is under keys.
+    assert.equal(hc.THEMES.light.outputKey, '#a31515');
+    assert.equal(hc.THEMES.dark.outputKey, '#9cdcfe');
+});
+
+test('decoration layers draw group < match < variable < hover', () => {
+    const z = hc.DECORATION_Z;
+    assert.ok(z.groupHighlight < z.matchHighlight, 'group under match');
+    assert.ok(z.matchHighlight < z.variableHighlight, 'match under variable');
+    assert.ok(z.variableHighlight < z.hoverHighlight, 'variable under hover');
+    assert.ok(z.outputGroupHighlight < z.hoverHighlight, 'output group name under hover');
+});
+
+test('every source-map decoration in monaco-config.js sets its zIndex from DECORATION_Z', () => {
+    // Monaco sorts a line's decorations by zIndex, then class name: without
+    // a zIndex, source-map-hover-highlight sorts before (under) the match
+    // and variable highlights.
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../js/monaco-config.js'), 'utf8');
+    const lines = src.split('\n');
+    const owners = {
+        'source-map-hover-highlight': 'hoverHighlight',
+        'source-map-match-highlight': 'matchHighlight',
+        'source-map-variable-highlight': 'variableHighlight',
+        'source-map-clickable-key': 'outputGroupHighlight',
+        'cls.band': 'groupHighlight',
+        'cls.edge': 'groupHighlight',
+    };
+    let seen = 0;
+    lines.forEach((line, i) => {
+        const m = /^\s*className: '?([a-z.-]+)'?,/.exec(line);
+        if (!m || !(m[1] in owners)) {
+            return;
+        }
+        seen++;
+        // The zIndex is in the same options object: within the next lines,
+        // before it closes.
+        const block = [];
+        for (let j = i - 4; j < i + 8 && j < lines.length; j++) {
+            block.push(lines[j]);
+        }
+        const want = `zIndex: decorationZ('${owners[m[1]]}')`;
+        assert.ok(block.some(l => l.includes(want)), `monaco-config.js:${i + 1} ${m[1]} lacks ${want}`);
+    });
+    assert.ok(seen >= 7, `found ${seen} source-map decorations`);
+});

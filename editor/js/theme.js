@@ -59,7 +59,8 @@
      * its base's colours (JSON in the output, the editor's chrome) and sets
      * the editor's background and text (highlight-colors.js THEMES) and the
      * TTP grammar's tokens (monaco-config.js ttpLanguageDefinition), each at
-     * 4.5:1 or more on the background (editor/test/theme.test.js). The
+     * 4.5:1 or more on the background, as are the bracket-pair colours
+     * (editor/test/theme.test.js). The
      * keyword colour is also css/main.css's --syntax-keyword, for the short
      * tags app.js colours by decoration.
      */
@@ -77,6 +78,9 @@
                 'editor.background': '#1e1e1e',
                 'editor.foreground': '#d4d4d4',
                 'editorGutter.background': '#1e1e1e',
+                // vs-dark's unexpected-bracket red (#ff1212 at 80%) is
+                // 3.06:1 here; this keeps 4.5:1.
+                'editorBracketHighlight.unexpectedBracket.foreground': '#f48771',
             },
         }),
         light: Object.freeze({
@@ -92,6 +96,11 @@
                 'editor.background': '#ffffff',
                 'editor.foreground': '#1f1f1f',
                 'editorGutter.background': '#ffffff',
+                // vs's second bracket-pair colour (#319331) is 3.96:1 on
+                // white, and its unexpected-bracket red (#ff1212 at 80%)
+                // 3.45:1; these keep 4.5:1.
+                'editorBracketHighlight.foreground2': '#267f26',
+                'editorBracketHighlight.unexpectedBracket.foreground': '#c42b1c',
             },
         }),
     });

@@ -13,6 +13,12 @@ let outputEditor = null;
 // ports.Gi\[1]), and "" is the root of the results. Text from the results
 // shown in a hover goes through escapeMarkdown.
 
+// decorationZ is the zIndex a source-map control's decorations are drawn
+// at (HighlightColors.DECORATION_Z): group band < match < variable < hover.
+function decorationZ(key) {
+    return typeof HighlightColors !== 'undefined' ? HighlightColors.DECORATION_Z[key] : 0;
+}
+
 function escapeRegExp(s) {
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -368,6 +374,7 @@ async function initMonacoEditor() {
                                     range: new monaco.Range(position.lineNumber, keyStart, position.lineNumber, keyEnd + 1),
                                     options: {
                                         className: 'source-map-hover-highlight',
+                                        zIndex: decorationZ('hoverHighlight'),
                                         hoverMessage: { value: `Click to navigate to input (Group: ${escapeMarkdown(resultPath)})` }
                                     }
                                 }]);
@@ -1400,6 +1407,7 @@ function revealOutputTarget(outputEditor, targetLine, targetColumn, keyEnd, resu
         range: highlightRange,
         options: {
             className: 'source-map-hover-highlight',
+            zIndex: decorationZ('hoverHighlight'),
             isWholeLine: keyEnd === null,
             hoverMessage: { value: `Result path: ${resultPath === '' ? '(root)' : escapeMarkdown(resultPath)}` }
         }
@@ -1834,6 +1842,7 @@ function navigateResultToInput(resultPath, outputPosition = null) {
         range: highlightRange,
         options: {
             className: 'source-map-hover-highlight',
+            zIndex: decorationZ('hoverHighlight'),
             hoverMessage: { value: `Group: ${escapeMarkdown(match.groupName || 'unnamed')}, Pattern: ${match.patternIndex}${variableName ? `, Variable: ${escapeMarkdown(variableName)}` : ''}` }
         }
     }]);
@@ -1939,6 +1948,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
                             range: new monaco.Range(lineNumber, startCol + 1, lineNumber, endCol + 1),
                             options: {
                                 className: 'source-map-match-highlight',
+                                zIndex: decorationZ('matchHighlight'),
                                 hoverMessage: { 
                                     value: `Group: ${escapeMarkdown(match.GroupName || 'unnamed')}, Pattern: ${match.PatternIndex}${resultPath ? `, Path: ${escapeMarkdown(resultPath)}` : ''}\nClick to navigate to result` 
                                 },
@@ -1961,6 +1971,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
                                         range: new monaco.Range(lineNumber, varStartCol + 1, lineNumber, varEndCol + 1),
                                         options: {
                                             className: 'source-map-variable-highlight',
+                                            zIndex: decorationZ('variableHighlight'),
                                             hoverMessage: { value: `Variable: ${escapeMarkdown(varName)}` }
                                         }
                                     });
@@ -1999,6 +2010,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
                 options: {
                     isWholeLine: true,
                     className: cls.band,
+                    zIndex: decorationZ('groupHighlight'),
                     stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
                 }
             });
@@ -2007,6 +2019,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
                 options: {
                     isWholeLine: true,
                     className: cls.edge,
+                    zIndex: decorationZ('groupHighlight'),
                     stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
                 }
             });
@@ -2402,6 +2415,7 @@ function applySourceMapOutputDecorations(sourceMap, resultData) {
                             range: new monaco.Range(lineNumber, keyStart, lineNumber, keyEnd),
                             options: {
                                 className: 'source-map-clickable-key',
+                                zIndex: decorationZ('outputGroupHighlight'),
                                 hoverMessage: { value: `Click to navigate to input (${escapeMarkdown(fullPath)})` },
                                 stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
                             }

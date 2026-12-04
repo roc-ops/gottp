@@ -58,3 +58,23 @@ test('the old dark defaults fail the checks the new palette passes', () => {
     const r = pc.check(hc.V3_DEFAULTS, 'dark');
     assert.ok(r.text.some(x => x.contrast < 4.5));
 });
+
+test('stacks are drawn in DECORATION_Z order, whatever order they are listed in', () => {
+    const colors = hc.DEFAULT_PALETTES.dark;
+    const a = pc.stackColor([['hoverHighlight', 1], ['matchHighlight', 1]], colors, 'dark');
+    const b = pc.stackColor([['matchHighlight', 1], ['hoverHighlight', 1]], colors, 'dark');
+    assert.deepEqual(a, b);
+    // The hover is on top: drawn last, over the match.
+    const bg = pc.rgb01(hc.THEMES.dark.background);
+    const layer = (key, under) => pc.over(pc.rgb01(colors[key].color), colors[key].opacity / 100, under);
+    assert.deepEqual(a, layer('hoverHighlight', layer('matchHighlight', bg)));
+});
+
+test('with the hover drawn under the match (no zIndex), dark stacks lose it', () => {
+    // #575 review: Monaco's class-name order put the hover under match and
+    // variable; the hover then barely shows on a stack.
+    const z = { ...hc.DECORATION_Z, hoverHighlight: 0 };
+    const r = pc.check(hc.DEFAULT_PALETTES.dark, 'dark', { z });
+    const worst = Math.min(...r.pairs.filter(p => p.b.endsWith('+ hover')).flatMap(p => pc.VISIONS.map(v => p[v])));
+    assert.ok(worst < MIN_DIFFERENCE, `worst hover difference ${worst.toFixed(3)}`);
+});
