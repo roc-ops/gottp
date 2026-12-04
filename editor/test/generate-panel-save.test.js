@@ -117,6 +117,12 @@ function fakeApp(entry) {
         schemaBindingChanged() {
             library.bindingChanges++;
         },
+        // The bound schema kept in each parser's draft, as library mode keeps it.
+        drafts: {},
+        draftSchema: p => library.drafts[p] || null,
+        setDraftSchema(p, bound) {
+            library.drafts[p] = bound ? { module: bound.module, schema: bound.schema } : null;
+        },
         async saveGenerated(req) {
             saves.push(req);
             return { status: 'saved', result: { path: library.current.parser.path } };
@@ -169,7 +175,8 @@ test('Infer schema with no generated candidate binds the schema only: Save stays
     assert.equal(st.enabled, false);
     assert.match(st.reason, /Generate a template first/);
     assert.equal(panel.ui.save.disabled, true);
-    assert.match(panel.ui.schemaLine.textContent, /gate 2 feedback only/);
+    assert.match(panel.ui.schemaLine.textContent, /Library mode's verdict checks it, and its Save parser writes it as schema\.yang with the open template/);
+    assert.deepEqual(app.library.drafts[BRIEF], panel.schema, 'kept in the parser\'s draft (#536)');
     await panel.save();
     assert.equal(app.saves.length, 0, 'nothing is saved as generated');
 });
@@ -254,27 +261,29 @@ test('a generated candidate saves with its own generator; a hand edit asks first
     assert.equal(require('../js/library-dialogs.js').verdictOf(p), 'model-unapproved');
 });
 
-test('the bound schema is the open parser\'s only, and library mode hears of every change (#494)', async t => {
+test('the bound schema is kept in the open parser\'s draft, and library mode hears of every change (#494, #536)', async t => {
     const s = await setup(t, 'model');
     if (!s) return;
     const { app, panel } = s;
-    assert.equal(panel.boundSchemaFor(BRIEF), null);
     await panel.inferSchema();
     assert.ok(panel.schema);
     assert.equal(app.library.bindingChanges, 1, 'Infer schema tells library mode');
-    assert.deepEqual(panel.boundSchemaFor(BRIEF), panel.schema);
-    assert.equal(panel.boundSchemaFor(ARP), null, 'not for another parser');
-    // Library mode switched parser before telling the panel: not bound to it.
+    assert.deepEqual(app.library.draftSchema(BRIEF), panel.schema);
+    assert.equal(app.library.draftSchema(ARP), null, 'not for another parser');
+    // Another parser: the panel shows its draft's schema (none); the first
+    // parser's stays in its draft.
+    const bound = panel.schema;
     app.library.current = entryFor(app.files, ARP, 'model');
-    assert.equal(panel.boundSchemaFor(ARP), null);
     panel.contextChanged();
     assert.equal(panel.schema, null);
-    assert.equal(app.library.bindingChanges, 2, 'the switch drops the binding and says so');
+    assert.equal(app.library.bindingChanges, 2, 'the switch says so');
+    assert.deepEqual(app.library.draftSchema(BRIEF), bound);
+    // Back: the panel shows it again.
     app.library.current = entryFor(app.files, BRIEF, 'model');
     panel.contextChanged();
-    await panel.inferSchema();
+    assert.deepEqual(panel.schema, bound);
     assert.equal(app.library.bindingChanges, 3);
     panel.unbindSchema();
-    assert.equal(panel.boundSchemaFor(BRIEF), null);
+    assert.equal(app.library.draftSchema(BRIEF), null, 'Unbind drops it from the draft');
     assert.equal(app.library.bindingChanges, 4, 'Unbind tells library mode');
 });

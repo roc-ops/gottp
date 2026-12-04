@@ -212,6 +212,7 @@ async function setup(bridge, opts = {}) {
     ctx.window = ctx;
     vm.createContext(ctx);
     vm.runInContext(fs.readFileSync(path.join(JS, 'library-mode.js'), 'utf8'), ctx, { filename: 'library-mode.js' });
+    vm.runInContext(fs.readFileSync(path.join(JS, 'generate-core.js'), 'utf8'), ctx, { filename: 'generate-core.js' });
     vm.runInContext(fs.readFileSync(path.join(JS, 'generate-panel.js'), 'utf8'), ctx, { filename: 'generate-panel.js' });
 
     const notes = [];
@@ -656,4 +657,78 @@ test('a single-command parser beside it opens and edits as before', async t => {
     inputEditor.setValue('Version 9.9\n');
     assert.deepEqual(plain(Array.from(lib.changedFiles(SINGLE), f => f.path)), [`${SINGLE}/samples/core-1.txt`]);
     assert.equal(lib.breadcrumbInfo().command, 'show version');
+});
+
+test('a single-command parser keeps an inferred schema in its draft as a multi-input one does: the verdict checks it and Save writes it (#536)', async t => {
+    const { bridge, skip } = await engine();
+    if (!bridge) return t.skip(skip);
+    const env = await setup(bridge);
+    const { ctx, lib, store, notes } = env;
+    await open(env);
+    lib.selectParser(SINGLE);
+    await lib.runVerdict();
+    const panel = Object.create(ctx.EditorGenerate.GeneratePanel.prototype);
+    Object.assign(panel, { app: env.app, engine: ctx.wasmBridge, busy: false, schema: null, current: null, schemaCheck: null, contextKey: `lib:${SINGLE}`, ui: null, applying: false });
+    panel.setStatus = () => {};
+    panel.render = () => {};
+    panel.recheck = () => {};
+    env.app.library = lib;
+    env.app.generate = panel;
+    assert.ok(!lib.current.schema, 'no schema.yang to start with');
+
+    await panel.inferSchema();
+    assert.ok(panel.schema && panel.schema.module, JSON.stringify(notes.slice(-2)));
+    assert.match(env.templateEditor.getValue(), /yang=/);
+    // The bound schema and the bound template are the parser's unsaved edits.
+    assert.deepEqual(plain(lib.draftSchema(SINGLE)), plain(panel.schema));
+    assert.deepEqual(plain(lib.changedFiles(SINGLE).map(f => f.path).sort()), [`${SINGLE}/schema.yang`, `${SINGLE}/template.ttp`]);
+    // The verdict checks the parser as edited, the bound schema included,
+    // so there's no note (#494) saying it checks another one.
+    await lib.runVerdict();
+    assert.match(lib.ui.verdict.text(), /Gate 1 and gate 2 pass on core-1/);
+    assert.equal(lib.schemaNote(lib.current), null);
+    // A bound schema isn't a sample edit: the Generate panel's own Save
+    // isn't held back by it.
+    assert.doesNotMatch(panel.saveState().reason, /samples have unsaved edits/);
+    // Away and back: kept, and the panel shows it again.
+    const bound = plain(panel.schema);
+    lib.selectParser(MULTI);
+    panel.contextChanged();
+    assert.equal(panel.schema, null);
+    lib.selectParser(SINGLE);
+    panel.contextChanged();
+    assert.deepEqual(plain(panel.schema), bound);
+    // Save parser writes the template and schema.yang in one change set.
+    await lib.saveCurrent();
+    assert.equal(dec(await store.readFile(`${SINGLE}/schema.yang`)), bound.schema);
+    assert.match(dec(await store.readFile(`${SINGLE}/template.ttp`)), /yang=/);
+    assert.equal(lib.isUnsaved(SINGLE), false);
+    const last = (await store.history()).slice(-1)[0];
+    assert.deepEqual(plain(last.paths), [`${SINGLE}/schema.yang`, `${SINGLE}/template.ttp`]);
+});
+
+test('a single-command template with yang= bindings and no schema is noted, as a multi-input one is (#536)', async t => {
+    const { bridge, skip } = await engine();
+    if (!bridge) return t.skip(skip);
+    const env = await setup(bridge);
+    const { ctx, lib } = env;
+    await open(env);
+    lib.selectParser(SINGLE);
+    const panel = Object.create(ctx.EditorGenerate.GeneratePanel.prototype);
+    Object.assign(panel, { app: env.app, engine: ctx.wasmBridge, busy: false, schema: null, current: null, schemaCheck: null, contextKey: `lib:${SINGLE}`, ui: null, applying: false });
+    panel.setStatus = () => {};
+    panel.render = () => {};
+    panel.recheck = () => {};
+    env.app.library = lib;
+    env.app.generate = panel;
+    await panel.inferSchema();
+    assert.ok(panel.schema);
+    assert.equal(lib.schemaNote(lib.current), null);
+    panel.unbindSchema();
+    assert.equal(lib.draftSchema(SINGLE), null);
+    assert.deepEqual(plain(lib.changedFiles(SINGLE).map(f => f.path)), [`${SINGLE}/template.ttp`]);
+    const note = lib.schemaNote(lib.current);
+    assert.ok(note, 'a note');
+    assert.match(note.text, /yang=/);
+    assert.match(note.text, /no schema\.yang/);
 });

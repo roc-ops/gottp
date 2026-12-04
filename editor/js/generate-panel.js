@@ -259,27 +259,6 @@
     }
 
     /**
-     * boundSchemaNote says what library mode's verdict checks while the
-     * Generate panel has a schema bound (#494): the parser's saved
-     * schema.yang (or none), not the bound one, until the panel saves it.
-     * The verdict keeps checking the saved parser, the one approvals are
-     * for. bound: {module, schema} or null; saved: schema.yang's text or
-     * null. Returns {short, text} (the status bar's mark and the Problems
-     * row), or null when nothing is bound or the two are the same.
-     */
-    function boundSchemaNote(bound, saved) {
-        if (!bound || (saved !== null && saved !== undefined && saved === bound.schema)) return null;
-        const has = saved !== null && saved !== undefined;
-        const short = has ? 'saved schema.yang' : 'no schema.yang';
-        const m = bound.module;
-        const then = `The library verdict is the saved parser's, the one approvals are for; Save in the Generate panel makes ${m} the parser's schema.`;
-        const text = has
-            ? `The library verdict checks the parser's saved schema.yang, not the schema bound in the Generate panel (${m}), so their gate 2 can differ. ${then}`
-            : `The parser has no schema.yang, so its verdict runs no gate 2, while ${m} is bound in the Generate panel and its gate 2 runs there. ${then}`;
-        return { short, text };
-    }
-
-    /**
      * replaceWarning says what loading a generated template into Template
      * would replace without saving it, or '' when nothing would be lost:
      * edits since the panel last loaded a template (or, before that, any
@@ -508,25 +487,28 @@
         }
 
         /**
-         * boundSchemaFor is the schema Infer schema bound for the parser at
-         * path, or null: only while that parser is open and the panel is on
-         * it (library mode may have switched parser before telling it).
-         */
-        boundSchemaFor(path) {
-            const key = `lib:${path}`;
-            return this.schema && this.contextKey === key && this.contextKeyNow() === key ? this.schema : null;
-        }
-
-        /**
          * draftSchemaNow is the schema library mode keeps bound for the open
-         * multi-input parser (its draft's, until saved or unbound), or null:
-         * the panel shows it again when that parser is opened again.
+         * parser (its draft's, until saved or unbound), or null: the panel
+         * shows it again when that parser is opened again.
          */
         draftSchemaNow() {
             const e = this.entry();
             const lib = this.app.library;
-            if (!e || !e.multi_input || !lib || typeof lib.draftSchema !== 'function') return null;
+            if (!e || !lib || typeof lib.draftSchema !== 'function') return null;
             return lib.draftSchema(e.parser.path);
+        }
+
+        /**
+         * keepDraftSchema gives library mode the schema now bound (or none)
+         * for the open parser: kept in its draft beside the yang= template,
+         * checked by its verdict and written by its Save parser, for
+         * single-command and multi-input parsers alike (#536). Called once
+         * the template is in place, so the verdict runs once on both.
+         */
+        keepDraftSchema() {
+            const e = this.entry();
+            const lib = this.app.library;
+            if (e && lib && typeof lib.setDraftSchema === 'function') lib.setDraftSchema(e.parser.path, this.schema);
         }
 
         /** schemaChanged tells library mode the bound schema changed: its verdict says what it checks. */
@@ -723,6 +705,7 @@
                     // mode's Save parser saves it), never a generated one.
                     this.current = null;
                     this.setTemplate(r.template);
+                    this.keepDraftSchema();
                     const c = await GC.checkCandidate(this.engine, Object.assign({}, src.check, { schema: r.schema }), r.template, { generator: 'model' });
                     this.schemaCheck = { template: r.template, gate2: c.error ? null : c.gate2, error: c.error };
                     const ok = !c.error && c.gate2 && c.gate2.passed;
@@ -733,6 +716,7 @@
                 }
                 this.baseline = r.template;
                 this.setTemplate(r.template);
+                this.keepDraftSchema();
                 const c = await GC.checkCandidate(this.engine, Object.assign({}, src.check, { schema: r.schema }), r.template, { generator: this.current.generator });
                 c.docUsed = this.current.candidate.docUsed;
                 c.label = this.current.candidate.label;
@@ -780,17 +764,14 @@
                 this.current = null;
                 this.schemaCheck = null;
                 this.schema = { module: r.module, schema: r.schema };
-                // Kept in the parser's draft with its yang= template edits,
-                // so a switch of parser keeps both until Save writes them.
-                if (typeof lib.setDraftSchema === 'function') lib.setDraftSchema(entry.parser.path, this.schema);
                 this.app.state.yangModules = Object.assign({}, this.app.state.yangModules || {}, { [r.module]: r.schema });
                 if (typeof this.app.updateYANGModulesList === 'function') this.app.updateYANGModulesList();
                 this.setTemplate(r.template);
+                // Kept in the parser's draft with its yang= template edits,
+                // so a switch of parser keeps both until Save writes them;
+                // library mode's verdict runs again on both.
+                this.keepDraftSchema();
                 this.schemaChanged();
-                if (lib && typeof lib.runVerdict === 'function') {
-                    lib.updateTreeMarks();
-                    lib.runVerdict();
-                }
                 this.app.showNotification(`Bound schema ${r.module}, proved by gate 2 on every sample set. Save parser writes it as schema.yang with the template.`, 'success');
             });
         }
@@ -798,9 +779,8 @@
         unbindSchema() {
             if (!this.schema || this.busy) return;
             const mod = this.schema.module;
-            const e = this.entry();
-            if (e && e.multi_input && typeof this.app.library.setDraftSchema === 'function') this.app.library.setDraftSchema(e.parser.path, null);
             this.schema = null;
+            this.keepDraftSchema();
             this.schemaCheck = null;
             if (this.app.state.yangModules && this.app.state.yangModules[mod] !== undefined) {
                 delete this.app.state.yangModules[mod];
@@ -988,7 +968,8 @@
             return saveState({
                 libraryOpen: this.libraryOpen(), parserOpen: !!entry, busy: this.busy,
                 check: this.generatedShown() ? this.current.check : null, template: this.templateText(), schemaBound: !!this.schema,
-                sampleEdits: !!entry && lib.changedFiles(entry.parser.path).some(f => f.path !== entry.template),
+                // The template and a bound schema are this panel's to save.
+                sampleEdits: !!entry && lib.changedFiles(entry.parser.path).some(f => f.path !== entry.template && f.path !== `${entry.parser.path}/schema.yang`),
             });
         }
 
@@ -1133,7 +1114,9 @@
             ui.schemaLine.textContent = src.multi && this.schema ? `Bound: ${this.schema.module}. Library mode's verdict checks it, and Save parser writes it as schema.yang with the template.`
                 : src.multi ? (fileSchema ? 'The parser has a schema.yang: gate 2 runs against it. Infer schema derives a new one from the template and every sample set; Save parser saves it.'
                     : 'No schema: only gate 1 runs. Infer schema derives one from the template and every sample set and binds it; Save parser saves it.')
-                : this.schema && !this.generatedShown() ? `Bound: ${this.schema.module}, for gate 2 feedback only.${scText} Save here needs a template this panel generated; library mode's Save parser saves the open template as it is.`
+                : lib && this.schema && !this.generatedShown() ? `Bound: ${this.schema.module}.${scText} Library mode's verdict checks it, and its Save parser writes it as schema.yang with the open template; Save here needs a template this panel generated.`
+                : lib && this.schema ? `Bound: ${this.schema.module} (gate 2 runs on every sample). Save here, or library mode's Save parser, writes it as schema.yang.`
+                : this.schema && !this.generatedShown() ? `Bound: ${this.schema.module}, for gate 2 feedback only.${scText}`
                 : this.schema ? `Bound: ${this.schema.module} (gate 2 runs on every sample).`
                 : fileSchema ? `The parser has a schema.yang: gate 2 runs against it. Infer schema replaces it on Save.`
                     : 'No schema: only gate 1 runs. Infer schema derives one from the template and samples and binds it (gate 2).';
@@ -1164,7 +1147,6 @@
         generateCandidates,
         refineCandidate,
         saveState,
-        boundSchemaNote,
         multiInputNote,
         replaceWarning,
         failureRows,
