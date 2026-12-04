@@ -37,7 +37,10 @@
     // 7: tables sliced at their header's cells, with values with spaces
     //    and empty cells (#513); key=value rows, and header-less columns
     //    named by their values (#519).
-    const GENERATOR_VERSION = 'generate-core/7';
+    // 8: several "label: value" pairs on one line, quoted values, and the
+    //    lines of a repeated block in its group (#517); labels right-aligned
+    //    on their colon at one level, and tables under a "Label:" line (#515).
+    const GENERATOR_VERSION = 'generate-core/8';
 
     // ------------------------------------------------------------ samples
 
@@ -133,6 +136,12 @@
         // A key=value value (#519): words up to the next key= (a word with
         // "=" in it).
         kv: ' | re("\\\\S+(?: +[^\\\\s=]+)*")',
+        // A quoted value (#517), between its quotes (literal text around
+        // it): anything but a quote, spaces included, or nothing.
+        quoted: ' | re("[^\\\\x22]*")',
+        // A pair's value before a "," or ";" separator (#517): words one
+        // space apart, none holding a separator.
+        pcell: ' | re("[^\\\\s,;]+(?: [^\\\\s,;]+)*")',
     };
     // The same patterns as JavaScript regexes, to predict which template
     // lines match which sample lines (only to place exclude(); the engine
@@ -150,6 +159,8 @@
         cell: '\\S+(?: \\S+)*',
         wide: '\\S+(?: +\\S+)*',
         kv: '\\S+(?: +[^\\s=]+)*',
+        quoted: '[^"]*',
+        pcell: '[^\\s,;]+(?: [^\\s,;]+)*',
     };
     // An optional capture's pattern (#513): SIM's, but with no "|", which
     // TTP reads as the end of a function even inside re()'s quotes. It has
@@ -160,7 +171,7 @@
         return lo === hi ? `\\S+(?: \\S+){${lo - 1}}` : `\\S+(?: \\S+){${lo - 1},${hi - 1}}`;
     }
     /** multiWord: a type whose capture spans several words. */
-    const multiWord = t => t === 'phrase' || t === 'cell' || t === 'wide' || t === 'kv';
+    const multiWord = t => t === 'phrase' || t === 'cell' || t === 'wide' || t === 'kv' || t === 'quoted' || t === 'pcell';
 
     const RESERVED = new Set(['ignore', 'start', 'end', 'line', 'exact', 'headers', 'set', 'record']);
     const STOPWORDS = new Set(['is', 'are', 'was', 'the', 'a', 'an', 'of', 'for', 'to', 'in', 'on', 'at', 'by', 'with', 'and', 'or', 'as', 'c']);
@@ -214,6 +225,90 @@
         return { label, sep: m[3] };
     }
 
+    // A label of a "label: value" pair (#517): up to four words, the first
+    // starting with a letter, an optional space and the colon, then a
+    // space, the end of the line, or a value glued to the colon (no ":",
+    // "/" or space: "image:flash:/x" and "http://" are no labels). Labels
+    // with a digit are matched too, to be refused (pairsOf).
+    const PAIR_LABEL = /([A-Za-z][A-Za-z0-9()/_.'+-]*(?: [A-Za-z0-9()/_.'+-]+){0,3}?)( ?):(?=[ \t]|$|[^\s:/])/g;
+
+    /** pairStart: a pair's label may start at s of raw: the line's first word, or after "," / ";" or two or more spaces. */
+    function pairStart(raw, s, indent) {
+        if (s === indent) return true;
+        let k = s - 1;
+        let spaces = 0;
+        while (k >= indent && (raw[k] === ' ' || raw[k] === '\t')) {
+            k--;
+            spaces++;
+        }
+        return spaces > 0 && k >= indent && (raw[k] === ',' || raw[k] === ';' || spaces >= 2);
+    }
+
+    /**
+     * pairsOf reads a line of "label: value" pairs (#517): a label at the
+     * line's start and one after each "," or ";" or run of two or more
+     * spaces. Each pair is {label, spaceColon (a space before the colon),
+     * glued (the value glued to the colon), value, quoted (a "…" value,
+     * given without its quotes), sep ("," / ";" after the value, or ''
+     * for spaces), spaceSep (spaces before that sep)}; the last pair has
+     * no sep. Returns null when the line isn't such a line: no label at
+     * its start, a label with a digit or no word of two letters, or text
+     * a template can't hold.
+     */
+    function pairsOf(raw) {
+        const indent = raw.length - raw.replace(/^[ \t]+/, '').length;
+        const found = [];
+        PAIR_LABEL.lastIndex = indent;
+        let m;
+        while ((m = PAIR_LABEL.exec(raw))) {
+            if (!pairStart(raw, m.index, indent)) continue;
+            // A value glued to its colon only in a column layout (after two
+            // or more spaces): "Disabled, scale:8M level:10" is one value.
+            // Nor a MAC or time ("aa:bb:cc:dd:ff:00"): the label is no hex
+            // word and the glued word holds no other colon.
+            const glued = !/^ ?:[ \t]|^ ?:$/.test(raw.slice(m.index + m[1].length, m.index + m[0].length + 1));
+            if (glued && (!/ {2}$/.test(raw.slice(0, m.index)) || /^[0-9a-f]+$/i.test(m[1]) || /^[^\s]*:/.test(raw.slice(m.index + m[0].length)))) continue;
+            const words = m[1].split(' ');
+            if (/\d/.test(m[1]) || !words.some(isAnchor)) return null;
+            found.push({ start: m.index, label: m[1], spaceColon: m[2] !== '', end: m.index + m[0].length });
+        }
+        if (found.length === 0 || found[0].start !== indent || UNSAFE.test(raw) || /\t/.test(raw)) return null;
+        const pairs = found.map((f, k) => {
+            const last = k === found.length - 1;
+            const region = raw.slice(f.end, last ? raw.length : found[k + 1].start);
+            const p = { label: f.label, spaceColon: f.spaceColon, sep: null, spaceSep: false };
+            let lead, value;
+            if (last) {
+                lead = region.match(/^ */)[0];
+                value = region.trim();
+            } else {
+                const c = region.match(/^( *)(.*?)( *)([,;]) *$/);
+                if (c) {
+                    [, lead, value] = c;
+                    p.sep = c[4];
+                    // An empty value takes the separator glued: the space
+                    // before the capture reads any spaces before it.
+                    p.spaceSep = value !== '' && c[3] !== '';
+                } else {
+                    const s = region.match(/^( *)(.*?) {2,}$/);
+                    [, lead, value] = s;
+                    p.sep = '';
+                }
+            }
+            p.glued = lead === '' && value !== '';
+            p.quoted = value.length >= 2 && value[0] === '"' && value[value.length - 1] === '"' && !value.slice(1, -1).includes('"');
+            p.value = p.quoted ? value.slice(1, -1) : value;
+            return p;
+        });
+        // A value before a separator that holds one itself ("external, path
+        // is valid, not best reason: …") can't be told from the pairs.
+        if (pairs.some(p => p.sep && !p.quoted && /[,;]/.test(p.value))) return null;
+        return pairs;
+    }
+
+    /** pairForm is what a pair's template text depends on: its label, colon, quotes and separator. */
+    const pairForm = p => `${p.label}|${p.spaceColon ? 1 : 0}${p.glued ? 1 : 0}${p.quoted ? 1 : 0}|${p.sep === null ? '$' : p.sep + (p.spaceSep ? ' ' : '')}`;
+
     // label   :value (#509): a label of single-spaced words with no ":",
     // padded with spaces up to a colon, the value glued to the colon or
     // after a space (or nothing: an empty value).
@@ -263,6 +358,7 @@
 
     function setPadded(L, q) {
         L.pkv = q;
+        delete L.pairs;
         L.kind = 'data';
         L.kv = { label: q.label, sep: ':', padded: true };
     }
@@ -291,6 +387,11 @@
         else if (isSeparatorLine(body)) info.kind = 'sep';
         else {
             info.kv = kvOf(raw);
+            // Several "label: value" pairs, or a quoted value (#517).
+            if (info.kv) {
+                const ps = pairsOf(info.raw);
+                if (ps && (ps.length > 1 || ps[0].quoted)) info.pairs = ps;
+            }
             info.hasDigit = /\d/.test(body);
             info.kind = info.hasDigit || info.kv ? 'data' : 'text';
             if (!info.kv) info.eq = eqOf(info.tokens);
@@ -331,6 +432,7 @@
      */
     function structure(lines, depth) {
         const items = [];
+        const runs = alignRuns(lines);
         let i = 0;
         while (i < lines.length) {
             const L = lines[i];
@@ -361,6 +463,17 @@
                 i = j;
                 continue;
             }
+            // A "Label:" line whose value is a row of column names over the
+            // rows below it (#515): a table header, the label over the
+            // first column.
+            if (depth < 3 && L.kv && L.kv.sep === ':' && !L.hasDigit && !L.pkv) {
+                const rows = labelHeaderRows(lines, i);
+                if (rows.length > 0) {
+                    items.push({ kind: 'table', header: L, rows, rule: null });
+                    i += 1 + rows.length;
+                    continue;
+                }
+            }
             // A header stacked over two or more lines (promoteText found it):
             // every header line and separator is a void line, then the rows.
             const st = L.stack;
@@ -375,8 +488,10 @@
             }
             // A section: a line followed by more deeply indented lines (not
             // by an indented stacked header: its lines are a table's).
+            // Labels right-aligned on their colon (#515) are not nested:
+            // the deeper indent only pads the shorter label.
             const n = i + 1 < lines.length ? lines[i + 1] : null;
-            if (depth < 3 && n && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 &&
+            if (depth < 3 && n && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) &&
                 (L.kind === 'data' || (L.tokens.length >= 2 && !/\d/.test(n.tokens[0].text)))) {
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
@@ -417,6 +532,64 @@
             i++;
         }
         return items;
+    }
+
+    // A label and its colon at the start of a line: words starting with a
+    // letter, the colon followed by a space or the end of the line.
+    const LABEL_COLON = /^[ \t]*[A-Za-z][A-Za-z0-9 ()/_.,'+-]*?[ \t]?:(?=[ \t]|$)/;
+
+    /** colonAt is the column of a line's label colon, or -1. */
+    function colonAt(L) {
+        if (L.colonAt === undefined) {
+            const m = L.raw.match(LABEL_COLON);
+            L.colonAt = m ? m[0].length - 1 : -1;
+        }
+        return L.colonAt;
+    }
+
+    /**
+     * alignRuns is, per line, how many lines the run of consecutive label
+     * lines with their colon in its column holds (0 for a line with no
+     * label colon). Labels right-aligned on the colon come three or more
+     * at a time; two lines can line up by chance (#515).
+     */
+    function alignRuns(lines) {
+        const out = new Array(lines.length).fill(0);
+        for (let i = 0; i < lines.length;) {
+            let j = i + 1;
+            if (colonAt(lines[i]) >= 0) while (j < lines.length && colonAligned(lines[j - 1], lines[j])) j++;
+            for (let k = i; k < j; k++) out[k] = colonAt(lines[i]) >= 0 ? j - i : 0;
+            i = j;
+        }
+        return out;
+    }
+
+    /** colonAligned: L and n are label lines with their colons in one column (labels right-aligned, #515). */
+    function colonAligned(L, n) {
+        return colonAt(L) >= 0 && colonAt(L) === colonAt(n);
+    }
+
+    /**
+     * labelHeaderRows is the rows under a "Label:" line lines[i] whose
+     * value is a row of column names (#515): two or more words after the
+     * colon, no digit, and two or more of them starting or ending where a
+     * word of the first row does. [] when it is no such header.
+     */
+    function labelHeaderRows(lines, i) {
+        const L = lines[i];
+        const col = colonAt(L);
+        if (col < 0) return [];
+        const value = L.tokens.filter(t => t.start > col);
+        // Column names: words (a bracketed unit may follow one), two or
+        // more of them words of two letters, in two or more cells (set
+        // apart by two or more spaces: "from boo to donkey" is a value).
+        if (value.length < 2 || value.filter(t => isAnchor(t.text)).length < 2 || !value.every(t => /^[A-Za-z(]/.test(t.text))) return [];
+        if (value.filter((t, k) => k === 0 || t.start - value[k - 1].end >= 2).length < 2) return [];
+        const rows = tableRows(lines, i + 1);
+        if (rows.length === 0) return [];
+        // No row holds a header word where it is (the line is no header).
+        if (rows.some(r => r.tokens.some(t => value.some(h => h.text === t.text && overlap(h, t) > 0)))) return [];
+        return aligned({ tokens: value }, rows[0]) ? rows : [];
     }
 
     /**
@@ -720,7 +893,19 @@
         const one = !header ? null : Array.isArray(header) ? (header.length === 1 ? header[0] : null) : header;
         const sliceable = one && one.tokens.filter(t => isAnchor(t.text)).length >= 2 && (rule || headerCells(one).length >= 2) &&
             !rows.some(r => r.tokens.some(t => one.tokens.some(h => h.text === t.text && overlap(h, t) > 0)));
+        // Rows of one word count, more than the header has cells, whose
+        // runs of single-spaced words are no more than its cells, hold
+        // values with spaces too ("Slow periodic" under "Transmit State",
+        // #515), when those runs are words with no digit ("1
+        // 209.165.200.225" under "IKE Peer" is two values).
+        const spaced = () => {
+            const n = headerCells(one).length;
+            const runs = rows.map(chunksOf);
+            const multi = runs.flat().filter(c => c.length > 1);
+            return rows[0].tokens.length > n && runs.every(c => c.length <= n) && multi.length > 0 && multi.every(c => c.every(t => !/\d/.test(t.text)));
+        };
         if (sliceable && (rule || rows.some(r => r.tokens.length !== rows[0].tokens.length))) return sliceTable(one, rows, rule);
+        if (sliceable && spaced()) return Object.assign(sliceTable(one, rows, rule), { spaced: true });
         const spans = rowColumns(rows);
         const byPosition = spans.byPosition;
         let cols = spans.cols;
@@ -1016,7 +1201,8 @@
             if (p.exclude) s += ` | exclude("${p.exclude}")`;
             if (p.join) s += ' | joinmatches | to_list';
             if (p.start) s += ' | _start_';
-            return s + ' }}';
+            // Text glued after the value: a closing quote, a separator (#517).
+            return s + ' }}' + (p.suffix ? xmlText(p.suffix) : '');
         });
         if (tl.startIndicator) parts.push('{{ _start_ }}');
         return tl.indent + parts.join(' ');
@@ -1149,7 +1335,20 @@
         if (toks.length < need || (fixed === parts.length && toks.length !== parts.length)) return null;
         // A variable with a prefix (":" glued to a padded label's value,
         // #509) matches a word that starts with it, and captures the rest.
-        const value = (p, t) => (p.prefix ? (t.text.startsWith(p.prefix) ? t.text.slice(p.prefix.length) : null) : t.text);
+        // Text glued after it (a closing quote, a separator, #517) ends the
+        // word, and isn't captured.
+        const value = (p, t) => {
+            let v = t.text;
+            if (p.prefix) {
+                if (!v.startsWith(p.prefix)) return null;
+                v = v.slice(p.prefix.length);
+            }
+            if (p.suffix) {
+                if (!v.endsWith(p.suffix)) return null;
+                v = v.slice(0, v.length - p.suffix.length);
+            }
+            return v;
+        };
         const one = (p, t) => {
             if (p.lit !== undefined) return t.text === p.lit;
             const v = value(p, t);
@@ -1170,7 +1369,7 @@
             if (failed.has(key)) return false;
             const p = parts[pi];
             // An opt variable may match nothing, unless text is glued to it.
-            const skip = p.opt && !p.prefix && !p.rest;
+            const skip = p.opt && !p.prefix && !p.suffix && !p.rest;
             if (ti >= toks.length) {
                 // Only an opt variable can match no word.
                 if (skip && go(pi + 1, ti)) {
@@ -1181,11 +1380,34 @@
                 return false;
             }
             spend(1);
-            if (p.prefix && p.opt && !p.rest && toks[ti].text === p.prefix) {
-                // An empty value glued to its key ("private-key= ", #519).
+            const glue = (p.prefix || '') + (p.suffix || '');
+            if (glue && (p.opt || p.type === 'quoted') && !p.rest && toks[ti].text === glue) {
+                // An empty value glued to its key ("private-key= ", #519),
+                // or to its quotes or separator ('"",', "VID:,", #517).
                 if (go(pi + 1, ti + 1)) {
                     caps.push('');
                     return true;
+                }
+            } else if (p.type === 'quoted' || p.type === 'pcell') {
+                // A pair's value (#517): from a word that starts with the
+                // text glued before it to one that ends with the text glued
+                // after it, the longest first (greedy); a quoted value holds
+                // no quote, a pcell single-spaced words with no "," or ";".
+                const pre = p.prefix || '';
+                const suf = p.suffix || '';
+                if (toks[ti].text.startsWith(pre)) {
+                    const from = toks[ti].start + pre.length;
+                    const pat = shapeRegex(SIM[p.type]);
+                    for (let e = p.type === 'quoted' ? toks.length : run(ti); e > ti; e--) {
+                        spend(1);
+                        const to = toks[e - 1].end - suf.length;
+                        if (to < from || !toks[e - 1].text.endsWith(suf)) continue;
+                        const text = s.raw.slice(from, to);
+                        if (pat.test(text) && go(pi + 1, e)) {
+                            caps.push(text);
+                            return true;
+                        }
+                    }
                 }
             } else if (p.type === 'cell' || p.type === 'wide' || p.type === 'kv') {
                 // A table cell (#513): the longest run first, as its greedy
@@ -1286,6 +1508,7 @@
      * ORPHRASE (anchored by the lead).
      */
     function stmtLines(group, cluster) {
+        if (cluster.kv && !cluster.noPairs && cluster.lines.some(l => l.pairs)) return pairLines(group, cluster);
         const first = cluster.lines[0];
         const leadLen = cluster.leadLen;
         const leadName = snake(cluster.leadText) || '';
@@ -1391,6 +1614,145 @@
             });
             out.push({ indent: ls[0].indent, parts, from: cluster, src: ls });
         });
+        return out;
+    }
+
+    /**
+     * pairLines turns a cluster of "label: value" lines, some holding
+     * several pairs or a quoted value (#517), into template lines: one per
+     * form (its labels, colons, quotes and separators), each pair's label
+     * literal and its value captured, named from the label. A label is one
+     * field in every form ("row status: x" with or without "access-list:
+     * y"). A value:
+     * - quoted: captured between its quotes, spaces and all, or empty;
+     * - one word in each occurrence: its type (optional when one is empty);
+     * - words, last on the line in every form: the rest of the line;
+     * - words before another pair: single-spaced words (with no "," or ";"
+     *   when pairs are separated by them), so two spaces or a separator end
+     *   it.
+     * A separator glued to a value is glued to its capture; one after a
+     * space is literal text. A line pairsOf can't read is built as before.
+     */
+    function pairLines(group, cluster) {
+        const parsed = cluster.lines.map(L => ({ L, ps: L.pairs || pairsOf(L.raw) }));
+        const ok = parsed.filter(x => x.ps);
+        const out = [];
+        const byLabel = new Map(); // label → [{p, last}]
+        ok.forEach(({ ps }) => ps.forEach((p, k) => {
+            if (!byLabel.has(p.label)) byLabel.set(p.label, []);
+            byLabel.get(p.label).push({ p, last: k === ps.length - 1 });
+        }));
+        const commas = ok.some(({ ps }) => ps.some(p => p.sep));
+        // A label's field names, made on first use (a value of numbers with
+        // units has several).
+        const names = new Map();
+        const namesOf = (p, sp) => {
+            if (!names.has(p.label)) {
+                const base = snake(p.label) || 'value';
+                names.set(p.label, sp.multi ? specNames(group, base, sp.multi) : [uniqueName(group, base)]);
+            }
+            return names.get(p.label);
+        };
+        // A label's capture type is the same in every form; whether it may
+        // be empty is the form's own (an empty value in one form must not
+        // let another form's line read that line too).
+        const specs = new Map();
+        const spec = (p, opt, lastHere) => {
+            const key = `${p.label}|${p.quoted}`;
+            if (!specs.has(key)) {
+                const os = byLabel.get(p.label).filter(o => o.p.quoted === p.quoted);
+                const full = os.map(o => o.p.value).filter(v => v !== '');
+                let sp;
+                // Numbers with units or between the same words, never empty,
+                // are typed fields as in padded records (#509): "86400
+                // Seconds", "4.34 / 4.39".
+                const multi = !p.quoted && full.length === os.length && full.some(v => /\s/.test(v)) ? valueSpec(full.map(v => ({ value: v, raw: ' ' + v })), false) : null;
+                if (p.quoted) sp = { type: 'quoted' };
+                else if (multi && (multi.kind === 'split' || multi.kind === 'units')) sp = { multi };
+                else if (full.length === 0) sp = { type: 'word' };
+                else if (full.every(v => !/\s/.test(v))) sp = { type: colType(full.map(tokType)) };
+                else sp = { type: commas ? 'pcell' : 'cell', words: true };
+                specs.set(key, sp);
+            }
+            const sp = Object.assign({}, specs.get(key));
+            // Words last on the line are the rest of it (another form's
+            // lines it would read are checked below).
+            if (sp.words && lastHere) Object.assign(sp, { type: 're', re: TEXT_RE, rest: true });
+            delete sp.words;
+            if (opt && sp.type !== 'quoted' && !sp.multi) {
+                sp.opt = true;
+                if (sp.rest) sp.re = OPT_TEXT_RE;
+            }
+            return sp;
+        };
+        const forms = new Map();
+        ok.forEach(({ L, ps }) => {
+            const key = L.indent + '|' + ps.map(pairForm).join('/');
+            if (!forms.has(key)) forms.set(key, { ps, src: [], pss: [] });
+            forms.get(key).src.push(L);
+            forms.get(key).pss.push(ps);
+        });
+        const lines = [];
+        forms.forEach(f => {
+            const parts = [];
+            f.ps.forEach((p, k) => {
+                const words = p.label.split(' ');
+                let pre = p.quoted ? '"' : '';
+                if (p.glued) {
+                    // The colon glued to the value, and the label's last
+                    // word glued to the colon.
+                    pre = (p.spaceColon ? '' : words.pop()) + ':' + pre;
+                }
+                words.forEach(w => parts.push({ lit: w }));
+                if (!p.glued) {
+                    if (p.spaceColon) parts.push({ lit: ':' });
+                    else parts[parts.length - 1].lit += ':';
+                }
+                // A last label with no value in any line of the form ends
+                // the line ("VRF Name:"): no capture, which would want a
+                // space after the colon.
+                if (k === f.ps.length - 1 && f.pss.every(ps => ps[k].value === '')) return;
+                const sp = spec(p, f.pss.some(ps => ps[k].value === ''), k === f.ps.length - 1);
+                const suf = (p.quoted ? '"' : '') + (p.sep && !p.spaceSep ? p.sep : '');
+                if (sp.multi) {
+                    const vs = specParts(sp.multi, namesOf(p, sp), pre || undefined);
+                    const lastPart = vs[vs.length - 1];
+                    if (suf && lastPart.lit !== undefined) lastPart.lit += suf;
+                    else if (suf) lastPart.suffix = suf;
+                    parts.push(...vs);
+                } else {
+                    const v = Object.assign({ name: namesOf(p, sp)[0] }, sp);
+                    if (pre) v.prefix = pre;
+                    if (suf) v.suffix = suf;
+                    parts.push(v);
+                }
+                if (p.sep && p.spaceSep) parts.push({ lit: p.sep });
+            });
+            lines.push({ indent: f.src[0].indent, parts, from: cluster, src: f.src });
+        });
+        // A rest-of-line value that would read another form's line (one
+        // with more pairs after it) is single-spaced words instead.
+        if (!(budget && budget.out)) {
+            lines.forEach(tl => {
+                const v = tl.parts[tl.parts.length - 1];
+                if (!v.rest || v.type !== 're') return;
+                if (!lines.some(o => o !== tl && o.src.some(L => simMatch(tl, L.raw)))) return;
+                delete v.rest;
+                delete v.re;
+                v.type = commas ? 'pcell' : 'cell';
+            });
+        }
+        // A form whose every line another form's line reads (an empty value
+        // before " ," or ",") is that form: two lines of a group must not
+        // read one line. The form with the most lines is kept first.
+        const sim = !(budget && budget.out);
+        lines.sort((a, b) => b.src.length - a.src.length).forEach(tl => {
+            const into = sim && out.find(o => tl.src.every(L => simMatch(o, L.raw)));
+            if (into) into.src = into.src.concat(tl.src);
+            else out.push(tl);
+        });
+        const other = parsed.filter(x => !x.ps).map(x => x.L);
+        if (other.length) out.push(...stmtLines(group, Object.assign({}, cluster, { lines: other, noPairs: true })));
         return out;
     }
 
@@ -1739,19 +2101,33 @@
             let seen = new Set();
             run.forEach(k => {
                 if (!cur || seen.has(k) || (blocks.has(k) && cur.start !== k)) {
-                    if (!blocks.has(k)) blocks.set(k, { start: k, keys: new Set([k]), list: false, count: 0 });
+                    if (!blocks.has(k)) blocks.set(k, { start: k, keys: new Set([k]), list: false, count: 0, seen: new Map() });
                     cur = blocks.get(k);
                     cur.count++;
                     seen = new Set();
                 }
                 cur.keys.add(k);
+                cur.seen.set(k, (cur.seen.get(k) || 0) + 1);
                 seen.add(k);
             });
         });
-        // A line in two blocks goes to the first block it was seen in.
+        // A line in two blocks goes to the first block it was seen in, but
+        // a block seen once, led by a word or label line, that ran into the
+        // first of a repeated block (a heading before the records, then the
+        // first record) gives that
+        // record's lines to the repeated block when they occur there more
+        // often: every line of a repeated block belongs to it (#517). A
+        // block's start line is its own.
         const owner = new Map();
+        const most = new Map();
         blocks.forEach(b => b.keys.forEach(k => {
-            if (!owner.has(k) || k === b.start) owner.set(k, b.start);
+            if (owner.has(k) && owner.get(k) === k) return;
+            const n = b.seen.get(k);
+            const was = owner.has(k) ? blocks.get(owner.get(k)) : null;
+            if (k === b.start || !was || (was.count === 1 && !was.start.startsWith('t|') && b.count > 1 && was.keys.has(b.start) && n > most.get(k))) {
+                owner.set(k, b.start);
+                most.set(k, n);
+            }
         }));
         nonEmpty.forEach(run => {
             const n = new Map();
@@ -1952,6 +2328,21 @@
         // The widest lines first: of two lines of the group that match one
         // sample line, TTP keeps the first in an open record of the group.
         const final = [...byKey.values()].sort((a, b) => b.cols.length - a.cols.length);
+        // Two cells next to each other can misread a row of their own line:
+        // the first, greedy, takes the next one's words ("Slow periodic
+        // Collecting" | "distributing", #515). In a table of single-spaced
+        // values (tableColumns' spaced), such a line's cells take their own
+        // values' word counts.
+        if (!(budget && budget.out) && cols.some(c => c.spaced)) {
+            final.forEach(tl => {
+                if (!tl.rows.some(r => misread(tl, r) !== null)) return;
+                tl.parts.forEach((p, k) => {
+                    if (p.type !== 'cell') return;
+                    const counts = tl.rows.map(r => (r.cells[tl.cols[k]] || []).length).filter(c => c > 0);
+                    if (counts.length) p.words = [Math.min(...counts), Math.max(...counts)];
+                });
+            });
+        }
         const apart = orderLines(final, all, misread);
         const lineOut = tl => ({ indent: tl.indent, parts: tl.parts, src: tl.src });
         final.filter(tl => !apart.has(tl)).forEach(tl => g.lines.push(lineOut(tl)));
