@@ -316,6 +316,40 @@ func TestExportZipStillBlockedAfterAnonymizing(t *testing.T) {
 	}
 }
 
+// #526: a sample's host name typed into the template blocks the export,
+// and still blocks with a key: the anonymizer replaces it in the sample,
+// never in the template, so the copy's re-scan alone can't see it.
+func TestExportZipTemplateCopyBlocksAfterAnonymizing(t *testing.T) {
+	f := blockedLibrary(t)
+	f[zDir+"/template.ttp"] = &fstest.MapFile{Data: []byte(zTmpl + "<doc>\nCaptured on core-rtr1.\n</doc>\n")}
+	_, err := library.ExportZip(f, nil)
+	blocked, ok := guard.IsBlocked(err)
+	if !ok {
+		t.Fatalf("want a guard block, got %v", err)
+	}
+	inTemplate := 0
+	for _, fd := range blocked.Findings {
+		if fd.File == zDir+"/template.ttp" {
+			inTemplate++
+		}
+	}
+	if inTemplate != 1 {
+		t.Fatalf("template findings %d: %+v", inTemplate, blocked.Findings)
+	}
+	res, err := library.ExportZip(f, &library.ZipOptions{Key: zKey, By: "Test Person", At: "2026-12-02T10:00:00Z"})
+	blocked, ok = guard.IsBlocked(err)
+	if !ok {
+		t.Fatalf("with a key: want a guard block, got %v", err)
+	}
+	if res.Passed || res.Zip != nil || res.Anonymized || res.Anonymize == nil {
+		t.Fatalf("no zip: %+v", res)
+	}
+	checkResultJSON(t, res)
+	if len(blocked.Findings) != 1 || blocked.Findings[0].File != zDir+"/template.ttp" || strings.Contains(blocked.Findings[0].Preview, "core-rtr1") {
+		t.Errorf("the template's copy blocks: %+v", blocked.Findings)
+	}
+}
+
 // With no block, a key changes nothing.
 func TestExportZipKeyUnusedWhenTheGuardPasses(t *testing.T) {
 	plain := exportZip(t, zipLibrary(), nil)

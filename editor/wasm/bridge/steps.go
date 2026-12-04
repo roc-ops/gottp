@@ -1005,11 +1005,7 @@ func checkTitleName(what, name string) error {
 	if err := checkName(what, name, hint); err != nil {
 		return err
 	}
-	skip := ""
-	if what == "the software version" {
-		skip = guard.KindIPv4
-	}
-	return checkCleanNameSkip(what, name, hint, skip)
+	return checkCleanNameSkip(what, name, hint, what == "the software version")
 }
 
 // checkCleanName is checkName on name's cleaned form, when it differs:
@@ -1017,17 +1013,17 @@ func checkTitleName(what, name string) error {
 // names (#487), so "10 1 2 3" is refused as 10-1-2-3 would be, as the
 // gottp command's guardName does.
 func checkCleanName(what, name, hint string) error {
-	return checkCleanNameSkip(what, name, hint, "")
+	return checkCleanNameSkip(what, name, hint, false)
 }
 
-// checkCleanNameSkip is checkCleanName leaving out findings of the kind
-// skip (the gottp command's guardVersionName, with guard.KindIPv4).
-func checkCleanNameSkip(what, name, hint, skip string) error {
+// checkCleanNameSkip is checkCleanName leaving out address findings (IPv4
+// and IPv6) with skipAddr (the gottp command's guardVersionName).
+func checkCleanNameSkip(what, name, hint string, skipAddr bool) error {
 	clean := parser.CleanName(name)
 	if clean == "" || clean == name {
 		return nil
 	}
-	return checkNameSkip(what, clean, hint, skip)
+	return checkNameSkip(what, clean, hint, skipAddr)
 }
 
 // merge is a's files with b's over them (b's replace a's at the same
@@ -1073,11 +1069,12 @@ func guardNew(fsys fs.FS, files []parser.File) (*guard.Result, error) {
 // masked preview; hint says what to do instead, as the gottp command's
 // does.
 func checkName(what, name, hint string) error {
-	return checkNameSkip(what, name, hint, "")
+	return checkNameSkip(what, name, hint, false)
 }
 
-// checkNameSkip is checkName leaving out findings of the kind skip.
-func checkNameSkip(what, name, hint, skip string) error {
+// checkNameSkip is checkName leaving out address findings (IPv4 and IPv6)
+// with skipAddr.
+func checkNameSkip(what, name, hint string, skipAddr bool) error {
 	for _, el := range strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if el == "." || el == ".." {
 			continue
@@ -1091,7 +1088,7 @@ func checkNameSkip(what, name, hint, skip string) error {
 			return fmt.Errorf("%s can't be checked by the sample guard (%v); %s", what, err, hint)
 		}
 		for _, f := range g.Findings {
-			if f.Kind == skip {
+			if skipAddr && (f.Kind == guard.KindIPv4 || f.Kind == guard.KindIPv6) {
 				continue
 			}
 			return fmt.Errorf("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)

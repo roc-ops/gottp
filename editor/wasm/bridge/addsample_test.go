@@ -277,6 +277,8 @@ func TestNewParserRefusals(t *testing.T) {
 		{"dashed-host-platform", func(o *bridge.NewParserOptions) { o.Platform = "rtr1 corp-lab zz" }, "hostname"},
 		{"dashed-host-version", func(o *bridge.NewParserOptions) { o.SoftwareVersion = "rtr1 corp-lab zz" }, "hostname"},
 		{"dashed-address-command", func(o *bridge.NewParserOptions) { o.Command = "ping 10 1 2 3" }, "ipv4"},
+		{"dashed-ipv6-command", func(o *bridge.NewParserOptions) { o.Command = "ping fd12 3456 789a 1 0 0 0 5" }, "ipv6"},
+		{"dashed-ipv6-platform", func(o *bridge.NewParserOptions) { o.Platform = "edge fd12-3456--1" }, "ipv6"},
 		{"empty-template", func(o *bridge.NewParserOptions) { o.Template = " " }, "template is empty"},
 		{"bad-template", func(o *bridge.NewParserOptions) {
 			o.Template = "<vars include=\"vars.yaml\"/>\n<group>\n{{ a }}\n</group>\n"
@@ -292,7 +294,7 @@ func TestNewParserRefusals(t *testing.T) {
 			if w != nil || got.Result != nil || !strings.Contains(got.Error, tc.want) {
 				t.Errorf("got %d files, %+v; want an error holding %q", len(w), got, tc.want)
 			}
-			if strings.Contains(got.Error, "rtr1-corp-lab-zz") || strings.Contains(got.Error, "10-1-2-3") {
+			if strings.Contains(got.Error, "rtr1-corp-lab-zz") || strings.Contains(got.Error, "10-1-2-3") || strings.Contains(got.Error, "fd12-3456") {
 				t.Errorf("unmasked name in %q", got.Error)
 			}
 		})
@@ -303,6 +305,10 @@ func TestNewParserRefusals(t *testing.T) {
 	v.SoftwareVersion = "edge 10 1 2 3"
 	if _, resp := bridge.NewParser(files(t), v); decode(t, resp).Error != "" {
 		t.Errorf("refused a version whose cleaned form is a dotted-quad-like version: %+v", decode(t, resp))
+	}
+	v.SoftwareVersion = "fd12 3456 789a 1 0 0 0 5"
+	if _, resp := bridge.NewParser(files(t), v); decode(t, resp).Error != "" {
+		t.Errorf("refused a version whose cleaned form is a dashed IPv6 address: %+v", decode(t, resp))
 	}
 	if _, resp := bridge.NewParser(bridge.Files{"/abs": []byte("x")}, ok); !strings.Contains(decode(t, resp).Error, "not a library-relative path") {
 		t.Error("took a bad path")

@@ -1853,25 +1853,38 @@ func asnContext(before string) bool {
 // "remote-as 65001", "router bgp 65001"), so a counter, an MTU or a year
 // that happens to be the same number isn't a copy of it.
 func holdsNumber(text, n string) bool {
+	return len(numberAt(text, n)) > 0
+}
+
+// numberAt returns where text holds the digits n as an AS number of its
+// own (holdsNumber), as byte offsets.
+func numberAt(text, n string) []int {
+	var out []int
 	for from := 0; ; {
 		i := strings.Index(text[from:], n)
 		if i < 0 {
-			return false
+			return out
 		}
 		s, e := from+i, from+i+len(n)
 		from = s + 1
-		if s > 0 && isDigit(text[s-1]) || e < len(text) && isDigit(text[e]) {
-			continue
+		if numberHere(text, s, e) {
+			out = append(out, s)
 		}
-		if s >= 2 && (text[s-1] == '.' || text[s-1] == ':') && isHex(text[s-2]) {
-			continue
-		}
-		if e+1 < len(text) && (text[e] == '.' || text[e] == ':') && isHex(text[e+1]) {
-			continue
-		}
-		if !asnContext(text[:s]) {
-			continue
-		}
-		return true
 	}
+}
+
+// numberHere reports whether the number at text[s:e] is an AS number as
+// numberAt counts one: not part of a longer number or an address, and
+// after "AS" or a BGP keyword (asnContext).
+func numberHere(text string, s, e int) bool {
+	if s > 0 && isDigit(text[s-1]) || e < len(text) && isDigit(text[e]) {
+		return false
+	}
+	if s >= 2 && (text[s-1] == '.' || text[s-1] == ':') && isHex(text[s-2]) {
+		return false
+	}
+	if e+1 < len(text) && (text[e] == '.' || text[e] == ':') && isHex(text[e+1]) {
+		return false
+	}
+	return asnContext(text[:s])
 }

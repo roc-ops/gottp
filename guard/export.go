@@ -339,10 +339,31 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 	}
 	s.patternJSON(name, data, leaves, ctxOf)
 
+	pos := newPositions(data)
+	// A command-line prompt's device name in the texts a report carries
+	// (its input or inputs, its context samples') is a host name, as in
+	// the library's samples (promptFindings), scoped to the sample.
+	for _, l := range leaves {
+		if l.isKey || l.number {
+			continue
+		}
+		i, rest := reportAt(l.pointer)
+		if i < 0 || !reportText(rest) {
+			continue
+		}
+		c := ctxOf(l)
+		line, col := pos.at(l.offset)
+		for _, ln := range strings.Split(l.value, "\n") {
+			for _, p := range linePrompts(strings.TrimSuffix(ln, "\r")) {
+				s.add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: KindHostname, Layer: LayerPattern, value: p.names[0], scopes: c.scopes, parserDir: c.parserDir})
+			}
+		}
+	}
+
 	// The field layer: each report's input and context samples through its
 	// template, and its approved output and output by key.
-	pos := newPositions(data)
 	for i, e := range reports {
+		before := len(s.findings)
 		r := e.report
 		tags := sensitiveTags(fsys, path.Clean(r.Parser.Path))
 		dyn := dynamicKeysOf(r.Template)
@@ -430,9 +451,60 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 				s.reportCaptures(name, pos, *leaf, ctxOf, byInput[n], tags)
 			}
 		}
+		// The values the field layer flags in the report, and in its
+		// parser's samples in the library, are looked for in the
+		// template and schema it carries, as in the parser's own files.
+		var values []sampleValue
+		seen := map[string]bool{}
+		for _, f := range s.findings[before:] {
+			v := FoundValue{Kind: f.Kind, Value: f.value}
+			if f.Layer == LayerField && copySought(v) && !seen[v.Value] {
+				seen[v.Value] = true
+				values = append(values, sampleValue{v, f.Variable})
+			}
+		}
+		if dir := path.Clean(r.Parser.Path); dir != "." || fileExists(fsys, parser.ManifestFile) {
+			for _, v := range s.sampleValues(dir) {
+				if !seen[v.Value] {
+					seen[v.Value] = true
+					values = append(values, v)
+				}
+			}
+		}
+		var carried []jsonLeaf
+		for _, l := range leaves {
+			if !l.isKey && !l.number && (l.pointer == prefix+"template" || l.pointer == prefix+"schema") {
+				carried = append(carried, l)
+			}
+		}
+		copiesInLeaves(carried, values, func(l jsonLeaf, v sampleValue, copy string) {
+			c := ctxOf(l)
+			line, col := pos.at(l.offset)
+			s.add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: copy, scopes: c.scopes, parserDir: c.parserDir})
+		})
 	}
 	s.finish()
 	return res, nil
+}
+
+// reportText reports whether a pointer within a failure report is a
+// sample text it carries: its input, one of its inputs, or a context
+// sample's input or one of its inputs.
+func reportText(rest string) bool {
+	parts := strings.Split(strings.TrimPrefix(rest, "/"), "/")
+	switch {
+	case len(parts) == 1 && parts[0] == "input", len(parts) == 2 && parts[0] == "inputs":
+		return true
+	case len(parts) >= 3 && parts[0] == "context_samples":
+		return len(parts) == 3 && parts[2] == "input" || len(parts) == 4 && parts[2] == "inputs"
+	}
+	return false
+}
+
+// fileExists reports whether name is a file of fsys.
+func fileExists(fsys fs.FS, name string) bool {
+	st, err := fs.Stat(fsys, name)
+	return err == nil && !st.IsDir()
 }
 
 // pointerKeys lists the object keys (not array indexes) on a pointer's way,
