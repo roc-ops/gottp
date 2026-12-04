@@ -393,3 +393,27 @@ test('a constant digit-bearing label in two records is literal and passes gate 1
     assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures));
     assert.equal(r.unmatched, 0, tpl);
 }));
+
+// #540 review: a digit-bearing word that is the label's only word leaves
+// no anchor word when it is literal, so a catch-all value would make the
+// line a catch-all; it stays a capture then.
+test('a lone digit-bearing label word before a catch-all value stays a capture (#540)', withEngine(async (t, bridge) => {
+    const s = 'Device A\nLicense Mode      : Enabled for all\nEncryption-3DES-AES : Enabled for all\n\nDevice B\nLicense Mode      : Disabled here now\nEncryption-3DES-AES : Disabled here now\n';
+    const tpl = gc.heuristicTemplate(s);
+    assert.ok(line(tpl, 'encryption_3des_aes_label'), tpl);
+    const r = await check(bridge, s, tpl);
+    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures));
+}));
+
+// #540 review: only a word with a letter may be literal; a word of digits
+// and punctuation ("Layer 2"'s "2", "1/0") is a value gate 1 wants
+// captured however often it repeats.
+test('a digits-only label word stays a capture even when constant (#540)', withEngine(async (t, bridge) => {
+    const rec = n => `Interface      :eth0/${n}\nLayer 2        :up\nSlot 1/0       :ok\n`;
+    const s = rec(1) + '\n' + rec(2);
+    const tpl = gc.heuristicTemplate(s);
+    assert.ok(line(tpl, 'layer_2_label'), tpl);
+    assert.ok(line(tpl, 'slot_1_0_label'), tpl);
+    const r = await check(bridge, s, tpl);
+    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures));
+}));

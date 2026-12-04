@@ -6,7 +6,9 @@
  *   sample, written to the generated-template rules (groups only, inside
  *   the template allowlist; ignored lines in a void group of literal and
  *   separator lines with {{ _start_ }}; no catch-all capture; every
- *   digit-bearing token on a data line captured; exclude("<literal>") only
+ *   digit-bearing token on a data line captured, or a word with a letter
+ *   written as literal text on a line that matches it on two or more sample
+ *   lines (gate 1's literal exception, #540); exclude("<literal>") only
  *   to drop a fake header record; sample text never written where it reads
  *   as template syntax: "&", "<" and ">" as entities, and a word holding
  *   "{{" or "}}" captured, or ignore()d on a void line).
@@ -1484,8 +1486,8 @@
             else if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
             else if (p.type === 'cell' && p.words) cap = reArg(cellRegex(p.words));
             else cap = p.type === 're' ? reArg(p.re) : CAPTURE[p.type];
-            // A key with a digit is captured (gate 1 wants every digit
-            // captured), glued to its "=" and value (#519).
+            // A key with a digit is captured (its digits are then inside a
+            // variable for gate 1), glued to its "=" and value (#519).
             const pre = !p.prefix ? '' : p.keyName ? `{{ ${p.keyName}${reArg(reLiteral(p.prefix.slice(0, -1)))} }}=` : xmlText(p.prefix);
             let s = `${pre}{{ ${p.name}${cap}`;
             if (p.exclude) s += ` | exclude("${p.exclude}")`;
@@ -3126,8 +3128,9 @@
      * words before the first key are flags; rows with no flags leave them
      * empty. A value with spaces is captured up to the next key=, and an
      * empty one ("private-key= ") makes its capture optional. A key with a
-     * digit ("l2mtu=") is captured as <name>_key, as gate 1 wants every
-     * digit captured.
+     * digit ("l2mtu=") is captured as <name>_key, so gate 1 finds its
+     * digits inside a variable (gate 1 would also take it as literal text
+     * repeated on two or more lines, #540; that is left for later).
      */
     function eqGroup(ctx, t) {
         const rows = t.instances.flatMap(it => it.rows);
@@ -3534,21 +3537,30 @@
             const base = snake((parentOf.has(k) ? parentOf.get(k) + ' ' : '') + label) || 'value';
             const words = label.split(' ');
             const varies = masked.get(digitForm(k)) > 1;
-            // Names first, shared by both colon forms; a label field only
-            // when a form captures the label.
-            const sides = [true, false].map(glued => ls.filter(L => L.pkv.glued === glued));
-            const literal = src => !varies && src.length >= 2;
-            const captured = sides.some(src => src.length > 0 && !literal(src));
-            const labelNames = words.map(w => (captured && /\d/.test(w) ? uniqueName(g, `${base}_label`) : null));
             const spec = valueSpec(ls.map(L => L.pkv));
+            // A colon form's parts: each digit-bearing label word a capture
+            // of its own text, or (lit) literal when it has a letter;
+            // "1/0" or "Layer 2"'s "2" is a value gate 1 wants captured.
+            const formParts = (glued, lit, labelNames, names) => {
+                const parts = words.map((w, i) => (/\d/.test(w) && !(lit && /[A-Za-z]/.test(w)) ? { name: labelNames[i], type: 're', re: reLiteral(w) } : { lit: w }));
+                if (!glued) parts.push({ lit: ':' });
+                parts.push(...specParts(spec, names, glued ? ':' : undefined));
+                return parts;
+            };
+            // A form is literal when it labels two or more lines and the
+            // literal line keeps an anchor word or a typed capture: a lone
+            // "Encryption-3DES-AES" before a text value would be a
+            // catch-all line.
+            const sides = [true, false].map(glued => ls.filter(L => L.pkv.glued === glued));
+            const literal = sides.map((src, f) => !varies && src.length >= 2 && !catchAllParts(formParts(f === 0, true, [], [])));
+            // Names first, shared by both colon forms; a label field only
+            // when a form captures the word.
+            const labelNames = words.map(w => (/\d/.test(w) && sides.some((src, f) => src.length > 0 && !(literal[f] && /[A-Za-z]/.test(w))) ? uniqueName(g, `${base}_label`) : null));
             const names = specNames(g, base, spec);
             [true, false].forEach((glued, f) => {
                 const src = sides[f];
                 if (src.length === 0) return;
-                const parts = words.map((w, i) => (/\d/.test(w) && !literal(src) ? { name: labelNames[i], type: 're', re: reLiteral(w) } : { lit: w }));
-                if (!glued) parts.push({ lit: ':' });
-                parts.push(...specParts(spec, names, glued ? ':' : undefined));
-                out.push({ indent: ls[0].indent, parts, src, from: rt, key: k });
+                out.push({ indent: ls[0].indent, parts: formParts(glued, literal[f], labelNames, names), src, from: rt, key: k });
             });
         });
         return out;
@@ -3658,6 +3670,16 @@
         const at = tl.parts.map((p, i) => (isVar(p) ? i : -1)).filter(i => i >= 0);
         if (at.length === 0) return true;
         return tl.parts.some((p, i) => !isVar(p) && isAnchor(p.lit) && (i < at[0] || i > at[at.length - 1]));
+    }
+
+    /**
+     * catchAllParts: every capture of parts is a phrase, a cell, optional
+     * or a run of words (TEXT_RE), and no literal word anchors them (gate
+     * 1's catch-all rule).
+     */
+    function catchAllParts(parts) {
+        const vars = parts.filter(isVar);
+        return vars.length > 0 && vars.every(p => multiWord(p.type) || p.opt || (p.type === 're' && (p.re === TEXT_RE || p.re === OPT_TEXT_RE))) && !anchored({ parts });
     }
 
     /** catchAll: every capture of tl is a phrase, a cell or optional, and no literal word anchors it (gate 1's catch-all rule). */
@@ -4795,7 +4817,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         'ignore-outside-void': 'ignore() is only allowed in a void group',
         'ignore-pattern': 'A void group line may hold only literal words, {{ _start_ }} and ignore("-+")-style separators',
         'catch-all': 'This line captures only ORPHRASE/PHRASE/ROW-like text with no fixed word to anchor it',
-        'uncaptured-digits': 'A word with a digit is not inside a variable',
+        'uncaptured-digits': 'A word with a digit is not inside a variable (a fixed word with a letter, like 802.1P, may be literal text if its line matches it on two or more sample lines)',
         'outside-group': 'This template line is outside any group',
         'double-match': 'This line is matched by two template lines (add exclude("<header word>") or a typed pattern)',
         'dropped-match': 'This line matched but its values never reach the output (a repeated line needs its own list group)',

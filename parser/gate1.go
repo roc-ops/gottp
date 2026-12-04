@@ -41,8 +41,8 @@ const (
 	RuleCatchAll = "catch-all"
 	// RuleUncapturedDigits: a digit-bearing token of a matched data line
 	// with a digit that is not inside a captured variable. A digit the
-	// matching template line writes as literal text (a label word such as
-	// 802.1P) is covered when that template line matches two or more
+	// matching template line writes as literal text, in a token with a
+	// letter (a label word such as 802.1P), is covered when that template line matches two or more
 	// sample lines, in one sample or across samples (#540): the word is
 	// then the same on every line it matches, not a value baked in from
 	// one line.
@@ -208,8 +208,9 @@ type gate1 struct {
 	// (each line once), over every sample and capture; literal holds the
 	// digit-bearing tokens only literal template text covers, judged
 	// against matched once every sample is read (literalDigits).
-	matched map[*tmplLine]int
-	literal []literalToken
+	matched      map[*tmplLine]int
+	literal      []literalToken
+	literalForms map[*tmplLine]literalShape
 }
 
 // literalToken is a digit-bearing token whose uncaptured digits are all
@@ -269,6 +270,7 @@ func (g *gate1) run() {
 	g.inputRouting()
 	g.allowlistStatic()
 	g.matched = map[*tmplLine]int{}
+	g.literalForms = map[*tmplLine]literalShape{}
 	for _, s := range g.p.Samples {
 		g.sample(ct, s)
 	}
@@ -582,7 +584,7 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 		counted := map[*tmplLine]bool{}
 		for k, m := range data {
 			tl := dataLines[k]
-			literal[k] = tl != nil && literalMatch(line, m, tl)
+			literal[k] = tl != nil && literalMatch(line, m, g.literalFormOf(tl))
 			if literal[k] && !counted[tl] {
 				counted[tl] = true
 				g.matched[tl]++
@@ -618,17 +620,17 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 					break
 				}
 			}
+			// Only a word (a token with a letter: 802.1P, IPv4, 3DES) may be
+			// literal; digits and punctuation alone (1500, 1/0, 192.0.2.1)
+			// are a value however often they repeat.
 			var lits []*tmplLine
 			for k, m := range data {
 				if literal[k] && m.StartCol <= free[0] && free[len(free)-1] < m.EndCol {
 					lits = append(lits, dataLines[k])
 				}
 			}
-			if len(lits) > 0 {
-				f := Failure{Rule: RuleUncapturedDigits, Message: fmt.Sprintf("digit-bearing token %q is literal text of a template line that matches one sample line only, so it may be a value written into the template: capture it, or give a sample where the line matches again with the same text", tok), Sample: sample, Input: c.label, Lines: []int{n}}
-				if lits[0] != nil {
-					f.TemplateLine, f.TemplateText = lits[0].number, lits[0].text
-				}
+			if len(lits) > 0 && hasLetter(tok) {
+				f := Failure{Rule: RuleUncapturedDigits, Message: fmt.Sprintf("digit-bearing token %q is literal text of a template line that matched this text on one sample line only, so it may be a value written into the template: capture it, or give a sample where the line matches again with the same text", tok), Sample: sample, Input: c.label, Lines: []int{n}, TemplateLine: lits[0].number, TemplateText: lits[0].text}
 				g.literal = append(g.literal, literalToken{lits, f})
 				continue
 			}
@@ -637,14 +639,15 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 	}
 }
 
-// literalMatch reports whether match m of line holds tl's literal text
-// exactly: m's text outside its captured variables is the text of tl
-// outside its variables, digits included, whitespace aside (the match
-// already had tl's structure; only its digit runs, \d+ in TTP's regex,
-// and its runs of blanks could differ). A line with ignore(), which
-// consumes text without capturing it, never does.
-func literalMatch(line string, m *compiled.MatchMapping, tl *tmplLine) bool {
-	if slices.ContainsFunc(tl.vars, (*tmplVar).isIgnore) || m.StartCol < 0 || m.EndCol > len(line) || m.StartCol > m.EndCol {
+// literalMatch reports whether match m of line holds its template line's
+// literal text (want) exactly: m's text outside its captured variables is
+// the template line's text outside its variables, digits included,
+// whitespace aside (the match already had the line's structure; only its
+// digit runs, \d+ in TTP's regex, and its runs of blanks could differ). A
+// line with ignore(), which consumes text without capturing it, never
+// does.
+func literalMatch(line string, m *compiled.MatchMapping, want literalShape) bool {
+	if want.ignore || m.StartCol < 0 || m.EndCol > len(line) || m.StartCol > m.EndCol {
 		return false
 	}
 	ranges := make([]*compiled.VarRange, 0, len(m.Variables))
@@ -664,7 +667,32 @@ func literalMatch(line string, m *compiled.MatchMapping, tl *tmplLine) bool {
 	if at < m.EndCol {
 		b.WriteString(line[at:m.EndCol])
 	}
-	return literalForm(b.String()) == literalForm(tl.literalText())
+	return literalForm(b.String()) == want.form
+}
+
+// literalShape is a data template line's literal text in literalForm, and
+// whether the line has ignore() (then it never matches literally).
+type literalShape struct {
+	form   string
+	ignore bool
+}
+
+// literalFormOf is tl's literalShape, computed once per template line.
+func (g *gate1) literalFormOf(tl *tmplLine) literalShape {
+	if lt, ok := g.literalForms[tl]; ok {
+		return lt
+	}
+	lt := literalShape{ignore: slices.ContainsFunc(tl.vars, (*tmplVar).isIgnore)}
+	if !lt.ignore {
+		lt.form = literalForm(tl.literalText())
+	}
+	g.literalForms[tl] = lt
+	return lt
+}
+
+// hasLetter reports whether s has an ASCII letter.
+func hasLetter(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' }) >= 0
 }
 
 // literalForm is s without whitespace, each run of NULs (variables) one
