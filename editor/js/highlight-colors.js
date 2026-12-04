@@ -233,12 +233,6 @@
         return out;
     }
 
-    /** Whether path is a descendant of parent's ResultPath ("p.x" or "p[0]"). */
-    function isDescendantPath(path, parent) {
-        return !!parent && path.length > parent.length && path.startsWith(parent)
-            && (path[parent.length] === '.' || path[parent.length] === '[');
-    }
-
     /**
      * The whole-line segments Group Highlight draws over an input
      * (InputSourceMap), 1-based and clipped to lineCount. A record is the
@@ -250,11 +244,17 @@
      *   - Other records of the same template that are neither its
      *     descendants nor its ancestors break it, both ways: a line matched
      *     by a record (or its descendants) belongs only to that record and
-     *     its ancestors, and to the records whose range it lies in when it
-     *     is an ancestor's line (a parent's line between a child's lines
-     *     doesn't break the child). An unmatched line belongs to the
-     *     innermost range it lies in (the one starting last; of two
-     *     starting on one line, the shorter) and that record's ancestors.
+     *     its ancestors. An unmatched line belongs to the innermost range
+     *     it lies in and that record's ancestors; so does a line of one
+     *     record (with its ancestors) when that innermost range is one of
+     *     its descendants', so a parent's line between a child's lines
+     *     doesn't break the child, and goes to only one of its children
+     *     when their ranges interleave. The innermost range is the one
+     *     starting last; of two starting on one line, the shorter, then the
+     *     deeper; of unrelated records with one span, the one matched first
+     *     in the input (by line, then the line's order of matches). A line
+     *     matched by one record (or none) so carries at most one band per
+     *     level of nesting.
      *     What a record keeps is drawn as separate segments of it.
      *   - alt alternates between the records under one parent record (the
      *     nearest ancestor present; top-level records share one), in order
@@ -270,6 +270,7 @@
             return [];
         }
         const byKey = new Map();
+        let seq = 0;
         inputSourceMap.Lines.forEach((lm, i) => {
             if (!lm || !Array.isArray(lm.Matches)) {
                 return;
@@ -282,14 +283,18 @@
                 if (!match) {
                     continue;
                 }
+                seq++;
                 const groupName = match.GroupName || '';
                 const resultPath = match.ResultPath || '';
                 const tpl = `${match.TemplateIndex || 0}\u0000${match.Template || ''}`;
                 const key = `${tpl}\u0000${resultPath || `\u0000${groupName}`}`;
                 let r = byKey.get(key);
                 if (!r) {
-                    r = { tpl, groupName, resultPath, lines: new Set() };
+                    r = { tpl, groupName, resultPath, lines: new Set(), firstLine: line, firstSeq: seq };
                     byKey.set(key, r);
+                } else if (line < r.firstLine) {
+                    r.firstLine = line;
+                    r.firstSeq = seq;
                 }
                 // A record past the model still counts as an ancestor.
                 if (line <= lineCount) {
@@ -378,7 +383,10 @@
             r.parentKey = r.ancestors.length ? r.ancestors[0].resultPath : '';
         }
         const live = records.filter(r => r.start <= r.end)
-            .sort((a, b) => a.start - b.start || b.end - a.end || a.ancestors.length - b.ancestors.length);
+            // Enclosing first; of unrelated records with one span, the one
+            // matched first last, so it is the innermost.
+            .sort((a, b) => a.start - b.start || b.end - a.end || a.ancestors.length - b.ancestors.length
+                || b.firstLine - a.firstLine || b.firstSeq - a.firstSeq);
         if (live.length === 0) {
             return;
         }
@@ -404,9 +412,11 @@
                 }
             }
         }
-        // An unmatched line goes to the innermost range it lies in and that
-        // record's ancestors. live is in start order, enclosing first, so
-        // the latest-started open range is on top of the stack.
+        // An unmatched line goes to the innermost range it lies in, w, and
+        // w's ancestors; a line owned by one record, o, does too when w is
+        // o's descendant (o and its ancestors have it already). live is in
+        // start order, enclosing first, so the latest-started open range is
+        // on top of the stack.
         const open = [];
         let next = 0;
         let maxEnd = 0;
@@ -418,26 +428,21 @@
             while (open.length && open[open.length - 1].end < l) {
                 open.pop();
             }
-            if (open.length === 0 || owner.has(l)) {
+            if (open.length === 0) {
                 continue;
             }
             const w = open[open.length - 1];
-            w.keep.push(l);
-            w.ancestors.forEach(a => a.keep.push(l));
-        }
-        // An ancestor's line inside a record's range (and not matched by an
-        // unrelated record) stays the record's.
-        for (const r of live) {
-            for (const a of r.ancestors) {
-                if (!a.own.length || a.own[a.own.length - 1] < r.start || a.own[0] > r.end) {
-                    continue;
-                }
-                for (let i = lowerBound(a.own, r.start); i < a.own.length && a.own[i] <= r.end; i++) {
-                    const l = a.own[i];
-                    const o = owner.get(l);
-                    if (!r.all.has(l) && o !== MULTI && o !== r && ancOrSelf(o, r)) {
-                        r.keep.push(l);
+            const o = owner.get(l);
+            if (o === undefined) {
+                w.keep.push(l);
+                w.ancestors.forEach(a => a.keep.push(l));
+            } else if (o !== MULTI && o !== w && ancOrSelf(o, w)) {
+                w.keep.push(l);
+                for (const a of w.ancestors) {
+                    if (a === o) {
+                        break;
                     }
+                    a.keep.push(l);
                 }
             }
         }
@@ -454,21 +459,6 @@
                 segStart = lines[i];
             }
         }
-    }
-
-    /** The first index of sorted a whose value is >= x. */
-    function lowerBound(a, x) {
-        let lo = 0;
-        let hi = a.length;
-        while (lo < hi) {
-            const mid = (lo + hi) >> 1;
-            if (a[mid] < x) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        return lo;
     }
 
     /**

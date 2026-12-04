@@ -431,3 +431,78 @@ test('a continuation piece has an edge of its own', () => {
     const css = hc.sourceMapColorRules(defaults()).find(x => x.key === 'groupHighlight').css;
     assert.match(css, /\.source-map-group-highlight-cont \{[^}]*repeating-linear-gradient/);
 });
+
+// Review round 3 (#571).
+
+/**
+ * gottp's source map for a group "device" (hostname, "! end" lines with
+ * joinmatches) holding two "interfaces.{{ name }}**" groups: config blocks
+ * of interface, description and "! end N", then one status line each.
+ */
+function deviceMap(n) {
+    const dev = ['device', 'device'];
+    const lines = [dev];
+    for (let k = 0; k < n; k++) {
+        const p = ['interfaces.{{ name }}**', `device.interfaces.Gi${k}`];
+        lines.push(p, p, dev);
+    }
+    for (let k = 0; k < n; k++) {
+        lines.push(['interfaces.{{ name }}**', `device.interfaces.Gi${k}`]);
+    }
+    return mapOf(lines);
+}
+
+/** How many ranges cover each line, 1-based (index 0 unused). */
+function bandsPerLine(ranges, lineCount) {
+    const d = new Array(lineCount + 2).fill(0);
+    for (const r of ranges) {
+        d[r.startLine]++;
+        d[r.endLine + 1]--;
+    }
+    const out = [0];
+    let c = 0;
+    for (let l = 1; l <= lineCount; l++) {
+        c += d[l];
+        out.push(c);
+    }
+    return out;
+}
+
+for (const n of [5, 1250]) {
+    test(`a parent's lines among interleaved children carry one child's band (N=${n})`, () => {
+        const lineCount = 1 + 4 * n;
+        const { out, ms } = timed(() => hc.sourceMapGroupRanges(deviceMap(n), lineCount));
+        console.log(`device N=${n}, ${lineCount} lines: ${out.length} segments, ${ms.toFixed(1)} ms`);
+        // depth 2 (device, an interface): at most device and one interface.
+        const bands = bandsPerLine(out, lineCount);
+        const worst = Math.max(...bands);
+        assert.ok(worst <= 2, `a line carries ${worst} bands`);
+        // device: one piece; each interface: its block, its status line
+        // (and "! end" goes with the block it closes).
+        assert.ok(out.length <= 1 + 2 * n + 2, `${out.length} segments`);
+        const p = piecesOf(out);
+        assert.equal(p['device.interfaces.Gi0'], `2-4 ${3 * n + 2}-${3 * n + 2}`);
+        assert.ok(ms < 1000, `took ${ms} ms`);
+    });
+}
+
+test('a parent\'s line inside two interleaved children goes to the inner one', () => {
+    // 1 P, 2 P.a, 3 P.b, 4 P, 5 P.b, 6 P.a, 7 P
+    const sm = mapOf([['p', 'p'], ['a', 'p.a'], ['b', 'p.b'], ['p', 'p'], ['b', 'p.b'], ['a', 'p.a'], ['p', 'p']]);
+    const r = hc.sourceMapGroupRanges(sm, 7);
+    assert.deepEqual(piecesOf(r), { p: '1-7', 'p.a': '2-2 6-6', 'p.b': '3-5' });
+    assert.equal(bandsPerLine(r, 7)[4], 2);
+});
+
+test('of unrelated records with one span, the first in the source map is the inner one', () => {
+    // a and b both match lines 1 and 3; the unmatched line 2 goes to the
+    // record whose match comes first, whichever order the records are in.
+    const ab = mapOf([[['a', 'a'], ['b', 'b']], null, [['a', 'a'], ['b', 'b']]]);
+    const ba = mapOf([[['b', 'b'], ['a', 'a']], null, [['b', 'b'], ['a', 'a']]]);
+    assert.deepEqual(piecesOf(hc.sourceMapGroupRanges(ab, 3)), { a: '1-3', b: '1-1 3-3' });
+    assert.deepEqual(piecesOf(hc.sourceMapGroupRanges(ba, 3)), { b: '1-3', a: '1-1 3-3' });
+    // Order in the Lines array doesn't matter: by line number.
+    const rev = { Lines: [...ab.Lines].reverse() };
+    rev.Lines[0] = { ...rev.Lines[0], Matches: [...rev.Lines[0].Matches].reverse() };
+    assert.deepEqual(piecesOf(hc.sourceMapGroupRanges(rev, 3)), { a: '1-3', b: '1-1 3-3' });
+});
