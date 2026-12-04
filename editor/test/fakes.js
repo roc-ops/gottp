@@ -76,8 +76,9 @@ class FakeDirectoryHandle {
         if (!parent) {
             this.writes = []; // every file written, in order (root only)
             // Failure hooks (root only): paths whose createWritable() or
-            // writable close() throws, as a full disk or a locked file would.
-            this.failures = { createWritable: new Set(), close: new Set() };
+            // writable close() throws, as a full disk or a locked file would,
+            // and paths whose removeEntry() throws.
+            this.failures = { createWritable: new Set(), close: new Set(), removeEntry: new Set() };
         }
     }
 
@@ -129,6 +130,14 @@ class FakeDirectoryHandle {
         if (!this.children.has(name)) {
             throw domError('NotFoundError', `no entry ${name}`);
         }
+        const p = this.path() ? `${this.path()}/${name}` : name;
+        if (this.root().failures.removeEntry.has(p)) {
+            throw domError('NoModificationAllowedError', `can't remove ${p}`);
+        }
+        const c = this.children.get(name);
+        if (c.kind === 'directory' && c.children.size > 0) {
+            throw domError('InvalidModificationError', `${p} is not empty`);
+        }
         this.children.delete(name);
     }
 
@@ -174,6 +183,28 @@ class FakeDirectoryHandle {
         };
         walk(this);
         return out.sort();
+    }
+
+    /**
+     * snapshot is the whole tree, dotfiles included: every file's bytes by
+     * path (raw, so a leading BOM counts), and every folder's path (an
+     * empty folder left behind shows).
+     */
+    snapshot() {
+        const files = {};
+        const dirs = [];
+        const walk = (d) => {
+            for (const c of d.children.values()) {
+                if (c.kind === 'directory') {
+                    dirs.push(c.path());
+                    walk(c);
+                } else {
+                    files[c.path()] = c.data.slice();
+                }
+            }
+        };
+        walk(this);
+        return { files, dirs: dirs.sort() };
     }
 }
 

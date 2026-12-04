@@ -203,8 +203,8 @@
             }
         }
         if (s.libraryNote) {
-            // What the library verdict checks, when that isn't what the
-            // Generate panel checks (#494): an info row with no place.
+            // The library verdict's schema note (#494): the template binds
+            // yang= paths with no schema. An info row with no place.
             all.push({ severity: 'info', kind: 'library-note', message: s.libraryNote });
         }
         for (const r of s.generate || []) {

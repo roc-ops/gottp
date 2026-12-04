@@ -321,31 +321,186 @@ test('fake IndexedDB runs overlapping readwrite transactions one after another',
     assert.deepEqual(order, ['t1 read', 't2 read one'], 't2 starts after t1 commits and sees its write');
 });
 
-test('folder: a save that fails part way says what was written', async () => {
+// An Add sample change set (#536): the manifest (replaced), and a new
+// sample and its version evidence in a folder that doesn't exist yet.
+function addSampleChangeSet() {
+    return {
+        reason: 'add sample edge-2',
+        files: [
+            { path: `${P}/manifest.yaml`, data: 'format_version: 1\nplatform: Example OS\nsamples: [edge-2]\n' },
+            { path: `${P}/samples/edge-2.txt`, data: '198.51.100.7 02:00:5e:10:00:02\n' },
+            { path: `${P}/evidence/edge-2-version.txt`, data: 'Example OS 1.2.3a\n' },
+        ],
+        reads: [`${P}/template.ttp`],
+    };
+}
+
+test('folder: a change set writes every other file first and manifest.yaml last (#536)', async () => {
+    const dir = await folderLibrary();
+    const s = new ls.LibrarySession(new ls.FolderStore(dir, { now: fixedNow }));
+    await s.open();
+    const record = await s.save({
+        reason: 'two parsers',
+        files: [
+            { path: 'example-os/1-2-3-a/show-version/manifest.yaml', data: 'format_version: 1\n' },
+            { path: 'example-os/1-2-3-a/show-version/template.ttp', data: 'x\n' },
+            ...addSampleChangeSet().files,
+            { path: 'example-os/platform.yaml', data: 'platform: Example OS\n# edited\n' },
+        ],
+    });
+    assert.deepEqual(dir.writes, [
+        `${P}/evidence/edge-2-version.txt`,
+        `${P}/samples/edge-2.txt`,
+        'example-os/1-2-3-a/show-version/template.ttp',
+        'example-os/platform.yaml',
+        `${P}/manifest.yaml`,
+        'example-os/1-2-3-a/show-version/manifest.yaml',
+    ]);
+    assert.deepEqual(record.paths, dir.writes, 'the record lists the files in the order written');
+    // normalizeChangeSet gives every store the same order.
+    assert.deepEqual(ls.normalizeChangeSet(addSampleChangeSet()).files.map(f => f.path), [
+        `${P}/evidence/edge-2-version.txt`, `${P}/samples/edge-2.txt`, `${P}/manifest.yaml`,
+    ]);
+});
+
+test('folder: a write that fails at any point of a change set puts the library back as it was (#536)', async () => {
+    const order = ls.normalizeChangeSet(addSampleChangeSet()).files.map(f => f.path);
     for (const hook of ['createWritable', 'close']) {
-        const dir = await folderLibrary();
-        const s = new ls.LibrarySession(new ls.FolderStore(dir, { now: fixedNow }));
-        await s.open();
-        dir.failures[hook].add(`${P}/template.ttp`);
-        const err = await s.save({
-            reason: 'edit',
-            files: [
-                { path: `${P}/manifest.yaml`, data: 'mine\n' },
-                { path: `${P}/template.ttp`, data: 'mine\n' },
-            ],
-        }).then(() => null, e => e);
-        assert.ok(err instanceof ls.PartialWriteError, `${hook}: ${err}`);
-        assert.deepEqual(err.written, [`${P}/manifest.yaml`]);
-        assert.deepEqual(err.failed.map(f => f.path), [`${P}/template.ttp`]);
-        assert.match(err.message, /saved .*manifest\.yaml; not saved: .*template\.ttp/);
-        assert.equal(await dir.get(`${P}/manifest.yaml`), 'mine\n');
-        assert.equal(await dir.get(`${P}/template.ttp`), LIBRARY[`${P}/template.ttp`], `${hook}: the failed file is untouched`);
-        // The written file is recorded as saved: saving it again is no conflict.
-        dir.failures[hook].clear();
-        await s.save({ reason: 'again', files: [{ path: `${P}/manifest.yaml`, data: 'mine again\n' }, { path: `${P}/template.ttp`, data: 'mine\n' }] });
-        assert.equal(await dir.get(`${P}/template.ttp`), 'mine\n');
-        assert.deepEqual((await s.store.history()).map(r => r.paths), [[`${P}/manifest.yaml`], [`${P}/manifest.yaml`, `${P}/template.ttp`]]);
+        for (const failing of order) {
+            const what = `${hook} of ${failing}`;
+            const dir = await folderLibrary();
+            const before = dir.snapshot();
+            const store = new ls.FolderStore(dir, { now: fixedNow });
+            const s = new ls.LibrarySession(store);
+            await s.open();
+            dir.failures[hook].add(failing);
+            const err = await s.save(addSampleChangeSet()).then(() => null, e => e);
+            assert.ok(err instanceof ls.WriteFailedError, `${what}: ${err}`);
+            assert.ok(!(err instanceof ls.PartialWriteError), what);
+            assert.deepEqual(err.failed.map(f => f.path), [failing], what);
+            assert.match(err.message, /^nothing was saved: /, what);
+            assert.ok(err.message.includes(failing), what);
+            assert.deepEqual(dir.snapshot(), before, `${what}: the library on disk is as it was`);
+            assert.deepEqual(await store.history(), [], `${what}: no change set recorded`);
+            // Nothing was recorded as saved: the same save works once the
+            // disk does, with no conflict.
+            dir.failures[hook].clear();
+            await s.save(addSampleChangeSet());
+            assert.equal(await dir.get(`${P}/samples/edge-2.txt`), '198.51.100.7 02:00:5e:10:00:02\n', what);
+        }
     }
+});
+
+test('folder: a failed save restores the bytes of each file it had replaced (#536)', async () => {
+    const dir = await folderLibrary();
+    const before = dir.snapshot();
+    const s = new ls.LibrarySession(new ls.FolderStore(dir, { now: fixedNow }));
+    await s.open();
+    // A Save of the template and a sample, then the manifest fails.
+    dir.failures.close.add(`${P}/manifest.yaml`);
+    const err = await s.save({
+        reason: 'edit',
+        files: [
+            { path: `${P}/manifest.yaml`, data: 'mine\n' },
+            { path: `${P}/template.ttp`, data: 'mine\n' },
+            { path: `${P}/samples/core-1.txt`, data: 'mine\n' },
+        ],
+    }).then(() => null, e => e);
+    assert.ok(err instanceof ls.WriteFailedError, String(err));
+    assert.deepEqual(dir.snapshot(), before);
+    assert.equal(await dir.get(`${P}/template.ttp`), LIBRARY[`${P}/template.ttp`]);
+});
+
+test('folder: a failed save that can\'t be put back says which files it left changed (#536)', async () => {
+    const dir = await folderLibrary();
+    const s = new ls.LibrarySession(new ls.FolderStore(dir, { now: fixedNow }));
+    await s.open();
+    dir.failures.close.add(`${P}/manifest.yaml`);
+    dir.failures.removeEntry.add(`${P}/samples/edge-2.txt`);
+    const err = await s.save(addSampleChangeSet()).then(() => null, e => e);
+    assert.ok(err instanceof ls.PartialWriteError, String(err));
+    // The evidence was removed again; the sample couldn't be.
+    assert.deepEqual(err.written, [`${P}/samples/edge-2.txt`]);
+    assert.deepEqual(err.failed.map(f => f.path), [`${P}/manifest.yaml`]);
+    assert.match(err.message, /couldn't be put back/);
+    assert.equal(await dir.get(`${P}/manifest.yaml`), LIBRARY[`${P}/manifest.yaml`], 'the manifest never names the sample');
+    assert.ok(!dir.allFiles().includes(`${P}/evidence/edge-2-version.txt`));
+    assert.ok(!dir.snapshot().dirs.includes(`${P}/evidence`), 'the folder made for it is gone too');
+    // The file left behind is recorded as saved: saving it again is no conflict.
+    dir.failures.close.clear();
+    dir.failures.removeEntry.clear();
+    await s.save(addSampleChangeSet());
+    assert.match(await dir.get(`${P}/manifest.yaml`), /edge-2/);
+    assert.deepEqual((await s.store.history()).map(r => r.paths), [
+        [`${P}/samples/edge-2.txt`],
+        ls.normalizeChangeSet(addSampleChangeSet()).files.map(f => f.path),
+    ]);
+});
+
+test('folder: a new file whose write and removal both fail is recorded as it is on disk: the next save is no conflict (#541)', async () => {
+    const dir = await folderLibrary();
+    const s = new ls.LibrarySession(new ls.FolderStore(dir, { now: fixedNow }));
+    await s.open();
+    // The sample's file is made, its write fails, and it can't be removed:
+    // it stays (empty) though it was never written.
+    dir.failures.close.add(`${P}/samples/edge-2.txt`);
+    dir.failures.removeEntry.add(`${P}/samples/edge-2.txt`);
+    const err = await s.save(addSampleChangeSet()).then(() => null, e => e);
+    assert.ok(err instanceof ls.PartialWriteError, String(err));
+    assert.deepEqual(err.written, []);
+    assert.deepEqual(err.unrestored.map(u => u.path), [`${P}/samples/edge-2.txt`]);
+    assert.ok(dir.allFiles().includes(`${P}/samples/edge-2.txt`), 'the file is still there');
+    dir.failures.close.clear();
+    dir.failures.removeEntry.clear();
+    await s.save(addSampleChangeSet());
+    assert.equal(await dir.get(`${P}/samples/edge-2.txt`), '198.51.100.7 02:00:5e:10:00:02\n');
+});
+
+test('folder: a failed save puts back a leading BOM byte for byte (#541)', async () => {
+    const dir = await folderLibrary();
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(LIBRARY[`${P}/template.ttp`])]);
+    await dir.put(`${P}/template.ttp`, bom);
+    const before = dir.snapshot();
+    const s = new ls.LibrarySession(new ls.FolderStore(dir, { now: fixedNow }));
+    await s.open();
+    dir.failures.close.add(`${P}/manifest.yaml`);
+    const err = await s.save({
+        reason: 'edit',
+        files: [
+            { path: `${P}/manifest.yaml`, data: 'mine\n' },
+            { path: `${P}/template.ttp`, data: LIBRARY[`${P}/template.ttp`] }, // the same text, no BOM
+        ],
+    }).then(() => null, e => e);
+    assert.ok(err instanceof ls.WriteFailedError, String(err));
+    assert.deepEqual(dir.snapshot(), before, 'the BOM is back');
+});
+
+test('fakes: snapshot compares raw bytes, so a dropped BOM shows', async () => {
+    const a = new FakeDirectoryHandle('a');
+    const b = new FakeDirectoryHandle('b');
+    await a.put('x.txt', new Uint8Array([0xef, 0xbb, 0xbf, 0x78]));
+    await b.put('x.txt', 'x');
+    assert.notDeepEqual(a.snapshot(), b.snapshot());
+});
+
+test('folder: a failed delete puts the deleted files back (#536)', async () => {
+    const dir = await folderLibrary();
+    const before = dir.snapshot();
+    const s = new ls.LibrarySession(new ls.FolderStore(dir, { now: fixedNow }));
+    await s.open();
+    // The manifest is written first, then the deletes: the second fails.
+    dir.failures.removeEntry.add(`${P}/samples/core-1.txt`);
+    const err = await s.save({
+        reason: 'drop a sample',
+        files: [
+            { path: `${P}/manifest.yaml`, data: 'mine\n' },
+            { path: `${P}/samples/core-1.txt`, data: null },
+            { path: `${P}/expected/core-1.json`, data: null },
+        ],
+    }).then(() => null, e => e);
+    assert.ok(err instanceof ls.WriteFailedError, String(err));
+    assert.deepEqual(err.failed.map(f => f.path), [`${P}/samples/core-1.txt`]);
+    assert.deepEqual(dir.snapshot(), before);
 });
 
 test('folder: ensureWritable asks for write access', async () => {
