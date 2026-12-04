@@ -887,13 +887,29 @@
         return { name, list, lines: [], children: [] };
     }
 
+    // nextSuffix is, per set of names, the next suffix to try for each base
+    // name: a set only grows, so every suffix below it is taken, and a base
+    // wanted n times costs O(n), not O(n²) (#509).
+    const nextSuffix = new WeakMap();
+
+    /** freeName is want, or want_<k> with the smallest k ≥ 2 not in names; it adds it to names. */
+    function freeName(names, want) {
+        let name = want;
+        if (names.has(name)) {
+            if (!nextSuffix.has(names)) nextSuffix.set(names, new Map());
+            const next = nextSuffix.get(names);
+            let k = next.get(want) || 2;
+            while (names.has(`${want}_${k}`)) k++;
+            next.set(want, k + 1);
+            name = `${want}_${k}`;
+        }
+        names.add(name);
+        return name;
+    }
+
     function uniqueName(group, want) {
         group.names = group.names || new Set();
-        let name = want || 'value';
-        const base = name;
-        for (let k = 2; group.names.has(name); k++) name = `${base}_${k}`;
-        group.names.add(name);
-        return name;
+        return freeName(group.names, want || 'value');
     }
 
     // The most words a statement value's name takes from its segment.
@@ -1121,11 +1137,7 @@
     }
 
     function groupName(ctx, want) {
-        let name = snake(want) || 'records';
-        const base = name;
-        for (let k = 2; ctx.groupNames.has(name); k++) name = `${base}_${k}`;
-        ctx.groupNames.add(name);
-        return name;
+        return freeName(ctx.groupNames, snake(want) || 'records');
     }
 
     function addVoid(ctx, L, sep) {
@@ -1142,6 +1154,32 @@
             ctx.voids.set(text, true);
         }
         ctx.voidLines.push(L);
+        ctx.voidTextOf = ctx.voidTextOf || new Map();
+        ctx.voidTextOf.set(L, text);
+    }
+
+    /**
+     * sepStart is the template line that starts a record at its separator
+     * line (#509), or null. It is for a list record type with a record
+     * that lacks its first label after a separator: TTP would add that
+     * record's values to the record before it, as nothing starts a new
+     * one. The separator line can start each record (as well as the first
+     * label, for a record with no separator before it) when it is the same
+     * text before every record that has one, and the void group's line for
+     * it matches no other line, which it then no longer holds: two groups
+     * must not match one line.
+     */
+    function sepStart(ctx, rt) {
+        if (!rt.records.some(r => r.missing)) return null;
+        const seps = rt.records.filter(r => r.sep).map(r => r.sep);
+        const own = new Set(seps);
+        const key = L => L.indent + L.body;
+        if (seps.some(L => key(L) !== key(seps[0]) || !ctx.voidTextOf || !ctx.voidTextOf.has(L))) return null;
+        const text = ctx.voidTextOf.get(seps[0]);
+        if (ctx.voidLines.some(L => ctx.voidTextOf.get(L) === text && !own.has(L))) return null;
+        ctx.voids.delete(text);
+        ctx.voidLines = ctx.voidLines.filter(L => !own.has(L));
+        return { indent: seps[0].indent, parts: seps[0].tokens.map(t => ({ lit: t.text })), startIndicator: true, src: seps, from: rt, key: 'sep|' + key(seps[0]) };
     }
 
     /**
@@ -1191,7 +1229,7 @@
                 if (it.kind === 'kvblock') {
                     (recs.get(idx) || []).forEach(r => {
                         if (!recordTypes.has(r.key)) recordTypes.set(r.key, { key: r.key, order: order.n++, records: [] });
-                        recordTypes.get(r.key).records.push({ lines: r.lines, at });
+                        recordTypes.get(r.key).records.push({ lines: r.lines, at, start: r.key, sep: r.sep, missing: r.missing });
                     });
                     return;
                 }
@@ -1232,20 +1270,45 @@
         // Record types of one record per occurrence that share a label are
         // one, so two groups (or two lines of the section's) don't match
         // one line. Types of several records keep their own start line.
+        // Each type's occurrences (ats) and whether it has one record in
+        // each (single) are kept as types merge, and the single merged types
+        // are indexed by label key, so a type finds the first single one
+        // sharing a label without a scan of them all (#509).
         const merged = [];
-        const single = rt => {
-            const per = new Map();
-            rt.records.forEach(r => per.set(r.at, (per.get(r.at) || 0) + 1));
-            return [...per.values()].every(n => n === 1);
-        };
+        const byKey = new Map(); // label key → [merged single type]
         recordTypes.forEach(rt => {
             rt.keySet = new Set(rt.records.flatMap(r => r.lines.map(pkvKey)));
-            const into = single(rt) && merged.find(m => single(m) && [...rt.keySet].some(k => m.keySet.has(k)));
+            rt.ats = new Set(rt.records.map(r => r.at));
+            rt.single = rt.ats.size === rt.records.length;
+            let into = null;
+            if (rt.single) {
+                rt.keySet.forEach(k => {
+                    const list = byKey.get(k);
+                    if (!list) return;
+                    // A type that is no longer single never is again.
+                    const live = list.filter(m => m.single);
+                    if (live.length !== list.length) byKey.set(k, live);
+                    live.forEach(m => {
+                        if (!into || m.mergedAt < into.mergedAt) into = m;
+                    });
+                });
+            }
             if (!into) {
+                rt.mergedAt = merged.length;
                 merged.push(rt);
+                if (rt.single) rt.keySet.forEach(k => byKey.set(k, [rt]));
                 return;
             }
             into.records.push(...rt.records);
+            rt.records.forEach(r => {
+                if (into.ats.has(r.at)) into.single = false;
+                into.ats.add(r.at);
+            });
+            if (into.single) {
+                rt.keySet.forEach(k => {
+                    if (!into.keySet.has(k)) byKey.set(k, (byKey.get(k) || []).concat([into]));
+                });
+            }
             rt.keySet.forEach(k => into.keySet.add(k));
         });
         merged.forEach(rt => ordered.push({ order: rt.order, build: () => recordGroup(ctx, rt, parent) }));
@@ -1430,7 +1493,10 @@
      * the first label/value line, and again at each line with that line's
      * label (records with or without a blank or separator line between
      * them). A table or section closes the open record; the next
-     * label/value line starts a record of its own type. A block led by a
+     * label/value line starts a record of its own type. After a separator
+     * line, a label the open record already has starts the next record of
+     * its type, one missing its first label (missing; sep is the separator
+     * line before a record, when there is one). A block led by a
      * label in typeStarts, or by a label that occurs more than once when
      * the open record's first label occurs only once (a summary block
      * before the records: summarySplit), starts a record type of its own.
@@ -1441,15 +1507,27 @@
         items.forEach(it => it.kind === 'kvblock' && it.lines.forEach(L => count.set(pkvKey(L), (count.get(pkvKey(L)) || 0) + 1)));
         const out = [];
         let rec = null;
+        let afterSep = null;
         items.forEach((it, idx) => {
             if (it.kind === 'table' || it.kind === 'section') rec = null;
+            if (it.kind === 'sep') afterSep = it.line;
             if (it.kind !== 'kvblock') return;
+            const sepBefore = afterSep;
+            afterSep = null;
             it.lines.forEach((L, n) => {
                 const k = pkvKey(L);
                 const head = n === 0 && rec && k !== rec.key && !rec.keys.has(k);
                 const summarySplit = head && count.get(rec.key) === 1 && count.get(k) > 1;
-                if (!rec || k === rec.key || summarySplit || (head && typeStarts.has(k))) {
-                    rec = { key: k, lines: [], keys: new Set(), item: idx, summarySplit };
+                // After a separator line, a label the open record has
+                // already had starts the next record of its type: the
+                // record lacks its first label, and isn't more of the one
+                // before (#509).
+                const missingFirst = n === 0 && sepBefore && rec && k !== rec.key && rec.keys.has(k);
+                if (missingFirst) {
+                    rec = { key: rec.key, lines: [], keys: new Set(), item: idx, summarySplit: false, sep: sepBefore, missing: true };
+                    out.push(rec);
+                } else if (!rec || k === rec.key || summarySplit || (head && typeStarts.has(k))) {
+                    rec = { key: k, lines: [], keys: new Set(), item: idx, summarySplit, sep: n === 0 ? sepBefore : null };
                     out.push(rec);
                 }
                 rec.lines.push(L);
@@ -1625,8 +1703,12 @@
         return out;
     }
 
-    /** reLiteral is a regex matching word literally (a label word with a digit). */
-    const reLiteral = w => w.replace(/[.*+?^${}()[\]<>\\]/g, '\\$&');
+    /**
+     * reLiteral is a regex matching word literally (a label word with a
+     * digit). '"' would end re("…")'s argument and "|" would split the
+     * variable's functions, so both are written as \x escapes.
+     */
+    const reLiteral = w => w.replace(/[.*+?^${}()[\]<>\\]/g, '\\$&').replace(/"/g, '\\x22').replace(/\|/g, '\\x7c');
 
     /**
      * recordLines is the template lines of a padded label/value record
@@ -1638,27 +1720,41 @@
      * (<field>_label): gate 1 wants every digit captured.
      */
     function recordLines(g, rt) {
-        const keys = [];
+        // The labels in order, as a linked list (key → the next key): a new
+        // label goes right after the one before it in its record, or first.
+        // A list's indexOf and splice per line were quadratic in the labels.
+        const after = new Map();
+        let first;
         const occ = new Map(); // key → [line]
         const parentOf = new Map();
         rt.records.forEach(rec => {
-            let at = -1;
-            rec.lines.forEach((L, idx) => {
+            let prev;
+            // The lines before L with less indent than every line after
+            // them up to L: the last one with less indent than L is its
+            // parent (a backward scan per line was quadratic).
+            const outer = [];
+            rec.lines.forEach(L => {
                 const k = pkvKey(L);
+                while (outer.length && outer[outer.length - 1].indent.length >= L.indent.length) outer.pop();
+                const parent = outer[outer.length - 1];
+                outer.push(L);
                 if (!occ.has(k)) {
                     occ.set(k, []);
-                    keys.splice(at + 1, 0, k);
-                    for (let b = idx - 1; b >= 0; b--) {
-                        if (rec.lines[b].indent.length < L.indent.length) {
-                            parentOf.set(k, rec.lines[b].pkv.label);
-                            break;
-                        }
+                    if (prev === undefined) {
+                        after.set(k, first);
+                        first = k;
+                    } else {
+                        after.set(k, after.get(prev));
+                        after.set(prev, k);
                     }
+                    if (parent) parentOf.set(k, parent.pkv.label);
                 }
-                at = keys.indexOf(k);
+                prev = k;
                 occ.get(k).push(L);
             });
         });
+        const keys = [];
+        for (let k = first; k !== undefined; k = after.get(k)) keys.push(k);
         const out = [];
         keys.forEach(k => {
             const ls = occ.get(k);
@@ -1703,10 +1799,13 @@
         const label = rt.records[0].lines[0].pkv.label;
         const g = newGroup(groupName(ctx, list ? pluralName(snake(label) || 'record') : 'info'), list);
         g.lines = recordLines(g, rt);
-        // Each record starts at its first label (more than one when record
-        // types were merged).
-        const starts = new Set(rt.records.map(r => pkvKey(r.lines[0])));
+        // Each record starts at its type's first label (more than one when
+        // record types were merged), not at the first line of a record that
+        // lacks it.
+        const starts = new Set(rt.records.map(r => r.start));
         if (g.lines.length > 1) g.lines.filter(tl => starts.has(tl.key)).forEach(markStart);
+        const sep = list && sepStart(ctx, rt);
+        if (sep) g.lines.unshift(sep);
         return g;
     }
 

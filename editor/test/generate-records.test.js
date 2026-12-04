@@ -251,3 +251,98 @@ test('thousands of padded records build in bounded time (#509, #523)', () => {
     assert.ok(ms < 15000, `${ms} ms`);
     assert.deepEqual(groupNames(tpl), ['mac_addresses'], tpl);
 });
+
+// Review round 1 of #539.
+
+test('a label word with a digit and a quote or "|" is captured with a regex that compiles (#509)', withEngine(async (t, bridge) => {
+    const quote = 'Port "A1"        :up\nName             :x\n';
+    const pipe = 'Speed 1|2        :5\nName             :x\n';
+    for (const [text, name, label] of [[quote, 'port_a1', '"A1"'], [pipe, 'speed_1_2', '1|2']]) {
+        const tpl = gc.heuristicTemplate(text);
+        // Neither character is written raw inside re("…"): '"' ends the
+        // argument and "|" splits the variable's functions.
+        const l = line(tpl, `${name}_label`);
+        assert.ok(l, tpl);
+        assert.doesNotMatch(l.match(/re\("(.*?)"\)/)[1], /["|]/, l);
+        const r = await check(bridge, text, tpl);
+        assert.equal(r.unmatched, 0, tpl);
+        const rec = records(r.samples[0].output, groupNames(tpl)[0])[0];
+        assert.equal(rec[`${name}_label`], label, JSON.stringify(r.samples[0].output));
+        assert.equal(rec.name, 'x');
+    }
+}));
+
+test('a record missing its leading label after a separator is a record of its own (#509)', withEngine(async (t, bridge) => {
+    // Three records separated by "*" lines; the middle one has no
+    // "MAC Address" line.
+    const [head, rec2] = VERBOSE.split(/\n\*+\n/);
+    const lines = head.split('\n');
+    const prompt = lines.slice(0, 2).join('\n');
+    const rec1 = lines.slice(2).join('\n');
+    const sep = '\n' + '*'.repeat(60) + '\n';
+    const middle = rec2.split('\n').filter(l => !l.startsWith('MAC Address')).join('\n');
+    const rec3 = rec1.replace('0211.2233.4401', '0211.2233.4403').replace('192.0.2.11', '192.0.2.13');
+    const text = prompt + '\n' + rec1 + sep + middle.replace(/\n+$/, '') + sep + rec3.replace(/\n+$/, '') + '\n';
+    const tpl = gc.heuristicTemplate(text);
+    assert.deepEqual(groupNames(tpl), ['mac_addresses'], tpl);
+    // No field collects two records' values as a list: the separator line
+    // starts a record too (it moves from the void group to the record
+    // group, so one group matches it).
+    assert.doesNotMatch(tpl, /joinmatches/, tpl);
+    const starts = tpl.split('\n').filter(l => /_start_/.test(l) && !voidLines(tpl).includes(l));
+    assert.deepEqual(starts, ['*'.repeat(60) + ' {{ _start_ }}', 'MAC Address :{{ mac_address | MAC | _start_ }}'], tpl);
+    assert.deepEqual(voidLines(tpl), ['cmts-a#show cable modem verbose {{ _start_ }}'], tpl);
+    const r = await check(bridge, text, tpl);
+    assert.equal(r.unmatched, 0, tpl);
+    const recs = records(r.samples[0].output, 'mac_addresses');
+    assert.deepEqual(recs.map(x => x.ip_address), ['192.0.2.11', '192.0.2.12', '192.0.2.13'], JSON.stringify(r.samples[0].output, null, 1));
+    assert.deepEqual(recs.map(x => x.mac_address), ['0211.2233.4401', undefined, '0211.2233.4403']);
+    assert.deepEqual(recs.map(x => x.cm_id), [5, 5, 5]);
+}));
+
+/** letters is a word of lowercase letters only for i (no digit: a digit in a label is captured). */
+function letters(i) {
+    let s = '';
+    do {
+        s = String.fromCharCode(97 + (i % 26)) + s;
+        i = Math.floor(i / 26);
+    } while (i > 0);
+    return 'q' + s.padStart(3, 'a');
+}
+
+/**
+ * nearLinear builds make(n) and make(4n) and checks that the larger one
+ * takes a few seconds at most and not much more than four times as long
+ * (quadratic work takes sixteen). Each size is timed best of two to
+ * steady the small one.
+ */
+function nearLinear(make, n) {
+    const time = text => {
+        let best = Infinity;
+        for (let i = 0; i < 2; i++) {
+            const t0 = process.hrtime.bigint();
+            gc.heuristicTemplate(text);
+            best = Math.min(best, Number(process.hrtime.bigint() - t0) / 1e6);
+        }
+        return best;
+    };
+    const small = time(make(n));
+    const big = time(make(4 * n));
+    assert.ok(big < 6000, `${4 * n}: ${Math.round(big)} ms`);
+    // A floor on the small time keeps timer noise from failing a fast run.
+    assert.ok(big < 6 * Math.max(small, 100), `${n}: ${Math.round(small)} ms, ${4 * n}: ${Math.round(big)} ms`);
+}
+
+test('one record of many distinct labels builds in near-linear time (#509)', () => {
+    nearLinear(n => Array.from({ length: n }, (_, i) => `Field ${letters(i)}      :val${i}`).join('\n') + '\n', 12500);
+});
+
+test('lines of many numbers with the same unit build in near-linear time (#509)', () => {
+    const value = Array.from({ length: 200 }, (_, i) => `${i} pk`).join(', ');
+    nearLinear(n => Array.from({ length: n }, (_, i) => `Counter ${letters(i)}     :${value}`).join('\n') + '\n', 750);
+});
+
+test('many label/value blocks each before a small table build in near-linear time (#509)', () => {
+    const table = 'Port   Status   Speed\nge1    up       fast\nge2    down     slow\n';
+    nearLinear(n => Array.from({ length: n }, (_, i) => `Name ${letters(i)}      :v\n\n${table}`).join('\n'), 2000);
+});
