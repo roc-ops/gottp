@@ -477,7 +477,7 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 				carried = append(carried, l)
 			}
 		}
-		copiesInLeaves(carried, values, func(l jsonLeaf, v sampleValue, copy string) {
+		copiesInLeaves(carried, values, func(l jsonLeaf, v sampleValue, copy string, _ [2]int) {
 			c := ctxOf(l)
 			line, col := pos.at(l.offset)
 			s.add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: copy, scopes: c.scopes, parserDir: c.parserDir})

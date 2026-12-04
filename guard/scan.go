@@ -78,6 +78,11 @@ type Finding struct {
 	// (copyFindings), the copy as it stands there, in its case: an
 	// acceptance of it covers the finding too.
 	copy string
+	// copySpan is, for such a copy, where it stands in the text the copy
+	// search read the file as (the file's text, or its JSON strings
+	// joined: copiesInLeaves), so copies of two values in one file can be
+	// told one inside the other.
+	copySpan [2]int
 }
 
 // String describes the finding without its value: file, line, column,
@@ -1152,9 +1157,9 @@ func (s *scanner) copyFindings(name string, data []byte, dir string, ctx *leafCt
 				}
 			}
 			pos := newPositions(text)
-			copiesInLeaves(strs, values, func(l jsonLeaf, v sampleValue, copy string) {
+			copiesInLeaves(strs, values, func(l jsonLeaf, v sampleValue, copy string, span [2]int) {
 				line, col := pos.at(l.offset)
-				add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: copy})
+				add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: copy, copySpan: span})
 			})
 			return
 		}
@@ -1164,7 +1169,7 @@ func (s *scanner) copyFindings(name string, data []byte, dir string, ctx *leafCt
 	for _, v := range values {
 		for _, sp := range ct.copySpansIn(v.FoundValue, nil) {
 			line, col := pos.at(sp[0])
-			add(Finding{File: name, Line: line, Column: col, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: string(text[sp[0]:sp[1]])})
+			add(Finding{File: name, Line: line, Column: col, Kind: v.Kind, Layer: LayerField, Variable: v.variable, value: v.Value, copy: string(text[sp[0]:sp[1]]), copySpan: sp})
 		}
 	}
 }
@@ -1172,8 +1177,8 @@ func (s *scanner) copyFindings(name string, data []byte, dir string, ctx *leafCt
 // copiesInLeaves calls found for each copy of each of values in the JSON
 // strings leaves, in leaf order and, within a leaf, in values' order: the
 // strings are joined and read once (copyText), each match judged within
-// its own string.
-func copiesInLeaves(leaves []jsonLeaf, values []sampleValue, found func(l jsonLeaf, v sampleValue, copy string)) {
+// its own string. span is where the copy stands in the joined strings.
+func copiesInLeaves(leaves []jsonLeaf, values []sampleValue, found func(l jsonLeaf, v sampleValue, copy string, span [2]int)) {
 	if len(leaves) == 0 || len(values) == 0 {
 		return
 	}
@@ -1194,19 +1199,20 @@ func copiesInLeaves(leaves []jsonLeaf, values []sampleValue, found func(l jsonLe
 		return strs[i], starts[i]
 	}
 	type copyAt struct {
-		leaf, value, start int
-		copy               string
+		leaf, value int
+		span        [2]int
+		copy        string
 	}
 	var all []copyAt
 	ct := newCopyText(joined)
 	for vi, v := range values {
 		for _, sp := range ct.copySpansIn(v.FoundValue, within) {
-			all = append(all, copyAt{leafAt(sp[0]), vi, sp[0], joined[sp[0]:sp[1]]})
+			all = append(all, copyAt{leafAt(sp[0]), vi, sp, joined[sp[0]:sp[1]]})
 		}
 	}
 	slices.SortStableFunc(all, func(a, b copyAt) int { return a.leaf - b.leaf })
 	for _, c := range all {
-		found(leaves[c.leaf], values[c.value], c.copy)
+		found(leaves[c.leaf], values[c.value], c.copy, c.span)
 	}
 }
 
@@ -1337,7 +1343,15 @@ func (s *scanner) finish() {
 	seen := map[key]int{}
 	var uniq []Finding
 	for _, f := range s.findings {
-		k := key{f.File, f.Pointer, f.Kind, f.value, f.Line, f.Column}
+		// A copy of a sample's value (copyFindings) is keyed by the copy as
+		// written there, as the pattern layer's finding of the same text
+		// is: another spelling of an address ("fd12:0:0:0:0:0:0:5" of
+		// fd12::5) is one finding.
+		v := f.value
+		if f.copy != "" {
+			v = f.copy
+		}
+		k := key{f.File, f.Pointer, f.Kind, v, f.Line, f.Column}
 		if i, ok := seen[k]; ok {
 			// The field layer says more (the variable).
 			if f.Layer == LayerField && uniq[i].Layer != LayerField {
@@ -1353,7 +1367,7 @@ func (s *scanner) finish() {
 	// same file is masked.
 	flagged := map[string][]string{}
 	for _, f := range uniq {
-		flagged[f.File] = append(flagged[f.File], f.value)
+		flagged[f.File] = append(flagged[f.File], f.value, f.copy)
 	}
 	for i := range uniq {
 		uniq[i].Pointer = maskPointer(uniq[i].Pointer, flagged[uniq[i].File])

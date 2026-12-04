@@ -424,6 +424,11 @@ type anonRun struct {
 	mapping map[string]string
 	kinds   map[string]string
 	where   map[string]string
+	// labelOf is, for a label prefix the run replaces only as a prefix of
+	// longer names (HostLabels: "corp-lab" of corp-lab.zulu-labs.net),
+	// those names: a copy of it inside an accepted copy of one of them is
+	// accepted too (otherFileCopies).
+	labelOf map[string][]string
 	// originals, longest first: the order rewrite tries them in.
 	originals []string
 	// at is, per text file, where each finding of a replaced value stands.
@@ -824,13 +829,18 @@ func (r *anonRun) collect() bool {
 	// fully-qualified host name ("core-rtr1" of
 	// core-rtr1.corp-example.net) is a host name value of its own too: a
 	// bare copy elsewhere names the same device.
+	r.labelOf = map[string][]string{}
 	for _, v := range sortedStrings(open) {
 		for _, w := range HostLabels(open[v], v) {
 			if _, ok := open[w]; ok || accepted[w] {
+				if r.labelOf[w] != nil {
+					r.labelOf[w] = append(r.labelOf[w], v)
+				}
 				continue
 			}
 			open[w] = KindHostname
 			r.where[w] = r.where[v]
+			r.labelOf[w] = []string{v}
 		}
 	}
 	kept := 0
