@@ -600,6 +600,13 @@ const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed
 // preview, kind or count.
 const LeftOutMessage = "--anonymize: this parser doesn't load, or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret, serial, AS number or a device name from a command-line prompt), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
 
+// WithheldSampleMessage is the message of the problem run_tests adds, on
+// an --anonymize server, for each withheld sample its selection holds
+// (the problem's path is the sample's, as the withheld list prints it):
+// the run didn't test that sample, so it doesn't pass. It carries no
+// value, preview, kind or count.
+const WithheldSampleMessage = "--anonymize: this sample is withheld from the anonymized copy (the anonymizer can't prove it: it fails its checks now, or a value of it can't be replaced), so it wasn't tested and the run doesn't pass. A person can see why with gottp test and gottp anonymize --dry-run."
+
 // ProblemWithheldMessage replaces a load or problem message of an
 // --anonymize server that would carry a value of a final-check kind when
 // it is about no parser folder that can be named (a library-level file
@@ -646,8 +653,11 @@ const FinalCheckFailedMessage = "gottp mcp --anonymize couldn't make its anonymi
 // and manifest entry are left out of the copy, so no response can carry
 // it, and no acceptance can let it through. A withheld sample still
 // supplies its values (guard.AnonymizeOptions.ValuesFrom), so they are
-// replaced in every file served. Any other refusal fails the call with
-// SelfCheckMessage.
+// replaced in every file served. A value the anonymizer can't fake (its
+// fake would be itself, or another value's) withholds the samples of the
+// file it was first found in, and they no longer supply their values
+// (withholdFor). Any other refusal, or one of those it can't attribute to
+// a sample, fails the call with SelfCheckMessage.
 //
 // Then no served sample's text, version evidence or approved output may
 // hold a copy (guard.HoldsAnyCopy) of a value the guard finds in the raw
@@ -731,10 +741,20 @@ func (s *server) anonymizeView(v *view) error {
 	}
 	values = addValues(values, unapproved)
 	at := s.opts.Now().UTC().Format(time.RFC3339)
+	// left are the withheld samples; muted are those of them that no
+	// longer supply their values (ValuesFrom): a value of theirs the
+	// anonymizer can't fake (its fake is itself, or another value's).
 	var left []string
+	muted := map[string]bool{}
 	var anon []parser.File
 	for len(todo) > 0 {
-		res, err := guard.Anonymize(v.raw, &guard.AnonymizeOptions{Key: s.opts.AnonymizeKey, Paths: todo, ValuesFrom: left, Values: unapproved, By: "gottp mcp --anonymize", At: at, Limits: v.lim})
+		var from []string
+		for _, p := range left {
+			if !muted[p] {
+				from = append(from, p)
+			}
+		}
+		res, err := guard.Anonymize(v.raw, &guard.AnonymizeOptions{Key: s.opts.AnonymizeKey, Paths: todo, ValuesFrom: from, Values: unapproved, By: "gottp mcp --anonymize", At: at, Limits: v.lim})
 		if v.lim.Exceeded() {
 			return failf(nil, "%s", s.limitMessage())
 		}
@@ -745,22 +765,12 @@ func (s *server) anonymizeView(v *view) error {
 			anon = res.Files
 			break
 		}
-		drop := map[string]bool{}
-		other := map[string]bool{}
-		for _, f := range res.Failures {
-			switch {
-			case f.Check == guard.CheckBaseline:
-				drop[f.Path] = true
-			case f.Check == guard.CheckLeftover && len(files[f.Path]) > 0:
-				for _, sp := range files[f.Path] {
-					drop[sp] = true
-				}
-			default:
-				other[f.Path] = true
-			}
-		}
-		if len(other) > 0 || len(drop) == 0 {
+		drop, mute, other := withholdFor(res.Failures, files, left, muted)
+		if len(other) > 0 {
 			return selfCheckFailed(other, dirs, values)
+		}
+		for p := range mute {
+			muted[p] = true
 		}
 		var next []string
 		for _, p := range todo {
@@ -785,6 +795,67 @@ func (s *server) anonymizeView(v *view) error {
 		left = append(left, hits...)
 	}
 	return servedFilesCheck(v, values, checked, broken, dirs)
+}
+
+// withholdFor sorts the failures of a refused anonymization (guard.
+// Anonymize) given the samples already withheld (left) and those of them
+// that no longer supply their values (muted). drop are the samples to
+// withhold now: a sample refused as its baseline, and the samples of a
+// file with a leftover. mute are samples whose values the anonymizer must
+// no longer take (withheld too, when they aren't yet): the samples of the
+// file a value it can't fake was first found in (CheckUnchanged: its fake
+// would be itself; CheckCollision: another value's). A value of a muted
+// sample is no longer replaced elsewhere, so a copy of it in a served
+// sample withholds that sample too (heldCopies).
+//
+// other are the paths of failures it can't attribute to a sample, or
+// whose samples are all withheld and muted already: the anonymized copy
+// fails (SelfCheckMessage). So does a refusal that changes nothing (other
+// is then every failure's path), which keeps the caller's loop from
+// running forever: each round that goes on withholds or mutes a sample
+// more, and there are finitely many.
+func withholdFor(failures []guard.AnonymizeFailure, files map[string][]string, left []string, muted map[string]bool) (drop, mute, other map[string]bool) {
+	gone := map[string]bool{}
+	for _, p := range left {
+		gone[p] = true
+	}
+	drop, mute, other = map[string]bool{}, map[string]bool{}, map[string]bool{}
+	progress := false
+	for _, f := range failures {
+		switch {
+		case f.Check == guard.CheckBaseline:
+			drop[f.Path] = true
+			progress = progress || !gone[f.Path]
+		case f.Check == guard.CheckLeftover && len(files[f.Path]) > 0:
+			for _, sp := range files[f.Path] {
+				drop[sp] = true
+				progress = progress || !gone[sp]
+			}
+		case (f.Check == guard.CheckUnchanged || f.Check == guard.CheckCollision) && len(files[f.Path]) > 0:
+			fresh := false
+			for _, sp := range files[f.Path] {
+				if !muted[sp] {
+					fresh = true
+					mute[sp] = true
+					if !gone[sp] {
+						drop[sp] = true
+					}
+				}
+			}
+			if !fresh {
+				other[f.Path] = true
+			}
+			progress = progress || fresh
+		default:
+			other[f.Path] = true
+		}
+	}
+	if !progress && len(other) == 0 {
+		for _, f := range failures {
+			other[f.Path] = true
+		}
+	}
+	return drop, mute, other
 }
 
 // servedFilesCheck is the last check before anything is served

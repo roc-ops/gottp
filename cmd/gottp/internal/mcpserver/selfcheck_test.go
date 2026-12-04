@@ -29,3 +29,40 @@ func TestSelfCheckFailedNamesNoHostPath(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", msg, want)
 	}
 }
+
+// #532: withholdFor withholds and mutes the samples of a file a self-fake
+// or collision is attributed to, fails a refusal it can't attribute, and
+// fails one that would change nothing, so anonymizeView's loop always
+// ends.
+func TestWithholdForAlwaysMakesProgress(t *testing.T) {
+	const a, b = "p/samples/a.txt", "p/samples/b.txt"
+	files := map[string][]string{a: {a}, b: {b}, "p/evidence/shared.txt": {a, b}}
+	keys := func(m map[string]bool) string {
+		return strings.Join(sortedKeysOf(m), ",")
+	}
+	for _, c := range []struct {
+		name              string
+		fails             []guard.AnonymizeFailure
+		left              []string
+		muted             map[string]bool
+		drop, mute, other string
+	}{
+		{name: "unchanged", fails: []guard.AnonymizeFailure{{Path: a, Check: guard.CheckUnchanged}}, drop: a, mute: a},
+		{name: "collision on shared evidence", fails: []guard.AnonymizeFailure{{Path: "p/evidence/shared.txt", Check: guard.CheckCollision}}, drop: a + "," + b, mute: a + "," + b},
+		{name: "unchanged in a withheld sample still supplying values", fails: []guard.AnonymizeFailure{{Path: a, Check: guard.CheckUnchanged}}, left: []string{a}, mute: a},
+		{name: "unchanged in a muted sample", fails: []guard.AnonymizeFailure{{Path: a, Check: guard.CheckUnchanged}}, left: []string{a}, muted: map[string]bool{a: true}, other: a},
+		{name: "unattributed", fails: []guard.AnonymizeFailure{{Path: ".", Check: guard.CheckUnchanged}, {Path: b, Check: guard.CheckUnchanged}}, drop: b, mute: b, other: "."},
+		{name: "other check", fails: []guard.AnonymizeFailure{{Path: a, Check: guard.CheckParse}}, other: a},
+		{name: "baseline", fails: []guard.AnonymizeFailure{{Path: a, Check: guard.CheckBaseline}}, drop: a},
+		{name: "baseline already withheld", fails: []guard.AnonymizeFailure{{Path: a, Check: guard.CheckBaseline}}, left: []string{a}, drop: a, other: a},
+	} {
+		muted := c.muted
+		if muted == nil {
+			muted = map[string]bool{}
+		}
+		drop, mute, other := withholdFor(c.fails, files, c.left, muted)
+		if keys(drop) != c.drop || keys(mute) != c.mute || keys(other) != c.other {
+			t.Errorf("%s: drop %q mute %q other %q, want %q %q %q", c.name, keys(drop), keys(mute), keys(other), c.drop, c.mute, c.other)
+		}
+	}
+}
