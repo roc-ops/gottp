@@ -89,3 +89,10 @@ test('readEditorOptions reads "Explain generated templates" (#562): on unless sa
     // No version bump: the key is new, so no older save holds a stale value.
     assert.equal(S.OPTIONS_VERSION, 4);
 });
+
+test('readEditorOptions: the dismissed same-command hints (#567), strings only, none by default', () => {
+    assert.deepEqual(S.readEditorOptions(null).dismissedInputHints, []);
+    assert.deepEqual(S.readEditorOptions('{"v":4}').dismissedInputHints, []);
+    assert.deepEqual(S.readEditorOptions('{"v":4,"dismissedInputHints":"x"}').dismissedInputHints, []);
+    assert.deepEqual(S.readEditorOptions('{"v":4,"dismissedInputHints":["[\\"a\\",\\"b\\"]",3,null]}').dismissedInputHints, ['["a","b"]']);
+});

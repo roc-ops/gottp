@@ -309,7 +309,7 @@ type saveInput struct {
 	SoftwareVersion  string            `json:"software_version" jsonschema:"the software version, or unknown"`
 	Command          string            `json:"command,omitempty" jsonschema:"a single-command parser's full command, with no alias expansion; give command, or name and inputs"`
 	Name             string            `json:"name,omitempty" jsonschema:"a multi-input parser's name, in place of command; give it with inputs"`
-	Inputs           map[string]string `json:"inputs,omitempty" jsonschema:"a multi-input parser's inputs: input name to the full command its capture comes from, at least two; an existing parser's inputs can't be changed here"`
+	Inputs           map[string]string `json:"inputs,omitempty" jsonschema:"a multi-input parser's inputs: input name to the full command its capture comes from, at least two, each a different command (more captures of the same command are more sample sets, not more inputs); an existing parser's inputs can't be changed here"`
 	Template         string            `json:"template" jsonschema:"template.ttp"`
 	Schema           *string           `json:"schema,omitempty" jsonschema:"schema.yang; left out, an existing schema stays as it is"`
 	Sensitive        map[string]string `json:"sensitive,omitempty" jsonschema:"the manifest's sensitive tags: variable path to finding kind (or none); left out, existing tags stay"`

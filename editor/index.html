@@ -375,6 +375,9 @@
                     </label>
                 </div>
                 <button class="pane-strip" data-expand="input" title="Expand Input"><span>Input</span></button>
+                <!-- Inputs that look like captures of the same command (#567,
+                     js/input-hints.js): a hint only, dismissable. -->
+                <div id="input-hint" class="input-hint" hidden><span id="input-hint-text" class="input-hint-text" role="status" aria-live="polite"></span></div>
                 <div id="input-editor" class="editor-container"></div>
             </div>
 
@@ -423,6 +426,9 @@
                     </label>
                 </div>
                 <button class="pane-strip" data-expand="output" title="Expand Output"><span>Output</span></button>
+                <!-- With 2+ inputs, the input the Input pane shows and its
+                     item of the output's list (#566); click to show it. -->
+                <div id="output-input-label" class="output-input-label" hidden></div>
                 <div id="output-display" class="output-container" role="tabpanel" aria-labelledby="output-tab-result">
                     <div style="padding: 12px; color: var(--text-secondary);">Results will appear here after processing...</div>
                 </div>
@@ -531,6 +537,7 @@
     <script src="js/result-path.js?v=dev"></script>
     <script src="js/problems.js?v=dev"></script>
     <script src="js/inputs.js?v=dev"></script>
+    <script src="js/input-hints.js?v=dev"></script>
     <script src="js/safe-dom.js?v=dev"></script>
     <script src="js/layout.js?v=dev"></script>
     <script src="js/shell.js?v=dev"></script>

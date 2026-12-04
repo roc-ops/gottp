@@ -150,9 +150,14 @@ Save and share complete configurations:
     - Source map color customizations, for each theme (`sourceMapColorsByTheme`, read even when a hand-written file leaves out `optionsVersion`; a file from before the light theme has one set, which loads as the dark theme's)
     - Word wrap settings for all editors
 * **Import**: Click "File" → "Import…" to load configuration from `gottp-config.json` file
-  * Restores all exported settings automatically
+  * Restores all exported settings automatically, the same way loading a
+    workspace does: a file with no YANG modules clears the loaded ones
 * **Workspace**: Use "File" → "Save workspace…"/"Load workspace…" for local workspace management
-  * Workspaces include all the same settings as exports
+  * Workspaces include all the same settings as exports, and load the same
+    way from "Load workspace…", "Manage workspaces…" and "Import…" (YANG
+    modules, source maps on or off, and each theme's highlight colours
+    included). Loading clears the last output and its Problems, and says
+    "(YANG modules cleared)" when a workspace with none cleared some
 * **Manage Workspaces**: Click "File" → "Manage workspaces…" to organize saved workspaces
 
 **Note**: The exported `gottp-config.json` file can be directly attached to GitHub issues for bug reports, making it easy to reproduce issues with all editor settings preserved.
@@ -246,6 +251,39 @@ were.
   source-map marks, unmatched counts and click-to-source work per capture,
   and clicking an output value or a Problems row shows its capture.
   **+** adds a sample set.
+* **Which input** (#566): with two or more inputs (or captures), a label at
+  the top of the Output pane's Result tab says which input the Input pane
+  shows and which item of the output's list is its result
+  (`Input r2_routes → output item 1 of 2`, with a multi-input parser's
+  command). The output lists every input's results, one item per input, in
+  the engine's order (the template's `<input>` tags, then the groups'
+  `input=`, then the rest sorted), which may not be the tabs' order;
+  clicking the label shows the item. Before a parse there is no item
+  number, and an input added or renamed since says it isn't in the last
+  output. Renaming or removing a parsed input clears the stale output and
+  Problems. Each Problems row has a chip naming the input it came from;
+  clicking the chip opens that input at the line (or says it no longer
+  exists). A problem about the template itself
+  (compile, macro, allowlist, provenance, `<doc>`, XML) has a `template`
+  chip, and a difference from the approved output an `output` chip. With
+  one input there is no label and no chip.
+* **Same-command inputs** (#567): when two or more scratch inputs look like
+  captures of the same command, a hint over the Input pane says so: inputs
+  are for different commands or sources, and captures of one command
+  belong together as samples, which the parser library keeps
+  (`gottp sample add`, or the library's Samples). It is a hint only; the
+  editor doesn't merge inputs. Two inputs look alike when
+  they have the same command (and platform), when one of their first lines
+  is a device prompt with the same command after it (`R1#show ip route`,
+  `R2# show ip route`; a URL is not a prompt), or when their first two
+  lines that aren't shared headers are the same once case, spacing and
+  digits are set aside. Shared headers say nothing about the command and
+  are skipped: XML and JSON opening lines (`<rpc-reply …>`, `{`), legends
+  (`Codes: …`, `Status codes: …` and their indented lines), BGP table
+  headers (`BGP table version is …`), and lines under 8 characters or with
+  no letter. One matching line is not enough. **Dismiss** hides the hint
+  for those inputs, and is remembered with the editor's
+  options, by the inputs' names, across reloads.
 
 ### Problems
 
@@ -255,7 +293,7 @@ library open, also the engine's failures for the open parser, the
 differences from the approved output and the sample guard's findings (with
 Accept… and Anonymize…). The badge counts errors and warnings, red when
 there is an error. Click a row to go to the output value, the input line or
-the template line. In JSON and YAML, each YANG problem and each difference
+the template line; with several inputs, its chip opens its input. In JSON and YAML, each YANG problem and each difference
 from the approved output has a wavy marker on its output value; a YANG
 marker's hover links to the input line it came from. Table and CSV have no
 markers. Input locations need source maps, which are on by default: with
