@@ -65,8 +65,10 @@ jobs:
       # Shared-Runtime concurrency is a supported use (#83). test/memory is
       # left out: its allocation thresholds don't hold under race
       # instrumentation (~4x allocations), and it runs without -race above.
+      # -timeout 20m: guard alone takes 450-600 s under -race on a hosted
+      # runner, close to the 10 m default.
       - name: go test -race
-        run: go test -race -count=1 $(go list ./... | grep -v '/test/memory$')
+        run: go test -race -count=1 -timeout 20m $(go list ./... | grep -v '/test/memory$')
 
   staticcheck:
     name: staticcheck
