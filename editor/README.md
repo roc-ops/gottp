@@ -107,13 +107,14 @@ The editor includes a powerful source map visualization feature for debugging te
 * **Visual Indicators**: 
   - Green markers in the gutter indicate matched lines
   - Red markers indicate unmatched lines
+  - Purple whole-line bands show each group match's line range: neighbouring matches of one group alternate between two shades, each range's first line has a thin top edge, and nested groups stack (deeper groups read darker)
   - Orange highlights show which parts of each line matched
   - Blue highlights show individual variable matches
 * **Bidirectional Navigation**:
   - Click on a match in the input editor to highlight the corresponding result in the output
   - Click on a property in the output editor to highlight the corresponding input line
   - Hover over matches to see tooltips with group names and result paths
-* **Customizable Colors**: Adjust highlight colors and opacities in the ⚙ Settings panel
+* **Customizable Colors**: Adjust each highlight's colour and opacity in the ⚙ Settings panel; the swatch beside each shows the colour as the editor draws it (at that opacity over the editor's background)
 * **On by default**: source maps are on unless you turn them off in ⚙ Settings (a setting stored before they became the default is ignored once)
 
 ### Export/Import
@@ -270,6 +271,7 @@ editor/
 │   ├── wasm-bridge.js      # WASM loading and function wrappers
 │   ├── examples.js         # Sample templates and data
 │   ├── result-path.js      # Source-map ResultPath helpers (escaped keys, indexed lookups, child templates)
+│   ├── highlight-colors.js # Source-map highlight colours: each control's CSS, swatches, group ranges
 │   ├── problems.js         # Problems: collecting them, and locating them in the output
 │   ├── inputs.js           # Named inputs: the Input pane's tabs, naming and the engine's input order
 │   ├── layout.js           # Resizable, collapsible panes and their remembered sizes
@@ -282,6 +284,7 @@ editor/
 │   └── monaco-config.js    # Monaco Editor configuration
 ├── test/
 │   ├── result-path.test.js   # Tests for result-path.js
+│   ├── highlight-colors.test.js # Tests for highlight-colors.js
 │   ├── layout.test.js        # Tests for layout.js
 │   ├── shell.test.js         # Tests for shell.js
 │   ├── problems.test.js      # Tests for problems.js

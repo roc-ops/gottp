@@ -1980,6 +1980,31 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
         }
     });
     
+    // Group Highlight: a whole-line background over each group match's line
+    // range, alternating shades for neighbouring matches of one group and
+    // a top edge on each one's first line (highlight-colors.js). Whole-line
+    // decorations are drawn under the match and variable highlights.
+    if (typeof HighlightColors !== 'undefined') {
+        HighlightColors.sourceMapGroupRanges(inputSourceMap, maxLineCount).forEach(r => {
+            decorations.push({
+                range: new monaco.Range(r.startLine, 1, r.endLine, 1),
+                options: {
+                    isWholeLine: true,
+                    className: r.alt ? 'source-map-group-highlight-alt' : 'source-map-group-highlight',
+                    stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
+                }
+            });
+            decorations.push({
+                range: new monaco.Range(r.startLine, 1, r.startLine, 1),
+                options: {
+                    isWholeLine: true,
+                    className: 'source-map-group-highlight-start',
+                    stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
+                }
+            });
+        });
+    }
+
     // Filter out any decorations that reference invalid line numbers (safety check)
     const validDecorations = decorations.filter(dec => {
         const range = dec.range;
